@@ -50,6 +50,7 @@ const pages = {
   Landing: '/src/pages/Landing.tsx',
   Login: '/src/pages/Login.tsx',
   Dashboard: '/src/pages/Dashboard.tsx',
+  Reports: '/src/pages/Reports.tsx',
   Students: '/src/pages/Students.tsx',
   Classes: '/src/pages/Classes.tsx',
   Teachers: '/src/pages/Teachers.tsx',
@@ -106,6 +107,7 @@ const newsletter = await realFetch('/api/platform/newsletter', true);
 const sms = await realFetch('/api/platform/sms', true);
 const integrations = await realFetch('/api/platform/integrations', true);
 const notifications = await realFetch('/api/notifications');
+const analytics = await realFetch('/api/analytics/overview');
 const noFilters = { search: '', classFilter: '', statusFilter: '', typeFilter: '' };
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -133,6 +135,7 @@ const seed = [
   [['books', '', '', ''], books],
   [['loans', '', ''], loans],
   [['attendance', new Date().toISOString().slice(0, 10), '', '', 'Journée'], attendanceToday],
+  [['analytics', 'overview'], analytics],
   [['me'], { user: me.user }],
   [['billing'], billing],
   [['catalog'], catalog],
@@ -150,6 +153,7 @@ for (const [key, data] of seed) queryClient.setQueryData(key, data);
 const user = me.user;
 const routes = {
   Dashboard: '/app',
+  Reports: '/app/rapports',
   Students: '/app/eleves',
   Classes: '/app/classes',
   Teachers: '/app/enseignants',
@@ -182,6 +186,7 @@ const routes = {
 // Éléments fonctionnels qui doivent apparaître sur chaque page.
 const EXPECTATIONS = {
   Dashboard: ['Tableau de bord'],
+  Reports: ['Rapports', 'Recouvrement'],
   Students: ['Élèves', 'Exporter', 'Nouvel élève'],
   Classes: ['Classes'],
   Teachers: ['Enseignants', 'Exporter'],

@@ -33,6 +33,9 @@ import scheduleRoutes from './routes/schedules.js';
 import libraryRoutes from './routes/library.js';
 import attendanceRoutes from './routes/attendance.js';
 import cardRoutes from './routes/cards.js';
+import analyticsRoutes from './routes/analytics.js';
+import searchRoutes from './routes/search.js';
+import dataRoutes from './routes/data.js';
 import platformRoutes, { ensurePlatformSeed } from './routes/platform.js';
 import notificationRoutes from './routes/notifications.js';
 import newsletterRoutes from './routes/newsletter.js';
@@ -368,6 +371,9 @@ app.use('/api/schedules', requireAuth, tenantGate, scheduleRoutes);
 app.use('/api/library', requireAuth, tenantGate, libraryRoutes);
 app.use('/api/attendance', requireAuth, tenantGate, attendanceRoutes);
 app.use('/api/cards', requireAuth, tenantGate, cardRoutes);
+app.use('/api/analytics', requireAuth, tenantGate, analyticsRoutes);
+app.use('/api/search', requireAuth, tenantGate, searchRoutes);
+app.use('/api/export', requireAuth, tenantGate, dataRoutes);
 
 /* ------------------- Plateforme, équipe, facturation ------------------- */
 // Authentification facultative : la plateforme contient des routes publiques

@@ -573,3 +573,109 @@ export interface SmsMessage {
   createdAt: string;
   sentAt?: string | null;
 }
+
+/* --------------------- Analyses & recherche globale --------------------- */
+
+export interface AnalyticsSeriesPoint {
+  month: string;
+  key: string;
+  encaisse: number;
+  inscriptions: number;
+  presence: number | null;
+}
+
+export interface AnalyticsClassRow {
+  id: string;
+  name: string;
+  level: string;
+  effectif: number;
+  actifs: number;
+  moyenne: number | null;
+  presence: number | null;
+  recouvrement: number | null;
+  encaisse: number;
+  du: number;
+  facture: number;
+}
+
+export interface RiskStudent {
+  studentId: string;
+  matricule: string;
+  name: string;
+  className: string;
+  guardianName: string | null;
+  guardianPhone: string | null;
+  score: number;
+  level: 'critique' | 'eleve' | 'moyen' | 'faible';
+  reasons: string[];
+  absences: number;
+  retards: number;
+  outstanding: number;
+  average: number | null;
+}
+
+export interface AnalyticsInsight {
+  tone: 'success' | 'amber' | 'danger';
+  title: string;
+  body: string;
+}
+
+export interface AnalyticsOverview {
+  generatedAt: string;
+  term: string;
+  period: { from: string; to: string; days: number };
+  kpis: {
+    effectif: number; actifs: number; nouveaux: number;
+    presence: number; presences: number; pointages: number; absences: number; retards: number;
+    recouvrement: number; encaisse: number; attente: number; retard: number; impayes: number;
+    attendu: number; transactions: number;
+    moyenne: number | null; elevesNotes: number; reussite: number;
+    risques: number; risquesCritiques: number;
+  };
+  series: AnalyticsSeriesPoint[];
+  classes: AnalyticsClassRow[];
+  risk: RiskStudent[];
+  distribution: { level: string; label: string; count: number; tone: string }[];
+  insights: AnalyticsInsight[];
+  bestClass: { name: string; moyenne: number | null } | null;
+}
+
+export interface SearchItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  href: string;
+  tone?: string;
+}
+
+export interface SearchGroup {
+  key: string;
+  label: string;
+  icon: string;
+  items: SearchItem[];
+}
+
+export interface SearchResult {
+  q: string;
+  total: number;
+  groups: SearchGroup[];
+  hints?: string[];
+}
+
+export interface ImportPreviewRow {
+  line: number;
+  name: string;
+  className: string;
+  guardianPhone?: string | null;
+  status?: string;
+}
+
+export interface ImportResult {
+  dryRun: boolean;
+  received: number;
+  ready: number;
+  created: number;
+  skipped: { line: number; name: string; reason: string }[];
+  preview?: ImportPreviewRow[];
+  students?: { id: string; matricule: string; firstName: string; lastName: string }[];
+}

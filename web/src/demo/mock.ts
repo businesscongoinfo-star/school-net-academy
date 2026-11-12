@@ -6,6 +6,7 @@
  * et applique les écritures en mémoire (elles disparaissent au rechargement de la page).
  */
 import type { User } from '../lib/types';
+import { demoAnalytics, demoSearch } from './analytics';
 
 type Json = Record<string, any>;
 
@@ -510,6 +511,9 @@ export async function demoRequest<T>(method: string, rawPath: string, body?: unk
   /* ------------------------------ lectures ------------------------------- */
 
   if (method === 'GET') {
+    if (root === 'analytics') return demoAnalytics(data, views, data.meta?.term ?? 'Trimestre 1') as T;
+    if (root === 'search') return demoSearch(data, views, activeRole, query.get('q') ?? '') as T;
+
     switch (root) {
       case 'meta':
         return data.meta as T;

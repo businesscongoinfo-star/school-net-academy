@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, GraduationCap, School, ClipboardList, Wallet, BookOpen,
   Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, UserRound,
   Building2, Layers, CalendarDays, Library, UserCheck, CreditCard, BadgeDollarSign,
-  ShieldCheck, Sparkles,
+  ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useAuth } from '../lib/auth';
@@ -13,6 +13,9 @@ import { Avatar, IconButton } from './ui';
 import { Logo } from './logo';
 import { NotificationsBell } from './notifications-bell';
 import { AiChat } from './ai-chat';
+import { CommandPalette } from './command-palette';
+import { nextTheme, onThemeChange, readTheme, setTheme } from '../lib/theme';
+import type { Theme } from '../lib/theme';
 
 export interface NavItem {
   to: string;
@@ -26,6 +29,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
     title: 'Pilotage',
     items: [
       { to: '/app', label: 'Tableau de bord', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent'] },
+      { to: '/app/rapports', label: 'Rapports & analyses', icon: BarChart3, roles: ['admin', 'teacher'] },
     ],
   },
   {
@@ -82,7 +86,37 @@ export function AppShell() {
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [theme, setThemeState] = useState<Theme>(() => readTheme());
   const menuRef = useRef<HTMLDivElement>(null);
+
+  // Raccourci global ⌘K / Ctrl+K (et « / » hors champ de saisie).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      } else if (event.key === '/' && !typing) {
+        event.preventDefault();
+        setPaletteOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => {
+    const off = onThemeChange(setThemeState);
+    return () => { off(); };
+  }, []);
+
+  const cycleTheme = () => {
+    const next = nextTheme(theme);
+    setTheme(next);
+    setThemeState(next);
+  };
 
   useEffect(() => setSidebarOpen(false), [location.pathname]);
 
@@ -226,6 +260,20 @@ export function AppShell() {
             <strong>{current?.label ?? 'Espace'}</strong>
           </div>
           <div className="topbar-actions">
+            <button type="button" className="topbar-search" onClick={() => setPaletteOpen(true)} title="Rechercher (Ctrl/⌘ + K)">
+              <Search size={15} />
+              <span className="hide-sm">Rechercher…</span>
+              <kbd className="hide-sm">⌘K</kbd>
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={cycleTheme}
+              aria-label="Changer de thème"
+              title={theme === 'light' ? 'Thème clair' : theme === 'dark' ? 'Thème sombre' : 'Thème automatique'}
+            >
+              {theme === 'dark' ? <Moon size={17} /> : theme === 'light' ? <Sun size={17} /> : <MonitorSmartphone size={17} />}
+            </button>
             {trialLabel && (
               <NavLink
                 to="/app/abonnement"
@@ -259,6 +307,10 @@ export function AppShell() {
                   <button className="item" onClick={() => { setMenuOpen(false); navigate(isPlatformOnly ? '/plateforme/parametres' : '/app/parametres'); }}>
                     <Settings size={15} /> Paramètres
                   </button>
+                  <button className="item" onClick={() => { setMenuOpen(false); cycleTheme(); }}>
+                    {theme === 'dark' ? <Moon size={15} /> : theme === 'light' ? <Sun size={15} /> : <MonitorSmartphone size={15} />}
+                    Thème {theme === 'dark' ? 'sombre' : theme === 'light' ? 'clair' : 'automatique'}
+                  </button>
                   <div className="sep" />
                   <button className="item danger" onClick={handleLogout}>
                     <LogOut size={15} /> Se déconnecter
@@ -273,6 +325,7 @@ export function AppShell() {
           <Outlet />
         </main>
         <AiChat />
+        <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       </div>
     </div>
   );

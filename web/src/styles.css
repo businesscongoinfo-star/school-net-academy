@@ -1834,3 +1834,160 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 }
 .status-dot.on { background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16); }
 .status-dot.off { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.16); }
+
+/* ==========================================================================
+   Palette de commandes (⌘K), thème sombre et import CSV
+   ========================================================================== */
+
+.topbar-search {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 34px; padding: 0 10px 0 11px;
+  border-radius: 999px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink-500);
+  font-size: 12.5px; cursor: pointer; transition: 0.15s ease;
+}
+.topbar-search:hover { border-color: var(--line-strong); color: var(--ink-700); box-shadow: var(--shadow-xs); }
+.topbar-search kbd {
+  font-family: var(--font-sans); font-size: 10.5px; font-weight: 600;
+  padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--ink-400);
+}
+
+.palette-backdrop {
+  position: fixed; inset: 0; z-index: 220;
+  background: rgba(6, 22, 19, 0.42);
+  backdrop-filter: blur(3px);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 12vh 16px 16px;
+  animation: fade 0.14s ease;
+}
+.palette {
+  width: min(620px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  animation: palette-in 0.16s ease;
+}
+@keyframes palette-in {
+  from { opacity: 0; transform: translateY(-8px) scale(0.99); }
+  to { opacity: 1; transform: none; }
+}
+.palette-head {
+  display: flex; align-items: center; gap: 10px;
+  padding: 13px 14px; border-bottom: 1px solid var(--line);
+  color: var(--ink-400);
+}
+.palette-head input {
+  flex: 1; border: none; outline: none; background: transparent;
+  font-size: 15px; color: var(--ink-900); font-family: inherit;
+}
+.palette-esc {
+  border: 1px solid var(--line); background: var(--surface-2);
+  color: var(--ink-400); border-radius: 7px; width: 24px; height: 24px;
+  display: grid; place-items: center; cursor: pointer;
+}
+.palette-body { max-height: min(52vh, 420px); overflow-y: auto; padding: 6px; }
+.palette-group {
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase;
+  color: var(--ink-400); padding: 10px 10px 5px;
+}
+.palette-item {
+  display: flex; align-items: center; gap: 11px; width: 100%;
+  padding: 8px 10px; border: none; border-radius: 9px; background: transparent;
+  text-align: left; cursor: pointer; color: var(--ink-800); font-family: inherit;
+}
+.palette-item.active { background: var(--primary-softer); }
+.palette-icon {
+  width: 28px; height: 28px; flex: none; display: grid; place-items: center;
+  border-radius: 8px; background: var(--primary-soft); color: var(--primary);
+}
+.palette-title { display: block; font-size: 13.5px; font-weight: 600; }
+.palette-sub { display: block; font-size: 11.5px; color: var(--ink-500); }
+.palette-empty {
+  display: flex; gap: 12px; padding: 20px 16px; color: var(--ink-400);
+  align-items: flex-start;
+}
+.palette-foot {
+  display: flex; align-items: center; gap: 14px;
+  padding: 9px 14px; border-top: 1px solid var(--line);
+  font-size: 11.5px; color: var(--ink-400); background: var(--surface-2);
+}
+.palette-foot kbd {
+  font-family: var(--font-sans); font-size: 10.5px; padding: 1px 5px;
+  border-radius: 5px; border: 1px solid var(--line); background: var(--surface);
+}
+.palette-foot .right { text-align: right; }
+
+.dropzone {
+  display: flex; align-items: center; gap: 14px;
+  padding: 18px; border-radius: var(--radius);
+  border: 1.5px dashed var(--line-strong);
+  background: var(--surface-2); color: var(--ink-500);
+  cursor: pointer; transition: 0.15s ease;
+}
+.dropzone:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-softer); }
+.dropzone .strong { color: var(--ink-800); }
+
+.insight-card { padding: 16px 18px; }
+
+/* ------------------------------ Thème sombre ------------------------------ */
+
+[data-theme='dark'] {
+  --ink-900: #eaf3f0;
+  --ink-800: #d3e3de;
+  --ink-700: #b3c8c2;
+  --ink-500: #90a7a1;
+  --ink-400: #7c948e;
+  --ink-300: #617a74;
+  --line: #1e302c;
+  --line-strong: #29403a;
+  --surface: #0e1a17;
+  --surface-2: #0a1411;
+  --canvas: #070f0d;
+  --primary-soft: #10312c;
+  --primary-softer: #0c2420;
+  --amber-soft: #2a1f0b;
+  --success-soft: #10281a;
+  --danger-soft: #2b1512;
+  --info-soft: #111d33;
+  --violet-soft: #1c1430;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 12px 32px -16px rgba(0, 0, 0, 0.75), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 32px 72px -32px rgba(0, 0, 0, 0.85), 0 8px 24px -12px rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
+}
+[data-theme='dark'] body { background: var(--canvas); color: var(--ink-800); }
+[data-theme='dark'] .topbar,
+[data-theme='dark'] .card,
+[data-theme='dark'] .stat-card,
+[data-theme='dark'] .modal,
+[data-theme='dark'] .user-menu,
+[data-theme='dark'] .palette,
+[data-theme='dark'] .dropdown,
+[data-theme='dark'] .toast {
+  background: var(--surface);
+  border-color: var(--line);
+}
+[data-theme='dark'] .input,
+[data-theme='dark'] .select,
+[data-theme='dark'] .textarea,
+[data-theme='dark'] .search,
+[data-theme='dark'] .topbar-search,
+[data-theme='dark'] .topbar-search kbd {
+  background: var(--surface-2); color: var(--ink-800); border-color: var(--line);
+}
+[data-theme='dark'] .table th { background: var(--surface-2); color: var(--ink-500); }
+[data-theme='dark'] .table tbody tr:hover { background: var(--surface-2); }
+[data-theme='dark'] .badge { border-color: var(--line); }
+[data-theme='dark'] .chart-tooltip { background: #0c1714; border-color: var(--line-strong); color: var(--ink-800); }
+[data-theme='dark'] .palette-backdrop { background: rgba(2, 8, 7, 0.6); }
+[data-theme='dark'] .dropzone { background: var(--surface-2); }
+[data-theme='dark'] .btn-secondary,
+[data-theme='dark'] .btn-ghost { background: var(--surface); border-color: var(--line); color: var(--ink-700); }
+[data-theme='dark'] .btn-ghost:hover { background: var(--surface-2); }
+[data-theme='dark'] .page-header h1,
+[data-theme='dark'] .card-title,
+[data-theme='dark'] .strong { color: var(--ink-900); }

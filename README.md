@@ -10,6 +10,19 @@ L'interface est en français et reprend l'identité du site public **School Net 
 
 ---
 
+## Nouveautés — pack « avancé »
+
+| Fonction | Où | Détail |
+| --- | --- | --- |
+| **Rapports & analyses** | `/app/rapports` | 4 indicateurs clés (effectif, présence, recouvrement, moyenne), séries 6 mois, performance par classe, **score de risque de décrochage** par élève avec motifs, recommandations automatiques et export CSV |
+| **Recherche globale ⌘K** | Barre supérieure | Palette de commandes (`Ctrl/⌘ + K`, ou `/`) : élèves, enseignants, classes, filières, paiements, annonces + navigation rapide, filtrage par rôle |
+| **Import CSV d'élèves** | `/app/eleves` → Importer | Fichier ou copier-coller Excel, analyse (`dry run`) avant écriture, détection des doublons, cartes scolaires émises, modèle téléchargeable |
+| **Portabilité des données** | API | `GET /api/export/students.csv` et `GET /api/export/backup.json` (sauvegarde complète, réservée à l'administration) |
+| **Mode sombre** | Barre supérieure / menu | Clair → sombre → automatique, mémorisé par navigateur |
+| **Application installable (PWA)** | `/manifest.webmanifest`, `/sw.js` | Installation sur mobile/ordinateur, coquille hors-ligne, raccourcis Présences et Rapports |
+
+---
+
 ## Démarrage rapide
 
 ```bash

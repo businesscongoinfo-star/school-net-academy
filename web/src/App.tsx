@@ -10,6 +10,7 @@ import { Landing } from './pages/Landing';
 import { Login } from './pages/Login';
 
 const Dashboard = lazy(() => import('./pages/Dashboard').then((module) => ({ default: module.Dashboard })));
+const Reports = lazy(() => import('./pages/Reports').then((module) => ({ default: module.Reports })));
 const Students = lazy(() => import('./pages/Students').then((module) => ({ default: module.Students })));
 const Classes = lazy(() => import('./pages/Classes').then((module) => ({ default: module.Classes })));
 const Teachers = lazy(() => import('./pages/Teachers').then((module) => ({ default: module.Teachers })));
@@ -54,6 +55,7 @@ const TITLES: Record<string, string> = {
   '/': 'School Net Academy — Gestion scolaire',
   '/connexion': 'Connexion',
   '/app': 'Tableau de bord',
+  '/app/rapports': 'Rapports & analyses',
   '/app/eleves': 'Élèves',
   '/app/mes-enfants': 'Mes enfants',
   '/app/classes': 'Classes',
@@ -160,6 +162,7 @@ export function App() {
         )}
       >
         <Route index element={page(<Dashboard />)} />
+        <Route path="rapports" element={page(<RoleGate roles={['admin', 'teacher']}><Reports /></RoleGate>)} />
         <Route path="eleves" element={page(<RoleGate roles={['admin', 'teacher']}><Students /></RoleGate>)} />
         <Route path="mes-enfants" element={page(<RoleGate roles={['parent']}><Students /></RoleGate>)} />
         <Route path="classes" element={page(<RoleGate roles={['admin', 'teacher']}><Classes /></RoleGate>)} />

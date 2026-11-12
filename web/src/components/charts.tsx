@@ -120,3 +120,48 @@ export function LevelBars({ data }: { data: { level: string; total: number }[] }
     </div>
   );
 }
+
+/* ------------------------- Analyses avancées ------------------------- */
+
+function RateTooltip({ active, payload, label }: TooltipProps) {
+  if (!active || !payload?.length) return null;
+  const value = payload[0].value;
+  return <TooltipBox label={label} rows={[{ name: 'Présence', value: `${Number(value ?? 0)} %` }]} />;
+}
+
+/** Taux de présence mensuel (%). Les mois sans pointage ne sont pas dessinés. */
+export function PresenceChart({ data }: { data: { month: string; presence: number | null }[] }) {
+  return (
+    <div className="chart-wrap" style={{ height: 200 }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={data} margin={{ top: 10, right: 4, left: -24, bottom: 0 }} barCategoryGap="34%">
+          <CartesianGrid stroke="#eef2f0" vertical={false} />
+          <XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7f918d' }} dy={6} />
+          <YAxis domain={[0, 100]} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7f918d' }} />
+          <Tooltip cursor={{ fill: 'rgba(15,118,110,0.06)' }} content={<RateTooltip />} />
+          <Bar dataKey="presence" fill="#0f766e" radius={[6, 6, 0, 0]} maxBarSize={40} />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+/** Répartition des risques : critique / élevé / modéré. */
+export function RiskBars({ data }: { data: { label: string; count: number; tone: string }[] }) {
+  const colors: Record<string, string> = { danger: TONES.danger, amber: TONES.amber, info: TONES.info, success: TONES.success };
+  return (
+    <div className="chart-wrap" style={{ height: 180 }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={data} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 0 }} barCategoryGap="26%">
+          <CartesianGrid stroke="#eef2f0" horizontal={false} />
+          <XAxis type="number" allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#7f918d' }} />
+          <YAxis type="category" dataKey="label" width={72} tickLine={false} axisLine={false} tick={{ fontSize: 11.5, fill: '#5b716c' }} />
+          <Tooltip cursor={{ fill: 'rgba(15,118,110,0.06)' }} content={<CountTooltip />} />
+          <Bar dataKey="count" radius={[0, 6, 6, 0]} maxBarSize={26}>
+            {data.map((row) => <Cell key={row.label} fill={colors[row.tone] ?? TONES.primary} />)}
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}

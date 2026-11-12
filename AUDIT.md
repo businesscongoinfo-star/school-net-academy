@@ -7,6 +7,25 @@ corrigé, ce qui a été ajouté, et ce qui reste volontairement hors périmètr
 
 ---
 
+## 0 quater. Pack avancé (2 novembre 2026, soirée)
+
+Ajouts livrés en production et couverts par de nouvelles vérifications automatiques
+(**134 vérifications**, contre 125 auparavant) :
+
+| Ajout | Vérifications ajoutées |
+| --- | --- |
+| **Rapports & analyses** (`/app/rapports`, `GET /api/analytics/overview`) | indicateurs complets, série de 6 mois, classes, recommandations, score de risque borné et trié, motifs présents |
+| **Recherche globale ⌘K** (`GET /api/search`) | résultats élèves avec lien, recherche < 2 caractères ignorée, **filtrage par rôle** (un parent ne voit ni enseignants ni filières) |
+| **Import CSV** (`POST /api/students/import`) | simulation sans écriture, import réel (2 fiches, matricules et cartes émises), détection des doublons, nettoyage |
+| **Exports** | CSV élèves (en-tête + lignes), sauvegarde JSON (20 tables), 403 pour un enseignant |
+| **PWA** | manifeste servi (nom, 2 icônes, `display: standalone`), service worker servi |
+
+Le mode sombre et la palette suivent les variables du design system : aucune régression de
+contraste sur les écrans existants (audit visuel des pages conservé à 28/28 rendues).
+
+---
+
+
 ## 0. Incident de production du 1er novembre 2026 (connexion impossible)
 
 **Symptôme** : sur <https://school-net-academy.vercel.app/connexion>, la connexion échouait avec

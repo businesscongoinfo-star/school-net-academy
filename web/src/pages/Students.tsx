@@ -4,7 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Plus, Pencil, Trash2, Users, UserPlus, Wallet, GraduationCap, Phone, Mail, MapPin,
   CalendarDays, FileText, ArrowRight, SearchX, Eye, Award, AlertTriangle, Download,
-  CreditCard, Printer, Camera, ImagePlus, UserRound, Loader2,
+  CreditCard, Printer, Camera, ImagePlus, UserRound, Loader2, Upload, FileSpreadsheet,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import type { ListResponse, Meta, SchoolCard, Student, StudentDetail } from '../lib/types';
@@ -20,6 +20,7 @@ import { Drawer, Modal, ConfirmDialog } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { StudentIdCard } from '../components/student-card';
 import { preparePhoto } from '../lib/image';
+import { ImportStudents } from '../components/import-students';
 
 const PAGE_SIZE = 12;
 
@@ -58,6 +59,7 @@ export function Students() {
   const [cardPreview, setCardPreview] = useState<SchoolCard | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoDirty, setPhotoDirty] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
 
@@ -250,6 +252,7 @@ export function Students() {
         actions={isParent ? undefined : (
           <>
             <Button icon={Download} onClick={exportCsv} disabled={!filtered.length}>Exporter</Button>
+            {isAdmin && <Button icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>Importer</Button>}
             {isAdmin && <Button icon={Users} onClick={() => setSearch('')}>Tout afficher</Button>}
             {isAdmin && <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvel élève</Button>}
           </>
@@ -582,6 +585,12 @@ export function Students() {
           </div>
         )}
       </Modal>
+
+      <ImportStudents
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onDone={() => queryClient.invalidateQueries({ queryKey: ['students'] })}
+      />
     </>
   );
 }

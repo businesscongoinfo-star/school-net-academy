@@ -1160,6 +1160,106 @@ async function main() {
     return `${sent.recipients} destinataires · ${sent.delivered ?? 0} envoyés · ${sent.queued ?? 0} en file`;
   });
 
+  // ─── Analyses, recherche globale, import & portabilité ───────────────────
+  await check('Analyses', 'Vue d’ensemble des indicateurs', async () => {
+    const data = await admin.ok('GET', '/api/analytics/overview');
+    expect(typeof data.kpis?.effectif === 'number', 'effectif absent');
+    expect(typeof data.kpis?.recouvrement === 'number', 'recouvrement absent');
+    expect(Array.isArray(data.series) && data.series.length === 6, 'série mensuelle incomplète');
+    expect(Array.isArray(data.classes), 'classes absentes');
+    expect(Array.isArray(data.insights) && data.insights.length > 0, 'aucune recommandation');
+    return `${data.kpis.effectif} élèves · présence ${data.kpis.presence} % · recouvrement ${data.kpis.recouvrement} %`;
+  });
+
+  await check('Analyses', 'Score de risque de décrochage', async () => {
+    const data = await admin.ok('GET', '/api/analytics/overview');
+    const risk = data.risk ?? [];
+    expect(risk.every((row) => typeof row.score === 'number'), 'score manquant');
+    expect(risk.every((row) => row.score >= 0 && row.score <= 100), 'score hors bornes');
+    expect(risk.every((row) => Array.isArray(row.reasons)), 'motifs absents');
+    const sorting = risk.every((row, index) => index === 0 || risk[index - 1].score >= row.score);
+    expect(sorting, 'les élèves ne sont pas triés par risque');
+    return `${risk.length} élèves suivis · ${data.kpis.risquesCritiques} critiques`;
+  });
+
+  await check('Analyses', 'Recherche globale (palette ⌘K)', async () => {
+    const data = await admin.ok('GET', '/api/search?q=mbemba');
+    expect(data.total > 0, 'aucun résultat pour « mbemba »');
+    const students = data.groups.find((group) => group.key === 'eleves');
+    expect(students && students.items.length > 0, 'les élèves ne remontent pas');
+    expect(students.items[0].href.includes('/app/eleves'), 'lien de navigation absent');
+    const short = await admin.ok('GET', '/api/search?q=a');
+    expect(short.total === 0, 'une recherche d’un caractère ne doit rien renvoyer');
+    return `${data.total} résultats sur ${data.groups.length} familles`;
+  });
+
+  await check('Analyses', 'Recherche : un parent ne voit que ses enfants', async () => {
+    const data = await parent.ok('GET', '/api/search?q=a');
+    const groups = data.groups.map((group) => group.key);
+    expect(!groups.includes('enseignants'), 'les enseignants fuient vers un parent');
+    expect(!groups.includes('paiements') || data.groups.every((g) => g.key !== 'filieres'), 'familles non filtrées');
+    return groups.join(', ') || 'aucune famille visible';
+  });
+
+  await check('Import & export', 'Simulation d’import CSV puis import réel', async () => {
+    const stamp = Date.now().toString().slice(-6);
+    const rows = [
+      { firstName: 'Audit', lastName: `Import${stamp}`, className: '6ème A', birthDate: '12/05/2010', gender: 'M' },
+      { firstName: 'Audit', lastName: `Sans${stamp}`, className: 'Classe inexistante' },
+    ];
+    const dry = await admin.ok('POST', '/api/students/import', { rows, dryRun: true });
+    expect(dry.dryRun === true, 'mode simulation ignoré');
+    expect(dry.ready === 2, `lignes prêtes inattendues (${dry.ready})`);
+    expect(dry.created === 0, 'aucune écriture attendue en simulation');
+    const real = await admin.ok('POST', '/api/students/import', { rows, notify: false }, 201);
+    expect(real.created === 2, `créations inattendues (${real.created})`);
+    expect(real.students.every((s) => s.matricule), 'matricules manquants');
+    const again = await admin.ok('POST', '/api/students/import', { rows, notify: false, dryRun: true });
+    expect(again.skipped.length === 2, 'les doublons ne sont pas détectés');
+    for (const student of real.students) {
+      const removed = await admin.del(`/api/students/${student.id}`);
+      expect(removed.status === 200, `suppression → ${removed.status}`);
+    }
+    return '2 importés · doublons détectés · nettoyage effectué';
+  });
+
+  await check('Import & export', 'Export CSV des élèves', async () => {
+    const res = await admin.get('/api/export/students.csv');
+    expect(res.status === 200, `statut ${res.status}`);
+    expect((res.headers.get('content-type') ?? '').includes('text/csv'), 'type MIME incorrect');
+    const lines = res.raw.trim().split('\r\n');
+    expect(lines[0].includes('Matricule') && lines[0].includes('Nom'), 'en-tête inattendu');
+    expect(lines.length > 2, 'aucune ligne de données');
+    return `${lines.length - 1} élèves exportés`;
+  });
+
+  await check('Import & export', 'Sauvegarde complète JSON', async () => {
+    const data = await admin.ok('GET', '/api/export/backup.json');
+    expect(data.application === 'School Net Academy', 'en-tête manquant');
+    expect(data.counts?.students > 0, 'élèves absents de la sauvegarde');
+    expect(Object.keys(data.tables).length >= 15, 'trop peu de tables');
+    return `${data.counts.students} élèves · ${Object.keys(data.tables).length} tables`;
+  });
+
+  await check('Import & export', 'Sauvegarde réservée à l’administration', async () => {
+    const res = await teacher.get('/api/export/backup.json');
+    expect(res.status === 403, `statut ${res.status} (403 attendu)`);
+    return '403 pour un enseignant';
+  });
+
+  await check('Application installable (PWA)', 'Manifeste et service worker servis', async () => {
+    const manifest = await admin.get('/manifest.webmanifest');
+    expect(manifest.status === 200, `manifeste → ${manifest.status}`);
+    const parsed = JSON.parse(manifest.raw);
+    expect(parsed.name.includes('School Net Academy'), 'nom du manifeste inattendu');
+    expect(Array.isArray(parsed.icons) && parsed.icons.length >= 2, 'icônes manquantes');
+    expect(parsed.display === 'standalone', 'affichage non autonome');
+    const worker = await admin.get('/sw.js');
+    expect(worker.status === 200, `service worker → ${worker.status}`);
+    expect(worker.raw.includes('sna-'), 'version de cache absente');
+    return `manifeste ${parsed.short_name} · ${parsed.icons.length} icônes · service worker actif`;
+  });
+
   // ─── Restitution ─────────────────────────────────────────────────────────
   console.log('');
   for (const [group, items] of groups) {

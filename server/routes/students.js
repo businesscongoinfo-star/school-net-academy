@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { all, get, run, now, uid } from '../db.js';
+import { all, get, run, now, uid, db } from '../db.js';
 import { parseBody, asyncHandler, notFound, conflict, parentScope, termNow, forbidden, badRequest } from '../helpers.js';
 import { issueCard } from './cards.js';
 import { notifyGuardian } from '../platform.js';
@@ -172,6 +172,206 @@ router.get('/:id', asyncHandler(async (req, res) => {
     payments,
     grades,
     averages,
+  });
+}));
+
+/* ------------------------------ Import CSV ------------------------------- */
+
+const importRow = z.object({
+  firstName: z.string().min(1).max(60),
+  lastName: z.string().min(1).max(60),
+  gender: z.string().max(12).optional(),
+  birthDate: z.string().max(20).optional(),
+  className: z.string().max(80).optional(),
+  classId: z.string().max(60).optional(),
+  guardianName: z.string().max(120).optional(),
+  guardianPhone: z.string().max(40).optional(),
+  guardianEmail: z.string().max(160).optional(),
+  address: z.string().max(240).optional(),
+  status: z.string().max(20).optional(),
+  studentType: z.string().max(20).optional(),
+  photo: z.string().max(400_000).optional(),
+  photoThumb: z.string().max(80_000).optional(),
+});
+
+const importSchema = z.object({
+  rows: z.array(z.record(z.string(), z.unknown())).min(1, 'Aucune ligne à importer.').max(500, '500 lignes maximum par import.'),
+  dryRun: z.boolean().optional(),
+  notify: z.boolean().optional(),
+});
+
+const STATUSES = ['actif', 'suspendu', 'diplome', 'parti'];
+const normalize = (value) => String(value ?? '').trim();
+
+/** « 6eme a », « 6ème A », « 6e » … → classe existante si possible. */
+function resolveClass(classId, className) {
+  const allClasses = all('SELECT id, name, level FROM classes');
+  if (classId && allClasses.some((row) => row.id === classId)) {
+    return { id: classId, name: allClasses.find((row) => row.id === classId).name };
+  }
+  const needle = normalize(className).toLowerCase().replace(/[èéê]/g, 'e').replace(/\s+/g, ' ');
+  if (!needle) return { id: null, name: null };
+  const found = allClasses.find((row) => {
+    const name = normalize(row.name).toLowerCase().replace(/[èéê]/g, 'e').replace(/\s+/g, ' ');
+    const level = normalize(row.level).toLowerCase().replace(/[èéê]/g, 'e');
+    return name === needle || level === needle;
+  });
+  return found ? { id: found.id, name: found.name } : { id: null, name: null };
+}
+
+/** Accepte 2010-05-12, 12/05/2010 et 12-05-2010. */
+function normalizeDate(value) {
+  const text = normalize(value);
+  if (!text) return null;
+  const iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+  const french = text.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+  if (french) return `${french[3]}-${french[2].padStart(2, '0')}-${french[1].padStart(2, '0')}`;
+  return null;
+}
+
+const normalizeGender = (value) => {
+  const text = normalize(value).toLowerCase();
+  if (['f', 'femme', 'fille', 'féminin', 'feminin'].includes(text)) return 'F';
+  if (['m', 'homme', 'garçon', 'garcon', 'masculin'].includes(text)) return 'M';
+  return 'F';
+};
+
+router.post('/import', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden();
+  const { rows, dryRun = false, notify = true } = parseBody(importSchema, req.body);
+
+  const prepared = [];
+  const skipped = [];
+  const seen = new Set();
+
+  rows.forEach((raw, index) => {
+    const line = index + 1;
+    const parsed = importRow.safeParse({
+      firstName: normalize(raw.firstName ?? raw.prenom ?? raw['prénom']),
+      lastName: normalize(raw.lastName ?? raw.nom),
+      gender: normalize(raw.gender ?? raw.sexe ?? raw['sexe']),
+      birthDate: normalize(raw.birthDate ?? raw.naissance ?? raw['date de naissance']),
+      className: normalize(raw.className ?? raw.classe ?? raw.level),
+      classId: normalize(raw.classId),
+      guardianName: normalize(raw.guardianName ?? raw.tuteur ?? raw['nom du tuteur']),
+      guardianPhone: normalize(raw.guardianPhone ?? raw.telephone ?? raw['téléphone']),
+      guardianEmail: normalize(raw.guardianEmail ?? raw.email),
+      address: normalize(raw.address ?? raw.adresse),
+      status: normalize(raw.status ?? raw.statut),
+      studentType: normalize(raw.studentType ?? raw.type),
+      photo: raw.photo,
+      photoThumb: raw.photoThumb,
+    });
+    if (!parsed.success) {
+      skipped.push({ line, name: `${normalize(raw.firstName ?? raw.lastName)}`, reason: 'Prénom et nom obligatoires.' });
+      return;
+    }
+    const row = parsed.data;
+    const klass = resolveClass(row.classId, row.className);
+    const birthDate = normalizeDate(row.birthDate ?? '');
+    const key = `${row.firstName.toLowerCase()}|${row.lastName.toLowerCase()}|${birthDate ?? ''}`;
+    if (seen.has(key)) {
+      skipped.push({ line, name: `${row.firstName} ${row.lastName}`, reason: 'Ligne en double dans le fichier.' });
+      return;
+    }
+    seen.add(key);
+    const duplicate = get(
+      `SELECT id FROM students
+        WHERE lower(first_name) = lower(?) AND lower(last_name) = lower(?)
+          AND COALESCE(birth_date, '') = ?`,
+      row.firstName, row.lastName, birthDate ?? '',
+    );
+    if (duplicate) {
+      skipped.push({ line, name: `${row.firstName} ${row.lastName}`, reason: 'Élève déjà enregistré.' });
+      return;
+    }
+    const status = STATUSES.includes((row.status ?? '').toLowerCase()) ? (row.status ?? '').toLowerCase() : 'actif';
+    prepared.push({
+      line,
+      firstName: row.firstName,
+      lastName: row.lastName,
+      gender: normalizeGender(row.gender),
+      birthDate,
+      classId: klass.id,
+      className: klass.name ?? normalize(row.className) ?? null,
+      guardianName: row.guardianName || null,
+      guardianPhone: row.guardianPhone || null,
+      guardianEmail: row.guardianEmail || null,
+      address: row.address || null,
+      status,
+      studentType: (row.studentType ?? '').toLowerCase() === 'etudiant' ? 'etudiant' : 'eleve',
+      photo: row.photo ?? null,
+      photoThumb: row.photoThumb ?? null,
+    });
+  });
+
+  if (dryRun) {
+    return res.json({
+      dryRun: true,
+      received: rows.length,
+      ready: prepared.length,
+      created: 0,
+      skipped,
+      preview: prepared.slice(0, 12).map((row) => ({
+        line: row.line,
+        name: `${row.firstName} ${row.lastName}`,
+        className: row.className ?? 'Sans classe',
+        guardianPhone: row.guardianPhone,
+        status: row.status,
+      })),
+    });
+  }
+
+  const created = [];
+  const ts = now();
+  const today = new Date().toISOString().slice(0, 10);
+  const insert = (row) => {
+    const id = uid('stu');
+    run(
+      `INSERT INTO students (id, matricule, first_name, last_name, gender, birth_date, class_id,
+         guardian_name, guardian_phone, guardian_email, address, status, student_type, program_id,
+         academic_level, enrolled_at, notes, photo_url, photo_thumb, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?, ?, ?, ?)`,
+      id, nextMatricule(), row.firstName, row.lastName, row.gender, row.birthDate, row.classId,
+      row.guardianName, row.guardianPhone, row.guardianEmail, row.address, row.status, row.studentType,
+      today, row.photo, row.photoThumb, ts, ts,
+    );
+    run('UPDATE students SET tenant_id = ? WHERE id = ?', req.user.tenantId ?? null, id);
+    // Carte scolaire (QR + code-barres + badge NFC) émise immédiatement.
+    issueCard(id);
+    const stored = get('SELECT id, matricule, first_name AS firstName, last_name AS lastName FROM students WHERE id = ?', id);
+    created.push(stored);
+    return stored;
+  };
+
+  try {
+    db.exec('BEGIN');
+    for (const row of prepared) insert(row);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw badRequest(`Import interrompu : ${error.message}`);
+  }
+
+  if (notify && created.length <= 50) {
+    for (const student of created) {
+      notifyGuardian(student.id, {
+        kind: 'inscription',
+        title: `Nouvelle inscription : ${student.firstName} ${student.lastName}`,
+        body: `La fiche de ${student.firstName} ${student.lastName} a été importée. Sa carte scolaire est disponible.`,
+        sms: `School Net Academy : ${student.firstName} ${student.lastName} est inscrit(e). Carte scolaire disponible.`,
+      }).catch(() => undefined);
+    }
+  }
+
+  res.status(201).json({
+    dryRun: false,
+    received: rows.length,
+    ready: prepared.length,
+    created: created.length,
+    skipped,
+    students: created.slice(0, 50),
   });
 }));
 
