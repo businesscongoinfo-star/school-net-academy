@@ -21,6 +21,21 @@ L'interface est en français et reprend l'identité du site public **School Net 
 | **Mode sombre** | Barre supérieure / menu | Clair → sombre → automatique, mémorisé par navigateur |
 | **Application installable (PWA)** | `/manifest.webmanifest`, `/sw.js` | Installation sur mobile/ordinateur, coquille hors-ligne, raccourcis Présences et Rapports |
 
+## Finition « ultra pro »
+
+- **Design system affiné** : échelle typographique resserrée, titres équilibrés (`text-wrap: balance`),
+  chiffres tabulaires, ombres plus douces, transitions homogènes, reflet animé des squelettes.
+- **Micro-interactions** : survol des cartes d'indicateurs, accent sur la ligne de tableau survolée,
+  états pressés des boutons, apparition douce des pages.
+- **Accessibilité** : anneau de focus visible partout, lien « Aller au contenu principal »,
+  `prefers-reduced-motion` respecté, contrastes du thème sombre revus, libellés ARIA et régions `aria-live`.
+- **Guidage** : barre de progression globale pendant les chargements, alerte de perte de connexion,
+  aide des raccourcis clavier (touche `?`).
+- **Partage & référencement** : Open Graph + Twitter Card avec visuel 1200×630, données structurées
+  JSON-LD, `robots.txt`, `sitemap.xml`.
+- **Sécurité & cache** : en-têtes `nosniff`, `Referrer-Policy`, `X-Frame-Options`, HSTS,
+  `Permissions-Policy` et politique de cache (assets immuables, `sw.js` revalidé, API `no-store`).
+
 ---
 
 ## Démarrage rapide

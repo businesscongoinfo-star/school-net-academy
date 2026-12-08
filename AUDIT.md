@@ -7,6 +7,25 @@ corrigé, ce qui a été ajouté, et ce qui reste volontairement hors périmètr
 
 ---
 
+## 0 quinquies. Finition « ultra pro » (2 novembre 2026, nuit)
+
+Passe de finition sur l'ensemble de l'interface et des fondations du site :
+
+| Axe | Détail |
+| --- | --- |
+| Typographie | échelle resserrée, titres équilibrés, chiffres tabulaires dans les tableaux et indicateurs, paragraphes sans orphelins |
+| Profondeur | ombres recalibrées, survol des cartes d'indicateurs, accent latéral sur la ligne de tableau survolée, barre supérieure en verre dépoli |
+| Mouvement | transitions homogènes, apparition douce des pages, reflet des squelettes, barre de progression globale |
+| Accessibilité | anneau de focus visible, lien d'évitement, `prefers-reduced-motion`, contrastes du thème sombre |
+| Guidage | aide des raccourcis clavier (`?`), alerte de perte de connexion, mentions d'aide contextuelles |
+| Partage | Open Graph/Twitter (visuel 1200×630), JSON-LD, `robots.txt`, `sitemap.xml` |
+| Sécurité & cache | HSTS, `nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`, assets immuables, `sw.js` revalidé, API `no-store` |
+
+Deux nouvelles vérifications automatiques couvrent ces ajouts (**136 vérifications** au total) :
+fichiers de référencement et métadonnées de partage de la page d'accueil.
+
+---
+
 ## 0 quater. Pack avancé (2 novembre 2026, soirée)
 
 Ajouts livrés en production et couverts par de nouvelles vérifications automatiques

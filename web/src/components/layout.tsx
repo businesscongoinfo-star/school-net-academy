@@ -4,16 +4,19 @@ import {
   LayoutDashboard, Users, GraduationCap, School, ClipboardList, Wallet, BookOpen,
   Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, UserRound,
   Building2, Layers, CalendarDays, Library, UserCheck, CreditCard, BadgeDollarSign,
-  ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone,
+  ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone, Keyboard,
 } from 'lucide-react';
 import { clsx } from 'clsx';
+import { useIsFetching } from '@tanstack/react-query';
 import { useAuth } from '../lib/auth';
 import { ROLE_LABEL } from '../lib/labels';
 import { Avatar, IconButton } from './ui';
 import { Logo } from './logo';
 import { NotificationsBell } from './notifications-bell';
 import { AiChat } from './ai-chat';
+import { useToast } from './toast';
 import { CommandPalette } from './command-palette';
+import { ShortcutsDialog } from './shortcuts';
 import { nextTheme, onThemeChange, readTheme, setTheme } from '../lib/theme';
 import type { Theme } from '../lib/theme';
 
@@ -82,11 +85,14 @@ const ALL_ITEMS = SECTIONS.flatMap((section) => section.items);
 
 export function AppShell() {
   const { user, logout } = useAuth();
+  const toast = useToast();
+  const fetching = useIsFetching();
   const location = useLocation();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [theme, setThemeState] = useState<Theme>(() => readTheme());
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -101,6 +107,9 @@ export function AppShell() {
       } else if (event.key === '/' && !typing) {
         event.preventDefault();
         setPaletteOpen(true);
+      } else if (event.key === '?' && !typing) {
+        event.preventDefault();
+        setShortcutsOpen(true);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -111,6 +120,18 @@ export function AppShell() {
     const off = onThemeChange(setThemeState);
     return () => { off(); };
   }, []);
+
+  // Indicateur réseau : prévient sans interrompre le travail en cours.
+  useEffect(() => {
+    const offline = () => toast.error('Connexion perdue', 'Les données affichées peuvent être incomplètes.');
+    const online = () => toast.success('Connexion rétablie');
+    window.addEventListener('offline', offline);
+    window.addEventListener('online', online);
+    return () => {
+      window.removeEventListener('offline', offline);
+      window.removeEventListener('online', online);
+    };
+  }, [toast]);
 
   const cycleTheme = () => {
     const next = nextTheme(theme);
@@ -162,6 +183,10 @@ export function AppShell() {
 
   return (
     <div className="shell">
+      <a className="skip-link" href="#contenu-principal">Aller au contenu principal</a>
+      <div className="global-progress" data-active={fetching > 0} aria-hidden="true">
+        <span />
+      </div>
       {sidebarOpen && <div className="sidebar-scrim" onClick={() => setSidebarOpen(false)} />}
 
       <aside className={clsx('sidebar', sidebarOpen && 'open')}>
@@ -307,6 +332,9 @@ export function AppShell() {
                   <button className="item" onClick={() => { setMenuOpen(false); navigate(isPlatformOnly ? '/plateforme/parametres' : '/app/parametres'); }}>
                     <Settings size={15} /> Paramètres
                   </button>
+                  <button className="item" onClick={() => { setMenuOpen(false); setShortcutsOpen(true); }}>
+                    <Keyboard size={15} /> Raccourcis clavier
+                  </button>
                   <button className="item" onClick={() => { setMenuOpen(false); cycleTheme(); }}>
                     {theme === 'dark' ? <Moon size={15} /> : theme === 'light' ? <Sun size={15} /> : <MonitorSmartphone size={15} />}
                     Thème {theme === 'dark' ? 'sombre' : theme === 'light' ? 'clair' : 'automatique'}
@@ -321,11 +349,12 @@ export function AppShell() {
           </div>
         </header>
 
-        <main className="page">
+        <main className="page" id="contenu-principal" tabIndex={-1}>
           <Outlet />
         </main>
         <AiChat />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+        <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       </div>
     </div>
   );

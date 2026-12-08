@@ -1260,6 +1260,32 @@ async function main() {
     return `manifeste ${parsed.short_name} · ${parsed.icons.length} icônes · service worker actif`;
   });
 
+  // ─── Finition & référencement ────────────────────────────────────────────
+  await check('Finition', 'Fichiers de référencement et partage social', async () => {
+    const robots = await admin.get('/robots.txt');
+    expect(robots.status === 200, `robots.txt → ${robots.status}`);
+    expect(robots.raw.includes('Sitemap:'), 'sitemap non déclaré');
+    expect(robots.raw.includes('Disallow: /app'), 'espace privé non exclu');
+    const sitemap = await admin.get('/sitemap.xml');
+    expect(sitemap.status === 200, `sitemap.xml → ${sitemap.status}`);
+    expect((sitemap.raw.match(/<url>/g) ?? []).length >= 4, 'trop peu d’URL');
+    const og = await admin.get('/og.jpg');
+    expect(og.status === 200, `image de partage → ${og.status}`);
+    expect(Number(og.headers.get('content-length') ?? 0) < 400_000, 'image de partage trop lourde');
+    return 'robots · sitemap · image 1200×630';
+  });
+
+  await check('Finition', 'Page d’accueil : métadonnées de partage', async () => {
+    const res = await admin.get('/');
+    const html = res.raw;
+    expect(html.includes('og:title'), 'balise og:title absente');
+    expect(html.includes('og:image'), 'balise og:image absente');
+    expect(html.includes('twitter:card'), 'carte Twitter absente');
+    expect(html.includes('application/ld+json'), 'données structurées absentes');
+    expect(html.includes('manifest.webmanifest'), 'manifeste non déclaré');
+    return 'Open Graph · Twitter · JSON-LD · manifeste';
+  });
+
   // ─── Restitution ─────────────────────────────────────────────────────────
   console.log('');
   for (const [group, items] of groups) {

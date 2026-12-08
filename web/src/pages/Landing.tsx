@@ -75,6 +75,9 @@ const MODULES = [
   { name: 'Emploi du temps', text: 'Séances par jour, salle, enseignant et type (Cours, TD, TP, Examen, Soutenance).' },
   { name: 'Bibliothèque', text: 'Catalogue, exemplaires disponibles, prêts, retours et retards de restitution.' },
   { name: 'Présences', text: 'Pointage par classe ou filière, séance par séance, avec taux de présence du jour.' },
+  { name: 'Cartes scolaires', text: 'Carte à QR code, code-barres et badge NFC émise automatiquement à l’inscription.' },
+  { name: 'Rapports & analyses', text: 'Indicateurs de pilotage, performance par classe et score de risque de décrochage par élève.' },
+  { name: 'Import & sauvegarde', text: 'Import CSV de vos élèves, export Excel et sauvegarde complète de vos données à tout moment.' },
 ];
 
 export function Landing() {
