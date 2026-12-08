@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now } from '../db.js';
 import { parseBody, asyncHandler, forbidden, badRequest, notFound } from '../helpers.js';
+import { redactCard } from '../privacy.js';
 
 const router = Router();
 
@@ -64,7 +65,10 @@ function toCard(row) {
     schoolYear: `${year}-${year + 1}`,
     validUntil: `${year + 1}-07-31`,
     age: birthYear ? year - birthYear : null,
-    scanPath: row.cardCode ? `/app/presences?scan=${encodeURIComponent(row.cardCode)}` : null,
+    // QR code : page publique de vérification (utilisable par tout personnel,
+    // même sans compte). Le pointage reste possible depuis cette page.
+    scanPath: row.cardCode ? `/verifier/${encodeURIComponent(row.cardCode)}` : null,
+    signPath: row.cardCode ? `/app/presences?scan=${encodeURIComponent(row.cardCode)}` : null,
   };
 }
 
@@ -86,7 +90,7 @@ router.get('/', asyncHandler(async (req, res) => {
   if (state === 'nfc') filters.push('s.nfc_tag IS NOT NULL');
 
   const rows = all(`${baseSelect} WHERE ${filters.join(' AND ')} ORDER BY s.last_name COLLATE NOCASE, s.first_name`, ...params);
-  const items = rows.map(toCard);
+  const items = rows.map((row) => redactCard(req.user, toCard(row)));
   const totals = get(`SELECT COUNT(*) AS total,
       SUM(CASE WHEN card_code IS NOT NULL THEN 1 ELSE 0 END) AS issued,
       SUM(CASE WHEN nfc_tag IS NOT NULL THEN 1 ELSE 0 END) AS nfc
@@ -121,7 +125,7 @@ router.get('/:studentId', asyncHandler(async (req, res) => {
        FROM attendance a WHERE a.student_id = ? ORDER BY a.date DESC, a.created_at DESC LIMIT 12`,
     req.params.studentId,
   );
-  res.json({ card: toCard(row), history });
+  res.json({ card: redactCard(req.user, toCard(row)), history });
 }));
 
 /** Émet (ou réémet) la carte d'un élève — le QR et le code-barres changent. */

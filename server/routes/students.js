@@ -4,6 +4,7 @@ import { all, get, run, now, uid, db } from '../db.js';
 import { parseBody, asyncHandler, notFound, conflict, parentScope, termNow, forbidden, badRequest } from '../helpers.js';
 import { issueCard } from './cards.js';
 import { notifyGuardian } from '../platform.js';
+import { redactStudent } from '../privacy.js';
 
 const router = Router();
 
@@ -95,6 +96,8 @@ router.get('/', asyncHandler(async (req, res) => {
     term, ...params,
   );
 
+  const visible = items.map((item) => redactStudent(req.user, item));
+
   const stats = {
     total: items.length,
     actifs: items.filter((s) => s.status === 'actif').length,
@@ -104,7 +107,7 @@ router.get('/', asyncHandler(async (req, res) => {
     soldeDu: items.reduce((sum, s) => sum + Math.max(0, (s.tuitionFee ?? s.programFee ?? 0) + 25000 - s.paidTotal), 0),
   };
 
-  res.json({ items, stats, term });
+  res.json({ items: visible, stats, term });
 }));
 
 router.get('/:id', asyncHandler(async (req, res) => {
@@ -163,13 +166,14 @@ router.get('/:id', asyncHandler(async (req, res) => {
   }));
 
   res.json({
-    student: {
+    student: redactStudent(req.user, {
       ...student,
       paidTotal,
       outstanding,
       annualFee: (student.tuitionFee ?? student.programFee ?? 0) + 25000,
-    },
-    payments,
+    }),
+    // Les écritures financières ne sortent jamais pour un profil enseignant.
+    payments: req.user.role === 'teacher' ? [] : payments,
     grades,
     averages,
   });

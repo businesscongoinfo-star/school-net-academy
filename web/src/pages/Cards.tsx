@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  CreditCard, Nfc, Printer, RefreshCw, SearchX, UserCheck, AlertTriangle, BadgeCheck, ScanLine,
+  CreditCard, Nfc, Printer, RefreshCw, SearchX, UserCheck, AlertTriangle, BadgeCheck, ScanLine, Link2,
 } from 'lucide-react';
 import { get, post, patch, qs, ApiError } from '../lib/api';
 import type { CardScanResult, CardsResponse, Meta, SchoolCard } from '../lib/types';
@@ -11,12 +11,14 @@ import {
   Badge, Button, Card, EmptyState, PageHeader, SearchInput, Select, StatCard, TableSkeleton,
 } from '../components/ui';
 import { Modal } from '../components/overlays';
-import { StudentIdCard } from '../components/student-card';
+import { CardPreview } from '../components/card-preview';
+import { usePermissions } from '../lib/permissions';
 import { ScanPanel } from '../components/scan-panel';
 import { useToast } from '../components/toast';
 
 export function Cards() {
   const toast = useToast();
+  const { can } = usePermissions();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [classId, setClassId] = useState('');
@@ -92,11 +94,22 @@ export function Cards() {
     try {
       const url = `${window.location.origin}${card.scanPath ?? ''}`;
       await writeNfcUrl(url);
-      toast.success('Badge programmé', 'Le badge ouvre maintenant la page de pointage de cet élève.');
+      toast.success('Badge programmé', 'Le badge ouvre maintenant la page de vérification de la carte.');
     } catch (error) {
       toast.error('Écriture NFC', (error as Error).message);
     } finally {
       setNfcBusy(false);
+    }
+  }
+
+  /** Lien public à partager avec le personnel qui n'a pas de compte. */
+  async function copyVerifyLink(code: string) {
+    const url = `${window.location.origin}/verifier/${encodeURIComponent(code)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success('Lien copié', url);
+    } catch {
+      toast.info('Lien de vérification', url);
     }
   }
 
@@ -232,7 +245,7 @@ export function Cards() {
                 </Badge>
               </div>
               <div className="card-body stack gap-12">
-                <StudentIdCard card={selectedLive} />
+                <CardPreview card={selectedLive} />
                 <div className="stack gap-8">
                   <Button variant="primary" icon={UserCheck}
                     onClick={() => sign.mutate(selectedLive.studentId)}
@@ -240,6 +253,11 @@ export function Cards() {
                     Signer la présence
                   </Button>
                   <Button variant="secondary" icon={Printer} onClick={printCard}>Imprimer la carte</Button>
+                  {selectedLive.cardCode && (
+                    <Button variant="ghost" icon={Link2} onClick={() => copyVerifyLink(selectedLive.cardCode!)}>
+                      Copier le lien de vérification
+                    </Button>
+                  )}
                   <Button variant="secondary" icon={RefreshCw}
                     onClick={() => issue.mutate(selectedLive.studentId)}
                     disabled={issue.isPending}>
@@ -294,16 +312,16 @@ export function Cards() {
       >
         {selectedLive && (
           <div className="stack gap-16">
-            <StudentIdCard card={selectedLive} />
+            <CardPreview card={selectedLive} />
             <div className="grid grid-2" style={{ gap: 12 }}>
               <InfoLine label="Matricule" value={selectedLive.matricule} />
-              <InfoLine label="Code carte" value={selectedLive.cardCode ?? 'à émettre'} />
+              <InfoLine label="Code carte" value={can('badge') ? (selectedLive.cardCode ?? 'à émettre') : '•••'} />
               <InfoLine label="Classe / filière" value={selectedLive.className ?? selectedLive.programName ?? '—'} />
               <InfoLine label="Année scolaire" value={selectedLive.schoolYear} />
-              <InfoLine label="Badge NFC" value={selectedLive.nfcTag ?? 'aucun'} />
+              <InfoLine label="Badge NFC" value={can('badge') ? (selectedLive.nfcTag ?? 'aucun') : '•••'} />
               <InfoLine label="Émise le" value={selectedLive.issuedAt ? formatDate(selectedLive.issuedAt) : '—'} />
-              <InfoLine label="Tuteur" value={selectedLive.guardianName ?? '—'} />
-              <InfoLine label="Contact" value={selectedLive.guardianPhone ?? '—'} />
+              <InfoLine label="Tuteur" value={can('guardian') ? (selectedLive.guardianName ?? '—') : '•••'} />
+              <InfoLine label="Contact" value={can('contact') ? (selectedLive.guardianPhone ?? '—') : '•••'} />
             </div>
           </div>
         )}

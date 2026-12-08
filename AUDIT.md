@@ -7,6 +7,25 @@ corrigé, ce qui a été ajouté, et ce qui reste volontairement hors périmètr
 
 ---
 
+## 0 sexies. Carte scolaire, vérification publique et cloisonnement (2 novembre 2026)
+
+Refonte de la carte d'identité scolaire et isolement des informations par profil.
+
+| Élément | Détail |
+| --- | --- |
+| Recto | photo, identité, classe/filière, matricule, naissance, code carte, validité, QR de vérification |
+| Verso | conditions d'utilisation, QR de contrôle, signature du titulaire, cachet de l'établissement |
+| Impression | 85,6 × 54 mm, recto en haut et verso en dessous sur une seule page A4 |
+| QR code | renvoie vers `/verifier/<code>` : page publique, `noindex`, sans donnée sensible |
+| Vérification | `GET /api/verify/:code` — 404 sans information pour une carte inconnue, limitation à 180 contrôles / 15 min / IP, `Cache-Control: no-store` |
+| Cloisonnement client | `web/src/lib/permissions.ts` — matrice `identity / personal / contact / guardian / finance / academics / health / badge`, masquage par cadenas |
+| Cloisonnement serveur | `server/privacy.js` — les enseignants ne reçoivent ni coordonnées, ni état civil, ni finances, ni paiements |
+| Confort | bascule Recto/Verso, lien de vérification copiable, avis explicite du périmètre visible |
+
+Nouvelles vérifications : **140 au total** (4 sur le cloisonnement des données).
+
+---
+
 ## 0 quinquies. Finition « ultra pro » (2 novembre 2026, nuit)
 
 Passe de finition sur l'ensemble de l'interface et des fondations du site :

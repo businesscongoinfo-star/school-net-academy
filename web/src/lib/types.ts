@@ -417,6 +417,7 @@ export interface SchoolCard {
   schoolYear: string;
   validUntil: string;
   scanPath: string | null;
+  signPath?: string | null;
   photo?: string | null;
 }
 

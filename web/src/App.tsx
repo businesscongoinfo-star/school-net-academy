@@ -36,6 +36,7 @@ const ResetPassword = lazy(() => import('./pages/Password').then((module) => ({ 
 const Unsubscribe = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Unsubscribe })));
 const Terms = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Terms })));
 const Privacy = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Privacy })));
+const VerifyCard = lazy(() => import('./pages/VerifyCard').then((module) => ({ default: module.VerifyCard })));
 
 function Splash() {
   return (
@@ -86,7 +87,7 @@ const TITLES: Record<string, string> = {
 function RouteTitle() {
   const { pathname } = useLocation();
   useEffect(() => {
-    const label = TITLES[pathname];
+    const label = TITLES[pathname] ?? (pathname.startsWith('/verifier/') ? 'Vérification de carte' : null);
     document.title = label ? (pathname === '/' ? label : `${label} · School Net Academy`) : 'Page introuvable · School Net Academy';
   }, [pathname]);
   return null;
@@ -139,6 +140,7 @@ export function App() {
       <Route path="/desabonnement" element={page(<Unsubscribe />)} />
       <Route path="/conditions" element={page(<Terms />)} />
       <Route path="/confidentialite" element={page(<Privacy />)} />
+      <Route path="/verifier/:code" element={page(<VerifyCard />)} />
       <Route
         path="/plateforme"
         element={(

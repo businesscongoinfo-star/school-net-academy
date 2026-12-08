@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Crown, Eye, EyeOff, Lock, Mail, ShieldCheck, Sparkles } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { ApiError, post } from '../lib/api';
@@ -31,6 +31,7 @@ function homeFor(user?: { platformRole?: string | null; tenant?: unknown } | nul
 export function Login() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { info } = useToast();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -38,8 +39,15 @@ export function Login() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
 
+  /** Destination demandée (lien de vérification de carte, invitation…) : on
+   *  n'accepte qu'un chemin interne pour éviter toute redirection ouverte. */
+  const nextPath = (() => {
+    const raw = searchParams.get('next') ?? '';
+    return raw.startsWith('/') && !raw.startsWith('//') ? raw : null;
+  })();
+
   useEffect(() => {
-    if (user) navigate(homeFor(user), { replace: true });
+    if (user) navigate(nextPath && !user.platformRole ? nextPath : homeFor(user), { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, navigate]);
 
@@ -66,7 +74,7 @@ export function Login() {
     setPending(key);
     try {
       const account = await login(nextEmail, nextPassword);
-      navigate(homeFor(account), { replace: true });
+      navigate(nextPath && !account.platformRole ? nextPath : homeFor(account), { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Connexion impossible. Vérifiez votre réseau.');
     } finally {

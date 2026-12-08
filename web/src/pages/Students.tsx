@@ -18,7 +18,9 @@ import {
 } from '../components/ui';
 import { Drawer, Modal, ConfirmDialog } from '../components/overlays';
 import { useToast } from '../components/toast';
-import { StudentIdCard } from '../components/student-card';
+import { CardPreview } from '../components/card-preview';
+import { Restricted, ScopeNotice } from '../components/restricted';
+import { usePermissions } from '../lib/permissions';
 import { preparePhoto } from '../lib/image';
 import { ImportStudents } from '../components/import-students';
 
@@ -575,15 +577,7 @@ export function Students() {
           </>
         )}
       >
-        {cardPreview && (
-          <div className="stack gap-14">
-            <StudentIdCard card={cardPreview} />
-            <div className="tiny muted">
-              QR code, code-barres Code 128{cardPreview.nfcTag ? ` et badge NFC ${cardPreview.nfcTag}` : ' et badge NFC'} :
-              la même carte sert à signer les présences depuis la page Présences ou Cartes scolaires.
-            </div>
-          </div>
-        )}
+        {cardPreview && <CardPreview card={cardPreview} />}
       </Modal>
 
       <ImportStudents
@@ -608,6 +602,7 @@ function StudentDrawer({
 }) {
   const [tab, setTab] = useState<'apercu' | 'paiements' | 'resultats'>('apercu');
   const navigate = useNavigate();
+  const { can, isTeacher } = usePermissions();
 
   const { data, isLoading } = useQuery({
     queryKey: ['student', studentId],
@@ -663,7 +658,9 @@ function StudentDrawer({
                 onChange={setTab}
                 options={[
                   { value: 'apercu', label: 'Aperçu' },
-                  { value: 'paiements', label: 'Paiements', count: data?.payments.length },
+                  ...(can('finance')
+                    ? [{ value: 'paiements' as const, label: 'Paiements', count: data?.payments.length }]
+                    : []),
                   { value: 'resultats', label: 'Résultats' },
                 ]}
               />
@@ -674,6 +671,7 @@ function StudentDrawer({
 
             {tab === 'apercu' && (
               <>
+                {can('finance') && (
                 <Card className="card-pad">
                   <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
                     <span className="label">Scolarité annuelle</span>
@@ -690,22 +688,35 @@ function StudentDrawer({
                     </div>
                   )}
                 </Card>
+                )}
 
                 <Card className="card-pad">
                   <div className="label" style={{ marginBottom: 12 }}>Informations</div>
                   <div className="stack gap-12">
-                    <InfoRow icon={CalendarDays} label="Naissance" value={student.birthDate ? `${formatDate(student.birthDate)} (${ageFrom(student.birthDate)} ans)` : '—'} />
+                    <InfoRow
+                      icon={CalendarDays}
+                      label="Naissance"
+                      value={can('personal')
+                        ? (student.birthDate ? `${formatDate(student.birthDate)} (${ageFrom(student.birthDate)} ans)` : '—')
+                        : <Restricted compact />}
+                    />
                     {student.programName ? (
                       <InfoRow icon={GraduationCap} label="Filière" value={`${student.programName}${student.academicLevel ? ` · ${student.academicLevel}` : ''}${student.facultyName ? ` · ${student.facultyName}` : ''}`} />
                     ) : (
                       <InfoRow icon={GraduationCap} label="Classe" value={`${student.className ?? 'Non affecté'}${student.mainTeacher ? ` · ${student.mainTeacher}` : ''}`} />
                     )}
-                    <InfoRow icon={Users} label="Tuteur" value={student.guardianName ?? '—'} />
-                    <InfoRow icon={Phone} label="Téléphone" value={student.guardianPhone ?? '—'} />
-                    <InfoRow icon={Mail} label="E-mail" value={student.guardianEmail ?? '—'} />
-                    <InfoRow icon={MapPin} label="Adresse" value={student.address ?? '—'} />
+                    <InfoRow icon={Users} label="Tuteur" value={can('guardian') ? (student.guardianName ?? '—') : <Restricted compact />} />
+                    <InfoRow icon={Phone} label="Téléphone" value={can('contact') ? (student.guardianPhone ?? '—') : <Restricted compact />} />
+                    <InfoRow icon={Mail} label="E-mail" value={can('contact') ? (student.guardianEmail ?? '—') : <Restricted compact />} />
+                    <InfoRow icon={MapPin} label="Adresse" value={can('personal') ? (student.address ?? '—') : <Restricted compact />} />
                     <InfoRow icon={CalendarDays} label="Inscrit le" value={formatDate(student.enrolledAt)} />
-                    {student.notes && <InfoRow icon={FileText} label="Notes" value={student.notes} />}
+                    {student.notes && (
+                      <InfoRow
+                        icon={FileText}
+                        label="Notes"
+                        value={can('health') ? student.notes : <Restricted compact />}
+                      />
+                    )}
                   </div>
                 </Card>
 
@@ -801,6 +812,13 @@ function StudentDrawer({
               </>
             )}
 
+            {tab === 'apercu' && isTeacher && (
+              <ScopeNotice>
+                Fiche pédagogique : les coordonnées de la famille, l’état civil détaillé et la scolarité
+                sont réservés à la direction. Adressez-vous à l’administration pour toute information complémentaire.
+              </ScopeNotice>
+            )}
+
             {tab === 'apercu' && (
               <div className="tiny muted row gap-6">
                 Fiche mise à jour {relativeTime(student.enrolledAt)} <ArrowRight size={12} />
@@ -813,7 +831,7 @@ function StudentDrawer({
   );
 }
 
-function InfoRow({ icon: Icon, label, value }: { icon: typeof Phone; label: string; value: string }) {
+function InfoRow({ icon: Icon, label, value }: { icon: typeof Phone; label: string; value: React.ReactNode }) {
   return (
     <div className="row gap-10" style={{ alignItems: 'flex-start' }}>
       <Icon size={14} style={{ color: 'var(--ink-300)', marginTop: 3, flex: 'none' }} />

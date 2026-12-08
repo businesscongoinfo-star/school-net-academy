@@ -1260,6 +1260,54 @@ async function main() {
     return `manifeste ${parsed.short_name} · ${parsed.icons.length} icônes · service worker actif`;
   });
 
+  // ─── Cloisonnement des données ───────────────────────────────────────────
+  await check('Cloisonnement', 'Vérification publique d’une carte inconnue', async () => {
+    const anon = new Client('anonyme');
+    const res = await anon.get('/api/verify/SNA-XX-INTROUVABLE');
+    expect(res.status === 404, `statut ${res.status}`);
+    expect(res.json?.verified === false, 'réponse non concluante');
+    expect(!res.json.card, 'une carte a été divulguée');
+    return 'aucune donnée communiquée';
+  });
+
+  await check('Cloisonnement', 'Vérification publique sans donnée sensible', async () => {
+    const cards = await admin.ok('GET', '/api/cards?state=issued');
+    const code = cards.items?.[0]?.cardCode;
+    expect(code, 'aucune carte émise');
+    const anon = new Client('anonyme');
+    const res = await anon.get(`/api/verify/${encodeURIComponent(code)}`);
+    expect(res.status === 200, `statut ${res.status}`);
+    expect(res.json.card?.name, 'nom absent');
+    const serialized = JSON.stringify(res.json);
+    for (const forbidden of ['guardianPhone', 'guardianEmail', 'birthDate', 'address', 'payments', 'outstanding', 'average']) {
+      expect(!serialized.includes(forbidden), `champ sensible exposé : ${forbidden}`);
+    }
+    return `${res.json.card.name} · ${res.json.card.className ?? 'sans classe'}`;
+  });
+
+  await check('Cloisonnement', 'Enseignant : coordonnées et finances masquées', async () => {
+    const list = await teacher.ok('GET', '/api/students');
+    const first = list.items?.[0];
+    expect(first, 'liste vide');
+    expect(first.guardianPhone == null, 'téléphone du tuteur exposé');
+    expect(first.guardianEmail == null, 'e-mail du tuteur exposé');
+    expect(first.address == null, 'adresse exposée');
+    expect(first.birthDate == null, 'date de naissance exposée');
+    expect(Array.isArray(first.restrictedFields) && first.restrictedFields.length > 0, 'aucun marqueur de cloisonnement');
+    const detail = await teacher.ok('GET', `/api/students/${first.id}`);
+    expect(detail.student?.guardianPhone == null, 'téléphone exposé dans la fiche');
+    expect((detail.payments ?? []).length === 0, 'paiements exposés à un enseignant');
+    expect((detail.grades ?? []).length >= 0, 'résultats inattendus');
+    return 'état civil, coordonnées et finances retirés';
+  });
+
+  await check('Cloisonnement', 'Direction : données complètes conservées', async () => {
+    const list = await admin.ok('GET', '/api/students');
+    const withPhone = (list.items ?? []).filter((s) => s.guardianPhone);
+    expect(withPhone.length > 0, 'aucun contact tuteur côté direction');
+    return `${withPhone.length} contacts visibles`;
+  });
+
   // ─── Finition & référencement ────────────────────────────────────────────
   await check('Finition', 'Fichiers de référencement et partage social', async () => {
     const robots = await admin.get('/robots.txt');

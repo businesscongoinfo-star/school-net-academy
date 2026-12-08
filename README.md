@@ -21,6 +21,29 @@ L'interface est en français et reprend l'identité du site public **School Net 
 | **Mode sombre** | Barre supérieure / menu | Clair → sombre → automatique, mémorisé par navigateur |
 | **Application installable (PWA)** | `/manifest.webmanifest`, `/sw.js` | Installation sur mobile/ordinateur, coquille hors-ligne, raccourcis Présences et Rapports |
 
+## Carte scolaire et cloisonnement des données
+
+La carte d'identité scolaire est un vrai document, pas un simple aperçu :
+
+- **Recto** : photo d'identité, nom, classe ou filière, matricule, date de naissance,
+  code de carte, validité, QR code de vérification et code-barres Code 128 pleine largeur.
+- **Verso** : conditions d'utilisation, QR de vérification, zones de signature et de cachet.
+- **Format physique** 85,6 × 54 mm, impression recto/verso automatique (`Ctrl/⌘ + P`).
+- **QR vérifiable** : le scan ouvre `/verifier/<code>`, une page publique qui affiche le
+  titulaire, sa classe et la validité de la carte — sans exposer la moindre donnée sensible.
+  Le personnel connecté peut enchaîner sur la **signature de présence**.
+
+Le cloisonnement est appliqué **côté serveur** (et pas seulement masqué à l'écran) :
+
+| Profil | Voit | Ne voit pas |
+| --- | --- | --- |
+| Direction | tout | — |
+| Enseignant | identité, classe, photo, notes et moyennes, carte | état civil, tuteur, coordonnées, scolarité, paiements, observations internes |
+| Parent | tout sur son enfant uniquement | les autres élèves |
+
+Les champs retirés sont remplacés par un cadenas explicite (« Réservé à la direction »)
+pour que chacun comprenne pourquoi l'information n'apparaît pas.
+
 ## Finition « ultra pro »
 
 - **Design system affiné** : échelle typographique resserrée, titres équilibrés (`text-wrap: balance`),

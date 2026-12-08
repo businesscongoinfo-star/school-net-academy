@@ -740,7 +740,8 @@ export async function demoRequest<T>(method: string, rawPath: string, body?: unk
         city: 'Brazzaville',
         schoolYear: `${year}-${year + 1}`,
         validUntil: `${year + 1}-07-31`,
-        scanPath: `/app/presences?scan=${cardCode}`,
+        scanPath: `/verifier/${cardCode}`,
+        signPath: `/app/presences?scan=${cardCode}`,
       };
     };
 

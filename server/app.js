@@ -40,6 +40,7 @@ import platformRoutes, { ensurePlatformSeed } from './routes/platform.js';
 import notificationRoutes from './routes/notifications.js';
 import newsletterRoutes from './routes/newsletter.js';
 import aiRoutes from './routes/ai.js';
+import verifyRoutes from './routes/verify.js';
 import { tenantOf, accessState, ensureSuperAdmins, pruneDemoStaff } from './platform.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -385,6 +386,7 @@ app.use('/api/platform', (req, res, next) => {
 }, platformRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/newsletter', newsletterRoutes);
+app.use('/api/verify', verifyRoutes);
 app.use('/api/ai', aiRoutes);
 
 app.get('/api/activity', requireAuth, tenantGate, (req, res) => {

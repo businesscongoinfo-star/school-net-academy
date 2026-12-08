@@ -76,6 +76,7 @@ const pages = {
   Unsubscribe: '/src/pages/Legal.tsx',
   Terms: '/src/pages/Legal.tsx',
   Privacy: '/src/pages/Legal.tsx',
+  VerifyCard: '/src/pages/VerifyCard.tsx',
 };
 
 const meta = await realFetch('/api/meta');
@@ -180,6 +181,7 @@ const routes = {
   Unsubscribe: '/desabonnement',
   Terms: '/conditions',
   Privacy: '/confidentialite',
+  VerifyCard: '/verifier/SNA-26-TEST01',
   NotFound: '/nope',
 };
 
@@ -213,6 +215,7 @@ const EXPECTATIONS = {
   Unsubscribe: ['Se désabonner'],
   Terms: ['Dernière mise à jour'],
   Privacy: ['Politique de confidentialité'],
+  VerifyCard: ['Contrôle d’authenticité'],
 };
 
 let failures = 0;
