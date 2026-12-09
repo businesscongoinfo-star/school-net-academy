@@ -6,6 +6,7 @@ import {
   schoolScope, schoolIdOf,
 } from '../helpers.js';
 import { notifyGuardian } from '../platform.js';
+import { recordAudit } from '../audit.js';
 
 const router = Router();
 
@@ -129,7 +130,22 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
   run(`UPDATE payments SET ${fields.join(', ')} WHERE id = ?`, ...params);
-  res.json({ payment: get('SELECT * FROM payments WHERE id = ?', req.params.id) });
+  const updated = get('SELECT * FROM payments WHERE id = ?', req.params.id);
+  recordAudit({
+    req,
+    action: 'paiement.modifie',
+    entity: 'payment',
+    entityId: req.params.id,
+    before: {
+      montant: existing.amount, statut: existing.status, moyen: existing.method,
+      type: existing.type, echeance: existing.due_date, payeLe: existing.paid_at,
+    },
+    after: {
+      montant: updated.amount, statut: updated.status, moyen: updated.method,
+      type: updated.type, echeance: updated.due_date, payeLe: updated.paid_at,
+    },
+  });
+  res.json({ payment: updated });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
@@ -138,7 +154,18 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   if (!get(`SELECT id FROM payments p WHERE p.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Paiement introuvable.');
   }
+  const removed = get('SELECT * FROM payments WHERE id = ?', req.params.id);
   run('DELETE FROM payments WHERE id = ?', req.params.id);
+  recordAudit({
+    req,
+    action: 'paiement.supprime',
+    entity: 'payment',
+    entityId: req.params.id,
+    before: {
+      reference: removed.reference, eleve: removed.student_id, montant: removed.amount,
+      statut: removed.status, type: removed.type,
+    },
+  });
   res.json({ ok: true });
 }));
 

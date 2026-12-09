@@ -248,15 +248,24 @@ export async function notifyGuardian(studentId, { kind, title, body, sms, link =
   const student = get(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.guardian_phone AS guardianPhone,
             s.guardian_email AS guardianEmail, s.guardian_name AS guardianName,
-            s.guardian_user_id AS guardianUserId, s.tenant_id AS tenantId,
+            s.guardian_user_id AS guardianUserId,
+            COALESCE(s.school_id, s.tenant_id) AS tenantId,
             t.name AS tenantName, t.currency AS currency
-       FROM students s LEFT JOIN tenants t ON t.id = s.tenant_id WHERE s.id = ?`,
+       FROM students s LEFT JOIN tenants t ON t.id = COALESCE(s.school_id, s.tenant_id)
+      WHERE s.id = ?`,
     studentId,
   );
   if (!student) return;
+  // Repli : un parent de la MÊME école uniquement. Auparavant, le premier
+  // compte parent de la base était utilisé, ce qui envoyait un avis de
+  // scolarité à une famille d'un autre établissement.
   let guardianUserId = student.guardianUserId;
   if (!guardianUserId) {
-    const parent = get("SELECT id FROM users WHERE role = 'parent' ORDER BY created_at LIMIT 1");
+    const parent = get(
+      `SELECT id FROM users WHERE role = 'parent' AND tenant_id = ?
+        ORDER BY created_at LIMIT 1`,
+      student.tenantId ?? '',
+    );
     guardianUserId = parent?.id ?? null;
   }
   if (guardianUserId) {

@@ -4,6 +4,7 @@ import { all, get, run, now, uid } from '../db.js';
 import {
   parseBody, asyncHandler, notFound, forbidden, parentScope, termNow, badRequest, schoolScope, schoolIdOf,
 } from '../helpers.js';
+import { recordAudit } from '../audit.js';
 
 const router = Router();
 
@@ -141,9 +142,8 @@ router.post('/', asyncHandler(async (req, res) => {
 router.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
   const school = schoolScope(req.user, 'g');
-  if (!get(`SELECT id FROM grades g WHERE g.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
-    throw notFound('Note introuvable.');
-  }
+  const existing = get(`SELECT * FROM grades g WHERE g.id = ? AND ${school.sql}`, req.params.id, ...school.params);
+  if (!existing) throw notFound('Note introuvable.');
   const data = parseBody(schema.partial(), req.body);
   const map = {
     studentId: 'student_id', subject: 'subject', term: 'term', score: 'score',
@@ -162,7 +162,23 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
   run(`UPDATE grades SET ${fields.join(', ')} WHERE id = ?`, ...params);
-  res.json({ grade: get('SELECT * FROM grades WHERE id = ?', req.params.id) });
+  const updated = get('SELECT * FROM grades WHERE id = ?', req.params.id);
+  recordAudit({
+    req,
+    action: 'note.modifiee',
+    entity: 'grade',
+    entityId: req.params.id,
+    before: {
+      eleve: existing.student_id, matiere: existing.subject, note: existing.score,
+      coefficient: existing.coefficient, trimestre: existing.term, commentaire: existing.comment,
+    },
+    after: {
+      eleve: updated.student_id, matiere: updated.subject, note: updated.score,
+      coefficient: updated.coefficient, trimestre: updated.term, commentaire: updated.comment,
+      motif: data.comment ?? null,
+    },
+  });
+  res.json({ grade: updated });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
@@ -171,7 +187,18 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   if (!get(`SELECT id FROM grades g WHERE g.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Note introuvable.');
   }
+  const removed = get('SELECT * FROM grades WHERE id = ?', req.params.id);
   run('DELETE FROM grades WHERE id = ?', req.params.id);
+  recordAudit({
+    req,
+    action: 'note.supprimee',
+    entity: 'grade',
+    entityId: req.params.id,
+    before: {
+      eleve: removed.student_id, matiere: removed.subject, note: removed.score,
+      coefficient: removed.coefficient, trimestre: removed.term,
+    },
+  });
   res.json({ ok: true });
 }));
 
