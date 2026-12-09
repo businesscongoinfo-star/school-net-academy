@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
-import { parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, parentScope } from '../helpers.js';
+import {
+  parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, parentScope, schoolScope, schoolIdOf,
+} from '../helpers.js';
 
 const router = Router();
 
@@ -19,8 +21,9 @@ const bookSchema = z.object({
 router.get('/books', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
   const { search = '', category = '', availability = '' } = req.query;
-  const filters = ['1 = 1'];
-  const params = [];
+  const school = schoolScope(req.user, 'b');
+  const filters = [school.sql];
+  const params = [...school.params];
   if (search) {
     filters.push('(b.title LIKE ? OR b.author LIKE ? OR b.isbn LIKE ?)');
     params.push(`%${search}%`, `%${search}%`, `%${search}%`);
@@ -38,7 +41,7 @@ router.get('/books', asyncHandler(async (req, res) => {
     ...params,
   );
 
-  const categories = all('SELECT DISTINCT category FROM books WHERE category IS NOT NULL ORDER BY category')
+  const categories = all(`SELECT DISTINCT b.category FROM books b WHERE b.category IS NOT NULL AND ${schoolScope(req.user, 'b').sql} ORDER BY b.category`, ...schoolScope(req.user, 'b').params)
     .map((row) => row.category);
 
   res.json({
@@ -59,18 +62,19 @@ router.post('/books', asyncHandler(async (req, res) => {
   const id = uid('bok');
   const ts = now();
   run(
-    `INSERT INTO books (id, title, author, isbn, category, copies_total, copies_available, shelf,
+    `INSERT INTO books (id, title, author, isbn, category, copies_total, copies_available, shelf, school_id,
        created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, data.title, data.author ?? null, data.isbn ?? null, data.category ?? null,
-    data.copiesTotal, data.copiesTotal, data.shelf ?? null, ts, ts,
+    data.copiesTotal, data.copiesTotal, data.shelf ?? null, schoolIdOf(req.user), ts, ts,
   );
   res.status(201).json({ book: get('SELECT * FROM books WHERE id = ?', id) });
 }));
 
 router.patch('/books/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  const existing = get('SELECT * FROM books WHERE id = ?', req.params.id);
+  const school = schoolScope(req.user, 'b');
+  const existing = get(`SELECT * FROM books b WHERE b.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Ouvrage introuvable.');
   const data = parseBody(bookSchema.partial(), req.body);
   const fields = [];
@@ -99,7 +103,10 @@ router.patch('/books/:id', asyncHandler(async (req, res) => {
 
 router.delete('/books/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  if (!get('SELECT id FROM books WHERE id = ?', req.params.id)) throw notFound('Ouvrage introuvable.');
+  const school = schoolScope(req.user, 'b');
+  if (!get(`SELECT id FROM books b WHERE b.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Ouvrage introuvable.');
+  }
   const active = get("SELECT COUNT(*) AS c FROM loans WHERE book_id = ? AND status <> 'rendu'", req.params.id).c;
   if (active > 0) throw conflict(`${active} emprunt(s) en cours sur cet ouvrage.`);
   run('DELETE FROM books WHERE id = ?', req.params.id);
@@ -129,8 +136,9 @@ const LOAN_SELECT = `SELECT l.id, l.book_id AS bookId, l.student_id AS studentId
 router.get('/loans', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
   const { search = '', status = '' } = req.query;
-  const filters = ['1 = 1'];
-  const params = [];
+  const school = schoolScope(req.user, 'l');
+  const filters = [school.sql];
+  const params = [...school.params];
   if (search) {
     filters.push('(b.title LIKE ? OR s.first_name LIKE ? OR s.last_name LIKE ? OR s.matricule LIKE ?)');
     params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
@@ -163,17 +171,21 @@ router.get('/loans', asyncHandler(async (req, res) => {
 router.post('/loans', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const data = parseBody(loanSchema, req.body);
-  const book = get('SELECT * FROM books WHERE id = ?', data.bookId);
+  const school = schoolScope(req.user, 'b');
+  const book = get(`SELECT * FROM books b WHERE b.id = ? AND ${school.sql}`, data.bookId, ...school.params);
   if (!book) throw badRequest('Ouvrage introuvable.');
   if (book.copies_available < 1) throw conflict('Aucun exemplaire disponible pour cet ouvrage.');
-  if (!get('SELECT id FROM students WHERE id = ?', data.studentId)) throw badRequest('Emprunteur introuvable.');
+  const stuScope = schoolScope(req.user);
+  if (!get(`SELECT id FROM students s WHERE s.id = ? AND ${stuScope.sql}`, data.studentId, ...stuScope.params)) {
+    throw badRequest('Emprunteur introuvable.');
+  }
 
   const id = uid('lon');
   const ts = now();
   run(
-    `INSERT INTO loans (id, book_id, student_id, loaned_at, due_at, returned_at, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, NULL, 'en_cours', ?, ?)`,
-    id, data.bookId, data.studentId, ts, data.dueAt, ts, ts,
+    `INSERT INTO loans (id, book_id, student_id, loaned_at, due_at, returned_at, status, school_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, NULL, 'en_cours', ?, ?, ?)`,
+    id, data.bookId, data.studentId, ts, data.dueAt, schoolIdOf(req.user), ts, ts,
   );
   run('UPDATE books SET copies_available = copies_available - 1, updated_at = ? WHERE id = ?', ts, data.bookId);
   res.status(201).json({ loan: get(`${LOAN_SELECT} WHERE l.id = ?`, id) });
@@ -181,7 +193,8 @@ router.post('/loans', asyncHandler(async (req, res) => {
 
 router.patch('/loans/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  const loan = get('SELECT * FROM loans WHERE id = ?', req.params.id);
+  const school = schoolScope(req.user, 'l');
+  const loan = get(`SELECT * FROM loans l WHERE l.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!loan) throw notFound('Emprunt introuvable.');
   const data = parseBody(z.object({
     status: z.enum(['en_cours', 'rendu', 'retard']),
@@ -203,7 +216,8 @@ router.patch('/loans/:id', asyncHandler(async (req, res) => {
 
 router.delete('/loans/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  const loan = get('SELECT * FROM loans WHERE id = ?', req.params.id);
+  const school = schoolScope(req.user, 'l');
+  const loan = get(`SELECT * FROM loans l WHERE l.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!loan) throw notFound('Emprunt introuvable.');
   if (loan.status !== 'rendu') {
     run('UPDATE books SET copies_available = MIN(copies_total, copies_available + 1) WHERE id = ?', loan.book_id);
@@ -216,9 +230,10 @@ router.delete('/loans/:id', asyncHandler(async (req, res) => {
 
 router.get('/mes-emprunts', asyncHandler(async (req, res) => {
   const scope = parentScope(req.user);
+  const school = schoolScope(req.user, 'l');
   const items = all(
-    `${LOAN_SELECT} WHERE ${scope.sql} ORDER BY l.due_at DESC`,
-    ...scope.params,
+    `${LOAN_SELECT} WHERE ${scope.sql} AND ${school.sql} ORDER BY l.due_at DESC`,
+    ...scope.params, ...school.params,
   );
   res.json({ items });
 }));

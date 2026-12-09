@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
-import { parseBody, asyncHandler, notFound, forbidden, badRequest, conflict } from '../helpers.js';
+import { parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, schoolScope, schoolIdOf } from '../helpers.js';
 
 const router = Router();
 
@@ -39,7 +39,7 @@ const toMinutes = (time) => {
  * classe, la même filière, le même enseignant ou la même salle. Renvoie une
  * erreur 409 explicite plutôt que de laisser créer un double emploi du temps.
  */
-function ensureNoConflict(data, excludeId = '') {
+function ensureNoConflict(data, excludeId = '', user = null) {
   const start = toMinutes(data.startTime);
   const end = toMinutes(data.endTime);
   const sameRoom = (a, b) => Boolean(a && b) && a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -53,8 +53,8 @@ function ensureNoConflict(data, excludeId = '') {
        LEFT JOIN classes c ON c.id = s.class_id
        LEFT JOIN programs p ON p.id = s.program_id
        LEFT JOIN teachers t ON t.id = s.teacher_id
-      WHERE s.day = ? AND s.id <> ?`,
-    data.day, excludeId || '',
+      WHERE s.day = ? AND s.id <> ? AND ${schoolScope(user).sql}`,
+    data.day, excludeId || '', ...schoolScope(user).params,
   );
 
   for (const row of rows) {
@@ -78,8 +78,9 @@ function ensureNoConflict(data, excludeId = '') {
 
 router.get('/', asyncHandler(async (req, res) => {
   const { day = '', classId = '', programId = '', teacherId = '' } = req.query;
-  const filters = ['1 = 1'];
-  const params = [];
+  const school = schoolScope(req.user, 's');
+  const filters = [school.sql];
+  const params = [...school.params];
   if (day) { filters.push('s.day = ?'); params.push(day); }
   if (classId) { filters.push('s.class_id = ?'); params.push(classId); }
   if (programId) { filters.push('s.program_id = ?'); params.push(programId); }
@@ -103,22 +104,23 @@ router.post('/', asyncHandler(async (req, res) => {
   const data = parseBody(schema, req.body);
   if (!data.classId && !data.programId) throw badRequest('Sélectionnez une classe ou une filière.');
   if (data.endTime <= data.startTime) throw badRequest("L'heure de fin doit être postérieure à l'heure de début.");
-  ensureNoConflict(data);
+  ensureNoConflict(data, '', req.user);
   const id = uid('sch');
   const ts = now();
   run(
     `INSERT INTO schedules (id, title, class_id, program_id, teacher_id, room, day, start_time, end_time,
-       kind, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       kind, school_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, data.title, data.classId || null, data.programId || null, data.teacherId || null,
-    data.room ?? null, data.day, data.startTime, data.endTime, data.kind, ts, ts,
+    data.room ?? null, data.day, data.startTime, data.endTime, data.kind, schoolIdOf(req.user), ts, ts,
   );
   res.status(201).json({ schedule: get(`${SELECT} WHERE s.id = ?`, id) });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
-  const existing = get(`${SELECT} WHERE s.id = ?`, req.params.id);
+  const school = schoolScope(req.user);
+  const existing = get(`${SELECT} WHERE s.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Séance introuvable.');
   const data = parseBody(schema.partial(), req.body);
 
@@ -126,7 +128,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   if (merged.endTime <= merged.startTime) {
     throw badRequest("L'heure de fin doit être postérieure à l'heure de début.");
   }
-  ensureNoConflict(merged, req.params.id);
+  ensureNoConflict(merged, req.params.id, req.user);
 
   const map = {
     title: 'title', classId: 'class_id', programId: 'program_id', teacherId: 'teacher_id',
@@ -150,7 +152,10 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
 router.delete('/:id', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
-  if (!get('SELECT id FROM schedules WHERE id = ?', req.params.id)) throw notFound('Séance introuvable.');
+  const school = schoolScope(req.user);
+  if (!get(`SELECT id FROM schedules s WHERE s.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Séance introuvable.');
+  }
   run('DELETE FROM schedules WHERE id = ?', req.params.id);
   res.json({ ok: true });
 }));

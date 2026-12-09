@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
-import { parseBody, asyncHandler, notFound, forbidden, conflict, badRequest } from '../helpers.js';
+import { parseBody, asyncHandler, notFound, forbidden, conflict, badRequest , schoolScope, schoolIdOf } from '../helpers.js';
 
 /* ------------------------------- Facultés -------------------------------- */
 
@@ -27,7 +27,9 @@ facultiesRouter.get('/', asyncHandler(async (req, res) => {
               WHERE p2.faculty_id = f.id) AS unitCount,
             (SELECT COUNT(*) FROM students s JOIN programs p3 ON p3.id = s.program_id
               WHERE p3.faculty_id = f.id AND s.status = 'actif') AS studentCount
-       FROM faculties f ORDER BY f.name COLLATE NOCASE`,
+       FROM faculties f WHERE ${schoolScope(req.user, 'f').sql}
+      ORDER BY f.name COLLATE NOCASE`,
+    ...schoolScope(req.user, 'f').params,
   );
   res.json({
     items,
@@ -41,7 +43,8 @@ facultiesRouter.get('/', asyncHandler(async (req, res) => {
 
 facultiesRouter.get('/:id', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
-  const faculty = get('SELECT * FROM faculties WHERE id = ?', req.params.id);
+  const school = schoolScope(req.user, 'f');
+  const faculty = get(`SELECT * FROM faculties f WHERE f.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!faculty) throw notFound('Faculté introuvable.');
   const programs = all(
     `SELECT p.id, p.name, p.code, p.degree, p.duration_years AS durationYears, p.total_credits AS totalCredits,
@@ -60,17 +63,20 @@ facultiesRouter.post('/', asyncHandler(async (req, res) => {
   const id = uid('fac');
   const ts = now();
   run(
-    `INSERT INTO faculties (id, name, code, dean, building, phone, email, description, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO faculties (id, name, code, dean, building, phone, email, description, school_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, data.name, data.code.toUpperCase(), data.dean ?? null, data.building ?? null,
-    data.phone ?? null, data.email ?? null, data.description ?? null, ts, ts,
+    data.phone ?? null, data.email ?? null, data.description ?? null, schoolIdOf(req.user), ts, ts,
   );
   res.status(201).json({ faculty: get('SELECT * FROM faculties WHERE id = ?', id) });
 }));
 
 facultiesRouter.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  if (!get('SELECT id FROM faculties WHERE id = ?', req.params.id)) throw notFound('Faculté introuvable.');
+  const school = schoolScope(req.user, 'f');
+  if (!get(`SELECT id FROM faculties f WHERE f.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Faculté introuvable.');
+  }
   const data = parseBody(facultySchema.partial(), req.body);
   const map = { name: 'name', code: 'code', dean: 'dean', building: 'building', phone: 'phone', email: 'email', description: 'description' };
   const fields = [];
@@ -87,7 +93,10 @@ facultiesRouter.patch('/:id', asyncHandler(async (req, res) => {
 
 facultiesRouter.delete('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  if (!get('SELECT id FROM faculties WHERE id = ?', req.params.id)) throw notFound('Faculté introuvable.');
+  const school = schoolScope(req.user, 'f');
+  if (!get(`SELECT id FROM faculties f WHERE f.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Faculté introuvable.');
+  }
   const count = get('SELECT COUNT(*) AS c FROM programs WHERE faculty_id = ?', req.params.id).c;
   if (count > 0) throw conflict(`Cette faculté contient ${count} filière(s). Supprimez-les d'abord.`);
   run('DELETE FROM faculties WHERE id = ?', req.params.id);
@@ -113,8 +122,9 @@ const programSchema = z.object({
 programsRouter.get('/', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
   const { search = '', facultyId = '', degree = '' } = req.query;
-  const filters = ['1 = 1'];
-  const params = [];
+  const school = schoolScope(req.user, 'p');
+  const filters = [school.sql];
+  const params = [...school.params];
   if (search) {
     filters.push('(p.name LIKE ? OR p.code LIKE ?)');
     params.push(`%${search}%`, `%${search}%`);
@@ -149,8 +159,9 @@ programsRouter.get('/', asyncHandler(async (req, res) => {
 programsRouter.get('/:id', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
   const program = get(
-    `SELECT p.*, f.name AS facultyName FROM programs p LEFT JOIN faculties f ON f.id = p.faculty_id WHERE p.id = ?`,
-    req.params.id,
+    `SELECT p.*, f.name AS facultyName FROM programs p LEFT JOIN faculties f ON f.id = p.faculty_id
+      WHERE p.id = ? AND ${schoolScope(req.user, 'p').sql}`,
+    req.params.id, ...schoolScope(req.user, 'p').params,
   );
   if (!program) throw notFound('Filière introuvable.');
   const units = all(
@@ -171,22 +182,27 @@ programsRouter.get('/:id', asyncHandler(async (req, res) => {
 programsRouter.post('/', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const data = parseBody(programSchema, req.body);
-  if (!get('SELECT id FROM faculties WHERE id = ?', data.facultyId)) throw badRequest('Faculté introuvable.');
+  if (!get(`SELECT id FROM faculties f WHERE f.id = ? AND ${schoolScope(req.user, 'f').sql}`,
+    data.facultyId, ...schoolScope(req.user, 'f').params)) throw badRequest('Faculté introuvable.');
   const id = uid('prg');
   const ts = now();
   run(
     `INSERT INTO programs (id, faculty_id, name, code, degree, duration_years, total_credits, tuition_fee,
-       status, description, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       status, description, school_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, data.facultyId, data.name, data.code.toUpperCase(), data.degree, data.durationYears,
-    data.totalCredits, data.tuitionFee, data.status, data.description ?? null, ts, ts,
+    data.totalCredits, data.tuitionFee, data.status, data.description ?? null,
+    schoolIdOf(req.user), ts, ts,
   );
   res.status(201).json({ program: get('SELECT * FROM programs WHERE id = ?', id) });
 }));
 
 programsRouter.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  if (!get('SELECT id FROM programs WHERE id = ?', req.params.id)) throw notFound('Filière introuvable.');
+  const school = schoolScope(req.user, 'p');
+  if (!get(`SELECT id FROM programs p WHERE p.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Filière introuvable.');
+  }
   const data = parseBody(programSchema.partial(), req.body);
   const map = {
     name: 'name', code: 'code', facultyId: 'faculty_id', degree: 'degree',
@@ -207,7 +223,10 @@ programsRouter.patch('/:id', asyncHandler(async (req, res) => {
 
 programsRouter.delete('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  if (!get('SELECT id FROM programs WHERE id = ?', req.params.id)) throw notFound('Filière introuvable.');
+  const school = schoolScope(req.user, 'p');
+  if (!get(`SELECT id FROM programs p WHERE p.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Filière introuvable.');
+  }
   const count = get("SELECT COUNT(*) AS c FROM students WHERE program_id = ? AND status = 'actif'", req.params.id).c;
   if (count > 0) throw conflict(`Cette filière compte ${count} étudiant(s) actif(s). Réaffectez-les avant suppression.`);
   run('DELETE FROM programs WHERE id = ?', req.params.id);
@@ -233,8 +252,9 @@ const unitSchema = z.object({
 unitsRouter.get('/', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
   const { search = '', programId = '', semester = '' } = req.query;
-  const filters = ['1 = 1'];
-  const params = [];
+  const school = schoolScope(req.user, 'u');
+  const filters = [school.sql];
+  const params = [...school.params];
   if (search) {
     filters.push('(u.title LIKE ? OR u.code LIKE ?)');
     params.push(`%${search}%`, `%${search}%`);
@@ -269,22 +289,27 @@ unitsRouter.get('/', asyncHandler(async (req, res) => {
 unitsRouter.post('/', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const data = parseBody(unitSchema, req.body);
-  if (!get('SELECT id FROM programs WHERE id = ?', data.programId)) throw badRequest('Filière introuvable.');
+  if (!get(`SELECT id FROM programs p WHERE p.id = ? AND ${schoolScope(req.user, 'p').sql}`,
+    data.programId, ...schoolScope(req.user, 'p').params)) throw badRequest('Filière introuvable.');
   const id = uid('unt');
   const ts = now();
   run(
     `INSERT INTO course_units (id, program_id, code, title, semester, credits, hours, teacher_id,
-       description, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       description, status, school_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, data.programId, data.code.toUpperCase(), data.title, data.semester, data.credits,
-    data.hours, data.teacherId || null, data.description ?? null, data.status, ts, ts,
+    data.hours, data.teacherId || null, data.description ?? null, data.status,
+    schoolIdOf(req.user), ts, ts,
   );
   res.status(201).json({ unit: get('SELECT * FROM course_units WHERE id = ?', id) });
 }));
 
 unitsRouter.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  if (!get('SELECT id FROM course_units WHERE id = ?', req.params.id)) throw notFound('Unité introuvable.');
+  const school = schoolScope(req.user, 'u');
+  if (!get(`SELECT id FROM course_units u WHERE u.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Unité introuvable.');
+  }
   const data = parseBody(unitSchema.partial(), req.body);
   const map = {
     programId: 'program_id', code: 'code', title: 'title', semester: 'semester', credits: 'credits',
@@ -307,7 +332,10 @@ unitsRouter.patch('/:id', asyncHandler(async (req, res) => {
 
 unitsRouter.delete('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  if (!get('SELECT id FROM course_units WHERE id = ?', req.params.id)) throw notFound('Unité introuvable.');
+  const school = schoolScope(req.user, 'u');
+  if (!get(`SELECT id FROM course_units u WHERE u.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Unité introuvable.');
+  }
   run('DELETE FROM course_units WHERE id = ?', req.params.id);
   res.json({ ok: true });
 }));
