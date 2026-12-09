@@ -3,14 +3,16 @@ import { Link } from 'react-router-dom';
 import {
   ArrowRight, ArrowUpRight, Award, BookOpen, CalendarClock, ClipboardList, GraduationCap,
   Megaphone, TrendingDown, TrendingUp, UserPlus, Users, Wallet, AlertTriangle, School, Bell,
-  Building2, Layers, Library, UserCheck, Clock, CreditCard,
+  Building2, Layers, Library, UserCheck, Clock, CreditCard, RefreshCw, BarChart3, FileText, Ban,
 } from 'lucide-react';
 import { get } from '../lib/api';
 import type { DashboardData, Student } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { ADMISSION_STATUS, AUDIENCE, PAYMENT_STATUS, ROLE_LABEL, appreciationOf } from '../lib/labels';
 import { formatAverage, formatDate, formatMoney, formatNumber, relativeTime, daysUntil } from '../lib/format';
-import { Avatar, Badge, Button, Card, EmptyState, PageHeader, ProgressBar, StatCard, TableSkeleton } from '../components/ui';
+import {
+  Avatar, Badge, Button, Card, EmptyState, PageHeader, ProgressBar, SectionHead, StatCard, TableSkeleton,
+} from '../components/ui';
 import { LevelBars, MethodDonut, RevenueChart } from '../components/charts';
 import { tones } from '../components/tone';
 
@@ -28,13 +30,43 @@ const ACTIVITY_ICON: Record<string, { icon: typeof Wallet; className: string; co
   course: { icon: BookOpen, className: 'primary', color: tones.primary },
 };
 
+type Shortcut = { to: string; label: string; hint: string; icon: typeof Users };
+
+const ADMIN_SHORTCUTS: Shortcut[] = [
+  { to: '/app/eleves?new=1', label: 'Nouvel élève', hint: 'Inscrire et affecter', icon: UserPlus },
+  { to: '/app/paiements', label: 'Encaisser', hint: 'Reçus et relances', icon: Wallet },
+  { to: '/app/presences', label: 'Pointer', hint: 'Présences du jour', icon: UserCheck },
+  { to: '/app/inscriptions', label: 'Admissions', hint: 'Dossiers en attente', icon: ClipboardList },
+  { to: '/app/classes', label: 'Classes', hint: 'Effectifs et niveaux', icon: School },
+  { to: '/app/emploi-du-temps', label: 'Emploi du temps', hint: 'Séances et salles', icon: CalendarClock },
+  { to: '/app/cartes', label: 'Cartes scolaires', hint: 'QR, code-barres, NFC', icon: CreditCard },
+  { to: '/app/rapports', label: 'Rapports', hint: 'Analyses et risques', icon: BarChart3 },
+];
+
+const TEACHER_SHORTCUTS: Shortcut[] = [
+  { to: '/app/presences', label: 'Pointer', hint: 'Appel de la séance', icon: UserCheck },
+  { to: '/app/resultats', label: 'Notes & bulletins', hint: 'Saisie et résultats', icon: Award },
+  { to: '/app/cours', label: 'Mes cours', hint: 'Contenus en ligne', icon: BookOpen },
+  { to: '/app/emploi-du-temps', label: 'Emploi du temps', hint: 'Séances à venir', icon: CalendarClock },
+  { to: '/app/eleves', label: 'Mes élèves', hint: 'Fiches et contacts', icon: Users },
+  { to: '/app/annonces', label: 'Annonces', hint: 'Communication', icon: Megaphone },
+];
+
+const PARENT_SHORTCUTS: Shortcut[] = [
+  { to: '/app/mes-enfants', label: 'Mes enfants', hint: 'Fiche et suivi', icon: Users },
+  { to: '/app/paiements', label: 'Paiements', hint: 'Reçus et échéances', icon: Wallet },
+  { to: '/app/resultats', label: 'Résultats', hint: 'Notes et bulletins', icon: Award },
+  { to: '/app/annonces', label: 'Annonces', hint: 'Messages de l’école', icon: Megaphone },
+];
+
 export function Dashboard() {
   const { user } = useAuth();
   const role = user?.role ?? 'admin';
   const isAdmin = role === 'admin';
   const isParent = role === 'parent';
+  const isTeacher = role === 'teacher';
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const { data, isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: ['dashboard'],
     queryFn: () => get<DashboardData>('/dashboard'),
   });
@@ -75,24 +107,71 @@ export function Dashboard() {
     return withAverage.reduce((sum, s) => sum + (s.average ?? 0), 0) / withAverage.length;
   })();
 
+  const attendanceRate = data?.today.attendance.total
+    ? Math.round((data.today.attendance.present / data.today.attendance.total) * 100)
+    : 0;
+
+  // Ce qui mérite une action aujourd'hui, dans l'ordre d'urgence.
+  const todos: { key: string; tone: 'danger' | 'warning' | 'info'; icon: typeof Ban; title: string; detail: string; to: string }[] = [];
+  if (isAdmin && (kpis?.late ?? 0) > 0) {
+    todos.push({
+      key: 'impayes', tone: 'danger', icon: Wallet,
+      title: `${formatMoney(kpis?.late, true)} d'impayés en retard`,
+      detail: 'Relancez les familles depuis les paiements.',
+      to: '/app/paiements',
+    });
+  }
+  if (isAdmin && (kpis?.admissionsPending ?? 0) > 0) {
+    todos.push({
+      key: 'admissions', tone: 'warning', icon: ClipboardList,
+      title: `${kpis?.admissionsPending} dossier(s) d'admission à traiter`,
+      detail: 'Décidez ou complétez les dossiers reçus.',
+      to: '/app/inscriptions',
+    });
+  }
+  if (!isParent && (data?.university.library.lateLoans ?? 0) > 0) {
+    todos.push({
+      key: 'bibliotheque', tone: 'warning', icon: Library,
+      title: `${data?.university.library.lateLoans} ouvrage(s) non rendus`,
+      detail: 'Prêts en retard à relancer à la bibliothèque.',
+      to: '/app/bibliotheque',
+    });
+  }
+  if (!isParent && data?.today.attendance.total && data.today.attendance.absent > 0) {
+    todos.push({
+      key: 'absences', tone: 'info', icon: UserCheck,
+      title: `${data.today.attendance.absent} absence(s) enregistrée(s) aujourd'hui`,
+      detail: `${attendanceRate} % de présence · ${data.today.attendance.late} retard(s).`,
+      to: '/app/presences',
+    });
+  }
+
+  const shortcuts = isAdmin ? ADMIN_SHORTCUTS : isTeacher ? TEACHER_SHORTCUTS : PARENT_SHORTCUTS;
+
   return (
     <>
       <PageHeader
         title="Tableau de bord"
         subtitle={`${today.charAt(0).toUpperCase()}${today.slice(1)} · ${data?.term ?? 'Trimestre en cours'}`}
-        actions={isAdmin ? (
-          <>
-            <Link to="/app/eleves?new=1" className="btn btn-secondary"><UserPlus size={15} /> Nouvel élève</Link>
-            <Link to="/app/paiements?new=1" className="btn btn-primary"><Wallet size={15} /> Encaisser</Link>
-          </>
-        ) : undefined}
+        actions={(
+          <div className="row gap-8 wrap">
+            <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>Actualiser</Button>
+            {isAdmin && (
+              <>
+                <Link to="/app/eleves?new=1" className="btn btn-secondary"><UserPlus size={15} /> Nouvel élève</Link>
+                <Link to="/app/paiements?new=1" className="btn btn-primary"><Wallet size={15} /> Encaisser</Link>
+              </>
+            )}
+          </div>
+        )}
       />
 
+      {/* Bandeau de synthèse : l'essentiel de la journée en une ligne */}
       <section className="hello-card">
         <h2>{greeting()}, {user?.name.split(' ')[0]} 👋</h2>
         <p>
-          {isAdmin && "Voici l'état de l'école aujourd'hui. Les paiements, les admissions et la vie pédagogique sont à jour."}
-          {role === 'teacher' && 'Retrouvez vos classes, les résultats du trimestre et vos cours en ligne en un coup d’œil.'}
+          {isAdmin && "Voici l'état de l'école aujourd'hui : effectifs, recouvrement, vie scolaire et pédagogie."}
+          {isTeacher && 'Vos classes, les résultats du trimestre et vos cours en ligne en un coup d’œil.'}
           {isParent && 'Suivez la scolarité de vos enfants : paiements, moyennes et communications de l’école.'}
         </p>
         <div className="hello-stats">
@@ -101,28 +180,43 @@ export function Dashboard() {
             <div className="l">{isParent ? 'Enfant(s) inscrit(s)' : 'Élèves actifs'}</div>
           </div>
           <div>
-            <div className="v">{data?.term ?? '—'}</div>
-            <div className="l">Période en cours</div>
-          </div>
-          <div>
             <div className="v">{formatAverage(isParent ? childrenAverage : kpis?.average ?? null)}<span style={{ fontSize: 12, color: '#8dc2b8' }}>/20</span></div>
             <div className="l">Moyenne générale</div>
           </div>
           {isAdmin && (
-            <div>
-              <div className="v">{formatNumber(kpis?.admissionsPending ?? 0)}</div>
-              <div className="l">Dossiers à traiter</div>
-            </div>
+            <>
+              <div>
+                <div className="v">{formatMoney(kpis?.collected30d, true)}</div>
+                <div className="l">Encaissé sur 30 jours</div>
+              </div>
+              <div>
+                <div className="v">{formatNumber(kpis?.admissionsPending ?? 0)}</div>
+                <div className="l">Dossiers à traiter</div>
+              </div>
+            </>
+          )}
+          {isTeacher && (
+            <>
+              <div>
+                <div className="v">{formatNumber(kpis?.classes ?? 0)}</div>
+                <div className="l">Classes suivies</div>
+              </div>
+              <div>
+                <div className="v">{formatNumber(kpis?.courses ?? 0)}</div>
+                <div className="l">Cours publiés</div>
+              </div>
+            </>
           )}
           {isParent && nextDue && (
             <div>
               <div className="v">{formatDate(nextDue.dueDate)}</div>
-              <div className="l">Prochaine échéance</div>
+              <div className="l">Prochaine échéance · {formatMoney(nextDue.amount, true)}</div>
             </div>
           )}
         </div>
       </section>
 
+      {/* Indicateurs clés */}
       <div className="grid grid-4 mt-16">
         {isAdmin && (
           <>
@@ -156,9 +250,7 @@ export function Dashboard() {
             />
           </>
         )}
-
-  
-      {role === 'teacher' && (
+        {isTeacher && (
           <>
             <StatCard label="Élèves suivis" icon={Users} loading={isLoading} value={formatNumber(kpis?.students)} foot={<span>Sur l'ensemble des classes</span>} />
             <StatCard label="Classes" icon={School} tone="info" loading={isLoading} value={formatNumber(kpis?.classes)} foot={<span>{kpis?.teachers ?? 0} enseignants actifs</span>} />
@@ -166,7 +258,6 @@ export function Dashboard() {
             <StatCard label="Moyenne générale" icon={Award} tone="violet" loading={isLoading} value={`${formatAverage(kpis?.average)}/20`} foot={<Badge tone={appreciationOf(kpis?.average ?? null).tone}>{appreciationOf(kpis?.average ?? null).label}</Badge>} />
           </>
         )}
-
         {isParent && (
           <>
             <StatCard label="Mes enfants" icon={Users} loading={isLoading} value={formatNumber(totalStudents)} foot={<span>Inscrits cette année</span>} />
@@ -177,141 +268,57 @@ export function Dashboard() {
         )}
       </div>
 
-      {role !== 'parent' && data && (
-        <div className="mt-16">
-          <Card>
-            <div className="card-head">
-              <div>
-                <h3>Université & vie scolaire</h3>
-                <p className="card-sub">
-                  {data.university.faculties} faculté(s) · {data.university.programs} filière(s) ·{' '}
-                  {data.university.courseUnits} unité(s) d'enseignement
-                </p>
-              </div>
-              <Link to="/app/filieres" className="small strong" style={{ color: 'var(--primary-700)' }}>
-                Gérer
-              </Link>
-            </div>
-            <div className="card-body">
-              <div className="grid grid-4">
-                <StatCard
-                  label="Étudiants"
-                  value={formatNumber(data.university.students)}
-                  icon={GraduationCap}
-                  tone="violet"
-                  foot={<span>{data.university.credits} crédits au catalogue</span>}
-                />
-                <StatCard
-                  label="Ouvrages"
-                  value={formatNumber(data.university.library.books)}
-                  icon={Library}
-                  tone="info"
-                  foot={<span>{data.university.library.available} exemplaires libres</span>}
-                />
-                <StatCard
-                  label="Prêts en cours"
-                  value={formatNumber(data.university.library.activeLoans)}
-                  icon={BookOpen}
-                  tone="amber"
-                  foot={<span>{data.university.library.lateLoans} en retard</span>}
-                />
-                <StatCard
-                  label="Présences du jour"
-                  value={data.today.attendance.total
-                    ? `${data.today.attendance.present}/${data.today.attendance.total}`
-                    : '—'}
-                  icon={UserCheck}
-                  foot={<span>{data.today.day} · {data.today.attendance.absent} absence(s)</span>}
-                />
-              </div>
-              <div className="row gap-8 wrap mt-16">
-                <Link to="/app/facultes"><Button size="sm" variant="secondary" icon={Building2}>Facultés</Button></Link>
-                <Link to="/app/unites"><Button size="sm" variant="secondary" icon={Layers}>Unités d'enseignement</Button></Link>
-                <Link to="/app/emploi-du-temps"><Button size="sm" variant="secondary" icon={CalendarClock}>Emploi du temps</Button></Link>
-                <Link to="/app/presences"><Button size="sm" variant="secondary" icon={UserCheck}>Présences</Button></Link>
-                <Link to="/app/cartes"><Button size="sm" variant="secondary" icon={CreditCard}>Cartes scolaires</Button></Link>
-                {role === 'admin' && (
-                  <Link to="/app/bibliotheque"><Button size="sm" variant="secondary" icon={Library}>Bibliothèque</Button></Link>
-                )}
-              </div>
-            </div>
-          </Card>
+      {/* Raccourcis : les gestes du quotidien, à portée de clic */}
+      <Card className="card-pad mt-16">
+        <SectionHead title="Raccourcis" action={<span className="small muted">{shortcuts.length} actions fréquentes</span>} />
+        <div className="dash-shortcuts">
+          {shortcuts.map((shortcut) => (
+            <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
+              <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
+              <span className="grow">
+                <strong>{shortcut.label}</strong>
+                <span className="tiny muted">{shortcut.hint}</span>
+              </span>
+              <ArrowRight size={14} className="dash-shortcut-arrow" />
+            </Link>
+          ))}
         </div>
-      )}
+      </Card>
 
-      {role !== 'parent' && data && (
-        <div className="mt-16 dash-cols">
-          <Card>
-            <div className="card-head">
-              <div>
-                <h3>Séances de {data.today.day.toLowerCase()}</h3>
-                <p className="card-sub">Emploi du temps du jour</p>
-              </div>
-              <Link to="/app/emploi-du-temps" className="small strong" style={{ color: 'var(--primary-700)' }}>Planning</Link>
+      {/* À traiter : une seule liste, ordonnée par urgence */}
+      {todos.length > 0 && (
+        <Card className="mt-16">
+          <div className="card-head">
+            <div>
+              <h3>À traiter aujourd'hui</h3>
+              <p className="card-sub">Les points qui demandent une décision de votre part</p>
             </div>
-            <div className="card-body">
-              {data.today.schedule.length === 0 && (
-                <EmptyState icon={CalendarClock} title="Aucune séance aujourd'hui" description="Le planning reprend au prochain jour ouvré." />
-              )}
-              {data.today.schedule.map((session) => (
-                <div key={session.id} className="list-row">
-                  <span className="tag" style={{ minWidth: 82, justifyContent: 'center' }}>
-                    <Clock size={11} /> {session.startTime}
-                  </span>
-                  <div className="grow" style={{ minWidth: 0 }}>
-                    <div className="cell-main truncate">{session.title}</div>
-                    <div className="cell-sub">
-                      {session.className ?? session.programName ?? '—'}
-                      {session.room ? ` · ${session.room}` : ''}
-                      {session.teacherName ? ` · ${session.teacherName}` : ''}
-                    </div>
-                  </div>
-                  <Badge tone="neutral">{session.kind}</Badge>
-                </div>
-              ))}
-            </div>
-          </Card>
-          <Card>
-            <div className="card-head">
-              <h3>Vie scolaire</h3>
-              <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>Pointer</Link>
-            </div>
-            <div className="card-body stack gap-12">
-              <div className="row" style={{ justifyContent: 'space-between' }}>
-                <span className="small muted">Taux de présence du jour</span>
-                <span className="strong">
-                  {data.today.attendance.total
-                    ? `${Math.round((data.today.attendance.present / data.today.attendance.total) * 100)}%`
-                    : '—'}
+            <Badge tone="warning">{todos.length}</Badge>
+          </div>
+          <div className="card-body stack gap-8">
+            {todos.map((todo) => (
+              <Link key={todo.key} to={todo.to} className={`dash-todo ${todo.tone}`}>
+                <span className="dash-todo-icon"><todo.icon size={15} /></span>
+                <span className="grow">
+                  <strong>{todo.title}</strong>
+                  <span className="tiny muted">{todo.detail}</span>
                 </span>
-              </div>
-              <ProgressBar
-                value={data.today.attendance.total
-                  ? Math.round((data.today.attendance.present / data.today.attendance.total) * 100)
-                  : 0}
-                tone="primary"
-              />
-              <div className="row gap-16 small muted">
-                <span>{data.today.attendance.present} présents</span>
-                <span>{data.today.attendance.late} retards</span>
-                <span>{data.today.attendance.absent} absents</span>
-              </div>
-              <div className="tiny muted">
-                {data.university.library.lateLoans > 0
-                  ? `${data.university.library.lateLoans} ouvrage(s) non rendus à la bibliothèque.`
-                  : 'Aucun retard de bibliothèque.'}
-              </div>
-            </div>
-          </Card>
-        </div>
+                <ArrowRight size={14} />
+              </Link>
+            ))}
+          </div>
+        </Card>
       )}
 
-
+      {/* Enfants (parents) */}
       {isParent && (
         <div className="mt-16">
           <Card>
             <div className="card-head">
-              <h3>Mes enfants</h3>
+              <div>
+                <h3>Mes enfants</h3>
+                <p className="card-sub">Situation scolaire et financière</p>
+              </div>
               <Link to="/app/mes-enfants" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir les fiches</Link>
             </div>
             <div className="card-body stack gap-12">
@@ -342,8 +349,9 @@ export function Dashboard() {
         </div>
       )}
 
+      {/* Finances : recettes et canaux d'encaissement */}
       {!isParent && (
-        <div className="mt-16" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.65fr) minmax(0, 1fr)', gap: 18 }}>
+        <div className="dash-cols mt-16">
           <Card>
             <div className="card-head">
               <div>
@@ -357,7 +365,12 @@ export function Dashboard() {
             </div>
           </Card>
           <Card>
-            <div className="card-head"><h3>Moyens de paiement</h3></div>
+            <div className="card-head">
+              <div>
+                <h3>Moyens de paiement</h3>
+                <p className="card-sub">{formatNumber(kpis?.transactions ?? 0)} opérations enregistrées</p>
+              </div>
+            </div>
             <div className="card-body">
               {isLoading ? (
                 <div className="skeleton" style={{ height: 200 }} />
@@ -371,7 +384,8 @@ export function Dashboard() {
         </div>
       )}
 
-      <div className="mt-16" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)', gap: 18 }}>
+      {/* Suivi opérationnel : activité, échéances, annonces */}
+      <div className="dash-cols mt-16">
         <Card>
           <div className="card-head">
             <div>
@@ -412,13 +426,19 @@ export function Dashboard() {
                 </div>
               );
             })}
+            {!isLoading && !(data?.recentActivity ?? []).length && (
+              <EmptyState icon={FileText} title="Aucune activité" description="Les inscriptions, paiements et publications apparaîtront ici." />
+            )}
           </div>
         </Card>
 
         <div className="stack gap-16">
           <Card>
             <div className="card-head">
-              <h3>Échéances à venir</h3>
+              <div>
+                <h3>Échéances à venir</h3>
+                <p className="card-sub">{isParent ? 'Vos prochains règlements' : 'Les prochains encaissements attendus'}</p>
+              </div>
               <Link to="/app/paiements" className="small strong" style={{ color: 'var(--primary-700)' }}>Paiements</Link>
             </div>
             <div className="card-body" style={{ paddingTop: 10 }}>
@@ -448,7 +468,10 @@ export function Dashboard() {
 
           <Card>
             <div className="card-head">
-              <h3>Annonces</h3>
+              <div>
+                <h3>Annonces</h3>
+                <p className="card-sub">Dernières communications publiées</p>
+              </div>
               <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir</Link>
             </div>
             <div className="card-body" style={{ paddingTop: 10 }}>
@@ -475,8 +498,116 @@ export function Dashboard() {
         </div>
       </div>
 
-      {isAdmin && (
-        <div className="mt-16" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 18 }}>
+      {/* Vie scolaire et campus : présences, séances, université, classes */}
+      {!isParent && data && (
+        <>
+          <div className="dash-facts mt-16">
+            <div className="dash-fact">
+              <span className="dash-fact-icon"><UserCheck size={15} /></span>
+              <div>
+                <div className="dash-fact-value">{data.today.attendance.total ? `${attendanceRate} %` : '—'}</div>
+                <div className="dash-fact-label">Présence du jour</div>
+              </div>
+            </div>
+            <div className="dash-fact">
+              <span className="dash-fact-icon"><Clock size={15} /></span>
+              <div>
+                <div className="dash-fact-value">{data.today.schedule.length}</div>
+                <div className="dash-fact-label">Séances programmées</div>
+              </div>
+            </div>
+            <div className="dash-fact">
+              <span className="dash-fact-icon"><GraduationCap size={15} /></span>
+              <div>
+                <div className="dash-fact-value">{formatNumber(data.university.students)}</div>
+                <div className="dash-fact-label">Étudiants · {data.university.programs} filières</div>
+              </div>
+            </div>
+            <div className="dash-fact">
+              <span className="dash-fact-icon"><Library size={15} /></span>
+              <div>
+                <div className="dash-fact-value">{formatNumber(data.university.library.activeLoans)}</div>
+                <div className="dash-fact-label">Prêts en cours · {data.university.library.lateLoans} en retard</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="dash-cols mt-16">
+            <Card>
+              <div className="card-head">
+                <div>
+                  <h3>Séances de {data.today.day.toLowerCase()}</h3>
+                  <p className="card-sub">Emploi du temps du jour</p>
+                </div>
+                <Link to="/app/emploi-du-temps" className="small strong" style={{ color: 'var(--primary-700)' }}>Planning</Link>
+              </div>
+              <div className="card-body">
+                {data.today.schedule.length === 0 && (
+                  <EmptyState icon={CalendarClock} title="Aucune séance aujourd'hui" description="Le planning reprend au prochain jour ouvré." />
+                )}
+                {data.today.schedule.map((session) => (
+                  <div key={session.id} className="list-row">
+                    <span className="tag" style={{ minWidth: 82, justifyContent: 'center' }}>
+                      <Clock size={11} /> {session.startTime}
+                    </span>
+                    <div className="grow" style={{ minWidth: 0 }}>
+                      <div className="cell-main truncate">{session.title}</div>
+                      <div className="cell-sub">
+                        {session.className ?? session.programName ?? '—'}
+                        {session.room ? ` · ${session.room}` : ''}
+                        {session.teacherName ? ` · ${session.teacherName}` : ''}
+                      </div>
+                    </div>
+                    <Badge tone="neutral">{session.kind}</Badge>
+                  </div>
+                ))}
+              </div>
+            </Card>
+
+            <Card>
+              <div className="card-head">
+                <div>
+                  <h3>Vie scolaire</h3>
+                  <p className="card-sub">Assiduité et suivi de la journée</p>
+                </div>
+                <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>Pointer</Link>
+              </div>
+              <div className="card-body stack gap-12">
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <span className="small muted">Taux de présence du jour</span>
+                  <span className="strong">{data.today.attendance.total ? `${attendanceRate}%` : '—'}</span>
+                </div>
+                <ProgressBar value={attendanceRate} tone="primary" />
+                <div className="row gap-16 small muted">
+                  <span>{data.today.attendance.present} présents</span>
+                  <span>{data.today.attendance.late} retards</span>
+                  <span>{data.today.attendance.absent} absents</span>
+                </div>
+                <div className="dash-divider" />
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <span className="small muted">Ouvrages disponibles</span>
+                  <span className="strong">{formatNumber(data.university.library.available)} / {formatNumber(data.university.library.copies)}</span>
+                </div>
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <span className="small muted">Unités d'enseignement</span>
+                  <span className="strong">{formatNumber(data.university.courseUnits)}</span>
+                </div>
+                <div className="row gap-8 wrap pt-4">
+                  <Link to="/app/facultes"><Button size="sm" variant="secondary" icon={Building2}>Facultés</Button></Link>
+                  <Link to="/app/unites"><Button size="sm" variant="secondary" icon={Layers}>Unités</Button></Link>
+                  {isAdmin && (
+                    <Link to="/app/bibliotheque"><Button size="sm" variant="secondary" icon={Library}>Bibliothèque</Button></Link>
+                  )}
+                </div>
+              </div>
+            </Card>
+          </div>
+        </>
+      )}
+
+      {/* Effectifs : répartition et classes les plus chargées */}
+      {!isParent && (
+        <div className="dash-cols mt-16">
           <Card>
             <div className="card-head">
               <div>
@@ -491,7 +622,10 @@ export function Dashboard() {
           </Card>
           <Card>
             <div className="card-head">
-              <h3>Classes les plus remplies</h3>
+              <div>
+                <h3>Classes les plus remplies</h3>
+                <p className="card-sub">Effectif et encaissements par classe</p>
+              </div>
               <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>Gérer</Link>
             </div>
             <div className="card-body">
@@ -511,147 +645,9 @@ export function Dashboard() {
                   </div>
                 </div>
               ))}
-            </div>
-          </Card>
-        </div>
-      )}
-
-
-      {role !== 'parent' && data && (
-        <div className="mt-16">
-          <Card>
-            <div className="card-head">
-              <div>
-                <h3>Université & vie scolaire</h3>
-                <p className="card-sub">
-                  {data.university.faculties} faculté(s) · {data.university.programs} filière(s) ·{' '}
-                  {data.university.courseUnits} unité(s) d'enseignement
-                </p>
-              </div>
-              <Link to="/app/filieres" className="small strong" style={{ color: 'var(--primary-700)' }}>
-                Gérer
-              </Link>
-            </div>
-            <div className="card-body">
-              <div className="grid grid-4">
-                <StatCard
-                  label="Étudiants"
-                  value={formatNumber(data.university.students)}
-                  icon={GraduationCap}
-                  tone="violet"
-                  foot={<span>{data.university.credits} crédits au catalogue</span>}
-                />
-                <StatCard
-                  label="Ouvrages"
-                  value={formatNumber(data.university.library.books)}
-                  icon={Library}
-                  tone="info"
-                  foot={<span>{data.university.library.available} exemplaires libres</span>}
-                />
-                <StatCard
-                  label="Prêts en cours"
-                  value={formatNumber(data.university.library.activeLoans)}
-                  icon={BookOpen}
-                  tone="amber"
-                  foot={<span>{data.university.library.lateLoans} en retard</span>}
-                />
-                <StatCard
-                  label="Présences du jour"
-                  value={data.today.attendance.total
-                    ? `${data.today.attendance.present}/${data.today.attendance.total}`
-                    : '—'}
-                  icon={UserCheck}
-                  foot={<span>{data.today.day} · {data.today.attendance.absent} absence(s)</span>}
-                />
-              </div>
-              <div className="row gap-8 wrap mt-16">
-                <Link to="/app/facultes"><Button size="sm" variant="secondary" icon={Building2}>Facultés</Button></Link>
-                <Link to="/app/unites"><Button size="sm" variant="secondary" icon={Layers}>Unités d'enseignement</Button></Link>
-                <Link to="/app/emploi-du-temps"><Button size="sm" variant="secondary" icon={CalendarClock}>Emploi du temps</Button></Link>
-                <Link to="/app/presences"><Button size="sm" variant="secondary" icon={UserCheck}>Présences</Button></Link>
-                <Link to="/app/cartes"><Button size="sm" variant="secondary" icon={CreditCard}>Cartes scolaires</Button></Link>
-                {role === 'admin' && (
-                  <Link to="/app/bibliotheque"><Button size="sm" variant="secondary" icon={Library}>Bibliothèque</Button></Link>
-                )}
-              </div>
-            </div>
-          </Card>
-        </div>
-      )}
-
-      {role !== 'parent' && data && (
-        <div className="mt-16 dash-cols">
-          <Card>
-            <div className="card-head">
-              <div>
-                <h3>Séances de {data.today.day.toLowerCase()}</h3>
-                <p className="card-sub">Emploi du temps du jour</p>
-              </div>
-              <Link to="/app/emploi-du-temps" className="small strong" style={{ color: 'var(--primary-700)' }}>Planning</Link>
-            </div>
-            <div className="card-body">
-              {data.today.schedule.length === 0 && (
-                <EmptyState icon={CalendarClock} title="Aucune séance aujourd'hui" description="Le planning reprend au prochain jour ouvré." />
+              {!isLoading && !(data?.topClasses ?? []).length && (
+                <EmptyState icon={School} title="Aucune classe" description="Créez vos classes pour suivre leurs effectifs." />
               )}
-              {data.today.schedule.map((session) => (
-                <div key={session.id} className="list-row">
-                  <span className="tag" style={{ minWidth: 82, justifyContent: 'center' }}>
-                    <Clock size={11} /> {session.startTime}
-                  </span>
-                  <div className="grow" style={{ minWidth: 0 }}>
-                    <div className="cell-main truncate">{session.title}</div>
-                    <div className="cell-sub">
-                      {session.className ?? session.programName ?? '—'}
-                      {session.room ? ` · ${session.room}` : ''}
-                      {session.teacherName ? ` · ${session.teacherName}` : ''}
-                    </div>
-                  </div>
-                  <Badge tone="neutral">{session.kind}</Badge>
-                </div>
-              ))}
-            </div>
-          </Card>
-          <Card>
-            <div className="card-head">
-              <h3>Vie scolaire</h3>
-              <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>Pointer</Link>
-            </div>
-            <div className="card-body stack gap-12">
-              <div className="row" style={{ justifyContent: 'space-between' }}>
-                <span className="small muted">Taux de présence du jour</span>
-                <span className="strong">
-                  {data.today.attendance.total
-                    ? `${Math.round((data.today.attendance.present / data.today.attendance.total) * 100)}%`
-                    : '—'}
-                </span>
-              </div>
-              <ProgressBar
-                value={data.today.attendance.total
-                  ? Math.round((data.today.attendance.present / data.today.attendance.total) * 100)
-                  : 0}
-                tone="primary"
-              />
-              <div className="row gap-16 small muted">
-                <span>{data.today.attendance.present} présents</span>
-                <span>{data.today.attendance.late} retards</span>
-                <span>{data.today.attendance.absent} absents</span>
-              </div>
-              <div className="tiny muted">
-                {data.university.library.lateLoans > 0
-                  ? `${data.university.library.lateLoans} ouvrage(s) non rendus à la bibliothèque.`
-                  : 'Aucun retard de bibliothèque.'}
-              </div>
-            </div>
-          </Card>
-        </div>
-      )}
-
-      {role === 'teacher' && (
-        <div className="mt-16">
-          <Card>
-            <div className="card-head"><h3>Répartition par niveau</h3></div>
-            <div className="card-body">
-              {isLoading ? <div className="skeleton" style={{ height: 210 }} /> : <LevelBars data={data?.studentsByLevel ?? []} />}
             </div>
           </Card>
         </div>
@@ -663,3 +659,5 @@ export function Dashboard() {
     </>
   );
 }
+
+export default Dashboard;

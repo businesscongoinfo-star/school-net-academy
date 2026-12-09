@@ -58,20 +58,6 @@ export function Finance() {
         subtitle="Plans de frais, échéanciers, encaissements partiels, reçus numérotés, caisse et mobile money."
       />
 
-      <div className="row gap-8 wrap mb-16">
-        {TABS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={tab === item.id ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-secondary'}
-            onClick={() => change(item.id)}
-          >
-            <item.icon size={14} />
-            {item.label}
-          </button>
-        ))}
-      </div>
-
       <Tabs
         className="mb-16"
         options={TABS.map((item) => ({ value: item.id, label: item.label }))}
