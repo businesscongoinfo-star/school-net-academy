@@ -7,6 +7,7 @@ import {
   UserPlus, Users, Wallet, Wifi, XCircle, Copy, Check, MailCheck, AlertTriangle, LogIn,
   Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign, Globe2,
   Search, X, Menu, ChevronRight, CalendarDays, Download, LogOut, Settings2, ExternalLink,
+  Power, CalendarPlus, CircleSlash, Undo2,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../lib/auth';
@@ -15,7 +16,7 @@ import {
   Badge, Button, Card, EmptyState, Field, IconButton, Input, Select, StatCard,
   TableSkeleton, Textarea,
 } from '../components/ui';
-import { Modal } from '../components/overlays';
+import { ConfirmDialog, Drawer, Modal } from '../components/overlays';
 import { NotificationsBell } from '../components/notifications-bell';
 import { useToast } from '../components/toast';
 import { ModulesTab } from './platform/ModulesTab';
@@ -696,6 +697,377 @@ function OverviewTab({
   );
 }
 
+/* -------------------- Fiche établissement (tiroir latéral) --------------- */
+
+type TenantDetailPayload = {
+  tenant: PlatformTenant & { paidUntil?: string | null; notes?: string | null };
+  owner: { id: string; name: string; email: string; phone?: string | null; title?: string | null; lastLoginAt?: string | null } | null;
+  users: { id: string; name: string; email: string; role: string }[];
+  counts: { students: number; classes: number; teachers: number };
+  subscriptions: {
+    id: string; reference: string; plan: string; amount: number; currency: string; method: string;
+    status: string; periodStart: string; periodEnd: string; note?: string | null; createdAt: string;
+  }[];
+};
+
+const PAY_METHOD_LABEL: Record<string, string> = {
+  especes: 'Espèces', virement: 'Virement', mobile_money: 'Mobile Money', carte: 'Carte bancaire',
+  offert: 'Offert', manuel: 'Saisie manuelle',
+};
+
+function TenantDrawer({
+  tenantId, canManage, onClose, onChanged, onSubscribe, notify,
+}: {
+  tenantId: string | null;
+  canManage: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+  onSubscribe: (tenant: PlatformTenant) => void;
+  notify: (message: string, kind: 'success' | 'error') => void;
+}) {
+  const queryClient = useQueryClient();
+  const [manualOpen, setManualOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [temporary, setTemporary] = useState<{ email: string; password: string } | null>(null);
+  const [confirm, setConfirm] = useState<'suspend' | 'reset' | null>(null);
+  const [manual, setManual] = useState({ plan: 'pro', months: '1', method: 'especes', amount: '', note: '' });
+  const [form, setForm] = useState({ name: '', email: '', phone: '' });
+
+  const detail = useQuery({
+    queryKey: ['platform', 'tenant', tenantId],
+    queryFn: () => get<TenantDetailPayload>(`/platform/tenants/${tenantId}`),
+    enabled: Boolean(tenantId),
+  });
+
+  const tenant = detail.data?.tenant;
+  const access = tenant?.access;
+  const meta = tenant ? (TENANT_STATUS[tenant.status] ?? { label: tenant.status, tone: 'neutral' as const }) : null;
+
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['platform'] });
+    void detail.refetch();
+    onChanged();
+  };
+
+  const saveTenant = useMutation({
+    mutationFn: (body: Record<string, unknown>) => patch(`/platform/tenants/${tenantId}`, body),
+    onSuccess: (_result, body) => {
+      notify(body.status === 'suspendu' ? 'Accès coupé pour cet établissement.' : 'Établissement mis à jour.', 'success');
+      refresh();
+    },
+    onError: (err) => notify(err instanceof ApiError ? err.message : 'Modification impossible.', 'error'),
+  });
+
+  const activate = useMutation({
+    mutationFn: () => post<{ tenant: PlatformTenant }>(`/platform/tenants/${tenantId}/activate-manual`, {
+      plan: manual.plan,
+      months: Number(manual.months) || 1,
+      method: manual.method,
+      amount: manual.amount ? Number(manual.amount) : null,
+      note: manual.note || null,
+    }),
+    onSuccess: () => {
+      notify('Abonnement activé. La direction a été prévenue.', 'success');
+      setManualOpen(false);
+      refresh();
+    },
+    onError: (err) => notify(err instanceof ApiError ? err.message : 'Activation impossible.', 'error'),
+  });
+
+  const remind = useMutation({
+    mutationFn: () => post<{ message?: string }>(`/platform/tenants/${tenantId}/remind`),
+    onSuccess: (result) => notify(result?.message ?? 'Relance envoyée.', 'success'),
+    onError: (err) => notify(err instanceof ApiError ? err.message : 'Relance impossible.', 'error'),
+  });
+
+  const resetAccess = useMutation({
+    mutationFn: () => post<{ email: string; temporaryPassword: string }>(`/platform/tenants/${tenantId}/owner/access`),
+    onSuccess: (result) => {
+      setTemporary({ email: result.email, password: result.temporaryPassword });
+      refresh();
+    },
+    onError: (err) => notify(err instanceof ApiError ? err.message : 'Réinitialisation impossible.', 'error'),
+  });
+
+  const openEdit = () => {
+    if (!tenant) return;
+    setForm({ name: tenant.name, email: tenant.email ?? '', phone: tenant.phone ?? '' });
+    setEditOpen(true);
+  };
+
+  return (
+    <>
+      <Drawer open={Boolean(tenantId)} onClose={onClose} label="Fiche établissement">
+        <div className="drawer-head">
+          <div className="grow">
+            <div className="tiny muted">Établissement</div>
+            <h2>{tenant?.name ?? 'Chargement…'}</h2>
+            <div className="row gap-8 wrap mt-4">
+              {meta && <Badge tone={meta.tone} dot>{meta.label}</Badge>}
+              {tenant?.plan && <Badge tone="neutral">{tenant.plan}</Badge>}
+              <span className="tiny muted">{tenant?.country} · {tenant?.currency}</span>
+            </div>
+          </div>
+          <IconButton icon={X} label="Fermer" onClick={onClose} />
+        </div>
+
+        {detail.isLoading || !tenant ? (
+          <div className="drawer-body"><TableSkeleton rows={6} cols={2} /></div>
+        ) : (
+          <div className="drawer-body stack gap-16">
+            <div className="grid grid-3">
+              <div className="plat-fact"><span>Élèves</span><strong>{formatNumber(detail.data?.counts.students ?? 0)}</strong></div>
+              <div className="plat-fact"><span>Classes</span><strong>{formatNumber(detail.data?.counts.classes ?? 0)}</strong></div>
+              <div className="plat-fact"><span>Enseignants</span><strong>{formatNumber(detail.data?.counts.teachers ?? 0)}</strong></div>
+            </div>
+
+            <div className="plat-kv">
+              <div><span>Accès</span><strong>{access?.blocked ? 'Coupé' : 'Ouvert'}</strong></div>
+              <div>
+                <span>{tenant.status === 'essai' ? 'Essai' : 'Période payée'}</span>
+                <strong>
+                  {tenant.status === 'essai'
+                    ? (tenant.trialEndsAt ? `jusqu’au ${formatDate(tenant.trialEndsAt)}` : '—')
+                    : (tenant.paidUntil ? `jusqu’au ${formatDate(tenant.paidUntil)}` : 'sans échéance')}
+                </strong>
+              </div>
+              <div><span>Sièges</span><strong>{tenant.seats ?? '—'}</strong></div>
+              <div><span>Créé le</span><strong>{formatDate(tenant.createdAt)}</strong></div>
+            </div>
+
+            <div>
+              <div className="plat-drawer-title">Actions</div>
+              <div className="plat-actions-grid">
+                <Button
+                  variant="secondary"
+                  icon={LogIn}
+                  onClick={async () => {
+                    try {
+                      const { url } = await post<{ url: string }>(`/platform/tenants/${tenant.id}/impersonate`);
+                      window.location.assign(url);
+                    } catch (err) {
+                      notify(err instanceof ApiError ? err.message : 'Accès impossible.', 'error');
+                    }
+                  }}
+                >
+                  Ouvrir l’espace
+                </Button>
+                <Button variant="secondary" icon={CreditCard} onClick={() => onSubscribe(tenant)} disabled={!canManage}>
+                  Encaisser un abonnement
+                </Button>
+                <Button variant="primary" icon={CalendarPlus} onClick={() => setManualOpen(true)} disabled={!canManage}>
+                  Abonnement manuel
+                </Button>
+                <Button variant="secondary" icon={Send} loading={remind.isPending} onClick={() => remind.mutate()} disabled={!canManage}>
+                  Relancer
+                </Button>
+                <Button variant="secondary" icon={KeyRound} onClick={() => setConfirm('reset')} disabled={!canManage}>
+                  Réinitialiser l’accès
+                </Button>
+                {tenant.status === 'suspendu' ? (
+                  <Button variant="soft" icon={Undo2} loading={saveTenant.isPending} onClick={() => saveTenant.mutate({ status: 'actif' })} disabled={!canManage}>
+                    Réactiver l’accès
+                  </Button>
+                ) : (
+                  <Button variant="secondary" icon={CircleSlash} onClick={() => setConfirm('suspend')} disabled={!canManage}>
+                    Couper l’accès
+                  </Button>
+                )}
+                <Button variant="ghost" icon={Pencil} onClick={openEdit} disabled={!canManage}>
+                  Modifier les informations
+                </Button>
+              </div>
+            </div>
+
+            {temporary && (
+              <div className="callout success">
+                <KeyRound size={16} />
+                <div className="grow">
+                  <strong>Accès réinitialisé — {temporary.email}</strong>
+                  <p className="small">
+                    Mot de passe provisoire : <code className="mono-strong">{temporary.password}</code>
+                    <br />Transmettez-le à la direction ; il est à changer dès la première connexion.
+                  </p>
+                </div>
+                <Button size="sm" variant="secondary" icon={Copy} onClick={() => { void navigator.clipboard?.writeText(temporary.password); notify('Mot de passe copié.', 'success'); }}>
+                  Copier
+                </Button>
+              </div>
+            )}
+
+            <div>
+              <div className="plat-drawer-title">Responsable</div>
+              {detail.data?.owner ? (
+                <div className="plat-kv">
+                  <div><span>Nom</span><strong>{detail.data.owner.name}</strong></div>
+                  <div><span>E-mail</span><strong>{detail.data.owner.email}</strong></div>
+                  <div><span>Téléphone</span><strong>{detail.data.owner.phone ?? tenant.phone ?? '—'}</strong></div>
+                  <div><span>Dernière connexion</span><strong>{detail.data.owner.lastLoginAt ? relativeTime(detail.data.owner.lastLoginAt) : 'jamais'}</strong></div>
+                </div>
+              ) : <p className="small muted">Aucun compte de direction rattaché.</p>}
+            </div>
+
+            <div>
+              <div className="plat-drawer-title">Équipe ({detail.data?.users.length ?? 0})</div>
+              <div className="plat-users">
+                {(detail.data?.users ?? []).slice(0, 8).map((user) => (
+                  <div key={user.id} className="plat-user-row">
+                    <span className="plat-user-avatar">{initialsOf(user.name)}</span>
+                    <div className="grow">
+                      <strong>{user.name}</strong>
+                      <span className="tiny muted">{user.email}</span>
+                    </div>
+                    <Badge tone="neutral">{user.role}</Badge>
+                  </div>
+                ))}
+                {!detail.data?.users.length && <p className="small muted">Aucun utilisateur.</p>}
+              </div>
+            </div>
+
+            <div>
+              <div className="plat-drawer-title">Historique d’abonnement</div>
+              {!detail.data?.subscriptions.length ? (
+                <p className="small muted">Aucun abonnement enregistré — l’établissement est en essai ou n’a jamais payé.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead><tr><th>Référence</th><th>Offre</th><th>Montant</th><th>Moyen</th><th>Période</th></tr></thead>
+                    <tbody>
+                      {detail.data.subscriptions.map((subscription) => (
+                        <tr key={subscription.id}>
+                          <td className="small strong nowrap">{subscription.reference}</td>
+                          <td className="small">{subscription.plan}</td>
+                          <td className="small nowrap">{formatCurrency(subscription.amount, subscription.currency)}</td>
+                          <td className="small">{PAY_METHOD_LABEL[subscription.method] ?? subscription.method}</td>
+                          <td className="small nowrap">{formatDate(subscription.periodStart)} → {formatDate(subscription.periodEnd)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </Drawer>
+
+      <ConfirmDialog
+        open={confirm === 'suspend'}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => { saveTenant.mutate({ status: 'suspendu' }); setConfirm(null); }}
+        loading={saveTenant.isPending}
+        title="Couper l’accès de cet établissement ?"
+        description="Tous ses utilisateurs — direction, enseignants, parents — perdent immédiatement l’accès à l’espace. Les données sont conservées et l’accès peut être rendu à tout moment."
+        confirmLabel="Couper l’accès"
+      />
+
+      <ConfirmDialog
+        open={confirm === 'reset'}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => { resetAccess.mutate(); setConfirm(null); }}
+        loading={resetAccess.isPending}
+        title="Réinitialiser l’accès du responsable ?"
+        description={`Un mot de passe provisoire sera généré pour ${detail.data?.owner?.email ?? 'le compte de direction'} et l’ancien cessera de fonctionner. Communiquez-le à la direction.`}
+        confirmLabel="Générer un mot de passe"
+        danger={false}
+      />
+
+      <Modal
+        open={manualOpen}
+        onClose={() => setManualOpen(false)}
+        title="Abonnement manuel"
+        description={tenant ? `${tenant.name} · devise ${tenant.currency}` : undefined}
+        footer={(
+          <>
+            <Button variant="ghost" onClick={() => setManualOpen(false)}>Annuler</Button>
+            <Button variant="primary" icon={CalendarPlus} loading={activate.isPending} onClick={() => activate.mutate()}>
+              Activer pour {manual.months} mois
+            </Button>
+          </>
+        )}
+      >
+        <div className="stack gap-14">
+          <div className="grid grid-2">
+            <Field label="Offre">
+              <Select value={manual.plan} onChange={(event) => setManual({ ...manual, plan: event.target.value })}>
+                <option value="essentiel">Essentiel</option>
+                <option value="pro">Pro</option>
+                <option value="universite">Université</option>
+              </Select>
+            </Field>
+            <Field label="Durée (mois)" hint="S’ajoute à la période en cours si elle n’est pas terminée.">
+              <Select value={manual.months} onChange={(event) => setManual({ ...manual, months: event.target.value })}>
+                {['1', '2', '3', '6', '12'].map((month) => <option key={month} value={month}>{month} mois</option>)}
+              </Select>
+            </Field>
+            <Field label="Moyen" hint="« Offert » enregistre un montant nul (geste commercial).">
+              <Select value={manual.method} onChange={(event) => setManual({ ...manual, method: event.target.value })}>
+                <option value="especes">Espèces</option>
+                <option value="virement">Virement</option>
+                <option value="mobile_money">Mobile Money</option>
+                <option value="carte">Carte bancaire</option>
+                <option value="offert">Offert</option>
+              </Select>
+            </Field>
+            <Field label="Montant encaissé" hint="Laissez vide pour appliquer le tarif du catalogue.">
+              <Input
+                inputMode="numeric"
+                placeholder="Automatique"
+                value={manual.amount}
+                disabled={manual.method === 'offert'}
+                onChange={(event) => setManual({ ...manual, amount: event.target.value.replace(/[^\d]/g, '') })}
+              />
+            </Field>
+          </div>
+          <Field label="Note interne (facultatif)">
+            <Input value={manual.note} onChange={(event) => setManual({ ...manual, note: event.target.value })} placeholder="Ex. : paiement reçu au bureau, reçu n°123" />
+          </Field>
+          <div className="callout">
+            <CalendarPlus size={16} />
+            <div>
+              <strong>L’accès s’ouvre immédiatement</strong>
+              <p className="small">La direction reçoit un e-mail et une notification avec la date de fin de période.</p>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        title="Informations de l’établissement"
+        footer={(
+          <>
+            <Button variant="ghost" onClick={() => setEditOpen(false)}>Annuler</Button>
+            <Button
+              variant="primary"
+              icon={Save}
+              loading={saveTenant.isPending}
+              onClick={() => { saveTenant.mutate({ name: form.name, email: form.email || null, phone: form.phone || null }); setEditOpen(false); }}
+            >
+              Enregistrer
+            </Button>
+          </>
+        )}
+      >
+        <div className="stack gap-12">
+          <Field label="Nom de l’établissement">
+            <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+          </Field>
+          <div className="grid grid-2">
+            <Field label="E-mail de contact">
+              <Input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} />
+            </Field>
+            <Field label="Téléphone">
+              <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
+            </Field>
+          </div>
+        </div>
+      </Modal>
+    </>
+  );
+}
+
 /* ------------------------------ Établissements ---------------------------- */
 
 function TenantsTab({ canManage, onChanged }: { canManage: boolean; onChanged: () => void }) {
@@ -704,6 +1076,7 @@ function TenantsTab({ canManage, onChanged }: { canManage: boolean; onChanged: (
   const [status, setStatus] = useState('');
   const [target, setTarget] = useState<TenantSummary | null>(null);
   const [creating, setCreating] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'tenants', search, status],
@@ -822,7 +1195,9 @@ function TenantsTab({ canManage, onChanged }: { canManage: boolean; onChanged: (
                   return (
                     <tr key={tenant.id}>
                       <td>
-                        <div className="strong">{tenant.name}</div>
+                        <button type="button" className="cell-link" onClick={() => setDetailId(tenant.id)}>
+                          {tenant.name}
+                        </button>
                         <div className="tiny muted">{tenant.owner?.email ?? tenant.email}</div>
                       </td>
                       <td>
@@ -858,18 +1233,9 @@ function TenantsTab({ canManage, onChanged }: { canManage: boolean; onChanged: (
                           <Button size="sm" variant="ghost" icon={Send} loading={remind.isPending && remind.variables?.id === tenant.id} onClick={() => remind.mutate(tenant)}>
                             Relancer
                           </Button>
-                          <Button size="sm" variant="soft" icon={CreditCard} onClick={() => setTarget(tenant)} disabled={!canManage}>
-                            Abonner
+                          <Button size="sm" variant="soft" icon={Settings2} onClick={() => setDetailId(tenant.id)}>
+                            Gérer
                           </Button>
-                          {tenant.status === 'suspendu' ? (
-                            <Button size="sm" variant="secondary" icon={RefreshCw} disabled={!canManage} onClick={() => update.mutate({ id: tenant.id, body: { status: 'actif' } })}>
-                              Réactiver
-                            </Button>
-                          ) : (
-                            <Button size="sm" variant="secondary" icon={XCircle} disabled={!canManage} onClick={() => update.mutate({ id: tenant.id, body: { status: 'suspendu' } })}>
-                              Suspendre
-                            </Button>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -888,6 +1254,15 @@ function TenantsTab({ canManage, onChanged }: { canManage: boolean; onChanged: (
         onDone={() => { onChanged(); }}
         notify={(message, kind) => (kind === 'error' ? toastError(message) : success(message))}
       />
+      <TenantDrawer
+        tenantId={detailId}
+        canManage={canManage}
+        onClose={() => setDetailId(null)}
+        onChanged={() => { onChanged(); }}
+        onSubscribe={(tenant) => setTarget(tenant)}
+        notify={(message, kind) => (kind === 'error' ? toastError(message) : success(message))}
+      />
+
     </div>
   );
 }

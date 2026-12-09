@@ -154,7 +154,7 @@ export function Login() {
               onSubmit={(event) => { event.preventDefault(); submitCode(); }}
             >
               {error && (
-                <div style={{ background: 'var(--danger-soft)', color: '#a52f23', padding: '10px 12px', borderRadius: 10, fontSize: 12.5, border: '1px solid #f6d5d1' }}>
+                <div className="form-alert">
                   {error}
                 </div>
               )}
@@ -210,7 +210,7 @@ export function Login() {
             }}
           >
             {error && (
-              <div style={{ background: 'var(--danger-soft)', color: '#a52f23', padding: '10px 12px', borderRadius: 10, fontSize: 12.5, border: '1px solid #f6d5d1' }}>
+              <div className="form-alert">
                 {error}
               </div>
             )}
@@ -251,8 +251,7 @@ export function Login() {
                 </button>
               </div>
             </Field>
-            <div className="row gap-8" style={{ justifyContent: 'space-between' }}>
-              <label className="checkbox"><input type="checkbox" defaultChecked /> <span>Rester connecté</span></label>
+            <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
               <Link to="/mot-de-passe-oublie" className="link-btn">Mot de passe oublié ?</Link>
             </div>
             <Button type="submit" variant="primary" size="lg" block loading={pending === 'form'}>
@@ -290,9 +289,19 @@ export function Login() {
           </div>
           </>)}
 
-          <p className="tiny muted" style={{ marginTop: 22, lineHeight: 1.6 }}>
-            En vous connectant, vous acceptez les conditions d'utilisation et la politique de
-            confidentialité de School Net Academy.
+          <div className="auth-signup-cta">
+            <div className="grow">
+              <strong>Votre établissement n'a pas encore d'espace ?</strong>
+              <span>Créez-le en 3 minutes — 7 jours d'essai gratuit, sans carte bancaire.</span>
+            </div>
+            <Link to="/inscription" className="btn btn-secondary">
+              Créer mon établissement <ArrowRight size={15} />
+            </Link>
+          </div>
+
+          <p className="tiny muted" style={{ marginTop: 18, lineHeight: 1.6 }}>
+            En vous connectant, vous acceptez les <Link className="link-inline" to="/conditions">conditions d'utilisation</Link> et la{' '}
+            <Link className="link-inline" to="/confidentialite">politique de confidentialité</Link> de School Net Academy.
           </p>
         </div>
       </div>
