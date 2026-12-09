@@ -1,22 +1,28 @@
 import { Router } from 'express';
 import { all, get } from '../db.js';
-import { asyncHandler, parentScope, termNow } from '../helpers.js';
+import { asyncHandler, parentScope, termNow, schoolScope } from '../helpers.js';
 
 const router = Router();
 
 router.get('/', asyncHandler(async (req, res) => {
   const user = req.user;
   const scope = parentScope(user);
+  const school = schoolScope(user);
+  const sq = (alias) => schoolScope(user, alias);
 
   const classes = all(
     `SELECT c.id, c.name, c.level, c.capacity, c.tuition_fee AS tuitionFee,
             (SELECT COUNT(*) FROM students s WHERE s.class_id = c.id AND s.status = 'actif') AS studentCount
-       FROM classes c ORDER BY c.name COLLATE NOCASE`,
+       FROM classes c WHERE ${sq('c').sql}
+      ORDER BY c.name COLLATE NOCASE`,
+    ...sq('c').params,
   );
 
   const teachers = user.role === 'parent' ? [] : all(
     `SELECT id, first_name || ' ' || last_name AS name, subject, status
-       FROM teachers WHERE status = 'actif' ORDER BY last_name COLLATE NOCASE`,
+       FROM teachers t WHERE t.status = 'actif' AND ${sq('t').sql}
+      ORDER BY t.last_name COLLATE NOCASE`,
+    ...sq('t').params,
   );
 
   const students = all(
@@ -27,23 +33,27 @@ router.get('/', asyncHandler(async (req, res) => {
        FROM students s
        LEFT JOIN classes c ON c.id = s.class_id
        LEFT JOIN programs p ON p.id = s.program_id
-      WHERE ${scope.sql}
+      WHERE ${scope.sql} AND ${school.sql}
       ORDER BY s.last_name COLLATE NOCASE`,
-    ...scope.params,
+    ...scope.params, ...school.params,
   );
 
   const faculties = user.role === 'parent' ? [] : all(
-    'SELECT id, name, code FROM faculties ORDER BY name COLLATE NOCASE',
+    `SELECT id, name, code FROM faculties f WHERE ${sq('f').sql} ORDER BY f.name COLLATE NOCASE`,
+    ...sq('f').params,
   );
   const programs = user.role === 'parent' ? [] : all(
     `SELECT p.id, p.name, p.code, p.degree, p.faculty_id AS facultyId, p.tuition_fee AS tuitionFee,
             p.total_credits AS totalCredits, f.name AS facultyName,
             (SELECT COUNT(*) FROM students s WHERE s.program_id = p.id AND s.status = 'actif') AS studentCount
        FROM programs p LEFT JOIN faculties f ON f.id = p.faculty_id
+      WHERE ${sq('p').sql}
       ORDER BY p.name COLLATE NOCASE`,
+    ...sq('p').params,
   );
 
-  const subjects = all('SELECT DISTINCT subject FROM teachers ORDER BY subject').map((r) => r.subject);
+  const subjects = all(`SELECT DISTINCT t.subject FROM teachers t WHERE ${sq('t').sql} ORDER BY t.subject`,
+    ...sq('t').params).map((r) => r.subject);
 
   res.json({
     classes,

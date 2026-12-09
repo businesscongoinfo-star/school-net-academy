@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { all, get } from '../db.js';
-import { asyncHandler, forbidden } from '../helpers.js';
+import { asyncHandler, forbidden, schoolScope } from '../helpers.js';
 
 /**
  * Portabilité des données : export CSV des élèves et sauvegarde complète JSON.
@@ -52,7 +52,9 @@ router.get('/students.csv', asyncHandler(async (req, res) => {
        FROM students s
        LEFT JOIN classes c ON c.id = s.class_id
        LEFT JOIN programs p ON p.id = s.program_id
+      WHERE ${schoolScope(req.user).sql}
       ORDER BY s.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE`,
+    ...schoolScope(req.user).params,
   );
 
   const header = ['Matricule', 'Nom', 'Prénom', 'Sexe', 'Naissance', 'Classe', 'Tuteur',
@@ -74,10 +76,27 @@ router.get('/students.csv', asyncHandler(async (req, res) => {
 
 router.get('/backup.json', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
+  // La sauvegarde est strictement limitée à l'établissement de l'utilisateur :
+  // aucune ligne d'une autre école ne doit sortir du périmètre.
+  const school = schoolScope(req.user);
+  const TABLES_SCOPED = new Set([
+    'students', 'classes', 'payments', 'grades', 'attendance', 'courses', 'announcements',
+    'faculties', 'programs', 'course_units', 'schedules', 'books', 'loans', 'teachers', 'admissions',
+  ]);
   const tables = {};
   for (const [table, label] of TABLES) {
     try {
-      tables[table] = { label, rows: all(`SELECT * FROM ${table}`) };
+      if (TABLES_SCOPED.has(table)) {
+        tables[table] = {
+          label,
+          rows: all(`SELECT t0.* FROM ${table} t0 WHERE ${schoolScope(req.user, 't0').sql}`,
+            ...schoolScope(req.user, 't0').params),
+        };
+      } else if (table === 'users') {
+        tables[table] = { label, rows: all('SELECT * FROM users WHERE tenant_id = ?', req.user.tenantId ?? '') };
+      } else {
+        tables[table] = { label, rows: [] };
+      }
     } catch {
       tables[table] = { label, rows: [] };
     }

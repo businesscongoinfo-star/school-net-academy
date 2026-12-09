@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { all, get } from '../db.js';
-import { asyncHandler, parentScope, recentActivity, termNow } from '../helpers.js';
+import { asyncHandler, parentScope, recentActivity, termNow, schoolScope } from '../helpers.js';
 
 const router = Router();
 
@@ -9,8 +9,11 @@ const MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'aoû
 router.get('/', asyncHandler(async (req, res) => {
   const user = req.user;
   const scope = parentScope(user);
-  const studentFilter = user.role === 'parent' ? `AND ${scope.sql}` : '';
-  const studentParams = user.role === 'parent' ? scope.params : [];
+  const school = schoolScope(user);
+  // Périmètre cumulé : enfants du parent (le cas échéant) + école de l'utilisateur.
+  const studentScope = { sql: `${scope.sql} AND ${school.sql}`, params: [...scope.params, ...school.params] };
+  const studentFilter = `AND ${school.sql}`;
+  const studentParams = [...school.params];
 
   const students = get(
     `SELECT COUNT(*) AS total,
@@ -57,9 +60,9 @@ router.get('/', asyncHandler(async (req, res) => {
     `SELECT substr(p.paid_at, 1, 7) AS month,
             COALESCE(SUM(p.amount), 0) AS total
        FROM payments p JOIN students s ON s.id = p.student_id
-      WHERE p.status = 'paye' AND p.paid_at IS NOT NULL AND ${scope.sql}
+      WHERE p.status = 'paye' AND p.paid_at IS NOT NULL AND ${studentScope.sql}
       GROUP BY month ORDER BY month`,
-    ...scope.params,
+    ...studentScope.params,
   ).slice(-6);
 
   const revenueSeries = revenueByMonth.map((row) => {
@@ -79,13 +82,14 @@ router.get('/', asyncHandler(async (req, res) => {
   const paymentMethods = all(
     `SELECT p.method, COALESCE(SUM(p.amount), 0) AS total, COUNT(*) AS count
        FROM payments p JOIN students s ON s.id = p.student_id
-      WHERE p.status = 'paye' AND ${scope.sql}
+      WHERE p.status = 'paye' AND ${studentScope.sql}
       GROUP BY p.method ORDER BY total DESC`,
-    ...scope.params,
+    ...studentScope.params,
   );
 
   const admissionStats = user.role === 'admin'
-    ? all(`SELECT status, COUNT(*) AS total FROM admissions GROUP BY status`)
+    ? all(`SELECT a.status, COUNT(*) AS total FROM admissions a WHERE ${schoolScope(user, 'a').sql} GROUP BY a.status`,
+      ...schoolScope(user, 'a').params)
     : [];
   const admissions = admissionStats.reduce((acc, row) => {
     acc[row.status] = row.total;
@@ -93,17 +97,20 @@ router.get('/', asyncHandler(async (req, res) => {
   }, {});
 
   const teachers = user.role === 'admin'
-    ? get("SELECT COUNT(*) AS c FROM teachers WHERE status = 'actif'").c
+    ? get(`SELECT COUNT(*) AS c FROM teachers t WHERE t.status = 'actif' AND ${schoolScope(user, 't').sql}`,
+      ...schoolScope(user, 't').params).c
     : 0;
-  const classes = get('SELECT COUNT(*) AS c FROM classes').c;
-  const courses = get("SELECT COUNT(*) AS c FROM courses WHERE status = 'publie'").c;
+  const classes = get(`SELECT COUNT(*) AS c FROM classes c WHERE ${schoolScope(user, 'c').sql}`,
+    ...schoolScope(user, 'c').params).c;
+  const courses = get(`SELECT COUNT(*) AS c FROM courses c WHERE c.status = 'publie' AND ${schoolScope(user, 'c').sql}`,
+    ...schoolScope(user, 'c').params).c;
 
   const term = termNow();
   const average = get(
     `SELECT ROUND(SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0), 2) AS avg
        FROM grades g JOIN students s ON s.id = g.student_id
-      WHERE g.term = ? AND ${scope.sql}`,
-    term, ...scope.params,
+      WHERE g.term = ? AND ${studentScope.sql}`,
+    term, ...studentScope.params,
   )?.avg ?? null;
 
   const upcomingDues = all(
@@ -112,9 +119,9 @@ router.get('/', asyncHandler(async (req, res) => {
             c.name AS className
        FROM payments p JOIN students s ON s.id = p.student_id
        LEFT JOIN classes c ON c.id = s.class_id
-      WHERE p.status IN ('en_attente', 'retard') AND ${scope.sql}
+      WHERE p.status IN ('en_attente', 'retard') AND ${studentScope.sql}
       ORDER BY p.due_date ASC LIMIT 6`,
-    ...scope.params,
+    ...studentScope.params,
   );
 
   const topClasses = user.role === 'parent' ? [] : all(
@@ -124,22 +131,35 @@ router.get('/', asyncHandler(async (req, res) => {
                         JOIN students s2 ON s2.id = p.student_id
                        WHERE s2.class_id = c.id AND p.status = 'paye'), 0) AS collected
        FROM classes c LEFT JOIN students s ON s.class_id = c.id AND s.status = 'actif'
+      WHERE ${schoolScope(user, 'c').sql}
       GROUP BY c.id ORDER BY studentCount DESC LIMIT 5`,
+    ...schoolScope(user, 'c').params,
   );
 
   /* ----- Volet universitaire ----- */
-  const facultyCount = get('SELECT COUNT(*) AS c FROM faculties').c;
-  const programCount = get('SELECT COUNT(*) AS c FROM programs').c;
-  const unitStats = get('SELECT COUNT(*) AS total, COALESCE(SUM(credits), 0) AS credits FROM course_units');
+  const facultyCount = get(`SELECT COUNT(*) AS c FROM faculties f WHERE ${schoolScope(user, 'f').sql}`,
+    ...schoolScope(user, 'f').params).c;
+  const programCount = get(`SELECT COUNT(*) AS c FROM programs p WHERE ${schoolScope(user, 'p').sql}`,
+    ...schoolScope(user, 'p').params).c;
+  const unitStats = get(
+    `SELECT COUNT(*) AS total, COALESCE(SUM(u.credits), 0) AS credits FROM course_units u WHERE ${schoolScope(user, 'u').sql}`,
+    ...schoolScope(user, 'u').params,
+  );
   const universityStudents = get(
-    "SELECT COUNT(*) AS c FROM students WHERE student_type = 'etudiant' AND status = 'actif'",
+    `SELECT COUNT(*) AS c FROM students s WHERE s.student_type = 'etudiant' AND s.status = 'actif' AND ${school.sql}`,
+    ...school.params,
   ).c;
   const library = {
-    books: get('SELECT COUNT(*) AS c FROM books').c,
-    copies: get('SELECT COALESCE(SUM(copies_total), 0) AS c FROM books').c,
-    available: get('SELECT COALESCE(SUM(copies_available), 0) AS c FROM books').c,
-    activeLoans: get("SELECT COUNT(*) AS c FROM loans WHERE status <> 'rendu'").c,
-    lateLoans: get("SELECT COUNT(*) AS c FROM loans WHERE status = 'retard'").c,
+    books: get(`SELECT COUNT(*) AS c FROM books b WHERE ${schoolScope(user, 'b').sql}`,
+      ...schoolScope(user, 'b').params).c,
+    copies: get(`SELECT COALESCE(SUM(b.copies_total), 0) AS c FROM books b WHERE ${schoolScope(user, 'b').sql}`,
+      ...schoolScope(user, 'b').params).c,
+    available: get(`SELECT COALESCE(SUM(b.copies_available), 0) AS c FROM books b WHERE ${schoolScope(user, 'b').sql}`,
+      ...schoolScope(user, 'b').params).c,
+    activeLoans: get(`SELECT COUNT(*) AS c FROM loans l WHERE l.status <> 'rendu' AND ${schoolScope(user, 'l').sql}`,
+      ...schoolScope(user, 'l').params).c,
+    lateLoans: get(`SELECT COUNT(*) AS c FROM loans l WHERE l.status = 'retard' AND ${schoolScope(user, 'l').sql}`,
+      ...schoolScope(user, 'l').params).c,
   };
 
   const DAY_NAMES = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
@@ -152,17 +172,18 @@ router.get('/', asyncHandler(async (req, res) => {
        LEFT JOIN classes c ON c.id = s.class_id
        LEFT JOIN programs p ON p.id = s.program_id
        LEFT JOIN teachers t ON t.id = s.teacher_id
-      WHERE s.day = ? ORDER BY s.start_time LIMIT 6`,
-    todayName,
+      WHERE s.day = ? AND ${schoolScope(user, 's').sql} ORDER BY s.start_time LIMIT 6`,
+    todayName, ...schoolScope(user, 's').params,
   );
 
   const attendanceToday = get(
     `SELECT COUNT(*) AS total,
-            SUM(CASE WHEN status = 'present' THEN 1 ELSE 0 END) AS present,
-            SUM(CASE WHEN status = 'absent' THEN 1 ELSE 0 END) AS absent,
-            SUM(CASE WHEN status = 'retard' THEN 1 ELSE 0 END) AS late
-       FROM attendance WHERE date = ?`,
-    new Date().toISOString().slice(0, 10),
+            SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present,
+            SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END) AS absent,
+            SUM(CASE WHEN a.status = 'retard' THEN 1 ELSE 0 END) AS late
+       FROM attendance a JOIN students s ON s.id = a.student_id
+      WHERE a.date = ? AND ${school.sql}`,
+    new Date().toISOString().slice(0, 10), ...school.params,
   );
 
   const audience = user.role === 'parent' ? 'parents' : user.role === 'teacher' ? 'enseignants' : null;
@@ -170,15 +191,16 @@ router.get('/', asyncHandler(async (req, res) => {
     ? all(
       `SELECT a.id, a.title, a.body, a.audience, a.published_at AS publishedAt, u.name AS authorName
          FROM announcements a LEFT JOIN users u ON u.id = a.author_id
-        WHERE a.status = 'publie'
+        WHERE a.status = 'publie' AND ${schoolScope(user, 'a').sql}
         ORDER BY a.published_at DESC LIMIT 3`,
+      ...schoolScope(user, 'a').params,
     )
     : all(
       `SELECT a.id, a.title, a.body, a.audience, a.published_at AS publishedAt, u.name AS authorName
          FROM announcements a LEFT JOIN users u ON u.id = a.author_id
-        WHERE a.status = 'publie' AND a.audience IN ('tous', ?)
+        WHERE a.status = 'publie' AND a.audience IN ('tous', ?) AND ${schoolScope(user, 'a').sql}
         ORDER BY a.published_at DESC LIMIT 3`,
-      audience,
+      audience, ...schoolScope(user, 'a').params,
     );
 
   const growth = collectedPrev30d > 0

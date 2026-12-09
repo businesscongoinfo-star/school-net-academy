@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { all, get } from '../db.js';
-import { asyncHandler, parentScope, termNow } from '../helpers.js';
+import { asyncHandler, parentScope, termNow, schoolScope } from '../helpers.js';
 
 /**
  * Analytique avancée : indicateurs de pilotage, séries mensuelles, performance
@@ -73,6 +73,8 @@ function riskScore(row) {
 
 router.get('/overview', asyncHandler(async (req, res) => {
   const scope = parentScope(req.user);
+  const school = schoolScope(req.user);
+  const sc = { sql: `${scope.sql} AND ${school.sql}`, params: [...scope.params, ...school.params] };
   const term = typeof req.query.term === 'string' && req.query.term ? req.query.term : termNow();
   const since90 = isoDay(90);
   const since30 = isoDay(30);
@@ -81,16 +83,16 @@ router.get('/overview', asyncHandler(async (req, res) => {
     `SELECT COUNT(*) AS total,
             COALESCE(SUM(CASE WHEN s.status = 'actif' THEN 1 ELSE 0 END), 0) AS actifs,
             COALESCE(SUM(CASE WHEN s.enrolled_at >= ? THEN 1 ELSE 0 END), 0) AS nouveaux
-       FROM students s WHERE ${scope.sql}`,
-    since30, ...scope.params,
+       FROM students s WHERE ${sc.sql}`,
+    since30, ...sc.params,
   );
 
   const attendance = all(
     `SELECT a.status, COUNT(*) AS count
        FROM attendance a JOIN students s ON s.id = a.student_id
-      WHERE a.date >= ? AND ${scope.sql}
+      WHERE a.date >= ? AND ${sc.sql}
       GROUP BY a.status`,
-    since90, ...scope.params,
+    since90, ...sc.params,
   );
   const attendanceTotal = attendance.reduce((sum, row) => sum + row.count, 0);
   const presentTotal = attendance.reduce((sum, row) => sum + (PRESENT.has(row.status) ? row.count : 0), 0);
@@ -102,8 +104,8 @@ router.get('/overview', asyncHandler(async (req, res) => {
             COALESCE(SUM(CASE WHEN p.status = 'retard' THEN p.amount ELSE 0 END), 0) AS retard,
             COUNT(*) AS transactions
        FROM payments p JOIN students s ON s.id = p.student_id
-      WHERE ${scope.sql}`,
-    ...scope.params,
+      WHERE ${sc.sql}`,
+    ...sc.params,
   );
 
   // Le total facturé est la somme de ce qui est encaissé et de ce qui reste dû
@@ -120,8 +122,8 @@ router.get('/overview', asyncHandler(async (req, res) => {
             COUNT(DISTINCT g.student_id) AS eleves,
             COUNT(*) AS notes
        FROM grades g JOIN students s ON s.id = g.student_id
-      WHERE g.term = ? AND ${scope.sql}`,
-    term, ...scope.params,
+      WHERE g.term = ? AND ${sc.sql}`,
+    term, ...sc.params,
   );
 
   const success = get(
@@ -131,10 +133,10 @@ router.get('/overview', asyncHandler(async (req, res) => {
          SELECT g.student_id,
                 SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0) AS moyenne
            FROM grades g JOIN students s ON s.id = g.student_id
-          WHERE g.term = ? AND ${scope.sql}
+          WHERE g.term = ? AND ${sc.sql}
           GROUP BY g.student_id
        )`,
-    term, ...scope.params,
+    term, ...sc.params,
   );
 
   /* ------------------------- Séries des 6 mois ------------------------- */
@@ -144,25 +146,25 @@ router.get('/overview', asyncHandler(async (req, res) => {
   const revenueRows = all(
     `SELECT substr(p.paid_at, 1, 7) AS month, COALESCE(SUM(p.amount), 0) AS total
        FROM payments p JOIN students s ON s.id = p.student_id
-      WHERE p.status = 'paye' AND p.paid_at IS NOT NULL AND substr(p.paid_at, 1, 7) >= ? AND ${scope.sql}
+      WHERE p.status = 'paye' AND p.paid_at IS NOT NULL AND substr(p.paid_at, 1, 7) >= ? AND ${sc.sql}
       GROUP BY month`,
-    firstKey, ...scope.params,
+    firstKey, ...sc.params,
   );
   const enrollRows = all(
     `SELECT substr(s.enrolled_at, 1, 7) AS month, COUNT(*) AS total
        FROM students s
-      WHERE s.enrolled_at IS NOT NULL AND substr(s.enrolled_at, 1, 7) >= ? AND ${scope.sql}
+      WHERE s.enrolled_at IS NOT NULL AND substr(s.enrolled_at, 1, 7) >= ? AND ${sc.sql}
       GROUP BY month`,
-    firstKey, ...scope.params,
+    firstKey, ...sc.params,
   );
   const attendanceRows = all(
     `SELECT substr(a.date, 1, 7) AS month,
             COUNT(*) AS total,
             COALESCE(SUM(CASE WHEN a.status IN ('present', 'retard') THEN 1 ELSE 0 END), 0) AS present
        FROM attendance a JOIN students s ON s.id = a.student_id
-      WHERE a.date >= ? AND ${scope.sql}
+      WHERE a.date >= ? AND ${sc.sql}
       GROUP BY month`,
-    `${firstKey}-01`, ...scope.params,
+    `${firstKey}-01`, ...sc.params,
   );
 
   const series = months.map((month) => {
@@ -249,8 +251,8 @@ router.get('/overview', asyncHandler(async (req, res) => {
        FROM students s
        LEFT JOIN classes c ON c.id = s.class_id
        LEFT JOIN programs p2 ON p2.id = s.program_id
-      WHERE s.status = 'actif' AND ${scope.sql}`,
-    since90, since90, term, ...scope.params,
+      WHERE s.status = 'actif' AND ${sc.sql}`,
+    since90, since90, term, ...sc.params,
   );
 
   const risk = riskRaw
