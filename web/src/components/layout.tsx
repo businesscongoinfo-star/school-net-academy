@@ -64,6 +64,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
       { to: '/app/paiements-avances', label: 'Paiements avancés', icon: ReceiptText, roles: ['admin'] },
       { to: '/app/resultats', label: 'Résultats', icon: Award, roles: ['admin', 'teacher', 'parent'] },
       { to: '/app/abonnement', label: 'Abonnement', icon: BadgeDollarSign, roles: ['admin'] },
+      { to: '/app/assistance', label: 'Assistance', icon: LifeBuoy, roles: ['admin'] },
     ],
   },
   {

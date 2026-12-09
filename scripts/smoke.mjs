@@ -59,6 +59,7 @@ const pages = {
   Finance: '/src/pages/finance/Finance.tsx',
   Courses: '/src/pages/Courses.tsx',
   Announcements: '/src/pages/Announcements.tsx',
+  Support: '/src/pages/Support.tsx',
   Results: '/src/pages/Results.tsx',
   Settings: '/src/pages/Settings.tsx',
   Faculties: '/src/pages/Faculties.tsx',
@@ -107,6 +108,7 @@ const staff = await realFetch('/api/platform/staff', true);
 const subscriptions = await realFetch('/api/platform/subscriptions', true);
 const newsletter = await realFetch('/api/platform/newsletter', true);
 const sms = await realFetch('/api/platform/sms', true);
+const supportTickets = await realFetch('/api/support/tickets');
 const integrations = await realFetch('/api/platform/integrations', true);
 const notifications = await realFetch('/api/notifications');
 const financeSettings = await realFetch('/api/finance/settings');
@@ -154,6 +156,7 @@ const seed = [
   [['platform', 'subscriptions'], subscriptions],
   [['platform', 'newsletter'], newsletter],
   [['platform', 'sms'], sms],
+  [['support', 'tickets'], supportTickets],
   [['platform', 'integrations'], integrations],
   [['notifications'], notifications],
   [['finance', 'settings'], financeSettings],
@@ -180,6 +183,7 @@ const routes = {
   Finance: '/app/paiements-avances',
   Courses: '/app/cours',
   Announcements: '/app/annonces',
+  Support: '/app/assistance',
   Results: '/app/resultats',
   Settings: '/app/parametres',
   Faculties: '/app/facultes',
@@ -215,6 +219,7 @@ const EXPECTATIONS = {
   Finance: ['Paiements avancés', 'Plans de frais'],
   Courses: ['Cours'],
   Announcements: ['Annonces'],
+  Support: ['Assistance', 'Ouvrir un ticket'],
   Results: ['Résultats', 'Exporter', 'Bulletin'],
   Settings: ['Paramètres', 'Sécurité'],
   Faculties: ['Facultés'],

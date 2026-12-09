@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight, CornerDownLeft, CreditCard, GraduationCap, Layers, LayoutDashboard, Loader2,
-  Megaphone, ReceiptText, Search, School, Users, Wallet, X,
+  LifeBuoy, Megaphone, ReceiptText, Search, School, Users, Wallet, X,
 } from 'lucide-react';
 import { get } from '../lib/api';
 import type { SearchItem, SearchResult } from '../lib/types';
@@ -39,6 +39,7 @@ const PAGES: { title: string; subtitle: string; href: string; icon: typeof Users
   { title: 'Filières', subtitle: 'Programmes universitaires', href: '/app/filieres', icon: Layers, roles: ['admin', 'teacher'] },
   { title: 'Bibliothèque', subtitle: 'Ouvrages et emprunts', href: '/app/bibliotheque', icon: Layers, roles: ['admin'] },
   { title: 'Annonces', subtitle: 'Communication', href: '/app/annonces', icon: Megaphone, roles: ['admin', 'teacher', 'parent'] },
+  { title: 'Assistance', subtitle: 'Ouvrir une demande, suivre les réponses', href: '/app/assistance', icon: LifeBuoy, roles: ['admin'] },
   { title: 'Paramètres', subtitle: 'Établissement et préférences', href: '/app/parametres', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent'] },
 ];
 

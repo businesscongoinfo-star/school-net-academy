@@ -765,6 +765,10 @@ export function migrate() {
   ensureColumn('students', 'tenant_id', 'TEXT');
   db.exec(PLATFORM_SCHEMA);
   ensureColumn('tenants', 'owner_id', 'TEXT');
+  // Journal d'e-mails : le contenu est conservé pour pouvoir relancer un envoi.
+  ensureColumn('email_outbox', 'html', 'TEXT');
+  ensureColumn('email_outbox', 'text_body', 'TEXT');
+  ensureColumn('email_outbox', 'attempts', 'INTEGER DEFAULT 0');
   ensureColumn('subscriptions', 'amount_fcfa', 'INTEGER');
   db.exec('CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);');
