@@ -443,6 +443,88 @@ CREATE INDEX IF NOT EXISTS idx_grades_student ON grades(student_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 `;
 
+/**
+ * Schéma des modules transverses (audit, supervision, support, activation des
+ * modules par établissement). Ajouté en `IF NOT EXISTS` : aucune table
+ * existante n'est modifiée.
+ */
+const MODULE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS audit_log (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT,
+  school_id TEXT,
+  user_id TEXT,
+  user_name TEXT,
+  user_role TEXT,
+  action TEXT NOT NULL,
+  entity TEXT,
+  entity_id TEXT,
+  before_json TEXT,
+  after_json TEXT,
+  ip TEXT,
+  user_agent TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tenant_modules (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  module TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS platform_metrics (
+  id TEXT PRIMARY KEY,
+  bucket TEXT NOT NULL,
+  method TEXT NOT NULL,
+  route TEXT NOT NULL,
+  status INTEGER NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  total_ms INTEGER NOT NULL DEFAULT 0,
+  max_ms INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS support_tickets (
+  id TEXT PRIMARY KEY,
+  reference TEXT NOT NULL UNIQUE,
+  tenant_id TEXT,
+  subject TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'autre',
+  priority TEXT NOT NULL DEFAULT 'normale',
+  status TEXT NOT NULL DEFAULT 'ouvert',
+  requester_name TEXT,
+  requester_email TEXT,
+  assignee_id TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  closed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS support_messages (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL,
+  author_id TEXT,
+  author_name TEXT,
+  author_kind TEXT NOT NULL DEFAULT 'agent',
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_modules_key ON tenant_modules(tenant_id, module);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_platform_metrics_key ON platform_metrics(bucket, method, route, status);
+CREATE INDEX IF NOT EXISTS idx_audit_school ON audit_log(school_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_log(tenant_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity, entity_id);
+CREATE INDEX IF NOT EXISTS idx_platform_metrics_bucket ON platform_metrics(bucket);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_tenant ON support_tickets(tenant_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_support_messages_ticket ON support_messages(ticket_id, created_at);
+`;
+
 function ensureColumn(table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
   if (!columns.includes(column)) {
@@ -477,6 +559,8 @@ export function migrate() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_sms_tenant ON sms_outbox(tenant_id, created_at);');
   // ── Multi-écoles : chaque ligne métier appartient à un établissement ──────
   backfillSchools();
+  // ── Modules transverses : audit, supervision, support, activation ─────────
+  db.exec(MODULE_SCHEMA);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_students_card ON students(card_code) WHERE card_code IS NOT NULL;');
   db.exec('CREATE INDEX IF NOT EXISTS idx_students_nfc ON students(nfc_tag) WHERE nfc_tag IS NOT NULL;');
 }
