@@ -61,10 +61,23 @@ function hmac(payload, secret) {
   return crypto.createHmac('sha256', secret).update(payload).digest('hex');
 }
 
+/**
+ * Un webhook non signé n'est accepté qu'en développement ou sur demande
+ * explicite (`MOMO_ALLOW_UNSIGNED_WEBHOOK=1`). En production, l'absence de
+ * `MOMO_WEBHOOK_SECRET` fait donc échouer la vérification : personne ne peut
+ * marquer une facture payée en forgeant un appel à la route publique.
+ */
+const allowUnsigned = () => process.env.MOMO_ALLOW_UNSIGNED_WEBHOOK === '1'
+  || (!process.env.VERCEL && process.env.NODE_ENV !== 'production');
+
 /** Vérifie la signature d'un webhook opérateur (constant-time). */
 export function verifyWebhookSignature(rawBody, headers) {
   const secret = process.env.MOMO_WEBHOOK_SECRET;
-  if (!secret) return { ok: true, mode: 'simulation' };
+  if (!secret) {
+    return allowUnsigned()
+      ? { ok: true, mode: 'simulation' }
+      : { ok: false, reason: 'signature obligatoire : MOMO_WEBHOOK_SECRET non configuré' };
+  }
   const signature = String(headers['x-signature'] ?? headers['x-momo-signature'] ?? '').trim();
   if (!signature) return { ok: false, reason: 'signature absente' };
   const expected = hmac(rawBody, secret);

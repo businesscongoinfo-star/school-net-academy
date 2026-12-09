@@ -90,6 +90,11 @@ MOMO_ALLOW_SIMULATE=1      # autorise la confirmation manuelle même si l'opéra
 un identifiant `SIM-…` est renvoyé, et `POST /api/finance/momo/intents/:id/simulate` (ou le
 webhook non signé) confirme le paiement pour tester tout le parcours. Aucun argent ne circule.
 
+**Sans `MOMO_WEBHOOK_SECRET` en production**, les webhooks non signés sont **refusés**
+(401) : la confirmation se fait alors uniquement par l'endpoint réservé à la direction
+`POST /api/finance/momo/intents/:id/simulate`. Pour autoriser explicitement un webhook non
+signé (bancs d'essai), définir `MOMO_ALLOW_UNSIGNED_WEBHOOK=1`.
+
 **Avec `MOMO_WEBHOOK_SECRET`**, chaque webhook doit porter `x-signature: sha256=<hex>` calculé
 sur le corps brut ; la comparaison est faite à temps constant. La référence d'intention est
 relue en base (donc rattachée à une école), le montant reçu est comparé au montant attendu
