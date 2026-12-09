@@ -13,6 +13,11 @@ import { sendMail, welcomeEmail, newsletterEmail, mailerStatus, recentEmails, em
 import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, aiConfig, aiReady } from '../settings.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
 import { persistenceStatus } from '../persist.js';
+import { recordAudit, listAudit } from '../audit.js';
+import { metricsSnapshot, healthProbe } from '../metrics.js';
+import {
+  MODULES, MODULE_CODES, modulesForTenant, setModuleOverride, moduleByCode,
+} from '../modules.js';
 
 const router = Router();
 
@@ -223,6 +228,18 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
   await logEvent('tenant_created', { tenantId, email, by: req.user.email });
 
   const tenant = get('SELECT * FROM tenants WHERE id = ?', tenantId);
+  recordAudit({
+    req,
+    action: 'ecole.creation',
+    entity: 'tenant',
+    entityId: tenantId,
+    after: {
+      nom: tenant.name, type: tenant.kind, plan: tenant.plan,
+      pays: tenant.country, devise: tenant.currency, proprietaire: email,
+    },
+    schoolId: tenantId,
+    tenantId,
+  });
   res.status(201).json({
     tenant: tenantPublic(tenant),
     owner: { id: userId, email, name: data.ownerName.trim() },
@@ -320,6 +337,7 @@ const tenantPatch = z.object({
 router.patch('/tenants/:id', requirePlatform('manager', 'finance'), asyncHandler(async (req, res) => {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
+  const before = tenant;
   const data = parseBody(tenantPatch, req.body);
   const fields = [];
   const params = [];
@@ -335,6 +353,18 @@ router.patch('/tenants/:id', requirePlatform('manager', 'finance'), asyncHandler
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
   run(`UPDATE tenants SET ${fields.join(', ')} WHERE id = ?`, ...params);
+
+  const updated = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+  recordAudit({
+    req,
+    action: data.status ? `ecole.${data.status}` : 'ecole.maj',
+    entity: 'tenant',
+    entityId: req.params.id,
+    before: { nom: before.name, statut: before.status, plan: before.plan, sieges: before.seats },
+    after: { nom: updated.name, statut: updated.status, plan: updated.plan, sieges: updated.seats },
+    schoolId: updated.id,
+    tenantId: updated.id,
+  });
 
   if (data.status === 'actif') {
     const owner = get('SELECT id FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 1', req.params.id);
@@ -389,6 +419,19 @@ router.post('/tenants/:id/subscribe', requirePlatform('manager', 'finance', 'clo
     title: `Abonnement ${plan.name} activé`,
     body: `Paiement de ${formatMoney(invoice.amount, invoice.currency)} confirmé (${data.method}). Référence ${invoice.reference}.`,
     link: '/app/abonnement',
+  });
+  recordAudit({
+    req,
+    action: 'abonnement.paiement',
+    entity: 'subscription',
+    entityId: invoice.id,
+    before: { statut: tenant.status, plan: tenant.plan },
+    after: {
+      statut: 'actif', plan: plan.id, reference: invoice.reference,
+      montant: invoice.amount, devise: invoice.currency, moyen: data.method,
+    },
+    schoolId: tenant.id,
+    tenantId: tenant.id,
   });
   res.status(201).json({ subscription: invoice, tenant: tenantPublic(get('SELECT * FROM tenants WHERE id = ?', tenant.id)) });
 }));
@@ -856,6 +899,313 @@ router.get('/sms', requirePlatform('manager', 'support', 'finance'), asyncHandle
     configured: Boolean(process.env.SMS_API_URL && process.env.SMS_API_KEY),
   });
 }));
+
+/* ===================== MODULE 11 — MODULES PAR ÉCOLE ====================== */
+
+/** Catalogue des modules + matrice plan → modules (lecture seule). */
+router.get('/modules', requirePlatform('manager', 'support', 'finance', 'owner'), (req, res) => {
+  const usage = all('SELECT module, SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS actifs FROM tenant_modules GROUP BY module');
+  const map = new Map(usage.map((row) => [row.module, Number(row.actifs) || 0]));
+  res.json({
+    modules: MODULES.map((module) => ({
+      ...module,
+      schoolsOptIn: map.get(module.code) ?? 0,
+    })),
+    total: MODULE_CODES.length,
+    enforce: process.env.MODULES_ENFORCE === '1',
+  });
+});
+
+/** Modules d'un établissement : inclus par le plan, décidés par l'école. */
+router.get('/tenants/:id/modules', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant) throw notFound('Établissement introuvable.');
+  const modules = modulesForTenant(tenant);
+  res.json({
+    tenant: tenantPublic(tenant),
+    modules,
+    stats: {
+      total: modules.length,
+      actifs: modules.filter((module) => module.enabled).length,
+      horsPlan: modules.filter((module) => module.enabled && !module.inPlan).length,
+      coupes: modules.filter((module) => !module.enabled).length,
+    },
+  });
+}));
+
+/** Active ou coupe un module pour une école (geste commercial ou suspension). */
+router.put('/tenants/:id/modules', requirePlatform('manager', 'owner'), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant) throw notFound('Établissement introuvable.');
+  const data = parseBody(z.object({
+    module: z.string().min(2, 'Module requis.').max(40).optional(),
+    enabled: z.boolean().optional(),
+    modules: z.record(z.string(), z.boolean()).optional(),
+    reset: z.boolean().optional(),
+  }), req.body);
+
+  const before = modulesForTenant(tenant).map((module) => ({ code: module.code, enabled: module.enabled }));
+  const changes = [];
+
+  if (data.reset) {
+    run('DELETE FROM tenant_modules WHERE tenant_id = ?', tenant.id);
+    changes.push('réinitialisation au plan');
+  } else if (data.modules) {
+    for (const [code, enabled] of Object.entries(data.modules)) {
+      if (!moduleByCode(code)) throw badRequest(`Module inconnu : ${code}.`);
+      setModuleOverride(tenant.id, code, enabled, req.user.id);
+      changes.push(`${code}=${enabled ? 'actif' : 'coupé'}`);
+    }
+  } else {
+    if (!data.module || data.enabled === undefined) {
+      throw badRequest('Indiquez un module et son état, ou une liste de modules.');
+    }
+    if (!moduleByCode(data.module)) throw badRequest(`Module inconnu : ${data.module}.`);
+    setModuleOverride(tenant.id, data.module, data.enabled, req.user.id);
+    changes.push(`${data.module}=${data.enabled ? 'actif' : 'coupé'}`);
+  }
+
+  const after = modulesForTenant(tenant).map((module) => ({ code: module.code, enabled: module.enabled }));
+  recordAudit({
+    req,
+    action: 'ecole.modules',
+    entity: 'tenant',
+    entityId: tenant.id,
+    before: { tenant: tenant.name, modules: before },
+    after: { tenant: tenant.name, modules: after, changements: changes },
+    schoolId: tenant.id,
+    tenantId: tenant.id,
+  });
+
+  const modules = modulesForTenant(tenant);
+  res.json({
+    tenant: tenantPublic(tenant),
+    modules,
+    stats: {
+      total: modules.length,
+      actifs: modules.filter((module) => module.enabled).length,
+      horsPlan: modules.filter((module) => module.enabled && !module.inPlan).length,
+      coupes: modules.filter((module) => !module.enabled).length,
+    },
+  });
+}));
+
+/* ======================= MODULE 11 — SANTÉ TECHNIQUE ====================== */
+
+/** Supervision : disponibilité, latence, taux d'erreur, routes lentes. */
+router.get('/monitor', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (req, res) => {
+  const hours = Math.min(Number(req.query.hours) || 24, 168);
+  const probe = await healthProbe({ persistenceStatus });
+  flushMetricsQuietly();
+  res.json({
+    probe,
+    metrics: metricsSnapshot({ hours }),
+    budgets: { page: 3000, api: 800, slowRequestMs: Number(process.env.SLOW_REQUEST_MS || 1200) },
+    persistence: persistenceStatus(),
+  });
+}));
+
+function flushMetricsQuietly() {
+  try {
+    // Import tardif : évite une dépendance circulaire au chargement du module.
+    void import('../metrics.js').then((mod) => mod.flushMetrics()).catch(() => null);
+  } catch { /* ignoré */ }
+}
+
+/* ==================== MODULE 11 — SUPPORT (TICKETS) ====================== */
+
+const TICKET_STATUSES = ['ouvert', 'en_cours', 'en_attente', 'resolu', 'ferme'];
+const TICKET_PRIORITIES = ['basse', 'normale', 'haute', 'urgente'];
+const TICKET_CATEGORIES = ['technique', 'facturation', 'formation', 'donnees', 'autre'];
+
+function ticketReference() {
+  const year = new Date().getFullYear();
+  const row = get('SELECT COUNT(*) AS c FROM support_tickets');
+  let n = (row?.c ?? 0) + 1;
+  let reference = `TCK-${year}-${String(n).padStart(4, '0')}`;
+  while (get('SELECT 1 AS x FROM support_tickets WHERE reference = ?', reference)) {
+    n += 1;
+    reference = `TCK-${year}-${String(n).padStart(4, '0')}`;
+  }
+  return reference;
+}
+
+export function ticketPublic(row, messages = null) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    reference: row.reference,
+    tenantId: row.tenant_id,
+    tenantName: row.tenant_name ?? null,
+    subject: row.subject,
+    category: row.category,
+    priority: row.priority,
+    status: row.status,
+    requesterName: row.requester_name,
+    requesterEmail: row.requester_email,
+    assigneeId: row.assignee_id,
+    assigneeName: row.assignee_name ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    closedAt: row.closed_at,
+    messageCount: row.message_count ?? (messages ? messages.length : 0),
+    lastMessageAt: row.last_message_at ?? null,
+    ...(messages ? { messages } : {}),
+  };
+}
+
+const TICKET_SELECT = `SELECT t.*, ten.name AS tenant_name, u.name AS assignee_name,
+    (SELECT COUNT(*) FROM support_messages m WHERE m.ticket_id = t.id) AS message_count,
+    (SELECT MAX(created_at) FROM support_messages m WHERE m.ticket_id = t.id) AS last_message_at
+  FROM support_tickets t
+  LEFT JOIN tenants ten ON ten.id = t.tenant_id
+  LEFT JOIN users u ON u.id = t.assignee_id`;
+
+router.get('/tickets', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+  const { status = '', priority = '', tenantId = '', search = '' } = req.query;
+  const filters = ['1 = 1'];
+  const params = [];
+  if (status) { filters.push('t.status = ?'); params.push(status); }
+  if (priority) { filters.push('t.priority = ?'); params.push(priority); }
+  if (tenantId) { filters.push('t.tenant_id = ?'); params.push(tenantId); }
+  if (search) {
+    filters.push('(t.subject LIKE ? OR t.reference LIKE ? OR t.requester_name LIKE ? OR t.requester_email LIKE ?)');
+    const q = `%${search}%`;
+    params.push(q, q, q, q);
+  }
+  const items = all(`${TICKET_SELECT} WHERE ${filters.join(' AND ')} ORDER BY t.updated_at DESC LIMIT 200`, ...params);
+  const stats = {
+    total: items.length,
+    ouverts: items.filter((t) => t.status === 'ouvert').length,
+    enCours: items.filter((t) => t.status === 'en_cours').length,
+    urgents: items.filter((t) => ['haute', 'urgente'].includes(t.priority) && !['resolu', 'ferme'].includes(t.status)).length,
+    resolus: items.filter((t) => ['resolu', 'ferme'].includes(t.status)).length,
+  };
+  res.json({ items: items.map((row) => ticketPublic(row)), stats });
+}));
+
+router.post('/tickets', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    tenantId: z.string().min(1).optional().nullable(),
+    subject: z.string().min(4, 'Objet requis.').max(160),
+    category: z.enum(TICKET_CATEGORIES).default('autre'),
+    priority: z.enum(TICKET_PRIORITIES).default('normale'),
+    requesterName: z.string().max(80).optional().nullable(),
+    requesterEmail: z.string().max(160).optional().nullable(),
+    message: z.string().max(4000).optional().nullable(),
+  }), req.body);
+
+  if (data.tenantId) {
+    const tenant = get('SELECT id FROM tenants WHERE id = ?', data.tenantId);
+    if (!tenant) throw badRequest('Établissement introuvable.');
+  }
+  const id = uid('tkt');
+  const ts = now();
+  const reference = ticketReference();
+  run(
+    `INSERT INTO support_tickets (id, reference, tenant_id, subject, category, priority, status,
+       requester_name, requester_email, assignee_id, created_by, created_at, updated_at, closed_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'ouvert', ?, ?, NULL, ?, ?, ?, NULL)`,
+    id, reference, data.tenantId ?? null, data.subject, data.category, data.priority,
+    data.requesterName ?? req.user.name, data.requesterEmail ?? null, req.user.id, ts, ts,
+  );
+  if (data.message) {
+    run(
+      `INSERT INTO support_messages (id, ticket_id, author_id, author_name, author_kind, body, created_at)
+       VALUES (?, ?, ?, ?, 'agent', ?, ?)`,
+      uid('msg'), id, req.user.id, req.user.name, data.message, ts,
+    );
+  }
+  recordAudit({
+    req, action: 'support.creation', entity: 'ticket', entityId: id,
+    after: { reference, subject: data.subject, tenantId: data.tenantId ?? null },
+    schoolId: data.tenantId ?? null, tenantId: data.tenantId ?? null,
+  });
+  res.status(201).json({ ticket: ticketPublic(get(`${TICKET_SELECT} WHERE t.id = ?`, id)) });
+}));
+
+router.get('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+  const ticket = get(`${TICKET_SELECT} WHERE t.id = ?`, req.params.id);
+  if (!ticket) throw notFound('Ticket introuvable.');
+  const messages = all(
+    'SELECT * FROM support_messages WHERE ticket_id = ? ORDER BY created_at ASC', ticket.id,
+  ).map((row) => ({
+    id: row.id, authorId: row.author_id, authorName: row.author_name,
+    authorKind: row.author_kind, body: row.body, createdAt: row.created_at,
+  }));
+  res.json({ ticket: ticketPublic(ticket, messages) });
+}));
+
+router.post('/tickets/:id/messages', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+  const ticket = get('SELECT * FROM support_tickets WHERE id = ?', req.params.id);
+  if (!ticket) throw notFound('Ticket introuvable.');
+  const data = parseBody(z.object({ body: z.string().min(1, 'Message requis.').max(4000) }), req.body);
+  const ts = now();
+  run(
+    `INSERT INTO support_messages (id, ticket_id, author_id, author_name, author_kind, body, created_at)
+     VALUES (?, ?, ?, ?, 'agent', ?, ?)`,
+    uid('msg'), ticket.id, req.user.id, req.user.name, data.body, ts,
+  );
+  run("UPDATE support_tickets SET status = CASE WHEN status = 'ouvert' THEN 'en_cours' ELSE status END, updated_at = ? WHERE id = ?", ts, ticket.id);
+  recordAudit({
+    req, action: 'support.reponse', entity: 'ticket', entityId: ticket.id,
+    after: { reference: ticket.reference, extrait: data.body.slice(0, 120) },
+    schoolId: ticket.tenant_id, tenantId: ticket.tenant_id,
+  });
+  const messages = all('SELECT * FROM support_messages WHERE ticket_id = ? ORDER BY created_at ASC', ticket.id)
+    .map((row) => ({
+      id: row.id, authorId: row.author_id, authorName: row.author_name,
+      authorKind: row.author_kind, body: row.body, createdAt: row.created_at,
+    }));
+  res.status(201).json({ ticket: ticketPublic(get(`${TICKET_SELECT} WHERE t.id = ?`, ticket.id), messages) });
+}));
+
+router.patch('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+  const ticket = get('SELECT * FROM support_tickets WHERE id = ?', req.params.id);
+  if (!ticket) throw notFound('Ticket introuvable.');
+  const data = parseBody(z.object({
+    status: z.enum(TICKET_STATUSES).optional(),
+    priority: z.enum(TICKET_PRIORITIES).optional(),
+    assigneeId: z.string().nullable().optional(),
+    subject: z.string().min(4).max(160).optional(),
+  }), req.body);
+  const fields = [];
+  const params = [];
+  if (data.status) { fields.push('status = ?'); params.push(data.status); }
+  if (data.priority) { fields.push('priority = ?'); params.push(data.priority); }
+  if (data.assigneeId !== undefined) { fields.push('assignee_id = ?'); params.push(data.assigneeId ?? null); }
+  if (data.subject) { fields.push('subject = ?'); params.push(data.subject); }
+  if (!fields.length) throw badRequest('Aucune modification fournie.');
+  fields.push('updated_at = ?');
+  params.push(now());
+  fields.push('closed_at = ?');
+  params.push(data.status === 'ferme' ? now() : (ticket.closed_at ?? null));
+  run(`UPDATE support_tickets SET ${fields.join(', ')} WHERE id = ?`, ...params, ticket.id);
+  recordAudit({
+    req, action: 'support.maj', entity: 'ticket', entityId: ticket.id,
+    before: { status: ticket.status, priority: ticket.priority, assigneeId: ticket.assignee_id },
+    after: { status: data.status ?? ticket.status, priority: data.priority ?? ticket.priority },
+    schoolId: ticket.tenant_id, tenantId: ticket.tenant_id,
+  });
+  res.json({ ticket: ticketPublic(get(`${TICKET_SELECT} WHERE t.id = ?`, ticket.id)) });
+}));
+
+/* ===================== MODULE 11 — JOURNAL D'AUDIT ======================= */
+
+router.get('/audit', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (req, res) => {
+  const { search = '', action = '', entity = '', from = '', to = '', tenantId = '' } = req.query;
+  const filters = ['1 = 1'];
+  const params = [];
+  if (tenantId) { filters.push('tenant_id = ?'); params.push(tenantId); }
+  const data = listAudit({
+    scopeSql: filters.join(' AND '),
+    scopeParams: params,
+    search, action, entity, from, to,
+    limit: req.query.limit, offset: req.query.offset,
+  });
+  res.json(data);
+}));
+
 
 export { ensurePlatformSeed };
 export default router;

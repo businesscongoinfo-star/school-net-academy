@@ -16,6 +16,7 @@ import { requireAuth, verifyPassword, createSession, hashPassword, userFromReque
 import { recentActivity } from './helpers.js';
 import { get as dbGet } from './db.js';
 import { requestLogger, recordRequest as requestLoggerReport, recent as recentRequests } from './diagnostics.js';
+import { recordRequest as recordPlatformMetric, flushMetrics, pruneMetrics } from './metrics.js';
 
 import authRoutes from './routes/auth.js';
 import dashboardRoutes from './routes/dashboard.js';
@@ -36,6 +37,8 @@ import cardRoutes from './routes/cards.js';
 import analyticsRoutes from './routes/analytics.js';
 import searchRoutes from './routes/search.js';
 import dataRoutes from './routes/data.js';
+import moduleRoutes, { auditRouter } from './routes/modules.js';
+import supportRoutes from './routes/support.js';
 import platformRoutes, { ensurePlatformSeed } from './routes/platform.js';
 import notificationRoutes from './routes/notifications.js';
 import newsletterRoutes from './routes/newsletter.js';
@@ -242,6 +245,30 @@ app.use((req, res, next) => {
 
 app.use(requestLogger);
 
+/**
+ * Supervision : chaque requête /api alimente un compteur agrégé en mémoire
+ * (méthode, route normalisée, statut, durée). Aucune écriture SQLite ici : la
+ * consolidation se fait une fois par minute (voir ./metrics.js), afin de ne pas
+ * dégrader le temps de réponse sur mobile.
+ */
+app.use((req, res, next) => {
+  if (!req.path.startsWith('/api')) return next();
+  const started = process.hrtime.bigint();
+  res.on('finish', () => {
+    try {
+      recordPlatformMetric(req, res, Number(process.hrtime.bigint() - started) / 1e6);
+    } catch { /* la supervision ne casse jamais une requête */ }
+  });
+  next();
+});
+
+// Consolidation périodique et purge des relevés anciens (30 jours).
+try {
+  const timer = setInterval(() => { try { flushMetrics(); } catch { /* ignoré */ } }, 60000);
+  if (typeof timer.unref === 'function') timer.unref();
+  pruneMetrics(30);
+} catch { /* environnement sans minuteur */ }
+
 app.get('/api/health', (req, res) => {
   const persistence = persistenceStatus();
   res.json({
@@ -385,6 +412,12 @@ app.use('/api/cards', requireAuth, schoolGate, tenantGate, cardRoutes);
 app.use('/api/analytics', requireAuth, schoolGate, tenantGate, analyticsRoutes);
 app.use('/api/search', requireAuth, schoolGate, tenantGate, searchRoutes);
 app.use('/api/export', requireAuth, schoolGate, tenantGate, dataRoutes);
+// Modules activés pour l'école (masquage des entrées coupées côté interface)
+app.use('/api/modules', requireAuth, schoolGate, tenantGate, moduleRoutes);
+// Journal d'audit de l'école (direction)
+app.use('/api/audit', requireAuth, schoolGate, tenantGate, auditRouter);
+// Support vu depuis l'école (tickets rattachés à l'établissement)
+app.use('/api/support', requireAuth, schoolGate, tenantGate, supportRoutes);
 
 /* ------------------- Plateforme, équipe, facturation ------------------- */
 // Authentification facultative : la plateforme contient des routes publiques
