@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight, CornerDownLeft, CreditCard, GraduationCap, Layers, LayoutDashboard, Loader2,
-  Megaphone, Search, School, Users, Wallet, X,
+  Megaphone, ReceiptText, Search, School, Users, Wallet, X,
 } from 'lucide-react';
 import { get } from '../lib/api';
 import type { SearchItem, SearchResult } from '../lib/types';
@@ -34,6 +34,7 @@ const PAGES: { title: string; subtitle: string; href: string; icon: typeof Users
   { title: 'Présences', subtitle: 'Pointage par carte ou QR', href: '/app/presences', icon: Users, roles: ['admin', 'teacher'] },
   { title: 'Cartes scolaires', subtitle: 'QR, code-barres, NFC', href: '/app/cartes', icon: CreditCard, roles: ['admin', 'teacher'] },
   { title: 'Paiements', subtitle: 'Encaissements et relances', href: '/app/paiements', icon: Wallet, roles: ['admin', 'parent'] },
+  { title: 'Paiements avancés', subtitle: 'Plans de frais, échéanciers, caisse, mobile money', href: '/app/paiements-avances', icon: ReceiptText, roles: ['admin'] },
   { title: 'Résultats', subtitle: 'Notes et bulletins', href: '/app/resultats', icon: GraduationCap, roles: ['admin', 'teacher', 'parent'] },
   { title: 'Filières', subtitle: 'Programmes universitaires', href: '/app/filieres', icon: Layers, roles: ['admin', 'teacher'] },
   { title: 'Bibliothèque', subtitle: 'Ouvrages et emprunts', href: '/app/bibliotheque', icon: Layers, roles: ['admin'] },

@@ -16,6 +16,7 @@ const Classes = lazy(() => import('./pages/Classes').then((module) => ({ default
 const Teachers = lazy(() => import('./pages/Teachers').then((module) => ({ default: module.Teachers })));
 const Admissions = lazy(() => import('./pages/Admissions').then((module) => ({ default: module.Admissions })));
 const Payments = lazy(() => import('./pages/Payments').then((module) => ({ default: module.Payments })));
+const Finance = lazy(() => import('./pages/finance/Finance').then((module) => ({ default: module.Finance })));
 const Courses = lazy(() => import('./pages/Courses').then((module) => ({ default: module.Courses })));
 const Announcements = lazy(() => import('./pages/Announcements').then((module) => ({ default: module.Announcements })));
 const Results = lazy(() => import('./pages/Results').then((module) => ({ default: module.Results })));
@@ -171,6 +172,7 @@ export function App() {
         <Route path="enseignants" element={page(<RoleGate roles={['admin']}><Teachers /></RoleGate>)} />
         <Route path="inscriptions" element={page(<RoleGate roles={['admin']}><Admissions /></RoleGate>)} />
         <Route path="paiements" element={page(<RoleGate roles={['admin', 'parent']}><Payments /></RoleGate>)} />
+        <Route path="paiements-avances" element={page(<RoleGate roles={['admin']}><Finance /></RoleGate>)} />
         <Route path="resultats" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><Results /></RoleGate>)} />
         <Route path="cours" element={page(<RoleGate roles={['admin', 'teacher']}><Courses /></RoleGate>)} />
         <Route path="annonces" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><Announcements /></RoleGate>)} />

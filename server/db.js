@@ -525,6 +525,175 @@ CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets(status,
 CREATE INDEX IF NOT EXISTS idx_support_messages_ticket ON support_messages(ticket_id, created_at);
 `;
 
+/**
+ * Schéma du module financier avancé (module 2) : plans de frais, remises,
+ * factures et échéanciers, affectation des paiements, relances, caisse
+ * journalière, intentions de paiement mobile money et reçus séquentiels.
+ * Ajouts uniquement (`IF NOT EXISTS`) : aucune table existante n'est modifiée
+ * ici, les colonnes complémentaires sont ajoutées par `ensureColumn`.
+ */
+const FINANCE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS fee_plans (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  year TEXT NOT NULL,
+  level TEXT,
+  class_id TEXT,
+  currency TEXT NOT NULL DEFAULT 'XAF',
+  total_minor INTEGER NOT NULL DEFAULT 0,
+  installments INTEGER NOT NULL DEFAULT 3,
+  first_due_date TEXT,
+  status TEXT NOT NULL DEFAULT 'actif',
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fee_plan_items (
+  id TEXT PRIMARY KEY,
+  plan_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  due_offset_days INTEGER NOT NULL DEFAULT 0,
+  position INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS discounts (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'pourcentage',
+  value INTEGER NOT NULL DEFAULT 0,
+  scholarship INTEGER NOT NULL DEFAULT 0,
+  reason TEXT,
+  status TEXT NOT NULL DEFAULT 'actif',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS invoices (
+  id TEXT PRIMARY KEY,
+  reference TEXT NOT NULL,
+  school_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  plan_id TEXT,
+  year TEXT,
+  currency TEXT NOT NULL DEFAULT 'XAF',
+  discount_id TEXT,
+  gross_minor INTEGER NOT NULL DEFAULT 0,
+  discount_minor INTEGER NOT NULL DEFAULT 0,
+  net_minor INTEGER NOT NULL DEFAULT 0,
+  paid_minor INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'emise',
+  issued_at TEXT,
+  due_date TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS invoice_items (
+  id TEXT PRIMARY KEY,
+  invoice_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  paid_minor INTEGER NOT NULL DEFAULT 0,
+  due_date TEXT,
+  position INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS payment_allocations (
+  id TEXT PRIMARY KEY,
+  payment_id TEXT NOT NULL,
+  invoice_id TEXT NOT NULL,
+  item_id TEXT,
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS receipts (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  year INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  number TEXT NOT NULL,
+  payment_id TEXT,
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  issued_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS payment_intents (
+  id TEXT PRIMARY KEY,
+  reference TEXT NOT NULL,
+  school_id TEXT NOT NULL,
+  invoice_id TEXT,
+  student_id TEXT,
+  provider TEXT NOT NULL,
+  msisdn TEXT,
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'XAF',
+  status TEXT NOT NULL DEFAULT 'en_attente',
+  external_ref TEXT,
+  payload TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  confirmed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS dunning_messages (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  invoice_id TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  channel TEXT NOT NULL DEFAULT 'sms',
+  status TEXT NOT NULL DEFAULT 'envoye',
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  body TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cash_sessions (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ouverte',
+  currency TEXT NOT NULL DEFAULT 'XAF',
+  opening_minor INTEGER NOT NULL DEFAULT 0,
+  expected_minor INTEGER NOT NULL DEFAULT 0,
+  counted_minor INTEGER NOT NULL DEFAULT 0,
+  difference_minor INTEGER NOT NULL DEFAULT 0,
+  opened_by TEXT,
+  closed_by TEXT,
+  notes TEXT,
+  opened_at TEXT NOT NULL,
+  closed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS finance_settings (
+  school_id TEXT PRIMARY KEY,
+  currency TEXT NOT NULL DEFAULT 'XAF',
+  dunning_enabled INTEGER NOT NULL DEFAULT 1,
+  block_reports_on_debt INTEGER NOT NULL DEFAULT 0,
+  debt_threshold_minor INTEGER NOT NULL DEFAULT 0,
+  installment_default INTEGER NOT NULL DEFAULT 3,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_ref ON invoices(school_id, reference);
+CREATE INDEX IF NOT EXISTS idx_invoices_student ON invoices(student_id, status);
+CREATE INDEX IF NOT EXISTS idx_invoices_school ON invoices(school_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items(invoice_id, position);
+CREATE INDEX IF NOT EXISTS idx_allocations_invoice ON payment_allocations(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_allocations_payment ON payment_allocations(payment_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_seq ON receipts(school_id, year, seq);
+CREATE INDEX IF NOT EXISTS idx_intents_school ON payment_intents(school_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_intents_ref ON payment_intents(reference);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_dunning_unique ON dunning_messages(invoice_id, stage);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cash_day ON cash_sessions(school_id, date);
+CREATE INDEX IF NOT EXISTS idx_fee_plans_school ON fee_plans(school_id, year);
+`;
+
 function ensureColumn(table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
   if (!columns.includes(column)) {
@@ -561,6 +730,19 @@ export function migrate() {
   backfillSchools();
   // ── Modules transverses : audit, supervision, support, activation ─────────
   db.exec(MODULE_SCHEMA);
+  // ── Module financier : plans de frais, factures, caisse, mobile money ─────
+  db.exec(FINANCE_SCHEMA);
+  ensureColumn('invoices', 'notes', 'TEXT');
+  ensureColumn('payments', 'invoice_id', 'TEXT');
+  ensureColumn('payments', 'amount_minor', 'INTEGER');
+  ensureColumn('payments', 'receipt_number', 'TEXT');
+  ensureColumn('payments', 'provider_ref', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments(invoice_id);');
+  // Migration douce : les paiements existants (montants entiers en devise
+  // majeure) reçoivent leur équivalent en unités mineures — 1 FCFA = 1.
+  try {
+    db.exec('UPDATE payments SET amount_minor = amount WHERE amount_minor IS NULL');
+  } catch { /* colonne absente sur une base très ancienne */ }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_students_card ON students(card_code) WHERE card_code IS NOT NULL;');
   db.exec('CREATE INDEX IF NOT EXISTS idx_students_nfc ON students(nfc_tag) WHERE nfc_tag IS NOT NULL;');
 }

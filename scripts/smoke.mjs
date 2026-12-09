@@ -56,6 +56,7 @@ const pages = {
   Teachers: '/src/pages/Teachers.tsx',
   Admissions: '/src/pages/Admissions.tsx',
   Payments: '/src/pages/Payments.tsx',
+  Finance: '/src/pages/finance/Finance.tsx',
   Courses: '/src/pages/Courses.tsx',
   Announcements: '/src/pages/Announcements.tsx',
   Results: '/src/pages/Results.tsx',
@@ -108,6 +109,13 @@ const newsletter = await realFetch('/api/platform/newsletter', true);
 const sms = await realFetch('/api/platform/sms', true);
 const integrations = await realFetch('/api/platform/integrations', true);
 const notifications = await realFetch('/api/notifications');
+const financeSettings = await realFetch('/api/finance/settings');
+const financeInvoices = await realFetch('/api/finance/invoices');
+const financePlans = await realFetch('/api/finance/fee-plans');
+const financeDiscounts = await realFetch('/api/finance/discounts');
+const financeCashbook = await realFetch('/api/finance/cashbook');
+const financeDunning = await realFetch('/api/finance/dunning');
+const financeMomo = await realFetch('/api/finance/momo/intents');
 const analytics = await realFetch('/api/analytics/overview');
 const noFilters = { search: '', classFilter: '', statusFilter: '', typeFilter: '' };
 
@@ -148,6 +156,15 @@ const seed = [
   [['platform', 'sms'], sms],
   [['platform', 'integrations'], integrations],
   [['notifications'], notifications],
+  [['finance', 'settings'], financeSettings],
+  [['finance', 'invoices', 'resume'], financeInvoices],
+  [['finance', 'invoices', { search: '', statusFilter: '', overdueOnly: false }], financeInvoices],
+  [['finance', 'fee-plans'], financePlans],
+  [['finance', 'fee-plans', { search: '', yearFilter: '', statusFilter: '' }], financePlans],
+  [['finance', 'discounts'], financeDiscounts],
+  [['finance', 'cashbook', new Date().toISOString().slice(0, 10)], financeCashbook],
+  [['finance', 'dunning'], financeDunning],
+  [['finance', 'momo'], financeMomo],
 ];
 for (const [key, data] of seed) queryClient.setQueryData(key, data);
 
@@ -160,6 +177,7 @@ const routes = {
   Teachers: '/app/enseignants',
   Admissions: '/app/inscriptions',
   Payments: '/app/paiements',
+  Finance: '/app/paiements-avances',
   Courses: '/app/cours',
   Announcements: '/app/annonces',
   Results: '/app/resultats',
@@ -194,6 +212,7 @@ const EXPECTATIONS = {
   Teachers: ['Enseignants', 'Exporter'],
   Admissions: ['Inscriptions'],
   Payments: ['Paiements', 'Exporter'],
+  Finance: ['Paiements avancés', 'Plans de frais'],
   Courses: ['Cours'],
   Announcements: ['Annonces'],
   Results: ['Résultats', 'Exporter', 'Bulletin'],

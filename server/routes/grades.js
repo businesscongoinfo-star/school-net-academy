@@ -5,6 +5,7 @@ import {
   parseBody, asyncHandler, notFound, forbidden, parentScope, termNow, badRequest, schoolScope, schoolIdOf,
 } from '../helpers.js';
 import { recordAudit } from '../audit.js';
+import { settingsOf, studentDebt } from '../finance.js';
 
 const router = Router();
 
@@ -80,6 +81,24 @@ router.get('/results', asyncHandler(async (req, res) => {
   });
   items.sort((a, b) => (b.average ?? -1) - (a.average ?? -1));
 
+  /**
+   * Option « blocage des bulletins en cas d'impayé » (module 2).
+   * Désactivée par défaut : elle n'ajoute que des champs d'information aux
+   * résultats, aucune donnée existante n'est retirée.
+   */
+  const finance = settingsOf(schoolIdOf(req.user));
+  let blocked = 0;
+  if (finance.blockReportsOnDebt) {
+    for (const item of items) {
+      const debt = studentDebt(item.studentId);
+      const isBlocked = debt.balanceMinor > 0 && debt.balanceMinor >= finance.debtThresholdMinor;
+      item.debtMinor = debt.balanceMinor;
+      item.debtDueDate = debt.dueDate;
+      item.reportBlocked = isBlocked;
+      if (isBlocked) blocked += 1;
+    }
+  }
+
   const evaluated = items.filter((i) => i.average !== null);
   const classAverage = evaluated.length
     ? Math.round((evaluated.reduce((sum, i) => sum + i.average, 0) / evaluated.length) * 100) / 100
@@ -96,6 +115,8 @@ router.get('/results', asyncHandler(async (req, res) => {
         ? Math.round((evaluated.filter((i) => i.average >= 10).length / evaluated.length) * 100)
         : 0,
       meilleure: evaluated[0]?.average ?? null,
+      bulletinsBloques: blocked,
+      blocageActif: finance.blockReportsOnDebt,
     },
   });
 }));

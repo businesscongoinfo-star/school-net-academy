@@ -142,6 +142,7 @@ chacun de ces profils.
 | **Enseignants** | Créer, modifier, supprimer, filtrer par statut, voir les affectations |
 | **Inscriptions** | Créer un dossier, changer de statut (optimiste), accepter/refuser, **convertir en élève inscrit** (matricule + frais générés), modifier, supprimer |
 | **Paiements** | Enregistrer, modifier, supprimer, marquer payé / repasser en attente (optimiste), filtrer par statut, moyen et type |
+| **Paiements avancés** (module 2) | Plans de frais et échéanciers, remises et bourses, factures, encaissements partiels, **reçus séquentiels**, rapprochement, relances J-7/J/J+7, caisse journalière avec écart, Mobile Money (MTN / Airtel / Orange) — voir `docs/MODULE_2_PAIEMENTS.md` |
 | **Résultats** | Saisir, modifier, supprimer des notes par matière et trimestre, moyennes pondérées, classement, taux de réussite |
 | **Cours en ligne** | Créer, modifier, supprimer, publier/dépublier (optimiste) avec couverture colorée |
 | **Annonces** | Rédiger, publier/dépublier (optimiste), cibler une audience, supprimer |
@@ -388,7 +389,15 @@ DB_FILE=/var/lib/school-net/school-net.db PORT=3000 npm start
 ```
 
 Variables d'environnement utiles : `PORT`, `DB_FILE` (chemin de la base), `SEED=force`
-(régénère les données de démonstration au démarrage).
+(régénère les données de démonstration au démarrage), `MODULES_ENFORCE=1` (application stricte
+des plans sur les modules).
+
+**Mobile Money (module 2)** — optionnel, tout fonctionne en simulation sans clés :
+`MOMO_MTN_BASE_URL`, `MOMO_MTN_API_USER`, `MOMO_MTN_API_KEY`, `MOMO_MTN_SUBSCRIPTION_KEY`,
+`MOMO_AIRTEL_BASE_URL`, `MOMO_AIRTEL_CLIENT_ID`, `MOMO_AIRTEL_CLIENT_SECRET`,
+`MOMO_ORANGE_BASE_URL`, `MOMO_ORANGE_CLIENT_ID`, `MOMO_ORANGE_CLIENT_SECRET`,
+`MOMO_WEBHOOK_SECRET` (signature HMAC-SHA256 des webhooks), `MOMO_ALLOW_SIMULATE=1`.
+Détails : `docs/MODULE_2_PAIEMENTS.md`.
 
 ### Vercel — déployé en production
 

@@ -40,6 +40,8 @@ import dataRoutes from './routes/data.js';
 import moduleRoutes, { auditRouter } from './routes/modules.js';
 import supportRoutes from './routes/support.js';
 import platformRoutes, { ensurePlatformSeed } from './routes/platform.js';
+import financeRoutes from './routes/finance.js';
+import webhookRoutes from './routes/webhooks.js';
 import notificationRoutes from './routes/notifications.js';
 import newsletterRoutes from './routes/newsletter.js';
 import aiRoutes from './routes/ai.js';
@@ -210,6 +212,10 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+/** Webhooks opérateurs : corps brut nécessaire au calcul de la signature HMAC,
+ *  donc montés avant le parseur JSON global. Aucune session requise. */
+app.use('/api/webhooks', webhookRoutes);
 
 app.use(express.json({ limit: '1mb' }));
 
@@ -398,6 +404,7 @@ app.use('/api/classes', requireAuth, schoolGate, tenantGate, classRoutes);
 app.use('/api/teachers', requireAuth, schoolGate, tenantGate, teacherRoutes);
 app.use('/api/admissions', requireAuth, schoolGate, tenantGate, admissionRoutes);
 app.use('/api/payments', requireAuth, schoolGate, tenantGate, paymentRoutes);
+app.use('/api/finance', requireAuth, schoolGate, tenantGate, financeRoutes);
 app.use('/api/courses', requireAuth, schoolGate, tenantGate, courseRoutes);
 app.use('/api/announcements', requireAuth, schoolGate, tenantGate, announcementRoutes);
 app.use('/api/grades', requireAuth, schoolGate, tenantGate, gradeRoutes);

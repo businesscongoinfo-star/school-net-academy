@@ -1,0 +1,110 @@
+import express from 'express';
+
+const { Router, raw } = express;
+import { get } from '../db.js';
+import { verifyWebhookSignature, providerPublic, intentByReference } from '../momo.js';
+import { confirmIntent } from './finance.js';
+import { recordAudit } from '../audit.js';
+
+/**
+ * Webhooks opérateurs Mobile Money — route publique, sans session ni cookie.
+ *
+ * On ne fait jamais confiance aux données reçues : la référence d'intention est
+ * relue en base (donc rattachée à une école), le montant attendu est celui
+ * enregistré, et la signature HMAC du corps brut est vérifiée quand
+ * `MOMO_WEBHOOK_SECRET` est défini.
+ *
+ * POST /api/webhooks/momo/:provider
+ *   Corps : { reference: "MOMO-2026-00001", status: "SUCCESSFUL", amount, currency }
+ */
+const router = Router();
+
+const mapStatus = (status) => {
+  const value = String(status ?? '').toLowerCase();
+  if (['successful', 'success', 'succes', 'succès', 'completed', 'paid', 'paye', 'payé'].includes(value)) return 'paye';
+  if (['failed', 'failure', 'echec', 'échec', 'rejected', 'cancelled', 'canceled', 'expired'].includes(value)) return 'echec';
+  return 'en_attente';
+};
+
+router.post(
+  '/momo/:provider',
+  raw({ type: '*/*', limit: '256kb' }),
+  async (req, res) => {
+    const provider = String(req.params.provider || '').toLowerCase();
+    if (!providerPublic(provider)) {
+      return res.status(404).json({ error: 'operateur_inconnu' });
+    }
+
+    const rawBody = req.body instanceof Buffer ? req.body.toString('utf8') : JSON.stringify(req.body ?? {});
+    const signature = verifyWebhookSignature(rawBody, req.headers);
+    if (!signature.ok) {
+      return res.status(401).json({ error: 'signature_invalide', detail: signature.reason });
+    }
+
+    let payload = {};
+    try {
+      payload = JSON.parse(rawBody || '{}');
+    } catch {
+      return res.status(400).json({ error: 'corps_invalide' });
+    }
+
+    const reference = payload.reference ?? payload.externalId ?? payload.external_id ?? payload.referenceId;
+    if (!reference) return res.status(400).json({ error: 'reference_manquante' });
+
+    const intent = intentByReference(String(reference));
+    if (!intent) return res.status(404).json({ error: 'intention_inconnue', reference });
+    if (intent.provider !== provider) {
+      return res.status(409).json({ error: 'operateur_incoherent', attendu: intent.provider });
+    }
+
+    const status = mapStatus(payload.status ?? payload.state ?? payload.transactionStatus);
+    if (status === 'en_attente') {
+      return res.json({ ok: true, status: 'en_attente', intentId: intent.id });
+    }
+
+    if (status === 'echec') {
+      const { run, now } = await import('../db.js');
+      run("UPDATE payment_intents SET status = 'echec', updated_at = ?, payload = ? WHERE id = ?",
+        now(), JSON.stringify(payload).slice(0, 4000), intent.id);
+      recordAudit({
+        action: 'paiement.momo_echec', entity: 'payment_intent', entityId: intent.id,
+        after: { reference: intent.reference, operateur: provider, statut: 'echec' },
+      });
+      return res.json({ ok: true, status: 'echec', intentId: intent.id });
+    }
+
+    // Montant reçu : s'il est fourni et incohérent, on refuse la confirmation.
+    if (payload.amount !== undefined && payload.amount !== null) {
+      const received = Number(payload.amount);
+      const expected = Number(intent.amount_minor) || 0;
+      if (Number.isFinite(received) && received > 0 && received !== expected) {
+        recordAudit({
+          action: 'paiement.momo_montant_invalide', entity: 'payment_intent', entityId: intent.id,
+            after: { attenduMinor: expected, recu: received },
+        });
+        return res.status(409).json({ error: 'montant_incoherent', attenduMinor: expected, recu: received });
+      }
+    }
+
+    try {
+      const result = await confirmIntent(intent, {
+        user: { id: null, name: `webhook:${provider}`, role: 'systeme' },
+        ip: req.ip,
+        headers: req.headers,
+      }, payload);
+      return res.json({ ok: true, status: 'paye', ...result });
+    } catch (error) {
+      return res.status(409).json({ error: 'confirmation_impossible', detail: String(error?.message ?? error) });
+    }
+  },
+);
+
+/** Sonde publique : indique les opérateurs configurés (aucun secret exposé). */
+router.get('/momo', (req, res) => {
+  res.json({
+    providers: ['mtn', 'airtel', 'orange'].map(providerPublic),
+    signature: process.env.MOMO_WEBHOOK_SECRET ? 'hmac-sha256' : 'desactivee (mode simulation)',
+  });
+});
+
+export default router;

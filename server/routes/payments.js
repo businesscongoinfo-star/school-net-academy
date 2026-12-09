@@ -7,6 +7,8 @@ import {
 } from '../helpers.js';
 import { notifyGuardian } from '../platform.js';
 import { recordAudit } from '../audit.js';
+import { nextReceiptNumber } from '../finance.js';
+import { toMinor } from '../money.js';
 
 const router = Router();
 
@@ -82,11 +84,25 @@ router.post('/', asyncHandler(async (req, res) => {
   const isPaid = data.status === 'paye';
   run(
     `INSERT INTO payments (id, reference, student_id, amount, currency, type, method, status, paid_at,
-       due_date, term, note, school_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'FCFA', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       due_date, term, note, school_id, created_at, updated_at, amount_minor, receipt_number)
+     VALUES (?, ?, ?, ?, 'FCFA', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, makeReference('PAY', 'payments'), data.studentId, data.amount, data.type, data.method, data.status,
     data.paidAt ?? (isPaid ? now() : null), data.dueDate ?? null, data.term ?? null, data.note ?? null,
     schoolIdOf(req.user), createdAt, updatedAt,
+    toMinor(data.amount, 'XAF'),
+    // Numéro de reçu séquentiel (module 2) : la référence PAY-… reste
+    // inchangée pour ne pas casser les écrans existants.
+    (() => {
+      if (!isPaid) return null;
+      const { seq, number } = nextReceiptNumber(schoolIdOf(req.user));
+      run(
+        `INSERT INTO receipts (id, school_id, year, seq, number, payment_id, amount_minor, issued_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        uid('rec'), schoolIdOf(req.user), new Date().getFullYear(), seq, number, id,
+        toMinor(data.amount, 'XAF'), now(),
+      );
+      return number;
+    })(),
   );
   const created = get('SELECT * FROM payments WHERE id = ?', id);
   // Les parents sont avertis du paiement (notification + SMS).

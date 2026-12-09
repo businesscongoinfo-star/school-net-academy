@@ -1481,6 +1481,227 @@ async function main() {
     return 'Open Graph · Twitter · JSON-LD · manifeste';
   });
 
+
+  // ─── Module 2 — paiements avancés ────────────────────────────────────────
+  const todayIso = new Date().toISOString().slice(0, 10);
+  let auditPlanId = null;
+  let auditDiscountId = null;
+  let auditInvoiceId = null;
+  let auditReceipt = null;
+
+  await check('Module 2 — paiements avancés', 'Paramètres financiers et connecteurs', async () => {
+    const json = await admin.ok('GET', '/api/finance/settings');
+    expect(typeof json.settings.currency === 'string', 'devise absente');
+    expect(json.providers.length === 3, `connecteurs incomplets (${json.providers.length})`);
+    const codes = json.providers.map((provider) => provider.code).join(',');
+    expect(codes === 'mtn,airtel,orange', `opérateurs inattendus : ${codes}`);
+    const modes = json.providers.map((provider) => provider.mode);
+    expect(modes.every((mode) => mode === 'reel' || mode === 'simulation'), 'mode inconnu');
+    return `${json.settings.currency} · ${json.providers.filter((provider) => provider.configured).length}/3 opérateurs configurés`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Plan de frais et lignes d’échéances', async () => {
+    const created = await admin.ok('POST', '/api/finance/fee-plans', {
+      name: `Audit scolarité ${Date.now() % 100000}`,
+      year: '2025-2026',
+      level: '6e',
+      installments: 3,
+      firstDueDate: todayIso,
+      items: [
+        { label: 'Inscription', amount: 25000, dueOffsetDays: 0 },
+        { label: 'Tranche 1', amount: 90000, dueOffsetDays: 0 },
+        { label: 'Tranche 2', amount: 90000, dueOffsetDays: 90 },
+      ],
+    }, 201);
+    const plan = created.plan;
+    expect(plan.totalMinor === 205000, `total incohérent (${plan.totalMinor})`);
+    expect(plan.items.length === 3, 'lignes non enregistrées');
+    expect(plan.items[2].dueOffsetDays === 90, 'décalage d’échéance perdu');
+    auditPlanId = plan.id;
+    return `${plan.name} · ${plan.totalMinor} en unités mineures · 3 lignes`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Remise, facture et échéancier calculés', async () => {
+    const studentsList = await admin.ok('GET', '/api/students');
+    const discount = await admin.ok('POST', '/api/finance/discounts', {
+      name: `Bourse audit ${Date.now() % 10000}`, kind: 'pourcentage', value: 2500, scholarship: true, reason: 'Audit',
+    }, 201);
+    auditDiscountId = discount.discount.id;
+    const created = await admin.ok('POST', '/api/finance/invoices', {
+      studentId: studentsList.items[0].id, planId: auditPlanId, discountId: auditDiscountId,
+    }, 201);
+    const invoice = created.invoice;
+    expect(invoice.grossMinor === 205000, `brut incohérent (${invoice.grossMinor})`);
+    expect(invoice.discountMinor === 51250, `remise mal appliquée (${invoice.discountMinor})`);
+    expect(invoice.netMinor === 153750, `net incohérent (${invoice.netMinor})`);
+    expect(created.items.length === 3, 'échéancier incomplet');
+    const sum = created.items.reduce((total, item) => total + item.amountMinor, 0);
+    expect(sum === invoice.netMinor, `échéances (${sum}) ≠ net (${invoice.netMinor})`);
+    expect(/^FAC-\d{4}-\d{4}$/.test(invoice.reference), `référence inattendue : ${invoice.reference}`);
+    auditInvoiceId = invoice.id;
+    return `${invoice.reference} · brut ${invoice.grossMinor} − remise ${invoice.discountMinor} = ${invoice.netMinor}`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Paiement partiel et reçu séquentiel', async () => {
+    const first = await admin.ok('POST', '/api/finance/payments', {
+      invoiceId: auditInvoiceId, amount: 50000, method: 'Espèces',
+    }, 201);
+    expect(/^REC-\d{4}-\d{6}$/.test(first.receipt.number), `numéro de reçu inattendu : ${first.receipt.number}`);
+    expect(first.invoice.status === 'partielle', `statut ${first.invoice.status}`);
+    expect(first.invoice.balanceMinor === 103750, `solde ${first.invoice.balanceMinor}`);
+    const second = await admin.ok('POST', '/api/finance/payments', {
+      invoiceId: auditInvoiceId, amount: 10000, method: 'Mobile Money',
+    }, 201);
+    expect(second.receipt.seq === first.receipt.seq + 1, `séquence non continue (${first.receipt.seq} → ${second.receipt.seq})`);
+    auditReceipt = second.receipt;
+    return `${first.receipt.number} → ${second.receipt.number} · solde ${second.invoice.balanceMinor}`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Dépassement du solde refusé', async () => {
+    const res = await admin.post('/api/finance/payments', { invoiceId: auditInvoiceId, amount: 999999, method: 'Espèces' });
+    expect(res.status === 400, `statut ${res.status} au lieu de 400`);
+    expect(String(res.json.error ?? '').includes('dépasse'), 'message peu explicite');
+    return '400 avec explication du solde';
+  });
+
+  await check('Module 2 — paiements avancés', 'Facture soldée puis rapprochement', async () => {
+    const detail = await admin.ok('GET', `/api/finance/invoices/${auditInvoiceId}`);
+    const balance = detail.invoice.balance;
+    const paid = await admin.ok('POST', '/api/finance/payments', {
+      invoiceId: auditInvoiceId, amount: balance, method: 'Virement bancaire',
+    }, 201);
+    expect(paid.invoice.status === 'payee', `statut ${paid.invoice.status}`);
+    expect(paid.invoice.balanceMinor === 0, `solde ${paid.invoice.balanceMinor}`);
+    const studentsList = await admin.ok('GET', '/api/students');
+    const free = await admin.ok('POST', '/api/payments', {
+      studentId: detail.invoice.studentId, amount: 20000, type: 'Cantine', method: 'Espèces',
+    }, 201);
+    const invoice2 = await admin.ok('POST', '/api/finance/invoices', {
+      studentId: studentsList.items[0].id, planId: auditPlanId,
+    }, 201);
+    const reconciled = await admin.ok('POST', `/api/finance/reconciliation/${free.payment.id}`, { invoiceId: invoice2.invoice.id });
+    expect(reconciled.invoice.paidMinor === 20000, `montant rapproché ${reconciled.invoice.paidMinor}`);
+    const report = await admin.ok('GET', '/api/finance/reconciliation');
+    expect(typeof report.unreserved === 'number', 'rapport de rapprochement incomplet');
+    return `facture soldée · paiement libre rattaché (${reconciled.invoice.reference})`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Relances J-7 / J / J+7 idempotentes', async () => {
+    const studentsList = await admin.ok('GET', '/api/students');
+    const plan = await admin.ok('POST', '/api/finance/fee-plans', {
+      name: `Audit relance ${Date.now() % 10000}`,
+      year: '2025-2026',
+      firstDueDate: todayIso,
+      items: [{ label: 'Cantine trimestre', amount: 45000, dueOffsetDays: 0 }],
+    }, 201);
+    const invoice = await admin.ok('POST', '/api/finance/invoices', {
+      studentId: studentsList.items[1]?.id ?? studentsList.items[0].id, planId: plan.plan.id,
+    }, 201);
+    const state = await admin.ok('GET', '/api/finance/dunning');
+    expect(state.stages.length === 3, 'stades de relance incomplets');
+    const candidate = state.upcoming.find((row) => row.id === invoice.invoice.id);
+    expect(candidate && candidate.stage === 'J', 'facture du jour non détectée');
+    const first = await admin.ok('POST', '/api/finance/dunning/run', {});
+    expect(first.sent >= 1, 'aucune relance envoyée');
+    const second = await admin.ok('POST', '/api/finance/dunning/run', {});
+    expect(second.sent === 0, `${second.sent} relance(s) dupliquée(s)`);
+    return `${first.sent} relance(s) · rejeu sans doublon`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Caisse journalière : ouverture et clôture', async () => {
+    const opened = await admin.post('/api/finance/cashbook/open', { date: todayIso, opening: 10000 });
+    expect([200, 201, 409].includes(opened.status), `ouverture ${opened.status}`);
+    const book = await admin.ok('GET', `/api/finance/cashbook?date=${todayIso}`);
+    expect(book.payments.length > 0, 'journal de caisse vide');
+    expect(book.methods.length > 0, 'répartition par moyen absente');
+    const closed = await admin.ok('POST', '/api/finance/cashbook/close', {
+      date: todayIso, counted: book.total, notes: 'Clôture audit automatique',
+    });
+    expect(closed.cashbook.session.status === 'fermee', 'session non clôturée');
+    expect(closed.cashbook.session.differenceMinor === 0, `écart ${closed.cashbook.session.differenceMinor}`);
+    return `${book.count} encaissement(s) · ${book.total} · écart 0`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Mobile money : intention simulée puis webhook', async () => {
+    const studentsList = await admin.ok('GET', '/api/students');
+    const created = await admin.ok('POST', '/api/finance/invoices', {
+      studentId: studentsList.items[0].id, planId: auditPlanId,
+    }, 201);
+    const invoice = created.invoice;
+    const intent = await admin.ok('POST', '/api/finance/momo/intents', {
+      invoiceId: invoice.id, provider: 'mtn', msisdn: '+242065124418',
+    }, 201);
+    expect(/^MOMO-\d{4}-\d{5}$/.test(intent.intent.reference), `référence ${intent.intent.reference}`);
+    expect(intent.intent.status === 'en_attente', `statut ${intent.intent.status}`);
+    const wrong = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference: intent.intent.reference, status: 'SUCCESSFUL', amount: 1 }),
+    });
+    expect(wrong.status === 409, `montant incohérent accepté (${wrong.status})`);
+    const confirmed = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference: intent.intent.reference, status: 'SUCCESSFUL', amount: invoice.netMinor }),
+    });
+    const confirmedJson = await confirmed.json();
+    expect(confirmed.status === 200 && confirmedJson.status === 'paye', `webhook ${confirmed.status}`);
+    expect(/^REC-\d{4}-\d{6}$/.test(confirmedJson.receipt.number), 'reçu non généré par le webhook');
+    const replay = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference: intent.intent.reference, status: 'SUCCESSFUL', amount: invoice.netMinor }),
+    });
+    const replayJson = await replay.json();
+    expect(replayJson.alreadyConfirmed === true, 'webhook rejoué non idempotent');
+    return `${intent.intent.reference} · reçu ${confirmedJson.receipt.number} · montant incohérent refusé`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Cloisonnement : factures invisibles entre écoles', async () => {
+    const list = await tenantClient.ok('GET', '/api/finance/invoices');
+    expect(list.items.length === 0, `${list.items.length} facture(s) visibles depuis l’autre école`);
+    const settings = await tenantClient.ok('GET', '/api/finance/settings');
+    expect(typeof settings.settings.currency === 'string', 'réglages absents');
+    const foreign = await tenantClient.get(`/api/finance/invoices/${auditInvoiceId}`);
+    expect(foreign.status === 404, `facture d’une autre école accessible (${foreign.status})`);
+    const foreignPayment = await tenantClient.post('/api/finance/payments', {
+      invoiceId: auditInvoiceId, amount: 1000, method: 'Espèces',
+    });
+    expect(foreignPayment.status === 404, `encaissement croisé accepté (${foreignPayment.status})`);
+    return 'liste vide · facture et encaissement croisés en 404';
+  });
+
+  await check('Module 2 — paiements avancés', 'Blocage optionnel des bulletins en cas d’impayé', async () => {
+    const on = await admin.ok('PUT', '/api/finance/settings', { blockReportsOnDebt: true, debtThresholdMinor: 0 });
+    expect(on.settings.blockReportsOnDebt === true, 'option non enregistrée');
+    const results = await admin.ok('GET', `/api/grades/results?term=${encodeURIComponent('Trimestre 1')}`);
+    expect(results.stats.blocageActif === true, 'blocage non exposé dans les résultats');
+    expect(typeof results.stats.bulletinsBloques === 'number', 'compteur de blocages absent');
+    const off = await admin.ok('PUT', '/api/finance/settings', { blockReportsOnDebt: false });
+    expect(off.settings.blockReportsOnDebt === false, 'option non désactivée');
+    return `${results.stats.bulletinsBloques} bulletin(s) signalé(s) · option réversible`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Module coupé par la plateforme → finance inaccessible', async () => {
+    await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, { module: 'paiements', enabled: false });
+    const blocked = await tenantClient.get('/api/finance/invoices');
+    expect(blocked.status === 403, `statut ${blocked.status} au lieu de 403`);
+    expect(blocked.json.code === 'module_inactif', 'code d’erreur inattendu');
+    await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, { reset: true });
+    const restored = await tenantClient.get('/api/finance/invoices');
+    expect(restored.status === 200, `rétablissement ${restored.status}`);
+    return '403 module_inactif puis rétabli';
+  });
+
+  await check('Module 2 — paiements avancés', 'Journal d’audit financier', async () => {
+    const journal = await admin.ok('GET', '/api/audit?limit=200');
+    const actions = journal.items.map((entry) => entry.action);
+    const expected = ['frais.facture_creee', 'paiement.encaisse', 'caisse.cloture', 'frais.relances'];
+    const missing = expected.filter((action) => !actions.includes(action));
+    expect(!missing.length, `actions non journalisées : ${missing.join(', ')}`);
+    return `${actions.filter((action) => action.includes('.')).length} entrées · facture, encaissement, relance, caisse`;
+  });
+
   // ─── Restitution ─────────────────────────────────────────────────────────
   console.log('');
   for (const [group, items] of groups) {
