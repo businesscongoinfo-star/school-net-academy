@@ -134,6 +134,12 @@ export function accessState(tenant) {
     return { status: 'essai', blocked: false, daysLeft: Math.max(0, daysLeft) };
   }
   if (tenant.status === 'expire') return { status: 'expire', blocked: true, daysLeft: 0 };
+  if (tenant.status === 'actif' && tenant.paid_until) {
+    const ends = new Date(tenant.paid_until).getTime();
+    if (ends < Date.now()) return { status: 'expire', blocked: true, daysLeft: 0 };
+    const daysLeft = Math.ceil((ends - Date.now()) / 86400000);
+    return { status: 'actif', blocked: false, daysLeft };
+  }
   return { status: 'actif', blocked: false, daysLeft: null };
 }
 
@@ -153,6 +159,7 @@ export function tenantPublic(tenant) {
     plan: tenant.plan,
     seats: tenant.seats,
     trialEndsAt: tenant.trial_ends_at,
+    paidUntil: tenant.paid_until ?? null,
     createdAt: tenant.created_at,
     access,
   };

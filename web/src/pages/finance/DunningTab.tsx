@@ -248,7 +248,7 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
             </p>
           )}
           {error && (
-            <div className="span-2" style={{ background: 'var(--danger-soft)', color: '#a52f23', padding: '9px 12px', borderRadius: 9, fontSize: 12.5 }}>
+            <div className="form-alert span-2">
               {error}
             </div>
           )}

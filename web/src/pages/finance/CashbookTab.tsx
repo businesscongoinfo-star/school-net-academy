@@ -202,7 +202,7 @@ export function CashbookTab({ currency }: { currency: string }) {
               onChange={(event) => setNotes(event.target.value)} placeholder="Justification de l’écart, remise de fonds…" />
           </Field>
           {error && (
-            <div className="span-2" style={{ background: 'var(--danger-soft)', color: '#a52f23', padding: '9px 12px', borderRadius: 9, fontSize: 12.5 }}>
+            <div className="form-alert span-2">
               {error}
             </div>
           )}

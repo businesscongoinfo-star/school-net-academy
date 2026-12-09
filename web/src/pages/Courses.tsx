@@ -359,7 +359,7 @@ export function Courses() {
       >
         <div className="form-grid">
           {formError && (
-            <div className="span-2" style={{ background: 'var(--danger-soft)', color: '#a52f23', padding: '9px 12px', borderRadius: 9, fontSize: 12.5 }}>
+            <div className="form-alert span-2">
               {formError}
             </div>
           )}
@@ -509,7 +509,7 @@ export function Courses() {
                   )}
                 </div>
                 {lessonError && (
-                  <div className="span-2" style={{ background: 'var(--danger-soft)', color: '#a52f23', padding: '9px 12px', borderRadius: 9, fontSize: 12.5 }}>
+                  <div className="form-alert span-2">
                     {lessonError}
                   </div>
                 )}

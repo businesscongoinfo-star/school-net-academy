@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, ArrowRight, Check, CheckCircle2, Globe2, GraduationCap, Mail, Search,
-  School, ShieldCheck, Sparkles, Wallet,
+  AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Eye, EyeOff, Globe2,
+  GraduationCap, Mail, Search, School, ShieldCheck, Sparkles, Wallet,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { ApiError, get, post } from '../lib/api';
@@ -30,6 +30,8 @@ export function Signup() {
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [newsletter, setNewsletter] = useState(true);
+  const [accepted, setAccepted] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -65,6 +67,11 @@ export function Signup() {
     setError(null);
     if (password.length < 8) {
       setError('Le mot de passe doit contenir au moins 8 caractères.');
+      setStep(3);
+      return;
+    }
+    if (!accepted) {
+      setError("Merci d'accepter les conditions d'utilisation et la politique de confidentialité.");
       setStep(3);
       return;
     }
@@ -113,7 +120,8 @@ export function Signup() {
           <li><CheckCircle2 size={16} /> 7 jours d'essai gratuit, puis abonnement au mois</li>
           <li><CheckCircle2 size={16} /> Devise et prix adaptés à votre pays</li>
           <li><CheckCircle2 size={16} /> Paiement Mobile Money, carte bancaire ou virement</li>
-          <li><CheckCircle2 size={16} /> Données de démonstration prêtes à explorer</li>
+          <li><CheckCircle2 size={16} /> Espace vierge et guidé : classe, équipe, élèves, frais</li>
+          <li><CheckCircle2 size={16} /> Vos données restent cloisonnées à votre établissement</li>
         </ul>
         <div className="signup-badge">
           <div className="row gap-8"><Sparkles size={15} /> Déjà <strong>240+ établissements</strong> accompagnés</div>
@@ -273,7 +281,29 @@ export function Signup() {
                   <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder={`${country.dial} 06 000 00 00`} />
                 </Field>
                 <Field label="Mot de passe" hint="8 caractères minimum.">
-                  <Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="••••••••" />
+                  <div className="input-with-icon plain">
+                    <Input
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder="••••••••"
+                      style={{ paddingRight: 40 }}
+                    />
+                    <button
+                      type="button"
+                      className="input-reveal"
+                      onClick={() => setShowPassword((value) => !value)}
+                      aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                    >
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                  {password.length > 0 && (
+                    <div className={`pwd-meter ${password.length >= 12 ? 'strong' : password.length >= 8 ? 'ok' : 'weak'}`}>
+                      <span /><span /><span />
+                    </div>
+                  )}
                 </Field>
               </div>
               <label className="checkbox">
@@ -281,13 +311,20 @@ export function Signup() {
                 <span>Recevoir la newsletter (nouveautés, guides, offres) — 1 e-mail par mois.</span>
               </label>
               <label className="checkbox">
-                <input type="checkbox" defaultChecked />
-                <span>J'accepte les conditions d'utilisation et la politique de confidentialité.</span>
+                <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
+                <span>
+                  J'accepte les <Link className="link-inline" to="/conditions" target="_blank" onClick={(event) => event.stopPropagation()}>conditions d'utilisation</Link> et
+                  la <Link className="link-inline" to="/confidentialite" target="_blank" onClick={(event) => event.stopPropagation()}>politique de confidentialité</Link>.
+                </span>
               </label>
             </div>
           )}
 
-          {error && <p className="error-text" style={{ marginTop: 12 }}>{error}</p>}
+          {error && (
+            <p className="form-alert" style={{ marginTop: 14 }}>
+              <AlertTriangle size={15} /> <span>{error}</span>
+            </p>
+          )}
 
           <div className="row gap-10" style={{ marginTop: 22 }}>
             {step > 0 && (
@@ -301,7 +338,7 @@ export function Signup() {
                 Continuer
               </Button>
             ) : (
-              <Button variant="primary" icon={ShieldCheck} loading={pending} onClick={submit}>
+              <Button variant="primary" icon={ShieldCheck} loading={pending} disabled={!accepted} onClick={submit}>
                 Démarrer mon essai gratuit
               </Button>
             )}

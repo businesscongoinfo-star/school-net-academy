@@ -333,9 +333,14 @@ const tenantPatch = z.object({
   trialDays: z.number().int().min(2).max(60).optional(),
   seats: z.number().int().min(1).max(999).optional(),
   notes: z.string().max(400).nullable().optional(),
+  name: z.string().min(3, 'Nom trop court.').max(120).optional(),
+  email: z.string().email('Adresse e-mail invalide.').max(160).nullable().optional(),
+  phone: z.string().max(40).nullable().optional(),
+  /** Retire la date de fin de période payée (retour à un accès sans échéance). */
+  clearPaidUntil: z.boolean().optional(),
 });
 
-router.patch('/tenants/:id', requirePlatform('manager', 'finance'), asyncHandler(async (req, res) => {
+router.patch('/tenants/:id', requirePlatform('owner', 'manager', 'finance'), asyncHandler(async (req, res) => {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
   const before = tenant;
@@ -346,6 +351,10 @@ router.patch('/tenants/:id', requirePlatform('manager', 'finance'), asyncHandler
   if (data.plan !== undefined) { fields.push('plan = ?'); params.push(data.plan); }
   if (data.seats !== undefined) { fields.push('seats = ?'); params.push(data.seats); }
   if (data.notes !== undefined) { fields.push('notes = ?'); params.push(data.notes); }
+  if (data.name) { fields.push('name = ?'); params.push(data.name.trim()); }
+  if (data.email !== undefined) { fields.push('email = ?'); params.push(data.email ? data.email.toLowerCase().trim() : null); }
+  if (data.phone !== undefined) { fields.push('phone = ?'); params.push(data.phone ?? null); }
+  if (data.clearPaidUntil) { fields.push('paid_until = NULL'); }
   if (data.trialDays) {
     fields.push('status = ?', 'trial_ends_at = ?');
     params.push('essai', addDays(data.trialDays));
@@ -395,8 +404,8 @@ function activateSubscription({ tenant, plan, method, phone }) {
     periodStart, periodEnd, phone ?? null,
     `Abonnement ${plan.name} — ${tenant.name} (${plan.priceFcfa} FCFA)`, periodStart,
   );
-  run("UPDATE tenants SET status = 'actif', plan = ?, seats = ?, updated_at = ? WHERE id = ?",
-    plan.id, plan.seats, periodStart, tenant.id);
+  run("UPDATE tenants SET status = 'actif', plan = ?, seats = ?, paid_until = ?, updated_at = ? WHERE id = ?",
+    plan.id, plan.seats, periodEnd, periodStart, tenant.id);
   return get('SELECT * FROM subscriptions WHERE id = ?', id);
 }
 
@@ -463,6 +472,162 @@ router.post('/tenants/:id/remind', requirePlatform('owner', 'manager', 'closer',
     message: results.email === 'envoye' || results.sms === 'envoye'
       ? `Relance envoyée à ${email ?? phone}.`
       : 'Relance enregistrée mais non transmise : vérifiez la configuration e-mail et SMS.',
+  });
+}));
+
+/** Fiche complète d'un établissement : contacts, activité, abonnements. */
+router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finance', 'closer'), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant) throw notFound('Établissement introuvable.');
+  const owner = tenant.owner_id ? get('SELECT id, name, email, phone, role, title, last_login_at FROM users WHERE id = ?', tenant.owner_id) : null;
+  const users = all('SELECT id, name, email, role FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 50', tenant.id);
+  const counts = get(
+    `SELECT (SELECT COUNT(*) FROM students WHERE COALESCE(school_id, tenant_id) = ?) AS students,
+            (SELECT COUNT(*) FROM classes WHERE school_id = ?) AS classes,
+            (SELECT COUNT(*) FROM teachers WHERE school_id = ?) AS teachers`,
+    tenant.id, tenant.id, tenant.id,
+  );
+  const subscriptions = all('SELECT * FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 12', tenant.id)
+    .map((row) => ({
+      id: row.id, reference: row.reference, plan: row.plan, amount: row.amount, currency: row.currency,
+      method: row.method, status: row.status, periodStart: row.period_start, periodEnd: row.period_end,
+      note: row.note, createdAt: row.created_at,
+    }));
+  res.json({
+    tenant: { ...tenantPublic(tenant), notes: tenant.notes ?? null },
+    owner: owner ? {
+      id: owner.id, name: owner.name, email: owner.email, phone: owner.phone,
+      title: owner.title, lastLoginAt: owner.last_login_at,
+    } : null,
+    users: users.map((user) => ({ id: user.id, name: user.name, email: user.email, role: user.role })),
+    counts: { students: counts?.students ?? 0, classes: counts?.classes ?? 0, teachers: counts?.teachers ?? 0 },
+    subscriptions,
+  });
+}));
+
+/**
+ * Activation manuelle : l'équipe encaisse hors ligne (espèces, virement, mobile
+ * money) ou offre l'abonnement, puis ouvre l'accès pour la durée choisie.
+ */
+router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 'finance'), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant) throw notFound('Établissement introuvable.');
+  const data = parseBody(z.object({
+    plan: z.string().min(2, 'Offre requise.').max(20),
+    months: z.coerce.number().int().min(1, 'Au moins un mois.').max(24).default(1),
+    method: z.enum(['especes', 'virement', 'mobile_money', 'carte', 'offert']).default('especes'),
+    amount: z.coerce.number().int().min(0).max(100_000_000).nullable().optional(),
+    note: z.string().max(300).nullable().optional(),
+  }), req.body);
+
+  const plan = planById(data.plan);
+  if (!plan) throw badRequest(`Offre inconnue : ${data.plan}.`);
+
+  const currency = tenant.currency || 'XAF';
+  const start = new Date();
+  // On repart de la fin de période en cours si elle est encore valable.
+  const currentEnd = tenant.paid_until ? new Date(tenant.paid_until) : null;
+  const base = currentEnd && currentEnd.getTime() > start.getTime() ? currentEnd : start;
+  const end = new Date(base.getTime());
+  end.setMonth(end.getMonth() + data.months);
+
+  const localMonthly = convert(plan.priceFcfa, currency);
+  const amount = data.method === 'offert' ? 0 : Math.round(data.amount ?? localMonthly * data.months);
+  // Valeur de référence en FCFA (catalogue), indépendante de la devise de facturation.
+  const amountFcfa = data.method === 'offert' ? 0 : plan.priceFcfa * data.months;
+
+  const id = uid('sub');
+  run(
+    `INSERT INTO subscriptions (id, reference, tenant_id, plan, amount, amount_fcfa, currency, method,
+       status, period_start, period_end, payer_phone, note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paye', ?, ?, NULL, ?, ?)`,
+    id, invoiceReference(), tenant.id, plan.id, amount, amountFcfa,
+    currency, data.method, base.toISOString(), end.toISOString(),
+    data.note ?? `${data.method === 'offert' ? 'Offert' : 'Encaissement manuel'} — ${plan.name} · ${data.months} mois`,
+    now(),
+  );
+  run(
+    "UPDATE tenants SET status = 'actif', plan = ?, seats = ?, paid_until = ?, updated_at = ? WHERE id = ?",
+    plan.id, plan.seats, end.toISOString(), now(), tenant.id,
+  );
+
+  recordAudit({
+    req, action: 'ecole.activation_manuelle', entity: 'tenant', entityId: tenant.id,
+    before: { statut: tenant.status, plan: tenant.plan },
+    after: { statut: 'actif', plan: plan.id, mois: data.months, montant: amount, methode: data.method },
+    schoolId: tenant.id, tenantId: tenant.id,
+  });
+
+  const owner = tenant.owner_id ? get('SELECT * FROM users WHERE id = ?', tenant.owner_id) : null;
+  if (owner) {
+    try {
+      notify({
+        userId: owner.id, tenantId: tenant.id, kind: 'abonnement',
+        title: `Abonnement ${plan.name} activé`,
+        body: `Votre établissement est actif jusqu'au ${end.toLocaleDateString('fr-FR')}.`,
+        link: '/app/abonnement',
+      });
+    } catch { /* non bloquant */ }
+    void sendMail({
+      to: owner.email,
+      kind: 'abonnement',
+      subject: `Abonnement ${plan.name} activé — ${tenant.name}`,
+      html: renderEmail({
+        title: `Abonnement ${plan.name} activé`,
+        preheader: `Accès ouvert jusqu'au ${end.toLocaleDateString('fr-FR')}.`,
+        intro: `Bonjour ${owner.name},`,
+        blocks: [
+          { text: `L’abonnement <strong>${plan.name}</strong> de ${tenant.name} est actif jusqu’au <strong>${end.toLocaleDateString('fr-FR')}</strong>.` },
+          { text: `Montant enregistré : <strong>${amount} ${currency}</strong> (${data.method}).` },
+          { text: 'Toutes les fonctions de la plateforme sont désormais accessibles à votre équipe.' },
+        ],
+        cta: { label: 'Ouvrir mon espace', url: `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/app` },
+        footnote: `${tenant.name} · School Net Academy`,
+      }),
+    }).catch(() => null);
+  }
+
+  const updated = get('SELECT * FROM tenants WHERE id = ?', tenant.id);
+  res.json({
+    ok: true,
+    tenant: tenantPublic(updated),
+    subscription: { id, plan: plan.id, months: data.months, amount, currency, periodEnd: end.toISOString(), method: data.method },
+  });
+}));
+
+/** Réinitialise l'accès du responsable : mot de passe provisoire + e-mail. */
+router.post('/tenants/:id/owner/access', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant) throw notFound('Établissement introuvable.');
+  const owner = tenant.owner_id
+    ? get('SELECT * FROM users WHERE id = ?', tenant.owner_id)
+    : get("SELECT * FROM users WHERE tenant_id = ? AND role = 'admin' ORDER BY created_at LIMIT 1", tenant.id);
+  if (!owner) throw notFound('Aucun compte de direction pour cet établissement.');
+
+  const temporaryPassword = `sna-${crypto.randomBytes(4).toString('hex')}`;
+  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(temporaryPassword), now(), owner.id);
+  await syncAuthUser({ email: owner.email, password: temporaryPassword, name: owner.name }).catch(() => null);
+  recordAudit({
+    req, action: 'ecole.acces_reinitialise', entity: 'user', entityId: owner.id,
+    after: { email: owner.email, tenant: tenant.name },
+    schoolId: tenant.id, tenantId: tenant.id,
+  });
+
+  const sent = await sendMail({
+    to: owner.email,
+    kind: 'bienvenue',
+    ...welcomeEmail({
+      name: owner.name, tenantName: tenant.name, email: owner.email,
+      temporaryPassword, loginUrl: '/connexion',
+    }),
+  }).catch(() => null);
+
+  res.json({
+    ok: true,
+    email: owner.email,
+    temporaryPassword,
+    mail: sent?.status ?? 'echec',
+    message: `Accès réinitialisé pour ${owner.email}. Transmettez le mot de passe provisoire à la direction.`,
   });
 }));
 

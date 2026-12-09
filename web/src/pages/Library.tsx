@@ -452,7 +452,7 @@ export function Library() {
       >
         <div className="form-grid">
           {bookError && (
-            <div className="span-2" style={{ background: 'var(--danger-soft)', color: '#a52f23', padding: '9px 12px', borderRadius: 9, fontSize: 12.5 }}>
+            <div className="form-alert span-2">
               {bookError}
             </div>
           )}
@@ -492,7 +492,7 @@ export function Library() {
       >
         <div className="form-grid">
           {loanError && (
-            <div className="span-2" style={{ background: 'var(--danger-soft)', color: '#a52f23', padding: '9px 12px', borderRadius: 9, fontSize: 12.5 }}>
+            <div className="form-alert span-2">
               {loanError}
             </div>
           )}

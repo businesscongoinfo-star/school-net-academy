@@ -765,6 +765,8 @@ export function migrate() {
   ensureColumn('students', 'tenant_id', 'TEXT');
   db.exec(PLATFORM_SCHEMA);
   ensureColumn('tenants', 'owner_id', 'TEXT');
+  // Fin de la période payée (abonnement manuel ou encaissé en ligne)
+  ensureColumn('tenants', 'paid_until', 'TEXT');
   // Journal d'e-mails : le contenu est conservé pour pouvoir relancer un envoi.
   ensureColumn('email_outbox', 'html', 'TEXT');
   ensureColumn('email_outbox', 'text_body', 'TEXT');

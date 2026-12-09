@@ -234,7 +234,7 @@ export function Announcements() {
       >
         <div className="stack gap-16">
           {formError && (
-            <div style={{ background: 'var(--danger-soft)', color: '#a52f23', padding: '9px 12px', borderRadius: 9, fontSize: 12.5 }}>
+            <div className="form-alert">
               {formError}
             </div>
           )}

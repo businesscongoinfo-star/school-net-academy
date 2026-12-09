@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight, ArrowUpRight, Award, BookOpen, CalendarClock, ClipboardList, GraduationCap,
   Megaphone, TrendingDown, TrendingUp, UserPlus, Users, Wallet, AlertTriangle, School, Bell,
   Building2, Layers, Library, UserCheck, Clock, CreditCard, RefreshCw, BarChart3, FileText, Ban,
+  CheckCircle2, Circle,
 } from 'lucide-react';
 import { get } from '../lib/api';
 import type { DashboardData, Student } from '../lib/types';
@@ -59,8 +61,13 @@ const PARENT_SHORTCUTS: Shortcut[] = [
   { to: '/app/annonces', label: 'Annonces', hint: 'Messages de l’école', icon: Megaphone },
 ];
 
+const SETUP_KEY = 'sna.setup.dismissed';
+
 export function Dashboard() {
   const { user } = useAuth();
+  const [setupHidden, setSetupHidden] = useState(() => {
+    try { return localStorage.getItem(SETUP_KEY) === '1'; } catch { return false; }
+  });
   const role = user?.role ?? 'admin';
   const isAdmin = role === 'admin';
   const isParent = role === 'parent';
@@ -148,6 +155,22 @@ export function Dashboard() {
 
   const shortcuts = isAdmin ? ADMIN_SHORTCUTS : isTeacher ? TEACHER_SHORTCUTS : PARENT_SHORTCUTS;
 
+  /* Premiers pas : tant que l'école est vide, on guide la direction au lieu de
+     lui montrer des indicateurs à zéro. */
+  const setupSteps = [
+    { key: 'classe', label: 'Créer la première classe', hint: 'Niveau, effectif, salle', to: '/app/classes', done: (kpis?.classes ?? 0) > 0 },
+    { key: 'equipe', label: 'Ajouter les enseignants', hint: 'Ils reçoivent un accès', to: '/app/enseignants', done: (kpis?.teachers ?? 0) > 0 },
+    { key: 'eleve', label: 'Inscrire un premier élève', hint: 'Fiche, matricule, carte', to: '/app/eleves?new=1', done: (kpis?.students ?? 0) > 0 },
+    { key: 'frais', label: 'Définir la grille de frais', hint: 'Échéances et encaissements', to: '/app/finance', done: (kpis?.transactions ?? 0) > 0 },
+  ];
+  const setupDone = setupSteps.filter((step) => step.done).length;
+  const showSetup = isAdmin && !isLoading && !setupHidden && setupDone < setupSteps.length;
+
+  const dismissSetup = () => {
+    setSetupHidden(true);
+    try { localStorage.setItem(SETUP_KEY, '1'); } catch { /* stockage indisponible */ }
+  };
+
   return (
     <>
       <PageHeader
@@ -215,6 +238,33 @@ export function Dashboard() {
           )}
         </div>
       </section>
+
+      {showSetup && (
+        <section className="dash-setup">
+          <div className="dash-setup-head">
+            <div className="grow">
+              <h2>Vos premiers pas</h2>
+              <p>Quatre étapes pour rendre l'espace opérationnel — {setupDone}/{setupSteps.length} faites.</p>
+            </div>
+            <div className="dash-setup-progress">
+              <ProgressBar value={(setupDone / setupSteps.length) * 100} />
+            </div>
+            <button type="button" className="link-btn" onClick={dismissSetup}>Masquer</button>
+          </div>
+          <div className="dash-setup-steps">
+            {setupSteps.map((step) => (
+              <Link key={step.key} to={step.to} className={`dash-setup-step${step.done ? ' done' : ''}`}>
+                {step.done ? <CheckCircle2 size={17} /> : <Circle size={17} />}
+                <span className="grow">
+                  <strong>{step.label}</strong>
+                  <span>{step.hint}</span>
+                </span>
+                <ArrowRight size={15} />
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Indicateurs clés */}
       <div className="grid grid-4 mt-16">
