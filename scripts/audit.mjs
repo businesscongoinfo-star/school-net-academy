@@ -1029,11 +1029,12 @@ async function main() {
     }, 201);
     expect(payment.payment?.reference, 'paiement non créé');
     const after = await superClient.ok('GET', '/api/platform/sms');
-    expect(after.items.length > before.items.length, 'aucun SMS journalisé');
+    // La liste est plafonnée à 100 messages : on compare le total cumulé.
+    expect((after.stats?.total ?? 0) > (before.stats?.total ?? 0), 'aucun SMS journalisé');
     const inbox = await parent.ok('GET', '/api/notifications');
     expect(inbox.items.some((item) => item.kind === 'paiement'), 'notification parent absente');
     expect(inbox.unread > 0, 'compteur de non-lues à zéro');
-    return `${after.items.length} SMS · ${inbox.unread} non lues`;
+    return `${after.stats?.total ?? after.items.length} SMS · ${inbox.unread} non lues`;
   });
 
   await check('Notifications & SMS', 'Marquer lu, tout lire, supprimer', async () => {
