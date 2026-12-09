@@ -1782,6 +1782,162 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   .plat-today { display: none; }
 }
 
+/* ------------------ Finitions « back-office » de la plateforme ----------- */
+
+.plat-page { padding: 0 0 34px; }
+.plat-page .plat-shell { padding: 18px 22px 0; max-width: 1600px; }
+
+/* Menu latéral sombre : la super administration se distingue de l'espace école */
+.plat-page .plat-side {
+  background: linear-gradient(178deg, #0d2f29 0%, #0a2722 55%, #071d19 100%);
+  border-color: rgba(255, 255, 255, 0.07);
+  box-shadow: 0 22px 48px -26px rgba(6, 30, 26, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+.plat-page .plat-side::-webkit-scrollbar { width: 6px; }
+.plat-page .plat-side::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 99px; }
+.plat-page .plat-side .plat-side-head strong { color: #ffffff; font-size: 13px; }
+.plat-page .plat-side .plat-side-head span { color: #8fb5ad; }
+.plat-page .plat-side .plat-side-logo {
+  background: linear-gradient(140deg, rgba(45, 212, 191, 0.95), rgba(13, 148, 136, 0.9));
+  color: #04211c; box-shadow: 0 8px 18px -6px rgba(20, 184, 166, 0.65);
+}
+.plat-page .plat-side .plat-search {
+  background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.09); color: #8fb5ad;
+}
+.plat-page .plat-side .plat-search:focus-within {
+  background: rgba(255, 255, 255, 0.1); border-color: rgba(94, 234, 212, 0.55);
+  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.14);
+}
+.plat-page .plat-side .plat-search input { color: #eaf6f3; }
+.plat-page .plat-side .plat-search input::placeholder { color: #7ba29a; }
+.plat-page .plat-side .plat-search kbd {
+  background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 255, 255, 0.12); color: #9dc0b8;
+}
+.plat-page .plat-side .plat-search button { color: #9dc0b8; }
+.plat-page .plat-side .plat-search button:hover { color: #ffffff; }
+.plat-page .plat-side .plat-nav-label { color: #6d968e; letter-spacing: 0.1em; }
+.plat-page .plat-side .plat-nav-btn { color: #b6d1cb; }
+.plat-page .plat-side .plat-nav-btn:hover { background: rgba(255, 255, 255, 0.07); color: #ffffff; }
+.plat-page .plat-side .plat-nav-btn svg { color: #8fb5ad; transition: color 0.14s ease; }
+.plat-page .plat-side .plat-nav-btn:hover svg { color: #b8f5e9; }
+.plat-page .plat-side .plat-nav-btn.active {
+  background: linear-gradient(95deg, rgba(45, 212, 191, 0.22), rgba(45, 212, 191, 0.04));
+  border-color: rgba(94, 234, 212, 0.28); color: #ffffff;
+  box-shadow: inset 2px 0 0 #2dd4bf;
+}
+.plat-page .plat-side .plat-nav-btn.active svg { color: #5eead4; }
+.plat-page .plat-side .plat-nav-badge.warning { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
+.plat-page .plat-side .plat-nav-badge.danger { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
+.plat-page .plat-side .plat-nav-badge.success { background: rgba(45, 212, 191, 0.2); color: #7ff0da; }
+.plat-page .plat-side .plat-side-foot,
+.plat-page .plat-side .plat-user {
+  background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.08);
+}
+.plat-page .plat-side .plat-side-foot .small { color: #eaf6f3; }
+.plat-page .plat-side .plat-side-foot .tiny { color: #86aaa2; }
+.plat-page .plat-side .plat-user strong { color: #ffffff; }
+.plat-page .plat-side .plat-user span { color: #8fb5ad; }
+.plat-page .plat-side .plat-user-avatar {
+  background: linear-gradient(140deg, rgba(45, 212, 191, 0.95), rgba(13, 148, 136, 0.9));
+  color: #04211c;
+}
+.plat-page .plat-side .plat-icon-btn {
+  background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.1); color: #a9cbc3;
+}
+.plat-page .plat-side .plat-icon-btn:hover { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
+
+/* Bandeau supérieur collant, façon console d'administration */
+.plat-page .plat-topbar {
+  position: sticky; top: 0; z-index: 20;
+  padding: 16px 2px 14px; margin: 0 -2px;
+  background: linear-gradient(180deg, var(--canvas) 72%, rgba(247, 249, 248, 0.72) 92%, rgba(247, 249, 248, 0));
+  backdrop-filter: blur(8px);
+}
+.plat-page .plat-topbar-title h1 { font-size: 23px; font-weight: 650; letter-spacing: -0.028em; }
+.plat-page .plat-topbar-title p { font-size: 12.5px; color: var(--ink-400); }
+.plat-page .plat-eyebrow { color: var(--primary-700); opacity: 0.85; }
+
+/* Bandeau de rôle : dégradé profond, lisible, sobre */
+.plat-page .plat-hero {
+  border: none; color: #e9f7f4;
+  background:
+    radial-gradient(120% 180% at 100% 0%, rgba(45, 212, 191, 0.28), transparent 58%),
+    linear-gradient(112deg, #0b2b26 0%, #0f443c 58%, #136355 100%);
+  box-shadow: 0 20px 42px -26px rgba(8, 46, 40, 0.75);
+  padding: 18px 20px;
+}
+.plat-page .plat-hero-icon {
+  background: rgba(255, 255, 255, 0.14); color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+.plat-page .plat-hero-role { color: #a9d5cc; }
+.plat-page .plat-hero-role strong { color: #ffffff; font-size: 14.5px; }
+.plat-page .plat-hero-dot { color: rgba(255, 255, 255, 0.35); }
+.plat-page .plat-hero-text p { color: #bfe0d9; }
+.plat-page .plat-hero .badge { background: rgba(255, 255, 255, 0.14); color: #ffffff; border-color: transparent; }
+
+/* Cartes et indicateurs : profondeur discrète, chiffres alignés */
+.plat-page .card {
+  border-radius: 16px; border-color: #e4ebe9;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 18px 40px -34px rgba(15, 23, 42, 0.35);
+}
+.plat-page .card-head { padding: 15px 18px; background: linear-gradient(180deg, #ffffff, #fbfdfc); }
+.plat-page .card-head h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.012em; }
+.plat-page .card-body { padding: 18px; }
+.plat-page .stat-card { border-radius: 16px; border-color: #e4ebe9; padding: 16px 17px; }
+.plat-page .stat-card::after {
+  content: ''; position: absolute; inset: 0 0 auto 0; height: 2px;
+  background: linear-gradient(90deg, rgba(13, 148, 136, 0.55), rgba(45, 212, 191, 0));
+  opacity: 0; transition: opacity 0.18s ease;
+}
+.plat-page .stat-card:hover::after { opacity: 1; }
+.plat-page .stat-label { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-400); }
+.plat-page .stat-value { font-size: 27px; font-variant-numeric: tabular-nums; }
+.plat-page .plat-mini-value { font-variant-numeric: tabular-nums; font-size: 22px; }
+
+/* Actions rapides */
+.plat-page .plat-quick-btn {
+  border-radius: 14px; padding: 13px 14px; border-color: #e4ebe9;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  font-weight: 550;
+}
+.plat-page .plat-quick-btn:hover { border-color: #a9d8ce; box-shadow: 0 10px 24px -14px rgba(15, 118, 110, 0.55); }
+.plat-page .plat-quick-icon { background: var(--primary-softer); color: var(--primary-700); }
+.plat-page .plat-quick-btn:hover .plat-quick-arrow { color: var(--primary); transform: translateX(2px); }
+
+/* Tableaux de gestion */
+.plat-page .table { font-variant-numeric: tabular-nums; }
+.plat-page .table thead th {
+  position: sticky; top: 0; z-index: 1;
+  background: #f7faf9; font-size: 10.5px; font-weight: 650;
+  letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-400);
+  border-bottom: 1px solid var(--line);
+}
+.plat-page .table tbody tr { transition: background 0.12s ease; }
+.plat-page .table tbody tr:hover { background: var(--primary-softer); }
+.plat-page .table-wrap { border-radius: 0 0 16px 16px; }
+
+/* Intitulés de section */
+.plat-section-head {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  margin: 2px 0 -6px;
+}
+.plat-section-head h2 {
+  font-size: 12px; font-weight: 650; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--ink-400);
+}
+.plat-section-head span { font-size: 11.5px; color: var(--ink-300); }
+
+@media (max-width: 980px) {
+  .plat-page .plat-shell { padding: 12px 12px 0; }
+  .plat-page .plat-topbar { padding: 10px 2px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plat-page *, .plat-page *::before, .plat-page *::after { transition-duration: 0.001ms !important; animation-duration: 0.001ms !important; }
+}
+
 /* À traiter aujourd'hui (vue d'ensemble) */
 .plat-todo-row {
   display: flex; align-items: center; gap: 11px; width: 100%; text-align: left;
