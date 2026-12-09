@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import {
   parseBody, asyncHandler, notFound, forbidden, badRequest, makeReference, conflict, stamp,
+  schoolScope, schoolIdOf,
 } from '../helpers.js';
 import { nextMatricule } from './students.js';
 
@@ -27,8 +28,9 @@ const schema = z.object({
 router.get('/', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
   const { search = '', status = '' } = req.query;
-  const filters = ['1 = 1'];
-  const params = [];
+  const school = schoolScope(req.user, 'a');
+  const filters = [school.sql];
+  const params = [...school.params];
   if (search) {
     filters.push('(a.student_name LIKE ? OR a.reference LIKE ? OR a.guardian_name LIKE ?)');
     const q = `%${search}%`;
@@ -71,19 +73,20 @@ router.post('/', asyncHandler(async (req, res) => {
   run(
     `INSERT INTO admissions (id, reference, student_name, birth_date, gender, level, guardian_name,
        guardian_phone, guardian_email, previous_school, status, source, submitted_at, decision_at, notes,
-       created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       school_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, makeReference('INS', 'admissions'), data.studentName, data.birthDate ?? null, data.gender,
     data.level, data.guardianName, data.guardianPhone ?? null, data.guardianEmail ?? null,
     data.previousSchool ?? null, data.status, data.source ?? 'Site web', now(),
-    isDecided ? now() : null, data.notes ?? null, createdAt, updatedAt,
+    isDecided ? now() : null, data.notes ?? null, schoolIdOf(req.user), createdAt, updatedAt,
   );
   res.status(201).json({ admission: get('SELECT * FROM admissions WHERE id = ?', id) });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  const existing = get('SELECT * FROM admissions WHERE id = ?', req.params.id);
+  const school = schoolScope(req.user, 'a');
+  const existing = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Dossier introuvable.');
   const data = parseBody(schema.partial(), req.body);
   const map = {
@@ -112,7 +115,10 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
 router.delete('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  if (!get('SELECT id FROM admissions WHERE id = ?', req.params.id)) throw notFound('Dossier introuvable.');
+  const school = schoolScope(req.user, 'a');
+  if (!get(`SELECT id FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Dossier introuvable.');
+  }
   run('DELETE FROM admissions WHERE id = ?', req.params.id);
   res.json({ ok: true });
 }));
@@ -120,12 +126,14 @@ router.delete('/:id', asyncHandler(async (req, res) => {
 /** Transforme un dossier accepté en élève inscrit. */
 router.post('/:id/enroll', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  const admission = get('SELECT * FROM admissions WHERE id = ?', req.params.id);
+  const school = schoolScope(req.user, 'a');
+  const admission = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!admission) throw notFound('Dossier introuvable.');
   if (admission.status === 'inscrite') throw conflict('Ce dossier a déjà été converti en inscription.');
 
   const { classId } = parseBody(z.object({ classId: z.string().min(1, 'Classe requise.') }), req.body);
-  const target = get('SELECT * FROM classes WHERE id = ?', classId);
+  const target = get(`SELECT * FROM classes c WHERE c.id = ? AND ${schoolScope(req.user, 'c').sql}`,
+    classId, ...schoolScope(req.user, 'c').params);
   if (!target) throw badRequest('Classe introuvable.');
 
   const count = get("SELECT COUNT(*) AS c FROM students WHERE class_id = ? AND status = 'actif'", classId).c;
@@ -137,26 +145,27 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
   const studentId = uid('stu');
   const ts = now();
   const year = new Date().getFullYear();
-  const matricule = nextMatricule();
+  const matricule = nextMatricule(req.user);
 
   run(
     `INSERT INTO students (id, matricule, first_name, last_name, gender, birth_date, class_id,
-       guardian_name, guardian_phone, guardian_email, address, status, enrolled_at, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?, ?)`,
+       guardian_name, guardian_phone, guardian_email, address, status, enrolled_at, notes,
+       school_id, tenant_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?, ?, ?, ?)`,
     studentId, matricule, firstName, lastName, admission.gender, admission.birth_date,
     classId, admission.guardian_name, admission.guardian_phone, admission.guardian_email,
-    null, new Date().toISOString().slice(0, 10), `Converti depuis le dossier ${admission.reference}`, ts, ts,
+    null, new Date().toISOString().slice(0, 10), `Converti depuis le dossier ${admission.reference}`,
+    schoolIdOf(req.user), req.user.tenantId ?? null, ts, ts,
   );
 
   // frais d'inscription
-  const payRow = get('SELECT COUNT(*) AS c FROM payments');
   run(
     `INSERT INTO payments (id, reference, student_id, amount, currency, type, method, status, paid_at,
-       due_date, term, note, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'FCFA', 'Inscription', 'Espèces', 'en_attente', NULL, ?, 'Trimestre 1', ?, ?, ?)`,
-    uid('pay'), `PAY-${year}-${String(payRow.c + 1).padStart(3, '0')}`, studentId, 25000,
+       due_date, term, note, school_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'FCFA', 'Inscription', 'Espèces', 'en_attente', NULL, ?, 'Trimestre 1', ?, ?, ?, ?)`,
+    uid('pay'), makeReference('PAY', 'payments'), studentId, 25000,
     new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
-    "Frais d'inscription — à encaisser", ts, ts,
+    "Frais d'inscription — à encaisser", schoolIdOf(req.user), ts, ts,
   );
 
   run("UPDATE admissions SET status = 'inscrite', decision_at = ?, updated_at = ? WHERE id = ?", ts, ts, admission.id);

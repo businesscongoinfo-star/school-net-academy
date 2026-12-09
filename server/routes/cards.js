@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { all, get, run, now } from '../db.js';
 import { parseBody, asyncHandler, forbidden, badRequest, notFound } from '../helpers.js';
 import { redactCard } from '../privacy.js';
+import { schoolScope, schoolIdOf } from '../helpers.js';
 
 const router = Router();
 
@@ -76,8 +77,9 @@ function toCard(row) {
 router.get('/', asyncHandler(async (req, res) => {
   ensureStaff(req);
   const { search = '', classId = '', state = '' } = req.query;
-  const filters = ["s.status IN ('actif','suspendu')"];
-  const params = [];
+  const school = schoolScope(req.user);
+  const filters = ["s.status IN ('actif','suspendu')", school.sql];
+  const params = [...school.params];
 
   if (search) {
     filters.push('(s.first_name LIKE ? OR s.last_name LIKE ? OR s.matricule LIKE ? OR s.card_code LIKE ?)');
@@ -94,12 +96,12 @@ router.get('/', asyncHandler(async (req, res) => {
   const totals = get(`SELECT COUNT(*) AS total,
       SUM(CASE WHEN card_code IS NOT NULL THEN 1 ELSE 0 END) AS issued,
       SUM(CASE WHEN nfc_tag IS NOT NULL THEN 1 ELSE 0 END) AS nfc
-    FROM students WHERE status IN ('actif','suspendu')`);
+    FROM students s WHERE s.status IN ('actif','suspendu') AND ${school.sql}`, ...school.params);
 
   const scansToday = get(
     `SELECT COUNT(*) AS c FROM attendance a JOIN students s ON s.id = a.student_id
-      WHERE a.date = ? AND a.note LIKE '%carte%'`,
-    today(),
+      WHERE a.date = ? AND a.note LIKE '%carte%' AND ${schoolScope(req.user).sql}`,
+    today(), ...schoolScope(req.user).params,
   );
 
   res.json({
@@ -118,7 +120,8 @@ router.get('/', asyncHandler(async (req, res) => {
 /** Détail d'une carte + historique récent de pointages. */
 router.get('/:studentId', asyncHandler(async (req, res) => {
   ensureStaff(req);
-  const row = get(`${baseSelect} WHERE s.id = ?`, req.params.studentId);
+  const school = schoolScope(req.user);
+  const row = get(`${baseSelect} WHERE s.id = ? AND ${school.sql}`, req.params.studentId, ...school.params);
   if (!row) throw notFound('Élève introuvable.');
   const history = all(
     `SELECT a.id, a.date, a.session, a.status, a.note, a.created_at AS createdAt
@@ -131,7 +134,8 @@ router.get('/:studentId', asyncHandler(async (req, res) => {
 /** Émet (ou réémet) la carte d'un élève — le QR et le code-barres changent. */
 router.post('/:studentId/issue', asyncHandler(async (req, res) => {
   ensureStaff(req);
-  const row = get('SELECT id FROM students WHERE id = ?', req.params.studentId);
+  const school = schoolScope(req.user);
+  const row = get(`SELECT id FROM students s WHERE s.id = ? AND ${school.sql}`, req.params.studentId, ...school.params);
   if (!row) throw notFound('Élève introuvable.');
   const code = newCardCode();
   const ts = now();
@@ -145,11 +149,13 @@ router.patch('/:studentId/nfc', asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     nfcTag: z.string().trim().min(4).max(64).nullable(),
   }), req.body);
-  const row = get('SELECT id FROM students WHERE id = ?', req.params.studentId);
+  const school = schoolScope(req.user);
+  const row = get(`SELECT id FROM students s WHERE s.id = ? AND ${school.sql}`, req.params.studentId, ...school.params);
   if (!row) throw notFound('Élève introuvable.');
   if (data.nfcTag) {
-    const clash = get('SELECT id, first_name AS firstName, last_name AS lastName FROM students WHERE nfc_tag = ? AND id <> ?',
-      data.nfcTag, req.params.studentId);
+    const clash = get(`SELECT s.id, s.first_name AS firstName, s.last_name AS lastName
+                         FROM students s WHERE s.nfc_tag = ? AND s.id <> ? AND ${school.sql}`,
+      data.nfcTag, req.params.studentId, ...school.params);
     if (clash) throw badRequest(`Ce badge est déjà associé à ${clash.firstName} ${clash.lastName}.`);
   }
   run('UPDATE students SET nfc_tag = ?, updated_at = ? WHERE id = ?', data.nfcTag, now(), req.params.studentId);
@@ -157,8 +163,8 @@ router.patch('/:studentId/nfc', asyncHandler(async (req, res) => {
 }));
 
 /** Pointage : enregistre la présence du jour pour un élève. */
-function signPresence(studentId, { status = 'present', source = 'carte' } = {}) {
-  const student = get('SELECT id, class_id, program_id, first_name AS firstName, last_name AS lastName FROM students WHERE id = ?', studentId);
+function signPresence(studentId, { status = 'present', source = 'carte', schoolId = null } = {}) {
+  const student = get('SELECT id, class_id, program_id, school_id AS schoolId, first_name AS firstName, last_name AS lastName FROM students WHERE id = ?', studentId);
   if (!student) return null;
   const date = today();
   const session = 'Journée';
@@ -172,10 +178,12 @@ function signPresence(studentId, { status = 'present', source = 'carte' } = {}) 
     run('UPDATE attendance SET status = ?, note = ?, updated_at = ? WHERE id = ?', status, note, ts, existing.id);
   } else {
     run(
-      `INSERT INTO attendance (id, student_id, class_id, program_id, date, session, status, note, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO attendance (id, student_id, class_id, program_id, date, session, status, note,
+         school_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       `att_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
-      studentId, student.class_id, student.program_id, date, session, status, note, ts, ts,
+      studentId, student.class_id, student.program_id, date, session, status, note,
+      schoolId ?? student.schoolId ?? null, ts, ts,
     );
   }
   const item = get(
@@ -193,10 +201,13 @@ router.post('/:studentId/sign', asyncHandler(async (req, res) => {
     status: z.enum(STATUSES).optional(),
     source: z.string().max(20).optional(),
   }).default({}), req.body ?? {});
-  const card = get(`${baseSelect} WHERE s.id = ?`, req.params.studentId);
+  const school = schoolScope(req.user);
+  const card = get(`${baseSelect} WHERE s.id = ? AND ${school.sql}`, req.params.studentId, ...school.params);
   if (!card) throw notFound('Élève introuvable.');
   if (!card.cardCode) issueCard(card.studentId);
-  const result = signPresence(card.studentId, { status: data.status ?? 'present', source: data.source ?? 'carte' });
+  const result = signPresence(card.studentId, {
+    status: data.status ?? 'present', source: data.source ?? 'carte', schoolId: schoolIdOf(req.user),
+  });
   res.json({
     card: toCard(get(`${baseSelect} WHERE s.id = ?`, card.studentId)),
     attendance: result.item,
@@ -228,10 +239,11 @@ router.post('/scan', asyncHandler(async (req, res) => {
     } catch { /* on garde la valeur brute */ }
   }
 
-  const found = get('SELECT id FROM students WHERE card_code = ?', code)
-    ?? get('SELECT id FROM students WHERE nfc_tag = ?', code)
-    ?? get('SELECT id FROM students WHERE matricule = ?', code.toUpperCase())
-    ?? get('SELECT id FROM students WHERE id = ?', code);
+  const school = schoolScope(req.user);
+  const found = get(`SELECT id FROM students s WHERE s.card_code = ? AND ${school.sql}`, code, ...school.params)
+    ?? get(`SELECT id FROM students s WHERE s.nfc_tag = ? AND ${school.sql}`, code, ...school.params)
+    ?? get(`SELECT id FROM students s WHERE s.matricule = ? AND ${school.sql}`, code.toUpperCase(), ...school.params)
+    ?? get(`SELECT id FROM students s WHERE s.id = ? AND ${school.sql}`, code, ...school.params);
   if (!found) throw notFound(`Aucune carte ne correspond à « ${code.slice(0, 40)} ».`);
 
   const row = get(`${baseSelect} WHERE s.id = ?`, found.id);
@@ -240,7 +252,9 @@ router.post('/scan', asyncHandler(async (req, res) => {
     return;
   }
   if (!row.cardCode) issueCard(row.studentId);
-  const result = signPresence(found.id, { status: data.status ?? 'present', source: data.source ?? 'carte' });
+  const result = signPresence(found.id, {
+    status: data.status ?? 'present', source: data.source ?? 'carte', schoolId: schoolIdOf(req.user),
+  });
   res.json({
     card: toCard(get(`${baseSelect} WHERE s.id = ?`, found.id)),
     attendance: result.item,

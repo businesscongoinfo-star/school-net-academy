@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
-import { parseBody, asyncHandler, notFound, conflict, forbidden, badRequest } from '../helpers.js';
+import { parseBody, asyncHandler, notFound, conflict, forbidden, badRequest, schoolScope, schoolIdOf } from '../helpers.js';
 
 const router = Router();
 
@@ -19,8 +19,9 @@ const schema = z.object({
 router.get('/', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
   const { search = '', status = '', subject = '' } = req.query;
-  const filters = ['1 = 1'];
-  const params = [];
+  const school = schoolScope(req.user, 't');
+  const filters = [school.sql];
+  const params = [...school.params];
   if (search) {
     filters.push('(t.first_name LIKE ? OR t.last_name LIKE ? OR t.email LIKE ?)');
     const q = `%${search}%`;
@@ -55,17 +56,21 @@ router.post('/', asyncHandler(async (req, res) => {
   const id = uid('tch');
   const ts = now();
   run(
-    `INSERT INTO teachers (id, first_name, last_name, email, phone, subject, status, hired_at, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO teachers (id, first_name, last_name, email, phone, subject, status, hired_at, notes,
+       school_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, data.firstName, data.lastName, data.email.toLowerCase(), data.phone ?? null, data.subject,
-    data.status, data.hiredAt ?? null, data.notes ?? null, ts, ts,
+    data.status, data.hiredAt ?? null, data.notes ?? null, schoolIdOf(req.user), ts, ts,
   );
   res.status(201).json({ teacher: get('SELECT * FROM teachers WHERE id = ?', id) });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  if (!get('SELECT id FROM teachers WHERE id = ?', req.params.id)) throw notFound('Enseignant introuvable.');
+  const school = schoolScope(req.user, 't');
+  if (!get(`SELECT id FROM teachers t WHERE t.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Enseignant introuvable.');
+  }
   const data = parseBody(schema.partial(), req.body);
   const map = {
     firstName: 'first_name', lastName: 'last_name', email: 'email', phone: 'phone', subject: 'subject',
@@ -88,7 +93,10 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
 router.delete('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  if (!get('SELECT id FROM teachers WHERE id = ?', req.params.id)) throw notFound('Enseignant introuvable.');
+  const school = schoolScope(req.user, 't');
+  if (!get(`SELECT id FROM teachers t WHERE t.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Enseignant introuvable.');
+  }
   const cls = get('SELECT COUNT(*) AS c FROM classes WHERE teacher_id = ?', req.params.id).c;
   if (cls > 0) throw conflict(`Cet enseignant est titulaire de ${cls} classe(s). Désignez un remplaçant d'abord.`);
   run('DELETE FROM teachers WHERE id = ?', req.params.id);

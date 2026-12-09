@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
-import { parseBody, asyncHandler, notFound, forbidden, badRequest } from '../helpers.js';
+import { parseBody, asyncHandler, notFound, forbidden, badRequest, schoolScope, schoolIdOf } from '../helpers.js';
 
 const router = Router();
 
@@ -16,8 +16,9 @@ const AUDIENCE_FOR_ROLE = { parent: ['tous', 'parents'], teacher: ['tous', 'ense
 
 router.get('/', asyncHandler(async (req, res) => {
   const { search = '', status = '' } = req.query;
-  const filters = ['1 = 1'];
-  const params = [];
+  const school = schoolScope(req.user, 'a');
+  const filters = [school.sql];
+  const params = [...school.params];
   if (search) {
     filters.push('(a.title LIKE ? OR a.body LIKE ?)');
     const q = `%${search}%`;
@@ -57,17 +58,19 @@ router.post('/', asyncHandler(async (req, res) => {
   const id = uid('ann');
   const ts = now();
   run(
-    `INSERT INTO announcements (id, title, body, audience, status, author_id, published_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO announcements (id, title, body, audience, status, author_id, published_at,
+       school_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, data.title, data.body, data.audience, data.status, req.user.id,
-    data.status === 'publie' ? ts : null, ts, ts,
+    data.status === 'publie' ? ts : null, schoolIdOf(req.user), ts, ts,
   );
   res.status(201).json({ announcement: get('SELECT * FROM announcements WHERE id = ?', id) });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  const existing = get('SELECT * FROM announcements WHERE id = ?', req.params.id);
+  const school = schoolScope(req.user, 'a');
+  const existing = get(`SELECT * FROM announcements a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Annonce introuvable.');
   const data = parseBody(schema.partial(), req.body);
   const fields = [];
@@ -86,7 +89,10 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
 router.delete('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  if (!get('SELECT id FROM announcements WHERE id = ?', req.params.id)) throw notFound('Annonce introuvable.');
+  const school = schoolScope(req.user, 'a');
+  if (!get(`SELECT id FROM announcements a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Annonce introuvable.');
+  }
   run('DELETE FROM announcements WHERE id = ?', req.params.id);
   res.json({ ok: true });
 }));

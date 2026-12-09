@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
-import { parseBody, asyncHandler, notFound, forbidden, badRequest } from '../helpers.js';
+import { parseBody, asyncHandler, notFound, forbidden, badRequest, schoolScope, schoolIdOf } from '../helpers.js';
 
 const router = Router();
 
@@ -19,8 +19,9 @@ const schema = z.object({
 
 router.get('/', asyncHandler(async (req, res) => {
   const { search = '', status = '', level = '' } = req.query;
-  const filters = ['1 = 1'];
-  const params = [];
+  const school = schoolScope(req.user, 'c');
+  const filters = [school.sql];
+  const params = [...school.params];
   const isTeacher = req.user.role === 'teacher';
   if (search) {
     filters.push('(c.title LIKE ? OR c.subject LIKE ?)');
@@ -60,11 +61,12 @@ function canEdit(user) {
 router.post('/', asyncHandler(async (req, res) => {
   if (!canEdit(req.user)) throw forbidden();
   const data = parseBody(schema, req.body);
+  const school = schoolScope(req.user, 't');
   let teacherId = data.teacherId || null;
   if (!teacherId && req.user.role === 'teacher') {
     const owner = get(
-      "SELECT id FROM teachers WHERE first_name || ' ' || last_name = ? LIMIT 1",
-      req.user.name,
+      `SELECT id FROM teachers t WHERE t.first_name || ' ' || t.last_name = ? AND ${school.sql} LIMIT 1`,
+      req.user.name, ...school.params,
     );
     teacherId = owner?.id ?? null;
   }
@@ -73,18 +75,21 @@ router.post('/', asyncHandler(async (req, res) => {
   const palette = ['#0f766e', '#b45309', '#2563eb', '#7c3aed', '#15803d', '#0891b2', '#be123c', '#ca8a04'];
   run(
     `INSERT INTO courses (id, title, subject, level, teacher_id, status, lessons_count, duration_hours,
-       enrolled_count, description, color, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+       enrolled_count, description, color, school_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
     id, data.title, data.subject, data.level, teacherId, data.status,
     data.lessonsCount, data.durationHours, data.description ?? null,
-    data.color || palette[Math.floor(Math.random() * palette.length)], ts, ts,
+    data.color || palette[Math.floor(Math.random() * palette.length)], schoolIdOf(req.user), ts, ts,
   );
   res.status(201).json({ course: get('SELECT * FROM courses WHERE id = ?', id) });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
   if (!canEdit(req.user)) throw forbidden();
-  if (!get('SELECT id FROM courses WHERE id = ?', req.params.id)) throw notFound('Cours introuvable.');
+  const school = schoolScope(req.user, 'c');
+  if (!get(`SELECT id FROM courses c WHERE c.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Cours introuvable.');
+  }
   const data = parseBody(schema.partial(), req.body);
   const map = {
     title: 'title', subject: 'subject', level: 'level', teacherId: 'teacher_id', status: 'status',
@@ -108,7 +113,10 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
 router.delete('/:id', asyncHandler(async (req, res) => {
   if (!canEdit(req.user)) throw forbidden();
-  if (!get('SELECT id FROM courses WHERE id = ?', req.params.id)) throw notFound('Cours introuvable.');
+  const school = schoolScope(req.user, 'c');
+  if (!get(`SELECT id FROM courses c WHERE c.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Cours introuvable.');
+  }
   run('DELETE FROM courses WHERE id = ?', req.params.id);
   res.json({ ok: true });
 }));
