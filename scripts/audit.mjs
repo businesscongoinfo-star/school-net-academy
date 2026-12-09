@@ -95,6 +95,7 @@ const isoDate = (offsetDays = 0) =>
 let superClient = null;
 let signupClient = null;
 let signupTenantId = null;
+let tenantClient = null;
 
 async function main() {
   console.log(`\n🔎 Audit School Net Academy → ${BASE}\n`);
@@ -154,7 +155,9 @@ async function main() {
   }).then(() => admin.get('/api/meta')).then((r) => r.json);
 
   const classes = meta?.classes ?? [];
-  const classId = classes[0]?.id;
+  // On privilégie une classe ayant encore des places : les audits successifs
+  // ajoutent des élèves et la première classe finit par être pleine.
+  const classId = (classes.find((row) => (row.studentCount ?? 0) < (row.capacity ?? 0)) ?? classes[0])?.id;
   const programs = meta?.programs ?? [];
   const programId = programs[0]?.id;
   const teachers = meta?.teachers ?? [];
@@ -1091,7 +1094,64 @@ async function main() {
     });
     expect(login.status === 200, 'connexion avec le mot de passe provisoire impossible');
     expect(login.json.user.tenant?.id === createdTenantId, 'établissement non rattaché');
+    tenantClient = new Client('tenant');
+    tenantClient.cookie = login.headers.get('set-cookie').split(';')[0];
     return `${json.tenant.name} · ${json.temporaryPassword}`;
+  });
+
+  // ─── Cloisonnement multi-écoles (Phase 1) ────────────────────────────────
+  let referenceStudentId = null;
+
+  await check('Cloisonnement multi-écoles', 'Nouvelle école : aucune donnée des autres écoles', async () => {
+    const students = await tenantClient.ok('GET', '/api/students');
+    expect(students.stats.total === 0, `élèves visibles : ${students.stats.total}`);
+    const classes = await tenantClient.ok('GET', '/api/classes');
+    expect(classes.stats.total === 0, `classes visibles : ${classes.stats.total}`);
+    const payments = await tenantClient.ok('GET', '/api/payments');
+    expect(payments.stats.transactions === 0, `paiements visibles : ${payments.stats.transactions}`);
+    const teachers = await tenantClient.ok('GET', '/api/teachers');
+    expect(teachers.stats.total === 0, `enseignants visibles : ${teachers.stats.total}`);
+    const schedules = await tenantClient.ok('GET', '/api/schedules');
+    expect(schedules.stats.total === 0, `séances visibles : ${schedules.stats.total}`);
+    return 'élèves, classes, paiements, enseignants et emplois du temps à zéro';
+  });
+
+  await check('Cloisonnement multi-écoles', 'Tableau de bord et exports limités à l’école', async () => {
+    const dash = await tenantClient.ok('GET', '/api/dashboard');
+    expect(dash.kpis?.students === 0 && dash.kpis?.collected === 0, 'indicateurs non cloisonnés');
+    const backup = await tenantClient.ok('GET', '/api/export/backup.json');
+    const total = Object.entries(backup.counts ?? {})
+      .filter(([table]) => table !== 'users')
+      .reduce((sum, [, count]) => sum + count, 0);
+    expect(total === 0, `sauvegarde contenant ${total} ligne(s) d’autres écoles`);
+    return `KPI à zéro · sauvegarde ${total} ligne(s)`;
+  });
+
+  await check('Cloisonnement multi-écoles', 'Fiche et carte d’un élève d’une autre école → 404', async () => {
+    const list = await admin.ok('GET', '/api/students?limit=1');
+    referenceStudentId = list.items?.[0]?.id ?? null;
+    expect(referenceStudentId, 'aucun élève de référence');
+    const detail = await tenantClient.get(`/api/students/${referenceStudentId}`);
+    expect(detail.status === 404, `fiche élève → ${detail.status}`);
+    const card = await tenantClient.get(`/api/cards/${referenceStudentId}`);
+    expect(card.status === 404, `carte scolaire → ${card.status}`);
+    const sign = await tenantClient.post(`/api/cards/${referenceStudentId}/sign`, { status: 'present' });
+    expect(sign.status === 404, `pointage carte → ${sign.status}`);
+    const patch = await tenantClient.patch(`/api/students/${referenceStudentId}`, { firstName: 'Pirate' });
+    expect([403, 404].includes(patch.status), `modification → ${patch.status}`);
+    return `lecture, carte, pointage et écriture refusés (${referenceStudentId})`;
+  });
+
+  await check('Cloisonnement multi-écoles', 'Création dans une école invisible pour l’autre', async () => {
+    const created = await tenantClient.ok('POST', '/api/classes', {
+      name: 'Classe Cloisonnement', level: '6ème', capacity: 20, tuitionFee: 100000,
+    }, 201);
+    const classId = created.class?.id;
+    expect(classId, 'classe non créée');
+    const list = await admin.ok('GET', '/api/classes');
+    expect(!(list.items ?? []).some((row) => row.id === classId), 'la classe fuite dans l’autre école');
+    await tenantClient.del(`/api/classes/${classId}`);
+    return 'classe créée puis supprimée sans fuite';
   });
 
   await check('Intégrations', 'Jeton d’accès à un espace client', async () => {
