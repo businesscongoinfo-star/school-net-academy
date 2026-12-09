@@ -342,6 +342,45 @@ async function main() {
     expect(item.status === 'conge', 'statut non appliqué');
   });
 
+  await check('Enseignants', 'Fiche complète : identité, salaire et photo', async () => {
+    const json = await admin.ok('POST', '/api/teachers', {
+      firstName: 'Fiche', lastName: 'Complete', email: `fiche.complete.${Date.now()}@schoolnet.academy`,
+      subject: 'Physique-Chimie', phone: '+242 06 777 77 77', hiredAt: isoDate(-120),
+      gender: 'F', birthDate: '1990-03-14', birthPlace: 'Brazzaville', nationality: 'Congolaise',
+      maritalStatus: 'marie', address: '22 rue Mbochi', city: 'Brazzaville',
+      idType: 'CNI', idNumber: 'CG998877', diploma: 'Master en sciences physiques',
+      specialty: 'Électricité', contractType: 'CDI', salary: 325000,
+      bankName: 'LCB', bankAccount: '012345678901', emergencyName: 'P. Complete',
+      emergencyPhone: '+242 06 888 88 88',
+      photo: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD//gA7',
+    }, 201);
+    const profile = json.teacher ?? json.item ?? json;
+    expect(profile.employeeNumber, 'matricule non généré');
+    expect(Number(profile.salary) === 325000, `salaire non conservé (${profile.salary})`);
+    expect(profile.photo?.startsWith('data:image/jpeg'), 'photo non conservée');
+    expect(profile.diploma === 'Master en sciences physiques', 'diplôme non conservé');
+    expect(profile.idNumber === 'CG998877', 'pièce d’identité non conservée');
+
+    const detail = await admin.ok('GET', `/api/teachers/${profile.id}`);
+    expect(detail.teacher?.salary === 325000, 'salaire absent de la fiche');
+    expect(Array.isArray(detail.classes) && Array.isArray(detail.courses), 'affectations absentes');
+
+    const patched = await admin.ok('PATCH', `/api/teachers/${profile.id}`, { salary: 350000, contractType: 'CDD' });
+    expect(Number((patched.teacher ?? patched).salary) === 350000, 'salaire non modifiable');
+
+    if (teacher) {
+      const list = await teacher.ok('GET', '/api/teachers');
+      const seen = (list.items ?? []).find((item) => item.id === profile.id);
+      expect(seen, 'enseignant absent de l’annuaire');
+      expect(seen.salary == null, 'salaire exposé à un enseignant');
+      expect(seen.bankAccount == null, 'compte bancaire exposé');
+      expect(seen.idNumber == null, 'pièce d’identité exposée');
+    }
+
+    await admin.ok('DELETE', `/api/teachers/${profile.id}`);
+    return `${profile.employeeNumber} · salaire, photo et pièce conservés`;
+  });
+
   await check('Enseignants', 'DELETE /api/teachers/:id', async () => {
     await admin.ok('DELETE', `/api/teachers/${createdTeacher.id}`);
   });
@@ -479,6 +518,42 @@ async function main() {
     const res = await teacher.post('/api/courses', { title: 'Cours enseignant audit', subject: 'Maths', level: '5ème' });
     expect(res.status === 201, `statut ${res.status} ${res.raw.slice(0, 120)}`);
     await admin.del(`/api/courses/${(res.json.course ?? res.json.item ?? res.json).id}`);
+  });
+
+  await check('Cours', 'Programme détaillé : leçons, durée et publication', async () => {
+    const created = await admin.ok('POST', '/api/courses', {
+      title: 'Cours audit programme', subject: 'SVT', level: '4ème', teacherId,
+      status: 'brouillon', description: 'Programme détaillé de test.',
+    }, 201);
+    const target = created.course ?? created.item ?? created;
+    expect(target?.id, 'cours non créé');
+
+    const first = await admin.ok('POST', `/api/courses/${target.id}/lessons`, {
+      title: 'Chapitre 1 — Cellule', kind: 'chapitre', durationMinutes: 90, summary: 'Structure cellulaire.',
+    }, 201);
+    expect(first.lesson?.id, 'leçon non créée');
+    expect(first.course?.lessonsCount === 1, 'compteur de leçons non recalculé');
+
+    const second = await admin.ok('POST', `/api/courses/${target.id}/lessons`, {
+      title: 'Exercice 1', kind: 'exercice', durationMinutes: 30,
+    }, 201);
+
+    const detail = await admin.ok('GET', `/api/courses/${target.id}`);
+    expect(detail.lessons?.length === 2, 'programme incomplet');
+    expect(detail.totals?.minutes === 120, `durée totale inattendue (${detail.totals?.minutes})`);
+    expect(detail.canManage === true, 'gestion non signalée');
+
+    const patched = await admin.ok('PATCH', `/api/courses/${target.id}/lessons/${first.lesson.id}`, {
+      durationMinutes: 120, title: 'Chapitre 1 — La cellule',
+    });
+    expect((patched.lesson ?? patched).durationMinutes === 120, 'durée de leçon non modifiable');
+
+    const published = await admin.ok('POST', `/api/courses/${target.id}/publish`, { status: 'publie' });
+    expect((published.course ?? published).status === 'publie', 'publication non appliquée');
+
+    await admin.ok('DELETE', `/api/courses/${target.id}/lessons/${second.lesson.id}`);
+    await admin.ok('DELETE', `/api/courses/${target.id}`);
+    return '2 leçons, 120 min, publication vérifiée';
   });
 
   await check('Cours', 'DELETE /api/courses/:id', async () => {

@@ -289,6 +289,23 @@ CREATE TABLE IF NOT EXISTS payments (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS course_lessons (
+  id TEXT PRIMARY KEY,
+  course_id TEXT NOT NULL,
+  school_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'lecon',
+  duration_minutes INTEGER NOT NULL DEFAULT 60,
+  position INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'publie',
+  resource_url TEXT,
+  summary TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_lessons_course ON course_lessons(course_id, position);
+
 CREATE TABLE IF NOT EXISTS courses (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
@@ -733,6 +750,32 @@ export function migrate() {
   // ── Module financier : plans de frais, factures, caisse, mobile money ─────
   db.exec(FINANCE_SCHEMA);
   ensureColumn('invoices', 'notes', 'TEXT');
+  // ── Fiche enseignant complète (identité, contrat, rémunération, photo) ────
+  for (const [column, definition] of [
+    ['employee_number', 'TEXT'],
+    ['gender', 'TEXT'],
+    ['birth_date', 'TEXT'],
+    ['birth_place', 'TEXT'],
+    ['nationality', 'TEXT'],
+    ['marital_status', 'TEXT'],
+    ['address', 'TEXT'],
+    ['city', 'TEXT'],
+    ['id_type', 'TEXT'],
+    ['id_number', 'TEXT'],
+    ['diploma', 'TEXT'],
+    ['specialty', 'TEXT'],
+    ['contract_type', 'TEXT'],
+    ['salary_minor', 'INTEGER'],
+    ['bank_name', 'TEXT'],
+    ['bank_account', 'TEXT'],
+    ['emergency_name', 'TEXT'],
+    ['emergency_phone', 'TEXT'],
+    ['photo_url', 'TEXT'],
+    ['photo_thumb', 'TEXT'],
+  ]) {
+    ensureColumn('teachers', column, definition);
+  }
+
   ensureColumn('payments', 'invoice_id', 'TEXT');
   ensureColumn('payments', 'amount_minor', 'INTEGER');
   ensureColumn('payments', 'receipt_number', 'TEXT');

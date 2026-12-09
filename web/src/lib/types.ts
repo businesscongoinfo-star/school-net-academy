@@ -105,18 +105,44 @@ export interface ClassRoom {
   average?: number | null;
 }
 
+/** Fiche enseignant complète (identité, contrat, rémunération, photo). */
 export interface Teacher {
   id: string;
+  employeeNumber?: string | null;
   firstName: string;
   lastName: string;
+  fullName?: string;
+  gender?: 'M' | 'F' | null;
+  birthDate?: string | null;
+  birthPlace?: string | null;
+  nationality?: string | null;
+  maritalStatus?: 'celibataire' | 'marie' | 'divorce' | 'veuf' | null;
   email: string;
   phone?: string | null;
+  address?: string | null;
+  city?: string | null;
   subject: string;
+  specialty?: string | null;
+  diploma?: string | null;
+  idType?: 'CNI' | 'passeport' | 'permis' | 'autre' | null;
+  idNumber?: string | null;
+  contractType?: 'CDI' | 'CDD' | 'vacation' | 'stage' | 'benevolat' | null;
   status: 'actif' | 'conge' | 'parti';
   hiredAt?: string | null;
   notes?: string | null;
+  emergencyName?: string | null;
+  emergencyPhone?: string | null;
+  photo?: string | null;
+  photoThumb?: string | null;
+  salaryMinor?: number | null;
+  salary?: number | null;
+  currency?: string | null;
+  bankName?: string | null;
+  bankAccount?: string | null;
   classCount?: number;
   courseCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Admission {
@@ -137,6 +163,18 @@ export interface Admission {
   notes?: string | null;
 }
 
+/** Leçon ou chapitre du programme détaillé d'un cours. */
+export interface CourseLesson {
+  id: string;
+  title: string;
+  kind: 'chapitre' | 'lecon' | 'exercice' | 'quiz' | 'ressource';
+  durationMinutes: number;
+  status: 'publie' | 'brouillon';
+  resourceUrl?: string | null;
+  summary?: string | null;
+  position: number;
+}
+
 export interface Course {
   id: string;
   title: string;
@@ -151,6 +189,11 @@ export interface Course {
   description?: string | null;
   color?: string | null;
   createdAt?: string;
+  updatedAt?: string;
+  outlineCount?: number;
+  outlineMinutes?: number;
+  effectiveLessons?: number;
+  effectiveHours?: number;
 }
 
 export interface Announcement {

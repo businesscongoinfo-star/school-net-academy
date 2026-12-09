@@ -38,7 +38,7 @@ const toRow = (s, enrolledAt, ts) => [
 ];
 
 /** Une photo doit être une image (data URL ou URL http) : on refuse le reste. */
-function cleanPhoto(value) {
+export function cleanPhoto(value) {
   if (value === undefined) return undefined;
   if (value === null || value === '') return null;
   const photo = String(value).trim();

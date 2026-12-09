@@ -1,14 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Plus, Pencil, Trash2, GraduationCap, Users, BookOpen, SearchX, Mail, Phone, AlertTriangle, Download,
+  Plus, Pencil, Trash2, GraduationCap, Users, BookOpen, SearchX, Mail, Phone, AlertTriangle,
+  Download, Camera, X, BadgeCheck, Wallet, FileText, MapPin, HeartPulse, Eye, Briefcase,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
-import type { Teacher } from '../lib/types';
+import type { Course, Teacher } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { TEACHER_STATUS, labelOf, toneOf } from '../lib/labels';
-import { colorFor, formatDate } from '../lib/format';
+import { colorFor, formatDate, formatMoney } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
+import { preparePhoto } from '../lib/image';
 import {
   Avatar, Badge, Button, Card, EmptyState, Field, IconButton, Input, PageHeader, Pagination,
   SearchInput, Select, StatCard, TableSkeleton, Textarea,
@@ -18,15 +20,89 @@ import { useToast } from '../components/toast';
 
 const PAGE_SIZE = 10;
 
+const CONTRACTS: { value: NonNullable<Teacher['contractType']>; label: string }[] = [
+  { value: 'CDI', label: 'CDI' },
+  { value: 'CDD', label: 'CDD' },
+  { value: 'vacation', label: 'Vacation' },
+  { value: 'stage', label: 'Stage' },
+  { value: 'benevolat', label: 'Bénévolat' },
+];
+
+const MARITAL: { value: NonNullable<Teacher['maritalStatus']>; label: string }[] = [
+  { value: 'celibataire', label: 'Célibataire' },
+  { value: 'marie', label: 'Marié(e)' },
+  { value: 'divorce', label: 'Divorcé(e)' },
+  { value: 'veuf', label: 'Veuf / veuve' },
+];
+
 type FormState = {
   firstName: string; lastName: string; email: string; phone: string;
-  subject: string; status: string; hiredAt: string; notes: string;
+  subject: string; specialty: string; status: string; hiredAt: string; notes: string;
+  gender: string; birthDate: string; birthPlace: string; nationality: string; maritalStatus: string;
+  address: string; city: string; idType: string; idNumber: string;
+  diploma: string; contractType: string; salary: string; bankName: string; bankAccount: string;
+  emergencyName: string; emergencyPhone: string;
+  photo: string | null; photoThumb: string | null;
 };
 
 const emptyForm: FormState = {
-  firstName: '', lastName: '', email: '', phone: '', subject: 'Mathématiques',
+  firstName: '', lastName: '', email: '', phone: '', subject: 'Mathématiques', specialty: '',
   status: 'actif', hiredAt: new Date().toISOString().slice(0, 10), notes: '',
+  gender: '', birthDate: '', birthPlace: '', nationality: 'Congolaise', maritalStatus: '',
+  address: '', city: '', idType: '', idNumber: '', diploma: '', contractType: 'CDI', salary: '',
+  bankName: '', bankAccount: '', emergencyName: '', emergencyPhone: '', photo: null, photoThumb: null,
 };
+
+function toForm(teacher: Teacher): FormState {
+  return {
+    firstName: teacher.firstName, lastName: teacher.lastName, email: teacher.email,
+    phone: teacher.phone ?? '', subject: teacher.subject, specialty: teacher.specialty ?? '',
+    status: teacher.status, hiredAt: teacher.hiredAt ?? '', notes: teacher.notes ?? '',
+    gender: teacher.gender ?? '', birthDate: teacher.birthDate ?? '',
+    birthPlace: teacher.birthPlace ?? '', nationality: teacher.nationality ?? '',
+    maritalStatus: teacher.maritalStatus ?? '', address: teacher.address ?? '',
+    city: teacher.city ?? '', idType: teacher.idType ?? '', idNumber: teacher.idNumber ?? '',
+    diploma: teacher.diploma ?? '', contractType: teacher.contractType ?? '',
+    salary: teacher.salary != null ? String(teacher.salary) : '',
+    bankName: teacher.bankName ?? '', bankAccount: teacher.bankAccount ?? '',
+    emergencyName: teacher.emergencyName ?? '', emergencyPhone: teacher.emergencyPhone ?? '',
+    photo: teacher.photo ?? null, photoThumb: teacher.photoThumb ?? null,
+  };
+}
+
+/** Envoie uniquement les champs non vides pour ne pas effacer une donnée existante. */
+function payloadOf(form: FormState) {
+  const clean = (value: string) => (value.trim() ? value.trim() : null);
+  return {
+    firstName: form.firstName.trim(),
+    lastName: form.lastName.trim(),
+    email: form.email.trim(),
+    phone: clean(form.phone),
+    subject: form.subject.trim(),
+    specialty: clean(form.specialty),
+    status: form.status,
+    hiredAt: clean(form.hiredAt),
+    notes: clean(form.notes),
+    gender: form.gender || null,
+    birthDate: clean(form.birthDate),
+    birthPlace: clean(form.birthPlace),
+    nationality: clean(form.nationality),
+    maritalStatus: form.maritalStatus || null,
+    address: clean(form.address),
+    city: clean(form.city),
+    idType: form.idType || null,
+    idNumber: clean(form.idNumber),
+    diploma: clean(form.diploma),
+    contractType: form.contractType || null,
+    salary: form.salary === '' ? null : Number(form.salary),
+    bankName: clean(form.bankName),
+    bankAccount: clean(form.bankAccount),
+    emergencyName: clean(form.emergencyName),
+    emergencyPhone: clean(form.emergencyPhone),
+    photo: form.photo,
+    photoThumb: form.photoThumb,
+  };
+}
 
 export function Teachers() {
   const { user } = useAuth();
@@ -36,20 +112,34 @@ export function Teachers() {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [contractFilter, setContractFilter] = useState('');
   const [page, setPage] = useState(1);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Teacher | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [formError, setFormError] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<Teacher | null>(null);
+  const [profileOf, setProfileOf] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photoInput = useRef<HTMLInputElement>(null);
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['teachers', { search, statusFilter }],
-    queryFn: () => get<{ items: Teacher[]; stats: Record<string, number> }>(`/teachers${qs({ search, status: statusFilter })}`),
+    queryKey: ['teachers', { search, statusFilter, contractFilter }],
+    queryFn: () => get<{
+      items: Teacher[]; currency: string; canManage: boolean;
+      stats: Record<string, number | null>;
+    }>(`/teachers${qs({ search, status: statusFilter, contract: contractFilter })}`),
+  });
+
+  const profile = useQuery({
+    queryKey: ['teacher', profileOf],
+    queryFn: () => get<{ teacher: Teacher; classes: { id: string; name: string; level: string; room?: string | null; capacity: number }[]; courses: Course[] }>(`/teachers/${profileOf}`),
+    enabled: Boolean(profileOf),
   });
 
   const items = useMemo(() => data?.items ?? [], [data]);
   const visible = items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const currency = data?.currency ?? 'XAF';
 
   function openCreate() {
     setEditing(null);
@@ -60,24 +150,38 @@ export function Teachers() {
 
   function openEdit(teacher: Teacher) {
     setEditing(teacher);
-    setForm({
-      firstName: teacher.firstName, lastName: teacher.lastName, email: teacher.email,
-      phone: teacher.phone ?? '', subject: teacher.subject, status: teacher.status,
-      hiredAt: teacher.hiredAt ?? '', notes: teacher.notes ?? '',
-    });
+    setForm(toForm(teacher));
     setFormError(null);
     setFormOpen(true);
   }
 
+  async function pickPhoto(file: File | null) {
+    if (!file) return;
+    setPhotoBusy(true);
+    try {
+      const prepared = await preparePhoto(file);
+      setForm((current) => ({ ...current, photo: prepared.photo, photoThumb: prepared.photoThumb }));
+      toast.success('Photo prête', 'Elle sera enregistrée avec la fiche.');
+    } catch (error) {
+      toast.error('Photo refusée', error instanceof Error ? error.message : 'Image illisible.');
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
   const saveMutation = useMutation({
-    mutationFn: (payload: FormState) => (
+    mutationFn: (payload: ReturnType<typeof payloadOf>) => (
       editing ? patch(`/teachers/${editing.id}`, payload) : post('/teachers', payload)
     ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['teachers'] });
+      queryClient.invalidateQueries({ queryKey: ['teacher'] });
       queryClient.invalidateQueries({ queryKey: ['meta'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      toast.success(editing ? 'Enseignant mis à jour' : 'Enseignant ajouté', `${form.firstName} ${form.lastName} · ${form.subject}`);
+      toast.success(
+        editing ? 'Fiche enseignant mise à jour' : 'Enseignant enregistré',
+        `${form.firstName} ${form.lastName} · ${form.subject}`,
+      );
       setFormOpen(false);
     },
     onError: (error: ApiError) => setFormError(error.message),
@@ -85,23 +189,12 @@ export function Teachers() {
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => del(`/teachers/${id}`),
-    onMutate: async (id: string) => {
-      await queryClient.cancelQueries({ queryKey: ['teachers'] });
-      const snapshot = queryClient.getQueriesData<{ items: Teacher[] }>({ queryKey: ['teachers'] });
-      queryClient.setQueriesData<{ items: Teacher[] }>({ queryKey: ['teachers'] }, (old) => old ? {
-        ...old, items: old.items.filter((teacher) => teacher.id !== id),
-      } : old);
-      return { snapshot };
-    },
-    onError: (error: ApiError, _id, context) => {
-      context?.snapshot.forEach(([key, value]) => queryClient.setQueryData(key, value));
-      toast.error('Suppression impossible', error.message);
-    },
-    onSuccess: () => toast.success('Enseignant retiré'),
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['teachers'] });
+    onSuccess: () => {
+      toast.success('Enseignant retiré');
       setToDelete(null);
+      queryClient.invalidateQueries({ queryKey: ['teachers'] });
     },
+    onError: (error: ApiError) => toast.error('Suppression impossible', error.message),
   });
 
   function submit() {
@@ -109,18 +202,30 @@ export function Teachers() {
       setFormError('Prénom, nom et e-mail sont obligatoires.');
       return;
     }
-    saveMutation.mutate(form);
+    if (!form.subject.trim()) {
+      setFormError('Indiquez la matière principale.');
+      return;
+    }
+    saveMutation.mutate(payloadOf(form));
   }
 
   function exportCsv() {
     const count = downloadCsv(datedFilename('enseignants'), items, [
+      { header: 'Matricule', value: (t) => t.employeeNumber ?? '' },
       { header: 'Nom', value: (t) => t.lastName },
       { header: 'Prénom', value: (t) => t.firstName },
+      { header: 'Sexe', value: (t) => t.gender ?? '' },
+      { header: 'Naissance', value: (t) => t.birthDate ?? '' },
+      { header: 'Nationalité', value: (t) => t.nationality ?? '' },
       { header: 'Matière', value: (t) => t.subject },
+      { header: 'Diplôme', value: (t) => t.diploma ?? '' },
+      { header: 'Contrat', value: (t) => t.contractType ?? '' },
       { header: 'Statut', value: (t) => labelOf(TEACHER_STATUS, t.status) },
       { header: 'E-mail', value: (t) => t.email },
       { header: 'Téléphone', value: (t) => t.phone ?? '' },
+      { header: 'Ville', value: (t) => t.city ?? '' },
       { header: 'Embauche', value: (t) => t.hiredAt ?? '' },
+      ...(isAdmin ? [{ header: `Salaire (${currency})`, value: (t: Teacher) => t.salary ?? '' }] : []),
       { header: 'Classes', value: (t) => t.classCount ?? 0 },
       { header: 'Cours', value: (t) => t.courseCount ?? 0 },
     ]);
@@ -131,7 +236,7 @@ export function Teachers() {
     <>
       <PageHeader
         title="Enseignants"
-        subtitle="Équipe pédagogique, matières et affectations aux classes."
+        subtitle="Fiche complète : identité, contrat, rémunération, photo et affectations."
         actions={isAdmin ? (
           <>
             <Button icon={Download} onClick={exportCsv} disabled={!items.length}>Exporter</Button>
@@ -141,17 +246,38 @@ export function Teachers() {
       />
 
       <div className="grid grid-4">
-        <StatCard label="Enseignants" value={data?.stats.total ?? 0} icon={GraduationCap} loading={isLoading} foot={<span>{data?.stats.actifs ?? 0} en poste</span>} />
-        <StatCard label="En congé" value={data?.stats.conge ?? 0} icon={Users} tone="amber" loading={isLoading} foot={<span>À remplacer si besoin</span>} />
-        <StatCard label="Matières couvertes" value={data?.stats.matieres ?? 0} icon={BookOpen} tone="info" loading={isLoading} foot={<span>Sur le programme</span>} />
-        <StatCard label="Classes titulaires" value={items.reduce((sum, teacher) => sum + (teacher.classCount ?? 0), 0)} icon={Users} tone="violet" loading={isLoading} foot={<span>Affectations actives</span>} />
+        <StatCard label="Enseignants" value={data?.stats.total ?? 0} icon={GraduationCap} loading={isLoading}
+          foot={<span>{data?.stats.actifs ?? 0} en poste · {data?.stats.conge ?? 0} en congé</span>} />
+        <StatCard label="Matières couvertes" value={data?.stats.matieres ?? 0} icon={BookOpen} tone="info"
+          loading={isLoading} foot={<span>{data?.stats.contrats ?? 0} contrats renseignés</span>} />
+        <StatCard label="Fiches avec photo" value={data?.stats.avecPhoto ?? 0} icon={Camera} tone="violet"
+          loading={isLoading} foot={<span>Badges et trombinoscope</span>} />
+        <StatCard
+          label={isAdmin ? 'Masse salariale' : 'Classes titulaires'}
+          value={isAdmin
+            ? (data?.stats.masseSalarialeMinor != null ? formatMoney(Number(data.stats.masseSalarialeMinor)) : '—')
+            : items.reduce((sum, teacher) => sum + (teacher.classCount ?? 0), 0)}
+          icon={isAdmin ? Wallet : Users}
+          tone="amber"
+          loading={isLoading}
+          foot={<span>{isAdmin ? 'Somme des salaires mensuels' : 'Affectations actives'}</span>}
+        />
       </div>
 
       <Card className="mt-16">
         <div className="table-toolbar">
-          <SearchInput value={search} onChange={(value) => { setSearch(value); setPage(1); }} placeholder="Nom, e-mail ou matière…" />
+          <SearchInput value={search} onChange={(value) => { setSearch(value); setPage(1); }}
+            placeholder="Nom, e-mail, matricule, téléphone…" />
           <div className="filter-bar" style={{ marginLeft: 'auto' }}>
-            <Select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }} aria-label="Filtrer par statut">
+            <Select value={contractFilter} onChange={(event) => { setContractFilter(event.target.value); setPage(1); }}
+              aria-label="Filtrer par contrat">
+              <option value="">Tous les contrats</option>
+              {CONTRACTS.map((contract) => (
+                <option key={contract.value} value={contract.value}>{contract.label}</option>
+              ))}
+            </Select>
+            <Select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }}
+              aria-label="Filtrer par statut">
               <option value="">Tous les statuts</option>
               {Object.entries(TEACHER_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
             </Select>
@@ -166,9 +292,11 @@ export function Teachers() {
 
         {!isLoading && !isError && visible.length === 0 && (
           <EmptyState
-            icon={search || statusFilter ? SearchX : GraduationCap}
-            title={search || statusFilter ? 'Aucun enseignant trouvé' : 'Aucun enseignant enregistré'}
-            description={search || statusFilter ? 'Ajustez la recherche ou le filtre de statut.' : "Ajoutez l'équipe pédagogique pour affecter des titulaires aux classes."}
+            icon={search || statusFilter || contractFilter ? SearchX : GraduationCap}
+            title={search || statusFilter || contractFilter ? 'Aucun enseignant trouvé' : 'Aucun enseignant enregistré'}
+            description={search || statusFilter || contractFilter
+              ? 'Ajustez la recherche ou les filtres.'
+              : "Créez la fiche d'un enseignant : état civil, pièce d'identité, diplôme, contrat, salaire et photo."}
             action={isAdmin && !search && !statusFilter ? <Button variant="primary" icon={Plus} onClick={openCreate}>Ajouter un enseignant</Button> : undefined}
           />
         )}
@@ -182,7 +310,7 @@ export function Teachers() {
                     <th>Enseignant</th>
                     <th>Matière</th>
                     <th className="hide-sm">Contact</th>
-                    <th className="hide-sm">Affectations</th>
+                    <th className="hide-sm">Contrat</th>
                     <th>Statut</th>
                     <th aria-label="Actions" />
                   </tr>
@@ -192,27 +320,38 @@ export function Teachers() {
                     <tr key={teacher.id}>
                       <td>
                         <div className="row-avatar">
-                          <Avatar name={`${teacher.firstName} ${teacher.lastName}`} color={colorFor(teacher.id)} />
+                          <Avatar name={`${teacher.firstName} ${teacher.lastName}`} color={colorFor(teacher.id)}
+                            src={teacher.photoThumb ?? teacher.photo} />
                           <div>
-                            <div className="cell-main">{teacher.firstName} {teacher.lastName}</div>
-                            <div className="cell-sub">Depuis {formatDate(teacher.hiredAt)}</div>
+                            <button type="button" className="link" onClick={() => setProfileOf(teacher.id)}>
+                              {teacher.firstName} {teacher.lastName}
+                            </button>
+                            <div className="cell-sub">
+                              {teacher.employeeNumber ?? 'Sans matricule'} · depuis {formatDate(teacher.hiredAt)}
+                            </div>
                           </div>
                         </div>
                       </td>
-                      <td><Badge tone="primary">{teacher.subject}</Badge></td>
+                      <td>
+                        <Badge tone="primary">{teacher.subject}</Badge>
+                        {teacher.diploma && <div className="cell-sub mt-4">{teacher.diploma}</div>}
+                      </td>
                       <td className="hide-sm">
                         <div className="row gap-6 small"><Mail size={12} style={{ color: 'var(--ink-300)' }} /> {teacher.email}</div>
                         <div className="row gap-6 cell-sub mt-4"><Phone size={11} /> {teacher.phone ?? '—'}</div>
                       </td>
                       <td className="hide-sm">
-                        <div className="small">{teacher.classCount ?? 0} classe(s)</div>
-                        <div className="cell-sub">{teacher.courseCount ?? 0} cours en ligne</div>
+                        {teacher.contractType
+                          ? <Badge tone="neutral">{CONTRACTS.find((c) => c.value === teacher.contractType)?.label ?? teacher.contractType}</Badge>
+                          : <span className="cell-sub">—</span>}
+                        <div className="cell-sub mt-4">{teacher.classCount ?? 0} classe(s) · {teacher.courseCount ?? 0} cours</div>
                       </td>
                       <td>
                         <Badge tone={toneOf(TEACHER_STATUS, teacher.status)} dot>{labelOf(TEACHER_STATUS, teacher.status)}</Badge>
                       </td>
                       <td>
                         <div className="actions">
+                          <IconButton icon={Eye} label="Voir la fiche" onClick={() => setProfileOf(teacher.id)} />
                           {isAdmin && <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(teacher)} />}
                           {isAdmin && <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(teacher)} />}
                         </div>
@@ -227,11 +366,13 @@ export function Teachers() {
         )}
       </Card>
 
+      {/* ------------------------- Formulaire complet ------------------------- */}
       <Modal
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        title={editing ? 'Modifier un enseignant' : 'Ajouter un enseignant'}
-        description="Un enseignant peut être désigné titulaire d'une ou plusieurs classes."
+        wide
+        title={editing ? 'Modifier un enseignant' : 'Nouvel enseignant'}
+        description="Identité complète, pièce d'identité, diplôme, contrat, rémunération, contact d'urgence et photo."
         footer={(
           <>
             <Button variant="ghost" onClick={() => setFormOpen(false)}>Annuler</Button>
@@ -247,33 +388,246 @@ export function Teachers() {
               {formError}
             </div>
           )}
+
+          {/* Photo */}
+          <div className="span-2 row gap-12" style={{ alignItems: 'center' }}>
+            <span className="avatar avatar-lg avatar-photo" style={{ width: 72, height: 72 }}>
+              {form.photoThumb ?? form.photo
+                ? <img src={(form.photoThumb ?? form.photo) as string} alt="" />
+                : <span style={{ display: 'grid', placeItems: 'center', width: '100%', height: '100%', background: 'var(--primary-soft)', color: 'var(--primary-700)', fontSize: 22 }}>
+                    {(form.firstName[0] ?? '?')}{(form.lastName[0] ?? '')}
+                  </span>}
+            </span>
+            <div className="grow">
+              <div className="cell-main">Photo du personnel</div>
+              <div className="cell-sub">JPG, PNG ou WebP — redimensionnée automatiquement (max 480 px).</div>
+            </div>
+            <input ref={photoInput} type="file" accept="image/*" hidden
+              onChange={(event) => { void pickPhoto(event.target.files?.[0] ?? null); event.target.value = ''; }} />
+            <Button icon={Camera} loading={photoBusy} onClick={() => photoInput.current?.click()}>
+              {form.photo ? 'Changer' : 'Ajouter'}
+            </Button>
+            {form.photo && (
+              <IconButton icon={X} label="Retirer la photo"
+                onClick={() => setForm({ ...form, photo: null, photoThumb: null })} />
+            )}
+          </div>
+
+          <div className="span-2"><div className="section-head"><h2>État civil</h2></div></div>
           <Field label="Prénom" htmlFor="tFirstName">
             <Input id="tFirstName" value={form.firstName} onChange={(event) => setForm({ ...form, firstName: event.target.value })} />
           </Field>
           <Field label="Nom" htmlFor="tLastName">
             <Input id="tLastName" value={form.lastName} onChange={(event) => setForm({ ...form, lastName: event.target.value })} />
           </Field>
+          <Field label="Sexe" htmlFor="tGender">
+            <Select id="tGender" value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value })}>
+              <option value="">Non précisé</option>
+              <option value="M">Masculin</option>
+              <option value="F">Féminin</option>
+            </Select>
+          </Field>
+          <Field label="Situation familiale" htmlFor="tMarital">
+            <Select id="tMarital" value={form.maritalStatus} onChange={(event) => setForm({ ...form, maritalStatus: event.target.value })}>
+              <option value="">Non précisée</option>
+              {MARITAL.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </Select>
+          </Field>
+          <Field label="Date de naissance" htmlFor="tBirth">
+            <Input id="tBirth" type="date" value={form.birthDate} onChange={(event) => setForm({ ...form, birthDate: event.target.value })} />
+          </Field>
+          <Field label="Lieu de naissance" htmlFor="tBirthPlace">
+            <Input id="tBirthPlace" value={form.birthPlace} onChange={(event) => setForm({ ...form, birthPlace: event.target.value })} placeholder="Brazzaville" />
+          </Field>
+          <Field label="Nationalité" htmlFor="tNationality">
+            <Input id="tNationality" value={form.nationality} onChange={(event) => setForm({ ...form, nationality: event.target.value })} />
+          </Field>
+          <Field label="Pièce d'identité" htmlFor="tIdType">
+            <Select id="tIdType" value={form.idType} onChange={(event) => setForm({ ...form, idType: event.target.value })}>
+              <option value="">Aucune</option>
+              <option value="CNI">Carte nationale d'identité</option>
+              <option value="passeport">Passeport</option>
+              <option value="permis">Permis de conduire</option>
+              <option value="autre">Autre</option>
+            </Select>
+          </Field>
+          <Field label="Numéro de la pièce" htmlFor="tIdNumber">
+            <Input id="tIdNumber" value={form.idNumber} onChange={(event) => setForm({ ...form, idNumber: event.target.value })}
+              placeholder="Visible uniquement par la direction" />
+          </Field>
+
+          <div className="span-2"><div className="section-head"><h2>Coordonnées</h2></div></div>
           <Field label="Adresse e-mail" htmlFor="tEmail">
             <Input id="tEmail" type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="prenom.nom@schoolnet.academy" />
           </Field>
           <Field label="Téléphone" htmlFor="tPhone">
             <Input id="tPhone" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
+          <Field label="Adresse" htmlFor="tAddress">
+            <Input id="tAddress" value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="12 rue des Écoles" />
+          </Field>
+          <Field label="Ville" htmlFor="tCity">
+            <Input id="tCity" value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Brazzaville" />
+          </Field>
+
+          <div className="span-2"><div className="section-head"><h2>Poste &amp; compétences</h2></div></div>
           <Field label="Matière principale" htmlFor="tSubject">
             <Input id="tSubject" value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })} placeholder="Mathématiques" />
+          </Field>
+          <Field label="Spécialité / mention" htmlFor="tSpecialty">
+            <Input id="tSpecialty" value={form.specialty} onChange={(event) => setForm({ ...form, specialty: event.target.value })} placeholder="Analyse, algèbre…" />
+          </Field>
+          <Field label="Plus haut diplôme" htmlFor="tDiploma">
+            <Input id="tDiploma" value={form.diploma} onChange={(event) => setForm({ ...form, diploma: event.target.value })} placeholder="Licence en mathématiques" />
+          </Field>
+          <Field label="Date d'embauche" htmlFor="tHired">
+            <Input id="tHired" type="date" value={form.hiredAt} onChange={(event) => setForm({ ...form, hiredAt: event.target.value })} />
+          </Field>
+          <Field label="Type de contrat" htmlFor="tContract">
+            <Select id="tContract" value={form.contractType} onChange={(event) => setForm({ ...form, contractType: event.target.value })}>
+              <option value="">Non précisé</option>
+              {CONTRACTS.map((contract) => <option key={contract.value} value={contract.value}>{contract.label}</option>)}
+            </Select>
           </Field>
           <Field label="Statut" htmlFor="tStatus">
             <Select id="tStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
               {Object.entries(TEACHER_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
             </Select>
           </Field>
-          <Field label="Date d'embauche" htmlFor="tHired">
-            <Input id="tHired" type="date" value={form.hiredAt} onChange={(event) => setForm({ ...form, hiredAt: event.target.value })} />
+
+          {isAdmin && (
+            <>
+              <div className="span-2"><div className="section-head"><h2>Rémunération &amp; banque</h2></div></div>
+              <Field label={`Salaire mensuel (${currency})`} htmlFor="tSalary">
+                <Input id="tSalary" type="number" min={0} step={500} value={form.salary}
+                  onChange={(event) => setForm({ ...form, salary: event.target.value })} placeholder="250000" />
+              </Field>
+              <Field label="Banque" htmlFor="tBank">
+                <Input id="tBank" value={form.bankName} onChange={(event) => setForm({ ...form, bankName: event.target.value })} placeholder="LCB, BGFI…" />
+              </Field>
+              <Field label="Compte bancaire" htmlFor="tAccount" className="span-2">
+                <Input id="tAccount" value={form.bankAccount} onChange={(event) => setForm({ ...form, bankAccount: event.target.value })}
+                  placeholder="Numéro de compte ou Mobile Money" />
+              </Field>
+              <p className="muted-xs span-2">
+                Ces informations ne sont visibles que par la direction et sont journalisées à chaque modification.
+              </p>
+            </>
+          )}
+
+          <div className="span-2"><div className="section-head"><h2>Contact d'urgence</h2></div></div>
+          <Field label="Personne à prévenir" htmlFor="tEmergencyName">
+            <Input id="tEmergencyName" value={form.emergencyName} onChange={(event) => setForm({ ...form, emergencyName: event.target.value })} />
           </Field>
-          <Field label="Notes" htmlFor="tNotes" className="span-2">
-            <Textarea id="tNotes" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="Diplômes, disponibilités, remarques…" />
+          <Field label="Téléphone d'urgence" htmlFor="tEmergencyPhone">
+            <Input id="tEmergencyPhone" value={form.emergencyPhone} onChange={(event) => setForm({ ...form, emergencyPhone: event.target.value })} />
+          </Field>
+
+          <Field label="Notes internes" htmlFor="tNotes" className="span-2">
+            <Textarea id="tNotes" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })}
+              placeholder="Disponibilités, remarques, historique…" />
           </Field>
         </div>
+      </Modal>
+
+      {/* --------------------------- Fiche détaillée --------------------------- */}
+      <Modal
+        open={Boolean(profileOf)}
+        onClose={() => setProfileOf(null)}
+        wide
+        title={profile.data ? `${profile.data.teacher.firstName} ${profile.data.teacher.lastName}` : 'Fiche enseignant'}
+        description={profile.data
+          ? `${profile.data.teacher.employeeNumber ?? 'sans matricule'} · ${profile.data.teacher.subject}`
+          : undefined}
+        footer={(
+          <>
+            <Button variant="ghost" onClick={() => setProfileOf(null)}>Fermer</Button>
+            {isAdmin && profile.data && (
+              <Button variant="primary" icon={Pencil} onClick={() => { const teacher = profile.data!.teacher; setProfileOf(null); openEdit(teacher); }}>
+                Modifier la fiche
+              </Button>
+            )}
+          </>
+        )}
+      >
+        {profile.isLoading || !profile.data ? (
+          <TableSkeleton rows={5} cols={3} />
+        ) : (
+          <>
+            <div className="row gap-16 mb-16" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+              <Avatar size="lg" name={`${profile.data.teacher.firstName} ${profile.data.teacher.lastName}`}
+                src={profile.data.teacher.photo} color={colorFor(profile.data.teacher.id)} />
+              <div className="grow">
+                <div className="cell-main">{profile.data.teacher.email}</div>
+                <div className="cell-sub">{profile.data.teacher.phone ?? 'Téléphone non renseigné'} · {profile.data.teacher.city ?? '—'}</div>
+              </div>
+              <Badge tone={toneOf(TEACHER_STATUS, profile.data.teacher.status)} dot>
+                {labelOf(TEACHER_STATUS, profile.data.teacher.status)}
+              </Badge>
+            </div>
+
+            <div className="grid-2" style={{ gap: 16 }}>
+              <div>
+                <div className="section-head"><h2><BadgeCheck size={14} /> Identité</h2></div>
+                <ul className="stack-8" style={{ listStyle: 'none', padding: 0, fontSize: 12.8, lineHeight: 1.8 }}>
+                  <li>Sexe : <strong>{profile.data.teacher.gender === 'F' ? 'Féminin' : profile.data.teacher.gender === 'M' ? 'Masculin' : '—'}</strong></li>
+                  <li>Naissance : <strong>{formatDate(profile.data.teacher.birthDate)}</strong> {profile.data.teacher.birthPlace ? `à ${profile.data.teacher.birthPlace}` : ''}</li>
+                  <li>Nationalité : <strong>{profile.data.teacher.nationality ?? '—'}</strong></li>
+                  <li>Situation : <strong>{MARITAL.find((m) => m.value === profile.data!.teacher.maritalStatus)?.label ?? '—'}</strong></li>
+                  <li><MapPin size={12} /> {profile.data.teacher.address ?? 'Adresse non renseignée'}</li>
+                </ul>
+              </div>
+              <div>
+                <div className="section-head"><h2><FileText size={14} /> Pièce &amp; diplôme</h2></div>
+                <ul className="stack-8" style={{ listStyle: 'none', padding: 0, fontSize: 12.8, lineHeight: 1.8 }}>
+                  <li>Pièce : <strong>{profile.data.teacher.idType ?? '—'}</strong> {profile.data.teacher.idNumber ?? ''}</li>
+                  <li>Diplôme : <strong>{profile.data.teacher.diploma ?? '—'}</strong></li>
+                  <li>Spécialité : <strong>{profile.data.teacher.specialty ?? '—'}</strong></li>
+                  <li><Briefcase size={12} /> Contrat : <strong>{profile.data.teacher.contractType ?? '—'}</strong></li>
+                  <li>Embauche : <strong>{formatDate(profile.data.teacher.hiredAt)}</strong></li>
+                </ul>
+              </div>
+              {isAdmin && (
+                <div>
+                  <div className="section-head"><h2><Wallet size={14} /> Rémunération</h2></div>
+                  <ul className="stack-8" style={{ listStyle: 'none', padding: 0, fontSize: 12.8, lineHeight: 1.8 }}>
+                    <li>Salaire mensuel : <strong>{profile.data.teacher.salary != null ? formatMoney(profile.data.teacher.salary) : '—'}</strong></li>
+                    <li>Banque : <strong>{profile.data.teacher.bankName ?? '—'}</strong></li>
+                    <li>Compte : <strong>{profile.data.teacher.bankAccount ?? '—'}</strong></li>
+                  </ul>
+                </div>
+              )}
+              <div>
+                <div className="section-head"><h2><HeartPulse size={14} /> Urgence</h2></div>
+                <ul className="stack-8" style={{ listStyle: 'none', padding: 0, fontSize: 12.8, lineHeight: 1.8 }}>
+                  <li>Personne : <strong>{profile.data.teacher.emergencyName ?? '—'}</strong></li>
+                  <li>Téléphone : <strong>{profile.data.teacher.emergencyPhone ?? '—'}</strong></li>
+                </ul>
+              </div>
+            </div>
+
+            <div className="section-head mt-16"><h2>Affectations</h2></div>
+            {!profile.data.classes.length && !profile.data.courses.length ? (
+              <p className="muted-xs">Aucune classe ni cours affecté pour l'instant.</p>
+            ) : (
+              <div className="row gap-8 wrap">
+                {profile.data.classes.map((classe) => (
+                  <Badge key={classe.id} tone="info">{classe.name} · {classe.capacity} places</Badge>
+                ))}
+                {profile.data.courses.map((course) => (
+                  <Badge key={course.id} tone="violet">{course.title}</Badge>
+                ))}
+              </div>
+            )}
+
+            {profile.data.teacher.notes && (
+              <>
+                <div className="section-head mt-16"><h2>Notes</h2></div>
+                <p className="muted-xs" style={{ whiteSpace: 'pre-wrap' }}>{profile.data.teacher.notes}</p>
+              </>
+            )}
+          </>
+        )}
       </Modal>
 
       <ConfirmDialog

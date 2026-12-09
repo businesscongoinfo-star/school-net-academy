@@ -139,12 +139,12 @@ chacun de ces profils.
 | --- | --- |
 | **Élèves** | Créer, modifier, consulter (tiroir détaillé : identité, scolarité, paiements, résultats), supprimer, rechercher, filtrer par classe/statut, paginer |
 | **Classes** | Créer, modifier, supprimer, consulter l'effectif, suivre le remplissage et les frais |
-| **Enseignants** | Créer, modifier, supprimer, filtrer par statut, voir les affectations |
+| **Enseignants** | **Fiche complète** : état civil, pièce d'identité, diplôme, contrat, salaire et coordonnées bancaires (direction), contact d'urgence, **photo** ; matricule `ENS-AAAA-NNN` automatique, fiche détaillée (affectations), filtres statut/contrat, export CSV, journal d'audit — voir `docs/MODULE_FICHE_ENSEIGNANT.md` |
 | **Inscriptions** | Créer un dossier, changer de statut (optimiste), accepter/refuser, **convertir en élève inscrit** (matricule + frais générés), modifier, supprimer |
 | **Paiements** | Enregistrer, modifier, supprimer, marquer payé / repasser en attente (optimiste), filtrer par statut, moyen et type |
 | **Paiements avancés** (module 2) | Plans de frais et échéanciers, remises et bourses, factures, encaissements partiels, **reçus séquentiels**, rapprochement, relances J-7/J/J+7, caisse journalière avec écart, Mobile Money (MTN / Airtel / Orange) — voir `docs/MODULE_2_PAIEMENTS.md` |
 | **Résultats** | Saisir, modifier, supprimer des notes par matière et trimestre, moyennes pondérées, classement, taux de réussite |
-| **Cours en ligne** | Créer, modifier, supprimer, publier/dépublier (optimiste) avec couverture colorée |
+| **Cours en ligne** | Créer, modifier, supprimer, publier/dépublier (optimiste) avec couverture colorée ; **programme détaillé** (chapitres, leçons, exercices, quiz, ressources), durée et compteurs recalculés automatiquement, recherche/filtres, statistiques par matière et niveau — voir `docs/MODULE_COURS_EN_LIGNE.md` |
 | **Annonces** | Rédiger, publier/dépublier (optimiste), cibler une audience, supprimer |
 | **Facultés** | Créer, modifier, supprimer (protection si filières rattachées), consulter les filières et effectifs |
 | **Filières** | Licence, Master, Doctorat, BTS, Certificat : durée, crédits, frais, statut, maquette et étudiants |

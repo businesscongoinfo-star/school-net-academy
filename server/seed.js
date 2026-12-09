@@ -88,8 +88,11 @@ export function seed() {
     (id, email, password_hash, name, role, phone, title, avatar_color, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const insertTeacher = db.prepare(`INSERT INTO teachers
-    (id, first_name, last_name, email, phone, subject, status, hired_at, notes, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    (id, first_name, last_name, email, phone, subject, status, hired_at, notes, created_at, updated_at,
+     employee_number, gender, birth_date, birth_place, nationality, marital_status, address, city,
+     id_type, id_number, diploma, specialty, contract_type, salary_minor, bank_name, bank_account,
+     emergency_name, emergency_phone)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const insertClass = db.prepare(`INSERT INTO classes
     (id, name, level, room, teacher_id, capacity, tuition_fee, schedule, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -189,11 +192,52 @@ export function seed() {
     ['Prisca', 'Elenga', 'Français', 'parti', 2100],
   ];
   const teachers = [];
-  teacherSpecs.forEach(([first, last, subject, status, days]) => {
+  const CITIES = ['Brazzaville', 'Pointe-Noire', 'Dolisie', 'Owando'];
+  const QUARTERS = ['Bacongo', 'Makélékélé', 'Poto-Poto', 'Moungali', 'Talangaï', 'Ouenzé'];
+  const DIPLOMAS = {
+    Mathématiques: ['Licence en mathématiques', 'Master en didactique des maths'],
+    Français: ['Licence en lettres modernes', 'Master en lettres'],
+    Anglais: ['Licence en anglais', 'Master LEA'],
+    'Physique-Chimie': ['Licence en physique-chimie', 'Master en sciences physiques'],
+    SVT: ['Licence en sciences de la vie', 'Master en biologie'],
+    'Histoire-Géographie': ['Licence en histoire', 'Master en géographie'],
+    Informatique: ['Licence en informatique', 'Master génie logiciel'],
+    Philosophie: ['Licence en philosophie', 'Master en philosophie'],
+    'Éducation civique': ['Licence en droit', 'Licence en sciences sociales'],
+    EPS: ['Licence STAPS', 'Master STAPS'],
+  };
+  teacherSpecs.forEach(([first, last, subject, status, days], index) => {
     const tid = id('tch');
     const email = `${slug(first)}.${slug(last)}@schoolnet.academy`;
-    insertTeacher.run(tid, first, last, email, `+242 0${int(5, 6)} ${int(100, 999)} ${int(10, 99)} ${int(10, 99)}`,
-      subject, status, dateOnly(-days), null, stamp, stamp);
+    const year = new Date().getFullYear();
+    // Rémunération indicative (FCFA) fondée sur l'ancienneté : 180 000 → 420 000.
+    const salary = 180000 + Math.min(days, 2100) * 90 + (index % 3) * 15000;
+    const city = pick(CITIES);
+    insertTeacher.run(
+      tid, first, last, email,
+      `+242 0${int(5, 6)} ${int(100, 999)} ${int(10, 99)} ${int(10, 99)}`,
+      subject, status, dateOnly(-days),
+      `Disponible les après-midi. ${pick(DIPLOMAS[subject] ?? ['Licence'])}.`,
+      stamp, stamp,
+      `ENS-${year}-${String(index + 1).padStart(3, '0')}`,
+      index % 2 === 0 ? 'M' : 'F',
+      dateOnly(-int(9000, 16000)),
+      pick(CITIES),
+      'Congolaise',
+      pick(['celibataire', 'marie', 'marie', 'divorce']),
+      `${int(2, 180)} rue ${pick(QUARTERS)}`,
+      city,
+      'CNI',
+      `CG${int(100000, 999999)}`,
+      pick(DIPLOMAS[subject] ?? ['Licence']),
+      subject,
+      pick(['CDI', 'CDI', 'CDD', 'vacation']),
+      salary * 100,
+      pick(['LCB', 'BGFI', 'UBA', 'Mobile Money']),
+      `${int(10, 99)}${int(100000, 999999)}`,
+      `${pick(['M.', 'Mme'])} ${pick(LAST)}`,
+      `+242 0${int(5, 6)} ${int(100, 999)} ${int(10, 99)} ${int(10, 99)}`,
+    );
     teachers.push({ id: tid, first, last, subject, status });
   });
   // l'enseignant de démo correspond au profil connecté

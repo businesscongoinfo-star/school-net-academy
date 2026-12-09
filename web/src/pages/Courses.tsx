@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Plus, Pencil, Trash2, BookOpen, Users, Clock, PlayCircle, SearchX,
-  Layers, Eye, EyeOff, AlertTriangle,
+  Layers, Eye, EyeOff, AlertTriangle, ListChecks, FilePlus2, CheckCircle2, Circle,
+  ExternalLink, X,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
-import type { Course, Meta } from '../lib/types';
+import type { Course, CourseLesson, Meta } from '../lib/types';
 import { COURSE_STATUS, labelOf, toneOf } from '../lib/labels';
 import { formatNumber } from '../lib/format';
 import {
@@ -27,6 +28,28 @@ const emptyForm: FormState = {
   lessonsCount: '0', durationHours: '0', description: '', color: PALETTE[0],
 };
 
+const LESSON_KINDS: { value: CourseLesson['kind']; label: string; tone: string }[] = [
+  { value: 'chapitre', label: 'Chapitre', tone: 'var(--primary-700)' },
+  { value: 'lecon', label: 'Leçon', tone: '#1d4ed8' },
+  { value: 'exercice', label: 'Exercice', tone: '#b45309' },
+  { value: 'quiz', label: 'Quiz', tone: '#6d28d9' },
+  { value: 'ressource', label: 'Ressource', tone: '#0e7490' },
+];
+
+type LessonForm = { title: string; kind: CourseLesson['kind']; durationMinutes: string; summary: string; resourceUrl: string };
+
+const emptyLesson: LessonForm = { title: '', kind: 'lecon', durationMinutes: '60', summary: '', resourceUrl: '' };
+
+function lessonPayload(form: LessonForm) {
+  return {
+    title: form.title.trim(),
+    kind: form.kind,
+    durationMinutes: Number(form.durationMinutes) || 60,
+    summary: form.summary.trim() || null,
+    resourceUrl: form.resourceUrl.trim() || null,
+  };
+}
+
 export function Courses() {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -39,6 +62,10 @@ export function Courses() {
   const [form, setForm] = useState<FormState>(emptyForm);
   const [formError, setFormError] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<Course | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [lessonForm, setLessonForm] = useState<LessonForm>(emptyLesson);
+  const [lessonError, setLessonError] = useState<string | null>(null);
+  const [editingLesson, setEditingLesson] = useState<CourseLesson | null>(null);
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
   const { data, isLoading, isError, refetch } = useQuery({
@@ -48,8 +75,83 @@ export function Courses() {
     ),
   });
 
+  const detail = useQuery({
+    queryKey: ['course', detailId],
+    queryFn: () => get<{
+      course: Course; lessons: CourseLesson[]; canManage: boolean;
+      totals: { lessons: number; minutes: number; publies: number };
+    }>(`/courses/${detailId}`),
+    enabled: Boolean(detailId),
+  });
+
   const items = useMemo(() => data?.items ?? [], [data]);
   const stats = data?.stats ?? {};
+  const detailCourse = detail.data?.course;
+  const lessons = useMemo(() => detail.data?.lessons ?? [], [detail.data]);
+
+  function resetLessonForm() {
+    setLessonForm(emptyLesson);
+    setEditingLesson(null);
+    setLessonError(null);
+  }
+
+  function openDetail(course: Course) {
+    setDetailId(course.id);
+    resetLessonForm();
+  }
+
+  const addLesson = useMutation({
+    mutationFn: (payload: ReturnType<typeof lessonPayload>) => post(`/courses/${detailId}/lessons`, payload),
+    onSuccess: () => {
+      toast.success('Leçon ajoutée', 'Le programme et la durée du cours sont à jour.');
+      resetLessonForm();
+      queryClient.invalidateQueries({ queryKey: ['course', detailId] });
+      queryClient.invalidateQueries({ queryKey: ['courses'] });
+    },
+    onError: (error: ApiError) => setLessonError(error.message),
+  });
+
+  const updateLesson = useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: ReturnType<typeof lessonPayload> }) => (
+      patch(`/courses/${detailId}/lessons/${id}`, payload)
+    ),
+    onSuccess: () => {
+      toast.success('Leçon mise à jour');
+      resetLessonForm();
+      queryClient.invalidateQueries({ queryKey: ['course', detailId] });
+      queryClient.invalidateQueries({ queryKey: ['courses'] });
+    },
+    onError: (error: ApiError) => setLessonError(error.message),
+  });
+
+  const removeLesson = useMutation({
+    mutationFn: (lessonId: string) => del(`/courses/${detailId}/lessons/${lessonId}`),
+    onSuccess: () => {
+      toast.success('Leçon retirée');
+      queryClient.invalidateQueries({ queryKey: ['course', detailId] });
+      queryClient.invalidateQueries({ queryKey: ['courses'] });
+    },
+    onError: (error: ApiError) => toast.error('Suppression impossible', error.message),
+  });
+
+  function submitLesson() {
+    if (lessonForm.title.trim().length < 2) {
+      setLessonError('Le titre de la leçon est requis.');
+      return;
+    }
+    const payload = lessonPayload(lessonForm);
+    if (editingLesson) updateLesson.mutate({ id: editingLesson.id, payload });
+    else addLesson.mutate(payload);
+  }
+
+  function editLesson(lesson: CourseLesson) {
+    setEditingLesson(lesson);
+    setLessonForm({
+      title: lesson.title, kind: lesson.kind, durationMinutes: String(lesson.durationMinutes),
+      summary: lesson.summary ?? '', resourceUrl: lesson.resourceUrl ?? '',
+    });
+    setLessonError(null);
+  }
 
   function openCreate() {
     setEditing(null);
@@ -108,6 +210,7 @@ export function Courses() {
     ),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['courses'] });
+      queryClient.invalidateQueries({ queryKey: ['course'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
@@ -145,15 +248,16 @@ export function Courses() {
     <>
       <PageHeader
         title="Cours en ligne"
-        subtitle="Catalogue pédagogique publié aux élèves."
+        subtitle="Catalogue, programme détaillé (chapitres, leçons, exercices) et publication aux élèves."
         actions={<Button variant="primary" icon={Plus} onClick={openCreate}>Nouveau cours</Button>}
       />
 
       <div className="grid grid-4">
         <StatCard label="Cours au catalogue" value={stats.total ?? 0} icon={BookOpen} loading={isLoading} foot={<span>{stats.publies ?? 0} publiés</span>} />
-        <StatCard label="Brouillons" value={stats.brouillons ?? 0} icon={Layers} tone="amber" loading={isLoading} foot={<span>En préparation</span>} />
+        <StatCard label="Brouillons" value={stats.brouillons ?? 0} icon={Layers} tone="amber" loading={isLoading} foot={<span>{stats.archives ?? 0} archivé(s)</span>} />
         <StatCard label="Apprenants" value={formatNumber(stats.apprenants ?? 0)} icon={Users} tone="violet" loading={isLoading} foot={<span>Inscrits aux cours publiés</span>} />
-        <StatCard label="Leçons disponibles" value={items.reduce((sum, course) => sum + course.lessonsCount, 0)} icon={PlayCircle} tone="info" loading={isLoading} foot={<span>Toutes disciplines</span>} />
+        <StatCard label="Leçons au programme" value={stats.lecons ?? 0} icon={PlayCircle} tone="info" loading={isLoading}
+          foot={<span>{stats.programmes ?? 0} programme(s) détaillé(s) · {stats.heures ?? 0} h</span>} />
       </div>
 
       <div className="row gap-10 wrap mt-16">
@@ -204,14 +308,21 @@ export function Courses() {
                 </div>
               </div>
               <div className="course-body">
-                <h3 className="course-title">{course.title}</h3>
+                <h3 className="course-title">
+                  <button type="button" className="link" onClick={() => openDetail(course)}>{course.title}</button>
+                </h3>
                 <p className="small muted" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                   {course.description ?? 'Aucune description fournie.'}
                 </p>
                 <div className="course-meta">
-                  <span><Layers size={12} /> {course.lessonsCount} leçons</span>
-                  <span><Clock size={12} /> {course.durationHours} h</span>
+                  <span><Layers size={12} /> {course.effectiveLessons ?? course.lessonsCount} leçons</span>
+                  <span><Clock size={12} /> {course.effectiveHours ?? course.durationHours} h</span>
                   <span><Users size={12} /> {course.enrolledCount} inscrits</span>
+                </div>
+                <div className="tiny muted mt-4">
+                  {course.outlineCount
+                    ? <span className="row gap-4"><CheckCircle2 size={11} /> Programme détaillé : {course.outlineCount} élément(s)</span>
+                    : <span className="row gap-4"><Circle size={11} /> Programme détaillé à compléter</span>}
                 </div>
                 {course.teacherName && <div className="tiny muted">Par {course.teacherName}</div>}
               </div>
@@ -222,6 +333,7 @@ export function Courses() {
                   onClick={() => statusMutation.mutate({ id: course.id, status: published ? 'brouillon' : 'publie' })}
                 />
                 <span className="tiny muted grow">{published ? 'Visible des élèves' : 'Non visible'}</span>
+                <IconButton icon={ListChecks} label="Programme et leçons" onClick={() => openDetail(course)} />
                 <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(course)} />
                 <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(course)} />
               </div>
@@ -301,6 +413,141 @@ export function Courses() {
             </div>
           </Field>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(detailId)}
+        onClose={() => setDetailId(null)}
+        wide
+        title={detailCourse?.title ?? 'Programme du cours'}
+        description={detailCourse ? `${detailCourse.subject} · ${detailCourse.level}${detailCourse.teacherName ? ` · ${detailCourse.teacherName}` : ''}` : undefined}
+        footer={(
+          <>
+            <Button variant="ghost" onClick={() => setDetailId(null)}>Fermer</Button>
+            {detailCourse && detail.data?.canManage && (
+              <Button
+                variant="primary"
+                icon={detailCourse.status === 'publie' ? EyeOff : Eye}
+                onClick={() => statusMutation.mutate({ id: detailCourse.id, status: detailCourse.status === 'publie' ? 'brouillon' : 'publie' })}
+                loading={statusMutation.isPending}
+              >
+                {detailCourse.status === 'publie' ? 'Dépublier' : 'Publier le cours'}
+              </Button>
+            )}
+          </>
+        )}
+      >
+        {detail.isLoading && <TableSkeleton rows={4} cols={2} />}
+        {detail.isError && (
+          <EmptyState icon={AlertTriangle} title="Programme indisponible"
+            action={<Button onClick={() => detail.refetch()}>Réessayer</Button>} />
+        )}
+        {detailCourse && (
+          <>
+            <div className="row gap-8 wrap mb-12">
+              <Badge tone={detailCourse.status === 'publie' ? 'success' : detailCourse.status === 'archive' ? 'neutral' : 'warning'}>
+                {labelOf(COURSE_STATUS, detailCourse.status)}
+              </Badge>
+              <Badge tone="info"><Layers size={11} /> {detail.data?.totals.lessons ?? 0} élément(s)</Badge>
+              <Badge tone="neutral"><Clock size={11} /> {Math.round(((detail.data?.totals.minutes ?? 0) / 60) * 10) / 10} h</Badge>
+              <Badge tone="violet"><Users size={11} /> {detailCourse.enrolledCount} inscrit(s)</Badge>
+            </div>
+
+            {detailCourse.description && <p className="small muted mb-12">{detailCourse.description}</p>}
+
+            <div className="section-head"><h2><ListChecks size={14} /> Programme détaillé</h2>
+              <span className="tiny muted">{detail.data?.totals.publies ?? 0} publié(s) sur {detail.data?.totals.lessons ?? 0}</span>
+            </div>
+
+            {!lessons.length && (
+              <p className="muted-xs">Aucune leçon pour l'instant : ajoutez des chapitres, leçons, exercices ou quiz ci-dessous.</p>
+            )}
+
+            <ol className="stack-8" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+              {lessons.map((lesson, index) => {
+                const kind = LESSON_KINDS.find((item) => item.value === lesson.kind);
+                return (
+                  <li key={lesson.id} className="row gap-10" style={{
+                    alignItems: 'center', padding: '9px 12px', border: '1px solid var(--line)',
+                    borderRadius: 10, background: 'var(--surface)',
+                  }}>
+                    <span className="tiny muted" style={{ minWidth: 20 }}>{index + 1}.</span>
+                    <div className="grow">
+                      <div className="cell-main">
+                        {lesson.title}
+                        <span className="tiny" style={{ color: kind?.tone, marginLeft: 8 }}>{kind?.label ?? lesson.kind}</span>
+                      </div>
+                      <div className="cell-sub">
+                        {lesson.durationMinutes} min
+                        {lesson.summary ? ` · ${lesson.summary}` : ''}
+                        {lesson.status === 'brouillon' ? ' · brouillon' : ''}
+                      </div>
+                    </div>
+                    {lesson.resourceUrl && (
+                      <a href={lesson.resourceUrl} target="_blank" rel="noreferrer" className="link" aria-label="Ouvrir la ressource">
+                        <ExternalLink size={13} />
+                      </a>
+                    )}
+                    {detail.data?.canManage && (
+                      <>
+                        <IconButton icon={Pencil} label="Modifier la leçon" onClick={() => editLesson(lesson)} />
+                        <IconButton icon={Trash2} label="Supprimer la leçon" tone="danger"
+                          onClick={() => removeLesson.mutate(lesson.id)} />
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+
+            {detail.data?.canManage && (
+              <div className="form-grid mt-16" style={{ paddingTop: 12, borderTop: '1px solid var(--line)' }}>
+                <div className="span-2 section-head">
+                  <h2><FilePlus2 size={14} /> {editingLesson ? 'Modifier la leçon' : 'Ajouter une leçon'}</h2>
+                  {editingLesson && (
+                    <button type="button" className="link" onClick={resetLessonForm}><X size={12} /> Annuler</button>
+                  )}
+                </div>
+                {lessonError && (
+                  <div className="span-2" style={{ background: 'var(--danger-soft)', color: '#a52f23', padding: '9px 12px', borderRadius: 9, fontSize: 12.5 }}>
+                    {lessonError}
+                  </div>
+                )}
+                <Field label="Titre" htmlFor="lessonTitle" className="span-2">
+                  <Input id="lessonTitle" value={lessonForm.title}
+                    onChange={(event) => setLessonForm({ ...lessonForm, title: event.target.value })}
+                    placeholder="Chapitre 1 — Généralités sur les fonctions" />
+                </Field>
+                <Field label="Type" htmlFor="lessonKind">
+                  <Select id="lessonKind" value={lessonForm.kind}
+                    onChange={(event) => setLessonForm({ ...lessonForm, kind: event.target.value as CourseLesson['kind'] })}>
+                    {LESSON_KINDS.map((kind) => <option key={kind.value} value={kind.value}>{kind.label}</option>)}
+                  </Select>
+                </Field>
+                <Field label="Durée (minutes)" htmlFor="lessonDuration">
+                  <Input id="lessonDuration" type="number" min={0} max={600} value={lessonForm.durationMinutes}
+                    onChange={(event) => setLessonForm({ ...lessonForm, durationMinutes: event.target.value })} />
+                </Field>
+                <Field label="Résumé" htmlFor="lessonSummary" className="span-2">
+                  <Textarea id="lessonSummary" value={lessonForm.summary}
+                    onChange={(event) => setLessonForm({ ...lessonForm, summary: event.target.value })}
+                    placeholder="Points clés abordés, consignes…" />
+                </Field>
+                <Field label="Ressource (lien facultatif)" htmlFor="lessonUrl" className="span-2">
+                  <Input id="lessonUrl" value={lessonForm.resourceUrl}
+                    onChange={(event) => setLessonForm({ ...lessonForm, resourceUrl: event.target.value })}
+                    placeholder="https://… (PDF, vidéo, exercice en ligne)" />
+                </Field>
+                <div className="span-2 row gap-8" style={{ justifyContent: 'flex-end' }}>
+                  <Button variant="primary" icon={Plus} onClick={submitLesson}
+                    loading={addLesson.isPending || updateLesson.isPending}>
+                    {editingLesson ? 'Enregistrer la leçon' : 'Ajouter la leçon'}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
       </Modal>
 
       <ConfirmDialog
