@@ -6,6 +6,7 @@ import {
 } from '../helpers.js';
 import { recordAudit } from '../audit.js';
 import { settingsOf, studentDebt } from '../finance.js';
+import { notifyGrade } from '../notify.js';
 
 const router = Router();
 
@@ -157,6 +158,10 @@ router.post('/', asyncHandler(async (req, res) => {
     data.evaluatedAt || new Date().toISOString(), data.teacherId || null, data.comment ?? null,
     schoolIdOf(req.user), ts, ts,
   );
+  void notifyGrade({
+    studentId: data.studentId, subject: data.subject, score: data.score, term: data.term,
+    schoolId: schoolIdOf(req.user),
+  });
   res.status(201).json({ grade: get('SELECT * FROM grades WHERE id = ?', id) });
 }));
 

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import { parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, schoolScope, schoolIdOf } from '../helpers.js';
 import { recordAudit } from '../audit.js';
+import { notifyCoursePublished } from '../notify.js';
 
 const router = Router();
 
@@ -104,6 +105,13 @@ router.post('/', asyncHandler(async (req, res) => {
     req, action: 'cours.cree', entity: 'course', entityId: id,
     after: { titre: data.title, matiere: data.subject, niveau: data.level, statut: data.status },
   });
+  if (data.status === 'publie') {
+    const owner = teacherId ? get('SELECT * FROM teachers WHERE id = ?', teacherId) : null;
+    void notifyCoursePublished({
+      course: { title: data.title, subject: data.subject, level: data.level },
+      teacher: owner, schoolId: schoolIdOf(req.user), excludeUserId: req.user.id,
+    });
+  }
   res.status(201).json({ course: get('SELECT * FROM courses WHERE id = ?', id) });
 }));
 
@@ -327,6 +335,13 @@ router.post('/:id/publish', asyncHandler(async (req, res) => {
     req, action: 'cours.statut', entity: 'course', entityId: course.id,
     before: { statut: course.status }, after: { statut: next, titre: course.title },
   });
+  if (next === 'publie') {
+    const owner = course.teacher_id ? get('SELECT * FROM teachers WHERE id = ?', course.teacher_id) : null;
+    void notifyCoursePublished({
+      course: { title: course.title, subject: course.subject, level: course.level },
+      teacher: owner, schoolId: schoolIdOf(req.user), excludeUserId: req.user.id,
+    });
+  }
   res.json({ course: { id: course.id, status: next } });
 }));
 

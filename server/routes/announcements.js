@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import { parseBody, asyncHandler, notFound, forbidden, badRequest, schoolScope, schoolIdOf } from '../helpers.js';
+import { notifyAnnouncement } from '../notify.js';
 
 const router = Router();
 
@@ -64,7 +65,11 @@ router.post('/', asyncHandler(async (req, res) => {
     id, data.title, data.body, data.audience, data.status, req.user.id,
     data.status === 'publie' ? ts : null, schoolIdOf(req.user), ts, ts,
   );
-  res.status(201).json({ announcement: get('SELECT * FROM announcements WHERE id = ?', id) });
+  const created = get('SELECT * FROM announcements WHERE id = ?', id);
+  if (created.status === 'publie') {
+    void notifyAnnouncement({ announcement: created, schoolId: schoolIdOf(req.user), excludeUserId: req.user.id });
+  }
+  res.status(201).json({ announcement: created });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
@@ -84,7 +89,12 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
   run(`UPDATE announcements SET ${fields.join(', ')} WHERE id = ?`, ...params);
-  res.json({ announcement: get('SELECT * FROM announcements WHERE id = ?', req.params.id) });
+  const updated = get('SELECT * FROM announcements WHERE id = ?', req.params.id);
+  // Diffusion uniquement au moment de la publication (brouillon → publié).
+  if (updated.status === 'publie' && (existing.status !== 'publie' || data.status === 'publie')) {
+    void notifyAnnouncement({ announcement: updated, schoolId: schoolIdOf(req.user), excludeUserId: req.user.id });
+  }
+  res.json({ announcement: updated });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {

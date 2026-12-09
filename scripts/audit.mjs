@@ -1037,6 +1037,105 @@ async function main() {
     return `${after.stats?.total ?? after.items.length} SMS · ${inbox.unread} non lues`;
   });
 
+  // ─── Notifications automatiques (tous les acteurs) ───────────────────────
+  const em = () => superClient.ok('GET', '/api/platform/emails');
+  const sm = () => superClient.ok('GET', '/api/platform/sms');
+  const tick = () => Date.now();
+
+  await check('Notifications', 'Note saisie → tuteur notifié', async () => {
+    const students = await admin.ok('GET', '/api/students');
+    const student = students.items[0];
+    await admin.ok('POST', '/api/grades', {
+      studentId: student.id, subject: 'Français', term: 'Trimestre 1',
+      score: 14 + Math.random(), coefficient: 1,
+    }, 201);
+    const inbox = await parent.ok('GET', '/api/notifications');
+    const hit = (inbox.items ?? []).find((item) => item.kind === 'note' && /Français/.test(item.title));
+    expect(hit, 'aucune notification de note pour le parent');
+    return `${hit.title} · ${inbox.unread} non lues`;
+  });
+
+  await check('Notifications', 'Absence pointée → SMS + notification au tuteur', async () => {
+    const students = await admin.ok('GET', '/api/students');
+    const student = students.items[0];
+    const before = await sm();
+    const date = isoDate(-(300 + Math.floor(Math.random() * 50)));
+    await admin.ok('POST', '/api/attendance/mark', {
+      studentId: student.id, date, session: 'Matin', status: 'absent',
+    });
+    const after = await sm();
+    expect((after.stats?.total ?? 0) > (before.stats?.total ?? 0), 'aucun SMS journalisé pour l’absence');
+    const inbox = await parent.ok('GET', '/api/notifications');
+    expect((inbox.items ?? []).some((item) => item.kind === 'presence'), 'notification de présence absente');
+    return `SMS ${after.stats?.total ?? '?'} · avis de présence envoyé`;
+  });
+
+  await check('Notifications', 'Annonce publiée → enseignants et parents', async () => {
+    const title = `Réunion pédagogique ${tick()}`;
+    await admin.ok('POST', '/api/announcements', {
+      title, body: 'Réunion de coordination pédagogique jeudi à 15h en salle des actes.',
+      audience: 'tous', status: 'publie',
+    }, 201);
+    for (const client of [teacher, parent]) {
+      if (!client) continue;
+      const inbox = await client.ok('GET', '/api/notifications');
+      expect((inbox.items ?? []).some((item) => item.kind === 'annonce' && item.title === title),
+        `${client.label} non notifié`);
+    }
+    const mails = await em();
+    return `annonce diffusée · ${mails.counts?.pending ?? 0} e-mail(s) en file`;
+  });
+
+  await check('Notifications', 'Nouvel enseignant → e-mail + SMS de bienvenue', async () => {
+    const before = await em();
+    const email = `bienvenue.${tick()}@schoolnet.academy`;
+    const phone = '+242 06 555 12 34';
+    const created = await admin.ok('POST', '/api/teachers', {
+      firstName: 'Bienvenue', lastName: 'Audit', email, phone,
+      subject: 'SVT', contractType: 'CDI', salary: 250000, hiredAt: isoDate(-10),
+    }, 201);
+    const profile = created.teacher ?? created;
+    const after = await em();
+    expect((after.counts?.total ?? 0) > (before.counts?.total ?? 0), 'aucun e-mail de bienvenue');
+    const mail = (after.items ?? []).find((item) => item.to === email);
+    expect(mail, 'e-mail non adressé au nouvel enseignant');
+    expect(/Bienvenue/i.test(mail.subject), `objet inattendu : ${mail.subject}`);
+    const sms = await sm();
+    expect((sms.items ?? []).some((item) => item.to === phone), 'SMS de bienvenue absent');
+    await admin.ok('DELETE', `/api/teachers/${profile.id}`);
+    return `${profile.employeeNumber} · e-mail + SMS (${mail.status})`;
+  });
+
+  await check('Notifications', 'Cours publié → enseignant notifié', async () => {
+    const created = await admin.ok('POST', '/api/courses', {
+      title: 'Cours notifications audit', subject: 'SVT', level: '4ème',
+      teacherId, status: 'publie',
+    }, 201);
+    const course = created.course ?? created;
+    const inbox = await teacher.ok('GET', '/api/notifications');
+    expect((inbox.items ?? []).some((item) => item.kind === 'cours'),
+      'enseignant non notifié de la publication');
+    await admin.ok('DELETE', `/api/courses/${course.id}`);
+    return 'notification « nouveau cours publié » reçue';
+  });
+
+  await check('Notifications', 'Admission acceptée → e-mail au tuteur', async () => {
+    const email = `tuteur.${tick()}@example.com`;
+    const created = await admin.ok('POST', '/api/admissions', {
+      studentName: 'Candidate Notifiée', level: '6ème', guardianName: 'Tuteur Notifié',
+      guardianPhone: '+242 06 321 00 11', guardianEmail: email, source: 'Audit',
+    }, 201);
+    const admission = created.admission ?? created;
+    await admin.ok('PATCH', `/api/admissions/${admission.id}`, { status: 'acceptee' });
+    const mails = await em();
+    const mail = (mails.items ?? []).find((item) => item.to === email && item.kind === 'admission');
+    expect(mail, 'aucun e-mail de décision au tuteur');
+    const sms = await sm();
+    expect((sms.items ?? []).some((item) => item.to === '+242 06 321 00 11'), 'SMS de décision absent');
+    await admin.ok('DELETE', `/api/admissions/${admission.id}`);
+    return `${admission.reference} · décision transmise`;
+  });
+
   await check('Notifications & SMS', 'Marquer lu, tout lire, supprimer', async () => {
     const inbox = await admin.ok('GET', '/api/notifications');
     if (!inbox.items.length) {

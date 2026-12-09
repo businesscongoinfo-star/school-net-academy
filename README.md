@@ -116,7 +116,11 @@ chacun de ces profils.
 - **Super administration** `/plateforme` avec rôles serveur : `owner`, `manager`, `support`,
   `finance`, `marketing`, `closer` — chacun ne voit que ses onglets.
 - **Newsletter** : formulaire public, base d'abonnés, studio de campagnes et envoi.
-- **Notifications** in-app + **SMS aux parents** à l'inscription d'un élève et à chaque paiement.
+- **Notifications automatiques multi-canaux** (in-app + e-mail Resend/SMTP + SMS) sur
+  toutes les actions : inscription, paiement, facture, note, absence/retard, annonce publiée,
+  admission reçue et décidée, création/modification d'une fiche enseignant, publication d'un
+  cours — voir `docs/MODULE_NOTIFICATIONS.md`. Fournisseur e-mail : `RESEND_API_KEY`
+  (+ `MAIL_FROM`), fournisseur SMS : `SMS_API_URL` / `SMS_API_KEY`.
 - **Photo d'identité** de l'élève ajoutée à l'inscription (recadrée et compressée dans le
   navigateur, 480 px + vignette 112 px) : imprimée sur la carte scolaire et affichée dans
   les listes et le pointage.

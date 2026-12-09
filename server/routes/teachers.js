@@ -7,6 +7,7 @@ import {
 import { recordAudit } from '../audit.js';
 import { toMinor, fromMinor } from '../money.js';
 import { cleanPhoto } from './students.js';
+import { notifyTeacher } from '../notify.js';
 
 /**
  * Enseignants — fiche complète.
@@ -261,6 +262,14 @@ router.post('/', asyncHandler(async (req, res) => {
   });
 
   const created = get(`SELECT ${SELECT_COLUMNS} FROM teachers t WHERE t.id = ?`, id);
+  // Accueil du nouvel enseignant : e-mail + SMS avec son matricule.
+  void notifyTeacher(created, {
+    title: 'Bienvenue dans l’équipe pédagogique',
+    body: `Votre fiche enseignant a été créée (matricule ${employeeNumber}, matière ${data.subject}). `
+      + 'La direction peut la compléter à tout moment : identité, contrat, rémunération et photo.',
+    sms: `School Net : bienvenue ! Votre matricule enseignant est ${employeeNumber}.`,
+    kind: 'enseignant',
+  });
   res.status(201).json({ teacher: teacherPublic(created, { isAdmin: true, currency }) });
 }));
 
@@ -313,6 +322,14 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     },
   });
 
+  if (data.status && data.status !== existing.status) {
+    const message = data.status === 'conge'
+      ? { title: 'Votre congé est enregistré', body: 'Votre statut est passé à « En congé ». Bon repos !', sms: 'School Net : statut mis a jour (conge).' }
+      : data.status === 'parti'
+        ? { title: 'Fin de votre collaboration', body: 'Votre fiche passe en « Parti ». Merci pour votre engagement auprès des élèves.', sms: 'School Net : statut mis a jour (fin de collaboration).' }
+        : { title: 'Votre statut est mis à jour', body: 'Votre statut est de nouveau « En poste ». Bonne reprise !', sms: 'School Net : statut mis a jour (en poste).' };
+    void notifyTeacher(updated, { ...message, kind: 'enseignant' });
+  }
   res.json({ teacher: teacherPublic(updated, { isAdmin: true, currency }) });
 }));
 

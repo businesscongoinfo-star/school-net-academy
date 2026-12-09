@@ -5,6 +5,7 @@ import {
   parseBody, asyncHandler, notFound, forbidden, badRequest, makeReference, conflict, stamp,
   schoolScope, schoolIdOf,
 } from '../helpers.js';
+import { notifyApplicant, notifyStaff } from '../notify.js';
 import { nextMatricule } from './students.js';
 
 const router = Router();
@@ -80,7 +81,26 @@ router.post('/', asyncHandler(async (req, res) => {
     data.previousSchool ?? null, data.status, data.source ?? 'Site web', now(),
     isDecided ? now() : null, data.notes ?? null, schoolIdOf(req.user), createdAt, updatedAt,
   );
-  res.status(201).json({ admission: get('SELECT * FROM admissions WHERE id = ?', id) });
+  const createdAdmission = get('SELECT * FROM admissions WHERE id = ?', id);
+  // La direction est prévenue de chaque nouveau dossier (in-app + e-mail).
+  void notifyStaff({
+    schoolId: schoolIdOf(req.user),
+    roles: ['admin'],
+    excludeUserId: req.user.id,
+    kind: 'admission',
+    title: 'Nouveau dossier d’inscription',
+    body: `${createdAdmission.student_name} postule en ${createdAdmission.level} (réf. ${createdAdmission.reference}).`,
+    link: '/app/admissions',
+  });
+  if (createdAdmission.guardian_email || createdAdmission.guardian_phone) {
+    void notifyApplicant(createdAdmission, {
+      title: 'Votre dossier a bien été reçu',
+      body: `Le dossier de ${createdAdmission.student_name} en ${createdAdmission.level} est enregistré `
+        + `sous la référence ${createdAdmission.reference}. Vous serez informé de la décision.`,
+      sms: `School Net : dossier ${createdAdmission.reference} recu pour ${createdAdmission.student_name}.`,
+    });
+  }
+  res.status(201).json({ admission: createdAdmission });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
@@ -110,7 +130,30 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
   run(`UPDATE admissions SET ${fields.join(', ')} WHERE id = ?`, ...params);
-  res.json({ admission: get('SELECT * FROM admissions WHERE id = ?', req.params.id) });
+  const updated = get('SELECT * FROM admissions WHERE id = ?', req.params.id);
+  if (data.status && data.status !== existing.status) {
+    const decision = {
+      acceptee: {
+        title: 'Dossier accepté',
+        body: `Bonne nouvelle : le dossier de ${updated.student_name} en ${updated.level} est accepté. `
+          + 'Présentez-vous à l’établissement pour finaliser l’inscription.',
+        sms: `School Net : dossier ${updated.reference} accepte. Bienvenue !`,
+      },
+      refusee: {
+        title: 'Décision sur votre dossier',
+        body: `Le dossier de ${updated.student_name} en ${updated.level} n’a pas été retenu cette fois-ci. `
+          + 'L’établissement reste à votre disposition pour la prochaine rentrée.',
+        sms: `School Net : dossier ${updated.reference} non retenu.`,
+      },
+      inscrite: {
+        title: 'Inscription confirmée',
+        body: `L’inscription de ${updated.student_name} est confirmée. Un matricule et une carte scolaire ont été générés.`,
+        sms: `School Net : inscription confirmee (${updated.reference}).`,
+      },
+    }[data.status];
+    if (decision) void notifyApplicant(updated, decision);
+  }
+  res.json({ admission: updated });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {

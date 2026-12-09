@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import { parseBody, asyncHandler, forbidden, badRequest, notFound, schoolScope, schoolIdOf } from '../helpers.js';
+import { notifyAttendance } from '../notify.js';
 
 const router = Router();
 
@@ -64,9 +65,11 @@ router.post('/mark', asyncHandler(async (req, res) => {
   if (!student) throw badRequest('Élève introuvable.');
   const session = data.session || 'Journée';
   const existing = get(
-    'SELECT id FROM attendance WHERE student_id = ? AND date = ? AND COALESCE(session, ?) = ?',
+    'SELECT id, status FROM attendance WHERE student_id = ? AND date = ? AND COALESCE(session, ?) = ?',
     data.studentId, data.date, session, session,
   );
+  // Statut AVANT pointage : évite de renotifier un statut déjà enregistré.
+  const previousStatus = existing?.status ?? null;
 
   if (existing) {
     run('UPDATE attendance SET status = ?, note = ?, updated_at = ? WHERE id = ?',
@@ -83,6 +86,12 @@ router.post('/mark', asyncHandler(async (req, res) => {
 
   const item = get(`${baseSelect} WHERE a.student_id = ? AND a.date = ? AND COALESCE(a.session, ?) = ?`,
     data.studentId, data.date, session, session);
+  if (['absent', 'retard'].includes(data.status) && data.status !== previousStatus) {
+    void notifyAttendance({
+      studentId: data.studentId, status: data.status, date: data.date, session,
+      schoolId: schoolIdOf(req.user),
+    });
+  }
   res.json({ item });
 }));
 
