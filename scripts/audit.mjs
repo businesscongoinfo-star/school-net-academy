@@ -96,6 +96,7 @@ let superClient = null;
 let signupClient = null;
 let signupTenantId = null;
 let tenantClient = null;
+let auditTicketId = null;
 
 async function main() {
   console.log(`\n🔎 Audit School Net Academy → ${BASE}\n`);
@@ -1152,6 +1153,92 @@ async function main() {
     expect(!(list.items ?? []).some((row) => row.id === classId), 'la classe fuite dans l’autre école');
     await tenantClient.del(`/api/classes/${classId}`);
     return 'classe créée puis supprimée sans fuite';
+  });
+
+  // ─── Module 11 : super administration (modules, santé, support, audit) ───
+  await check('Module 11 — plateforme', 'Catalogue des modules activables', async () => {
+    const json = await superClient.ok('GET', '/api/platform/modules');
+    expect(json.total >= 12, `catalogue incomplet (${json.total})`);
+    const codes = json.modules.map((module) => module.code);
+    expect(codes.includes('paiements') && codes.includes('cantine'), 'modules métier manquants');
+    expect(typeof json.enforce === 'boolean', 'mode d’application absent');
+    return `${json.total} modules · mode ${json.enforce ? 'strict' : 'souple'}`;
+  });
+
+  await check('Module 11 — plateforme', 'État des modules d’une école', async () => {
+    const json = await superClient.ok('GET', `/api/platform/tenants/${createdTenantId}/modules`);
+    expect(json.modules.length >= 12, 'liste de modules vide');
+    expect(json.stats.total === json.modules.length, 'compteurs incohérents');
+    const inPlan = json.modules.filter((module) => module.inPlan).length;
+    return `${json.stats.actifs} actifs / ${json.stats.total} · ${inPlan} inclus par le plan`;
+  });
+
+  await check('Module 11 — plateforme', 'Couper puis rétablir un module', async () => {
+    const off = await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, {
+      module: 'paiements', enabled: false,
+    });
+    const disabled = off.modules.find((module) => module.code === 'paiements');
+    expect(disabled.enabled === false && disabled.source === 'ecole', 'module non coupé');
+    const on = await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, { reset: true });
+    const restored = on.modules.find((module) => module.code === 'paiements');
+    expect(restored.enabled === true && restored.source === 'plan', 'module non rétabli');
+    return 'coupé puis réinitialisé au plan';
+  });
+
+  await check('Module 11 — plateforme', 'Supervision technique', async () => {
+    const json = await superClient.ok('GET', '/api/platform/monitor');
+    expect(['ok', 'attention', 'ko'].includes(json.probe.status), 'état global absent');
+    expect(json.probe.checks.length >= 4, 'sondes incomplètes');
+    expect(json.metrics.totals.requests > 0, 'aucune requête mesurée');
+    expect(Array.isArray(json.metrics.routes), 'détail des routes absent');
+    return `${json.probe.status} · ${json.metrics.totals.requests} requêtes · ${json.metrics.totals.avgMs} ms`;
+  });
+
+  await check('Module 11 — plateforme', 'Support : ticket, réponse et clôture', async () => {
+    const created = await superClient.ok('POST', '/api/platform/tickets', {
+      tenantId: createdTenantId,
+      subject: 'Test assistance automatique',
+      category: 'technique',
+      priority: 'haute',
+      message: 'Vérification du module support.',
+    }, 201);
+    const ticket = created.ticket;
+    expect(/^TCK-\d{4}-\d{4}$/.test(ticket.reference), `référence inattendue : ${ticket.reference}`);
+    const replied = await superClient.ok('POST', `/api/platform/tickets/${ticket.id}/messages`, { body: 'Bien reçu.' }, 201);
+    expect((replied.ticket.messages ?? []).length === 2, 'fil de discussion incomplet');
+    expect(replied.ticket.status === 'en_cours', 'statut non passé en cours');
+    const closed = await superClient.ok('PATCH', `/api/platform/tickets/${ticket.id}`, { status: 'resolu' });
+    expect(closed.ticket.status === 'resolu', 'statut final non appliqué');
+    auditTicketId = ticket.id;
+    return `${ticket.reference} · 2 messages · résolu`;
+  });
+
+  await check('Module 11 — plateforme', 'Support vu par l’école', async () => {
+    const json = await tenantClient.ok('GET', '/api/support/tickets');
+    expect(Array.isArray(json.items), 'liste absente');
+    const mine = json.items.find((item) => item.id === auditTicketId);
+    expect(mine, 'l’école ne voit pas le ticket qui la concerne');
+    return `${json.items.length} ticket(s) pour l’école`;
+  });
+
+  await check('Module 11 — plateforme', 'Journal d’audit alimenté', async () => {
+    const json = await superClient.ok('GET', '/api/platform/audit?limit=50');
+    expect(json.total > 0, 'journal vide');
+    const actions = json.items.map((entry) => entry.action);
+    expect(actions.includes('ecole.modules') || actions.includes('support.creation'), 'actions du module absentes');
+    const entry = json.items[0];
+    expect(entry.userName && entry.ip !== undefined, 'auteur ou IP manquant');
+    return `${json.total} entrées · ${json.actions.length} types d’action`;
+  });
+
+  await check('Module 11 — plateforme', 'Journal d’audit de l’école (rôles)', async () => {
+    const json = await admin.ok('GET', '/api/audit');
+    expect(Array.isArray(json.items), 'journal école absent');
+    if (teacher) {
+      const res = await teacher.get('/api/audit');
+      expect(res.status === 403, `enseignant → ${res.status}`);
+    }
+    return `${json.total} entrées visibles par la direction`;
   });
 
   await check('Intégrations', 'Jeton d’accès à un espace client', async () => {
