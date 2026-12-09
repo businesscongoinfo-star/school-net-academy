@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
-import { parseBody, asyncHandler, notFound, conflict, forbidden, badRequest, termNow } from '../helpers.js';
+import { parseBody, asyncHandler, notFound, conflict, forbidden, badRequest, termNow, schoolScope, schoolIdOf } from '../helpers.js';
 
 const router = Router();
 
@@ -18,6 +18,7 @@ const schema = z.object({
 const LEVEL_ORDER = ["6ème", "5ème", "4ème", "3ème", "2nde", "1ère", "Terminale"];
 
 router.get('/', asyncHandler(async (req, res) => {
+  const school = schoolScope(req.user, 'c');
   const items = all(
     `SELECT c.id, c.name, c.level, c.room, c.teacher_id AS teacherId, c.capacity,
             c.tuition_fee AS tuitionFee, c.schedule, c.created_at AS createdAt,
@@ -29,8 +30,10 @@ router.get('/', asyncHandler(async (req, res) => {
                         FROM grades g JOIN students s3 ON s3.id = g.student_id
                        WHERE s3.class_id = c.id AND g.term = ?), NULL) AS average
        FROM classes c LEFT JOIN teachers t ON t.id = c.teacher_id
+      WHERE ${school.sql}
       ORDER BY c.name COLLATE NOCASE`,
     typeof req.query.term === 'string' && req.query.term ? req.query.term : termNow(),
+    ...school.params,
   );
   items.sort((a, b) => {
     const ai = LEVEL_ORDER.indexOf(a.level);
@@ -50,19 +53,21 @@ router.get('/', asyncHandler(async (req, res) => {
 
 router.get('/:id', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
+  const school = schoolScope(req.user, 'c');
   const cls = get(
     `SELECT c.id, c.name, c.level, c.room, c.teacher_id AS teacherId, c.capacity,
             c.tuition_fee AS tuitionFee, c.schedule,
             t.first_name || ' ' || t.last_name AS teacherName
-       FROM classes c LEFT JOIN teachers t ON t.id = c.teacher_id WHERE c.id = ?`,
-    req.params.id,
+       FROM classes c LEFT JOIN teachers t ON t.id = c.teacher_id WHERE c.id = ? AND ${school.sql}`,
+    req.params.id, ...school.params,
   );
   if (!cls) throw notFound('Classe introuvable.');
   const students = all(
     `SELECT id, matricule, first_name AS firstName, last_name AS lastName, gender, status,
             guardian_name AS guardianName, guardian_phone AS guardianPhone
-       FROM students WHERE class_id = ? ORDER BY last_name COLLATE NOCASE`,
-    cls.id,
+       FROM students s WHERE class_id = ? AND ${schoolScope(req.user).sql}
+      ORDER BY last_name COLLATE NOCASE`,
+    cls.id, ...schoolScope(req.user).params,
   );
   res.json({ class: { ...cls, studentCount: students.filter((s) => s.status === 'actif').length }, students });
 }));
@@ -73,17 +78,20 @@ router.post('/', asyncHandler(async (req, res) => {
   const id = uid('cls');
   const ts = now();
   run(
-    `INSERT INTO classes (id, name, level, room, teacher_id, capacity, tuition_fee, schedule, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO classes (id, name, level, room, teacher_id, capacity, tuition_fee, schedule, school_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, data.name, data.level, data.room ?? null, data.teacherId || null, data.capacity, data.tuitionFee,
-    data.schedule ?? null, ts, ts,
+    data.schedule ?? null, schoolIdOf(req.user), ts, ts,
   );
   res.status(201).json({ class: get('SELECT * FROM classes WHERE id = ?', id) });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  if (!get('SELECT id FROM classes WHERE id = ?', req.params.id)) throw notFound('Classe introuvable.');
+  const school = schoolScope(req.user, 'c');
+  if (!get(`SELECT id FROM classes c WHERE c.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Classe introuvable.');
+  }
   const data = parseBody(schema.partial(), req.body);
   const map = {
     name: 'name', level: 'level', room: 'room', teacherId: 'teacher_id', capacity: 'capacity',
@@ -106,7 +114,10 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
 router.delete('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  if (!get('SELECT id FROM classes WHERE id = ?', req.params.id)) throw notFound('Classe introuvable.');
+  const school = schoolScope(req.user, 'c');
+  if (!get(`SELECT id FROM classes c WHERE c.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Classe introuvable.');
+  }
   const count = get("SELECT COUNT(*) AS c FROM students WHERE class_id = ? AND status = 'actif'", req.params.id).c;
   if (count > 0) throw conflict(`Cette classe accueille encore ${count} élève(s). Réaffectez-les avant de la supprimer.`);
   run('DELETE FROM classes WHERE id = ?', req.params.id);

@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
-import { parseBody, asyncHandler, notFound, forbidden, parentScope, termNow, badRequest } from '../helpers.js';
+import {
+  parseBody, asyncHandler, notFound, forbidden, parentScope, termNow, badRequest, schoolScope, schoolIdOf,
+} from '../helpers.js';
 
 const router = Router();
 
@@ -30,8 +32,9 @@ router.get('/results', asyncHandler(async (req, res) => {
   const term = typeof req.query.term === 'string' && req.query.term ? req.query.term : termNow();
   const classId = typeof req.query.classId === 'string' ? req.query.classId : '';
   const scope = parentScope(req.user);
-  const filters = [scope.sql, 's.status = ?'];
-  const params = [term, ...scope.params, 'actif'];
+  const school = schoolScope(req.user);
+  const filters = [scope.sql, school.sql, 's.status = ?'];
+  const params = [term, ...scope.params, ...school.params, 'actif'];
   if (classId) { filters.push('s.class_id = ?'); params.push(classId); }
 
   const rows = all(
@@ -98,8 +101,9 @@ router.get('/results', asyncHandler(async (req, res) => {
 
 router.get('/', asyncHandler(async (req, res) => {
   const scope = parentScope(req.user);
-  const filters = [scope.sql];
-  const params = [...scope.params];
+  const school = schoolScope(req.user);
+  const filters = [scope.sql, school.sql];
+  const params = [...scope.params, ...school.params];
   if (req.query.studentId) { filters.push('g.student_id = ?'); params.push(req.query.studentId); }
   if (req.query.term) { filters.push('g.term = ?'); params.push(req.query.term); }
   const items = all(
@@ -117,22 +121,29 @@ router.get('/', asyncHandler(async (req, res) => {
 router.post('/', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
   const data = parseBody(schema, req.body);
-  if (!get('SELECT id FROM students WHERE id = ?', data.studentId)) throw badRequest('Élève introuvable.');
+  const school = schoolScope(req.user);
+  if (!get(`SELECT id FROM students s WHERE s.id = ? AND ${school.sql}`, data.studentId, ...school.params)) {
+    throw badRequest('Élève introuvable.');
+  }
   const id = uid('grd');
   const ts = now();
   run(
     `INSERT INTO grades (id, student_id, subject, term, score, max_score, coefficient, evaluated_at,
-       teacher_id, comment, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 20, ?, ?, ?, ?, ?, ?)`,
+       teacher_id, comment, school_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 20, ?, ?, ?, ?, ?, ?, ?)`,
     id, data.studentId, data.subject, data.term, data.score, data.coefficient,
-    data.evaluatedAt || new Date().toISOString(), data.teacherId || null, data.comment ?? null, ts, ts,
+    data.evaluatedAt || new Date().toISOString(), data.teacherId || null, data.comment ?? null,
+    schoolIdOf(req.user), ts, ts,
   );
   res.status(201).json({ grade: get('SELECT * FROM grades WHERE id = ?', id) });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
-  if (!get('SELECT id FROM grades WHERE id = ?', req.params.id)) throw notFound('Note introuvable.');
+  const school = schoolScope(req.user, 'g');
+  if (!get(`SELECT id FROM grades g WHERE g.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Note introuvable.');
+  }
   const data = parseBody(schema.partial(), req.body);
   const map = {
     studentId: 'student_id', subject: 'subject', term: 'term', score: 'score',
@@ -156,7 +167,10 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
 router.delete('/:id', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
-  if (!get('SELECT id FROM grades WHERE id = ?', req.params.id)) throw notFound('Note introuvable.');
+  const school = schoolScope(req.user, 'g');
+  if (!get(`SELECT id FROM grades g WHERE g.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Note introuvable.');
+  }
   run('DELETE FROM grades WHERE id = ?', req.params.id);
   res.json({ ok: true });
 }));

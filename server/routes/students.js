@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
-import { parseBody, asyncHandler, notFound, conflict, parentScope, termNow, forbidden, badRequest } from '../helpers.js';
+import { parseBody, asyncHandler, notFound, conflict, parentScope, schoolScope, schoolIdOf, termNow, forbidden, badRequest } from '../helpers.js';
 import { issueCard } from './cards.js';
 import { notifyGuardian } from '../platform.js';
 import { redactStudent } from '../privacy.js';
@@ -48,8 +48,11 @@ function cleanPhoto(value) {
 }
 
 export function nextMatricule() {
+  // Le matricule reste unique au niveau de la plateforme (contrainte UNIQUE) :
+  // la séquence est donc commune à toutes les écoles, sans jamais réutiliser
+  // un numéro déjà attribué.
   const year = new Date().getFullYear();
-  const row = get("SELECT COUNT(*) AS c FROM students WHERE matricule LIKE ?", `SNA-${year}-%`);
+  const row = get('SELECT COUNT(*) AS c FROM students WHERE matricule LIKE ?', `SNA-${year}-%`);
   let n = (row?.c ?? 0) + 1;
   let code = `SNA-${year}-${String(n).padStart(3, '0')}`;
   while (get('SELECT 1 AS x FROM students WHERE matricule = ?', code)) {
@@ -62,8 +65,9 @@ export function nextMatricule() {
 router.get('/', asyncHandler(async (req, res) => {
   const { search = '', classId = '', status = '', level = '', type = '', programId = '' } = req.query;
   const scope = parentScope(req.user);
-  const filters = [scope.sql];
-  const params = [...scope.params];
+  const school = schoolScope(req.user);
+  const filters = [scope.sql, school.sql];
+  const params = [...scope.params, ...school.params];
 
   if (search) {
     filters.push('(s.first_name LIKE ? OR s.last_name LIKE ? OR s.matricule LIKE ? OR s.guardian_name LIKE ?)');
@@ -112,6 +116,7 @@ router.get('/', asyncHandler(async (req, res) => {
 
 router.get('/:id', asyncHandler(async (req, res) => {
   const scope = parentScope(req.user);
+  const school = schoolScope(req.user);
   const student = get(
     `SELECT s.photo_url AS photo, s.photo_thumb AS photoThumb, s.*,
             c.name AS className, c.level, c.tuition_fee AS tuitionFee,
@@ -122,8 +127,8 @@ router.get('/:id', asyncHandler(async (req, res) => {
        LEFT JOIN programs p ON p.id = s.program_id
        LEFT JOIN faculties f ON f.id = p.faculty_id
        LEFT JOIN teachers t ON t.id = c.teacher_id
-      WHERE s.id = ? AND ${scope.sql}`,
-    req.params.id, ...scope.params,
+      WHERE s.id = ? AND ${scope.sql} AND ${school.sql}`,
+    req.params.id, ...scope.params, ...school.params,
   );
   if (!student) throw notFound('Élève introuvable.');
 
@@ -208,8 +213,9 @@ const STATUSES = ['actif', 'suspendu', 'diplome', 'parti'];
 const normalize = (value) => String(value ?? '').trim();
 
 /** « 6eme a », « 6ème A », « 6e » … → classe existante si possible. */
-function resolveClass(classId, className) {
-  const allClasses = all('SELECT id, name, level FROM classes');
+function resolveClass(classId, className, user = null) {
+  const sc = schoolScope(user, 'c');
+  const allClasses = all(`SELECT id, name, level FROM classes c WHERE ${sc.sql}`, ...sc.params);
   if (classId && allClasses.some((row) => row.id === classId)) {
     return { id: classId, name: allClasses.find((row) => row.id === classId).name };
   }
@@ -272,7 +278,7 @@ router.post('/import', asyncHandler(async (req, res) => {
       return;
     }
     const row = parsed.data;
-    const klass = resolveClass(row.classId, row.className);
+    const klass = resolveClass(row.classId, row.className, req.user);
     const birthDate = normalizeDate(row.birthDate ?? '');
     const key = `${row.firstName.toLowerCase()}|${row.lastName.toLowerCase()}|${birthDate ?? ''}`;
     if (seen.has(key)) {
@@ -283,8 +289,8 @@ router.post('/import', asyncHandler(async (req, res) => {
     const duplicate = get(
       `SELECT id FROM students
         WHERE lower(first_name) = lower(?) AND lower(last_name) = lower(?)
-          AND COALESCE(birth_date, '') = ?`,
-      row.firstName, row.lastName, birthDate ?? '',
+          AND COALESCE(birth_date, '') = ? AND school_id = ?`,
+      row.firstName, row.lastName, birthDate ?? '', schoolIdOf(req.user),
     );
     if (duplicate) {
       skipped.push({ line, name: `${row.firstName} ${row.lastName}`, reason: 'Élève déjà enregistré.' });
@@ -335,13 +341,12 @@ router.post('/import', asyncHandler(async (req, res) => {
     run(
       `INSERT INTO students (id, matricule, first_name, last_name, gender, birth_date, class_id,
          guardian_name, guardian_phone, guardian_email, address, status, student_type, program_id,
-         academic_level, enrolled_at, notes, photo_url, photo_thumb, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?, ?, ?, ?)`,
-      id, nextMatricule(), row.firstName, row.lastName, row.gender, row.birthDate, row.classId,
+         academic_level, enrolled_at, notes, photo_url, photo_thumb, school_id, tenant_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?, ?, ?, ?, ?, ?)`,
+      id, nextMatricule(req.user), row.firstName, row.lastName, row.gender, row.birthDate, row.classId,
       row.guardianName, row.guardianPhone, row.guardianEmail, row.address, row.status, row.studentType,
-      today, row.photo, row.photoThumb, ts, ts,
+      today, row.photo, row.photoThumb, schoolIdOf(req.user), req.user.tenantId ?? null, ts, ts,
     );
-    run('UPDATE students SET tenant_id = ? WHERE id = ?', req.user.tenantId ?? null, id);
     // Carte scolaire (QR + code-barres + badge NFC) émise immédiatement.
     issueCard(id);
     const stored = get('SELECT id, matricule, first_name AS firstName, last_name AS lastName FROM students WHERE id = ?', id);
@@ -384,7 +389,9 @@ router.post('/', asyncHandler(async (req, res) => {
   const data = parseBody(studentSchema, req.body);
   data.photo = cleanPhoto(data.photo);
   data.photoThumb = cleanPhoto(data.photoThumb);
-  if (data.classId && !get('SELECT id FROM classes WHERE id = ?', data.classId)) {
+  const school = schoolScope(req.user);
+  const clsScope = schoolScope(req.user, 'c');
+  if (data.classId && !get(`SELECT id FROM classes c WHERE c.id = ? AND ${clsScope.sql}`, data.classId, ...clsScope.params)) {
     throw badRequest('La classe sélectionnée est introuvable.');
   }
   const id = uid('stu');
@@ -392,13 +399,13 @@ router.post('/', asyncHandler(async (req, res) => {
   run(
     `INSERT INTO students (id, matricule, first_name, last_name, gender, birth_date, class_id,
        guardian_name, guardian_phone, guardian_email, address, status, student_type, program_id,
-       academic_level, enrolled_at, notes, photo_url, photo_thumb, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id, data.matricule?.trim() || nextMatricule(), ...toRow(data, new Date().toISOString().slice(0, 10), ts),
+       academic_level, enrolled_at, notes, photo_url, photo_thumb, created_at, updated_at, school_id, tenant_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, data.matricule?.trim() || nextMatricule(req.user), ...toRow(data, new Date().toISOString().slice(0, 10), ts),
+    schoolIdOf(req.user), req.user.tenantId ?? null,
   );
   // Chaque nouvel élève reçoit immédiatement sa carte (QR + code-barres + badge NFC).
   issueCard(id);
-  run('UPDATE students SET tenant_id = ? WHERE id = ?', req.user.tenantId ?? null, id);
   // Les parents sont prévenus par notification et par SMS.
   notifyGuardian(id, {
     kind: 'inscription',
@@ -412,12 +419,14 @@ router.post('/', asyncHandler(async (req, res) => {
 
 router.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  const existing = get('SELECT * FROM students WHERE id = ?', req.params.id);
+  const school = schoolScope(req.user);
+  const existing = get(`SELECT * FROM students s WHERE s.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Élève introuvable.');
   const data = parseBody(studentSchema.partial(), req.body);
   if (data.photo !== undefined) data.photo = cleanPhoto(data.photo);
   if (data.photoThumb !== undefined) data.photoThumb = cleanPhoto(data.photoThumb);
-  if (data.classId && !get('SELECT id FROM classes WHERE id = ?', data.classId)) {
+  const clsScope = schoolScope(req.user, 'c');
+  if (data.classId && !get(`SELECT id FROM classes c WHERE c.id = ? AND ${clsScope.sql}`, data.classId, ...clsScope.params)) {
     throw badRequest('La classe sélectionnée est introuvable.');
   }
   const fields = [];
@@ -445,7 +454,11 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
 router.delete('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  const existing = get('SELECT id, first_name AS firstName, last_name AS lastName FROM students WHERE id = ?', req.params.id);
+  const school = schoolScope(req.user);
+  const existing = get(
+    `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName FROM students s WHERE s.id = ? AND ${school.sql}`,
+    req.params.id, ...school.params,
+  );
   if (!existing) throw notFound('Élève introuvable.');
 
   // Supprimer une fiche effacerait en cascade les paiements, notes, présences et

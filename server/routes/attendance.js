@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
-import { parseBody, asyncHandler, forbidden, badRequest, notFound } from '../helpers.js';
+import { parseBody, asyncHandler, forbidden, badRequest, notFound, schoolScope, schoolIdOf } from '../helpers.js';
 
 const router = Router();
 
@@ -21,8 +21,9 @@ const baseSelect = `SELECT a.id, a.student_id AS studentId, a.class_id AS classI
 router.get('/', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
   const { date = today(), classId = '', programId = '', session = '', status = '' } = req.query;
-  const filters = ['a.date = ?'];
-  const params = [date];
+  const school = schoolScope(req.user, 'a');
+  const filters = ['a.date = ?', school.sql];
+  const params = [date, ...school.params];
   if (classId) { filters.push('a.class_id = ?'); params.push(classId); }
   if (programId) { filters.push('a.program_id = ?'); params.push(programId); }
   if (session) { filters.push('a.session = ?'); params.push(session); }
@@ -57,7 +58,9 @@ router.post('/mark', asyncHandler(async (req, res) => {
     note: z.string().max(300).nullable().optional(),
   }), req.body);
 
-  const student = get('SELECT id, class_id, program_id FROM students WHERE id = ?', data.studentId);
+  const school = schoolScope(req.user);
+  const student = get(`SELECT id, class_id, program_id FROM students s WHERE s.id = ? AND ${school.sql}`,
+    data.studentId, ...school.params);
   if (!student) throw badRequest('Élève introuvable.');
   const session = data.session || 'Journée';
   const existing = get(
@@ -71,10 +74,10 @@ router.post('/mark', asyncHandler(async (req, res) => {
   } else {
     run(
       `INSERT INTO attendance (id, student_id, class_id, program_id, date, session, status, note,
-         created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         school_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       uid('att'), data.studentId, student.class_id, student.program_id, data.date, session,
-      data.status, data.note ?? null, now(), now(),
+      data.status, data.note ?? null, schoolIdOf(req.user), now(), now(),
     );
   }
 
@@ -95,9 +98,11 @@ router.post('/bulk', asyncHandler(async (req, res) => {
 
   const session = data.session || 'Journée';
   const ts = now();
+  const school = schoolScope(req.user);
   let updated = 0;
   for (const studentId of data.studentIds) {
-    const student = get('SELECT id, class_id, program_id FROM students WHERE id = ?', studentId);
+    const student = get(`SELECT id, class_id, program_id FROM students s WHERE s.id = ? AND ${school.sql}`,
+      studentId, ...school.params);
     if (!student) continue;
     const existing = get(
       'SELECT id FROM attendance WHERE student_id = ? AND date = ? AND COALESCE(session, ?) = ?',
@@ -108,9 +113,10 @@ router.post('/bulk', asyncHandler(async (req, res) => {
     } else {
       run(
         `INSERT INTO attendance (id, student_id, class_id, program_id, date, session, status, note,
-           created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-        uid('att'), studentId, student.class_id, student.program_id, data.date, session, data.status, ts, ts,
+           school_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+        uid('att'), studentId, student.class_id, student.program_id, data.date, session, data.status,
+        schoolIdOf(req.user), ts, ts,
       );
     }
     updated += 1;
@@ -120,7 +126,10 @@ router.post('/bulk', asyncHandler(async (req, res) => {
 
 router.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
-  if (!get('SELECT id FROM attendance WHERE id = ?', req.params.id)) throw notFound('Pointage introuvable.');
+  const school = schoolScope(req.user, 'a');
+  if (!get(`SELECT id FROM attendance a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Pointage introuvable.');
+  }
   const data = parseBody(z.object({
     status: z.enum(STATUSES).optional(),
     note: z.string().max(300).nullable().optional(),
@@ -138,7 +147,10 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
 router.delete('/:id', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
-  if (!get('SELECT id FROM attendance WHERE id = ?', req.params.id)) throw notFound('Pointage introuvable.');
+  const school = schoolScope(req.user, 'a');
+  if (!get(`SELECT id FROM attendance a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
+    throw notFound('Pointage introuvable.');
+  }
   run('DELETE FROM attendance WHERE id = ?', req.params.id);
   res.json({ ok: true });
 }));
