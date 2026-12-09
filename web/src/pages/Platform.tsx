@@ -4,7 +4,7 @@ import {
   Building2, CalendarClock, CreditCard, Crown, DollarSign, Headphones, Mail, Megaphone,
   MessageSquare, Pencil, Plus, RefreshCw, Send, ShieldCheck, Target, Trash2, TrendingUp,
   UserPlus, Users, Wallet, Wifi, XCircle, Copy, Check, MailCheck, AlertTriangle, LogIn,
-  Sparkles, KeyRound, Save,
+  Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../lib/auth';
@@ -102,6 +102,7 @@ export function Platform() {
   const role = (user?.platformRole ?? 'support') as PlatformRole;
   const allowed = ROLE_CAPS[role] ?? ['overview'];
   const [tab, setTab] = useState<TabId>(allowed[0] ?? 'overview');
+  const [showAccess, setShowAccess] = useState(false);
 
   const activeTab = allowed.includes(tab) ? tab : allowed[0];
 
@@ -120,7 +121,7 @@ export function Platform() {
     <div className="stack gap-20">
       <PageHeader
         title="Super administration"
-        subtitle={`Espace de l'équipe School Net Academy — vous êtes connecté en tant que ${PLATFORM_ROLE_LABEL[role]}.`}
+        subtitle="Pilotage de la plateforme : établissements, équipe, revenus, support et communications."
         actions={
           <Button variant="secondary" icon={RefreshCw} onClick={() => invalidate()} loading={overview.isFetching}>
             Actualiser
@@ -128,24 +129,40 @@ export function Platform() {
         }
       />
 
-      <div className="role-banner">
-        {(() => { const Icon = ROLE_ICON[role]; return <span className="role-banner-icon"><Icon size={18} /></span>; })()}
-        <div className="grow">
-          <strong>{PLATFORM_ROLE_LABEL[role]} · vos accès</strong>
-          <p className="small">{ROLE_MISSION[role]}</p>
+      <section className={`plat-hero role-${role}`} aria-label="Vos accès plateforme">
+        {(() => { const Icon = ROLE_ICON[role]; return <span className="plat-hero-icon"><Icon size={20} /></span>; })()}
+        <div className="plat-hero-text">
+          <div className="plat-hero-role">
+            <strong>{PLATFORM_ROLE_LABEL[role]}</strong>
+            <span className="plat-hero-dot" aria-hidden="true">•</span>
+            <span>{allowed.length} espaces accessibles sur {TABS.length}</span>
+          </div>
+          <p>{ROLE_MISSION[role]}</p>
         </div>
-        <div className="row gap-6 wrap">
-          {allowed.map((id) => (
-            <span key={id} className="pill-soft">{TABS.find((entry) => entry.id === id)?.label}</span>
-          ))}
-        </div>
-      </div>
+        <button
+          type="button"
+          className={`plat-hero-toggle${showAccess ? ' open' : ''}`}
+          onClick={() => setShowAccess((open) => !open)}
+          aria-expanded={showAccess}
+        >
+          Mes accès <ChevronDown size={14} />
+        </button>
+        {showAccess && (
+          <div className="plat-access-list">
+            {allowed.map((id) => (
+              <span key={id} className="pill-soft">{TABS.find((entry) => entry.id === id)?.label}</span>
+            ))}
+          </div>
+        )}
+      </section>
 
-      <div className="tabs-row">
+      <div className="plat-tabs" role="tablist" aria-label="Sections de la plateforme">
         {TABS.filter((entry) => allowed.includes(entry.id)).map((entry) => (
           <button
             key={entry.id}
             type="button"
+            role="tab"
+            aria-selected={activeTab === entry.id}
             className={`tab-btn${activeTab === entry.id ? ' active' : ''}`}
             onClick={() => setTab(entry.id)}
           >
@@ -160,6 +177,7 @@ export function Platform() {
           loading={overview.isLoading}
           canConvert={allowed.includes('subscriptions')}
           onChanged={invalidate}
+          onNavigate={(next) => { if (allowed.includes(next)) setTab(next); }}
         />
       )}
       {activeTab === 'tenants' && <TenantsTab canManage={['manager', 'finance', 'owner'].includes(role)} onChanged={invalidate} />}
@@ -183,12 +201,13 @@ export function Platform() {
 /* ------------------------------ Vue d'ensemble ---------------------------- */
 
 function OverviewTab({
-  data, loading, canConvert, onChanged,
+  data, loading, canConvert, onChanged, onNavigate,
 }: {
   data?: PlatformOverview;
   loading: boolean;
   canConvert: boolean;
   onChanged: () => void;
+  onNavigate: (tab: TabId) => void;
 }) {
   const { success, error: toastError } = useToast();
   const [target, setTarget] = useState<TenantSummary | null>(null);
@@ -204,14 +223,77 @@ function OverviewTab({
   }
 
   const kpis = data.kpis;
+  const base = kpis.actifs + kpis.essais;
+  const conversion = base ? Math.round((kpis.actifs / base) * 100) : 0;
+  const quickLinks: { id: TabId; label: string; icon: typeof Building2 }[] = [
+    { id: 'tenants', label: 'Gérer les établissements', icon: Building2 },
+    { id: 'subscriptions', label: 'Suivre les abonnements', icon: CreditCard },
+    { id: 'newsletter', label: 'Envoyer une campagne', icon: Megaphone },
+    { id: 'integrations', label: 'Intégrations & clés', icon: Wifi },
+  ];
 
   return (
     <div className="stack gap-20">
+      <div className="plat-quick">
+        {quickLinks.map((link) => (
+          <button key={link.id} type="button" className="plat-quick-btn" onClick={() => onNavigate(link.id)}>
+            <span className="plat-quick-icon"><link.icon size={15} /></span>
+            <span>{link.label}</span>
+            <ArrowRight size={13} className="plat-quick-arrow" />
+          </button>
+        ))}
+      </div>
+
+      {kpis.bloques > 0 && (
+        <div className="plat-alert" role="status">
+          <Ban size={16} />
+          <div className="grow">
+            <strong>{kpis.bloques} établissement{kpis.bloques > 1 ? 's' : ''} bloqué{kpis.bloques > 1 ? 's' : ''}</strong>
+            <div className="tiny">Essai terminé ou compte suspendu : l'accès est coupé jusqu'au paiement.</div>
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => onNavigate('tenants')}>Voir</Button>
+        </div>
+      )}
+
       <div className="grid grid-4">
         <StatCard label="Établissements" value={formatNumber(kpis.tenants)} icon={Building2} foot={`${kpis.actifs} actifs · ${kpis.essais} en essai`} />
         <StatCard label="Revenu mensuel (MRR)" value={formatCurrency(kpis.mrr, 'XAF')} icon={TrendingUp} tone="primary" foot="Abonnements actifs" />
         <StatCard label="Encaissé (30 j)" value={formatCurrency(kpis.revenue30d, 'XAF')} icon={Wallet} foot={`${formatCurrency(kpis.revenue, 'XAF')} au total`} />
         <StatCard label="Abonnés newsletter" value={formatNumber(kpis.subscribers)} icon={Mail} foot={`${kpis.staff} agents plateforme`} />
+      </div>
+
+      <div className="grid grid-3">
+        <Card className="card-pad">
+          <div className="plat-mini">
+            <span className="plat-mini-icon"><Gauge size={16} /></span>
+            <div>
+              <div className="tiny muted">Taux de conversion essai → payant</div>
+              <div className="plat-mini-value">{conversion}%</div>
+            </div>
+          </div>
+          <div className="plat-bar" aria-hidden="true"><span style={{ width: `${conversion}%` }} /></div>
+          <p className="tiny muted">{kpis.actifs} actifs sur {base} établissement{base > 1 ? 's' : ''} suivis.</p>
+        </Card>
+        <Card className="card-pad">
+          <div className="plat-mini">
+            <span className="plat-mini-icon"><CircleDollarSign size={16} /></span>
+            <div>
+              <div className="tiny muted">Panier moyen par établissement</div>
+              <div className="plat-mini-value">{formatCurrency(kpis.actifs ? Math.round(kpis.mrr / kpis.actifs) : 0, 'XAF')}</div>
+            </div>
+          </div>
+          <p className="tiny muted">MRR {formatCurrency(kpis.mrr, 'XAF')} · {formatCurrency(kpis.revenue30d, 'XAF')} encaissés sur 30 jours.</p>
+        </Card>
+        <Card className="card-pad">
+          <div className="plat-mini">
+            <span className="plat-mini-icon"><CalendarClock size={16} /></span>
+            <div>
+              <div className="tiny muted">Essais à convertir</div>
+              <div className="plat-mini-value">{kpis.essais}</div>
+            </div>
+          </div>
+          <p className="tiny muted">Prolongez de 7 jours ou convertissez en offre payante depuis la liste ci-dessous.</p>
+        </Card>
       </div>
 
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
@@ -229,6 +311,12 @@ function OverviewTab({
                   <div className="grow">
                     <strong>{tenant.name}</strong>
                     <div className="tiny muted">{tenant.country} · {tenant.kind} · {tenant.currency}</div>
+                    <div className="plat-bar trial" aria-hidden="true">
+                      <span
+                        className={days <= 2 ? 'danger' : days <= 4 ? 'warning' : ''}
+                        style={{ width: `${Math.max(6, Math.min(100, Math.round((days / 7) * 100)))}%` }}
+                      />
+                    </div>
                   </div>
                   <Badge tone={days <= 2 ? 'danger' : 'warning'}>{days} j restants</Badge>
                   <div className="row gap-6">
@@ -1123,7 +1211,7 @@ function SmsTab() {
                     <td className="small">{message.body}</td>
                     <td>
                       <Badge tone={message.status === 'envoye' ? 'success' : message.status === 'echec' ? 'danger' : 'neutral'}>
-                        {message.status}
+                        {{ envoye: 'Envoyé', simule: 'Simulé', echec: 'Échec' }[message.status] ?? message.status}
                       </Badge>
                     </td>
                     <td className="small nowrap">{formatDateTime(message.createdAt)}</td>

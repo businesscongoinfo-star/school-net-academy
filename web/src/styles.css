@@ -1584,6 +1584,103 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   background: var(--primary); color: #fff; flex: none;
 }
 
+/* --------------------- Espace plateforme (super admin) -------------------- */
+.plat-hero {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center; gap: 12px 16px;
+  padding: 16px 18px; border-radius: var(--radius-lg);
+  border: 1px solid #d8ebe6;
+  background: linear-gradient(120deg, var(--primary-softer), #ffffff 72%);
+}
+.plat-hero-icon {
+  width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center;
+  background: var(--primary); color: #fff; flex: none;
+  box-shadow: 0 6px 16px rgba(15, 118, 110, 0.25);
+}
+.plat-hero-text { min-width: 0; }
+.plat-hero-role {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 12.5px; color: var(--ink-500);
+}
+.plat-hero-role strong { font-size: 14px; color: var(--ink-900); font-weight: 600; }
+.plat-hero-dot { color: var(--ink-300); }
+.plat-hero-text p { margin-top: 3px; font-size: 12.5px; line-height: 1.55; color: var(--ink-500); }
+.plat-hero-toggle {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  padding: 7px 12px; border-radius: 999px; border: 1px solid #cbe3dd;
+  background: #fff; color: var(--primary-700); font-size: 12px; font-weight: 600;
+}
+.plat-hero-toggle:hover { background: var(--primary-softer); }
+.plat-hero-toggle svg { transition: transform 0.16s ease; }
+.plat-hero-toggle.open svg { transform: rotate(180deg); }
+.plat-access-list {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px;
+  padding-top: 10px; border-top: 1px dashed #d8ebe6;
+}
+
+.plat-tabs {
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 2px 6px;
+  overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none;
+}
+.plat-tabs::-webkit-scrollbar { display: none; }
+.plat-tabs .tab-btn { flex: none; }
+.plat-tabs .tab-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.plat-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.plat-quick-btn {
+  display: flex; align-items: center; gap: 9px; padding: 11px 13px; text-align: left;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--surface);
+  font-size: 12.5px; font-weight: 500; color: var(--ink-700);
+  transition: border-color 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+}
+.plat-quick-btn:hover {
+  border-color: #bfd2cc; transform: translateY(-1px);
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.06);
+}
+.plat-quick-icon {
+  width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--primary-soft); color: var(--primary-700); flex: none;
+}
+.plat-quick-btn > span:nth-child(2) { min-width: 0; }
+.plat-quick-arrow { margin-left: auto; color: var(--ink-300); flex: none; }
+
+.plat-alert {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  border-radius: 12px; border: 1px solid #f2d5c4; background: #fff7f0; color: #8a3b12;
+}
+.plat-alert strong { font-size: 13px; display: block; }
+.plat-alert .tiny { color: #a35b32; }
+
+.plat-mini { display: flex; align-items: center; gap: 11px; margin-bottom: 10px; }
+.plat-mini-icon {
+  width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center;
+  background: var(--primary-soft); color: var(--primary-700); flex: none;
+}
+.plat-mini-value { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; color: var(--ink-900); }
+
+.plat-bar {
+  height: 6px; border-radius: 999px; background: #e8efec; overflow: hidden; margin-bottom: 8px;
+}
+.plat-bar > span {
+  display: block; height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary), #34b6a3);
+}
+.plat-bar > span.warning { background: linear-gradient(90deg, #d97706, #f59e0b); }
+.plat-bar > span.danger { background: linear-gradient(90deg, #b91c1c, #ef4444); }
+.plat-bar.trial { height: 4px; margin: 7px 0 0; max-width: 240px; }
+
+@media (max-width: 1080px) {
+  .plat-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .plat-tabs { flex-wrap: nowrap; }
+}
+@media (max-width: 720px) {
+  .plat-hero { grid-template-columns: auto minmax(0, 1fr); }
+  .plat-hero-toggle { grid-column: 1 / -1; justify-content: center; }
+  .plat-quick { grid-template-columns: minmax(0, 1fr); }
+}
+
 .tabs-row { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
 .tab-btn {
   display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 999px;
