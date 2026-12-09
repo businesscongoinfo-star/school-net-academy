@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  Activity, History, Layers,
   Building2, CalendarClock, CreditCard, Crown, DollarSign, Headphones, Mail, Megaphone,
   MessageSquare, Pencil, Plus, RefreshCw, Send, ShieldCheck, Target, Trash2, TrendingUp,
   UserPlus, Users, Wallet, Wifi, XCircle, Copy, Check, MailCheck, AlertTriangle, LogIn,
@@ -14,6 +15,10 @@ import {
 } from '../components/ui';
 import { Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
+import { ModulesTab } from './platform/ModulesTab';
+import { HealthTab } from './platform/HealthTab';
+import { SupportTab } from './platform/SupportTab';
+import { AuditTab } from './platform/AuditTab';
 import { COUNTRIES, formatCurrency } from '../lib/countries';
 import { formatDate, formatDateTime, formatNumber, relativeTime } from '../lib/format';
 import type {
@@ -21,11 +26,16 @@ import type {
   PlatformRole, SmsMessage, SubscriptionInvoice, TenantSummary,
 } from '../lib/types';
 
-type TabId = 'overview' | 'tenants' | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations';
+type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'support' | 'audit'
+  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations';
 
 const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'overview', label: "Vue d'ensemble", icon: TrendingUp },
   { id: 'tenants', label: 'Établissements', icon: Building2 },
+  { id: 'modules', label: 'Modules par école', icon: Layers },
+  { id: 'health', label: 'Santé technique', icon: Activity },
+  { id: 'support', label: 'Support', icon: Headphones },
+  { id: 'audit', label: 'Journal d’audit', icon: History },
   { id: 'staff', label: 'Équipe plateforme', icon: Users },
   { id: 'subscriptions', label: 'Abonnements', icon: Wallet },
   { id: 'newsletter', label: 'Newsletter', icon: Megaphone },
@@ -34,10 +44,10 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
 ];
 
 const ROLE_CAPS: Record<PlatformRole, TabId[]> = {
-  owner: ['overview', 'tenants', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations'],
-  manager: ['overview', 'tenants', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations'],
-  support: ['overview', 'tenants', 'staff', 'sms'],
-  finance: ['overview', 'tenants', 'subscriptions', 'sms'],
+  owner: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations'],
+  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations'],
+  support: ['overview', 'tenants', 'health', 'support', 'staff', 'sms'],
+  finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms'],
   marketing: ['overview', 'newsletter'],
   closer: ['overview', 'tenants'],
 };
@@ -153,6 +163,10 @@ export function Platform() {
         />
       )}
       {activeTab === 'tenants' && <TenantsTab canManage={['manager', 'finance', 'owner'].includes(role)} onChanged={invalidate} />}
+      {activeTab === 'modules' && <ModulesTab canWrite={['manager', 'owner'].includes(role)} />}
+      {activeTab === 'health' && <HealthTab />}
+      {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
+      {activeTab === 'audit' && <AuditTab />}
       {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} onChanged={invalidate} />}
       {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} />}
       {activeTab === 'newsletter' && (

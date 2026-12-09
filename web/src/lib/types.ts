@@ -680,3 +680,140 @@ export interface ImportResult {
   preview?: ImportPreviewRow[];
   students?: { id: string; matricule: string; firstName: string; lastName: string }[];
 }
+
+/* --------------------- Plateforme : modules, santé, support --------------------- */
+
+export type ModuleCode =
+  | 'communication' | 'paiements' | 'presences' | 'notes' | 'emploi_du_temps'
+  | 'cours_en_ligne' | 'universite' | 'vie_scolaire' | 'cantine' | 'analytique'
+  | 'api' | 'hors_ligne';
+
+export interface PlatformModule {
+  code: ModuleCode;
+  label: string;
+  description: string;
+  plans: string[];
+  inPlan: boolean;
+  override: boolean | null;
+  enabled: boolean;
+  source: 'plan' | 'ecole';
+  schoolsOptIn?: number;
+}
+
+export interface TenantModulesResponse {
+  tenant: TenantSummary;
+  modules: PlatformModule[];
+  stats: { total: number; actifs: number; horsPlan: number; coupes: number };
+}
+
+export interface ModuleCatalog {
+  modules: PlatformModule[];
+  total: number;
+  enforce: boolean;
+}
+
+export interface MonitorCheck {
+  key: string;
+  label: string;
+  status: 'ok' | 'attention' | 'ko';
+  detail: string;
+  latencyMs?: number;
+}
+
+export interface MonitorRoute {
+  method: string;
+  route: string;
+  count: number;
+  avgMs: number;
+  maxMs: number;
+  errors: number;
+}
+
+export interface MonitorSnapshot {
+  window: string;
+  generatedAt: string;
+  uptimeSeconds: number;
+  uptime: string;
+  startedAt: string;
+  totals: {
+    requests: number; liveRequests: number; avgMs: number; p95Ms: number; slowestMs: number;
+    serverErrors: number; clientErrors: number; errorRate: number; slowRequests: number;
+    slowThreshold: number; routes: number;
+  };
+  routes: MonitorRoute[];
+  slowest: MonitorRoute[];
+  timeline: { hour: string; count: number; avgMs: number; errors: number }[];
+  errors: { at: string; method: string; route: string; status: number; ms: number }[];
+  persistedBuckets: number;
+}
+
+export interface MonitorResponse {
+  probe: {
+    status: 'ok' | 'attention' | 'ko';
+    checkedAt: string;
+    checks: MonitorCheck[];
+    memory: { rssMb: number; heapUsedMb: number };
+    runtime: { node: string; platform: string; pid: number; env: string };
+  };
+  metrics: MonitorSnapshot;
+  budgets: { page: number; api: number; slowRequestMs: number };
+  persistence: { mode: string; version?: number | null; lastSyncAt?: string | null };
+}
+
+export interface SupportMessage {
+  id: string;
+  authorId?: string | null;
+  authorName: string | null;
+  authorKind: 'agent' | 'ecole';
+  body: string;
+  createdAt: string;
+}
+
+export interface SupportTicket {
+  id: string;
+  reference: string;
+  tenantId: string | null;
+  tenantName?: string | null;
+  subject: string;
+  category: string;
+  priority: 'basse' | 'normale' | 'haute' | 'urgente';
+  status: 'ouvert' | 'en_cours' | 'en_attente' | 'resolu' | 'ferme';
+  requesterName: string | null;
+  requesterEmail: string | null;
+  assigneeId?: string | null;
+  assigneeName?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  closedAt: string | null;
+  messageCount?: number;
+  lastMessageAt?: string | null;
+  messages?: SupportMessage[];
+}
+
+export interface SupportTicketsResponse {
+  items: SupportTicket[];
+  stats: { total: number; ouverts: number; enCours: number; urgents: number; resolus: number };
+}
+
+export interface AuditEntry {
+  id: string;
+  action: string;
+  entity: string | null;
+  entityId: string | null;
+  userName: string | null;
+  userId: string | null;
+  userRole: string | null;
+  schoolId: string | null;
+  tenantId: string | null;
+  before: unknown;
+  after: unknown;
+  ip: string | null;
+  userAgent: string | null;
+  createdAt: string;
+}
+
+export interface AuditResponse {
+  items: AuditEntry[];
+  total: number;
+  actions: string[];
+}
