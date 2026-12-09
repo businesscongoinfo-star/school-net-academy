@@ -120,12 +120,23 @@ chacun de ces profils.
   toutes les actions : inscription, paiement, facture, note, absence/retard, annonce publiée,
   admission reçue et décidée, création/modification d'une fiche enseignant, publication d'un
   cours — voir `docs/MODULE_NOTIFICATIONS.md`. Fournisseur e-mail : `RESEND_API_KEY`
-  (+ `MAIL_FROM`), fournisseur SMS : `SMS_API_URL` / `SMS_API_KEY`.
+  (+ `MAIL_FROM`) ou SMTP, **réglable depuis `/plateforme` → Intégrations** ; passerelle SMS
+  (HTTP JSON, Twilio, Africa's Talking) **réglable depuis `/plateforme` → Journal SMS**.
+  Chaque message est conservé et peut être relancé depuis l'administration
+  (`/platform/emails/:id/retry`, `/platform/sms/:id/retry`, relance en lot des échecs).
 - **Photo d'identité** de l'élève ajoutée à l'inscription (recadrée et compressée dans le
   navigateur, 480 px + vignette 112 px) : imprimée sur la carte scolaire et affichée dans
   les listes et le pointage.
 - **Pointage par carte avec statut choisi** : un scan (QR, douchette, badge NFC) valide
   Présent, Retard, Absent ou Excusé ; le statut précédent est conservé et signalé.
+- **Assistance intégrée** : chaque établissement ouvre un ticket depuis `/app/assistance`,
+  suit les réponses de l'équipe et poursuit la conversation ; l'équipe plateforme traite les
+  demandes dans `/plateforme` → Assistance. Toute réponse de l'équipe notifie l'école
+  (in-app + e-mail), tout message de l'école notifie l'équipe.
+- **Relance d'un établissement en un clic** depuis `/plateforme` → Établissements
+  (e-mail + SMS au responsable, tracé dans le journal d'audit).
+- **Supervision honnête** : le point d'état des services lit les réglages réellement
+  enregistrés (e-mail, SMS) et affiche les messages en attente ou en échec.
 - **Assistant IA** « School Net IA » : clé OpenAI enregistrée depuis `/plateforme` →
   **Intégrations** → « Assistant IA (OpenAI) » (aucun redéploiement), sinon `OPENAI_API_KEY`,
   sinon repli local hors ligne. L'écran affiche l'empreinte de la clé (`••••nSQA`), le modèle

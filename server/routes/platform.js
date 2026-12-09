@@ -6,14 +6,15 @@ import { parseBody, asyncHandler, badRequest, notFound, forbidden } from '../hel
 import { hashPassword, createSession, sessionCookie } from '../auth.js';
 import {
   PLANS, planById, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
-  PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed,
+  PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, resendSms, notifyGuardian,
   FX_RATES, SUPPORTED_CURRENCIES, convert, formatMoney,
 } from '../platform.js';
-import { sendMail, welcomeEmail, newsletterEmail, mailerStatus, recentEmails, emailBrand } from '../mailer.js';
-import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, aiConfig, aiReady } from '../settings.js';
+import { sendMail, welcomeEmail, newsletterEmail, mailerStatus, recentEmails, emailBrand, resendEmail, renderEmail } from '../mailer.js';
+import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint, aiConfig, aiReady } from '../settings.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
 import { persistenceStatus } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
+import { notifyStaff } from '../notify.js';
 import { metricsSnapshot, healthProbe } from '../metrics.js';
 import {
   MODULES, MODULE_CODES, modulesForTenant, setModuleOverride, moduleByCode,
@@ -405,6 +406,66 @@ const paySchema = z.object({
   phone: z.string().max(40).nullable().optional(),
 });
 
+/** Relance commerciale : e-mail (et SMS si un numéro est connu) au responsable. */
+router.post('/tenants/:id/remind', requirePlatform('owner', 'manager', 'closer', 'support'), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant) throw notFound('Établissement introuvable.');
+  const owner = tenant.owner_id ? get('SELECT * FROM users WHERE id = ?', tenant.owner_id) : null;
+  const email = owner?.email || tenant.email;
+  const phone = tenant.phone || owner?.phone || null;
+  const state = accessState(tenant);
+  const publicTenant = tenantPublic(tenant);
+  if (!email && !phone) throw badRequest('Aucun contact connu pour cet établissement : renseignez un e-mail ou un téléphone.');
+
+  const title = state.status === 'essai'
+    ? `Votre essai ${publicTenant.plan ?? 'School Net Academy'} se termine dans ${state.daysLeft} jour(s)`
+    : 'Votre abonnement School Net Academy';
+  const body = [
+    `Bonjour ${owner?.name ?? tenant.owner_name ?? tenant.name},`,
+    state.status === 'essai'
+      ? `L’essai de ${tenant.name} se termine dans ${state.daysLeft} jour(s). Activez votre abonnement pour conserver vos élèves, vos notes et vos paiements.`
+      : `Un point sur l’abonnement de ${tenant.name} : ${state.status}. Nous restons disponibles pour toute question.`,
+  ].join(' ');
+
+  const results = { email: null, sms: null };
+  if (email) {
+    const sent = await sendMail({
+      to: email,
+      kind: 'relance',
+      subject: title,
+      html: renderEmail({
+        title,
+        preheader: body.slice(0, 120),
+        intro: `Bonjour ${owner?.name ?? tenant.name},`,
+        blocks: [{ text: body }, { text: `Offre actuelle : <strong>${publicTenant.plan ?? 'essai'}</strong>.` }],
+        cta: { label: 'Reprendre la main', url: `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/plateforme` },
+        footnote: 'Message envoyé par l’équipe School Net Academy.',
+      }),
+    });
+    results.email = sent.status;
+  }
+  if (phone) {
+    const sms = await sendSms({
+      tenantId: tenant.id,
+      to: phone,
+      body: `School Net Academy : ${title}. Repondez a ce message pour etre accompagne.`,
+    });
+    results.sms = sms?.status ?? null;
+  }
+  recordAudit({
+    req, action: 'ecole.relance', entity: 'tenant', entityId: tenant.id,
+    after: { tenant: tenant.name, email: results.email, sms: results.sms },
+    schoolId: tenant.id, tenantId: tenant.id,
+  });
+  res.json({
+    ok: results.email === 'envoye' || results.sms === 'envoye',
+    sent: results,
+    message: results.email === 'envoye' || results.sms === 'envoye'
+      ? `Relance envoyée à ${email ?? phone}.`
+      : 'Relance enregistrée mais non transmise : vérifiez la configuration e-mail et SMS.',
+  });
+}));
+
 router.post('/tenants/:id/subscribe', requirePlatform('manager', 'finance', 'closer'), asyncHandler(async (req, res) => {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
@@ -719,7 +780,11 @@ router.get('/integrations', requirePlatform('manager', 'support', 'marketing', '
     supabase: supabaseStatus(),
     mail: { ...mail, smtp: { host: mailConfig().smtp.host, port: mailConfig().smtp.port, user: mailConfig().smtp.user } },
     persistence: persistenceStatus(),
-    sms: { configured: Boolean(smsConfig().url && smsConfig().apiKey), sender: smsConfig().sender },
+    sms: {
+      configured: smsReady(), provider: smsConfig().provider || null, sender: smsConfig().sender,
+      url: smsConfig().url || null, username: smsConfig().username || null,
+      hint: smsHint(), source: smsConfig().source,
+    },
     ai: {
       configured: aiReady(), model: aiConfig().model, origin: aiConfig().origin,
       hint: aiConfig().hint, lastCheck: aiConfig().lastCheck,
@@ -858,24 +923,78 @@ router.post('/integration/ai/test', requirePlatform('owner', 'manager'), asyncHa
 
 router.put('/integration/sms', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
+    provider: z.enum(['webhook', 'twilio', 'africastalking', 'none']).optional(),
     url: z.string().max(300).nullable().optional(),
-    apiKey: z.string().max(200).nullable().optional(),
+    apiKey: z.string().max(300).nullable().optional(),
+    username: z.string().max(120).nullable().optional(),
     sender: z.string().max(30).nullable().optional(),
   }), req.body);
   const current = getSetting('sms', {}) || {};
   const next = { ...current };
-  if (data.url !== undefined) next.url = data.url ?? '';
-  if (data.apiKey !== undefined && !String(data.apiKey ?? '').startsWith('•••')) next.apiKey = data.apiKey ?? '';
-  if (data.sender !== undefined) next.sender = data.sender ?? 'SchoolNet';
+  if (data.provider !== undefined) next.provider = data.provider === 'none' ? '' : data.provider;
+  if (data.url !== undefined) {
+    const url = String(data.url ?? '').trim();
+    if (url && !/^https?:\/\//i.test(url)) throw badRequest('Adresse de la passerelle invalide : elle doit commencer par https://');
+    next.url = url;
+  }
+  if (data.apiKey !== undefined && !String(data.apiKey ?? '').startsWith('•••')) next.apiKey = String(data.apiKey ?? '').trim();
+  if (data.username !== undefined) next.username = String(data.username ?? '').trim();
+  if (data.sender !== undefined) next.sender = String(data.sender ?? '').trim() || 'SchoolNet';
   setSetting('sms', next);
-  res.json({ ok: true, sms: { configured: Boolean(smsConfig().url && smsConfig().apiKey) } });
+  await logEvent('sms_settings_updated', { provider: next.provider });
+  res.json({
+    ok: true,
+    sms: {
+      configured: smsReady(), provider: smsConfig().provider || null,
+      sender: smsConfig().sender, hint: smsHint(), source: smsConfig().source,
+    },
+  });
+}));
+
+/** Envoi d'un SMS de contrôle : confirme que la passerelle répond vraiment. */
+router.post('/integration/sms/test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    to: z.string().min(6, 'Numéro requis.').max(30),
+    body: z.string().max(320).optional(),
+  }), req.body);
+  if (!smsReady()) {
+    return res.status(400).json({
+      ok: false, configured: false,
+      error: "Aucune passerelle SMS configurée : renseignez un fournisseur, une URL et une clé API.",
+    });
+  }
+  const startedAt = Date.now();
+  const result = await sendSms({
+    to: data.to,
+    body: data.body?.trim() || 'School Net Academy : test de la passerelle SMS. Si vous lisez ce message, les envois fonctionnent.',
+  });
+  const latencyMs = Date.now() - startedAt;
+  res.status(result?.status === 'envoye' ? 200 : 502).json({
+    ok: result?.status === 'envoye', status: result?.status, latencyMs,
+    provider: result?.provider ?? smsConfig().provider, error: result?.error ?? null, configured: true,
+  });
+}));
+
+router.post('/emails/retry-failed', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  const rows = all("SELECT * FROM email_outbox WHERE status = 'echec' ORDER BY created_at DESC LIMIT 25");
+  const summary = { tentatives: rows.length, envoye: 0, echec: 0, en_attente: 0 };
+  for (const row of rows) {
+    const result = await resendEmail(row);
+    summary[result.status] = (summary[result.status] ?? 0) + 1;
+  }
+  res.json({ ok: true, ...summary, mail: mailerStatus() });
 }));
 
 router.post('/emails/:id/retry', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
   const row = get('SELECT * FROM email_outbox WHERE id = ?', req.params.id);
   if (!row) throw notFound('Message introuvable.');
-  run("UPDATE email_outbox SET status = 'en_attente', error = NULL WHERE id = ?", row.id);
-  res.json({ ok: true, message: 'Message replacé en file d’attente. Vérifiez la configuration e-mail.' });
+  const result = await resendEmail(row);
+  res.json({
+    ok: result.status === 'envoye', ...result, mail: mailerStatus(),
+    message: result.status === 'envoye'
+      ? 'Message renvoyé.'
+      : (result.error ?? 'Envoi impossible pour le moment.'),
+  });
 }));
 
 router.get('/emails', requirePlatform('manager', 'support', 'marketing', 'finance', 'owner'), (req, res) => {
@@ -884,20 +1003,47 @@ router.get('/emails', requirePlatform('manager', 'support', 'marketing', 'financ
 
 /* ----------------------------------- SMS --------------------------------- */
 
-router.get('/sms', requirePlatform('manager', 'support', 'finance'), asyncHandler(async (req, res) => {
+router.get('/sms', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
   const rows = all('SELECT * FROM sms_outbox ORDER BY created_at DESC LIMIT 100');
   const stats = get(`SELECT COUNT(*) AS total,
       SUM(CASE WHEN status = 'envoye' THEN 1 ELSE 0 END) AS envoyes,
-      SUM(CASE WHEN status = 'simule' THEN 1 ELSE 0 END) AS simules
+      SUM(CASE WHEN status = 'simule' THEN 1 ELSE 0 END) AS simules,
+      SUM(CASE WHEN status = 'echec' THEN 1 ELSE 0 END) AS echecs
     FROM sms_outbox`);
   res.json({
     items: rows.map((row) => ({
       id: row.id, to: row.to_number, body: row.body, status: row.status,
       provider: row.provider, error: row.error, createdAt: row.created_at, sentAt: row.sent_at,
     })),
-    stats: { total: stats?.total ?? 0, envoyes: stats?.envoyes ?? 0, simules: stats?.simules ?? 0 },
-    configured: Boolean(process.env.SMS_API_URL && process.env.SMS_API_KEY),
+    stats: {
+      total: stats?.total ?? 0, envoyes: stats?.envoyes ?? 0,
+      simules: stats?.simules ?? 0, echecs: stats?.echecs ?? 0,
+    },
+    configured: smsReady(),
+    provider: smsConfig().provider || null,
+    sender: smsConfig().sender,
+    hint: smsHint(),
+    source: smsConfig().source,
   });
+}));
+
+/** Relance un SMS en échec (ou simulé) avec le même contenu. */
+router.post('/sms/:id/retry', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  const row = get('SELECT * FROM sms_outbox WHERE id = ?', req.params.id);
+  if (!row) throw notFound('Message introuvable.');
+  const result = await resendSms(row);
+  res.json({ ok: result?.status === 'envoye', ...result, configured: smsReady() });
+}));
+
+/** Relance tous les SMS en échec (25 au plus par appel). */
+router.post('/sms/retry-failed', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  const rows = all("SELECT * FROM sms_outbox WHERE status = 'echec' ORDER BY created_at DESC LIMIT 25");
+  const summary = { tentatives: rows.length, envoye: 0, echec: 0, simule: 0 };
+  for (const row of rows) {
+    const result = await resendSms(row);
+    if (result?.status) summary[result.status] = (summary[result.status] ?? 0) + 1;
+  }
+  res.json({ ok: true, ...summary, configured: smsReady() });
 }));
 
 /* ===================== MODULE 11 — MODULES PAR ÉCOLE ====================== */
@@ -1015,6 +1161,10 @@ function flushMetricsQuietly() {
 /* ==================== MODULE 11 — SUPPORT (TICKETS) ====================== */
 
 const TICKET_STATUSES = ['ouvert', 'en_cours', 'en_attente', 'resolu', 'ferme'];
+const TICKET_STATUS_LABEL = {
+  ouvert: 'ouvert', en_cours: 'pris en charge', en_attente: 'en attente de votre réponse',
+  resolu: 'résolu', ferme: 'fermé',
+};
 const TICKET_PRIORITIES = ['basse', 'normale', 'haute', 'urgente'];
 const TICKET_CATEGORIES = ['technique', 'facturation', 'formation', 'donnees', 'autre'];
 
@@ -1152,6 +1302,17 @@ router.post('/tickets/:id/messages', requirePlatform('manager', 'support', 'fina
     after: { reference: ticket.reference, extrait: data.body.slice(0, 120) },
     schoolId: ticket.tenant_id, tenantId: ticket.tenant_id,
   });
+  // L'école est prévenue : notification dans son espace + e-mail à la direction.
+  void notifyStaff({
+    schoolId: ticket.tenant_id,
+    roles: ['admin'],
+    kind: 'support',
+    title: `Réponse de l'assistance — ${ticket.reference}`,
+    body: data.body.slice(0, 300),
+    link: '/app/assistance',
+    ctaLabel: 'Lire la réponse',
+  }).catch(() => null);
+
   const messages = all('SELECT * FROM support_messages WHERE ticket_id = ? ORDER BY created_at ASC', ticket.id)
     .map((row) => ({
       id: row.id, authorId: row.author_id, authorName: row.author_name,
@@ -1187,6 +1348,17 @@ router.patch('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'o
     after: { status: data.status ?? ticket.status, priority: data.priority ?? ticket.priority },
     schoolId: ticket.tenant_id, tenantId: ticket.tenant_id,
   });
+  if (data.status && data.status !== ticket.status) {
+    void notifyStaff({
+      schoolId: ticket.tenant_id,
+      roles: ['admin'],
+      kind: 'support',
+      title: `Ticket ${ticket.reference} — ${TICKET_STATUS_LABEL[data.status] ?? data.status}`,
+      body: ticket.subject,
+      link: '/app/assistance',
+      ctaLabel: 'Suivre mon ticket',
+    }).catch(() => null);
+  }
   res.json({ ticket: ticketPublic(get(`${TICKET_SELECT} WHERE t.id = ?`, ticket.id)) });
 }));
 

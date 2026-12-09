@@ -129,9 +129,27 @@ async function sendWithSmtp(config, message) {
   return info.messageId ?? 'smtp';
 }
 
+let pruned = false;
+
+const isTransient = (error) => {
+  const text = String(error?.message ?? error);
+  const status = Number((text.match(/\b(\d{3})\b/) ?? [])[1]);
+  return /timeout|timed out|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed/i.test(text)
+    || status === 429 || status >= 500;
+};
+
+/** Envoi effectif auprès du fournisseur (sans journalisation). */
+async function deliver(config, message) {
+  return config.provider === 'resend'
+    ? sendWithResend(config, message)
+    : sendWithSmtp(config, message);
+}
+
 /**
  * Envoie un e-mail et journalise le résultat.
- * @returns {Promise<{status:'envoye'|'en_attente'|'echec', provider:string|null, error?:string}>}
+ * Le contenu est conservé dans le journal : un envoi en échec peut être
+ * relancé tel quel depuis l'administration (`resendEmail`).
+ * Les erreurs passagères (429, 5xx, réseau) sont retentées une fois.
  */
 export async function sendMail({ to, subject, html, text = '', kind = 'transactionnel' }) {
   const email = String(to || '').toLowerCase().trim();
@@ -141,11 +159,23 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
   const id = uid('mail');
   const ts = now();
   const ready = mailReady();
+  const body = text || stripHtml(html);
+  // Le HTML est conservé pour la relance, mais borné : le journal ne doit pas
+  // faire grossir la copie de sauvegarde. Purge des contenus de plus de 30 jours.
+  const storedHtml = html ? String(html).slice(0, 60_000) : null;
+  if (!pruned) {
+    pruned = true;
+    try {
+      run(`UPDATE email_outbox SET html = NULL WHERE html IS NOT NULL
+            AND created_at < ? AND id IN (SELECT id FROM email_outbox WHERE html IS NOT NULL AND created_at < ? LIMIT 300)`,
+      new Date(Date.now() - 30 * 86_400_000).toISOString(), new Date(Date.now() - 30 * 86_400_000).toISOString());
+    } catch { /* purge non bloquante */ }
+  }
 
   run(
-    `INSERT INTO email_outbox (id, to_email, subject, kind, status, provider, error, created_at, sent_at)
-     VALUES (?, ?, ?, ?, ?, ?, NULL, ?, NULL)`,
-    id, email, subject, kind, ready ? 'en_attente' : 'en_attente', config.provider || null, ts,
+    `INSERT INTO email_outbox (id, to_email, subject, kind, status, provider, error, created_at, sent_at, html, text_body, attempts)
+     VALUES (?, ?, ?, ?, 'en_attente', ?, NULL, ?, NULL, ?, ?, 0)`,
+    id, email, subject, kind, config.provider || null, ts, storedHtml, body,
   );
 
   if (!ready) {
@@ -153,16 +183,53 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
     return { status: 'en_attente', provider: null, error: 'Aucun fournisseur e-mail configuré.' };
   }
 
+  let lastError = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const provider = await deliver(config, { to: email, subject, html, text: body });
+      run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, attempts = ? WHERE id = ?",
+        provider, now(), attempt, id);
+      return { status: 'envoye', provider, id };
+    } catch (error) {
+      lastError = String(error?.message ?? error).slice(0, 400);
+      if (!isTransient(error) || attempt === 2) break;
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    }
+  }
+
+  run("UPDATE email_outbox SET status = 'echec', error = ?, attempts = 2 WHERE id = ?", lastError, id);
+  return { status: 'echec', provider: config.provider, error: lastError, id };
+}
+
+/**
+ * Relance un e-mail du journal. Le contenu d'origine est réutilisé ; les
+ * messages antérieurs à la conservation du contenu sont signalés.
+ */
+export async function resendEmail(row) {
+  if (!row) return { status: 'echec', error: 'Message introuvable.' };
+  if (!row.html) {
+    run("UPDATE email_outbox SET status = 'en_attente', error = ? WHERE id = ?",
+      'Contenu non conservé (message antérieur à la mise à jour) : renvoyez l’action d’origine.', row.id);
+    return { status: 'en_attente', error: 'Contenu non conservé.' };
+  }
+  const config = mailConfig();
+  if (!mailReady()) {
+    run("UPDATE email_outbox SET status = 'en_attente', error = ? WHERE id = ?",
+      'Aucun fournisseur e-mail configuré.', row.id);
+    return { status: 'en_attente', error: 'Aucun fournisseur e-mail configuré.' };
+  }
   try {
-    const provider = config.provider === 'resend'
-      ? await sendWithResend(config, { to: email, subject, html, text: text || stripHtml(html) })
-      : await sendWithSmtp(config, { to: email, subject, html, text: text || stripHtml(html) });
-    run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ? WHERE id = ?", provider, now(), id);
+    const provider = await deliver(config, {
+      to: row.to_email, subject: row.subject, html: row.html, text: row.text_body || stripHtml(row.html),
+    });
+    run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, error = NULL, attempts = COALESCE(attempts, 0) + 1 WHERE id = ?",
+      provider, now(), row.id);
     return { status: 'envoye', provider };
   } catch (error) {
     const message = String(error?.message ?? error).slice(0, 400);
-    run("UPDATE email_outbox SET status = 'echec', error = ? WHERE id = ?", message, id);
-    return { status: 'echec', provider: config.provider, error: message };
+    run("UPDATE email_outbox SET status = 'echec', error = ?, attempts = COALESCE(attempts, 0) + 1 WHERE id = ?",
+      message, row.id);
+    return { status: 'echec', error: message };
   }
 }
 

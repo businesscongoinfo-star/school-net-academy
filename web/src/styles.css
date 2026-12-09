@@ -1413,6 +1413,34 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .callout.success { background: var(--success-soft); border-color: #cfeadd; color: #115e32; }
 .callout.success strong, .callout.success p { color: #14612f; }
 .callout > svg { flex: none; margin-top: 1px; }
+.callout.warning { background: var(--amber-soft); border-color: #f2ddb4; color: #7c4a06; }
+.callout.warning strong, .callout.warning p { color: #7c4a06; }
+
+/* Grille de cartes qui s'adapte au nombre d'éléments (intégrations, pilotage) */
+.grid-cards { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); }
+
+
+/* ------------------------------- Assistance ------------------------------ */
+
+.support-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  padding: 11px 13px; border-radius: 11px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink-700);
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+.support-row:hover { border-color: #bfd2cc; background: var(--surface-2); transform: translateX(2px); }
+.support-row.active { border-color: var(--primary); background: var(--primary-softer); }
+.support-row strong { display: block; font-size: 13px; color: var(--ink-900); }
+.support-row .right { align-items: flex-end; }
+
+.support-msg {
+  padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.support-msg.agent { background: var(--primary-softer); border-color: #cbe5de; }
+.support-msg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 5px; }
+.support-msg-head strong { font-size: 12.5px; color: var(--ink-900); }
+.support-msg p { color: var(--ink-700); }
 
 /* ------------------------------ Inscription ------------------------------ */
 

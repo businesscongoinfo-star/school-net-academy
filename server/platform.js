@@ -2,6 +2,7 @@ import { all, get, run, now, uid } from './db.js';
 import { HttpError } from './helpers.js';
 import { hashPassword, verifyPassword } from './auth.js';
 import { sendMail, renderEmail } from './mailer.js';
+import { smsConfig, smsReady } from './settings.js';
 
 /* ------------------------------- Offres ---------------------------------- */
 
@@ -198,49 +199,128 @@ export function notify({ userId, tenantId = null, kind, title, body = null, link
   return id;
 }
 
+/** Numéro international normalisé (Congo-Brazzaville par défaut). */
+export function normalizePhone(raw) {
+  const digits = String(raw ?? '').replace(/[^\d+]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('+')) return `+${digits.slice(1).replace(/\D/g, '')}`;
+  if (digits.startsWith('00')) return `+${digits.slice(2)}`;
+  if (digits.startsWith('242')) return `+${digits}`;
+  if (digits.length === 9) return `+242${digits}`;
+  return `+${digits}`;
+}
+
+/** Construit la requête HTTP attendue par le fournisseur SMS configuré. */
+function smsRequest(config, to, body) {
+  const sender = config.sender || 'SchoolNet';
+  if (config.provider === 'twilio') {
+    const sid = config.username;
+    const url = config.url || `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`;
+    const form = new URLSearchParams({ To: to, From: sender, Body: body });
+    return {
+      url,
+      init: {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${sid}:${config.apiKey}`).toString('base64')}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      },
+    };
+  }
+  if (config.provider === 'africastalking') {
+    const form = new URLSearchParams({ username: config.username, to, message: body, from: sender });
+    return {
+      url: config.url || 'https://api.africastalking.com/version1/messaging',
+      init: {
+        method: 'POST',
+        headers: {
+          apiKey: config.apiKey,
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      },
+    };
+  }
+  return {
+    url: config.url,
+    init: {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.apiKey}` },
+      body: JSON.stringify({ to, from: sender, message: body }),
+    },
+  };
+}
+
+const TRANSIENT = (status) => status === 429 || status >= 500;
+
+/** Tente l'envoi auprès de la passerelle : { ok, error }. */
+async function dispatchSms(config, to, body) {
+  const request = smsRequest(config, to, body);
+  let lastError = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const response = await fetch(request.url, { ...request.init, signal: AbortSignal.timeout(15_000) });
+      if (response.ok) return { ok: true };
+      lastError = `HTTP ${response.status} ${(await response.text().catch(() => '')).slice(0, 160)}`.trim();
+      if (!TRANSIENT(response.status)) return { ok: false, error: lastError };
+    } catch (error) {
+      lastError = String(error?.message ?? error).slice(0, 200);
+    }
+    if (attempt === 1) await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return { ok: false, error: lastError ?? 'Erreur inconnue' };
+}
+
 /**
- * SMS : envoi réel si un fournisseur est configuré (SMS_API_URL/SMS_API_KEY),
- * sinon le message est journalisé dans la boîte d'envoi avec le statut « simule ».
+ * SMS : envoi réel dès qu'une passerelle est configurée (interface ou
+ * variables d'environnement), avec une reprise automatique sur les erreurs
+ * passagères. Sans passerelle, le message est journalisé en « simulé » : rien
+ * n'est perdu et il peut être relancé depuis l'administration.
  */
 export async function sendSms({ tenantId = null, to, body }) {
-  if (!to) return null;
+  if (!to || !body) return null;
   const id = uid('sms');
   const createdAt = now();
-  const url = process.env.SMS_API_URL;
-  const key = process.env.SMS_API_KEY;
-  const from = process.env.SMS_SENDER || 'SchoolNet';
+  const target = normalizePhone(to);
+  const config = smsConfig();
 
-  if (!url || !key) {
+  if (!smsReady()) {
     run(
       `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
        VALUES (?, ?, ?, ?, 'simule', 'journal', NULL, ?, NULL)`,
-      id, tenantId, to, body, createdAt,
+      id, tenantId, target || String(to), body, createdAt,
     );
     return { id, status: 'simule' };
   }
 
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ to, from, message: body }),
-    });
-    const ok = response.ok;
-    run(
-      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
-       VALUES (?, ?, ?, ?, ?, 'api', ?, ?, ?)`,
-      id, tenantId, to, body, ok ? 'envoye' : 'echec', ok ? null : `HTTP ${response.status}`,
-      createdAt, ok ? now() : null,
-    );
-    return { id, status: ok ? 'envoye' : 'echec' };
-  } catch (error) {
-    run(
-      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
-       VALUES (?, ?, ?, ?, 'echec', 'api', ?, ?, NULL)`,
-      id, tenantId, to, body, String(error?.message ?? error).slice(0, 180), createdAt,
-    );
-    return { id, status: 'echec' };
+  const result = await dispatchSms(config, target, body);
+  run(
+    `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, tenantId, target, body, result.ok ? 'envoye' : 'echec', config.provider,
+    result.ok ? null : result.error, createdAt, result.ok ? now() : null,
+  );
+  return { id, status: result.ok ? 'envoye' : 'echec', provider: config.provider, error: result.error };
+}
+
+/** Relance un SMS déjà journalisé (échec ou simulation), sur la même ligne. */
+export async function resendSms(row) {
+  if (!row) return null;
+  if (!smsReady()) {
+    run("UPDATE sms_outbox SET status = 'simule', error = 'Aucune passerelle configurée.' WHERE id = ?", row.id);
+    return { id: row.id, status: 'simule' };
   }
+  const config = smsConfig();
+  const result = await dispatchSms(config, normalizePhone(row.to_number) || row.to_number, row.body);
+  run(
+    "UPDATE sms_outbox SET status = ?, provider = ?, error = ?, sent_at = ? WHERE id = ?",
+    result.ok ? 'envoye' : 'echec', config.provider, result.ok ? null : result.error,
+    result.ok ? now() : null, row.id,
+  );
+  return { id: row.id, status: result.ok ? 'envoye' : 'echec', error: result.error };
 }
 
 /**

@@ -214,20 +214,28 @@ export async function healthProbe({ persistenceStatus } = {}) {
     }
   }
 
-  const mailReady = Boolean(process.env.SMTP_HOST || process.env.RESEND_API_KEY || process.env.MAIL_API_KEY);
+  // Réglages enregistrés dans l'administration prioritaires sur l'environnement.
+  const { mailReady: mailConfigured, mailConfig, smsReady: smsConfigured, smsConfig } = await import('./settings.js');
+  const pendingMails = get("SELECT COUNT(*) AS c FROM email_outbox WHERE status IN ('en_attente', 'echec')")?.c ?? 0;
+  const mail = mailConfigured();
   checks.push({
     key: 'email',
     label: 'Messagerie',
-    status: mailReady ? 'ok' : 'attention',
-    detail: mailReady ? 'fournisseur configuré' : 'aucun fournisseur e-mail configuré',
+    status: mail ? 'ok' : 'attention',
+    detail: mail
+      ? `${mailConfig().provider === 'smtp' ? 'SMTP' : 'Resend'} · ${pendingMails} en attente`
+      : 'aucun fournisseur e-mail configuré',
   });
 
-  const smsReady = Boolean(process.env.SMS_API_URL && process.env.SMS_API_KEY);
+  const sms = smsConfigured();
+  const failedSms = get("SELECT COUNT(*) AS c FROM sms_outbox WHERE status = 'echec'")?.c ?? 0;
   checks.push({
     key: 'sms',
     label: 'SMS',
-    status: smsReady ? 'ok' : 'attention',
-    detail: smsReady ? 'passerelle configurée' : 'mode journal (aucune passerelle)',
+    status: sms ? 'ok' : 'attention',
+    detail: sms
+      ? `passerelle ${smsConfig().provider || 'configurée'} · ${failedSms} échec(s)`
+      : 'mode journal (aucune passerelle)',
   });
 
   const stored = get('SELECT MAX(updated_at) AS last FROM platform_metrics');

@@ -1073,12 +1073,17 @@ async function main() {
 
   await check('Notifications', 'Absence pointée → SMS + notification au tuteur', async () => {
     const students = await admin.ok('GET', '/api/students');
-    const student = students.items[0];
+    // Un élève dont le tuteur a un téléphone : sinon aucun SMS ne peut partir.
+    const withPhone = students.items.filter((item) => item.guardianPhone);
+    const student = withPhone[Math.floor(Math.random() * Math.max(1, withPhone.length))] ?? students.items[0];
     const before = await sm();
-    const date = isoDate(-(300 + Math.floor(Math.random() * 50)));
+    // Date tirée loin dans le passé : un même jour déjà pointé ne renotifie pas.
+    const date = isoDate(-(1 + Math.floor(Math.random() * 1200)));
     await admin.ok('POST', '/api/attendance/mark', {
       studentId: student.id, date, session: 'Matin', status: 'absent',
     });
+    // L'avis part en tâche de fond : on laisse au serveur le temps de journaliser.
+    await new Promise((resolve) => setTimeout(resolve, 250));
     const after = await sm();
     expect((after.stats?.total ?? 0) > (before.stats?.total ?? 0), 'aucun SMS journalisé pour l’absence');
     const inbox = await parent.ok('GET', '/api/notifications');
@@ -1117,7 +1122,8 @@ async function main() {
     expect(mail, 'e-mail non adressé au nouvel enseignant');
     expect(/Bienvenue/i.test(mail.subject), `objet inattendu : ${mail.subject}`);
     const sms = await sm();
-    expect((sms.items ?? []).some((item) => item.to === phone), 'SMS de bienvenue absent');
+    // Les numéros sont normalisés au format international (+242…) à l'envoi.
+    expect((sms.items ?? []).some((item) => item.to === '+242065551234'), 'SMS de bienvenue absent');
     await admin.ok('DELETE', `/api/teachers/${profile.id}`);
     return `${profile.employeeNumber} · e-mail + SMS (${mail.status})`;
   });
@@ -1147,7 +1153,7 @@ async function main() {
     const mail = (mails.items ?? []).find((item) => item.to === email && item.kind === 'admission');
     expect(mail, 'aucun e-mail de décision au tuteur');
     const sms = await sm();
-    expect((sms.items ?? []).some((item) => item.to === '+242 06 321 00 11'), 'SMS de décision absent');
+    expect((sms.items ?? []).some((item) => item.to === '+242063210011'), 'SMS de décision absent');
     await admin.ok('DELETE', `/api/admissions/${admission.id}`);
     return `${admission.reference} · décision transmise`;
   });
@@ -1175,6 +1181,107 @@ async function main() {
     expect(Array.isArray(json.items), 'journal absent');
     expect(typeof json.configured === 'boolean', 'indicateur de configuration manquant');
     return `${json.items.length} messages · ${json.configured ? 'opérateur' : 'simulation'}`;
+  });
+
+  await check('Notifications & SMS', 'Passerelle SMS : envoi réel via webhook', async () => {
+    const http = await import('node:http');
+    const received = [];
+    const gateway = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', () => {
+        try { received.push(JSON.parse(body || '{}')); } catch { received.push({}); }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"ok":true}');
+      });
+    });
+    await new Promise((resolve) => gateway.listen(4321, '127.0.0.1', resolve));
+    try {
+      await superClient.ok('PUT', '/api/platform/integration/sms', {
+        provider: 'webhook', url: 'http://127.0.0.1:4321/sms', apiKey: 'cle-audit-0001', sender: 'SchoolNet',
+      });
+      const sent = await superClient.ok('POST', '/api/platform/integration/sms/test', { to: '061234567' });
+      expect(sent.status === 'envoye', `test SMS → ${sent.status} (${sent.error ?? 'sans détail'})`);
+      expect(received.length === 1, 'passerelle jamais appelée');
+      expect(String(received[0].message ?? '').length > 10, 'message transmis vide');
+      expect(String(received[0].to ?? '').startsWith('+242'), `numéro non normalisé (${received[0].to})`);
+      const state = await superClient.ok('GET', '/api/platform/sms');
+      expect(state.configured === true, 'passerelle enregistrée non reconnue');
+      expect(state.provider === 'webhook', 'fournisseur non exposé');
+      return `${received.length} SMS reçus par la passerelle · ${state.stats.envoyes} envoyés`;
+    } finally {
+      await new Promise((resolve) => gateway.close(resolve));
+    }
+  });
+
+  await check('Notifications & SMS', 'Passerelle SMS : panne puis relance du message', async () => {
+    await superClient.ok('PUT', '/api/platform/integration/sms', { url: 'http://127.0.0.1:4399/sms' });
+    const failed = await superClient.request('POST', '/api/platform/integration/sms/test', { to: '069999999' });
+    expect(failed.status === 502, `échec attendu, reçu ${failed.status}`);
+    const journal = await superClient.ok('GET', '/api/platform/sms');
+    const broken = (journal.items ?? []).find((item) => item.status === 'echec');
+    expect(broken, 'échec non journalisé');
+    expect(String(broken.error ?? '').length > 0, 'cause de l’échec absente');
+
+    const http = await import('node:http');
+    const gateway = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); });
+    });
+    await new Promise((resolve) => gateway.listen(4321, '127.0.0.1', resolve));
+    try {
+      await superClient.ok('PUT', '/api/platform/integration/sms', { url: 'http://127.0.0.1:4321/sms' });
+      const retried = await superClient.ok('POST', `/api/platform/sms/${broken.id}/retry`, {});
+      expect(retried.status === 'envoye', `relance → ${retried.status}`);
+      const bulk = await superClient.ok('POST', '/api/platform/sms/retry-failed', {});
+      expect(typeof bulk.tentatives === 'number', 'compteur de relance absent');
+      return `échec « ${String(broken.error).slice(0, 40)} » puis relance réussie`;
+    } finally {
+      await new Promise((resolve) => gateway.close(resolve));
+      await superClient.ok('PUT', '/api/platform/integration/sms', { provider: 'none', url: null, apiKey: null });
+    }
+  });
+
+  await check('Notifications & E-mail', 'Journal d’e-mails : contenu conservé et relance', async () => {
+    const journal = await superClient.ok('GET', '/api/platform/emails');
+    const target = (journal.items ?? []).find((item) => item.status !== 'envoye');
+    expect(target, 'journal d’e-mails vide');
+    const retried = await superClient.ok('POST', `/api/platform/emails/${target.id}/retry`, {});
+    expect(['envoye', 'en_attente', 'echec'].includes(retried.status), `statut de relance inconnu (${retried.status})`);
+    const bulk = await superClient.ok('POST', '/api/platform/emails/retry-failed', {});
+    expect(typeof bulk.tentatives === 'number', 'compteur de relance groupée absent');
+    const missing = await superClient.request('POST', '/api/platform/emails/mail_inexistant/retry', {});
+    expect(missing.status === 404, `message inconnu → ${missing.status}`);
+    return `${retried.status} · ${bulk.tentatives} échec(s) repris en lot`;
+  });
+
+  await check('Notifications & E-mail', 'Relance d’un établissement (e-mail + SMS)', async () => {
+    const tenants = await superClient.ok('GET', '/api/platform/tenants');
+    const target = (tenants.items ?? []).find((tenant) => (tenant.owner?.email || tenant.email));
+    expect(target, 'aucun établissement avec contact');
+    const result = await superClient.ok('POST', `/api/platform/tenants/${target.id}/remind`, {});
+    expect(result.sent && 'email' in result.sent, 'résultat de relance incomplet');
+    expect(['envoye', 'en_attente', 'echec', null].includes(result.sent.email), `statut e-mail inattendu (${result.sent.email})`);
+    const journal = await superClient.ok('GET', '/api/platform/emails');
+    const reminder = (journal.items ?? []).find((item) => item.to === (target.owner?.email || target.email) && item.kind === 'relance');
+    expect(reminder, 'relance absente du journal d’e-mails');
+    return `${target.name} · e-mail ${result.sent.email}`;
+  });
+
+  await check('Assistance', 'Réponse de l’équipe → école notifiée', async () => {
+    const created = await admin.ok('POST', '/api/support/tickets', {
+      subject: 'Audit — réponse de l’assistance',
+      category: 'technique',
+      priority: 'normale',
+      message: 'Demande créée par l’audit pour vérifier la notification de l’école.',
+    }, 201);
+    const ticketId = created.ticket?.id;
+    expect(ticketId, 'ticket non créé');
+    await superClient.ok('POST', `/api/platform/tickets/${ticketId}/messages`, { body: 'Réponse de test de l’équipe plateforme.' }, 201);
+    const inbox = await admin.ok('GET', '/api/notifications');
+    const hit = (inbox.items ?? []).find((item) => item.kind === 'support' && /assistance/i.test(item.title));
+    expect(hit, 'école non notifiée de la réponse');
+    return `${hit.title}`;
   });
 
   await check('Assistant IA', 'POST /api/ai/chat répond', async () => {

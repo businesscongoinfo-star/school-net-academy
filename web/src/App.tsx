@@ -19,6 +19,7 @@ const Payments = lazy(() => import('./pages/Payments').then((module) => ({ defau
 const Finance = lazy(() => import('./pages/finance/Finance').then((module) => ({ default: module.Finance })));
 const Courses = lazy(() => import('./pages/Courses').then((module) => ({ default: module.Courses })));
 const Announcements = lazy(() => import('./pages/Announcements').then((module) => ({ default: module.Announcements })));
+const Support = lazy(() => import('./pages/Support').then((module) => ({ default: module.Support })));
 const Results = lazy(() => import('./pages/Results').then((module) => ({ default: module.Results })));
 const Settings = lazy(() => import('./pages/Settings').then((module) => ({ default: module.Settings })));
 const Faculties = lazy(() => import('./pages/Faculties').then((module) => ({ default: module.Faculties })));
@@ -185,6 +186,7 @@ export function App() {
         <Route path="cartes" element={page(<RoleGate roles={['admin', 'teacher']}><Cards /></RoleGate>)} />
         <Route path="parametres" element={page(<Settings />)} />
         <Route path="abonnement" element={page(<Billing />)} />
+        <Route path="assistance" element={page(<RoleGate roles={['admin']}><Support /></RoleGate>)} />
       </Route>
 
         <Route path="*" element={<Suspense fallback={<Splash />}><NotFound /></Suspense>} />

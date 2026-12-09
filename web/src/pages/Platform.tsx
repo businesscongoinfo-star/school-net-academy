@@ -435,7 +435,7 @@ export function Platform() {
             notify={(message, kind) => (kind === 'error' ? toastError(message) : success(message))}
           />
         )}
-        {activeTab === 'sms' && <SmsTab />}
+        {activeTab === 'sms' && <SmsTab canManage={['owner', 'manager'].includes(role)} />}
         {activeTab === 'integrations' && <IntegrationsTab />}
         {activeTab === 'content' && <ContentTab canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
       </main>
@@ -690,6 +690,18 @@ function TenantsTab({ canManage, onChanged }: { canManage: boolean; onChanged: (
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Modification impossible.'),
   });
 
+  const remind = useMutation({
+    mutationFn: (tenant: PlatformTenant) => post<{ ok: boolean; message: string; sent: { email: string | null; sms: string | null } }>(
+      `/platform/tenants/${tenant.id}/remind`, {},
+    ),
+    onSuccess: (result) => {
+      if (result.ok) success(result.message);
+      else toastError(result.message);
+      onChanged();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Relance impossible.'),
+  });
+
   const items = data?.items ?? [];
 
   return (
@@ -813,6 +825,9 @@ function TenantsTab({ canManage, onChanged }: { canManage: boolean; onChanged: (
                             }}
                           >
                             Ouvrir
+                          </Button>
+                          <Button size="sm" variant="ghost" icon={Send} loading={remind.isPending && remind.variables?.id === tenant.id} onClick={() => remind.mutate(tenant)}>
+                            Relancer
                           </Button>
                           <Button size="sm" variant="soft" icon={CreditCard} onClick={() => setTarget(tenant)} disabled={!canManage}>
                             Abonner
@@ -1484,33 +1499,199 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
 
 /* ---------------------------------- SMS ---------------------------------- */
 
-function SmsTab() {
+function SmsTab({ canManage }: { canManage: boolean }) {
+  const { success, error: toastError } = useToast();
+  const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'sms'],
-    queryFn: () => get<{ items: SmsMessage[]; stats: { total: number; envoyes: number; simules: number }; configured: boolean }>('/platform/sms'),
+    queryFn: () => get<{
+      items: SmsMessage[];
+      stats: { total: number; envoyes: number; simules: number; echecs: number };
+      configured: boolean; provider: string | null; sender: string; hint: string | null; source: string | null;
+    }>('/platform/sms'),
+  });
+
+  const [form, setForm] = useState({
+    provider: 'webhook', url: '', username: '', apiKey: '', sender: 'SchoolNet',
+  });
+  const [testTo, setTestTo] = useState('');
+  const [initialised, setInitialised] = useState(false);
+
+  if (data && !initialised) {
+    const provider = data.provider || 'webhook';
+    setForm((current) => ({
+      ...current,
+      provider,
+      sender: data.sender || current.sender,
+      url: (data as unknown as { url?: string }).url ?? '',
+    }));
+    setInitialised(true);
+  }
+
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['platform'] });
+
+  const save = useMutation({
+    mutationFn: () => put('/platform/integration/sms', {
+      provider: form.provider,
+      url: form.provider === 'webhook' ? form.url || null : (form.url || null),
+      username: form.username || null,
+      apiKey: form.apiKey || undefined,
+      sender: form.sender || 'SchoolNet',
+    }),
+    onSuccess: () => {
+      success('Passerelle SMS enregistrée.');
+      setForm((current) => ({ ...current, apiKey: '' }));
+      invalidate();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
+  });
+
+  const test = useMutation({
+    mutationFn: () => post<{ ok: boolean; status: string; latencyMs: number; error?: string | null }>(
+      '/platform/integration/sms/test', { to: testTo },
+    ),
+    onSuccess: (result) => {
+      if (result.ok) success(`SMS de test remis à la passerelle (${result.latencyMs} ms).`);
+      else toastError(result.error ?? "Envoi impossible : vérifiez la passerelle.");
+      invalidate();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test impossible.'),
+  });
+
+  const retryOne = useMutation({
+    mutationFn: (id: string) => post<{ ok: boolean; status: string }>(`/platform/sms/${id}/retry`, {}),
+    onSuccess: (result) => {
+      if (result.ok) success('SMS renvoyé à la passerelle.');
+      else toastError('Nouvel échec : la passerelle n’a pas accepté le message.');
+      invalidate();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Relance impossible.'),
+  });
+
+  const retryAll = useMutation({
+    mutationFn: () => post<{ tentatives: number; envoye: number; echec: number; simule: number }>('/platform/sms/retry-failed', {}),
+    onSuccess: (result) => {
+      if (!result.tentatives) success('Aucun SMS en échec à relancer.');
+      else success(`${result.envoye} SMS renvoyé(s) · ${result.echec} échec(s) · ${result.simule} simulé(s).`);
+      invalidate();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Relance impossible.'),
   });
 
   const items = data?.items ?? [];
+  const failures = items.filter((message) => message.status === 'echec');
 
   return (
     <div className="stack gap-16">
       <div className="grid grid-4">
         <StatCard label="SMS journalisés" value={formatNumber(data?.stats.total ?? 0)} icon={MessageSquare} />
         <StatCard label="Envoyés (opérateur)" value={formatNumber(data?.stats.envoyes ?? 0)} icon={Send} tone="primary" />
-        <StatCard label="Simulés" value={formatNumber(data?.stats.simules ?? 0)} icon={Headphones} foot="Aucun opérateur configuré" />
+        <StatCard label="Simulés" value={formatNumber(data?.stats.simules ?? 0)} icon={Headphones} foot="Aucune passerelle" />
+        <StatCard label="Échecs" value={formatNumber(data?.stats.echecs ?? 0)} icon={AlertTriangle} tone={data?.stats.echecs ? 'danger' : undefined} />
       </div>
 
-      <div className="callout">
+      <div className={`callout ${data?.configured ? '' : 'warning'}`}>
         <MessageSquare size={16} />
-        <div>
-          <strong>{data?.configured ? 'Passerelle SMS connectée' : 'Mode simulation'}</strong>
+        <div className="grow">
+          <strong>{data?.configured ? `Passerelle SMS connectée — ${data.provider}` : 'Mode simulation'}</strong>
           <p className="small">
             {data?.configured
-              ? "Les SMS sont transmis à l'opérateur configuré (SMS_API_URL / SMS_API_KEY)."
-              : "Renseignez SMS_API_URL et SMS_API_KEY pour envoyer réellement les SMS. En attendant, chaque message est journalisé ici."}
+              ? `Les alertes parents partent réellement par SMS (expéditeur « ${data.sender} »). Clé ${data.hint ?? '—'}.`
+              : "Sans passerelle, chaque SMS est journalisé ici sans être envoyé. Renseignez un fournisseur ci-dessous pour activer les envois réels."}
           </p>
         </div>
+        {failures.length > 0 && (
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={RefreshCw}
+            loading={retryAll.isPending}
+            onClick={() => retryAll.mutate()}
+          >
+            Relancer les échecs
+          </Button>
+        )}
       </div>
+
+      {canManage && (
+        <Card>
+          <div className="card-head">
+            <h3>Passerelle SMS</h3>
+            <Badge tone={data?.configured ? 'success' : 'warning'} dot>
+              {data?.configured ? 'Connectée' : 'Non configurée'}
+            </Badge>
+          </div>
+          <div className="card-body stack gap-14">
+            <div className="grid grid-2">
+              <Field label="Fournisseur" hint="Twilio et Africa's Talking sont pris en charge nativement.">
+                <Select value={form.provider} onChange={(event) => setForm({ ...form, provider: event.target.value })}>
+                  <option value="webhook">Passerelle HTTP (JSON)</option>
+                  <option value="twilio">Twilio</option>
+                  <option value="africastalking">Africa's Talking</option>
+                </Select>
+              </Field>
+              <Field label="Expéditeur affiché" hint="11 caractères alphanumériques au maximum.">
+                <Input value={form.sender} maxLength={11} onChange={(event) => setForm({ ...form, sender: event.target.value })} />
+              </Field>
+              <Field
+                label={form.provider === 'webhook' ? 'URL de la passerelle' : 'URL (facultatif)'}
+                hint={form.provider === 'webhook' ? 'POST JSON { to, from, message } avec la clé en Bearer.' : 'Laissez vide pour utiliser l’adresse officielle du fournisseur.'}
+              >
+                <Input
+                  value={form.url}
+                  placeholder={form.provider === 'twilio' ? 'https://api.twilio.com/2010-04-01/Accounts/…' : 'https://…'}
+                  onChange={(event) => setForm({ ...form, url: event.target.value })}
+                />
+              </Field>
+              <Field
+                label={form.provider === 'webhook' ? 'Clé API' : (form.provider === 'twilio' ? 'Account SID' : 'Nom d’utilisateur')}
+                hint={data?.hint ? `Clé enregistrée : ${data.hint}` : 'Stockée chiffrée côté serveur, jamais réaffichée.'}
+              >
+                <Input
+                  value={form.provider === 'webhook' ? form.apiKey : form.username}
+                  type={form.provider === 'webhook' ? 'password' : 'text'}
+                  placeholder={form.provider === 'webhook' ? '••••' : 'identifiant'}
+                  onChange={(event) => setForm(
+                    form.provider === 'webhook'
+                      ? { ...form, apiKey: event.target.value }
+                      : { ...form, username: event.target.value },
+                  )}
+                />
+              </Field>
+              {form.provider !== 'webhook' && (
+                <Field label={form.provider === 'twilio' ? 'Auth Token' : 'Clé API'}>
+                  <Input
+                    value={form.apiKey}
+                    type="password"
+                    placeholder="••••"
+                    onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
+                  />
+                </Field>
+              )}
+            </div>
+            <div className="row gap-8 wrap">
+              <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate()}>
+                Enregistrer la passerelle
+              </Button>
+              <Input
+                placeholder="Numéro de test (+242…)"
+                value={testTo}
+                onChange={(event) => setTestTo(event.target.value)}
+                style={{ maxWidth: 220 }}
+              />
+              <Button
+                variant="secondary"
+                icon={Send}
+                loading={test.isPending}
+                disabled={!testTo.trim()}
+                onClick={() => test.mutate()}
+              >
+                Envoyer un SMS de test
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
 
       <Card>
         <div className="card-head">
@@ -1518,14 +1699,14 @@ function SmsTab() {
           <Badge tone="neutral">{items.length}</Badge>
         </div>
         {isLoading ? (
-          <div className="card-body"><TableSkeleton rows={5} cols={4} /></div>
+          <div className="card-body"><TableSkeleton rows={5} cols={5} /></div>
         ) : !items.length ? (
           <div className="card-body"><EmptyState title="Aucun SMS" description="Les alertes envoyées aux parents apparaîtront ici." icon={MessageSquare} /></div>
         ) : (
           <div className="table-wrap">
             <table className="table">
               <thead>
-                <tr><th>Destinataire</th><th>Message</th><th>Statut</th><th>Date</th></tr>
+                <tr><th>Destinataire</th><th>Message</th><th>Statut</th><th>Date</th><th className="right">Action</th></tr>
               </thead>
               <tbody>
                 {items.map((message) => (
@@ -1536,8 +1717,24 @@ function SmsTab() {
                       <Badge tone={message.status === 'envoye' ? 'success' : message.status === 'echec' ? 'danger' : 'neutral'}>
                         {{ envoye: 'Envoyé', simule: 'Simulé', echec: 'Échec' }[message.status] ?? message.status}
                       </Badge>
+                      {message.status === 'echec' && message.error && (
+                        <div className="tiny muted" style={{ maxWidth: 220 }}>{message.error}</div>
+                      )}
                     </td>
                     <td className="small nowrap">{formatDateTime(message.createdAt)}</td>
+                    <td className="right">
+                      {message.status !== 'envoye' && canManage && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon={RefreshCw}
+                          loading={retryOne.isPending && retryOne.variables === message.id}
+                          onClick={() => retryOne.mutate(message.id)}
+                        >
+                          Relancer
+                        </Button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1559,13 +1756,13 @@ type IntegrationsPayload = {
     smtp: { host: string; port: number; user: string };
   };
   persistence: { mode: string; version: number | null; lastSyncAt: string | null; lastError: string | null };
-  sms: { configured: boolean; sender: string };
+  sms: { configured: boolean; provider: string | null; sender: string; hint: string | null; source: string | null };
+  emails: { id: string; to: string; subject: string; kind: string; status: string; provider: string | null; error: string | null; createdAt: string; sentAt: string | null; attempts?: number }[];
   ai: {
     configured: boolean; model: string; origin: string | null; hint: string | null;
     lastCheck: { ok: boolean; at: string; model: string; latencyMs: number; error: string | null } | null;
   };
   settings: { key: string; value: Record<string, unknown>; updatedAt: string }[];
-  emails: { id: string; to: string; subject: string; kind: string; status: string; provider: string | null; error: string | null; createdAt: string; sentAt: string | null }[];
 };
 
 function IntegrationsTab() {
@@ -1643,6 +1840,26 @@ function IntegrationsTab() {
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test impossible.'),
   });
 
+  const retryEmail = useMutation({
+    mutationFn: (id: string) => post<{ ok: boolean; status: string; error?: string }>(`/platform/emails/${id}/retry`, {}),
+    onSuccess: (result) => {
+      if (result.status === 'envoye') success('E-mail renvoyé.');
+      else toastError(result.error ?? 'Envoi impossible : vérifiez la configuration e-mail.');
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Relance impossible.'),
+  });
+
+  const retryFailedEmails = useMutation({
+    mutationFn: () => post<{ tentatives: number; envoye: number; echec: number; en_attente: number }>('/platform/emails/retry-failed', {}),
+    onSuccess: (result) => {
+      if (!result.tentatives) success('Aucun e-mail en échec à relancer.');
+      else success(`${result.envoye} e-mail(s) renvoyé(s) · ${result.echec} échec(s) · ${result.en_attente} conservé(s).`);
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Relance impossible.'),
+  });
+
   const testMail = useMutation({
     mutationFn: () => post<{ ok: boolean; status: string; error?: string }>('/platform/integration/mail/test', { to: testTo }),
     onSuccess: (result) => {
@@ -1663,7 +1880,7 @@ function IntegrationsTab() {
 
   return (
     <div className="stack gap-16">
-      <div className="grid grid-4">
+      <div className="grid grid-cards">
         <Card className="card-pad">
           <div className="row gap-10">
             <span className={`status-dot ${supabase?.configured ? 'on' : 'off'}`} />
@@ -1718,6 +1935,25 @@ function IntegrationsTab() {
           </div>
           <p className="small muted" style={{ marginTop: 10 }}>
             {data?.ai?.configured ? 'Réponses générées par OpenAI.' : 'Réponses issues de la base de connaissances.'}
+          </p>
+        </Card>
+        <Card className="card-pad">
+          <div className="row gap-10">
+            <span className={`status-dot ${data?.sms?.configured ? 'on' : 'off'}`} />
+            <div className="grow">
+              <div className="strong">SMS</div>
+              <div className="tiny muted">
+                {data?.sms?.configured ? `Passerelle ${data.sms.provider}` : 'Mode simulation'}
+              </div>
+            </div>
+            <Badge tone={data?.sms?.configured ? 'success' : 'warning'}>
+              {data?.sms?.configured ? 'Actif' : 'À configurer'}
+            </Badge>
+          </div>
+          <p className="small muted" style={{ marginTop: 10 }}>
+            {data?.sms?.configured
+              ? `Expéditeur « ${data.sms.sender} » · clé ${data.sms.hint ?? '—'}`
+              : 'Les alertes parents restent journalisées tant qu’aucune passerelle n’est enregistrée.'}
           </p>
         </Card>
       </div>
@@ -1887,7 +2123,14 @@ function IntegrationsTab() {
       <Card>
         <div className="card-head">
           <h3>Derniers e-mails</h3>
-          <Badge tone="neutral">{(data?.emails ?? []).length} messages</Badge>
+          <div className="row gap-8">
+            {(mail?.counts.failed ?? 0) > 0 && (
+              <Button size="sm" variant="secondary" icon={RefreshCw} loading={retryFailedEmails.isPending} onClick={() => retryFailedEmails.mutate()}>
+                Relancer les échecs ({mail?.counts.failed})
+              </Button>
+            )}
+            <Badge tone="neutral">{(data?.emails ?? []).length} messages</Badge>
+          </div>
         </div>
         {(data?.emails ?? []).length === 0 ? (
           <div className="card-body">
@@ -1896,7 +2139,7 @@ function IntegrationsTab() {
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Destinataire</th><th>Objet</th><th>Type</th><th>Statut</th><th>Date</th></tr></thead>
+              <thead><tr><th>Destinataire</th><th>Objet</th><th>Type</th><th>Statut</th><th>Date</th><th className="right">Action</th></tr></thead>
               <tbody>
                 {(data?.emails ?? []).map((email) => (
                   <tr key={email.id}>
@@ -1909,6 +2152,19 @@ function IntegrationsTab() {
                       </Badge>
                     </td>
                     <td className="small nowrap">{formatDateTime(email.createdAt)}</td>
+                    <td className="right">
+                      {email.status !== 'envoye' && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon={RefreshCw}
+                          loading={retryEmail.isPending && retryEmail.variables === email.id}
+                          onClick={() => retryEmail.mutate(email.id)}
+                        >
+                          Relancer
+                        </Button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

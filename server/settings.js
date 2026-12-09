@@ -70,13 +70,44 @@ export function mailConfig() {
   };
 }
 
+/**
+ * Passerelle SMS. Trois fournisseurs acceptés :
+ * - `webhook`       : POST JSON `{ to, from, message }` + `Authorization: Bearer <clé>` ;
+ * - `twilio`        : identifiant = Account SID, clé = Auth Token ;
+ * - `africastalking`: identifiant = nom d'utilisateur, clé = API key.
+ * L'interface d'administration est prioritaire sur les variables d'environnement.
+ */
 export function smsConfig() {
   const stored = getSetting('sms', {}) || {};
+  const url = String(stored.url || process.env.SMS_API_URL || '').trim();
+  const apiKey = String(stored.apiKey || process.env.SMS_API_KEY || '').trim();
+  const username = String(stored.username || process.env.SMS_USERNAME || '').trim();
+  const provider = String(
+    stored.provider || process.env.SMS_PROVIDER || (url && apiKey ? 'webhook' : ''),
+  ).trim();
   return {
-    url: stored.url || process.env.SMS_API_URL || '',
-    apiKey: stored.apiKey || process.env.SMS_API_KEY || '',
+    provider,
+    url,
+    apiKey,
+    username,
     sender: stored.sender || process.env.SMS_SENDER || 'SchoolNet',
+    source: stored.apiKey || stored.url ? 'interface' : (process.env.SMS_API_KEY ? 'environnement' : null),
   };
+}
+
+/** Passerelle SMS réellement utilisable (sinon les messages restent « simulés »). */
+export function smsReady() {
+  const config = smsConfig();
+  if (config.provider === 'twilio') return Boolean(config.username && config.apiKey);
+  if (config.provider === 'africastalking') return Boolean(config.username && config.apiKey);
+  if (config.provider === 'webhook') return Boolean(config.url && config.apiKey);
+  return false;
+}
+
+/** Empreinte affichable d'une clé SMS (jamais la clé complète). */
+export function smsHint() {
+  const config = smsConfig();
+  return config.apiKey ? `••••${String(config.apiKey).slice(-4)}` : null;
 }
 
 /**

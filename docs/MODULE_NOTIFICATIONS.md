@@ -25,6 +25,8 @@ indisponible, l'opération réussit quand même ; le message reste en file et pe
 | Cours en ligne publié | in-app + **e-mail** (familles du niveau) | in-app + e-mail + SMS | in-app |
 | Annonce publiée | in-app (+ e-mail si audience parents) | in-app + e-mail | in-app + e-mail |
 | Dossier d'admission reçu | e-mail + SMS de confirmation | — | in-app + e-mail |
+| Ticket d'assistance ouvert par l'école | — | — | in-app |
+| Réponse / changement d'état d'un ticket | in-app + **e-mail** (direction) | — | — |
 | Admission acceptée / refusée / inscrite | e-mail + SMS | — | — |
 | Fiche enseignant créée | — | e-mail + SMS (matricule) | — |
 | Statut enseignant modifié (congé, départ, retour) | — | e-mail + SMS | — |
@@ -47,7 +49,19 @@ Trois règles de sobriété :
 | --- | --- | --- |
 | **In-app** | toujours actif (table `notifications`) | — |
 | **E-mail** | `RESEND_API_KEY` (+ `MAIL_FROM`) ou SMTP, ou l'écran `/plateforme` → Intégrations | messages mis en file `en_attente`, visibles dans la console |
-| **SMS** | `SMS_API_URL` + `SMS_API_KEY` (+ `SMS_SENDER`) | journalisés `simule` dans `sms_outbox` |
+| **SMS** | passerelle choisie dans `/plateforme` → Journal SMS : HTTP JSON (`SMS_API_URL` + `SMS_API_KEY`), **Twilio** (Account SID + Auth Token) ou **Africa's Talking** (utilisateur + clé), expéditeur `SMS_SENDER` | journalisés `simule` dans `sms_outbox` |
+
+### Reprise et relance
+
+- Les numéros sont **normalisés** au format international (`+242…` par défaut au Congo).
+- Une erreur passagère du fournisseur (429, 5xx, réseau) est **retentée une fois**,
+  pour l'e-mail comme pour le SMS.
+- Le contenu envoyé est conservé : un message en échec peut être **relancé tel quel**
+  depuis l'administration (`POST /api/platform/emails/:id/retry`,
+  `POST /api/platform/sms/:id/retry`) ou **en lot** (`…/emails/retry-failed`,
+  `…/sms/retry-failed`). Les compteurs et la cause de l'échec sont affichés.
+- `POST /api/platform/integration/sms/test` envoie un SMS de contrôle et renvoie la
+  latence et l'erreur exacte du fournisseur : plus de « ça devrait marcher ».
 
 ## 3. API interne
 
