@@ -1,16 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Activity, History, Layers,
   Building2, CalendarClock, CreditCard, Crown, DollarSign, Headphones, Mail, Megaphone,
   MessageSquare, Pencil, Plus, RefreshCw, Send, ShieldCheck, Target, Trash2, TrendingUp,
   UserPlus, Users, Wallet, Wifi, XCircle, Copy, Check, MailCheck, AlertTriangle, LogIn,
   Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign, Globe2,
+  Search, X, Menu, ChevronRight, CalendarDays, Download,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../lib/auth';
 import { ApiError, del, get, patch, post, put, qs } from '../lib/api';
 import {
-  Badge, Button, Card, EmptyState, Field, IconButton, Input, PageHeader, Select, StatCard,
+  Badge, Button, Card, EmptyState, Field, IconButton, Input, Select, StatCard,
   TableSkeleton, Textarea,
 } from '../components/ui';
 import { Modal } from '../components/overlays';
@@ -22,6 +24,7 @@ import { AuditTab } from './platform/AuditTab';
 import { ContentTab } from './platform/ContentTab';
 import { COUNTRIES, formatCurrency } from '../lib/countries';
 import { formatDate, formatDateTime, formatNumber, relativeTime } from '../lib/format';
+import { datedFilename, downloadCsv } from '../lib/csv';
 import type {
   NewsletterCampaign, NewsletterSubscriber, PlatformOverview, PlatformStaff, PlatformTenant,
   PlatformRole, SmsMessage, SubscriptionInvoice, TenantSummary,
@@ -97,16 +100,93 @@ const AUDIENCES = [
   { id: 'clients', label: 'Établissements payants' },
 ];
 
+/* ------------------------------- Coquille --------------------------------- */
+
+type NavGroupId = 'pilotage' | 'revenus' | 'relation' | 'systeme';
+
+const NAV_GROUPS: { id: NavGroupId; label: string; hint: string }[] = [
+  { id: 'pilotage', label: 'Pilotage', hint: 'Vue d’ensemble, établissements, modules' },
+  { id: 'revenus', label: 'Revenus & croissance', hint: 'Abonnements, campagnes newsletter' },
+  { id: 'relation', label: 'Relation écoles', hint: 'Support, communications SMS' },
+  { id: 'systeme', label: 'Système & équipe', hint: 'Santé, audit, agents, intégrations, site' },
+];
+
+const TAB_META: Record<TabId, {
+  label: string; title: string; subtitle: string; group: NavGroupId; icon: typeof Building2;
+}> = {
+  overview: {
+    label: "Vue d'ensemble", title: 'Vue d’ensemble', group: 'pilotage', icon: TrendingUp,
+    subtitle: 'Santé commerciale de la plateforme : conversion des essais, revenus et encaissements.',
+  },
+  tenants: {
+    label: 'Établissements', title: 'Établissements', group: 'pilotage', icon: Building2,
+    subtitle: 'Chaque école, université ou centre de formation client, avec son accès et son abonnement.',
+  },
+  modules: {
+    label: 'Modules par école', title: 'Modules par établissement', group: 'pilotage', icon: Layers,
+    subtitle: 'Activez ou coupez les modules (finance, présences, cours…) établissement par établissement.',
+  },
+  subscriptions: {
+    label: 'Abonnements', title: 'Abonnements & facturation', group: 'revenus', icon: Wallet,
+    subtitle: 'Offres, échéances et encaissements des abonnements plateforme.',
+  },
+  newsletter: {
+    label: 'Newsletter', title: 'Newsletter', group: 'revenus', icon: Megaphone,
+    subtitle: 'Base d’abonnés et campagnes envoyées aux prospects et aux directions.',
+  },
+  support: {
+    label: 'Support', title: 'Support', group: 'relation', icon: Headphones,
+    subtitle: 'Demandes des établissements : priorités, réponses et suivi des résolutions.',
+  },
+  sms: {
+    label: 'Journal SMS', title: 'Journal SMS', group: 'relation', icon: MessageSquare,
+    subtitle: 'Messages envoyés aux familles et aux directions, avec leur statut chez l’opérateur.',
+  },
+  health: {
+    label: 'Santé technique', title: 'Santé technique', group: 'systeme', icon: Activity,
+    subtitle: 'Disponibilité, latence et budgets de performance de la plateforme.',
+  },
+  audit: {
+    label: 'Journal d’audit', title: 'Journal d’audit', group: 'systeme', icon: History,
+    subtitle: 'Qui a fait quoi : toutes les actions sensibles sont horodatées et traçables.',
+  },
+  staff: {
+    label: 'Équipe plateforme', title: 'Équipe plateforme', group: 'systeme', icon: Users,
+    subtitle: 'Agents, rôles et périmètres d’accès à la super administration.',
+  },
+  integrations: {
+    label: 'Intégrations', title: 'Intégrations & clés', group: 'systeme', icon: Wifi,
+    subtitle: 'Fournisseurs e-mail, SMS, IA et journal des envois transactionnels.',
+  },
+  content: {
+    label: 'Site public', title: 'Site public', group: 'systeme', icon: Globe2,
+    subtitle: 'Textes, chiffres, tarifs et bandeau affichés sur la page d’accueil publique.',
+  },
+};
+
 export function Platform() {
   const { user } = useAuth();
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const role = (user?.platformRole ?? 'support') as PlatformRole;
   const allowed = ROLE_CAPS[role] ?? ['overview'];
-  const [tab, setTab] = useState<TabId>(allowed[0] ?? 'overview');
-  const [showAccess, setShowAccess] = useState(false);
+  const [query, setQuery] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement | null>(null);
 
-  const activeTab = allowed.includes(tab) ? tab : allowed[0];
+  const requested = searchParams.get('tab') as TabId | null;
+  const activeTab: TabId = requested && allowed.includes(requested) ? requested : (allowed[0] ?? 'overview');
+
+  const go = (next: TabId) => {
+    if (!allowed.includes(next)) return;
+    setSearchParams((previous) => {
+      const params = new URLSearchParams(previous);
+      params.set('tab', next);
+      return params;
+    }, { replace: true });
+    setMenuOpen(false);
+  };
 
   const overview = useQuery({
     queryKey: ['platform', 'overview'],
@@ -114,89 +194,251 @@ export function Platform() {
     enabled: allowed.includes('overview'),
   });
 
+  // Indicateurs du menu : essais à convertir, tickets ouverts, état des services.
+  const ticketsBadge = useQuery({
+    queryKey: ['platform', 'tickets', 'badge'],
+    queryFn: () => get<{ stats: { ouverts: number; enCours: number } }>('/platform/tickets'),
+    enabled: allowed.includes('support'),
+    staleTime: 60_000,
+  });
+  const monitor = useQuery({
+    queryKey: ['platform', 'monitor'],
+    queryFn: () => get<{ probe: { status: 'ok' | 'attention' | 'ko'; checkedAt: string } }>('/platform/monitor'),
+    enabled: allowed.includes('health'),
+    staleTime: 60_000,
+  });
+
+  // « / » place le curseur dans la recherche du menu, « Échap » le vide.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing = target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+      if (event.key === '/' && !typing) {
+        event.preventDefault();
+        searchRef.current?.focus();
+      }
+      if (event.key === 'Escape') {
+        setQuery('');
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['platform'] });
     queryClient.invalidateQueries({ queryKey: ['notifications'] });
   };
 
-  return (
-    <div className="stack gap-20">
-      <PageHeader
-        title="Super administration"
-        subtitle="Pilotage de la plateforme : établissements, équipe, revenus, support et communications."
-        actions={
-          <Button variant="secondary" icon={RefreshCw} onClick={() => invalidate()} loading={overview.isFetching}>
-            Actualiser
-          </Button>
-        }
-      />
+  const kpis = overview.data?.kpis;
+  const badges: Partial<Record<TabId, { label: string; tone: 'success' | 'warning' | 'danger' }>> = {
+    tenants: kpis?.essais ? { label: String(kpis.essais), tone: 'warning' } : undefined,
+    subscriptions: kpis?.bloques ? { label: String(kpis.bloques), tone: 'danger' } : undefined,
+    support: (ticketsBadge.data?.stats.ouverts ?? 0) > 0
+      ? { label: String(ticketsBadge.data!.stats.ouverts), tone: 'warning' }
+      : undefined,
+  };
 
-      <section className={`plat-hero role-${role}`} aria-label="Vos accès plateforme">
-        {(() => { const Icon = ROLE_ICON[role]; return <span className="plat-hero-icon"><Icon size={20} /></span>; })()}
-        <div className="plat-hero-text">
-          <div className="plat-hero-role">
-            <strong>{PLATFORM_ROLE_LABEL[role]}</strong>
-            <span className="plat-hero-dot" aria-hidden="true">•</span>
-            <span>{allowed.length} espaces accessibles sur {TABS.length}</span>
+  const probe = monitor.data?.probe;
+  const probeTone = probe?.status === 'ok' ? 'success' : probe?.status === 'attention' ? 'warning' : 'danger';
+  const probeLabel = probe?.status === 'ok' ? 'Services opérationnels'
+    : probe?.status === 'attention' ? 'Services à surveiller'
+      : probe ? 'Incident en cours' : 'État inconnu';
+
+  const meta = TAB_META[activeTab];
+  const groupLabel = NAV_GROUPS.find((group) => group.id === meta.group)?.label ?? '';
+  const normalized = query.trim().toLowerCase();
+  const isSearching = normalized.length > 0;
+  const visibleGroups = NAV_GROUPS
+    .map((group) => ({
+      ...group,
+      items: TABS
+        .filter((entry) => allowed.includes(entry.id) && TAB_META[entry.id].group === group.id)
+        .filter((entry) => !normalized
+          || entry.label.toLowerCase().includes(normalized)
+          || TAB_META[entry.id].title.toLowerCase().includes(normalized)
+          || TAB_META[entry.id].subtitle.toLowerCase().includes(normalized)
+          || group.label.toLowerCase().includes(normalized)),
+    }))
+    .filter((group) => group.items.length > 0);
+
+  const nav = (
+    <>
+      <label className="plat-search">
+        <Search size={14} />
+        <input
+          ref={searchRef}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Rechercher un espace…"
+          aria-label="Rechercher un espace de la plateforme"
+        />
+        {query ? (
+          <button type="button" onClick={() => setQuery('')} aria-label="Effacer la recherche"><X size={13} /></button>
+        ) : <kbd>/</kbd>}
+      </label>
+
+      <nav className="plat-nav" aria-label="Sections de la plateforme">
+        {visibleGroups.map((group) => (
+          <div className="plat-nav-group" key={group.id}>
+            <div className="plat-nav-label" title={group.hint}>{group.label}</div>
+            {group.items.map((entry) => {
+              const item = TAB_META[entry.id];
+              const badge = badges[entry.id];
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={`plat-nav-btn${activeTab === entry.id ? ' active' : ''}`}
+                  aria-current={activeTab === entry.id ? 'page' : undefined}
+                  onClick={() => go(entry.id)}
+                  title={item.subtitle}
+                >
+                  <entry.icon size={16} />
+                  <span className="plat-nav-txt">{entry.label}</span>
+                  {badge && <span className={`plat-nav-badge ${badge.tone}`}>{badge.label}</span>}
+                </button>
+              );
+            })}
           </div>
-          <p>{ROLE_MISSION[role]}</p>
+        ))}
+        {!visibleGroups.length && (
+          <p className="tiny muted" style={{ padding: '10px 4px' }}>Aucun espace ne correspond à « {query} ».</p>
+        )}
+      </nav>
+
+      <div className="plat-side-foot">
+        <span className={`plat-dot ${probeTone}`} aria-hidden="true" />
+        <div className="grow">
+          <div className="small strong">{probeLabel}</div>
+          <div className="tiny muted">
+            {probe?.checkedAt ? `Vérifié ${relativeTime(probe.checkedAt)}` : 'Supervision réservée aux rôles techniques'}
+          </div>
         </div>
-        <button
-          type="button"
-          className={`plat-hero-toggle${showAccess ? ' open' : ''}`}
-          onClick={() => setShowAccess((open) => !open)}
-          aria-expanded={showAccess}
-        >
-          Mes accès <ChevronDown size={14} />
-        </button>
-        {showAccess && (
-          <div className="plat-access-list">
-            {allowed.map((id) => (
-              <span key={id} className="pill-soft">{TABS.find((entry) => entry.id === id)?.label}</span>
-            ))}
+        <Badge tone="neutral">{PLATFORM_ROLE_LABEL[role]}</Badge>
+      </div>
+    </>
+  );
+
+  return (
+    <div className="plat-shell">
+      <aside className="plat-side" aria-label="Navigation de la super administration">
+        <div className="plat-side-head">
+          <span className="plat-side-logo"><Crown size={18} /></span>
+          <div>
+            <strong>Super administration</strong>
+            <span>{allowed.length} espaces sur {TABS.length} · {PLATFORM_ROLE_LABEL[role]}</span>
+          </div>
+        </div>
+        {nav}
+      </aside>
+
+      {menuOpen && (
+        <div className="plat-drawer" role="dialog" aria-modal="true" aria-label="Menu de la plateforme">
+          <button type="button" className="plat-drawer-backdrop" aria-label="Fermer le menu" onClick={() => setMenuOpen(false)} />
+          <div className="plat-drawer-panel">
+            <div className="plat-side-head">
+              <span className="plat-side-logo"><Crown size={18} /></span>
+              <div className="grow">
+                <strong>Super administration</strong>
+                <span>{PLATFORM_ROLE_LABEL[role]}</span>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setMenuOpen(false)} aria-label="Fermer">
+                <X size={16} />
+              </button>
+            </div>
+            {nav}
+          </div>
+        </div>
+      )}
+
+      <main className="plat-main">
+        <header className="plat-topbar">
+          <button type="button" className="plat-mobile-btn" onClick={() => setMenuOpen(true)} aria-label="Ouvrir le menu">
+            <Menu size={16} />
+          </button>
+          <div className="plat-topbar-title">
+            <div className="plat-crumb">
+              {groupLabel}
+              <ChevronRight size={12} />
+              <span>{meta.label}</span>
+            </div>
+            <h1>{meta.title}</h1>
+            <p>{meta.subtitle}</p>
+          </div>
+          <div className="plat-topbar-actions">
+            <div className="plat-today">
+              <CalendarDays size={14} />
+              <span>{new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+            </div>
+            <Button variant="secondary" icon={RefreshCw} onClick={() => invalidate()} loading={overview.isFetching}>
+              Actualiser
+            </Button>
+          </div>
+        </header>
+
+        <div className={`plat-hero role-${role}`} aria-label="Vos accès plateforme">
+          {(() => { const Icon = ROLE_ICON[role]; return <span className="plat-hero-icon"><Icon size={20} /></span>; })()}
+          <div className="plat-hero-text">
+            <div className="plat-hero-role">
+              <strong>{PLATFORM_ROLE_LABEL[role]}</strong>
+              <span className="plat-hero-dot" aria-hidden="true">•</span>
+              <span>{allowed.length} espaces accessibles sur {TABS.length}</span>
+            </div>
+            <p>{ROLE_MISSION[role]}</p>
+          </div>
+          <Badge tone={probeTone as 'success' | 'warning' | 'danger'} dot>{probeLabel}</Badge>
+        </div>
+
+        {isSearching && (
+          <div className="plat-search-hint">
+            <Search size={13} /> {visibleGroups.reduce((total, group) => total + group.items.length, 0)} espace(s) correspondent à « {query} »
+            <button type="button" className="link-btn" onClick={() => setQuery('')}>Effacer</button>
           </div>
         )}
-      </section>
 
-      <div className="plat-tabs" role="tablist" aria-label="Sections de la plateforme">
-        {TABS.filter((entry) => allowed.includes(entry.id)).map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === entry.id}
-            className={`tab-btn${activeTab === entry.id ? ' active' : ''}`}
-            onClick={() => setTab(entry.id)}
-          >
-            <entry.icon size={15} /> {entry.label}
-          </button>
-        ))}
-      </div>
+        <div className="plat-tabs plat-tabs-mobile" role="tablist" aria-label="Sections (mobile)">
+          {TABS.filter((entry) => allowed.includes(entry.id)).map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === entry.id}
+              className={`tab-btn${activeTab === entry.id ? ' active' : ''}`}
+              onClick={() => go(entry.id)}
+            >
+              <entry.icon size={15} /> {entry.label}
+            </button>
+          ))}
+        </div>
 
-      {activeTab === 'overview' && (
-        <OverviewTab
-          data={overview.data}
-          loading={overview.isLoading}
-          canConvert={allowed.includes('subscriptions')}
-          onChanged={invalidate}
-          onNavigate={(next) => { if (allowed.includes(next)) setTab(next); }}
-        />
-      )}
-      {activeTab === 'tenants' && <TenantsTab canManage={['manager', 'finance', 'owner'].includes(role)} onChanged={invalidate} />}
-      {activeTab === 'modules' && <ModulesTab canWrite={['manager', 'owner'].includes(role)} />}
-      {activeTab === 'health' && <HealthTab />}
-      {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
-      {activeTab === 'audit' && <AuditTab />}
-      {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} onChanged={invalidate} />}
-      {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} />}
-      {activeTab === 'newsletter' && (
-        <NewsletterTab
-          notify={(message, kind) => (kind === 'error' ? toastError(message) : success(message))}
-        />
-      )}
-      {activeTab === 'sms' && <SmsTab />}
-      {activeTab === 'integrations' && <IntegrationsTab />}
-      {activeTab === 'content' && <ContentTab canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
+        {activeTab === 'overview' && (
+          <OverviewTab
+            data={overview.data}
+            loading={overview.isLoading}
+            canConvert={allowed.includes('subscriptions')}
+            onChanged={invalidate}
+            onNavigate={go}
+            openTickets={allowed.includes('support') ? (ticketsBadge.data?.stats.ouverts ?? 0) : 0}
+          />
+        )}
+        {activeTab === 'tenants' && <TenantsTab canManage={['manager', 'finance', 'owner'].includes(role)} onChanged={invalidate} />}
+        {activeTab === 'modules' && <ModulesTab canWrite={['manager', 'owner'].includes(role)} />}
+        {activeTab === 'health' && <HealthTab />}
+        {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
+        {activeTab === 'audit' && <AuditTab />}
+        {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} onChanged={invalidate} />}
+        {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} />}
+        {activeTab === 'newsletter' && (
+          <NewsletterTab
+            notify={(message, kind) => (kind === 'error' ? toastError(message) : success(message))}
+          />
+        )}
+        {activeTab === 'sms' && <SmsTab />}
+        {activeTab === 'integrations' && <IntegrationsTab />}
+        {activeTab === 'content' && <ContentTab canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
+      </main>
     </div>
   );
 }
@@ -204,13 +446,14 @@ export function Platform() {
 /* ------------------------------ Vue d'ensemble ---------------------------- */
 
 function OverviewTab({
-  data, loading, canConvert, onChanged, onNavigate,
+  data, loading, canConvert, onChanged, onNavigate, openTickets = 0,
 }: {
   data?: PlatformOverview;
   loading: boolean;
   canConvert: boolean;
   onChanged: () => void;
   onNavigate: (tab: TabId) => void;
+  openTickets?: number;
 }) {
   const { success, error: toastError } = useToast();
   const [target, setTarget] = useState<TenantSummary | null>(null);
@@ -247,16 +490,54 @@ function OverviewTab({
         ))}
       </div>
 
-      {kpis.bloques > 0 && (
-        <div className="plat-alert" role="status">
-          <Ban size={16} />
-          <div className="grow">
-            <strong>{kpis.bloques} établissement{kpis.bloques > 1 ? 's' : ''} bloqué{kpis.bloques > 1 ? 's' : ''}</strong>
-            <div className="tiny">Essai terminé ou compte suspendu : l'accès est coupé jusqu'au paiement.</div>
-          </div>
-          <Button size="sm" variant="secondary" onClick={() => onNavigate('tenants')}>Voir</Button>
-        </div>
-      )}
+      {(() => {
+        const urgentTrials = data.trials.filter((tenant) => (tenant.access?.daysLeft ?? 9) <= 2);
+        const alerts = [
+          kpis.bloques > 0 && {
+            key: 'bloques', tone: 'danger' as const, icon: Ban,
+            title: `${kpis.bloques} établissement${kpis.bloques > 1 ? 's' : ''} bloqué${kpis.bloques > 1 ? 's' : ''}`,
+            detail: "Essai terminé ou compte suspendu : l'accès est coupé jusqu'au paiement.",
+            action: () => onNavigate('tenants'),
+          },
+          urgentTrials.length > 0 && {
+            key: 'essais', tone: 'warning' as const, icon: CalendarClock,
+            title: `${urgentTrials.length} essai${urgentTrials.length > 1 ? 's' : ''} à convertir sous 48 h`,
+            detail: urgentTrials.slice(0, 3).map((tenant) => tenant.name).join(' · ')
+              + (urgentTrials.length > 3 ? '…' : ''),
+            action: () => onNavigate('tenants'),
+          },
+          openTickets > 0 && {
+            key: 'tickets', tone: 'info' as const, icon: Headphones,
+            title: `${openTickets} ticket${openTickets > 1 ? 's' : ''} de support ouvert${openTickets > 1 ? 's' : ''}`,
+            detail: 'Des établissements attendent une réponse de l’équipe.',
+            action: () => onNavigate('support'),
+          },
+        ].filter(Boolean) as {
+          key: string; tone: 'danger' | 'warning' | 'info'; icon: typeof Ban;
+          title: string; detail: string; action: () => void;
+        }[];
+        if (!alerts.length) return null;
+        return (
+          <Card className="plat-todo">
+            <div className="card-head">
+              <h3>À traiter aujourd’hui</h3>
+              <Badge tone="warning">{alerts.length} alerte{alerts.length > 1 ? 's' : ''}</Badge>
+            </div>
+            <div className="card-body stack gap-8">
+              {alerts.map((alert) => (
+                <button key={alert.key} type="button" className={`plat-todo-row ${alert.tone}`} onClick={alert.action}>
+                  <span className="plat-todo-icon"><alert.icon size={15} /></span>
+                  <span className="grow">
+                    <strong>{alert.title}</strong>
+                    <span className="tiny muted">{alert.detail}</span>
+                  </span>
+                  <ArrowRight size={14} />
+                </button>
+              ))}
+            </div>
+          </Card>
+        );
+      })()}
 
       <div className="grid grid-4">
         <StatCard label="Établissements" value={formatNumber(kpis.tenants)} icon={Building2} foot={`${kpis.actifs} actifs · ${kpis.essais} en essai`} />
@@ -430,9 +711,48 @@ function TenantsTab({ canManage, onChanged }: { canManage: boolean; onChanged: (
           </Select>
           <div className="grow" />
           <Badge tone="neutral">{items.length} établissement{items.length > 1 ? 's' : ''}</Badge>
+          <Button
+            variant="secondary"
+            icon={Download}
+            disabled={!items.length}
+            onClick={() => downloadCsv(
+              datedFilename('etablissements-plateforme'),
+              items,
+              [
+                { header: 'Nom', value: (tenant: PlatformTenant) => tenant.name },
+                { header: 'Pays', value: (tenant: PlatformTenant) => tenant.country },
+                { header: 'Devise', value: (tenant: PlatformTenant) => tenant.currency },
+                { header: 'Statut', value: (tenant: PlatformTenant) => TENANT_STATUS[tenant.status]?.label ?? tenant.status },
+                { header: 'Offre', value: (tenant: PlatformTenant) => tenant.plan ?? '' },
+                { header: 'Utilisateurs', value: (tenant: PlatformTenant) => tenant.users ?? 0 },
+                { header: 'Contact', value: (tenant: PlatformTenant) => tenant.owner?.email ?? tenant.email ?? '' },
+                { header: 'Créé le', value: (tenant: PlatformTenant) => (tenant.createdAt ? String(tenant.createdAt).slice(0, 10) : '') },
+              ],
+            )}
+          >
+            Exporter
+          </Button>
           <Button variant="primary" icon={Plus} disabled={!canManage} onClick={() => setCreating(true)}>
             Nouvel établissement
           </Button>
+        </div>
+        <div className="row gap-6 wrap mt-12">
+          {[
+            { id: '', label: 'Tous' },
+            { id: 'actif', label: 'Actifs' },
+            { id: 'essai', label: 'En essai' },
+            { id: 'expire', label: 'Expirés' },
+            { id: 'suspendu', label: 'Suspendus' },
+          ].map((filter) => (
+            <button
+              key={filter.id || 'all'}
+              type="button"
+              className={`chip-filter${status === filter.id ? ' active' : ''}`}
+              onClick={() => setStatus(filter.id)}
+            >
+              {filter.label}
+            </button>
+          ))}
         </div>
       </Card>
 
