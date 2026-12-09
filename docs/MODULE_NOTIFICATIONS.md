@@ -11,20 +11,35 @@ indisponible, l'opération réussit quand même ; le message reste en file et pe
 
 | Action | Parents / tuteurs | Enseignants | Direction |
 | --- | --- | --- | --- |
-| Élève inscrit / modifié | in-app + e-mail + SMS | — | in-app |
+| Élève inscrit (fiche ou import) | in-app + **e-mail** + SMS | — | in-app |
+| Élève modifié (classe, statut, coordonnées) | in-app + **e-mail** | — | — |
+| Fiche élève retirée | in-app + **e-mail** + SMS | — | — |
 | Paiement, reçu, facture, relance | in-app + e-mail + SMS | — | in-app |
-| Note saisie ou modifiée | in-app + e-mail | — | — |
-| Absence / retard pointé | in-app + e-mail + SMS | — | — |
+| Note saisie, modifiée | in-app + e-mail | — | — |
+| Absence / retard pointé, présence corrigée | in-app + e-mail + SMS | — | — |
+| Pointage carte (arrivée, retard, sortie) | **e-mail** + SMS + in-app | — | — |
+| Carte scolaire émise / réémise | in-app + **e-mail** + SMS | — | — |
+| Badge NFC associé / retiré | in-app + **e-mail** | — | — |
+| Emprunt de bibliothèque, retour, retard | in-app + **e-mail** | — | — |
+| Emploi du temps : séance ajoutée, modifiée, annulée | in-app + **e-mail** (toutes les familles de la classe) | — | — |
+| Cours en ligne publié | in-app + **e-mail** (familles du niveau) | in-app + e-mail + SMS | in-app |
 | Annonce publiée | in-app (+ e-mail si audience parents) | in-app + e-mail | in-app + e-mail |
 | Dossier d'admission reçu | e-mail + SMS de confirmation | — | in-app + e-mail |
 | Admission acceptée / refusée / inscrite | e-mail + SMS | — | — |
 | Fiche enseignant créée | — | e-mail + SMS (matricule) | — |
 | Statut enseignant modifié (congé, départ, retour) | — | e-mail + SMS | — |
-| Cours en ligne publié | — | in-app + e-mail + SMS | in-app |
 
-Deux règles de sobriété :
+Tout passe par un point unique, `notifyStudent()` / `notifyClassParents()` de
+`server/notify.js` → `notifyGuardian()` (`server/platform.js`), qui résout les
+destinataires (compte parent rattaché, compte portant l'e-mail du tuteur, e-mail
+de la fiche élève) et envoie **l'e-mail à chaque adresse connue**, dédoublonnée.
+
+Trois règles de sobriété :
 - **Pas de SMS sur les notes** (non urgent, coût) : in-app + e-mail suffisent.
 - Un statut de présence **déjà enregistré** ne génère pas de seconde notification.
+- Les notifications internes de démonstration (parent générique) sont limitées aux
+  établissements qui n'ont **qu'un seul compte parent** : aucune famille ne reçoit
+  jamais les informations d'une autre.
 
 ## 2. Canaux
 
@@ -70,3 +85,10 @@ Contrôle manuel : `/plateforme` → *Intégrations* affiche le fournisseur e-ma
   admission, déjà ciblés par conception.
 - Chaque notification part vers **une seule école** : le cloisonnement est
   appliqué à la source (`school_id` / `tenant_id`).
+
+## 5. Journal des envois à la famille
+
+La fiche élève de l'espace école contient un onglet **« Famille »** :
+destinataires connus, e-mails réellement transmis (statut, horodatage, erreur
+éventuelle) et notifications reçues dans l'espace parent.
+API : `GET /api/students/:id/family-notifications`.

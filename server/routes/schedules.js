@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import { parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, schoolScope, schoolIdOf } from '../helpers.js';
+import { notifyClassParents } from '../notify.js';
 
 const router = Router();
 
@@ -114,6 +115,14 @@ router.post('/', asyncHandler(async (req, res) => {
     id, data.title, data.classId || null, data.programId || null, data.teacherId || null,
     data.room ?? null, data.day, data.startTime, data.endTime, data.kind, schoolIdOf(req.user), ts, ts,
   );
+  void notifyClassParents({
+    schoolId: schoolIdOf(req.user), classId: data.classId || null, programId: data.programId || null,
+    kind: 'emploi_temps',
+    title: `Emploi du temps : nouvelle séance de ${data.title}`,
+    body: `Une séance « ${data.title} » (${data.kind}) a été ajoutée le ${data.day} de ${data.startTime} à ${data.endTime}`
+      + `${data.room ? ` en salle ${data.room}` : ''}.`,
+    link: '/app/emploi-du-temps',
+  });
   res.status(201).json({ schedule: get(`${SELECT} WHERE s.id = ?`, id) });
 }));
 
@@ -147,7 +156,16 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
   run(`UPDATE schedules SET ${fields.join(', ')} WHERE id = ?`, ...params);
-  res.json({ schedule: get(`${SELECT} WHERE s.id = ?`, req.params.id) });
+  const schedule = get(`${SELECT} WHERE s.id = ?`, req.params.id);
+  void notifyClassParents({
+    schoolId: schoolIdOf(req.user), classId: schedule.classId || null, programId: schedule.programId || null,
+    kind: 'emploi_temps',
+    title: `Emploi du temps modifié : ${schedule.title}`,
+    body: `La séance « ${schedule.title} » est désormais fixée le ${schedule.day} de ${schedule.startTime} à ${schedule.endTime}`
+      + `${schedule.room ? ` en salle ${schedule.room}` : ''}.`,
+    link: '/app/emploi-du-temps',
+  });
+  res.json({ schedule });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
@@ -156,7 +174,17 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   if (!get(`SELECT id FROM schedules s WHERE s.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Séance introuvable.');
   }
+  const removed = get(`${SELECT} WHERE s.id = ?`, req.params.id);
   run('DELETE FROM schedules WHERE id = ?', req.params.id);
+  if (removed) {
+    void notifyClassParents({
+      schoolId: schoolIdOf(req.user), classId: removed.classId || null, programId: removed.programId || null,
+      kind: 'emploi_temps',
+      title: `Emploi du temps : séance annulée (${removed.title})`,
+      body: `La séance « ${removed.title} » prévue le ${removed.day} de ${removed.startTime} à ${removed.endTime} est annulée.`,
+      link: '/app/emploi-du-temps',
+    });
+  }
   res.json({ ok: true });
 }));
 

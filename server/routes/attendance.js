@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import { parseBody, asyncHandler, forbidden, badRequest, notFound, schoolScope, schoolIdOf } from '../helpers.js';
-import { notifyAttendance } from '../notify.js';
+import { notifyAttendance, notifyStudent } from '../notify.js';
 
 const router = Router();
 
@@ -150,8 +150,19 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   if (!fields.length) throw badRequest('Aucune modification fournie.');
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
+  const before = get('SELECT student_id AS studentId, status FROM attendance WHERE id = ?', req.params.id);
   run(`UPDATE attendance SET ${fields.join(', ')} WHERE id = ?`, ...params);
-  res.json({ item: get(`${baseSelect} WHERE a.id = ?`, req.params.id) });
+  const item = get(`${baseSelect} WHERE a.id = ?`, req.params.id);
+  if (data.status !== undefined && before && data.status !== before.status && item) {
+    const labels = { present: 'présent(e)', absent: 'absent(e)', retard: 'en retard', excuse: 'excusé(e)' };
+    void notifyStudent(before.studentId, {
+      kind: 'presence',
+      title: `Présence corrigée : ${labels[data.status] ?? data.status}`,
+      body: `Le pointage du ${item.date} (${item.session ?? 'Journée'}) est désormais : ${labels[data.status] ?? data.status}.`,
+      link: '/app/mes-enfants',
+    });
+  }
+  res.json({ item });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {

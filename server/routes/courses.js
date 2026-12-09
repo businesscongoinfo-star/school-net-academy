@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import { parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, schoolScope, schoolIdOf } from '../helpers.js';
 import { recordAudit } from '../audit.js';
-import { notifyCoursePublished } from '../notify.js';
+import { notifyCoursePublished, notifyClassParents } from '../notify.js';
 
 const router = Router();
 
@@ -110,6 +110,15 @@ router.post('/', asyncHandler(async (req, res) => {
     void notifyCoursePublished({
       course: { title: data.title, subject: data.subject, level: data.level },
       teacher: owner, schoolId: schoolIdOf(req.user), excludeUserId: req.user.id,
+    });
+    // Les familles savent ce qui est mis à disposition de leur enfant.
+    void notifyClassParents({
+      schoolId: schoolIdOf(req.user), level: data.level,
+      kind: 'cours',
+      title: `Nouveau cours en ligne : ${data.title}`,
+      body: `Un cours de ${data.subject} (niveau ${data.level}) vient d'être publié : « ${data.title} ». `
+        + 'Votre enfant peut le consulter dès maintenant depuis son espace.',
+      link: '/app/cours',
     });
   }
   res.status(201).json({ course: get('SELECT * FROM courses WHERE id = ?', id) });
@@ -340,6 +349,14 @@ router.post('/:id/publish', asyncHandler(async (req, res) => {
     void notifyCoursePublished({
       course: { title: course.title, subject: course.subject, level: course.level },
       teacher: owner, schoolId: schoolIdOf(req.user), excludeUserId: req.user.id,
+    });
+    void notifyClassParents({
+      schoolId: schoolIdOf(req.user), level: course.level,
+      kind: 'cours',
+      title: `Nouveau cours en ligne : ${course.title}`,
+      body: `Un cours de ${course.subject} (niveau ${course.level}) vient d'être publié : « ${course.title} ». `
+        + 'Votre enfant peut le consulter dès maintenant depuis son espace.',
+      link: '/app/cours',
     });
   }
   res.json({ course: { id: course.id, status: next } });

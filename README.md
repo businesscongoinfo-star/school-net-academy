@@ -458,6 +458,28 @@ via la même couche `server/db.js`, ou déployer sur un serveur Node avec volume
 - Les secrets ne sont pas exposés : la configuration se fait par variables
   d'environnement (`PORT`, `DATA_DIR`, `DB_FILE`).
 
+## Information des familles
+
+Chaque action de l'école concernant un élève prévient le tuteur **par e-mail**
+(en plus de la notification dans l'espace parent et, quand c'est urgent, du SMS) :
+inscription, modification de fiche ou de classe, changement de statut, note saisie
+ou corrigée, absence / retard / correction de présence, pointage par carte,
+émission de carte scolaire, badge NFC, emprunt et retour de bibliothèque,
+emploi du temps (ajout, modification, annulation), cours en ligne publié,
+paiements, reçus, factures et relances, décisions d'admission.
+
+- Point d'entrée unique : `notifyStudent()` et `notifyClassParents()` dans
+  `server/notify.js` → `notifyGuardian()` (`server/platform.js`).
+- Destinataires résolus automatiquement : compte parent rattaché, compte portant
+  l'e-mail du tuteur, e-mail saisi sur la fiche élève — chaque adresse reçoit un
+  message personnalisé (nom de l'élève, classe, établissement).
+- Aucune famille ne reçoit les informations d'une autre : le repli « compte parent
+  générique » ne s'applique qu'aux établissements n'ayant **qu'un seul** compte parent.
+- Un échec d'envoi ne bloque jamais l'action métier ; le message reste dans
+  `email_outbox` avec son motif et peut être relancé.
+- L'école garde la trace de tout : fiche élève → onglet **Famille**
+  (`GET /api/students/:id/family-notifications`).
+
 ## Site public éditable (CMS)
 
 Toutes les informations affichées sur la page d'accueil publique sont pilotées par la

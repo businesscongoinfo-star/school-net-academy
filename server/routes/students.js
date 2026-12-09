@@ -4,6 +4,7 @@ import { all, get, run, now, uid, db } from '../db.js';
 import { parseBody, asyncHandler, notFound, conflict, parentScope, schoolScope, schoolIdOf, termNow, forbidden, badRequest } from '../helpers.js';
 import { issueCard } from './cards.js';
 import { notifyGuardian } from '../platform.js';
+import { notifyStudent } from '../notify.js';
 import { redactStudent } from '../privacy.js';
 
 const router = Router();
@@ -112,6 +113,86 @@ router.get('/', asyncHandler(async (req, res) => {
   };
 
   res.json({ items: visible, stats, term });
+}));
+
+/**
+ * Journal des informations envoyées à la famille d'un élève : e-mails réellement
+ * transmis au tuteur + notifications reçues dans l'espace parent.
+ */
+router.get('/:id/family-notifications', asyncHandler(async (req, res) => {
+  const school = schoolScope(req.user);
+  const student = get(
+    `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName,
+            s.guardian_email AS guardianEmail, s.guardian_phone AS guardianPhone,
+            s.guardian_user_id AS guardianUserId
+       FROM students s WHERE s.id = ? AND ${school.sql}`,
+    req.params.id, ...school.params,
+  );
+  if (!student) throw notFound('Élève introuvable.');
+
+  const targets = new Set();
+  const add = (value) => {
+    const address = String(value ?? '').trim().toLowerCase();
+    if (address) targets.add(address);
+  };
+  add(student.guardianEmail);
+  if (student.guardianUserId) {
+    const owner = get('SELECT email FROM users WHERE id = ?', student.guardianUserId);
+    add(owner?.email);
+  }
+  const linked = student.guardianEmail
+    ? all("SELECT id, email FROM users WHERE role = 'parent' AND lower(email) = lower(?)", student.guardianEmail)
+    : [];
+  linked.forEach((user) => add(user.email));
+
+  const addresses = [...targets];
+  const emails = addresses.length
+    ? all(
+      `SELECT id, to_email AS recipient, subject, kind, status, error, created_at AS createdAt, sent_at AS sentAt
+         FROM email_outbox WHERE lower(to_email) IN (${addresses.map(() => '?').join(', ')})
+        ORDER BY created_at DESC LIMIT 25`,
+      ...addresses,
+    )
+    : [];
+
+  let userIds = [student.guardianUserId, ...linked.map((user) => user.id)].filter(Boolean);
+  if (!userIds.length) {
+    // Même repli que `notifyGuardian`, limité aux établissements qui n'ont
+    // qu'un seul compte parent (démonstration).
+    const tenantId = get('SELECT COALESCE(school_id, tenant_id) AS tenantId FROM students WHERE id = ?', req.params.id)?.tenantId ?? '';
+    const parents = all(
+      "SELECT id, email FROM users WHERE role = 'parent' AND tenant_id = ? ORDER BY created_at LIMIT 2",
+      tenantId,
+    );
+    if (parents.length === 1) {
+      userIds = [parents[0].id];
+      add(parents[0].email);
+    }
+  }
+  const inApp = userIds.length
+    ? all(
+      `SELECT id, kind, title, body, link, read_at AS readAt, created_at AS createdAt
+         FROM notifications WHERE user_id IN (${userIds.map(() => '?').join(', ')})
+        ORDER BY created_at DESC LIMIT 25`,
+      ...userIds,
+    )
+    : [];
+
+  res.json({
+    guardian: {
+      email: addresses[0] ?? null,
+      emails: addresses,
+      phone: student.guardianPhone ?? null,
+      hasAccount: userIds.length > 0,
+    },
+    emails,
+    notifications: inApp,
+    stats: {
+      envoyes: emails.filter((mail) => mail.status === 'envoye').length,
+      enAttente: emails.filter((mail) => mail.status === 'en_attente').length,
+      echecs: emails.filter((mail) => mail.status === 'echec').length,
+    },
+  });
 }));
 
 router.get('/:id', asyncHandler(async (req, res) => {
@@ -365,7 +446,7 @@ router.post('/import', asyncHandler(async (req, res) => {
 
   if (notify && created.length <= 50) {
     for (const student of created) {
-      notifyGuardian(student.id, {
+      await notifyGuardian(student.id, {
         kind: 'inscription',
         title: `Nouvelle inscription : ${student.firstName} ${student.lastName}`,
         body: `La fiche de ${student.firstName} ${student.lastName} a été importée. Sa carte scolaire est disponible.`,
@@ -383,6 +464,57 @@ router.post('/import', asyncHandler(async (req, res) => {
     students: created.slice(0, 50),
   });
 }));
+
+/**
+ * Compare la fiche avant/après modification et prévient le tuteur par e-mail
+ * de chaque changement qui compte : classe, statut, coordonnées, notes…
+ */
+async function notifyStudentChanges(before, patch, after, req) {
+  const events = [];
+  const className = (classId) => (classId
+    ? get('SELECT name FROM classes WHERE id = ?', classId)?.name ?? 'une autre classe'
+    : 'aucune classe');
+
+  if (patch.classId !== undefined && (before.class_id ?? null) !== (after.class_id ?? null)) {
+    events.push({
+      kind: 'scolarite',
+      title: `${after.first_name} change de classe`,
+      body: `${after.first_name} ${after.last_name} passe de ${className(before.class_id)} à ${className(after.class_id)} `
+        + `à compter de maintenant. Les notes et paiements restent attachés à sa fiche.`,
+      sms: `School Net Academy : ${after.first_name} passe en ${className(after.class_id)}.`,
+    });
+  }
+  if (patch.status !== undefined && (before.status ?? null) !== (after.status ?? null)) {
+    const labels = { actif: 'Inscrit(e)', inactif: 'Suspendu(e)', parti: 'Parti(e)', diplome: 'Diplômé(e)' };
+    events.push({
+      kind: 'scolarite',
+      title: `Statut de ${after.first_name} mis à jour`,
+      body: `Le statut de ${after.first_name} ${after.last_name} est désormais : ${labels[after.status] ?? after.status}.`,
+      sms: `School Net Academy : statut de ${first(after.first_name)} : ${labels[after.status] ?? after.status}.`,
+    });
+  }
+  if (patch.guardianEmail !== undefined && (before.guardian_email ?? '') !== (after.guardian_email ?? '')) {
+    events.push({
+      kind: 'scolarite',
+      title: `Coordonnées du tuteur de ${after.first_name} mises à jour`,
+      body: `L'adresse e-mail de contact pour ${after.first_name} ${after.last_name} a été mise à jour `
+        + `(${after.guardian_email || 'aucune adresse'}). Les informations de scolarité seront envoyées à cette adresse.`,
+    });
+  }
+  if (patch.guardianPhone !== undefined && (before.guardian_phone ?? '') !== (after.guardian_phone ?? '')) {
+    events.push({
+      kind: 'scolarite',
+      title: `Téléphone du tuteur de ${after.first_name} mis à jour`,
+      body: `Le numéro de contact de ${after.first_name} ${after.last_name} est désormais ${after.guardian_phone || 'non renseigné'}.`,
+    });
+  }
+  for (const event of events) {
+    await notifyStudent(after.id, event);
+  }
+  return events.length;
+}
+
+const first = (name = '') => String(name).trim().split(/\s+/)[0] || '';
 
 router.post('/', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
@@ -449,7 +581,9 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
   run(`UPDATE students SET ${fields.join(', ')} WHERE id = ?`, ...params);
-  res.json({ student: get('SELECT * FROM students WHERE id = ?', req.params.id) });
+  const updated = get('SELECT * FROM students WHERE id = ?', req.params.id);
+  notifyStudentChanges(existing, data, updated, req).catch(() => undefined);
+  res.json({ student: updated });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
@@ -480,6 +614,13 @@ router.delete('/:id', asyncHandler(async (req, res) => {
     );
   }
 
+  void notifyStudent(req.params.id, {
+    kind: 'scolarite',
+    title: `Fiche de ${existing.firstName} ${existing.lastName} retirée`,
+    body: `La fiche de ${existing.firstName} ${existing.lastName} a été retirée du registre de l'établissement. `
+      + 'Contactez le secrétariat pour toute question.',
+    sms: `School Net Academy : la fiche de ${existing.firstName} ${existing.lastName} a ete retiree du registre.`,
+  });
   run('DELETE FROM students WHERE id = ?', req.params.id);
   res.json({ ok: true });
 }));

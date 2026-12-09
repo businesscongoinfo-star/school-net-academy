@@ -4,6 +4,7 @@ import { all, get, run, now, uid } from '../db.js';
 import {
   parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, parentScope, schoolScope, schoolIdOf,
 } from '../helpers.js';
+import { notifyStudent } from '../notify.js';
 
 const router = Router();
 
@@ -188,6 +189,13 @@ router.post('/loans', asyncHandler(async (req, res) => {
     id, data.bookId, data.studentId, ts, data.dueAt, schoolIdOf(req.user), ts, ts,
   );
   run('UPDATE books SET copies_available = copies_available - 1, updated_at = ? WHERE id = ?', ts, data.bookId);
+  void notifyStudent(data.studentId, {
+    kind: 'bibliotheque',
+    title: `Emprunt : ${book.title}`,
+    body: `L'ouvrage « ${book.title} »${book.author ? ` de ${book.author}` : ''} a été emprunté à la bibliothèque. `
+      + `Retour prévu le ${String(data.dueAt).slice(0, 10)}.`,
+    link: '/app/bibliotheque',
+  });
   res.status(201).json({ loan: get(`${LOAN_SELECT} WHERE l.id = ?`, id) });
 }));
 
@@ -210,6 +218,24 @@ router.patch('/loans/:id', asyncHandler(async (req, res) => {
       run('UPDATE books SET copies_available = MAX(0, copies_available - 1), updated_at = ? WHERE id = ?', ts, loan.book_id);
     }
     run('UPDATE loans SET status = ?, returned_at = NULL, updated_at = ? WHERE id = ?', data.status, ts, loan.id);
+  }
+  const book = get('SELECT title FROM books WHERE id = ?', loan.book_id);
+  const title = book?.title ?? 'un ouvrage';
+  if (data.status === 'rendu') {
+    void notifyStudent(loan.student_id, {
+      kind: 'bibliotheque',
+      title: 'Ouvrage rendu',
+      body: `L'ouvrage « ${title} » a bien été rendu à la bibliothèque. Merci !`,
+      link: '/app/bibliotheque',
+    });
+  } else if (data.status === 'retard') {
+    void notifyStudent(loan.student_id, {
+      kind: 'bibliotheque',
+      title: `Ouvrage en retard : ${title}`,
+      body: `L'ouvrage « ${title} » n'a pas été rendu à la date prévue. Merci de le rapporter au plus vite.`,
+      sms: `School Net : ouvrage "${title}" en retard de retour.`,
+      link: '/app/bibliotheque',
+    });
   }
   res.json({ loan: get(`${LOAN_SELECT} WHERE l.id = ?`, req.params.id) });
 }));

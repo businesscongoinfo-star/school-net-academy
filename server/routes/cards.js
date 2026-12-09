@@ -4,6 +4,7 @@ import { all, get, run, now } from '../db.js';
 import { parseBody, asyncHandler, forbidden, badRequest, notFound } from '../helpers.js';
 import { redactCard } from '../privacy.js';
 import { schoolScope, schoolIdOf } from '../helpers.js';
+import { notifyStudent } from '../notify.js';
 
 const router = Router();
 
@@ -140,6 +141,12 @@ router.post('/:studentId/issue', asyncHandler(async (req, res) => {
   const code = newCardCode();
   const ts = now();
   run('UPDATE students SET card_code = ?, card_issued_at = ?, updated_at = ? WHERE id = ?', code, ts, ts, req.params.studentId);
+  void notifyStudent(req.params.studentId, {
+    kind: 'carte',
+    title: 'Nouvelle carte scolaire',
+    body: `Une nouvelle carte scolaire (code ${code}) vient d'être émise. L'ancienne carte et son QR code ne sont plus valables.`,
+    sms: `School Net Academy : nouvelle carte scolaire emise (${code}). L'ancienne n'est plus valable.`,
+  });
   res.json({ card: toCard(get(`${baseSelect} WHERE s.id = ?`, req.params.studentId)) });
 }));
 
@@ -159,6 +166,14 @@ router.patch('/:studentId/nfc', asyncHandler(async (req, res) => {
     if (clash) throw badRequest(`Ce badge est déjà associé à ${clash.firstName} ${clash.lastName}.`);
   }
   run('UPDATE students SET nfc_tag = ?, updated_at = ? WHERE id = ?', data.nfcTag, now(), req.params.studentId);
+  void notifyStudent(req.params.studentId, {
+    kind: 'carte',
+    title: data.nfcTag ? 'Badge de cantine / portail associé' : 'Badge dissocié',
+    body: data.nfcTag
+      ? 'Un badge NFC a été associé à la carte scolaire : il permet le pointage à l’entrée, à la sortie et à la cantine.'
+      : 'Le badge NFC a été retiré de la carte scolaire. Le QR code reste utilisable pour le pointage.',
+    link: '/app/cartes',
+  });
   res.json({ card: toCard(get(`${baseSelect} WHERE s.id = ?`, req.params.studentId)) });
 }));
 
@@ -194,6 +209,30 @@ function signPresence(studentId, { status = 'present', source = 'carte', schoolI
   return { item, alreadyMarked: Boolean(existing), previousStatus: existing?.status ?? null };
 }
 
+/**
+ * Mouvement constaté par la carte (arrivée, sortie, cantine, absence) :
+ * le parent reçoit un e-mail immédiat, sauf si le statut était déjà le même.
+ */
+function notifyPassage(studentId, result, status) {
+  if (!result || result.alreadyMarked) return;
+  const labels = {
+    present: 'arrivé(e) à l’établissement',
+    retard: 'arrivé(e) en retard',
+    absent: 'signalé(e) absent(e)',
+    excuse: 'excusé(e) pour la journée',
+  };
+  const label = labels[status] ?? `pointé(e) ${status}`;
+  const heure = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  void notifyStudent(studentId, {
+    kind: 'presence',
+    title: `Pointage : ${label}`,
+    body: `Votre enfant a été ${label} aujourd’hui à ${heure} (pointage par carte). `
+      + 'Retrouvez le détail des présences dans votre espace parent.',
+    sms: `School Net : votre enfant est ${label} a ${heure}.`,
+    link: '/app/presences',
+  });
+}
+
 /** Signature de présence depuis la carte (bouton « Signer la présence »). */
 router.post('/:studentId/sign', asyncHandler(async (req, res) => {
   ensureStaff(req);
@@ -208,6 +247,7 @@ router.post('/:studentId/sign', asyncHandler(async (req, res) => {
   const result = signPresence(card.studentId, {
     status: data.status ?? 'present', source: data.source ?? 'carte', schoolId: schoolIdOf(req.user),
   });
+  notifyPassage(card.studentId, result, data.status ?? 'present');
   res.json({
     card: toCard(get(`${baseSelect} WHERE s.id = ?`, card.studentId)),
     attendance: result.item,
@@ -255,6 +295,7 @@ router.post('/scan', asyncHandler(async (req, res) => {
   const result = signPresence(found.id, {
     status: data.status ?? 'present', source: data.source ?? 'carte', schoolId: schoolIdOf(req.user),
   });
+  notifyPassage(found.id, result, data.status ?? 'present');
   res.json({
     card: toCard(get(`${baseSelect} WHERE s.id = ?`, found.id)),
     attendance: result.item,

@@ -600,7 +600,7 @@ function StudentDrawer({
   onEdit: (student: Student) => void; onDelete: (student: Student) => void;
   onCard: (studentId: string) => void;
 }) {
-  const [tab, setTab] = useState<'apercu' | 'paiements' | 'resultats'>('apercu');
+  const [tab, setTab] = useState<'apercu' | 'paiements' | 'resultats' | 'famille'>('apercu');
   const navigate = useNavigate();
   const { can, isTeacher } = usePermissions();
 
@@ -662,6 +662,7 @@ function StudentDrawer({
                     ? [{ value: 'paiements' as const, label: 'Paiements', count: data?.payments.length }]
                     : []),
                   { value: 'resultats', label: 'Résultats' },
+                  { value: 'famille', label: 'Famille' },
                 ]}
               />
               <Button size="sm" variant="secondary" icon={CreditCard} onClick={() => onCard(studentId!)}>
@@ -812,6 +813,8 @@ function StudentDrawer({
               </>
             )}
 
+            {tab === 'famille' && <FamilyNotifications studentId={studentId!} />}
+
             {tab === 'apercu' && isTeacher && (
               <ScopeNotice>
                 Fiche pédagogique : les coordonnées de la famille, l’état civil détaillé et la scolarité
@@ -838,5 +841,127 @@ function InfoRow({ icon: Icon, label, value }: { icon: typeof Phone; label: stri
       <span className="small muted" style={{ width: 90, flex: 'none' }}>{label}</span>
       <span className="small grow" style={{ overflowWrap: 'anywhere' }}>{value}</span>
     </div>
+  );
+}
+
+/* -------------------- Historique des envois à la famille ------------------- */
+
+type FamilyEmail = {
+  id: string; recipient: string; subject: string; kind: string; status: string;
+  error: string | null; createdAt: string; sentAt: string | null;
+};
+
+type FamilyFeed = {
+  guardian: { email: string | null; emails: string[]; phone: string | null; hasAccount: boolean };
+  emails: FamilyEmail[];
+  notifications: { id: string; kind: string; title: string; body: string | null; createdAt: string; readAt: string | null }[];
+  stats: { envoyes: number; enAttente: number; echecs: number };
+};
+
+const MAIL_TONE: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
+  envoye: { label: 'Envoyé', tone: 'success' },
+  en_attente: { label: 'En attente', tone: 'warning' },
+  echec: { label: 'Échec', tone: 'danger' },
+};
+
+function FamilyNotifications({ studentId }: { studentId: string }) {
+  const { data, isLoading } = useQuery({
+    queryKey: ['student-family', studentId],
+    queryFn: () => get<FamilyFeed>(`/students/${studentId}/family-notifications`),
+    enabled: Boolean(studentId),
+  });
+
+  if (isLoading) {
+    return <Card className="card-pad"><div className="row gap-8 small muted"><Loader2 size={14} className="spin" /> Chargement…</div></Card>;
+  }
+  if (!data) return null;
+
+  return (
+    <>
+      <Card className="card-pad">
+        <div className="row gap-10" style={{ alignItems: 'flex-start' }}>
+          <span className="stat-icon" style={{ flex: 'none' }}><Mail size={16} /></span>
+          <div className="grow">
+            <div className="small strong">Destinataires de la famille</div>
+            <div className="tiny muted mt-4" style={{ overflowWrap: 'anywhere' }}>
+              {data.guardian.emails.length ? data.guardian.emails.join(', ') : 'Aucune adresse e-mail enregistrée'}
+              {data.guardian.phone ? ` · ${data.guardian.phone}` : ''}
+            </div>
+          </div>
+          <Badge tone={data.guardian.hasAccount ? 'success' : 'neutral'} dot>
+            {data.guardian.hasAccount ? 'Compte parent' : 'Sans compte'}
+          </Badge>
+        </div>
+        <div className="row gap-8 mt-16 wrap">
+          <Badge tone="success">{data.stats.envoyes} envoyé(s)</Badge>
+          <Badge tone="warning">{data.stats.enAttente} en attente</Badge>
+          {data.stats.echecs > 0 && <Badge tone="danger">{data.stats.echecs} échec(s)</Badge>}
+        </div>
+        {!data.guardian.emails.length && (
+          <div className="tiny mt-12" style={{ background: 'var(--amber-soft)', color: '#96590a', padding: '8px 10px', borderRadius: 8 }}>
+            Renseignez l’adresse e-mail du tuteur dans la fiche pour que la famille soit prévenue par e-mail.
+          </div>
+        )}
+      </Card>
+
+      <Card>
+        <div className="card-head">
+          <div>
+            <h3>E-mails envoyés au tuteur</h3>
+            <p className="card-sub">Chaque mouvement de l’élève (inscription, présence, note, carte, paiement, bibliothèque…) en génère un.</p>
+          </div>
+        </div>
+        <div className="card-body">
+          {data.emails.length ? (
+            <div className="stack gap-10">
+              {data.emails.map((mail) => {
+                const meta = MAIL_TONE[mail.status] ?? { label: mail.status, tone: 'neutral' as const };
+                return (
+                  <div key={mail.id} className="row gap-10" style={{ alignItems: 'flex-start' }}>
+                    <Badge tone={meta.tone} dot>{meta.label}</Badge>
+                    <div className="grow" style={{ minWidth: 0 }}>
+                      <div className="small strong" style={{ overflowWrap: 'anywhere' }}>{mail.subject}</div>
+                      <div className="tiny muted" style={{ overflowWrap: 'anywhere' }}>
+                        {mail.recipient} · {relativeTime(mail.sentAt ?? mail.createdAt)}
+                        {mail.error ? ` · ${mail.error.slice(0, 80)}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <EmptyState icon={Mail} title="Aucun e-mail envoyé" description="Les prochains événements de l’élève apparaîtront ici." />
+          )}
+        </div>
+      </Card>
+
+      <Card>
+        <div className="card-head">
+          <div>
+            <h3>Notifications de l’espace parent</h3>
+            <p className="card-sub">Les mêmes informations, dans l’application.</p>
+          </div>
+        </div>
+        <div className="card-body">
+          {data.notifications.length ? (
+            <div className="stack gap-10">
+              {data.notifications.map((item) => (
+                <div key={item.id} className="row gap-10" style={{ alignItems: 'flex-start' }}>
+                  <span className="stat-icon" style={{ flex: 'none' }}><Mail size={15} /></span>
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div className="small strong">{item.title}</div>
+                    <div className="tiny muted" style={{ overflowWrap: 'anywhere' }}>{item.body}</div>
+                  </div>
+                  <span className="tiny muted nowrap">{relativeTime(item.createdAt)}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="tiny muted">Aucune notification in-app pour cette famille.</div>
+          )}
+        </div>
+      </Card>
+    </>
   );
 }
