@@ -143,16 +143,20 @@ export function App() {
       <Route path="/conditions" element={page(<Terms />)} />
       <Route path="/confidentialite" element={page(<Privacy />)} />
       <Route path="/verifier/:code" element={page(<VerifyCard />)} />
+      {/* La super administration a sa propre coquille : pas de double menu. */}
       <Route
         path="/plateforme"
+        element={<PlatformGate>{page(<Platform />)}</PlatformGate>}
+      />
+      <Route
+        path="/plateforme/parametres"
         element={(
           <PlatformGate>
             <AppShell />
           </PlatformGate>
         )}
       >
-        <Route index element={page(<Platform />)} />
-        <Route path="parametres" element={page(<Settings />)} />
+        <Route index element={page(<Settings />)} />
       </Route>
 
       <Route
