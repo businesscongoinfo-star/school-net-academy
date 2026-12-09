@@ -6,7 +6,7 @@ import {
 } from '../helpers.js';
 import { recordAudit } from '../audit.js';
 import { settingsOf, studentDebt } from '../finance.js';
-import { notifyGrade } from '../notify.js';
+import { notifyGrade, notifyStudent } from '../notify.js';
 
 const router = Router();
 
@@ -204,6 +204,16 @@ router.patch('/:id', asyncHandler(async (req, res) => {
       motif: data.comment ?? null,
     },
   });
+  if (Number(existing.score) !== Number(updated.score) || existing.subject !== updated.subject
+    || existing.term !== updated.term) {
+    void notifyStudent(updated.student_id, {
+      kind: 'note',
+      title: `Note modifiée en ${updated.subject}`,
+      body: `La note de ${updated.subject} (${updated.term}) est désormais de ${updated.score}/20`
+        + `${Number(existing.score) !== Number(updated.score) ? ` (auparavant ${existing.score}/20)` : ''}.`,
+      link: '/app/mes-enfants',
+    });
+  }
   res.json({ grade: updated });
 }));
 

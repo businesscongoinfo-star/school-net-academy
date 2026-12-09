@@ -92,6 +92,22 @@ async function login(role) {
 const isoDate = (offsetDays = 0) =>
   new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10);
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Attend qu'une information apparaisse dans le journal famille (envois asynchrones). */
+async function waitForFamily(client, studentId, predicate, attempts = 25) {
+  let last = null;
+  for (let index = 0; index < attempts; index += 1) {
+    const res = await client.get(`/api/students/${studentId}/family-notifications`);
+    if (res.status === 200) {
+      last = res.json;
+      if (!predicate || predicate(last)) return last;
+    }
+    await sleep(200);
+  }
+  return last;
+}
+
 let superClient = null;
 let signupClient = null;
 let signupTenantId = null;
@@ -1942,6 +1958,107 @@ async function main() {
     const me = await superClient.get('/api/auth/me');
     expect(me.status === 200, 'session courante perdue après révocation');
     return `${journal.items.length} connexion(s) journalisée(s)`;
+  });
+
+  // ─── Familles prévenues par e-mail ───────────────────────────────────────
+  const familyEmail = `famille.audit.${Date.now()}@ecole-test.cd`;
+  let familyStudent = null;
+
+  await check('Familles prévenues par e-mail', 'Inscription d’un élève → e-mail au tuteur', async () => {
+    const json = await admin.ok('POST', '/api/students', {
+      firstName: 'Famille', lastName: 'Audit', gender: 'F', classId,
+      guardianName: 'Tuteur Audit', guardianEmail: familyEmail, guardianPhone: '+242 06 111 22 33',
+    }, 201);
+    familyStudent = json.student ?? json.item ?? json;
+    expect(familyStudent?.id, 'élève non créé');
+    const feed = await waitForFamily(admin, familyStudent.id,
+      (data) => (data.emails ?? []).some((mail) => /inscription/i.test(mail.subject)));
+    expect(feed, 'journal famille indisponible');
+    expect(feed.emails.some((mail) => mail.subject.toLowerCase().includes('inscription')), 'aucun e-mail d’inscription');
+    expect(String(feed.emails[0].recipient).toLowerCase() === familyEmail.toLowerCase(), `destinataire ${feed.emails[0].recipient}`);
+    return `destinataire ${feed.guardian.email}`;
+  });
+
+  let familyGradeId = null;
+  await check('Familles prévenues par e-mail', 'Note saisie → e-mail au tuteur', async () => {
+    const json = await admin.ok('POST', '/api/grades', {
+      studentId: familyStudent.id, subject: 'Mathématiques', term: 'Trimestre 1', score: 15, coefficient: 1,
+    }, 201);
+    familyGradeId = json.grade?.id ?? null;
+    const feed = await waitForFamily(admin, familyStudent.id,
+      (data) => (data.emails ?? []).some((mail) => /note/i.test(mail.subject)));
+    expect(feed.emails.some((mail) => /note/i.test(mail.subject)), 'aucun e-mail de note');
+    return 'note → famille';
+  });
+
+  let familyAttendanceId = null;
+  await check('Familles prévenues par e-mail', 'Absence pointée → e-mail au tuteur', async () => {
+    const json = await admin.ok('POST', '/api/attendance/mark', {
+      studentId: familyStudent.id, date: isoDate(), session: 'Après-midi', status: 'absent',
+    });
+    familyAttendanceId = json.item?.id ?? null;
+    const feed = await waitForFamily(admin, familyStudent.id,
+      (data) => (data.emails ?? []).some((mail) => /présence|absence/i.test(mail.subject)));
+    expect(feed.emails.some((mail) => /présence|absence/i.test(mail.subject)), 'aucun e-mail d’absence');
+    return 'absence → famille';
+  });
+
+  await check('Familles prévenues par e-mail', 'Carte réémise puis scannée → e-mail au tuteur', async () => {
+    const issued = await admin.ok('POST', `/api/cards/${familyStudent.id}/issue`);
+    const code = issued.card?.cardCode ?? issued.card?.code;
+    expect(code, 'code de carte absent');
+    const scan = await admin.ok('POST', '/api/cards/scan', { code, status: 'present', source: 'qr' });
+    expect(scan.attendance?.id, 'pointage non enregistré');
+    const feed = await waitForFamily(admin, familyStudent.id,
+      (data) => (data.emails ?? []).filter((mail) => /carte|pointage/i.test(mail.subject)).length >= 2);
+    const matches = feed.emails.filter((mail) => /carte|pointage/i.test(mail.subject));
+    expect(matches.length >= 2, `e-mails carte/pointage : ${matches.length}`);
+    return `${matches.length} e-mails (émission + passage)`;
+  });
+
+  await check('Familles prévenues par e-mail', 'Prêt de bibliothèque → e-mail au tuteur', async () => {
+    const created = await admin.ok('POST', '/api/library/books', {
+      title: 'Livre audit familles', author: 'Auteur Audit', category: 'Sciences', copiesTotal: 1, shelf: 'B-02',
+    }, 201);
+    const bookId = (created.book ?? created.item ?? created).id;
+    const loan = await admin.ok('POST', '/api/library/loans', {
+      bookId, studentId: familyStudent.id, dueAt: isoDate(10),
+    }, 201);
+    const loanId = (loan.loan ?? loan.item ?? loan).id;
+    const feed = await waitForFamily(admin, familyStudent.id,
+      (data) => (data.emails ?? []).some((mail) => /emprunt/i.test(mail.subject)));
+    expect(feed.emails.some((mail) => /emprunt/i.test(mail.subject)), 'aucun e-mail d’emprunt');
+    await admin.ok('PATCH', `/api/library/loans/${loanId}`, { status: 'rendu' });
+    await admin.del(`/api/library/loans/${loanId}`);
+    await admin.del(`/api/library/books/${bookId}`);
+    return 'emprunt + retour → famille';
+  });
+
+  await check('Familles prévenues par e-mail', 'Changement de classe → e-mail au tuteur', async () => {
+    const other = classes.find((item) => item.id !== classId) ?? null;
+    if (!other) return 'une seule classe : test ignoré';
+    await admin.ok('PATCH', `/api/students/${familyStudent.id}`, { classId: other.id });
+    const feed = await waitForFamily(admin, familyStudent.id,
+      (data) => (data.emails ?? []).some((mail) => /change de classe/i.test(mail.subject)));
+    expect(feed.emails.some((mail) => /change de classe/i.test(mail.subject)), 'aucun e-mail de changement de classe');
+    return `${other.name}`;
+  });
+
+  await check('Familles prévenues par e-mail', 'Journal famille consultable par l’école', async () => {
+    const feed = await waitForFamily(admin, familyStudent.id);
+    expect(feed.guardian.emails.includes(familyEmail), 'adresse du tuteur absente');
+    expect(feed.emails.length >= 5, `e-mails: ${feed.emails.length}`);
+    expect(feed.notifications.length >= 5, `notifications: ${feed.notifications.length}`);
+    expect(feed.stats.envoyes + feed.stats.enAttente > 0, 'aucun envoi comptabilisé');
+    return `${feed.emails.length} e-mails · ${feed.notifications.length} notifications`;
+  });
+
+  await check('Familles prévenues par e-mail', 'Nettoyage des données de test', async () => {
+    if (familyGradeId) await admin.del(`/api/grades/${familyGradeId}`);
+    if (familyAttendanceId) await admin.del(`/api/attendance/${familyAttendanceId}`);
+    const removed = await admin.del(`/api/students/${familyStudent.id}`);
+    expect([200, 204, 409].includes(removed.status), `statut ${removed.status}`);
+    return 'élève de test retiré';
   });
 
   // ─── Restitution ─────────────────────────────────────────────────────────

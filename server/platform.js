@@ -243,56 +243,98 @@ export async function sendSms({ tenantId = null, to, body }) {
   }
 }
 
-/** Prévient les tuteurs d'un élève : notification in-app + SMS. */
-export async function notifyGuardian(studentId, { kind, title, body, sms, link = '/app/mes-enfants' }) {
+/**
+ * Prévient les tuteurs d'un élève — notification dans l'application, SMS et
+ * **e-mail aux adresses connues** (fiche élève et compte parent rattaché).
+ *
+ * Toute action de l'école concernant un élève passe par ici : c'est le point
+ * unique qui garantit qu'un parent est prévenu par e-mail, même s'il n'a pas
+ * encore de compte sur la plateforme.
+ */
+export async function notifyGuardian(studentId, { kind, title, body, sms, link = '/app/mes-enfants', email = true }) {
   const student = get(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.guardian_phone AS guardianPhone,
             s.guardian_email AS guardianEmail, s.guardian_name AS guardianName,
-            s.guardian_user_id AS guardianUserId,
+            s.guardian_user_id AS guardianUserId, s.matricule AS matricule, s.class_id AS classId,
             COALESCE(s.school_id, s.tenant_id) AS tenantId,
-            t.name AS tenantName, t.currency AS currency
-       FROM students s LEFT JOIN tenants t ON t.id = COALESCE(s.school_id, s.tenant_id)
+            t.name AS tenantName, t.currency AS currency,
+            c.name AS className
+       FROM students s
+       LEFT JOIN tenants t ON t.id = COALESCE(s.school_id, s.tenant_id)
+       LEFT JOIN classes c ON c.id = s.class_id
       WHERE s.id = ?`,
     studentId,
   );
   if (!student) return;
-  // Repli : un parent de la MÊME école uniquement. Auparavant, le premier
-  // compte parent de la base était utilisé, ce qui envoyait un avis de
-  // scolarité à une famille d'un autre établissement.
-  let guardianUserId = student.guardianUserId;
-  if (!guardianUserId) {
-    const parent = get(
-      `SELECT id FROM users WHERE role = 'parent' AND tenant_id = ?
-        ORDER BY created_at LIMIT 1`,
+
+  // Destinataires : le compte parent rattaché, le compte portant l'e-mail du
+  // tuteur, puis (repli) le premier compte parent de la MÊME école.
+  const userIds = new Set();
+  const emails = new Map(); // clé = adresse en minuscules
+  const addEmail = (value, name = null) => {
+    const address = String(value ?? '').trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) return;
+    const key = address.toLowerCase();
+    if (!emails.has(key)) emails.set(key, { address, name });
+  };
+
+  if (student.guardianUserId) {
+    userIds.add(student.guardianUserId);
+    const owner = get('SELECT id, email, name FROM users WHERE id = ?', student.guardianUserId);
+    if (owner) addEmail(owner.email, owner.name);
+  }
+  if (student.guardianEmail) {
+    addEmail(student.guardianEmail, student.guardianName);
+    const linked = all(
+      "SELECT id, email, name FROM users WHERE role = 'parent' AND lower(email) = lower(?)",
+      student.guardianEmail,
+    );
+    linked.forEach((user) => { userIds.add(user.id); addEmail(user.email, user.name); });
+  }
+  let recipientIds = [...userIds];
+  if (!recipientIds.length) {
+    // Repli utilisé uniquement quand l'établissement n'a qu'UN compte parent
+    // (démonstration) : on n'envoie jamais les informations d'une famille à
+    // une autre famille du même établissement.
+    const parents = all(
+      "SELECT id, email, name FROM users WHERE role = 'parent' AND tenant_id = ? ORDER BY created_at LIMIT 2",
       student.tenantId ?? '',
     );
-    guardianUserId = parent?.id ?? null;
+    if (parents.length === 1) {
+      recipientIds = [parents[0].id];
+      addEmail(parents[0].email, parents[0].name);
+    }
   }
-  if (guardianUserId) {
-    notify({ userId: guardianUserId, tenantId: student.tenantId ?? null, kind, title, body, link });
-  }
+
+  recipientIds.forEach((userId) => {
+    try {
+      notify({ userId, tenantId: student.tenantId ?? null, kind, title, body, link });
+    } catch { /* la boîte in-app ne doit jamais bloquer l'action métier */ }
+  });
+
   if (student.guardianPhone && sms) {
-    await sendSms({ tenantId: student.tenantId ?? null, to: student.guardianPhone, body: sms });
+    await sendSms({ tenantId: student.tenantId ?? null, to: student.guardianPhone, body: sms }).catch(() => null);
   }
-  // E-mail réel au tuteur (dès qu'un fournisseur est configuré).
-  if (student.guardianEmail) {
-    await sendMail({
-      to: student.guardianEmail,
+
+  // E-mail : canal garanti de l'information des familles.
+  if (email) {
+    await Promise.all([...emails.values()].slice(0, 3).map((entry) => sendMail({
+      to: entry.address,
       kind,
       subject: title,
       html: renderEmail({
         title,
         preheader: body ?? title,
-        intro: `Bonjour ${student.guardianName || 'cher parent'},`,
+        intro: `Bonjour ${entry.name || student.guardianName || 'cher parent'},`,
         blocks: [
           { text: body ?? title },
-          { text: `Élève : <strong>${student.firstName} ${student.lastName}</strong>` },
+          { text: `Élève : <strong>${student.firstName} ${student.lastName}</strong>${student.className ? ` — ${student.className}` : ''}` },
           student.tenantName ? { text: `Établissement : ${student.tenantName}` } : { text: '' },
         ].filter((block) => block.text),
         cta: { label: 'Ouvrir mon espace parent', url: `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/connexion` },
         footnote: 'Vous recevez cet e-mail en tant que tuteur enregistré auprès de l’établissement.',
       }),
-    }).catch(() => null);
+    }).catch(() => null)));
   }
   return student;
 }

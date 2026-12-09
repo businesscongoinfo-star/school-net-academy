@@ -164,6 +164,55 @@ export async function notifyAnnouncement({ announcement, schoolId, excludeUserId
   return recipients.length;
 }
 
+/**
+ * Point d'entrée unique pour « l'école fait quelque chose pour un élève » :
+ * le tuteur est prévenu in-app, par SMS (si fourni) et surtout **par e-mail**.
+ *
+ * @param {object} options studentId, kind, title, body, sms, link, email
+ */
+export async function notifyStudent(studentId, {
+  kind, title, body = '', sms = '', link = '/app/mes-enfants', email = true,
+}) {
+  if (!studentId) return null;
+  return notifyGuardian(studentId, { kind, title, body: body || title, sms, link, email }).catch(() => null);
+}
+
+/**
+ * Prévient les familles d'une classe (ou d'un niveau) : emploi du temps,
+ * cours publié, sortie, réunion… Chaque élève déclenche son propre e-mail,
+ * avec le nom de l'élève dans le message.
+ */
+export async function notifyClassParents({
+  schoolId, classId = null, programId = null, level = null,
+  kind, title, body = '', link = '/app/mes-enfants', sms = '', limit = 400,
+}) {
+  const filters = [];
+  const params = [];
+  if (classId) { filters.push('s.class_id = ?'); params.push(classId); }
+  if (programId) { filters.push('s.program_id = ?'); params.push(programId); }
+  if (level) { filters.push('c.level = ?'); params.push(level); }
+  if (schoolId) { filters.push("COALESCE(s.school_id, s.tenant_id) = ?"); params.push(schoolId); }
+  if (!filters.length) return 0;
+  const rows = all(
+    `SELECT s.id FROM students s LEFT JOIN classes c ON c.id = s.class_id
+      WHERE ${filters.join(' AND ')}
+        AND (s.status IS NULL OR s.status NOT IN ('parti', 'archive'))
+      LIMIT ?`,
+    ...params, limit,
+  );
+  // Par paquets de 8 : un envoi Resend par famille, sans saturer le fournisseur
+  // ni dépasser le temps d'exécution de la fonction.
+  let sent = 0;
+  for (let index = 0; index < rows.length; index += 8) {
+    const batch = rows.slice(index, index + 8);
+    const results = await Promise.all(batch.map((row) => notifyStudent(row.id, {
+      kind, title, body, link, sms,
+    })));
+    sent += results.filter(Boolean).length;
+  }
+  return sent;
+}
+
 /** Note saisie ou modifiée → tuteur prévenu (in-app + e-mail ; pas de SMS : non urgent). */
 export async function notifyGrade({ studentId, subject, score, term, schoolId }) {
   if (!studentId) return null;
