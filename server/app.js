@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { migrate, isEmpty, isDirty, onWrite } from './db.js';
 import { restore, flush, scheduleSync, persistenceStatus, persistenceMode } from './persist.js';
 import { supabaseStatus, syncAuthUser } from './supabase.js';
-import { mailerStatus } from './mailer.js';
+import { mailerStatus, senderDiagnostics, explainMailError } from './mailer.js';
 import { seed, resetDatabase, needsRepair } from './seed.js';
 import { requireAuth, verifyPassword, createSession, hashPassword, userFromRequest } from './auth.js';
 import { recentActivity } from './helpers.js';
@@ -276,8 +276,10 @@ try {
   pruneMetrics(30);
 } catch { /* environnement sans minuteur */ }
 
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
   const persistence = persistenceStatus();
+  const mail = mailerStatus();
+  const sender = await senderDiagnostics().catch(() => null);
   res.json({
     ok: true,
     service: 'school-net-academy',
@@ -285,7 +287,22 @@ app.get('/api/health', (req, res) => {
     persistence: persistence.mode,
     snapshot: { version: persistence.version, lastSyncAt: persistence.lastSyncAt, error: persistence.lastError },
     supabase: supabaseStatus().configured,
-    email: mailerStatus().configured ? mailerStatus().provider : 'non configuré',
+    email: mail.configured ? mail.provider : 'non configuré',
+    // Diagnostic d'envoi : un `curl /api/health` suffit à comprendre pourquoi
+    // un e-mail n'arrive pas (domaine inexistant, fournisseur qui refuse…).
+    mail: {
+      configured: mail.configured,
+      provider: mail.provider,
+      from: mail.from,
+      senderDomainExists: sender?.exists ?? null,
+      pending: mail.counts.pending,
+      failed: mail.counts.failed,
+      sent: mail.counts.sent,
+      lastSentAt: mail.lastSentAt,
+      lastErrorAt: mail.lastError?.at ?? null,
+      lastError: mail.lastError?.message ?? null,
+      advice: explainMailError(mail.lastError?.message ?? ''),
+    },
     boot: bootInfo(),
   });
 });

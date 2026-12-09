@@ -154,7 +154,6 @@ router.post('/forgot', asyncHandler(async (req, res) => {
   if (supabaseAuthEnabled) {
     const recovery = await requestPasswordRecovery(email, `${origin}/reinitialiser`);
     results.supabase = recovery.sent;
-    results.sent = results.sent || recovery.sent;
   }
 
   const mail = await sendMail({
@@ -163,8 +162,15 @@ router.post('/forgot', asyncHandler(async (req, res) => {
     ...resetEmail({ name: user.name, link: localLink, minutes: 30 }),
   });
   results.mail = mail.status === 'envoye';
-  results.sent = results.sent || results.mail;
-  await logEvent('password_recovery', { email, ...results });
+  // Seul notre propre fournisseur prouve qu'un message est parti : Supabase
+  // répond « ok » dès qu'il accepte la demande, même quand son service
+  // d'e-mail intégré ne peut pas écrire au destinataire. On ne promet donc
+  // « envoyé » que sur une remise confirmée par Resend/SMTP.
+  results.sent = results.mail;
+  const deliveryIssue = results.mail
+    ? null
+    : (mail.status === 'en_attente' ? 'mail-indisponible' : 'mail-refuse');
+  await logEvent('password_recovery', { email, ...results, deliveryIssue });
 
   // Lien de secours uniquement hors production (développement local / démo).
   const allowLink = process.env.NODE_ENV !== 'production' || process.env.ALLOW_RESET_LINK === '1';
@@ -172,6 +178,7 @@ router.post('/forgot', asyncHandler(async (req, res) => {
     ...generic,
     delivered: results.sent,
     channels: results,
+    deliveryIssue,
     ...(allowLink ? { resetPath: `/reinitialiser?token=${token}`, expiresAt: expires } : {}),
   });
 }));

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, KeyRound, Mail, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, KeyRound, Mail, ShieldCheck } from 'lucide-react';
 import { ApiError, post } from '../lib/api';
 import { Logo } from '../components/logo';
 import { Button, Field, Input } from '../components/ui';
@@ -40,7 +40,11 @@ function AuthFrame({ title, subtitle, children }: { title: string; subtitle: str
 export function ForgotPassword() {
   const [email, setEmail] = useState('');
   const [pending, setPending] = useState(false);
-  const [sent, setSent] = useState<{ message: string; resetPath?: string; delivered?: boolean } | null>(null);
+  const [sent, setSent] = useState<{
+    message: string; resetPath?: string; delivered?: boolean;
+    deliveryIssue?: 'mail-indisponible' | 'mail-refuse' | null;
+    channels?: { mail: boolean; supabase: boolean };
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function submit(event: React.FormEvent) {
@@ -48,7 +52,11 @@ export function ForgotPassword() {
     setError(null);
     setPending(true);
     try {
-      const data = await post<{ message: string; resetPath?: string; delivered?: boolean }>('/auth/forgot', { email: email.trim() });
+      const data = await post<{
+        message: string; resetPath?: string; delivered?: boolean;
+        deliveryIssue?: 'mail-indisponible' | 'mail-refuse' | null;
+        channels?: { mail: boolean; supabase: boolean };
+      }>('/auth/forgot', { email: email.trim() });
       setSent(data);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Demande impossible. Réessayez.');
@@ -61,17 +69,34 @@ export function ForgotPassword() {
     <AuthFrame title="Mot de passe oublié" subtitle="Indiquez l'adresse e-mail de votre compte : nous vous envoyons un lien de réinitialisation.">
       {sent ? (
         <div className="stack gap-14">
-          <div className="callout success">
-            <CheckCircle2 size={17} />
-            <div>
-              <strong>{sent.message}</strong>
-              <p className="small">
-                {sent.delivered
-                  ? 'Vérifiez votre boîte de réception (et les indésirables) : le lien expire dans 30 minutes.'
-                  : "Aucun service d'e-mail n'est actif pour le moment. Écrivez-nous à businesscongo.inf@gmail.com : nous rétablissons votre accès sous 24 h."}
-              </p>
+          {sent.delivered ? (
+            <div className="callout success">
+              <CheckCircle2 size={17} />
+              <div>
+                <strong>E-mail envoyé</strong>
+                <p className="small">
+                  Vérifiez votre boîte de réception et les indésirables : le lien expire dans 30 minutes.
+                  S'il n'arrive pas, écrivez-nous à <a href="mailto:businesscongo.inf@gmail.com">businesscongo.inf@gmail.com</a>.
+                </p>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="callout warning">
+              <AlertTriangle size={17} />
+              <div>
+                <strong>Le message n'a pas pu être expédié</strong>
+                <p className="small">
+                  {sent.deliveryIssue === 'mail-refuse'
+                    ? "Le service d'e-mail a refusé l'envoi (expéditeur ou domaine non vérifié)."
+                    : "Aucun service d'e-mail n'est actif sur cette installation."}
+                  {' '}Votre demande est enregistrée : écrivez à{' '}
+                  <a href="mailto:businesscongo.inf@gmail.com">businesscongo.inf@gmail.com</a> et nous rétablissons
+                  votre accès. La direction de votre établissement peut aussi réinitialiser votre mot de passe
+                  depuis Paramètres → Équipe.
+                </p>
+              </div>
+            </div>
+          )}
           {sent.resetPath && (
             <Link className="btn btn-primary btn-block" to={sent.resetPath}>
               <KeyRound size={15} /> Ouvrir le lien de réinitialisation
