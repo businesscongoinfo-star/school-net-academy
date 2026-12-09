@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity, History, Layers,
   Building2, CalendarClock, CreditCard, Crown, DollarSign, Headphones, Mail, Megaphone,
   MessageSquare, Pencil, Plus, RefreshCw, Send, ShieldCheck, Target, Trash2, TrendingUp,
   UserPlus, Users, Wallet, Wifi, XCircle, Copy, Check, MailCheck, AlertTriangle, LogIn,
   Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign, Globe2,
-  Search, X, Menu, ChevronRight, CalendarDays, Download,
+  Search, X, Menu, ChevronRight, CalendarDays, Download, LogOut, Settings2, ExternalLink,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../lib/auth';
@@ -16,6 +16,7 @@ import {
   TableSkeleton, Textarea,
 } from '../components/ui';
 import { Modal } from '../components/overlays';
+import { NotificationsBell } from '../components/notifications-bell';
 import { useToast } from '../components/toast';
 import { ModulesTab } from './platform/ModulesTab';
 import { HealthTab } from './platform/HealthTab';
@@ -23,7 +24,7 @@ import { SupportTab } from './platform/SupportTab';
 import { AuditTab } from './platform/AuditTab';
 import { ContentTab } from './platform/ContentTab';
 import { COUNTRIES, formatCurrency } from '../lib/countries';
-import { formatDate, formatDateTime, formatNumber, relativeTime } from '../lib/format';
+import { formatDate, formatDateTime, formatNumber, initials as initialsOf, relativeTime } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
 import type {
   NewsletterCampaign, NewsletterSubscriber, PlatformOverview, PlatformStaff, PlatformTenant,
@@ -165,7 +166,8 @@ const TAB_META: Record<TabId, {
 };
 
 export function Platform() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -316,22 +318,50 @@ export function Platform() {
             {probe?.checkedAt ? `Vérifié ${relativeTime(probe.checkedAt)}` : 'Supervision réservée aux rôles techniques'}
           </div>
         </div>
-        <Badge tone="neutral">{PLATFORM_ROLE_LABEL[role]}</Badge>
       </div>
     </>
   );
 
+  const userBlock = (
+    <div className="plat-user">
+      <span className="plat-user-avatar">{initialsOf(user?.name)}</span>
+      <div className="grow">
+        <strong>{user?.name ?? 'Super administrateur'}</strong>
+        <span>{PLATFORM_ROLE_LABEL[role]}</span>
+      </div>
+      {user?.tenant && (
+        <Link className="plat-icon-btn" to="/app" title="Revenir à l’espace école" aria-label="Espace école">
+          <ExternalLink size={15} />
+        </Link>
+      )}
+      <Link className="plat-icon-btn" to="/plateforme/parametres" title="Mes paramètres" aria-label="Paramètres">
+        <Settings2 size={15} />
+      </Link>
+      <button
+        type="button"
+        className="plat-icon-btn"
+        title="Se déconnecter"
+        aria-label="Se déconnecter"
+        onClick={() => { void logout(); }}
+      >
+        <LogOut size={15} />
+      </button>
+    </div>
+  );
+
   return (
-    <div className="plat-shell">
+    <div className="plat-page">
+      <div className="plat-shell">
       <aside className="plat-side" aria-label="Navigation de la super administration">
         <div className="plat-side-head">
           <span className="plat-side-logo"><Crown size={18} /></span>
           <div>
-            <strong>Super administration</strong>
-            <span>{allowed.length} espaces sur {TABS.length} · {PLATFORM_ROLE_LABEL[role]}</span>
+            <strong>School Net Academy</strong>
+            <span>Super administration</span>
           </div>
         </div>
         {nav}
+        {userBlock}
       </aside>
 
       {menuOpen && (
@@ -349,6 +379,7 @@ export function Platform() {
               </button>
             </div>
             {nav}
+            {userBlock}
           </div>
         </div>
       )}
@@ -359,15 +390,12 @@ export function Platform() {
             <Menu size={16} />
           </button>
           <div className="plat-topbar-title">
-            <div className="plat-crumb">
-              {groupLabel}
-              <ChevronRight size={12} />
-              <span>{meta.label}</span>
-            </div>
+            <div className="plat-eyebrow">{groupLabel}</div>
             <h1>{meta.title}</h1>
             <p>{meta.subtitle}</p>
           </div>
           <div className="plat-topbar-actions">
+            <NotificationsBell />
             <div className="plat-today">
               <CalendarDays size={14} />
               <span>{new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
@@ -398,21 +426,6 @@ export function Platform() {
           </div>
         )}
 
-        <div className="plat-tabs plat-tabs-mobile" role="tablist" aria-label="Sections (mobile)">
-          {TABS.filter((entry) => allowed.includes(entry.id)).map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === entry.id}
-              className={`tab-btn${activeTab === entry.id ? ' active' : ''}`}
-              onClick={() => go(entry.id)}
-            >
-              <entry.icon size={15} /> {entry.label}
-            </button>
-          ))}
-        </div>
-
         {activeTab === 'overview' && (
           <OverviewTab
             data={overview.data}
@@ -438,7 +451,8 @@ export function Platform() {
         {activeTab === 'sms' && <SmsTab canManage={['owner', 'manager'].includes(role)} />}
         {activeTab === 'integrations' && <IntegrationsTab />}
         {activeTab === 'content' && <ContentTab canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
-      </main>
+        </main>
+      </div>
     </div>
   );
 }
