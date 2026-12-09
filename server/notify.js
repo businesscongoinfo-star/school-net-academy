@@ -1,0 +1,228 @@
+/**
+ * Centre de notifications de School Net Academy.
+ *
+ * Une seule règle : **toute action importante prévient les bonnes personnes**,
+ * par les trois canaux disponibles — notification dans l'application, e-mail
+ * (Resend/SMTP) et SMS (fournisseur configuré).
+ *
+ * - `notifyStaff`   : direction + enseignants d'une école (in-app, e-mail optionnel)
+ * - `notifyTeacher` : fiche enseignant (personne qui n'a pas forcément de compte)
+ * - `notifyGuardian`: parents d'un élève (délégué à `notifyGuardian` de platform.js)
+ * - `notifyAnnouncement` : diffusion d'une annonce selon son audience
+ * - `emailTo`       : e-mail unitaire au gabarit de la plateforme
+ *
+ * Tous les envois sont « best-effort » : une panne du fournisseur ne doit jamais
+ * faire échouer l'action métier (paiement, note, inscription…).
+ */
+import { all, get } from './db.js';
+import { notify, notifyGuardian, sendSms } from './platform.js';
+import { renderEmail, sendMail } from './mailer.js';
+import { mailReady } from './settings.js';
+
+const APP_URL = (process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/+$/, '');
+const appLink = (path = '/app') => `${APP_URL}${path}`;
+const firstNameOf = (name = '') => String(name).trim().split(/\s+/)[0] || '';
+
+/** Comptes internes d'une école (direction et/ou enseignants). */
+export function staffOf(schoolId, roles = ['admin', 'teacher']) {
+  if (!schoolId || !roles.length) return [];
+  const placeholders = roles.map(() => '?').join(', ');
+  return all(
+    `SELECT id, name, email, role FROM users
+      WHERE tenant_id = ? AND role IN (${placeholders}) AND email IS NOT NULL`,
+    schoolId, ...roles,
+  );
+}
+
+/** Nom de l'établissement (pour les messages). */
+function schoolName(schoolId) {
+  return get('SELECT name FROM tenants WHERE id = ?', schoolId)?.name ?? 'votre établissement';
+}
+
+/** E-mail unitaire au gabarit de la plateforme. */
+export async function emailTo({
+  to, name = '', title, body = '', ctaPath = null, ctaLabel = 'Ouvrir mon espace',
+  footnote = null, kind = 'transactionnel', blocks = [],
+}) {
+  if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(to))) return null;
+  const content = [
+    ...blocks,
+    ...(body ? [{ text: body }] : []),
+  ];
+  return sendMail({
+    to,
+    kind,
+    subject: title,
+    html: renderEmail({
+      title,
+      preheader: body || title,
+      intro: name ? `Bonjour ${firstNameOf(name)},` : '',
+      blocks: content,
+      cta: ctaPath ? { label: ctaLabel, url: appLink(ctaPath) } : null,
+      footnote: footnote ?? 'Message automatique de School Net Academy.',
+    }),
+  }).catch(() => null);
+}
+
+/**
+ * Notifie les comptes internes d'une école.
+ * @param {object} options schoolId, title, body, kind, link, roles, excludeUserId, email, ctaLabel
+ */
+export async function notifyStaff({
+  schoolId, title, body = '', kind = 'info', link = '/app', roles = ['admin', 'teacher'],
+  excludeUserId = null, email = true, ctaLabel = 'Ouvrir mon espace',
+}) {
+  const recipients = staffOf(schoolId, roles).filter((user) => user.id !== excludeUserId);
+  recipients.forEach((user) => {
+    try {
+      notify({ userId: user.id, tenantId: schoolId, kind, title, body, link });
+    } catch { /* notification non bloquante */ }
+  });
+  if (email && mailReady()) {
+    await Promise.all(recipients.map((user) => emailTo({
+      to: user.email, name: user.name, title, body, kind,
+      ctaPath: link, ctaLabel, footnote: `${schoolName(schoolId)} · notification automatique.`,
+    })));
+  }
+  return recipients.length;
+}
+
+/**
+ * Notifie une personne de la fiche enseignant (e-mail + SMS), même sans compte.
+ * @param {object} teacher objet issu de la table `teachers` (snake_case accepté)
+ */
+export async function notifyTeacher(teacher, { title, body, sms = '', kind = 'enseignant', ctaPath = '/app/enseignants' }) {
+  if (!teacher) return null;
+  const email = teacher.email;
+  const phone = teacher.phone ?? teacher.guardian_phone ?? null;
+  const name = teacher.first_name
+    ? `${teacher.first_name} ${teacher.last_name ?? ''}`.trim()
+    : teacher.name ?? '';
+  const tasks = [];
+  if (email) {
+    tasks.push(emailTo({
+      to: email, name, title, body, kind, ctaPath, ctaLabel: 'Ouvrir School Net Academy',
+      footnote: 'Vous recevez ce message car votre fiche enseignant est enregistrée dans School Net Academy.',
+    }));
+  }
+  if (sms && phone) {
+    tasks.push(sendSms({ tenantId: teacher.school_id ?? null, to: phone, body: sms }).catch(() => null));
+  }
+  await Promise.all(tasks);
+  return { email, phone };
+}
+
+/** E-mail + SMS au tuteur d'un dossier d'admission (pas encore élève). */
+export async function notifyApplicant(admission, { title, body, sms = '', kind = 'admission' }) {
+  if (!admission) return null;
+  const tasks = [];
+  if (admission.guardian_email) {
+    tasks.push(emailTo({
+      to: admission.guardian_email, name: admission.guardian_name ?? '', title, body, kind,
+      ctaPath: '/inscription', ctaLabel: 'Suivre mon dossier',
+      footnote: `Dossier ${admission.reference ?? ''} · ${schoolName(admission.school_id ?? null)}.`,
+    }));
+  }
+  if (sms && admission.guardian_phone) {
+    tasks.push(sendSms({
+      tenantId: admission.school_id ?? null, to: admission.guardian_phone, body: sms,
+    }).catch(() => null));
+  }
+  await Promise.all(tasks);
+  return admission.reference ?? null;
+}
+
+/** Diffusion d'une annonce selon son audience. */
+export async function notifyAnnouncement({ announcement, schoolId, excludeUserId = null }) {
+  if (!announcement) return 0;
+  const audience = announcement.audience ?? 'tous';
+  const roles = audience === 'parents' ? ['parent']
+    : audience === 'enseignants' ? ['teacher']
+      : audience === 'eleves' ? ['student']
+        : ['admin', 'teacher', 'parent', 'student'];
+  const recipients = staffOf(schoolId, roles).filter((user) => user.id !== excludeUserId);
+  recipients.forEach((user) => {
+    try {
+      notify({
+        userId: user.id, tenantId: schoolId, kind: 'annonce',
+        title: announcement.title, body: announcement.body, link: '/app/annonces',
+      });
+    } catch { /* non bloquant */ }
+  });
+  // Les enseignants reçoivent aussi l'e-mail : ils doivent pouvoir s'organiser.
+  if (mailReady()) {
+    await Promise.all(recipients
+      .filter((user) => user.role === 'teacher' || user.role === 'admin')
+      .map((user) => emailTo({
+        to: user.email, name: user.name, kind: 'annonce',
+        title: `Annonce : ${announcement.title}`,
+        body: announcement.body,
+        ctaPath: '/app/annonces', ctaLabel: 'Lire l’annonce',
+        footnote: `${schoolName(schoolId)} · annonce publiée sur School Net Academy.`,
+      })));
+  }
+  return recipients.length;
+}
+
+/** Note saisie ou modifiée → tuteur prévenu (in-app + e-mail ; pas de SMS : non urgent). */
+export async function notifyGrade({ studentId, subject, score, term, schoolId }) {
+  if (!studentId) return null;
+  return notifyGuardian(studentId, {
+    kind: 'note',
+    title: `Nouvelle note en ${subject}`,
+    body: `Une note de ${score}/20 a été enregistrée en ${subject} (${term}).`,
+    link: '/app/mes-enfants',
+  }).catch(() => null);
+}
+
+/** Absence / retard pointé → tuteur prévenu. */
+export async function notifyAttendance({ studentId, status, date, session, schoolId }) {
+  if (!studentId) return null;
+  const label = status === 'absent' ? 'absent(e)' : status === 'retard' ? 'en retard' : status;
+  return notifyGuardian(studentId, {
+    kind: 'presence',
+    title: `Présence : ${label}`,
+    body: `Votre enfant a été noté ${label} le ${date} (${session}).`,
+    sms: `School Net : votre enfant est ${label} le ${date} (${session}).`,
+    link: '/app/mes-enfants',
+  }).catch(() => null);
+}
+
+/** Cours publié → enseignant responsable prévenu. */
+export async function notifyCoursePublished({ course, teacher, schoolId, excludeUserId = null }) {
+  if (!course) return 0;
+  const body = `Le cours « ${course.title} » (${course.subject}, ${course.level}) est désormais visible des apprenants.`;
+  await notifyStaff({
+    schoolId, roles: ['admin'], title: 'Cours publié', body,
+    kind: 'cours', link: '/app/cours', excludeUserId, email: false,
+  });
+  if (teacher) {
+    await notifyTeacher(teacher, {
+      title: `Cours publié : ${course.title}`,
+      body,
+      sms: `School Net : le cours "${course.title}" est publie.`,
+      kind: 'cours',
+    });
+    const account = teacher.email
+      ? get("SELECT id FROM users WHERE lower(email) = lower(?) AND role IN ('teacher','admin')", teacher.email)
+      : null;
+    if (account) {
+      try {
+        notify({
+          userId: account.id, tenantId: schoolId, kind: 'cours', title: `Cours publié : ${course.title}`,
+          body, link: '/app/cours',
+        });
+      } catch { /* non bloquant */ }
+    }
+  }
+  const recipients = staffOf(schoolId, ['teacher']).filter((user) => user.id !== excludeUserId);
+  recipients.forEach((user) => {
+    try {
+      notify({
+        userId: user.id, tenantId: schoolId, kind: 'cours',
+        title: `Nouveau cours publié : ${course.title}`, body, link: '/app/cours',
+      });
+    } catch { /* non bloquant */ }
+  });
+  return recipients.length;
+}

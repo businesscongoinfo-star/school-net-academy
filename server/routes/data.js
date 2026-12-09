@@ -1,0 +1,123 @@
+import { Router } from 'express';
+import { all, get } from '../db.js';
+import { asyncHandler, forbidden, schoolScope } from '../helpers.js';
+
+/**
+ * Portabilité des données : export CSV des élèves et sauvegarde complète JSON.
+ * Un établissement doit pouvoir récupérer ses données à tout moment.
+ */
+const router = Router();
+
+const TABLES = [
+  ['tenants', 'Établissements'],
+  ['users', 'Utilisateurs'],
+  ['teachers', 'Enseignants'],
+  ['classes', 'Classes'],
+  ['students', 'Élèves'],
+  ['admissions', 'Inscriptions'],
+  ['payments', 'Paiements'],
+  ['grades', 'Notes'],
+  ['attendance', 'Présences'],
+  ['courses', 'Cours'],
+  ['announcements', 'Annonces'],
+  ['faculties', 'Facultés'],
+  ['programs', 'Filières'],
+  ['course_units', "Unités d'enseignement"],
+  ['schedules', 'Emploi du temps'],
+  ['books', 'Ouvrages'],
+  ['loans', 'Emprunts'],
+  ['notifications', 'Notifications'],
+  ['sms_outbox', 'SMS sortants'],
+  ['newsletter_subscribers', 'Abonnés newsletter'],
+];
+
+/** Échappement CSV compatible Excel : séparateur « ; », BOM UTF-8. */
+const cell = (value) => {
+  if (value === null || value === undefined) return '';
+  const text = String(value).replace(/"/g, '""');
+  return /[;"\n\r]/.test(text) ? `"${text}"` : text;
+};
+
+router.get('/students.csv', asyncHandler(async (req, res) => {
+  const rows = all(
+    `SELECT s.matricule, s.last_name AS lastName, s.first_name AS firstName, s.gender,
+            s.birth_date AS birthDate, COALESCE(c.name, p.name, '') AS classe,
+            s.guardian_name AS guardianName, s.guardian_phone AS guardianPhone,
+            s.guardian_email AS guardianEmail, s.address, s.status, s.student_type AS studentType,
+            s.enrolled_at AS enrolledAt,
+            COALESCE((SELECT SUM(pay.amount) FROM payments pay
+                       WHERE pay.student_id = s.id AND pay.status = 'paye'), 0) AS paidTotal,
+            COALESCE((SELECT ROUND(SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0), 2)
+                        FROM grades g WHERE g.student_id = s.id), NULL) AS average
+       FROM students s
+       LEFT JOIN classes c ON c.id = s.class_id
+       LEFT JOIN programs p ON p.id = s.program_id
+      WHERE ${schoolScope(req.user).sql}
+      ORDER BY s.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE`,
+    ...schoolScope(req.user).params,
+  );
+
+  const header = ['Matricule', 'Nom', 'Prénom', 'Sexe', 'Naissance', 'Classe', 'Tuteur',
+    'Téléphone', 'E-mail', 'Adresse', 'Statut', 'Type', 'Inscrit le', 'Payé (FCFA)', 'Moyenne'];
+  const lines = [header.join(';')];
+  for (const row of rows) {
+    lines.push([
+      row.matricule, row.lastName, row.firstName, row.gender, row.birthDate, row.classe,
+      row.guardianName, row.guardianPhone, row.guardianEmail, row.address, row.status,
+      row.studentType, row.enrolledAt, row.paidTotal, row.average,
+    ].map(cell).join(';'));
+  }
+
+  const filename = `eleves-${new Date().toISOString().slice(0, 10)}.csv`;
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(`\uFEFF${lines.join('\r\n')}`);
+}));
+
+router.get('/backup.json', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden();
+  // La sauvegarde est strictement limitée à l'établissement de l'utilisateur :
+  // aucune ligne d'une autre école ne doit sortir du périmètre.
+  const school = schoolScope(req.user);
+  const TABLES_SCOPED = new Set([
+    'students', 'classes', 'payments', 'grades', 'attendance', 'courses', 'announcements',
+    'faculties', 'programs', 'course_units', 'schedules', 'books', 'loans', 'teachers', 'admissions',
+  ]);
+  const tables = {};
+  for (const [table, label] of TABLES) {
+    try {
+      if (TABLES_SCOPED.has(table)) {
+        tables[table] = {
+          label,
+          rows: all(`SELECT t0.* FROM ${table} t0 WHERE ${schoolScope(req.user, 't0').sql}`,
+            ...schoolScope(req.user, 't0').params),
+        };
+      } else if (table === 'users') {
+        tables[table] = { label, rows: all('SELECT * FROM users WHERE tenant_id = ?', req.user.tenantId ?? '') };
+      } else {
+        tables[table] = { label, rows: [] };
+      }
+    } catch {
+      tables[table] = { label, rows: [] };
+    }
+  }
+  const setting = (key) => {
+    try {
+      return get('SELECT value FROM app_settings WHERE key = ?', key)?.value ?? null;
+    } catch {
+      return null;
+    }
+  };
+  res.setHeader('Content-Disposition',
+    `attachment; filename="sauvegarde-school-net-${new Date().toISOString().slice(0, 10)}.json"`);
+  res.json({
+    application: 'School Net Academy',
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    tenant: setting('tenant_name') ?? null,
+    counts: Object.fromEntries(Object.entries(tables).map(([key, value]) => [key, value.rows.length])),
+    tables,
+  });
+}));
+
+export default router;

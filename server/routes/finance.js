@@ -1,0 +1,975 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { all, get, run, now, uid } from '../db.js';
+import {
+  parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, schoolScope, schoolIdOf,
+  parentScope,
+} from '../helpers.js';
+import { recordAudit } from '../audit.js';
+import { notifyGuardian, sendSms } from '../platform.js';
+import { requireModule } from '../modules.js';
+import { toMinor, fromMinor, formatMinor, applyDiscount, splitEvenly, decimalsOf } from '../money.js';
+import {
+  settingsOf, saveSettings, planItemsOf, planTotals, createInvoice, registerPayment,
+  invoiceById, invoicePublic, invoiceItems, dunningCandidates, cashbookOf, addDaysIso,
+  nextReceiptNumber, stageForDate, DUNNING_STAGES,
+} from '../finance.js';
+import {
+  providersPublic, providerPublic, requestPayment, storeIntent, intentById, intentReference,
+} from '../momo.js';
+
+/**
+ * Module 2 — paiements avancés.
+ *
+ * Tout est cloisonné par école (`schoolScope`) et protégé par le drapeau de
+ * module `paiements` (voir modules.js). Chaque action sensible est journalisée.
+ */
+const router = Router();
+router.use(requireModule('paiements'));
+
+const METHOD_LABELS = ['Espèces', 'Mobile Money', 'Virement bancaire', 'Chèque', 'Carte bancaire'];
+
+const schoolOf = (req) => req.schoolId ?? req.user.schoolId ?? schoolIdOf(req.user);
+const today = () => new Date().toISOString().slice(0, 10);
+
+function requireAdmin(req) {
+  if (req.user.role !== 'admin') throw forbidden();
+}
+
+/* ============================== PARAMÈTRES =============================== */
+
+router.get('/settings', asyncHandler(async (req, res) => {
+  const schoolId = schoolOf(req);
+  res.json({ settings: settingsOf(schoolId), providers: providersPublic() });
+}));
+
+router.put('/settings', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const data = parseBody(z.object({
+    currency: z.string().min(3).max(3).optional(),
+    dunningEnabled: z.boolean().optional(),
+    blockReportsOnDebt: z.boolean().optional(),
+    debtThresholdMinor: z.coerce.number().int().min(0).max(1_000_000_000).optional(),
+    installmentDefault: z.coerce.number().int().min(1).max(24).optional(),
+  }), req.body);
+  const schoolId = schoolOf(req);
+  const before = settingsOf(schoolId);
+  const after = saveSettings(schoolId, data);
+  recordAudit({
+    req, action: 'finance.parametres', entity: 'finance_settings', entityId: schoolId,
+    before, after,
+  });
+  res.json({ settings: after });
+}));
+
+/* ============================ PLANS DE FRAIS ============================ */
+
+const planSchema = z.object({
+  name: z.string().min(3, 'Nom du plan requis.').max(120),
+  year: z.string().min(4, 'Année scolaire requise.').max(20),
+  level: z.string().max(40).nullable().optional(),
+  classId: z.string().nullable().optional(),
+  installments: z.coerce.number().int().min(1).max(24).default(3),
+  firstDueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date attendue au format AAAA-MM-JJ.').optional(),
+  total: z.coerce.number().min(0).max(1_000_000_000).optional(),
+  status: z.enum(['actif', 'archive']).default('actif'),
+  notes: z.string().max(600).nullable().optional(),
+  items: z.array(z.object({
+    label: z.string().min(2).max(80),
+    amount: z.coerce.number().min(0).max(1_000_000_000),
+    dueOffsetDays: z.coerce.number().int().min(0).max(720).default(0),
+  })).max(20).optional(),
+});
+
+function planPublic(row, currency) {
+  const items = planItemsOf(row.id);
+  const totalMinor = Number(row.total_minor) || 0;
+  return {
+    id: row.id,
+    name: row.name,
+    year: row.year,
+    level: row.level,
+    classId: row.class_id,
+    className: row.class_name ?? null,
+    currency: row.currency,
+    totalMinor,
+    total: fromMinor(totalMinor, row.currency || currency),
+    installments: Number(row.installments) || 1,
+    firstDueDate: row.first_due_date,
+    status: row.status,
+    notes: row.notes,
+    createdAt: row.created_at,
+    items: items.map((item) => ({
+      id: item.id,
+      label: item.label,
+      amountMinor: Number(item.amount_minor) || 0,
+      amount: fromMinor(item.amount_minor, row.currency || currency),
+      dueOffsetDays: Number(item.due_offset_days) || 0,
+    })),
+    invoiceCount: Number(row.invoice_count) || 0,
+  };
+}
+
+const PLAN_SELECT = `SELECT p.*, c.name AS class_name,
+    (SELECT COUNT(*) FROM invoices i WHERE i.plan_id = p.id) AS invoice_count
+  FROM fee_plans p LEFT JOIN classes c ON c.id = p.class_id`;
+
+router.get('/fee-plans', asyncHandler(async (req, res) => {
+  const schoolId = schoolOf(req);
+  const { year = '', level = '', status = '' } = req.query;
+  const filters = ['p.school_id = ?'];
+  const params = [schoolId];
+  if (year) { filters.push('p.year = ?'); params.push(year); }
+  if (level) { filters.push('p.level = ?'); params.push(level); }
+  if (status) { filters.push('p.status = ?'); params.push(status); }
+
+  const rows = all(`${PLAN_SELECT} WHERE ${filters.join(' AND ')} ORDER BY p.year DESC, p.name`, ...params);
+  const currency = settingsOf(schoolId).currency;
+  const items = rows.map((row) => planPublic(row, currency));
+  res.json({
+    items,
+    currency,
+    stats: {
+      total: items.length,
+      actifs: items.filter((plan) => plan.status === 'actif').length,
+      montantTotalMinor: items.reduce((sum, plan) => sum + plan.totalMinor, 0),
+      factures: items.reduce((sum, plan) => sum + plan.invoiceCount, 0),
+    },
+    years: [...new Set(items.map((plan) => plan.year))],
+    levels: [...new Set(items.map((plan) => plan.level).filter(Boolean))],
+  });
+}));
+
+router.post('/fee-plans', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const data = parseBody(planSchema, req.body);
+  const schoolId = schoolOf(req);
+  const currency = settingsOf(schoolId).currency;
+  if (data.classId && !get(`SELECT id FROM classes c WHERE c.id = ? AND ${schoolScope(req.user, 'c').sql}`,
+    data.classId, ...schoolScope(req.user, 'c').params)) {
+    throw badRequest('Classe introuvable.');
+  }
+
+  const lines = (data.items ?? []).map((item) => ({
+    label: item.label, amountMinor: toMinor(item.amount, currency), dueOffsetDays: item.dueOffsetDays,
+  }));
+  const totalMinor = lines.length
+    ? lines.reduce((sum, item) => sum + item.amountMinor, 0)
+    : toMinor(data.total ?? 0, currency);
+  if (totalMinor <= 0) throw badRequest('Indiquez au moins une ligne ou un montant total.');
+
+  const id = uid('fee');
+  const ts = now();
+  run(
+    `INSERT INTO fee_plans (id, school_id, name, year, level, class_id, currency, total_minor,
+       installments, first_due_date, status, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, schoolId, data.name, data.year, data.level ?? null, data.classId ?? null, currency,
+    totalMinor, data.installments, data.firstDueDate ?? today(), data.status, data.notes ?? null, ts, ts,
+  );
+  lines.forEach((line, index) => {
+    run(
+      `INSERT INTO fee_plan_items (id, plan_id, label, amount_minor, due_offset_days, position)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      uid('fei'), id, line.label, line.amountMinor, line.dueOffsetDays, index,
+    );
+  });
+
+  recordAudit({
+    req, action: 'frais.plan_cree', entity: 'fee_plan', entityId: id,
+    after: { nom: data.name, annee: data.year, niveau: data.level, totalMinor },
+  });
+  res.status(201).json({ plan: planPublic(get(`${PLAN_SELECT} WHERE p.id = ?`, id), currency) });
+}));
+
+router.patch('/fee-plans/:id', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const schoolId = schoolOf(req);
+  const plan = get('SELECT * FROM fee_plans WHERE id = ? AND school_id = ?', req.params.id, schoolId);
+  if (!plan) throw notFound('Plan de frais introuvable.');
+  const data = parseBody(planSchema.partial(), req.body);
+  const currency = plan.currency || settingsOf(schoolId).currency;
+
+  const fields = [];
+  const params = [];
+  const map = { name: 'name', year: 'year', level: 'level', classId: 'class_id', installments: 'installments', firstDueDate: 'first_due_date', status: 'status', notes: 'notes' };
+  for (const [key, column] of Object.entries(map)) {
+    if (data[key] !== undefined) { fields.push(`${column} = ?`); params.push(data[key] ?? null); }
+  }
+  if (data.items) {
+    const lines = data.items.map((item) => ({ ...item, amountMinor: toMinor(item.amount, currency) }));
+    run('DELETE FROM fee_plan_items WHERE plan_id = ?', plan.id);
+    lines.forEach((line, index) => {
+      run(
+        `INSERT INTO fee_plan_items (id, plan_id, label, amount_minor, due_offset_days, position)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        uid('fei'), plan.id, line.label, line.amountMinor, line.dueOffsetDays, index,
+      );
+    });
+    fields.push('total_minor = ?');
+    params.push(lines.reduce((sum, item) => sum + item.amountMinor, 0));
+  } else if (data.total !== undefined) {
+    fields.push('total_minor = ?');
+    params.push(toMinor(data.total, currency));
+  }
+  if (!fields.length) throw badRequest('Aucune modification fournie.');
+  fields.push('updated_at = ?');
+  params.push(now(), plan.id);
+  run(`UPDATE fee_plans SET ${fields.join(', ')} WHERE id = ?`, ...params);
+
+  recordAudit({
+    req, action: 'frais.plan_modifie', entity: 'fee_plan', entityId: plan.id,
+    before: { nom: plan.name, totalMinor: plan.total_minor, statut: plan.status },
+    after: { nom: data.name ?? plan.name, totalMinor: data.total !== undefined ? toMinor(data.total, currency) : plan.total_minor },
+  });
+  res.json({ plan: planPublic(get(`${PLAN_SELECT} WHERE p.id = ?`, plan.id), currency) });
+}));
+
+router.delete('/fee-plans/:id', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const schoolId = schoolOf(req);
+  const plan = get('SELECT * FROM fee_plans WHERE id = ? AND school_id = ?', req.params.id, schoolId);
+  if (!plan) throw notFound('Plan de frais introuvable.');
+  const used = get('SELECT COUNT(*) AS c FROM invoices WHERE plan_id = ?', plan.id)?.c ?? 0;
+  if (used > 0) throw conflict(`Ce plan est utilisé par ${used} facture(s). Archivez-le plutôt que de le supprimer.`);
+  run('DELETE FROM fee_plan_items WHERE plan_id = ?', plan.id);
+  run('DELETE FROM fee_plans WHERE id = ?', plan.id);
+  recordAudit({ req, action: 'frais.plan_supprime', entity: 'fee_plan', entityId: plan.id, before: { nom: plan.name } });
+  res.json({ ok: true });
+}));
+
+/* ================================ REMISES =============================== */
+
+const discountSchema = z.object({
+  name: z.string().min(2, 'Nom de la remise requis.').max(100),
+  kind: z.enum(['pourcentage', 'montant']).default('pourcentage'),
+  value: z.coerce.number().min(0).max(1_000_000_000),
+  scholarship: z.boolean().default(false),
+  reason: z.string().max(300).nullable().optional(),
+  status: z.enum(['actif', 'archive']).default('actif'),
+});
+
+const discountPublic = (row) => ({
+  id: row.id,
+  name: row.name,
+  kind: row.kind,
+  value: Number(row.value) || 0,
+  /** Pour un pourcentage : 12,5 % ; pour un montant : entier en unités mineures. */
+  percent: row.kind === 'pourcentage' ? (Number(row.value) || 0) / 100 : null,
+  scholarship: Number(row.scholarship) === 1,
+  reason: row.reason,
+  status: row.status,
+  usage: Number(row.usage) || 0,
+  createdAt: row.created_at,
+});
+
+router.get('/discounts', asyncHandler(async (req, res) => {
+  const schoolId = schoolOf(req);
+  const rows = all(
+    `SELECT d.*, (SELECT COUNT(*) FROM invoices i WHERE i.discount_id = d.id) AS usage
+       FROM discounts d WHERE d.school_id = ? ORDER BY d.scholarship DESC, d.name`,
+    schoolId,
+  );
+  const items = rows.map(discountPublic);
+  res.json({
+    items,
+    stats: {
+      total: items.length,
+      bourses: items.filter((item) => item.scholarship).length,
+      actives: items.filter((item) => item.status === 'actif').length,
+    },
+  });
+}));
+
+router.post('/discounts', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const data = parseBody(discountSchema, req.body);
+  if (data.kind === 'pourcentage' && data.value > 10000) throw badRequest('Un pourcentage ne peut pas dépasser 100 %.');
+  const schoolId = schoolOf(req);
+  const id = uid('dsc');
+  const ts = now();
+  run(
+    `INSERT INTO discounts (id, school_id, name, kind, value, scholarship, reason, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, schoolId, data.name, data.kind, Math.round(data.value), data.scholarship ? 1 : 0,
+    data.reason ?? null, data.status, ts, ts,
+  );
+  recordAudit({
+    req, action: 'frais.remise_creee', entity: 'discount', entityId: id,
+    after: { nom: data.name, type: data.kind, valeur: data.value, bourse: data.scholarship },
+  });
+  res.status(201).json({ discount: discountPublic(get('SELECT * FROM discounts WHERE id = ?', id)) });
+}));
+
+router.patch('/discounts/:id', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const schoolId = schoolOf(req);
+  const row = get('SELECT * FROM discounts WHERE id = ? AND school_id = ?', req.params.id, schoolId);
+  if (!row) throw notFound('Remise introuvable.');
+  const data = parseBody(discountSchema.partial(), req.body);
+  const fields = [];
+  const params = [];
+  const map = { name: 'name', kind: 'kind', value: 'value', scholarship: 'scholarship', reason: 'reason', status: 'status' };
+  for (const [key, column] of Object.entries(map)) {
+    if (data[key] !== undefined) {
+      fields.push(`${column} = ?`);
+      params.push(key === 'scholarship' ? (data.scholarship ? 1 : 0) : data[key] ?? null);
+    }
+  }
+  if (!fields.length) throw badRequest('Aucune modification fournie.');
+  fields.push('updated_at = ?');
+  params.push(now(), row.id);
+  run(`UPDATE discounts SET ${fields.join(', ')} WHERE id = ?`, ...params);
+  recordAudit({
+    req, action: 'frais.remise_modifiee', entity: 'discount', entityId: row.id,
+    before: { nom: row.name, valeur: row.value }, after: data,
+  });
+  res.json({ discount: discountPublic(get('SELECT * FROM discounts WHERE id = ?', row.id)) });
+}));
+
+/* ========================= FACTURES & ÉCHÉANCIERS ======================== */
+
+router.get('/invoices', asyncHandler(async (req, res) => {
+  const schoolId = schoolOf(req);
+  const { search = '', status = '', studentId = '', year = '', overdue = '' } = req.query;
+  const filters = ['i.school_id = ?'];
+  const params = [schoolId];
+  if (req.user.role === 'parent') {
+    const guard = parentScope(req.user, 's');
+    filters.push(guard.sql);
+    params.push(...guard.params);
+  }
+  if (search) {
+    filters.push('(i.reference LIKE ? OR s.first_name LIKE ? OR s.last_name LIKE ? OR s.matricule LIKE ?)');
+    const q = `%${search}%`;
+    params.push(q, q, q, q);
+  }
+  if (status) { filters.push('i.status = ?'); params.push(status); }
+  if (studentId) { filters.push('i.student_id = ?'); params.push(studentId); }
+  if (year) { filters.push('i.year = ?'); params.push(year); }
+  if (overdue === '1') {
+    filters.push("i.net_minor > i.paid_minor AND i.due_date < ? AND i.status <> 'annulee'");
+    params.push(today());
+  }
+
+  const rows = all(
+    `SELECT i.*, s.first_name || ' ' || s.last_name AS student_name, s.matricule, c.name AS class_name,
+            p.name AS plan_name, d.name AS discount_name
+       FROM invoices i
+       JOIN students s ON s.id = i.student_id
+       LEFT JOIN classes c ON c.id = s.class_id
+       LEFT JOIN fee_plans p ON p.id = i.plan_id
+       LEFT JOIN discounts d ON d.id = i.discount_id
+      WHERE ${filters.join(' AND ')}
+      ORDER BY i.created_at DESC LIMIT 500`,
+    ...params,
+  );
+  const items = rows.map((row) => invoicePublic(row));
+  const currency = settingsOf(schoolId).currency;
+  const netMinor = items.reduce((sum, item) => sum + item.netMinor, 0);
+  const paidMinor = items.reduce((sum, item) => sum + item.paidMinor, 0);
+  res.json({
+    items,
+    currency,
+    stats: {
+      total: items.length,
+      netMinor,
+      paidMinor,
+      balanceMinor: netMinor - paidMinor,
+      net: fromMinor(netMinor, currency),
+      paid: fromMinor(paidMinor, currency),
+      balance: fromMinor(netMinor - paidMinor, currency),
+      payees: items.filter((item) => item.status === 'payee').length,
+      partielles: items.filter((item) => item.status === 'partielle').length,
+      enRetard: items.filter((item) => item.balanceMinor > 0 && item.dueDate && item.dueDate < today()).length,
+      tauxRecouvrement: netMinor > 0 ? Math.round((paidMinor / netMinor) * 1000) / 10 : 0,
+    },
+  });
+}));
+
+router.get('/invoices/:id', asyncHandler(async (req, res) => {
+  const schoolId = schoolOf(req);
+  const row = get(
+    `SELECT i.*, s.first_name || ' ' || s.last_name AS student_name, s.matricule, c.name AS class_name,
+            p.name AS plan_name, d.name AS discount_name
+       FROM invoices i
+       JOIN students s ON s.id = i.student_id
+       LEFT JOIN classes c ON c.id = s.class_id
+       LEFT JOIN fee_plans p ON p.id = i.plan_id
+       LEFT JOIN discounts d ON d.id = i.discount_id
+      WHERE i.id = ? AND i.school_id = ?`,
+    req.params.id, schoolId,
+  );
+  if (!row) throw notFound('Facture introuvable.');
+  if (req.user.role === 'parent') {
+    const guard = get(`SELECT s.id FROM students s WHERE s.id = ? AND ${parentScope(req.user).sql}`,
+      row.student_id, ...parentScope(req.user).params);
+    if (!guard) throw notFound('Facture introuvable.');
+  }
+  const payments = all(
+    `SELECT p.id, p.reference, p.receipt_number, p.amount, p.amount_minor, p.method, p.paid_at, p.created_at
+       FROM payments p WHERE p.invoice_id = ? ORDER BY p.created_at`,
+    row.id,
+  );
+  res.json({
+    invoice: invoicePublic(row),
+    items: invoiceItems(row.id),
+    payments: payments.map((payment) => ({
+      id: payment.id,
+      reference: payment.receipt_number || payment.reference,
+      amountMinor: Number(payment.amount_minor) || toMinor(payment.amount, row.currency),
+      amount: fromMinor(Number(payment.amount_minor) || toMinor(payment.amount, row.currency), row.currency),
+      method: payment.method,
+      paidAt: payment.paid_at,
+      createdAt: payment.created_at,
+    })),
+  });
+}));
+
+const assignmentSchema = z.object({
+  studentId: z.string().min(1, 'Élève requis.'),
+  planId: z.string().min(1, 'Plan de frais requis.'),
+  discountId: z.string().nullable().optional(),
+  firstDueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  installments: z.coerce.number().int().min(1).max(24).optional(),
+  notes: z.string().max(600).nullable().optional(),
+});
+
+router.post('/invoices', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const data = parseBody(assignmentSchema, req.body);
+  const schoolId = schoolOf(req);
+  const scope = schoolScope(req.user);
+
+  const student = get(`SELECT id, first_name, last_name FROM students s WHERE s.id = ? AND ${scope.sql}`,
+    data.studentId, ...scope.params);
+  if (!student) throw badRequest('Élève introuvable.');
+
+  const plan = get('SELECT * FROM fee_plans WHERE id = ? AND school_id = ?', data.planId, schoolId);
+  if (!plan) throw badRequest('Plan de frais introuvable.');
+
+  const discount = data.discountId
+    ? get('SELECT * FROM discounts WHERE id = ? AND school_id = ?', data.discountId, schoolId)
+    : null;
+  if (data.discountId && !discount) throw badRequest('Remise introuvable.');
+  if (discount && discount.kind === 'pourcentage' && Number(discount.value) > 10000) {
+    throw badRequest('Remise en pourcentage invalide.');
+  }
+
+  const invoice = createInvoice({
+    schoolId,
+    studentId: student.id,
+    plan,
+    discount,
+    year: plan.year,
+    firstDueDate: data.firstDueDate ?? plan.first_due_date,
+    installments: data.installments,
+    notes: data.notes ?? null,
+  });
+
+  recordAudit({
+    req,
+    action: 'frais.facture_creee',
+    entity: 'invoice',
+    entityId: invoice.id,
+    after: {
+      reference: invoice.reference,
+      eleve: `${student.first_name} ${student.last_name}`,
+      plan: plan.name,
+      remise: discount?.name ?? null,
+      netMinor: invoice.net_minor,
+    },
+  });
+
+  res.status(201).json({
+    invoice: invoicePublic(invoice),
+    items: invoiceItems(invoice.id),
+  });
+}));
+
+router.post('/invoices/:id/cancel', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const schoolId = schoolOf(req);
+  const invoice = get('SELECT * FROM invoices WHERE id = ? AND school_id = ?', req.params.id, schoolId);
+  if (!invoice) throw notFound('Facture introuvable.');
+  if (Number(invoice.paid_minor) > 0) throw conflict('Des paiements existent : remboursez-les avant d’annuler.');
+  run("UPDATE invoices SET status = 'annulee', updated_at = ? WHERE id = ?", now(), invoice.id);
+  recordAudit({
+    req, action: 'frais.facture_annulee', entity: 'invoice', entityId: invoice.id,
+    before: { reference: invoice.reference, statut: invoice.status, netMinor: invoice.net_minor },
+    after: { statut: 'annulee' },
+  });
+  res.json({ invoice: invoicePublic(get(
+    `SELECT i.*, s.first_name || ' ' || s.last_name AS student_name, s.matricule
+       FROM invoices i JOIN students s ON s.id = i.student_id WHERE i.id = ?`, invoice.id,
+  )) });
+}));
+
+/* ============================== ENCAISSEMENTS ============================ */
+
+const paymentSchema = z.object({
+  invoiceId: z.string().min(1, 'Facture requise.'),
+  amount: z.coerce.number().min(0.01, 'Montant invalide.').max(1_000_000_000).optional(),
+  amountMinor: z.coerce.number().int().min(1).max(100_000_000_000).optional(),
+  method: z.enum(METHOD_LABELS).default('Espèces'),
+  paidAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  note: z.string().max(300).nullable().optional(),
+});
+
+router.post('/payments', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const data = parseBody(paymentSchema, req.body);
+  const schoolId = schoolOf(req);
+  const invoice = get('SELECT * FROM invoices WHERE id = ? AND school_id = ?', data.invoiceId, schoolId);
+  if (!invoice) throw notFound('Facture introuvable.');
+  const amountMinor = data.amountMinor ?? toMinor(data.amount, invoice.currency || 'XAF');
+
+  const result = registerPayment({
+    schoolId,
+    invoiceId: invoice.id,
+    amountMinor,
+    method: data.method,
+    userId: req.user.id,
+    note: data.note ?? null,
+    paidAt: data.paidAt ?? null,
+  });
+
+  recordAudit({
+    req,
+    action: 'paiement.encaisse',
+    entity: 'payment',
+    entityId: result.payment.id,
+    before: { facture: invoice.reference, payeMinor: invoice.paid_minor, statut: invoice.status },
+    after: {
+      facture: invoice.reference, recu: result.receipt.number, montantMinor: amountMinor, moyen: data.method,
+      statut: result.invoice?.status,
+    },
+  });
+
+  // Avis aux tuteurs (in-app + SMS) : inutile d’attendre un traitement de fond.
+  const student = get('SELECT id FROM students WHERE id = ?', invoice.student_id);
+  if (student) {
+    void notifyGuardian(invoice.student_id, {
+      kind: 'paiement',
+      title: `Paiement reçu — ${result.receipt.number}`,
+      body: `${formatMinor(amountMinor, invoice.currency)} encaissés sur la facture ${invoice.reference}. Solde : ${formatMinor(result.invoice?.balanceMinor ?? 0, invoice.currency)}.`,
+      sms: `School Net Academy : paiement de ${fromMinor(amountMinor, invoice.currency)} ${invoice.currency} recu. Recu ${result.receipt.number}. Merci !`,
+    }).catch(() => null);
+  }
+
+  res.status(201).json({
+    payment: {
+      id: result.payment.id,
+      reference: result.receipt.number,
+      amountMinor,
+      amount: fromMinor(amountMinor, invoice.currency),
+      currency: invoice.currency,
+      method: data.method,
+      paidAt: result.payment.paid_at,
+    },
+    receipt: result.receipt,
+    invoice: invoicePublic(result.invoice),
+  });
+}));
+
+/* ============================== RAPPROCHEMENT ============================ */
+
+router.get('/reconciliation', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const schoolId = schoolOf(req);
+  const orphans = all(
+    `SELECT p.id, p.reference, p.amount, p.amount_minor, p.method, p.paid_at, p.status,
+            s.first_name || ' ' || s.last_name AS studentName
+       FROM payments p JOIN students s ON s.id = p.student_id
+      WHERE p.school_id = ? AND p.invoice_id IS NULL AND p.status = 'paye'
+      ORDER BY p.paid_at DESC LIMIT 200`,
+    schoolId,
+  );
+  const allocated = get(
+    `SELECT COUNT(*) AS c, COALESCE(SUM(a.amount_minor), 0) AS total
+       FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
+      WHERE p.school_id = ?`,
+    schoolId,
+  );
+  const missingAllocations = all(
+    `SELECT p.id, p.reference, p.amount FROM payments p
+      WHERE p.school_id = ? AND p.invoice_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM payment_allocations a WHERE a.payment_id = p.id)
+      LIMIT 100`,
+    schoolId,
+  );
+  res.json({
+    unreserved: orphans.length,
+    pending: orphans.map((row) => ({
+      id: row.id,
+      reference: row.reference,
+      amount: row.amount,
+      amountMinor: Number(row.amount_minor) || 0,
+      method: row.method,
+      paidAt: row.paid_at,
+      studentName: row.studentName,
+    })),
+    allocated: { count: Number(allocated?.c) || 0, totalMinor: Number(allocated?.total) || 0 },
+    missingAllocations: missingAllocations.length,
+  });
+}));
+
+/** Rattache un paiement « libre » (saisi avant la facturation) à une facture. */
+router.post('/reconciliation/:paymentId', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const schoolId = schoolOf(req);
+  const { invoiceId } = parseBody(z.object({ invoiceId: z.string().min(1) }), req.body);
+  const payment = get('SELECT * FROM payments WHERE id = ? AND school_id = ?', req.params.paymentId, schoolId);
+  if (!payment) throw notFound('Paiement introuvable.');
+  if (payment.invoice_id) throw conflict('Ce paiement est déjà rapproché.');
+  const invoice = get('SELECT * FROM invoices WHERE id = ? AND school_id = ?', invoiceId, schoolId);
+  if (!invoice) throw notFound('Facture introuvable.');
+  if (invoice.student_id !== payment.student_id) throw badRequest('Le paiement et la facture ne concernent pas le même élève.');
+  const remaining = Math.max(0, Number(invoice.net_minor) - Number(invoice.paid_minor));
+  const amount = Math.min(remaining, Number(payment.amount_minor) || toMinor(payment.amount, invoice.currency));
+  if (amount <= 0) throw conflict('La facture est déjà soldée.');
+
+  const ts = now();
+  run('UPDATE payments SET invoice_id = ?, amount_minor = ?, updated_at = ? WHERE id = ?',
+    invoice.id, amount, ts, payment.id);
+  let left = amount;
+  for (const item of all('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY position', invoice.id)) {
+    if (left <= 0) break;
+    const balance = Math.max(0, Number(item.amount_minor) - Number(item.paid_minor));
+    if (balance <= 0) continue;
+    const take = Math.min(left, balance);
+    run('UPDATE invoice_items SET paid_minor = paid_minor + ? WHERE id = ?', take, item.id);
+    run(
+      `INSERT INTO payment_allocations (id, payment_id, invoice_id, item_id, amount_minor, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      uid('alc'), payment.id, invoice.id, item.id, take, ts,
+    );
+    left -= take;
+  }
+  const paid = Number(invoice.paid_minor) + amount;
+  run('UPDATE invoices SET paid_minor = ?, status = ?, updated_at = ? WHERE id = ?',
+    paid, paid >= Number(invoice.net_minor) ? 'payee' : 'partielle', ts, invoice.id);
+
+  recordAudit({
+    req, action: 'paiement.rapproche', entity: 'payment', entityId: payment.id,
+    before: { facture: null, montantMinor: Number(payment.amount_minor) || null },
+    after: { facture: invoice.reference, montantMinor: amount },
+  });
+  res.json({ ok: true, invoice: invoicePublic(invoiceById(invoice.id)) });
+}));
+
+/* ================================ RELANCES =============================== */
+
+router.get('/dunning', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const schoolId = schoolOf(req);
+  const settings = settingsOf(schoolId);
+  const candidates = dunningCandidates(schoolId);
+  const sent = all(
+    `SELECT d.*, i.reference AS invoice_reference, s.first_name || ' ' || s.last_name AS studentName
+       FROM dunning_messages d
+       JOIN invoices i ON i.id = d.invoice_id
+       JOIN students s ON s.id = i.student_id
+      WHERE d.school_id = ? ORDER BY d.created_at DESC LIMIT 100`,
+    schoolId,
+  );
+  res.json({
+    enabled: settings.dunningEnabled,
+    stages: DUNNING_STAGES,
+    upcoming: candidates.map(({ row, stage }) => ({
+      ...invoicePublic(row), stage,
+    })),
+    sent: sent.map((row) => ({
+      id: row.id,
+      invoiceId: row.invoice_id,
+      invoiceReference: row.invoice_reference,
+      studentName: row.studentName,
+      stage: row.stage,
+      channel: row.channel,
+      status: row.status,
+      body: row.body,
+      createdAt: row.created_at,
+    })),
+    stats: {
+      aRelancer: candidates.length,
+      envoyees: sent.length,
+      montantMinor: candidates.reduce((sum, entry) => sum + Math.max(0, Number(entry.row.net_minor) - Number(entry.row.paid_minor)), 0),
+    },
+  });
+}));
+
+router.post('/dunning/run', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const schoolId = schoolOf(req);
+  const settings = settingsOf(schoolId);
+  if (!settings.dunningEnabled) throw conflict('Les relances automatiques sont désactivées pour cet établissement.');
+
+  const candidates = dunningCandidates(schoolId);
+  const sent = [];
+  for (const { row, stage } of candidates) {
+    const exists = get('SELECT id FROM dunning_messages WHERE invoice_id = ? AND stage = ?', row.id, stage);
+    if (exists) continue;
+    const balance = Math.max(0, Number(row.net_minor) - Number(row.paid_minor));
+    const body = stage === 'J-7'
+      ? `Rappel : la scolarité de ${row.student_name} arrive à échéance le ${row.due_date}. Solde ${formatMinor(balance, row.currency)}.`
+      : stage === 'J'
+        ? `La scolarité de ${row.student_name} est due aujourd'hui. Solde ${formatMinor(balance, row.currency)}.`
+        : `La scolarité de ${row.student_name} est en retard depuis 7 jours. Solde ${formatMinor(balance, row.currency)}.`;
+    run(
+      `INSERT INTO dunning_messages (id, school_id, invoice_id, stage, channel, status, amount_minor, body, created_at)
+       VALUES (?, ?, ?, ?, 'sms', 'envoye', ?, ?, ?)`,
+      uid('dun'), schoolId, row.id, stage, balance, body, now(),
+    );
+    run('UPDATE invoices SET updated_at = ? WHERE id = ?', now(), row.id);
+    void notifyGuardian(row.student_id, {
+      kind: 'relance',
+      title: `Relance ${stage} — ${row.reference}`,
+      body,
+      sms: `School Net Academy : ${body}`,
+    }).catch(() => null);
+    sent.push({ invoiceId: row.id, reference: row.reference, stage, body });
+  }
+
+  recordAudit({
+    req, action: 'frais.relances', entity: 'invoice', entityId: null,
+    after: { envoyees: sent.length, stades: [...new Set(sent.map((item) => item.stage))] },
+  });
+  res.json({ sent: sent.length, items: sent });
+}));
+
+/* ================================= CAISSE =============================== */
+
+router.get('/cashbook', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const schoolId = schoolOf(req);
+  const date = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : today();
+  const book = cashbookOf(schoolId, date);
+  const recent = all(
+    'SELECT date, status, expected_minor, counted_minor, difference_minor FROM cash_sessions WHERE school_id = ? ORDER BY date DESC LIMIT 10',
+    schoolId,
+  ).map((row) => ({
+    date: row.date,
+    status: row.status,
+    expectedMinor: Number(row.expected_minor) || 0,
+    countedMinor: Number(row.counted_minor) || 0,
+    differenceMinor: Number(row.difference_minor) || 0,
+  }));
+  res.json({ ...book, history: recent });
+}));
+
+router.post('/cashbook/open', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const data = parseBody(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), opening: z.coerce.number().min(0).default(0) }), req.body);
+  const schoolId = schoolOf(req);
+  const date = data.date ?? today();
+  const existing = get('SELECT * FROM cash_sessions WHERE school_id = ? AND date = ?', schoolId, date);
+  if (existing) throw conflict('La caisse de cette journée est déjà ouverte.');
+  const currency = settingsOf(schoolId).currency;
+  const ts = now();
+  run(
+    `INSERT INTO cash_sessions (id, school_id, date, status, currency, opening_minor, expected_minor,
+       counted_minor, difference_minor, opened_by, closed_by, notes, opened_at, closed_at)
+     VALUES (?, ?, ?, 'ouverte', ?, ?, 0, 0, 0, ?, NULL, NULL, ?, NULL)`,
+    uid('csh'), schoolId, date, currency, toMinor(data.opening, currency), req.user.name, ts,
+  );
+  recordAudit({ req, action: 'caisse.ouverture', entity: 'cash_session', entityId: date, after: { date, ouverture: data.opening } });
+  res.status(201).json({ cashbook: cashbookOf(schoolId, date) });
+}));
+
+router.post('/cashbook/close', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const data = parseBody(z.object({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    counted: z.coerce.number().min(0),
+    notes: z.string().max(500).nullable().optional(),
+  }), req.body);
+  const schoolId = schoolOf(req);
+  const date = data.date ?? today();
+  const book = cashbookOf(schoolId, date);
+  const currency = book.currency;
+  const countedMinor = toMinor(data.counted, currency);
+  const expected = book.totalMinor;
+  const difference = countedMinor - expected;
+  const ts = now();
+  const session = get('SELECT * FROM cash_sessions WHERE school_id = ? AND date = ?', schoolId, date);
+  if (session) {
+    run(
+      `UPDATE cash_sessions SET status = 'fermee', expected_minor = ?, counted_minor = ?,
+         difference_minor = ?, closed_by = ?, notes = ?, closed_at = ? WHERE id = ?`,
+      expected, countedMinor, difference, req.user.name, data.notes ?? null, ts, session.id,
+    );
+  } else {
+    run(
+      `INSERT INTO cash_sessions (id, school_id, date, status, currency, opening_minor, expected_minor,
+         counted_minor, difference_minor, opened_by, closed_by, notes, opened_at, closed_at)
+       VALUES (?, ?, ?, 'fermee', ?, 0, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+      uid('csh'), schoolId, date, currency, expected, countedMinor, difference, req.user.name,
+      data.notes ?? null, ts, ts,
+    );
+  }
+  recordAudit({
+    req, action: 'caisse.cloture', entity: 'cash_session', entityId: date,
+    before: session ? { statut: session.status } : null,
+    after: { date, attenduMinor: expected, compteMinor: countedMinor, ecartMinor: difference, notes: data.notes ?? null },
+  });
+  res.json({ cashbook: cashbookOf(schoolId, date) });
+}));
+
+router.get('/cashbook/export.csv', asyncHandler(async (req, res) => {
+  const schoolId = schoolOf(req);
+  const date = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : today();
+  const book = cashbookOf(schoolId, date);
+  const cell = (value) => {
+    const text = String(value ?? '').replace(/"/g, '""');
+    return /[;"\n\r]/.test(text) ? `"${text}"` : text;
+  };
+  const lines = [['Date', 'Recu', 'Eleve', 'Moyen', 'Type', 'Montant', 'Devise'].join(';')];
+  for (const payment of book.payments) {
+    lines.push([date, payment.reference, payment.studentName, payment.method, payment.type,
+      payment.amount, book.currency].map(cell).join(';'));
+  }
+  lines.push(['TOTAL', '', '', '', '', book.total, book.currency].map(cell).join(';'));
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="caisse-${date}.csv"`);
+  res.send(`\uFEFF${lines.join('\r\n')}`);
+}));
+
+/* ============================== MOBILE MONEY ============================= */
+
+router.get('/momo/intents', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const schoolId = schoolOf(req);
+  const rows = all(
+    `SELECT i.*, s.first_name || ' ' || s.last_name AS student_name
+       FROM payment_intents i LEFT JOIN students s ON s.id = i.student_id
+      WHERE i.school_id = ? ORDER BY i.created_at DESC LIMIT 100`,
+    schoolId,
+  );
+  res.json({
+    providers: providersPublic(),
+    items: rows.map((row) => ({
+      id: row.id,
+      reference: row.reference,
+      provider: row.provider,
+      msisdn: row.msisdn,
+      amountMinor: Number(row.amount_minor) || 0,
+      amount: fromMinor(row.amount_minor, row.currency),
+      currency: row.currency,
+      status: row.status,
+      externalRef: row.external_ref,
+      invoiceId: row.invoice_id,
+      studentName: row.student_name,
+      createdAt: row.created_at,
+      confirmedAt: row.confirmed_at,
+    })),
+    stats: {
+      total: rows.length,
+      enAttente: rows.filter((row) => row.status === 'en_attente').length,
+      payes: rows.filter((row) => row.status === 'paye').length,
+      echoues: rows.filter((row) => row.status === 'echec').length,
+    },
+  });
+}));
+
+router.post('/momo/intents', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const data = parseBody(z.object({
+    invoiceId: z.string().min(1, 'Facture requise.'),
+    provider: z.enum(['mtn', 'airtel', 'orange']),
+    msisdn: z.string().min(6, 'Numéro requis.').max(30),
+    amountMinor: z.coerce.number().int().min(1).optional(),
+  }), req.body);
+  const schoolId = schoolOf(req);
+  const invoice = get('SELECT * FROM invoices WHERE id = ? AND school_id = ?', data.invoiceId, schoolId);
+  if (!invoice) throw notFound('Facture introuvable.');
+  const balance = Math.max(0, Number(invoice.net_minor) - Number(invoice.paid_minor));
+  if (balance <= 0) throw conflict('Cette facture est déjà soldée.');
+  const amountMinor = data.amountMinor ?? balance;
+  if (amountMinor > balance) throw badRequest('Le montant dépasse le solde de la facture.');
+
+  const reference = intentReference();
+  const result = await requestPayment({
+    provider: data.provider,
+    msisdn: data.msisdn,
+    amountMinor,
+    currency: invoice.currency,
+    reference,
+    description: `Frais scolaires ${invoice.reference}`,
+  });
+  const id = storeIntent({
+    schoolId,
+    invoiceId: invoice.id,
+    studentId: invoice.student_id,
+    provider: data.provider,
+    msisdn: data.msisdn,
+    amountMinor,
+    currency: invoice.currency,
+    reference,
+    status: result.status,
+    externalRef: result.externalRef,
+    payload: { mode: result.mode, message: result.message },
+  });
+
+  recordAudit({
+    req, action: 'paiement.momo_demande', entity: 'payment_intent', entityId: id,
+    after: { reference, facture: invoice.reference, operateur: data.provider, montantMinor: amountMinor, mode: result.mode },
+  });
+
+  res.status(201).json({
+    intent: {
+      id, reference, provider: data.provider, msisdn: data.msisdn,
+      amountMinor, amount: fromMinor(amountMinor, invoice.currency), currency: invoice.currency,
+      status: result.status, externalRef: result.externalRef, mode: result.mode, message: result.message,
+    },
+  });
+}));
+
+/**
+ * Simulation : confirme une intention sans opérateur (démonstration, tests).
+ * Refusée dès qu'un opérateur réel est configuré pour ce fournisseur.
+ */
+router.post('/momo/intents/:id/simulate', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const schoolId = schoolOf(req);
+  const intent = get('SELECT * FROM payment_intents WHERE id = ? AND school_id = ?', req.params.id, schoolId);
+  if (!intent) throw notFound('Intention introuvable.');
+  if (intent.status !== 'en_attente') throw conflict('Cette intention n’est plus en attente.');
+  const config = providerPublic(intent.provider);
+  if (config?.configured && process.env.MOMO_ALLOW_SIMULATE !== '1') {
+    throw forbidden('Opérateur configuré : la confirmation doit venir du webhook signé.');
+  }
+  const result = await confirmIntent(intent, req);
+  res.json(result);
+}));
+
+/** Confirmation commune (webhook ou simulation) : encaisse et génère le reçu. */
+export async function confirmIntent(intent, req = null, payload = null) {
+  if (intent.status === 'paye') {
+    return { ok: true, alreadyConfirmed: true, intentId: intent.id };
+  }
+  if (!intent.invoice_id) throw conflict('Intention sans facture : rapprochement impossible.');
+  const result = registerPayment({
+    schoolId: intent.school_id,
+    invoiceId: intent.invoice_id,
+    amountMinor: Number(intent.amount_minor) || 0,
+    method: 'Mobile Money',
+    providerRef: intent.external_ref ?? null,
+    note: `Mobile Money ${intent.provider} — ${intent.reference}`,
+  });
+  run(
+    "UPDATE payment_intents SET status = 'paye', confirmed_at = ?, updated_at = ?, payload = ? WHERE id = ?",
+    now(), now(), payload ? JSON.stringify(payload).slice(0, 4000) : intent.payload, intent.id,
+  );
+  if (req) {
+    recordAudit({
+      req, action: 'paiement.momo_confirme', entity: 'payment_intent', entityId: intent.id,
+      before: { statut: 'en_attente' },
+      after: { statut: 'paye', recu: result.receipt.number, montantMinor: intent.amount_minor },
+    });
+  }
+  return { ok: true, intentId: intent.id, receipt: result.receipt, invoice: invoicePublic(result.invoice) };
+}
+
+export const confirmIntentById = (id) => get('SELECT * FROM payment_intents WHERE id = ?', id);
+
+export default router;

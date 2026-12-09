@@ -1,0 +1,96 @@
+/** Types partagés par les écrans du module financier (module 2). */
+
+export type Money = { minor: number; major: number };
+
+export type FeePlanItem = {
+  id: string; label: string; amountMinor: number; amount: number; dueOffsetDays: number;
+};
+
+export type FeePlan = {
+  id: string; name: string; year: string; level: string | null; classId: string | null;
+  className: string | null; currency: string; totalMinor: number; total: number;
+  installments: number; firstDueDate: string | null; status: 'actif' | 'archive';
+  notes: string | null; createdAt: string; items: FeePlanItem[]; invoiceCount: number;
+};
+
+export type Discount = {
+  id: string; name: string; kind: 'pourcentage' | 'montant'; value: number;
+  percent: number | null; scholarship: boolean; reason: string | null;
+  status: 'actif' | 'archive'; usage: number; createdAt: string;
+};
+
+export type InvoiceItem = {
+  id: string; label: string; amountMinor: number; paidMinor: number;
+  dueDate: string | null; position: number; settled: boolean;
+};
+
+export type InvoicePayment = {
+  id: string; reference: string; amountMinor: number; amount: number;
+  method: string; paidAt: string | null; createdAt: string;
+};
+
+export type Invoice = {
+  id: string; reference: string; studentId: string; studentName: string | null;
+  matricule: string | null; className: string | null; planId: string | null;
+  planName: string | null; year: string | null; currency: string;
+  discountId: string | null; discountName: string | null;
+  grossMinor: number; discountMinor: number; netMinor: number; paidMinor: number;
+  balanceMinor: number; gross: number; discount: number; net: number; paid: number;
+  balance: number; status: 'emise' | 'partielle' | 'payee' | 'annulee';
+  issuedAt: string | null; dueDate: string | null; createdAt: string;
+};
+
+export type InvoiceStats = {
+  total: number; netMinor: number; paidMinor: number; balanceMinor: number;
+  net: number; paid: number; balance: number; payees: number; partielles: number;
+  enRetard: number; tauxRecouvrement: number;
+};
+
+export type FinanceSettings = {
+  currency: string; dunningEnabled: boolean; blockReportsOnDebt: boolean;
+  debtThresholdMinor: number; installmentDefault: number;
+};
+
+export type MomoProvider = { code: 'mtn' | 'airtel' | 'orange'; label: string; configured: boolean; mode: 'reel' | 'simulation' };
+
+export type MomoIntent = {
+  id: string; reference: string; provider: string; msisdn: string | null;
+  amountMinor: number; amount: number; currency: string;
+  status: 'en_attente' | 'paye' | 'echec'; externalRef: string | null;
+  invoiceId: string | null; studentName: string | null; createdAt: string; confirmedAt: string | null;
+};
+
+export type DunningUpcoming = Invoice & { stage: string };
+
+export type DunningSent = {
+  id: string; invoiceId: string; invoiceReference: string; studentName: string;
+  stage: string; channel: string; status: string; body: string | null; createdAt: string;
+};
+
+export type Cashbook = {
+  date: string; currency: string; totalMinor: number; total: number; count: number;
+  methods: { method: string; count: number; totalMinor: number; total: number }[];
+  payments: {
+    id: string; reference: string; studentName: string; method: string; type: string;
+    amount: number; paidAt: string | null;
+  }[];
+  session: {
+    id: string; status: 'ouverte' | 'fermee'; openingMinor: number; expectedMinor: number;
+    countedMinor: number; differenceMinor: number; openedBy: string | null;
+    closedBy: string | null; openedAt: string; closedAt: string | null; notes: string | null;
+  } | null;
+  history?: { date: string; status: string; expectedMinor: number; countedMinor: number; differenceMinor: number }[];
+};
+
+export const INVOICE_STATUS: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' | 'info' }> = {
+  emise: { label: 'Émise', tone: 'info' },
+  partielle: { label: 'Partielle', tone: 'warning' },
+  payee: { label: 'Payée', tone: 'success' },
+  annulee: { label: 'Annulée', tone: 'neutral' },
+};
+
+export const MOMO_STATUS: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' }> = {
+  en_attente: { label: 'En attente', tone: 'warning' },
+  paye: { label: 'Payé', tone: 'success' },
+  echec: { label: 'Échec', tone: 'danger' },
+};

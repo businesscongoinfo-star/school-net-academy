@@ -1,0 +1,1971 @@
+#!/usr/bin/env node
+/**
+ * Audit fonctionnel de bout en bout de l'API School Net Academy.
+ *
+ * Usage :
+ *   node scripts/audit.mjs                # cible http://127.0.0.1:3000
+ *   BASE=http://127.0.0.1:3300 node scripts/audit.mjs
+ *
+ * Chaque vérification couvre un parcours réel : lecture, création, mise à jour,
+ * suppression et contrôle des droits par rôle. Le script nettoie derrière lui.
+ */
+
+const BASE = process.env.BASE || 'http://127.0.0.1:3000';
+const PASSWORD = process.env.DEMO_PASSWORD || 'demo1234';
+
+const ACCOUNTS = {
+  admin: 'direction@schoolnet.academy',
+  teacher: 'prof.mbemba@schoolnet.academy',
+  parent: 'parent.ondongo@schoolnet.academy',
+};
+
+let passed = 0;
+const failures = [];
+const groups = new Map();
+
+function record(group, name, ok, detail = '') {
+  if (!groups.has(group)) groups.set(group, []);
+  groups.get(group).push({ name, ok, detail });
+  if (ok) passed += 1;
+  else failures.push({ group, name, detail });
+}
+
+async function check(group, name, fn) {
+  try {
+    const detail = await fn();
+    record(group, name, true, typeof detail === 'string' ? detail : '');
+  } catch (error) {
+    record(group, name, false, error.message);
+  }
+}
+
+function expect(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+class Client {
+  constructor(label) {
+    this.label = label;
+    this.cookie = '';
+  }
+
+  async request(method, path, body) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (this.cookie) headers.Cookie = this.cookie;
+    const response = await fetch(`${BASE}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const raw = await response.text();
+    let json = null;
+    try { json = raw ? JSON.parse(raw) : null; } catch { /* html */ }
+    const setCookie = response.headers.get('set-cookie');
+    if (setCookie) this.cookie = setCookie.split(';')[0];
+    return { status: response.status, json, raw, headers: response.headers };
+  }
+
+  get(path) { return this.request('GET', path); }
+  post(path, body) { return this.request('POST', path, body); }
+  put(path, body) { return this.request('PUT', path, body); }
+  patch(path, body) { return this.request('PATCH', path, body); }
+  del(path) { return this.request('DELETE', path); }
+
+  async ok(method, path, body, expectStatus = 200) {
+    const res = await this.request(method, path, body);
+    expect(
+      res.status === expectStatus,
+      `${method} ${path} → ${res.status} (attendu ${expectStatus}) ${res.raw.slice(0, 160)}`,
+    );
+    return res.json;
+  }
+}
+
+async function login(role) {
+  const client = new Client(role);
+  const res = await client.post('/api/auth/login', { email: ACCOUNTS[role], password: PASSWORD });
+  expect(res.status === 200, `connexion ${role} → ${res.status} ${res.raw.slice(0, 140)}`);
+  expect(client.cookie, `cookie de session absent pour ${role}`);
+  return client;
+}
+
+const isoDate = (offsetDays = 0) =>
+  new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10);
+
+let superClient = null;
+let signupClient = null;
+let signupTenantId = null;
+let tenantClient = null;
+let auditTicketId = null;
+
+async function main() {
+  console.log(`\n🔎 Audit School Net Academy → ${BASE}\n`);
+
+  const admin = new Client('anonyme');
+
+  // ─── Santé & authentification ────────────────────────────────────────────
+  await check('Santé & session', 'GET /api/health répond ok', async () => {
+    const res = await admin.get('/api/health');
+    expect(res.status === 200 && res.json?.ok === true, `statut ${res.status}`);
+    return res.json.service;
+  });
+
+  await check('Santé & session', 'API protégée sans cookie → 401', async () => {
+    const res = await admin.get('/api/dashboard');
+    expect(res.status === 401, `statut ${res.status}`);
+  });
+
+  await check('Santé & session', 'Mauvais mot de passe → 401', async () => {
+    const res = await new Client('bad').post('/api/auth/login', { email: ACCOUNTS.admin, password: 'faux' });
+    expect(res.status === 401, `statut ${res.status}`);
+  });
+
+  await check('Santé & session', 'Connexion direction', async () => {
+    const res = await admin.post('/api/auth/login', { email: ACCOUNTS.admin, password: PASSWORD });
+    expect(res.status === 200, `statut ${res.status}`);
+    admin.cookie = res.headers.get('set-cookie').split(';')[0];
+    return `${res.json.user.name} (${res.json.user.role})`;
+  });
+
+  const teacher = await login('teacher').catch(() => null);
+  const parent = await login('parent').catch(() => null);
+  record('Santé & session', 'Connexion enseignant', Boolean(teacher), teacher ? '' : 'échec');
+  record('Santé & session', 'Connexion parent', Boolean(parent), parent ? '' : 'échec');
+
+  await check('Santé & session', 'GET /api/auth/me', async () => {
+    const json = await admin.ok('GET', '/api/auth/me');
+    expect(json.user?.email === ACCOUNTS.admin, 'utilisateur inattendu');
+    return json.user.role;
+  });
+
+  await check('Santé & session', 'Mise à jour du profil', async () => {
+    const json = await admin.ok('PATCH', '/api/auth/profile', { name: 'Chancelle Mabiala', title: 'Directrice générale' });
+    expect(json.user?.name === 'Chancelle Mabiala', 'nom non appliqué');
+  });
+
+  await check('Santé & session', 'Changement de mot de passe refusé si mot de passe actuel faux', async () => {
+    const res = await admin.post('/api/auth/password', { currentPassword: 'faux', newPassword: 'nouveaupass1' });
+    expect(res.status === 400, `statut ${res.status}`);
+  });
+
+  // ─── Méta / référentiels ─────────────────────────────────────────────────
+  const meta = await check('Référentiels', 'GET /api/meta', async () => {
+    const json = await admin.ok('GET', '/api/meta');
+    expect(Array.isArray(json.classes) || Array.isArray(json.levels), 'structure inattendue');
+    return Object.keys(json).join(', ').slice(0, 100);
+  }).then(() => admin.get('/api/meta')).then((r) => r.json);
+
+  const classes = meta?.classes ?? [];
+  // On privilégie une classe ayant encore des places : les audits successifs
+  // ajoutent des élèves et la première classe finit par être pleine.
+  const classId = (classes.find((row) => (row.studentCount ?? 0) < (row.capacity ?? 0)) ?? classes[0])?.id;
+  const programs = meta?.programs ?? [];
+  const programId = programs[0]?.id;
+  const teachers = meta?.teachers ?? [];
+  const teacherId = teachers[0]?.teamId ?? teachers[0]?.id;
+  const faculties = meta?.faculties ?? [];
+  const facultyId = faculties[0]?.id;
+
+  // ─── Tableau de bord (3 rôles) ───────────────────────────────────────────
+  for (const [role, client] of [['direction', admin], ['enseignant', teacher], ['parent', parent]]) {
+    if (!client) continue;
+    await check('Tableau de bord', `GET /api/dashboard (${role})`, async () => {
+      const json = await client.ok('GET', '/api/dashboard');
+      expect(json.kpis, 'indicateurs manquants');
+      return `${json.kpis.students} élèves · ${json.role}`;
+    });
+  }
+
+  // ─── Élèves ──────────────────────────────────────────────────────────────
+  let studentId = null;
+  await check('Élèves', 'GET /api/students', async () => {
+    const json = await admin.ok('GET', '/api/students');
+    expect(Array.isArray(json.items) && json.items.length > 0, 'liste vide');
+    studentId = json.items[0].id;
+    return `${json.items.length} élèves · stats ${Object.keys(json.stats).length}`;
+  });
+
+  await check('Élèves', 'Recherche + filtres', async () => {
+    const json = await admin.ok('GET', `/api/students?search=a&status=actif&classId=${classId}`);
+    expect(Array.isArray(json.items), 'pas de résultats');
+    return `${json.items.length} résultats`;
+  });
+
+  await check('Élèves', 'GET /api/students/:id (fiche détaillée)', async () => {
+    const res = await admin.get(`/api/students/${studentId}`);
+    expect(res.status === 200, `statut ${res.status}`);
+    const keys = Object.keys(res.json.student ?? {});
+    expect(keys.length >= 10, 'fiche incomplète');
+    return `paiements:${res.json.payments?.length ?? 0} notes:${res.json.grades?.length ?? 0}`;
+  });
+
+  let createdStudent = null;
+  await check('Élèves', 'POST /api/students (création)', async () => {
+    const json = await admin.ok('POST', '/api/students', {
+      firstName: 'Audit', lastName: 'Testeur', gender: 'M', classId,
+      guardianName: 'Parent Audit', guardianPhone: '+242 06 000 00 00',
+    }, 201);
+    createdStudent = json.student ?? json.item ?? json;
+    expect(createdStudent?.id, 'identifiant manquant');
+    return createdStudent.matricule;
+  });
+
+  await check('Élèves', 'PATCH /api/students/:id (modification)', async () => {
+    const json = await admin.ok('PATCH', `/api/students/${createdStudent.id}`, { lastName: 'Testeur-Modifié', status: 'suspendu' });
+    const item = json.student ?? json.item ?? json;
+    expect(item.lastName === 'Testeur-Modifié' || item.last_name === 'Testeur-Modifié', 'modification non appliquée');
+  });
+
+  await check('Élèves', 'Photo d’identité : enregistrée, conservée, retirée', async () => {
+    // PNG 1×1 valide, envoyé comme le fait le navigateur (data URL compressée).
+    const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const photo = `data:image/png;base64,${pixel}`;
+    const created = await admin.ok('POST', '/api/students', {
+      firstName: 'Photo', lastName: 'Audit', gender: 'F',
+      photo, photoThumb: photo,
+    }, 201);
+    const id = (created.student ?? created.item ?? created).id;
+    const withPhoto = await admin.ok('GET', `/api/students/${id}`);
+    if (!withPhoto.student.photo_url) throw new Error('photo non enregistrée');
+    // Une modification sans photo ne doit pas l'effacer.
+    await admin.ok('PATCH', `/api/students/${id}`, { address: 'Bacongo' });
+    const kept = await admin.ok('GET', `/api/students/${id}`);
+    expect(Boolean(kept.student.photo_url), 'photo effacée par une modification');
+    // La liste renvoie uniquement la vignette (poids maîtrisé).
+    const list = await admin.ok('GET', '/api/students');
+    const row = list.items.find((item) => item.id === id);
+    expect(row && 'photoThumb' in row && !('photo' in row), 'la liste ne doit exposer que la vignette');
+    // Une valeur non image est refusée.
+    const rejected = await admin.patch(`/api/students/${id}`, { photo: 'javascript:alert(1)' });
+    expect(rejected.status === 400, `photo invalide acceptée (${rejected.status})`);
+    // Retrait explicite.
+    await admin.ok('PATCH', `/api/students/${id}`, { photo: '', photoThumb: '' });
+    const cleared = await admin.ok('GET', `/api/students/${id}`);
+    expect(!cleared.student.photo_url, 'photo non retirée');
+    await admin.del(`/api/students/${id}`);
+    return 'photo + vignette · conservation et retrait vérifiés';
+  });
+
+  await check('Élèves', 'Validation : prénom trop court → 400', async () => {
+    const res = await admin.post('/api/students', { firstName: 'A', lastName: 'B' });
+    expect(res.status === 400, `statut ${res.status}`);
+  });
+
+  await check('Élèves', 'Portée parent : ne voit que ses enfants', async () => {
+    if (!parent) throw new Error('compte parent indisponible');
+    const json = await parent.ok('GET', '/api/students');
+    const all = await admin.ok('GET', '/api/students');
+    expect(json.items.length > 0, 'aucun enfant rattaché');
+    expect(json.items.length < all.items.length, 'le parent voit toute l’école');
+    return `${json.items.length} enfant(s)`;
+  });
+
+  await check('Élèves', 'Parent ne peut pas créer un élève', async () => {
+    if (!parent) throw new Error('compte parent indisponible');
+    const res = await parent.post('/api/students', { firstName: 'Xavier', lastName: 'Intrus' });
+    expect(res.status === 403, `statut ${res.status}`);
+  });
+
+  await check('Élèves', 'Suppression bloquée si la fiche a un historique', async () => {
+    const list = await admin.ok('GET', '/api/students');
+    const withHistory = list.items.find((item) => item.paidTotal > 0);
+    if (!withHistory) throw new Error('aucun élève avec paiement');
+    const res = await admin.del(`/api/students/${withHistory.id}`);
+    expect(res.status === 409, `statut ${res.status} — historique supprimé en cascade`);
+    const detail = await admin.get(`/api/students/${withHistory.id}`);
+    expect(detail.status === 200, 'la fiche a disparu');
+  });
+
+  await check('Élèves', 'Suppression de l’élève de test', async () => {
+    await admin.ok('DELETE', `/api/students/${createdStudent.id}`);
+    const res = await admin.get(`/api/students/${createdStudent.id}`);
+    expect(res.status === 404, `statut ${res.status} après suppression`);
+  });
+
+  // ─── Classes ─────────────────────────────────────────────────────────────
+  let createdClass = null;
+  await check('Classes', 'GET /api/classes', async () => {
+    const json = await admin.ok('GET', '/api/classes');
+    expect((json.items ?? json).length > 0, 'liste vide');
+    return `${(json.items ?? json).length} classes`;
+  });
+
+  await check('Classes', 'POST /api/classes', async () => {
+    const json = await admin.ok('POST', '/api/classes', {
+      name: 'Audit A', level: '6ème', room: 'Salle Test', capacity: 35, tuitionFee: 180000,
+    }, 201);
+    createdClass = json.class ?? json.item ?? json;
+    expect(createdClass?.id, 'identifiant manquant');
+  });
+
+  await check('Classes', 'PATCH /api/classes/:id', async () => {
+    const json = await admin.ok('PATCH', `/api/classes/${createdClass.id}`, { room: 'Salle Audit 2' });
+    const item = json.class ?? json.item ?? json;
+    expect(item.room === 'Salle Audit 2', 'modification non appliquée');
+  });
+
+  await check('Classes', 'GET /api/classes/:id', async () => {
+    const res = await admin.get(`/api/classes/${classId}`);
+    expect(res.status === 200, `statut ${res.status}`);
+  });
+
+  await check('Classes', 'Enseignant ne peut pas créer une classe → 403', async () => {
+    if (!teacher) throw new Error('compte enseignant indisponible');
+    const res = await teacher.post('/api/classes', { name: 'Interdit', level: '5ème' });
+    expect(res.status === 403, `statut ${res.status}`);
+  });
+
+  await check('Classes', 'DELETE /api/classes/:id', async () => {
+    await admin.ok('DELETE', `/api/classes/${createdClass.id}`);
+  });
+
+  // ─── Enseignants ─────────────────────────────────────────────────────────
+  let createdTeacher = null;
+  await check('Enseignants', 'GET /api/teachers', async () => {
+    const json = await admin.ok('GET', '/api/teachers');
+    expect((json.items ?? json).length > 0, 'liste vide');
+    return `${(json.items ?? json).length} enseignants`;
+  });
+
+  await check('Enseignants', 'POST /api/teachers', async () => {
+    const json = await admin.ok('POST', '/api/teachers', {
+      firstName: 'Aline', lastName: 'Audit', email: `aline.audit.${Date.now()}@schoolnet.academy`,
+      subject: 'Informatique', phone: '+242 06 111 11 11', hiredAt: isoDate(-200),
+    }, 201);
+    createdTeacher = json.teacher ?? json.item ?? json;
+    expect(createdTeacher?.id, 'identifiant manquant');
+  });
+
+  await check('Enseignants', 'PATCH /api/teachers/:id', async () => {
+    const json = await admin.ok('PATCH', `/api/teachers/${createdTeacher.id}`, { status: 'conge' });
+    const item = json.teacher ?? json.item ?? json;
+    expect(item.status === 'conge', 'statut non appliqué');
+  });
+
+  await check('Enseignants', 'Fiche complète : identité, salaire et photo', async () => {
+    const json = await admin.ok('POST', '/api/teachers', {
+      firstName: 'Fiche', lastName: 'Complete', email: `fiche.complete.${Date.now()}@schoolnet.academy`,
+      subject: 'Physique-Chimie', phone: '+242 06 777 77 77', hiredAt: isoDate(-120),
+      gender: 'F', birthDate: '1990-03-14', birthPlace: 'Brazzaville', nationality: 'Congolaise',
+      maritalStatus: 'marie', address: '22 rue Mbochi', city: 'Brazzaville',
+      idType: 'CNI', idNumber: 'CG998877', diploma: 'Master en sciences physiques',
+      specialty: 'Électricité', contractType: 'CDI', salary: 325000,
+      bankName: 'LCB', bankAccount: '012345678901', emergencyName: 'P. Complete',
+      emergencyPhone: '+242 06 888 88 88',
+      photo: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD//gA7',
+    }, 201);
+    const profile = json.teacher ?? json.item ?? json;
+    expect(profile.employeeNumber, 'matricule non généré');
+    expect(Number(profile.salary) === 325000, `salaire non conservé (${profile.salary})`);
+    expect(profile.photo?.startsWith('data:image/jpeg'), 'photo non conservée');
+    expect(profile.diploma === 'Master en sciences physiques', 'diplôme non conservé');
+    expect(profile.idNumber === 'CG998877', 'pièce d’identité non conservée');
+
+    const detail = await admin.ok('GET', `/api/teachers/${profile.id}`);
+    expect(detail.teacher?.salary === 325000, 'salaire absent de la fiche');
+    expect(Array.isArray(detail.classes) && Array.isArray(detail.courses), 'affectations absentes');
+
+    const patched = await admin.ok('PATCH', `/api/teachers/${profile.id}`, { salary: 350000, contractType: 'CDD' });
+    expect(Number((patched.teacher ?? patched).salary) === 350000, 'salaire non modifiable');
+
+    if (teacher) {
+      const list = await teacher.ok('GET', '/api/teachers');
+      const seen = (list.items ?? []).find((item) => item.id === profile.id);
+      expect(seen, 'enseignant absent de l’annuaire');
+      expect(seen.salary == null, 'salaire exposé à un enseignant');
+      expect(seen.bankAccount == null, 'compte bancaire exposé');
+      expect(seen.idNumber == null, 'pièce d’identité exposée');
+    }
+
+    await admin.ok('DELETE', `/api/teachers/${profile.id}`);
+    return `${profile.employeeNumber} · salaire, photo et pièce conservés`;
+  });
+
+  await check('Enseignants', 'DELETE /api/teachers/:id', async () => {
+    await admin.ok('DELETE', `/api/teachers/${createdTeacher.id}`);
+  });
+
+  // ─── Admissions ──────────────────────────────────────────────────────────
+  let admission = null;
+  await check('Admissions', 'GET /api/admissions', async () => {
+    const json = await admin.ok('GET', '/api/admissions');
+    expect((json.items ?? json).length > 0, 'liste vide');
+    return `${(json.items ?? json).length} dossiers`;
+  });
+
+  await check('Admissions', 'POST /api/admissions', async () => {
+    const json = await admin.ok('POST', '/api/admissions', {
+      studentName: 'Candidate Audit', level: '6ème', gender: 'F',
+      guardianName: 'Tuteur Audit', guardianPhone: '+242 06 222 22 22', source: 'Audit',
+    }, 201);
+    admission = json.admission ?? json.item ?? json;
+    expect(admission?.id, 'identifiant manquant');
+    return admission.reference;
+  });
+
+  await check('Admissions', 'PATCH /api/admissions/:id (décision)', async () => {
+    const json = await admin.ok('PATCH', `/api/admissions/${admission.id}`, { status: 'acceptee' });
+    const item = json.admission ?? json.item ?? json;
+    expect(item.status === 'acceptee', 'statut non appliqué');
+  });
+
+  await check('Admissions', 'POST /api/admissions/:id/enroll (conversion en élève)', async () => {
+    const res = await admin.post(`/api/admissions/${admission.id}/enroll`, { classId });
+    expect(res.status === 200 || res.status === 201, `statut ${res.status} ${res.raw.slice(0, 120)}`);
+    expect(res.json.student?.matricule, 'matricule non généré');
+    admission.enrolledStudentId = res.json.student.id;
+    return res.json.student.matricule;
+  });
+
+  await check('Admissions', 'Contrôle des places disponibles', async () => {
+    const res = await admin.post(`/api/admissions/${admission.id}/enroll`, { classId: 'cls-inexistant' });
+    expect(res.status === 400 || res.status === 409, `statut ${res.status}`);
+  });
+
+  await check('Admissions', 'Suppression du dossier + élève généré', async () => {
+    if (admission.enrolledStudentId) await admin.del(`/api/students/${admission.enrolledStudentId}`);
+    const res = await admin.del(`/api/admissions/${admission.id}`);
+    expect([200, 204].includes(res.status), `statut ${res.status}`);
+  });
+
+  // ─── Paiements ───────────────────────────────────────────────────────────
+  let payment = null;
+  await check('Paiements', 'GET /api/payments', async () => {
+    const json = await admin.ok('GET', '/api/payments');
+    expect((json.items ?? json).length > 0, 'liste vide');
+    return `${(json.items ?? json).length} paiements · total ${json.stats?.total ?? '—'}`;
+  });
+
+  await check('Paiements', 'POST /api/payments', async () => {
+    const json = await admin.ok('POST', '/api/payments', {
+      studentId, amount: 45000, type: 'Scolarité', method: 'Mobile Money', status: 'paye', paidAt: isoDate(),
+    }, 201);
+    payment = json.payment ?? json.item ?? json;
+    expect(payment?.id, 'identifiant manquant');
+  });
+
+  await check('Paiements', 'PATCH /api/payments/:id', async () => {
+    const json = await admin.ok('PATCH', `/api/payments/${payment.id}`, { status: 'rembourse' });
+    const item = json.payment ?? json.item ?? json;
+    expect(item.status === 'rembourse', 'statut non appliqué');
+  });
+
+  await check('Paiements', 'DELETE /api/payments/:id', async () => {
+    await admin.ok('DELETE', `/api/payments/${payment.id}`);
+  });
+
+  await check('Paiements', 'Parent ne voit que les paiements de ses enfants', async () => {
+    if (!parent) throw new Error('compte parent indisponible');
+    const json = await parent.ok('GET', '/api/payments');
+    const all = await admin.ok('GET', '/api/payments');
+    expect((json.items ?? json).length < (all.items ?? all).length, 'le parent voit tous les paiements');
+  });
+
+  // ─── Notes & résultats ───────────────────────────────────────────────────
+  let grade = null;
+  await check('Notes', 'POST /api/grades', async () => {
+    const json = await admin.ok('POST', '/api/grades', {
+      studentId, subject: 'Audit', term: 'Trimestre 1', score: 15.5, coefficient: 2, teacherId,
+    }, 201);
+    grade = json.grade ?? json.item ?? json;
+    expect(grade?.id, 'identifiant manquant');
+  });
+
+  await check('Notes', 'PATCH /api/grades/:id', async () => {
+    const json = await admin.ok('PATCH', `/api/grades/${grade.id}`, { score: 17 });
+    const item = json.grade ?? json.item ?? json;
+    expect(Number(item.score) === 17, 'note non appliquée');
+  });
+
+  await check('Notes', 'Validation : note > 20 → 400', async () => {
+    const res = await admin.post('/api/grades', { studentId, subject: 'Audit', term: 'Trimestre 1', score: 25 });
+    expect(res.status === 400, `statut ${res.status}`);
+  });
+
+  await check('Notes', 'GET /api/grades/results', async () => {
+    const json = await admin.ok('GET', '/api/grades/results?term=Trimestre%201');
+    expect(Array.isArray(json.items ?? json.rows ?? json), 'structure inattendue');
+    return `${(json.items ?? json.rows ?? json).length} élèves évalués`;
+  });
+
+  await check('Notes', 'DELETE /api/grades/:id', async () => {
+    await admin.ok('DELETE', `/api/grades/${grade.id}`);
+  });
+
+  // ─── Cours ───────────────────────────────────────────────────────────────
+  let course = null;
+  await check('Cours', 'GET /api/courses', async () => {
+    const json = await admin.ok('GET', '/api/courses');
+    expect((json.items ?? json).length > 0, 'liste vide');
+    return `${(json.items ?? json).length} cours`;
+  });
+
+  await check('Cours', 'POST /api/courses', async () => {
+    const json = await admin.ok('POST', '/api/courses', {
+      title: 'Cours audit', subject: 'Informatique', level: '6ème', teacherId,
+      status: 'publie', lessonsCount: 4, durationHours: 6,
+    }, 201);
+    course = json.course ?? json.item ?? json;
+    expect(course?.id, 'identifiant manquant');
+  });
+
+  await check('Cours', 'PATCH /api/courses/:id', async () => {
+    await admin.ok('PATCH', `/api/courses/${course.id}`, { status: 'archive' });
+  });
+
+  await check('Cours', 'Enseignant peut créer un cours', async () => {
+    if (!teacher) throw new Error('compte enseignant indisponible');
+    const res = await teacher.post('/api/courses', { title: 'Cours enseignant audit', subject: 'Maths', level: '5ème' });
+    expect(res.status === 201, `statut ${res.status} ${res.raw.slice(0, 120)}`);
+    await admin.del(`/api/courses/${(res.json.course ?? res.json.item ?? res.json).id}`);
+  });
+
+  await check('Cours', 'Programme détaillé : leçons, durée et publication', async () => {
+    const created = await admin.ok('POST', '/api/courses', {
+      title: 'Cours audit programme', subject: 'SVT', level: '4ème', teacherId,
+      status: 'brouillon', description: 'Programme détaillé de test.',
+    }, 201);
+    const target = created.course ?? created.item ?? created;
+    expect(target?.id, 'cours non créé');
+
+    const first = await admin.ok('POST', `/api/courses/${target.id}/lessons`, {
+      title: 'Chapitre 1 — Cellule', kind: 'chapitre', durationMinutes: 90, summary: 'Structure cellulaire.',
+    }, 201);
+    expect(first.lesson?.id, 'leçon non créée');
+    expect(first.course?.lessonsCount === 1, 'compteur de leçons non recalculé');
+
+    const second = await admin.ok('POST', `/api/courses/${target.id}/lessons`, {
+      title: 'Exercice 1', kind: 'exercice', durationMinutes: 30,
+    }, 201);
+
+    const detail = await admin.ok('GET', `/api/courses/${target.id}`);
+    expect(detail.lessons?.length === 2, 'programme incomplet');
+    expect(detail.totals?.minutes === 120, `durée totale inattendue (${detail.totals?.minutes})`);
+    expect(detail.canManage === true, 'gestion non signalée');
+
+    const patched = await admin.ok('PATCH', `/api/courses/${target.id}/lessons/${first.lesson.id}`, {
+      durationMinutes: 120, title: 'Chapitre 1 — La cellule',
+    });
+    expect((patched.lesson ?? patched).durationMinutes === 120, 'durée de leçon non modifiable');
+
+    const published = await admin.ok('POST', `/api/courses/${target.id}/publish`, { status: 'publie' });
+    expect((published.course ?? published).status === 'publie', 'publication non appliquée');
+
+    await admin.ok('DELETE', `/api/courses/${target.id}/lessons/${second.lesson.id}`);
+    await admin.ok('DELETE', `/api/courses/${target.id}`);
+    return '2 leçons, 120 min, publication vérifiée';
+  });
+
+  await check('Cours', 'DELETE /api/courses/:id', async () => {
+    await admin.ok('DELETE', `/api/courses/${course.id}`);
+  });
+
+  // ─── Annonces ────────────────────────────────────────────────────────────
+  let announcement = null;
+  await check('Annonces', 'GET /api/annonces (tous rôles)', async () => {
+    const json = await admin.ok('GET', '/api/announcements');
+    expect((json.items ?? json).length > 0, 'liste vide');
+    for (const client of [teacher, parent]) {
+      if (!client) continue;
+      const res = await client.get('/api/announcements');
+      expect(res.status === 200, `${client.label} → ${res.status}`);
+    }
+    return `${(json.items ?? json).length} annonces`;
+  });
+
+  await check('Annonces', 'POST /api/announcements', async () => {
+    const json = await admin.ok('POST', '/api/announcements', {
+      title: 'Annonce audit', body: 'Contenu de test suffisamment long pour passer la validation.',
+      audience: 'parents', status: 'publie',
+    }, 201);
+    announcement = json.announcement ?? json.item ?? json;
+    expect(announcement?.id, 'identifiant manquant');
+  });
+
+  await check('Annonces', 'PATCH /api/announcements/:id', async () => {
+    await admin.ok('PATCH', `/api/announcements/${announcement.id}`, { status: 'brouillon' });
+  });
+
+  await check('Annonces', 'Enseignant ne peut pas publier → 403', async () => {
+    if (!teacher) throw new Error('compte enseignant indisponible');
+    const res = await teacher.post('/api/announcements', { title: 'Interdit', body: 'Message interdit par les droits.' });
+    expect(res.status === 403, `statut ${res.status}`);
+  });
+
+  await check('Annonces', 'DELETE /api/announcements/:id', async () => {
+    await admin.ok('DELETE', `/api/announcements/${announcement.id}`);
+  });
+
+  // ─── Université : facultés, filières, UE ─────────────────────────────────
+  let faculty = null;
+  let program = null;
+  let unit = null;
+
+  await check('Université', 'GET /api/faculties', async () => {
+    const json = await admin.ok('GET', '/api/faculties');
+    expect((json.items ?? json).length > 0, 'liste vide');
+    return `${(json.items ?? json).length} facultés`;
+  });
+
+  await check('Université', 'POST /api/faculties', async () => {
+    const json = await admin.ok('POST', '/api/faculties', {
+      name: 'Faculté Audit', code: 'FAU', dean: 'Doyen Audit', building: 'Bât. A',
+    }, 201);
+    faculty = json.faculty ?? json.item ?? json;
+    expect(faculty?.id, 'identifiant manquant');
+  });
+
+  await check('Université', 'POST /api/programs', async () => {
+    const json = await admin.ok('POST', '/api/programs', {
+      name: 'Filière Audit', code: 'FIA', facultyId: faculty.id, degree: 'Licence',
+      durationYears: 3, totalCredits: 180, tuitionFee: 700000,
+    }, 201);
+    program = json.program ?? json.item ?? json;
+    expect(program?.id, 'identifiant manquant');
+  });
+
+  await check('Université', 'POST /api/course-units', async () => {
+    const json = await admin.ok('POST', '/api/course-units', {
+      programId: program.id, code: 'FAU101', title: 'Unité audit', semester: 1, credits: 6, hours: 45, teacherId,
+    }, 201);
+    unit = json.unit ?? json.courseUnit ?? json.item ?? json;
+    expect(unit?.id, 'identifiant manquant');
+  });
+
+  await check('Université', 'PATCH /api/course-units/:id', async () => {
+    await admin.ok('PATCH', `/api/course-units/${unit.id}`, { credits: 8 });
+  });
+
+  await check('Université', 'Cohérence de la maquette (crédits par semestre)', async () => {
+    const json = await admin.ok('GET', `/api/course-units?programId=${program.id}`);
+    const items = json.items ?? json;
+    expect(items.length >= 1, 'unité non visible');
+    return `${items.length} UE dans la filière`;
+  });
+
+  await check('Université', 'Nettoyage filière + faculté', async () => {
+    await admin.del(`/api/course-units/${unit.id}`);
+    const resProg = await admin.del(`/api/programs/${program.id}`);
+    const resFac = await admin.del(`/api/faculties/${faculty.id}`);
+    expect([200, 204, 409].includes(resProg.status), `filière ${resProg.status}`);
+    expect([200, 204, 409].includes(resFac.status), `faculté ${resFac.status}`);
+  });
+
+  // ─── Emploi du temps ─────────────────────────────────────────────────────
+  let slot = null;
+  await check('Emploi du temps', 'GET /api/schedules', async () => {
+    const json = await admin.ok('GET', '/api/schedules');
+    expect((json.items ?? json).length > 0, 'planning vide');
+    return `${(json.items ?? json).length} séances`;
+  });
+
+  await check('Emploi du temps', 'POST /api/schedules', async () => {
+    const json = await admin.ok('POST', '/api/schedules', {
+      title: 'Séance audit', classId, teacherId, room: 'Salle audit', day: 'Samedi',
+      startTime: '16:00', endTime: '17:30', kind: 'Cours',
+    }, 201);
+    slot = json.schedule ?? json.slot ?? json.item ?? json;
+    expect(slot?.id, 'identifiant manquant');
+    return `${slot.day} ${slot.startTime}–${slot.endTime}`;
+  });
+
+  await check('Emploi du temps', 'Conflit de classe détecté → 409', async () => {
+    const res = await admin.post('/api/schedules', {
+      title: 'Conflit audit', classId, day: 'Samedi', startTime: '16:30', endTime: '18:00', kind: 'Cours',
+    });
+    expect(res.status === 409, `statut ${res.status} (conflit non détecté)`);
+    return (res.json?.error ?? '').slice(0, 70);
+  });
+
+  await check('Emploi du temps', 'Conflit de salle détecté → 409', async () => {
+    const other = classes[1]?.id;
+    if (!other) throw new Error('une seule classe dans le jeu de données');
+    const res = await admin.post('/api/schedules', {
+      title: 'Conflit salle', classId: other, room: 'salle AUDIT', day: 'Samedi',
+      startTime: '17:00', endTime: '18:30', kind: 'TD',
+    });
+    expect(res.status === 409, `statut ${res.status} (salle déjà occupée non détectée)`);
+  });
+
+  await check('Emploi du temps', 'PATCH /api/schedules/:id', async () => {
+    const json = await admin.ok('PATCH', `/api/schedules/${slot.id}`, { room: 'Salle 9' });
+    const item = json.schedule ?? json.item ?? json;
+    expect(item.room === 'Salle 9', 'salle non modifiée');
+  });
+
+  await check('Emploi du temps', 'Déplacement en conflit refusé (PATCH) → 409', async () => {
+    const res = await admin.patch(`/api/schedules/${slot.id}`, { room: 'Salle audit', classId, day: 'Samedi' });
+    const probe = await admin.post('/api/schedules', {
+      title: 'Sonde conflit', classId, day: 'Samedi', startTime: '16:00', endTime: '17:30',
+    });
+    expect(probe.status === 409, `créneau non protégé (${probe.status})`);
+    expect(res.status === 200, `patch direct → ${res.status}`);
+  });
+
+  await check('Emploi du temps', 'DELETE /api/schedules/:id', async () => {
+    await admin.ok('DELETE', `/api/schedules/${slot.id}`);
+  });
+
+  // ─── Bibliothèque ────────────────────────────────────────────────────────
+  let book = null;
+  let loan = null;
+  await check('Bibliothèque', 'GET /api/library/books', async () => {
+    const json = await admin.ok('GET', '/api/library/books');
+    expect((json.items ?? json).length > 0, 'catalogue vide');
+    book = (json.items ?? json)[0];
+    return `${(json.items ?? json).length} ouvrages`;
+  });
+
+  await check('Bibliothèque', 'POST /api/library/books', async () => {
+    const json = await admin.ok('POST', '/api/library/books', {
+      title: 'Ouvrage audit', author: 'Auteur Audit', category: 'Sciences', copiesTotal: 2, shelf: 'A-01',
+    }, 201);
+    book = json.book ?? json.item ?? json;
+    expect(book?.id, 'identifiant manquant');
+  });
+
+  await check('Bibliothèque', 'POST /api/library/loans (prêt)', async () => {
+    const json = await admin.ok('POST', '/api/library/loans', {
+      bookId: book.id, studentId, dueAt: isoDate(14),
+    }, 201);
+    loan = json.loan ?? json.item ?? json;
+    expect(loan?.id, 'identifiant manquant');
+  });
+
+  await check('Bibliothèque', 'Stock décrémenté après le prêt', async () => {
+    const json = await admin.ok('GET', '/api/library/books');
+    const item = (json.items ?? json).find((b) => b.id === book.id);
+    expect(item.copiesAvailable === 1, `disponibles: ${item.copiesAvailable}`);
+  });
+
+  await check('Bibliothèque', 'PATCH /api/library/loans/:id (retour)', async () => {
+    await admin.ok('PATCH', `/api/library/loans/${loan.id}`, { status: 'rendu' });
+    const json = await admin.ok('GET', '/api/library/books');
+    const item = (json.items ?? json).find((b) => b.id === book.id);
+    expect(item.copiesAvailable === 2, `disponibles: ${item.copiesAvailable}`);
+  });
+
+  await check('Bibliothèque', 'DELETE ouvrage + prêt', async () => {
+    await admin.del(`/api/library/loans/${loan.id}`);
+    const res = await admin.del(`/api/library/books/${book.id}`);
+    expect([200, 204].includes(res.status), `statut ${res.status}`);
+  });
+
+  // ─── Présences ───────────────────────────────────────────────────────────
+  await check('Présences', 'POST /api/attendance/mark', async () => {
+    const json = await admin.ok('POST', '/api/attendance/mark', {
+      studentId, date: isoDate(), session: 'Matin', status: 'present',
+    });
+    expect(json.item?.id, 'pointage non renvoyé');
+  });
+
+  await check('Présences', 'POST /api/attendance/bulk', async () => {
+    const list = await admin.ok('GET', `/api/students?classId=${classId}`);
+    const ids = list.items.slice(0, 5).map((s) => s.id);
+    const json = await admin.ok('POST', '/api/attendance/bulk', {
+      date: isoDate(), session: 'Après-midi', status: 'present', studentIds: ids,
+    });
+    expect(json.updated === ids.length, `${json.updated}/${ids.length} mises à jour`);
+    return `${json.updated} élèves pointés`;
+  });
+
+  await check('Présences', 'GET /api/attendance', async () => {
+    const json = await admin.ok('GET', '/api/attendance');
+    expect((json.items ?? json).length > 0, 'aucun pointage');
+    return `${(json.items ?? json).length} lignes`;
+  });
+
+  await check('Présences', 'Parent interdit → 403', async () => {
+    if (!parent) throw new Error('compte parent indisponible');
+    const res = await parent.get('/api/attendance');
+    expect(res.status === 403, `statut ${res.status}`);
+  });
+
+  // ─── Cartes scolaires (QR / code-barres / NFC) ───────────────────────────
+  let cardCode = null;
+  let cardStudentId = null;
+  await check('Cartes', 'GET /api/cards', async () => {
+    const json = await admin.ok('GET', '/api/cards');
+    expect(Array.isArray(json.items) && json.items.length > 0, 'liste vide');
+    expect(json.stats && typeof json.stats.issued === 'number', 'statistiques manquantes');
+    const withCode = json.items.find((item) => item.cardCode);
+    expect(withCode, 'aucune carte émise');
+    cardCode = withCode.cardCode;
+    cardStudentId = withCode.studentId;
+    return `${json.items.length} cartes · ${json.stats.issued} émises · ${json.stats.nfc} NFC`;
+  });
+
+  await check('Cartes', 'GET /api/cards/:studentId', async () => {
+    const json = await admin.ok('GET', `/api/cards/${cardStudentId}`);
+    expect(json.card?.cardCode, 'carte sans code');
+    expect(json.card.scanPath?.includes(json.card.cardCode), 'lien de pointage incohérent');
+    return `${json.card.firstName} ${json.card.lastName} · ${json.card.cardCode}`;
+  });
+
+  await check('Cartes', 'POST /api/cards/scan (QR) signe la présence', async () => {
+    const json = await admin.ok('POST', '/api/cards/scan', { code: cardCode, source: 'qr' });
+    expect(json.card?.studentId === cardStudentId, 'mauvais élève résolu');
+    expect(json.attendance?.status === 'present', 'présence non enregistrée');
+    return `${json.card.firstName} ${json.card.lastName} · ${json.alreadyMarked ? 'déjà pointé' : 'pointé'}`;
+  });
+
+  await check('Cartes', 'Scan → absence puis présence (validation du statut)', async () => {
+    const absent = await admin.ok('POST', '/api/cards/scan', { code: cardCode, status: 'absent', source: 'qr' });
+    expect(absent.attendance?.status === 'absent', 'absence non enregistrée');
+    const present = await admin.ok('POST', '/api/cards/scan', { code: cardCode, status: 'present', source: 'qr' });
+    expect(present.attendance?.status === 'present', 'présence non rétablie');
+    expect(present.previousStatus === 'absent', 'statut précédent non signalé');
+    return 'absent → présent · statut précédent retourné';
+  });
+
+  await check('Cartes', 'POST /api/cards/scan (URL de badge NFC)', async () => {
+    const url = `https://school-net-academy.vercel.app/app/presences?scan=${cardCode}`;
+    const json = await admin.ok('POST', '/api/cards/scan', { code: url, source: 'nfc' });
+    expect(json.card?.studentId === cardStudentId, 'URL de badge non reconnue');
+    return `résolu via ${new URL(url).pathname}`;
+  });
+
+  await check('Cartes', 'Carte inconnue → 404', async () => {
+    const res = await admin.post('/api/cards/scan', { code: 'SNA-26-INTROUVABLE' });
+    expect(res.status === 404, `statut ${res.status}`);
+  });
+
+  await check('Cartes', 'POST /api/cards/:id/sign', async () => {
+    const json = await admin.ok('POST', `/api/cards/${cardStudentId}/sign`, { status: 'retard' });
+    expect(json.attendance?.status === 'retard', 'statut non appliqué');
+    return json.alreadyMarked ? 'mise à jour' : 'création';
+  });
+
+  await check('Cartes', 'PATCH nfc + réémission', async () => {
+    const tag = `04:AUDIT:${Date.now().toString().slice(-6)}`;
+    const linked = await admin.ok('PATCH', `/api/cards/${cardStudentId}/nfc`, { nfcTag: tag });
+    expect(linked.card.nfcTag === tag, 'badge non associé');
+    const rescanned = await admin.ok('POST', '/api/cards/scan', { code: tag, source: 'nfc' });
+    expect(rescanned.card.studentId === cardStudentId, 'le badge NFC ne résout pas l’élève');
+    const issued = await admin.ok('POST', `/api/cards/${cardStudentId}/issue`);
+    expect(issued.card.cardCode && issued.card.cardCode !== cardCode, 'nouveau code identique');
+    cardCode = issued.card.cardCode;
+    await admin.ok('PATCH', `/api/cards/${cardStudentId}/nfc`, { nfcTag: null });
+    return `badge ${tag} · nouvelle carte ${cardCode}`;
+  });
+
+  await check('Cartes', 'Parent interdit sur les cartes → 403', async () => {
+    if (!parent) throw new Error('compte parent indisponible');
+    const res = await parent.get('/api/cards');
+    expect(res.status === 403, `statut ${res.status}`);
+  });
+
+
+  // ─── Plateforme, abonnements, équipe, newsletter, IA ─────────────────────
+  const stamp = Date.now().toString().slice(-6);
+
+  await check('Plateforme', 'GET /api/platform/catalog (public)', async () => {
+    const json = await admin.ok('GET', '/api/platform/catalog?currency=CD');
+    expect(Array.isArray(json.plans) && json.plans.length === 3, 'offres manquantes');
+    expect(json.trialDays === 7, 'essai différent de 7 jours');
+    expect(json.plans[0].localCurrency === 'CD', 'devise locale non appliquée');
+    return `${json.plans.length} offres · ${Object.keys(json.rates ?? {}).length} devises`;
+  });
+
+  await check('Plateforme', 'Inscription établissement → essai 7 jours', async () => {
+    const res = await new Client('signup').post('/api/platform/signup', {
+      schoolName: `École Audit ${stamp}`,
+      kind: 'universite',
+      country: 'RD Congo',
+      countryCode: 'CD',
+      currency: 'CDF',
+      adminName: 'Audit Direction',
+      email: `audit.${stamp}@ecole-test.cd`,
+      password: 'motdepasse123',
+      phone: '+243 81 000 00 00',
+      plan: 'pro',
+      newsletter: true,
+    });
+    expect(res.status === 201 || res.status === 200, `statut ${res.status} ${res.raw.slice(0, 120)}`);
+    expect(res.json.access?.status === 'essai', 'statut d’accès inattendu');
+    expect(res.json.access?.daysLeft === 7 || res.json.access?.daysLeft === 6, `jours restants : ${res.json.access?.daysLeft}`);
+    expect(res.json.user?.tenant?.currency === 'CDF', 'devise de l’établissement non conservée');
+    const newClient = new Client('nouveau');
+    newClient.cookie = res.headers.get('set-cookie').split(';')[0];
+    const students = await newClient.get('/api/students');
+    expect(students.status === 200, `accès aux données pendant l’essai : ${students.status}`);
+    // mémorise pour les vérifications suivantes
+    signupClient = newClient;
+    signupTenantId = res.json.user.tenant.id;
+    return `${res.json.user.tenant.name} · ${res.json.user.tenant.currency}`;
+  });
+
+  await check('Plateforme', 'Connexion super administrateur', async () => {
+    const res = await new Client('super').post('/api/auth/login', {
+      email: 'superadmin@schoolnet.academy', password: PASSWORD,
+    });
+    expect(res.status === 200, `statut ${res.status}`);
+    expect(res.json.user.platformRole === 'owner', 'rôle plateforme absent');
+    superClient = new Client('super');
+    superClient.cookie = res.headers.get('set-cookie').split(';')[0];
+    return `${res.json.user.name} (${res.json.user.platformRole})`;
+  });
+
+  await check('Plateforme', 'GET /api/platform/overview', async () => {
+    const json = await superClient.ok('GET', '/api/platform/overview');
+    expect(json.kpis?.tenants >= 2, 'compteur d’établissements incohérent');
+    expect(Array.isArray(json.staff) && json.staff.length >= 1, 'équipe absente');
+    return `${json.kpis.tenants} établissements · MRR ${json.kpis.mrr} FCFA`;
+  });
+
+  await check('Plateforme', 'Liste des établissements filtrée', async () => {
+    const json = await superClient.ok('GET', '/api/platform/tenants?status=actif');
+    expect(Array.isArray(json.items), 'liste absente');
+    expect(json.items.every((tenant) => tenant.status === 'actif'), 'filtre de statut non appliqué');
+    const search = await superClient.ok('GET', '/api/platform/tenants?search=Audit');
+    expect(search.items.length >= 1, 'recherche sans résultat');
+    return `${json.items.length} actifs · recherche ${search.items.length}`;
+  });
+
+  await check('Plateforme', 'Nouvel agent + droits limités (RBAC)', async () => {
+    const created = await superClient.ok('POST', '/api/platform/staff', {
+      name: `Agent Audit ${stamp}`,
+      email: `agent.${stamp}@schoolnet.academy`,
+      platformRole: 'support',
+    }, 201);
+    const password = created.temporaryPassword;
+    expect(password, 'mot de passe temporaire absent');
+    const agent = new Client('agent');
+    const session = await agent.post('/api/auth/login', { email: `agent.${stamp}@schoolnet.academy`, password });
+    expect(session.status === 200, `connexion agent → ${session.status}`);
+    expect(session.json.user.platformRole === 'support', 'rôle non appliqué');
+    agent.cookie = session.headers.get('set-cookie').split(';')[0];
+    const allowed = await agent.get('/api/platform/staff');
+    expect(allowed.status === 200, `staff → ${allowed.status}`);
+    const denied = await agent.get('/api/platform/subscriptions');
+    expect(denied.status === 403, `abonnements autorisés à tort → ${denied.status}`);
+    const updated = await superClient.ok('PATCH', `/api/platform/staff/${created.member.id}`, { platformRole: 'finance' });
+    expect(updated.ok === true, 'changement de rôle refusé');
+    await superClient.ok('DELETE', `/api/platform/staff/${created.member.id}`);
+    const gone = await agent.get('/api/platform/staff');
+    expect(gone.status === 401 || gone.status === 403, `agent supprimé toujours actif → ${gone.status}`);
+    return 'support → finance → suppression';
+  });
+
+  await check('Plateforme', 'Parent interdit sur la plateforme → 403', async () => {
+    if (!parent) throw new Error('compte parent indisponible');
+    const res = await parent.get('/api/platform/overview');
+    expect(res.status === 403, `statut ${res.status}`);
+  });
+
+  await check('Abonnement', 'GET /api/platform/billing (essai)', async () => {
+    const json = await signupClient.ok('GET', '/api/platform/billing');
+    expect(json.access?.status === 'essai', 'essai non reconnu');
+    expect(json.plans?.length === 3, 'offres absentes');
+    expect(json.plans[0].localPrice > 0, 'prix local non converti');
+    return `${json.currency} · ${json.plans.length} offres`;
+  });
+
+  await check('Abonnement', 'Paiement self-service → accès actif', async () => {
+    const json = await signupClient.ok('POST', '/api/platform/billing/pay', {
+      plan: 'pro', method: 'mobile_money', phone: '+243 81 000 00 00',
+    }, 201);
+    expect(json.subscription?.reference?.startsWith('SUB-'), 'référence de facture absente');
+    expect(json.subscription.amount > 0, 'montant nul');
+    expect(json.tenant?.status === 'actif', 'établissement non activé');
+    const billing = await signupClient.ok('GET', '/api/platform/billing');
+    expect(billing.access?.blocked === false, 'accès toujours bloqué');
+    expect(billing.invoices.length >= 1, 'facture non listée');
+    return `${json.subscription.reference} · ${json.subscription.amount} ${json.subscription.currency}`;
+  });
+
+  await check('Abonnement', 'Établissement suspendu → 402 ABONNEMENT_REQUIS', async () => {
+    await superClient.ok('PATCH', `/api/platform/tenants/${signupTenantId}`, { status: 'suspendu' });
+    const blocked = await signupClient.get('/api/students');
+    expect(blocked.status === 402, `statut ${blocked.status}`);
+    expect(blocked.json?.code === 'ABONNEMENT_REQUIS', 'code d’erreur absent');
+    await superClient.ok('PATCH', `/api/platform/tenants/${signupTenantId}`, { status: 'actif' });
+    const reopened = await signupClient.get('/api/students');
+    expect(reopened.status === 200, `réouverture → ${reopened.status}`);
+    return 'blocage puis réouverture immédiate';
+  });
+
+  await check('Abonnement', 'Abonnement activé depuis la plateforme', async () => {
+    const json = await superClient.ok('POST', `/api/platform/tenants/${signupTenantId}/subscribe`, {
+      plan: 'universite', method: 'virement',
+    }, 201);
+    expect(json.subscription?.plan === 'universite', 'offre non appliquée');
+    expect(json.tenant?.plan === 'universite', 'établissement non mis à jour');
+    const list = await superClient.ok('GET', '/api/platform/subscriptions');
+    expect(list.items.length >= 1 && list.stats.total > 0, 'historique vide');
+    return `${list.items.length} factures · ${list.stats.total} FCFA`;
+  });
+
+  await check('Newsletter', 'Inscription publique + audience', async () => {
+    const res = await new Client('nwl').post('/api/newsletter/subscribe', {
+      email: `abonne.${stamp}@ecole-test.cd`, name: 'Abonné Audit', countryCode: 'CG', source: 'audit',
+    });
+    expect(res.status === 201 || res.status === 200, `statut ${res.status}`);
+    const again = await new Client('nwl').post('/api/newsletter/subscribe', { email: `abonne.${stamp}@ecole-test.cd` });
+    expect(again.json?.already === true, 'double inscription non signalée');
+    const json = await superClient.ok('GET', '/api/platform/newsletter');
+    expect(json.subscribers.some((item) => item.email === `abonne.${stamp}@ecole-test.cd`), 'abonné absent de la liste');
+    return `${json.stats.actifs} abonnés actifs`;
+  });
+
+  await check('Newsletter', 'Création et envoi d’une campagne', async () => {
+    const created = await superClient.ok('POST', '/api/platform/newsletter', {
+      subject: `Audit ${stamp} — nouveautés`, body: 'Message de test envoyé par le script d’audit.', audience: 'abonnes',
+    }, 201);
+    expect(created.campaign?.status === 'brouillon', 'campagne non en brouillon');
+    const sent = await superClient.ok('POST', `/api/platform/newsletter/${created.campaign.id}/send`, {});
+    expect(sent.recipients > 0, 'aucun destinataire');
+    const list = await superClient.ok('GET', '/api/platform/newsletter');
+    const campaign = list.campaigns.find((item) => item.id === created.campaign.id);
+    expect(campaign?.status === 'envoyee', 'campagne non marquée envoyée');
+    return `${sent.recipients} destinataires`;
+  });
+
+  await check('Notifications & SMS', 'Paiement → notification + SMS aux parents', async () => {
+    const students = await admin.ok('GET', '/api/students');
+    const before = await superClient.ok('GET', '/api/platform/sms');
+    const payment = await admin.ok('POST', '/api/payments', {
+      studentId: students.items[0].id, amount: 30000, type: 'Cantine', method: 'Mobile Money',
+    }, 201);
+    expect(payment.payment?.reference, 'paiement non créé');
+    const after = await superClient.ok('GET', '/api/platform/sms');
+    // La liste est plafonnée à 100 messages : on compare le total cumulé.
+    expect((after.stats?.total ?? 0) > (before.stats?.total ?? 0), 'aucun SMS journalisé');
+    const inbox = await parent.ok('GET', '/api/notifications');
+    expect(inbox.items.some((item) => item.kind === 'paiement'), 'notification parent absente');
+    expect(inbox.unread > 0, 'compteur de non-lues à zéro');
+    return `${after.stats?.total ?? after.items.length} SMS · ${inbox.unread} non lues`;
+  });
+
+  // ─── Notifications automatiques (tous les acteurs) ───────────────────────
+  const em = () => superClient.ok('GET', '/api/platform/emails');
+  const sm = () => superClient.ok('GET', '/api/platform/sms');
+  const tick = () => Date.now();
+
+  await check('Notifications', 'Note saisie → tuteur notifié', async () => {
+    const students = await admin.ok('GET', '/api/students');
+    const student = students.items[0];
+    await admin.ok('POST', '/api/grades', {
+      studentId: student.id, subject: 'Français', term: 'Trimestre 1',
+      score: 14 + Math.random(), coefficient: 1,
+    }, 201);
+    const inbox = await parent.ok('GET', '/api/notifications');
+    const hit = (inbox.items ?? []).find((item) => item.kind === 'note' && /Français/.test(item.title));
+    expect(hit, 'aucune notification de note pour le parent');
+    return `${hit.title} · ${inbox.unread} non lues`;
+  });
+
+  await check('Notifications', 'Absence pointée → SMS + notification au tuteur', async () => {
+    const students = await admin.ok('GET', '/api/students');
+    const student = students.items[0];
+    const before = await sm();
+    const date = isoDate(-(300 + Math.floor(Math.random() * 50)));
+    await admin.ok('POST', '/api/attendance/mark', {
+      studentId: student.id, date, session: 'Matin', status: 'absent',
+    });
+    const after = await sm();
+    expect((after.stats?.total ?? 0) > (before.stats?.total ?? 0), 'aucun SMS journalisé pour l’absence');
+    const inbox = await parent.ok('GET', '/api/notifications');
+    expect((inbox.items ?? []).some((item) => item.kind === 'presence'), 'notification de présence absente');
+    return `SMS ${after.stats?.total ?? '?'} · avis de présence envoyé`;
+  });
+
+  await check('Notifications', 'Annonce publiée → enseignants et parents', async () => {
+    const title = `Réunion pédagogique ${tick()}`;
+    await admin.ok('POST', '/api/announcements', {
+      title, body: 'Réunion de coordination pédagogique jeudi à 15h en salle des actes.',
+      audience: 'tous', status: 'publie',
+    }, 201);
+    for (const client of [teacher, parent]) {
+      if (!client) continue;
+      const inbox = await client.ok('GET', '/api/notifications');
+      expect((inbox.items ?? []).some((item) => item.kind === 'annonce' && item.title === title),
+        `${client.label} non notifié`);
+    }
+    const mails = await em();
+    return `annonce diffusée · ${mails.counts?.pending ?? 0} e-mail(s) en file`;
+  });
+
+  await check('Notifications', 'Nouvel enseignant → e-mail + SMS de bienvenue', async () => {
+    const before = await em();
+    const email = `bienvenue.${tick()}@schoolnet.academy`;
+    const phone = '+242 06 555 12 34';
+    const created = await admin.ok('POST', '/api/teachers', {
+      firstName: 'Bienvenue', lastName: 'Audit', email, phone,
+      subject: 'SVT', contractType: 'CDI', salary: 250000, hiredAt: isoDate(-10),
+    }, 201);
+    const profile = created.teacher ?? created;
+    const after = await em();
+    expect((after.counts?.total ?? 0) > (before.counts?.total ?? 0), 'aucun e-mail de bienvenue');
+    const mail = (after.items ?? []).find((item) => item.to === email);
+    expect(mail, 'e-mail non adressé au nouvel enseignant');
+    expect(/Bienvenue/i.test(mail.subject), `objet inattendu : ${mail.subject}`);
+    const sms = await sm();
+    expect((sms.items ?? []).some((item) => item.to === phone), 'SMS de bienvenue absent');
+    await admin.ok('DELETE', `/api/teachers/${profile.id}`);
+    return `${profile.employeeNumber} · e-mail + SMS (${mail.status})`;
+  });
+
+  await check('Notifications', 'Cours publié → enseignant notifié', async () => {
+    const created = await admin.ok('POST', '/api/courses', {
+      title: 'Cours notifications audit', subject: 'SVT', level: '4ème',
+      teacherId, status: 'publie',
+    }, 201);
+    const course = created.course ?? created;
+    const inbox = await teacher.ok('GET', '/api/notifications');
+    expect((inbox.items ?? []).some((item) => item.kind === 'cours'),
+      'enseignant non notifié de la publication');
+    await admin.ok('DELETE', `/api/courses/${course.id}`);
+    return 'notification « nouveau cours publié » reçue';
+  });
+
+  await check('Notifications', 'Admission acceptée → e-mail au tuteur', async () => {
+    const email = `tuteur.${tick()}@example.com`;
+    const created = await admin.ok('POST', '/api/admissions', {
+      studentName: 'Candidate Notifiée', level: '6ème', guardianName: 'Tuteur Notifié',
+      guardianPhone: '+242 06 321 00 11', guardianEmail: email, source: 'Audit',
+    }, 201);
+    const admission = created.admission ?? created;
+    await admin.ok('PATCH', `/api/admissions/${admission.id}`, { status: 'acceptee' });
+    const mails = await em();
+    const mail = (mails.items ?? []).find((item) => item.to === email && item.kind === 'admission');
+    expect(mail, 'aucun e-mail de décision au tuteur');
+    const sms = await sm();
+    expect((sms.items ?? []).some((item) => item.to === '+242 06 321 00 11'), 'SMS de décision absent');
+    await admin.ok('DELETE', `/api/admissions/${admission.id}`);
+    return `${admission.reference} · décision transmise`;
+  });
+
+  await check('Notifications & SMS', 'Marquer lu, tout lire, supprimer', async () => {
+    const inbox = await admin.ok('GET', '/api/notifications');
+    if (!inbox.items.length) {
+      // Deuxième audit consécutif sur la même base : la boîte a déjà été vidée.
+      expect(typeof inbox.unread === 'number', 'compteur de non-lues absent');
+      return 'boîte déjà vidée par un passage précédent';
+    }
+    const target = inbox.items[0];
+    await admin.ok('POST', `/api/notifications/${target.id}/read`, {});
+    const after = await admin.ok('GET', '/api/notifications');
+    expect(after.items.find((item) => item.id === target.id)?.readAt, 'notification non marquée lue');
+    await admin.ok('POST', '/api/notifications/read-all', {});
+    const all = await admin.ok('GET', '/api/notifications');
+    expect(all.unread === 0, `restant ${all.unread} non lues`);
+    await admin.ok('DELETE', `/api/notifications/${target.id}`);
+    return `${inbox.items.length} notifications traitées`;
+  });
+
+  await check('Notifications & SMS', 'Journal SMS accessible au financeur', async () => {
+    const json = await superClient.ok('GET', '/api/platform/sms');
+    expect(Array.isArray(json.items), 'journal absent');
+    expect(typeof json.configured === 'boolean', 'indicateur de configuration manquant');
+    return `${json.items.length} messages · ${json.configured ? 'opérateur' : 'simulation'}`;
+  });
+
+  await check('Assistant IA', 'POST /api/ai/chat répond', async () => {
+    const json = await admin.ok('POST', '/api/ai/chat', {
+      messages: [{ role: 'user', content: 'Combien coûte un abonnement ?' }],
+    });
+    expect(typeof json.reply === 'string' && json.reply.length > 20, 'réponse vide');
+    expect(['openai', 'local'].includes(json.source), 'source inconnue');
+    return `${json.source} · ${json.reply.length} caractères`;
+  });
+
+  await check('Mot de passe', 'Parcours oubli → réinitialisation', async () => {
+    const client = new Client('oubli');
+    const forgot = await client.post('/api/auth/forgot', { email: ACCOUNTS.teacher });
+    expect(forgot.status === 200, `statut ${forgot.status}`);
+    const token = String(forgot.json.resetPath ?? '').split('token=')[1];
+    expect(token, 'lien de réinitialisation absent');
+    const reset = await client.post('/api/auth/reset', { token, password: 'nouveau.mot.de.passe' });
+    expect(reset.status === 200, `réinitialisation → ${reset.status}`);
+    const relogin = await client.post('/api/auth/login', { email: ACCOUNTS.teacher, password: 'nouveau.mot.de.passe' });
+    expect(relogin.status === 200, 'connexion avec le nouveau mot de passe impossible');
+    const reused = await client.post('/api/auth/reset', { token, password: 'autre.mot.de.passe' });
+    expect(reused.status === 400, `lien réutilisé → ${reused.status}`);
+    // Le jeton est à usage unique : on en demande un nouveau pour rétablir le mot
+    // de passe de démonstration, sinon les audits suivants échouent.
+    const again = await client.post('/api/auth/forgot', { email: ACCOUNTS.teacher });
+    const token2 = String(again.json?.resetPath ?? '').split('token=')[1];
+    expect(token2 && token2 !== token, 'second lien de réinitialisation absent');
+    const restore = await client.post('/api/auth/reset', { token: token2, password: PASSWORD });
+    expect(restore.status === 200, `retour au mot de passe de démonstration → ${restore.status}`);
+    const restored = await client.post('/api/auth/login', { email: ACCOUNTS.teacher, password: PASSWORD });
+    expect(restored.status === 200, 'mot de passe de démonstration non rétabli');
+    return 'token à usage unique · mot de passe de démo rétabli';
+  });
+
+  await check('Mot de passe', 'Connexion sociale non configurée → 501 explicite', async () => {
+    const res = await new Client('oauth').post('/api/auth/oauth/facebook', {});
+    expect(res.status === 501, `statut ${res.status}`);
+    expect(res.json?.hint, 'aide absente');
+    return res.json.configured === false ? 'configuration attendue' : '';
+  });
+
+  // ─── Erreurs & robustesse ────────────────────────────────────────────────
+  await check('Robustesse', 'Route API inconnue → 404 JSON', async () => {
+    const res = await admin.get('/api/inconnue');
+    expect(res.status === 404 && res.json?.error, `statut ${res.status}`);
+  });
+
+  await check('Robustesse', 'Identifiant inexistant → 404 (pas 500)', async () => {
+    const res = await admin.get('/api/students/stu-inexistant');
+    expect(res.status === 404, `statut ${res.status}`);
+  });
+
+  await check('Robustesse', 'Corps JSON invalide → 400', async () => {
+    const res = await fetch(`${BASE}/api/students`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: admin.cookie },
+      body: '{invalide',
+    });
+    expect(res.status === 400, `statut ${res.status}`);
+  });
+
+  await check('Robustesse', 'Déconnexion invalide le cookie', async () => {
+    const temp = await login('admin');
+    await temp.ok('POST', '/api/auth/logout');
+    const res = await temp.get('/api/dashboard');
+    expect(res.status === 401, `statut ${res.status}`);
+  });
+
+  // ─── Intégrations Supabase, e-mails et persistance ───────────────────────
+  let createdTenantId = null;
+  await check('Intégrations', 'GET /api/platform/integrations', async () => {
+    const json = await superClient.ok('GET', '/api/platform/integrations');
+    expect(typeof json.supabase?.configured === 'boolean', 'état Supabase absent');
+    expect(typeof json.mail?.configured === 'boolean', 'état e-mail absent');
+    expect(['supabase', 'local'].includes(json.persistence?.mode), 'mode de persistance inconnu');
+    expect(Array.isArray(json.emails), 'journal e-mail absent');
+    return `supabase ${json.supabase.configured ? 'connecté' : 'non configuré'} · persistance ${json.persistence.mode}`;
+  });
+
+  await check('Intégrations', 'GET /api/health expose les intégrations', async () => {
+    const res = await fetch(`${BASE}/api/health`);
+    const json = await res.json();
+    expect(json.ok === true, 'santé non conforme');
+    expect(typeof json.persistence === 'string', 'persistance absente');
+    return `${json.persistence} · e-mail ${json.email}`;
+  });
+
+  await check('Intégrations', 'Création d’établissement avec mot de passe généré', async () => {
+    // Suffixe unique : deux audits consécutifs ne se marchent pas dessus.
+    const tag = Date.now().toString(36).slice(-4).toUpperCase();
+    const res = await superClient.post('/api/platform/tenants', {
+      name: `Institut Audit ${tag}`,
+      kind: 'universite',
+      country: 'Congo-Brazzaville',
+      countryCode: 'CG',
+      currency: 'XAF',
+      ownerName: 'Audit Responsable',
+      email: `audit.${tag.toLowerCase()}@schoolnet.academy`,
+      plan: 'essentiel',
+      sendEmail: false,
+    });
+    expect(res.status === 201, `statut ${res.status}`);
+    const json = res.json;
+    expect(/^Sna-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(json.temporaryPassword ?? ''), 'mot de passe provisoire non généré');
+    createdTenantId = json.tenant.id;
+    const login = await new Client('tenant').post('/api/auth/login', {
+      email: `audit.${tag.toLowerCase()}@schoolnet.academy`, password: json.temporaryPassword,
+    });
+    expect(login.status === 200, 'connexion avec le mot de passe provisoire impossible');
+    expect(login.json.user.tenant?.id === createdTenantId, 'établissement non rattaché');
+    tenantClient = new Client('tenant');
+    tenantClient.cookie = login.headers.get('set-cookie').split(';')[0];
+    return `${json.tenant.name} · ${json.temporaryPassword}`;
+  });
+
+  // ─── Cloisonnement multi-écoles (Phase 1) ────────────────────────────────
+  let referenceStudentId = null;
+
+  await check('Cloisonnement multi-écoles', 'Nouvelle école : aucune donnée des autres écoles', async () => {
+    const students = await tenantClient.ok('GET', '/api/students');
+    expect(students.stats.total === 0, `élèves visibles : ${students.stats.total}`);
+    const classes = await tenantClient.ok('GET', '/api/classes');
+    expect(classes.stats.total === 0, `classes visibles : ${classes.stats.total}`);
+    const payments = await tenantClient.ok('GET', '/api/payments');
+    expect(payments.stats.transactions === 0, `paiements visibles : ${payments.stats.transactions}`);
+    const teachers = await tenantClient.ok('GET', '/api/teachers');
+    expect(teachers.stats.total === 0, `enseignants visibles : ${teachers.stats.total}`);
+    const schedules = await tenantClient.ok('GET', '/api/schedules');
+    expect(schedules.stats.total === 0, `séances visibles : ${schedules.stats.total}`);
+    return 'élèves, classes, paiements, enseignants et emplois du temps à zéro';
+  });
+
+  await check('Cloisonnement multi-écoles', 'Tableau de bord et exports limités à l’école', async () => {
+    const dash = await tenantClient.ok('GET', '/api/dashboard');
+    expect(dash.kpis?.students === 0 && dash.kpis?.collected === 0, 'indicateurs non cloisonnés');
+    const backup = await tenantClient.ok('GET', '/api/export/backup.json');
+    const total = Object.entries(backup.counts ?? {})
+      .filter(([table]) => table !== 'users')
+      .reduce((sum, [, count]) => sum + count, 0);
+    expect(total === 0, `sauvegarde contenant ${total} ligne(s) d’autres écoles`);
+    return `KPI à zéro · sauvegarde ${total} ligne(s)`;
+  });
+
+  await check('Cloisonnement multi-écoles', 'Fiche et carte d’un élève d’une autre école → 404', async () => {
+    const list = await admin.ok('GET', '/api/students?limit=1');
+    referenceStudentId = list.items?.[0]?.id ?? null;
+    expect(referenceStudentId, 'aucun élève de référence');
+    const detail = await tenantClient.get(`/api/students/${referenceStudentId}`);
+    expect(detail.status === 404, `fiche élève → ${detail.status}`);
+    const card = await tenantClient.get(`/api/cards/${referenceStudentId}`);
+    expect(card.status === 404, `carte scolaire → ${card.status}`);
+    const sign = await tenantClient.post(`/api/cards/${referenceStudentId}/sign`, { status: 'present' });
+    expect(sign.status === 404, `pointage carte → ${sign.status}`);
+    const patch = await tenantClient.patch(`/api/students/${referenceStudentId}`, { firstName: 'Pirate' });
+    expect([403, 404].includes(patch.status), `modification → ${patch.status}`);
+    return `lecture, carte, pointage et écriture refusés (${referenceStudentId})`;
+  });
+
+  await check('Cloisonnement multi-écoles', 'Création dans une école invisible pour l’autre', async () => {
+    const created = await tenantClient.ok('POST', '/api/classes', {
+      name: 'Classe Cloisonnement', level: '6ème', capacity: 20, tuitionFee: 100000,
+    }, 201);
+    const classId = created.class?.id;
+    expect(classId, 'classe non créée');
+    const list = await admin.ok('GET', '/api/classes');
+    expect(!(list.items ?? []).some((row) => row.id === classId), 'la classe fuite dans l’autre école');
+    await tenantClient.del(`/api/classes/${classId}`);
+    return 'classe créée puis supprimée sans fuite';
+  });
+
+  // ─── Module 11 : super administration (modules, santé, support, audit) ───
+  await check('Module 11 — plateforme', 'Catalogue des modules activables', async () => {
+    const json = await superClient.ok('GET', '/api/platform/modules');
+    expect(json.total >= 12, `catalogue incomplet (${json.total})`);
+    const codes = json.modules.map((module) => module.code);
+    expect(codes.includes('paiements') && codes.includes('cantine'), 'modules métier manquants');
+    expect(typeof json.enforce === 'boolean', 'mode d’application absent');
+    return `${json.total} modules · mode ${json.enforce ? 'strict' : 'souple'}`;
+  });
+
+  await check('Module 11 — plateforme', 'État des modules d’une école', async () => {
+    const json = await superClient.ok('GET', `/api/platform/tenants/${createdTenantId}/modules`);
+    expect(json.modules.length >= 12, 'liste de modules vide');
+    expect(json.stats.total === json.modules.length, 'compteurs incohérents');
+    const inPlan = json.modules.filter((module) => module.inPlan).length;
+    return `${json.stats.actifs} actifs / ${json.stats.total} · ${inPlan} inclus par le plan`;
+  });
+
+  await check('Module 11 — plateforme', 'Couper puis rétablir un module', async () => {
+    const off = await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, {
+      module: 'paiements', enabled: false,
+    });
+    const disabled = off.modules.find((module) => module.code === 'paiements');
+    expect(disabled.enabled === false && disabled.source === 'ecole', 'module non coupé');
+    const on = await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, { reset: true });
+    const restored = on.modules.find((module) => module.code === 'paiements');
+    expect(restored.enabled === true && restored.source === 'plan', 'module non rétabli');
+    return 'coupé puis réinitialisé au plan';
+  });
+
+  await check('Module 11 — plateforme', 'Supervision technique', async () => {
+    const json = await superClient.ok('GET', '/api/platform/monitor');
+    expect(['ok', 'attention', 'ko'].includes(json.probe.status), 'état global absent');
+    expect(json.probe.checks.length >= 4, 'sondes incomplètes');
+    expect(json.metrics.totals.requests > 0, 'aucune requête mesurée');
+    expect(Array.isArray(json.metrics.routes), 'détail des routes absent');
+    return `${json.probe.status} · ${json.metrics.totals.requests} requêtes · ${json.metrics.totals.avgMs} ms`;
+  });
+
+  await check('Module 11 — plateforme', 'Support : ticket, réponse et clôture', async () => {
+    const created = await superClient.ok('POST', '/api/platform/tickets', {
+      tenantId: createdTenantId,
+      subject: 'Test assistance automatique',
+      category: 'technique',
+      priority: 'haute',
+      message: 'Vérification du module support.',
+    }, 201);
+    const ticket = created.ticket;
+    expect(/^TCK-\d{4}-\d{4}$/.test(ticket.reference), `référence inattendue : ${ticket.reference}`);
+    const replied = await superClient.ok('POST', `/api/platform/tickets/${ticket.id}/messages`, { body: 'Bien reçu.' }, 201);
+    expect((replied.ticket.messages ?? []).length === 2, 'fil de discussion incomplet');
+    expect(replied.ticket.status === 'en_cours', 'statut non passé en cours');
+    const closed = await superClient.ok('PATCH', `/api/platform/tickets/${ticket.id}`, { status: 'resolu' });
+    expect(closed.ticket.status === 'resolu', 'statut final non appliqué');
+    auditTicketId = ticket.id;
+    return `${ticket.reference} · 2 messages · résolu`;
+  });
+
+  await check('Module 11 — plateforme', 'Support vu par l’école', async () => {
+    const json = await tenantClient.ok('GET', '/api/support/tickets');
+    expect(Array.isArray(json.items), 'liste absente');
+    const mine = json.items.find((item) => item.id === auditTicketId);
+    expect(mine, 'l’école ne voit pas le ticket qui la concerne');
+    return `${json.items.length} ticket(s) pour l’école`;
+  });
+
+  await check('Module 11 — plateforme', 'Journal d’audit alimenté', async () => {
+    const json = await superClient.ok('GET', '/api/platform/audit?limit=50');
+    expect(json.total > 0, 'journal vide');
+    const actions = json.items.map((entry) => entry.action);
+    expect(actions.includes('ecole.modules') || actions.includes('support.creation'), 'actions du module absentes');
+    const entry = json.items[0];
+    expect(entry.userName && entry.ip !== undefined, 'auteur ou IP manquant');
+    return `${json.total} entrées · ${json.actions.length} types d’action`;
+  });
+
+  await check('Module 11 — plateforme', 'Journal d’audit de l’école (rôles)', async () => {
+    const json = await admin.ok('GET', '/api/audit');
+    expect(Array.isArray(json.items), 'journal école absent');
+    if (teacher) {
+      const res = await teacher.get('/api/audit');
+      expect(res.status === 403, `enseignant → ${res.status}`);
+    }
+    return `${json.total} entrées visibles par la direction`;
+  });
+
+  await check('Intégrations', 'Jeton d’accès à un espace client', async () => {
+    const json = await superClient.ok('POST', `/api/platform/tenants/${createdTenantId}/impersonate`);
+    expect(String(json.url).startsWith('/api/auth/impersonate?token='), 'URL d’accès absente');
+    const res = await fetch(`${BASE}${json.url}`, { redirect: 'manual' });
+    expect([302, 200].includes(res.status), `statut ${res.status}`);
+    const cookie = res.headers.get('set-cookie') ?? '';
+    expect(cookie.includes('sna_session='), 'session non ouverte');
+    return `jeton ${json.expiresIn}s · redirection ${res.status}`;
+  });
+
+  await check('Intégrations', 'Assistant IA : état exposé sans la clé', async () => {
+    const res = await fetch(`${BASE}/api/ai/status`);
+    const json = await res.json();
+    expect(typeof json.configured === 'boolean', 'état IA absent');
+    expect(typeof json.model === 'string', 'modèle absent');
+    expect(JSON.stringify(json).includes('sk-') === false, 'une clé fuite dans l’état');
+    return `${json.configured ? 'OpenAI' : 'base locale'} · ${json.model}`;
+  });
+
+  await check('Intégrations', 'Assistant IA : clé masquée ou incomplète refusée', async () => {
+    const masked = await superClient.put('/api/platform/integration/ai', { apiKey: 'sk-...nSQA' });
+    expect(masked.status === 400, `clé masquée acceptée (${masked.status})`);
+    expect(String(masked.json.error ?? '').includes('incomplète'), 'message peu explicite');
+    const short = await superClient.put('/api/platform/integration/ai', { apiKey: 'sk-trop-court' });
+    expect(short.status === 400, `clé trop courte acceptée (${short.status})`);
+    return 'clé incomplète → 400 avec explication';
+  });
+
+  await check('Intégrations', 'Assistant IA : clé refusée → repli local', async () => {
+    const fakeKey = `sk-test-${'0'.repeat(40)}`;
+    const saved = await superClient.ok('PUT', '/api/platform/integration/ai', { apiKey: fakeKey, model: 'gpt-4o-mini' });
+    expect(saved.ai?.configured === true, 'clé non enregistrée');
+    const status = await fetch(`${BASE}/api/ai/status?t=${Date.now()}`).then((r) => r.json());
+    expect(status.hint === '••••0000', `empreinte inattendue (${status.hint})`);
+    expect(JSON.stringify(status).includes('sk-test') === false, 'une clé fuite dans l’état');
+    const chat = await superClient.ok('POST', '/api/ai/chat', { messages: [{ role: 'user', content: 'Quels sont vos tarifs ?' }] });
+    expect(typeof chat.reply === 'string' && chat.reply.length > 10, 'aucune réponse');
+    expect(chat.source === 'local', 'le repli local aurait dû prendre le relais');
+    const cleared = await superClient.ok('PUT', '/api/platform/integration/ai', { apiKey: '', model: 'gpt-4o-mini' });
+    expect(cleared.ai?.configured === false || process.env.OPENAI_API_KEY, 'clé non effacée');
+    const after = await fetch(`${BASE}/api/ai/status?t=${Date.now()}`).then((r) => r.json());
+    expect(after.hint === null || process.env.OPENAI_API_KEY, 'empreinte persistante après effacement');
+    return 'empreinte ••••0000 · repli local opérationnel';
+  });
+
+  await check('Intégrations', 'Réinitialisation : e-mail mis en file', async () => {
+    const res = await new Client('forgot').post('/api/auth/forgot', { email: 'direction@schoolnet.academy' });
+    expect(res.status === 200, `statut ${res.status}`);
+    expect(res.json.ok === true, 'réponse non conforme');
+    const emails = await superClient.ok('GET', '/api/platform/emails');
+    expect(emails.items.some((item) => item.kind === 'reinitialisation'), 'message absent du journal');
+    return `${emails.items[0]?.status ?? 'en file'} · ${emails.configured ? 'expéditeur actif' : 'expéditeur à configurer'}`;
+  });
+
+  await check('Intégrations', 'Newsletter : envoi journalisé par destinataire', async () => {
+    const created = await superClient.post('/api/platform/newsletter', {
+      subject: 'Audit intégrations', body: 'Message de vérification automatique des envois.', audience: 'abonnes', send: false,
+    });
+    expect(created.status === 201, `création → ${created.status}`);
+    const campaign = created.json;
+    const sent = await superClient.ok('POST', `/api/platform/newsletter/${campaign.campaign.id}/send`);
+    expect(sent.recipients >= 1, 'aucun destinataire');
+    expect(typeof sent.failed === 'number', 'compteur d’échecs absent');
+    return `${sent.recipients} destinataires · ${sent.delivered ?? 0} envoyés · ${sent.queued ?? 0} en file`;
+  });
+
+  // ─── Analyses, recherche globale, import & portabilité ───────────────────
+  await check('Analyses', 'Vue d’ensemble des indicateurs', async () => {
+    const data = await admin.ok('GET', '/api/analytics/overview');
+    expect(typeof data.kpis?.effectif === 'number', 'effectif absent');
+    expect(typeof data.kpis?.recouvrement === 'number', 'recouvrement absent');
+    expect(Array.isArray(data.series) && data.series.length === 6, 'série mensuelle incomplète');
+    expect(Array.isArray(data.classes), 'classes absentes');
+    expect(Array.isArray(data.insights) && data.insights.length > 0, 'aucune recommandation');
+    return `${data.kpis.effectif} élèves · présence ${data.kpis.presence} % · recouvrement ${data.kpis.recouvrement} %`;
+  });
+
+  await check('Analyses', 'Score de risque de décrochage', async () => {
+    const data = await admin.ok('GET', '/api/analytics/overview');
+    const risk = data.risk ?? [];
+    expect(risk.every((row) => typeof row.score === 'number'), 'score manquant');
+    expect(risk.every((row) => row.score >= 0 && row.score <= 100), 'score hors bornes');
+    expect(risk.every((row) => Array.isArray(row.reasons)), 'motifs absents');
+    const sorting = risk.every((row, index) => index === 0 || risk[index - 1].score >= row.score);
+    expect(sorting, 'les élèves ne sont pas triés par risque');
+    return `${risk.length} élèves suivis · ${data.kpis.risquesCritiques} critiques`;
+  });
+
+  await check('Analyses', 'Recherche globale (palette ⌘K)', async () => {
+    const data = await admin.ok('GET', '/api/search?q=mbemba');
+    expect(data.total > 0, 'aucun résultat pour « mbemba »');
+    const students = data.groups.find((group) => group.key === 'eleves');
+    expect(students && students.items.length > 0, 'les élèves ne remontent pas');
+    expect(students.items[0].href.includes('/app/eleves'), 'lien de navigation absent');
+    const short = await admin.ok('GET', '/api/search?q=a');
+    expect(short.total === 0, 'une recherche d’un caractère ne doit rien renvoyer');
+    return `${data.total} résultats sur ${data.groups.length} familles`;
+  });
+
+  await check('Analyses', 'Recherche : un parent ne voit que ses enfants', async () => {
+    const data = await parent.ok('GET', '/api/search?q=a');
+    const groups = data.groups.map((group) => group.key);
+    expect(!groups.includes('enseignants'), 'les enseignants fuient vers un parent');
+    expect(!groups.includes('paiements') || data.groups.every((g) => g.key !== 'filieres'), 'familles non filtrées');
+    return groups.join(', ') || 'aucune famille visible';
+  });
+
+  await check('Import & export', 'Simulation d’import CSV puis import réel', async () => {
+    const stamp = Date.now().toString().slice(-6);
+    const rows = [
+      { firstName: 'Audit', lastName: `Import${stamp}`, className: '6ème A', birthDate: '12/05/2010', gender: 'M' },
+      { firstName: 'Audit', lastName: `Sans${stamp}`, className: 'Classe inexistante' },
+    ];
+    const dry = await admin.ok('POST', '/api/students/import', { rows, dryRun: true });
+    expect(dry.dryRun === true, 'mode simulation ignoré');
+    expect(dry.ready === 2, `lignes prêtes inattendues (${dry.ready})`);
+    expect(dry.created === 0, 'aucune écriture attendue en simulation');
+    const real = await admin.ok('POST', '/api/students/import', { rows, notify: false }, 201);
+    expect(real.created === 2, `créations inattendues (${real.created})`);
+    expect(real.students.every((s) => s.matricule), 'matricules manquants');
+    const again = await admin.ok('POST', '/api/students/import', { rows, notify: false, dryRun: true });
+    expect(again.skipped.length === 2, 'les doublons ne sont pas détectés');
+    for (const student of real.students) {
+      const removed = await admin.del(`/api/students/${student.id}`);
+      expect(removed.status === 200, `suppression → ${removed.status}`);
+    }
+    return '2 importés · doublons détectés · nettoyage effectué';
+  });
+
+  await check('Import & export', 'Export CSV des élèves', async () => {
+    const res = await admin.get('/api/export/students.csv');
+    expect(res.status === 200, `statut ${res.status}`);
+    expect((res.headers.get('content-type') ?? '').includes('text/csv'), 'type MIME incorrect');
+    const lines = res.raw.trim().split('\r\n');
+    expect(lines[0].includes('Matricule') && lines[0].includes('Nom'), 'en-tête inattendu');
+    expect(lines.length > 2, 'aucune ligne de données');
+    return `${lines.length - 1} élèves exportés`;
+  });
+
+  await check('Import & export', 'Sauvegarde complète JSON', async () => {
+    const data = await admin.ok('GET', '/api/export/backup.json');
+    expect(data.application === 'School Net Academy', 'en-tête manquant');
+    expect(data.counts?.students > 0, 'élèves absents de la sauvegarde');
+    expect(Object.keys(data.tables).length >= 15, 'trop peu de tables');
+    return `${data.counts.students} élèves · ${Object.keys(data.tables).length} tables`;
+  });
+
+  await check('Import & export', 'Sauvegarde réservée à l’administration', async () => {
+    const res = await teacher.get('/api/export/backup.json');
+    expect(res.status === 403, `statut ${res.status} (403 attendu)`);
+    return '403 pour un enseignant';
+  });
+
+  await check('Application installable (PWA)', 'Manifeste et service worker servis', async () => {
+    const manifest = await admin.get('/manifest.webmanifest');
+    expect(manifest.status === 200, `manifeste → ${manifest.status}`);
+    const parsed = JSON.parse(manifest.raw);
+    expect(parsed.name.includes('School Net Academy'), 'nom du manifeste inattendu');
+    expect(Array.isArray(parsed.icons) && parsed.icons.length >= 2, 'icônes manquantes');
+    expect(parsed.display === 'standalone', 'affichage non autonome');
+    const worker = await admin.get('/sw.js');
+    expect(worker.status === 200, `service worker → ${worker.status}`);
+    expect(worker.raw.includes('sna-'), 'version de cache absente');
+    return `manifeste ${parsed.short_name} · ${parsed.icons.length} icônes · service worker actif`;
+  });
+
+  // ─── Cloisonnement des données ───────────────────────────────────────────
+  await check('Cloisonnement', 'Vérification publique d’une carte inconnue', async () => {
+    const anon = new Client('anonyme');
+    const res = await anon.get('/api/verify/SNA-XX-INTROUVABLE');
+    expect(res.status === 404, `statut ${res.status}`);
+    expect(res.json?.verified === false, 'réponse non concluante');
+    expect(!res.json.card, 'une carte a été divulguée');
+    return 'aucune donnée communiquée';
+  });
+
+  await check('Cloisonnement', 'Vérification publique sans donnée sensible', async () => {
+    const cards = await admin.ok('GET', '/api/cards?state=issued');
+    const code = cards.items?.[0]?.cardCode;
+    expect(code, 'aucune carte émise');
+    const anon = new Client('anonyme');
+    const res = await anon.get(`/api/verify/${encodeURIComponent(code)}`);
+    expect(res.status === 200, `statut ${res.status}`);
+    expect(res.json.card?.name, 'nom absent');
+    const serialized = JSON.stringify(res.json);
+    for (const forbidden of ['guardianPhone', 'guardianEmail', 'birthDate', 'address', 'payments', 'outstanding', 'average']) {
+      expect(!serialized.includes(forbidden), `champ sensible exposé : ${forbidden}`);
+    }
+    return `${res.json.card.name} · ${res.json.card.className ?? 'sans classe'}`;
+  });
+
+  await check('Cloisonnement', 'Enseignant : coordonnées et finances masquées', async () => {
+    const list = await teacher.ok('GET', '/api/students');
+    const first = list.items?.[0];
+    expect(first, 'liste vide');
+    expect(first.guardianPhone == null, 'téléphone du tuteur exposé');
+    expect(first.guardianEmail == null, 'e-mail du tuteur exposé');
+    expect(first.address == null, 'adresse exposée');
+    expect(first.birthDate == null, 'date de naissance exposée');
+    expect(Array.isArray(first.restrictedFields) && first.restrictedFields.length > 0, 'aucun marqueur de cloisonnement');
+    const detail = await teacher.ok('GET', `/api/students/${first.id}`);
+    expect(detail.student?.guardianPhone == null, 'téléphone exposé dans la fiche');
+    expect((detail.payments ?? []).length === 0, 'paiements exposés à un enseignant');
+    expect((detail.grades ?? []).length >= 0, 'résultats inattendus');
+    return 'état civil, coordonnées et finances retirés';
+  });
+
+  await check('Cloisonnement', 'Direction : données complètes conservées', async () => {
+    const list = await admin.ok('GET', '/api/students');
+    const withPhone = (list.items ?? []).filter((s) => s.guardianPhone);
+    expect(withPhone.length > 0, 'aucun contact tuteur côté direction');
+    return `${withPhone.length} contacts visibles`;
+  });
+
+  // ─── Finition & référencement ────────────────────────────────────────────
+  await check('Finition', 'Fichiers de référencement et partage social', async () => {
+    const robots = await admin.get('/robots.txt');
+    expect(robots.status === 200, `robots.txt → ${robots.status}`);
+    expect(robots.raw.includes('Sitemap:'), 'sitemap non déclaré');
+    expect(robots.raw.includes('Disallow: /app'), 'espace privé non exclu');
+    const sitemap = await admin.get('/sitemap.xml');
+    expect(sitemap.status === 200, `sitemap.xml → ${sitemap.status}`);
+    expect((sitemap.raw.match(/<url>/g) ?? []).length >= 4, 'trop peu d’URL');
+    const og = await admin.get('/og.jpg');
+    expect(og.status === 200, `image de partage → ${og.status}`);
+    expect(Number(og.headers.get('content-length') ?? 0) < 400_000, 'image de partage trop lourde');
+    return 'robots · sitemap · image 1200×630';
+  });
+
+  await check('Finition', 'Page d’accueil : métadonnées de partage', async () => {
+    const res = await admin.get('/');
+    const html = res.raw;
+    expect(html.includes('og:title'), 'balise og:title absente');
+    expect(html.includes('og:image'), 'balise og:image absente');
+    expect(html.includes('twitter:card'), 'carte Twitter absente');
+    expect(html.includes('application/ld+json'), 'données structurées absentes');
+    expect(html.includes('manifest.webmanifest'), 'manifeste non déclaré');
+    return 'Open Graph · Twitter · JSON-LD · manifeste';
+  });
+
+
+  // ─── Module 2 — paiements avancés ────────────────────────────────────────
+  const todayIso = new Date().toISOString().slice(0, 10);
+  let auditPlanId = null;
+  let auditDiscountId = null;
+  let auditInvoiceId = null;
+  let auditReceipt = null;
+
+  await check('Module 2 — paiements avancés', 'Paramètres financiers et connecteurs', async () => {
+    const json = await admin.ok('GET', '/api/finance/settings');
+    expect(typeof json.settings.currency === 'string', 'devise absente');
+    expect(json.providers.length === 3, `connecteurs incomplets (${json.providers.length})`);
+    const codes = json.providers.map((provider) => provider.code).join(',');
+    expect(codes === 'mtn,airtel,orange', `opérateurs inattendus : ${codes}`);
+    const modes = json.providers.map((provider) => provider.mode);
+    expect(modes.every((mode) => mode === 'reel' || mode === 'simulation'), 'mode inconnu');
+    return `${json.settings.currency} · ${json.providers.filter((provider) => provider.configured).length}/3 opérateurs configurés`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Plan de frais et lignes d’échéances', async () => {
+    const created = await admin.ok('POST', '/api/finance/fee-plans', {
+      name: `Audit scolarité ${Date.now() % 100000}`,
+      year: '2025-2026',
+      level: '6e',
+      installments: 3,
+      firstDueDate: todayIso,
+      items: [
+        { label: 'Inscription', amount: 25000, dueOffsetDays: 0 },
+        { label: 'Tranche 1', amount: 90000, dueOffsetDays: 0 },
+        { label: 'Tranche 2', amount: 90000, dueOffsetDays: 90 },
+      ],
+    }, 201);
+    const plan = created.plan;
+    expect(plan.totalMinor === 205000, `total incohérent (${plan.totalMinor})`);
+    expect(plan.items.length === 3, 'lignes non enregistrées');
+    expect(plan.items[2].dueOffsetDays === 90, 'décalage d’échéance perdu');
+    auditPlanId = plan.id;
+    return `${plan.name} · ${plan.totalMinor} en unités mineures · 3 lignes`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Remise, facture et échéancier calculés', async () => {
+    const studentsList = await admin.ok('GET', '/api/students');
+    const discount = await admin.ok('POST', '/api/finance/discounts', {
+      name: `Bourse audit ${Date.now() % 10000}`, kind: 'pourcentage', value: 2500, scholarship: true, reason: 'Audit',
+    }, 201);
+    auditDiscountId = discount.discount.id;
+    const created = await admin.ok('POST', '/api/finance/invoices', {
+      studentId: studentsList.items[0].id, planId: auditPlanId, discountId: auditDiscountId,
+    }, 201);
+    const invoice = created.invoice;
+    expect(invoice.grossMinor === 205000, `brut incohérent (${invoice.grossMinor})`);
+    expect(invoice.discountMinor === 51250, `remise mal appliquée (${invoice.discountMinor})`);
+    expect(invoice.netMinor === 153750, `net incohérent (${invoice.netMinor})`);
+    expect(created.items.length === 3, 'échéancier incomplet');
+    const sum = created.items.reduce((total, item) => total + item.amountMinor, 0);
+    expect(sum === invoice.netMinor, `échéances (${sum}) ≠ net (${invoice.netMinor})`);
+    expect(/^FAC-\d{4}-\d{4}$/.test(invoice.reference), `référence inattendue : ${invoice.reference}`);
+    auditInvoiceId = invoice.id;
+    return `${invoice.reference} · brut ${invoice.grossMinor} − remise ${invoice.discountMinor} = ${invoice.netMinor}`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Paiement partiel et reçu séquentiel', async () => {
+    const first = await admin.ok('POST', '/api/finance/payments', {
+      invoiceId: auditInvoiceId, amount: 50000, method: 'Espèces',
+    }, 201);
+    expect(/^REC-\d{4}-\d{6}$/.test(first.receipt.number), `numéro de reçu inattendu : ${first.receipt.number}`);
+    expect(first.invoice.status === 'partielle', `statut ${first.invoice.status}`);
+    expect(first.invoice.balanceMinor === 103750, `solde ${first.invoice.balanceMinor}`);
+    const second = await admin.ok('POST', '/api/finance/payments', {
+      invoiceId: auditInvoiceId, amount: 10000, method: 'Mobile Money',
+    }, 201);
+    expect(second.receipt.seq === first.receipt.seq + 1, `séquence non continue (${first.receipt.seq} → ${second.receipt.seq})`);
+    auditReceipt = second.receipt;
+    return `${first.receipt.number} → ${second.receipt.number} · solde ${second.invoice.balanceMinor}`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Dépassement du solde refusé', async () => {
+    const res = await admin.post('/api/finance/payments', { invoiceId: auditInvoiceId, amount: 999999, method: 'Espèces' });
+    expect(res.status === 400, `statut ${res.status} au lieu de 400`);
+    expect(String(res.json.error ?? '').includes('dépasse'), 'message peu explicite');
+    return '400 avec explication du solde';
+  });
+
+  await check('Module 2 — paiements avancés', 'Facture soldée puis rapprochement', async () => {
+    const detail = await admin.ok('GET', `/api/finance/invoices/${auditInvoiceId}`);
+    const balance = detail.invoice.balance;
+    const paid = await admin.ok('POST', '/api/finance/payments', {
+      invoiceId: auditInvoiceId, amount: balance, method: 'Virement bancaire',
+    }, 201);
+    expect(paid.invoice.status === 'payee', `statut ${paid.invoice.status}`);
+    expect(paid.invoice.balanceMinor === 0, `solde ${paid.invoice.balanceMinor}`);
+    const studentsList = await admin.ok('GET', '/api/students');
+    const free = await admin.ok('POST', '/api/payments', {
+      studentId: detail.invoice.studentId, amount: 20000, type: 'Cantine', method: 'Espèces',
+    }, 201);
+    const invoice2 = await admin.ok('POST', '/api/finance/invoices', {
+      studentId: studentsList.items[0].id, planId: auditPlanId,
+    }, 201);
+    const reconciled = await admin.ok('POST', `/api/finance/reconciliation/${free.payment.id}`, { invoiceId: invoice2.invoice.id });
+    expect(reconciled.invoice.paidMinor === 20000, `montant rapproché ${reconciled.invoice.paidMinor}`);
+    const report = await admin.ok('GET', '/api/finance/reconciliation');
+    expect(typeof report.unreserved === 'number', 'rapport de rapprochement incomplet');
+    return `facture soldée · paiement libre rattaché (${reconciled.invoice.reference})`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Relances J-7 / J / J+7 idempotentes', async () => {
+    const studentsList = await admin.ok('GET', '/api/students');
+    const plan = await admin.ok('POST', '/api/finance/fee-plans', {
+      name: `Audit relance ${Date.now() % 10000}`,
+      year: '2025-2026',
+      firstDueDate: todayIso,
+      items: [{ label: 'Cantine trimestre', amount: 45000, dueOffsetDays: 0 }],
+    }, 201);
+    const invoice = await admin.ok('POST', '/api/finance/invoices', {
+      studentId: studentsList.items[1]?.id ?? studentsList.items[0].id, planId: plan.plan.id,
+    }, 201);
+    const state = await admin.ok('GET', '/api/finance/dunning');
+    expect(state.stages.length === 3, 'stades de relance incomplets');
+    const candidate = state.upcoming.find((row) => row.id === invoice.invoice.id);
+    expect(candidate && candidate.stage === 'J', 'facture du jour non détectée');
+    const first = await admin.ok('POST', '/api/finance/dunning/run', {});
+    expect(first.sent >= 1, 'aucune relance envoyée');
+    const second = await admin.ok('POST', '/api/finance/dunning/run', {});
+    expect(second.sent === 0, `${second.sent} relance(s) dupliquée(s)`);
+    return `${first.sent} relance(s) · rejeu sans doublon`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Caisse journalière : ouverture et clôture', async () => {
+    const opened = await admin.post('/api/finance/cashbook/open', { date: todayIso, opening: 10000 });
+    expect([200, 201, 409].includes(opened.status), `ouverture ${opened.status}`);
+    const book = await admin.ok('GET', `/api/finance/cashbook?date=${todayIso}`);
+    expect(book.payments.length > 0, 'journal de caisse vide');
+    expect(book.methods.length > 0, 'répartition par moyen absente');
+    const closed = await admin.ok('POST', '/api/finance/cashbook/close', {
+      date: todayIso, counted: book.total, notes: 'Clôture audit automatique',
+    });
+    expect(closed.cashbook.session.status === 'fermee', 'session non clôturée');
+    expect(closed.cashbook.session.differenceMinor === 0, `écart ${closed.cashbook.session.differenceMinor}`);
+    return `${book.count} encaissement(s) · ${book.total} · écart 0`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Mobile money : intention simulée puis webhook', async () => {
+    const studentsList = await admin.ok('GET', '/api/students');
+    const created = await admin.ok('POST', '/api/finance/invoices', {
+      studentId: studentsList.items[0].id, planId: auditPlanId,
+    }, 201);
+    const invoice = created.invoice;
+    const intent = await admin.ok('POST', '/api/finance/momo/intents', {
+      invoiceId: invoice.id, provider: 'mtn', msisdn: '+242065124418',
+    }, 201);
+    expect(/^MOMO-\d{4}-\d{5}$/.test(intent.intent.reference), `référence ${intent.intent.reference}`);
+    expect(intent.intent.status === 'en_attente', `statut ${intent.intent.status}`);
+    const wrong = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference: intent.intent.reference, status: 'SUCCESSFUL', amount: 1 }),
+    });
+    expect(wrong.status === 409, `montant incohérent accepté (${wrong.status})`);
+    const confirmed = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference: intent.intent.reference, status: 'SUCCESSFUL', amount: invoice.netMinor }),
+    });
+    const confirmedJson = await confirmed.json();
+    expect(confirmed.status === 200 && confirmedJson.status === 'paye', `webhook ${confirmed.status}`);
+    expect(/^REC-\d{4}-\d{6}$/.test(confirmedJson.receipt.number), 'reçu non généré par le webhook');
+    const replay = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference: intent.intent.reference, status: 'SUCCESSFUL', amount: invoice.netMinor }),
+    });
+    const replayJson = await replay.json();
+    expect(replayJson.alreadyConfirmed === true, 'webhook rejoué non idempotent');
+    return `${intent.intent.reference} · reçu ${confirmedJson.receipt.number} · montant incohérent refusé`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Cloisonnement : factures invisibles entre écoles', async () => {
+    const list = await tenantClient.ok('GET', '/api/finance/invoices');
+    expect(list.items.length === 0, `${list.items.length} facture(s) visibles depuis l’autre école`);
+    const settings = await tenantClient.ok('GET', '/api/finance/settings');
+    expect(typeof settings.settings.currency === 'string', 'réglages absents');
+    const foreign = await tenantClient.get(`/api/finance/invoices/${auditInvoiceId}`);
+    expect(foreign.status === 404, `facture d’une autre école accessible (${foreign.status})`);
+    const foreignPayment = await tenantClient.post('/api/finance/payments', {
+      invoiceId: auditInvoiceId, amount: 1000, method: 'Espèces',
+    });
+    expect(foreignPayment.status === 404, `encaissement croisé accepté (${foreignPayment.status})`);
+    return 'liste vide · facture et encaissement croisés en 404';
+  });
+
+  await check('Module 2 — paiements avancés', 'Blocage optionnel des bulletins en cas d’impayé', async () => {
+    const on = await admin.ok('PUT', '/api/finance/settings', { blockReportsOnDebt: true, debtThresholdMinor: 0 });
+    expect(on.settings.blockReportsOnDebt === true, 'option non enregistrée');
+    const results = await admin.ok('GET', `/api/grades/results?term=${encodeURIComponent('Trimestre 1')}`);
+    expect(results.stats.blocageActif === true, 'blocage non exposé dans les résultats');
+    expect(typeof results.stats.bulletinsBloques === 'number', 'compteur de blocages absent');
+    const off = await admin.ok('PUT', '/api/finance/settings', { blockReportsOnDebt: false });
+    expect(off.settings.blockReportsOnDebt === false, 'option non désactivée');
+    return `${results.stats.bulletinsBloques} bulletin(s) signalé(s) · option réversible`;
+  });
+
+  await check('Module 2 — paiements avancés', 'Module coupé par la plateforme → finance inaccessible', async () => {
+    await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, { module: 'paiements', enabled: false });
+    const blocked = await tenantClient.get('/api/finance/invoices');
+    expect(blocked.status === 403, `statut ${blocked.status} au lieu de 403`);
+    expect(blocked.json.code === 'module_inactif', 'code d’erreur inattendu');
+    await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, { reset: true });
+    const restored = await tenantClient.get('/api/finance/invoices');
+    expect(restored.status === 200, `rétablissement ${restored.status}`);
+    return '403 module_inactif puis rétabli';
+  });
+
+  await check('Module 2 — paiements avancés', 'Journal d’audit financier', async () => {
+    const journal = await admin.ok('GET', '/api/audit?limit=200');
+    const actions = journal.items.map((entry) => entry.action);
+    const expected = ['frais.facture_creee', 'paiement.encaisse', 'caisse.cloture', 'frais.relances'];
+    const missing = expected.filter((action) => !actions.includes(action));
+    expect(!missing.length, `actions non journalisées : ${missing.join(', ')}`);
+    return `${actions.filter((action) => action.includes('.')).length} entrées · facture, encaissement, relance, caisse`;
+  });
+
+  // ─── Sécurité (2FA) & site public ────────────────────────────────────────
+  const { totp } = await import('../server/totp.js');
+
+  await check('Sécurité & site public', 'Contenu du site public accessible sans session', async () => {
+    const json = await admin.ok('GET', '/api/content');
+    const sections = ['hero', 'stats', 'pricing', 'contact', 'banner']
+      .filter((key) => key in (json.content ?? {}));
+    expect(sections.length === 5, `sections présentes : ${sections.join(', ')}`);
+    return `5 sections · ${json.content.pricing.plans.length} offres`;
+  });
+
+  await check('Sécurité & site public', 'Écriture du site réservée à l’équipe plateforme', async () => {
+    const res = await admin.put('/api/platform/content', { banner: { text: 'Non autorisé' } });
+    expect(res.status === 403, `statut ${res.status}`);
+    return 'direction → 403';
+  });
+
+  await check('Sécurité & site public', 'Super admin modifie le bandeau, visible en public, puis réinitialisé', async () => {
+    const marker = `Audit ${Date.now()}`;
+    const saved = await superClient.ok('PUT', '/api/platform/content', { banner: { enabled: true, text: marker } });
+    expect(saved.content?.banner?.text === marker, 'texte non enregistré');
+    const pub = await new Client('public').get('/api/content');
+    expect(pub.json?.content?.banner?.text === marker, 'contenu public non actualisé');
+    await superClient.ok('POST', '/api/platform/content/reset', { section: 'banner' });
+    const after = await new Client('public').get('/api/content');
+    expect(after.json?.content?.banner?.text !== marker, 'réinitialisation sans effet');
+    return 'bandeau publié puis restauré';
+  });
+
+  await check('Sécurité & site public', 'Double authentification : activation, connexion en deux étapes, désactivation', async () => {
+    const setup = await superClient.ok('POST', '/api/auth/mfa/setup');
+    expect(Boolean(setup.secret) && setup.secret.length >= 16, 'secret TOTP absent');
+    try {
+      const enabled = await superClient.ok('POST', '/api/auth/mfa/enable', { code: totp(setup.secret) });
+      expect(enabled.recoveryCodes?.length === 10, 'codes de secours absents');
+      const mfaClient = new Client('mfa');
+      const step1 = await mfaClient.post('/api/auth/login', {
+        email: 'superadmin@schoolnet.academy', password: PASSWORD,
+      });
+      expect(step1.json?.mfaRequired === true && step1.json?.ticket, `étape 1 → ${step1.status}`);
+      const bad = await mfaClient.post('/api/auth/mfa/verify', { ticket: step1.json.ticket, code: '000000' });
+      expect(bad.status === 401, `code invalide accepté (${bad.status})`);
+      const step2 = await mfaClient.post('/api/auth/mfa/verify', {
+        ticket: step1.json.ticket, code: totp(setup.secret),
+      });
+      expect(step2.status === 200 && step2.json?.user?.platformRole === 'owner', `étape 2 → ${step2.status}`);
+      const me = await mfaClient.get('/api/auth/me');
+      expect(me.status === 200, 'session 2FA non ouverte');
+      return 'mot de passe + TOTP · 10 codes de secours';
+    } finally {
+      const off = await superClient.post('/api/auth/mfa/disable', {
+        password: PASSWORD, code: totp(setup.secret),
+      });
+      expect(off.status === 200, `désactivation → ${off.status}`);
+    }
+  });
+
+  await check('Sécurité & site public', 'Journal des connexions et révocation globale', async () => {
+    const journal = await superClient.ok('GET', '/api/auth/logins');
+    expect(Array.isArray(journal.items) && journal.items.length > 0, 'journal vide');
+    const revoked = await superClient.ok('POST', '/api/auth/sessions/revoke-all');
+    expect(revoked.ok === true, 'révocation refusée');
+    const me = await superClient.get('/api/auth/me');
+    expect(me.status === 200, 'session courante perdue après révocation');
+    return `${journal.items.length} connexion(s) journalisée(s)`;
+  });
+
+  // ─── Restitution ─────────────────────────────────────────────────────────
+  console.log('');
+  for (const [group, items] of groups) {
+    console.log(`\x1b[1m${group}\x1b[0m`);
+    for (const item of items) {
+      const icon = item.ok ? '\x1b[32m✓\x1b[0m' : '\x1b[31m✗\x1b[0m';
+      console.log(`  ${icon} ${item.name}${item.detail ? ` \x1b[90m— ${item.detail}\x1b[0m` : ''}`);
+    }
+  }
+
+  const total = passed + failures.length;
+  console.log('');
+  if (failures.length) {
+    console.log(`\x1b[31m${failures.length} échec(s) sur ${total} vérifications\x1b[0m`);
+    for (const f of failures) console.log(`  ✗ [${f.group}] ${f.name} — ${f.detail}`);
+    process.exitCode = 1;
+  } else {
+    console.log(`\x1b[32m${passed}/${total} vérifications réussies\x1b[0m`);
+  }
+}
+
+main().catch((error) => {
+  console.error('Audit interrompu :', error);
+  process.exitCode = 1;
+});

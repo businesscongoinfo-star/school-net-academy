@@ -1,0 +1,873 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data');
+const DB_FILE = process.env.DB_FILE || path.join(DATA_DIR, 'school-net.db');
+
+fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
+
+export const dbFile = () => DB_FILE;
+
+/**
+ * Handle paresseux : permet de restaurer l'instantané Supabase *avant* d'ouvrir
+ * le fichier SQLite (voir persist.js), y compris en serverless.
+ */
+let handle = null;
+let dirty = false;
+let writeHook = null;
+
+export const isDirty = () => dirty;
+export const clearDirty = () => { dirty = false; };
+export function onWrite(fn) { writeHook = fn; }
+
+function markDirty() {
+  dirty = true;
+  try { writeHook?.(); } catch { /* la persistance ne doit jamais casser une écriture */ }
+}
+
+export function openDatabase() {
+  if (handle) return handle;
+  fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
+  handle = new DatabaseSync(DB_FILE);
+  handle.exec('PRAGMA journal_mode = WAL;');
+  handle.exec('PRAGMA foreign_keys = ON;');
+  return handle;
+}
+
+
+const PLATFORM_SCHEMA = `
+CREATE TABLE IF NOT EXISTS tenants (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'ecole',
+  country TEXT NOT NULL,
+  country_code TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  email TEXT,
+  phone TEXT,
+  status TEXT NOT NULL DEFAULT 'essai',
+  plan TEXT,
+  trial_ends_at TEXT,
+  seats INTEGER NOT NULL DEFAULT 12,
+  owner_id TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id TEXT PRIMARY KEY,
+  reference TEXT NOT NULL UNIQUE,
+  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  plan TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  method TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'paye',
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  payer_phone TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS newsletter_subscribers (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  name TEXT,
+  country_code TEXT,
+  source TEXT,
+  status TEXT NOT NULL DEFAULT 'actif',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS newsletter_campaigns (
+  id TEXT PRIMARY KEY,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  audience TEXT NOT NULL DEFAULT 'abonnes',
+  status TEXT NOT NULL DEFAULT 'brouillon',
+  recipients INTEGER NOT NULL DEFAULT 0,
+  sent_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  tenant_id TEXT,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT,
+  link TEXT,
+  read_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sms_outbox (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT,
+  to_number TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'simule',
+  provider TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  sent_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS password_resets (
+  token TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS impersonation_tokens (
+  token TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  created_by TEXT,
+  tenant_id TEXT,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_outbox (
+  id TEXT PRIMARY KEY,
+  to_email TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'transactionnel',
+  status TEXT NOT NULL DEFAULT 'en_attente',
+  provider TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  sent_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT,
+  updated_at TEXT NOT NULL
+);
+`;
+
+/** Façade conservant l'API d'origine (`db.prepare`, `db.exec`) sur un handle paresseux. */
+export const db = {
+  prepare: (sql) => openDatabase().prepare(sql),
+  exec: (sql) => {
+    const result = openDatabase().exec(sql);
+    if (!/^\s*(PRAGMA|BEGIN|COMMIT|ROLLBACK|SELECT)/i.test(sql)) markDirty();
+    return result;
+  },
+};
+
+export const all = (sql, ...params) => openDatabase().prepare(sql).all(...params);
+export const get = (sql, ...params) => openDatabase().prepare(sql).get(...params) ?? null;
+export const run = (sql, ...params) => {
+  const result = openDatabase().prepare(sql).run(...params);
+  markDirty();
+  return result;
+};
+
+export const now = () => new Date().toISOString();
+
+export function uid(prefix = '') {
+  const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+  return prefix ? `${prefix}_${id}` : id;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('admin','teacher','parent')),
+  phone TEXT,
+  title TEXT,
+  avatar_color TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS login_events (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  email TEXT,
+  method TEXT,
+  ip TEXT,
+  user_agent TEXT,
+  status TEXT NOT NULL DEFAULT 'succes',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_login_events_user ON login_events(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS site_content (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS teachers (
+  id TEXT PRIMARY KEY,
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  phone TEXT,
+  subject TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif','conge','parti')),
+  hired_at TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS classes (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  level TEXT NOT NULL,
+  room TEXT,
+  teacher_id TEXT REFERENCES teachers(id) ON DELETE SET NULL,
+  capacity INTEGER NOT NULL DEFAULT 40,
+  tuition_fee INTEGER NOT NULL DEFAULT 150000,
+  schedule TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS students (
+  id TEXT PRIMARY KEY,
+  matricule TEXT NOT NULL UNIQUE,
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL,
+  gender TEXT NOT NULL DEFAULT 'F' CHECK (gender IN ('F','M')),
+  birth_date TEXT,
+  class_id TEXT REFERENCES classes(id) ON DELETE SET NULL,
+  guardian_name TEXT,
+  guardian_phone TEXT,
+  guardian_email TEXT,
+  guardian_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  address TEXT,
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif','suspendu','diplome','parti')),
+  student_type TEXT NOT NULL DEFAULT 'eleve' CHECK (student_type IN ('eleve','etudiant')),
+  program_id TEXT,
+  academic_level TEXT,
+  enrolled_at TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS admissions (
+  id TEXT PRIMARY KEY,
+  reference TEXT NOT NULL UNIQUE,
+  student_name TEXT NOT NULL,
+  birth_date TEXT,
+  gender TEXT NOT NULL DEFAULT 'F' CHECK (gender IN ('F','M')),
+  level TEXT NOT NULL,
+  guardian_name TEXT NOT NULL,
+  guardian_phone TEXT,
+  guardian_email TEXT,
+  previous_school TEXT,
+  status TEXT NOT NULL DEFAULT 'en_attente'
+    CHECK (status IN ('en_attente','en_revue','acceptee','refusee','inscrite')),
+  source TEXT,
+  submitted_at TEXT NOT NULL,
+  decision_at TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY,
+  reference TEXT NOT NULL UNIQUE,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  amount INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'FCFA',
+  type TEXT NOT NULL,
+  method TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'paye' CHECK (status IN ('paye','en_attente','retard','rembourse')),
+  paid_at TEXT,
+  due_date TEXT,
+  term TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS course_lessons (
+  id TEXT PRIMARY KEY,
+  course_id TEXT NOT NULL,
+  school_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'lecon',
+  duration_minutes INTEGER NOT NULL DEFAULT 60,
+  position INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'publie',
+  resource_url TEXT,
+  summary TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_lessons_course ON course_lessons(course_id, position);
+
+CREATE TABLE IF NOT EXISTS courses (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  level TEXT NOT NULL,
+  teacher_id TEXT REFERENCES teachers(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'brouillon' CHECK (status IN ('publie','brouillon','archive')),
+  lessons_count INTEGER NOT NULL DEFAULT 0,
+  duration_hours INTEGER NOT NULL DEFAULT 0,
+  enrolled_count INTEGER NOT NULL DEFAULT 0,
+  description TEXT,
+  color TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS announcements (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  audience TEXT NOT NULL DEFAULT 'tous'
+    CHECK (audience IN ('tous','parents','enseignants','eleves')),
+  status TEXT NOT NULL DEFAULT 'publie' CHECK (status IN ('publie','brouillon')),
+  author_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  published_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS grades (
+  id TEXT PRIMARY KEY,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  subject TEXT NOT NULL,
+  term TEXT NOT NULL,
+  score REAL NOT NULL,
+  max_score REAL NOT NULL DEFAULT 20,
+  coefficient INTEGER NOT NULL DEFAULT 1,
+  evaluated_at TEXT,
+  teacher_id TEXT REFERENCES teachers(id) ON DELETE SET NULL,
+  comment TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+
+CREATE TABLE IF NOT EXISTS faculties (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  code TEXT NOT NULL,
+  dean TEXT,
+  building TEXT,
+  phone TEXT,
+  email TEXT,
+  description TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS programs (
+  id TEXT PRIMARY KEY,
+  faculty_id TEXT REFERENCES faculties(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  code TEXT NOT NULL,
+  degree TEXT NOT NULL DEFAULT 'Licence'
+    CHECK (degree IN ('Licence','Master','Doctorat','BTS','Certificat')),
+  duration_years INTEGER NOT NULL DEFAULT 3,
+  total_credits INTEGER NOT NULL DEFAULT 180,
+  tuition_fee INTEGER NOT NULL DEFAULT 600000,
+  status TEXT NOT NULL DEFAULT 'ouverte' CHECK (status IN ('ouverte','fermee','brouillon')),
+  description TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS course_units (
+  id TEXT PRIMARY KEY,
+  program_id TEXT REFERENCES programs(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  title TEXT NOT NULL,
+  semester INTEGER NOT NULL DEFAULT 1,
+  credits INTEGER NOT NULL DEFAULT 6,
+  hours INTEGER NOT NULL DEFAULT 45,
+  teacher_id TEXT REFERENCES teachers(id) ON DELETE SET NULL,
+  description TEXT,
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif','archive')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS schedules (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  class_id TEXT REFERENCES classes(id) ON DELETE CASCADE,
+  program_id TEXT REFERENCES programs(id) ON DELETE CASCADE,
+  teacher_id TEXT REFERENCES teachers(id) ON DELETE SET NULL,
+  room TEXT,
+  day TEXT NOT NULL,
+  start_time TEXT NOT NULL,
+  end_time TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'Cours' CHECK (kind IN ('Cours','TD','TP','Examen','Soutenance')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS books (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  author TEXT,
+  isbn TEXT,
+  category TEXT,
+  copies_total INTEGER NOT NULL DEFAULT 1,
+  copies_available INTEGER NOT NULL DEFAULT 1,
+  shelf TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS loans (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  loaned_at TEXT NOT NULL,
+  due_at TEXT NOT NULL,
+  returned_at TEXT,
+  status TEXT NOT NULL DEFAULT 'en_cours' CHECK (status IN ('en_cours','rendu','retard')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS attendance (
+  id TEXT PRIMARY KEY,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  class_id TEXT REFERENCES classes(id) ON DELETE SET NULL,
+  program_id TEXT REFERENCES programs(id) ON DELETE SET NULL,
+  date TEXT NOT NULL,
+  session TEXT,
+  status TEXT NOT NULL DEFAULT 'present' CHECK (status IN ('present','absent','retard','excuse')),
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_programs_faculty ON programs(faculty_id);
+CREATE INDEX IF NOT EXISTS idx_course_units_program ON course_units(program_id);
+CREATE INDEX IF NOT EXISTS idx_schedules_day ON schedules(day);
+CREATE INDEX IF NOT EXISTS idx_loans_student ON loans(student_id);
+CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance(date);
+
+CREATE INDEX IF NOT EXISTS idx_students_class ON students(class_id);
+CREATE INDEX IF NOT EXISTS idx_payments_student ON payments(student_id);
+CREATE INDEX IF NOT EXISTS idx_grades_student ON grades(student_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+`;
+
+/**
+ * Schéma des modules transverses (audit, supervision, support, activation des
+ * modules par établissement). Ajouté en `IF NOT EXISTS` : aucune table
+ * existante n'est modifiée.
+ */
+const MODULE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS audit_log (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT,
+  school_id TEXT,
+  user_id TEXT,
+  user_name TEXT,
+  user_role TEXT,
+  action TEXT NOT NULL,
+  entity TEXT,
+  entity_id TEXT,
+  before_json TEXT,
+  after_json TEXT,
+  ip TEXT,
+  user_agent TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tenant_modules (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  module TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS platform_metrics (
+  id TEXT PRIMARY KEY,
+  bucket TEXT NOT NULL,
+  method TEXT NOT NULL,
+  route TEXT NOT NULL,
+  status INTEGER NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  total_ms INTEGER NOT NULL DEFAULT 0,
+  max_ms INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS support_tickets (
+  id TEXT PRIMARY KEY,
+  reference TEXT NOT NULL UNIQUE,
+  tenant_id TEXT,
+  subject TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'autre',
+  priority TEXT NOT NULL DEFAULT 'normale',
+  status TEXT NOT NULL DEFAULT 'ouvert',
+  requester_name TEXT,
+  requester_email TEXT,
+  assignee_id TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  closed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS support_messages (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL,
+  author_id TEXT,
+  author_name TEXT,
+  author_kind TEXT NOT NULL DEFAULT 'agent',
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_modules_key ON tenant_modules(tenant_id, module);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_platform_metrics_key ON platform_metrics(bucket, method, route, status);
+CREATE INDEX IF NOT EXISTS idx_audit_school ON audit_log(school_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_log(tenant_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity, entity_id);
+CREATE INDEX IF NOT EXISTS idx_platform_metrics_bucket ON platform_metrics(bucket);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_tenant ON support_tickets(tenant_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_support_messages_ticket ON support_messages(ticket_id, created_at);
+`;
+
+/**
+ * Schéma du module financier avancé (module 2) : plans de frais, remises,
+ * factures et échéanciers, affectation des paiements, relances, caisse
+ * journalière, intentions de paiement mobile money et reçus séquentiels.
+ * Ajouts uniquement (`IF NOT EXISTS`) : aucune table existante n'est modifiée
+ * ici, les colonnes complémentaires sont ajoutées par `ensureColumn`.
+ */
+const FINANCE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS fee_plans (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  year TEXT NOT NULL,
+  level TEXT,
+  class_id TEXT,
+  currency TEXT NOT NULL DEFAULT 'XAF',
+  total_minor INTEGER NOT NULL DEFAULT 0,
+  installments INTEGER NOT NULL DEFAULT 3,
+  first_due_date TEXT,
+  status TEXT NOT NULL DEFAULT 'actif',
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fee_plan_items (
+  id TEXT PRIMARY KEY,
+  plan_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  due_offset_days INTEGER NOT NULL DEFAULT 0,
+  position INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS discounts (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'pourcentage',
+  value INTEGER NOT NULL DEFAULT 0,
+  scholarship INTEGER NOT NULL DEFAULT 0,
+  reason TEXT,
+  status TEXT NOT NULL DEFAULT 'actif',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS invoices (
+  id TEXT PRIMARY KEY,
+  reference TEXT NOT NULL,
+  school_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  plan_id TEXT,
+  year TEXT,
+  currency TEXT NOT NULL DEFAULT 'XAF',
+  discount_id TEXT,
+  gross_minor INTEGER NOT NULL DEFAULT 0,
+  discount_minor INTEGER NOT NULL DEFAULT 0,
+  net_minor INTEGER NOT NULL DEFAULT 0,
+  paid_minor INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'emise',
+  issued_at TEXT,
+  due_date TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS invoice_items (
+  id TEXT PRIMARY KEY,
+  invoice_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  paid_minor INTEGER NOT NULL DEFAULT 0,
+  due_date TEXT,
+  position INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS payment_allocations (
+  id TEXT PRIMARY KEY,
+  payment_id TEXT NOT NULL,
+  invoice_id TEXT NOT NULL,
+  item_id TEXT,
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS receipts (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  year INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  number TEXT NOT NULL,
+  payment_id TEXT,
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  issued_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS payment_intents (
+  id TEXT PRIMARY KEY,
+  reference TEXT NOT NULL,
+  school_id TEXT NOT NULL,
+  invoice_id TEXT,
+  student_id TEXT,
+  provider TEXT NOT NULL,
+  msisdn TEXT,
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'XAF',
+  status TEXT NOT NULL DEFAULT 'en_attente',
+  external_ref TEXT,
+  payload TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  confirmed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS dunning_messages (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  invoice_id TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  channel TEXT NOT NULL DEFAULT 'sms',
+  status TEXT NOT NULL DEFAULT 'envoye',
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  body TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cash_sessions (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ouverte',
+  currency TEXT NOT NULL DEFAULT 'XAF',
+  opening_minor INTEGER NOT NULL DEFAULT 0,
+  expected_minor INTEGER NOT NULL DEFAULT 0,
+  counted_minor INTEGER NOT NULL DEFAULT 0,
+  difference_minor INTEGER NOT NULL DEFAULT 0,
+  opened_by TEXT,
+  closed_by TEXT,
+  notes TEXT,
+  opened_at TEXT NOT NULL,
+  closed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS finance_settings (
+  school_id TEXT PRIMARY KEY,
+  currency TEXT NOT NULL DEFAULT 'XAF',
+  dunning_enabled INTEGER NOT NULL DEFAULT 1,
+  block_reports_on_debt INTEGER NOT NULL DEFAULT 0,
+  debt_threshold_minor INTEGER NOT NULL DEFAULT 0,
+  installment_default INTEGER NOT NULL DEFAULT 3,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_ref ON invoices(school_id, reference);
+CREATE INDEX IF NOT EXISTS idx_invoices_student ON invoices(student_id, status);
+CREATE INDEX IF NOT EXISTS idx_invoices_school ON invoices(school_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items(invoice_id, position);
+CREATE INDEX IF NOT EXISTS idx_allocations_invoice ON payment_allocations(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_allocations_payment ON payment_allocations(payment_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_seq ON receipts(school_id, year, seq);
+CREATE INDEX IF NOT EXISTS idx_intents_school ON payment_intents(school_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_intents_ref ON payment_intents(reference);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_dunning_unique ON dunning_messages(invoice_id, stage);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cash_day ON cash_sessions(school_id, date);
+CREATE INDEX IF NOT EXISTS idx_fee_plans_school ON fee_plans(school_id, year);
+`;
+
+function ensureColumn(table, column, definition) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!columns.includes(column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+export function migrate() {
+  db.exec(SCHEMA);
+  // Colonnes ajoutées pour le volet universitaire (bases créées avant cette version)
+  ensureColumn('students', 'student_type', "TEXT NOT NULL DEFAULT 'eleve'");
+  ensureColumn('students', 'program_id', 'TEXT');
+  ensureColumn('students', 'academic_level', 'TEXT');
+  // Carte d'identité scolaire (QR + code-barres + badge NFC)
+  ensureColumn('students', 'card_code', 'TEXT');
+  ensureColumn('students', 'nfc_tag', 'TEXT');
+  ensureColumn('students', 'card_issued_at', 'TEXT');
+  // Photo d'identité (image compressée côté navigateur, stockée en data URL)
+  ensureColumn('students', 'photo_url', 'TEXT');
+  ensureColumn('students', 'photo_thumb', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_students_program ON students(program_id);');
+  // Plateforme multi-établissements (super administration, abonnements, agents)
+  ensureColumn('users', 'platform_role', 'TEXT');
+  ensureColumn('users', 'tenant_id', 'TEXT');
+  ensureColumn('users', 'last_login_at', 'TEXT');
+  // Double authentification (TOTP) et invalidation globale des sessions.
+  ensureColumn('users', 'mfa_secret', 'TEXT');
+  ensureColumn('users', 'mfa_enabled', 'INTEGER DEFAULT 0');
+  ensureColumn('users', 'mfa_recovery', 'TEXT');
+  ensureColumn('users', 'mfa_enabled_at', 'TEXT');
+  ensureColumn('users', 'session_epoch', 'INTEGER DEFAULT 0');
+  ensureColumn('students', 'tenant_id', 'TEXT');
+  db.exec(PLATFORM_SCHEMA);
+  ensureColumn('tenants', 'owner_id', 'TEXT');
+  ensureColumn('subscriptions', 'amount_fcfa', 'INTEGER');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_sms_tenant ON sms_outbox(tenant_id, created_at);');
+  // ── Multi-écoles : chaque ligne métier appartient à un établissement ──────
+  backfillSchools();
+  // ── Modules transverses : audit, supervision, support, activation ─────────
+  db.exec(MODULE_SCHEMA);
+  // ── Module financier : plans de frais, factures, caisse, mobile money ─────
+  db.exec(FINANCE_SCHEMA);
+  ensureColumn('invoices', 'notes', 'TEXT');
+  // ── Fiche enseignant complète (identité, contrat, rémunération, photo) ────
+  for (const [column, definition] of [
+    ['employee_number', 'TEXT'],
+    ['gender', 'TEXT'],
+    ['birth_date', 'TEXT'],
+    ['birth_place', 'TEXT'],
+    ['nationality', 'TEXT'],
+    ['marital_status', 'TEXT'],
+    ['address', 'TEXT'],
+    ['city', 'TEXT'],
+    ['id_type', 'TEXT'],
+    ['id_number', 'TEXT'],
+    ['diploma', 'TEXT'],
+    ['specialty', 'TEXT'],
+    ['contract_type', 'TEXT'],
+    ['salary_minor', 'INTEGER'],
+    ['bank_name', 'TEXT'],
+    ['bank_account', 'TEXT'],
+    ['emergency_name', 'TEXT'],
+    ['emergency_phone', 'TEXT'],
+    ['photo_url', 'TEXT'],
+    ['photo_thumb', 'TEXT'],
+  ]) {
+    ensureColumn('teachers', column, definition);
+  }
+
+  ensureColumn('payments', 'invoice_id', 'TEXT');
+  ensureColumn('payments', 'amount_minor', 'INTEGER');
+  ensureColumn('payments', 'receipt_number', 'TEXT');
+  ensureColumn('payments', 'provider_ref', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments(invoice_id);');
+  // Migration douce : les paiements existants (montants entiers en devise
+  // majeure) reçoivent leur équivalent en unités mineures — 1 FCFA = 1.
+  try {
+    db.exec('UPDATE payments SET amount_minor = amount WHERE amount_minor IS NULL');
+  } catch { /* colonne absente sur une base très ancienne */ }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_students_card ON students(card_code) WHERE card_code IS NOT NULL;');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_students_nfc ON students(nfc_tag) WHERE nfc_tag IS NOT NULL;');
+}
+
+/**
+ * Tableau de bord des tables métier concernées par le cloisonnement par école.
+ * Toute nouvelle table métier doit être ajoutée ici : les tests d'accès croisés
+ * (`scripts/audit.mjs`, groupe « Isolation multi-écoles ») vérifient que chaque
+ * table listée possède bien une colonne `school_id` indexée.
+ */
+export const SCHOOL_TABLES = [
+  'teachers', 'classes', 'students', 'admissions', 'payments', 'courses',
+  'announcements', 'grades', 'faculties', 'programs', 'course_units',
+  'schedules', 'books', 'loans', 'attendance',
+];
+
+/** Établissement de démonstration : reprend les données historiques (mono-école). */
+export const DEFAULT_SCHOOL_ID = 'tnt_demo';
+
+/**
+ * Ajoute `school_id` aux tables métier qui ne l'ont pas encore, l'indexe, puis
+ * rattache les lignes orphelines à l'école de démonstration. Opération idempotente,
+ * rejouée à chaque démarrage : elle ne touche jamais une ligne déjà rattachée.
+ */
+function backfillSchools() {
+  for (const table of SCHOOL_TABLES) {
+    if (table === 'students') continue; // la colonne est ajoutée plus haut
+    ensureColumn(table, 'school_id', 'TEXT');
+  }
+  ensureColumn('students', 'school_id', 'TEXT');
+
+  // École par défaut (créée si la base est neuve).
+  const existing = get('SELECT id FROM tenants WHERE id = ?', DEFAULT_SCHOOL_ID);
+  if (!existing) {
+    const ts = new Date().toISOString();
+    run(
+      `INSERT INTO tenants (id, name, kind, country, country_code, currency, email, phone, status, plan,
+         trial_ends_at, seats, notes, created_at, updated_at)
+       VALUES (?, 'School Net Academy', 'mixte', 'Congo', 'CG', 'FCFA', NULL, NULL, 'actif', 'pro',
+         NULL, 500, 'Établissement principal', ?, ?)`,
+      DEFAULT_SCHOOL_ID, ts, ts,
+    );
+  }
+
+  for (const table of SCHOOL_TABLES) {
+    // Les élèves créés par une école gardent leur école ; les autres rejoignent la démo.
+    if (table === 'students') {
+      run('UPDATE students SET school_id = COALESCE(tenant_id, ?) WHERE school_id IS NULL', DEFAULT_SCHOOL_ID);
+    } else {
+      run(`UPDATE ${table} SET school_id = ? WHERE school_id IS NULL`, DEFAULT_SCHOOL_ID);
+    }
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_school ON ${table}(school_id);`);
+  }
+}
+
+export function isEmpty() {
+  const row = get('SELECT COUNT(*) AS c FROM users');
+  return !row || row.c === 0;
+}

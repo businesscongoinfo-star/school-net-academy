@@ -1,0 +1,273 @@
+/**
+ * Smoke test de rendu — monte chaque page avec les données réelles de l'API
+ * via un rendu SSR et signale toute erreur d'exécution.
+ */
+import { createServer } from 'vite';
+import React from 'react';
+import { renderToString } from 'react-dom/server';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+
+const BASE = process.env.BASE_URL || 'http://localhost:3000';
+
+const login = await fetch(`${BASE}/api/auth/login`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ email: 'direction@schoolnet.academy', password: 'demo1234' }),
+});
+if (!login.ok) throw new Error('login failed ' + login.status);
+const cookie = login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+const me = await login.json();
+
+// Session super administrateur : nécessaire pour les routes /api/platform réservées.
+const superLogin = await fetch(`${BASE}/api/auth/login`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ email: 'superadmin@schoolnet.academy', password: 'demo1234' }),
+});
+const superCookie = superLogin.ok
+  ? superLogin.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
+  : cookie;
+
+const realFetch = async (path, asSuper = false) => {
+  const res = await fetch(path.startsWith('http') ? path : `${BASE}${path}`, {
+    headers: { cookie: asSuper ? superCookie : cookie },
+  });
+  if (!res.ok) throw new Error(`${path} -> ${res.status}`);
+  return res.json();
+};
+
+const vite = await createServer({
+  root: new URL('../web', import.meta.url).pathname,
+  server: { middlewareMode: true },
+  appType: 'custom',
+  logLevel: 'error',
+});
+
+const { AuthProvider } = await vite.ssrLoadModule('/src/lib/auth.tsx');
+const { ToastProvider } = await vite.ssrLoadModule('/src/components/toast.tsx');
+const pages = {
+  Landing: '/src/pages/Landing.tsx',
+  Login: '/src/pages/Login.tsx',
+  Dashboard: '/src/pages/Dashboard.tsx',
+  Reports: '/src/pages/Reports.tsx',
+  Students: '/src/pages/Students.tsx',
+  Classes: '/src/pages/Classes.tsx',
+  Teachers: '/src/pages/Teachers.tsx',
+  Admissions: '/src/pages/Admissions.tsx',
+  Payments: '/src/pages/Payments.tsx',
+  Finance: '/src/pages/finance/Finance.tsx',
+  Courses: '/src/pages/Courses.tsx',
+  Announcements: '/src/pages/Announcements.tsx',
+  Results: '/src/pages/Results.tsx',
+  Settings: '/src/pages/Settings.tsx',
+  Faculties: '/src/pages/Faculties.tsx',
+  Programs: '/src/pages/Programs.tsx',
+  Units: '/src/pages/Units.tsx',
+  Timetable: '/src/pages/Timetable.tsx',
+  Library: '/src/pages/Library.tsx',
+  Attendance: '/src/pages/Attendance.tsx',
+  Cards: '/src/pages/Cards.tsx',
+  NotFound: '/src/pages/NotFound.tsx',
+  Signup: '/src/pages/Signup.tsx',
+  Billing: '/src/pages/Billing.tsx',
+  Platform: '/src/pages/Platform.tsx',
+  ForgotPassword: '/src/pages/Password.tsx',
+  ResetPassword: '/src/pages/Password.tsx',
+  Unsubscribe: '/src/pages/Legal.tsx',
+  Terms: '/src/pages/Legal.tsx',
+  Privacy: '/src/pages/Legal.tsx',
+  VerifyCard: '/src/pages/VerifyCard.tsx',
+};
+
+const meta = await realFetch('/api/meta');
+const dashboard = await realFetch('/api/dashboard');
+const students = await realFetch('/api/students');
+const classes = await realFetch('/api/classes');
+const teachers = await realFetch('/api/teachers');
+const admissions = await realFetch('/api/admissions');
+const payments = await realFetch('/api/payments');
+const courses = await realFetch('/api/courses');
+const announcements = await realFetch('/api/announcements');
+const results = await realFetch('/api/grades/results?term=' + encodeURIComponent(meta.currentTerm));
+const studentDetail = await realFetch('/api/students/' + students.items[0].id);
+const faculties = await realFetch('/api/faculties');
+const programs = await realFetch('/api/programs');
+const units = await realFetch('/api/course-units');
+const schedules = await realFetch('/api/schedules');
+const books = await realFetch('/api/library/books');
+const loans = await realFetch('/api/library/loans');
+const attendance = await realFetch('/api/attendance?date=' + new Date().toISOString().slice(0, 10));
+const attendanceToday = attendance;
+const billing = await realFetch('/api/platform/billing');
+const catalog = await realFetch('/api/platform/catalog');
+const overview = await realFetch('/api/platform/overview', true);
+const tenants = await realFetch('/api/platform/tenants', true);
+const staff = await realFetch('/api/platform/staff', true);
+const subscriptions = await realFetch('/api/platform/subscriptions', true);
+const newsletter = await realFetch('/api/platform/newsletter', true);
+const sms = await realFetch('/api/platform/sms', true);
+const integrations = await realFetch('/api/platform/integrations', true);
+const notifications = await realFetch('/api/notifications');
+const financeSettings = await realFetch('/api/finance/settings');
+const financeInvoices = await realFetch('/api/finance/invoices');
+const financePlans = await realFetch('/api/finance/fee-plans');
+const financeDiscounts = await realFetch('/api/finance/discounts');
+const financeCashbook = await realFetch('/api/finance/cashbook');
+const financeDunning = await realFetch('/api/finance/dunning');
+const financeMomo = await realFetch('/api/finance/momo/intents');
+const analytics = await realFetch('/api/analytics/overview');
+const noFilters = { search: '', classFilter: '', statusFilter: '', typeFilter: '' };
+
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+const seed = [
+  [['meta'], meta],
+  [['dashboard'], dashboard],
+  [['students', 'children'], students],
+  [['students', noFilters], students],
+  [['students', 'admin'], students],
+  [['classes'], classes],
+  [['class', classes.items[0].id], { class: classes.items[0], students: students.items.slice(0, 5) }],
+  [['teachers', { search: '', statusFilter: '' }], teachers],
+  [['admissions', { search: '' }], admissions],
+  [['payments', { search: '', statusFilter: '', methodFilter: '', typeFilter: '' }], payments],
+  [['courses', { search: '', statusFilter: '', levelFilter: '' }], courses],
+  [['announcements', { search: '' }], announcements],
+  [['results', { term: meta.currentTerm, classFilter: '' }], results],
+  [['student', students.items[0].id], studentDetail],
+  [['faculties'], faculties],
+  [['faculty', faculties.items[0]?.id], { faculty: faculties.items[0], programs: programs.items }],
+  [['programs', '', '', ''], programs],
+  [['program', programs.items[0]?.id], { program: programs.items[0], units: units.items, students: students.items.slice(0, 5) }],
+  [['units', '', '', ''], units],
+  [['schedules', '', ''], schedules],
+  [['books', '', '', ''], books],
+  [['loans', '', ''], loans],
+  [['attendance', new Date().toISOString().slice(0, 10), '', '', 'Journée'], attendanceToday],
+  [['analytics', 'overview'], analytics],
+  [['me'], { user: me.user }],
+  [['billing'], billing],
+  [['catalog'], catalog],
+  [['platform', 'overview'], overview],
+  [['platform', 'tenants', '', ''], tenants],
+  [['platform', 'staff'], staff],
+  [['platform', 'subscriptions'], subscriptions],
+  [['platform', 'newsletter'], newsletter],
+  [['platform', 'sms'], sms],
+  [['platform', 'integrations'], integrations],
+  [['notifications'], notifications],
+  [['finance', 'settings'], financeSettings],
+  [['finance', 'invoices', 'resume'], financeInvoices],
+  [['finance', 'invoices', { search: '', statusFilter: '', overdueOnly: false }], financeInvoices],
+  [['finance', 'fee-plans'], financePlans],
+  [['finance', 'fee-plans', { search: '', yearFilter: '', statusFilter: '' }], financePlans],
+  [['finance', 'discounts'], financeDiscounts],
+  [['finance', 'cashbook', new Date().toISOString().slice(0, 10)], financeCashbook],
+  [['finance', 'dunning'], financeDunning],
+  [['finance', 'momo'], financeMomo],
+];
+for (const [key, data] of seed) queryClient.setQueryData(key, data);
+
+const user = me.user;
+const routes = {
+  Dashboard: '/app',
+  Reports: '/app/rapports',
+  Students: '/app/eleves',
+  Classes: '/app/classes',
+  Teachers: '/app/enseignants',
+  Admissions: '/app/inscriptions',
+  Payments: '/app/paiements',
+  Finance: '/app/paiements-avances',
+  Courses: '/app/cours',
+  Announcements: '/app/annonces',
+  Results: '/app/resultats',
+  Settings: '/app/parametres',
+  Faculties: '/app/facultes',
+  Programs: '/app/filieres',
+  Units: '/app/unites',
+  Timetable: '/app/emploi-du-temps',
+  Library: '/app/bibliotheque',
+  Attendance: '/app/presences',
+  Cards: '/app/cartes',
+  Login: '/connexion',
+  Landing: '/',
+  Signup: '/inscription',
+  Billing: '/app/abonnement',
+  Platform: '/plateforme',
+  ForgotPassword: '/mot-de-passe-oublie',
+  ResetPassword: '/reinitialiser',
+  Unsubscribe: '/desabonnement',
+  Terms: '/conditions',
+  Privacy: '/confidentialite',
+  VerifyCard: '/verifier/SNA-26-TEST01',
+  NotFound: '/nope',
+};
+
+// Éléments fonctionnels qui doivent apparaître sur chaque page.
+const EXPECTATIONS = {
+  Dashboard: ['Tableau de bord'],
+  Reports: ['Rapports', 'Recouvrement'],
+  Students: ['Élèves', 'Exporter', 'Nouvel élève'],
+  Classes: ['Classes'],
+  Teachers: ['Enseignants', 'Exporter'],
+  Admissions: ['Inscriptions'],
+  Payments: ['Paiements', 'Exporter'],
+  Finance: ['Paiements avancés', 'Plans de frais'],
+  Courses: ['Cours'],
+  Announcements: ['Annonces'],
+  Results: ['Résultats', 'Exporter', 'Bulletin'],
+  Settings: ['Paramètres', 'Sécurité'],
+  Faculties: ['Facultés'],
+  Programs: ['Filières'],
+  Units: ['Unités'],
+  Timetable: ['Emploi du temps'],
+  Library: ['Bibliothèque', 'Exporter'],
+  Cards: ['Cartes scolaires', 'Pointer par carte'],
+  Attendance: ['Présences', 'Exporter'],
+  Login: ['Se connecter'],
+  Landing: ['School Net', 'Tarifs', 'Newsletter'],
+  Signup: ['Créer mon établissement', 'Pays'],
+  Billing: ['Abonnement', 'Mobile Money', 'Mes reçus'],
+  Platform: ['Super administration', 'Établissements'],
+  ForgotPassword: ['Mot de passe oublié'],
+  ResetPassword: ['Lien invalide'],
+  Unsubscribe: ['Se désabonner'],
+  Terms: ['Dernière mise à jour'],
+  Privacy: ['Politique de confidentialité'],
+  VerifyCard: ['Contrôle d’authenticité'],
+};
+
+let failures = 0;
+for (const [name, path] of Object.entries(pages)) {
+  try {
+    const mod = await vite.ssrLoadModule(path);
+    const Component = mod[name];
+    if (!Component) throw new Error(`Composant ${name} introuvable dans ${path}`);
+    const html = renderToString(
+      React.createElement(QueryClientProvider, { client: queryClient },
+        React.createElement(MemoryRouter, { initialEntries: [routes[name] ?? '/'] },
+          React.createElement(AuthProvider, { initialUser: name === 'Login' || name === 'Landing' ? null : user },
+            React.createElement(ToastProvider, null,
+              React.createElement(Component, null))))),
+    );
+    const chars = html.length;
+    const text = html.replace(/<[^>]*>/g, ' ');
+    const suspicious = /undefined|NaN/.test(text);
+    const missing = (EXPECTATIONS[name] ?? []).filter((needle) => !html.includes(needle));
+    const status = !chars || missing.length ? '✗' : suspicious ? '⚠' : '✓';
+    console.log(
+      `${status} ${name.padEnd(14)} ${String(chars).padStart(6)} car.`
+      + `${suspicious ? ' (texte suspect)' : ''}`
+      + `${missing.length ? ` (manquant : ${missing.join(', ')})` : ''}`,
+    );
+    if (!chars || missing.length) failures++;
+  } catch (error) {
+    failures++;
+    console.error(`✗ ${name}: ${error.message}`);
+    if (process.env.VERBOSE) console.error(error);
+  }
+}
+
+await vite.close();
+console.log(failures ? `\n${failures} page(s) en échec` : '\nToutes les pages se rendent correctement.');
+process.exit(failures ? 1 : 0);
