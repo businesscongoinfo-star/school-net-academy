@@ -9,7 +9,10 @@ import {
   PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, resendSms, notifyGuardian,
   FX_RATES, SUPPORTED_CURRENCIES, convert, formatMoney,
 } from '../platform.js';
-import { sendMail, welcomeEmail, newsletterEmail, mailerStatus, recentEmails, emailBrand, resendEmail, renderEmail } from '../mailer.js';
+import {
+  sendMail, welcomeEmail, newsletterEmail, mailerStatus, recentEmails, emailBrand,
+  resendEmail, renderEmail, senderDiagnostics, explainMailError,
+} from '../mailer.js';
 import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint, aiConfig, aiReady } from '../settings.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
 import { persistenceStatus } from '../persist.js';
@@ -939,7 +942,7 @@ router.post('/tenants/:id/impersonate', requirePlatform('owner', 'manager', 'sup
 
 /* ------------------------------ Intégrations ------------------------------ */
 
-router.get('/integrations', requirePlatform('manager', 'support', 'marketing', 'finance', 'closer'), (req, res) => {
+router.get('/integrations', requirePlatform('manager', 'support', 'marketing', 'finance', 'closer'), asyncHandler(async (req, res) => {
   const mail = mailerStatus();
   res.json({
     supabase: supabaseStatus(),
@@ -955,10 +958,14 @@ router.get('/integrations', requirePlatform('manager', 'support', 'marketing', '
       hint: aiConfig().hint, lastCheck: aiConfig().lastCheck,
     },
     settings: publicSettings(),
+    sender: {
+      ...(await senderDiagnostics()),
+      advice: explainMailError(mailerStatus().lastError?.message ?? ''),
+    },
     emails: recentEmails(30),
     brand: { site: emailBrand.site, contact: emailBrand.contact },
   });
-});
+}));
 
 router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
@@ -993,6 +1000,7 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
 
 router.post('/integration/mail/test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({ to: z.string().email().max(160) }), req.body);
+  const before = mailerStatus();
   const result = await sendMail({
     to: data.to,
     kind: 'test',
@@ -1000,7 +1008,16 @@ router.post('/integration/mail/test', requirePlatform('owner', 'manager'), async
     html: `<p>Ce message confirme que l’envoi d’e-mails fonctionne depuis School Net Academy.</p>
            <p>Expéditeur : <strong>${emailBrand.name}</strong></p>`,
   });
-  res.json({ ok: result.status === 'envoye', ...result, configured: mailReady(), mail: mailerStatus() });
+  const sender = await senderDiagnostics();
+  res.json({
+    ok: result.status === 'envoye',
+    ...result,
+    configured: mailReady(),
+    mail: mailerStatus(),
+    sender,
+    advice: result.status === 'envoye' ? '' : explainMailError(result.error || before.lastError?.message || ''),
+    domainMissing: sender.exists === false,
+  });
 }));
 
 router.put('/integration/ai', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {

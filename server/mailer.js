@@ -77,11 +77,19 @@ export function mailerStatus() {
             SUM(CASE WHEN status = 'echec' THEN 1 ELSE 0 END) AS echecs
        FROM email_outbox`,
   ) ?? {};
+  const lastError = get(
+    "SELECT error, created_at FROM email_outbox WHERE error IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+  );
+  const lastSent = get(
+    "SELECT sent_at FROM email_outbox WHERE status = 'envoye' ORDER BY sent_at DESC LIMIT 1",
+  );
   return {
     configured: mailReady(),
     provider: config.provider || null,
     from: config.from,
     replyTo: config.replyTo,
+    lastSentAt: lastSent?.sent_at ?? null,
+    lastError: lastError ? { message: String(lastError.error).slice(0, 300), at: lastError.created_at } : null,
     counts: {
       total: counts.total ?? 0,
       sent: counts.envoyes ?? 0,
@@ -89,6 +97,75 @@ export function mailerStatus() {
       failed: counts.echecs ?? 0,
     },
   };
+}
+
+/* ------------------- Contrôle du domaine d'expédition -------------------- */
+
+const domainChecks = new Map();
+
+/**
+ * Un fournisseur n'accepte d'expédier que depuis un domaine vérifié chez lui ;
+ * et un domaine qui n'existe pas dans le DNS ne pourra jamais l'être. On
+ * interroge donc le DNS (MX puis A/TXT) pour donner un verdict clair avant
+ * même le premier envoi. Résultat mis en cache 10 minutes, jamais bloquant.
+ */
+export async function senderDiagnostics() {
+  const config = mailConfig();
+  const match = String(config.from ?? '').match(/@([^>\s]+)/);
+  const domain = (match?.[1] ?? '').toLowerCase().replace(/[.,;]+$/, '');
+  const base = {
+    from: config.from,
+    domain: domain || null,
+    provider: config.provider || null,
+    resendDev: domain === 'resend.dev',
+    localhost: domain === 'localhost',
+  };
+  if (!domain || base.resendDev || base.localhost) return { ...base, exists: null };
+  const cached = domainChecks.get(domain);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return { ...base, ...cached.value };
+
+  let exists = null;
+  let mx = [];
+  try {
+    const dns = await import('node:dns/promises');
+    const withTimeout = (promise) => Promise.race([
+      promise,
+      new Promise((resolve) => { const timer = setTimeout(() => resolve(null), 2500); if (timer.unref) timer.unref(); }),
+    ]);
+    mx = (await withTimeout(dns.resolveMx(domain))) ?? [];
+    if (mx.length) exists = true;
+    else {
+      const [a, txt] = await Promise.all([
+        withTimeout(dns.resolve4(domain)),
+        withTimeout(dns.resolveTxt(domain)),
+      ]);
+      exists = Boolean((a && a.length) || (txt && txt.length));
+    }
+  } catch (error) {
+    // NXDOMAIN = le domaine n'existe pas ; toute autre erreur = doute (réseau).
+    exists = error?.code === 'ENOTFOUND' || error?.code === 'ENODATA' ? false : null;
+  }
+
+  const value = { exists, mx: mx.slice(0, 3).map((row) => row.exchange) };
+  domainChecks.set(domain, { at: Date.now(), value });
+  return { ...base, ...value };
+}
+
+/** Traduit une erreur d'envoi en conseil actionnable (console d'administration). */
+export function explainMailError(message = '') {
+  const text = String(message);
+  if (/domain is not verified|not verified|verify a domain/i.test(text)) {
+    return "Le domaine de l'adresse d'expédition n'est pas vérifié chez Resend : ajoutez-le dans resend.com/domains et publiez les enregistrements DNS, ou utilisez une adresse déjà vérifiée.";
+  }
+  if (/only send testing emails|testing emails/i.test(text)) {
+    return "Avec une adresse de test Resend, les messages ne partent que vers l'adresse du compte : vérifiez un domaine (ou un expéditeur) pour écrire à vos établissements.";
+  }
+  if (/API key|unauthorized|401/i.test(text)) {
+    return 'Clé API refusée par le fournisseur : régénérez-la et enregistrez-la à nouveau.';
+  }
+  if (/\b403\b/.test(text)) return "Le fournisseur refuse l'expéditeur : vérifiez le domaine et les enregistrements DNS.";
+  if (/\b429\b|rate limit/i.test(text)) return 'Quota du fournisseur atteint : réessayez dans quelques minutes.';
+  return '';
 }
 
 async function sendWithResend(config, message) {

@@ -2158,6 +2158,12 @@ type IntegrationsPayload = {
     configured: boolean; provider: string | null; from: string; replyTo: string | null;
     counts: { total: number; sent: number; pending: number; failed: number };
     smtp: { host: string; port: number; user: string };
+    lastSentAt: string | null;
+    lastError: { message: string; at: string } | null;
+  };
+  sender: {
+    from: string; domain: string | null; provider: string | null;
+    exists: boolean | null; domainMissing?: boolean; advice?: string;
   };
   persistence: { mode: string; version: number | null; lastSyncAt: string | null; lastError: string | null };
   sms: { configured: boolean; provider: string | null; sender: string; hint: string | null; source: string | null };
@@ -2265,10 +2271,13 @@ function IntegrationsTab() {
   });
 
   const testMail = useMutation({
-    mutationFn: () => post<{ ok: boolean; status: string; error?: string }>('/platform/integration/mail/test', { to: testTo }),
+    mutationFn: () => post<{
+      ok: boolean; status: string; error?: string; advice?: string; domainMissing?: boolean;
+      sender?: { domain: string | null; exists: boolean | null };
+    }>('/platform/integration/mail/test', { to: testTo }),
     onSuccess: (result) => {
       if (result.status === 'envoye') success(`E-mail de test envoyé à ${testTo}.`);
-      else toastError(result.error ?? "Envoi impossible : vérifiez la configuration.");
+      else toastError(result.advice || result.error || "Envoi impossible : vérifiez la configuration.");
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test impossible.'),
@@ -2429,8 +2438,39 @@ function IntegrationsTab() {
                 <strong>Aucun expéditeur configuré</strong>
                 <p className="small">
                   Les messages (identifiants, reçus, newsletter) sont conservés en file d’attente et seront envoyés
-                  dès qu’un fournisseur sera actif. La réinitialisation de mot de passe fonctionne déjà via Supabase.
+                  dès qu’un fournisseur sera actif. Tant que ce n’est pas le cas, aucun e-mail ne peut partir — y
+                  compris les liens de réinitialisation de mot de passe.
                 </p>
+              </div>
+            </div>
+          )}
+
+          {mail?.configured && (mail.counts.failed ?? 0) > 0 && (
+            <div className="callout warning">
+              <AlertTriangle size={17} />
+              <div className="grow">
+                <strong>{mail.counts.failed} message(s) refusé(s) par le fournisseur</strong>
+                <p className="small">
+                  {data?.sender?.advice
+                    || mail.lastError?.message
+                    || "Vérifiez l'adresse d'expédition et la vérification du domaine chez le fournisseur."}
+                </p>
+                {data?.sender?.exists === false && data.sender.domain && (
+                  <p className="small">
+                    <strong>{data.sender.domain}</strong> n’existe pas dans le DNS : un fournisseur ne pourra jamais
+                    le vérifier. Enregistrez ici une adresse d’un domaine que vous possédez (ou une adresse déjà
+                    vérifiée chez Resend), puis relancez les échecs ci-dessous.
+                  </p>
+                )}
+                <div className="row gap-8 wrap mt-8">
+                  <Button size="sm" variant="secondary" icon={RefreshCw} loading={retryFailedEmails.isPending} onClick={() => retryFailedEmails.mutate()}>
+                    Relancer les échecs
+                  </Button>
+                  <span className="tiny muted">
+                    Expéditeur actuel : <strong>{mail.from}</strong>
+                    {mail.lastSentAt ? ` · dernier envoi réussi : ${formatDateTime(mail.lastSentAt)}` : ' · aucun envoi réussi à ce jour'}
+                  </span>
+                </div>
               </div>
             </div>
           )}
