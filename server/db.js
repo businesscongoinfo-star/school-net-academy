@@ -475,8 +475,61 @@ export function migrate() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_sms_tenant ON sms_outbox(tenant_id, created_at);');
+  // ── Multi-écoles : chaque ligne métier appartient à un établissement ──────
+  backfillSchools();
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_students_card ON students(card_code) WHERE card_code IS NOT NULL;');
   db.exec('CREATE INDEX IF NOT EXISTS idx_students_nfc ON students(nfc_tag) WHERE nfc_tag IS NOT NULL;');
+}
+
+/**
+ * Tableau de bord des tables métier concernées par le cloisonnement par école.
+ * Toute nouvelle table métier doit être ajoutée ici : les tests d'accès croisés
+ * (`scripts/audit.mjs`, groupe « Isolation multi-écoles ») vérifient que chaque
+ * table listée possède bien une colonne `school_id` indexée.
+ */
+export const SCHOOL_TABLES = [
+  'teachers', 'classes', 'students', 'admissions', 'payments', 'courses',
+  'announcements', 'grades', 'faculties', 'programs', 'course_units',
+  'schedules', 'books', 'loans', 'attendance',
+];
+
+/** Établissement de démonstration : reprend les données historiques (mono-école). */
+export const DEFAULT_SCHOOL_ID = 'tnt_demo';
+
+/**
+ * Ajoute `school_id` aux tables métier qui ne l'ont pas encore, l'indexe, puis
+ * rattache les lignes orphelines à l'école de démonstration. Opération idempotente,
+ * rejouée à chaque démarrage : elle ne touche jamais une ligne déjà rattachée.
+ */
+function backfillSchools() {
+  for (const table of SCHOOL_TABLES) {
+    if (table === 'students') continue; // la colonne est ajoutée plus haut
+    ensureColumn(table, 'school_id', 'TEXT');
+  }
+  ensureColumn('students', 'school_id', 'TEXT');
+
+  // École par défaut (créée si la base est neuve).
+  const existing = get('SELECT id FROM tenants WHERE id = ?', DEFAULT_SCHOOL_ID);
+  if (!existing) {
+    const ts = new Date().toISOString();
+    run(
+      `INSERT INTO tenants (id, name, kind, country, country_code, currency, email, phone, status, plan,
+         trial_ends_at, seats, notes, created_at, updated_at)
+       VALUES (?, 'School Net Academy', 'mixte', 'Congo', 'CG', 'FCFA', NULL, NULL, 'actif', 'pro',
+         NULL, 500, 'Établissement principal', ?, ?)`,
+      DEFAULT_SCHOOL_ID, ts, ts,
+    );
+  }
+
+  for (const table of SCHOOL_TABLES) {
+    // Les élèves créés par une école gardent leur école ; les autres rejoignent la démo.
+    if (table === 'students') {
+      run('UPDATE students SET school_id = COALESCE(tenant_id, ?) WHERE school_id IS NULL', DEFAULT_SCHOOL_ID);
+    } else {
+      run(`UPDATE ${table} SET school_id = ? WHERE school_id IS NULL`, DEFAULT_SCHOOL_ID);
+    }
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_school ON ${table}(school_id);`);
+  }
 }
 
 export function isEmpty() {

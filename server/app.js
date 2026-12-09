@@ -157,6 +157,16 @@ export const bootInfo = () => bootResult;
  * Mur d'abonnement : quand l'essai gratuit est terminé (ou le compte suspendu),
  * les routes métier répondent 402 et le front redirige vers l'espace d'abonnement.
  */
+/**
+ * Fixe `req.schoolId` pour toute requête authentifiée : c'est l'unique source de
+ * vérité du cloisonnement. Les routeurs doivent filtrer avec `schoolScope(req.user)`
+ * et écrire `school_id` à la création d'une ligne.
+ */
+function schoolGate(req, res, next) {
+  req.schoolId = req.user?.schoolId ?? req.user?.tenantId ?? null;
+  next();
+}
+
 function tenantGate(req, res, next) {
   if (!req.user?.tenantId) return next();
   const access = accessState(tenantOf(req.user));
@@ -355,26 +365,26 @@ app.post('/api/diagnostics/echo', (req, res) => {
 
 app.use('/api/auth', authRoutes);
 
-app.use('/api/dashboard', requireAuth, tenantGate, dashboardRoutes);
-app.use('/api/students', requireAuth, tenantGate, studentRoutes);
-app.use('/api/classes', requireAuth, tenantGate, classRoutes);
-app.use('/api/teachers', requireAuth, tenantGate, teacherRoutes);
-app.use('/api/admissions', requireAuth, tenantGate, admissionRoutes);
-app.use('/api/payments', requireAuth, tenantGate, paymentRoutes);
-app.use('/api/courses', requireAuth, tenantGate, courseRoutes);
-app.use('/api/announcements', requireAuth, tenantGate, announcementRoutes);
-app.use('/api/grades', requireAuth, tenantGate, gradeRoutes);
-app.use('/api/meta', requireAuth, tenantGate, metaRoutes);
-app.use('/api/faculties', requireAuth, tenantGate, facultiesRouter);
-app.use('/api/programs', requireAuth, tenantGate, programsRouter);
-app.use('/api/course-units', requireAuth, tenantGate, unitsRouter);
-app.use('/api/schedules', requireAuth, tenantGate, scheduleRoutes);
-app.use('/api/library', requireAuth, tenantGate, libraryRoutes);
-app.use('/api/attendance', requireAuth, tenantGate, attendanceRoutes);
-app.use('/api/cards', requireAuth, tenantGate, cardRoutes);
-app.use('/api/analytics', requireAuth, tenantGate, analyticsRoutes);
-app.use('/api/search', requireAuth, tenantGate, searchRoutes);
-app.use('/api/export', requireAuth, tenantGate, dataRoutes);
+app.use('/api/dashboard', requireAuth, schoolGate, tenantGate, dashboardRoutes);
+app.use('/api/students', requireAuth, schoolGate, tenantGate, studentRoutes);
+app.use('/api/classes', requireAuth, schoolGate, tenantGate, classRoutes);
+app.use('/api/teachers', requireAuth, schoolGate, tenantGate, teacherRoutes);
+app.use('/api/admissions', requireAuth, schoolGate, tenantGate, admissionRoutes);
+app.use('/api/payments', requireAuth, schoolGate, tenantGate, paymentRoutes);
+app.use('/api/courses', requireAuth, schoolGate, tenantGate, courseRoutes);
+app.use('/api/announcements', requireAuth, schoolGate, tenantGate, announcementRoutes);
+app.use('/api/grades', requireAuth, schoolGate, tenantGate, gradeRoutes);
+app.use('/api/meta', requireAuth, schoolGate, tenantGate, metaRoutes);
+app.use('/api/faculties', requireAuth, schoolGate, tenantGate, facultiesRouter);
+app.use('/api/programs', requireAuth, schoolGate, tenantGate, programsRouter);
+app.use('/api/course-units', requireAuth, schoolGate, tenantGate, unitsRouter);
+app.use('/api/schedules', requireAuth, schoolGate, tenantGate, scheduleRoutes);
+app.use('/api/library', requireAuth, schoolGate, tenantGate, libraryRoutes);
+app.use('/api/attendance', requireAuth, schoolGate, tenantGate, attendanceRoutes);
+app.use('/api/cards', requireAuth, schoolGate, tenantGate, cardRoutes);
+app.use('/api/analytics', requireAuth, schoolGate, tenantGate, analyticsRoutes);
+app.use('/api/search', requireAuth, schoolGate, tenantGate, searchRoutes);
+app.use('/api/export', requireAuth, schoolGate, tenantGate, dataRoutes);
 
 /* ------------------- Plateforme, équipe, facturation ------------------- */
 // Authentification facultative : la plateforme contient des routes publiques
@@ -389,7 +399,7 @@ app.use('/api/newsletter', newsletterRoutes);
 app.use('/api/verify', verifyRoutes);
 app.use('/api/ai', aiRoutes);
 
-app.get('/api/activity', requireAuth, tenantGate, (req, res) => {
+app.get('/api/activity', requireAuth, schoolGate, tenantGate, (req, res) => {
   res.json({ items: recentActivity(12) });
 });
 

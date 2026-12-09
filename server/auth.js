@@ -52,6 +52,7 @@ function toUser(row) {
     avatarColor: row.avatar_color,
     platformRole: row.platform_role ?? null,
     tenantId: row.tenant_id ?? null,
+    schoolId: row.tenant_id ?? null,
   };
 }
 

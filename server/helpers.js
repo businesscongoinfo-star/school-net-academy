@@ -40,6 +40,34 @@ export function termNow(date = new Date()) {
   return 'Trimestre 3';
 }
 
+/** École de rattachement de l'utilisateur (null pour un agent plateforme). */
+export const schoolIdOf = (user) => user?.schoolId ?? user?.tenantId ?? null;
+
+/**
+ * Clause SQL de cloisonnement par établissement.
+ *
+ * - agent de la plateforme (super administration) : accès support explicite (`1 = 1`) ;
+ * - utilisateur rattaché à une école : `alias.school_id = ?` ;
+ * - utilisateur sans école : aucune ligne (`1 = 0`), par sécurité.
+ *
+ * Les lignes historiques sans `school_id` restent visibles pour l'école par défaut
+ * uniquement, via la migration `backfillSchools` qui les rattache au démarrage.
+ */
+export function schoolScope(user, alias = 's') {
+  const id = schoolIdOf(user);
+  if (id) return { sql: `${alias}.school_id = ?`, params: [id] };
+  if (user?.platformRole) return { sql: '1 = 1', params: [] };
+  return { sql: '1 = 0', params: [] };
+}
+
+/** Exige un utilisateur rattaché à une école (hors agents plateforme). */
+export function requireSchool(user) {
+  const id = schoolIdOf(user);
+  if (id) return id;
+  if (user?.platformRole) return null;
+  throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+}
+
 export function parentScope(user, alias = 's') {
   if (user.role === 'parent') return { sql: `${alias}.guardian_user_id = ?`, params: [user.id] };
   return { sql: '1 = 1', params: [] };
@@ -69,34 +97,50 @@ export function makeReference(prefix, table, column = 'reference') {
 export function recentActivity(limit = 8, user = null) {
   const isParent = user?.role === 'parent';
   const parts = [];
+  const params = [];
 
   if (isParent) {
+    const sc = schoolScope(user, 's');
     parts.push(`SELECT 'payment' AS kind, p.id, p.created_at, p.created_at AS occurred_at,
             s.first_name || ' ' || s.last_name AS subject,
             'Paiement de ' || printf('%,d', p.amount) || ' FCFA — ' || p.type AS detail,
             p.status AS status
        FROM payments p JOIN students s ON s.id = p.student_id
-      WHERE s.guardian_user_id = ?`);
+      WHERE s.guardian_user_id = ? AND ${sc.sql}`);
+    params.push(user.id, ...sc.params);
   } else {
+    const pay = schoolScope(user, 's');
     parts.push(`SELECT 'payment' AS kind, p.id, p.created_at, p.created_at AS occurred_at,
             s.first_name || ' ' || s.last_name AS subject,
             'Paiement de ' || printf('%,d', p.amount) || ' FCFA — ' || p.type AS detail,
             p.status AS status
-       FROM payments p JOIN students s ON s.id = p.student_id`);
+       FROM payments p JOIN students s ON s.id = p.student_id
+      WHERE ${pay.sql}`);
+    params.push(...pay.params);
+
+    const adm = schoolScope(user, 'a');
     parts.push(`SELECT 'admission', a.id, a.created_at, a.submitted_at,
             a.student_name, 'Demande d''inscription en ' || a.level, a.status
-       FROM admissions a`);
+       FROM admissions a
+      WHERE ${adm.sql}`);
+    params.push(...adm.params);
+
+    const stu = schoolScope(user, 's');
     parts.push(`SELECT 'student', s.id, s.created_at, s.enrolled_at,
             s.first_name || ' ' || s.last_name, 'Nouvelle inscription élève', s.status
-       FROM students s`);
+       FROM students s
+      WHERE ${stu.sql}`);
+    params.push(...stu.params);
   }
 
+  const crs = schoolScope(user, 'c');
   parts.push(`SELECT 'course', c.id, c.created_at, c.updated_at,
             c.title, 'Cours ' || CASE c.status WHEN 'publie' THEN 'publié' ELSE c.status END, c.status
-       FROM courses c`);
+       FROM courses c
+      WHERE ${crs.sql}`);
+  params.push(...crs.params);
 
-  const params = isParent ? [user.id, limit] : [limit];
-  const rows = all(`${parts.join(' UNION ALL ')} ORDER BY created_at DESC LIMIT ?`, ...params);
+  const rows = all(`${parts.join(' UNION ALL ')} ORDER BY created_at DESC LIMIT ?`, ...params, limit);
   return rows.map((r) => ({ ...r, occurred_at: r.occurred_at || r.created_at, at: r.occurred_at || r.created_at }));
 }
 
