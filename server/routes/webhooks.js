@@ -103,7 +103,9 @@ router.post(
 router.get('/momo', (req, res) => {
   res.json({
     providers: ['mtn', 'airtel', 'orange'].map(providerPublic),
-    signature: process.env.MOMO_WEBHOOK_SECRET ? 'hmac-sha256' : 'desactivee (mode simulation)',
+    signature: process.env.MOMO_WEBHOOK_SECRET
+      ? 'hmac-sha256'
+      : 'refusee (aucun secret configuré) — confirmation via l’endpoint de simulation réservé à la direction',
   });
 });
 
