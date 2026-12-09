@@ -1877,6 +1877,73 @@ async function main() {
     return `${actions.filter((action) => action.includes('.')).length} entrées · facture, encaissement, relance, caisse`;
   });
 
+  // ─── Sécurité (2FA) & site public ────────────────────────────────────────
+  const { totp } = await import('../server/totp.js');
+
+  await check('Sécurité & site public', 'Contenu du site public accessible sans session', async () => {
+    const json = await admin.ok('GET', '/api/content');
+    const sections = ['hero', 'stats', 'pricing', 'contact', 'banner']
+      .filter((key) => key in (json.content ?? {}));
+    expect(sections.length === 5, `sections présentes : ${sections.join(', ')}`);
+    return `5 sections · ${json.content.pricing.plans.length} offres`;
+  });
+
+  await check('Sécurité & site public', 'Écriture du site réservée à l’équipe plateforme', async () => {
+    const res = await admin.put('/api/platform/content', { banner: { text: 'Non autorisé' } });
+    expect(res.status === 403, `statut ${res.status}`);
+    return 'direction → 403';
+  });
+
+  await check('Sécurité & site public', 'Super admin modifie le bandeau, visible en public, puis réinitialisé', async () => {
+    const marker = `Audit ${Date.now()}`;
+    const saved = await superClient.ok('PUT', '/api/platform/content', { banner: { enabled: true, text: marker } });
+    expect(saved.content?.banner?.text === marker, 'texte non enregistré');
+    const pub = await new Client('public').get('/api/content');
+    expect(pub.json?.content?.banner?.text === marker, 'contenu public non actualisé');
+    await superClient.ok('POST', '/api/platform/content/reset', { section: 'banner' });
+    const after = await new Client('public').get('/api/content');
+    expect(after.json?.content?.banner?.text !== marker, 'réinitialisation sans effet');
+    return 'bandeau publié puis restauré';
+  });
+
+  await check('Sécurité & site public', 'Double authentification : activation, connexion en deux étapes, désactivation', async () => {
+    const setup = await superClient.ok('POST', '/api/auth/mfa/setup');
+    expect(Boolean(setup.secret) && setup.secret.length >= 16, 'secret TOTP absent');
+    try {
+      const enabled = await superClient.ok('POST', '/api/auth/mfa/enable', { code: totp(setup.secret) });
+      expect(enabled.recoveryCodes?.length === 10, 'codes de secours absents');
+      const mfaClient = new Client('mfa');
+      const step1 = await mfaClient.post('/api/auth/login', {
+        email: 'superadmin@schoolnet.academy', password: PASSWORD,
+      });
+      expect(step1.json?.mfaRequired === true && step1.json?.ticket, `étape 1 → ${step1.status}`);
+      const bad = await mfaClient.post('/api/auth/mfa/verify', { ticket: step1.json.ticket, code: '000000' });
+      expect(bad.status === 401, `code invalide accepté (${bad.status})`);
+      const step2 = await mfaClient.post('/api/auth/mfa/verify', {
+        ticket: step1.json.ticket, code: totp(setup.secret),
+      });
+      expect(step2.status === 200 && step2.json?.user?.platformRole === 'owner', `étape 2 → ${step2.status}`);
+      const me = await mfaClient.get('/api/auth/me');
+      expect(me.status === 200, 'session 2FA non ouverte');
+      return 'mot de passe + TOTP · 10 codes de secours';
+    } finally {
+      const off = await superClient.post('/api/auth/mfa/disable', {
+        password: PASSWORD, code: totp(setup.secret),
+      });
+      expect(off.status === 200, `désactivation → ${off.status}`);
+    }
+  });
+
+  await check('Sécurité & site public', 'Journal des connexions et révocation globale', async () => {
+    const journal = await superClient.ok('GET', '/api/auth/logins');
+    expect(Array.isArray(journal.items) && journal.items.length > 0, 'journal vide');
+    const revoked = await superClient.ok('POST', '/api/auth/sessions/revoke-all');
+    expect(revoked.ok === true, 'révocation refusée');
+    const me = await superClient.get('/api/auth/me');
+    expect(me.status === 200, 'session courante perdue après révocation');
+    return `${journal.items.length} connexion(s) journalisée(s)`;
+  });
+
   // ─── Restitution ─────────────────────────────────────────────────────────
   console.log('');
   for (const [group, items] of groups) {

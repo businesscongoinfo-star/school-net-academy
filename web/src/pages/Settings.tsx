@@ -8,6 +8,7 @@ import type { User } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { ROLE_LABEL } from '../lib/labels';
 import { Avatar, Badge, Button, Card, Field, Input, PageHeader, Tabs } from '../components/ui';
+import { SecurityPanel } from '../components/SecurityPanel';
 import { useToast } from '../components/toast';
 
 type Section = 'profil' | 'securite' | 'apropos';
@@ -136,6 +137,7 @@ export function Settings() {
         )}
 
         {section === 'securite' && (
+          <div className="stack gap-16">
           <Card>
             <div className="card-head">
               <div>
@@ -185,6 +187,9 @@ export function Settings() {
               </div>
             </div>
           </Card>
+
+          <SecurityPanel />
+          </div>
         )}
 
         {section === 'apropos' && (

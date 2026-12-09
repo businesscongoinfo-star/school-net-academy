@@ -1,17 +1,22 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { get, run, now, uid } from '../db.js';
+import { all, get, run, now, uid } from '../db.js';
 import {
   verifyPassword, createSession, destroySession, sessionCookie, clearCookie, requireAuth, parseCookies,
+  createMfaTicket, readMfaTicket, revokeAllSessions, sessionEpochOf,
 } from '../auth.js';
+import {
+  generateSecret, verifyTotp, otpauthUri, generateRecoveryCodes, hashRecoveryCode, consumeRecoveryCode,
+} from '../totp.js';
+import { recordAudit } from '../audit.js';
 import { parseBody, asyncHandler, HttpError, badRequest } from '../helpers.js';
 import { tenantPublic, accessState, tenantOf } from '../platform.js';
 import {
   supabaseAuthEnabled, requestPasswordRecovery, userFromAccessToken, setPasswordWithAccessToken,
   syncAuthUser, updateAuthPassword, logEvent,
 } from '../supabase.js';
-import { sendMail, resetEmail, passwordChangedEmail } from '../mailer.js';
+import { sendMail, resetEmail, passwordChangedEmail, renderEmail } from '../mailer.js';
 
 const router = Router();
 
@@ -21,6 +26,34 @@ const loginSchema = z.object({
 });
 
 const attempts = new Map();
+
+/** Journal de connexion (succès, échec, étape 2FA) : affiché dans les paramètres. */
+function recordLogin(user, req, status, method = 'mot de passe') {
+  try {
+    run(
+      `INSERT INTO login_events (id, user_id, email, method, ip, user_agent, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      uid('lg'), user?.id ?? null, user?.email ?? null, method,
+      String(req.headers['x-forwarded-for'] ?? req.ip ?? '').split(',')[0].trim().slice(0, 60) || null,
+      String(req.headers['user-agent'] ?? '').slice(0, 180) || null,
+      status, now(),
+    );
+  } catch { /* journal non bloquant */ }
+}
+
+/** Gabarit d'alerte de sécurité (2FA activée/désactivée). */
+async function securityAlert(user, { title, body }) {
+  if (!user?.email) return;
+  await sendMail({
+    to: user.email, kind: 'securite', subject: title,
+    html: renderEmail({
+      title,
+      intro: `Bonjour ${String(user.name ?? '').split(/\s+/)[0] || ''},`,
+      blocks: [{ text: body }, { text: `Compte : <strong>${user.email}</strong>` }],
+      footnote: 'Si vous n’êtes pas à l’origine de ce changement, changez immédiatement votre mot de passe.',
+    }),
+  }).catch(() => null);
+}
 
 router.post('/login', asyncHandler(async (req, res) => {
   const { email, password } = parseBody(loginSchema, req.body);
@@ -32,11 +65,25 @@ router.post('/login', asyncHandler(async (req, res) => {
 
   const user = get('SELECT * FROM users WHERE lower(email) = ?', key);
   if (!user || !verifyPassword(password, user.password_hash)) {
+    recordLogin(user ?? { email: key }, req, 'echec');
     attempts.set(key, { count: record.count + 1, since: record.count ? record.since : Date.now() });
     throw new HttpError(401, 'Identifiants incorrects. Vérifiez votre e-mail et votre mot de passe.');
   }
   attempts.delete(key);
 
+  // Double authentification : le mot de passe seul n'ouvre pas la session.
+  if (Number(user.mfa_enabled) === 1) {
+    recordLogin(user, req, 'mfa_attente', 'mot de passe + TOTP');
+    res.json({
+      mfaRequired: true,
+      ticket: createMfaTicket(user.id),
+      email: user.email,
+      message: 'Saisissez le code à 6 chiffres de votre application d’authentification.',
+    });
+    return;
+  }
+
+  recordLogin(user, req, 'succes');
   run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
   // Miroir Supabase Auth (asynchrone) : garantit qu'un e-mail de réinitialisation
   // pourra être envoyé à ce compte, même s'il a été créé avant l'intégration.
@@ -444,6 +491,152 @@ router.post('/password', requireAuth, asyncHandler(async (req, res) => {
   }
   await sendMail({ to: req.user.email, kind: 'securite', ...passwordChangedEmail({ name: req.user.name }) });
   res.json({ ok: true });
+}));
+
+
+/* --------------------------- Double authentification ---------------------- */
+
+router.get('/mfa', requireAuth, asyncHandler(async (req, res) => {
+  const row = get('SELECT mfa_enabled, mfa_recovery, mfa_enabled_at FROM users WHERE id = ?', req.user.id);
+  let recoveryLeft = 0;
+  try { recoveryLeft = JSON.parse(row?.mfa_recovery || '[]').length; } catch { recoveryLeft = 0; }
+  res.json({
+    enabled: Number(row?.mfa_enabled) === 1,
+    enabledAt: row?.mfa_enabled_at ?? null,
+    recoveryLeft,
+    method: 'TOTP (Google Authenticator, Authy, 1Password…)',
+  });
+}));
+
+/** Génère un secret et l'URI otpauth (QR code à scanner). */
+router.post('/mfa/setup', requireAuth, asyncHandler(async (req, res) => {
+  const secret = generateSecret();
+  run('UPDATE users SET mfa_secret = ?, mfa_enabled = 0, updated_at = ? WHERE id = ?', secret, now(), req.user.id);
+  res.json({
+    secret,
+    otpauth: otpauthUri({ secret, account: req.user.email }),
+    issuer: 'School Net Academy',
+    account: req.user.email,
+  });
+}));
+
+/** Valide le premier code et active la 2FA ; renvoie les codes de secours. */
+router.post('/mfa/enable', requireAuth, asyncHandler(async (req, res) => {
+  const { code } = parseBody(z.object({ code: z.string().min(6).max(8) }), req.body);
+  const row = get('SELECT mfa_secret, mfa_enabled FROM users WHERE id = ?', req.user.id);
+  if (!row?.mfa_secret) throw badRequest('Lancez d’abord la configuration de la double authentification.');
+  if (Number(row.mfa_enabled) === 1) throw badRequest('La double authentification est déjà active.');
+  if (!verifyTotp(row.mfa_secret, code)) {
+    throw badRequest('Code invalide ou expiré. Vérifiez l’heure de votre téléphone et réessayez.');
+  }
+  const codes = generateRecoveryCodes();
+  run(
+    'UPDATE users SET mfa_enabled = 1, mfa_recovery = ?, mfa_enabled_at = ?, updated_at = ? WHERE id = ?',
+    JSON.stringify(codes.map(hashRecoveryCode)), now(), now(), req.user.id,
+  );
+  recordAudit({
+    req, action: 'securite.2fa_activee', entity: 'user', entityId: req.user.id,
+    after: { methode: 'TOTP', codesSecours: codes.length },
+  });
+  await securityAlert(req.user, {
+    title: 'Double authentification activée',
+    body: 'La double authentification vient d’être activée sur votre compte. Conservez vos codes de secours.',
+  });
+  res.json({ ok: true, recoveryCodes: codes });
+}));
+
+/** Désactivation : mot de passe + code (ou code de secours). */
+router.post('/mfa/disable', requireAuth, asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    password: z.string().min(1, 'Mot de passe requis.'),
+    code: z.string().min(6).max(12),
+  }), req.body);
+  const row = get('SELECT password_hash, mfa_secret FROM users WHERE id = ?', req.user.id);
+  if (!verifyPassword(data.password, row.password_hash)) throw badRequest('Mot de passe incorrect.');
+  const valid = verifyTotp(row.mfa_secret, data.code);
+  if (!valid) throw badRequest('Code de vérification invalide.');
+  run('UPDATE users SET mfa_enabled = 0, mfa_secret = NULL, mfa_recovery = NULL, mfa_enabled_at = NULL WHERE id = ?', req.user.id);
+  recordAudit({ req, action: 'securite.2fa_desactivee', entity: 'user', entityId: req.user.id, before: { methode: 'TOTP' } });
+  await securityAlert(req.user, {
+    title: 'Double authentification désactivée',
+    body: 'La double authentification a été retirée de votre compte. Si vous n’êtes pas à l’origine de cette action, contactez le support.',
+  });
+  res.json({ ok: true });
+}));
+
+/** Régénère les codes de secours (mot de passe exigé). */
+router.post('/mfa/recovery', requireAuth, asyncHandler(async (req, res) => {
+  const { password } = parseBody(z.object({ password: z.string().min(1, 'Mot de passe requis.') }), req.body);
+  const row = get('SELECT password_hash, mfa_enabled FROM users WHERE id = ?', req.user.id);
+  if (!verifyPassword(password, row.password_hash)) throw badRequest('Mot de passe incorrect.');
+  if (Number(row.mfa_enabled) !== 1) throw badRequest('La double authentification n’est pas active.');
+  const codes = generateRecoveryCodes();
+  run('UPDATE users SET mfa_recovery = ?, updated_at = ? WHERE id = ?',
+    JSON.stringify(codes.map(hashRecoveryCode)), now(), req.user.id);
+  recordAudit({ req, action: 'securite.codes_secours', entity: 'user', entityId: req.user.id });
+  res.json({ ok: true, recoveryCodes: codes });
+}));
+
+/** Deuxième étape de connexion : ticket (5 min) + code TOTP ou code de secours. */
+router.post('/mfa/verify', asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    ticket: z.string().min(10, 'Session de connexion invalide.'),
+    code: z.string().min(6, 'Code requis.').max(14),
+  }), req.body);
+  const payload = readMfaTicket(data.ticket);
+  if (!payload) throw new HttpError(401, 'Session de connexion expirée. Recommencez la connexion.');
+  const user = get('SELECT * FROM users WHERE id = ?', payload.uid);
+  if (!user || Number(user.mfa_enabled) !== 1) throw new HttpError(401, 'Compte introuvable ou 2FA désactivée.');
+
+  let valid = verifyTotp(user.mfa_secret, data.code);
+  let remaining = null;
+  if (!valid && /[A-Za-z]/.test(data.code)) {
+    remaining = consumeRecoveryCode(user.mfa_recovery, data.code);
+    valid = Boolean(remaining);
+  }
+  if (!valid) {
+    recordLogin(user, req, 'echec', 'code 2FA');
+    throw new HttpError(401, 'Code invalide ou expiré. Réessayez.');
+  }
+  if (remaining) {
+    run('UPDATE users SET mfa_recovery = ? WHERE id = ?', JSON.stringify(remaining), user.id);
+  }
+  run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
+  recordLogin(user, req, 'succes', remaining ? 'code de secours' : 'mot de passe + TOTP');
+  const { token, expiresAt } = createSession(user.id);
+  res.setHeader('Set-Cookie', sessionCookie(token));
+  const tenant = tenantOf(user) ? tenantPublic(tenantOf(user)) : null;
+  res.json({
+    user: {
+      id: user.id, email: user.email, name: user.name, role: user.role,
+      phone: user.phone, title: user.title, avatarColor: user.avatar_color,
+      platformRole: user.platform_role ?? null, tenant,
+    },
+    access: accessState(tenant ? tenantOf(user) : null),
+    expiresAt,
+    recoveryLeft: remaining ? remaining.length : undefined,
+  });
+}));
+
+/* ------------------------------ Sécurité ---------------------------------- */
+
+/** Déconnecte toutes les sessions (l'onglet courant est reconduit). */
+router.post('/sessions/revoke-all', requireAuth, asyncHandler(async (req, res) => {
+  const epoch = revokeAllSessions(req.user.id);
+  const { token, expiresAt } = createSession(req.user.id, epoch);
+  res.setHeader('Set-Cookie', sessionCookie(token));
+  recordAudit({ req, action: 'securite.sessions_revoquees', entity: 'user', entityId: req.user.id });
+  res.json({ ok: true, expiresAt });
+}));
+
+/** Historique des connexions (10 dernières). */
+router.get('/logins', requireAuth, asyncHandler(async (req, res) => {
+  const rows = all(
+    `SELECT status, method, ip, user_agent AS userAgent, created_at AS createdAt
+       FROM login_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 10`,
+    req.user.id,
+  );
+  res.json({ items: rows, epoch: sessionEpochOf(req.user.id) });
 }));
 
 export default router;

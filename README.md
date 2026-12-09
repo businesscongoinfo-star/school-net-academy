@@ -438,11 +438,41 @@ via la même couche `server/db.js`, ou déployer sur un serveur Node avec volume
 - Mots de passe hachés avec `scrypt` + sel unique ; jamais renvoyés par l'API.
 - Sessions stockées en base, révocables, cookie `HttpOnly`, `SameSite=Lax`.
 - Limitation des tentatives de connexion (8 essais / 5 minutes par e-mail).
+- **Double authentification (2FA TOTP, RFC 6238)** disponible pour tous les comptes :
+  QR code à scanner dans Google Authenticator / Authy / 1Password, `server/totp.js`
+  implémente HOTP/TOTP sans dépendance externe. Activation dans **Paramètres → Sécurité**.
+- **Codes de secours** : 10 codes à usage unique générés à l'activation, stockés hachés
+  (SHA-256) et utilisables à la place du code à 6 chiffres. Régénération possible avec
+  le mot de passe du compte ; fichier `.txt` téléchargeable pour conservation hors ligne.
+- **Connexion en deux étapes** : le mot de passe seul renvoie un ticket signé valable
+  5 minutes (`{ mfaRequired: true, ticket }`), la session n'est créée qu'après
+  validation du code TOTP ou d'un code de secours.
+- **Révocation globale** : chaque compte porte une `session_epoch` ; `POST /api/auth/sessions/revoke-all`
+  invalide instantanément tous les autres jetons (appareil perdu, fuite de cookie).
+- **Journal des connexions** : table `login_events` (succès, échec, étape 2FA, IP, agent),
+  consultable dans Paramètres → Sécurité (`GET /api/auth/logins`).
+- **Alertes de sécurité par e-mail** à l'activation/désactivation de la 2FA (jamais bloquantes).
 - Autorisations vérifiées **côté serveur** pour chaque écriture, pas uniquement dans l'UI.
 - Portée parent appliquée dans toutes les requêtes (SQL), y compris le fil d'activité.
 - Toutes les requêtes SQL sont paramétrées ; validation systématique des entrées via Zod.
 - Les secrets ne sont pas exposés : la configuration se fait par variables
   d'environnement (`PORT`, `DATA_DIR`, `DB_FILE`).
+
+## Site public éditable (CMS)
+
+Toutes les informations affichées sur la page d'accueil publique sont pilotées par la
+table `site_content` (aucune modification de code, aucun redéploiement) :
+
+- `hero` : badge, accroche, titre, sous-titre, boutons, notes de réassurance ;
+- `stats` : jusqu'à 6 chiffres clés (valeur + libellé) ;
+- `pricing` : titre, sous-titre, note et 1 à 5 offres (nom, accroche, prix, mise en avant, avantages) ;
+- `contact` : e-mail, téléphone, horaires, adresse, texte d'accompagnement ;
+- `banner` : bandeau d'annonce (activation, texte, lien, libellé du lien).
+
+L'édition se fait dans **`/plateforme` → onglet « Site public »**, réservé aux rôles
+plateforme `owner`, `manager` et `marketing` (`PUT /api/platform/content`, réinitialisation
+par section via `POST /api/platform/content/reset`). La page publique lit `GET /api/content`
+(60 s de cache) et retombe automatiquement sur les textes par défaut si une section est vide.
 
 ---
 

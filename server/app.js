@@ -45,6 +45,7 @@ import webhookRoutes from './routes/webhooks.js';
 import notificationRoutes from './routes/notifications.js';
 import newsletterRoutes from './routes/newsletter.js';
 import aiRoutes from './routes/ai.js';
+import { publicRouter as contentRoutes, adminRouter as contentAdminRoutes } from './routes/content.js';
 import verifyRoutes from './routes/verify.js';
 import { tenantOf, accessState, ensureSuperAdmins, pruneDemoStaff } from './platform.js';
 
@@ -438,6 +439,9 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/newsletter', newsletterRoutes);
 app.use('/api/verify', verifyRoutes);
 app.use('/api/ai', aiRoutes);
+// Contenu du site public : lecture libre, écriture réservée à l'équipe plateforme.
+app.use('/api/platform/content', contentAdminRoutes);
+app.use('/api/content', contentRoutes);
 
 app.get('/api/activity', requireAuth, schoolGate, tenantGate, (req, res) => {
   res.json({ items: recentActivity(12) });

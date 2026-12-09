@@ -4,7 +4,7 @@ import {
   Building2, CalendarClock, CreditCard, Crown, DollarSign, Headphones, Mail, Megaphone,
   MessageSquare, Pencil, Plus, RefreshCw, Send, ShieldCheck, Target, Trash2, TrendingUp,
   UserPlus, Users, Wallet, Wifi, XCircle, Copy, Check, MailCheck, AlertTriangle, LogIn,
-  Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign,
+  Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign, Globe2,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../lib/auth';
@@ -19,6 +19,7 @@ import { ModulesTab } from './platform/ModulesTab';
 import { HealthTab } from './platform/HealthTab';
 import { SupportTab } from './platform/SupportTab';
 import { AuditTab } from './platform/AuditTab';
+import { ContentTab } from './platform/ContentTab';
 import { COUNTRIES, formatCurrency } from '../lib/countries';
 import { formatDate, formatDateTime, formatNumber, relativeTime } from '../lib/format';
 import type {
@@ -27,7 +28,7 @@ import type {
 } from '../lib/types';
 
 type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'support' | 'audit'
-  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations';
+  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content';
 
 const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'overview', label: "Vue d'ensemble", icon: TrendingUp },
@@ -41,14 +42,15 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'newsletter', label: 'Newsletter', icon: Megaphone },
   { id: 'sms', label: 'Journal SMS', icon: MessageSquare },
   { id: 'integrations', label: 'Intégrations', icon: Wifi },
+  { id: 'content', label: 'Site public', icon: Globe2 },
 ];
 
 const ROLE_CAPS: Record<PlatformRole, TabId[]> = {
-  owner: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations'],
-  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations'],
+  owner: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content'],
+  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content'],
   support: ['overview', 'tenants', 'health', 'support', 'staff', 'sms'],
   finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms'],
-  marketing: ['overview', 'newsletter'],
+  marketing: ['overview', 'newsletter', 'content'],
   closer: ['overview', 'tenants'],
 };
 
@@ -194,6 +196,7 @@ export function Platform() {
       )}
       {activeTab === 'sms' && <SmsTab />}
       {activeTab === 'integrations' && <IntegrationsTab />}
+      {activeTab === 'content' && <ContentTab canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
     </div>
   );
 }

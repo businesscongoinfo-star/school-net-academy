@@ -10,6 +10,7 @@ import { NewsletterForm } from '../components/newsletter-form';
 import { AiChat } from '../components/ai-chat';
 import { formatMoney } from '../lib/format';
 import { COUNTRIES } from '../lib/countries';
+import { mergeContent, useSiteContent } from '../lib/content';
 
 const NAV = [
   { label: 'Accueil', href: '#accueil' },
@@ -84,6 +85,8 @@ const MODULES = [
 ];
 
 export function Landing() {
+  const site = useSiteContent();
+  const content = mergeContent(site.data);
   return (
     <div className="lp">
       <header className="lp-nav">
@@ -103,32 +106,39 @@ export function Landing() {
         </div>
       </header>
 
+      {content.banner.enabled && content.banner.text && (
+        <div className="lp-banner">
+          <span>{content.banner.text}</span>
+          {content.banner.link && (
+            <Link to={content.banner.link} className="lp-banner-link">
+              {content.banner.linkLabel || 'En savoir plus'} <ArrowRight size={13} />
+            </Link>
+          )}
+        </div>
+      )}
+
       <section className="lp-hero" id="accueil">
         <div className="lp-hero-inner">
           <div>
             <span className="lp-eyebrow">
-              <span className="pill">Nouveau</span>
-              Écoles & universités · {COUNTRIES.length} pays
+              {content.hero.badge && <span className="pill">{content.hero.badge}</span>}
+              {content.hero.eyebrow || `Écoles & universités · ${COUNTRIES.length} pays`}
             </span>
             <h1>
-              Votre école et votre université,<br />
-              <em>pilotées depuis un seul endroit.</em>
+              {content.hero.titleLine1}<br />
+              <em>{content.hero.titleAccent}</em>
             </h1>
-            <p className="lead">
-              Bienvenue sur School Net Academy : élèves, étudiants, facultés, filières LMD, emploi du
-              temps, bibliothèque, présences, paiements et résultats — pour le primaire, le secondaire
-              et l'enseignement supérieur.
-            </p>
+            <p className="lead">{content.hero.lead}</p>
             <div className="cta">
               <Link to="/inscription" className="btn btn-primary btn-lg">
-                Créer mon compte — 7 jours offerts <ArrowRight size={17} />
+                {content.hero.ctaPrimary} <ArrowRight size={17} />
               </Link>
-              <a href="#tarifs" className="btn btn-lg">Voir les tarifs</a>
+              <a href="#tarifs" className="btn btn-lg">{content.hero.ctaSecondary}</a>
             </div>
             <div className="lp-hero-note">
-              <span className="row gap-6"><Check size={13} /> Sans carte bancaire</span>
-              <span className="row gap-6"><Check size={13} /> Mobile Money accepté</span>
-              <span className="row gap-6"><Check size={13} /> Prêt en 3 minutes</span>
+              {content.hero.notes.map((note) => (
+                <span key={note} className="row gap-6"><Check size={13} /> {note}</span>
+              ))}
             </div>
             <div className="lp-trust">
               <span className="avatars">
@@ -190,12 +200,7 @@ export function Landing() {
       </section>
 
       <section className="lp-stats">
-        {[
-          { value: '100+', label: 'Écoles accompagnées' },
-          { value: '20 000+', label: 'Élèves suivis' },
-          { value: '1 000+', label: 'Enseignants connectés' },
-          { value: '24/7', label: 'Support et assistance' },
-        ].map((stat) => (
+        {content.stats.map((stat) => (
           <div className="lp-stat" key={stat.label}>
             <div className="v">{stat.value}</div>
             <div className="l">{stat.label}</div>
@@ -506,16 +511,12 @@ export function Landing() {
         <div className="lp-section-inner">
           <div className="lp-section-head">
             <div className="lp-eyebrow-sm">Tarifs</div>
-            <h2>Un essai de 7 jours, puis une offre à votre mesure.</h2>
-            <p>Prix affichés en FCFA et convertis automatiquement dans la devise de votre pays à l'inscription.</p>
+            <h2>{content.pricing.title}</h2>
+            <p>{content.pricing.subtitle}</p>
           </div>
           <div className="lp-pricing">
-            {[
-              { id: 'essentiel', name: 'Essentiel', price: 15000, tagline: 'Petite école', features: ['Élèves, classes, présences', 'Paiements & reçus', 'Cartes scolaires QR + NFC', '3 comptes utilisateurs'], popular: false },
-              { id: 'pro', name: 'Pro', price: 45000, tagline: 'École & université', features: ['Tout Essentiel', 'Facultés, filières, UE & crédits', 'Emploi du temps & bibliothèque', 'SMS aux parents & notifications', '10 comptes utilisateurs'], popular: true },
-              { id: 'universite', name: 'Université', price: 120000, tagline: 'Campus & LMD', features: ['Tout Pro', 'Multi-campus illimité', 'Pointage NFC multi-portails', 'Support prioritaire', 'Utilisateurs illimités'], popular: false },
-            ].map((plan) => (
-              <div key={plan.id} className={`lp-price${plan.popular ? ' popular' : ''}`}>
+            {content.pricing.plans.map((plan, index) => (
+              <div key={plan.id ?? `${plan.name}-${index}`} className={`lp-price${plan.popular ? ' popular' : ''}`}>
                 {plan.popular && <span className="lp-price-flag"><Star size={12} /> Le plus choisi</span>}
                 <strong className="lp-price-name">{plan.name}</strong>
                 <span className="lp-price-tag">{plan.tagline}</span>
@@ -533,8 +534,7 @@ export function Landing() {
             ))}
           </div>
           <p className="lp-pricing-note">
-            <Globe2 size={14} /> {COUNTRIES.length} pays · paiement Mobile Money, carte bancaire, virement ou espèces ·
-            aucune commission sur les frais de scolarité.
+            <Globe2 size={14} /> {COUNTRIES.length} pays · {content.pricing.note}
           </p>
         </div>
       </section>
@@ -559,11 +559,8 @@ export function Landing() {
 
       <section className="lp-cta" id="contact">
         <div style={{ position: 'relative', zIndex: 1 }}>
-          <h2>Prêt à ouvrir votre espace ?</h2>
-          <p>
-            Créez votre établissement en 3 minutes — 7 jours d'essai gratuit, sans carte bancaire.
-            Trois profils de démonstration restent disponibles pour explorer immédiatement.
-          </p>
+          <h2>{content.contact.title}</h2>
+          <p>{content.contact.text}</p>
         </div>
         <div style={{ position: 'relative', zIndex: 1, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <Link to="/inscription" className="btn btn-lg" style={{ background: '#fff', borderColor: '#fff', color: 'var(--primary-700)' }}>
@@ -572,7 +569,7 @@ export function Landing() {
           <Link to="/connexion" className="btn btn-lg" style={{ background: 'transparent', borderColor: 'rgba(255,255,255,0.35)', color: '#fff' }}>
             <PlayCircle size={16} /> Voir la démo
           </Link>
-          <a href="mailto:businesscongo.inf@gmail.com" className="btn btn-lg" style={{ background: 'transparent', borderColor: 'rgba(255,255,255,0.35)', color: '#fff' }}>
+          <a href={`mailto:${content.contact.email}`} className="btn btn-lg" style={{ background: 'transparent', borderColor: 'rgba(255,255,255,0.35)', color: '#fff' }}>
             Nous contacter
           </a>
         </div>
@@ -585,8 +582,8 @@ export function Landing() {
           <span className="copy">· Brazzaville, République du Congo</span>
         </div>
         <div className="links">
-          <a href="mailto:businesscongo.inf@gmail.com">businesscongo.inf@gmail.com</a>
-          <span>+242 06 512 44 18</span>
+          <a href={`mailto:${content.contact.email}`}>{content.contact.email}</a>
+          <span>{content.contact.phone}</span>
           <Link to="/connexion">Connexion</Link>
           <Link to="/inscription">Créer un compte</Link>
           <Link to="/mot-de-passe-oublie">Mot de passe oublié</Link>

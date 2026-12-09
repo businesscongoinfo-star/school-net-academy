@@ -71,11 +71,34 @@ export function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(candidate, expected);
 }
 
-export function createSession(userId) {
+/** Numéro d'époque de session : l'incrémenter invalide tous les jetons émis. */
+export function sessionEpochOf(userId) {
+  return Number(get('SELECT session_epoch FROM users WHERE id = ?', userId)?.session_epoch) || 0;
+}
+
+/** Révoque toutes les sessions existantes de l'utilisateur. */
+export function revokeAllSessions(userId) {
+  run('UPDATE users SET session_epoch = COALESCE(session_epoch, 0) + 1 WHERE id = ?', userId);
+  if (!STATELESS) run('DELETE FROM sessions WHERE user_id = ?', userId);
+  return sessionEpochOf(userId);
+}
+
+/** Ticket court (5 min) entre le mot de passe accepté et la validation du 2FA. */
+export function createMfaTicket(userId) {
+  return signToken({ uid: userId, mfa: true, exp: Date.now() + 5 * 60 * 1000 });
+}
+
+export function readMfaTicket(ticket) {
+  const payload = verifyToken(ticket);
+  if (!payload?.mfa) return null;
+  return payload;
+}
+
+export function createSession(userId, epoch = sessionEpochOf(userId)) {
   const created = new Date();
   const expires = new Date(created.getTime() + SESSION_DAYS * 24 * 60 * 60 * 1000);
   if (STATELESS) {
-    const token = signToken({ uid: userId, exp: expires.getTime() });
+    const token = signToken({ uid: userId, ep: epoch, exp: expires.getTime() });
     return { token, expiresAt: expires.toISOString() };
   }
   const token = crypto.randomBytes(32).toString('hex');
@@ -120,7 +143,11 @@ export function userFromRequest(req) {
     const payload = verifyToken(token);
     if (!payload) return null;
     const user = selectUser(payload.uid);
-    return user ? toUser(user) : null;
+    if (!user) return null;
+    // Révocation globale : un jeton d'une époque antérieure n'est plus valable.
+    const epoch = Number(get('SELECT session_epoch FROM users WHERE id = ?', user.id)?.session_epoch) || 0;
+    if (Number(payload.ep ?? 0) < epoch) return null;
+    return toUser(user);
   }
 
   const row = get(

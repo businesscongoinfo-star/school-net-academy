@@ -194,6 +194,26 @@ CREATE TABLE IF NOT EXISTS users (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS login_events (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  email TEXT,
+  method TEXT,
+  ip TEXT,
+  user_agent TEXT,
+  status TEXT NOT NULL DEFAULT 'succes',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_login_events_user ON login_events(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS site_content (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT
+);
+
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -736,6 +756,12 @@ export function migrate() {
   ensureColumn('users', 'platform_role', 'TEXT');
   ensureColumn('users', 'tenant_id', 'TEXT');
   ensureColumn('users', 'last_login_at', 'TEXT');
+  // Double authentification (TOTP) et invalidation globale des sessions.
+  ensureColumn('users', 'mfa_secret', 'TEXT');
+  ensureColumn('users', 'mfa_enabled', 'INTEGER DEFAULT 0');
+  ensureColumn('users', 'mfa_recovery', 'TEXT');
+  ensureColumn('users', 'mfa_enabled_at', 'TEXT');
+  ensureColumn('users', 'session_epoch', 'INTEGER DEFAULT 0');
   ensureColumn('students', 'tenant_id', 'TEXT');
   db.exec(PLATFORM_SCHEMA);
   ensureColumn('tenants', 'owner_id', 'TEXT');

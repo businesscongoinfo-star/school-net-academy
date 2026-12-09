@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Crown, Eye, EyeOff, Lock, Mail, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Crown, Eye, EyeOff, Lock, Mail, ShieldCheck, Smartphone, Sparkles } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { ApiError, post } from '../lib/api';
 import { useToast } from '../components/toast';
@@ -29,7 +29,7 @@ function homeFor(user?: { platformRole?: string | null; tenant?: unknown } | nul
 }
 
 export function Login() {
-  const { user, login } = useAuth();
+  const { user, login, loginMfa } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { info } = useToast();
@@ -38,6 +38,9 @@ export function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
+  /** Étape 2 : le compte est protégé par la double authentification. */
+  const [mfa, setMfa] = useState<{ ticket: string; email: string } | null>(null);
+  const [code, setCode] = useState('');
 
   /** Destination demandée (lien de vérification de carte, invitation…) : on
    *  n'accepte qu'un chemin interne pour éviter toute redirection ouverte. */
@@ -73,10 +76,30 @@ export function Login() {
     setError(null);
     setPending(key);
     try {
-      const account = await login(nextEmail, nextPassword);
-      navigate(nextPath && !account.platformRole ? nextPath : homeFor(account), { replace: true });
+      const outcome = await login(nextEmail, nextPassword);
+      if (outcome.mfaRequired) {
+        setMfa({ ticket: outcome.ticket, email: outcome.email });
+        setCode('');
+        setError(null);
+        return;
+      }
+      navigate(nextPath && !outcome.user.platformRole ? nextPath : homeFor(outcome.user), { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Connexion impossible. Vérifiez votre réseau.');
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function submitCode() {
+    if (!mfa) return;
+    setError(null);
+    setPending('mfa');
+    try {
+      const account = await loginMfa(mfa.ticket, code.trim());
+      navigate(nextPath && !account.platformRole ? nextPath : homeFor(account), { replace: true });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Vérification impossible. Réessayez.');
     } finally {
       setPending(null);
     }
@@ -118,9 +141,57 @@ export function Login() {
           <Link to="/" className="row gap-6 small muted" style={{ marginBottom: 22 }}>
             <ArrowLeft size={14} /> Retour au site
           </Link>
-          <h2>Connexion à votre espace</h2>
-          <p className="sub">Adresse e-mail ou compte social — un seul espace pour tout gérer.</p>
+          <h2>{mfa ? 'Vérification en deux étapes' : 'Connexion à votre espace'}</h2>
+          <p className="sub">
+            {mfa
+              ? <>Saisissez le code à 6 chiffres de votre application d'authentification pour <strong>{mfa.email}</strong>.</>
+              : 'Adresse e-mail ou compte social — un seul espace pour tout gérer.'}
+          </p>
 
+          {mfa && (
+            <form
+              className="stack gap-16 mt-16"
+              onSubmit={(event) => { event.preventDefault(); submitCode(); }}
+            >
+              {error && (
+                <div style={{ background: 'var(--danger-soft)', color: '#a52f23', padding: '10px 12px', borderRadius: 10, fontSize: 12.5, border: '1px solid #f6d5d1' }}>
+                  {error}
+                </div>
+              )}
+              <Field label="Code de vérification" htmlFor="otp">
+                <div className="input-with-icon">
+                  <Smartphone size={15} />
+                  <Input
+                    id="otp"
+                    inputMode="text"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    placeholder="123 456"
+                    value={code}
+                    onChange={(event) => setCode(event.target.value)}
+                    maxLength={14}
+                    required
+                  />
+                </div>
+              </Field>
+              <Button type="submit" variant="primary" size="lg" block loading={pending === 'mfa'} disabled={code.trim().length < 6}>
+                Valider <ArrowRight size={16} />
+              </Button>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => { setMfa(null); setCode(''); setError(null); }}
+              >
+                Revenir à la connexion
+              </button>
+              <p className="tiny muted" style={{ lineHeight: 1.6 }}>
+                Vous avez perdu votre téléphone ? Utilisez l'un de vos <strong>codes de secours</strong> à la place
+                du code à 6 chiffres. Chaque code ne sert qu'une fois.
+              </p>
+            </form>
+          )}
+
+          {!mfa && (<>
           <div className="social-row">
             <button type="button" className="social-btn" onClick={() => social('google')}>
               <span className="social-icon google">G</span> Google
@@ -217,6 +288,7 @@ export function Login() {
               Mot de passe commun : <strong>{DEMO_PASSWORD}</strong>
             </div>
           </div>
+          </>)}
 
           <p className="tiny muted" style={{ marginTop: 22, lineHeight: 1.6 }}>
             En vous connectant, vous acceptez les conditions d'utilisation et la politique de
