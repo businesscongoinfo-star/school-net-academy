@@ -3,7 +3,7 @@ import {
   ArrowRight, BarChart3, BookOpen, CalendarCheck, ClipboardList,
   GraduationCap, Megaphone, ShieldCheck, Users, Wallet, Award, ArrowUpRight, Check, CalendarDays,
   Bell, CreditCard, Globe2, MessageSquare, Nfc, QrCode, ScanLine, Sparkles, Building2,
-  UserCog, Smartphone, Send, Star, Rocket, PlayCircle,
+  UserCog, Smartphone, Send, Star, Rocket, PlayCircle, Receipt, Landmark,
 } from 'lucide-react';
 import { Logo } from '../components/logo';
 import { NewsletterForm } from '../components/newsletter-form';
@@ -15,6 +15,7 @@ const NAV = [
   { label: 'Accueil', href: '#accueil' },
   { label: 'Fonctionnalités', href: '#fonctionnalites' },
   { label: 'Modules', href: '#modules' },
+  { label: 'Paiements', href: '#paiements' },
   { label: 'Cartes & SMS', href: '#nouveautes' },
   { label: 'Tarifs', href: '#tarifs' },
   { label: 'Contact', href: '#contact' },
@@ -67,6 +68,8 @@ const MODULES = [
   { name: 'Élèves & dossiers', text: 'Identité, tuteur, classe, historique de paiement et moyennes réunis sur une fiche unique.' },
   { name: 'Classes & enseignants', text: 'Effectifs, salles, professeurs titulaires et matières, avec taux de remplissage en temps réel.' },
   { name: 'Paiements', text: 'Suivi des échéances, encaissements et statuts (payé, en attente, en retard, remboursé).' },
+  { name: 'Paiements avancés', text: 'Plans de frais, échéanciers, paiements partiels, reçus numérotés, relances, caisse et Mobile Money.' },
+  { name: 'Journal d’audit', text: 'Chaque action sensible est horodatée avec son auteur, son adresse IP et les valeurs avant/après.' },
   { name: 'Résultats', text: 'Notes par matière et par trimestre, moyennes pondérées et appréciations.' },
   { name: 'Cours en ligne', text: 'Catalogue de cours publiés ou en brouillon, nombre de leçons et d’apprenants.' },
   { name: 'Annonces', text: 'Messages publiés ou en brouillon, filtrés selon le profil connecté.' },
@@ -292,6 +295,67 @@ export function Landing() {
       </section>
 
 
+      <section className="lp-section" id="paiements" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }}>
+        <div className="lp-section-inner lp-split">
+          <div>
+            <div className="lp-eyebrow-sm">Paiements avancés</div>
+            <h2>De la facture au reçu, sans jamais perdre un franc.</h2>
+            <p>
+              Définissez une fois les frais de chaque classe, puis laissez la plateforme générer les
+              échéanciers : inscription, tranches de scolarité, cantine ou transport. Chaque encaissement —
+              même partiel — produit un <strong>reçu numéroté sans trou</strong>, et la caisse du jour
+              s'équilibre au centime.
+            </p>
+            <ul style={{ listStyle: 'none', padding: 0, margin: '20px 0 0', display: 'flex', flexDirection: 'column', gap: 11 }}>
+              {[
+                'Plans de frais par classe ou par niveau, avec échéancier automatique',
+                'Paiements partiels acceptés, refus si le montant dépasse le solde',
+                'Reçus séquentiels REC-2026-000001 et factures FAC-2026-0001',
+                'Remises et bourses réparties au prorata sur les échéances',
+                'Relances automatiques à J-7, J et J+7 (SMS + notification)',
+                'Caisse journalière : fond, comptage, écart et export CSV',
+              ].map((item) => (
+                <li key={item} className="row gap-10" style={{ fontSize: 13.5 }}>
+                  <span style={{ width: 20, height: 20, borderRadius: '50%', background: 'var(--primary-soft)', color: 'var(--primary)', display: 'grid', placeItems: 'center', flex: 'none' }}>
+                    <Check size={12} />
+                  </span>
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div style={{ display: 'grid', placeItems: 'center' }}>
+            <div className="lp-pay-panel">
+              <div className="lp-pay-head">
+                <div>
+                  <div className="lp-pay-ref">Facture FAC-2026-0042 · Merveille Ondongo · 6ème A</div>
+                  <div className="lp-pay-total">221 250 FCFA</div>
+                </div>
+                <span className="lp-pay-pill ok">Bourse −25 %</span>
+              </div>
+              <div style={{ marginTop: 14 }}>
+                {[
+                  { label: 'Inscription', amount: '18 750', state: 'ok', text: 'Réglée' },
+                  { label: 'Tranche 1 · septembre', amount: '67 500', state: 'ok', text: 'Réglée' },
+                  { label: 'Tranche 2 · décembre', amount: '63 750', state: 'wait', text: 'Partielle' },
+                  { label: 'Tranche 3 · mars', amount: '67 500', state: 'due', text: 'À venir' },
+                ].map((row) => (
+                  <div key={row.label} className="lp-pay-row">
+                    <span className="label">{row.label}</span>
+                    <span className="amount">{row.amount}</span>
+                    <span className={`lp-pay-pill ${row.state}`}>{row.text}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="lp-pay-foot">
+                <span><Receipt size={13} style={{ verticalAlign: '-2px' }} /> Reçu REC-2026-000128</span>
+                <span><Landmark size={13} style={{ verticalAlign: '-2px' }} /> Caisse équilibrée</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section className="lp-section lp-showcase" id="nouveautes">
         <div className="lp-section-inner">
           <div className="lp-section-head">
@@ -405,6 +469,8 @@ export function Landing() {
                 'Création, suspension et conversion des établissements',
                 'Campagnes newsletter avec audience ciblée',
                 'Journal des SMS envoyés aux parents',
+                'Journal d’audit horodaté : auteur, IP, valeurs avant/après',
+                'Modules activables ou coupés école par école, supervision en direct',
               ].map((item) => (
                 <li key={item} className="row gap-10" style={{ fontSize: 13.5 }}>
                   <span style={{ width: 20, height: 20, borderRadius: '50%', background: 'var(--primary-soft)', color: 'var(--primary)', display: 'grid', placeItems: 'center', flex: 'none' }}>
