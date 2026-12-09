@@ -210,6 +210,11 @@ export function Platform() {
     staleTime: 60_000,
   });
 
+  // Changer d'espace ramène en haut de page, comme dans une console d'administration.
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [activeTab]);
+
   // « / » place le curseur dans la recherche du menu, « Échap » le vide.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -494,14 +499,16 @@ function OverviewTab({
 
   return (
     <div className="stack gap-20">
-      <div className="plat-quick">
-        {quickLinks.map((link) => (
-          <button key={link.id} type="button" className="plat-quick-btn" onClick={() => onNavigate(link.id)}>
-            <span className="plat-quick-icon"><link.icon size={15} /></span>
-            <span>{link.label}</span>
-            <ArrowRight size={13} className="plat-quick-arrow" />
-          </button>
-        ))}
+      <div className="plat-section-head">
+        <h2>Indicateurs clés</h2>
+        <span>Tous établissements confondus</span>
+      </div>
+
+      <div className="grid grid-4">
+        <StatCard label="Établissements" value={formatNumber(kpis.tenants)} icon={Building2} foot={`${kpis.actifs} actifs · ${kpis.essais} en essai`} />
+        <StatCard label="Revenu mensuel (MRR)" value={formatCurrency(kpis.mrr, 'XAF')} icon={TrendingUp} tone="primary" foot="Abonnements actifs" />
+        <StatCard label="Encaissé (30 j)" value={formatCurrency(kpis.revenue30d, 'XAF')} icon={Wallet} foot={`${formatCurrency(kpis.revenue, 'XAF')} au total`} />
+        <StatCard label="Abonnés newsletter" value={formatNumber(kpis.subscribers)} icon={Mail} foot={`${kpis.staff} agents plateforme`} />
       </div>
 
       {(() => {
@@ -553,11 +560,19 @@ function OverviewTab({
         );
       })()}
 
-      <div className="grid grid-4">
-        <StatCard label="Établissements" value={formatNumber(kpis.tenants)} icon={Building2} foot={`${kpis.actifs} actifs · ${kpis.essais} en essai`} />
-        <StatCard label="Revenu mensuel (MRR)" value={formatCurrency(kpis.mrr, 'XAF')} icon={TrendingUp} tone="primary" foot="Abonnements actifs" />
-        <StatCard label="Encaissé (30 j)" value={formatCurrency(kpis.revenue30d, 'XAF')} icon={Wallet} foot={`${formatCurrency(kpis.revenue, 'XAF')} au total`} />
-        <StatCard label="Abonnés newsletter" value={formatNumber(kpis.subscribers)} icon={Mail} foot={`${kpis.staff} agents plateforme`} />
+      <div className="plat-section-head">
+        <h2>Raccourcis</h2>
+        <span>Actions les plus fréquentes de votre périmètre</span>
+      </div>
+
+      <div className="plat-quick">
+        {quickLinks.map((link) => (
+          <button key={link.id} type="button" className="plat-quick-btn" onClick={() => onNavigate(link.id)}>
+            <span className="plat-quick-icon"><link.icon size={15} /></span>
+            <span>{link.label}</span>
+            <ArrowRight size={13} className="plat-quick-arrow" />
+          </button>
+        ))}
       </div>
 
       <div className="grid grid-3">
