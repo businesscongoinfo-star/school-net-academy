@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
@@ -270,6 +270,15 @@ export function SchoolProfile() {
   });
 
   const school = data?.school;
+
+  // L’onglet du navigateur prend le nom de l’établissement (partage, historique).
+  useEffect(() => {
+    if (school?.name) {
+      document.title = `${school.name} · School Net Academy`;
+      return () => { document.title = 'Écoles & universités · School Net Academy'; };
+    }
+    return undefined;
+  }, [school?.name]);
 
   const submitForm = (event: React.FormEvent) => {
     event.preventDefault();
