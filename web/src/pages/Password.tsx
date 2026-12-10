@@ -41,7 +41,8 @@ export function ForgotPassword() {
   const [email, setEmail] = useState('');
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState<{
-    message: string; resetPath?: string; delivered?: boolean;
+    message: string; resetPath?: string; delivered?: boolean; supportEmail?: string;
+    requestId?: string | null;
     deliveryIssue?: 'mail-indisponible' | 'mail-refuse' | null;
     channels?: { mail: boolean; supabase: boolean };
   } | null>(null);
@@ -53,7 +54,8 @@ export function ForgotPassword() {
     setPending(true);
     try {
       const data = await post<{
-        message: string; resetPath?: string; delivered?: boolean;
+        message: string; resetPath?: string; delivered?: boolean; supportEmail?: string;
+        requestId?: string | null;
         deliveryIssue?: 'mail-indisponible' | 'mail-refuse' | null;
         channels?: { mail: boolean; supabase: boolean };
       }>('/auth/forgot', { email: email.trim() });
@@ -84,15 +86,19 @@ export function ForgotPassword() {
             <div className="callout warning">
               <AlertTriangle size={17} />
               <div>
-                <strong>Le message n'a pas pu être expédié</strong>
+                <strong>Le lien n'a pas pu être envoyé automatiquement</strong>
                 <p className="small">
-                  {sent.deliveryIssue === 'mail-refuse'
-                    ? "Le service d'e-mail a refusé l'envoi (expéditeur ou domaine non vérifié)."
-                    : "Aucun service d'e-mail n'est actif sur cette installation."}
-                  {' '}Votre demande est enregistrée : écrivez à{' '}
-                  <a href="mailto:businesscongo.inf@gmail.com">businesscongo.inf@gmail.com</a> et nous rétablissons
-                  votre accès. La direction de votre établissement peut aussi réinitialiser votre mot de passe
-                  depuis Paramètres → Équipe.
+                  Votre demande est bien enregistrée (référence {sent.requestId ?? 'transmise'}) et notre équipe
+                  la voit dans la console d’administration : elle peut vous renvoyer un lien ou un mot de passe
+                  temporaire. Écrivez-nous à{' '}
+                  <a href={`mailto:${sent.supportEmail ?? 'businesscongo.inf@gmail.com'}`}>
+                    {sent.supportEmail ?? 'businesscongo.inf@gmail.com'}
+                  </a>{' '}
+                  en indiquant l’adresse {email} : l’accès est rétabli rapidement.
+                </p>
+                <p className="small">
+                  Astuce : vérifiez aussi les indésirables, et demandez à la direction de votre établissement
+                  de vous réinviter depuis son espace si vous avez un compte école.
                 </p>
               </div>
             </div>

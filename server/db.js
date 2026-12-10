@@ -841,6 +841,25 @@ CREATE INDEX IF NOT EXISTS idx_assignments_room ON residence_assignments(room_id
 CREATE INDEX IF NOT EXISTS idx_assignments_student ON residence_assignments(student_id, status);
 `;
 
+
+/** Demandes d'accès (mot de passe oublié) quand l'e-mail ne peut pas partir. */
+const ACCESS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS access_requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  tenant_id TEXT,
+  reason TEXT,
+  status TEXT NOT NULL DEFAULT 'ouverte',
+  attempts INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  resolved_at TEXT,
+  resolved_by TEXT,
+  note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_access_requests_status ON access_requests(status, created_at);
+`;
 function ensureColumn(table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
   if (!columns.includes(column)) {
@@ -901,6 +920,7 @@ export function migrate() {
   // ── Notation : catalogue des matières, types d'évaluation, hébergement ────
   db.exec(GRADING_SCHEMA);
   db.exec(RESIDENCE_SCHEMA);
+  db.exec(ACCESS_SCHEMA);
   ensureColumn('grades', 'kind', "TEXT NOT NULL DEFAULT 'devoir'");
   ensureColumn('grades', 'subject_id', 'TEXT');
   ensureColumn('grades', 'weight', 'INTEGER NOT NULL DEFAULT 1');

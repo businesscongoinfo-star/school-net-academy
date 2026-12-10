@@ -2,7 +2,7 @@ import { all, get, run, now, uid } from './db.js';
 import { HttpError } from './helpers.js';
 import { hashPassword, verifyPassword } from './auth.js';
 import { sendMail, renderEmail } from './mailer.js';
-import { smsConfig, smsReady } from './settings.js';
+import { smsConfig, smsReady, channelEnabled } from './settings.js';
 
 /* ------------------------------- Offres ---------------------------------- */
 
@@ -405,12 +405,17 @@ export async function notifyGuardian(studentId, { kind, title, body, sms, link =
     } catch { /* la boîte in-app ne doit jamais bloquer l'action métier */ }
   });
 
-  if (student.guardianPhone && sms) {
+  // Chaque établissement peut couper un canal pour un type d'événement
+  // (Paramètres → Notifications) : rien n'est envoyé sans son accord.
+  const smsAllowed = channelEnabled(kind, 'sms');
+  const emailAllowed = channelEnabled(kind, 'email');
+
+  if (student.guardianPhone && sms && smsAllowed) {
     await sendSms({ tenantId: student.tenantId ?? null, to: student.guardianPhone, body: sms }).catch(() => null);
   }
 
   // E-mail : canal garanti de l'information des familles.
-  if (email) {
+  if (email && emailAllowed) {
     await Promise.all([...emails.values()].slice(0, 3).map((entry) => sendMail({
       to: entry.address,
       kind,

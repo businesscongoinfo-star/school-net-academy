@@ -24,6 +24,7 @@ import { HealthTab } from './platform/HealthTab';
 import { SupportTab } from './platform/SupportTab';
 import { AuditTab } from './platform/AuditTab';
 import { ContentTab } from './platform/ContentTab';
+import { AccessRequestsPanel } from './platform/AccessRequests';
 import { COUNTRIES, formatCurrency } from '../lib/countries';
 import { formatDate, formatDateTime, formatNumber, initials as initialsOf, relativeTime } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
@@ -2326,6 +2327,8 @@ function IntegrationsTab() {
 
   return (
     <div className="stack gap-16">
+      <AccessRequestsPanel />
+
       <div className="grid grid-cards">
         <Card className="card-pad">
           <div className="row gap-10">

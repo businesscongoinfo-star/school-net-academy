@@ -48,16 +48,47 @@ function redact(value) {
  * Réglages e-mail : la base (interface d'administration) est prioritaire sur
  * les variables d'environnement, pour permettre une mise en route sans redéploiement.
  */
+/**
+ * Normalise un expéditeur en `Nom <adresse@domaine>`.
+ *
+ * Une valeur qui ne contient aucune adresse exploitable (par exemple un nom
+ * seul, ou une adresse sans domaine) est refusée : Resend et les serveurs SMTP
+ * rejettent alors le message, ce qui rendait « mot de passe oublié » muet.
+ */
+export function normalizeSender(value, fallback = 'School Net Academy <no-reply@schoolnet.academy>') {
+  const raw = String(value ?? '').trim();
+  const email = (raw.match(/[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+/) ?? [])[0] ?? '';
+  if (!email) return { from: fallback, valid: false, address: (fallback.match(/<([^>]+)>/) ?? [])[1] ?? fallback };
+  const name = raw.replace(/<[^>]*>/, '').replace(/["']/g, '').trim() || 'School Net Academy';
+  return { from: `${name} <${email}>`, valid: true, address: email };
+}
+
+/**
+ * Réglages e-mail : la base (interface d'administration) est prioritaire sur
+ * les variables d'environnement, pour permettre une mise en route sans redéploiement.
+ *
+ * `fallbackFrom` est utilisé automatiquement quand le domaine de l'expéditeur
+ * n'est pas encore vérifié chez Resend : l'envoi d'un lien de réinitialisation
+ * ne doit jamais rester bloqué à cause d'une configuration DNS en attente.
+ */
 export function mailConfig() {
   const stored = getSetting('mail', {}) || {};
-  const envFrom = process.env.MAIL_FROM || stored.from || 'School Net Academy <no-reply@schoolnet.academy>';
+  const rawFrom = process.env.MAIL_FROM || stored.from || 'School Net Academy <no-reply@schoolnet.academy>';
+  const sender = normalizeSender(rawFrom);
+  const fallbackRaw = process.env.MAIL_FALLBACK_FROM
+    || stored.fallbackFrom
+    || 'School Net Academy <onboarding@resend.dev>';
+  const fallback = normalizeSender(fallbackRaw, 'School Net Academy <onboarding@resend.dev>');
   const provider = stored.provider
     || (stored.smtpHost || process.env.SMTP_HOST ? 'smtp' : '')
     || (stored.apiKey || process.env.RESEND_API_KEY ? 'resend' : '');
 
   return {
     provider,
-    from: envFrom,
+    from: sender.from,
+    fromAddress: sender.address,
+    fromValid: sender.valid,
+    fallbackFrom: fallback.from,
     replyTo: process.env.MAIL_REPLY_TO || stored.replyTo || 'businesscongo.inf@gmail.com',
     resendApiKey: stored.apiKey || process.env.RESEND_API_KEY || '',
     smtp: {
@@ -140,4 +171,63 @@ export function mailReady() {
   if (config.provider === 'resend') return Boolean(config.resendApiKey);
   if (config.provider === 'smtp') return Boolean(config.smtp.host && config.smtp.user && config.smtp.pass);
   return false;
+}
+
+/* ------------------------- Notifications familles ------------------------- */
+
+/**
+ * Événements qui préviennent les familles. Chaque événement peut être envoyé
+ * par e-mail et/ou par SMS ; tout est actif par défaut (les établissements
+ * désactivent ce qu'ils ne veulent pas, jamais l'inverse).
+ */
+export const FAMILY_EVENTS = [
+  { kind: 'inscription', label: 'Inscription / nouvelle fiche élève', description: 'Confirmation et carte scolaire.' },
+  { kind: 'paiement', label: 'Paiement enregistré', description: 'Montant, référence et reçu.' },
+  { kind: 'note', label: 'Note saisie ou modifiée', description: 'Nouvelle note et moyenne de la matière.' },
+  { kind: 'absence', label: 'Absence ou retard', description: 'Signalement de vie scolaire.' },
+  { kind: 'admission', label: 'Candidature et décision', description: 'Dossier reçu, convocation, décision.' },
+  { kind: 'annonce', label: 'Annonce de l’établissement', description: 'Communication collective.' },
+  { kind: 'bibliotheque', label: 'Prêt de bibliothèque', description: 'Emprunt et retour.' },
+  { kind: 'carte', label: 'Carte scolaire', description: 'Émission et pointage.' },
+  { kind: 'document', label: 'Document et bulletin', description: 'Bulletins, attestations, pièces.' },
+];
+
+const NOTIFY_DEFAULTS = Object.fromEntries(
+  FAMILY_EVENTS.map((event) => [event.kind, { email: true, sms: true }]),
+);
+
+/** Matrice e-mail/SMS par événement (réglages d'école). */
+export function notificationSettings() {
+  const stored = getSetting('notifications', {}) || {};
+  const matrix = {};
+  for (const event of FAMILY_EVENTS) {
+    const entry = stored[event.kind] || {};
+    matrix[event.kind] = {
+      email: entry.email !== false,
+      sms: entry.sms !== false,
+    };
+  }
+  return matrix;
+}
+
+export function saveNotificationSettings(patch = {}) {
+  const current = { ...NOTIFY_DEFAULTS, ...(getSetting('notifications', {}) || {}) };
+  for (const [kind, value] of Object.entries(patch)) {
+    if (!current[kind] && !NOTIFY_DEFAULTS[kind]) continue;
+    current[kind] = {
+      email: value?.email !== false,
+      sms: value?.sms !== false,
+    };
+  }
+  setSetting('notifications', current);
+  return notificationSettings();
+}
+
+/** Le canal est-il autorisé pour cet événement ? (inconnu = autorisé) */
+export function channelEnabled(kind, channel) {
+  if (!kind) return true;
+  const matrix = notificationSettings();
+  const entry = matrix[kind];
+  if (!entry) return true;
+  return Boolean(entry[channel]);
 }
