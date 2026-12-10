@@ -95,6 +95,7 @@ const announcements = await realFetch('/api/announcements');
 const results = await realFetch('/api/grades/results?term=' + encodeURIComponent(meta.currentTerm));
 const residences = await realFetch('/api/residences');
 const subjects = await realFetch('/api/subjects');
+const notificationSettings = await realFetch('/api/notifications/settings');
 const studentDetail = await realFetch('/api/students/' + students.items[0].id);
 const faculties = await realFetch('/api/faculties');
 const programs = await realFetch('/api/programs');
@@ -142,6 +143,7 @@ const seed = [
   [['results', { term: meta.currentTerm, classFilter: '' }], results],
   [['residences'], residences],
   [['subjects'], subjects],
+  [['notifications', 'settings'], notificationSettings],
   [['student', students.items[0].id], studentDetail],
   [['faculties'], faculties],
   [['faculty', faculties.items[0]?.id], { faculty: faculties.items[0], programs: programs.items }],

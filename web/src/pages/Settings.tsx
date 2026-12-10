@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   UserRound, ShieldCheck, Info, Save, KeyRound, Mail, Phone, BadgeCheck, GraduationCap, Database,
-  School, ExternalLink, MapPin,
+  School, ExternalLink, MapPin, Bell,
 } from 'lucide-react';
 import { patch, post, get, ApiError } from '../lib/api';
 import type { User } from '../lib/types';
@@ -11,9 +11,10 @@ import { useAuth } from '../lib/auth';
 import { ROLE_LABEL } from '../lib/labels';
 import { Avatar, Badge, Button, Card, Field, Input, PageHeader, Tabs, Textarea } from '../components/ui';
 import { SecurityPanel } from '../components/SecurityPanel';
+import { NotificationsPanel } from '../components/NotificationsPanel';
 import { useToast } from '../components/toast';
 
-type Section = 'profil' | 'etablissement' | 'securite' | 'apropos';
+type Section = 'profil' | 'etablissement' | 'notifications' | 'securite' | 'apropos';
 
 type SchoolProfile = {
   id: string; name: string; kind: string; city: string | null; country: string;
@@ -82,6 +83,11 @@ export function Settings() {
             {user.role === 'admin' && (
               <button className={section === 'etablissement' ? 'active' : ''} onClick={() => setSection('etablissement')}>
                 <School size={15} /> Établissement
+              </button>
+            )}
+            {user.role === 'admin' && (
+              <button className={section === 'notifications' ? 'active' : ''} onClick={() => setSection('notifications')}>
+                <Bell size={15} /> Notifications
               </button>
             )}
             <button className={section === 'securite' ? 'active' : ''} onClick={() => setSection('securite')}>
@@ -207,6 +213,8 @@ export function Settings() {
           <SecurityPanel />
           </div>
         )}
+
+        {section === 'notifications' && user.role === 'admin' && <NotificationsPanel />}
 
         {section === 'apropos' && (
           <div className="stack gap-16">

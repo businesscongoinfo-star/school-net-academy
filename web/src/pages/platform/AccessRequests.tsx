@@ -1,0 +1,255 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle, Check, Copy, KeyRound, Link2, Mail, RefreshCw, ShieldQuestion } from 'lucide-react';
+import { ApiError, get, post, qs } from '../../lib/api';
+import { formatDateTime } from '../../lib/format';
+import { Badge, Button, Card, EmptyState, IconButton, TableSkeleton } from '../../components/ui';
+import { Modal } from '../../components/overlays';
+import { useToast } from '../../components/toast';
+
+type AccessRequest = {
+  id: string; userId: string; email: string; name: string | null; role: string | null;
+  tenantId: string | null; tenantName: string | null; reason: string | null;
+  status: string; attempts: number; createdAt: string; resolvedAt: string | null; resolvedBy: string | null;
+};
+
+type Payload = {
+  items: AccessRequest[];
+  counts: { open: number; total: number };
+  sender: { from: string; domain: string | null; exists: boolean | null; advice?: string };
+  mail: { configured: boolean; provider: string | null; from: string; fromValid?: boolean; fallbackFrom?: string | null; fallbackUsed?: number };
+  advice: string;
+};
+
+/**
+ * File d'attente des demandes de réinitialisation dont l'e-mail n'est pas
+ * parti (domaine d'expédition en attente, fournisseur indisponible…).
+ * L'équipe peut copier un lien, poser un mot de passe temporaire ou clore.
+ */
+export function AccessRequestsPanel() {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [status, setStatus] = useState('ouverte');
+  const [result, setResult] = useState<{ kind: 'lien' | 'motdepasse'; request: AccessRequest; value: string; sent: boolean } | null>(null);
+
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['platform', 'access-requests', status],
+    queryFn: () => get<Payload>(`/platform/access-requests${qs({ status })}`),
+  });
+
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['platform'] });
+    setResult(null);
+  };
+
+  const linkMutation = useMutation({
+    mutationFn: (item: AccessRequest) => post<{ url: string; sent: boolean }>(`/platform/access-requests/${item.id}/link`, {}),
+    onSuccess: (payload, item) => {
+      setResult({ kind: 'lien', request: item, value: payload.url, sent: payload.sent });
+      toast.success(payload.sent ? 'Lien envoyé par e-mail' : 'Lien généré', payload.sent ? 'Le compte a reçu son lien.' : 'Copiez-le et transmettez-le au titulaire.');
+      refresh();
+    },
+    onError: (error: ApiError) => toast.error('Lien impossible', error.message),
+  });
+
+  const passwordMutation = useMutation({
+    mutationFn: (item: AccessRequest) => post<{ password: string; sent: boolean }>(`/platform/access-requests/${item.id}/temp-password`, {}),
+    onSuccess: (payload, item) => {
+      setResult({ kind: 'motdepasse', request: item, value: payload.password, sent: payload.sent });
+      toast.success('Mot de passe temporaire', payload.sent ? 'Le compte a été prévenu par e-mail.' : 'Transmettez-le par téléphone ou SMS.');
+      refresh();
+    },
+    onError: (error: ApiError) => toast.error('Opération impossible', error.message),
+  });
+
+  const resolveMutation = useMutation({
+    mutationFn: (item: AccessRequest) => post(`/platform/access-requests/${item.id}/resolve`, {}),
+    onSuccess: () => { toast.success('Demande close'); refresh(); },
+    onError: (error: ApiError) => toast.error('Clôture impossible', error.message),
+  });
+
+  const items = data?.items ?? [];
+
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.success('Copié', 'Collez le contenu dans votre message.');
+    } catch {
+      toast.error('Copie impossible', 'Sélectionnez le texte et copiez-le à la main.');
+    }
+  }
+
+  return (
+    <>
+      <Card className="mb-16">
+        <div className="card-head">
+          <div>
+            <h3>Demandes d’accès</h3>
+            <p className="card-sub">
+              Comptes qui ont clique sur « Mot de passe oublié » alors que l’e-mail n’a pas pu partir.
+              Vous pouvez renvoyer un lien, poser un mot de passe temporaire ou clore la demande.
+            </p>
+          </div>
+          <div className="row gap-8">
+            <Badge tone={(data?.counts.open ?? 0) > 0 ? 'warning' : 'success'}>
+              {data?.counts.open ?? 0} ouverte(s)
+            </Badge>
+            <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => refetch()}>Actualiser</Button>
+          </div>
+        </div>
+
+        <div className="card-body stack gap-12">
+          {data?.mail && !data.mail.fromValid && (
+            <div className="callout warning">
+              <AlertTriangle size={16} />
+              <div>
+                <strong>L’expéditeur enregistré n’est pas exploitable</strong>
+                <p className="small">
+                  Il doit contenir une adresse complète (« School Net Academy &lt;no-reply@votre-domaine&gt; »).
+                  En attendant, les envois passent par l’adresse de secours {data.mail.fallbackFrom ?? 'onboarding@resend.dev'}.
+                </p>
+              </div>
+            </div>
+          )}
+          {data && data.sender.exists === false && (
+            <div className="callout warning">
+              <AlertTriangle size={16} />
+              <div>
+                <strong>Le domaine {data.sender.domain} n’est pas encore vérifié</strong>
+                <p className="small">
+                  Publiez les enregistrements DKIM/MX/SPF dans le tableau de bord Resend (gratuit), ou activez
+                  un SMTP gratuit (Gmail avec mot de passe d’application). Les messages partent désormais
+                  avec l’expéditeur de secours et restent visibles dans le journal ci-dessous.
+                </p>
+              </div>
+            </div>
+          )}
+          {data?.advice && (
+            <div className="small muted row gap-6"><ShieldQuestion size={14} /> {data.advice}</div>
+          )}
+
+          <div className="row gap-8">
+            <Button size="sm" variant={status === 'ouverte' ? 'primary' : 'ghost'} onClick={() => setStatus('ouverte')}>Ouvertes</Button>
+            <Button size="sm" variant={status === 'toutes' ? 'primary' : 'ghost'} onClick={() => setStatus('toutes')}>Toutes</Button>
+          </div>
+
+          {isLoading && <TableSkeleton rows={3} cols={4} />}
+          {isError && (
+            <EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} />
+          )}
+          {!isLoading && !isError && items.length === 0 && (
+            <EmptyState
+              icon={KeyRound}
+              title="Aucune demande en attente"
+              description="Les liens de réinitialisation partent tout seuls dès qu’un fournisseur e-mail fonctionne."
+            />
+          )}
+          {!isLoading && !isError && items.length > 0 && (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Compte</th>
+                    <th>Établissement</th>
+                    <th>Demandée le</th>
+                    <th>Tentatives</th>
+                    <th>Statut</th>
+                    <th aria-label="Actions" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((item) => (
+                    <tr key={item.id}>
+                      <td>
+                        <div className="cell-main">{item.name ?? item.email}</div>
+                        <div className="cell-sub">{item.email}</div>
+                      </td>
+                      <td className="small">{item.tenantName ?? '—'}</td>
+                      <td className="small muted">{formatDateTime(item.createdAt)}</td>
+                      <td>{item.attempts}</td>
+                      <td>
+                        <Badge tone={item.status === 'ouverte' ? 'warning' : 'success'}>
+                          {item.status === 'ouverte' ? 'Ouverte' : 'Traitée'}
+                        </Badge>
+                      </td>
+                      <td>
+                        {item.status === 'ouverte' ? (
+                          <div className="actions">
+                            <Button
+                              size="sm"
+                              variant="soft"
+                              icon={Link2}
+                              loading={linkMutation.isPending && linkMutation.variables?.id === item.id}
+                              onClick={() => linkMutation.mutate(item)}
+                            >
+                              Lien
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              icon={KeyRound}
+                              loading={passwordMutation.isPending && passwordMutation.variables?.id === item.id}
+                              onClick={() => passwordMutation.mutate(item)}
+                            >
+                              Mot de passe
+                            </Button>
+                            <IconButton icon={Mail} label="Clore la demande" onClick={() => resolveMutation.mutate(item)} />
+                          </div>
+                        ) : (
+                          <span className="tiny muted">{item.resolvedBy ?? '—'}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {data && (
+            <div className="tiny muted">
+              Fournisseur : {data.mail.provider ?? 'aucun'} · expéditeur {data.mail.from}
+              {data.mail.fallbackUsed ? ` · ${data.mail.fallbackUsed} envoi(s) via l’adresse de secours` : ''}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      <Modal
+        open={Boolean(result)}
+        onClose={() => setResult(null)}
+        title={result?.kind === 'lien' ? 'Lien de réinitialisation' : 'Mot de passe temporaire'}
+        description={result ? `${result.request.email}${result.sent ? ' · envoyé par e-mail' : ' · à transmettre vous-même'}` : undefined}
+        footer={(
+          <>
+            <Button variant="ghost" onClick={() => setResult(null)}>Fermer</Button>
+            <Button variant="primary" icon={Copy} onClick={() => result && copy(result.value)}>Copier</Button>
+          </>
+        )}
+      >
+        {result && (
+          <div className="stack gap-12">
+            <div className="callout">
+              {result.kind === 'lien' ? <Link2 size={16} /> : <KeyRound size={16} />}
+              <div>
+                <strong>{result.kind === 'lien' ? 'Valable 24 heures, à usage unique' : 'À changer dès la première connexion'}</strong>
+                <p className="small">
+                  {result.sent
+                    ? 'Le message est parti : le titulaire n’a rien à faire de plus.'
+                    : 'L’e-mail n’est pas parti : transmettez cette information par téléphone, SMS ou WhatsApp.'}
+                </p>
+              </div>
+            </div>
+            <div className="code-block" style={{ wordBreak: 'break-all', fontSize: 13 }}>
+              {result.value}
+            </div>
+            <div className="row gap-8">
+              <Badge tone={result.sent ? 'success' : 'warning'}>{result.sent ? 'Envoyé' : 'Non envoyé'}</Badge>
+              <span className="tiny muted row gap-4"><Check size={12} /> La demande est clôturée.</span>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </>
+  );
+}

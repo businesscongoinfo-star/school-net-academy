@@ -135,7 +135,7 @@ router.get('/me', requireAuth, (req, res) => {
 router.post('/forgot', asyncHandler(async (req, res) => {
   const data = parseBody(z.object({ email: z.string().min(4).max(160) }), req.body);
   const email = data.email.toLowerCase().trim();
-  const user = get('SELECT id, email, name FROM users WHERE lower(email) = ?', email);
+  const user = get('SELECT id, email, name, tenant_id FROM users WHERE lower(email) = ?', email);
   const generic = {
     ok: true,
     message: "Si un compte existe pour cette adresse, un lien de réinitialisation vient d'être envoyé par e-mail.",
@@ -170,7 +170,29 @@ router.post('/forgot', asyncHandler(async (req, res) => {
   const deliveryIssue = results.mail
     ? null
     : (mail.status === 'en_attente' ? 'mail-indisponible' : 'mail-refuse');
-  await logEvent('password_recovery', { email, ...results, deliveryIssue });
+
+  // Aucun e-mail parti : la demande est tracée pour que l'équipe (direction ou
+  // super administration) puisse rétablir l'accès — l'utilisateur n'est jamais
+  // laissé sans solution. On ne crée qu'une demande ouverte par compte.
+  let accessRequest = null;
+  if (!results.sent) {
+    const tenantId = user.tenant_id ?? null;
+    const open = get("SELECT * FROM access_requests WHERE user_id = ? AND status = 'ouverte'", user.id);
+    if (open) {
+      run('UPDATE access_requests SET attempts = attempts + 1, updated_at = ? WHERE id = ?', now(), open.id);
+      accessRequest = { id: open.id, attempts: Number(open.attempts) + 1 };
+    } else {
+      const requestId = uid('access');
+      run(
+        `INSERT INTO access_requests (id, user_id, email, tenant_id, reason, status, attempts, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'ouverte', 1, ?, ?)`,
+        requestId, user.id, email, tenantId, deliveryIssue, now(), now(),
+      );
+      accessRequest = { id: requestId, attempts: 1 };
+    }
+  }
+
+  await logEvent('password_recovery', { email, ...results, deliveryIssue, accessRequest: accessRequest?.id ?? null });
 
   // Lien de secours uniquement hors production (développement local / démo).
   const allowLink = process.env.NODE_ENV !== 'production' || process.env.ALLOW_RESET_LINK === '1';
@@ -179,6 +201,8 @@ router.post('/forgot', asyncHandler(async (req, res) => {
     delivered: results.sent,
     channels: results,
     deliveryIssue,
+    supportEmail: process.env.MAIL_REPLY_TO || 'businesscongo.inf@gmail.com',
+    requestId: accessRequest?.id ?? null,
     ...(allowLink ? { resetPath: `/reinitialiser?token=${token}`, expiresAt: expires } : {}),
   });
 }));
@@ -195,6 +219,8 @@ router.post('/reset', asyncHandler(async (req, res) => {
   const { hashPassword } = await import('../auth.js');
   run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(data.password), now(), row.user_id);
   run('UPDATE password_resets SET used_at = ? WHERE token = ?', now(), data.token);
+  run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = 'lien', updated_at = ? WHERE user_id = ? AND status = 'ouverte'",
+    now(), now(), row.user_id);
   const owner = get('SELECT email, name FROM users WHERE id = ?', row.user_id);
   if (owner) {
     await sendMail({ to: owner.email, kind: 'securite', ...passwordChangedEmail({ name: owner.name }) });

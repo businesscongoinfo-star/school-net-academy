@@ -11,7 +11,7 @@ import {
 } from '../platform.js';
 import {
   sendMail, welcomeEmail, newsletterEmail, mailerStatus, recentEmails, emailBrand,
-  resendEmail, renderEmail, senderDiagnostics, explainMailError,
+  resendEmail, renderEmail, senderDiagnostics, explainMailError, resetEmail,
 } from '../mailer.js';
 import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint, aiConfig, aiReady } from '../settings.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
@@ -1029,6 +1029,133 @@ router.post('/integration/mail/test', requirePlatform('owner', 'manager'), async
     advice: result.status === 'envoye' ? '' : explainMailError(result.error || before.lastError?.message || ''),
     domainMissing: sender.exists === false,
   });
+}));
+
+/* ---------------------- Demandes d'accès (mot de passe) ------------------- */
+
+const accessRequestRow = (item) => ({
+  id: item.id,
+  userId: item.user_id,
+  email: item.email,
+  name: item.name ?? null,
+  role: item.role ?? null,
+  tenantId: item.tenant_id,
+  tenantName: item.tenantName ?? null,
+  reason: item.reason,
+  status: item.status,
+  attempts: item.attempts,
+  createdAt: item.created_at,
+  resolvedAt: item.resolved_at,
+  resolvedBy: item.resolved_by,
+});
+
+/**
+ * Demandes créées quand un e-mail de réinitialisation n'a pas pu partir.
+ * L'équipe plateforme dispose ainsi d'une file d'attente : générer un lien,
+ * définir un mot de passe temporaire ou clore la demande.
+ */
+router.get('/access-requests', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  const status = typeof req.query.status === 'string' ? req.query.status : 'ouverte';
+  const filters = status === 'toutes' ? '1 = 1' : 'a.status = ?';
+  const params = status === 'toutes' ? [] : [status];
+  const items = all(
+    `SELECT a.*, u.name, u.role, t.name AS tenantName
+       FROM access_requests a
+       LEFT JOIN users u ON u.id = a.user_id
+       LEFT JOIN tenants t ON t.id = a.tenant_id
+      WHERE ${filters}
+      ORDER BY a.created_at DESC LIMIT 200`,
+    ...params,
+  ).map(accessRequestRow);
+  const counts = get(
+    `SELECT SUM(CASE WHEN status = 'ouverte' THEN 1 ELSE 0 END) AS ouvertes,
+            COUNT(*) AS total FROM access_requests`,
+  ) ?? {};
+  const sender = await senderDiagnostics();
+  res.json({
+    items,
+    counts: { open: Number(counts.ouvertes ?? 0), total: Number(counts.total ?? 0) },
+    sender,
+    mail: mailerStatus(),
+    advice: explainMailError(mailerStatus().lastError?.message ?? ''),
+  });
+}));
+
+/** Génère un lien de réinitialisation (24 h) et tente de l'envoyer par e-mail. */
+router.post('/access-requests/:id/link', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  const request = get('SELECT * FROM access_requests WHERE id = ?', req.params.id);
+  if (!request) throw notFound("Demande d'accès introuvable.");
+  if (request.status !== 'ouverte') throw badRequest('Cette demande est déjà traitée.');
+  const user = get('SELECT id, email, name FROM users WHERE id = ?', request.user_id);
+  if (!user) throw notFound('Le compte associé n’existe plus.');
+
+  const token = crypto.randomBytes(24).toString('hex');
+  const expires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  run('INSERT INTO password_resets (token, user_id, expires_at, used_at, created_at) VALUES (?, ?, ?, NULL, ?)',
+    token, user.id, expires, now());
+  const url = `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/reinitialiser?token=${token}`;
+
+  const mail = await sendMail({
+    to: user.email,
+    kind: 'reinitialisation',
+    ...resetEmail({ name: user.name, link: url, minutes: 24 * 60 }),
+  }).catch((error) => ({ status: 'echec', error: String(error?.message ?? error) }));
+
+  // La demande est close dans les deux cas : l'équipe a le lien en main et le
+  // remet par le canal de son choix (téléphone, WhatsApp, SMS).
+  run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = ?, note = ?, updated_at = ? WHERE id = ?",
+    now(), req.user.email ?? 'plateforme',
+    mail.status === 'envoye' ? 'lien envoyé par e-mail' : 'lien remis à la main', now(), request.id);
+
+  res.json({
+    ok: true,
+    url,
+    expiresAt: expires,
+    sent: mail.status === 'envoye',
+    mail,
+    advice: mail.status === 'envoye' ? '' : explainMailError(mail.error ?? ''),
+  });
+}));
+
+/** Définit un mot de passe temporaire et le renvoie une seule fois. */
+router.post('/access-requests/:id/temp-password', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  const request = get('SELECT * FROM access_requests WHERE id = ?', req.params.id);
+  if (!request) throw notFound("Demande d'accès introuvable.");
+  if (request.status !== 'ouverte') throw badRequest('Cette demande est déjà traitée.');
+  const user = get('SELECT id, email, name FROM users WHERE id = ?', request.user_id);
+  if (!user) throw notFound('Le compte associé n’existe plus.');
+
+  const password = generatedPassword();
+  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(password), now(), user.id);
+  run("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL", now(), user.id);
+  run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = ?, note = ?, updated_at = ? WHERE id = ?",
+    now(), req.user.email ?? 'plateforme', 'mot de passe temporaire', now(), request.id);
+
+  const mail = await sendMail({
+    to: user.email,
+    kind: 'securite',
+    subject: 'Votre mot de passe temporaire — School Net Academy',
+    html: renderEmail({
+      title: 'Mot de passe temporaire',
+      intro: `Bonjour ${user.name || ''}, l’équipe School Net Academy a réinitialisé votre mot de passe.`,
+      blocks: [
+        { text: `Mot de passe provisoire : <strong>${password}</strong>` },
+        { text: 'Connectez-vous puis changez-le immédiatement depuis Paramètres → Sécurité.' },
+      ],
+      cta: { label: 'Se connecter', url: `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/connexion` },
+    }),
+  }).catch((error) => ({ status: 'echec', error: String(error?.message ?? error) }));
+
+  res.json({ ok: true, password, email: user.email, sent: mail.status === 'envoye' });
+}));
+
+router.post('/access-requests/:id/resolve', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  const request = get('SELECT * FROM access_requests WHERE id = ?', req.params.id);
+  if (!request) throw notFound("Demande d'accès introuvable.");
+  run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = ?, updated_at = ? WHERE id = ?",
+    now(), req.user.email ?? 'plateforme', now(), request.id);
+  await logEvent('access_request_resolved', { id: request.id, by: req.user.email });
+  res.json({ ok: true });
 }));
 
 router.put('/integration/ai', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {

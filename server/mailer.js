@@ -83,10 +83,17 @@ export function mailerStatus() {
   const lastSent = get(
     "SELECT sent_at FROM email_outbox WHERE status = 'envoye' ORDER BY sent_at DESC LIMIT 1",
   );
+  const fallbackSent = get(
+    "SELECT COUNT(*) AS total FROM email_outbox WHERE provider = 'resend-fallback'",
+  );
   return {
     configured: mailReady(),
     provider: config.provider || null,
     from: config.from,
+    fromValid: config.fromValid !== false,
+    fallbackFrom: config.fallbackFrom ?? null,
+    fallbackUsed: Number(fallbackSent?.total ?? 0),
+    smtpConfigured: Boolean(config.smtp?.host && config.smtp?.user && config.smtp?.pass),
     replyTo: config.replyTo,
     lastSentAt: lastSent?.sent_at ?? null,
     lastError: lastError ? { message: String(lastError.error).slice(0, 300), at: lastError.created_at } : null,
@@ -173,7 +180,7 @@ async function sendWithResend(config, message) {
     method: 'POST',
     headers: { Authorization: `Bearer ${config.resendApiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      from: config.from,
+      from: message.from || config.from,
       to: [message.to],
       subject: message.subject,
       html: message.html,
@@ -185,6 +192,15 @@ async function sendWithResend(config, message) {
   if (!res.ok) throw new Error(`Resend ${res.status}: ${(await res.text()).slice(0, 300)}`);
   return (await res.json())?.id ?? 'resend';
 }
+
+/**
+ * Une erreur d'expéditeur (domaine en attente de vérification, adresse de test
+ * Resend, expéditeur mal formé) n'interrompt pas l'envoi : on réessaie avec
+ * l'expéditeur de secours (`MAIL_FALLBACK_FROM`, par défaut l'adresse de test
+ * Resend). Les liens de réinitialisation et les reçus partent donc même quand
+ * les DNS du domaine ne sont pas encore publiés.
+ */
+const isSenderProblem = (message) => /not verified|only send testing|testing emails|invalid from|from address|\b422\b|\b403\b/i.test(String(message));
 
 async function sendWithSmtp(config, message) {
   const { default: nodemailer } = await import('nodemailer');
@@ -215,11 +231,27 @@ const isTransient = (error) => {
     || status === 429 || status >= 500;
 };
 
-/** Envoi effectif auprès du fournisseur (sans journalisation). */
+/**
+ * Envoi effectif auprès du fournisseur (sans journalisation).
+ * Renvoie `{ id, provider }` : `resend-fallback` signale un envoi effectué avec
+ * l'expéditeur de secours, ce qui reste visible dans la console d'administration.
+ */
 async function deliver(config, message) {
-  return config.provider === 'resend'
-    ? sendWithResend(config, message)
-    : sendWithSmtp(config, message);
+  if (config.provider === 'resend') {
+    try {
+      const id = await sendWithResend(config, message);
+      return { id, provider: 'resend' };
+    } catch (error) {
+      const text = String(error?.message ?? error);
+      const canFallback = config.fallbackFrom && config.fallbackFrom !== config.from
+        && isSenderProblem(text);
+      if (!canFallback) throw error;
+      const id = await sendWithResend(config, { ...message, from: config.fallbackFrom });
+      return { id, provider: 'resend-fallback' };
+    }
+  }
+  const id = await sendWithSmtp(config, message);
+  return { id, provider: 'smtp' };
 }
 
 /**
@@ -263,10 +295,10 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
   let lastError = null;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
-      const provider = await deliver(config, { to: email, subject, html, text: body });
-      run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, attempts = ? WHERE id = ?",
-        provider, now(), attempt, id);
-      return { status: 'envoye', provider, id };
+      const sent = await deliver(config, { to: email, subject, html, text: body });
+      run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, attempts = ?, error = NULL WHERE id = ?",
+        sent.provider, now(), attempt, id);
+      return { status: 'envoye', provider: sent.provider, id };
     } catch (error) {
       lastError = String(error?.message ?? error).slice(0, 400);
       if (!isTransient(error) || attempt === 2) break;
@@ -296,12 +328,12 @@ export async function resendEmail(row) {
     return { status: 'en_attente', error: 'Aucun fournisseur e-mail configuré.' };
   }
   try {
-    const provider = await deliver(config, {
+    const sent = await deliver(config, {
       to: row.to_email, subject: row.subject, html: row.html, text: row.text_body || stripHtml(row.html),
     });
     run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, error = NULL, attempts = COALESCE(attempts, 0) + 1 WHERE id = ?",
-      provider, now(), row.id);
-    return { status: 'envoye', provider };
+      sent.provider, now(), row.id);
+    return { status: 'envoye', provider: sent.provider };
   } catch (error) {
     const message = String(error?.message ?? error).slice(0, 400);
     run("UPDATE email_outbox SET status = 'echec', error = ?, attempts = COALESCE(attempts, 0) + 1 WHERE id = ?",

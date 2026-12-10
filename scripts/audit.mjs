@@ -2239,6 +2239,58 @@ async function main() {
     return `${journal.items.length} connexion(s) journalisée(s)`;
   });
 
+  // ─── Accès : mot de passe oublié & notifications ─────────────────────────
+  await check('Accès & notifications', 'Matrice e-mail/SMS des familles', async () => {
+    const json = await admin.ok('GET', '/api/notifications/settings');
+    expect(Array.isArray(json.events) && json.events.length >= 8, 'événements manquants');
+    expect(json.matrix?.paiement, 'matrice incomplète');
+    const previous = json.matrix.absence;
+    const saved = await admin.ok('PUT', '/api/notifications/settings', {
+      matrix: { absence: { email: !previous.email, sms: previous.sms } },
+    });
+    expect(saved.matrix.absence.email === !previous.email, 'bascule non enregistrée');
+    await admin.ok('PUT', '/api/notifications/settings', { matrix: { absence: previous } });
+    return `${json.events.length} événements · canaux ${json.channels.email.ready ? 'e-mail prêt' : 'e-mail à configurer'}`;
+  });
+
+  await check('Accès & notifications', 'Enseignant ne modifie pas la matrice → 403', async () => {
+    if (!teacher) return 'enseignant indisponible';
+    const res = await teacher.put('/api/notifications/settings', { matrix: { paiement: { email: false } } });
+    expect(res.status === 403, `statut ${res.status}`);
+    return 'refusé comme prévu';
+  });
+
+  await check('Accès & notifications', 'Mot de passe oublié : demande tracée si l’e-mail ne part pas', async () => {
+    const anonyme = new Client('anonyme');
+    const json = await anonyme.ok('POST', '/api/auth/forgot', { email: ACCOUNTS.admin });
+    expect(json.ok === true, 'réponse inattendue');
+    expect(typeof json.delivered === 'boolean', 'état d’envoi absent');
+    if (json.delivered) return 'e-mail accepté par le fournisseur';
+    expect(json.requestId, 'aucune demande d’accès créée');
+    expect(json.supportEmail, 'contact de secours absent');
+    return `demande ${json.requestId} · ${json.deliveryIssue}`;
+  });
+
+  await check('Accès & notifications', 'File des demandes d’accès côté super administration', async () => {
+    if (!superClient) return 'super administration indisponible';
+    const json = await superClient.ok('GET', '/api/platform/access-requests');
+    expect(Array.isArray(json.items), 'liste manquante');
+    expect(typeof json.counts?.open === 'number', 'compteurs manquants');
+    return `${json.counts.open} demande(s) ouverte(s) · ${json.counts.total} au total`;
+  });
+
+  await check('Accès & notifications', 'Génération d’un lien de secours (24 h)', async () => {
+    if (!superClient) return 'super administration indisponible';
+    const list = await superClient.ok('GET', '/api/platform/access-requests?status=ouverte');
+    const request = (list.items ?? [])[0];
+    if (!request) return 'aucune demande ouverte à traiter';
+    const json = await superClient.ok('POST', `/api/platform/access-requests/${request.id}/link`, {});
+    expect(typeof json.url === 'string' && json.url.includes('/reinitialiser?token='), 'lien absent');
+    const closes = await superClient.ok('GET', '/api/platform/access-requests?status=ouverte');
+    expect(!(closes.items ?? []).some((item) => item.id === request.id), 'demande non close après émission du lien');
+    return json.sent ? 'lien envoyé par e-mail' : 'lien généré, remise manuelle';
+  });
+
   // ─── Familles prévenues par e-mail ───────────────────────────────────────
   const familyEmail = `famille.audit.${Date.now()}@ecole-test.cd`;
   let familyStudent = null;
