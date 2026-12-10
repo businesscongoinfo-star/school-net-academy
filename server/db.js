@@ -789,13 +789,6 @@ export function migrate() {
   ensureColumn('students', 'photo_url', 'TEXT');
   ensureColumn('students', 'photo_thumb', 'TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_students_program ON students(program_id);');
-  // Index de lecture : listes et compteurs par établissement.
-  db.exec('CREATE INDEX IF NOT EXISTS idx_students_school ON students(school_id, status);');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_students_tenant ON students(tenant_id, status);');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_classes_school ON classes(school_id);');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_teachers_school ON teachers(school_id, status);');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_payments_school ON payments(school_id, created_at);');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_email_outbox_status ON email_outbox(status, created_at);');
   // Plateforme multi-établissements (super administration, abonnements, agents)
   ensureColumn('users', 'platform_role', 'TEXT');
   ensureColumn('users', 'tenant_id', 'TEXT');
@@ -851,6 +844,18 @@ export function migrate() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_admissions_ref ON admissions(reference);');
   // ── Module financier : plans de frais, factures, caisse, mobile money ─────
   db.exec(FINANCE_SCHEMA);
+  // Index de lecture (après la création de toutes les colonnes : une base
+  // neuve ou restaurée n'a pas forcément `school_id` avant ce point).
+  for (const index of [
+    'CREATE INDEX IF NOT EXISTS idx_students_school ON students(school_id, status)',
+    'CREATE INDEX IF NOT EXISTS idx_students_tenant ON students(tenant_id, status)',
+    'CREATE INDEX IF NOT EXISTS idx_classes_school ON classes(school_id)',
+    'CREATE INDEX IF NOT EXISTS idx_teachers_school ON teachers(school_id, status)',
+    'CREATE INDEX IF NOT EXISTS idx_payments_school ON payments(school_id, created_at)',
+    'CREATE INDEX IF NOT EXISTS idx_email_outbox_status ON email_outbox(status, created_at)',
+  ]) {
+    try { db.exec(`${index};`); } catch { /* colonne absente sur une base très ancienne */ }
+  }
   ensureColumn('invoices', 'notes', 'TEXT');
   // ── Fiche enseignant complète (identité, contrat, rémunération, photo) ────
   for (const [column, definition] of [
