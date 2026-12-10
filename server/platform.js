@@ -164,6 +164,8 @@ export function tenantPublic(tenant) {
     presentation: tenant.presentation ?? null,
     publicListing: Number(tenant.public_listing ?? 1) === 1,
     admissionsOpen: Number(tenant.admissions_open ?? 1) === 1,
+    testFee: Number(tenant.test_fee ?? 0),
+    testFeeNote: tenant.test_fee_note ?? null,
     createdAt: tenant.created_at,
     access,
   };

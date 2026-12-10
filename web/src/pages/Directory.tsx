@@ -2,13 +2,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
-  ArrowLeft, ArrowRight, BookOpen, Building2, CheckCircle2, GraduationCap, Mail, MapPin,
-  Search, School, Send, ShieldCheck, Smartphone, Users, X,
+  ArrowLeft, ArrowRight, BookOpen, Building2, CalendarDays, Camera, Check, CheckCircle2,
+  ClipboardList, FileText, GraduationCap, Image as ImageIcon, Mail, MapPin, Paperclip,
+  Search, School, Send, ShieldCheck, Smartphone, Users, Wallet, X,
 } from 'lucide-react';
 import { ApiError, get, post, qs } from '../lib/api';
 import { Logo } from '../components/logo';
 import { Button, Field, Input, Select, Textarea } from '../components/ui';
 import { formatNumber } from '../lib/format';
+import { preparePhoto } from '../lib/image';
 
 /**
  * Vitrine publique : annuaire des établissements et demande d'inscription.
@@ -30,6 +32,9 @@ type PublicSchool = {
   currency: string;
   presentation: string | null;
   admissionsOpen: boolean;
+  testFee: number;
+  testFeeNote: string | null;
+  testFeeRequired?: boolean;
   counts: { students: number; classes: number; teachers: number };
 };
 
@@ -233,9 +238,141 @@ type SchoolPayload = {
   levels: string[];
 };
 
+type Dossier = {
+  reference: string;
+  studentName: string;
+  level: string;
+  status: string;
+  submittedAt: string;
+  decisionAt: string | null;
+  decisionNote: string | null;
+  photoThumb: string | null;
+  school: {
+    name: string; city: string | null; phone: string | null; email: string | null;
+    currency: string; testFeeNote: string | null;
+  };
+  testFee: number;
+  testFeeStatus: string;
+  testFeeMethod: string | null;
+  testDate: string | null;
+  testTime: string | null;
+  testPlace: string | null;
+  testNote: string | null;
+  documents: { id: string; kind: string; label: string; fileName: string; mime: string; size: number }[];
+  payments: { amount: number; currency: string; method: string; provider: string | null; status: string; createdAt: string; confirmedAt: string | null }[];
+};
+
+/** Pièces acceptées par l'établissement (PDF, images) et taille maximale. */
+const DOC_KINDS = [
+  { id: 'bulletin', label: 'Bulletin / relevé de notes' },
+  { id: 'acte', label: 'Acte de naissance' },
+  { id: 'certificat', label: 'Certificat de scolarité' },
+  { id: 'identite', label: 'Pièce d’identité' },
+  { id: 'dossier', label: 'Dossier scolaire complet' },
+  { id: 'autre', label: 'Autre document' },
+];
+const MAX_DOC_BYTES = 1024 * 1024;
+const MAX_DOCS = 5;
+
+type LocalDoc = { key: string; kind: string; label: string; fileName: string; mime: string; size: number; data: string };
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Ce fichier n’a pas pu être lu.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function humanSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} o`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} Ko`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+}
+
+const FEE_LABELS: Record<string, string> = {
+  non_requis: 'Aucun frais de test',
+  a_payer: 'Frais de test à régler',
+  en_attente: 'Paiement Mobile Money en attente de confirmation',
+  paye: 'Frais de test réglés',
+  exonere: 'Frais de test exonérés',
+};
+
+/** Bloc « frais de test » : état + règlement Mobile Money ou sur place. */
+function FeePanel({
+  token, amount, currency, status, note, onPaid,
+}: {
+  token: string; amount: number; currency: string; status: string; note?: string | null; onPaid?: () => void;
+}) {
+  const [provider, setProvider] = useState<'mtn' | 'airtel' | 'orange'>('mtn');
+  const [phone, setPhone] = useState('');
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const pay = useMutation({
+    mutationFn: (method: 'momo' | 'sur_place') => post<{ message: string; status: string }>(
+      `/public/admissions/${token}/pay`,
+      method === 'momo' ? { method, provider, phone: phone || null } : { method },
+    ),
+    onSuccess: (result) => { setMessage(result.message); setError(null); onPaid?.(); },
+    onError: (err) => setError(err instanceof ApiError ? err.message : 'Paiement impossible pour le moment.'),
+  });
+
+  if (!amount) return null;
+
+  return (
+    <div className="pub-fee">
+      <div className="pub-fee-head">
+        <Wallet size={16} />
+        <strong>{amount.toLocaleString('fr-FR')} {currency}</strong>
+        <span className={status === 'paye' ? 'pub-status open' : 'pub-status closed'}>{FEE_LABELS[status] ?? status}</span>
+      </div>
+      {note && <p className="small muted" style={{ margin: '2px 0 0' }}>{note}</p>}
+      {status !== 'paye' && status !== 'exonere' && (
+        <>
+          <div className="pub-fee-grid">
+            <Field label="Opérateur">
+              <Select value={provider} onChange={(event) => setProvider(event.target.value as 'mtn' | 'airtel' | 'orange')}>
+                <option value="mtn">MTN Mobile Money</option>
+                <option value="airtel">Airtel Money</option>
+                <option value="orange">Orange Money</option>
+              </Select>
+            </Field>
+            <Field label="Numéro de paiement">
+              <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
+            </Field>
+          </div>
+          <div className="row gap-8 wrap">
+            <Button variant="primary" icon={Wallet} loading={pay.isPending} onClick={() => pay.mutate('momo')}>
+              Payer par Mobile Money
+            </Button>
+            <Button variant="secondary" loading={pay.isPending} onClick={() => pay.mutate('sur_place')}>
+              Je réglerai sur place
+            </Button>
+          </div>
+        </>
+      )}
+      {message && <p className="small" style={{ color: 'var(--primary-700)', margin: 0 }}><CheckCircle2 size={13} /> {message}</p>}
+      {error && <p className="form-alert"><ShieldCheck size={14} /> <span>{error}</span></p>}
+    </div>
+  );
+}
+
 const emptyForm = {
   studentName: '', birthDate: '', gender: 'F', level: '', guardianName: '',
   guardianPhone: '', guardianEmail: '', previousSchool: '', notes: '',
+};
+
+type Created = {
+  reference: string;
+  token: string | null;
+  message: string;
+  duplicate?: boolean;
+  testFee?: number;
+  testFeeStatus?: string;
+  testFeeNote?: string | null;
+  documents?: { label: string }[];
 };
 
 export function SchoolProfile() {
@@ -244,16 +381,20 @@ export function SchoolProfile() {
   const [form, setForm] = useState({ ...emptyForm });
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ reference: string; message: string; duplicate?: boolean } | null>(null);
+  const [done, setDone] = useState<Created | null>(null);
+  const [photo, setPhoto] = useState<{ photo: string; photoThumb: string } | null>(null);
+  const [docs, setDocs] = useState<LocalDoc[]>([]);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ['public', 'school', id],
     queryFn: () => get<SchoolPayload>(`/public/schools/${id}`),
     enabled: Boolean(id),
+    staleTime: 60_000,
   });
 
   const submit = useMutation({
-    mutationFn: () => post<{ reference: string; message: string; duplicate?: boolean }>(
+    mutationFn: () => post<Created>(
       `/public/schools/${id}/admissions`,
       {
         ...form,
@@ -263,9 +404,12 @@ export function SchoolProfile() {
         previousSchool: form.previousSchool || null,
         notes: form.notes || null,
         consent,
+        photo: photo?.photo ?? null,
+        photoThumb: photo?.photoThumb ?? null,
+        documents: docs.map((doc) => ({ kind: doc.kind, label: doc.label, fileName: doc.fileName, data: doc.data })),
       },
     ),
-    onSuccess: (result) => { setDone(result); setError(null); },
+    onSuccess: (result) => { setDone(result); setError(null); setUploadError(null); },
     onError: (err) => setError(err instanceof ApiError ? err.message : 'Envoi impossible. Réessayez dans un instant.'),
   });
 
@@ -280,25 +424,73 @@ export function SchoolProfile() {
     return undefined;
   }, [school?.name]);
 
+  async function onPhotoPicked(file: File | undefined) {
+    if (!file) return;
+    try {
+      const prepared = await preparePhoto(file);
+      setPhoto(prepared);
+      setUploadError(null);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Photo illisible.');
+    }
+  }
+
+  async function onDocsPicked(fileList: FileList | null) {
+    if (!fileList?.length) return;
+    const accepted = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+    const next: LocalDoc[] = [];
+    for (const file of Array.from(fileList)) {
+      if (docs.length + next.length >= MAX_DOCS) {
+        setUploadError(`Vous pouvez joindre ${MAX_DOCS} documents au maximum.`);
+        break;
+      }
+      if (!accepted.includes(file.type)) {
+        setUploadError(`${file.name} : format non accepté (PDF, JPG, PNG ou WebP).`);
+        continue;
+      }
+      if (file.size > MAX_DOC_BYTES) {
+        setUploadError(`${file.name} est trop lourd : 1 Mo maximum par document.`);
+        continue;
+      }
+      try {
+        const data = await readAsDataUrl(file);
+        next.push({
+          key: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 7)}`,
+          kind: file.type === 'application/pdf' ? 'bulletin' : 'autre',
+          label: file.name.replace(/\.[^.]+$/, ''),
+          fileName: file.name,
+          mime: file.type,
+          size: file.size,
+          data,
+        });
+      } catch {
+        setUploadError(`${file.name} n’a pas pu être lu.`);
+      }
+    }
+    if (next.length) {
+      setDocs((current) => [...current, ...next]);
+      setUploadError(null);
+    }
+  }
+
   const submitForm = (event: React.FormEvent) => {
     event.preventDefault();
-    setError(null);
-    if (!form.studentName.trim() || form.studentName.trim().length < 3) { setError("Indiquez le nom complet de l'enfant."); return; }
-    if (!form.level.trim()) { setError('Choisissez le niveau souhaité.'); return; }
-    if (!form.guardianName.trim()) { setError('Indiquez votre nom.'); return; }
-    if (!form.guardianEmail.trim() && !form.guardianPhone.trim()) {
-      setError('Indiquez un e-mail ou un téléphone : c’est par là que l’établissement vous répond.');
+    if (!consent) {
+      setError('Merci d’accepter la transmission de la demande à l’établissement.');
       return;
     }
-    if (!consent) { setError('Merci d’accepter la transmission de la demande à l’établissement.'); return; }
     submit.mutate();
   };
 
   if (isLoading) {
-    return <Shell><div className="pub-body"><div className="pub-card skeleton" style={{ minHeight: 220 }} /></div></Shell>;
+    return (
+      <Shell>
+        <div className="pub-body"><div className="pub-card skeleton" style={{ height: 180 }} /></div>
+      </Shell>
+    );
   }
 
-  if (isError || !school) {
+  if (!school) {
     return (
       <Shell>
         <div className="pub-body">
@@ -314,6 +506,7 @@ export function SchoolProfile() {
   }
 
   const Icon = kindIcon(school.kind);
+  const fee = Number(school.testFee ?? 0);
 
   return (
     <Shell>
@@ -346,6 +539,9 @@ export function SchoolProfile() {
             <span className={school.admissionsOpen ? 'pub-status open' : 'pub-status closed'}>
               {school.admissionsOpen ? 'Demandes en ligne ouvertes' : 'Demandes en ligne fermées'}
             </span>
+            {fee > 0 && (
+              <span className="pub-fee-tag"><Wallet size={13} /> Frais de test {fee.toLocaleString('fr-FR')} {school.currency}</span>
+            )}
           </aside>
         </div>
 
@@ -353,20 +549,40 @@ export function SchoolProfile() {
           <div className="pub-done">
             <CheckCircle2 size={26} />
             <h2>{done.duplicate ? 'Demande déjà transmise' : 'Demande transmise !'}</h2>
-            <p>
-              Référence <strong>{done.reference}</strong> — {done.message}
-            </p>
+            <p>Référence <strong>{done.reference}</strong> — {done.message}</p>
             <p className="small muted">
               {done.duplicate
                 ? 'Aucune nouvelle demande n’a été créée : le dossier est déjà en cours d’examen.'
                 : `L’établissement examine le dossier. La réponse vous sera envoyée${form.guardianEmail ? ` à ${form.guardianEmail}` : ' par téléphone'}.`}
             </p>
+            {(done.documents?.length ?? 0) > 0 && (
+              <p className="small muted">
+                {done.documents!.length} pièce(s) jointe(s) : {done.documents!.map((doc) => doc.label).join(' · ')}
+              </p>
+            )}
+            {done.token && Number(done.testFee ?? 0) > 0 && (
+              <FeePanel
+                token={done.token}
+                amount={Number(done.testFee)}
+                currency={school.currency}
+                status={done.testFeeStatus ?? 'a_payer'}
+                note={done.testFeeNote ?? null}
+              />
+            )}
             <div className="row gap-10 wrap" style={{ justifyContent: 'center', marginTop: 6 }}>
+              {done.token && (
+                <Link to={`/dossier/${done.token}`} className="btn btn-secondary">
+                  <ClipboardList size={15} /> Suivre mon dossier
+                </Link>
+              )}
               <Link to="/ecoles" className="btn btn-secondary">Voir d’autres établissements</Link>
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => { setDone(null); setForm({ ...emptyForm }); setConsent(false); }}
+                onClick={() => {
+                  setDone(null); setForm({ ...emptyForm }); setConsent(false);
+                  setPhoto(null); setDocs([]); setUploadError(null);
+                }}
               >
                 Inscrire un autre enfant
               </button>
@@ -390,8 +606,34 @@ export function SchoolProfile() {
             <form className="pub-form" onSubmit={submitForm}>
               <h2>Demande d’inscription</h2>
               <p className="small muted" style={{ marginTop: -6, marginBottom: 6 }}>
-                L’établissement reçoit la demande immédiatement et décide de l’accepter ou non.
+                L’établissement reçoit la demande, la photo et les pièces jointes immédiatement.
               </p>
+
+              <div className="pub-photo-row">
+                <label className="pub-photo-pick">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="user"
+                    onChange={(event) => onPhotoPicked(event.target.files?.[0])}
+                  />
+                  {photo
+                    ? <img src={photo.photoThumb} alt="Photo de l’enfant" />
+                    : <span><Camera size={20} /><br />Photo de l’enfant</span>}
+                </label>
+                <div className="grow">
+                  <strong className="small">Photo d’identité de l’enfant</strong>
+                  <p className="tiny muted" style={{ margin: '4px 0 0' }}>
+                    Facultative mais recommandée : elle apparaît sur le dossier et sur la carte scolaire
+                    après l’inscription. Prenez la photo avec votre téléphone.
+                  </p>
+                  {photo && (
+                    <button type="button" className="link-btn tiny" onClick={() => setPhoto(null)}>
+                      <X size={12} /> Retirer la photo
+                    </button>
+                  )}
+                </div>
+              </div>
 
               <div className="grid grid-2" style={{ gap: 14 }}>
                 <Field label="Nom complet de l’enfant" hint="Tel qu’il figurera sur le bulletin.">
@@ -463,6 +705,72 @@ export function SchoolProfile() {
                 </Field>
               </div>
 
+              {/* Pièces jointes : bulletins, acte de naissance, dossier complet… */}
+              <div className="pub-docs">
+                <div className="pub-docs-head">
+                  <strong><Paperclip size={15} /> Documents de l’enfant</strong>
+                  <span className="tiny muted">PDF ou photo · 1 Mo par document · {MAX_DOCS} documents maximum</span>
+                </div>
+                <p className="tiny muted" style={{ margin: 0 }}>
+                  Joignez les bulletins des années précédentes, l’acte de naissance, le certificat de
+                  scolarité : l’établissement prépare le dossier avant votre passage.
+                </p>
+
+                {docs.length > 0 && (
+                  <ul className="pub-docs-list">
+                    {docs.map((doc) => (
+                      <li key={doc.key}>
+                        {doc.mime === 'application/pdf' ? <FileText size={16} /> : <ImageIcon size={16} />}
+                        <div className="grow">
+                          <div className="small"><strong>{doc.fileName}</strong> <span className="muted">· {humanSize(doc.size)}</span></div>
+                          <Select
+                            value={doc.kind}
+                            onChange={(event) => setDocs((current) => current.map((item) => (
+                              item.key === doc.key
+                                ? { ...item, kind: event.target.value, label: DOC_KINDS.find((k) => k.id === event.target.value)?.label ?? item.label }
+                                : item
+                            )))}
+                          >
+                            {DOC_KINDS.map((kind) => <option key={kind.id} value={kind.id}>{kind.label}</option>)}
+                          </Select>
+                        </div>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label="Retirer ce document"
+                          onClick={() => setDocs((current) => current.filter((item) => item.key !== doc.key))}
+                        >
+                          <X size={15} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <label className="btn btn-secondary pub-docs-add">
+                  <input
+                    type="file"
+                    accept="application/pdf,image/jpeg,image/png,image/webp"
+                    multiple
+                    onChange={(event) => { void onDocsPicked(event.target.files); event.currentTarget.value = ''; }}
+                  />
+                  <Paperclip size={15} /> Ajouter un document
+                </label>
+                {uploadError && <p className="form-alert"><ShieldCheck size={14} /> <span>{uploadError}</span></p>}
+              </div>
+
+              {fee > 0 && (
+                <div className="pub-fee-note">
+                  <Wallet size={16} />
+                  <div>
+                    <strong>Frais de test : {fee.toLocaleString('fr-FR')} {school.currency}</strong>
+                    <p className="small muted" style={{ margin: '2px 0 0' }}>
+                      {school.testFeeNote ?? 'À régler après l’envoi de la demande : Mobile Money ou sur place.'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <Field label="Message à l’établissement (facultatif)">
                 <Textarea
                   rows={3}
@@ -475,8 +783,8 @@ export function SchoolProfile() {
               <label className="checkbox">
                 <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
                 <span>
-                  J’accepte que ces informations soient transmises à <strong>{school.name}</strong> pour
-                  l’examen de la demande d’inscription.
+                  J’accepte que ces informations, la photo et les documents soient transmis à
+                  <strong> {school.name}</strong> pour l’examen de la demande d’inscription.
                 </span>
               </label>
 
@@ -491,6 +799,201 @@ export function SchoolProfile() {
             </form>
           </>
         )}
+      </div>
+    </Shell>
+  );
+}
+
+/* --------------------------- Suivi du dossier ---------------------------- */
+
+const STEPS = [
+  { id: 'envoye', label: 'Demande envoyée' },
+  { id: 'examen', label: 'Examen par l’établissement' },
+  { id: 'test', label: 'Test / entretien' },
+  { id: 'decision', label: 'Décision' },
+];
+
+function stepIndex(dossier: Dossier) {
+  if (['acceptee', 'refusee', 'inscrite'].includes(dossier.status)) return 3;
+  if (dossier.testDate) return 2;
+  if (dossier.status === 'en_revue') return 1;
+  return 0;
+}
+
+export function AdmissionTracking() {
+  const { token = '' } = useParams();
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploaded, setUploaded] = useState<string | null>(null);
+
+  const { data, isLoading, refetch } = useQuery({
+    queryKey: ['public', 'dossier', token],
+    queryFn: () => get<{ dossier: Dossier }>(`/public/admissions/${token}`),
+    enabled: Boolean(token),
+    staleTime: 15_000,
+  });
+
+  const addDocs = useMutation({
+    mutationFn: (documents: { kind: string; label: string; fileName: string; data: string }[]) => (
+      post(`/public/admissions/${token}/documents`, { documents })
+    ),
+    onSuccess: () => { setUploaded('Document(s) ajouté(s) au dossier.'); setUploadError(null); void refetch(); },
+    onError: (err) => { setUploaded(null); setUploadError(err instanceof ApiError ? err.message : 'Envoi impossible.'); },
+  });
+
+  useEffect(() => {
+    document.title = 'Suivi de mon dossier · School Net Academy';
+  }, []);
+
+  async function onPick(fileList: FileList | null) {
+    if (!fileList?.length) return;
+    const accepted = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+    const documents: { kind: string; label: string; fileName: string; data: string }[] = [];
+    for (const file of Array.from(fileList)) {
+      if (!accepted.includes(file.type)) { setUploadError(`${file.name} : format non accepté (PDF, JPG, PNG ou WebP).`); continue; }
+      if (file.size > MAX_DOC_BYTES) { setUploadError(`${file.name} est trop lourd : 1 Mo maximum.`); continue; }
+      try {
+        const data = await readAsDataUrl(file);
+        documents.push({ kind: file.type === 'application/pdf' ? 'dossier' : 'autre', label: file.name.replace(/\.[^.]+$/, ''), fileName: file.name, data });
+      } catch { setUploadError(`${file.name} n’a pas pu être lu.`); }
+    }
+    if (documents.length) addDocs.mutate(documents);
+  }
+
+  const dossier = data?.dossier;
+
+  if (isLoading) {
+    return <Shell><div className="pub-body"><div className="pub-card skeleton" style={{ height: 200 }} /></div></Shell>;
+  }
+
+  if (!dossier) {
+    return (
+      <Shell>
+        <div className="pub-body">
+          <div className="pub-empty">
+            <ClipboardList size={22} />
+            <strong>Dossier introuvable</strong>
+            <p className="small muted">Vérifiez le lien reçu par e-mail après l’envoi de la demande.</p>
+            <Link to="/ecoles" className="btn btn-secondary"><ArrowLeft size={15} /> Revenir à l’annuaire</Link>
+          </div>
+        </div>
+      </Shell>
+    );
+  }
+
+  const current = stepIndex(dossier);
+  const statusLabel = dossier.status === 'acceptee' ? 'Dossier accepté'
+    : dossier.status === 'refusee' ? 'Dossier non retenu'
+      : dossier.status === 'inscrite' ? 'Inscription confirmée'
+        : dossier.status === 'en_revue' ? 'En cours d’examen'
+          : 'En attente de traitement';
+
+  return (
+    <Shell>
+      <div className="pub-body">
+        <div className="pub-dossier">
+          <div className="pub-dossier-head">
+            {dossier.photoThumb
+              ? <img src={dossier.photoThumb} alt="" className="pub-dossier-photo" />
+              : <span className="pub-dossier-photo placeholder"><Users size={20} /></span>}
+            <div className="grow">
+              <span className="pub-eyebrow"><ClipboardList size={13} /> Dossier {dossier.reference}</span>
+              <h1 style={{ fontSize: 24, margin: '6px 0 2px' }}>{dossier.studentName}</h1>
+              <p className="small muted" style={{ margin: 0 }}>
+                {dossier.level} · {dossier.school.name}
+                {dossier.school.city ? ` (${dossier.school.city})` : ''}
+              </p>
+            </div>
+            <span className="pub-status open">{statusLabel}</span>
+          </div>
+
+          <ol className="pub-steps">
+            {STEPS.map((step, index) => (
+              <li key={step.id} className={index <= current ? 'done' : ''}>
+                <span className="dot">{index <= current ? <Check size={12} /> : index + 1}</span>
+                {step.label}
+              </li>
+            ))}
+          </ol>
+
+          {(dossier.testDate || dossier.testPlace) && (
+            <div className="callout note" style={{ marginBottom: 14 }}>
+              <CalendarDays size={17} />
+              <div>
+                <strong>Convocation au test</strong>
+                <p className="small" style={{ margin: '2px 0 0' }}>
+                  {dossier.testDate}{dossier.testTime ? ` à ${dossier.testTime}` : ''}
+                  {dossier.testPlace ? ` — ${dossier.testPlace}` : ''}
+                  {dossier.testNote ? `. ${dossier.testNote}` : ''}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {dossier.status === 'refusee' && (
+            <div className="callout warning" style={{ marginBottom: 14 }}>
+              <ShieldCheck size={17} />
+              <div>
+                <strong>Décision de l’établissement</strong>
+                <p className="small" style={{ margin: '2px 0 0' }}>
+                  {dossier.decisionNote ?? 'Le dossier n’a pas été retenu cette fois-ci.'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          <FeePanel
+            token={token}
+            amount={Number(dossier.testFee ?? 0)}
+            currency={dossier.school.currency}
+            status={dossier.testFeeStatus}
+            note={dossier.school.testFeeNote}
+            onPaid={() => { void refetch(); }}
+          />
+
+          <div className="pub-docs" style={{ marginTop: 14 }}>
+            <div className="pub-docs-head">
+              <strong><Paperclip size={15} /> Pièces jointes</strong>
+              <span className="tiny muted">{dossier.documents.length} document(s)</span>
+            </div>
+            {dossier.documents.length ? (
+              <ul className="pub-docs-list">
+                {dossier.documents.map((doc) => (
+                  <li key={doc.id}>
+                    {doc.mime === 'application/pdf' ? <FileText size={16} /> : <ImageIcon size={16} />}
+                    <div className="grow">
+                      <div className="small"><strong>{doc.label}</strong></div>
+                      <div className="tiny muted">{doc.fileName} · {humanSize(doc.size)}</div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="small muted" style={{ margin: 0 }}>Aucune pièce jointe pour l’instant.</p>
+            )}
+            <label className="btn btn-secondary pub-docs-add">
+              <input
+                type="file"
+                accept="application/pdf,image/jpeg,image/png,image/webp"
+                multiple
+                onChange={(event) => { void onPick(event.target.files); event.currentTarget.value = ''; }}
+              />
+              <Paperclip size={15} /> {addDocs.isPending ? 'Envoi…' : 'Ajouter un document'}
+            </label>
+            {uploaded && <p className="small" style={{ color: 'var(--primary-700)', margin: 0 }}>{uploaded}</p>}
+            {uploadError && <p className="form-alert"><ShieldCheck size={14} /> <span>{uploadError}</span></p>}
+          </div>
+
+          <div className="pub-note" style={{ marginTop: 16 }}>
+            <ShieldCheck size={16} />
+            <div>
+              <strong>L’établissement reste décisionnaire.</strong>
+              <p className="small">
+                Ce lien est personnel : conservez-le pour suivre le dossier. Les informations et les
+                documents ne sont visibles que par {dossier.school.name}.
+              </p>
+            </div>
+          </div>
+        </div>
       </div>
     </Shell>
   );

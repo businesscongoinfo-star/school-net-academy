@@ -161,6 +161,40 @@ export interface Admission {
   submittedAt: string;
   decisionAt?: string | null;
   notes?: string | null;
+  decisionNote?: string | null;
+  photoThumb?: string | null;
+  publicToken?: string | null;
+  documentCount?: number;
+  testFee?: number;
+  testFeeStatus?: 'non_requis' | 'a_payer' | 'en_attente' | 'paye' | 'exonere';
+  testDate?: string | null;
+  testTime?: string | null;
+  testPlace?: string | null;
+  testNote?: string | null;
+}
+
+/** Pièce jointe d'un dossier d'inscription. */
+export interface AdmissionDocument {
+  id: string;
+  kind: string;
+  label: string;
+  fileName: string;
+  mime: string;
+  size: number;
+  createdAt: string;
+}
+
+/** Paiement des frais de test d'un dossier. */
+export interface AdmissionPayment {
+  reference: string;
+  amount: number;
+  currency: string;
+  method: string;
+  provider?: string | null;
+  phone?: string | null;
+  status: string;
+  createdAt: string;
+  confirmedAt?: string | null;
 }
 
 /** Leçon ou chapitre du programme détaillé d'un cours. */

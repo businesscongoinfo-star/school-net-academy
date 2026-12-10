@@ -41,6 +41,7 @@ const Privacy = lazy(() => import('./pages/Legal').then((module) => ({ default: 
 const VerifyCard = lazy(() => import('./pages/VerifyCard').then((module) => ({ default: module.VerifyCard })));
 const Directory = lazy(() => import('./pages/Directory').then((module) => ({ default: module.Directory })));
 const SchoolProfile = lazy(() => import('./pages/Directory').then((module) => ({ default: module.SchoolProfile })));
+const AdmissionTracking = lazy(() => import('./pages/Directory').then((module) => ({ default: module.AdmissionTracking })));
 
 function Splash() {
   return (
@@ -94,7 +95,8 @@ function RouteTitle() {
   useEffect(() => {
     const label = TITLES[pathname]
       ?? (pathname.startsWith('/verifier/') ? 'Vérification de carte' : null)
-      ?? (/^\/ecoles\/[^/]+$/.test(pathname) ? 'Fiche établissement' : null);
+      ?? (/^\/ecoles\/[^/]+$/.test(pathname) ? 'Fiche établissement' : null)
+      ?? (/^\/dossier\/[^/]+$/.test(pathname) ? 'Suivi de mon dossier' : null);
     document.title = label ? (pathname === '/' ? label : `${label} · School Net Academy`) : 'Page introuvable · School Net Academy';
   }, [pathname]);
   return null;
@@ -149,6 +151,7 @@ export function App() {
       <Route path="/confidentialite" element={page(<Privacy />)} />
       <Route path="/ecoles" element={page(<Directory />)} />
       <Route path="/ecoles/:id" element={page(<SchoolProfile />)} />
+      <Route path="/dossier/:token" element={page(<AdmissionTracking />)} />
       <Route path="/verifier/:code" element={page(<VerifyCard />)} />
       {/* La super administration a sa propre coquille : pas de double menu. */}
       <Route

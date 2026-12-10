@@ -19,6 +19,7 @@ type SchoolProfile = {
   id: string; name: string; kind: string; city: string | null; country: string;
   email: string | null; phone: string | null; presentation: string | null;
   publicListing: boolean; admissionsOpen: boolean;
+  testFee: number; testFeeNote: string | null;
 };
 
 export function Settings() {
@@ -292,6 +293,8 @@ function SchoolProfileCard() {
       presentation: payload.presentation || null,
       publicListing: payload.publicListing,
       admissionsOpen: payload.admissionsOpen,
+      testFee: Number(payload.testFee ?? 0),
+      testFeeNote: payload.testFeeNote || null,
     }),
     onSuccess: ({ school }) => {
       setForm(school);
@@ -373,6 +376,35 @@ function SchoolProfileCard() {
               Chaque demande arrive dans Inscriptions, où vous l’acceptez ou la refusez.
             </span>
           </label>
+        </div>
+
+        <div className="divider" />
+
+        <div>
+          <h3 style={{ fontSize: 14.5, marginBottom: 4 }}>Frais de test d’admission</h3>
+          <p className="small muted" style={{ marginBottom: 12 }}>
+            Si votre établissement organise un test ou un entretien payant, indiquez le montant : la
+            famille le voit sur la fiche et peut le régler par Mobile Money ou sur place. Laissez 0 si
+            aucun frais n’est demandé.
+          </p>
+          <div className="form-grid">
+            <Field label="Montant (FCFA)" hint="0 = aucun frais de test.">
+              <Input
+                type="number"
+                min={0}
+                step={500}
+                value={form.testFee ?? 0}
+                onChange={(event) => setForm({ ...form, testFee: Number(event.target.value || 0) })}
+              />
+            </Field>
+            <Field label="Précision affichée aux familles">
+              <Input
+                value={form.testFeeNote ?? ''}
+                onChange={(event) => setForm({ ...form, testFeeNote: event.target.value })}
+                placeholder="Ex. Test de niveau le samedi matin, à régler avant l’entretien."
+              />
+            </Field>
+          </div>
         </div>
 
         <div className="callout">
