@@ -71,6 +71,7 @@ const pages = {
   Cards: '/src/pages/Cards.tsx',
   NotFound: '/src/pages/NotFound.tsx',
   Signup: '/src/pages/Signup.tsx',
+  Directory: '/src/pages/Directory.tsx',
   Billing: '/src/pages/Billing.tsx',
   Platform: '/src/pages/Platform.tsx',
   ForgotPassword: '/src/pages/Password.tsx',
@@ -168,6 +169,25 @@ const seed = [
   [['finance', 'cashbook', new Date().toISOString().slice(0, 10)], financeCashbook],
   [['finance', 'dunning'], financeDunning],
   [['finance', 'momo'], financeMomo],
+  [['public', 'schools'], {
+    items: [
+      {
+        id: 'tnt_demo', name: 'School Net Academy', kind: 'mixte', kindLabel: 'Groupe scolaire',
+        city: 'Brazzaville', country: 'Congo', countryCode: 'CG', currency: 'XAF',
+        presentation: 'École primaire et collège, cantine et transport scolaire.',
+        admissionsOpen: true, counts: { students: 238, classes: 9, teachers: 12 },
+      },
+      {
+        id: 'tnt_univ', name: 'Institut Supérieur de Brazzaville', kind: 'universite', kindLabel: 'Université',
+        city: 'Brazzaville', country: 'Congo', countryCode: 'CG', currency: 'XAF',
+        presentation: null, admissionsOpen: false, counts: { students: 0, classes: 0, teachers: 0 },
+      },
+    ],
+    total: 2,
+    countries: ['Congo'],
+    kinds: [{ id: 'ecole', label: 'École' }, { id: 'universite', label: 'Université' }, { id: 'mixte', label: 'Groupe scolaire' }],
+    open: 1,
+  }],
 ];
 for (const [key, data] of seed) queryClient.setQueryData(key, data);
 
@@ -196,6 +216,7 @@ const routes = {
   Login: '/connexion',
   Landing: '/',
   Signup: '/inscription',
+  Directory: '/ecoles',
   Billing: '/app/abonnement',
   Platform: '/plateforme',
   ForgotPassword: '/mot-de-passe-oublie',
@@ -232,6 +253,7 @@ const EXPECTATIONS = {
   Login: ['Se connecter'],
   Landing: ['School Net', 'Tarifs', 'Newsletter'],
   Signup: ['Créer mon établissement', 'Pays'],
+  Directory: ['Inscription en ligne', 'Institut Supérieur', 'Inscriptions ouvertes'],
   Billing: ['Abonnement', 'Mobile Money', 'Mes reçus'],
   Platform: ['Super administration', 'Établissements'],
   ForgotPassword: ['Mot de passe oublié'],

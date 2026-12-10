@@ -160,6 +160,10 @@ export function tenantPublic(tenant) {
     seats: tenant.seats,
     trialEndsAt: tenant.trial_ends_at,
     paidUntil: tenant.paid_until ?? null,
+    city: tenant.city ?? null,
+    presentation: tenant.presentation ?? null,
+    publicListing: Number(tenant.public_listing ?? 1) === 1,
+    admissionsOpen: Number(tenant.admissions_open ?? 1) === 1,
     createdAt: tenant.created_at,
     access,
   };

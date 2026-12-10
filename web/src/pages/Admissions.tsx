@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
   Plus, Pencil, Trash2, ClipboardList, CheckCircle2, XCircle, ArrowRightLeft, SearchX,
   Phone, Mail, School, Clock, AlertTriangle, UserPlus, Eye,
+  Globe2,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import type { Admission, Meta } from '../lib/types';
@@ -61,6 +62,12 @@ export function Admissions() {
     items.forEach((item) => { result[item.status] = (result[item.status] ?? 0) + 1; });
     return result;
   }, [items]);
+
+  /** Demandes déposées depuis l'annuaire public et pas encore décidées. */
+  const onlinePending = useMemo(
+    () => items.filter((item) => item.source === 'Annuaire public' && ['en_attente', 'en_revue'].includes(item.status)).length,
+    [items],
+  );
 
   const filtered = useMemo(() => tab === 'tous' ? items : items.filter((item) => item.status === tab), [items, tab]);
   const visible = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -196,6 +203,24 @@ export function Admissions() {
         actions={<Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle demande</Button>}
       />
 
+      {onlinePending > 0 && (
+        <div className="callout note" style={{ marginBottom: 16 }}>
+          <Globe2 size={17} />
+          <div className="grow">
+            <strong>
+              {onlinePending} demande{onlinePending > 1 ? 's' : ''} d’inscription reçue{onlinePending > 1 ? 's' : ''} depuis l’annuaire public
+            </strong>
+            <p className="small">
+              Des familles ont trouvé votre établissement en ligne et attendent votre décision.
+              Accepter ou refuser envoie automatiquement la réponse par e-mail et SMS au parent.
+            </p>
+          </div>
+          <Button size="sm" variant="secondary" icon={Eye} onClick={() => setTab('en_attente')}>
+            Examiner
+          </Button>
+        </div>
+      )}
+
       <div className="grid grid-4">
         <StatCard label="Demandes reçues" value={counts.tous ?? 0} icon={ClipboardList} loading={isLoading} foot={<span>Toutes périodes</span>} />
         <StatCard label="En cours d'examen" value={(counts.en_attente ?? 0) + (counts.en_revue ?? 0)} icon={Clock} tone="amber" loading={isLoading} foot={<span>À traiter par le secrétariat</span>} />
@@ -254,7 +279,12 @@ export function Admissions() {
                           <Avatar name={admission.studentName} color={colorFor(admission.id)} />
                           <div>
                             <div className="cell-main">{admission.studentName}</div>
-                            <div className="cell-sub">{admission.reference} · {admission.source}</div>
+                            <div className="cell-sub">
+                              {admission.reference} · {admission.source}
+                              {admission.source === 'Annuaire public' && (
+                                <span className="pub-inline"><Globe2 size={10} /> en ligne</span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </td>

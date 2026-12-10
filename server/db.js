@@ -767,6 +767,11 @@ export function migrate() {
   ensureColumn('tenants', 'owner_id', 'TEXT');
   // Fin de la période payée (abonnement manuel ou encaissé en ligne)
   ensureColumn('tenants', 'paid_until', 'TEXT');
+  // Annuaire public : la fiche de l'établissement, visible par les familles.
+  ensureColumn('tenants', 'city', 'TEXT');
+  ensureColumn('tenants', 'presentation', 'TEXT');
+  ensureColumn('tenants', 'public_listing', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('tenants', 'admissions_open', 'INTEGER NOT NULL DEFAULT 1');
   // Journal d'e-mails : le contenu est conservé pour pouvoir relancer un envoi.
   ensureColumn('email_outbox', 'html', 'TEXT');
   ensureColumn('email_outbox', 'text_body', 'TEXT');

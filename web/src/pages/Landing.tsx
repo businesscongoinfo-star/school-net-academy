@@ -3,7 +3,7 @@ import {
   ArrowRight, BarChart3, BookOpen, CalendarCheck, ClipboardList,
   GraduationCap, Megaphone, ShieldCheck, Users, Wallet, Award, ArrowUpRight, Check, CalendarDays,
   Bell, CreditCard, Globe2, MessageSquare, Nfc, QrCode, ScanLine, Sparkles, Building2,
-  UserCog, Smartphone, Send, Star, Rocket, PlayCircle, Receipt, Landmark,
+  UserCog, Smartphone, Send, Star, Rocket, PlayCircle, Receipt, Landmark, School, Search,
 } from 'lucide-react';
 import { Logo } from '../components/logo';
 import { NewsletterForm } from '../components/newsletter-form';
@@ -14,6 +14,7 @@ import { mergeContent, useSiteContent } from '../lib/content';
 
 const NAV = [
   { label: 'Accueil', href: '#accueil' },
+  { label: 'Écoles & universités', href: '/ecoles' },
   { label: 'Fonctionnalités', href: '#fonctionnalites' },
   { label: 'Modules', href: '#modules' },
   { label: 'Paiements', href: '#paiements' },
@@ -95,7 +96,9 @@ export function Landing() {
         </Link>
         <nav className="lp-links">
           {NAV.map((item) => (
-            <a key={item.label} href={item.href}>{item.label}</a>
+            item.href.startsWith('/')
+              ? <Link key={item.label} to={item.href}>{item.label}</Link>
+              : <a key={item.label} href={item.href}>{item.label}</a>
           ))}
         </nav>
         <div className="actions">
@@ -135,6 +138,10 @@ export function Landing() {
               </Link>
               <a href="#tarifs" className="btn btn-lg">{content.hero.ctaSecondary}</a>
             </div>
+            <p className="lp-hero-link">
+              Vous cherchez une école pour votre enfant ?{' '}
+              <Link to="/ecoles">Parcourir les établissements <ArrowRight size={13} /></Link>
+            </p>
             <div className="lp-hero-note">
               {content.hero.notes.map((note) => (
                 <span key={note} className="row gap-6"><Check size={13} /> {note}</span>
@@ -503,6 +510,66 @@ export function Landing() {
                 <Check size={14} />
               </div>
             ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Les familles trouvent ici l'école de leur enfant */}
+      <section className="lp-section lp-familles" id="etablissements">
+        <div className="lp-section-inner lp-split">
+          <div>
+            <div className="lp-eyebrow-sm">Pour les familles</div>
+            <h2 style={{ fontSize: 32, letterSpacing: '-0.03em', marginTop: 10, lineHeight: 1.15 }}>
+              Trouvez l’école ou l’université de votre enfant, sans vous déplacer.
+            </h2>
+            <p style={{ color: 'var(--ink-500)', marginTop: 14, lineHeight: 1.65 }}>
+              L’annuaire recense les établissements équipés de School Net Academy. Choisissez-en un,
+              déposez la demande d’inscription en ligne : l’établissement l’examine et vous répond.
+            </p>
+            <ul style={{ listStyle: 'none', padding: 0, margin: '20px 0 0', display: 'flex', flexDirection: 'column', gap: 11 }}>
+              {[
+                'Recherche par nom, ville ou pays',
+                'Fiche de l’établissement : niveaux, effectifs, contacts',
+                'Demande d’inscription envoyée avec une référence',
+                'Décision de l’école reçue par e-mail et SMS',
+              ].map((item) => (
+                <li key={item} className="row gap-10" style={{ fontSize: 13.5 }}>
+                  <span style={{ width: 20, height: 20, borderRadius: '50%', background: 'var(--primary-soft)', color: 'var(--primary)', display: 'grid', placeItems: 'center', flex: 'none' }}>
+                    <Check size={12} />
+                  </span>
+                  {item}
+                </li>
+              ))}
+            </ul>
+            <div className="cta" style={{ marginTop: 22 }}>
+              <Link to="/ecoles" className="btn btn-primary">Voir les établissements <ArrowRight size={16} /></Link>
+            </div>
+          </div>
+
+          <div className="lp-family-card">
+            <div className="lp-family-head">
+              <Search size={15} />
+              <span>Nom de l’établissement, ville, pays…</span>
+            </div>
+            {[
+              { name: 'Groupe scolaire Les Palmiers', meta: 'École · Abidjan, Côte d’Ivoire', open: true },
+              { name: 'Institut Supérieur de Brazzaville', meta: 'Université · Brazzaville, Congo', open: true },
+              { name: 'Complexe scolaire La Grâce', meta: 'École · Kinshasa, RDC', open: false },
+            ].map((school) => (
+              <div key={school.name} className="lp-family-row">
+                <span className="lp-family-ic"><School size={15} /></span>
+                <div className="grow">
+                  <strong>{school.name}</strong>
+                  <span>{school.meta}</span>
+                </div>
+                <span className={school.open ? 'pub-status open' : 'pub-status closed'}>
+                  {school.open ? 'Ouvert' : 'Fermé'}
+                </span>
+              </div>
+            ))}
+            <p className="tiny muted" style={{ marginTop: 10 }}>
+              Exemple d’annuaire — les établissements réels sont dans la page publique.
+            </p>
           </div>
         </div>
       </section>

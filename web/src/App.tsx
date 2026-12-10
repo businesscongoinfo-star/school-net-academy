@@ -39,6 +39,8 @@ const Unsubscribe = lazy(() => import('./pages/Legal').then((module) => ({ defau
 const Terms = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Terms })));
 const Privacy = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Privacy })));
 const VerifyCard = lazy(() => import('./pages/VerifyCard').then((module) => ({ default: module.VerifyCard })));
+const Directory = lazy(() => import('./pages/Directory').then((module) => ({ default: module.Directory })));
+const SchoolProfile = lazy(() => import('./pages/Directory').then((module) => ({ default: module.SchoolProfile })));
 
 function Splash() {
   return (
@@ -77,6 +79,7 @@ const TITLES: Record<string, string> = {
   '/app/parametres': 'Paramètres',
   '/app/abonnement': 'Abonnement',
   '/inscription': 'Créer mon établissement',
+  '/ecoles': 'Écoles & universités',
   '/mot-de-passe-oublie': 'Mot de passe oublié',
   '/reinitialiser': 'Nouveau mot de passe',
   '/desabonnement': 'Désabonnement',
@@ -142,6 +145,8 @@ export function App() {
       <Route path="/desabonnement" element={page(<Unsubscribe />)} />
       <Route path="/conditions" element={page(<Terms />)} />
       <Route path="/confidentialite" element={page(<Privacy />)} />
+      <Route path="/ecoles" element={page(<Directory />)} />
+      <Route path="/ecoles/:id" element={page(<SchoolProfile />)} />
       <Route path="/verifier/:code" element={page(<VerifyCard />)} />
       {/* La super administration a sa propre coquille : pas de double menu. */}
       <Route

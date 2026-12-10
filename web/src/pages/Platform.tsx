@@ -700,7 +700,10 @@ function OverviewTab({
 /* -------------------- Fiche établissement (tiroir latéral) --------------- */
 
 type TenantDetailPayload = {
-  tenant: PlatformTenant & { paidUntil?: string | null; notes?: string | null };
+  tenant: PlatformTenant & {
+    paidUntil?: string | null; notes?: string | null; city?: string | null;
+    publicListing?: boolean; admissionsOpen?: boolean;
+  };
   owner: { id: string; name: string; email: string; phone?: string | null; title?: string | null; lastLoginAt?: string | null } | null;
   users: { id: string; name: string; email: string; role: string }[];
   counts: { students: number; classes: number; teachers: number };
@@ -731,7 +734,7 @@ function TenantDrawer({
   const [temporary, setTemporary] = useState<{ email: string; password: string } | null>(null);
   const [confirm, setConfirm] = useState<'suspend' | 'reset' | null>(null);
   const [manual, setManual] = useState({ plan: 'pro', months: '1', method: 'especes', amount: '', note: '' });
-  const [form, setForm] = useState({ name: '', email: '', phone: '' });
+  const [form, setForm] = useState({ name: '', email: '', phone: '', city: '' });
 
   const detail = useQuery({
     queryKey: ['platform', 'tenant', tenantId],
@@ -791,7 +794,7 @@ function TenantDrawer({
 
   const openEdit = () => {
     if (!tenant) return;
-    setForm({ name: tenant.name, email: tenant.email ?? '', phone: tenant.phone ?? '' });
+    setForm({ name: tenant.name, email: tenant.email ?? '', phone: tenant.phone ?? '', city: tenant.city ?? '' });
     setEditOpen(true);
   };
 
@@ -1043,7 +1046,15 @@ function TenantDrawer({
               variant="primary"
               icon={Save}
               loading={saveTenant.isPending}
-              onClick={() => { saveTenant.mutate({ name: form.name, email: form.email || null, phone: form.phone || null }); setEditOpen(false); }}
+              onClick={() => {
+                saveTenant.mutate({
+                  name: form.name,
+                  email: form.email || null,
+                  phone: form.phone || null,
+                  city: form.city || null,
+                });
+                setEditOpen(false);
+              }}
             >
               Enregistrer
             </Button>
@@ -1061,6 +1072,28 @@ function TenantDrawer({
             <Field label="Téléphone">
               <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
             </Field>
+            <Field label="Ville" hint="Affichée dans l’annuaire public.">
+              <Input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Ex. Brazzaville" />
+            </Field>
+          </div>
+
+          <div className="stack gap-10" style={{ marginTop: 14 }}>
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={Boolean(tenant?.publicListing)}
+                onChange={(event) => saveTenant.mutate({ publicListing: event.target.checked })}
+              />
+              <span><strong>Visible dans l’annuaire public</strong> — les familles peuvent trouver l’établissement.</span>
+            </label>
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={Boolean(tenant?.admissionsOpen)}
+                onChange={(event) => saveTenant.mutate({ admissionsOpen: event.target.checked })}
+              />
+              <span><strong>Demandes d’inscription en ligne ouvertes</strong> — sinon le formulaire est fermé.</span>
+            </label>
           </div>
         </div>
       </Modal>
