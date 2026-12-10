@@ -3339,3 +3339,7 @@ kbd {
   width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; flex: none;
   background: var(--primary-soft); color: var(--primary-700);
 }
+
+.pub-stats-empty {
+  margin: 0; font-size: var(--fs-xs); color: var(--ink-400); font-style: italic;
+}
