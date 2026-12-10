@@ -2168,6 +2168,80 @@ async function main() {
     return 'élève de test retiré';
   });
 
+  // ─── Annuaire public et demandes d'inscription ───────────────────────────
+  const visitor = new Client('visiteur');
+  let publicReference = null;
+  let publicSchoolId = null;
+
+  await check('Annuaire public', 'Liste des établissements accessible sans session', async () => {
+    const data = await visitor.ok('GET', '/api/public/schools');
+    expect(Array.isArray(data.items), 'items absent');
+    expect(data.items.length >= 1, 'annuaire vide');
+    expect(data.items.every((item) => typeof item.name === 'string'), 'nom manquant');
+    expect(!('email' in (data.items[0].counts ?? {})), 'données internes exposées');
+    return `${data.items.length} établissements · ${data.open} ouvert(s)`;
+  });
+
+  await check('Annuaire public', 'Fiche publique (niveaux et contacts)', async () => {
+    const profile = await admin.ok('GET', '/api/school/profile');
+    publicSchoolId = profile.school.id;
+    const data = await visitor.ok('GET', `/api/public/schools/${publicSchoolId}`);
+    expect(data.school.name === profile.school.name, 'nom incohérent');
+    expect(Array.isArray(data.levels), 'niveaux absents');
+    expect(data.school.counts.students >= 0, 'effectif absent');
+    return `${data.school.name} · ${data.levels.length} niveau(x)`;
+  });
+
+  await check('Annuaire public', 'Demande d’inscription déposée par une famille', async () => {
+    const created = await visitor.ok('POST', `/api/public/schools/${publicSchoolId}/admissions`, {
+      studentName: 'Amina Test Public',
+      birthDate: '2015-03-04',
+      gender: 'F',
+      level: '6ème',
+      guardianName: 'Sylvie Test',
+      guardianPhone: '+242060000009',
+      guardianEmail: 'famille.public@example.com',
+      notes: 'Demande déposée depuis l’annuaire.',
+      consent: true,
+    }, 201);
+    expect(created.reference, 'référence absente');
+    publicReference = created.reference;
+
+    const list = await admin.ok('GET', `/api/admissions?search=${encodeURIComponent(created.reference)}`);
+    const dossier = list.items.find((item) => item.reference === created.reference);
+    expect(dossier, 'dossier invisible pour l’établissement');
+    expect(dossier.source === 'Annuaire public', `source: ${dossier.source}`);
+    expect(dossier.status === 'en_attente', `statut: ${dossier.status}`);
+    return `${created.reference} · visible en direction`;
+  });
+
+  await check('Annuaire public', 'Demande refusée sans consentement', async () => {
+    const res = await visitor.post(`/api/public/schools/${publicSchoolId}/admissions`, {
+      studentName: 'Sans Accord Test', level: '6ème', guardianName: 'Papa Test',
+      guardianEmail: 'sans.accord@example.com', consent: false,
+    });
+    expect(res.status === 400, `statut ${res.status}`);
+    return 'contrôle du consentement actif';
+  });
+
+  await check('Annuaire public', 'Établissement masqué à la demande de la direction', async () => {
+    await admin.ok('PATCH', '/api/school/profile', { publicListing: false });
+    const hidden = await visitor.ok('GET', '/api/public/schools');
+    const visible = hidden.items.some((item) => item.id === publicSchoolId);
+    await admin.ok('PATCH', '/api/school/profile', { publicListing: true });
+    expect(!visible, 'école toujours visible malgré le masquage');
+    return 'masquage puis réactivation';
+  });
+
+  await check('Annuaire public', 'Ménage des données de test', async () => {
+    if (publicReference) {
+      const list = await admin.ok('GET', `/api/admissions?search=${encodeURIComponent(publicReference)}`);
+      const dossier = list.items.find((item) => item.reference === publicReference);
+      if (dossier) await admin.del(`/api/admissions/${dossier.id}`);
+    }
+    return 'dossier de test retiré';
+  });
+
   // ─── Restitution ─────────────────────────────────────────────────────────
   console.log('');
   for (const [group, items] of groups) {

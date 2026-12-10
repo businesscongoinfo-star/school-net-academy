@@ -1,17 +1,25 @@
-import { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import {
   UserRound, ShieldCheck, Info, Save, KeyRound, Mail, Phone, BadgeCheck, GraduationCap, Database,
+  School, ExternalLink, MapPin,
 } from 'lucide-react';
-import { patch, post, ApiError } from '../lib/api';
+import { patch, post, get, ApiError } from '../lib/api';
 import type { User } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { ROLE_LABEL } from '../lib/labels';
-import { Avatar, Badge, Button, Card, Field, Input, PageHeader, Tabs } from '../components/ui';
+import { Avatar, Badge, Button, Card, Field, Input, PageHeader, Tabs, Textarea } from '../components/ui';
 import { SecurityPanel } from '../components/SecurityPanel';
 import { useToast } from '../components/toast';
 
-type Section = 'profil' | 'securite' | 'apropos';
+type Section = 'profil' | 'etablissement' | 'securite' | 'apropos';
+
+type SchoolProfile = {
+  id: string; name: string; kind: string; city: string | null; country: string;
+  email: string | null; phone: string | null; presentation: string | null;
+  publicListing: boolean; admissionsOpen: boolean;
+};
 
 export function Settings() {
   const { user, setUser } = useAuth();
@@ -70,6 +78,11 @@ export function Settings() {
             <button className={section === 'profil' ? 'active' : ''} onClick={() => setSection('profil')}>
               <UserRound size={15} /> Mon profil
             </button>
+            {user.role === 'admin' && (
+              <button className={section === 'etablissement' ? 'active' : ''} onClick={() => setSection('etablissement')}>
+                <School size={15} /> Établissement
+              </button>
+            )}
             <button className={section === 'securite' ? 'active' : ''} onClick={() => setSection('securite')}>
               <ShieldCheck size={15} /> Sécurité
             </button>
@@ -135,6 +148,8 @@ export function Settings() {
             </div>
           </Card>
         )}
+
+        {section === 'etablissement' && <SchoolProfileCard />}
 
         {section === 'securite' && (
           <div className="stack gap-16">
@@ -247,5 +262,136 @@ export function Settings() {
         )}
       </div>
     </>
+  );
+}
+
+/* --------------------- Fiche publique de l'établissement ------------------ */
+
+/**
+ * La direction pilote ici ce que les familles voient dans l'annuaire :
+ * coordonnées, présentation, présence dans la liste et ouverture aux
+ * demandes d'inscription en ligne.
+ */
+function SchoolProfileCard() {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const { data, isLoading } = useQuery({
+    queryKey: ['school', 'profile'],
+    queryFn: () => get<{ school: SchoolProfile }>('/school/profile'),
+  });
+
+  const [form, setForm] = useState<SchoolProfile | null>(null);
+  useEffect(() => { if (data?.school) setForm(data.school); }, [data]);
+
+  const save = useMutation({
+    mutationFn: (payload: SchoolProfile) => patch<{ school: SchoolProfile }>('/school/profile', {
+      name: payload.name,
+      city: payload.city || null,
+      phone: payload.phone || null,
+      email: payload.email || null,
+      presentation: payload.presentation || null,
+      publicListing: payload.publicListing,
+      admissionsOpen: payload.admissionsOpen,
+    }),
+    onSuccess: ({ school }) => {
+      setForm(school);
+      queryClient.invalidateQueries({ queryKey: ['school', 'profile'] });
+      queryClient.invalidateQueries({ queryKey: ['public'] });
+      toast.success('Fiche mise à jour', 'L’annuaire public est à jour.');
+    },
+    onError: (error: ApiError) => toast.error('Enregistrement impossible', error.message),
+  });
+
+  if (isLoading || !form) {
+    return <Card className="card-pad"><div className="skeleton" style={{ height: 220, borderRadius: 12 }} /></Card>;
+  }
+
+  return (
+    <Card>
+      <div className="card-head">
+        <div>
+          <h3>Fiche publique de l’établissement</h3>
+          <p className="card-sub">
+            Ces informations apparaissent dans l’annuaire « Écoles &amp; universités » où les familles
+            déposent leurs demandes d’inscription.
+          </p>
+        </div>
+        <Link to={`/ecoles/${form.id}`} target="_blank" className="btn btn-secondary">
+          <ExternalLink size={14} /> Voir ma fiche
+        </Link>
+      </div>
+
+      <div className="card-body stack gap-16">
+        <div className="form-grid">
+          <Field label="Nom de l’établissement">
+            <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+          </Field>
+          <Field label="Ville" hint="Aide les familles à trouver l’établissement le plus proche.">
+            <Input
+              value={form.city ?? ''}
+              onChange={(event) => setForm({ ...form, city: event.target.value })}
+              placeholder="Ex. Brazzaville"
+            />
+          </Field>
+          <Field label="Téléphone public">
+            <Input value={form.phone ?? ''} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 06 000 00 00" />
+          </Field>
+          <Field label="E-mail public">
+            <Input type="email" value={form.email ?? ''} onChange={(event) => setForm({ ...form, email: event.target.value })} />
+          </Field>
+        </div>
+
+        <Field label="Présentation" hint="Quelques lignes sur l’établissement, ses niveaux et ses atouts.">
+          <Textarea
+            rows={3}
+            value={form.presentation ?? ''}
+            onChange={(event) => setForm({ ...form, presentation: event.target.value })}
+            placeholder="Ex. École primaire et collège, 480 élèves, classes à effectif réduit, cantine et transport scolaire."
+          />
+        </Field>
+
+        <div className="stack gap-10">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={form.publicListing}
+              onChange={(event) => setForm({ ...form, publicListing: event.target.checked })}
+            />
+            <span>
+              <strong>Apparaître dans l’annuaire public.</strong>{' '}
+              Les familles peuvent trouver l’établissement et voir sa fiche.
+            </span>
+          </label>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={form.admissionsOpen}
+              onChange={(event) => setForm({ ...form, admissionsOpen: event.target.checked })}
+            />
+            <span>
+              <strong>Recevoir les demandes d’inscription en ligne.</strong>{' '}
+              Chaque demande arrive dans Inscriptions, où vous l’acceptez ou la refusez.
+            </span>
+          </label>
+        </div>
+
+        <div className="callout">
+          <MapPin size={16} />
+          <div>
+            <strong>Ce que voient les familles</strong>
+            <p className="small">
+              Le nom, la ville, le pays, le type d’établissement, la présentation, les effectifs agrégés
+              et vos coordonnées publiques. Jamais les données des élèves, des notes ou des paiements.
+            </p>
+          </div>
+        </div>
+
+        <div className="row gap-8">
+          <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate(form)}>
+            Enregistrer la fiche
+          </Button>
+        </div>
+      </div>
+    </Card>
   );
 }

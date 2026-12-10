@@ -341,6 +341,10 @@ const tenantPatch = z.object({
   phone: z.string().max(40).nullable().optional(),
   /** Retire la date de fin de période payée (retour à un accès sans échéance). */
   clearPaidUntil: z.boolean().optional(),
+  /** Annuaire public : présence dans la liste et ouverture aux demandes. */
+  publicListing: z.boolean().optional(),
+  admissionsOpen: z.boolean().optional(),
+  city: z.string().max(80).nullable().optional(),
 });
 
 router.patch('/tenants/:id', requirePlatform('owner', 'manager', 'finance'), asyncHandler(async (req, res) => {
@@ -358,6 +362,9 @@ router.patch('/tenants/:id', requirePlatform('owner', 'manager', 'finance'), asy
   if (data.email !== undefined) { fields.push('email = ?'); params.push(data.email ? data.email.toLowerCase().trim() : null); }
   if (data.phone !== undefined) { fields.push('phone = ?'); params.push(data.phone ?? null); }
   if (data.clearPaidUntil) { fields.push('paid_until = NULL'); }
+  if (data.city !== undefined) { fields.push('city = ?'); params.push(data.city ?? null); }
+  if (data.publicListing !== undefined) { fields.push('public_listing = ?'); params.push(data.publicListing ? 1 : 0); }
+  if (data.admissionsOpen !== undefined) { fields.push('admissions_open = ?'); params.push(data.admissionsOpen ? 1 : 0); }
   if (data.trialDays) {
     fields.push('status = ?', 'trial_ends_at = ?');
     params.push('essai', addDays(data.trialDays));

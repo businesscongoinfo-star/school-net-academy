@@ -299,6 +299,12 @@ export function Login() {
             </Link>
           </div>
 
+          <p className="tiny muted" style={{ marginTop: 14, lineHeight: 1.6 }}>
+            Vous cherchez un établissement pour votre enfant ?{' '}
+            <Link className="link-inline" to="/ecoles">Voir les écoles et universités</Link> et déposez
+            une demande d’inscription en ligne.
+          </p>
+
           <p className="tiny muted" style={{ marginTop: 18, lineHeight: 1.6 }}>
             En vous connectant, vous acceptez les <Link className="link-inline" to="/conditions">conditions d'utilisation</Link> et la{' '}
             <Link className="link-inline" to="/confidentialite">politique de confidentialité</Link> de School Net Academy.

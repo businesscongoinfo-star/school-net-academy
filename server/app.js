@@ -46,6 +46,8 @@ import notificationRoutes from './routes/notifications.js';
 import newsletterRoutes from './routes/newsletter.js';
 import aiRoutes from './routes/ai.js';
 import { publicRouter as contentRoutes, adminRouter as contentAdminRoutes } from './routes/content.js';
+import publicDirectoryRoutes from './routes/public.js';
+import schoolProfileRoutes from './routes/school.js';
 import verifyRoutes from './routes/verify.js';
 import { tenantOf, accessState, ensureSuperAdmins, pruneDemoStaff } from './platform.js';
 
@@ -452,6 +454,10 @@ app.use('/api/platform', (req, res, next) => {
   if (user) req.user = user;
   next();
 }, platformRoutes);
+// Annuaire public : lecture libre (familles), demandes d'inscription.
+app.use('/api/public', publicDirectoryRoutes);
+// Fiche de l'établissement côté direction (annuaire public, coordonnées)
+app.use('/api/school', requireAuth, schoolGate, tenantGate, schoolProfileRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/newsletter', newsletterRoutes);
 app.use('/api/verify', verifyRoutes);
