@@ -768,6 +768,79 @@ CREATE INDEX IF NOT EXISTS idx_admission_docs_student ON admission_documents(stu
 CREATE INDEX IF NOT EXISTS idx_admission_payments ON admission_payments(admission_id, created_at);
 `;
 
+
+/** Notation : catalogue des matières (coefficients, crédits) et hébergement. */
+const GRADING_SCHEMA = `
+CREATE TABLE IF NOT EXISTS subjects (
+  id TEXT PRIMARY KEY,
+  school_id TEXT,
+  name TEXT NOT NULL,
+  code TEXT,
+  coefficient INTEGER NOT NULL DEFAULT 1,
+  credits INTEGER NOT NULL DEFAULT 0,
+  level TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_subjects_school ON subjects(school_id, name);
+`;
+
+/** Résidences universitaires, internats et chambres. */
+const RESIDENCE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS residences (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'residence',
+  gender TEXT NOT NULL DEFAULT 'mixte',
+  address TEXT,
+  city TEXT,
+  monthly_fee INTEGER NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'FCFA',
+  manager_name TEXT,
+  manager_phone TEXT,
+  note TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS residence_rooms (
+  id TEXT PRIMARY KEY,
+  residence_id TEXT NOT NULL REFERENCES residences(id) ON DELETE CASCADE,
+  school_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  floor TEXT,
+  capacity INTEGER NOT NULL DEFAULT 1,
+  monthly_fee INTEGER,
+  status TEXT NOT NULL DEFAULT 'libre',
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS residence_assignments (
+  id TEXT PRIMARY KEY,
+  residence_id TEXT NOT NULL REFERENCES residences(id) ON DELETE CASCADE,
+  room_id TEXT NOT NULL REFERENCES residence_rooms(id) ON DELETE CASCADE,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  school_id TEXT NOT NULL,
+  check_in TEXT NOT NULL,
+  check_out TEXT,
+  status TEXT NOT NULL DEFAULT 'actif',
+  monthly_fee INTEGER,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_residences_school ON residences(school_id, name);
+CREATE INDEX IF NOT EXISTS idx_rooms_residence ON residence_rooms(residence_id, name);
+CREATE INDEX IF NOT EXISTS idx_assignments_room ON residence_assignments(room_id, status);
+CREATE INDEX IF NOT EXISTS idx_assignments_student ON residence_assignments(student_id, status);
+`;
+
 function ensureColumn(table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
   if (!columns.includes(column)) {
@@ -825,6 +898,14 @@ export function migrate() {
   backfillSchools();
   // ── Modules transverses : audit, supervision, support, activation ─────────
   db.exec(MODULE_SCHEMA);
+  // ── Notation : catalogue des matières, types d'évaluation, hébergement ────
+  db.exec(GRADING_SCHEMA);
+  db.exec(RESIDENCE_SCHEMA);
+  ensureColumn('grades', 'kind', "TEXT NOT NULL DEFAULT 'devoir'");
+  ensureColumn('grades', 'subject_id', 'TEXT');
+  ensureColumn('grades', 'weight', 'INTEGER NOT NULL DEFAULT 1');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_grades_student_term ON grades(student_id, term);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_grades_school_term ON grades(school_id, term);');
   // ── Dossiers d'inscription en ligne : pièces jointes, frais, convocation ──
   db.exec(ADMISSION_SCHEMA);
   ensureColumn('admissions', 'photo_url', 'TEXT');
@@ -895,6 +976,8 @@ export function migrate() {
   } catch { /* colonne absente sur une base très ancienne */ }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_students_card ON students(card_code) WHERE card_code IS NOT NULL;');
   db.exec('CREATE INDEX IF NOT EXISTS idx_students_nfc ON students(nfc_tag) WHERE nfc_tag IS NOT NULL;');
+  // Dernière étape : catalogue de matières par défaut (idempotent).
+  try { seedSubjectCatalog(); } catch { /* base très ancienne sans tenants */ }
 }
 
 /**
@@ -909,6 +992,48 @@ export const SCHOOL_TABLES = [
   'schedules', 'books', 'loans', 'attendance',
 ];
 
+/**
+ * Catalogue de matières par défaut, avec coefficients officiels et crédits.
+ *
+ * Il est créé pour toute école qui n'en a pas encore : sans lui, chaque matière
+ * pèserait 1 dans la moyenne générale et le bulletin n'aurait pas de
+ * coefficients lisibles. Idempotent : `INSERT OR IGNORE` sur un identifiant
+ * déterministe.
+ */
+const DEFAULT_SUBJECTS = [
+  { name: 'Mathématiques', coefficient: 4, credits: 0 },
+  { name: 'Français', coefficient: 4, credits: 0 },
+  { name: 'Anglais', coefficient: 3, credits: 0 },
+  { name: 'Physique-Chimie', coefficient: 3, credits: 0 },
+  { name: 'SVT', coefficient: 2, credits: 0 },
+  { name: 'Histoire-Géographie', coefficient: 2, credits: 0 },
+  { name: 'Philosophie', coefficient: 2, credits: 0 },
+  { name: 'Informatique', coefficient: 2, credits: 0 },
+  { name: 'Éducation civique', coefficient: 1, credits: 0 },
+  { name: 'EPS', coefficient: 1, credits: 0 },
+];
+
+export function seedSubjectCatalog() {
+  const tenants = all('SELECT id, kind FROM tenants');
+  const ts = new Date().toISOString();
+  for (const tenant of tenants) {
+    const existing = get('SELECT COUNT(*) AS c FROM subjects WHERE school_id = ?', tenant.id);
+    if (Number(existing?.c ?? 0) > 0) continue;
+    const university = tenant.kind === 'universite';
+    for (const subject of DEFAULT_SUBJECTS) {
+      const slug = subject.name.toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      run(
+        `INSERT OR IGNORE INTO subjects (id, school_id, name, code, coefficient, credits, level, active, created_at, updated_at)
+         VALUES (?, ?, ?, NULL, ?, ?, NULL, 1, ?, ?)`,
+        `sub_${tenant.id}_${slug}`, tenant.id, subject.name, subject.coefficient,
+        university ? 6 : subject.credits, ts, ts,
+      );
+    }
+  }
+}
+
 /** Établissement de démonstration : reprend les données historiques (mono-école). */
 export const DEFAULT_SCHOOL_ID = 'tnt_demo';
 
@@ -917,7 +1042,7 @@ export const DEFAULT_SCHOOL_ID = 'tnt_demo';
  * rattache les lignes orphelines à l'école de démonstration. Opération idempotente,
  * rejouée à chaque démarrage : elle ne touche jamais une ligne déjà rattachée.
  */
-function backfillSchools() {
+export function backfillSchools() {
   for (const table of SCHOOL_TABLES) {
     if (table === 'students') continue; // la colonne est ajoutée plus haut
     ensureColumn(table, 'school_id', 'TEXT');

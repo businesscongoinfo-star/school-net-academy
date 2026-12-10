@@ -61,6 +61,7 @@ const pages = {
   Announcements: '/src/pages/Announcements.tsx',
   Support: '/src/pages/Support.tsx',
   Results: '/src/pages/Results.tsx',
+  Residences: '/src/pages/Residences.tsx',
   Settings: '/src/pages/Settings.tsx',
   Faculties: '/src/pages/Faculties.tsx',
   Programs: '/src/pages/Programs.tsx',
@@ -92,6 +93,8 @@ const payments = await realFetch('/api/payments');
 const courses = await realFetch('/api/courses');
 const announcements = await realFetch('/api/announcements');
 const results = await realFetch('/api/grades/results?term=' + encodeURIComponent(meta.currentTerm));
+const residences = await realFetch('/api/residences');
+const subjects = await realFetch('/api/subjects');
 const studentDetail = await realFetch('/api/students/' + students.items[0].id);
 const faculties = await realFetch('/api/faculties');
 const programs = await realFetch('/api/programs');
@@ -137,6 +140,8 @@ const seed = [
   [['courses', { search: '', statusFilter: '', levelFilter: '' }], courses],
   [['announcements', { search: '' }], announcements],
   [['results', { term: meta.currentTerm, classFilter: '' }], results],
+  [['residences'], residences],
+  [['subjects'], subjects],
   [['student', students.items[0].id], studentDetail],
   [['faculties'], faculties],
   [['faculty', faculties.items[0]?.id], { faculty: faculties.items[0], programs: programs.items }],
@@ -241,7 +246,8 @@ const EXPECTATIONS = {
   Courses: ['Cours'],
   Announcements: ['Annonces'],
   Support: ['Assistance', 'Ouvrir un ticket'],
-  Results: ['Résultats', 'Exporter', 'Bulletin'],
+  Results: ['Notes', 'bulletins', 'Exporter', 'Bulletin'],
+  Residences: ['Résidences', 'Nouvelle résidence'],
   Settings: ['Paramètres', 'Sécurité'],
   Faculties: ['Facultés'],
   Programs: ['Filières'],

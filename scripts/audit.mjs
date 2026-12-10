@@ -505,8 +505,179 @@ async function main() {
     return `${(json.items ?? json.rows ?? json).length} élèves évalués`;
   });
 
+  await check('Notes', 'Plusieurs évaluations par matière et moyenne pondérée', async () => {
+    const first = await admin.ok('POST', '/api/grades', {
+      studentId, subject: 'AuditPondere', term: 'Trimestre 1', score: 10, coefficient: 1, kind: 'devoir',
+    }, 201);
+    const second = await admin.ok('POST', '/api/grades', {
+      studentId, subject: 'AuditPondere', term: 'Trimestre 1', score: 16, coefficient: 3, kind: 'composition',
+    }, 201);
+    const results = await admin.ok('GET', '/api/grades/results?term=Trimestre%201');
+    const row = (results.items ?? []).find((item) => item.studentId === studentId);
+    const entry = row?.subjects?.AuditPondere;
+    expect(entry, 'matière absente des résultats');
+    expect(entry.count === 2, `évaluations ${entry.count}`);
+    expect(Math.abs(entry.score - 14.5) < 0.01, `moyenne pondérée ${entry.score} (attendu 14.5)`);
+    await admin.ok('DELETE', `/api/grades/${(first.grade ?? first).id}`);
+    await admin.ok('DELETE', `/api/grades/${(second.grade ?? second).id}`);
+    return `2 évaluations → ${entry.score}/20`;
+  });
+
+  await check('Notes', 'Validation : type d’évaluation inconnu → 400', async () => {
+    const res = await admin.post('/api/grades', {
+      studentId, subject: 'Audit', term: 'Trimestre 1', score: 12, kind: 'inconnu',
+    });
+    expect(res.status === 400, `statut ${res.status}`);
+  });
+
+  await check('Notes', 'GET /api/grades/report/:studentId (bulletin complet)', async () => {
+    const json = await admin.ok('GET', `/api/grades/report/${studentId}?term=Trimestre%201`);
+    expect(json.student?.id === studentId, 'élève inattendu');
+    expect(Array.isArray(json.lines), 'lignes de bulletin manquantes');
+    expect(json.general && 'average' in json.general, 'moyenne générale manquante');
+    expect(json.attendance && typeof json.attendance.absences === 'number', 'absences manquantes');
+    return `${json.lines.length} matière(s) · rang ${json.general.rank ?? '—'}/${json.general.classSize}`;
+  });
+
+  await check('Notes', 'Bulletin : parent limité à ses enfants', async () => {
+    if (!parent) throw new Error('compte parent indisponible');
+    const mine = await parent.ok('GET', '/api/students');
+    const child = (mine.items ?? [])[0];
+    if (!child) throw new Error('aucun enfant rattaché au parent de démonstration');
+    const json = await parent.ok('GET', `/api/grades/report/${child.id}?term=Trimestre%201`);
+    expect(json.student?.id === child.id, 'bulletin du mauvais élève');
+    const other = await admin.ok('GET', '/api/students?limit=200');
+    const stranger = (other.items ?? []).find((item) => item.id !== child.id);
+    if (stranger) {
+      const res = await parent.get(`/api/grades/report/${stranger.id}?term=Trimestre%201`);
+      expect(res.status === 404, `accès à un autre élève autorisé (${res.status})`);
+    }
+    return 'accès cloisonné';
+  });
+
   await check('Notes', 'DELETE /api/grades/:id', async () => {
     await admin.ok('DELETE', `/api/grades/${grade.id}`);
+  });
+
+  // ─── Matières & coefficients ─────────────────────────────────────────────
+  let subject = null;
+  await check('Matières', 'GET /api/subjects', async () => {
+    const json = await admin.ok('GET', '/api/subjects');
+    expect(Array.isArray(json.items), 'liste manquante');
+    return `${json.items.length} matière(s) au catalogue`;
+  });
+
+  await check('Matières', 'POST /api/subjects', async () => {
+    const json = await admin.ok('POST', '/api/subjects', {
+      name: 'Matière audit', coefficient: 3, credits: 6,
+    }, 201);
+    subject = json.subject ?? json;
+    expect(subject?.id, 'identifiant manquant');
+    expect(Number(subject.coefficient) === 3, 'coefficient non enregistré');
+  });
+
+  await check('Matières', 'PATCH /api/subjects/:id', async () => {
+    const json = await admin.ok('PATCH', `/api/subjects/${subject.id}`, { coefficient: 5, credits: 8 });
+    const item = json.subject ?? json;
+    expect(Number(item.coefficient) === 5 && Number(item.credits) === 8, 'modification non appliquée');
+  });
+
+  await check('Matières', 'Enseignant ne peut pas modifier le catalogue → 403', async () => {
+    if (!teacher) return 'enseignant indisponible';
+    const res = await teacher.post('/api/subjects', { name: 'Interdit', coefficient: 1 });
+    expect(res.status === 403, `statut ${res.status}`);
+    return 'refusé comme prévu';
+  });
+
+  await check('Matières', 'DELETE /api/subjects/:id', async () => {
+    await admin.ok('DELETE', `/api/subjects/${subject.id}`);
+  });
+
+  // ─── Résidences & internat ───────────────────────────────────────────────
+  let residence = null;
+  let room = null;
+  let assignment = null;
+  await check('Résidences', 'POST /api/residences', async () => {
+    const json = await admin.ok('POST', '/api/residences', {
+      name: 'Cité audit', kind: 'residence', gender: 'mixte', city: 'Brazzaville', monthlyFee: 25000,
+    }, 201);
+    residence = json.residence ?? json;
+    expect(residence?.id, 'identifiant manquant');
+  });
+
+  await check('Résidences', 'POST /api/residences/:id/rooms', async () => {
+    const json = await admin.ok('POST', `/api/residences/${residence.id}/rooms`, {
+      name: 'Chambre audit', floor: '1', capacity: 2, monthlyFee: 30000,
+    }, 201);
+    room = json.room ?? json;
+    expect(room?.id, 'chambre non créée');
+  });
+
+  // On choisit un élève réellement sans hébergement : un élève déjà logé
+  // (par un test précédent) ferait échouer l'affectation à juste titre.
+  let lodgerId = studentId;
+  const free = await admin.ok('GET', '/api/residences/students/unhoused');
+  const candidatesAll = free.items ?? [];
+  if (candidatesAll.length) lodgerId = (candidatesAll.find((item) => item.id === studentId) ?? candidatesAll[0]).id;
+
+  await check('Résidences', 'Affectation d’un étudiant', async () => {
+    const json = await admin.ok('POST', `/api/residences/${residence.id}/assignments`, {
+      studentId: lodgerId, roomId: room.id, checkIn: isoDate(-10),
+    }, 201);
+    assignment = json.assignment ?? json;
+    expect(assignment?.id, 'affectation manquante');
+    const detail = await admin.ok('GET', `/api/residences/${residence.id}`);
+    expect(detail.residence?.occupied === 1, `occupation ${detail.residence?.occupied}`);
+    expect(detail.rooms?.[0]?.occupants?.length === 1, 'occupant absent de la chambre');
+    return `${detail.residence.occupancyRate}% d’occupation`;
+  });
+
+  await check('Résidences', 'Double hébergement refusé → 400', async () => {
+    const res = await admin.post(`/api/residences/${residence.id}/assignments`, { studentId: lodgerId, roomId: room.id });
+    expect(res.status === 400, `statut ${res.status}`);
+  });
+
+  await check('Résidences', 'Capacité des chambres respectée → 400', async () => {
+    const small = await admin.ok('POST', `/api/residences/${residence.id}/rooms`, { name: 'Chambre 1 lit', capacity: 1 }, 201);
+    const smallRoom = small.room ?? small;
+    const others = await admin.ok('GET', '/api/residences/students/unhoused');
+    const candidates = (others.items ?? []).filter((item) => item.id !== lodgerId).slice(0, 2);
+    if (candidates.length < 2) return 'pas assez d’élèves libres';
+    await admin.ok('POST', `/api/residences/${residence.id}/assignments`, { studentId: candidates[0].id, roomId: smallRoom.id }, 201);
+    const overflow = await admin.post(`/api/residences/${residence.id}/assignments`, { studentId: candidates[1].id, roomId: smallRoom.id });
+    expect(overflow.status === 400, `statut ${overflow.status}`);
+    const detail = await admin.ok('GET', `/api/residences/${residence.id}`);
+    for (const entry of detail.rooms.flatMap((item) => item.occupants)) {
+      if (entry.studentId !== lodgerId) {
+        await admin.ok('POST', `/api/residences/assignments/${entry.id}/checkout`, {});
+      }
+    }
+    await admin.ok('DELETE', `/api/residences/rooms/${smallRoom.id}`);
+    return 'dépassement refusé';
+  });
+
+  await check('Résidences', 'GET /api/residences (statistiques)', async () => {
+    const json = await admin.ok('GET', '/api/residences');
+    expect(json.stats && typeof json.stats.beds === 'number', 'statistiques manquantes');
+    expect((json.items ?? []).some((item) => item.id === residence.id), 'résidence absente');
+    return `${json.stats.residences} résidence(s) · ${json.stats.occupied}/${json.stats.beds} lits`;
+  });
+
+  await check('Résidences', 'Enseignant ne peut pas affecter un lit → 403', async () => {
+    if (!teacher) return 'enseignant indisponible';
+    const res = await teacher.post(`/api/residences/${residence.id}/rooms`, { name: 'Interdit', capacity: 1 });
+    expect(res.status === 403, `statut ${res.status}`);
+    return 'refusé comme prévu';
+  });
+
+  await check('Résidences', 'Libération du lit', async () => {
+    await admin.ok('POST', `/api/residences/assignments/${assignment.id}/checkout`, {});
+    const detail = await admin.ok('GET', `/api/residences/${residence.id}`);
+    expect(detail.residence?.occupied === 0, 'lit encore occupé');
+  });
+
+  await check('Résidences', 'DELETE /api/residences/:id', async () => {
+    await admin.ok('DELETE', `/api/residences/${residence.id}`);
   });
 
   // ─── Cours ───────────────────────────────────────────────────────────────

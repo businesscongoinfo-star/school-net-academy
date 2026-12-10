@@ -67,6 +67,12 @@ export const MODULES = [
     plans: ['pro', 'universite'],
   },
   {
+    code: 'residences',
+    label: 'Résidences & internat',
+    description: 'Cités universitaires, chambres, lits, affectation des étudiants et tarifs mensuels.',
+    plans: ['essentiel', 'pro', 'universite'],
+  },
+  {
     code: 'cantine',
     label: 'Cantine & stocks',
     description: 'Inscription aux repas, menus, facturation mensuelle, stock et seuils d’alerte.',
