@@ -41,6 +41,12 @@ type DirectoryPayload = {
   open: number;
 };
 
+/** Une école toute neuve n’affiche pas « 0 élèves » : on reste discret. */
+function hasCounts(school: { counts: { students: number; classes: number; teachers: number } }) {
+  const { students, classes, teachers } = school.counts;
+  return students + classes + teachers > 0;
+}
+
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="pub">
@@ -174,13 +180,17 @@ export function Directory() {
                 </p>
                 <p className="pub-text">
                   {school.presentation
-                    ?? `Établissement ${school.kindLabel.toLowerCase()} accompagné par School Net Academy (${school.currency}).`}
+                    ?? `Établissement référencé sur School Net Academy${school.city ? ` — ${school.city}` : ''}.`}
                 </p>
-                <div className="pub-stats">
-                  <span><Users size={14} /> {formatNumber(school.counts.students)} élèves</span>
-                  <span><BookOpen size={14} /> {formatNumber(school.counts.classes)} classes</span>
-                  <span>{formatNumber(school.counts.teachers)} enseignants</span>
-                </div>
+                {hasCounts(school) ? (
+                  <div className="pub-stats">
+                    <span><Users size={14} /> {formatNumber(school.counts.students)} élèves</span>
+                    <span><BookOpen size={14} /> {formatNumber(school.counts.classes)} classes</span>
+                    <span>{formatNumber(school.counts.teachers)} enseignants</span>
+                  </div>
+                ) : (
+                  <p className="pub-stats-empty">Effectifs non encore publiés par l’établissement.</p>
+                )}
                 <div className="pub-card-actions">
                   <Link to={`/ecoles/${school.id}`} className={school.admissionsOpen ? 'btn btn-primary' : 'btn btn-secondary'}>
                     {school.admissionsOpen ? 'Inscrire mon enfant' : 'Voir la fiche'} <ArrowRight size={15} />
@@ -300,13 +310,15 @@ export function SchoolProfile() {
             <h1>{school.name}</h1>
             <p className="pub-place"><MapPin size={14} /> {[school.city, school.country].filter(Boolean).join(' · ')}</p>
             <p className="pub-text" style={{ marginTop: 10 }}>
-              {school.presentation ?? `Établissement ${school.kindLabel.toLowerCase()} utilisant School Net Academy pour la scolarité, les paiements et la communication avec les familles.`}
+              {school.presentation ?? `Établissement utilisant School Net Academy pour la scolarité, les paiements et la communication avec les familles${school.city ? ` (${school.city})` : ''}.`}
             </p>
-            <div className="pub-stats">
-              <span><Users size={14} /> {formatNumber(school.counts.students)} élèves</span>
-              <span><BookOpen size={14} /> {formatNumber(school.counts.classes)} classes</span>
-              <span>{formatNumber(school.counts.teachers)} enseignants</span>
-            </div>
+            {hasCounts(school) && (
+              <div className="pub-stats">
+                <span><Users size={14} /> {formatNumber(school.counts.students)} élèves</span>
+                <span><BookOpen size={14} /> {formatNumber(school.counts.classes)} classes</span>
+                <span>{formatNumber(school.counts.teachers)} enseignants</span>
+              </div>
+            )}
           </div>
           <aside className="pub-contact">
             <strong>Contacter l’établissement</strong>
