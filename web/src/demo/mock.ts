@@ -585,8 +585,61 @@ export async function demoRequest<T>(method: string, rawPath: string, body?: unk
           const term = query.get('term') || data.meta.currentTerm;
           return (views.results[term] ?? views.results[data.meta.currentTerm]) as T;
         }
+        // Bulletin d'un élève : reconstitué depuis les résultats de la période
+        // (instantané de démonstration, aucune moyenne côté serveur).
+        if (id === 'report' && extra) {
+          const term = query.get('term') || data.meta.currentTerm;
+          const view = (views.results[term] ?? views.results[data.meta.currentTerm]) as Json;
+          const items = (view.items ?? []) as Json[];
+          const item = items.find((entry) => entry.studentId === extra) ?? items[0];
+          if (!item) fail(404, 'Élève introuvable.');
+          const subjectEntries = Object.entries((item.subjects ?? {}) as Record<string, Json>);
+          const lines = subjectEntries.map(([subject, grade]) => ({
+            subject, coefficient: grade.coefficient ?? 1, credits: 0, average: grade.score,
+            points: grade.score * (grade.coefficient ?? 1), comment: grade.comment ?? null,
+            classAverage: null, best: null, worst: null, rank: null, classSize: 0,
+            evaluations: [{ id: grade.id, score: grade.score, coefficient: grade.coefficient ?? 1,
+              kind: 'devoir', kindLabel: 'Devoir', evaluatedAt: null, comment: grade.comment ?? null }],
+            validated: false,
+          }));
+          const coefs = lines.reduce((sum, line) => sum + line.coefficient, 0);
+          const points = lines.reduce((sum, line) => sum + (line.points ?? 0), 0);
+          return {
+            term,
+            period: { term, year: String(new Date().getFullYear()) },
+            school: { name: (data.meta.school as Json)?.name ?? 'School Net Academy', city: '', country: 'Congo', address: '', motto: '' },
+            student: {
+              id: item.studentId, name: item.studentName, matricule: item.matricule,
+              className: item.className ?? null, level: item.level ?? null,
+            },
+            lines,
+            general: {
+              average: item.average ?? null, classAverage: (view.stats as Json)?.moyenne ?? null,
+              rank: null, classSize: items.length, totalPoints: Math.round(points * 100) / 100,
+              totalCoefficients: coefs, mention: item.appreciation ?? 'Non évalué',
+              decision: (item.average ?? 0) >= 10 ? 'Admis(e)' : 'Doit progresser', successRate: 0,
+              credits: 0, creditsValidated: 0, university: false,
+            },
+            attendance: { absences: 0, retards: 0, excuses: 0 },
+            finance: { balanceMinor: 0, blocked: false, blockActive: false },
+            generatedAt: new Date().toISOString(),
+          } as T;
+        }
         fail(404, 'Route inconnue.');
       }
+
+      case 'subjects':
+        return { items: [], missing: [], totalCoefficients: 0, totalCredits: 0 } as T;
+
+      case 'residences':
+        return {
+          items: [],
+          stats: {
+            residences: 0, beds: 0, occupied: 0, freeBeds: 0, occupancyRate: 0,
+            monthlyRevenue: 0, housedStudents: 0, waitingStudents: 0, students: 0,
+          },
+          kinds: [],
+        } as T;
 
       case 'courses':
         return {

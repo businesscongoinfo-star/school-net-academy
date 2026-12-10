@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, GraduationCap, School, ClipboardList, Wallet, BookOpen,
   Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, UserRound,
   Building2, Layers, CalendarDays, Library, UserCheck, CreditCard, BadgeDollarSign,
-  ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone, Keyboard, ReceiptText,
+  ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone, Keyboard, ReceiptText, Home,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useIsFetching } from '@tanstack/react-query';
@@ -54,6 +54,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
       { to: '/app/unites', label: "Unités d'enseignement", icon: BookOpen, roles: ['admin', 'teacher'] },
       { to: '/app/emploi-du-temps', label: 'Emploi du temps', icon: CalendarDays, roles: ['admin', 'teacher'] },
       { to: '/app/bibliotheque', label: 'Bibliothèque', icon: Library, roles: ['admin'] },
+      { to: '/app/residences', label: 'Résidences & internat', icon: Home, roles: ['admin', 'teacher'] },
     ],
   },
   {

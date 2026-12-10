@@ -22,6 +22,7 @@ const Announcements = lazy(() => import('./pages/Announcements').then((module) =
 const Support = lazy(() => import('./pages/Support').then((module) => ({ default: module.Support })));
 const Results = lazy(() => import('./pages/Results').then((module) => ({ default: module.Results })));
 const Settings = lazy(() => import('./pages/Settings').then((module) => ({ default: module.Settings })));
+const Residences = lazy(() => import('./pages/Residences').then((module) => ({ default: module.Residences })));
 const Faculties = lazy(() => import('./pages/Faculties').then((module) => ({ default: module.Faculties })));
 const Programs = lazy(() => import('./pages/Programs').then((module) => ({ default: module.Programs })));
 const Units = lazy(() => import('./pages/Units').then((module) => ({ default: module.Units })));
@@ -68,6 +69,7 @@ const TITLES: Record<string, string> = {
   '/app/enseignants': 'Enseignants',
   '/app/presences': 'Présences',
   '/app/facultes': 'Facultés',
+  '/app/residences': 'Résidences',
   '/app/filieres': 'Filières',
   '/app/unites': "Unités d'enseignement",
   '/app/emploi-du-temps': 'Emploi du temps',
@@ -191,6 +193,7 @@ export function App() {
         <Route path="resultats" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><Results /></RoleGate>)} />
         <Route path="cours" element={page(<RoleGate roles={['admin', 'teacher']}><Courses /></RoleGate>)} />
         <Route path="annonces" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><Announcements /></RoleGate>)} />
+        <Route path="residences" element={page(<RoleGate roles={['admin', 'teacher']}><Residences /></RoleGate>)} />
         <Route path="facultes" element={page(<RoleGate roles={['admin', 'teacher']}><Faculties /></RoleGate>)} />
         <Route path="filieres" element={page(<RoleGate roles={['admin', 'teacher']}><Programs /></RoleGate>)} />
         <Route path="unites" element={page(<RoleGate roles={['admin', 'teacher']}><Units /></RoleGate>)} />

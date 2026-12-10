@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { migrate, isEmpty, isDirty, onWrite } from './db.js';
+import { migrate, isEmpty, isDirty, onWrite, backfillSchools } from './db.js';
 import { restore, flush, scheduleSync, persistenceStatus, persistenceMode } from './persist.js';
 import { supabaseStatus, syncAuthUser } from './supabase.js';
 import { mailerStatus, senderDiagnostics, explainMailError } from './mailer.js';
@@ -28,6 +28,8 @@ import paymentRoutes from './routes/payments.js';
 import courseRoutes from './routes/courses.js';
 import announcementRoutes from './routes/announcements.js';
 import gradeRoutes from './routes/grades.js';
+import subjectRoutes from './routes/subjects.js';
+import residenceRoutes from './routes/residences.js';
 import metaRoutes from './routes/meta.js';
 import { facultiesRouter, programsRouter, unitsRouter } from './routes/university.js';
 import scheduleRoutes from './routes/schedules.js';
@@ -105,6 +107,9 @@ export const ready = (async () => {
       return repair && !forceSeed ? 'réparée' : 'ok';
     });
   }
+  // Le jeu de démonstration est inséré après la migration : on rejoue le
+  // rattachement à l'école (idempotent) pour qu'une base neuve reste exploitable.
+  await step('backfill', () => { backfillSchools(); return 'ok'; });
   await step('platformSeed', () => { ensurePlatformSeed(); return 'ok'; });
   const prunedStaff = await step('pruneStaff', () => pruneDemoStaff());
   if (prunedStaff?.length) console.log('[boot] comptes de démonstration retirés :', prunedStaff.join(', '));
@@ -433,6 +438,8 @@ app.use('/api/finance', requireAuth, schoolGate, tenantGate, financeRoutes);
 app.use('/api/courses', requireAuth, schoolGate, tenantGate, courseRoutes);
 app.use('/api/announcements', requireAuth, schoolGate, tenantGate, announcementRoutes);
 app.use('/api/grades', requireAuth, schoolGate, tenantGate, gradeRoutes);
+app.use('/api/subjects', requireAuth, schoolGate, tenantGate, subjectRoutes);
+app.use('/api/residences', requireAuth, schoolGate, tenantGate, residenceRoutes);
 app.use('/api/meta', requireAuth, schoolGate, tenantGate, metaRoutes);
 app.use('/api/faculties', requireAuth, schoolGate, tenantGate, facultiesRouter);
 app.use('/api/programs', requireAuth, schoolGate, tenantGate, programsRouter);
