@@ -121,16 +121,16 @@ router.get('/schools/:id', asyncHandler(async (req, res) => {
 /** Limitation simple : 6 demandes par heure et par adresse IP. */
 const attempts = new Map();
 
-function rateLimit(ip) {
+function rateLimit(key) {
   const nowMs = Date.now();
-  const record = attempts.get(ip) ?? { count: 0, since: nowMs };
+  const record = attempts.get(key) ?? { count: 0, since: nowMs };
   if (nowMs - record.since > 60 * 60 * 1000) {
-    attempts.set(ip, { count: 1, since: nowMs });
+    attempts.set(key, { count: 1, since: nowMs });
     return true;
   }
   if (record.count >= 6) return false;
   record.count += 1;
-  attempts.set(ip, record);
+  attempts.set(key, record);
   return true;
 }
 
@@ -149,7 +149,7 @@ const requestSchema = z.object({
 
 router.post('/schools/:id/admissions', asyncHandler(async (req, res) => {
   const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || 'inconnu';
-  if (!rateLimit(ip)) {
+  if (!rateLimit(`${ip}:${req.params.id}`)) {
     throw badRequest("Trop de demandes envoyées depuis cette connexion. Réessayez dans une heure.");
   }
 
