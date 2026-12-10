@@ -82,7 +82,7 @@ export function Directory() {
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('');
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['public', 'schools'],
     queryFn: () => get<DirectoryPayload>('/public/schools'),
     staleTime: 60_000,
@@ -125,7 +125,7 @@ export function Directory() {
 
         <div className="pub-chips">
           <button type="button" className={kind === '' ? 'chip active' : 'chip'} onClick={() => setKind('')}>
-            Tout ({data?.total ?? 0})
+            Tout{data ? ` (${data.total})` : ''}
           </button>
           {(data?.kinds ?? []).map((option) => (
             <button
@@ -142,16 +142,25 @@ export function Directory() {
 
       <section className="pub-body">
         <div className="pub-body-head">
-          <h2>{items.length} établissement{items.length > 1 ? 's' : ''} disponible{items.length > 1 ? 's' : ''}</h2>
-          <span className="tiny muted">{data?.open ?? 0} ouvert(s) aux demandes d’inscription</span>
+          <h2>
+            {isLoading
+              ? 'Chargement des établissements…'
+              : isError
+                ? 'Annuaire momentanément indisponible'
+                : `${items.length} établissement${items.length > 1 ? 's' : ''} disponible${items.length > 1 ? 's' : ''}`}
+          </h2>
+          {!isLoading && !isError && (
+            <span className="tiny muted">{data?.open ?? 0} ouvert(s) aux demandes d’inscription</span>
+          )}
         </div>
 
         {isLoading && <div className="pub-grid">{[0, 1, 2, 3].map((key) => <div key={key} className="pub-card skeleton" />)}</div>}
 
         {isError && (
-          <p className="form-alert">
-            L’annuaire n’a pas pu être chargé. Vérifiez votre connexion puis rechargez la page.
-          </p>
+          <div className="form-alert pub-retry">
+            <span>L’annuaire n’a pas pu être chargé. Vérifiez votre connexion puis réessayez.</span>
+            <Button variant="secondary" onClick={() => refetch()}>Réessayer</Button>
+          </div>
         )}
 
         {!isLoading && !isError && !items.length && (
