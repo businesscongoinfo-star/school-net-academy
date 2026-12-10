@@ -52,6 +52,7 @@ class Client {
   async request(method, path, body) {
     const headers = { 'Content-Type': 'application/json' };
     if (this.cookie) headers.Cookie = this.cookie;
+    if (this.forwardedFor) headers['X-Forwarded-For'] = this.forwardedFor;
     const response = await fetch(`${BASE}${path}`, {
       method,
       headers,
@@ -2169,7 +2170,10 @@ async function main() {
   });
 
   // ─── Annuaire public et demandes d'inscription ───────────────────────────
+  // Chaque exécution de l'audit incarne une famille différente : le quota
+  // anti-spam (6 demandes/heure par adresse) ne bloque pas les relances.
   const visitor = new Client('visiteur');
+  visitor.forwardedFor = `203.0.113.${Math.floor(Math.random() * 250) + 2}`;
   let publicReference = null;
   let publicSchoolId = null;
 

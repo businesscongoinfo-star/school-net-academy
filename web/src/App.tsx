@@ -92,7 +92,9 @@ const TITLES: Record<string, string> = {
 function RouteTitle() {
   const { pathname } = useLocation();
   useEffect(() => {
-    const label = TITLES[pathname] ?? (pathname.startsWith('/verifier/') ? 'Vérification de carte' : null);
+    const label = TITLES[pathname]
+      ?? (pathname.startsWith('/verifier/') ? 'Vérification de carte' : null)
+      ?? (/^\/ecoles\/[^/]+$/.test(pathname) ? 'Fiche établissement' : null);
     document.title = label ? (pathname === '/' ? label : `${label} · School Net Academy`) : 'Page introuvable · School Net Academy';
   }, [pathname]);
   return null;
