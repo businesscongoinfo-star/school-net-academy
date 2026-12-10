@@ -33,6 +33,9 @@ const shape = (school) => ({
   presentation: school.presentation ?? null,
   publicListing: Number(school.public_listing ?? 1) === 1,
   admissionsOpen: Number(school.admissions_open ?? 1) === 1,
+  testFee: Number(school.test_fee ?? 0),
+  testFeeNote: school.test_fee_note ?? null,
+  testFeeRequired: Number(school.test_fee_required ?? 0) === 1,
   plan: school.plan ?? null,
   status: school.status,
 });
@@ -49,6 +52,9 @@ const patchSchema = z.object({
   presentation: z.string().trim().max(600).nullable().optional(),
   publicListing: z.boolean().optional(),
   admissionsOpen: z.boolean().optional(),
+  testFee: z.number().int().min(0).max(500_000).optional(),
+  testFeeNote: z.string().trim().max(240).nullable().optional(),
+  testFeeRequired: z.boolean().optional(),
 });
 
 router.patch('/profile', asyncHandler(async (req, res) => {
@@ -70,6 +76,12 @@ router.patch('/profile', asyncHandler(async (req, res) => {
   if (data.publicListing !== undefined) {
     fields.push('public_listing = ?');
     params.push(data.publicListing ? 1 : 0);
+  }
+  if (data.testFee !== undefined) { fields.push('test_fee = ?'); params.push(data.testFee); }
+  if (data.testFeeNote !== undefined) { fields.push('test_fee_note = ?'); params.push(data.testFeeNote); }
+  if (data.testFeeRequired !== undefined) {
+    fields.push('test_fee_required = ?');
+    params.push(data.testFeeRequired ? 1 : 0);
   }
   if (data.admissionsOpen !== undefined) {
     fields.push('admissions_open = ?');

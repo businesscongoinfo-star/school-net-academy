@@ -264,6 +264,7 @@ const EXPECTATIONS = {
   VerifyCard: ['Contrôle d’authenticité'],
 };
 
+
 let failures = 0;
 for (const [name, path] of Object.entries(pages)) {
   try {
@@ -280,6 +281,7 @@ for (const [name, path] of Object.entries(pages)) {
     const chars = html.length;
     const text = html.replace(/<[^>]*>/g, ' ');
     const suspicious = /undefined|NaN/.test(text);
+    if (process.env.DUMP === name) console.log(`\n[${name}] ${text.replace(/\s+/g, ' ').slice(0, 900)}\n`);
     const missing = (EXPECTATIONS[name] ?? []).filter((needle) => !html.includes(needle));
     const status = !chars || missing.length ? '✗' : suspicious ? '⚠' : '✓';
     console.log(

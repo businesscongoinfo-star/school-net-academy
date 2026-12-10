@@ -24,6 +24,9 @@ const schema = z.object({
   status: z.enum(STATUSES).default('en_attente'),
   source: z.string().max(60).nullable().optional(),
   notes: z.string().max(600).nullable().optional(),
+  decisionNote: z.string().trim().max(400).nullable().optional(),
+  testFeeStatus: z.enum(['a_payer', 'en_attente', 'paye', 'exonere']).optional(),
+  testFeeMethod: z.string().trim().max(40).nullable().optional(),
 });
 
 router.get('/', asyncHandler(async (req, res) => {
@@ -43,7 +46,11 @@ router.get('/', asyncHandler(async (req, res) => {
     `SELECT a.id, a.reference, a.student_name AS studentName, a.birth_date AS birthDate, a.gender,
             a.level, a.guardian_name AS guardianName, a.guardian_phone AS guardianPhone,
             a.guardian_email AS guardianEmail, a.previous_school AS previousSchool, a.status,
-            a.source, a.submitted_at AS submittedAt, a.decision_at AS decisionAt, a.notes
+            a.source, a.submitted_at AS submittedAt, a.decision_at AS decisionAt, a.notes,
+            a.photo_thumb AS photoThumb, a.public_token AS publicToken,
+            a.test_fee AS testFee, a.test_fee_status AS testFeeStatus, a.test_date AS testDate,
+            a.test_time AS testTime, a.test_place AS testPlace, a.decision_note AS decisionNote,
+            (SELECT COUNT(*) FROM admission_documents d WHERE d.admission_id = a.id) AS documentCount
        FROM admissions a WHERE ${filters.join(' AND ')}
       ORDER BY a.submitted_at DESC`,
     ...params,
@@ -63,6 +70,72 @@ router.get('/', asyncHandler(async (req, res) => {
       enCours: items.filter((i) => ['en_attente', 'en_revue'].includes(i.status)).length,
     },
   });
+}));
+
+/** Dossier complet : identité, pièces jointes, frais de test, convocation. */
+router.get('/:id', asyncHandler(async (req, res) => {
+  if (req.user.role === 'parent') throw forbidden();
+  const school = schoolScope(req.user, 'a');
+  const admission = get(`SELECT a.* FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
+  if (!admission) throw notFound('Dossier introuvable.');
+
+  const documents = all(
+    `SELECT id, kind, label, file_name AS fileName, mime, size, created_at AS createdAt
+       FROM admission_documents WHERE admission_id = ? ORDER BY created_at`,
+    admission.id,
+  );
+  const payments = all(
+    `SELECT reference, amount, currency, method, provider, phone, status,
+            created_at AS createdAt, confirmed_at AS confirmedAt
+       FROM admission_payments WHERE admission_id = ? ORDER BY created_at DESC`,
+    admission.id,
+  );
+
+  res.json({
+    admission: {
+      ...admission,
+      studentName: admission.student_name,
+      birthDate: admission.birth_date,
+      guardianName: admission.guardian_name,
+      guardianPhone: admission.guardian_phone,
+      guardianEmail: admission.guardian_email,
+      previousSchool: admission.previous_school,
+      submittedAt: admission.submitted_at,
+      decisionAt: admission.decision_at,
+      photoThumb: admission.photo_thumb,
+      photo: admission.photo_url,
+      publicToken: admission.public_token,
+      testFee: admission.test_fee,
+      testFeeStatus: admission.test_fee_status,
+      testFeeMethod: admission.test_fee_method,
+      testDate: admission.test_date,
+      testTime: admission.test_time,
+      testPlace: admission.test_place,
+      testNote: admission.test_note,
+      decisionNote: admission.decision_note,
+    },
+    documents,
+    payments,
+  });
+}));
+
+/** Pièce jointe d'un dossier : réservée à l'établissement. */
+router.get('/:id/documents/:documentId', asyncHandler(async (req, res) => {
+  if (req.user.role === 'parent') throw forbidden();
+  const school = schoolScope(req.user, 'a');
+  const row = get(
+    `SELECT d.* FROM admission_documents d
+       JOIN admissions a ON a.id = d.admission_id
+      WHERE d.id = ? AND a.id = ? AND ${school.sql}`,
+    req.params.documentId, req.params.id, ...school.params,
+  );
+  if (!row) throw notFound('Pièce introuvable.');
+
+  const base64 = String(row.data).slice(String(row.data).indexOf(',') + 1);
+  res.setHeader('Content-Type', row.mime || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(row.file_name ?? 'document')}"`);
+  res.setHeader('Cache-Control', 'private, max-age=60');
+  res.send(Buffer.from(base64, 'base64'));
 }));
 
 router.post('/', asyncHandler(async (req, res) => {
@@ -113,6 +186,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     studentName: 'student_name', birthDate: 'birth_date', gender: 'gender', level: 'level',
     guardianName: 'guardian_name', guardianPhone: 'guardian_phone', guardianEmail: 'guardian_email',
     previousSchool: 'previous_school', status: 'status', source: 'source', notes: 'notes',
+    decisionNote: 'decision_note', testFeeStatus: 'test_fee_status', testFeeMethod: 'test_fee_method',
   };
   const fields = [];
   const params = [];
@@ -126,6 +200,10 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     fields.push('decision_at = ?');
     params.push(['acceptee', 'refusee', 'inscrite'].includes(data.status) ? now() : null);
   }
+  if (data.testFeeStatus === 'paye' && existing.test_fee_status !== 'paye') {
+    fields.push('test_fee_paid_at = ?');
+    params.push(now());
+  }
   if (!fields.length) throw badRequest('Aucune modification fournie.');
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
@@ -136,12 +214,17 @@ router.patch('/:id', asyncHandler(async (req, res) => {
       acceptee: {
         title: 'Dossier accepté',
         body: `Bonne nouvelle : le dossier de ${updated.student_name} en ${updated.level} est accepté. `
+          + (updated.test_date
+            ? `Test d’admission le ${updated.test_date}${updated.test_time ? ` à ${updated.test_time}` : ''}`
+              + `${updated.test_place ? ` — ${updated.test_place}` : ''}. `
+            : '')
           + 'Présentez-vous à l’établissement pour finaliser l’inscription.',
         sms: `School Net : dossier ${updated.reference} accepte. Bienvenue !`,
       },
       refusee: {
         title: 'Décision sur votre dossier',
         body: `Le dossier de ${updated.student_name} en ${updated.level} n’a pas été retenu cette fois-ci. `
+          + (updated.decision_note ? `Motif indiqué par l’établissement : ${updated.decision_note}. ` : '')
           + 'L’établissement reste à votre disposition pour la prochaine rentrée.',
         sms: `School Net : dossier ${updated.reference} non retenu.`,
       },
@@ -156,12 +239,99 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   res.json({ admission: updated });
 }));
 
+/** Convocation au test d'admission : la famille reçoit date, heure et lieu. */
+router.post('/:id/test', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden();
+  const school = schoolScope(req.user, 'a');
+  const admission = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
+  if (!admission) throw notFound('Dossier introuvable.');
+
+  const data = parseBody(z.object({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date attendue au format AAAA-MM-JJ.'),
+    time: z.string().trim().max(10).nullable().optional(),
+    place: z.string().trim().max(160).nullable().optional(),
+    note: z.string().trim().max(400).nullable().optional(),
+    feeStatus: z.enum(['a_payer', 'paye', 'exonere']).nullable().optional(),
+  }), req.body);
+
+  const ts = now();
+  const fields = ['test_date = ?', 'test_time = ?', 'test_place = ?', 'test_note = ?', 'updated_at = ?'];
+  const params = [data.date, data.time ?? null, data.place ?? null, data.note ?? null, ts];
+  if (data.feeStatus) {
+    fields.push('test_fee_status = ?');
+    params.push(data.feeStatus);
+    if (data.feeStatus === 'paye') {
+      fields.push('test_fee_paid_at = ?');
+      params.push(ts);
+    }
+  }
+  run(`UPDATE admissions SET ${fields.join(', ')} WHERE id = ?`, ...params, admission.id);
+
+  const updated = get('SELECT * FROM admissions WHERE id = ?', admission.id);
+  void notifyApplicant(updated, {
+    title: 'Convocation au test d’admission',
+    body: `${updated.student_name} est convoqué(e) le ${data.date}${data.time ? ` à ${data.time}` : ''}`
+      + `${data.place ? ` — ${data.place}` : ''}. `
+      + (data.note ? `${data.note} ` : '')
+      + (Number(updated.test_fee ?? 0) > 0
+        ? `Frais de test : ${updated.test_fee} ${updated.test_fee_currency ?? 'FCFA'}`
+          + `${updated.test_fee_status === 'paye' ? ' (réglés)' : ' à régler'}.`
+        : ''),
+    sms: `School Net : ${updated.student_name} convoque(e) le ${data.date}${data.time ? ` ${data.time}` : ''}. Dossier ${updated.reference}.`,
+  });
+
+  res.json({ admission: updated });
+}));
+
+/** Frais de test encaissés sur place (ou exonération) par l'établissement. */
+router.post('/:id/fee', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden();
+  const school = schoolScope(req.user, 'a');
+  const admission = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
+  if (!admission) throw notFound('Dossier introuvable.');
+
+  const data = parseBody(z.object({
+    status: z.enum(['paye', 'exonere', 'a_payer']),
+    method: z.string().trim().max(40).nullable().optional(),
+  }), req.body);
+
+  const ts = now();
+  run(
+    'UPDATE admissions SET test_fee_status = ?, test_fee_method = COALESCE(?, test_fee_method), test_fee_paid_at = ?, updated_at = ? WHERE id = ?',
+    data.status, data.method ?? null, data.status === 'paye' ? ts : null, ts, admission.id,
+  );
+  if (data.status === 'paye') {
+    run(
+      `INSERT INTO admission_payments (id, admission_id, school_id, reference, amount, currency, method, status, created_at, confirmed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'paye', ?, ?)`,
+      uid('adp'), admission.id, admission.school_id, makeReference('FRT', 'admission_payments'),
+      Number(admission.test_fee ?? 0), 'FCFA', data.method ?? 'Espèces', ts, ts,
+    );
+  }
+
+  const updated = get('SELECT * FROM admissions WHERE id = ?', admission.id);
+  if (data.status !== 'a_payer') {
+    void notifyApplicant(updated, {
+      title: data.status === 'paye' ? 'Frais de test réglés' : 'Frais de test exonérés',
+      body: data.status === 'paye'
+        ? `Les frais de test de ${updated.student_name} (${updated.test_fee} FCFA) sont bien enregistrés. `
+          + 'Merci, vous pouvez vous présenter au test.'
+        : `L’établissement n’attend pas de frais de test pour le dossier de ${updated.student_name}.`,
+      sms: `School Net : frais de test ${updated.reference} ${data.status === 'paye' ? 'regles' : 'exoneres'}.`,
+    });
+  }
+
+  res.json({ admission: updated });
+}));
+
 router.delete('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const school = schoolScope(req.user, 'a');
   if (!get(`SELECT id FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Dossier introuvable.');
   }
+  run('DELETE FROM admission_documents WHERE admission_id = ?', req.params.id);
+  run('DELETE FROM admission_payments WHERE admission_id = ?', req.params.id);
   run('DELETE FROM admissions WHERE id = ?', req.params.id);
   res.json({ ok: true });
 }));
@@ -193,13 +363,17 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
   run(
     `INSERT INTO students (id, matricule, first_name, last_name, gender, birth_date, class_id,
        guardian_name, guardian_phone, guardian_email, address, status, enrolled_at, notes,
-       school_id, tenant_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?, ?, ?, ?)`,
+       school_id, tenant_id, created_at, updated_at, photo_url, photo_thumb)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?, ?, ?, ?, ?, ?)`,
     studentId, matricule, firstName, lastName, admission.gender, admission.birth_date,
     classId, admission.guardian_name, admission.guardian_phone, admission.guardian_email,
     null, new Date().toISOString().slice(0, 10), `Converti depuis le dossier ${admission.reference}`,
     schoolIdOf(req.user), req.user.tenantId ?? null, ts, ts,
+    admission.photo_url ?? null, admission.photo_thumb ?? null,
   );
+
+  // Les pièces jointes du dossier restent rattachées à l'élève créé.
+  run('UPDATE admission_documents SET student_id = ? WHERE admission_id = ?', studentId, admission.id);
 
   // frais d'inscription
   run(

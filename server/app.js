@@ -220,6 +220,11 @@ app.use((req, res, next) => {
  *  donc montés avant le parseur JSON global. Aucune session requise. */
 app.use('/api/webhooks', webhookRoutes);
 
+// L'annuaire public reçoit des photos et des pièces jointes (1 Mo par
+// document) : la limite est relevée pour ces seules routes, avant le parseur
+// général. Le reste de l'API garde 1 Mo.
+app.use('/api/public', express.json({ limit: '16mb' }));
+
 app.use(express.json({ limit: '1mb' }));
 
 app.use((req, res, next) => {

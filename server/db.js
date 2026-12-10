@@ -731,6 +731,43 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_cash_day ON cash_sessions(school_id, date)
 CREATE INDEX IF NOT EXISTS idx_fee_plans_school ON fee_plans(school_id, year);
 `;
 
+
+/** Dossiers d'inscription en ligne : pièces jointes et frais de test. */
+const ADMISSION_SCHEMA = `
+CREATE TABLE IF NOT EXISTS admission_documents (
+  id TEXT PRIMARY KEY,
+  admission_id TEXT NOT NULL REFERENCES admissions(id) ON DELETE CASCADE,
+  school_id TEXT,
+  student_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'autre',
+  label TEXT,
+  file_name TEXT,
+  mime TEXT,
+  size INTEGER NOT NULL DEFAULT 0,
+  data TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS admission_payments (
+  id TEXT PRIMARY KEY,
+  admission_id TEXT NOT NULL REFERENCES admissions(id) ON DELETE CASCADE,
+  school_id TEXT,
+  reference TEXT,
+  amount INTEGER NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'FCFA',
+  method TEXT NOT NULL DEFAULT 'momo',
+  provider TEXT,
+  phone TEXT,
+  status TEXT NOT NULL DEFAULT 'en_attente',
+  created_at TEXT NOT NULL,
+  confirmed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_admission_docs ON admission_documents(admission_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_admission_docs_student ON admission_documents(student_id);
+CREATE INDEX IF NOT EXISTS idx_admission_payments ON admission_payments(admission_id, created_at);
+`;
+
 function ensureColumn(table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
   if (!columns.includes(column)) {
@@ -752,6 +789,13 @@ export function migrate() {
   ensureColumn('students', 'photo_url', 'TEXT');
   ensureColumn('students', 'photo_thumb', 'TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_students_program ON students(program_id);');
+  // Index de lecture : listes et compteurs par établissement.
+  db.exec('CREATE INDEX IF NOT EXISTS idx_students_school ON students(school_id, status);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_students_tenant ON students(tenant_id, status);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_classes_school ON classes(school_id);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_teachers_school ON teachers(school_id, status);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_payments_school ON payments(school_id, created_at);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_email_outbox_status ON email_outbox(status, created_at);');
   // Plateforme multi-établissements (super administration, abonnements, agents)
   ensureColumn('users', 'platform_role', 'TEXT');
   ensureColumn('users', 'tenant_id', 'TEXT');
@@ -772,6 +816,10 @@ export function migrate() {
   ensureColumn('tenants', 'presentation', 'TEXT');
   ensureColumn('tenants', 'public_listing', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('tenants', 'admissions_open', 'INTEGER NOT NULL DEFAULT 1');
+  // Frais de test / de sélection demandés par l'établissement aux familles.
+  ensureColumn('tenants', 'test_fee', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('tenants', 'test_fee_note', 'TEXT');
+  ensureColumn('tenants', 'test_fee_required', 'INTEGER NOT NULL DEFAULT 0');
   // Journal d'e-mails : le contenu est conservé pour pouvoir relancer un envoi.
   ensureColumn('email_outbox', 'html', 'TEXT');
   ensureColumn('email_outbox', 'text_body', 'TEXT');
@@ -784,6 +832,23 @@ export function migrate() {
   backfillSchools();
   // ── Modules transverses : audit, supervision, support, activation ─────────
   db.exec(MODULE_SCHEMA);
+  // ── Dossiers d'inscription en ligne : pièces jointes, frais, convocation ──
+  db.exec(ADMISSION_SCHEMA);
+  ensureColumn('admissions', 'photo_url', 'TEXT');
+  ensureColumn('admissions', 'photo_thumb', 'TEXT');
+  ensureColumn('admissions', 'public_token', 'TEXT');
+  ensureColumn('admissions', 'test_fee', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('admissions', 'test_fee_status', "TEXT NOT NULL DEFAULT 'non_requis'");
+  ensureColumn('admissions', 'test_fee_method', 'TEXT');
+  ensureColumn('admissions', 'test_fee_paid_at', 'TEXT');
+  ensureColumn('admissions', 'test_date', 'TEXT');
+  ensureColumn('admissions', 'test_time', 'TEXT');
+  ensureColumn('admissions', 'test_place', 'TEXT');
+  ensureColumn('admissions', 'test_note', 'TEXT');
+  ensureColumn('admissions', 'decision_note', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_admissions_token ON admissions(public_token);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_admissions_school_status ON admissions(school_id, status, submitted_at);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_admissions_ref ON admissions(reference);');
   // ── Module financier : plans de frais, factures, caisse, mobile money ─────
   db.exec(FINANCE_SCHEMA);
   ensureColumn('invoices', 'notes', 'TEXT');

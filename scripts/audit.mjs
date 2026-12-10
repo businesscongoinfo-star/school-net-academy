@@ -2175,6 +2175,7 @@ async function main() {
   const visitor = new Client('visiteur');
   visitor.forwardedFor = `203.0.113.${Math.floor(Math.random() * 250) + 2}`;
   let publicReference = null;
+  let publicComplete = null;
   let publicSchoolId = null;
 
   await check('Annuaire public', 'Liste des établissements accessible sans session', async () => {
@@ -2219,6 +2220,83 @@ async function main() {
     return `${created.reference} · visible en direction`;
   });
 
+  await check('Annuaire public', 'Dossier avec photo et pièces jointes', async () => {
+    // Frais de test demandés par l'établissement
+    await admin.ok('PATCH', '/api/school/profile', { testFee: 15000, testFeeNote: 'Test de niveau.' });
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const pdf = `data:application/pdf;base64,${Buffer.from('%PDF-1.4\n%%EOF').toString('base64')}`;
+    const created = await visitor.ok('POST', `/api/public/schools/${publicSchoolId}/admissions`, {
+      studentName: 'Dossier Complet Test',
+      birthDate: '2014-02-02',
+      gender: 'M',
+      level: '5ème',
+      guardianName: 'Parent Test',
+      guardianPhone: '+242060000010',
+      guardianEmail: 'dossier.complet@example.com',
+      previousSchool: 'École Test',
+      consent: true,
+      photo: png,
+      photoThumb: png,
+      documents: [
+        { kind: 'bulletin', label: 'Bulletin 2024-2025', fileName: 'bulletin.pdf', data: pdf },
+        { kind: 'acte', label: 'Acte de naissance', fileName: 'acte.pdf', data: pdf },
+      ],
+    }, 201);
+    expect(created.token, 'lien de suivi absent');
+    expect(created.testFee === 15000, `frais: ${created.testFee}`);
+    expect(created.testFeeStatus === 'a_payer', `état frais: ${created.testFeeStatus}`);
+
+    const suivi = await visitor.ok('GET', `/api/public/admissions/${created.token}`);
+    expect(suivi.dossier.documents.length === 2, `pièces: ${suivi.dossier.documents.length}`);
+    expect(suivi.dossier.photoThumb, 'photo absente du dossier');
+
+    const list = await admin.ok('GET', `/api/admissions?search=${encodeURIComponent(created.reference)}`);
+    const dossier = list.items.find((item) => item.reference === created.reference);
+    expect(dossier, 'dossier absent de la file de l’école');
+    expect(dossier.documentCount === 2, `compteur de pièces: ${dossier.documentCount}`);
+
+    const detail = await admin.ok('GET', `/api/admissions/${dossier.id}`);
+    expect(detail.documents.length === 2, 'pièces invisibles pour l’école');
+
+    // Téléchargement d'une pièce par le secrétariat
+    const file = await admin.get(`/api/admissions/${dossier.id}/documents/${detail.documents[0].id}`);
+    expect(file.status === 200, `téléchargement → ${file.status}`);
+    expect((file.headers.get('content-type') ?? '').includes('pdf'), 'type de fichier inattendu');
+
+    // Le visiteur anonyme ne peut pas lire les pièces
+    const denied = await visitor.get(`/api/admissions/${dossier.id}/documents/${detail.documents[0].id}`);
+    expect([401, 403, 404].includes(denied.status), `accès anonyme autorisé (${denied.status})`);
+
+    publicComplete = { id: dossier.id, token: created.token };
+    return `${created.reference} · 2 pièces · ${created.testFee} FCFA`;
+  });
+
+  await check('Annuaire public', 'Frais de test, convocation et décision', async () => {
+    expect(publicComplete, 'dossier de test manquant');
+    const paid = await visitor.ok('POST', `/api/public/admissions/${publicComplete.token}/pay`, {
+      method: 'momo', provider: 'mtn', phone: '+242060000010',
+    }, 201);
+    expect(paid.status === 'en_attente', `statut paiement: ${paid.status}`);
+
+    const test = await admin.ok('POST', `/api/admissions/${publicComplete.id}/test`, {
+      date: '2026-12-15', time: '09:00', place: 'Campus de Bacongo', note: 'Apporter un stylo.', feeStatus: 'paye',
+    });
+    expect(test.admission.test_date === '2026-12-15', 'date de test absente');
+    expect(test.admission.test_fee_status === 'paye', 'frais non marqués réglés');
+
+    const suivi = await visitor.ok('GET', `/api/public/admissions/${publicComplete.token}`);
+    expect(suivi.dossier.testDate === '2026-12-15', 'convocation invisible pour la famille');
+    expect(suivi.dossier.testFeeStatus === 'paye', 'frais non réglés côté famille');
+
+    const refused = await admin.ok('PATCH', `/api/admissions/${publicComplete.id}`, {
+      status: 'refusee', decisionNote: 'Classe complète cette année.',
+    });
+    expect(refused.admission.decision_note === 'Classe complète cette année.', 'motif non enregistré');
+    const after = await visitor.ok('GET', `/api/public/admissions/${publicComplete.token}`);
+    expect(after.dossier.status === 'refusee', 'décision invisible pour la famille');
+    return 'momo en attente → encaissé · convocation · refus motivé';
+  });
+
   await check('Annuaire public', 'Demande refusée sans consentement', async () => {
     const res = await visitor.post(`/api/public/schools/${publicSchoolId}/admissions`, {
       studentName: 'Sans Accord Test', level: '6ème', guardianName: 'Papa Test',
@@ -2238,6 +2316,8 @@ async function main() {
   });
 
   await check('Annuaire public', 'Ménage des données de test', async () => {
+    if (publicComplete) await admin.del(`/api/admissions/${publicComplete.id}`);
+    await admin.ok('PATCH', '/api/school/profile', { testFee: 0, testFeeNote: null });
     if (publicReference) {
       const list = await admin.ok('GET', `/api/admissions?search=${encodeURIComponent(publicReference)}`);
       const dossier = list.items.find((item) => item.reference === publicReference);

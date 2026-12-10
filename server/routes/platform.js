@@ -344,6 +344,8 @@ const tenantPatch = z.object({
   /** Annuaire public : présence dans la liste et ouverture aux demandes. */
   publicListing: z.boolean().optional(),
   admissionsOpen: z.boolean().optional(),
+  testFee: z.number().int().min(0).max(500_000).optional(),
+  testFeeNote: z.string().trim().max(240).nullable().optional(),
   city: z.string().max(80).nullable().optional(),
 });
 
@@ -365,6 +367,8 @@ router.patch('/tenants/:id', requirePlatform('owner', 'manager', 'finance'), asy
   if (data.city !== undefined) { fields.push('city = ?'); params.push(data.city ?? null); }
   if (data.publicListing !== undefined) { fields.push('public_listing = ?'); params.push(data.publicListing ? 1 : 0); }
   if (data.admissionsOpen !== undefined) { fields.push('admissions_open = ?'); params.push(data.admissionsOpen ? 1 : 0); }
+  if (data.testFee !== undefined) { fields.push('test_fee = ?'); params.push(data.testFee); }
+  if (data.testFeeNote !== undefined) { fields.push('test_fee_note = ?'); params.push(data.testFeeNote); }
   if (data.trialDays) {
     fields.push('status = ?', 'trial_ends_at = ?');
     params.push('essai', addDays(data.trialDays));

@@ -4,10 +4,10 @@ import { useSearchParams } from 'react-router-dom';
 import {
   Plus, Pencil, Trash2, ClipboardList, CheckCircle2, XCircle, ArrowRightLeft, SearchX,
   Phone, Mail, School, Clock, AlertTriangle, UserPlus, Eye,
-  Globe2,
+  Globe2, Paperclip, FileText, Image as ImageIcon, Wallet, CalendarClock, Download, Camera,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
-import type { Admission, Meta } from '../lib/types';
+import type { Admission, AdmissionDocument, AdmissionPayment, Meta } from '../lib/types';
 import { ADMISSION_STATUS, labelOf, toneOf } from '../lib/labels';
 import { colorFor, formatDate, relativeTime, toDateInput } from '../lib/format';
 import {
@@ -48,12 +48,27 @@ export function Admissions() {
   const [toEnroll, setToEnroll] = useState<Admission | null>(null);
   const [enrollClass, setEnrollClass] = useState('');
   const [detail, setDetail] = useState<Admission | null>(null);
+  const [decisionNote, setDecisionNote] = useState('');
+  const [testForm, setTestForm] = useState({ date: '', time: '', place: '', note: '' });
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admissions', { search }],
     queryFn: () => get<{ items: Admission[]; stats: Record<string, number> }>(`/admissions${qs({ search })}`),
+    // Les demandes déposées en ligne arrivent en direct : la file se rafraîchit
+    // toute seule, sans que le secrétariat recharge la page.
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+  });
+
+  /** Dossier ouvert : pièces jointes, frais de test et paiements. */
+  const dossier = useQuery({
+    queryKey: ['admission', detail?.id],
+    queryFn: () => get<{ admission: Admission; documents: AdmissionDocument[]; payments: AdmissionPayment[] }>(
+      `/admissions/${detail?.id}`,
+    ),
+    enabled: Boolean(detail?.id),
   });
 
   const items = useMemo(() => data?.items ?? [], [data]);
@@ -181,6 +196,31 @@ export function Admissions() {
     onError: (error: ApiError) => toast.error('Conversion impossible', error.message),
   });
 
+  /** Convocation au test d'admission (la famille reçoit date, heure, lieu). */
+  const testMutation = useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: Record<string, unknown> }) => post(`/admissions/${id}/test`, payload),
+    onSuccess: () => {
+      toast.success('Convocation envoyée', 'La famille reçoit la date, l’heure et le lieu par e-mail et SMS.');
+      setTestForm({ date: '', time: '', place: '', note: '' });
+      queryClient.invalidateQueries({ queryKey: ['admissions'] });
+      queryClient.invalidateQueries({ queryKey: ['admission'] });
+    },
+    onError: (error: ApiError) => toast.error('Convocation impossible', error.message),
+  });
+
+  /** Frais de test encaissés sur place ou exonérés. */
+  const feeMutation = useMutation({
+    mutationFn: ({ id, status, method }: { id: string; status: string; method?: string }) => (
+      post(`/admissions/${id}/fee`, { status, method })
+    ),
+    onSuccess: () => {
+      toast.success('Frais de test mis à jour');
+      queryClient.invalidateQueries({ queryKey: ['admissions'] });
+      queryClient.invalidateQueries({ queryKey: ['admission'] });
+    },
+    onError: (error: ApiError) => toast.error('Mise à jour impossible', error.message),
+  });
+
   function submit() {
     if (!form.studentName.trim() || !form.guardianName.trim()) {
       setFormError("Le nom de l'élève et du tuteur sont obligatoires.");
@@ -192,6 +232,21 @@ export function Admissions() {
   function quickStatus(admission: Admission, status: 'acceptee' | 'refusee') {
     statusMutation.mutate({ id: admission.id, status });
   }
+
+  /** Décision depuis le dossier, avec le motif éventuel pour la famille. */
+  const decide = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: string }) => (
+      patch(`/admissions/${id}`, { status, decisionNote: decisionNote.trim() || null })
+    ),
+    onSuccess: () => {
+      toast.success('Décision enregistrée', 'La famille est prévenue par e-mail et SMS.');
+      setDecisionNote('');
+      setDetail(null);
+      queryClient.invalidateQueries({ queryKey: ['admissions'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+    onError: (error: ApiError) => toast.error('Décision impossible', error.message),
+  });
 
   const selectedClass = meta.data?.classes.find((cls) => cls.id === enrollClass);
 
@@ -276,13 +331,21 @@ export function Admissions() {
                     <tr key={admission.id}>
                       <td onClick={() => setDetail(admission)} style={{ cursor: 'pointer' }}>
                         <div className="row-avatar">
-                          <Avatar name={admission.studentName} color={colorFor(admission.id)} />
+                          <Avatar name={admission.studentName} color={colorFor(admission.id)} src={admission.photoThumb} />
                           <div>
                             <div className="cell-main">{admission.studentName}</div>
                             <div className="cell-sub">
                               {admission.reference} · {admission.source}
                               {admission.source === 'Annuaire public' && (
                                 <span className="pub-inline"><Globe2 size={10} /> en ligne</span>
+                              )}
+                              {Boolean(admission.documentCount) && (
+                                <span className="doc-inline"><Paperclip size={10} /> {admission.documentCount}</span>
+                              )}
+                              {Number(admission.testFee ?? 0) > 0 && (
+                                <span className={`fee-inline ${admission.testFeeStatus ?? 'a_payer'}`}>
+                                  <Wallet size={10} /> {admission.testFeeStatus === 'paye' ? 'frais réglés' : `frais ${Number(admission.testFee).toLocaleString('fr-FR')}`}
+                                </span>
                               )}
                             </div>
                           </div>
@@ -316,7 +379,7 @@ export function Admissions() {
                           {admission.status === 'inscrite' && (
                             <Badge tone="violet"><CheckCircle2 size={11} /> Converti</Badge>
                           )}
-                          <IconButton icon={Eye} label="Voir le dossier" onClick={() => setDetail(admission)} />
+                          <IconButton icon={Eye} label="Voir le dossier" onClick={() => { setDecisionNote(admission.decisionNote ?? ''); setDetail(admission); }} />
                           <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(admission)} />
                           <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(admission)} />
                         </div>
@@ -454,7 +517,7 @@ export function Admissions() {
         {detail && (
           <>
             <div className="drawer-head">
-              <Avatar name={detail.studentName} color={colorFor(detail.id)} size="lg" />
+              <Avatar name={detail.studentName} color={colorFor(detail.id)} size="lg" src={detail.photoThumb} />
               <div className="grow">
                 <div className="row gap-8 wrap">
                   <h2 style={{ fontSize: 17 }}>{detail.studentName}</h2>
@@ -483,6 +546,111 @@ export function Admissions() {
                   <div className="row gap-8"><Mail size={13} style={{ color: 'var(--ink-300)' }} /> {detail.guardianEmail ?? '—'}</div>
                 </div>
               </Card>
+              {/* Pièces jointes déposées par la famille */}
+              <Card className="card-pad">
+                <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                  <div className="label">Pièces jointes</div>
+                  <span className="tiny muted">{dossier.data?.documents.length ?? detail.documentCount ?? 0} document(s)</span>
+                </div>
+                {dossier.isLoading && <div className="small muted">Chargement…</div>}
+                {!dossier.isLoading && (dossier.data?.documents.length ?? 0) === 0 && (
+                  <p className="small muted" style={{ margin: 0 }}>
+                    Aucune pièce jointe. La famille peut en ajouter depuis son lien de suivi.
+                  </p>
+                )}
+                <div className="stack gap-8">
+                  {(dossier.data?.documents ?? []).map((doc) => (
+                    <a
+                      key={doc.id}
+                      className="doc-row"
+                      href={`/api/admissions/${detail.id}/documents/${doc.id}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {doc.mime === 'application/pdf' ? <FileText size={16} /> : <ImageIcon size={16} />}
+                      <div className="grow">
+                        <div className="small"><strong>{doc.label}</strong></div>
+                        <div className="tiny muted">{doc.fileName} · {Math.max(1, Math.round(doc.size / 1024))} Ko</div>
+                      </div>
+                      <Download size={14} />
+                    </a>
+                  ))}
+                </div>
+              </Card>
+
+              {/* Frais de test */}
+              {Number(detail.testFee ?? 0) > 0 && (
+                <Card className="card-pad">
+                  <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                    <div className="label">Frais de test</div>
+                    <Badge tone={detail.testFeeStatus === 'paye' ? 'success' : 'warning'} dot>
+                      {detail.testFeeStatus === 'paye' ? 'Réglés'
+                        : detail.testFeeStatus === 'en_attente' ? 'Mobile Money en attente'
+                          : detail.testFeeStatus === 'exonere' ? 'Exonérés' : 'À régler'}
+                    </Badge>
+                  </div>
+                  <p className="small" style={{ margin: '0 0 8px' }}>
+                    <strong>{Number(detail.testFee).toLocaleString('fr-FR')} FCFA</strong>
+                    {dossier.data?.payments.length ? ` · ${dossier.data.payments.length} demande(s) de paiement` : ''}
+                  </p>
+                  {detail.testFeeStatus !== 'paye' && detail.testFeeStatus !== 'exonere' && (
+                    <div className="row gap-8 wrap">
+                      <Button size="sm" variant="secondary" icon={Wallet}
+                        loading={feeMutation.isPending}
+                        onClick={() => feeMutation.mutate({ id: detail.id, status: 'paye', method: 'Espèces' })}>
+                        Encaissé sur place
+                      </Button>
+                      <Button size="sm" variant="ghost"
+                        onClick={() => feeMutation.mutate({ id: detail.id, status: 'exonere' })}>
+                        Exonérer
+                      </Button>
+                    </div>
+                  )}
+                </Card>
+              )}
+
+              {/* Convocation au test */}
+              {['en_attente', 'en_revue', 'acceptee'].includes(detail.status) && (
+                <Card className="card-pad">
+                  <div className="label" style={{ marginBottom: 8 }}>Convocation au test</div>
+                  {detail.testDate ? (
+                    <p className="small" style={{ margin: '0 0 8px' }}>
+                      <CalendarClock size={13} /> {formatDate(detail.testDate)}
+                      {detail.testTime ? ` à ${detail.testTime}` : ''}
+                      {detail.testPlace ? ` — ${detail.testPlace}` : ''}
+                    </p>
+                  ) : (
+                    <p className="small muted" style={{ margin: '0 0 8px' }}>
+                      Planifiez le test : la famille reçoit la convocation par e-mail et SMS.
+                    </p>
+                  )}
+                  <div className="grid grid-2" style={{ gap: 10 }}>
+                    <Field label="Date">
+                      <Input type="date" value={testForm.date} onChange={(event) => setTestForm({ ...testForm, date: event.target.value })} />
+                    </Field>
+                    <Field label="Heure">
+                      <Input type="time" value={testForm.time} onChange={(event) => setTestForm({ ...testForm, time: event.target.value })} />
+                    </Field>
+                  </div>
+                  <Field label="Lieu">
+                    <Input value={testForm.place} onChange={(event) => setTestForm({ ...testForm, place: event.target.value })} placeholder="Salle, campus, adresse…" />
+                  </Field>
+                  <Field label="Consigne (facultatif)">
+                    <Input value={testForm.note} onChange={(event) => setTestForm({ ...testForm, note: event.target.value })} placeholder="Apporter un stylo, arriver 15 minutes avant…" />
+                  </Field>
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    icon={CalendarClock}
+                    loading={testMutation.isPending}
+                    disabled={!testForm.date}
+                    onClick={() => testMutation.mutate({ id: detail.id, payload: testForm })}
+                  >
+                    Envoyer la convocation
+                  </Button>
+                </Card>
+              )}
+
               {detail.notes && (
                 <Card className="card-pad">
                   <div className="label" style={{ marginBottom: 6 }}>Observations</div>
@@ -491,14 +659,24 @@ export function Admissions() {
               )}
               <div className="stack gap-8">
                 {['en_attente', 'en_revue'].includes(detail.status) && (
-                  <div className="row gap-8">
-                    <Button variant="primary" icon={CheckCircle2} className="grow" onClick={() => statusMutation.mutate({ id: detail.id, status: 'acceptee' })}>
-                      Accepter le dossier
-                    </Button>
-                    <Button variant="soft-danger" icon={XCircle} onClick={() => statusMutation.mutate({ id: detail.id, status: 'refusee' })}>
-                      Refuser
-                    </Button>
-                  </div>
+                  <>
+                    <Field label="Motif de la décision (facultatif)" hint="Transmis à la famille avec la décision.">
+                      <Textarea
+                        rows={2}
+                        value={decisionNote}
+                        onChange={(event) => setDecisionNote(event.target.value)}
+                        placeholder="Classe complète, dossier incomplet, test non concluant…"
+                      />
+                    </Field>
+                    <div className="row gap-8">
+                      <Button variant="primary" icon={CheckCircle2} className="grow" loading={decide.isPending} onClick={() => decide.mutate({ id: detail.id, status: 'acceptee' })}>
+                        Accepter le dossier
+                      </Button>
+                      <Button variant="soft-danger" icon={XCircle} loading={decide.isPending} onClick={() => decide.mutate({ id: detail.id, status: 'refusee' })}>
+                        Refuser
+                      </Button>
+                    </div>
+                  </>
                 )}
                 {detail.status === 'acceptee' && (
                   <Button variant="primary" icon={UserPlus} block onClick={() => { setToEnroll(detail); setDetail(null); setEnrollClass(''); }}>
