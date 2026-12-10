@@ -33,12 +33,16 @@ function isListed(tenant) {
 }
 
 function publicCard(tenant) {
+  // Effectifs agrégés. Les élèves sont comptés sur `school_id` ou, à défaut,
+  // sur `tenant_id` : une base restaurée avant la migration multi-écoles ne
+  // doit pas afficher « 0 élève » à un établissement qui en a.
   const counts = get(
     `SELECT
-       (SELECT COUNT(*) FROM students s WHERE s.school_id = ? AND s.status = 'actif') AS students,
+       (SELECT COUNT(*) FROM students s
+         WHERE (s.school_id = ? OR s.tenant_id = ?) AND s.status = 'actif') AS students,
        (SELECT COUNT(*) FROM classes c WHERE c.school_id = ?) AS classes,
        (SELECT COUNT(*) FROM teachers t WHERE t.school_id = ? AND t.status = 'actif') AS teachers`,
-    tenant.id, tenant.id, tenant.id,
+    tenant.id, tenant.id, tenant.id, tenant.id,
   ) ?? {};
   return {
     id: tenant.id,
