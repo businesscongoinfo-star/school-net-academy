@@ -296,6 +296,9 @@ app.get('/api/health', async (req, res) => {
     ok: true,
     service: 'school-net-academy',
     time: new Date().toISOString(),
+    // Empreinte du build déployé : permet de vérifier en un appel qu'une mise
+    // en production a bien pris (et pas un artefact en cache).
+    build: (process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 7),
     persistence: persistence.mode,
     snapshot: { version: persistence.version, lastSyncAt: persistence.lastSyncAt, error: persistence.lastError },
     supabase: supabaseStatus().configured,
