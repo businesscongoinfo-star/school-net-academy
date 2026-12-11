@@ -597,6 +597,7 @@ type SelfDiagnostic = {
   schema: { usersColumns: string[]; hasStaffRole: boolean; canteenTables: string[]; missingTables: string[] };
   counts: Record<string, number | string>;
   modules: { code: string; label: string; enabled: boolean }[] | null;
+  mail?: { configured: boolean; provider: string | null; from: string | null; canDeliver: boolean; advice: string };
 };
 
 type DataStatus = {
@@ -748,10 +749,21 @@ function DataPanel() {
                   <span className="pill-soft tiny">Plan : {diagnostic.tenant?.plan ?? '—'}</span>
                   <span className="pill-soft tiny">staff_role : {diagnostic.schema.hasStaffRole ? 'installé' : 'MANQUANT'}</span>
                   <span className="pill-soft tiny">Cantine : {diagnostic.schema.canteenTables.length}/3 tables</span>
+                  {diagnostic.mail && (
+                    <span className="pill-soft tiny">
+                      E-mail : {diagnostic.mail.canDeliver ? 'opérationnel' : 'non délivré'}
+                    </span>
+                  )}
                 </div>
                 <div className="tiny muted">
                   {Object.entries(diagnostic.counts).map(([key, value]) => `${key} : ${value}`).join(' · ')}
                 </div>
+                {diagnostic.mail && !diagnostic.mail.canDeliver && (
+                  <p className="tiny" style={{ color: 'var(--warning, #b45309)' }}>
+                    E-mail non délivré ({diagnostic.mail.provider ?? 'aucun fournisseur'}) — {diagnostic.mail.advice}
+                    {' '}En attendant : les identifiants s'affichent une fois dans Équipe, à transmettre par WhatsApp.
+                  </p>
+                )}
                 {diagnostic.modules && (
                   <div className="tiny muted">
                     Modules actifs : {diagnostic.modules.filter((module) => module.enabled).map((module) => module.label).join(' · ') || 'aucun'}

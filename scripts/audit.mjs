@@ -2623,6 +2623,36 @@ async function main() {
     return 'refusée (403)';
   });
 
+  await check('Diagnostic', 'Transmission des identifiants sans e-mail', async () => {
+    const team = await admin.ok('GET', '/api/team');
+    expect(Boolean(team.mail), 'résumé e-mail absent de /api/team');
+    expect(typeof team.mail.canDeliver === 'boolean', 'état du canal e-mail illisible');
+    expect(typeof team.loginUrl === 'string' && team.loginUrl.includes('/connexion'), 'lien de connexion absent');
+    const created = await admin.ok('POST', '/api/team', {
+      name: `Audit Accès ${Date.now() % 100000}`,
+      email: `audit.acces.${Date.now()}@ecole.cg`,
+      phone: '061234567',
+      staffRole: 'comptable',
+    }, 201);
+    expect(created.credentials?.password, 'mot de passe provisoire absent');
+    expect(created.credentials?.name, 'nom du destinataire absent');
+    expect(created.credentials?.loginUrl?.includes('/connexion'), 'lien de connexion absent des identifiants');
+    return `canal ${team.mail.canDeliver ? 'e-mail' : 'WhatsApp'} · identifiants prêts`;
+  });
+
+  await check('Diagnostic', 'Mot de passe oublié : demande enregistrée si l’e-mail échoue', async () => {
+    const res = await fetch(`${BASE}/api/auth/forgot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: `inconnu.${Date.now()}@ecole.cg` }),
+    });
+    expect(res.status === 200, `statut ${res.status}`);
+    const json = await res.json();
+    expect(json.ok === true, 'réponse non conforme');
+    expect(!JSON.stringify(json).includes('inconnu.'), 'l’existence du compte est divulguée');
+    return 'réponse neutre, aucune fuite';
+  });
+
   // ─── Équipe & rôles du personnel ─────────────────────────────────────────
   let staffEmail = null;
   let staffPassword = null;

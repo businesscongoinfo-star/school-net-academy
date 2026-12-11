@@ -71,3 +71,28 @@ et abonnements restent sous le contrôle de la direction.
 - menu publié puis mis à jour, abonnement unique, pointage idempotent, recettes ;
 - cloisonnement : la cantine d'une école est invisible depuis une autre ;
 - un responsable de cantine atteint `/api/canteen` et pas `/api/payments`.
+
+## 4. Transmettre un accès quand l'e-mail ne part pas
+
+Un compte ne dépend jamais d'un e-mail pour être utilisable. Le canal e-mail est
+le plus fragile en production (domaine d'expédition non vérifié chez le
+fournisseur, quota atteint, adresse d'école inexistante) : l'application le
+traite comme un confort, pas comme un prérequis.
+
+- À la création d'un accès (et à chaque régénération de mot de passe), les
+  identifiants s'affichent **une seule fois** dans Équipe, avec un message prêt
+  à envoyer : bouton **Copier le message** et bouton **WhatsApp** (numéro du
+  membre prérempli, indicatif +242 ajouté aux numéros locaux).
+- `GET /api/team` renvoie `mail` (`canDeliver`, `advice`, dernier incident) et
+  `loginUrl`. Si le canal e-mail est inopérant, un bandeau l'explique et renvoie
+  vers WhatsApp : l'information n'est jamais perdue.
+- « Mot de passe oublié » n'annonce un envoi que s'il est confirmé ; sinon la
+  demande est enregistrée (`access_requests`) et visible dans la console
+  d'administration, qui peut rétablir l'accès.
+- Côté fournisseur : dès qu'un domaine est **vérifié** dans la console Resend,
+  l'envoi bascule automatiquement dessus (`resend-verified`), sans redéploiement.
+  À défaut, l'expéditeur de secours configuré reste utilisé.
+
+Vérifications : `GET /api/team` expose le canal, la création renvoie nom + lien
+de connexion + mot de passe provisoire, et `/api/auth/forgot` répond de façon
+neutre sans révéler l'existence d'un compte.

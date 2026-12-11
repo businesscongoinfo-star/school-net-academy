@@ -5,6 +5,7 @@ import { all, get, now, run, uid } from '../db.js';
 import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, schoolIdOf } from '../helpers.js';
 import { hashPassword, revokeAllSessions } from '../auth.js';
 import { STAFF_ROLES, staffRoleCatalog, staffRoleLabel, staffModulesOf } from '../roles.js';
+import { mailDeliverySummary } from '../mailer.js';
 
 /**
  * Équipe de l'établissement.
@@ -31,6 +32,8 @@ function temporaryPassword() {
   const digits = String(crypto.randomInt(1000, 9999));
   return `${pick()}${pick()}-${digits}`;
 }
+
+const LOGIN_URL = `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/+$/, '')}/connexion`;
 
 const staffRow = (row) => ({
   id: row.id,
@@ -74,6 +77,10 @@ router.get('/', asyncHandler(async (req, res) => {
       active: rows.filter((row) => (row.status ?? 'actif') === 'actif').length,
       suspended: rows.filter((row) => (row.status ?? 'actif') !== 'actif').length,
     },
+    // L'e-mail n'est pas un prérequis : si le canal ne fonctionne pas, l'écran
+    // propose WhatsApp / copie plutôt que de laisser l'accès se perdre.
+    mail: mailDeliverySummary(),
+    loginUrl: LOGIN_URL,
   });
 }));
 
@@ -123,7 +130,7 @@ router.post('/', asyncHandler(async (req, res) => {
   res.status(201).json({
     member: staffRow(get('SELECT * FROM users WHERE id = ?', id)),
     // Affiché une seule fois à la direction : à transmettre au membre.
-    credentials: { email, password, mustChange: !data.password },
+    credentials: { email, password, name: data.name.trim(), mustChange: !data.password, loginUrl: LOGIN_URL },
   });
 }));
 
@@ -194,7 +201,10 @@ router.post('/:id/password', asyncHandler(async (req, res) => {
   const password = temporaryPassword();
   run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(password), now(), member.id);
   revokeAllSessions(member.id);
-  res.json({ member: staffRow(get('SELECT * FROM users WHERE id = ?', member.id)), credentials: { email: member.email, password } });
+  res.json({
+    member: staffRow(get('SELECT * FROM users WHERE id = ?', member.id)),
+    credentials: { email: member.email, password, name: member.name, mustChange: true, loginUrl: LOGIN_URL },
+  });
 }));
 
 export default router;
