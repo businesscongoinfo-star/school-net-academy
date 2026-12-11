@@ -72,7 +72,7 @@ export function Billing() {
       return;
     }
     if (method === 'carte' && card.replace(/\s/g, '').length < 12) {
-      setError('Numéro de carte incomplet (démonstration : toute suite de 12 à 19 chiffres).');
+      setError("Numéro de carte incomplet (12 à 19 chiffres). L'encaissement par carte est simulé tant qu'aucun prestataire n'est configuré.");
       return;
     }
     setPending(true);

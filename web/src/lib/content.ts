@@ -52,7 +52,7 @@ export const DEFAULT_CONTENT: SiteContent = {
   contact: {
     title: 'Prêt à ouvrir votre espace ?',
     text: "Créez votre établissement en 3 minutes — 7 jours d'essai gratuit, sans carte bancaire. "
-      + 'Trois profils de démonstration restent disponibles pour explorer immédiatement.',
+      + 'Vos données réelles sont isolées, sauvegardées et exportables à tout moment.',
     email: 'businesscongo.inf@gmail.com',
     phone: '+242 06 580 82 65',
     hours: 'Le secrétariat répond du lundi au vendredi, de 7h30 à 16h00.',
