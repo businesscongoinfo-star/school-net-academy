@@ -119,6 +119,14 @@ async function remoteSummary(label) {
   log(`  · ${label} : v${state.version}, ${state.bytes} o compressés / ${raw.length} o bruts, comptes=${users}, établissements=${tenants}`);
 }
 
+/** Compte les éléments renvoyés par un point d'API de liste. */
+function listCount(data) {
+  if (Array.isArray(data)) return data.length;
+  if (data && Array.isArray(data.items)) return data.items.length;
+  const arrays = Object.values(data ?? {}).filter(Array.isArray);
+  return arrays.length ? arrays[0].length : null;
+}
+
 function sessionCookie(setCookies) {
   const raw = (setCookies ?? []).find((value) => value.startsWith('sna_session='));
   if (!raw) return null;
@@ -154,6 +162,56 @@ async function main() {
   else ko('inscription acceptée', `HTTP ${created.status} ${JSON.stringify(created.data).slice(0, 200)}`);
 
   await remoteSummary('après inscription');
+
+  // --- Vie réelle de l'établissement : on saisit des données comme le ferait
+  //     une direction (classes, enseignants, élèves, notes, présences, paiement).
+  const adminCookie = sessionCookie(created.cookies);
+  const need = async (label, route, body) => {
+    const res = await api(3621, route, { method: 'POST', cookie: adminCookie, body });
+    if (res.status >= 200 && res.status < 300) return res.data;
+    ko(`saisie : ${label}`, `HTTP ${res.status} ${JSON.stringify(res.data).slice(0, 160)}`);
+    return null;
+  };
+
+  const klass = await need('classe', '/api/classes', {
+    name: '6ème A', level: '6ème', capacity: 40, tuitionFee: 150000,
+  });
+  const classId = klass?.class?.id ?? null;
+  if (classId) ok('classe créée', '6ème A');
+
+  const teacher = await need('enseignant', '/api/teachers', {
+    firstName: 'Aline', lastName: 'Ngoma', email: `aline.ngoma.${Date.now()}@ecole-test.cg`,
+    subject: 'Mathématiques', status: 'actif',
+  });
+  if (teacher?.teacher?.id) ok('enseignant créé', 'Aline Ngoma');
+
+  const studentIds = [];
+  for (const [firstName, lastName, gender] of [['Merveille', 'Ondongo', 'F'], ['Jason', 'Mabiala', 'M'], ['Sarah', 'Loemba', 'F']]) {
+    const student = await need(`élève ${firstName}`, '/api/students', {
+      firstName, lastName, gender, classId, guardianName: 'Tuteur Test', guardianPhone: '+242 06 000 00 00',
+    });
+    const id = student?.student?.id ?? null;
+    if (id) studentIds.push(id);
+  }
+  if (studentIds.length === 3) ok('trois élèves inscrits', '6ème A');
+
+  if (studentIds.length) {
+    const grade = await need('note', '/api/grades', {
+      studentId: studentIds[0], subject: 'Mathématiques', term: 'Trimestre 1',
+      score: 15.5, coefficient: 2, kind: 'devoir',
+    });
+    if (grade?.grade?.id || grade?.id) ok('note saisie', 'Mathématiques 15,5/20');
+
+    const attendance = await need('présences', '/api/attendance/bulk', {
+      date: new Date().toISOString().slice(0, 10), status: 'present', studentIds,
+    });
+    if (attendance) ok('présences pointées', `${studentIds.length} élèves`);
+
+    const payment = await need('paiement', '/api/payments', {
+      studentId: studentIds[0], amount: 50000, type: 'Scolarité', method: 'Espèces', status: 'paye',
+    });
+    if (payment?.payment?.id || payment?.id) ok('paiement encaissé', '50 000 FCFA');
+  }
 
   // --- Connexion sur l'AUTRE instance (état périmé, jamais mise à jour) ------
   const loginB = await api(3622, '/api/auth/login', { method: 'POST', body: { email, password } });
@@ -197,6 +255,22 @@ async function main() {
     else ko('établissement conservé', `HTTP ${me.status} ${JSON.stringify(me.data).slice(0, 200)}`);
   } else {
     ko('établissement conservé', 'aucun cookie après redémarrage');
+  }
+
+  // --- Après redémarrage : chaque donnée saisie doit être intacte ----------
+  const expected = [
+    ['classes', '/api/classes', 1],
+    ['enseignants', '/api/teachers', 1],
+    ['élèves', '/api/students', 3],
+    ['présences', `/api/attendance?date=${new Date().toISOString().slice(0, 10)}`, 3],
+    ['paiements', '/api/payments', 1],
+    ['notes', '/api/grades', 1],
+  ];
+  for (const [label, route, want] of expected) {
+    const res = await api(3623, route, { cookie: cookieC });
+    const count = listCount(res.data);
+    if (res.status === 200 && count !== null && count >= want) ok(`${label} conservés après redémarrage`, `${count}`);
+    else ko(`${label} conservés après redémarrage`, `HTTP ${res.status} · ${count}`);
   }
 
   if (profile.status >= 400 && profile.status !== 404) {

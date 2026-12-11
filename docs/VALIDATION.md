@@ -89,6 +89,9 @@ l'application : deux simultanées, une après redémarrage complet. Résultat :
 | Connexion après redémarrage complet | ✔ compte toujours présent |
 | Verrou d'écriture actif (`claim_lock`) | ✔ |
 | Copies d'historique des sauvegardes | ✔ |
+| Classe, enseignant, 3 élèves créés | ✔ |
+| Note, présences, paiement saisis | ✔ |
+| Toutes ces données après redémarrage | ✔ (1 classe, 1 enseignant, 3 élèves, 3 présences, 1 paiement, 1 note) |
 
 Cause corrigée : la base était ouverte avant la fin de la restauration (le
 processus lisait un fichier vide, puis publiait cet état vide). Voir

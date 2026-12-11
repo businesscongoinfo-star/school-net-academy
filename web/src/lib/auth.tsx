@@ -64,13 +64,18 @@ export function AuthProvider({ children, initialUser = null }: { children: React
       // rappeler elle-même.
       try {
         const res = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+        // 5xx : incident serveur, pas une session terminée → on ne déconnecte pas.
+        if (res.status >= 500) return true;
         if (!res.ok) return false;
         const data = (await res.json()) as { user: User };
         if (!data?.user) return false;
         setUser(data.user);
         return true;
       } catch {
-        return false;
+        // Réseau coupé (mobile instable) : impossible de conclure. On préfère
+        // laisser la session en place plutôt que d'éjecter l'utilisateur — une
+        // déconnexion surprise ne doit jamais venir d'un simple incident réseau.
+        return true;
       }
     });
     return () => setUnauthorizedConfirmer(null);
