@@ -2198,6 +2198,9 @@ type IntegrationsPayload = {
   sender: {
     from: string; domain: string | null; provider: string | null;
     exists: boolean | null; domainMissing?: boolean; advice?: string;
+    verified?: boolean | null; providerStatus?: string | null;
+    records?: { type: string | null; name: string; value: string; status: string | null; priority?: number | null }[];
+    providerError?: string | null; fallbackDomain?: string | null;
   };
   persistence: { mode: string; version: number | null; lastSyncAt: string | null; lastError: string | null };
   sms: { configured: boolean; provider: string | null; sender: string; hint: string | null; source: string | null };
@@ -2219,7 +2222,7 @@ function IntegrationsTab() {
   const stored = (key: string) => (data?.settings ?? []).find((entry) => entry.key === key)?.value ?? {};
 
   const [mailForm, setMailForm] = useState({
-    provider: 'resend', from: 'School Net Academy <no-reply@schoolnet.academy>',
+    provider: 'resend', from: 'School Net Academy <no-reply@school-net-academy.com>',
     replyTo: 'businesscongo.inf@gmail.com', apiKey: '', smtpHost: '', smtpPort: '587', smtpUser: '', smtpPass: '',
   });
   const [testTo, setTestTo] = useState('businesscongo.inf@gmail.com');
@@ -2325,6 +2328,19 @@ function IntegrationsTab() {
   const supabase = data?.supabase;
   const persistence = data?.persistence;
 
+  // Verdict d'expédition : un expéditeur bien formé ne suffit pas, il faut un
+  // domaine qui existe (DNS) et que le fournisseur ait validé (DKIM/SPF).
+  const sender = data?.sender;
+  const senderDomain = sender?.domain ?? null;
+  const senderRecords = sender?.records ?? [];
+  const senderProblem = senderDomain
+    ? sender?.exists === false
+      ? `Le domaine « ${senderDomain} » n’existe pas dans le DNS : aucun fournisseur ne pourra le vérifier, donc les e-mails seront refusés.`
+      : sender?.verified === false
+        ? `Le domaine « ${senderDomain} » existe, mais Resend ne l’a pas encore vérifié : DKIM/SPF ne sont pas publiés, les envois vers vos familles seront refusés.`
+        : ''
+    : '';
+
   return (
     <div className="stack gap-16">
       <AccessRequestsPanel />
@@ -2418,6 +2434,31 @@ function IntegrationsTab() {
           <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => refetch()}>Actualiser</Button>
         </div>
         <div className="card-body stack gap-14">
+          {senderProblem && (
+            <div className="callout warning">
+              <AlertTriangle size={17} />
+              <div className="grow">
+                <strong>Domaine d’expédition non exploitable</strong>
+                <p className="small">{senderProblem}</p>
+                {senderRecords.length > 0 && (
+                  <div className="stack gap-6 mt-8">
+                    <span className="small">Enregistrements à publier chez votre hébergeur DNS :</span>
+                    {senderRecords.map((record) => (
+                      <div key={`${record.type}-${record.name}`} className="tiny" style={{ wordBreak: 'break-all' }}>
+                        <strong>{record.type}</strong> · {record.name} → <code>{record.value}</code>
+                        {record.status ? <span className="muted"> ({record.status})</span> : null}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="small muted">
+                  En attendant la vérification, enregistrez un expéditeur déjà vérifié (ou passez en SMTP
+                  avec un mot de passe d’application Gmail) : les messages partent alors immédiatement.
+                  {sender?.fallbackDomain ? ` Repli automatique actuel : ${sender.fallbackDomain}.` : ''}
+                </p>
+              </div>
+            </div>
+          )}
           <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <Field label="Fournisseur">
               <Select value={mailForm.provider} onChange={(event) => setMailForm({ ...mailForm, provider: event.target.value })}>
@@ -2427,7 +2468,7 @@ function IntegrationsTab() {
               </Select>
             </Field>
             <Field label="Adresse d'expédition">
-              <Input value={mailForm.from} onChange={(event) => setMailForm({ ...mailForm, from: event.target.value })} placeholder="School Net Academy <no-reply@votre-domaine.cg>" />
+              <Input value={mailForm.from} onChange={(event) => setMailForm({ ...mailForm, from: event.target.value })} placeholder="School Net Academy <no-reply@votre-domaine.com>" />
             </Field>
           </div>
 

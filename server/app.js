@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { migrate, isEmpty, isDirty, onWrite, backfillSchools } from './db.js';
 import { restore, flush, scheduleSync, persistenceStatus, persistenceMode } from './persist.js';
 import { supabaseStatus, syncAuthUser } from './supabase.js';
-import { mailerStatus, senderDiagnostics, explainMailError } from './mailer.js';
+import { mailerStatus, senderDiagnostics, explainMailError, senderAdvice } from './mailer.js';
 import { seed, resetDatabase, needsRepair } from './seed.js';
 import { requireAuth, verifyPassword, createSession, hashPassword, userFromRequest } from './auth.js';
 import { recentActivity } from './helpers.js';
@@ -312,14 +312,19 @@ app.get('/api/health', async (req, res) => {
       fromValid: mail.fromValid ?? null,
       fallbackFrom: mail.fallbackFrom ?? null,
       fallbackUsed: mail.fallbackUsed ?? null,
+      // Domaine d'expédition : existe-t-il dans le DNS, et Resend l'a-t-il vérifié ?
+      senderDomain: sender?.domain ?? null,
       senderDomainExists: sender?.exists ?? null,
+      senderVerified: sender?.verified ?? null,
+      senderProviderStatus: sender?.providerStatus ?? null,
+      senderFallbackDomain: sender?.fallbackDomain ?? null,
       pending: mail.counts.pending,
       failed: mail.counts.failed,
       sent: mail.counts.sent,
       lastSentAt: mail.lastSentAt,
       lastErrorAt: mail.lastError?.at ?? null,
       lastError: mail.lastError?.message ?? null,
-      advice: explainMailError(mail.lastError?.message ?? ''),
+      advice: explainMailError(mail.lastError?.message ?? '') || senderAdvice(sender),
     },
     boot: bootInfo(),
   });
