@@ -1,5 +1,10 @@
 # Déploiement Render (https://render.com) — « Blueprint » en un clic depuis le dépôt GitHub.
-# L'application est un serveur Node (Express + SQLite) : elle sert l'API et l'interface compilée.
+#
+# L'application est un serveur Node (Express + SQLite) : elle sert l'API **et**
+# l'interface compilée depuis un seul processus, sans fonction serverless et
+# sans quota de déploiement.
+#
+# Guide détaillé : docs/DEPLOIEMENT_RENDER.md
 services:
   - type: web
     name: school-net-academy
@@ -7,21 +12,39 @@ services:
     plan: free
     region: frankfurt
     autoDeploy: true
-    buildCommand: npm ci --no-audit --no-fund && npm run build
+    buildCommand: npm ci --include=dev --no-audit --no-fund && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_VERSION
         value: 22.22.3
+      # Pas de jeu de données de démonstration sur un serveur réel.
       - key: NODE_ENV
         value: production
-      # Base SQLite : elle est créée et remplie automatiquement au premier démarrage.
-      # Sur le plan gratuit le disque est éphémère : les données sont réinitialisées à chaque
-      # redéploiement/redémarrage. Pour conserver les données, passez sur un plan payant et
-      # décommentez le bloc « disk » ci-dessous.
+      # Plan gratuit : le disque est éphémère, les données vivent dans un
+      # instantané Supabase (identifiant distinct de celui de Vercel).
       - key: DB_FILE
-        value: data/school-net.db
+        value: /tmp/school-net.db
+      - key: SNAPSHOT_ID
+        value: render
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: SUPERADMIN_EMAIL
+        sync: false
+      - key: SUPERADMIN_PASSWORD
+        sync: false
+      - key: APP_URL
+        sync: false
+    # --- Plan Starter ou plus : disque persistant, plus besoin de Supabase ---
     # disk:
     #   name: school-net-data
-    #   mountPath: /opt/render/project/src/data   # = chemin de DB_FILE
+    #   mountPath: /var/data
     #   sizeGB: 1
+    #
+    # Avec un disque :
+    #   - DB_FILE        = /var/data/school-net.db
+    #   - supprimez SNAPSHOT_ID, SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY

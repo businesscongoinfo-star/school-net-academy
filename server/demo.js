@@ -12,15 +12,12 @@
  * établissements réels ni aux comptes de la plateforme.
  */
 import { all, get, run } from './db.js';
+import { demoSeedAllowed } from './flags.js';
 
 export const DEMO_TENANT_IDS = ['tnt_demo', 'tnt_essai', 'tnt_expire'];
 
 /** La démo n'est semée qu'en local, ou sur demande explicite (SEED_DEMO=1). */
-export function demoSeedAllowed() {
-  if (process.env.SEED_DEMO === '1') return true;
-  if (process.env.SEED_DEMO === '0') return false;
-  return !process.env.VERCEL && process.env.NODE_ENV !== 'production';
-}
+export { demoSeedAllowed } from './flags.js';
 
 const placeholders = (items) => items.map(() => '?').join(',');
 
