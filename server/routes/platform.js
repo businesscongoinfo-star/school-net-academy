@@ -133,7 +133,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
   // Compte miroir Supabase Auth + e-mail de bienvenue réel
   await syncAuthUser({ email, password: data.password, name: data.adminName.trim(), metadata: { tenant: data.schoolName.trim() } })
     .catch(() => null);
-  await sendMail({
+  const welcome = await sendMail({
     to: email,
     kind: 'bienvenue',
     ...welcomeEmail({
@@ -142,7 +142,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
       email,
       loginUrl: '/connexion',
     }),
-  }).catch(() => null);
+  }).catch(() => ({ status: 'echec' }));
   await logEvent('tenant_signup', { tenantId, email, kind: data.kind, country: data.countryCode });
 
   // Le compte doit survivre à la fin de la fonction serverless : on publie
@@ -162,6 +162,9 @@ router.post('/signup', asyncHandler(async (req, res) => {
     access: accessState(tenant),
     expiresAt,
     trialDays: TRIAL_DAYS,
+    // Transparence : l'espace est créé même si l'e-mail de bienvenue n'a pas pu
+    // partir (domaine d'expédition non vérifié, incident fournisseur…).
+    emailDelivered: welcome?.status === 'envoye',
   });
 }));
 

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   UserRound, ShieldCheck, Info, Save, KeyRound, Mail, Phone, BadgeCheck, GraduationCap,
-  School, ExternalLink, MapPin, Bell, Download, Award,
+  School, ExternalLink, MapPin, Bell, Download, Award, Database, HardDriveDownload, Loader2,
 } from 'lucide-react';
 import { patch, post, put, get, ApiError } from '../lib/api';
 import type { User } from '../lib/types';
@@ -15,7 +15,7 @@ import { NotificationsPanel } from '../components/NotificationsPanel';
 import { InstallAppCard } from '../components/install-app';
 import { useToast } from '../components/toast';
 
-type Section = 'profil' | 'etablissement' | 'bulletin' | 'notifications' | 'securite' | 'application' | 'apropos';
+type Section = 'profil' | 'etablissement' | 'bulletin' | 'notifications' | 'donnees' | 'securite' | 'application' | 'apropos';
 
 type SchoolProfile = {
   id: string; name: string; kind: string; city: string | null; country: string;
@@ -96,6 +96,11 @@ export function Settings() {
                 <Bell size={15} /> Notifications
               </button>
             )}
+            {user.role === 'admin' && (
+              <button className={section === 'donnees' ? 'active' : ''} onClick={() => setSection('donnees')}>
+                <Database size={15} /> Données &amp; sauvegardes
+              </button>
+            )}
             <button className={section === 'securite' ? 'active' : ''} onClick={() => setSection('securite')}>
               <ShieldCheck size={15} /> Sécurité
             </button>
@@ -107,6 +112,8 @@ export function Settings() {
             </button>
           </div>
         </Card>
+
+        {section === 'donnees' && user.role === 'admin' && <DataPanel />}
 
         {section === 'profil' && (
           <Card>
@@ -572,6 +579,127 @@ function SchoolProfileCard() {
             Enregistrer la fiche
           </Button>
         </div>
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * Panneau « Données & sauvegardes » : la direction voit quand ses données ont
+ * été enregistrées pour la dernière fois et peut télécharger une copie complète
+ * de son établissement. Aucune suppression n'est proposée ici : la plateforme
+ * n'efface jamais de données scolaires.
+ */
+type DataStatus = {
+  mode: string;
+  savedAt: string | null;
+  pending: boolean;
+  lastError: string | null;
+  backups: { copies: number; retention: string };
+  school: { id: string | null; counts: Record<string, number> };
+};
+
+function DataPanel() {
+  const toast = useToast();
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const status = useQuery({
+    queryKey: ['data-status'],
+    queryFn: () => get<DataStatus>('/export/status'),
+    refetchInterval: 60_000,
+  });
+
+  async function download(kind: 'backup' | 'students') {
+    setBusy(kind);
+    try {
+      const path = kind === 'backup' ? '/api/export/backup.json' : '/api/export/students.csv';
+      const response = await fetch(path, { credentials: 'same-origin' });
+      if (!response.ok) throw new Error(`Téléchargement impossible (${response.status}).`);
+      const blob = await response.blob();
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = kind === 'backup' ? 'sauvegarde-etablissement.json' : 'eleves.csv';
+      link.click();
+      URL.revokeObjectURL(link.href);
+      toast.success('Copie téléchargée', 'Conservez ce fichier en lieu sûr.');
+    } catch (error) {
+      toast.error('Téléchargement impossible', error instanceof Error ? error.message : undefined);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const saved = status.data?.savedAt
+    ? new Date(status.data.savedAt).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })
+    : null;
+  const counts = status.data?.school.counts ?? {};
+
+  return (
+    <Card>
+      <div className="card-head">
+        <div>
+          <h3>Données &amp; sauvegardes</h3>
+          <p className="card-sub">Vos données sont enregistrées automatiquement à chaque modification.</p>
+        </div>
+        <Button variant="ghost" icon={status.isFetching ? Loader2 : Database} onClick={() => status.refetch()}>
+          Actualiser
+        </Button>
+      </div>
+      <div className="card-body stack">
+        <div className="callout">
+          <HardDriveDownload size={16} />
+          <div>
+            <strong>Enregistrement automatique, sans effacement</strong>
+            <p className="small">
+              Chaque saisie (élève, classe, note, présence, paiement) est sauvegardée immédiatement.
+              La plateforme conserve {status.data?.backups.copies ?? 10} copies de secours
+              ({status.data?.backups.retention ?? 'les dernières versions publiées'}). Aucune donnée
+              scolaire n'est supprimée automatiquement : seule une action de votre part peut retirer
+              une fiche.
+            </p>
+          </div>
+        </div>
+
+        <div className="form-grid">
+          <Field label="Dernière sauvegarde">
+            <div className="strong">{saved ?? '—'} </div>
+            <div className="tiny muted">
+              {status.data?.mode === 'supabase' ? 'Stockage Supabase' : 'Stockage local'}
+              {status.data?.pending ? ' · enregistrement en cours…' : ' · à jour'}
+            </div>
+          </Field>
+          <Field label="Effectifs enregistrés">
+            <div className="row gap-10" style={{ flexWrap: 'wrap' }}>
+              {[['Élèves', 'students'], ['Classes', 'classes'], ['Enseignants', 'teachers'],
+                ['Paiements', 'payments'], ['Notes', 'grades'], ['Présences', 'attendance']].map(([label, key]) => (
+                <span key={key} className="pill-soft">{label} : <strong>{counts[key] ?? 0}</strong></span>
+              ))}
+            </div>
+          </Field>
+        </div>
+
+        {status.data?.lastError && (
+          <div className="callout" style={{ borderColor: 'var(--warning, #f59e0b)' }}>
+            <Info size={16} />
+            <div>
+              <strong>Dernier incident d'enregistrement</strong>
+              <p className="small">{status.data.lastError}</p>
+            </div>
+          </div>
+        )}
+
+        <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
+          <Button variant="primary" icon={Download} loading={busy === 'backup'} onClick={() => download('backup')}>
+            Télécharger la sauvegarde complète
+          </Button>
+          <Button variant="ghost" icon={Download} loading={busy === 'students'} onClick={() => download('students')}>
+            Exporter les élèves (CSV)
+          </Button>
+        </div>
+        <p className="tiny muted">
+          La sauvegarde contient uniquement les données de votre établissement : fiches, notes, paiements,
+          présences, emploi du temps et bibliothèque.
+        </p>
       </div>
     </Card>
   );

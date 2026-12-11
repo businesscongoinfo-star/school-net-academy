@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { all, get } from '../db.js';
 import { asyncHandler, forbidden, schoolScope } from '../helpers.js';
+import { persistenceStatus } from '../persist.js';
 
 /**
  * Portabilité des données : export CSV des élèves et sauvegarde complète JSON.
@@ -37,6 +38,39 @@ const cell = (value) => {
   const text = String(value).replace(/"/g, '""');
   return /[;"\n\r]/.test(text) ? `"${text}"` : text;
 };
+
+/**
+ * État de la sauvegarde, lisible par la direction : à quelle heure les données
+ * de l'école ont été enregistrées pour la dernière fois et combien de copies
+ * de secours existent. Aucune donnée d'une autre école n'est exposée.
+ */
+router.get('/status', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden();
+  const persistence = persistenceStatus();
+  const count = (table) => {
+    try {
+      return get(`SELECT COUNT(*) AS n FROM ${table} t0 WHERE ${schoolScope(req.user, 't0').sql}`,
+        ...schoolScope(req.user, 't0').params)?.n ?? 0;
+    } catch {
+      return 0;
+    }
+  };
+  res.json({
+    mode: persistence.mode,
+    // `version` est l'horodatage (ms) de la dernière publication de l'instantané.
+    savedAt: persistence.version ? new Date(Number(persistence.version)).toISOString() : null,
+    lastSyncAt: persistence.lastSyncAt,
+    lastError: persistence.lastError,
+    pending: Boolean(persistence.dirty),
+    // Les copies de secours sont conservées par le stockage (10 dernières) :
+    // aucune n'est jamais effacée par une action de l'école.
+    backups: { copies: 10, retention: 'les 10 dernières versions publiées' },
+    school: { id: req.user.tenantId ?? null, counts: {
+      students: count('students'), classes: count('classes'), teachers: count('teachers'),
+      payments: count('payments'), grades: count('grades'), attendance: count('attendance'),
+    } },
+  });
+}));
 
 router.get('/students.csv', asyncHandler(async (req, res) => {
   const rows = all(

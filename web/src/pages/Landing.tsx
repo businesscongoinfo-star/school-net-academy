@@ -199,7 +199,7 @@ export function Landing() {
               <span className="stat-icon" style={{ width: 28, height: 28, borderRadius: 8 }}><BarChart3 size={14} /></span>
               <div>
                 <div className="v">{formatMoney(26940000, true)}</div>
-                <div className="l">encaissés ce mois</div>
+                <div className="l">encaissés ce mois · exemple</div>
               </div>
             </div>
           </div>
@@ -340,7 +340,7 @@ export function Landing() {
             <div className="lp-pay-panel">
               <div className="lp-pay-head">
                 <div>
-                  <div className="lp-pay-ref">Facture FAC-2026-0042 · Merveille Ondongo · 6ème A</div>
+                  <div className="lp-pay-ref">Aperçu · Facture FAC-2026-0042 · Merveille Ondongo · 6ème A</div>
                   <div className="lp-pay-total">221 250 FCFA</div>
                 </div>
                 <span className="lp-pay-pill ok">Bourse −25 %</span>
@@ -362,6 +362,9 @@ export function Landing() {
               <div className="lp-pay-foot">
                 <span><Receipt size={13} style={{ verticalAlign: '-2px' }} /> Reçu REC-2026-000128</span>
                 <span><Landmark size={13} style={{ verticalAlign: '-2px' }} /> Caisse équilibrée</span>
+              </div>
+              <div className="tiny muted" style={{ marginTop: 10 }}>
+                Aperçu d'un dossier de scolarité — vos propres données restent dans votre espace.
               </div>
             </div>
           </div>

@@ -323,7 +323,9 @@ app.use((req, res, next) => {
 try {
   const timer = setInterval(() => { try { flushMetrics(); } catch { /* ignoré */ } }, 60000);
   if (typeof timer.unref === 'function') timer.unref();
-  pruneMetrics(30);
+  // Relevés de supervision uniquement (aucune donnée d'établissement) :
+  // conservation d'un an pour garder un historique de diagnostic.
+  pruneMetrics(365);
 } catch { /* environnement sans minuteur */ }
 
 app.get('/api/health', async (req, res) => {

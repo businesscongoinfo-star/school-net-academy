@@ -266,8 +266,8 @@ export async function healthProbe({ persistenceStatus } = {}) {
   };
 }
 
-/** Purge des relevés de plus de 30 jours (appelée au démarrage). */
-export function pruneMetrics(days = 30) {
+/** Purge des relevés de supervision de plus de N jours (jamais les données d'école). */
+export function pruneMetrics(days = 365) {
   const limit = new Date(Date.now() - days * 86400000).toISOString().slice(0, 16);
   try {
     run('DELETE FROM platform_metrics WHERE bucket < ?', limit);

@@ -2597,6 +2597,89 @@ async function main() {
     return 'dossier de test retiré';
   });
 
+  // ─── Invariant : aucune suppression automatique de données réelles ───────
+  // Le code serveur ne doit supprimer des lignes métier que dans les fonctions
+  // explicitement prévues pour cela (démonstration et réinitialisation de
+  // développement). Toute autre suppression est un risque de perte de données :
+  // la vérification lit le code source et échoue si une nouvelle apparaît.
+  await check('Sécurité des données', 'Aucune suppression automatique de données métier', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const root = path.join(process.cwd(), 'server');
+    const files = fs.readdirSync(root).filter((name) => name.endsWith('.js'));
+
+    const business = ['students', 'classes', 'teachers', 'grades', 'payments', 'attendance',
+      'admissions', 'tenants', 'users', 'courses', 'schedules', 'invoices', 'messages'];
+    // Fonctions autorisées à supprimer : purge de la démo et remise à zéro locale.
+    const ALLOWED_FUNCTIONS = new Set(['purgeDemoData', 'resetDatabase', 'pruneDemoStaff']);
+    /** Nom de la fonction qui contient la ligne `index`. */
+    const enclosing = (source, index) => {
+      const head = source.slice(0, index);
+      const matches = [...head.matchAll(/(?:export\s+)?function\s+([A-Za-z0-9_]+)/g)];
+      return matches.length ? matches[matches.length - 1][1] : null;
+    };
+
+    const offenders = [];
+    let inspected = 0;
+    for (const name of files) {
+      const source = fs.readFileSync(path.join(root, name), 'utf8');
+      for (const table of business) {
+        const pattern = new RegExp(`DELETE FROM ${table}\\b`, 'g');
+        let match;
+        while ((match = pattern.exec(source))) {
+          inspected += 1;
+          const fn = enclosing(source, match.index);
+          // Suppression paramétrée par table (boucles génériques de la purge).
+          const generic = /\$\{table\}/.test(source.slice(match.index - 80, match.index));
+          if (fn && ALLOWED_FUNCTIONS.has(fn)) continue;
+          if (generic && fn === 'purgeDemoData') continue;
+          const line = source.slice(0, match.index).split('\n').length;
+          offenders.push(`${name}:${line} dans ${fn ?? 'hors fonction'} (${table})`);
+        }
+      }
+    }
+    expect(offenders.length === 0,
+      `suppression non prévue : ${offenders.join(' · ')} — utilisez un chemin explicite (route utilisateur)`);
+    return `${files.length} fichiers, ${inspected} suppressions contrôlées`;
+  });
+
+  await check('Sécurité des données', 'État de sauvegarde lisible par la direction', async () => {
+    const res = await admin.get('/api/export/status');
+    expect(res.status === 200, `statut ${res.status}`);
+    expect(res.json?.backups?.copies >= 1, 'nombre de copies de secours absent');
+    expect(typeof res.json?.school?.counts?.students === 'number', 'effectifs non exposés');
+    return `${res.json.school.counts.students} élève(s) · ${res.json.mode}`;
+  });
+
+  await check('Sécurité des données', 'État de sauvegarde interdit aux enseignants', async () => {
+    if (!teacher) throw new Error('compte enseignant indisponible');
+    const res = await teacher.get('/api/export/status');
+    expect(res.status === 403, `statut ${res.status}`);
+    return 'accès refusé';
+  });
+
+  await check('Sécurité des données', 'Sauvegarde complète téléchargeable', async () => {
+    const res = await admin.get('/api/export/backup.json');
+    expect(res.status === 200, `statut ${res.status}`);
+    expect(Array.isArray(res.json?.tables?.students?.rows), 'section élèves absente de la sauvegarde');
+    return `${Object.keys(res.json.tables).length} tables exportées`;
+  });
+
+  await check('Sécurité des données', 'La purge de démonstration ne cible que les identifiants de démo', async () => {
+    const fs = await import('node:fs');
+    const source = fs.readFileSync('server/demo.js', 'utf8');
+    expect(/DEMO_TENANT_IDS\s*=\s*\['tnt_demo',\s*'tnt_essai',\s*'tnt_expire'\]/.test(source),
+      'la liste des établissements de démonstration a changé');
+    return 'tnt_demo · tnt_essai · tnt_expire';
+  });
+
+  await check('Sécurité des données', 'Les relevés de supervision sont conservés un an', async () => {
+    const fs = await import('node:fs');
+    const source = fs.readFileSync('server/app.js', 'utf8');
+    expect(/pruneMetrics\(365\)/.test(source), 'rétention des métriques inattendue');
+    return '365 jours, table platform_metrics uniquement';
+  });
+
   // ─── Restitution ─────────────────────────────────────────────────────────
   console.log('');
   for (const [group, items] of groups) {
