@@ -1,4 +1,5 @@
 import { all, get, run, now, uid } from './db.js';
+import { demoSeedAllowed } from './demo.js';
 import { HttpError } from './helpers.js';
 import { hashPassword, verifyPassword } from './auth.js';
 import { sendMail, renderEmail } from './mailer.js';
@@ -533,6 +534,9 @@ export function subscriberAudience(audience = 'abonnes') {
 }
 
 export function ensurePlatformSeed() {
+  // Aucun établissement de démonstration en production : la plateforme ne
+  // contient que les établissements réellement créés.
+  if (!demoSeedAllowed()) return;
   const ts = now();
   const existing = get('SELECT id FROM tenants LIMIT 1');
   if (!existing) {

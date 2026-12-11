@@ -23,14 +23,11 @@ export function onUnauthorized(listener: (status: number) => void) {
   return () => listeners.delete(listener);
 }
 
-const DEMO = import.meta.env.VITE_DEMO === '1';
-
 /**
  * Signale au serveur (en GET, donc toujours disponible) une réponse anormale :
  * cela permet de diagnostiquer un incident sans accès aux outils du navigateur.
  */
 function reportFailure(method: string, path: string, status: number, detail: string) {
-  if (DEMO) return;
   try {
     const params = new URLSearchParams({
       path, method, status: String(status), detail: detail.slice(0, 300),
@@ -42,17 +39,6 @@ function reportFailure(method: string, path: string, status: number, detail: str
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
   const { method = 'GET', body, signal } = options;
-
-  if (DEMO) {
-    try {
-      const { demoRequest } = await import('../demo/mock');
-      return await demoRequest<T>(method, path, body);
-    } catch (error) {
-      const status = (error as { status?: number }).status ?? 500;
-      if (status === 401) listeners.forEach((listener) => listener(401));
-      throw new ApiError((error as Error).message || 'Une erreur est survenue.', status);
-    }
-  }
 
   const res = await fetch(`/api${path}`, {
     method,

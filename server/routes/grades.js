@@ -4,8 +4,10 @@ import { all, get, run, now, uid } from '../db.js';
 import {
   parseBody, asyncHandler, notFound, forbidden, parentScope, termNow, badRequest, schoolScope, schoolIdOf,
 } from '../helpers.js';
+import { reportProfileFor, toScale, mentionFor, decisionFor } from '../reportProfiles.js';
 import { recordAudit } from '../audit.js';
 import { settingsOf, studentDebt } from '../finance.js';
+import { fromMinor } from '../money.js';
 import { notifyGrade, notifyStudent } from '../notify.js';
 import {
   EVALUATION_KINDS, groupResults, subjectStats, ranksOf, subjectCatalog, attendanceSummary,
@@ -139,6 +141,7 @@ router.get('/report/:studentId', asyncHandler(async (req, res) => {
   const student = get(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.matricule, s.birth_date AS birthDate,
             s.gender, s.class_id AS classId, s.program_id AS programId, s.academic_level AS level,
+            s.photo_thumb, s.photo_url, s.card_code AS cardCode, s.address,
             c.name AS className, c.level AS classLevel
        FROM students s LEFT JOIN classes c ON c.id = s.class_id
       WHERE s.id = ? AND ${scope.sql} AND ${school.sql}`,
@@ -146,7 +149,14 @@ router.get('/report/:studentId', asyncHandler(async (req, res) => {
   );
   if (!student) throw notFound('Élève introuvable.');
 
-  const tenant = get('SELECT name, city, country FROM tenants WHERE id = ?', schoolIdOf(req.user));
+  const tenant = get(
+    'SELECT name, city, country, country_code AS countryCode, email, phone FROM tenants WHERE id = ?',
+    schoolIdOf(req.user),
+  );
+  // Modèle de bulletin du pays de l'établissement (échelle, périodes, mentions).
+  const profile = reportProfileFor(schoolIdOf(req.user), {
+    countryCode: tenant?.countryCode, country: tenant?.country,
+  });
   const catalog = subjectCatalog(schoolIdOf(req.user));
 
   // Toute la classe pour situer l'élève (rang, moyenne de classe par matière).
@@ -207,19 +217,31 @@ router.get('/report/:studentId', asyncHandler(async (req, res) => {
     period: { term, year: academicYear() },
     school: {
       name: tenant?.name ?? 'Établissement', city: tenant?.city ?? '', country: tenant?.country ?? '',
+      countryCode: tenant?.countryCode ?? null,
+      ministry: profile.ministry, division: profile.division,
       address: '', motto: '',
+      email: tenant?.email ?? null, phone: tenant?.phone ?? null,
     },
     student: {
       id: student.id, name: `${student.firstName} ${student.lastName}`, firstName: student.firstName,
       lastName: student.lastName, matricule: student.matricule, className: student.className,
       level: student.classLevel ?? student.level, birthDate: student.birthDate, gender: student.gender,
+      // Photo d'identité (facultative) et code de carte : le bulletin officiel
+      // porte la photo de l'élève et un code de vérification scannable.
+      photo: student.photo_thumb || student.photo_url || null,
+      cardCode: student.cardCode || null,
+      address: student.address || null,
     },
     lines,
     general: {
       average, classAverage, rank: ranks.get(student.id) ?? null, classSize: size,
       totalPoints: mine ? round2(mine.total) : null,
       totalCoefficients: mine?.coef ?? 0,
-      mention: mentionOf(average), decision: decisionOf(average, { university }),
+      mention: mentionFor(average, profile),
+      decision: decisionFor(average, { university, profile }),
+      scale: profile.scale, passing: profile.passing,
+      averageOnScale: toScale(average, profile.scale),
+      classAverageOnScale: toScale(classAverage, profile.scale),
       successRate: evaluated.length
         ? Math.round((evaluated.filter((entry) => entry.average >= 10).length / evaluated.length) * 100)
         : 0,
@@ -231,6 +253,16 @@ router.get('/report/:studentId', asyncHandler(async (req, res) => {
     finance: {
       balanceMinor: debt.balanceMinor, dueDate: debt.dueDate, blocked,
       blockActive: finance.blockReportsOnDebt, thresholdMinor: finance.debtThresholdMinor,
+      // Montant lisible : la base stocke des unités mineures, la devise peut
+      // n'avoir aucune décimale (FCFA) ou deux (EUR/USD).
+      balance: fromMinor(debt.balanceMinor, finance.currency), currency: finance.currency,
+    },
+    profile: {
+      code: profile.code, country: profile.country, ministry: profile.ministry,
+      division: profile.division, scale: profile.scale, passing: profile.passing,
+      periodLabel: profile.periodLabel, periods: profile.howManyPeriods,
+      documentTitle: profile.documentTitle,
+      headings: profile.headings, signatures: profile.signatures,
     },
     kinds: EVALUATION_KINDS,
     generatedAt: now(),

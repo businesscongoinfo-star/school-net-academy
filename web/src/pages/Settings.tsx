@@ -2,19 +2,20 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
-  UserRound, ShieldCheck, Info, Save, KeyRound, Mail, Phone, BadgeCheck, GraduationCap, Database,
-  School, ExternalLink, MapPin, Bell,
+  UserRound, ShieldCheck, Info, Save, KeyRound, Mail, Phone, BadgeCheck, GraduationCap,
+  School, ExternalLink, MapPin, Bell, Download, Award,
 } from 'lucide-react';
-import { patch, post, get, ApiError } from '../lib/api';
+import { patch, post, put, get, ApiError } from '../lib/api';
 import type { User } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { ROLE_LABEL } from '../lib/labels';
-import { Avatar, Badge, Button, Card, Field, Input, PageHeader, Tabs, Textarea } from '../components/ui';
+import { Avatar, Badge, Button, Card, Field, Input, PageHeader, Select, Tabs, Textarea } from '../components/ui';
 import { SecurityPanel } from '../components/SecurityPanel';
 import { NotificationsPanel } from '../components/NotificationsPanel';
+import { InstallAppCard } from '../components/install-app';
 import { useToast } from '../components/toast';
 
-type Section = 'profil' | 'etablissement' | 'notifications' | 'securite' | 'apropos';
+type Section = 'profil' | 'etablissement' | 'bulletin' | 'notifications' | 'securite' | 'application' | 'apropos';
 
 type SchoolProfile = {
   id: string; name: string; kind: string; city: string | null; country: string;
@@ -86,12 +87,20 @@ export function Settings() {
               </button>
             )}
             {user.role === 'admin' && (
+              <button className={section === 'bulletin' ? 'active' : ''} onClick={() => setSection('bulletin')}>
+                <Award size={15} /> Bulletin
+              </button>
+            )}
+            {user.role === 'admin' && (
               <button className={section === 'notifications' ? 'active' : ''} onClick={() => setSection('notifications')}>
                 <Bell size={15} /> Notifications
               </button>
             )}
             <button className={section === 'securite' ? 'active' : ''} onClick={() => setSection('securite')}>
               <ShieldCheck size={15} /> Sécurité
+            </button>
+            <button className={section === 'application' ? 'active' : ''} onClick={() => setSection('application')}>
+              <Download size={15} /> Application
             </button>
             <button className={section === 'apropos' ? 'active' : ''} onClick={() => setSection('apropos')}>
               <Info size={15} /> À propos
@@ -214,7 +223,29 @@ export function Settings() {
           </div>
         )}
 
+        {section === 'bulletin' && user.role === 'admin' && <ReportModelCard />}
+
         {section === 'notifications' && user.role === 'admin' && <NotificationsPanel />}
+
+        {section === 'application' && (
+          <div className="stack gap-16">
+            <InstallAppCard />
+            <Card className="card-pad">
+              <h3 style={{ fontSize: 15 }}>Ce que l’installation apporte</h3>
+              <p className="small muted" style={{ marginTop: 6, lineHeight: 1.7 }}>
+                School Net Academy devient une application à part entière : icône sur l’écran d’accueil ou le
+                bureau, ouverture en plein écran, démarrage plus rapide et consultation des dernières pages
+                même avec un réseau instable. Les données restent identiques à celles du site : rien à
+                réinstaller quand l’équipe met à jour la plateforme.
+              </p>
+              <div className="grid grid-3 mt-16">
+                <div className="tag-block"><strong>Téléphone</strong><span className="tiny muted">Android et iPhone</span></div>
+                <div className="tag-block"><strong>Tablette</strong><span className="tiny muted">iPad, Android</span></div>
+                <div className="tag-block"><strong>Ordinateur</strong><span className="tiny muted">Windows, macOS, Linux</span></div>
+              </div>
+            </Card>
+          </div>
+        )}
 
         {section === 'apropos' && (
           <div className="stack gap-16">
@@ -233,29 +264,7 @@ export function Settings() {
               </p>
             </Card>
 
-            <Card className="card-pad">
-              <div className="row gap-8" style={{ marginBottom: 12 }}>
-                <Database size={15} style={{ color: 'var(--primary)' }} />
-                <h3 style={{ fontSize: 14.5 }}>Comptes de démonstration</h3>
-              </div>
-              {[
-                { label: 'Direction', email: 'direction@schoolnet.academy' },
-                { label: 'Enseignant', email: 'prof.mbemba@schoolnet.academy' },
-                { label: 'Parent', email: 'parent.ondongo@schoolnet.academy' },
-              ].map((account) => (
-                <div className="demo-credential" key={account.email}>
-                  <span className="row gap-8"><Mail size={13} style={{ color: 'var(--ink-300)' }} /> {account.email}</span>
-                  <span className="row gap-8">
-                    <Badge tone="neutral">{account.label}</Badge>
-                    <span className="tiny muted">demo1234</span>
-                  </span>
-                </div>
-              ))}
-              <p className="tiny muted mt-16">
-                Les données sont générées automatiquement (élèves, paiements, notes, admissions) afin de
-                présenter un établissement réaliste.
-              </p>
-            </Card>
+            <InstallAppCard />
 
             <Card className="card-pad">
               <div className="row gap-8" style={{ marginBottom: 10 }}>
@@ -271,6 +280,138 @@ export function Settings() {
         )}
       </div>
     </>
+  );
+}
+
+/* -------------------------- Modèle de bulletin ---------------------------- */
+
+type ReportProfilePayload = {
+  profile: {
+    code: string; country: string; ministry: string; division: string;
+    scale: number; passing: number; periodLabel: string; periods: number; from: 'pays' | 'établissement';
+  };
+  settings: { country_code: string | null; scale: number; period_label: string | null; periods: number; ministry: string | null; division: string | null } | null;
+  countries: { code: string; country: string; ministry: string; scale: number; periodLabel: string; periods: number }[];
+};
+
+/**
+ * Le bulletin d'un établissement n'est pas le même à Kinshasa et à Brazzaville :
+ * en-tête officiel, échelle de notation et découpage de l'année se règlent ici.
+ * Le modèle du pays sert de point de départ, tout reste modifiable.
+ */
+function ReportModelCard() {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const { data, isLoading } = useQuery({
+    queryKey: ['school', 'report-profile'],
+    queryFn: () => get<ReportProfilePayload>('/school/report-profile'),
+  });
+
+  const [form, setForm] = useState({
+    countryCode: '', scale: '20', periodLabel: '', periods: '3', ministry: '', division: '',
+  });
+
+  useEffect(() => {
+    if (!data) return;
+    setForm({
+      countryCode: data.settings?.country_code ?? data.profile.code,
+      scale: String(data.settings?.scale ?? data.profile.scale),
+      periodLabel: data.settings?.period_label ?? data.profile.periodLabel,
+      periods: String(data.settings?.periods ?? data.profile.periods),
+      ministry: data.settings?.ministry ?? data.profile.ministry,
+      division: data.settings?.division ?? data.profile.division,
+    });
+  }, [data]);
+
+  const save = useMutation({
+    mutationFn: () => put<{ ok: boolean }>('/school/report-profile', {
+      countryCode: form.countryCode || null,
+      scale: Number(form.scale) as 10 | 20 | 100,
+      periodLabel: form.periodLabel || null,
+      periods: Number(form.periods) || 3,
+      ministry: form.ministry || null,
+      division: form.division || null,
+    }),
+    onSuccess: () => {
+      toast.success('Modèle de bulletin enregistré', 'Les prochains bulletins utilisent ce modèle.');
+      queryClient.invalidateQueries({ queryKey: ['school', 'report-profile'] });
+      queryClient.invalidateQueries({ queryKey: ['report'] });
+    },
+    onError: (error: ApiError) => toast.error('Enregistrement impossible', error.message),
+  });
+
+  const applyCountry = (code: string) => {
+    const model = data?.countries.find((entry) => entry.code === code);
+    setForm((current) => ({
+      ...current,
+      countryCode: code,
+      scale: model ? String(model.scale) : current.scale,
+      periodLabel: model?.periodLabel ?? current.periodLabel,
+      periods: model ? String(model.periods) : current.periods,
+      ministry: model?.ministry ?? current.ministry,
+    }));
+  };
+
+  if (isLoading) return <Card className="card-pad"><div className="skeleton" style={{ height: 180 }} /></Card>;
+
+  return (
+    <Card>
+      <div className="card-head">
+        <div>
+          <h3>Modèle du bulletin</h3>
+          <p className="small muted">
+            En-tête officiel, échelle de notation et découpage de l’année : le bulletin imprimé suit les usages
+            du pays de l’établissement.
+          </p>
+        </div>
+        <Badge tone="primary">{data?.profile.country ?? '—'} · /{data?.profile.scale}</Badge>
+      </div>
+      <div className="card-body stack gap-14">
+        <div className="grid" style={{ gridTemplateColumns: '1.2fr 1fr 1fr', gap: 14 }}>
+          <Field label="Pays du modèle">
+            <Select value={form.countryCode} onChange={(event) => applyCountry(event.target.value)}>
+              {(data?.countries ?? []).map((entry) => (
+                <option key={entry.code} value={entry.code}>{entry.country}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Notation">
+            <Select value={form.scale} onChange={(event) => setForm({ ...form, scale: event.target.value })}>
+              <option value="20">Sur 20</option>
+              <option value="10">Sur 10</option>
+              <option value="100">Sur 100</option>
+            </Select>
+          </Field>
+          <Field label="Libellé de la période">
+            <Input value={form.periodLabel} onChange={(event) => setForm({ ...form, periodLabel: event.target.value })} placeholder="Trimestre, Semestre, Période…" maxLength={24} />
+          </Field>
+        </div>
+
+        <Field label="En-tête officiel (ministère)" hint="Imprimé en haut du bulletin, juste au-dessus du nom de l’établissement.">
+          <Input value={form.ministry} onChange={(event) => setForm({ ...form, ministry: event.target.value })} maxLength={220} />
+        </Field>
+        <div className="grid" style={{ gridTemplateColumns: '1fr 140px', gap: 14 }}>
+          <Field label="Direction / division de rattachement" hint="Facultatif : direction départementale, division provinciale…">
+            <Input value={form.division} onChange={(event) => setForm({ ...form, division: event.target.value })} maxLength={160} />
+          </Field>
+          <Field label="Périodes par an">
+            <Select value={form.periods} onChange={(event) => setForm({ ...form, periods: event.target.value })}>
+              {['2', '3', '4', '5', '6'].map((value) => <option key={value} value={value}>{value}</option>)}
+            </Select>
+          </Field>
+        </div>
+
+        <div className="row gap-10 wrap">
+          <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate()}>
+            Enregistrer le modèle
+          </Button>
+          <span className="small muted">
+            Seuil de réussite : <strong>{data?.profile.passing}</strong> / {data?.profile.scale} · source actuelle :{' '}
+            {data?.profile.from === 'établissement' ? 'réglage de l’établissement' : 'modèle du pays'}
+          </span>
+        </div>
+      </div>
+    </Card>
   );
 }
 

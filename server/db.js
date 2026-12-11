@@ -717,6 +717,18 @@ CREATE TABLE IF NOT EXISTS finance_settings (
   updated_at TEXT NOT NULL
 );
 
+-- Modèle de bulletin propre à l'établissement (pays, échelle, en-tête).
+CREATE TABLE IF NOT EXISTS report_settings (
+  school_id TEXT PRIMARY KEY,
+  country_code TEXT,
+  scale INTEGER NOT NULL DEFAULT 20,
+  period_label TEXT,
+  periods INTEGER NOT NULL DEFAULT 3,
+  ministry TEXT,
+  division TEXT,
+  updated_at TEXT NOT NULL
+);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_ref ON invoices(school_id, reference);
 CREATE INDEX IF NOT EXISTS idx_invoices_student ON invoices(student_id, status);
 CREATE INDEX IF NOT EXISTS idx_invoices_school ON invoices(school_id, created_at);
@@ -996,6 +1008,13 @@ export function migrate() {
   } catch { /* colonne absente sur une base très ancienne */ }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_students_card ON students(card_code) WHERE card_code IS NOT NULL;');
   db.exec('CREATE INDEX IF NOT EXISTS idx_students_nfc ON students(nfc_tag) WHERE nfc_tag IS NOT NULL;');
+  // Devises historiques : « FCFA » est un libellé, pas un code ISO. On le
+  // ramène en XAF pour que les montants gardent la bonne unité mineure
+  // (sinon chaque montant est multiplié par 100).
+  try {
+    db.exec("UPDATE tenants SET currency = 'XAF' WHERE UPPER(currency) IN ('FCFA', 'CFA')");
+    db.exec("UPDATE finance_settings SET currency = 'XAF' WHERE UPPER(currency) IN ('FCFA', 'CFA')");
+  } catch { /* table absente sur une base très ancienne */ }
   // Dernière étape : catalogue de matières par défaut (idempotent).
   try { seedSubjectCatalog(); } catch { /* base très ancienne sans tenants */ }
 }
@@ -1076,7 +1095,7 @@ export function backfillSchools() {
     run(
       `INSERT INTO tenants (id, name, kind, country, country_code, currency, email, phone, status, plan,
          trial_ends_at, seats, notes, created_at, updated_at)
-       VALUES (?, 'School Net Academy', 'mixte', 'Congo', 'CG', 'FCFA', NULL, NULL, 'actif', 'pro',
+       VALUES (?, 'School Net Academy', 'mixte', 'Congo', 'CG', 'XAF', NULL, NULL, 'actif', 'pro',
          NULL, 500, 'Établissement principal', ?, ?)`,
       DEFAULT_SCHOOL_ID, ts, ts,
     );

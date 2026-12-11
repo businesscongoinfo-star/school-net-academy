@@ -8,9 +8,12 @@ import { Logo } from '../components/logo';
 import { Button, Field, Input } from '../components/ui';
 import { Avatar } from '../components/ui';
 
-const DEMO_ENV = ((import.meta as unknown as { env?: Record<string, string | boolean> }).env ?? {});
-/** Les comptes de démonstration de la plateforme restent réservés à la démo statique. */
-const SHOW_PLATFORM_DEMO = Boolean(DEMO_ENV.DEV) || DEMO_ENV.VITE_DEMO === '1';
+/**
+ * Comptes de test : ils n'apparaissent **jamais** en production, uniquement
+ * pendant le développement local (`npm run dev:web`). La plateforme réelle ne
+ * propose que la saisie des identifiants de l'établissement.
+ */
+const SHOW_DEMO_ACCOUNTS = import.meta.env.DEV;
 
 const DEMO_ACCOUNTS = [
   { email: 'direction@schoolnet.academy', name: 'Chancelle Mabiala', role: 'Direction', color: '#0f766e' },
@@ -18,9 +21,10 @@ const DEMO_ACCOUNTS = [
   { email: 'parent.ondongo@schoolnet.academy', name: 'Nadège Ondongo', role: 'Parent', color: '#7c3aed' },
   { email: 'superadmin@schoolnet.academy', name: 'Ariane Okemba', role: 'Super admin', color: '#0e7490' },
   { email: 'essai@schoolnet.academy', name: 'Patrick Loemba', role: 'Essai expiré', color: '#b45309' },
-].filter((account) => SHOW_PLATFORM_DEMO || account.role !== 'Super admin');
+];
 
-const DEMO_PASSWORD = 'demo1234';
+// Mot de passe des comptes de test créés par `server/seed.js`.
+const TEST_PASSWORD = 'demo1234';
 
 /** Espace d'arrivée : la super administration pour un agent plateforme, sinon l'école. */
 function homeFor(user?: { platformRole?: string | null; tenant?: unknown } | null) {
@@ -259,10 +263,10 @@ export function Login() {
             </Button>
           </form>
 
-          <div className="demo-box">
+          {SHOW_DEMO_ACCOUNTS && <div className="demo-box">
             <div className="row gap-6">
               <ShieldCheck size={13} style={{ color: 'var(--primary)' }} />
-              <span className="title">Connexion démo — un clic</span>
+              <span className="title">Comptes de test (développement)</span>
             </div>
             {DEMO_ACCOUNTS.map((account) => (
               <button
@@ -271,8 +275,8 @@ export function Login() {
                 disabled={pending !== null}
                 onClick={() => {
                   setEmail(account.email);
-                  setPassword(DEMO_PASSWORD);
-                  submit(account.email, DEMO_PASSWORD, account.role);
+                  setPassword(TEST_PASSWORD);
+                  submit(account.email, TEST_PASSWORD, account.role);
                 }}
               >
                 <Avatar name={account.name} color={account.color} size="sm" />
@@ -284,9 +288,9 @@ export function Login() {
               </button>
             ))}
             <div className="tiny muted mt-8" style={{ paddingLeft: 8 }}>
-              Mot de passe commun : <strong>{DEMO_PASSWORD}</strong>
+              Mot de passe commun : <strong>{TEST_PASSWORD}</strong>
             </div>
-          </div>
+          </div>}
           </>)}
 
           <div className="auth-signup-cta">

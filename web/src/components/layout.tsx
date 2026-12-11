@@ -13,6 +13,8 @@ import { ROLE_LABEL } from '../lib/labels';
 import { Avatar, IconButton } from './ui';
 import { Logo } from './logo';
 import { NotificationsBell } from './notifications-bell';
+import { MobileTabBar } from './mobile-tabs';
+import { InstallAppBanner, InstallAppButton } from './install-app';
 import { AiChat } from './ai-chat';
 import { useToast } from './toast';
 import { CommandPalette } from './command-palette';
@@ -266,18 +268,6 @@ export function AppShell() {
       </aside>
 
       <div className="main">
-        {import.meta.env.VITE_DEMO === '1' && (
-          <div className="demo-strip">
-            <span className="demo-dot" />
-            <span className="demo-strip-text">
-              <strong>Démo statique</strong> · données de démonstration, écritures simulées dans le navigateur
-              (réinitialisées au rechargement).
-            </span>
-            <button type="button" className="demo-strip-btn" onClick={handleLogout}>
-              Changer de profil
-            </button>
-          </div>
-        )}
         <header className="topbar">
           <button className="icon-btn mobile-toggle" onClick={() => setSidebarOpen(true)} aria-label="Ouvrir le menu">
             <Menu size={19} />
@@ -335,6 +325,12 @@ export function AppShell() {
                   <button className="item" onClick={() => { setMenuOpen(false); navigate(isPlatformOnly ? '/plateforme/parametres' : '/app/parametres'); }}>
                     <Settings size={15} /> Paramètres
                   </button>
+                  <InstallAppButton
+                    variant="ghost"
+                    size="sm"
+                    className="user-menu-install"
+                    label="Installer l’application"
+                  />
                   <button className="item" onClick={() => { setMenuOpen(false); setShortcutsOpen(true); }}>
                     <Keyboard size={15} /> Raccourcis clavier
                   </button>
@@ -352,9 +348,11 @@ export function AppShell() {
           </div>
         </header>
 
+        <InstallAppBanner />
         <main className="page" id="contenu-principal" tabIndex={-1}>
           <Outlet />
         </main>
+        <MobileTabBar role={role} onMore={() => setSidebarOpen(true)} moreOpen={sidebarOpen} />
         <AiChat />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
         <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

@@ -9,6 +9,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { get, run, now } from '../db.js';
 import { asyncHandler, parseBody, forbidden, schoolIdOf, badRequest } from '../helpers.js';
+import {
+  COUNTRY_PROFILES, reportProfileFor, reportSettingsOf, saveReportSettings,
+} from '../reportProfiles.js';
 
 const router = Router();
 
@@ -94,6 +97,46 @@ router.patch('/profile', asyncHandler(async (req, res) => {
   run(`UPDATE tenants SET ${fields.join(', ')} WHERE id = ?`, ...params);
 
   res.json({ ok: true, school: shape(get('SELECT * FROM tenants WHERE id = ?', school.id)) });
+}));
+
+/* ------------------------- Modèle de bulletin ----------------------------- */
+
+/** Catalogue des pays disponibles (Paramètres → Bulletin). */
+router.get('/report-profile', asyncHandler(async (req, res) => {
+  const school = loadSchool(req);
+  res.json({
+    profile: reportProfileFor(school.id, { countryCode: school.country_code, country: school.country }),
+    settings: reportSettingsOf(school.id),
+    countries: Object.values(COUNTRY_PROFILES).map((entry) => ({
+      code: entry.code, country: entry.country, ministry: entry.ministry,
+      scale: entry.scale, periodLabel: entry.periodLabel, periods: entry.periods,
+    })),
+  });
+}));
+
+/**
+ * Réglages du bulletin : la direction choisit le pays, l'échelle (10, 20 ou
+ * 100), le libellé de période et l'en-tête officiel imprimé sur le bulletin.
+ */
+router.put('/report-profile', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden('Seule la direction peut régler le bulletin.');
+  const school = loadSchool(req);
+  const data = parseBody(z.object({
+    countryCode: z.string().trim().max(2).nullable().optional(),
+    scale: z.union([z.literal(10), z.literal(20), z.literal(100)]).optional(),
+    periodLabel: z.string().trim().max(24).nullable().optional(),
+    periods: z.coerce.number().int().min(1).max(6).optional(),
+    ministry: z.string().trim().max(220).nullable().optional(),
+    division: z.string().trim().max(160).nullable().optional(),
+  }), req.body);
+
+  saveReportSettings(school.id, data);
+  run('UPDATE tenants SET updated_at = ? WHERE id = ?', now(), school.id);
+  res.json({
+    ok: true,
+    profile: reportProfileFor(school.id, { countryCode: school.country_code, country: school.country }),
+    settings: reportSettingsOf(school.id),
+  });
 }));
 
 export default router;
