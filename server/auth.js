@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { get, run, now } from './db.js';
+import { pullLatest } from './persist.js';
 
 const SESSION_COOKIE = 'sna_session';
 const SESSION_DAYS = 30;
@@ -165,9 +166,40 @@ export function userFromRequest(req) {
   return { ...toUser(row), token };
 }
 
-export function requireAuth(req, res, next) {
-  const user = userFromRequest(req);
-  if (!user) return res.status(401).json({ error: 'Session expirée. Veuillez vous reconnecter.' });
+/**
+ * Identifiant porté par un jeton signé (mode sans état), même si la ligne de
+ * session ou l'utilisateur manquent sur cette instance. Sert à retenter après
+ * un rechargement de l'instantané distant.
+ */
+export function sessionUserId(req) {
+  const token = parseCookies(req.headers.cookie).sna_session;
+  if (!token) return null;
+  const payload = verifyToken(token);
+  return payload?.uid ?? null;
+}
+
+/**
+ * Le compte peut manquer sur une instance serverless qui a restauré un
+ * instantané antérieur : on recharge alors l'instantané distant et on réessaie,
+ * au lieu de renvoyer l'utilisateur à l'écran de connexion (déconnexion
+ * « surprise » signalée en production).
+ */
+export async function requireAuth(req, res, next) {
+  let user = userFromRequest(req);
+  if (!user) {
+    const uid = sessionUserId(req);
+    if (uid) {
+      try {
+        const pull = await pullLatest();
+        if (pull?.reloaded) user = userFromRequest(req);
+      } catch { /* rechargement indisponible : on répond 401 ci-dessous */ }
+    }
+  }
+  if (!user) {
+    return res.status(401).json({
+      error: 'Votre session a expiré. Reconnectez-vous : votre compte et vos données sont conservés.',
+    });
+  }
   req.user = user;
   next();
 }

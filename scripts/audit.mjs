@@ -155,6 +155,16 @@ async function main() {
     return json.user.role;
   });
 
+  await check('Santé & session', 'Session sans cookie : message explicite, pas de déconnexion muette', async () => {
+    const anon = new Client('anon');
+    const res = await anon.get('/api/auth/me');
+    expect(res.status === 401, `statut ${res.status}`);
+    const message = String(res.json?.error ?? '');
+    expect(message.length > 10, 'message vide');
+    expect(/session|reconnect/i.test(message), `message peu explicite : « ${message} »`);
+    return message.slice(0, 60);
+  });
+
   await check('Santé & session', 'Mise à jour du profil', async () => {
     const json = await admin.ok('PATCH', '/api/auth/profile', { name: 'Chancelle Mabiala', title: 'Directrice générale' });
     expect(json.user?.name === 'Chancelle Mabiala', 'nom non appliqué');

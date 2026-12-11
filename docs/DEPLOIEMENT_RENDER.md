@@ -25,7 +25,8 @@ l'alternative recommandée quand Vercel bloque.
    | `SUPABASE_URL` | `https://sskqhiyebnlvdntmmhjb.supabase.co` (même projet que Vercel) |
    | `SUPABASE_SERVICE_ROLE_KEY` | la clé « service_role » du projet Supabase (Vercel → Settings → Environment Variables) |
 
-   `SESSION_SECRET` est généré automatiquement par Render.
+   `SESSION_SECRET` est généré automatiquement par Render, et `SESSION_MODE=stateless`
+   rend les sessions indépendantes de la base : un redémarrage ne déconnecte personne.
 3. **Déployer** — Render construit et démarre (~3 min). L'adresse est
    `https://school-net-academy.onrender.com`.
 4. **Créer votre établissement** — ouvrez `/inscription`, puis connectez-vous

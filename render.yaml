@@ -31,6 +31,10 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
+      # Sessions signées (indépendantes de la base) : un redémarrage ou une
+      # nouvelle instance ne déconnecte jamais un utilisateur en cours d'usage.
+      - key: SESSION_MODE
+        value: stateless
       - key: SESSION_SECRET
         generateValue: true
       - key: SUPERADMIN_EMAIL
