@@ -64,6 +64,16 @@ export function normalizeSender(value, fallback = 'School Net Academy <no-reply@
 }
 
 /**
+ * Mot de passe SMTP : un mot de passe d'application Google (16 lettres) est
+ * souvent collé avec ses espaces ; on les retire pour qu'il soit accepté.
+ */
+export function normalizeSmtpPassword(value) {
+  const raw = String(value ?? '');
+  const compact = raw.replace(/\s+/g, '');
+  return /^[a-z]{16}$/i.test(compact) ? compact : raw;
+}
+
+/**
  * Réglages e-mail : la base (interface d'administration) est prioritaire sur
  * les variables d'environnement, pour permettre une mise en route sans redéploiement.
  *
@@ -92,11 +102,14 @@ export function mailConfig() {
     replyTo: process.env.MAIL_REPLY_TO || stored.replyTo || 'businesscongo.inf@gmail.com',
     resendApiKey: stored.apiKey || process.env.RESEND_API_KEY || '',
     smtp: {
-      host: stored.smtpHost || process.env.SMTP_HOST || '',
+      host: String(stored.smtpHost || process.env.SMTP_HOST || '').trim(),
       port: Number(stored.smtpPort || process.env.SMTP_PORT || 587),
-      secure: Boolean(stored.smtpSecure ?? Number(process.env.SMTP_PORT || 587) === 465),
-      user: stored.smtpUser || process.env.SMTP_USER || '',
-      pass: stored.smtpPass || process.env.SMTP_PASS || '',
+      secure: Boolean(stored.smtpSecure ?? Number(stored.smtpPort || process.env.SMTP_PORT || 587) === 465),
+      user: String(stored.smtpUser || process.env.SMTP_USER || '').trim(),
+      // Les mots de passe d'application Google s'affichent par groupes de quatre
+      // (« abcd efgh ijkl mnop ») : on retire les espaces, sinon le serveur
+      // refuse l'authentification avec un 535 incompréhensible.
+      pass: normalizeSmtpPassword(stored.smtpPass || process.env.SMTP_PASS || ''),
     },
   };
 }
