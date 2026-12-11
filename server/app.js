@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { migrate, isEmpty, isDirty, onWrite, backfillSchools } from './db.js';
+import { migrate, isEmpty, isDirty, onWrite, backfillSchools, dbFile } from './db.js';
 import { restore, flush, scheduleSync, persistenceStatus, persistenceMode } from './persist.js';
 import { supabaseStatus, syncAuthUser } from './supabase.js';
 import { mailerStatus, senderDiagnostics, explainMailError, senderAdvice } from './mailer.js';
@@ -163,6 +163,21 @@ export const ready = (async () => {
     steps,
   };
   await step('flush', () => (isDirty() ? flush() : null));
+
+  // Garde-fou : une base posée dans /tmp sans persistance distante disparaît au
+  // redémarrage. On le signale clairement (journal + /api/health) plutôt que de
+  // laisser croire que les données sont conservées.
+  try {
+    const file = dbFile();
+    if (persistenceMode() === 'local' && file.startsWith('/tmp')) {
+      const warning = 'Base éphémère sans persistance distante : définissez SUPABASE_URL et '
+        + 'SUPABASE_SERVICE_ROLE_KEY, ou déplacez DB_FILE sur un disque persistant. '
+        + 'Les données seront perdues au prochain redémarrage.';
+      steps.warning = warning;
+      console.warn('[boot]', warning);
+    }
+  } catch { /* le contrôle ne doit pas empêcher le démarrage */ }
+
   console.log('[boot]', JSON.stringify(bootResult));
   return bootResult;
 })().catch((error) => {
