@@ -17,7 +17,7 @@ const STEPS = ['Établissement', 'Pays & devise', 'Offre', 'Votre compte'];
 export function Signup() {
   const { user, setUser } = useAuth();
   const navigate = useNavigate();
-  const { success } = useToast();
+  const { success, info } = useToast();
 
   const [step, setStep] = useState(0);
   const [schoolName, setSchoolName] = useState('');
@@ -77,7 +77,7 @@ export function Signup() {
     }
     setPending(true);
     try {
-      const data = await post<{ user: User }>('/platform/signup', {
+      const data = await post<{ user: User; emailDelivered?: boolean }>('/platform/signup', {
         schoolName: schoolName.trim(),
         kind,
         country: country.name,
@@ -92,6 +92,14 @@ export function Signup() {
       });
       setUser(data.user);
       success(`Bienvenue ${adminName.split(' ')[0]} ! Votre essai gratuit de 7 jours démarre maintenant.`);
+      // L'espace est créé dans tous les cas ; si l'e-mail de bienvenue n'a pas pu
+      // partir, on le dit clairement plutôt que de laisser l'utilisateur attendre.
+      if (data.emailDelivered === false) {
+        info(
+          'Espace créé — e-mail de bienvenue non envoyé',
+          `Retrouvez votre établissement avec ${email.trim().toLowerCase()}. Notez votre mot de passe : la connexion reste possible même sans e-mail.`,
+        );
+      }
       navigate('/app', { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Création impossible. Réessayez dans un instant.');
@@ -124,7 +132,7 @@ export function Signup() {
           <li><CheckCircle2 size={16} /> Vos données restent cloisonnées à votre établissement</li>
         </ul>
         <div className="signup-badge">
-          <div className="row gap-8"><Sparkles size={15} /> Déjà <strong>240+ établissements</strong> accompagnés</div>
+          <div className="row gap-8"><Sparkles size={15} /> Espace <strong>prêt en 3 minutes</strong>, sans carte bancaire</div>
           <span>Brazzaville · Kinshasa · Abidjan · Dakar · Libreville</span>
         </div>
         <div className="signup-orbs" aria-hidden>

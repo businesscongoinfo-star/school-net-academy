@@ -24,7 +24,7 @@ export type SiteContent = {
 export const DEFAULT_CONTENT: SiteContent = {
   hero: {
     badge: 'Nouveau',
-    eyebrow: 'Écoles & universités · 206 pays',
+    eyebrow: 'Écoles, collèges & universités',
     titleLine1: 'Votre école et votre université,',
     titleAccent: 'pilotées depuis un seul endroit.',
     lead: "Bienvenue sur School Net Academy : élèves, étudiants, facultés, filières LMD, emploi du temps, "
@@ -33,11 +33,12 @@ export const DEFAULT_CONTENT: SiteContent = {
     ctaSecondary: 'Voir les tarifs',
     notes: ['Sans carte bancaire', 'Mobile Money accepté', 'Prêt en 3 minutes'],
   },
+  // Aucun chiffre d'usage inventé : uniquement des engagements vérifiables.
   stats: [
-    { value: '100+', label: 'Écoles accompagnées' },
-    { value: '20 000+', label: 'Élèves suivis' },
-    { value: '1 000+', label: 'Enseignants connectés' },
-    { value: '24/7', label: 'Support et assistance' },
+    { value: '7 jours', label: "Essai gratuit, sans carte bancaire" },
+    { value: '3 min', label: 'Pour ouvrir votre espace' },
+    { value: '10', label: 'Copies de sauvegarde conservées' },
+    { value: '100 %', label: 'Vos données exportables' },
   ],
   pricing: {
     title: 'Un essai de 7 jours, puis une offre à votre mesure.',
