@@ -11,7 +11,7 @@ import {
 } from '../platform.js';
 import {
   sendMail, welcomeEmail, newsletterEmail, mailerStatus, recentEmails, emailBrand,
-  resendEmail, renderEmail, senderDiagnostics, explainMailError, resetEmail,
+  resendEmail, renderEmail, senderDiagnostics, explainMailError, senderAdvice, resetEmail,
 } from '../mailer.js';
 import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint, aiConfig, aiReady } from '../settings.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
@@ -969,10 +969,14 @@ router.get('/integrations', requirePlatform('manager', 'support', 'marketing', '
       hint: aiConfig().hint, lastCheck: aiConfig().lastCheck,
     },
     settings: publicSettings(),
-    sender: {
-      ...(await senderDiagnostics()),
-      advice: explainMailError(mailerStatus().lastError?.message ?? ''),
-    },
+    sender: await (async () => {
+      const diagnostics = await senderDiagnostics();
+      return {
+        ...diagnostics,
+        domainAdvice: senderAdvice(diagnostics),
+        advice: explainMailError(mailerStatus().lastError?.message ?? '') || senderAdvice(diagnostics),
+      };
+    })(),
     emails: recentEmails(30),
     brand: { site: emailBrand.site, contact: emailBrand.contact },
   });

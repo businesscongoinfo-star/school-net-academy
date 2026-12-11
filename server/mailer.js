@@ -109,12 +109,74 @@ export function mailerStatus() {
 /* ------------------- Contrôle du domaine d'expédition -------------------- */
 
 const domainChecks = new Map();
+const providerChecks = new Map();
+const DIAG_CACHE_MS = 10 * 60 * 1000;
+
+/** Course contre la montre : une sonde lente ne doit jamais bloquer une page. */
+const withTimeout = (promise, ms = 4000) => Promise.race([
+  promise,
+  new Promise((resolve) => { const timer = setTimeout(() => resolve(null), ms); if (timer.unref) timer.unref(); }),
+]);
+
+/**
+ * Statut du domaine chez Resend, plus les enregistrements DNS à publier quand
+ * il n'est pas encore vérifié. C'est l'information qui manquait pour comprendre
+ * pourquoi un expéditeur « valide » n'envoie quand même pas : le DNS peut
+ * exister sans que Resend ait validé DKIM/SPF.
+ */
+async function resendDomainStatus(apiKey, domain) {
+  if (!apiKey || !domain) return { checked: false };
+  const cached = providerChecks.get(domain);
+  if (cached && Date.now() - cached.at < DIAG_CACHE_MS) return cached.value;
+
+  const value = { checked: true, found: false, verified: null, status: null, records: [], error: null };
+  const headers = { Authorization: `Bearer ${apiKey}` };
+  try {
+    const listRes = await withTimeout(fetch('https://api.resend.com/domains', {
+      headers, signal: AbortSignal.timeout(4500),
+    }));
+    if (!listRes) value.error = 'Resend n’a pas répondu à temps.';
+    else if (!listRes.ok) value.error = `Resend ${listRes.status}`;
+    else {
+      const body = await listRes.json().catch(() => ({}));
+      const found = (Array.isArray(body?.data) ? body.data : [])
+        .find((row) => String(row?.name ?? '').toLowerCase() === domain);
+      if (found) {
+        value.found = true;
+        value.status = found.status ?? null;
+        value.verified = found.status === 'verified';
+        if (!value.verified) {
+          const detailRes = await withTimeout(fetch(`https://api.resend.com/domains/${found.id}`, {
+            headers, signal: AbortSignal.timeout(4500),
+          }));
+          if (detailRes?.ok) {
+            const detail = await detailRes.json().catch(() => ({}));
+            value.records = (Array.isArray(detail?.records) ? detail.records : [])
+              .filter((row) => row?.name && row?.value)
+              .map((row) => ({
+                type: row.type ?? null,
+                name: row.name,
+                value: row.value,
+                status: row.status ?? null,
+                priority: row.priority ?? null,
+              }));
+          }
+        }
+      }
+    }
+  } catch (error) {
+    value.error = String(error?.message ?? error).slice(0, 160);
+  }
+  providerChecks.set(domain, { at: Date.now(), value });
+  return value;
+}
 
 /**
  * Un fournisseur n'accepte d'expédier que depuis un domaine vérifié chez lui ;
  * et un domaine qui n'existe pas dans le DNS ne pourra jamais l'être. On
- * interroge donc le DNS (MX puis A/TXT) pour donner un verdict clair avant
- * même le premier envoi. Résultat mis en cache 10 minutes, jamais bloquant.
+ * interroge donc le DNS (MX puis A/TXT), puis Resend quand le domaine existe,
+ * pour donner un verdict clair avant même le premier envoi.
+ * Résultat mis en cache 10 minutes, jamais bloquant.
  */
 export async function senderDiagnostics() {
   const config = mailConfig();
@@ -126,8 +188,12 @@ export async function senderDiagnostics() {
     provider: config.provider || null,
     resendDev: domain === 'resend.dev',
     localhost: domain === 'localhost',
+    // Domaine de secours utilisé automatiquement si le fournisseur refuse l'envoi.
+    fallbackDomain: (String(config.fallbackFrom ?? '').match(/@([^>\s]+)/)?.[1] ?? '').toLowerCase() || null,
   };
-  if (!domain || base.resendDev || base.localhost) return { ...base, exists: null };
+  if (!domain || base.resendDev || base.localhost) {
+    return { ...base, exists: null, verified: null, providerStatus: null, records: [] };
+  }
   const cached = domainChecks.get(domain);
   if (cached && Date.now() - cached.at < 10 * 60 * 1000) return { ...base, ...cached.value };
 
@@ -135,16 +201,12 @@ export async function senderDiagnostics() {
   let mx = [];
   try {
     const dns = await import('node:dns/promises');
-    const withTimeout = (promise) => Promise.race([
-      promise,
-      new Promise((resolve) => { const timer = setTimeout(() => resolve(null), 2500); if (timer.unref) timer.unref(); }),
-    ]);
-    mx = (await withTimeout(dns.resolveMx(domain))) ?? [];
+    mx = (await withTimeout(dns.resolveMx(domain), 2500)) ?? [];
     if (mx.length) exists = true;
     else {
       const [a, txt] = await Promise.all([
-        withTimeout(dns.resolve4(domain)),
-        withTimeout(dns.resolveTxt(domain)),
+        withTimeout(dns.resolve4(domain), 2500),
+        withTimeout(dns.resolveTxt(domain), 2500),
       ]);
       exists = Boolean((a && a.length) || (txt && txt.length));
     }
@@ -155,7 +217,45 @@ export async function senderDiagnostics() {
 
   const value = { exists, mx: mx.slice(0, 3).map((row) => row.exchange) };
   domainChecks.set(domain, { at: Date.now(), value });
-  return { ...base, ...value };
+
+  // Inutile d'interroger le fournisseur pour un domaine qui n'existe pas :
+  // il ne pourra jamais être vérifié, et la sonde doit rester rapide.
+  const resend = exists === false
+    ? { checked: false, found: false, verified: null, status: null, records: [], error: null }
+    : await resendDomainStatus(config.resendApiKey, domain);
+
+  return {
+    ...base,
+    ...value,
+    verified: resend.verified ?? null,
+    providerStatus: resend.status ?? null,
+    records: resend.records ?? [],
+    providerChecked: Boolean(resend.checked),
+    providerError: resend.error ?? null,
+  };
+}
+
+/**
+ * Conseil actionnable sur l'expéditeur lui-même (indépendant du dernier échec) :
+ * domaine inexistant dans le DNS, ou domaine pas encore vérifié chez le
+ * fournisseur. Affiché même sans aucun échec, pour prévenir avant le premier
+ * envoi refusé.
+ */
+export function senderAdvice(sender) {
+  const domain = sender?.domain ?? '';
+  if (!domain) return '';
+  if (sender?.exists === false) {
+    return `Le domaine « ${domain} » n'existe pas dans le DNS : aucun fournisseur ne pourra le vérifier, `
+      + "les messages seront refusés. Utilisez une adresse d'un domaine que vous possédez, ou passez en SMTP.";
+  }
+  if (sender?.verified === false) {
+    return `Le domaine « ${domain} » n'est pas encore vérifié chez le fournisseur : publiez les `
+      + 'enregistrements DKIM/SPF indiqués, puis relancez la vérification. En attendant, utilisez une adresse déjà vérifiée.';
+  }
+  if (sender?.providerError) {
+    return `Vérification impossible auprès du fournisseur (${sender.providerError}) : contrôlez la clé API.`;
+  }
+  return '';
 }
 
 /** Traduit une erreur d'envoi en conseil actionnable (console d'administration). */
