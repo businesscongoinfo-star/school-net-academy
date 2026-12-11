@@ -1526,6 +1526,9 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .callout > svg { flex: none; margin-top: 1px; }
 .callout.warning { background: var(--amber-soft); border-color: #f2ddb4; color: #7c4a06; }
 .callout.warning strong, .callout.warning p { color: #7c4a06; }
+.callout.info { background: var(--info-soft, #eef4ff); border-color: #d3e2fb; color: #1d4ed8; }
+.callout.info strong { color: #1e3a8a; }
+.callout.info p { color: #33455f; }
 
 /* Grille de cartes qui s'adapte au nombre d'éléments (intégrations, pilotage) */
 .grid-cards { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); }
