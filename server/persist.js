@@ -383,6 +383,36 @@ async function pushSnapshot() {
   if (!supabaseConfigured || !isDirty()) return { saved: false };
 
   /**
+   * Toute publication est sérialisée : celle d'une requête utilisateur tient déjà
+   * le bail (voir beginWrite), mais une sauvegarde de démarrage ou du minuteur
+   * doit aussi l'obtenir. Sans cela, deux instances peuvent publier en même
+   * temps et une copie légèrement plus ancienne peut atterrir la dernière.
+   */
+  let ownLease = false;
+  if (!leased) {
+    const got = await claimLease(3_000).catch(() => ({ held: false, mode: 'error' }));
+    if (got.held) {
+      ownLease = true;
+      leased = true;
+    } else if (got.mode !== 'unsupported') {
+      // Une autre instance publie : on réessaiera (minuteur ou requête suivante).
+      return { saved: false, deferred: true, error: 'publication en cours sur une autre instance' };
+    }
+  }
+  try {
+    return await publishSnapshot();
+  } finally {
+    if (ownLease) {
+      leased = false;
+      await releaseLease().catch(() => null);
+    }
+  }
+}
+
+/** Corps de la publication (le bail est déjà tenu par l'appelant). */
+async function publishSnapshot() {
+
+  /**
    * Anti-écrasement : l'instantané est une copie **entière** de la base. Si une
    * autre instance a publié une version plus récente que celle chargée ici
    * (inscription, paiement, note saisis sur une autre instance serverless),
