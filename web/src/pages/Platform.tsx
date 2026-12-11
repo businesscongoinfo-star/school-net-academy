@@ -2272,7 +2272,7 @@ function IntegrationsTab() {
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
   });
 
-  // Nettoyage des données de démonstration (production réelle).
+  // Nettoyage d'un éventuel jeu de test sur un serveur d'essai.
   const { data: demo } = useQuery({
     queryKey: ['platform', 'demo'],
     queryFn: () => get<{
@@ -2286,8 +2286,8 @@ function IntegrationsTab() {
     onSuccess: (result) => {
       success(
         result.tenants
-          ? `Données de démonstration retirées (${result.tenants} établissement(s), ${result.users} compte(s)).`
-          : 'Aucune donnée de démonstration à retirer.',
+          ? `Données de test retirées (${result.tenants} établissement(s), ${result.users} compte(s)).`
+          : 'Aucune donnée de test à retirer.',
       );
       queryClient.invalidateQueries({ queryKey: ['platform'] });
       setPurgeOpen(false);
@@ -2743,11 +2743,11 @@ function IntegrationsTab() {
       <Card>
         <div className="card-head">
           <div>
-            <h3>Données de démonstration</h3>
+            <h3>Données de test</h3>
             <p className="small muted">
-              Établissements fictifs créés pour les démonstrations (School Net Academy, groupe scolaire en essai,
-              institut expiré). En production, ils sont retirés automatiquement au démarrage ; ce bouton permet
-              de les effacer immédiatement.
+              Jeu d'essai de développement (School Net Academy, groupe scolaire en essai, institut expiré).
+              Il n'est jamais créé en production et la base démarre vide ; ce bouton efface immédiatement
+              d'éventuels restes sur un serveur d'essai.
             </p>
           </div>
           <Badge tone={demo?.present ? 'warning' : 'success'}>
@@ -2769,7 +2769,7 @@ function IntegrationsTab() {
               </div>
               <div className="row gap-8 wrap">
                 <Button variant="secondary" icon={Trash2} onClick={() => setPurgeOpen(true)}>
-                  Retirer les données de démonstration
+                  Effacer les données de test
                 </Button>
                 <span className="tiny muted">
                   Les établissements réels et les comptes de la plateforme ne sont jamais touchés.
@@ -2780,7 +2780,7 @@ function IntegrationsTab() {
             <div className="row gap-8">
               <ShieldCheck size={16} style={{ color: 'var(--primary)' }} />
               <span className="small">
-                La base ne contient plus aucun jeu de démonstration{demo?.seeding === false ? ' et n’en recevra plus' : ''}.
+                Base propre : aucun jeu de test. Les établissements réels ne sont jamais touchés{demo?.seeding === false ? ' et aucune donnée fictive ne sera recréée' : ''}.
               </span>
             </div>
           )}
@@ -2844,9 +2844,9 @@ function IntegrationsTab() {
         onClose={() => setPurgeOpen(false)}
         onConfirm={() => purgeDemo.mutate()}
         loading={purgeDemo.isPending}
-        title="Retirer les données de démonstration"
+        title="Effacer les données de test"
         description="Les établissements fictifs (élèves, classes, paiements, notes, comptes parents) seront supprimés définitivement. Vos établissements réels ne sont pas concernés."
-        confirmLabel="Supprimer la démonstration"
+        confirmLabel="Effacer les données de test"
       />
     </div>
   );
