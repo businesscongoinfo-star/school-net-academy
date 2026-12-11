@@ -590,6 +590,15 @@ function SchoolProfileCard() {
  * de son établissement. Aucune suppression n'est proposée ici : la plateforme
  * n'efface jamais de données scolaires.
  */
+type SelfDiagnostic = {
+  build: string | null;
+  user: { id: string; email: string; role: string; staffRole: string | null; platformRole: string | null; tenantId: string | null; status: string };
+  tenant: { id: string; name: string; plan: string | null; owner_id: string | null } | null;
+  schema: { usersColumns: string[]; hasStaffRole: boolean; canteenTables: string[]; missingTables: string[] };
+  counts: Record<string, number | string>;
+  modules: { code: string; label: string; enabled: boolean }[] | null;
+};
+
 type DataStatus = {
   mode: string;
   savedAt: string | null;
@@ -602,6 +611,8 @@ type DataStatus = {
 function DataPanel() {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
+  const [diagnostic, setDiagnostic] = useState<SelfDiagnostic | null>(null);
+  const [diagnosticError, setDiagnosticError] = useState<string | null>(null);
 
   const status = useQuery({
     queryKey: ['data-status'],
@@ -624,6 +635,18 @@ function DataPanel() {
       toast.success('Copie téléchargée', 'Conservez ce fichier en lieu sûr.');
     } catch (error) {
       toast.error('Téléchargement impossible', error instanceof Error ? error.message : undefined);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function runDiagnostic() {
+    setBusy('diagnostic');
+    setDiagnosticError(null);
+    try {
+      setDiagnostic(await get<SelfDiagnostic>('/diagnostics/self'));
+    } catch (error) {
+      setDiagnosticError(error instanceof ApiError ? `${error.message} (code ${error.status})` : 'Diagnostic indisponible.');
     } finally {
       setBusy(null);
     }
@@ -700,6 +723,49 @@ function DataPanel() {
           La sauvegarde contient uniquement les données de votre établissement : fiches, notes, paiements,
           présences, emploi du temps et bibliothèque.
         </p>
+
+        <div className="callout">
+          <Info size={16} />
+          <div className="grow">
+            <strong>Diagnostic de l'espace</strong>
+            <p className="small">
+              Si un écran reste vide (Équipe, Cantine…), lancez ce contrôle : il indique votre rôle réel,
+              l'établissement rattaché, les fonctionnalités installées et les compteurs. Aucune donnée
+              personnelle d'élève n'y figure.
+            </p>
+            <div className="row gap-8" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+              <Button variant="ghost" icon={Database} loading={busy === 'diagnostic'} onClick={runDiagnostic}>
+                Lancer le diagnostic
+              </Button>
+            </div>
+            {diagnosticError && <p className="small" style={{ color: 'var(--danger)', marginTop: 8 }}>{diagnosticError}</p>}
+            {diagnostic && (
+              <div className="stack" style={{ marginTop: 12 }}>
+                <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
+                  <span className="pill-soft tiny">Build : {diagnostic.build ?? '—'}</span>
+                  <span className="pill-soft tiny">Rôle : {diagnostic.user.role}{diagnostic.user.staffRole ? ` (${diagnostic.user.staffRole})` : ''}</span>
+                  <span className="pill-soft tiny">École : {diagnostic.tenant?.name ?? 'aucune'}</span>
+                  <span className="pill-soft tiny">Plan : {diagnostic.tenant?.plan ?? '—'}</span>
+                  <span className="pill-soft tiny">staff_role : {diagnostic.schema.hasStaffRole ? 'installé' : 'MANQUANT'}</span>
+                  <span className="pill-soft tiny">Cantine : {diagnostic.schema.canteenTables.length}/3 tables</span>
+                </div>
+                <div className="tiny muted">
+                  {Object.entries(diagnostic.counts).map(([key, value]) => `${key} : ${value}`).join(' · ')}
+                </div>
+                {diagnostic.modules && (
+                  <div className="tiny muted">
+                    Modules actifs : {diagnostic.modules.filter((module) => module.enabled).map((module) => module.label).join(' · ') || 'aucun'}
+                  </div>
+                )}
+                {diagnostic.schema.missingTables.length > 0 && (
+                  <p className="small" style={{ color: 'var(--danger)' }}>
+                    Tables manquantes : {diagnostic.schema.missingTables.join(', ')} — un redéploiement les recrée au démarrage.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     </Card>
   );

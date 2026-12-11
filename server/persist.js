@@ -152,6 +152,16 @@ async function reloadRemote(expectedVersion) {
     restoredOnce = true;
     clearDirty();
     lastSyncAt = new Date().toISOString();
+    // Un instantané publié par une instance plus ancienne peut ne pas contenir
+    // les dernières tables ou colonnes : on rejoue la migration tout de suite,
+    // sinon une page récente (Équipe, Cantine…) répondrait 500 après le
+    // rechargement, jusqu'au prochain démarrage à froid.
+    try {
+      const { migrate } = await import('./db.js');
+      migrate();
+    } catch (error) {
+      lastError = `migration après rechargement : ${error?.message ?? error}`;
+    }
     return { reloaded: true, version };
   } catch (error) {
     lastError = `rechargement impossible : ${error.message}`;

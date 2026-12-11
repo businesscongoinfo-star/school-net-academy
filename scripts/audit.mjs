@@ -2597,6 +2597,32 @@ async function main() {
     return 'dossier de test retiré';
   });
 
+  // ─── Diagnostic d'espace ─────────────────────────────────────────────────
+  await check('Diagnostic', 'Diagnostic de l’espace connecté', async () => {
+    const json = await admin.ok('GET', '/api/diagnostics/self');
+    expect(json.user?.role === 'admin', `rôle inattendu : ${json.user?.role}`);
+    expect(json.schema?.hasStaffRole === true, 'colonne staff_role absente');
+    expect((json.schema?.missingTables ?? []).length === 0, `tables manquantes : ${json.schema.missingTables.join(', ')}`);
+    expect(Number(json.counts?.students) >= 0, 'compteurs indisponibles');
+    return `build ${json.build} · ${json.schema.canteenTables.length}/3 tables cantine`;
+  });
+
+  await check('Diagnostic', 'Activation du module cantine par la direction', async () => {
+    const json = await admin.ok('PUT', '/api/modules/cantine', { enabled: true });
+    const canteen = (json.modules ?? []).find((module) => module.code === 'cantine');
+    expect(canteen?.enabled === true, 'module non activé');
+    const overview = await admin.get('/api/canteen/overview');
+    expect(overview.status === 200, `cantine → ${overview.status}`);
+    return 'module actif · cantine accessible';
+  });
+
+  await check('Diagnostic', 'Activation de module refusée à un enseignant', async () => {
+    if (!teacher) throw new Error('compte enseignant indisponible');
+    const res = await teacher.put('/api/modules/cantine', { enabled: false });
+    expect(res.status === 403, `statut ${res.status}`);
+    return 'refusée (403)';
+  });
+
   // ─── Équipe & rôles du personnel ─────────────────────────────────────────
   let staffEmail = null;
   let staffPassword = null;

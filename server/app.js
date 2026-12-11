@@ -15,7 +15,7 @@ import { seed, resetDatabase, needsRepair } from './seed.js';
 import { demoSeedAllowed, purgeDemoData } from './demo.js';
 import { requireAuth, verifyPassword, createSession, hashPassword, userFromRequest } from './auth.js';
 import { recentActivity } from './helpers.js';
-import { get as dbGet } from './db.js';
+import { get as dbGet, db as rawDb } from './db.js';
 import { requestLogger, recordRequest as requestLoggerReport, recent as recentRequests } from './diagnostics.js';
 import { recordRequest as recordPlatformMetric, flushMetrics, pruneMetrics } from './metrics.js';
 
@@ -43,7 +43,7 @@ import dataRoutes from './routes/data.js';
 import teamRoutes from './routes/team.js';
 import canteenRoutes from './routes/canteen.js';
 import { moduleForPath, staffCanAccess } from './roles.js';
-import { isModuleEnabled } from './modules.js';
+import { isModuleEnabled, modulesForTenant } from './modules.js';
 import moduleRoutes, { auditRouter } from './routes/modules.js';
 import supportRoutes from './routes/support.js';
 import platformRoutes, { ensurePlatformSeed } from './routes/platform.js';
@@ -388,6 +388,25 @@ app.get('/api/health', async (req, res) => {
       lease: persistence.lease,
     },
     supabase: supabaseStatus().configured,
+    // Santé du schéma : une instance qui aurait rechargé un instantané ancien
+    // peut manquer des tables récentes (cantine, personnel). Ce contrôle public
+    // ne contient aucune donnée personnelle, seulement des noms de tables.
+    schema: (() => {
+      try {
+        const tables = rawDb.prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+        ).all().map((row) => row.name);
+        const columns = rawDb.prepare('PRAGMA table_info(users)').all().map((row) => row.name);
+        const expected = ['canteen_menus', 'canteen_subscriptions', 'canteen_servings'];
+        return {
+          tables: tables.length,
+          hasStaffRole: columns.includes('staff_role'),
+          missingTables: expected.filter((table) => !tables.includes(table)),
+        };
+      } catch (error) {
+        return { error: String(error?.message ?? error) };
+      }
+    })(),
     email: mail.configured ? mail.provider : 'non configuré',
     // Diagnostic d'envoi : un `curl /api/health` suffit à comprendre pourquoi
     // un e-mail n'arrive pas (domaine inexistant, fournisseur qui refuse…).
@@ -498,6 +517,53 @@ app.get('/api/diagnostics', (req, res) => {
  */
 /** Le navigateur signale ici les réponses anormales (statut et message),
  *  ce qui permet de diagnostiquer un incident en production. */
+/**
+ * Diagnostic d'un espace connecté (`GET /api/diagnostics/self`).
+ *
+ * Répond à une seule question : pourquoi un écran reste-t-il vide ? On y voit
+ * le rôle réel du compte, l'établissement rattaché, la présence des tables et
+ * colonnes attendues, les modules actifs et les compteurs. Aucune donnée
+ * personnelle d'élève n'y figure.
+ */
+app.get('/api/diagnostics/self', requireAuth, (req, res) => {
+  const user = req.user;
+  const tenantId = user.tenantId ?? user.schoolId ?? null;
+  const safe = (fn) => { try { return fn(); } catch (error) { return `ERREUR: ${error?.message ?? error}`; } };
+  const tables = safe(() => rawDb.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+  ).all().map((row) => row.name)) || [];
+  const columnsOf = (table) => safe(() => rawDb.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name)) || [];
+  const count = (sql, ...params) => safe(() => dbGet(sql, ...params)?.n ?? 0);
+  const tenant = tenantId ? safe(() => dbGet('SELECT id, name, plan, owner_id FROM tenants WHERE id = ?', tenantId)) : null;
+  const expected = ['canteen_menus', 'canteen_subscriptions', 'canteen_servings'];
+
+  res.json({
+    build: (process.env.VERCEL_GIT_COMMIT_SHA ?? '').slice(0, 7) || persistenceStatus()?.mode || null,
+    user: {
+      id: user.id, email: user.email, role: user.role,
+      staffRole: user.staffRole ?? null, platformRole: user.platformRole ?? null,
+      tenantId, status: user.status ?? 'actif',
+    },
+    tenant: tenant ?? null,
+    schema: {
+      usersColumns: columnsOf('users'),
+      hasStaffRole: columnsOf('users').includes('staff_role'),
+      canteenTables: expected.filter((table) => tables.includes(table)),
+      missingTables: expected.filter((table) => !tables.includes(table)),
+    },
+    counts: {
+      usersInTenant: count('SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?', tenantId),
+      adminsInTenant: count("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ? AND role = 'admin'", tenantId),
+      staffInTenant: count("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ? AND role = 'staff'", tenantId),
+      students: count('SELECT COUNT(*) AS n FROM students WHERE school_id = ?', tenantId),
+      canteenMenus: count('SELECT COUNT(*) AS n FROM canteen_menus WHERE school_id = ?', tenantId),
+      canteenSubscriptions: count('SELECT COUNT(*) AS n FROM canteen_subscriptions WHERE school_id = ?', tenantId),
+    },
+    modules: tenant ? safe(() => modulesForTenant(tenant)) : null,
+    persistence: persistenceStatus(),
+  });
+});
+
 app.get('/api/diagnostics/report', (req, res) => {
   const { path: apiPath, method, status, detail } = req.query;
   requestLoggerReport({
