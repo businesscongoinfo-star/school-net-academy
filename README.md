@@ -492,6 +492,14 @@ par section via `POST /api/platform/content/reset`). La page publique lit `GET /
 
 ---
 
+## Persistance et inscriptions réelles
+
+Sur Vercel, la base SQLite est éphémère : un instantané est conservé dans
+Supabase et restauré au démarrage de chaque instance. Les règles qui protègent
+les données réelles (pas de semis en production, pas d'écrasement d'une version
+plus récente, publication avant réponse des écritures critiques) sont décrites
+dans [`docs/PERSISTANCE_ET_INSCRIPTION.md`](docs/PERSISTANCE_ET_INSCRIPTION.md).
+
 ## Jeu de données de test (local uniquement)
 
 Le script `server/seed.js` génère un établissement cohérent et déterministe, **jamais chargé
