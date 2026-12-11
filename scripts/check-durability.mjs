@@ -208,6 +208,11 @@ async function main() {
   const lease = healthC.data?.snapshot?.lease ?? null;
   if (lease?.supported === true) ok('verrou d’écriture actif', `bail ${lease.held ? 'pris' : 'libre'} (${lease.holder})`);
   else ko('verrou d’écriture actif', JSON.stringify(lease));
+
+  // Roue de secours : chaque publication laisse une copie d'historique.
+  const dump = await (await fetch(`http://127.0.0.1:${MOCK_PORT}/__dump`)).json();
+  if (dump.history >= 1) ok('sauvegardes d’historique conservées', `${dump.history} copie(s)`);
+  else ko('sauvegardes d’historique conservées', JSON.stringify(dump.history));
 }
 
 main()

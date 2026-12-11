@@ -453,6 +453,9 @@ async function pushSnapshot() {
     lastError = null;
     clearDirty();
     await logEvent('snapshot', { bytes: raw.length, gz: payload.length, version });
+    // Copie d'historique : si une publication devait un jour écraser de bonnes
+    // données, la version précédente reste récupérable (voir docs/PERSISTANCE…).
+    void keepHistory(version, payload).catch(() => null);
     return { saved: true, bytes: raw.length };
   } catch (error) {
     lastError = String(error.message);
@@ -461,6 +464,30 @@ async function pushSnapshot() {
   } finally {
     fs.rmSync(target, { force: true });
   }
+}
+
+/**
+ * Conserve les dernières sauvegardes sous des identifiants `main#<version>`.
+ * Ce n'est jamais lu automatiquement : c'est une roue de secours, utilisable
+ * depuis le tableau de bord SQL de Supabase pour revenir en arrière.
+ */
+async function keepHistory(version, payload, keep = 10) {
+  if (!supabaseConfigured || !payload) return { kept: false };
+  await rest('/app_state?on_conflict=id', {
+    method: 'POST',
+    body: { id: `${STATE_ID}#${version}`, version, payload, updated_at: new Date().toISOString() },
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+  });
+  // Purge : on ne garde que les `keep` plus récentes.
+  const rows = await rest(
+    `/app_state?select=id,version&id=like.${encodeURIComponent(`${STATE_ID}#%`)}&order=version.desc`,
+  );
+  if (Array.isArray(rows) && rows.length > keep) {
+    for (const row of rows.slice(keep)) {
+      await rest(`/app_state?id=eq.${encodeURIComponent(row.id)}`, { method: 'DELETE' }).catch(() => null);
+    }
+  }
+  return { kept: true, count: Array.isArray(rows) ? Math.min(rows.length, keep) : null };
 }
 
 /** Déclenche une sauvegarde différée (regroupement des écritures d'une requête). */

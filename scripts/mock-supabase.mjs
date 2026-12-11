@@ -8,11 +8,10 @@
 import http from 'node:http';
 
 const state = {
-  version: 0,
-  payload: null,
-  updatedAt: null,
+  rows: new Map(), // id -> { version, payload, updated_at }
   locks: new Map(), // id -> { holder, expiresAt (ms) }
 };
+const main = () => state.rows.get('main') ?? null;
 
 const now = () => Date.now();
 
@@ -38,7 +37,15 @@ const server = http.createServer(async (req, res) => {
 
   // Sonde de test : permet de lire l'instantané publié sans passer par l'appli.
   if (url.pathname === '/__dump') {
-    return json(res, 200, { version: state.version, payload: state.payload, updatedAt: state.updatedAt, bytes: state.payload ? state.payload.length : 0 });
+    const row = main();
+    const history = [...state.rows.keys()].filter((id) => id.startsWith('main#')).length;
+    return json(res, 200, {
+      version: row?.version ?? 0,
+      payload: row?.payload ?? null,
+      updatedAt: row?.updated_at ?? null,
+      bytes: row?.payload ? row.payload.length : 0,
+      history,
+    });
   }
 
   // Journal / tables annexes : on accepte sans rien stocker.
@@ -46,18 +53,37 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/rest/v1/app_state') {
     if (req.method === 'GET') {
-      if (!state.payload) return json(res, 200, []);
-      const select = url.searchParams.get('select') || 'version,payload,updated_at';
-      if (select.trim() === 'version') return json(res, 200, [{ version: state.version }]);
-      return json(res, 200, [{ version: state.version, payload: state.payload, updated_at: state.updatedAt }]);
+      const idFilter = url.searchParams.get('id') ?? 'eq.main';
+      const select = (url.searchParams.get('select') || 'version,payload,updated_at').trim();
+      const pick = (row) => (select === 'version' ? { version: row.version } : { ...row });
+      if (idFilter.startsWith('eq.')) {
+        const row = state.rows.get(idFilter.slice(3));
+        return json(res, 200, row ? [pick(row)] : []);
+      }
+      if (idFilter.startsWith('like.')) {
+        const pattern = idFilter.slice(5).replace(/%+$/, '');
+        const rows = [...state.rows.entries()]
+          .filter(([id]) => id.startsWith(pattern))
+          .map(([, row]) => pick(row))
+          .sort((a, b) => Number(b.version) - Number(a.version));
+        return json(res, 200, rows);
+      }
+      return json(res, 200, []);
     }
     if (req.method === 'POST') {
       // Upsert (on_conflict=id)
       if (Number(body.version) <= 0) return json(res, 400, { message: 'version invalide' });
-      state.version = Number(body.version);
-      state.payload = body.payload;
-      state.updatedAt = body.updated_at ?? new Date().toISOString();
+      state.rows.set(String(body.id ?? 'main'), {
+        version: Number(body.version),
+        payload: body.payload,
+        updated_at: body.updated_at ?? new Date().toISOString(),
+      });
       return json(res, 201);
+    }
+    if (req.method === 'DELETE') {
+      const idFilter = url.searchParams.get('id') ?? '';
+      if (idFilter.startsWith('eq.')) state.rows.delete(idFilter.slice(3));
+      return json(res, 204);
     }
   }
 
