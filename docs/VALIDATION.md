@@ -47,10 +47,28 @@ Instance réelle (`NODE_ENV=production`, session sans état, base neuve) :
 - Une session valide **n'est plus fermée** par un incident passager ; si elle
   expire vraiment, l'utilisateur est prévenu et son adresse est préremplie.
 
-## 4. Reste à faire côté hébergement
+## 4. Production
 
-- **Vercel** : quota de déploiements API épuisé (100 / 24 h). La version
-  corrigée est dans `main` (`aedf309`) et sera en ligne au prochain déploiement.
-- **Render** : `render.yaml` prêt (plan gratuit, session sans état, instantané
-  Supabase dédié `SNAPSHOT_ID=render`). Voir
-  [`DEPLOIEMENT_RENDER.md`](DEPLOIEMENT_RENDER.md).
+Déploiement `dpl_5oPaUhQjrfouResNZbFvLg3F3z7a` — commit `229ee02` — **READY**,
+alias `school-net-academy.vercel.app`.
+
+Contrôles effectués sur la production après déploiement :
+
+| Contrôle | Résultat |
+| --- | --- |
+| `/api/health` → `build` | `229ee02` (version corrigée) |
+| `boot.steps.seed` | **absent** — aucun semis de démonstration |
+| `boot.steps.purgeDemo` | « aucune donnée de démonstration » |
+| Élèves / classes / enseignants au démarrage | **0 / 0 / 0** |
+| `snapshot.error` | `null` (instantané sain) |
+| `/api/public/schools` | annuaire vide, cohérent avec une base neuve |
+| Page `/connexion` | **plus aucun bloc « Connexion démo »** |
+| `/manifest.webmanifest` | PWA complète (icônes 192/512/maskable, raccourcis) |
+
+Reste à faire par l'établissement : ouvrir `/inscription`, créer son espace,
+puis se connecter — le parcours est validé par les 10 contrôles de production
+ci-dessus (base neuve, inscription, reconnexion, redémarrage).
+
+Alternative d'hébergement : `render.yaml` est prêt (plan gratuit, session sans
+état, instantané dédié `SNAPSHOT_ID=render`) — voir
+[`DEPLOIEMENT_RENDER.md`](DEPLOIEMENT_RENDER.md).
