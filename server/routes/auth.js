@@ -74,10 +74,22 @@ router.post('/login', asyncHandler(async (req, res) => {
     const pull = await pullLatest({ force: true }).catch(() => null);
     if (pull?.reloaded) user = get('SELECT * FROM users WHERE lower(email) = ?', key);
   }
-  if (!user || !verifyPassword(password, user.password_hash)) {
-    recordLogin(user ?? { email: key }, req, 'echec');
+  if (!user) {
+    recordLogin({ email: key }, req, 'echec', 'compte inconnu');
     attempts.set(key, { count: record.count + 1, since: record.count ? record.since : Date.now() });
-    throw new HttpError(401, 'Identifiants incorrects. Vérifiez votre e-mail et votre mot de passe.');
+    // Message honnête : cette adresse n'a jamais créé d'espace. Sans cela, une
+    // école qui a perdu son compte (ancienne version) reste bloquée sur
+    // « identifiants incorrects » sans comprendre qu'il faut le recréer.
+    throw new HttpError(
+      401,
+      "Aucun compte n'est associé à cette adresse e-mail. Créez votre espace en 3 minutes : votre établissement, vos données et votre abonnement seront ensuite conservés.",
+      { code: 'COMPTE_INCONNU', hint: 'Si vous avez déjà créé un espace, vérifiez l’orthographe de l’adresse (une seule adresse par établissement).' },
+    );
+  }
+  if (!verifyPassword(password, user.password_hash)) {
+    recordLogin(user, req, 'echec', 'mot de passe');
+    attempts.set(key, { count: record.count + 1, since: record.count ? record.since : Date.now() });
+    throw new HttpError(401, 'Mot de passe incorrect. Utilisez « Mot de passe oublié » ou vérifiez votre saisie.');
   }
   attempts.delete(key);
 

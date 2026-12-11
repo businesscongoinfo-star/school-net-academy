@@ -581,6 +581,9 @@ app.use((err, req, res, next) => {
   res.status(status).json({
     error: status >= 500 ? 'Une erreur interne est survenue. Réessayez.' : err.message,
     details: err.details?.map?.((d) => ({ path: d.path?.join('.'), message: d.message })),
+    // Code lisible par l'interface (ex. COMPTE_INCONNU → proposer la création).
+    code: err.details?.code ?? err.code ?? null,
+    hint: err.details?.hint ?? null,
   });
 });
 

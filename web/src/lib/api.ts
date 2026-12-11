@@ -1,12 +1,15 @@
 export class ApiError extends Error {
   status: number;
   details?: unknown;
+  /** Code métier renvoyé par l'API (ex. COMPTE_INCONNU, ABONNEMENT_REQUIS). */
+  code?: string | null;
 
-  constructor(message: string, status: number, details?: unknown) {
+  constructor(message: string, status: number, details?: unknown, code?: string | null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.details = details;
+    this.code = code ?? null;
   }
 }
 
@@ -95,7 +98,12 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
       ?? (isJson
         ? 'Une erreur est survenue.'
         : `Réponse inattendue du serveur (${res.status}). Réessayez dans un instant.`);
-    throw new ApiError(message, res.status, (payload as { details?: unknown } | null)?.details);
+    throw new ApiError(
+      message,
+      res.status,
+      (payload as { details?: unknown } | null)?.details,
+      (payload as { code?: string | null } | null)?.code ?? null,
+    );
   }
   return payload as T;
 }
