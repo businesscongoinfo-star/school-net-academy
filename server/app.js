@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { migrate, isEmpty, isDirty, onWrite, backfillSchools, dbFile } from './db.js';
 import { restore, flush, scheduleSync, persistenceStatus, persistenceMode, writeGuard } from './persist.js';
 import { supabaseStatus, syncAuthUser } from './supabase.js';
-import { mailerStatus, senderDiagnostics, explainMailError, senderAdvice } from './mailer.js';
+import { mailerStatus, senderDiagnostics, explainMailError, senderAdvice, mailDeliverySummary } from './mailer.js';
 import { seed, resetDatabase, needsRepair } from './seed.js';
 import { demoSeedAllowed, purgeDemoData } from './demo.js';
 import { requireAuth, verifyPassword, createSession, hashPassword, userFromRequest } from './auth.js';
@@ -560,6 +560,9 @@ app.get('/api/diagnostics/self', requireAuth, (req, res) => {
       canteenSubscriptions: count('SELECT COUNT(*) AS n FROM canteen_subscriptions WHERE school_id = ?', tenantId),
     },
     modules: tenant ? safe(() => modulesForTenant(tenant)) : null,
+    // Canal e-mail : dit si un identifiant peut réellement partir par mail, et
+    // sinon comment le transmettre (WhatsApp, remise en main propre).
+    mail: safe(() => mailDeliverySummary()),
     persistence: persistenceStatus(),
   });
 });

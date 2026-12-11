@@ -106,6 +106,34 @@ export function mailerStatus() {
   };
 }
 
+/**
+ * Résumé d'acheminement pour les écrans métier (Équipe, Paramètres).
+ *
+ * Sur le terrain, l'e-mail est le canal le plus fragile : domaine non vérifié,
+ * quota du fournisseur, adresse d'école inexistante… Aucun parcours ne doit en
+ * dépendre. Ce résumé dit si un message peut réellement partir, et sinon quel
+ * canal utiliser à la place (WhatsApp, remise en main propre).
+ */
+export function mailDeliverySummary() {
+  const status = mailerStatus();
+  const config = mailConfig();
+  const lastError = status.lastError?.message ?? null;
+  const advice = lastError ? explainMailError(lastError) : '';
+  const blocked = /403|401|not verified|testing emails|validation_error|domain|domaine|no such|quota/i.test(lastError ?? '');
+  const canDeliver = Boolean(status.configured) && !blocked;
+  return {
+    configured: Boolean(status.configured),
+    provider: status.provider ?? null,
+    from: config.from ?? null,
+    lastError: lastError ? lastError.slice(0, 200) : null,
+    advice,
+    canDeliver,
+    shareChannel: canDeliver ? 'email' : 'whatsapp',
+    pending: status.counts?.pending ?? 0,
+    failed: status.counts?.failed ?? 0,
+  };
+}
+
 /* ------------------- Vérification de la connexion ------------------------ */
 
 /** Traduit une erreur SMTP brute en message compréhensible et actionnable. */
@@ -444,6 +472,37 @@ const isTransient = (error) => {
  * Renvoie `{ id, provider }` : `resend-fallback` signale un envoi effectué avec
  * l'expéditeur de secours, ce qui reste visible dans la console d'administration.
  */
+let verifiedSenderCache = { at: 0, value: null };
+
+/**
+ * Premier domaine **vérifié** du compte Resend, s'il en existe un.
+ *
+ * Le jour où un domaine est validé dans la console du fournisseur, les envois
+ * reprennent d'eux-mêmes : inutile de modifier une variable d'environnement ou
+ * de redéployer. Résultat mis en cache dix minutes.
+ */
+async function verifiedSenderFrom(apiKey) {
+  if (!apiKey) return null;
+  if (Date.now() - verifiedSenderCache.at < DIAG_CACHE_MS) return verifiedSenderCache.value;
+  let value = null;
+  try {
+    const res = await withTimeout(fetch('https://api.resend.com/domains', {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(4500),
+    }), 5000);
+    if (res?.ok) {
+      const body = await res.json().catch(() => ({}));
+      const row = (Array.isArray(body?.data) ? body.data : [])
+        .find((domain) => domain?.status === 'verified' && domain?.name);
+      if (row) value = `School Net Academy <noreply@${row.name}>`;
+    }
+  } catch {
+    value = null;
+  }
+  verifiedSenderCache = { at: Date.now(), value };
+  return value;
+}
+
 async function deliver(config, message) {
   if (config.provider === 'resend') {
     try {
@@ -451,11 +510,26 @@ async function deliver(config, message) {
       return { id, provider: 'resend' };
     } catch (error) {
       const text = String(error?.message ?? error);
-      const canFallback = config.fallbackFrom && config.fallbackFrom !== config.from
-        && isSenderProblem(text);
-      if (!canFallback) throw error;
-      const id = await sendWithResend(config, { ...message, from: config.fallbackFrom });
-      return { id, provider: 'resend-fallback' };
+      if (!isSenderProblem(text)) throw error;
+      // Deux secours, dans l'ordre de qualité : un domaine réellement vérifié
+      // chez le fournisseur (écrit à n'importe quel destinataire), puis
+      // l'expéditeur de secours configuré (adresse de test, limitée au compte).
+      const candidates = [];
+      const verified = await verifiedSenderFrom(config.resendApiKey);
+      if (verified && verified !== config.from) candidates.push({ from: verified, provider: 'resend-verified' });
+      if (config.fallbackFrom && config.fallbackFrom !== config.from) {
+        candidates.push({ from: config.fallbackFrom, provider: 'resend-fallback' });
+      }
+      let lastError = error;
+      for (const candidate of candidates) {
+        try {
+          const id = await sendWithResend(config, { ...message, from: candidate.from });
+          return { id, provider: candidate.provider };
+        } catch (retryError) {
+          lastError = retryError;
+        }
+      }
+      throw lastError;
     }
   }
   const id = await sendWithSmtp(config, message);

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   UserPlus, ShieldCheck, KeyRound, UserX, UserCheck, Copy, Check, Users, Search,
-  Mail, Crown, Info, RefreshCw,
+  Mail, Crown, Info, RefreshCw, MessageCircle,
 } from 'lucide-react';
 import { get, patch, post, ApiError } from '../lib/api';
 import { relativeTime } from '../lib/format';
@@ -38,9 +38,32 @@ type TeamResponse = {
   items: Member[];
   roles: RoleMeta[];
   summary: { total: number; active: number; suspended: number };
+  mail?: MailState;
+  loginUrl?: string;
 };
 
-type Credentials = { email: string; password: string };
+type MailState = {
+  configured: boolean;
+  provider: string | null;
+  from: string | null;
+  lastError: string | null;
+  advice: string;
+  canDeliver: boolean;
+  shareChannel: 'email' | 'whatsapp';
+};
+
+type Credentials = {
+  email: string; password: string; name?: string;
+  mustChange?: boolean; loginUrl?: string; phone?: string | null;
+};
+
+/** Lien WhatsApp prérempli : le canal réellement utilisé par les écoles. */
+function whatsappLink(text: string, phone?: string | null) {
+  let digits = String(phone ?? '').replace(/\D/g, '');
+  // Numéro local congolais (0XXXXXXXXX) → indicatif +242.
+  if (digits.length === 9 && digits.startsWith('0')) digits = `242${digits.slice(1)}`;
+  return `https://wa.me/${digits.length >= 8 ? digits : ''}?text=${encodeURIComponent(text)}`;
+}
 
 const MODULE_LABEL: Record<string, string> = {
   '*': 'Tous les domaines',
@@ -93,7 +116,7 @@ export function Team() {
       ...(form.password.trim() ? { password: form.password.trim() } : {}),
     }),
     onSuccess: (result) => {
-      setCredentials(result.credentials);
+      setCredentials({ ...result.credentials, phone: result.member.phone ?? form.phone });
       setAdding(false);
       setForm({ name: '', email: '', phone: '', title: '', staffRole: 'censeur', password: '' });
       setFormError(null);
@@ -113,25 +136,45 @@ export function Team() {
   });
 
   const resetPassword = useMutation({
-    mutationFn: (id: string) => post<{ credentials: Credentials }>(`/team/${id}/password`),
+    mutationFn: (id: string) => post<{ member: Member; credentials: Credentials }>(`/team/${id}/password`),
     onSuccess: (result) => {
-      setCredentials(result.credentials);
+      setCredentials({ ...result.credentials, phone: result.member?.phone ?? null });
       setCopied(false);
       queryClient.invalidateQueries({ queryKey: ['team'] });
     },
     onError: (error: ApiError) => toast.error('Réinitialisation impossible', error.message),
   });
 
+  /** Message prêt à envoyer (WhatsApp, SMS, e-mail) — l'e-mail n'est pas requis. */
+  function credentialsMessage() {
+    if (!credentials) return '';
+    const school = data?.school?.name ?? 'votre établissement';
+    const login = credentials.loginUrl ?? data?.loginUrl ?? `${window.location.origin}/connexion`;
+    return [
+      `Bonjour ${credentials.name ?? ''}`.trim() + ',',
+      `votre accès à School Net Academy — ${school} — est prêt.`,
+      '',
+      `Adresse : ${credentials.email}`,
+      `Mot de passe provisoire : ${credentials.password}`,
+      `Connexion : ${login}`,
+      '',
+      'Conservez ces informations et changez le mot de passe après la première connexion.',
+    ].join('\n');
+  }
+
   async function copyCredentials() {
     if (!credentials) return;
     try {
-      await navigator.clipboard.writeText(`Adresse : ${credentials.email}\nMot de passe : ${credentials.password}`);
+      await navigator.clipboard.writeText(credentialsMessage());
       setCopied(true);
-      toast.success('Identifiants copiés', 'Transmettez-les au membre concerné.');
+      toast.success('Message copié', 'Collez-le dans WhatsApp, un SMS ou un e-mail.');
     } catch {
       toast.error('Copie impossible', 'Notez les identifiants affichés à l’écran.');
     }
   }
+
+  const mail = data?.mail ?? null;
+  const mailBroken = Boolean(mail && mail.canDeliver === false);
 
   const summary = data?.summary ?? { total: 0, active: 0, suspended: 0 };
   const selectedRole = roles.find((role) => role.id === form.staffRole) ?? null;
@@ -186,6 +229,26 @@ export function Team() {
         </Card>
       )}
 
+      {mailBroken && !apiError && (
+        <Card className="card-pad" style={{ marginBottom: 16 }}>
+          <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <span className="empty-icon" style={{ margin: 0 }}><Mail size={18} /></span>
+            <div className="grow">
+              <strong>Les e-mails ne partent pas encore</strong>
+              <p className="small" style={{ marginTop: 4 }}>
+                {mail?.advice
+                  || "L'adresse d'expédition n'est pas reconnue par le fournisseur d'e-mails."}
+                {' '}Ce n'est pas bloquant : les identifiants d'un accès s'affichent ici une seule fois,
+                avec un bouton <strong>WhatsApp</strong> et une copie du message prêt à envoyer.
+              </p>
+              <p className="tiny muted" style={{ marginTop: 4 }}>
+                Un mot de passe perdu se régénère à tout moment pour chaque membre : personne ne reste bloqué.
+              </p>
+            </div>
+          </div>
+        </Card>
+      )}
+
       <div className="grid grid-3">
         <StatCard label="Membres de l'équipe" value={summary.total} icon={Users} />
         <StatCard label="Accès actifs" value={summary.active} icon={ShieldCheck} tone="primary" />
@@ -206,10 +269,22 @@ export function Team() {
                 <span className="pill-soft"><Mail size={13} /> {credentials.email}</span>
                 <span className="pill-soft"><KeyRound size={13} /> {credentials.password}</span>
               </div>
+              <p className="tiny muted" style={{ marginTop: 8 }}>
+                {mailBroken
+                  ? "Aucun e-mail n'a été envoyé : transmettez ce message par WhatsApp (bouton ci-contre) ou remettez-le en main propre."
+                  : 'Transmettez ces informations au membre : elles ne seront plus affichées ensuite.'}
+              </p>
             </div>
-            <div className="row gap-8">
+            <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
               <Button icon={copied ? Check : Copy} onClick={copyCredentials}>
-                {copied ? 'Copié' : 'Copier'}
+                {copied ? 'Copié' : 'Copier le message'}
+              </Button>
+              <Button
+                icon={MessageCircle}
+                variant="ghost"
+                onClick={() => window.open(whatsappLink(credentialsMessage(), credentials.phone), '_blank', 'noopener')}
+              >
+                WhatsApp
               </Button>
               <Button variant="ghost" onClick={() => setCredentials(null)}>Fermer</Button>
             </div>
