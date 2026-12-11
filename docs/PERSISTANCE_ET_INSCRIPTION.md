@@ -37,6 +37,38 @@ pourquoi une inscription doit être **publiée avant la réponse** sur Vercel.
    création d'établissement par la plateforme, réinitialisation et changement
    de mot de passe.
 
+## Pourquoi un compte créé disparaissait
+
+Symptôme observé en production : l'inscription réussit, l'école travaille
+quelques minutes, puis le compte est déconnecté et la connexion répond
+« identifiants incorrects » — comme si l'établissement n'avait jamais existé.
+
+Cause réelle (identifiée et corrigée) : **la base locale était ouverte avant la
+fin de la restauration de l'instantané**. Le fichier restauré était bien écrit
+sur le disque, mais le processus continuait de lire une base vide (handle ouvert
+sur l'ancien fichier). Au démarrage suivant, cette base vide était publiée à la
+place du bon instantané : l'établissement entier disparaissait.
+
+Trois correctifs, tous vérifiés par un test automatisé :
+
+1. **Restauration sûre** — `restore()` referme la base ouverte (`closeDatabase()`)
+   avant d'écrire le fichier restauré (voir `server/db.js` et `server/persist.js`).
+2. **Garde-fou anti-écrasement** — si la restauration n'a pas abouti alors qu'un
+   instantané existe déjà, la publication est **refusée** : mieux vaut refuser
+   une écriture que d'effacer les données d'un établissement.
+3. **Verrou d'écriture inter-instances** — un seul serveur publie à la fois
+   (bail `app_locks` / `claim_lock` dans Supabase, migration
+   `supabase/migrations/20261211000001_app_write_lease.sql`). Avant chaque
+   écriture, l'instance repart de l'instantané le plus récent, et la réponse
+   HTTP n'est envoyée **qu'après** la publication confirmée. Si la publication
+   échoue, le client reçoit `503 PERSISTANCE_NON_CONFIREE` au lieu d'un faux
+   « c'est enregistré ».
+
+Le test `npm run check:durability` reproduit exactement le scénario : deux
+instances partagent le même instantané, l'inscription se fait sur l'une, la
+connexion sur l'autre, puis un redémarrage complet — le compte et
+l'établissement doivent toujours être là.
+
 ## Sessions : pas de déconnexion surprise
 
 Une déconnexion ne doit **jamais** être silencieuse. Trois garde-fous :

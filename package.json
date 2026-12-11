@@ -14,8 +14,9 @@
     "typecheck": "tsc --noEmit -p web/tsconfig.json",
     "prestart": "node scripts/ensure-build.mjs",
     "audit": "node scripts/audit.mjs",
-    "check": "npm run typecheck && npm run build && node scripts/smoke.mjs && node scripts/audit.mjs && node scripts/check-production.mjs",
-    "check:prod": "node scripts/check-production.mjs"
+    "check": "npm run typecheck && npm run build && node scripts/smoke.mjs && node scripts/audit.mjs && node scripts/check-production.mjs && node scripts/check-durability.mjs",
+    "check:prod": "node scripts/check-production.mjs",
+    "check:durability": "node scripts/check-durability.mjs"
   },
   "engines": {
     "node": ">=22.5"

@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { rest, supabaseConfigured, logEvent } from './supabase.js';
-import { db, dbFile, isDirty, clearDirty } from './db.js';
+import { db, dbFile, isDirty, clearDirty, closeDatabase } from './db.js';
 
 /**
  * Identifiant de l'instantané. Deux déploiements distincts (Vercel et Render,
@@ -30,6 +30,23 @@ let flushing = null;
 let lastSyncAt = null;
 let lastError = null;
 let lastPullAt = 0;
+
+/**
+ * Identité de cette instance (processus). Elle sert de propriétaire du verrou
+ * d'écriture : un seul serveur publie un instantané à la fois, les autres
+ * attendent puis repartent de la version fraîche.
+ */
+const HOLDER = `${(process.env.VERCEL_REGION || 'node')}:${process.pid}:${Math.random().toString(36).slice(2, 8)}`;
+const LEASE_TTL_MS = Number(process.env.WRITE_LEASE_TTL_MS || 120_000);
+/** null = pas encore testé, true = RPC disponible, false = projet sans verrou. */
+let lockSupported = null;
+let lockWarned = false;
+let leased = false;
+let leaseRenewal = null;
+/** Vrai pendant qu'une requête écrit : les sauvegardes différées sont retenues. */
+let writeInFlight = 0;
+/** File d'attente des écritures au sein du processus. */
+let writeQueue = Promise.resolve();
 
 const TMP_SNAPSHOT = () => path.join(path.dirname(dbFile()), `.snapshot-${process.pid}.db`);
 
@@ -76,6 +93,10 @@ export async function restore() {
     }
     const buffer = zlib.gunzipSync(Buffer.from(state.payload, 'base64'));
     fs.mkdirSync(path.dirname(dbFile()), { recursive: true });
+    // La base a pu être ouverte avant la fin du téléchargement (purge des
+    // métriques, amorçage de modules…) : on referme pour que le fichier
+    // restauré soit bien celui que le processus lira ensuite.
+    closeDatabase();
     for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${dbFile()}${suffix}`, { force: true });
     fs.writeFileSync(dbFile(), buffer);
     localVersion = Number(state.version ?? 0);
@@ -142,6 +163,219 @@ async function reloadRemote(expectedVersion) {
   }
 }
 
+/**
+ * Se met à niveau avec l'instantané distant le plus récent, sans restriction de
+ * fréquence. Utilisé juste avant une écriture : on ne publie jamais une copie
+ * construite sur un état périmé (c'est ce qui faisait disparaître un compte
+ * fraîchement créé).
+ */
+export async function forceReload() {
+  if (!supabaseConfigured) return { reloaded: false, mode: 'local' };
+  try {
+    const version = await remoteVersion(6_000);
+    if (!version || version <= localVersion) return { reloaded: false, upToDate: true };
+    return await reloadRemote(version);
+  } catch (error) {
+    return { reloaded: false, error: String(error?.message ?? error) };
+  }
+}
+
+/* ------------------------- Verrou d'écriture (bail) ----------------------- */
+
+async function claimLease(timeoutMs) {
+  if (!supabaseConfigured) return { held: false, mode: 'local' };
+  if (lockSupported === false) return { held: false, mode: 'unsupported' };
+  const deadline = Date.now() + Math.max(1_000, timeoutMs);
+  let wait = 150;
+  for (;;) {
+    try {
+      const claimed = await rest('/rpc/claim_lock', {
+        method: 'POST',
+        body: { p_id: STATE_ID, p_holder: HOLDER, p_ttl_ms: LEASE_TTL_MS },
+        timeout: 6_000,
+      });
+      lockSupported = true;
+      if (claimed === true || claimed?.claim_lock === true) return { held: true, mode: 'lease' };
+    } catch (error) {
+      const message = String(error?.message ?? error);
+      // Projet Supabase sans la fonction (migration non appliquée) : on continue
+      // sans verrou plutôt que de bloquer toutes les écritures.
+      if (/404|does not exist|schema cache|PGRST202/i.test(message)) {
+        if (lockSupported !== true) {
+          lockSupported = false;
+          if (!lockWarned) {
+            lockWarned = true;
+            console.warn('[persist] verrou d’écriture indisponible (migration app_locks non appliquée) : écritures protégées uniquement par le contrôle de version.');
+          }
+        }
+        return { held: false, mode: 'unsupported' };
+      }
+      // Incident réseau : on réessaie jusqu'à l'échéance.
+    }
+    if (Date.now() >= deadline) return { held: false, mode: 'timeout' };
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    wait = Math.min(500, Math.round(wait * 1.4));
+  }
+}
+
+async function releaseLease(holder = HOLDER) {
+  if (!supabaseConfigured || lockSupported === false) return false;
+  try {
+    await rest('/rpc/release_lock', {
+      method: 'POST',
+      body: { p_id: STATE_ID, p_holder: holder },
+      timeout: 5_000,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ouvre une fenêtre d'écriture exclusive :
+ *   1. file d'attente dans le processus (une écriture à la fois) ;
+ *   2. bail inter-instances dans Supabase ;
+ *   3. remise à niveau sur l'instantané le plus récent.
+ * `commit()` publie, `release()` rend le bail (toujours, même en cas d'erreur).
+ */
+export async function beginWrite({ timeoutMs = 8_000 } = {}) {
+  if (!supabaseConfigured) {
+    return {
+      durable: false,
+      leased: false,
+      reload: { reloaded: false, mode: 'local' },
+      commit: async () => ({ ok: true, published: false, mode: 'local' }),
+      release() {},
+    };
+  }
+
+  // 1. Sérialisation dans le processus.
+  const previous = writeQueue;
+  let releaseQueue = () => {};
+  writeQueue = new Promise((resolve) => { releaseQueue = resolve; });
+  await previous.catch(() => {});
+
+  writeInFlight += 1;
+  const lease = await claimLease(timeoutMs);
+  leased = lease.held;
+
+  // 2. Bail renouvelé tant que la requête dure (import de plusieurs centaines
+  //    de lignes, export massif…) pour qu'aucune autre instance ne prenne le
+  //    relais au milieu d'une écriture.
+  if (lease.held) {
+    leaseRenewal = setInterval(() => {
+      void rest('/rpc/claim_lock', {
+        method: 'POST',
+        body: { p_id: STATE_ID, p_holder: HOLDER, p_ttl_ms: LEASE_TTL_MS },
+        timeout: 5_000,
+      }).catch(() => null);
+    }, Math.max(10_000, Math.round(LEASE_TTL_MS / 3)));
+    leaseRenewal.unref?.();
+  }
+
+  // 3. On part toujours de l'état le plus récent.
+  const reload = await forceReload().catch((error) => ({ reloaded: false, error: String(error?.message ?? error) }));
+
+  let released = false;
+  return {
+    durable: true,
+    leased: lease.held,
+    leaseMode: lease.mode,
+    reload,
+    async commit() {
+      if (!isDirty()) return { ok: true, published: false };
+      const result = await flush();
+      if (result?.saved) return { ok: true, published: true, version: result.version };
+      if (result?.stale) {
+        return { ok: false, published: false, stale: true, error: result.error || 'instantané distant plus récent' };
+      }
+      return { ok: false, published: false, error: result?.error || 'publication impossible' };
+    },
+    release() {
+      if (released) return;
+      released = true;
+      if (leaseRenewal) { clearInterval(leaseRenewal); leaseRenewal = null; }
+      writeInFlight = Math.max(0, writeInFlight - 1);
+      if (lease.held) void releaseLease().catch(() => null);
+      leased = false;
+      releaseQueue();
+    },
+  };
+}
+
+/**
+ * Middleware Express : toute requête qui modifie l'état passe par une fenêtre
+ * d'écriture exclusive et **la réponse n'est envoyée qu'une fois l'instantané
+ * publié**. Le client ne reçoit donc jamais « c'est enregistré » pour une
+ * écriture qui n'a pas survécu (c'était la cause des comptes qui disparaissent
+ * et des « identifiants incorrects » juste après une inscription).
+ */
+export function writeGuard() {
+  const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+  return async function durableWrites(req, res, next) {
+    const path = String(req.path || req.url || '');
+    if (!supabaseConfigured || !MUTATING.has(req.method) || !path.startsWith('/api')) return next();
+
+    let ctx;
+    try {
+      ctx = await beginWrite();
+    } catch {
+      return next(); // le verrou ne doit jamais empêcher le service de répondre
+    }
+
+    let done = false;
+    const originalEnd = res.end.bind(res);
+
+    const release = () => {
+      if (done) return;
+      done = true;
+      try { ctx.release(); } catch { /* ignoré */ }
+    };
+
+    const sendPersistenceFailure = (detail) => {
+      try {
+        const payload = JSON.stringify({
+          error: "L'enregistrement n'a pas pu être confirmé. Vos données n'ont pas été modifiées : réessayez dans un instant.",
+          code: 'PERSISTANCE_NON_CONFIRMEE',
+          detail: detail ? String(detail).slice(0, 300) : null,
+        });
+        res.statusCode = 503;
+        res.removeHeader('Content-Length');
+        res.removeHeader('ETag');
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        originalEnd(payload, 'utf8');
+      } catch {
+        try { originalEnd(); } catch { /* ignoré */ }
+      }
+    };
+
+    res.end = (chunk, encoding, callback) => {
+      if (done) return originalEnd(chunk, encoding, callback);
+      Promise.resolve()
+        .then(() => ctx.commit())
+        .then((result) => {
+          if (result?.ok || res.statusCode >= 400) {
+            // Une réponse en erreur n'a rien promis : on la laisse passer.
+            release();
+            return originalEnd(chunk, encoding, callback);
+          }
+          release();
+          return sendPersistenceFailure(result?.error);
+        })
+        .catch((error) => {
+          release();
+          sendPersistenceFailure(error?.message);
+        });
+      return res;
+    };
+
+    res.on('close', release);
+    res.on('error', release);
+    next();
+  };
+}
+
 /** Produit un instantané cohérent de la base (VACUUM INTO) et le téléverse. */
 async function pushSnapshot() {
   if (!supabaseConfigured || !isDirty()) return { saved: false };
@@ -167,6 +401,24 @@ async function pushSnapshot() {
     /* contrôle impossible : on tente la sauvegarde */
   }
 
+  /**
+   * Garde-fou de dernier recours : si la restauration a échoué alors qu'un
+   * instantané existe déjà, la base locale est vide et la publier effacerait
+   * définitivement les données de l'établissement. On refuse.
+   */
+  if (!restoredOnce) {
+    try {
+      const existing = await fetchState(6_000);
+      if (existing?.payload) {
+        lastError = 'restauration non confirmée : publication bloquée pour ne pas écraser un instantané existant';
+        console.error('[persist]', lastError);
+        return { saved: false, error: lastError, blocked: true };
+      }
+    } catch {
+      /* contrôle impossible : on tente la sauvegarde */
+    }
+  }
+
   const target = TMP_SNAPSHOT();
   try {
     fs.rmSync(target, { force: true });
@@ -174,11 +426,25 @@ async function pushSnapshot() {
     const raw = fs.readFileSync(target);
     const payload = zlib.gzipSync(raw, { level: 6 }).toString('base64');
     const version = Math.max(Date.now(), localVersion + 1);
-    await rest(`/app_state?on_conflict=id`, {
-      method: 'POST',
-      body: { id: STATE_ID, version, payload, updated_at: new Date().toISOString() },
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    });
+    // Deux tentatives : un incident réseau passager ne doit pas se traduire par
+    // un « enregistré » qui n'a jamais atteint Supabase.
+    let attempt = 0;
+    for (;;) {
+      try {
+        await rest(`/app_state?on_conflict=id`, {
+          method: 'POST',
+          body: { id: STATE_ID, version, payload, updated_at: new Date().toISOString() },
+          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        });
+        break;
+      } catch (error) {
+        attempt += 1;
+        const message = String(error?.message ?? error);
+        const fatal = /^Supabase 4\d\d/.test(message);
+        if (fatal || attempt >= 2) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+    }
     localVersion = version;
     restoredOnce = true;
     lastSyncAt = new Date().toISOString();
@@ -198,6 +464,9 @@ async function pushSnapshot() {
 /** Déclenche une sauvegarde différée (regroupement des écritures d'une requête). */
 export function scheduleSync(delay = 1200) {
   if (!supabaseConfigured) return;
+  // Une écriture est en cours : elle publiera elle-même (commit). Publier ici
+  // enverrait un état intermédiaire, puis un autre serveur pourrait le reprendre.
+  if (writeInFlight > 0) return;
   if (timer) return;
   timer = setTimeout(() => {
     timer = null;
@@ -219,13 +488,13 @@ export async function flush() {
  * Utilisé avant une connexion : un compte créé sur une autre instance est ainsi
  * visible immédiatement, sans attendre un redémarrage à froid.
  */
-export async function pullLatest() {
+export async function pullLatest({ force = false } = {}) {
   if (!supabaseConfigured) return { reloaded: false, mode: 'local' };
-  if (isDirty()) return { reloaded: false, dirty: true };
+  if (isDirty() && !force) return { reloaded: false, dirty: true };
   // Un rechargement complet coûte un téléchargement d'instantané : on limite à
   // un toutes les 20 secondes (les tentatives de connexion infructueuses ne
   // doivent pas marteler Supabase).
-  if (Date.now() - lastPullAt < 20_000) return { reloaded: false, throttled: true };
+  if (!force && Date.now() - lastPullAt < 20_000) return { reloaded: false, throttled: true };
   lastPullAt = Date.now();
   try {
     const version = await remoteVersion(5_000);
@@ -255,5 +524,13 @@ export function persistenceStatus() {
     lastSyncAt,
     lastError,
     dirty: isDirty(),
+    // Diagnostic du verrou d'écriture (voir /api/health) : un bail non pris
+    // signifie que deux instances pourraient écrire en même temps.
+    lease: {
+      supported: lockSupported,
+      held: leased,
+      busy: writeInFlight > 0,
+      holder: HOLDER,
+    },
   };
 }

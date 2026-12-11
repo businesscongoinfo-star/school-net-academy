@@ -27,6 +27,18 @@ function markDirty() {
   try { writeHook?.(); } catch { /* la persistance ne doit jamais casser une écriture */ }
 }
 
+/**
+ * Ferme la base ouverte (s'il y en a une). Utilisé par la restauration : le
+ * fichier de l'instantané est écrit à la place du fichier local, et un handle
+ * resté ouvert pointerait sur l'ancien fichier (base vide) → toutes les données
+ * sembleraient perdues au démarrage.
+ */
+export function closeDatabase() {
+  if (!handle) return;
+  try { handle.close(); } catch { /* déjà fermée */ }
+  handle = null;
+}
+
 export function openDatabase() {
   if (handle) return handle;
   fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
