@@ -99,7 +99,10 @@ export const ready = (async () => {
   // En production, aucun jeu de démonstration : les établissements réels
   // créent leur espace depuis /inscription. La démo reste disponible en local
   // (développement, audit, capture d'écran) et sur demande (SEED_DEMO=1).
-  const allowDemo = demoSeedAllowed();
+  // Jamais de données fictives quand la base est partagée (Supabase) ou en
+  // production : la base d'un établissement réel ne doit être ni remplie ni
+  // réinitialisée par un démarrage à froid.
+  const allowDemo = demoSeedAllowed() && persistenceMode() === 'local';
   const forceSeed = process.env.SEED === 'force' && allowDemo;
   const repair = allowDemo && needsRepair();
   if (allowDemo && (forceSeed || repair || isEmpty())) {

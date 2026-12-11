@@ -83,20 +83,64 @@ export async function restore() {
   }
 }
 
+/**
+ * Recharge l'instantané distant dans la base locale, sans redémarrer : utilisé
+ * quand une autre instance a publié des données plus récentes que les nôtres.
+ */
+async function reloadRemote(expectedVersion) {
+  const state = await fetchState();
+  if (!state?.payload) return { reloaded: false };
+  const version = Number(state.version ?? 0);
+  if (version && expectedVersion && version < expectedVersion) return { reloaded: false };
+  const buffer = zlib.gunzipSync(Buffer.from(state.payload, 'base64'));
+  // On ne remplace le fichier que si aucun verrou n'est en cours : SQLite garde
+  // ses pages ouvertes, donc on recopie le contenu dans les tables existantes.
+  db.exec('PRAGMA foreign_keys = OFF;');
+  try {
+    const target = path.join(path.dirname(dbFile()), `.reload-${process.pid}.db`);
+    fs.writeFileSync(target, buffer);
+    db.exec(`ATTACH DATABASE '${target.replace(/'/g, "''")}' AS fresh;`);
+    const tables = db.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    ).all().map((row) => row.name);
+    for (const table of tables) {
+      try {
+        db.exec(`DELETE FROM main.${table};`);
+        db.exec(`INSERT INTO main.${table} SELECT * FROM fresh.${table};`);
+      } catch { /* table absente d'un côté : on l'ignore */ }
+    }
+    db.exec('DETACH DATABASE fresh;');
+    fs.rmSync(target, { force: true });
+    localVersion = version;
+    restoredOnce = true;
+    clearDirty();
+    lastSyncAt = new Date().toISOString();
+    return { reloaded: true, version };
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+
 /** Produit un instantané cohérent de la base (VACUUM INTO) et le téléverse. */
 async function pushSnapshot() {
   if (!supabaseConfigured || !isDirty()) return { saved: false };
 
   /**
-   * Anti-écrasement : si un instantané distant existe et que cette instance ne
-   * l'a pas restauré (démarrage dégradé), on n'envoie rien plutôt que de
-   * remplacer des données récentes par une base de démonstration.
+   * Anti-écrasement : l'instantané est une copie **entière** de la base. Si une
+   * autre instance a publié une version plus récente que celle chargée ici
+   * (inscription, paiement, note saisis sur une autre instance serverless),
+   * publier notre copie effacerait ces données. On refuse donc la publication
+   * et on recharge l'instantané distant : la prochaine requête repartira d'une
+   * base à jour. Mieux vaut perdre l'écriture locale (souvent une session) que
+   * les données d'un autre utilisateur.
    */
   try {
     const version = await remoteVersion();
-    if (version > localVersion && !restoredOnce) {
-      lastError = `instantané distant plus récent (v${version}) : écriture différée`;
-      return { saved: false, error: lastError };
+    if (version > localVersion) {
+      lastError = `instantané distant plus récent (v${version} > v${localVersion}) : écriture locale non publiée`;
+      console.error('[persist]', lastError);
+      void reloadRemote(version).catch(() => null);
+      return { saved: false, error: lastError, stale: true };
     }
   } catch {
     /* contrôle impossible : on tente la sauvegarde */
@@ -147,6 +191,35 @@ export async function flush() {
   if (flushing) return flushing;
   flushing = pushSnapshot().finally(() => { flushing = null; });
   return flushing;
+}
+
+/**
+ * Récupère le dernier instantané distant si cette instance n'a rien à publier.
+ * Utilisé avant une connexion : un compte créé sur une autre instance est ainsi
+ * visible immédiatement, sans attendre un redémarrage à froid.
+ */
+export async function pullLatest() {
+  if (!supabaseConfigured) return { reloaded: false, mode: 'local' };
+  if (isDirty()) return { reloaded: false, dirty: true };
+  try {
+    const version = await remoteVersion(5_000);
+    if (version && version <= localVersion) return { reloaded: false, upToDate: true };
+    const result = await reloadRemote(version || null);
+    return { ...result, mode: 'supabase' };
+  } catch (error) {
+    return { reloaded: false, error: String(error?.message ?? error) };
+  }
+}
+
+/** Écriture critique : on attend la publication de l'instantané avant de répondre. */
+export async function persistNow() {
+  if (!supabaseConfigured) return { saved: false };
+  try {
+    return await flush();
+  } catch (error) {
+    lastError = String(error?.message ?? error);
+    return { saved: false, error: lastError };
+  }
 }
 
 export function persistenceStatus() {
