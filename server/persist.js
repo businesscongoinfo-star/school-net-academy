@@ -24,6 +24,7 @@ let timer = null;
 let flushing = null;
 let lastSyncAt = null;
 let lastError = null;
+let lastPullAt = 0;
 
 const TMP_SNAPSHOT = () => path.join(path.dirname(dbFile()), `.snapshot-${process.pid}.db`);
 
@@ -92,32 +93,47 @@ async function reloadRemote(expectedVersion) {
   if (!state?.payload) return { reloaded: false };
   const version = Number(state.version ?? 0);
   if (version && expectedVersion && version < expectedVersion) return { reloaded: false };
+
   const buffer = zlib.gunzipSync(Buffer.from(state.payload, 'base64'));
-  // On ne remplace le fichier que si aucun verrou n'est en cours : SQLite garde
-  // ses pages ouvertes, donc on recopie le contenu dans les tables existantes.
+  const target = path.join(path.dirname(dbFile()), `.reload-${process.pid}.db`);
+  const escape = (value) => value.replace(/'/g, "''");
+  fs.writeFileSync(target, buffer);
+
+  // La copie est appliquée **dans une transaction** : en cas d'incompatibilité
+  // de schéma, la base locale reste intacte au lieu d'être vidée à moitié.
   db.exec('PRAGMA foreign_keys = OFF;');
   try {
-    const target = path.join(path.dirname(dbFile()), `.reload-${process.pid}.db`);
-    fs.writeFileSync(target, buffer);
-    db.exec(`ATTACH DATABASE '${target.replace(/'/g, "''")}' AS fresh;`);
-    const tables = db.prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
-    ).all().map((row) => row.name);
-    for (const table of tables) {
+    db.exec(`ATTACH DATABASE '${escape(target)}' AS fresh;`);
+    try {
+      const tables = db.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+      ).all().map((row) => row.name);
+      db.exec('BEGIN IMMEDIATE;');
       try {
-        db.exec(`DELETE FROM main.${table};`);
-        db.exec(`INSERT INTO main.${table} SELECT * FROM fresh.${table};`);
-      } catch { /* table absente d'un côté : on l'ignore */ }
+        for (const table of tables) {
+          db.exec(`DELETE FROM main."${table}";`);
+          db.exec(`INSERT INTO main."${table}" SELECT * FROM fresh."${table}";`);
+        }
+        db.exec('COMMIT;');
+      } catch (error) {
+        try { db.exec('ROLLBACK;'); } catch { /* rien à annuler */ }
+        throw error;
+      }
+    } finally {
+      try { db.exec('DETACH DATABASE fresh;'); } catch { /* déjà détachée */ }
     }
-    db.exec('DETACH DATABASE fresh;');
-    fs.rmSync(target, { force: true });
-    localVersion = version;
+    localVersion = version || localVersion;
     restoredOnce = true;
     clearDirty();
     lastSyncAt = new Date().toISOString();
     return { reloaded: true, version };
+  } catch (error) {
+    lastError = `rechargement impossible : ${error.message}`;
+    console.error('[persist]', lastError);
+    return { reloaded: false, error: lastError };
   } finally {
     db.exec('PRAGMA foreign_keys = ON;');
+    fs.rmSync(target, { force: true });
   }
 }
 
@@ -201,6 +217,11 @@ export async function flush() {
 export async function pullLatest() {
   if (!supabaseConfigured) return { reloaded: false, mode: 'local' };
   if (isDirty()) return { reloaded: false, dirty: true };
+  // Un rechargement complet coûte un téléchargement d'instantané : on limite à
+  // un toutes les 20 secondes (les tentatives de connexion infructueuses ne
+  // doivent pas marteler Supabase).
+  if (Date.now() - lastPullAt < 20_000) return { reloaded: false, throttled: true };
+  lastPullAt = Date.now();
   try {
     const version = await remoteVersion(5_000);
     if (version && version <= localVersion) return { reloaded: false, upToDate: true };
