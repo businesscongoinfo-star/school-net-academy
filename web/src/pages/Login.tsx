@@ -53,6 +53,9 @@ export function Login() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // `COMPTE_INCONNU` : l'adresse n'a jamais créé d'espace → on propose la création
+  // au lieu de laisser l'école tourner en boucle sur « identifiants incorrects ».
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   /** Étape 2 : le compte est protégé par la double authentification. */
   const [mfa, setMfa] = useState<{ ticket: string; email: string } | null>(null);
@@ -90,6 +93,7 @@ export function Login() {
 
   async function submit(nextEmail: string, nextPassword: string, key: string) {
     setError(null);
+    setErrorCode(null);
     setPending(key);
     try {
       const outcome = await login(nextEmail, nextPassword);
@@ -102,6 +106,7 @@ export function Login() {
       navigate(nextPath && !outcome.user.platformRole ? nextPath : homeFor(outcome.user), { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Connexion impossible. Vérifiez votre réseau.');
+      setErrorCode(err instanceof ApiError ? err.code ?? null : null);
     } finally {
       setPending(null);
     }
@@ -235,6 +240,13 @@ export function Login() {
             {error && (
               <div className="form-alert">
                 {error}
+                {errorCode === 'COMPTE_INCONNU' && (
+                  <div style={{ marginTop: 10 }}>
+                    <Link to="/inscription" className="btn btn-primary btn-sm" style={{ display: 'inline-flex' }}>
+                      Créer mon établissement <ArrowRight size={14} />
+                    </Link>
+                  </div>
+                )}
               </div>
             )}
             <Field label="Adresse e-mail" htmlFor="email">

@@ -200,7 +200,9 @@ async function claimLease(timeoutMs) {
       const message = String(error?.message ?? error);
       // Projet Supabase sans la fonction (migration non appliquée) : on continue
       // sans verrou plutôt que de bloquer toutes les écritures.
-      if (/404|does not exist|schema cache|PGRST202/i.test(message)) {
+      // Toute réponse 4xx (fonction absente, droits refusés, schéma en cache
+      // obsolète) est définitive : inutile de réessayer à chaque écriture.
+      if (/^Supabase 4\d\d/.test(message) || /does not exist|schema cache|PGRST202/i.test(message)) {
         if (lockSupported !== true) {
           lockSupported = false;
           if (!lockWarned) {
@@ -239,7 +241,7 @@ async function releaseLease(holder = HOLDER) {
  *   3. remise à niveau sur l'instantané le plus récent.
  * `commit()` publie, `release()` rend le bail (toujours, même en cas d'erreur).
  */
-export async function beginWrite({ timeoutMs = 8_000 } = {}) {
+export async function beginWrite({ timeoutMs = 4_000 } = {}) {
   if (!supabaseConfigured) {
     return {
       durable: false,
