@@ -17,7 +17,7 @@ import {
 import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint, aiConfig, aiReady } from '../settings.js';
 import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
-import { persistenceStatus } from '../persist.js';
+import { persistenceStatus, persistNow } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
 import { notifyStaff } from '../notify.js';
 import { metricsSnapshot, healthProbe } from '../metrics.js';
@@ -145,6 +145,11 @@ router.post('/signup', asyncHandler(async (req, res) => {
   }).catch(() => null);
   await logEvent('tenant_signup', { tenantId, email, kind: data.kind, country: data.countryCode });
 
+  // Le compte doit survivre à la fin de la fonction serverless : on publie
+  // l'instantané avant de répondre, sinon la connexion suivante tombe sur une
+  // instance qui ne connaît pas encore cet établissement.
+  await persistNow();
+
   const { token, expiresAt } = createSession(userId);
   res.setHeader('Set-Cookie', sessionCookie(token));
   const tenant = get('SELECT * FROM tenants WHERE id = ?', tenantId);
@@ -232,6 +237,9 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
 
   await syncAuthUser({ email, password, name: data.ownerName.trim() }).catch(() => null);
   await logEvent('tenant_created', { tenantId, email, by: req.user.email });
+  // Le mot de passe provisoire doit être publié avant la réponse, sinon la
+  // première connexion de l'établissement échoue sur une autre instance.
+  await persistNow();
 
   const tenant = get('SELECT * FROM tenants WHERE id = ?', tenantId);
   recordAudit({

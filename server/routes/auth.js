@@ -17,6 +17,7 @@ import {
   syncAuthUser, updateAuthPassword, logEvent,
 } from '../supabase.js';
 import { sendMail, resetEmail, passwordChangedEmail, renderEmail } from '../mailer.js';
+import { persistNow, pullLatest } from '../persist.js';
 
 const router = Router();
 
@@ -63,7 +64,14 @@ router.post('/login', asyncHandler(async (req, res) => {
     throw new HttpError(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
   }
 
-  const user = get('SELECT * FROM users WHERE lower(email) = ?', key);
+  let user = get('SELECT * FROM users WHERE lower(email) = ?', key);
+  // Compte créé sur une autre instance serverless (inscription ou création par
+  // la plateforme) : on recharge l'instantané distant et on réessaie une fois,
+  // plutôt que d'afficher « identifiants incorrects » à un compte qui existe.
+  if (!user) {
+    const pull = await pullLatest().catch(() => null);
+    if (pull?.reloaded) user = get('SELECT * FROM users WHERE lower(email) = ?', key);
+  }
   if (!user || !verifyPassword(password, user.password_hash)) {
     recordLogin(user ?? { email: key }, req, 'echec');
     attempts.set(key, { count: record.count + 1, since: record.count ? record.since : Date.now() });
@@ -229,6 +237,8 @@ router.post('/reset', asyncHandler(async (req, res) => {
       if (authId) await updateAuthPassword(authId, data.password);
     }
   }
+  // Le mot de passe doit survivre à l'instance : on publie avant de répondre.
+  await persistNow();
   res.json({ ok: true, message: 'Mot de passe mis à jour. Vous pouvez vous connecter.' });
 }));
 
@@ -522,6 +532,7 @@ router.post('/password', requireAuth, asyncHandler(async (req, res) => {
     const authId = await syncAuthUser({ email: req.user.email, password: data.newPassword, name: req.user.name }).catch(() => null);
     if (!authId) await updateAuthPassword(authId, data.newPassword);
   }
+  await persistNow();
   await sendMail({ to: req.user.email, kind: 'securite', ...passwordChangedEmail({ name: req.user.name }) });
   res.json({ ok: true });
 }));
