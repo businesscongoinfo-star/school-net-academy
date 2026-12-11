@@ -24,6 +24,36 @@ export function onUnauthorized(listener: (status: number) => void) {
 }
 
 /**
+ * Vérification avant déconnexion : un 401 isolé (instance serverless qui n'a pas
+ * encore rechargé l'instantané, redémarrage à froid) ne doit pas éjecter
+ * l'utilisateur. La session est confirmée par un appel à `/auth/me` ; on ne
+ * déconnecte que si ce contrôle échoue aussi.
+ */
+type Confirmer = () => Promise<boolean>;
+let confirmSession: Confirmer | null = null;
+let confirming: Promise<boolean> | null = null;
+
+export function setUnauthorizedConfirmer(fn: Confirmer | null) {
+  confirmSession = fn;
+}
+
+/**
+ * Routes où un 401 est une réponse métier (mauvais identifiants) — et
+ * `/auth/me`, qui sert justement à confirmer la session : le confirmer
+ * lui-même boucherait sur lui-même.
+ */
+const AUTH_ENDPOINTS = ['/auth/login', '/auth/mfa', '/auth/forgot', '/auth/reset', '/auth/me'];
+
+async function sessionAlive(path: string): Promise<boolean> {
+  if (AUTH_ENDPOINTS.some((prefix) => path.startsWith(prefix))) return false;
+  if (!confirmSession) return false;
+  if (!confirming) {
+    confirming = confirmSession().catch(() => false).finally(() => { confirming = null; });
+  }
+  return confirming;
+}
+
+/**
  * Signale au serveur (en GET, donc toujours disponible) une réponse anormale :
  * cela permet de diagnostiquer un incident sans accès aux outils du navigateur.
  */
@@ -52,7 +82,10 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   const payload = isJson ? await res.json().catch(() => null) : null;
 
   if (!res.ok) {
-    if (res.status === 401) listeners.forEach((l) => l(401));
+    if (res.status === 401) {
+      const alive = await sessionAlive(path);
+      if (!alive) listeners.forEach((l) => l(401));
+    }
     const serverError = (payload as { error?: string } | null)?.error;
     if (!isJson) {
       const snippet = await res.clone().text().catch(() => '');

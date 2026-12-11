@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { get, post, onUnauthorized } from './api';
+import { get, post, onUnauthorized, setUnauthorizedConfirmer } from './api';
 import type { User } from './types';
 
 /** Résultat de la première étape de connexion : soit la session est ouverte,
@@ -28,18 +28,66 @@ export function AuthProvider({ children, initialUser = null }: { children: React
   const [user, setUser] = useState<User | null>(initialUser);
   const [loading, setLoading] = useState(!initialUser);
 
+  // Reprise de session au chargement. Un incident passager (instance serverless
+  // à froid, réseau mobile instable) ne doit pas afficher l'écran de connexion
+  // à un utilisateur dont la session est valide : on réessaie avant de conclure.
   useEffect(() => {
     let active = true;
-    get<{ user: User }>('/auth/me')
-      .then((data) => { if (active) setUser(data.user); })
-      .catch(() => { if (active) setUser(null); })
-      .finally(() => { if (active) setLoading(false); });
+    const load = async (attempt = 0) => {
+      try {
+        const data = await get<{ user: User }>('/auth/me');
+        if (active) setUser(data.user);
+      } catch (error) {
+        const status = (error as { status?: number }).status;
+        const transient = status === undefined || status >= 500 || status === 429;
+        if (transient && attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
+          if (active) return load(attempt + 1);
+          return;
+        }
+        if (active) setUser(null);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void load();
     return () => { active = false; };
+  }, []);
+
+  // Un appel qui renvoie 401 est d'abord confirmé : si `/auth/me` répond encore,
+  // la session est vivante (instance serverless fraîchement démarrée) et
+  // l'utilisateur n'est pas déconnecté. On mémorise son adresse pour préremplir
+  // l'écran de connexion si la session est réellement terminée.
+  useEffect(() => {
+    setUnauthorizedConfirmer(async () => {
+      // Appel direct (hors intercepteur) : la confirmation ne peut pas se
+      // rappeler elle-même.
+      try {
+        const res = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+        if (!res.ok) return false;
+        const data = (await res.json()) as { user: User };
+        if (!data?.user) return false;
+        setUser(data.user);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    return () => setUnauthorizedConfirmer(null);
   }, []);
 
   useEffect(() => {
     const unsubscribe = onUnauthorized(() => {
-      setUser(null);
+      setUser((current) => {
+        if (current?.email) {
+          try {
+            localStorage.setItem('sna.lastEmail', current.email);
+            // Sert à expliquer la déconnexion sur l'écran de connexion.
+            sessionStorage.setItem('sna.sessionExpired', '1');
+          } catch { /* stockage indisponible */ }
+        }
+        return null;
+      });
       queryClient.clear();
     });
     return () => { unsubscribe(); };
@@ -54,6 +102,7 @@ export function AuthProvider({ children, initialUser = null }: { children: React
     }
     if (!data.user) throw new Error('Réponse de connexion inattendue.');
     queryClient.clear();
+    try { localStorage.setItem('sna.lastEmail', data.user.email); } catch { /* stockage indisponible */ }
     setUser(data.user);
     return { mfaRequired: false, user: data.user };
   }, [queryClient]);

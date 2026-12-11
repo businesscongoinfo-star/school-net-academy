@@ -37,7 +37,19 @@ export function Login() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { info } = useToast();
-  const [email, setEmail] = useState('');
+  // Adresse mémorisée : préremplie après une déconnexion ou une expiration de
+  // session, pour éviter de tout ressaisir.
+  const [email, setEmail] = useState(() => {
+    try { return localStorage.getItem('sna.lastEmail') ?? ''; } catch { return ''; }
+  });
+  // Message explicite quand la session a expiré (jamais une déconnexion muette).
+  const [expired] = useState(() => {
+    try {
+      const flag = sessionStorage.getItem('sna.sessionExpired') === '1';
+      if (flag) sessionStorage.removeItem('sna.sessionExpired');
+      return flag;
+    } catch { return false; }
+  });
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -205,6 +217,13 @@ export function Login() {
             </button>
           </div>
           <div className="auth-divider">ou avec votre e-mail</div>
+
+          {expired && (
+            <div className="form-alert" role="status" style={{ marginBottom: 14 }}>
+              <ShieldCheck size={14} /> Votre session a expiré et vous avez été déconnecté pour votre sécurité.
+              Votre compte, vos données et vos réglages sont conservés : reconnectez-vous pour reprendre.
+            </div>
+          )}
 
           <form
             className="stack gap-16 mt-16"

@@ -37,6 +37,24 @@ pourquoi une inscription doit être **publiée avant la réponse** sur Vercel.
    création d'établissement par la plateforme, réinitialisation et changement
    de mot de passe.
 
+## Sessions : pas de déconnexion surprise
+
+Une déconnexion ne doit **jamais** être silencieuse. Trois garde-fous :
+
+1. **Le serveur** (`SESSION_MODE=stateless`, recommandé en serverless) signe le
+   jeton avec `SESSION_SECRET` : la session ne dépend plus d'une ligne en base,
+   donc elle survit au changement d'instance. Si le compte est absent de
+   l'instance, `requireAuth` recharge l'instantané distant et réessaie.
+2. **Le client** ne déconnecte plus sur un `401` isolé : la session est d'abord
+   confirmée par `GET /auth/me`. Seule une confirmation négative déclenche la
+   sortie.
+3. **Le retour** : l'écran de connexion explique (« Votre session a expiré… vos
+   données sont conservées ») et préremplit l'adresse utilisée. Au chargement de
+   l'application, `/auth/me` est réessayé avant de considérer la session perdue.
+
+Pour une durée de session plus longue, `SESSION_DAYS` (30 jours) dans
+`server/auth.js` — les cookies suivent la même durée.
+
 ## Diagnostiquer
 
 `GET /api/health` renvoie :
