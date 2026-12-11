@@ -88,6 +88,7 @@ l'application : deux simultanées, une après redémarrage complet. Résultat :
 | Instantané restauré après redémarrage | ✔ |
 | Connexion après redémarrage complet | ✔ compte toujours présent |
 | Verrou d'écriture actif (`claim_lock`) | ✔ |
+| Copies d'historique des sauvegardes | ✔ |
 
 Cause corrigée : la base était ouverte avant la fin de la restauration (le
 processus lisait un fichier vide, puis publiait cet état vide). Voir

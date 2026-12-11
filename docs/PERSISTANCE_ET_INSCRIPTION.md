@@ -69,6 +69,35 @@ instances partagent le même instantané, l'inscription se fait sur l'une, la
 connexion sur l'autre, puis un redémarrage complet — le compte et
 l'établissement doivent toujours être là.
 
+## Roue de secours : revenir à une sauvegarde précédente
+
+Chaque publication réussie laisse une copie sous l'identifiant
+`main#<version>` (les 10 dernières sont conservées, purge automatique). Rien
+n'est lu automatiquement : c'est une sécurité en cas d'écrasement accidentel.
+
+Depuis le tableau de bord SQL de Supabase, pour revenir à la version `V` :
+
+```sql
+-- 1. vérifier les versions disponibles
+select id, version, updated_at, length(payload) as taille
+  from app_state
+ where id like 'main#%'
+ order by version desc;
+
+-- 2. remettre la copie choisie en production (version relancée pour forcer
+--    la restauration au prochain démarrage)
+update app_state as cible
+   set payload = copie.payload,
+       version = (extract(epoch from now()) * 1000)::bigint,
+       updated_at = now()
+  from app_state as copie
+ where cible.id = 'main'
+   and copie.id = 'main#V';
+```
+
+L'instance suivante restaure cette version au démarrage ; les instances déjà
+chaudes la reprennent à la première écriture (remise à niveau sous verrou).
+
 ## Sessions : pas de déconnexion surprise
 
 Une déconnexion ne doit **jamais** être silencieuse. Trois garde-fous :
