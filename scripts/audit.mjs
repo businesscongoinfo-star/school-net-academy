@@ -536,7 +536,35 @@ async function main() {
     expect(Array.isArray(json.lines), 'lignes de bulletin manquantes');
     expect(json.general && 'average' in json.general, 'moyenne générale manquante');
     expect(json.attendance && typeof json.attendance.absences === 'number', 'absences manquantes');
-    return `${json.lines.length} matière(s) · rang ${json.general.rank ?? '—'}/${json.general.classSize}`;
+    // Éléments du bulletin officiel : identité scannable et solde lisible.
+    expect('photo' in json.student && 'cardCode' in json.student, 'identité du bulletin incomplète');
+    expect(typeof json.finance.balance === 'number' && typeof json.finance.currency === 'string',
+      'solde du bulletin non converti dans la devise');
+    expect(json.school.ministry, 'en-tête ministériel absent');
+    return `${json.lines.length} matière(s) · rang ${json.general.rank ?? '—'}/${json.general.classSize} · modèle ${json.profile.code}/${json.profile.scale}`;
+  });
+
+  await check('Notes', 'Modèle de bulletin par pays (échelle, périodes, en-tête)', async () => {
+    const base = await admin.ok('GET', '/api/school/report-profile');
+    expect(Array.isArray(base.countries) && base.countries.length >= 8, 'catalogue de pays incomplet');
+    expect(base.profile?.ministry, 'en-tête officiel manquant');
+    const original = { scale: base.profile.scale, countryCode: base.profile.code, periodLabel: base.profile.periodLabel };
+    try {
+      const updated = await admin.ok('PUT', '/api/school/report-profile', {
+        countryCode: 'CD', scale: 10, periodLabel: 'Période',
+      });
+      expect(updated.profile.scale === 10, 'échelle non appliquée');
+      expect(updated.profile.passing === 5, 'seuil de réussite non recalculé');
+      expect(updated.profile.periods === 4, 'nombre de périodes du pays non appliqué');
+      const report = await admin.ok('GET', `/api/grades/report/${studentId}?term=Trimestre%201`);
+      expect(report.profile?.scale === 10, 'bulletin non aligné sur l’échelle');
+      expect(report.lines.every((line) => line.average === null || typeof line.average === 'number'), 'notes corrompues');
+      return `${updated.profile.country} · /10 · ${updated.profile.periodLabel} · seuil ${updated.profile.passing}`;
+    } finally {
+      await admin.ok('PUT', '/api/school/report-profile', {
+        countryCode: original.countryCode, scale: original.scale, periodLabel: original.periodLabel,
+      });
+    }
   });
 
   await check('Notes', 'Bulletin : parent limité à ses enfants', async () => {
@@ -1099,6 +1127,16 @@ async function main() {
     expect(json.kpis?.tenants >= 2, 'compteur d’établissements incohérent');
     expect(Array.isArray(json.staff) && json.staff.length >= 1, 'équipe absente');
     return `${json.kpis.tenants} établissements · MRR ${json.kpis.mrr} FCFA`;
+  });
+
+  await check('Plateforme', 'GET /api/platform/demo (état des données de démonstration)', async () => {
+    const json = await superClient.ok('GET', '/api/platform/demo');
+    expect(Array.isArray(json.tenants), 'liste des établissements de démonstration absente');
+    expect(typeof json.present === 'boolean', 'indicateur de présence manquant');
+    // En local, le jeu de démonstration est attendu : le nettoyage ne doit
+    // jamais être déclenché par erreur pendant l'audit.
+    expect(json.present === true, 'jeu de démonstration absent en local');
+    return `${json.tenants.length} établissement(s) fictif(s) · ${json.students} élève(s) · semis ${json.seeding ? 'actif' : 'désactivé'}`;
   });
 
   await check('Plateforme', 'Liste des établissements filtrée', async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Award, Users, TrendingUp, Plus, Trash2, SearchX, AlertTriangle, Pencil, Download, FileText, Printer,
@@ -8,13 +8,15 @@ import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import type { Meta } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { appreciationOf } from '../lib/labels';
-import { colorFor, formatAverage, formatDate } from '../lib/format';
+import { colorFor, formatAverage, formatDate, formatMoney } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
 import {
   Avatar, Badge, Button, Card, EmptyState, Field, IconButton, Input, PageHeader, Pagination, ScorePill,
   SearchInput, Select, StatCard, TableSkeleton, Tabs,
 } from '../components/ui';
 import { ConfirmDialog, Modal } from '../components/overlays';
+import { QRCodeSVG } from 'qrcode.react';
+import JsBarcode from 'jsbarcode';
 import { useToast } from '../components/toast';
 
 /* --------------------------------- Types --------------------------------- */
@@ -56,19 +58,42 @@ type ReportLine = {
   rank: number | null; classSize: number; evaluations: Evaluation[]; validated: boolean;
 };
 
+type ReportProfile = {
+  code: string; country: string; ministry: string; division: string;
+  scale: number; passing: number; periodLabel: string; periods: number;
+  documentTitle: string;
+  headings: {
+    student: string; class: string; section: string; subject: string; matricule: string;
+    coefficient: string; credits: string; rank: string; classAverage: string; appreciation: string;
+  };
+  signatures: string[];
+};
+
 type Report = {
   term: string;
   period: { term: string; year: string };
-  school: { name: string; city: string; country: string; address: string; motto: string };
-  student: { id: string; name: string; matricule: string; className: string | null; level: string | null; birthDate?: string | null };
+  profile: ReportProfile;
+  school: {
+    name: string; city: string; country: string; address: string; motto: string;
+    ministry?: string; division?: string; countryCode?: string | null;
+    email?: string | null; phone?: string | null;
+  };
+  student: {
+    id: string; name: string; matricule: string; className: string | null; level: string | null;
+    birthDate?: string | null; photo?: string | null; cardCode?: string | null; address?: string | null;
+  };
   lines: ReportLine[];
   general: {
     average: number | null; classAverage: number | null; rank: number | null; classSize: number;
     totalPoints: number | null; totalCoefficients: number; mention: string; decision: string;
     successRate: number; credits: number; creditsValidated: number; university: boolean;
+    scale?: number; passing?: number; averageOnScale?: number | null; classAverageOnScale?: number | null;
   };
   attendance: { absences: number; retards: number; excuses: number };
-  finance: { balanceMinor: number; dueDate?: string | null; blocked: boolean; blockActive: boolean };
+  finance: {
+    balanceMinor: number; dueDate?: string | null; blocked: boolean; blockActive: boolean;
+    balance?: number; currency?: string;
+  };
   generatedAt: string;
 };
 
@@ -82,6 +107,30 @@ type GradeForm = {
   score: string; coefficient: string; kind: string; comment: string;
 };
 
+/** QR de vérification + code-barres du matricule, comme sur un bulletin officiel. */
+function VerifyMark({ url, code }: { url: string; code: string }) {
+  const barcodeRef = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    if (!barcodeRef.current || !code) return;
+    try {
+      JsBarcode(barcodeRef.current, code, {
+        format: 'CODE128', displayValue: false, height: 30, width: 1.5, margin: 0,
+        background: 'transparent', lineColor: '#14211f',
+      });
+    } catch {
+      /* code non encodable : le QR code reste lisible */
+    }
+  }, [code]);
+  return (
+    <div className="bulletin-verify">
+      <QRCodeSVG value={url} size={76} level="M" bgColor="#ffffff" fgColor="#14211f" />
+      <svg ref={barcodeRef} className="bulletin-barcode" />
+      <span className="bulletin-verify-code">{code}</span>
+      <span className="bulletin-verify-hint">Vérification en ligne</span>
+    </div>
+  );
+}
+
 const KIND_TONE: Record<string, 'primary' | 'info' | 'violet' | 'warning' | 'neutral' | 'success'> = {
   devoir: 'primary', composition: 'info', examen: 'violet', oral: 'warning', tp: 'success', participation: 'neutral',
 };
@@ -89,6 +138,14 @@ const KIND_TONE: Record<string, 'primary' | 'info' | 'violet' | 'warning' | 'neu
 const fmt = (value: number | null | undefined, digits = 2) => (
   value === null || value === undefined ? '—' : value.toFixed(digits).replace('.', ',')
 );
+
+/** Ramène une note stockée sur 20 vers l'échelle du bulletin (10, 20 ou 100). */
+const scaleFactor = (scale: number) => (scale === 10 ? 0.5 : scale === 100 ? 5 : 1);
+
+const scaleValue = (value: number | null | undefined, scale: number) => {
+  if (value === null || value === undefined) return null;
+  return Math.round(value * scaleFactor(scale) * 100) / 100;
+};
 
 export function Results() {
   const { user } = useAuth();
@@ -724,7 +781,11 @@ export function Results() {
         open={Boolean(bulletin)}
         onClose={() => setBulletin(null)}
         title="Bulletin de notes"
-        description={`${activeTerm} · ${school}`}
+        description={[
+          activeTerm,
+          school,
+          report.data ? `${report.data.profile.country} · /${report.data.profile.scale}` : null,
+        ].filter(Boolean).join(' · ')}
         wide
         footer={(
           <>
@@ -739,15 +800,45 @@ export function Results() {
         {report.isError && (
           <EmptyState icon={AlertTriangle} title="Bulletin indisponible" description="Impossible de charger les moyennes de cet élève." action={<Button onClick={() => report.refetch()}>Réessayer</Button>} />
         )}
-        {report.data && (
+        {report.data && (() => {
+          // Le bulletin suit le modèle du pays : échelle, seuil de réussite et
+          // libellés proviennent du profil renvoyé par le serveur.
+          const profile = report.data.profile;
+          const origin = typeof window !== 'undefined' ? window.location.origin : '';
+          const verifyUrl = `${origin}/verifier/${encodeURIComponent(report.data.student.cardCode ?? report.data.student.matricule ?? '')}`;
+          const scale = profile.scale;
+          const passing = profile.passing;
+          const convert = (value: number | null | undefined) => scaleValue(value, scale);
+          const appreciationOfScale = (value: number | null | undefined) => {
+            const scaled = convert(value);
+            if (scaled === null) return 'Non évalué';
+            const ratio = (scaled / scale) * 100;
+            const passRatio = (passing / scale) * 100;
+            if (ratio >= passRatio + 35) return 'Excellent';
+            if (ratio >= passRatio + 20) return 'Très bien';
+            if (ratio >= passRatio + 10) return 'Bien';
+            if (ratio >= passRatio) return 'Passable';
+            return 'Insuffisant';
+          };
+          return (
           <div className="bulletin" id="bulletin">
             {report.data.finance.blocked && (
               <div className="form-alert" style={{ marginBottom: 14 }}>
                 <AlertTriangle size={14} /> Bulletin bloqué : solde impayé de{' '}
-                {Math.round(report.data.finance.balanceMinor / 100).toLocaleString('fr-FR')} FCFA.
+                {formatMoney(report.data.finance.balance ?? report.data.finance.balanceMinor)}.
                 Le document reste consultable mais ne doit pas être remis à la famille avant régularisation.
               </div>
             )}
+
+            <div className="bulletin-official">
+              <div className="bulletin-emblem" aria-hidden="true">{report.data.profile.code}</div>
+              <div className="bulletin-official-text">
+                <div className="bulletin-country">{report.data.profile.country}</div>
+                <div className="bulletin-ministry">{report.data.profile.ministry || report.data.school.ministry}</div>
+                {report.data.profile.division ? <div className="bulletin-division">{report.data.profile.division}</div> : null}
+              </div>
+              <div className="bulletin-emblem ghost" aria-hidden="true" />
+            </div>
 
             <div className="bulletin-head">
               <div>
@@ -758,30 +849,44 @@ export function Results() {
               </div>
               <div className="bulletin-meta">
                 <div><strong>{report.data.term}</strong></div>
-                <div>{periodLabel}</div>
+                <div>{periodLabel} · année {report.data.period.year}</div>
                 <div>Édité le {formatDate(report.data.generatedAt)}</div>
               </div>
             </div>
 
-            <div className="bulletin-title">Bulletin de notes</div>
+            <div className="bulletin-title">
+              {report.data.profile.documentTitle}
+              <span className="bulletin-title-period">{periodLabel}</span>
+            </div>
 
-            <div className="bulletin-info">
-              <div><span>Élève</span> <strong>{report.data.student.name}</strong></div>
-              <div><span>Matricule</span> <strong>{report.data.student.matricule}</strong></div>
-              <div><span>Classe</span> <strong>{report.data.student.className ?? '—'}</strong></div>
-              <div><span>Niveau</span> <strong>{report.data.student.level ?? '—'}</strong></div>
+            <div className="bulletin-identity">
+              <div className="bulletin-photo" aria-hidden={report.data.student.photo ? undefined : true}>
+                {report.data.student.photo
+                  ? <img src={report.data.student.photo} alt={`Photo de ${report.data.student.name}`} />
+                  : <span>{report.data.student.name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span>}
+              </div>
+              <div className="bulletin-info">
+                <div><span>{report.data.profile.headings.student}</span> <strong>{report.data.student.name}</strong></div>
+                <div><span>{report.data.profile.headings.matricule}</span> <strong>{report.data.student.matricule}</strong></div>
+                <div><span>{report.data.profile.headings.class}</span> <strong>{report.data.student.className ?? '—'}</strong></div>
+                <div><span>{report.data.student.level ? 'Niveau' : report.data.profile.headings.section}</span> <strong>{report.data.student.level ?? '—'}</strong></div>
+                {report.data.student.birthDate && (
+                  <div><span>Né(e) le</span> <strong>{formatDate(report.data.student.birthDate)}</strong></div>
+                )}
+              </div>
+              <VerifyMark url={verifyUrl} code={report.data.student.cardCode ?? report.data.student.matricule ?? ''} />
             </div>
 
             <table className="bulletin-table">
               <thead>
                 <tr>
-                  <th>Matière</th>
-                  <th className="num">Note /20</th>
-                  <th className="num">Coef.</th>
+                  <th>{report.data.profile.headings.subject}</th>
+                  <th className="num">Note /{scale}</th>
+                  <th className="num">{report.data.profile.headings.coefficient}</th>
                   <th className="num">Points</th>
-                  <th className="num">Moy. classe</th>
-                  <th className="num">Rang</th>
-                  <th>Appréciation</th>
+                  <th className="num">{report.data.profile.headings.classAverage}</th>
+                  <th className="num">{report.data.profile.headings.rank}</th>
+                  <th>{report.data.profile.headings.appreciation}</th>
                 </tr>
               </thead>
               <tbody>
@@ -791,16 +896,16 @@ export function Results() {
                       {line.subject}
                       {line.evaluations.length > 1 && (
                         <div className="section-note" style={{ fontSize: 9.5 }}>
-                          {line.evaluations.map((evaluation) => `${evaluation.kindLabel} ${fmt(evaluation.score, 1)}/${evaluation.coefficient}`).join(' · ')}
+                          {line.evaluations.map((evaluation) => `${evaluation.kindLabel} ${fmt(convert(evaluation.score), 1)}/${evaluation.coefficient}`).join(' · ')}
                         </div>
                       )}
                     </td>
-                    <td className="num">{fmt(line.average)}</td>
+                    <td className="num">{fmt(convert(line.average))}</td>
                     <td className="num">{line.coefficient}</td>
-                    <td className="num">{fmt(line.points)}</td>
-                    <td className="num">{fmt(line.classAverage)}</td>
+                    <td className="num">{fmt(convert(line.points))}</td>
+                    <td className="num">{fmt(convert(line.classAverage))}</td>
                     <td className="num">{line.rank ? `${line.rank}/${line.classSize}` : '—'}</td>
-                    <td>{appreciationOf(line.average).label}</td>
+                    <td>{appreciationOfScale(line.average)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -809,8 +914,8 @@ export function Results() {
                   <td><strong>Total</strong></td>
                   <td className="num">—</td>
                   <td className="num"><strong>{report.data.general.totalCoefficients}</strong></td>
-                  <td className="num"><strong>{fmt(report.data.general.totalPoints)}</strong></td>
-                  <td className="num">{fmt(report.data.general.classAverage)}</td>
+                  <td className="num"><strong>{fmt(convert(report.data.general.totalPoints))}</strong></td>
+                  <td className="num">{fmt(convert(report.data.general.classAverage))}</td>
                   <td className="num">—</td>
                   <td>{report.data.general.mention}</td>
                 </tr>
@@ -818,11 +923,12 @@ export function Results() {
             </table>
 
             <div className="bulletin-summary">
-              <div>Moyenne générale <b>{formatAverage(report.data.general.average)}/20</b></div>
-              <div>Moyenne de classe <b>{formatAverage(report.data.general.classAverage)}/20</b></div>
+              <div>Moyenne générale <b>{fmt(convert(report.data.general.average))}/{scale}</b></div>
+              <div>Moyenne de classe <b>{fmt(convert(report.data.general.classAverage))}/{scale}</b></div>
               <div>Rang <b>{report.data.general.rank ?? '—'}{report.data.general.rank ? ` / ${report.data.general.classSize}` : ''}</b></div>
               <div>Mention <b>{report.data.general.mention}</b></div>
               <div>Décision <b>{report.data.general.decision}</b></div>
+              <div>Seuil de réussite <b>{passing}/{scale}</b></div>
               {report.data.general.university && (
                 <div>Crédits <b>{report.data.general.creditsValidated}/{report.data.general.credits}</b></div>
               )}
@@ -836,15 +942,20 @@ export function Results() {
             </div>
 
             <div className="bulletin-sign">
-              <div>Le professeur titulaire</div>
-              <div>La direction</div>
+              {report.data.profile.signatures.map((role) => (
+                <div key={role}>{role}</div>
+              ))}
             </div>
             <div className="bulletin-foot">
-              Document généré par School Net Academy · {report.data.student.matricule} · {report.data.term} ·
-              Moyennes pondérées, notes plafonnées à 20/20
+              {report.data.school.name}
+              {report.data.school.phone ? ` · ${report.data.school.phone}` : ''}
+              {report.data.school.email ? ` · ${report.data.school.email}` : ''}
+              {' '}· {report.data.student.matricule} · {report.data.term} · modèle {profile.country} ·
+              notation sur {scale} · document généré par School Net Academy
             </div>
           </div>
-        )}
+          );
+        })()}
       </Modal>
 
       <ConfirmDialog

@@ -69,15 +69,20 @@ npm run build     # compile l'interface (Vite)
 npm start         # démarre l'API + l'interface sur http://localhost:3000
 ```
 
-La base SQLite est créée et remplie automatiquement au premier lancement avec un
-établissement de démonstration réaliste mêlant école et université : ≈238 inscrits
-(dont 48 étudiants), 9 classes, 4 facultés, 8 filières, 210 UE, 760+ paiements,
-emploi du temps, bibliothèque, présences, notes, admissions, cours et annonces —
-chaque inscrit disposant déjà de sa carte scolaire (12 badges NFC de démonstration).
+La base SQLite est créée automatiquement au premier lancement. **Sur un serveur de
+production, elle démarre vide** : l'établissement se crée depuis `/inscription`, puis
+la direction importe ou saisit ses élèves, classes et enseignants. Aucune donnée fictive
+n'est injectée et aucun bandeau « démo » n'apparaît dans l'application.
 
-### Comptes de démonstration
+En local uniquement (`npm start` sans `NODE_ENV=production`), `server/seed.js` génère un
+établissement de test mêlant école et université (≈238 inscrits dont 48 étudiants,
+9 classes, 4 facultés, 8 filières, 210 UE, 760+ paiements, emploi du temps, bibliothèque,
+présences, notes, admissions, cours, annonces) pour travailler sans saisie préalable.
 
-Mot de passe commun : **`demo1234`**
+### Comptes de test (développement local)
+
+Mot de passe commun : **`demo1234`** — ces raccourcis ne sont proposés que par
+`npm run dev:web`, jamais sur la version en production.
 
 | Profil | Identifiant | Accès |
 | --- | --- | --- |
@@ -200,7 +205,7 @@ chacun de ces profils.
 - Responsive : barre latérale coulissante, grilles adaptatives, tableaux défilables,
   tiroirs plein écran sur mobile.
 - Site public (accueil, fonctionnalités, modules, admissions, contact) + page de connexion
-  avec panneau de marque et comptes de démonstration.
+  avec panneau de marque (aucun compte pré-rempli en production).
 - **Export CSV** (séparateur `;`, UTF-8 BOM, compatible Excel) sur les élèves, les paiements,
   les enseignants, les résultats, les présences et la bibliothèque.
 - **Bulletins imprimables** : fiche officielle par élève (matières, coefficients, points,
@@ -237,7 +242,7 @@ configuration CORS, des URL relatives partout.
 | `npm run dev` | Serveur API en mode *watch* (rechargement automatique) |
 | `npm run dev:web` | Serveur Vite avec HMR (proxy `/api` vers `localhost:3000`) |
 | `npm run seed` | Remplit la base si elle est vide |
-| `npm run seed:reset` | Efface et régénère les données de démonstration |
+| `npm run seed:reset` | Efface et régénère le jeu de données de test |
 | `npm run typecheck` | Vérification TypeScript de l'interface |
 | `node scripts/smoke.mjs` | Test de rendu de toutes les pages avec les données réelles |
 | `npm run audit` | Recette fonctionnelle de l'API : 125 vérifications (CRUD, droits, plateforme, intégrations, IA, erreurs) |
@@ -264,7 +269,7 @@ school-net-academy/
 │   ├── db.js               # connexion SQLite, schéma, helpers de requêtes
 │   ├── auth.js             # hachage, sessions, cookies, middlewares de rôle
 │   ├── helpers.js          # erreurs HTTP, validation, portées parent, références
-│   ├── seed.js             # données de démonstration déterministes
+│   ├── seed.js             # jeu de données de test déterministe (local)
 │   └── routes/             # auth, dashboard, students, classes, teachers,
 │                           # admissions, payments, courses, announcements, grades, meta
 ├── web/
@@ -334,34 +339,6 @@ et renvoient `{ items, stats }`. Les erreurs sont renvoyées au format
 
 ---
 
-## Démo publique (GitHub Pages / CDN GitHub)
-
-Une version **100 % statique** de l'interface est publiée dans `docs/` : elle rejoue l'API du
-serveur dans le navigateur à partir d'un instantané de données (`web/public/demo/snapshot.json`).
-Idéal pour montrer le produit sans serveur, y compris sur un téléphone.
-
-- URL GitHub Pages (après activation) : `https://businesscongoinfo-star.github.io/school-net-academy/`
-- Activation : **Settings → Pages → Source : Deploy from a branch → Branch :
-  `arena/ccb67a6c-school-net-academy` (ou `main` après fusion) → dossier `/docs` → Save**.
-- Aperçu immédiat sans configuration : CDN GitHub, par exemple
-  `https://raw.githack.com/businesscongoinfo-star/school-net-academy/arena/ccb67a6c-school-net-academy/docs/index.html`
-
-Limites de la démo statique : les écritures (création, modification, suppression, pointage…)
-sont **simulées en mémoire** — elles fonctionnent et s'affichent, mais sont perdues au
-rechargement ; aucune donnée ne quitte le navigateur. La version serveur (Node + SQLite)
-reste la référence, avec persistance réelle.
-
-Régénérer la démo :
-
-```bash
-node server/seed.js --reset        # données de démonstration
-npm start                          # serveur sur :3000
-npm run snapshot                   # → web/public/demo/snapshot.json
-npm run build:demo                 # → docs/ (build statique, routage par ancre)
-node scripts/test-demo-mock.mjs    # vérifie l'API simulée (≈35 routes)
-```
-
----
 
 ## Déploiement
 
@@ -410,7 +387,7 @@ DB_FILE=/var/lib/school-net/school-net.db PORT=3000 npm start
 ```
 
 Variables d'environnement utiles : `PORT`, `DB_FILE` (chemin de la base), `SEED=force`
-(régénère les données de démonstration au démarrage), `MODULES_ENFORCE=1` (application stricte
+(régénère le jeu de données de test au démarrage, jamais actif en production), `MODULES_ENFORCE=1` (application stricte
 des plans sur les modules).
 
 **Mobile Money (module 2)** — optionnel, tout fonctionne en simulation sans clés :
@@ -435,7 +412,7 @@ L'application tourne sur Vercel en **serverless** : <https://school-net-academy.
 - Toute requête `/api/*` est donc traitée par l'application Express exportée depuis
   `server/app.js` (le même code que le serveur Node, sans `listen`).
 - Diagnostic en production : `GET /api/health` (vivacité) et `GET /api/diagnostics` (base,
-  empreinte des mots de passe démo, signature de session, journal des 40 derniers appels d'API).
+  empreinte des mots de passe, signature de session, journal des 40 derniers appels d'API).
 - **Sessions sans état** : sur Vercel, `SESSION_MODE=stateless` signe le cookie avec
   `SESSION_SECRET` (HMAC-SHA256). Le jeton est donc valide sur toutes les instances, même si
   chacune recrée sa base SQLite.
@@ -444,8 +421,8 @@ L'application tourne sur Vercel en **serverless** : <https://school-net-academy.
 - Redéploiement : `git push` sur la branche, ou depuis le tableau de bord Vercel.
 
 **Limite connue** : le système de fichiers serverless est éphémère et propre à chaque instance.
-La base SQLite est donc recréée (et remplie avec les données de démonstration) à chaque démarrage
-à froid, et les écritures peuvent ne pas être conservées d'une instance à l'autre. Pour une
+La base SQLite est donc recréée (vide en production, ou remplie avec le jeu de test local) à chaque
+démarrage à froid, et les écritures peuvent ne pas être conservées d'une instance à l'autre. Pour une
 persistance réelle en production, brancher une base managée (Turso/libSQL, Neon/Postgres, Supabase)
 via la même couche `server/db.js`, ou déployer sur un serveur Node avec volume (`render.yaml`,
 `Dockerfile` fournis).
@@ -515,9 +492,10 @@ par section via `POST /api/platform/content/reset`). La page publique lit `GET /
 
 ---
 
-## Données de démonstration
+## Jeu de données de test (local uniquement)
 
-Le script `server/seed.js` génère un établissement cohérent et déterministe :
+Le script `server/seed.js` génère un établissement cohérent et déterministe, **jamais chargé
+en production** (voir `demoSeedAllowed()` dans `server/demo.js`) :
 
 - 190 élèves répartis dans 9 classes (6ème à Terminale) avec tuteurs, adresses
   et coordonnées congolaises réalistes ;

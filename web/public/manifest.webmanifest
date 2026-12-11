@@ -1,33 +1,29 @@
 {
+  "id": "/?source=pwa",
   "name": "School Net Academy — Gestion scolaire",
   "short_name": "School Net",
-  "description": "Plateforme de gestion scolaire et universitaire : élèves, présences, paiements, notes, cartes scolaires et communication.",
+  "description": "Plateforme de gestion scolaire et universitaire : élèves, présences, paiements, notes, bulletins, cartes scolaires et communication.",
   "lang": "fr",
   "dir": "ltr",
-  "start_url": "/app",
+  "start_url": "/app?source=pwa",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
   "orientation": "any",
   "background_color": "#f4f7f5",
   "theme_color": "#0b2b26",
-  "categories": ["education", "productivity"],
+  "categories": ["education", "productivity", "business"],
+  "prefer_related_applications": false,
   "icons": [
-    {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
-      "src": "/icon-maskable.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "maskable"
-    }
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "shortcuts": [
-    { "name": "Tableau de bord", "url": "/app" },
-    { "name": "Présences", "url": "/app/presences" },
-    { "name": "Rapports", "url": "/app/rapports" }
+    { "name": "Tableau de bord", "short_name": "Bord", "url": "/app", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Présences", "short_name": "Présences", "url": "/app/presences", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Élèves", "short_name": "Élèves", "url": "/app/eleves", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Bulletins", "short_name": "Résultats", "url": "/app/resultats", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
   ]
 }

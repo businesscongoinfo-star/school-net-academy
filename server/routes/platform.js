@@ -15,6 +15,7 @@ import {
   verifyMailTransport,
 } from '../mailer.js';
 import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint, aiConfig, aiReady } from '../settings.js';
+import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
 import { persistenceStatus } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
@@ -950,6 +951,24 @@ router.post('/tenants/:id/impersonate', requirePlatform('owner', 'manager', 'sup
   );
   await logEvent('impersonation_token', { tenantId: tenant.id, by: req.user.email, target: owner.email });
   res.json({ url: `/api/auth/impersonate?token=${token}`, expiresIn: 900, email: owner.email });
+}));
+
+/* ------------------------- Données de démonstration ----------------------- */
+
+/** Ce que contient encore le jeu de démonstration (super administration). */
+router.get('/demo', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  res.json({ ...demoState(), seeding: demoSeedAllowed() });
+}));
+
+/**
+ * Retire les établissements de démonstration de la base réelle. Réservé au
+ * propriétaire : l'opération n'est pas réversible, mais elle ne touche jamais
+ * un établissement créé par une école.
+ */
+router.post('/demo/purge', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const result = purgeDemoData();
+  await logEvent('demo_data_purged', { tenants: result.tenants, users: result.users });
+  res.json({ ok: true, ...result, state: demoState() });
 }));
 
 /* ------------------------------ Intégrations ------------------------------ */

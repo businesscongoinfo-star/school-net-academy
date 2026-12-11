@@ -2272,6 +2272,29 @@ function IntegrationsTab() {
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
   });
 
+  // Nettoyage des données de démonstration (production réelle).
+  const { data: demo } = useQuery({
+    queryKey: ['platform', 'demo'],
+    queryFn: () => get<{
+      present: boolean; seeding: boolean; accounts: number; students: number;
+      tenants: { id: string; name: string; students: number; classes: number; users: number }[];
+    }>('/platform/demo'),
+  });
+  const [purgeOpen, setPurgeOpen] = useState(false);
+  const purgeDemo = useMutation({
+    mutationFn: () => post<{ ok: boolean; tenants: number; users: number }>('/platform/demo/purge', {}),
+    onSuccess: (result) => {
+      success(
+        result.tenants
+          ? `Données de démonstration retirées (${result.tenants} établissement(s), ${result.users} compte(s)).`
+          : 'Aucune donnée de démonstration à retirer.',
+      );
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+      setPurgeOpen(false);
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Suppression impossible.'),
+  });
+
   const verifyMail = useMutation({
     mutationFn: () => post<{
       ok: boolean; provider: string | null; host?: string; port?: number;
@@ -2719,6 +2742,53 @@ function IntegrationsTab() {
 
       <Card>
         <div className="card-head">
+          <div>
+            <h3>Données de démonstration</h3>
+            <p className="small muted">
+              Établissements fictifs créés pour les démonstrations (School Net Academy, groupe scolaire en essai,
+              institut expiré). En production, ils sont retirés automatiquement au démarrage ; ce bouton permet
+              de les effacer immédiatement.
+            </p>
+          </div>
+          <Badge tone={demo?.present ? 'warning' : 'success'}>
+            {demo?.present ? `${demo.tenants.length} établissement(s)` : 'Base propre'}
+          </Badge>
+        </div>
+        <div className="card-body stack gap-12">
+          {demo?.present ? (
+            <>
+              <div className="small">
+                {demo.tenants.map((tenant) => (
+                  <div key={tenant.id} className="row gap-8 wrap" style={{ padding: '4px 0' }}>
+                    <strong>{tenant.name}</strong>
+                    <span className="muted tiny">
+                      {tenant.students} élève(s) · {tenant.classes} classe(s) · {tenant.users} compte(s)
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="row gap-8 wrap">
+                <Button variant="secondary" icon={Trash2} onClick={() => setPurgeOpen(true)}>
+                  Retirer les données de démonstration
+                </Button>
+                <span className="tiny muted">
+                  Les établissements réels et les comptes de la plateforme ne sont jamais touchés.
+                </span>
+              </div>
+            </>
+          ) : (
+            <div className="row gap-8">
+              <ShieldCheck size={16} style={{ color: 'var(--primary)' }} />
+              <span className="small">
+                La base ne contient plus aucun jeu de démonstration{demo?.seeding === false ? ' et n’en recevra plus' : ''}.
+              </span>
+            </div>
+          )}
+        </div>
+      </Card>
+
+      <Card>
+        <div className="card-head">
           <h3>Derniers e-mails</h3>
           <div className="row gap-8">
             {(mail?.counts.failed ?? 0) > 0 && (
@@ -2769,6 +2839,15 @@ function IntegrationsTab() {
           </div>
         )}
       </Card>
+      <ConfirmDialog
+        open={purgeOpen}
+        onClose={() => setPurgeOpen(false)}
+        onConfirm={() => purgeDemo.mutate()}
+        loading={purgeDemo.isPending}
+        title="Retirer les données de démonstration"
+        description="Les établissements fictifs (élèves, classes, paiements, notes, comptes parents) seront supprimés définitivement. Vos établissements réels ne sont pas concernés."
+        confirmLabel="Supprimer la démonstration"
+      />
     </div>
   );
 }

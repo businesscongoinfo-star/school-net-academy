@@ -12,6 +12,7 @@ import { restore, flush, scheduleSync, persistenceStatus, persistenceMode } from
 import { supabaseStatus, syncAuthUser } from './supabase.js';
 import { mailerStatus, senderDiagnostics, explainMailError, senderAdvice } from './mailer.js';
 import { seed, resetDatabase, needsRepair } from './seed.js';
+import { demoSeedAllowed, purgeDemoData } from './demo.js';
 import { requireAuth, verifyPassword, createSession, hashPassword, userFromRequest } from './auth.js';
 import { recentActivity } from './helpers.js';
 import { get as dbGet } from './db.js';
@@ -95,9 +96,13 @@ export const ready = (async () => {
   await step('migrate', () => { migrate(); return 'ok'; });
   onWrite(() => scheduleSync());
 
-  const forceSeed = process.env.SEED === 'force';
-  const repair = needsRepair();
-  if (forceSeed || repair || isEmpty()) {
+  // En production, aucun jeu de démonstration : les établissements réels
+  // créent leur espace depuis /inscription. La démo reste disponible en local
+  // (développement, audit, capture d'écran) et sur demande (SEED_DEMO=1).
+  const allowDemo = demoSeedAllowed();
+  const forceSeed = process.env.SEED === 'force' && allowDemo;
+  const repair = allowDemo && needsRepair();
+  if (allowDemo && (forceSeed || repair || isEmpty())) {
     await step('seed', () => {
       if ((forceSeed || repair) && !isEmpty()) resetDatabase();
       console.log(repair && !forceSeed
@@ -110,6 +115,14 @@ export const ready = (async () => {
   // Le jeu de démonstration est inséré après la migration : on rejoue le
   // rattachement à l'école (idempotent) pour qu'une base neuve reste exploitable.
   await step('backfill', () => { backfillSchools(); return 'ok'; });
+  if (!allowDemo) {
+    // Une base de production peut encore contenir l'ancien jeu de démonstration.
+    await step('purgeDemo', () => {
+      const result = purgeDemoData();
+      if (result.empty) return 'aucune donnée de démonstration';
+      return `-${result.tenants} établissement(s), -${result.users} compte(s)`;
+    });
+  }
   await step('platformSeed', () => { ensurePlatformSeed(); return 'ok'; });
   const prunedStaff = await step('pruneStaff', () => pruneDemoStaff());
   if (prunedStaff?.length) console.log('[boot] comptes de démonstration retirés :', prunedStaff.join(', '));

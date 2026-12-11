@@ -1,7 +1,0 @@
-User-agent: *
-Allow: /
-Disallow: /app
-Disallow: /plateforme
-Disallow: /api
-
-Sitemap: https://school-net-academy.vercel.app/sitemap.xml

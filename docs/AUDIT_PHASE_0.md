@@ -46,8 +46,8 @@ web/src/
   components/             17 composants (AppShell/sidebar, palette ⌘K, carte scolaire, toasts…)
   lib/                    api, auth, permissions, format, labels, types, countries, nfc…
   styles.css              design system complet (aucun framework CSS)
-scripts/                  audit.mjs, smoke.mjs, seed, build d'instantané, ensure-build
-docs/                     site de démonstration statique
+scripts/                  audit.mjs, smoke.mjs, ensure-build
+docs/                     documentation technique par module
 ```
 
 ---

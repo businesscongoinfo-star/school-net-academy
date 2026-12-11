@@ -12,7 +12,9 @@
  */
 
 const ZERO_DECIMAL = new Set([
-  'XAF', 'XOF', 'XPF', 'JPY', 'KRW', 'VND', 'CLP', 'PYG', 'RWF', 'UGX', 'TZS',
+  // « FCFA » n'est pas un code ISO mais c'est l'usage courant en base et dans
+  // les formulaires : sans cette entrée, les montants étaient multipliés par 100.
+  'XAF', 'XOF', 'XPF', 'FCFA', 'CFA', 'JPY', 'KRW', 'VND', 'CLP', 'PYG', 'RWF', 'UGX', 'TZS',
   'BIF', 'KMF', 'DJF', 'GNF', 'MGA', 'CDF', 'LRD', 'SLL', 'SOS', 'IDR', 'IRR',
   'IQD', 'MMK', 'LAK', 'KHR', 'MNT', 'UZS', 'NPR', 'BIF', 'XAM',
 ]);

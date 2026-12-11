@@ -633,8 +633,8 @@ export function Landing() {
           <Link to="/inscription" className="btn btn-lg" style={{ background: '#fff', borderColor: '#fff', color: 'var(--primary-700)' }}>
             Créer mon compte <ArrowUpRight size={16} />
           </Link>
-          <Link to="/connexion" className="btn btn-lg" style={{ background: 'transparent', borderColor: 'rgba(255,255,255,0.35)', color: '#fff' }}>
-            <PlayCircle size={16} /> Voir la démo
+          <Link to="/ecoles" className="btn btn-lg" style={{ background: 'transparent', borderColor: 'rgba(255,255,255,0.35)', color: '#fff' }}>
+            <PlayCircle size={16} /> Voir les établissements
           </Link>
           <a href={`mailto:${content.contact.email}`} className="btn btn-lg" style={{ background: 'transparent', borderColor: 'rgba(255,255,255,0.35)', color: '#fff' }}>
             Nous contacter
