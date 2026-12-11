@@ -1,0 +1,56 @@
+# Validation — 11 décembre 2026
+
+État vérifié de la plateforme après les corrections d'inscription, de session et
+de persistance. Deux niveaux : l'audit fonctionnel complet, et un parcours
+« conditions de production » rejoué sur une base neuve.
+
+```
+npm run check
+→ typecheck + build + smoke + audit          225/225 vérifications réussies
+→ scripts/check-production.mjs                10/10 vérifications de production
+```
+
+## 1. Audit fonctionnel — 225/225
+
+Couvre l'authentification, les référentiels, élèves, classes, enseignants,
+admissions, paiements et finance, notes et bulletins (dont le modèle par pays),
+cours, annonces, emplois du temps, bibliothèque, présences, cartes scolaires,
+notifications et e-mails, support, supervision, plateforme multi-établissements,
+isolation entre écoles, et deux contrôles ajoutés cette semaine :
+
+- **modèle de bulletin par pays** (bascule /20 → /10 : seuil, périodes, en-tête) ;
+- **session absente → 401 explicite** (message clair, jamais une déconnexion muette).
+
+## 2. Parcours de production — 10/10
+
+Instance réelle (`NODE_ENV=production`, session sans état, base neuve) :
+
+| # | Vérification | Résultat |
+| --- | --- | --- |
+| 1 | Démarrage à froid | base vide : 0 élève, 0 classe |
+| 2 | Semis de démonstration | non déclenché |
+| 3 | Inscription d'un établissement | 201 |
+| 4 | Session après inscription | `/api/auth/me` → 200 |
+| 5 | Déconnexion explicite | 200 |
+| 6 | Accès sans cookie | 401 « Votre session a expiré… vos données sont conservées » |
+| 7 | Reconnexion | 200 |
+| 8 | Redémarrage complet du serveur | session toujours valide (200) |
+| 9 | Compte après redémarrage | connexion 200 |
+| 10 | Données fictives après redémarrage | aucune |
+
+## 3. Ce que ces contrôles prouvent
+
+- Un établissement qui s'inscrit **retrouve son compte** après déconnexion et
+  après redémarrage du serveur.
+- **Aucune donnée fictive** n'est créée en production, et rien n'efface les
+  données réelles au démarrage.
+- Une session valide **n'est plus fermée** par un incident passager ; si elle
+  expire vraiment, l'utilisateur est prévenu et son adresse est préremplie.
+
+## 4. Reste à faire côté hébergement
+
+- **Vercel** : quota de déploiements API épuisé (100 / 24 h). La version
+  corrigée est dans `main` (`aedf309`) et sera en ligne au prochain déploiement.
+- **Render** : `render.yaml` prêt (plan gratuit, session sans état, instantané
+  Supabase dédié `SNAPSHOT_ID=render`). Voir
+  [`DEPLOIEMENT_RENDER.md`](DEPLOIEMENT_RENDER.md).
