@@ -124,6 +124,12 @@ chacun de ces profils.
   (HTTP JSON, Twilio, Africa's Talking) **réglable depuis `/plateforme` → Journal SMS**.
   Chaque message est conservé et peut être relancé depuis l'administration
   (`/platform/emails/:id/retry`, `/platform/sms/:id/retry`, relance en lot des échecs).
+  **Mise en route sans domaine** : un relais SMTP qui vérifie une simple adresse
+  d'expédition suffit — Gmail (mot de passe d'application, `smtp.gmail.com:587`) ou Brevo
+  (`smtp-relay.brevo.com:587`, 300 e-mails/jour). Resend n'accepte d'écrire à vos familles
+  qu'après vérification d'un domaine dont vous publiez DKIM/SPF : `/api/health` renvoie
+  `mail.senderDomainExists`, `mail.senderVerified` et `mail.advice`, et l'écran
+  *Intégrations* affiche les enregistrements DNS à publier.
 - **Photo d'identité** de l'élève ajoutée à l'inscription (recadrée et compressée dans le
   navigateur, 480 px + vignette 112 px) : imprimée sur la carte scolaire et affichée dans
   les listes et le pointage.

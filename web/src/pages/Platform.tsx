@@ -7,7 +7,7 @@ import {
   UserPlus, Users, Wallet, Wifi, XCircle, Copy, Check, MailCheck, AlertTriangle, LogIn,
   Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign, Globe2,
   Search, X, Menu, ChevronRight, CalendarDays, Download, LogOut, Settings2, ExternalLink,
-  Power, CalendarPlus, CircleSlash, Undo2,
+  Power, CalendarPlus, CircleSlash, Undo2, Info,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../lib/auth';
@@ -2333,7 +2333,7 @@ function IntegrationsTab() {
   const sender = data?.sender;
   const senderDomain = sender?.domain ?? null;
   const senderRecords = sender?.records ?? [];
-  const senderProblem = senderDomain
+  const senderProblem = senderDomain && mail?.provider !== 'smtp'
     ? sender?.exists === false
       ? `Le domaine « ${senderDomain} » n’existe pas dans le DNS : aucun fournisseur ne pourra le vérifier, donc les e-mails seront refusés.`
       : sender?.verified === false
@@ -2477,6 +2477,7 @@ function IntegrationsTab() {
               <Input type="password" value={mailForm.apiKey} onChange={(event) => setMailForm({ ...mailForm, apiKey: event.target.value })} placeholder="re_••••••••" />
             </Field>
           ) : mailForm.provider === 'smtp' ? (
+            <>
             <div className="grid" style={{ gridTemplateColumns: '2fr 1fr 2fr 2fr', gap: 14 }}>
               <Field label="Serveur SMTP">
                 <Input value={mailForm.smtpHost} onChange={(event) => setMailForm({ ...mailForm, smtpHost: event.target.value })} placeholder="smtp.brevo.com" />
@@ -2491,6 +2492,27 @@ function IntegrationsTab() {
                 <Input type="password" value={mailForm.smtpPass} onChange={(event) => setMailForm({ ...mailForm, smtpPass: event.target.value })} placeholder="••••••••" />
               </Field>
             </div>
+            <div className="callout info">
+              <Info size={17} />
+              <div className="small">
+                <strong>Deux relais gratuits qui n’exigent aucun domaine</strong>
+                <p>
+                  <strong>Gmail</strong> — activez la validation en deux étapes, créez un « mot de passe
+                  d’application » (16 caractères), puis : serveur <code>smtp.gmail.com</code>, port
+                  <code>587</code>, utilisateur = votre adresse Gmail complète, mot de passe = ce code.
+                </p>
+                <p>
+                  <strong>Brevo</strong> (300 e-mails/jour) — vérifiez simplement votre adresse d’expédition
+                  dans Brevo, puis : serveur <code>smtp-relay.brevo.com</code>, port <code>587</code>,
+                  utilisateur = votre e-mail de compte, mot de passe = la clé SMTP Brevo.
+                </p>
+                <p className="muted">
+                  L’adresse d’expédition ci-dessus doit être celle du compte utilisé (sinon le relais refuse
+                  le message).
+                </p>
+              </div>
+            </div>
+            </>
           ) : null}
 
           <Field label="Adresse de réponse" hint="Les réponses des établissements arrivent ici.">

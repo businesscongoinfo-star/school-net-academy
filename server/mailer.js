@@ -242,6 +242,9 @@ export async function senderDiagnostics() {
  * envoi refusé.
  */
 export function senderAdvice(sender) {
+  // Un relais SMTP (Gmail, Brevo, Mailjet) accepte un expéditeur sans domaine
+  // vérifié : le verdict DNS/Resend ne le concerne pas.
+  if (String(sender?.provider ?? '') === 'smtp') return '';
   const domain = sender?.domain ?? '';
   if (!domain) return '';
   if (sender?.exists === false) {
