@@ -1,4 +1,4 @@
-export type Role = 'admin' | 'teacher' | 'parent';
+export type Role = 'admin' | 'teacher' | 'parent' | 'staff';
 
 export type PlatformRole = 'owner' | 'manager' | 'support' | 'finance' | 'marketing' | 'closer';
 
@@ -37,6 +37,11 @@ export interface User {
   tenantId?: string | null;
   tenant?: TenantSummary | null;
   access?: AccessState | null;
+  // Personnel : fiche de poste et domaines autorisés (menu filtré).
+  staffRole?: string | null;
+  staffRoleLabel?: string | null;
+  staffModules?: string[] | null;
+  status?: 'actif' | 'suspendu';
 }
 
 export type StudentStatus = 'actif' | 'suspendu' | 'diplome' | 'parti';

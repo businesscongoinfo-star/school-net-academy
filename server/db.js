@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { demoSeedAllowed } from './flags.js';
+import { CANTEEN_SCHEMA } from './canteen.js';
 
 const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 const DB_FILE = process.env.DB_FILE || path.join(DATA_DIR, 'school-net.db');
@@ -193,19 +194,29 @@ export function uid(prefix = '') {
   return prefix ? `${prefix}_${id}` : id;
 }
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS users (
+/**
+ * Table des comptes. Le rôle `staff` couvre le personnel non enseignant
+ * (comptable, censeur, bibliothécaire, cantinier…) et se précise par
+ * `staff_role` (voir `server/roles.js`).
+ */
+const USERS_TABLE = `CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin','teacher','parent')),
+  role TEXT NOT NULL CHECK (role IN ('admin','teacher','parent','staff')),
   phone TEXT,
   title TEXT,
   avatar_color TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
+  updated_at TEXT NOT NULL,
+  staff_role TEXT,
+  status TEXT NOT NULL DEFAULT 'actif',
+  created_by TEXT
+);`;
+
+const SCHEMA = `
+${USERS_TABLE}
 
 CREATE TABLE IF NOT EXISTS login_events (
   id TEXT PRIMARY KEY,
@@ -885,6 +896,37 @@ CREATE TABLE IF NOT EXISTS access_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_access_requests_status ON access_requests(status, created_at);
 `;
+/**
+ * Les bases créées avant l'arrivée du personnel ont une contrainte CHECK qui
+ * n'autorise que `admin`, `teacher` et `parent`. SQLite ne sait pas modifier une
+ * contrainte : on reconstruit la table en recopiant toutes les lignes, sans en
+ * perdre une seule (les colonnes absentes reprennent leur valeur par défaut).
+ */
+function ensureStaffRoleSupport() {
+  const table = get("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'");
+  if (!table?.sql || table.sql.includes("'staff'")) return false;
+  const legacy = 'users_legacy_migration';
+  db.exec('PRAGMA foreign_keys = OFF');
+  db.exec('BEGIN');
+  try {
+    db.exec(`DROP TABLE IF EXISTS ${legacy}`);
+    db.exec(`ALTER TABLE users RENAME TO ${legacy}`);
+    db.exec(USERS_TABLE);
+    const source = db.prepare(`PRAGMA table_info(${legacy})`).all().map((c) => c.name);
+    const target = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+    const shared = source.filter((name) => target.includes(name));
+    db.exec(`INSERT INTO users (${shared.join(', ')}) SELECT ${shared.join(', ')} FROM ${legacy}`);
+    db.exec(`DROP TABLE ${legacy}`);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    db.exec('PRAGMA foreign_keys = ON');
+    throw error;
+  }
+  db.exec('PRAGMA foreign_keys = ON');
+  return true;
+}
+
 function ensureColumn(table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
   if (!columns.includes(column)) {
@@ -894,6 +936,15 @@ function ensureColumn(table, column, definition) {
 
 export function migrate() {
   db.exec(SCHEMA);
+  // Cantine scolaire : tables créées tôt pour que les index et le
+  // cloisonnement par école puissent s'appuyer dessus.
+  db.exec(CANTEEN_SCHEMA);
+  // Comptes du personnel : rôle `staff` + fiche de poste, état et auteur.
+  // Les index sur `users` sont créés plus bas, une fois `tenant_id` ajouté.
+  ensureStaffRoleSupport();
+  ensureColumn('users', 'staff_role', 'TEXT');
+  ensureColumn('users', 'status', "TEXT NOT NULL DEFAULT 'actif'");
+  ensureColumn('users', 'created_by', 'TEXT');
   // Colonnes ajoutées pour le volet universitaire (bases créées avant cette version)
   ensureColumn('students', 'student_type', "TEXT NOT NULL DEFAULT 'eleve'");
   ensureColumn('students', 'program_id', 'TEXT');
@@ -909,6 +960,10 @@ export function migrate() {
   // Plateforme multi-établissements (super administration, abonnements, agents)
   ensureColumn('users', 'platform_role', 'TEXT');
   ensureColumn('users', 'tenant_id', 'TEXT');
+  try {
+    db.exec('CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id, role);');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_users_staff ON users(tenant_id, staff_role);');
+  } catch { /* base très ancienne sans colonne staff_role */ }
   ensureColumn('users', 'last_login_at', 'TEXT');
   // Double authentification (TOTP) et invalidation globale des sessions.
   ensureColumn('users', 'mfa_secret', 'TEXT');
@@ -1042,6 +1097,7 @@ export const SCHOOL_TABLES = [
   'teachers', 'classes', 'students', 'admissions', 'payments', 'courses',
   'announcements', 'grades', 'faculties', 'programs', 'course_units',
   'schedules', 'books', 'loans', 'attendance',
+  'canteen_menus', 'canteen_subscriptions', 'canteen_servings',
 ];
 
 /**

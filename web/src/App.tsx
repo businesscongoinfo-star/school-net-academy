@@ -40,6 +40,8 @@ const Unsubscribe = lazy(() => import('./pages/Legal').then((module) => ({ defau
 const Terms = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Terms })));
 const Privacy = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Privacy })));
 const VerifyCard = lazy(() => import('./pages/VerifyCard').then((module) => ({ default: module.VerifyCard })));
+const Team = lazy(() => import('./pages/Team').then((module) => ({ default: module.Team })));
+const Canteen = lazy(() => import('./pages/Canteen').then((module) => ({ default: module.Canteen })));
 const Directory = lazy(() => import('./pages/Directory').then((module) => ({ default: module.Directory })));
 const SchoolProfile = lazy(() => import('./pages/Directory').then((module) => ({ default: module.SchoolProfile })));
 const AdmissionTracking = lazy(() => import('./pages/Directory').then((module) => ({ default: module.AdmissionTracking })));
@@ -67,6 +69,8 @@ const TITLES: Record<string, string> = {
   '/app/mes-enfants': 'Mes enfants',
   '/app/classes': 'Classes',
   '/app/enseignants': 'Enseignants',
+  '/app/equipe': 'Équipe & accès',
+  '/app/cantine': 'Cantine',
   '/app/presences': 'Présences',
   '/app/facultes': 'Facultés',
   '/app/residences': 'Résidences',
@@ -106,6 +110,39 @@ function RouteTitle() {
 
 const page = (element: ReactNode) => <Suspense fallback={<PageSkeleton />}>{element}</Suspense>;
 
+/**
+ * Espace d'accueil d'un membre du personnel : il arrive directement sur son
+ * métier (cantine, caisse, bibliothèque…) plutôt que sur le tableau de bord
+ * financier de la direction.
+ */
+const STAFF_HOME: Record<string, string> = {
+  canteen: '/app/cantine',
+  payments: '/app/paiements-avances',
+  finance: '/app/paiements-avances',
+  grades: '/app/resultats',
+  attendance: '/app/presences',
+  students: '/app/eleves',
+  classes: '/app/classes',
+  admissions: '/app/inscriptions',
+  library: '/app/bibliotheque',
+  timetable: '/app/emploi-du-temps',
+  courses: '/app/cours',
+  university: '/app/facultes',
+  residences: '/app/residences',
+  cards: '/app/cartes',
+  announcements: '/app/annonces',
+  analytics: '/app/rapports',
+  teachers: '/app/enseignants',
+};
+
+function StaffLanding() {
+  const { user } = useAuth();
+  const first = (user?.staffModules ?? []).find((code) => STAFF_HOME[code]);
+  if (user?.staffModules?.includes('*')) return <Dashboard />;
+  if (!first) return <Dashboard />;
+  return <Navigate to={STAFF_HOME[first]} replace />;
+}
+
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <Splash />;
@@ -131,10 +168,14 @@ function PlatformGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-function RoleGate({ roles, children }: { roles: string[]; children: ReactNode }) {
+function RoleGate({ roles, module, children }: { roles: string[]; module?: string; children: ReactNode }) {
   const { user } = useAuth();
   if (!user) return null;
   if (!roles.includes(user.role)) return <Navigate to="/app" replace />;
+  // Un membre du personnel n'ouvre que les pages de son domaine.
+  if (user.role === 'staff' && module && !(user.staffModules ?? []).includes(module)) {
+    return <Navigate to="/app" replace />;
+  }
   return <>{children}</>;
 }
 
@@ -181,12 +222,14 @@ export function App() {
           </RequireAuth>
         )}
       >
-        <Route index element={page(<Dashboard />)} />
+        <Route index element={page(<StaffLanding />)} />
         <Route path="rapports" element={page(<RoleGate roles={['admin', 'teacher']}><Reports /></RoleGate>)} />
         <Route path="eleves" element={page(<RoleGate roles={['admin', 'teacher']}><Students /></RoleGate>)} />
         <Route path="mes-enfants" element={page(<RoleGate roles={['parent']}><Students /></RoleGate>)} />
         <Route path="classes" element={page(<RoleGate roles={['admin', 'teacher']}><Classes /></RoleGate>)} />
-        <Route path="enseignants" element={page(<RoleGate roles={['admin']}><Teachers /></RoleGate>)} />
+        <Route path="enseignants" element={page(<RoleGate roles={['admin', 'staff']} module="teachers"><Teachers /></RoleGate>)} />
+        <Route path="equipe" element={page(<RoleGate roles={['admin']}><Team /></RoleGate>)} />
+        <Route path="cantine" element={page(<RoleGate roles={['admin', 'staff']} module="canteen"><Canteen /></RoleGate>)} />
         <Route path="inscriptions" element={page(<RoleGate roles={['admin']}><Admissions /></RoleGate>)} />
         <Route path="paiements" element={page(<RoleGate roles={['admin', 'parent']}><Payments /></RoleGate>)} />
         <Route path="paiements-avances" element={page(<RoleGate roles={['admin']}><Finance /></RoleGate>)} />

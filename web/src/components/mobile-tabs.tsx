@@ -1,9 +1,9 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Users, UserCheck, Award, Menu, BookOpen, Wallet } from 'lucide-react';
+import { LayoutDashboard, Users, UserCheck, Award, Menu, BookOpen, Wallet, UtensilsCrossed, ReceiptText, Library, ClipboardList, CalendarDays } from 'lucide-react';
 import { clsx } from 'clsx';
 import type { LucideIcon } from 'lucide-react';
 
-type Tab = { to: string; label: string; icon: LucideIcon; end?: boolean };
+type Tab = { to: string; label: string; icon: LucideIcon; end?: boolean; module?: string };
 
 const TABS: Record<string, Tab[]> = {
   admin: [
@@ -24,6 +24,18 @@ const TABS: Record<string, Tab[]> = {
     { to: '/app/paiements', label: 'Paiements', icon: Wallet },
     { to: '/app/resultats', label: 'Notes', icon: Award },
   ],
+  // Personnel : une entrée par domaine autorisé (le menu suit le rôle).
+  staff: [
+    { to: '/app', label: 'Accueil', icon: LayoutDashboard, end: true },
+    { to: '/app/cantine', label: 'Cantine', icon: UtensilsCrossed, module: 'canteen' },
+    { to: '/app/paiements-avances', label: 'Caisse', icon: ReceiptText, module: 'payments' },
+    { to: '/app/eleves', label: 'Élèves', icon: Users, module: 'students' },
+    { to: '/app/presences', label: 'Présences', icon: UserCheck, module: 'attendance' },
+    { to: '/app/resultats', label: 'Notes', icon: Award, module: 'grades' },
+    { to: '/app/bibliotheque', label: 'Livres', icon: Library, module: 'library' },
+    { to: '/app/inscriptions', label: 'Dossiers', icon: ClipboardList, module: 'admissions' },
+    { to: '/app/emploi-du-temps', label: 'Horaires', icon: CalendarDays, module: 'timetable' },
+  ],
 };
 
 const FALLBACK: Tab[] = [
@@ -37,10 +49,15 @@ const FALLBACK: Tab[] = [
  * tablette : les quatre gestes les plus fréquents à portée de pouce, le reste
  * restant accessible par « Plus » (tiroir latéral complet).
  */
-export function MobileTabBar({ role, onMore, moreOpen = false }: {
-  role: string; onMore: () => void; moreOpen?: boolean;
+export function MobileTabBar({ role, modules, onMore, moreOpen = false }: {
+  role: string; modules?: string[] | null; onMore: () => void; moreOpen?: boolean;
 }) {
-  const tabs = TABS[role] ?? FALLBACK;
+  const base = TABS[role] ?? FALLBACK;
+  // Personnel : on garde l'accueil et les domaines réellement autorisés,
+  // dans la limite de quatre gestes + « Plus ».
+  const tabs = role === 'staff'
+    ? base.filter((tab) => !tab.module || (modules ?? []).includes(tab.module)).slice(0, 4)
+    : base;
   return (
     <nav className="mobile-tabbar" aria-label="Navigation principale">
       {tabs.map((tab) => (

@@ -5,6 +5,7 @@ import {
   Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, UserRound,
   Building2, Layers, CalendarDays, Library, UserCheck, CreditCard, BadgeDollarSign,
   ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone, Keyboard, ReceiptText, Home,
+  UtensilsCrossed,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useIsFetching } from '@tanstack/react-query';
@@ -27,6 +28,8 @@ export interface NavItem {
   label: string;
   icon: typeof LayoutDashboard;
   roles: string[];
+  /** Domaine requis pour un compte du personnel (voir `server/roles.js`). */
+  module?: string;
 }
 
 const SECTIONS: { title: string; items: NavItem[] }[] = [
@@ -43,7 +46,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
       { to: '/app/eleves', label: 'Élèves', icon: Users, roles: ['admin', 'teacher'] },
       { to: '/app/mes-enfants', label: 'Mes enfants', icon: Users, roles: ['parent'] },
       { to: '/app/classes', label: 'Classes', icon: School, roles: ['admin', 'teacher'] },
-      { to: '/app/enseignants', label: 'Enseignants', icon: GraduationCap, roles: ['admin'] },
+      { to: '/app/enseignants', label: 'Enseignants', icon: GraduationCap, roles: ['admin', 'staff'], module: 'teachers' },
       { to: '/app/presences', label: 'Présences', icon: UserCheck, roles: ['admin', 'teacher'] },
       { to: '/app/cartes', label: 'Cartes scolaires', icon: CreditCard, roles: ['admin', 'teacher'] },
     ],
@@ -63,6 +66,8 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
     title: 'Administration',
     items: [
       { to: '/app/inscriptions', label: 'Inscriptions', icon: ClipboardList, roles: ['admin'] },
+      { to: '/app/equipe', label: 'Équipe & accès', icon: Users, roles: ['admin'] },
+      { to: '/app/cantine', label: 'Cantine', icon: UtensilsCrossed, roles: ['admin', 'staff'], module: 'canteen' },
       { to: '/app/paiements', label: 'Paiements', icon: Wallet, roles: ['admin', 'parent'] },
       { to: '/app/paiements-avances', label: 'Paiements avancés', icon: ReceiptText, roles: ['admin'] },
       { to: '/app/resultats', label: 'Résultats', icon: Award, roles: ['admin', 'teacher', 'parent'] },
@@ -158,6 +163,13 @@ export function AppShell() {
   if (!user) return null;
 
   const role = user.role;
+  /** Un compte du personnel ne voit que les entrées de son domaine. */
+  const visibleFor = (item: NavItem) => {
+    if (!item.roles.includes(role)) return false;
+    if (role !== 'staff') return true;
+    if (!item.module) return true;
+    return (user.staffModules ?? []).includes(item.module);
+  };
   // Un agent de la plateforme n'est rattaché à aucun établissement : son espace
   // se limite à la super administration et à ses paramètres.
   const isPlatformOnly = Boolean(user.platformRole && !user.tenantId);
@@ -168,7 +180,7 @@ export function AppShell() {
       : SECTIONS;
   const navItems = [...ALL_ITEMS, ...PLATFORM_SECTION.items];
   const current = navItems
-    .filter((item) => item.roles.includes(role))
+    .filter(visibleFor)
     .sort((a, b) => b.to.length - a.to.length)
     .find((item) => location.pathname === item.to || location.pathname.startsWith(`${item.to}/`));
 
@@ -204,7 +216,7 @@ export function AppShell() {
 
         <nav className="sidebar-nav">
           {sections.map((section) => {
-            const items = section.items.filter((item) => item.roles.includes(role));
+            const items = section.items.filter(visibleFor);
             if (!items.length) return null;
             return (
               <div key={section.title}>
@@ -352,7 +364,7 @@ export function AppShell() {
         <main className="page" id="contenu-principal" tabIndex={-1}>
           <Outlet />
         </main>
-        <MobileTabBar role={role} onMore={() => setSidebarOpen(true)} moreOpen={sidebarOpen} />
+        <MobileTabBar role={role} modules={user.staffModules} onMore={() => setSidebarOpen(true)} moreOpen={sidebarOpen} />
         <AiChat />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
         <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

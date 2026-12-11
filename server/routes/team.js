@@ -1,0 +1,200 @@
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import { all, get, now, run, uid } from '../db.js';
+import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, schoolIdOf } from '../helpers.js';
+import { hashPassword, revokeAllSessions } from '../auth.js';
+import { STAFF_ROLES, staffRoleCatalog, staffRoleLabel, staffModulesOf } from '../roles.js';
+
+/**
+ * Équipe de l'établissement.
+ *
+ * La direction crée les comptes de son personnel, attribue un rôle, suspend un
+ * accès et régénère un mot de passe. Aucune suppression : un membre qui quitte
+ * l'école est suspendu, ses données et son historique restent en place.
+ *
+ * Chaque membre se connecte avec sa propre adresse et arrive sur un espace
+ * restreint aux domaines de son rôle (`server/roles.js`).
+ */
+const router = Router();
+router.use((req, res, next) => {
+  if (!['admin', 'staff', 'teacher'].includes(req.user?.role)) throw forbidden();
+  next();
+});
+
+const AVATAR_COLORS = ['#0f766e', '#1d4ed8', '#b45309', '#7e22ce', '#be123c', '#0369a1', '#4d7c0f'];
+
+/** Mot de passe provisoire lisible : trois mots simples et quatre chiffres. */
+function temporaryPassword() {
+  const syllables = ['kolo', 'mabe', 'sanzi', 'toko', 'linga', 'batu', 'mwinda', 'nzela', 'sika', 'mayi'];
+  const pick = () => syllables[crypto.randomInt(syllables.length)];
+  const digits = String(crypto.randomInt(1000, 9999));
+  return `${pick()}${pick()}-${digits}`;
+}
+
+const staffRow = (row) => ({
+  id: row.id,
+  name: row.name,
+  email: row.email,
+  phone: row.phone,
+  title: row.title,
+  role: row.role,
+  staffRole: row.staff_role ?? null,
+  staffRoleLabel: staffRoleLabel(row.staff_role) ?? (row.role === 'admin' ? 'Direction' : row.role === 'teacher' ? 'Enseignant' : 'Personnel'),
+  modules: row.staff_role ? staffModulesOf(row.staff_role) : null,
+  status: row.status ?? 'actif',
+  avatarColor: row.avatar_color,
+  lastLoginAt: row.last_login_at ?? null,
+  createdAt: row.created_at,
+  isOwner: Boolean(row.is_owner),
+});
+
+/** Équipe de l'école de l'utilisateur connecté. */
+router.get('/', asyncHandler(async (req, res) => {
+  const schoolId = schoolIdOf(req.user);
+  if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+  const tenant = get('SELECT id, name, owner_id FROM tenants WHERE id = ?', schoolId);
+  const rows = all(
+    `SELECT id, name, email, phone, title, role, staff_role, status, avatar_color,
+            last_login_at, created_at
+       FROM users
+      WHERE tenant_id = ? AND (role IN ('admin','staff','teacher') OR staff_role IS NOT NULL)
+      ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, name COLLATE NOCASE`,
+    schoolId,
+  );
+  const ownerId = tenant?.owner_id ?? null;
+  res.json({
+    school: tenant ? { id: tenant.id, name: tenant.name } : null,
+    ownerId,
+    // Un membre créé depuis cet écran peut être suspendu ; le propriétaire non.
+    items: rows.map((row) => staffRow({ ...row, is_owner: row.id === ownerId })),
+    roles: staffRoleCatalog(),
+    summary: {
+      total: rows.length,
+      active: rows.filter((row) => (row.status ?? 'actif') === 'actif').length,
+      suspended: rows.filter((row) => (row.status ?? 'actif') !== 'actif').length,
+    },
+  });
+}));
+
+/** Catalogue des rôles (utilisé aussi par le formulaire de création). */
+router.get('/roles', (req, res) => {
+  res.json({ roles: staffRoleCatalog(), labels: Object.fromEntries(
+    Object.entries(STAFF_ROLES).map(([id, meta]) => [id, meta.label]),
+  ) });
+});
+
+const createSchema = z.object({
+  name: z.string().min(3, 'Nom complet requis.').max(90),
+  email: z.string().email('Adresse e-mail invalide.').max(160),
+  staffRole: z.enum(Object.keys(STAFF_ROLES)).or(z.string().min(2)),
+  phone: z.string().max(40).nullable().optional(),
+  title: z.string().max(90).nullable().optional(),
+  password: z.string().min(8, 'Mot de passe : 8 caractères minimum.').max(120).optional(),
+});
+
+/** Création d'un membre : renvoie une seule fois les identifiants d'accès. */
+router.post('/', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden("Seule la direction peut créer des accès.");
+  const schoolId = schoolIdOf(req.user);
+  if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+  const data = parseBody(createSchema, req.body);
+  const role = assertStaffRole(data.staffRole);
+  const email = data.email.toLowerCase().trim();
+  if (get('SELECT id FROM users WHERE lower(email) = ?', email)) {
+    throw conflict('Cette adresse est déjà utilisée par un compte. Choisissez-en une autre ou modifiez le compte existant.');
+  }
+
+  const ts = now();
+  const password = data.password?.trim() || temporaryPassword();
+  const accountRole = role === 'direction' ? 'admin' : role === 'enseignant' ? 'teacher' : 'staff';
+  const id = uid('usr');
+  run(
+    `INSERT INTO users (id, email, password_hash, name, role, phone, title, avatar_color,
+                        platform_role, tenant_id, created_at, updated_at,
+                        staff_role, status, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'actif', ?)`,
+    id, email, hashPassword(password), data.name.trim(), accountRole,
+    data.phone?.trim() || null, data.title?.trim() || staffRoleLabel(role),
+    AVATAR_COLORS[crypto.randomInt(AVATAR_COLORS.length)],
+    schoolId, ts, ts, role, req.user.id,
+  );
+
+  res.status(201).json({
+    member: staffRow(get('SELECT * FROM users WHERE id = ?', id)),
+    // Affiché une seule fois à la direction : à transmettre au membre.
+    credentials: { email, password, mustChange: !data.password },
+  });
+}));
+
+/** Conversion du rôle demandé en code connu (garde-fou). */
+function assertStaffRole(value) {
+  const code = String(value ?? '').trim();
+  if (!STAFF_ROLES[code]) throw badRequest(`Rôle inconnu : ${code}.`);
+  return code;
+}
+
+const patchSchema = z.object({
+  name: z.string().min(3).max(90).optional(),
+  phone: z.string().max(40).nullable().optional(),
+  title: z.string().max(90).nullable().optional(),
+  staffRole: z.string().min(2).optional(),
+  status: z.enum(['actif', 'suspendu']).optional(),
+});
+
+/** Modification d'un membre : rôle, coordonnées, suspension. */
+router.patch('/:id', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden("Seule la direction peut modifier l'équipe.");
+  const schoolId = schoolIdOf(req.user);
+  const member = get('SELECT * FROM users WHERE id = ? AND tenant_id = ?', req.params.id, schoolId ?? '');
+  if (!member) throw notFound('Membre introuvable dans votre établissement.');
+  const tenant = get('SELECT owner_id FROM tenants WHERE id = ?', schoolId);
+  if (member.id === tenant?.owner_id && req.user.id !== tenant?.owner_id) {
+    throw forbidden('Seul le propriétaire peut modifier son propre accès.');
+  }
+  if (member.id === req.user.id && req.body?.status === 'suspendu') {
+    throw badRequest('Vous ne pouvez pas suspendre votre propre accès.');
+  }
+
+  const data = parseBody(patchSchema, req.body);
+  const fields = [];
+  const params = [];
+  if (data.name !== undefined) { fields.push('name = ?'); params.push(data.name.trim()); }
+  if (data.phone !== undefined) { fields.push('phone = ?'); params.push(data.phone?.trim() || null); }
+  if (data.title !== undefined) { fields.push('title = ?'); params.push(data.title?.trim() || null); }
+  if (data.staffRole !== undefined) {
+    const role = assertStaffRole(data.staffRole);
+    // Le propriétaire garde toujours les droits complets.
+    if (member.id === tenant?.owner_id && role !== 'direction') {
+      throw badRequest("Le propriétaire de l'établissement conserve obligatoirement l'accès direction.");
+    }
+    fields.push('staff_role = ?');
+    params.push(role);
+    fields.push('role = ?');
+    params.push(role === 'direction' ? 'admin' : role === 'enseignant' ? 'teacher' : 'staff');
+    if (!data.title) { fields.push('title = ?'); params.push(staffRoleLabel(role)); }
+  }
+  if (data.status !== undefined) { fields.push('status = ?'); params.push(data.status); }
+  if (!fields.length) throw badRequest('Aucune modification fournie.');
+
+  fields.push('updated_at = ?');
+  params.push(now());
+  run(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, ...params, member.id);
+  // Une suspension coupe immédiatement les sessions ouvertes.
+  if (data.status === 'suspendu') revokeAllSessions(member.id);
+  res.json({ member: staffRow(get('SELECT * FROM users WHERE id = ?', member.id)) });
+}));
+
+/** Nouveau mot de passe provisoire, affiché une seule fois. */
+router.post('/:id/password', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden("Seule la direction peut régénérer un accès.");
+  const schoolId = schoolIdOf(req.user);
+  const member = get('SELECT * FROM users WHERE id = ? AND tenant_id = ?', req.params.id, schoolId ?? '');
+  if (!member) throw notFound('Membre introuvable dans votre établissement.');
+  const password = temporaryPassword();
+  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(password), now(), member.id);
+  revokeAllSessions(member.id);
+  res.json({ member: staffRow(get('SELECT * FROM users WHERE id = ?', member.id)), credentials: { email: member.email, password } });
+}));
+
+export default router;

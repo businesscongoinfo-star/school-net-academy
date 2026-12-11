@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { get, run, now } from './db.js';
 import { pullLatest } from './persist.js';
+import { moduleForPath, staffCanAccess, staffModulesOf, staffRoleLabel } from './roles.js';
 
 const SESSION_COOKIE = 'sna_session';
 const SESSION_DAYS = 30;
@@ -36,13 +37,15 @@ function verifyToken(token) {
 
 function selectUser(userId) {
   return get(
-    `SELECT id, email, name, role, phone, title, avatar_color, platform_role, tenant_id
+    `SELECT id, email, name, role, phone, title, avatar_color, platform_role, tenant_id,
+            staff_role, status
        FROM users WHERE id = ?`,
     userId,
   );
 }
 
 function toUser(row) {
+  const staffRole = row.staff_role ?? null;
   return {
     id: row.id,
     email: row.email,
@@ -54,6 +57,11 @@ function toUser(row) {
     platformRole: row.platform_role ?? null,
     tenantId: row.tenant_id ?? null,
     schoolId: row.tenant_id ?? null,
+    // Fiche de poste du personnel : libellé lisible et domaines autorisés.
+    staffRole,
+    staffRoleLabel: staffRoleLabel(staffRole),
+    staffModules: staffRole ? staffModulesOf(staffRole) : null,
+    status: row.status ?? 'actif',
   };
 }
 
@@ -153,7 +161,7 @@ export function userFromRequest(req) {
 
   const row = get(
     `SELECT u.id, u.email, u.name, u.role, u.phone, u.title, u.avatar_color,
-            u.platform_role, u.tenant_id, s.expires_at
+            u.platform_role, u.tenant_id, u.staff_role, u.status, s.expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = ?`,
     token,
@@ -199,6 +207,23 @@ export async function requireAuth(req, res, next) {
     return res.status(401).json({
       error: 'Votre session a expiré. Reconnectez-vous : votre compte et vos données sont conservés.',
     });
+  }
+  if (user.status === 'suspendu') {
+    return res.status(403).json({
+      error: "Votre accès a été suspendu par la direction de l'établissement. Contactez-la pour le réactiver.",
+      code: 'COMPTE_SUSPENDU',
+    });
+  }
+  // Personnel non direction : seuls les domaines de son rôle sont ouverts.
+  // Le contrôle est fait ici, une fois, pour toutes les routes authentifiées.
+  if (user.role === 'staff') {
+    const module = moduleForPath(req.originalUrl || req.url);
+    if (module && !staffCanAccess(user.staffRole, module)) {
+      return res.status(403).json({
+        error: `Votre rôle (${user.staffRoleLabel ?? 'personnel'}) ne donne pas accès à ce domaine. La direction peut l'élargir depuis Équipe.`,
+        code: 'ACCES_MODULE_REFUSE',
+      });
+    }
   }
   req.user = user;
   next();

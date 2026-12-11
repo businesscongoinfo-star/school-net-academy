@@ -8,6 +8,36 @@ const MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'aoû
 
 router.get('/', asyncHandler(async (req, res) => {
   const user = req.user;
+  // Personnel (hors direction) : le tableau de bord de l'école contient des
+  // montants financiers. On renvoie une vue réduite, sans recettes ni soldes.
+  if (user.role === 'staff') {
+    const scope = schoolScope(user);
+    const counts = get(
+      `SELECT COUNT(*) AS total, SUM(CASE WHEN s.status = 'actif' THEN 1 ELSE 0 END) AS actifs
+         FROM students s WHERE ${scope.sql}`,
+      ...scope.params,
+    );
+    const attendance = get(
+      `SELECT COUNT(*) AS total, SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present
+         FROM attendance a JOIN students s ON s.id = a.student_id
+        WHERE a.date = ? AND ${scope.sql}`,
+      new Date().toISOString().slice(0, 10), ...scope.params,
+    );
+    return res.json({
+      staffDashboard: true,
+      staffRole: user.staffRole ?? null,
+      staffRoleLabel: user.staffRoleLabel ?? null,
+      staffModules: user.staffModules ?? [],
+      counts: { students: counts?.total ?? 0, activeStudents: counts?.actifs ?? 0,
+        attendanceToday: attendance?.total ?? 0, presentToday: attendance?.present ?? 0 },
+      announcements: all(
+        `SELECT a.id, a.title, a.body, a.created_at AS createdAt
+           FROM announcements a WHERE a.status = 'publie' AND ${schoolScope(user, 'a').sql}
+          ORDER BY a.created_at DESC LIMIT 5`,
+        ...schoolScope(user, 'a').params,
+      ),
+    });
+  }
   const scope = parentScope(user);
   const school = schoolScope(user);
   // Périmètre cumulé : enfants du parent (le cas échéant) + école de l'utilisateur.

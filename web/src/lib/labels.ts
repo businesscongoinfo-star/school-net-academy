@@ -46,6 +46,7 @@ export const ROLE_LABEL: Record<string, string> = {
   admin: 'Direction',
   teacher: 'Enseignant',
   parent: 'Parent',
+  staff: 'Personnel',
 };
 
 export function labelOf(map: Record<string, { label: string }>, key?: string | null): string {

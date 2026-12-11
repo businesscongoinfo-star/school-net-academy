@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight, CornerDownLeft, CreditCard, GraduationCap, Layers, LayoutDashboard, Loader2,
   LifeBuoy, Megaphone, ReceiptText, Search, School, Users, Wallet, X,
+  UtensilsCrossed,
 } from 'lucide-react';
 import { get } from '../lib/api';
 import type { SearchItem, SearchResult } from '../lib/types';
@@ -25,7 +26,7 @@ const ICONS: Record<string, typeof Users> = {
 
 type Entry = SearchItem & { group: string; icon: typeof Users };
 
-const PAGES: { title: string; subtitle: string; href: string; icon: typeof Users; roles: string[] }[] = [
+const PAGES: { title: string; subtitle: string; href: string; icon: typeof Users; roles: string[]; module?: string }[] = [
   { title: 'Tableau de bord', subtitle: 'Vue d’ensemble', href: '/app', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent'] },
   { title: 'Rapports & analyses', subtitle: 'Indicateurs et risques', href: '/app/rapports', icon: Search, roles: ['admin', 'teacher'] },
   { title: 'Élèves', subtitle: 'Fiches, import et export', href: '/app/eleves', icon: Users, roles: ['admin', 'teacher'] },
@@ -39,6 +40,8 @@ const PAGES: { title: string; subtitle: string; href: string; icon: typeof Users
   { title: 'Filières', subtitle: 'Programmes universitaires', href: '/app/filieres', icon: Layers, roles: ['admin', 'teacher'] },
   { title: 'Bibliothèque', subtitle: 'Ouvrages et emprunts', href: '/app/bibliotheque', icon: Layers, roles: ['admin'] },
   { title: 'Annonces', subtitle: 'Communication', href: '/app/annonces', icon: Megaphone, roles: ['admin', 'teacher', 'parent'] },
+  { title: 'Équipe & accès', subtitle: 'Créer les accès, attribuer les rôles', href: '/app/equipe', icon: Users, roles: ['admin'] },
+  { title: 'Cantine', subtitle: 'Menus, abonnements et repas servis', href: '/app/cantine', icon: UtensilsCrossed, roles: ['admin', 'staff'], module: 'canteen' },
   { title: 'Assistance', subtitle: 'Ouvrir une demande, suivre les réponses', href: '/app/assistance', icon: LifeBuoy, roles: ['admin'] },
   { title: 'Paramètres', subtitle: 'Établissement et préférences', href: '/app/parametres', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent'] },
 ];
@@ -54,7 +57,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const role = user?.role ?? 'admin';
 
   const pages = useMemo(
-    () => PAGES.filter((page) => page.roles.includes(role)),
+    () => PAGES
+      .filter((page) => page.roles.includes(role))
+      .filter((page) => role !== 'staff' || !page.module || (user?.staffModules ?? []).includes(page.module)),
     [role],
   );
 

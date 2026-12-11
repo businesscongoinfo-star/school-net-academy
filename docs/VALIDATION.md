@@ -6,17 +6,20 @@ de persistance. Deux niveaux : l'audit fonctionnel complet, et un parcours
 
 ```
 npm run check
-→ typecheck + build + smoke + audit          225/225 vérifications réussies
+→ typecheck + build + smoke + audit          246/246 vérifications réussies
 → scripts/check-production.mjs                10/10 vérifications de production
 ```
 
-## 1. Audit fonctionnel — 225/225
+## 1. Audit fonctionnel — 246/246
 
 Couvre l'authentification, les référentiels, élèves, classes, enseignants,
 admissions, paiements et finance, notes et bulletins (dont le modèle par pays),
 cours, annonces, emplois du temps, bibliothèque, présences, cartes scolaires,
 notifications et e-mails, support, supervision, plateforme multi-établissements,
-isolation entre écoles, et deux contrôles ajoutés cette semaine :
+isolation entre écoles, l'équipe et les rôles du personnel (14 rôles, création
+d'accès, suspension, régénération de mot de passe, cloisonnement des domaines),
+la cantine (menus, abonnements, pointage idempotent, recettes), et les contrôles
+de sécurité des données ajoutés cette semaine :
 
 - **modèle de bulletin par pays** (bascule /20 → /10 : seuil, périodes, en-tête) ;
 - **session absente → 401 explicite** (message clair, jamais une déconnexion muette).

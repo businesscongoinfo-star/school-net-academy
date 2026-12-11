@@ -1,0 +1,73 @@
+# Équipe, rôles et cantine
+
+## 1. Chaque membre du personnel a son propre accès
+
+La direction crée les comptes depuis **Paramètres → Équipe & accès** (`/app/equipe`).
+
+| Point | Comportement |
+| --- | --- |
+| Création | La direction saisit le nom, l'adresse (identifiant de connexion) et le rôle. Un mot de passe provisoire est généré et affiché **une seule fois**, avec un bouton de copie. |
+| Connexion | Chaque membre se connecte sur la page de connexion avec **sa** adresse et **son** mot de passe ; il arrive directement dans son espace métier (cantine, caisse, bibliothèque…). |
+| Données | Tout reste cloisonné par établissement : un membre ne voit que les données de son école et, à l'intérieur, que son domaine. |
+| Contrôle | La direction peut changer le rôle, suspendre un accès, réactiver et régénérer un mot de passe à tout moment. |
+| Départ | Le compte est **suspendu**, jamais supprimé : notes, présences et encaissements restent attachés à l'école. La suspension coupe immédiatement les sessions ouvertes. |
+| Propriétaire | Le propriétaire de l'établissement ne peut pas être suspendu ni retiré de la direction. |
+
+### Rôles disponibles (`server/roles.js`)
+
+| Rôle | Domaines ouverts |
+| --- | --- |
+| Directeur / Directrice | Tous (création d'équipe comprise) |
+| Censeur / Préfet des études | Élèves, classes, présences, notes, emploi du temps, cartes, rapports |
+| Surveillant général | Élèves, classes, présences, annonces |
+| Secrétaire / Scolarité | Élèves, inscriptions, classes, cartes, annonces |
+| Comptable | Paiements, finance, élèves, rapports |
+| Caissier / Caissière | Paiements, finance, élèves |
+| Enseignant | Élèves, classes, présences, notes, cours, emploi du temps, bibliothèque |
+| Bibliothécaire | Bibliothèque, élèves |
+| Responsable de cantine | Cantine, élèves |
+| Infirmier / Infirmière | Élèves, présences |
+| Logistique & stocks | Cantine, résidences, élèves |
+| Accueil / Sécurité | Présences, cartes |
+| Doyen / Chef de département | Université, élèves, notes, cours, emploi du temps |
+| Responsable des examens | Notes, élèves, classes, rapports |
+
+### Le contrôle est côté serveur
+
+Le menu masqué ne suffit pas : `requireAuth` vérifie, pour tout compte `staff`, que
+le chemin demandé appartient à un domaine autorisé (`moduleForPath` +
+`staffCanAccess`). Un comptable qui appelle `/api/grades` reçoit `403 ACCES_MODULE_REFUSE`,
+même avec un cookie valide. Le tableau de bord des comptes du personnel renvoie une
+vue réduite, sans montants financiers.
+
+## 2. Cantine
+
+Module `cantine`, page `/app/cantine`.
+
+- **Menus** : un menu par jour et par service (petit-déjeuner, déjeuner, goûter, dîner).
+  Réenregistrer met à jour le menu existant (aucun doublon).
+- **Abonnements** : un seul abonnement actif par élève (formule jour / semaine / mois /
+  trimestre, nombre de repas par semaine, montant).
+- **Pointage des repas** : `POST /api/canteen/servings` (élève, matricule ou carte).
+  Le pointage est **idempotent** : repasser la carte renvoie `alreadyServed: true`
+  au lieu de créer un second repas.
+- **Recettes** : cumul mensuel calculé sur les repas réellement servis.
+- **Aucune suppression** : un abonnement se suspend (`status = 'suspendu'`), un menu
+  se corrige ; l'historique reste pour la comptabilité.
+
+Le personnel « cantinier » n'ouvre que ces écrans et la liste des élèves ; les tarifs
+et abonnements restent sous le contrôle de la direction.
+
+## 3. Vérifications automatiques
+
+`npm run check` couvre (groupes « Équipe & rôles » et « Cantine ») :
+
+- catalogue des rôles (14 rôles) ;
+- création d'un accès comptable par la direction, connexion du membre, domaines transmis ;
+- paiements `200` mais notes `403` pour un comptable ; gestion d'équipe refusée ;
+- suspension immédiate (session coupée + connexion `403`) puis réactivation ;
+- changement de rôle pris en compte sans reconnexion ;
+- régénération du mot de passe ;
+- menu publié puis mis à jour, abonnement unique, pointage idempotent, recettes ;
+- cloisonnement : la cantine d'une école est invisible depuis une autre ;
+- un responsable de cantine atteint `/api/canteen` et pas `/api/payments`.
