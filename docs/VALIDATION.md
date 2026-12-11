@@ -72,3 +72,23 @@ ci-dessus (base neuve, inscription, reconnexion, redémarrage).
 Alternative d'hébergement : `render.yaml` est prêt (plan gratuit, session sans
 état, instantané dédié `SNAPSHOT_ID=render`) — voir
 [`DEPLOIEMENT_RENDER.md`](DEPLOIEMENT_RENDER.md).
+
+
+## 5. Durabilité inter-instances (correctif « compte disparu »)
+
+`npm run check:durability` démarre un faux PostgREST et trois instances de
+l'application : deux simultanées, une après redémarrage complet. Résultat :
+
+| Contrôle | Résultat |
+| --- | --- |
+| Persistance distante active sur les deux instances | ✔ |
+| Inscription acceptée (`POST /api/platform/signup`) | ✔ 201 |
+| Connexion sur l'**autre** instance (état périmé) | ✔ compte reconnu |
+| Session valide sur cette instance (`/api/auth/me`) | ✔ établissement correct |
+| Instantané restauré après redémarrage | ✔ |
+| Connexion après redémarrage complet | ✔ compte toujours présent |
+| Verrou d'écriture actif (`claim_lock`) | ✔ |
+
+Cause corrigée : la base était ouverte avant la fin de la restauration (le
+processus lisait un fichier vide, puis publiait cet état vide). Voir
+[`PERSISTANCE_ET_INSCRIPTION.md`](PERSISTANCE_ET_INSCRIPTION.md).

@@ -66,10 +66,12 @@ router.post('/login', asyncHandler(async (req, res) => {
 
   let user = get('SELECT * FROM users WHERE lower(email) = ?', key);
   // Compte créé sur une autre instance serverless (inscription ou création par
-  // la plateforme) : on recharge l'instantané distant et on réessaie une fois,
-  // plutôt que d'afficher « identifiants incorrects » à un compte qui existe.
+  // la plateforme) : on recharge l'instantané distant et on réessaie, plutôt que
+  // d'afficher « identifiants incorrects » à un compte qui existe. Le
+  // rechargement est forcé : juste après une inscription, la limite de fréquence
+  // renvoyait « compte inconnu » pendant vingt secondes.
   if (!user) {
-    const pull = await pullLatest().catch(() => null);
+    const pull = await pullLatest({ force: true }).catch(() => null);
     if (pull?.reloaded) user = get('SELECT * FROM users WHERE lower(email) = ?', key);
   }
   if (!user || !verifyPassword(password, user.password_hash)) {

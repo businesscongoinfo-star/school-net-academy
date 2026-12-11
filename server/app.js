@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { migrate, isEmpty, isDirty, onWrite, backfillSchools, dbFile } from './db.js';
-import { restore, flush, scheduleSync, persistenceStatus, persistenceMode } from './persist.js';
+import { restore, flush, scheduleSync, persistenceStatus, persistenceMode, writeGuard } from './persist.js';
 import { supabaseStatus, syncAuthUser } from './supabase.js';
 import { mailerStatus, senderDiagnostics, explainMailError, senderAdvice } from './mailer.js';
 import { seed, resetDatabase, needsRepair } from './seed.js';
@@ -252,6 +252,13 @@ app.use((req, res, next) => {
   next();
 });
 
+/**
+ * Fenêtre d'écriture exclusive (verrou Supabase + remise à niveau + publication
+ * avant réponse). Montée avant les routeurs : toute requête POST/PUT/PATCH/DELETE
+ * qui touche /api est sérialisée avec les autres instances.
+ */
+app.use(writeGuard());
+
 /** Webhooks opérateurs : corps brut nécessaire au calcul de la signature HMAC,
  *  donc montés avant le parseur JSON global. Aucune session requise. */
 app.use('/api/webhooks', webhookRoutes);
@@ -331,7 +338,12 @@ app.get('/api/health', async (req, res) => {
     // en production a bien pris (et pas un artefact en cache).
     build: (process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 7),
     persistence: persistence.mode,
-    snapshot: { version: persistence.version, lastSyncAt: persistence.lastSyncAt, error: persistence.lastError },
+    snapshot: {
+      version: persistence.version,
+      lastSyncAt: persistence.lastSyncAt,
+      error: persistence.lastError,
+      lease: persistence.lease,
+    },
     supabase: supabaseStatus().configured,
     email: mail.configured ? mail.provider : 'non configuré',
     // Diagnostic d'envoi : un `curl /api/health` suffit à comprendre pourquoi
