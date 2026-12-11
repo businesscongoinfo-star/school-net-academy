@@ -40,6 +40,10 @@ import cardRoutes from './routes/cards.js';
 import analyticsRoutes from './routes/analytics.js';
 import searchRoutes from './routes/search.js';
 import dataRoutes from './routes/data.js';
+import teamRoutes from './routes/team.js';
+import canteenRoutes from './routes/canteen.js';
+import { moduleForPath, staffCanAccess } from './roles.js';
+import { isModuleEnabled } from './modules.js';
 import moduleRoutes, { auditRouter } from './routes/modules.js';
 import supportRoutes from './routes/support.js';
 import platformRoutes, { ensurePlatformSeed } from './routes/platform.js';
@@ -208,6 +212,43 @@ export const bootInfo = () => bootResult;
  */
 function schoolGate(req, res, next) {
   req.schoolId = req.user?.schoolId ?? req.user?.tenantId ?? null;
+  next();
+}
+
+/**
+ * Module actif pour l'établissement (coupé par la plateforme ou par l'école) :
+ * la route répond 403 au lieu de laisser croire que la fonctionnalité existe.
+ */
+function moduleGate(code) {
+  return (req, res, next) => {
+    const tenantId = req.schoolId ?? req.user?.tenantId ?? null;
+    const tenant = tenantId ? dbGet('SELECT * FROM tenants WHERE id = ?', tenantId) : null;
+    if (tenant && !isModuleEnabled(tenant, code)) {
+      return res.status(403).json({
+        error: `Le module « ${code} » n'est pas actif pour votre établissement. La direction peut l'activer dans Paramètres → Modules.`,
+        code: 'MODULE_INACTIF',
+      });
+    }
+    next();
+  };
+}
+
+/**
+ * Cloisonnement des comptes du personnel : un membre n'accède qu'aux domaines
+ * de son rôle, même en appelant l'API directement. La direction (rôle `admin`)
+ * et les comptes déjà en place (enseignant, parent) ne sont pas concernés.
+ */
+function staffGate(req, res, next) {
+  const user = req.user;
+  if (!user || user.role !== 'staff') return next();
+  const module = moduleForPath(req.originalUrl || req.url);
+  if (!module) return next();
+  if (!staffCanAccess(user.staffRole, module)) {
+    return res.status(403).json({
+      error: `Votre rôle (${user.staffRoleLabel ?? 'personnel'}) ne donne pas accès à ce domaine. Contactez la direction pour une évolution de votre accès.`,
+      code: 'ACCES_MODULE_REFUSE',
+    });
+  }
   next();
 }
 
@@ -513,6 +554,10 @@ app.use('/api/modules', requireAuth, schoolGate, tenantGate, moduleRoutes);
 app.use('/api/audit', requireAuth, schoolGate, tenantGate, auditRouter);
 // Support vu depuis l'école (tickets rattachés à l'établissement)
 app.use('/api/support', requireAuth, schoolGate, tenantGate, supportRoutes);
+// Équipe : la direction crée les comptes du personnel et attribue les rôles.
+app.use('/api/team', requireAuth, schoolGate, tenantGate, teamRoutes);
+// Cantine : menus, abonnements et repas servis.
+app.use('/api/canteen', requireAuth, schoolGate, tenantGate, moduleGate('cantine'), canteenRoutes);
 
 /* ------------------- Plateforme, équipe, facturation ------------------- */
 // Authentification facultative : la plateforme contient des routes publiques

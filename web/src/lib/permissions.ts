@@ -33,6 +33,11 @@ const MATRIX: Record<Role, DataScope[]> = {
   teacher: ['identity', 'academics', 'badge'],
   /** Parent : tout sur son enfant (le serveur limite déjà la liste à ses enfants). */
   parent: ALL_SCOPES,
+  /**
+   * Personnel : identité et carte par défaut. Les montants ne sont visibles que
+   * par les rôles financiers (le serveur filtre déjà les domaines autorisés).
+   */
+  staff: ['identity', 'badge'],
 };
 
 export const SCOPE_LABEL: Record<DataScope, string> = {

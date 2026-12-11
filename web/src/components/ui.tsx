@@ -63,11 +63,19 @@ export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLText
 }
 
 export function Field({
-  label, hint, error, htmlFor, className, children,
-}: { label?: string; hint?: string; error?: string; htmlFor?: string; className?: string; children: ReactNode }) {
+  label, hint, error, htmlFor, className, required, children,
+}: {
+  label?: string; hint?: string; error?: string; htmlFor?: string; className?: string;
+  required?: boolean; children: ReactNode;
+}) {
   return (
     <div className={clsx('field', className)}>
-      {label && <label className="label" htmlFor={htmlFor}>{label}</label>}
+      {label && (
+        <label className="label" htmlFor={htmlFor}>
+          {label}
+          {required && <span aria-hidden="true"> *</span>}
+        </label>
+      )}
       {children}
       {error ? <span className="error-text">{error}</span> : hint ? <span className="hint">{hint}</span> : null}
     </div>

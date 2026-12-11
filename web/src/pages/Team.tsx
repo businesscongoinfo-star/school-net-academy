@@ -1,0 +1,425 @@
+import { useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  UserPlus, ShieldCheck, KeyRound, UserX, UserCheck, Copy, Check, Users, Search,
+  Mail, Crown, Info, RefreshCw,
+} from 'lucide-react';
+import { get, patch, post, ApiError } from '../lib/api';
+import { relativeTime } from '../lib/format';
+import {
+  Avatar, Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, StatCard, TableSkeleton,
+} from '../components/ui';
+import { Modal } from '../components/overlays';
+import { useToast } from '../components/toast';
+import { useAuth } from '../lib/auth';
+
+/**
+ * Équipe de l'établissement.
+ *
+ * La direction (et elle seule) crée les accès de son personnel, choisit le rôle
+ * de chacun, suspend un départ et régénère un mot de passe. Chaque membre se
+ * connecte ensuite avec sa propre adresse et n'ouvre que son espace.
+ */
+type Member = {
+  id: string; name: string; email: string; phone: string | null; title: string | null;
+  role: string; staffRole: string | null; staffRoleLabel: string;
+  modules: string[] | null; status: 'actif' | 'suspendu';
+  avatarColor: string | null; lastLoginAt: string | null; createdAt: string; isOwner: boolean;
+};
+
+type RoleMeta = {
+  id: string; label: string; description: string; scope: string;
+  modules: string[]; accountRole: string;
+};
+
+type TeamResponse = {
+  school: { id: string; name: string } | null;
+  ownerId: string | null;
+  items: Member[];
+  roles: RoleMeta[];
+  summary: { total: number; active: number; suspended: number };
+};
+
+type Credentials = { email: string; password: string };
+
+const MODULE_LABEL: Record<string, string> = {
+  '*': 'Tous les domaines',
+  students: 'Élèves', classes: 'Classes', teachers: 'Enseignants', attendance: 'Présences',
+  grades: 'Notes', courses: 'Cours', timetable: 'Emploi du temps', library: 'Bibliothèque',
+  payments: 'Paiements', finance: 'Finance', admissions: 'Inscriptions',
+  announcements: 'Annonces', residences: 'Résidences', cards: 'Cartes',
+  analytics: 'Rapports', team: 'Équipe', canteen: 'Cantine', university: 'Université',
+  export: 'Export',
+};
+
+export function Team() {
+  const { user } = useAuth();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const isAdmin = user?.role === 'admin';
+
+  const [search, setSearch] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useState({ name: '', email: '', phone: '', title: '', staffRole: 'censeur', password: '' });
+  const [formError, setFormError] = useState<string | null>(null);
+  const [credentials, setCredentials] = useState<Credentials | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const { data, isLoading, isError, refetch, isFetching } = useQuery({
+    queryKey: ['team'],
+    queryFn: () => get<TeamResponse>('/team'),
+  });
+
+  const roles = data?.roles ?? [];
+  const members = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    const rows = data?.items ?? [];
+    if (!term) return rows;
+    return rows.filter((row) =>
+      row.name.toLowerCase().includes(term)
+      || row.email.toLowerCase().includes(term)
+      || (row.staffRoleLabel ?? '').toLowerCase().includes(term));
+  }, [data, search]);
+
+  const create = useMutation({
+    mutationFn: () => post<{ member: Member; credentials: Credentials }>('/team', {
+      name: form.name.trim(),
+      email: form.email.trim().toLowerCase(),
+      phone: form.phone.trim() || null,
+      title: form.title.trim() || null,
+      staffRole: form.staffRole,
+      ...(form.password.trim() ? { password: form.password.trim() } : {}),
+    }),
+    onSuccess: (result) => {
+      setCredentials(result.credentials);
+      setAdding(false);
+      setForm({ name: '', email: '', phone: '', title: '', staffRole: 'censeur', password: '' });
+      setFormError(null);
+      queryClient.invalidateQueries({ queryKey: ['team'] });
+      toast.success('Accès créé', `${result.member.name} peut se connecter avec son adresse.`);
+    },
+    onError: (error: ApiError) => setFormError(error.message),
+  });
+
+  const update = useMutation({
+    mutationFn: (payload: { id: string; body: Record<string, unknown> }) => patch(`/team/${payload.id}`, payload.body),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['team'] });
+      toast.success('Membre mis à jour', 'Le changement prend effet immédiatement.');
+    },
+    onError: (error: ApiError) => toast.error('Modification impossible', error.message),
+  });
+
+  const resetPassword = useMutation({
+    mutationFn: (id: string) => post<{ credentials: Credentials }>(`/team/${id}/password`),
+    onSuccess: (result) => {
+      setCredentials(result.credentials);
+      setCopied(false);
+      queryClient.invalidateQueries({ queryKey: ['team'] });
+    },
+    onError: (error: ApiError) => toast.error('Réinitialisation impossible', error.message),
+  });
+
+  async function copyCredentials() {
+    if (!credentials) return;
+    try {
+      await navigator.clipboard.writeText(`Adresse : ${credentials.email}\nMot de passe : ${credentials.password}`);
+      setCopied(true);
+      toast.success('Identifiants copiés', 'Transmettez-les au membre concerné.');
+    } catch {
+      toast.error('Copie impossible', 'Notez les identifiants affichés à l’écran.');
+    }
+  }
+
+  const summary = data?.summary ?? { total: 0, active: 0, suspended: 0 };
+  const selectedRole = roles.find((role) => role.id === form.staffRole) ?? null;
+
+  return (
+    <>
+      <PageHeader
+        title="Équipe & accès"
+        subtitle="Créez un accès par membre du personnel, attribuez son rôle et gardez le contrôle."
+        actions={(
+          <>
+            <Button icon={RefreshCw} variant="ghost" onClick={() => refetch()} loading={isFetching}>
+              Actualiser
+            </Button>
+            {isAdmin && (
+              <Button icon={UserPlus} variant="primary" onClick={() => { setAdding(true); setFormError(null); }}>
+                Ajouter un membre
+              </Button>
+            )}
+          </>
+        )}
+      />
+
+      <div className="grid grid-3">
+        <StatCard label="Membres de l'équipe" value={summary.total} icon={Users} />
+        <StatCard label="Accès actifs" value={summary.active} icon={ShieldCheck} tone="primary" />
+        <StatCard label="Accès suspendus" value={summary.suspended} icon={UserX} tone="amber" />
+      </div>
+
+      {credentials && (
+        <Card className="card-pad" style={{ marginTop: 16 }}>
+          <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <span className="empty-icon" style={{ margin: 0 }}><KeyRound size={18} /></span>
+            <div className="grow">
+              <strong>Identifiants d'accès — affichés une seule fois</strong>
+              <p className="small muted" style={{ marginTop: 4 }}>
+                Le membre se connecte sur la page de connexion avec cette adresse et ce mot de passe,
+                puis arrive directement dans son espace. Demandez-lui de changer son mot de passe.
+              </p>
+              <div className="row gap-8" style={{ marginTop: 10, flexWrap: 'wrap' }}>
+                <span className="pill-soft"><Mail size={13} /> {credentials.email}</span>
+                <span className="pill-soft"><KeyRound size={13} /> {credentials.password}</span>
+              </div>
+            </div>
+            <div className="row gap-8">
+              <Button icon={copied ? Check : Copy} onClick={copyCredentials}>
+                {copied ? 'Copié' : 'Copier'}
+              </Button>
+              <Button variant="ghost" onClick={() => setCredentials(null)}>Fermer</Button>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      <div className="grid grid-2" style={{ marginTop: 16, alignItems: 'start' }}>
+        <Card>
+          <div className="card-head">
+            <div>
+              <h3>Membres</h3>
+              <p className="card-sub">Chacun ne voit que les domaines de son rôle.</p>
+            </div>
+          </div>
+          <div className="table-toolbar">
+            <div className="row gap-8" style={{ flex: 1 }}>
+              <Search size={15} className="muted" />
+              <Input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Rechercher un nom, une adresse, un rôle…"
+              />
+            </div>
+          </div>
+          {isLoading ? (
+            <div className="card-body"><TableSkeleton rows={4} /></div>
+          ) : isError ? (
+            <div className="card-body">
+              <EmptyState icon={Info} title="Équipe indisponible" description="Réessayez dans un instant." />
+            </div>
+          ) : members.length === 0 ? (
+            <div className="card-body">
+              <EmptyState
+                icon={UserPlus}
+                title="Aucun membre pour l'instant"
+                description="Ajoutez votre censeur, votre comptable, votre bibliothécaire ou votre responsable de cantine."
+                action={isAdmin ? <Button icon={UserPlus} variant="primary" onClick={() => setAdding(true)}>Ajouter un membre</Button> : undefined}
+              />
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Membre</th>
+                    <th>Rôle</th>
+                    <th>Accès</th>
+                    <th style={{ width: 150 }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {members.map((member) => (
+                    <tr key={member.id}>
+                      <td>
+                        <div className="row gap-10">
+                          <Avatar name={member.name} color={member.avatarColor ?? '#0f766e'} size="sm" />
+                          <div>
+                            <div className="row gap-6">
+                              <strong>{member.name}</strong>
+                              {member.isOwner && <Crown size={13} className="muted" />}
+                            </div>
+                            <div className="tiny muted">{member.email}</div>
+                            {member.phone && <div className="tiny muted">{member.phone}</div>}
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        {isAdmin && !member.isOwner && member.id !== user?.id ? (
+                          <Select
+                            value={member.staffRole ?? ''}
+                            onChange={(event) => update.mutate({ id: member.id, body: { staffRole: event.target.value } })}
+                            style={{ minWidth: 180 }}
+                          >
+                            {!member.staffRole && <option value="">{member.staffRoleLabel}</option>}
+                            {roles.map((role) => (
+                              <option key={role.id} value={role.id}>{role.label}</option>
+                            ))}
+                          </Select>
+                        ) : (
+                          <Badge tone="primary">{member.staffRoleLabel}</Badge>
+                        )}
+                        {member.modules && member.modules.length > 0 && (
+                          <div className="tiny muted" style={{ marginTop: 4, maxWidth: 240 }}>
+                            {member.modules.includes('*')
+                              ? 'Tous les domaines'
+                              : member.modules.slice(0, 4).map((code) => MODULE_LABEL[code] ?? code).join(' · ')}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        {member.status === 'actif'
+                          ? <Badge tone="success">Actif</Badge>
+                          : <Badge tone="danger">Suspendu</Badge>}
+                        <div className="tiny muted" style={{ marginTop: 4 }}>
+                          {member.lastLoginAt ? `Dernière connexion ${relativeTime(member.lastLoginAt)}` : 'Jamais connecté'}
+                        </div>
+                      </td>
+                      <td>
+                        {isAdmin && (
+                          <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              icon={KeyRound}
+                              onClick={() => resetPassword.mutate(member.id)}
+                              loading={resetPassword.isPending && resetPassword.variables === member.id}
+                            >
+                              Mot de passe
+                            </Button>
+                            {member.status === 'actif' ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                icon={UserX}
+                                disabled={member.isOwner || member.id === user?.id}
+                                onClick={() => update.mutate({ id: member.id, body: { status: 'suspendu' } })}
+                              >
+                                Suspendre
+                              </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                icon={UserCheck}
+                                onClick={() => update.mutate({ id: member.id, body: { status: 'actif' } })}
+                              >
+                                Réactiver
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="card-body">
+            <p className="tiny muted">
+              Un membre qui quitte l'école est <strong>suspendu</strong>, jamais supprimé : son historique
+              (notes, présences, encaissements) reste attaché à l'établissement.
+            </p>
+          </div>
+        </Card>
+
+        <Card>
+          <div className="card-head">
+            <div>
+              <h3>Rôles et accès</h3>
+              <p className="card-sub">Ce que chaque rôle ouvre dans l'école.</p>
+            </div>
+          </div>
+          <div className="card-body stack">
+            {roles.map((role) => (
+              <div key={role.id} className="row gap-10" style={{ alignItems: 'flex-start' }}>
+                <Badge tone={role.id === 'direction' ? 'primary' : 'neutral'}>{role.scope}</Badge>
+                <div className="grow">
+                  <strong className="small">{role.label}</strong>
+                  <p className="tiny muted">{role.description}</p>
+                  <div className="row gap-6" style={{ flexWrap: 'wrap', marginTop: 4 }}>
+                    {role.modules.slice(0, 8).map((code) => (
+                      <span key={code} className="pill-soft tiny">{MODULE_LABEL[code] ?? code}</span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      </div>
+
+      <Modal
+        open={adding}
+        onClose={() => setAdding(false)}
+        title="Ajouter un membre de l'équipe"
+        description="Un accès personnel, limité aux domaines de son rôle."
+        footer={(
+          <>
+            <Button variant="ghost" onClick={() => setAdding(false)}>Annuler</Button>
+            <Button
+              variant="primary"
+              icon={UserPlus}
+              loading={create.isPending}
+              onClick={() => create.mutate()}
+            >
+              Créer l'accès
+            </Button>
+          </>
+        )}
+      >
+        <div className="stack">
+          <div className="form-grid">
+            <Field label="Nom complet" required>
+              <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Ex. Alice Nkodia" />
+            </Field>
+            <Field label="Adresse e-mail" hint="Sert d'identifiant de connexion." required>
+              <Input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="alice@mon-ecole.cg" />
+            </Field>
+            <Field label="Rôle">
+              <Select value={form.staffRole} onChange={(event) => setForm({ ...form, staffRole: event.target.value })}>
+                {roles.map((role) => (
+                  <option key={role.id} value={role.id}>{role.label}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Téléphone">
+              <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 …" />
+            </Field>
+            <Field label="Fonction affichée" hint="Laissez vide pour utiliser le rôle.">
+              <Input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder={selectedRole?.label ?? ''} />
+            </Field>
+            <Field label="Mot de passe" hint="Vide = provisoire, généré et affiché une seule fois.">
+              <Input
+                type="text"
+                value={form.password}
+                onChange={(event) => setForm({ ...form, password: event.target.value })}
+                placeholder="Au moins 8 caractères"
+              />
+            </Field>
+          </div>
+          {selectedRole && (
+            <div className="callout">
+              <Info size={16} />
+              <div>
+                <strong>{selectedRole.label}</strong>
+                <p className="small">{selectedRole.description}</p>
+                <div className="row gap-6" style={{ flexWrap: 'wrap', marginTop: 6 }}>
+                  {selectedRole.modules.map((code) => (
+                    <span key={code} className="pill-soft tiny">{MODULE_LABEL[code] ?? code}</span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+          {formError && <div className="callout" style={{ borderColor: 'var(--danger)' }}><Info size={16} /><p className="small">{formError}</p></div>}
+          <p className="tiny muted">
+            L'e-mail de bienvenue part automatiquement si l'envoi est configuré ; les identifiants
+            s'affichent de toute façon à l'écran, une seule fois.
+          </p>
+        </div>
+      </Modal>
+    </>
+  );
+}

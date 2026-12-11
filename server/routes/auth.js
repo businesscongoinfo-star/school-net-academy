@@ -18,6 +18,7 @@ import {
 } from '../supabase.js';
 import { sendMail, resetEmail, passwordChangedEmail, renderEmail } from '../mailer.js';
 import { persistNow, pullLatest } from '../persist.js';
+import { staffModulesOf, staffRoleLabel } from '../roles.js';
 
 const router = Router();
 
@@ -86,6 +87,14 @@ router.post('/login', asyncHandler(async (req, res) => {
       { code: 'COMPTE_INCONNU', hint: 'Si vous avez déjà créé un espace, vérifiez l’orthographe de l’adresse (une seule adresse par établissement).' },
     );
   }
+  if (String(user.status ?? 'actif') !== 'actif') {
+    recordLogin(user, req, 'echec', 'compte suspendu');
+    throw new HttpError(
+      403,
+      "Votre accès a été suspendu par la direction de l'établissement. Vos données sont intactes : demandez la réactivation à la direction.",
+      { code: 'COMPTE_SUSPENDU' },
+    );
+  }
   if (!verifyPassword(password, user.password_hash)) {
     recordLogin(user, req, 'echec', 'mot de passe');
     attempts.set(key, { count: record.count + 1, since: record.count ? record.since : Date.now() });
@@ -121,6 +130,10 @@ router.post('/login', asyncHandler(async (req, res) => {
       id: user.id, email: user.email, name: user.name, role: user.role,
       phone: user.phone, title: user.title, avatarColor: user.avatar_color,
       platformRole: user.platform_role ?? null,
+      // Personnel : fiche de poste et domaines autorisés (menu filtré côté écran).
+      staffRole: user.staff_role ?? null,
+      staffRoleLabel: user.staff_role ? staffRoleLabel(user.staff_role) : null,
+      staffModules: user.staff_role ? staffModulesOf(user.staff_role) : null,
       tenant,
     },
     access: accessState(tenant ? tenantOf(user) : null),

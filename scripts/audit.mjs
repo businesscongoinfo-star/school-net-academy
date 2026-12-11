@@ -2597,6 +2597,200 @@ async function main() {
     return 'dossier de test retiré';
   });
 
+  // ─── Équipe & rôles du personnel ─────────────────────────────────────────
+  let staffEmail = null;
+  let staffPassword = null;
+  let staffId = null;
+  let staffClient = null;
+
+  await check('Équipe & rôles', 'Catalogue des rôles du personnel', async () => {
+    const json = await admin.ok('GET', '/api/team');
+    const codes = (json.roles ?? []).map((role) => role.id);
+    expect(codes.length >= 12, `catalogue incomplet (${codes.length})`);
+    for (const required of ['direction', 'censeur', 'comptable', 'surveillant', 'bibliothecaire', 'cantinier']) {
+      expect(codes.includes(required), `rôle manquant : ${required}`);
+    }
+    return `${codes.length} rôles · ${json.summary.total} membre(s)`;
+  });
+
+  await check('Équipe & rôles', 'La direction crée un accès comptable', async () => {
+    staffEmail = `audit.comptable.${Date.now()}@ecole-test.cd`;
+    const json = await admin.ok('POST', '/api/team', {
+      name: 'Audit Comptable',
+      email: staffEmail,
+      staffRole: 'comptable',
+      phone: '+242 06 000 00 00',
+    }, 201);
+    staffId = json.member?.id;
+    staffPassword = json.credentials?.password;
+    expect(staffId && staffPassword, 'identifiants non renvoyés');
+    expect(json.member.role === 'staff', `rôle technique ${json.member.role}`);
+    expect((json.member.modules ?? []).includes('finance'), 'domaines financiers absents');
+    return `${staffEmail} · ${json.member.staffRoleLabel}`;
+  });
+
+  await check('Équipe & rôles', 'Le membre se connecte dans son espace', async () => {
+    staffClient = new Client('comptable');
+    const res = await staffClient.post('/api/auth/login', { email: staffEmail, password: staffPassword });
+    expect(res.status === 200, `connexion → ${res.status}`);
+    expect(res.json.user.role === 'staff', 'rôle non transmis au client');
+    expect((res.json.user.staffModules ?? []).includes('finance'), 'modules non transmis au client');
+    return `${res.json.user.staffRoleLabel} · ${(res.json.user.staffModules ?? []).length} domaine(s)`;
+  });
+
+  await check('Équipe & rôles', 'Le comptable accède aux paiements, pas aux notes', async () => {
+    const allowed = await staffClient.get('/api/payments');
+    expect(allowed.status === 200, `paiements → ${allowed.status}`);
+    const denied = await staffClient.get('/api/grades');
+    expect(denied.status === 403, `notes → ${denied.status}`);
+    expect(denied.json?.code === 'ACCES_MODULE_REFUSE', 'code d’erreur absent');
+    return 'paiements 200 · notes 403';
+  });
+
+  await check('Équipe & rôles', 'Le comptable ne gère pas l’équipe', async () => {
+    const list = await staffClient.get('/api/team');
+    expect(list.status === 403, `liste équipe → ${list.status}`);
+    const create = await staffClient.post('/api/team', {
+      name: 'Intrus Test', email: `intrus.${Date.now()}@ecole-test.cd`, staffRole: 'direction',
+    });
+    expect(create.status === 403, `création → ${create.status}`);
+    return 'lecture et création refusées';
+  });
+
+  await check('Équipe & rôles', 'Enseignant : pas de gestion d’équipe', async () => {
+    if (!teacher) throw new Error('compte enseignant indisponible');
+    const res = await teacher.post('/api/team', {
+      name: 'Intrus Prof', email: `prof.intrus.${Date.now()}@ecole-test.cd`, staffRole: 'censeur',
+    });
+    expect(res.status === 403, `statut ${res.status}`);
+    return 'création refusée';
+  });
+
+  await check('Équipe & rôles', 'Suspension immédiate puis réactivation', async () => {
+    const suspended = await admin.ok('PATCH', `/api/team/${staffId}`, { status: 'suspendu' });
+    expect(suspended.member.status === 'suspendu', 'statut non appliqué');
+    // La session ouverte est coupée et la connexion refusée, sans supprimer le compte.
+    const current = await staffClient.get('/api/payments');
+    expect([401, 403].includes(current.status), `session encore active (${current.status})`);
+    const login = await new Client('comptable').post('/api/auth/login', { email: staffEmail, password: staffPassword });
+    expect(login.status === 403, `connexion suspendue → ${login.status}`);
+    const reactivated = await admin.ok('PATCH', `/api/team/${staffId}`, { status: 'actif' });
+    expect(reactivated.member.status === 'actif', 'réactivation échouée');
+    const again = await new Client('comptable').post('/api/auth/login', { email: staffEmail, password: staffPassword });
+    expect(again.status === 200, `reconnexion → ${again.status}`);
+    return 'suspension effective, compte et données conservés';
+  });
+
+  await check('Équipe & rôles', 'Changement de rôle appliqué', async () => {
+    const updated = await admin.ok('PATCH', `/api/team/${staffId}`, { staffRole: 'bibliothecaire' });
+    expect(updated.member.staffRole === 'bibliothecaire', 'rôle non mis à jour');
+    expect((updated.member.modules ?? []).includes('library'), 'domaines non recalculés');
+    await admin.ok('PATCH', `/api/team/${staffId}`, { staffRole: 'comptable' });
+    return 'comptable → bibliothécaire → comptable';
+  });
+
+  await check('Équipe & rôles', 'Mot de passe régénéré par la direction', async () => {
+    const json = await admin.ok('POST', `/api/team/${staffId}/password`, {});
+    staffPassword = json.credentials.password;
+    expect(staffPassword && staffPassword.length >= 8, 'mot de passe non renvoyé');
+    const login = await new Client('comptable').post('/api/auth/login', { email: staffEmail, password: staffPassword });
+    expect(login.status === 200, `connexion avec le nouveau mot de passe → ${login.status}`);
+    return 'nouveau mot de passe opérationnel';
+  });
+
+  // ─── Cantine ─────────────────────────────────────────────────────────────
+  let canteenStudentId = null;
+  let canteenSubscriptionId = null;
+
+  await check('Cantine', 'Menu du jour publié puis mis à jour', async () => {
+    // Élève dédié : l'abonnement cantine est unique par élève, le test doit
+    // pouvoir être rejoué sans dépendre d'un état laissé par la veille.
+    const created = await admin.ok('POST', '/api/students', {
+      firstName: 'Cantine', lastName: `Audit${Date.now() % 100000}`, gender: 'F',
+      guardianName: 'Tuteur Cantine', guardianPhone: '+242 06 222 33 44',
+    }, 201);
+    canteenStudentId = (created.student ?? created.item ?? created)?.id ?? null;
+    expect(canteenStudentId, 'élève de cantine non créé');
+    const day = isoDate(0);
+    // 201 à la création, 200 si le menu du jour existe déjà (audit rejoué).
+    const first = await admin.post('/api/canteen/menus', {
+      day, meal: 'dejeuner', title: 'Riz sauce arachide', price: 1500, capacity: 120,
+    });
+    expect([200, 201].includes(first.status), `menu → ${first.status}`);
+    expect(first.json?.id, 'menu non créé');
+    const updated = await admin.ok('POST', '/api/canteen/menus', {
+      day, meal: 'dejeuner', title: 'Riz sauce arachide + banane', price: 1500,
+    });
+    expect(updated.updated === true, 'menu non mis à jour');
+    return 'un seul menu par jour et par service';
+  });
+
+  await check('Cantine', 'Abonnement d’un élève', async () => {
+    const created = await admin.ok('POST', '/api/canteen/subscriptions', {
+      studentId: canteenStudentId, plan: 'mois', mealsPerWeek: 5, price: 25000,
+    }, 201);
+    canteenSubscriptionId = created.id;
+    expect(canteenSubscriptionId, 'abonnement non créé');
+    const duplicate = await admin.post('/api/canteen/subscriptions', {
+      studentId: canteenStudentId, plan: 'mois', mealsPerWeek: 5, price: 25000,
+    });
+    expect(duplicate.status === 409, `doublon accepté (${duplicate.status})`);
+    return 'abonnement unique par élève';
+  });
+
+  await check('Cantine', 'Pointage d’un repas idempotent', async () => {
+    const first = await admin.ok('POST', '/api/canteen/servings', {
+      studentId: canteenStudentId, meal: 'dejeuner', day: isoDate(0),
+    }, 201);
+    expect(first.price === 1500, `tarif appliqué ${first.price}`);
+    const again = await admin.ok('POST', '/api/canteen/servings', {
+      studentId: canteenStudentId, meal: 'dejeuner', day: isoDate(0),
+    });
+    expect(again.alreadyServed === true, 'second pointage accepté');
+    return `repas pointé une seule fois (${first.price} FCFA)`;
+  });
+
+  await check('Cantine', 'Vue d’ensemble : abonnés, repas et recettes', async () => {
+    const overview = await admin.ok('GET', `/api/canteen/overview?day=${isoDate(0)}`);
+    expect(overview.stats.subscribers >= 1, 'abonnés non comptés');
+    expect(overview.stats.served >= 1, 'repas servis non comptés');
+    expect(overview.stats.revenue > 0, 'recettes non cumulées');
+    expect(overview.menus.some((menu) => menu.meal === 'dejeuner'), 'menu du jour absent');
+    return `${overview.stats.subscribers} abonné(s) · ${overview.stats.served} repas · ${overview.stats.revenue} FCFA`;
+  });
+
+  await check('Cantine', 'Cantine invisible depuis une autre école', async () => {
+    if (!tenantClient) throw new Error('école de test indisponible');
+    const overview = await tenantClient.ok('GET', '/api/canteen/overview');
+    expect(overview.stats.subscribers === 0 && overview.stats.served === 0, 'données de cantine partagées entre écoles');
+    const menu = await tenantClient.post('/api/canteen/menus', {
+      day: isoDate(0), meal: 'dejeuner', title: 'Menu autre école', price: 900,
+    }, 201);
+    const mine = await admin.ok('GET', `/api/canteen/overview?day=${isoDate(0)}`);
+    expect(!mine.menus.some((row) => row.id === menu.id), 'menu d’une autre école visible');
+    return 'aucune fuite entre établissements';
+  });
+
+  await check('Cantine', 'Responsable de cantine : accès limité à la cantine', async () => {
+    const created = await admin.ok('POST', '/api/team', {
+      name: 'Audit Cantinier',
+      email: `audit.cantine.${Date.now()}@ecole-test.cd`,
+      staffRole: 'cantinier',
+    }, 201);
+    const client = new Client('cantinier');
+    const login = await client.post('/api/auth/login', {
+      email: created.credentials.email, password: created.credentials.password,
+    });
+    expect(login.status === 200, `connexion → ${login.status}`);
+    const canteen = await client.get('/api/canteen/overview');
+    expect(canteen.status === 200, `cantine → ${canteen.status}`);
+    const finance = await client.get('/api/payments');
+    expect(finance.status === 403, `paiements → ${finance.status}`);
+    // Le compte reste actif : on le suspend pour ne pas laisser d'accès ouvert.
+    await admin.ok('PATCH', `/api/team/${created.member.id}`, { status: 'suspendu' });
+    return 'cantine 200 · paiements 403';
+  });
+
   // ─── Invariant : aucune suppression automatique de données réelles ───────
   // Le code serveur ne doit supprimer des lignes métier que dans les fonctions
   // explicitement prévues pour cela (démonstration et réinitialisation de
