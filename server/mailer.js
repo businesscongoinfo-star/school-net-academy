@@ -106,6 +106,111 @@ export function mailerStatus() {
   };
 }
 
+/* ------------------- Vérification de la connexion ------------------------ */
+
+/** Traduit une erreur SMTP brute en message compréhensible et actionnable. */
+export function explainSmtpError(error) {
+  const text = String(error?.message ?? error);
+  if (/535|534|Invalid login|Username and Password not accepted|EAUTH|authentication/i.test(text)) {
+    return "Identifiant ou mot de passe refusé. Pour Gmail, utilisez un « mot de passe d'application » "
+      + "de 16 caractères (validation en deux étapes activée), et non le mot de passe du compte ; "
+      + "l'utilisateur doit être l'adresse Gmail complète.";
+  }
+  if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(text)) {
+    return "Serveur introuvable : vérifiez le nom d'hôte (smtp.gmail.com pour Gmail).";
+  }
+  if (/ETIMEDOUT|ECONNREFUSED|ESOCKET|ECONNRESET|Connection closed|timeout/i.test(text)) {
+    return "Connexion impossible : vérifiez le port (587 en STARTTLS, 465 en TLS direct) et que le "
+      + "réseau autorise le SMTP sortant.";
+  }
+  if (/certificate|self.signed|SSL|TLS/i.test(text)) {
+    return "Erreur de chiffrement : essayez le port 465 (TLS direct) ou 587 (STARTTLS).";
+  }
+  if (/550|553|sender|from/i.test(text)) {
+    return "Le relais refuse l'adresse d'expédition : elle doit correspondre au compte utilisé "
+      + "(ou à une adresse vérifiée chez le fournisseur).";
+  }
+  return text.slice(0, 200);
+}
+
+/**
+ * Vérifie les identifiants sans envoyer de message : `transport.verify()` ouvre
+ * la connexion et s'authentifie. C'est le moyen le plus rapide de savoir si le
+ * mot de passe d'application est le bon avant d'écrire aux familles.
+ */
+export async function verifyMailTransport() {
+  const config = mailConfig();
+  const started = Date.now();
+  if (config.provider === 'smtp') {
+    if (!config.smtp.host || !config.smtp.user || !config.smtp.pass) {
+      return { ok: false, provider: 'smtp', error: 'Renseignez le serveur, l’utilisateur et le mot de passe SMTP.', latencyMs: 0 };
+    }
+    try {
+      const { default: nodemailer } = await import('nodemailer');
+      const transport = nodemailer.createTransport({
+        host: config.smtp.host,
+        port: config.smtp.port,
+        secure: config.smtp.secure,
+        auth: { user: config.smtp.user, pass: config.smtp.pass },
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 15_000,
+      });
+      await transport.verify();
+      try { transport.close(); } catch { /* déjà fermé */ }
+      return {
+        ok: true,
+        provider: 'smtp',
+        host: config.smtp.host,
+        port: config.smtp.port,
+        latencyMs: Date.now() - started,
+        from: config.from,
+        error: null,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        provider: 'smtp',
+        host: config.smtp.host,
+        port: config.smtp.port,
+        latencyMs: Date.now() - started,
+        from: config.from,
+        error: explainSmtpError(error),
+      };
+    }
+  }
+  if (config.provider === 'resend') {
+    if (!config.resendApiKey) {
+      return { ok: false, provider: 'resend', error: 'Aucune clé API Resend enregistrée.', latencyMs: 0 };
+    }
+    try {
+      const res = await fetch('https://api.resend.com/domains', {
+        headers: { Authorization: `Bearer ${config.resendApiKey}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          provider: 'resend',
+          latencyMs: Date.now() - started,
+          from: config.from,
+          error: res.status === 401 ? 'Clé API Resend refusée (401).' : `Resend a répondu ${res.status}.`,
+        };
+      }
+      return { ok: true, provider: 'resend', latencyMs: Date.now() - started, from: config.from, error: null };
+    } catch (error) {
+      return {
+        ok: false,
+        provider: 'resend',
+        latencyMs: Date.now() - started,
+        from: config.from,
+        error: `Resend injoignable : ${String(error?.message ?? error).slice(0, 120)}`,
+      };
+    }
+  }
+  return { ok: false, provider: null, latencyMs: 0, error: 'Aucun fournisseur e-mail n’est configuré.' };
+}
+
 /* ------------------- Contrôle du domaine d'expédition -------------------- */
 
 const domainChecks = new Map();

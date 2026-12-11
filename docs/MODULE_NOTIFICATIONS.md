@@ -95,6 +95,19 @@ Contrôle manuel : `/plateforme` → *Intégrations* affiche le fournisseur e-ma
 - Vérifier le domaine expéditeur chez Resend (`resend.com/domains`) avant la
   production : sans domaine validé, Resend refuse l'envoi (403) et le message
   reste en échec avec le motif visible dans la console.
+- **Sans domaine, passer par un relais SMTP** : Gmail (mot de passe
+  d'application de 16 caractères, `smtp.gmail.com:587`) ou Brevo (adresse
+  d'expédition vérifiée, `smtp-relay.brevo.com:587`, 300 e-mails/jour). Les deux
+  sont gratuits et acceptent un expéditeur sans domaine — l'adresse saisie doit
+  être celle du compte utilisé.
+- Le bouton **Vérifier la connexion** (`POST /api/platform/integration/mail/verify`)
+  teste la connexion et l'authentification **sans envoyer d'e-mail**, puis traduit
+  les codes SMTP en conseils (`535` → mot de passe d'application, `ETIMEDOUT` →
+  port/réseau, etc.). Les espaces du mot de passe d'application Google sont
+  retirés automatiquement.
+- Sans expéditeur exploitable, `/auth/forgot` ne reste pas muet : la demande est
+  enregistrée dans `access_requests` et traitée depuis `/plateforme`
+  (lien 24 h ou mot de passe temporaire).
 - Les SMS sont facturés par le fournisseur : privilégier absence, paiement et
   admission, déjà ciblés par conception.
 - Chaque notification part vers **une seule école** : le cloisonnement est

@@ -12,6 +12,7 @@ import {
 import {
   sendMail, welcomeEmail, newsletterEmail, mailerStatus, recentEmails, emailBrand,
   resendEmail, renderEmail, senderDiagnostics, explainMailError, senderAdvice, resetEmail,
+  verifyMailTransport,
 } from '../mailer.js';
 import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint, aiConfig, aiReady } from '../settings.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
@@ -1011,6 +1012,18 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
   setSetting('mail', next);
   await logEvent('mail_settings_updated', { provider: next.provider });
   res.json({ ok: true, mail: mailerStatus(), configured: mailReady() });
+}));
+
+/**
+ * Vérifie la configuration sans envoyer de message (connexion + authentification).
+ * Indispensable pour un mot de passe d'application Gmail : on sait tout de suite
+ * si le code est le bon, avant d'écrire aux familles.
+ */
+router.post('/integration/mail/verify', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const result = await verifyMailTransport();
+  const sender = await senderDiagnostics().catch(() => null);
+  await logEvent('mail_connection_checked', { provider: result.provider, ok: result.ok });
+  res.json({ ...result, sender, advice: result.ok ? '' : (result.error ?? '') });
 }));
 
 router.post('/integration/mail/test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {

@@ -2247,21 +2247,47 @@ function IntegrationsTab() {
   }
 
   const saveMail = useMutation({
-    mutationFn: () => put('/platform/integration/mail', {
+    mutationFn: () => {
+      // Un relais SMTP n'accepte que l'adresse du compte utilisé : si l'adresse
+      // d'expédition saisie n'en contient pas, on prend celle de l'utilisateur.
+      const account = mailForm.smtpUser.trim();
+      const from = mailForm.provider === 'smtp' && !/@/.test(mailForm.from) && account.includes('@')
+        ? `School Net Academy <${account}>`
+        : mailForm.from;
+      return put('/platform/integration/mail', {
       provider: mailForm.provider,
-      from: mailForm.from,
+      from,
       replyTo: mailForm.replyTo,
       apiKey: mailForm.apiKey || undefined,
       smtpHost: mailForm.smtpHost || null,
       smtpPort: Number(mailForm.smtpPort) || 587,
       smtpUser: mailForm.smtpUser || null,
       smtpPass: mailForm.smtpPass || undefined,
-    }),
+      });
+    },
     onSuccess: () => {
       success('Configuration e-mail enregistrée.');
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
+  });
+
+  const verifyMail = useMutation({
+    mutationFn: () => post<{
+      ok: boolean; provider: string | null; host?: string; port?: number;
+      latencyMs: number; error: string | null; advice?: string;
+    }>('/platform/integration/mail/verify', {}),
+    onSuccess: (result) => {
+      if (result.ok) {
+        success(
+          `Connexion ${result.provider === 'smtp' ? 'SMTP' : 'Resend'} vérifiée en ${result.latencyMs} ms — les e-mails peuvent partir.`,
+        );
+      } else {
+        toastError(result.advice || result.error || 'Vérification impossible.');
+      }
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Vérification impossible.'),
   });
 
   const saveAi = useMutation({
@@ -2478,6 +2504,30 @@ function IntegrationsTab() {
             </Field>
           ) : mailForm.provider === 'smtp' ? (
             <>
+            <div className="row gap-8 wrap">
+              <span className="small muted">Préréglages :</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setMailForm({ ...mailForm, smtpHost: 'smtp.gmail.com', smtpPort: '587' })}
+              >
+                Gmail
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setMailForm({ ...mailForm, smtpHost: 'smtp-relay.brevo.com', smtpPort: '587' })}
+              >
+                Brevo
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setMailForm({ ...mailForm, smtpHost: 'smtp-mail.outlook.com', smtpPort: '587' })}
+              >
+                Outlook
+              </Button>
+            </div>
             <div className="grid" style={{ gridTemplateColumns: '2fr 1fr 2fr 2fr', gap: 14 }}>
               <Field label="Serveur SMTP">
                 <Input value={mailForm.smtpHost} onChange={(event) => setMailForm({ ...mailForm, smtpHost: event.target.value })} placeholder="smtp.brevo.com" />
@@ -2508,7 +2558,8 @@ function IntegrationsTab() {
                 </p>
                 <p className="muted">
                   L’adresse d’expédition ci-dessus doit être celle du compte utilisé (sinon le relais refuse
-                  le message).
+                  le message). Après avoir enregistré, cliquez sur <strong>Vérifier la connexion</strong> :
+                  la connexion et l’authentification sont testées sans envoyer d’e-mail.
                 </p>
               </div>
             </div>
@@ -2522,6 +2573,9 @@ function IntegrationsTab() {
           <div className="row gap-10 wrap">
             <Button variant="primary" icon={MailCheck} loading={saveMail.isPending} onClick={() => saveMail.mutate()}>
               Enregistrer la configuration
+            </Button>
+            <Button variant="secondary" icon={ShieldCheck} loading={verifyMail.isPending} onClick={() => verifyMail.mutate()}>
+              Vérifier la connexion
             </Button>
             <div className="row gap-8" style={{ alignItems: 'center' }}>
               <Input value={testTo} onChange={(event) => setTestTo(event.target.value)} placeholder="votre@adresse.com" style={{ minWidth: 260 }} />
