@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { demoSeedAllowed } from './flags.js';
 
 const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 const DB_FILE = process.env.DB_FILE || path.join(DATA_DIR, 'school-net.db');
@@ -1088,9 +1089,12 @@ export function backfillSchools() {
   }
   ensureColumn('students', 'school_id', 'TEXT');
 
-  // École par défaut (créée si la base est neuve).
-  const existing = get('SELECT id FROM tenants WHERE id = ?', DEFAULT_SCHOOL_ID);
-  if (!existing) {
+  // École par défaut : uniquement là où les données de test sont autorisées.
+  // En production, la base démarre réellement vide — aucune reprise silencieuse
+  // d'un établissement fictif créé à chaque démarrage.
+  const allowDemoTenant = demoSeedAllowed();
+  let demoTenant = get('SELECT id FROM tenants WHERE id = ?', DEFAULT_SCHOOL_ID);
+  if (!demoTenant && allowDemoTenant) {
     const ts = new Date().toISOString();
     run(
       `INSERT INTO tenants (id, name, kind, country, country_code, currency, email, phone, status, plan,
@@ -1099,14 +1103,19 @@ export function backfillSchools() {
          NULL, 500, 'Établissement principal', ?, ?)`,
       DEFAULT_SCHOOL_ID, ts, ts,
     );
+    demoTenant = { id: DEFAULT_SCHOOL_ID };
   }
 
   for (const table of SCHOOL_TABLES) {
-    // Les élèves créés par une école gardent leur école ; les autres rejoignent la démo.
-    if (table === 'students') {
-      run('UPDATE students SET school_id = COALESCE(tenant_id, ?) WHERE school_id IS NULL', DEFAULT_SCHOOL_ID);
-    } else {
-      run(`UPDATE ${table} SET school_id = ? WHERE school_id IS NULL`, DEFAULT_SCHOOL_ID);
+    // Rattachement historique uniquement si l'établissement de démonstration
+    // existe : en production, aucune ligne ne doit pointer vers lui.
+    if (demoTenant) {
+      // Les élèves créés par une école gardent leur école ; les autres rejoignent la démo.
+      if (table === 'students') {
+        run('UPDATE students SET school_id = COALESCE(tenant_id, ?) WHERE school_id IS NULL', DEFAULT_SCHOOL_ID);
+      } else {
+        run(`UPDATE ${table} SET school_id = ? WHERE school_id IS NULL`, DEFAULT_SCHOOL_ID);
+      }
     }
     db.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_school ON ${table}(school_id);`);
   }

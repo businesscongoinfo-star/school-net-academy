@@ -17,7 +17,12 @@ import zlib from 'node:zlib';
 import { rest, supabaseConfigured, logEvent } from './supabase.js';
 import { db, dbFile, isDirty, clearDirty } from './db.js';
 
-const STATE_ID = 'main';
+/**
+ * Identifiant de l'instantané. Deux déploiements distincts (Vercel et Render,
+ * par exemple) doivent utiliser des identifiants différents : sinon ils
+ * partageraient le même état et se remplaceraient l'un l'autre.
+ */
+const STATE_ID = (process.env.SNAPSHOT_ID || 'main').trim() || 'main';
 let localVersion = 0;
 let restoredOnce = false;
 let timer = null;

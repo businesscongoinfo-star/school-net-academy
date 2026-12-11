@@ -357,13 +357,15 @@ des fichiers (`index.html`, CSS, JS) affichera une page vide ou non stylée.
 
 Notes :
 
-- La base SQLite est **créée et remplie automatiquement** au premier démarrage (≈230 inscrits,
-  4 facultés, 8 filières, 210 UE, bibliothèque, présences…).
-- Sur le **plan gratuit** le disque est éphémère : les données sont réinitialisées à chaque
-  redéploiement ou redémarrage. Pour les conserver, décommentez le bloc `disk` dans `render.yaml`
-  (plan payant) ou montez un volume persistant.
-- Le plan gratuit met le service en veille après inactivité : le premier chargement peut prendre
-  ~30 secondes.
+- **Aucune donnée fictive** : la base démarre vide (`NODE_ENV=production`), l'établissement se
+  crée depuis `/inscription`.
+- Sur le **plan gratuit**, le disque est éphémère : les données sont conservées dans un
+  instantané Supabase, avec un identifiant distinct de celui de Vercel (`SNAPSHOT_ID=render`)
+  pour que les deux déploiements ne partagent jamais leur état. Avec un disque persistant
+  (plan payant), décommentez le bloc `disk` et supprimez les variables `SUPABASE_*`.
+- Le plan gratuit met le service en veille après 15 minutes d'inactivité : le premier
+  chargement peut prendre 30 à 60 secondes.
+- Guide complet : [`docs/DEPLOIEMENT_RENDER.md`](docs/DEPLOIEMENT_RENDER.md).
 
 ### Railway / Fly.io / VPS — via Docker
 
