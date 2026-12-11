@@ -246,7 +246,8 @@ configuration CORS, des URL relatives partout.
 | `npm run typecheck` | Vérification TypeScript de l'interface |
 | `node scripts/smoke.mjs` | Test de rendu de toutes les pages avec les données réelles |
 | `npm run audit` | Recette fonctionnelle de l'API : 125 vérifications (CRUD, droits, plateforme, intégrations, IA, erreurs) |
-| `npm run check` | Enchaîne typecheck + build + rendu des pages + audit API |
+| `npm run check` | Enchaîne typecheck + build + rendu des pages + audit API + vérification « production » |
+| `npm run check:prod` | Base neuve en `NODE_ENV=production` : démarrage vide, inscription, reconnexion, redémarrage |
 
 ### Développement avec rechargement à chaud
 
