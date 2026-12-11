@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   UtensilsCrossed, Users, CheckCircle2, Wallet, Plus, SearchCheck, CalendarDays,
-  UserPlus, PauseCircle, PlayCircle, Info, Soup,
+  UserPlus, PauseCircle, PlayCircle, Info, Soup, RefreshCw,
 } from 'lucide-react';
-import { get, patch, post, ApiError } from '../lib/api';
+import { get, patch, post, put, ApiError } from '../lib/api';
 import { formatDate } from '../lib/format';
 import { formatCurrency } from '../lib/countries';
 import {
@@ -13,6 +13,7 @@ import {
 } from '../components/ui';
 import { Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
+import { useAuth } from '../lib/auth';
 
 /**
  * Cantine de l'école : menu du jour, abonnements des élèves et pointage des
@@ -52,6 +53,7 @@ const PLAN_LABEL: Record<string, string> = {
 
 export function Canteen() {
   const toast = useToast();
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [day, setDay] = useState(() => new Date().toISOString().slice(0, 10));
   const [menuOpen, setMenuOpen] = useState(false);
@@ -61,9 +63,23 @@ export function Canteen() {
   const [subForm, setSubForm] = useState({ studentId: '', plan: 'mois', mealsPerWeek: '5', price: '25000' });
   const [error, setError] = useState<string | null>(null);
 
-  const { data, isLoading, refetch, isFetching } = useQuery({
+  const { data, isLoading, isError, error: queryError, refetch, isFetching } = useQuery({
     queryKey: ['canteen', day],
     queryFn: () => get<Overview>(`/canteen/overview?day=${day}`),
+    retry: 1,
+  });
+
+  const apiError = isError ? (queryError as ApiError) : null;
+  const moduleOff = apiError?.code === 'MODULE_INACTIF';
+
+  const activateModule = useMutation({
+    mutationFn: () => put('/modules/cantine', { enabled: true }),
+    onSuccess: () => {
+      toast.success('Cantine activée', 'Le module est ouvert pour votre établissement.');
+      queryClient.invalidateQueries({ queryKey: ['canteen'] });
+      refetch();
+    },
+    onError: (err: ApiError) => toast.error('Activation impossible', err.message),
   });
 
   const students = useQuery({
@@ -159,6 +175,38 @@ export function Canteen() {
           </>
         )}
       />
+
+      {apiError && (
+        <Card className="card-pad" style={{ marginBottom: 16, borderColor: 'var(--warning, #f59e0b)' }}>
+          <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <span className="empty-icon" style={{ margin: 0 }}><Info size={18} /></span>
+            <div className="grow">
+              <strong>La cantine ne répond pas encore</strong>
+              <p className="small" style={{ marginTop: 4 }}>
+                {apiError.message}
+                {apiError.status ? ` (code ${apiError.status})` : ''}
+              </p>
+              <p className="tiny muted" style={{ marginTop: 4 }}>
+                {moduleOff
+                  ? "Le module « cantine » n'est pas actif pour votre établissement : activez-le ci-dessous."
+                  : apiError.status === 404
+                    ? 'La version du serveur ne connaît pas encore la cantine : rechargez la page (Ctrl+Shift+R).'
+                    : "Vérifiez votre connexion, puis réessayez ; vos données ne sont pas en cause."}
+              </p>
+            </div>
+            <div className="row gap-8">
+              {moduleOff && user?.role === 'admin' && (
+                <Button variant="primary" loading={activateModule.isPending} onClick={() => activateModule.mutate()}>
+                  Activer la cantine
+                </Button>
+              )}
+              <Button variant="ghost" icon={RefreshCw} onClick={() => refetch()} loading={isFetching}>
+                Réessayer
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
 
       <div className="grid grid-4">
         <StatCard label="Abonnés aux repas" value={stats?.subscribers ?? 0} icon={Users} loading={isLoading}

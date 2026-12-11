@@ -65,10 +65,12 @@ export function Team() {
   const [credentials, setCredentials] = useState<Credentials | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const { data, isLoading, isError, refetch, isFetching } = useQuery({
+  const { data, isLoading, isError, error: queryError, refetch, isFetching } = useQuery({
     queryKey: ['team'],
     queryFn: () => get<TeamResponse>('/team'),
+    retry: 1,
   });
+  const apiError = isError ? (queryError as ApiError) : null;
 
   const roles = data?.roles ?? [];
   const members = useMemo(() => {
@@ -145,13 +147,44 @@ export function Team() {
               Actualiser
             </Button>
             {isAdmin && (
-              <Button icon={UserPlus} variant="primary" onClick={() => { setAdding(true); setFormError(null); }}>
+              <Button
+                icon={UserPlus}
+                variant="primary"
+                disabled={!roles.length}
+                onClick={() => { setAdding(true); setFormError(null); }}
+              >
                 Ajouter un membre
               </Button>
             )}
           </>
         )}
       />
+
+      {apiError && (
+        <Card className="card-pad" style={{ marginBottom: 16, borderColor: 'var(--warning, #f59e0b)' }}>
+          <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <span className="empty-icon" style={{ margin: 0 }}><Info size={18} /></span>
+            <div className="grow">
+              <strong>L'équipe ne peut pas être chargée</strong>
+              <p className="small" style={{ marginTop: 4 }}>
+                {apiError.message}{apiError.status ? ` (code ${apiError.status})` : ''}
+              </p>
+              <p className="tiny muted" style={{ marginTop: 4 }}>
+                {apiError.status === 404
+                  ? 'La version du serveur ne connaît pas encore cette page : rechargez (Ctrl+Shift+R).'
+                  : apiError.status === 403
+                    ? 'Seule la direction de l’établissement peut consulter et gérer l’équipe.'
+                    : apiError.status === 401
+                      ? 'Reconnectez-vous : votre compte et vos données sont conservés.'
+                      : 'Vos données ne sont pas en cause ; réessayez dans un instant.'}
+              </p>
+            </div>
+            <Button variant="ghost" icon={RefreshCw} onClick={() => refetch()} loading={isFetching}>
+              Réessayer
+            </Button>
+          </div>
+        </Card>
+      )}
 
       <div className="grid grid-3">
         <StatCard label="Membres de l'équipe" value={summary.total} icon={Users} />

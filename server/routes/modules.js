@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { asyncHandler, forbidden, schoolScope } from '../helpers.js';
 import { get } from '../db.js';
-import { modulesForTenant } from '../modules.js';
+import { modulesForTenant, setModuleOverride } from '../modules.js';
 
 /**
  * Modules activés pour l'établissement de l'utilisateur connecté.
@@ -42,6 +42,22 @@ auditRouter.get('/', asyncHandler(async (req, res) => {
     limit: req.query.limit,
     offset: req.query.offset,
   }));
+}));
+
+/**
+ * Activation d'un module par l'établissement (`PUT /api/modules/:code`).
+ * Réservé à la direction : permet de rétablir une fonctionnalité coupée
+ * (cantine, résidences…) sans passer par le support.
+ */
+router.put('/:code', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden("Seule la direction peut modifier les modules de l'établissement.");
+  const tenantId = req.user.tenantId ?? req.user.schoolId ?? null;
+  if (!tenantId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+  const enabled = req.body?.enabled !== false;
+  setModuleOverride(tenantId, String(req.params.code), enabled, req.user.id);
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', tenantId);
+  const modules = modulesForTenant(tenant);
+  res.json({ ok: true, modules, enabled: modules.filter((module) => module.enabled).map((module) => module.code) });
 }));
 
 export default router;
