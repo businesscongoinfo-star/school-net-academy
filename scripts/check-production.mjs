@@ -1,0 +1,173 @@
+/**
+ * Vérification « conditions de production ».
+ *
+ * Le serveur de développement sème un jeu de démonstration ; celui-ci n'existe
+ * pas en production. Ce script démarre donc une instance réelle
+ * (`NODE_ENV=production`, session sans état, base neuve) et rejoue le parcours
+ * complet d'un établissement qui s'inscrit :
+ *
+ *   1. la base démarre vide (aucune donnée fictive) ;
+ *   2. inscription → session ouverte ;
+ *   3. déconnexion, puis reconnexion avec les mêmes identifiants ;
+ *   4. redémarrage complet du serveur → la connexion fonctionne toujours ;
+ *   5. l'accès sans cookie renvoie un 401 explicite.
+ *
+ * Usage : `node scripts/check-production.mjs`
+ */
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const PORT = Number(process.env.CHECK_PORT || 3399);
+const BASE = `http://127.0.0.1:${PORT}`;
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sna-prod-'));
+const DB_FILE = path.join(DIR, 'school-net.db');
+const EMAIL = 'verification@ecole-test.cg';
+const PASSWORD = 'Verification2026!';
+
+const results = [];
+const ok = (label, detail = '') => results.push({ ok: true, label, detail });
+const ko = (label, detail = '') => results.push({ ok: false, label, detail });
+
+function env() {
+  return {
+    ...process.env,
+    NODE_ENV: 'production',
+    SESSION_MODE: 'stateless',
+    SESSION_SECRET: 'verification-secret-production',
+    DB_FILE,
+    PORT: String(PORT),
+    SUPERADMIN_EMAIL: 'superadmin@verification.cg',
+    SUPERADMIN_PASSWORD: 'SuperAdminVerif2026!',
+    SUPABASE_URL: '',
+    SUPABASE_SERVICE_ROLE_KEY: '',
+    SEED_DEMO: '0',
+  };
+}
+
+function startServer() {
+  const child = spawn(process.execPath, ['server/index.js'], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  let log = '';
+  child.stdout.on('data', (chunk) => { log += chunk; });
+  child.stderr.on('data', (chunk) => { log += chunk; });
+  child.getLog = () => log;
+  return child;
+}
+
+async function stopServer(child) {
+  if (!child) return;
+  const done = new Promise((resolve) => child.once('exit', resolve));
+  child.kill('SIGKILL');
+  await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 4000))]);
+}
+
+async function waitForHealth(timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`${BASE}/api/health`);
+      if (res.ok) return await res.json();
+    } catch { /* le serveur démarre */ }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  throw new Error('le serveur ne répond pas (/api/health)');
+}
+
+class Session {
+  constructor() { this.cookie = ''; }
+  async request(method, url, body) {
+    const res = await fetch(`${BASE}${url}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(this.cookie ? { Cookie: this.cookie } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const setCookie = res.headers.get('set-cookie');
+    if (setCookie) this.cookie = setCookie.split(';')[0];
+    const json = await res.json().catch(() => null);
+    return { status: res.status, json };
+  }
+  get(url) { return this.request('GET', url); }
+  post(url, body) { return this.request('POST', url, body); }
+}
+
+let server = null;
+try {
+  /* 1. Démarrage à froid sur une base neuve */
+  server = startServer();
+  const health = await waitForHealth();
+  const boot = health.boot ?? {};
+  const counts = boot.counts ?? {};
+  if (counts.students === 0 && counts.classes === 0) ok('Démarrage à froid : base vide', `${counts.students} élève(s)`);
+  else ko('Démarrage à froid : base vide', `${counts.students} élève(s), ${counts.classes} classe(s)`);
+  if (String(boot.steps?.seed ?? '').includes('réparée')) ko('Aucun semis de démonstration', String(boot.steps.seed));
+  else ok('Aucun semis de démonstration', boot.steps?.seed ? String(boot.steps.seed) : 'non déclenché');
+
+  /* 2. Inscription d'un établissement réel */
+  const owner = new Session();
+  const signup = await owner.post('/api/platform/signup', {
+    schoolName: 'Institut de Vérification',
+    kind: 'universite',
+    country: 'Congo-Brazzaville',
+    countryCode: 'CG',
+    currency: 'XAF',
+    adminName: 'Direction Vérification',
+    email: EMAIL,
+    password: PASSWORD,
+    newsletter: false,
+  });
+  if (signup.status === 201) ok('Inscription', `201 · ${signup.json?.user?.tenant?.name ?? 'établissement créé'}`);
+  else ko('Inscription', `statut ${signup.status} ${signup.json?.error ?? ''}`);
+
+  const me = await owner.get('/api/auth/me');
+  if (me.status === 200 && me.json?.user?.email === EMAIL) ok('Session après inscription', 'GET /api/auth/me → 200');
+  else ko('Session après inscription', `statut ${me.status}`);
+
+  /* 3. Déconnexion puis reconnexion (le cas signalé) */
+  const logout = await owner.post('/api/auth/logout');
+  if (logout.status === 200) ok('Déconnexion explicite', '200');
+  else ko('Déconnexion explicite', `statut ${logout.status}`);
+
+  const afterLogout = await new Session().get('/api/auth/me');
+  if (afterLogout.status === 401 && /session/i.test(String(afterLogout.json?.error ?? ''))) {
+    ok('Sans cookie : 401 explicite', String(afterLogout.json.error).slice(0, 60));
+  } else {
+    ko('Sans cookie : 401 explicite', `statut ${afterLogout.status} · ${afterLogout.json?.error ?? ''}`);
+  }
+
+  const again = new Session();
+  const login = await again.post('/api/auth/login', { email: EMAIL, password: PASSWORD });
+  if (login.status === 200 && login.json?.user?.email === EMAIL) ok('Reconnexion', '200');
+  else ko('Reconnexion', `statut ${login.status} ${login.json?.error ?? ''}`);
+
+  /* 4. Redémarrage complet : le compte et la session doivent survivre */
+  await stopServer(server);
+  server = startServer();
+  await waitForHealth();
+
+  const afterRestart = await again.get('/api/auth/me');
+  if (afterRestart.status === 200) ok('Session conservée après redémarrage', 'GET /api/auth/me → 200');
+  else ko('Session conservée après redémarrage', `statut ${afterRestart.status}`);
+
+  const relogin = await new Session().post('/api/auth/login', { email: EMAIL, password: PASSWORD });
+  if (relogin.status === 200) ok('Compte retrouvé après redémarrage', 'connexion 200');
+  else ko('Compte retrouvé après redémarrage', `statut ${relogin.status} ${relogin.json?.error ?? ''}`);
+
+  const health2 = await fetch(`${BASE}/api/health`).then((r) => r.json()).catch(() => ({}));
+  if ((health2.boot?.counts?.students ?? 0) === 0) ok('Aucune donnée fictive après redémarrage');
+  else ko('Aucune donnée fictive après redémarrage', `${health2.boot?.counts?.students} élève(s)`);
+} catch (error) {
+  ko('Exécution', String(error?.message ?? error));
+} finally {
+  await stopServer(server);
+  fs.rmSync(DIR, { recursive: true, force: true });
+}
+
+const failures = results.filter((item) => !item.ok);
+for (const item of results) {
+  console.log(`${item.ok ? '\u001b[32m✓\u001b[0m' : '\u001b[31m✗\u001b[0m'} ${item.label}${item.detail ? ` \u001b[90m— ${item.detail}\u001b[0m` : ''}`);
+}
+console.log(`\n${results.length - failures.length}/${results.length} vérifications de production réussies`);
+process.exit(failures.length ? 1 : 0);
