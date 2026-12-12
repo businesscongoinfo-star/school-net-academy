@@ -207,4 +207,35 @@ router.post('/:id/password', asyncHandler(async (req, res) => {
   });
 }));
 
+/**
+ * Lien d'accès à usage unique (72 h).
+ *
+ * Rien ne se perd : la direction peut en générer un nouveau à tout moment, et
+ * le membre choisit lui-même son mot de passe depuis ce lien. C'est le canal
+ * recommandé quand l'e-mail ne part pas — le lien se transmet par WhatsApp.
+ */
+router.post('/:id/access-link', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden("Seule la direction peut générer un lien d'accès.");
+  const schoolId = schoolIdOf(req.user);
+  if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+  const member = get('SELECT * FROM users WHERE id = ? AND tenant_id = ?', req.params.id, schoolId);
+  if (!member) throw notFound('Membre introuvable dans votre établissement.');
+  if ((member.status ?? 'actif') !== 'actif') {
+    throw badRequest("Cet accès est suspendu : réactivez-le avant de transmettre un lien.");
+  }
+  const token = crypto.randomBytes(24).toString('hex');
+  const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
+  run(
+    `INSERT INTO access_links (token, user_id, tenant_id, created_by, kind, expires_at, used_at, created_at)
+     VALUES (?, ?, ?, ?, 'acces', ?, NULL, ?)`,
+    token, member.id, schoolId, req.user.id, expiresAt, now(),
+  );
+  const base = (process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/+$/, '');
+  res.status(201).json({
+    link: `${base}/invitation?token=${token}`,
+    expiresAt,
+    member: staffRow(member),
+  });
+}));
+
 export default router;

@@ -96,3 +96,19 @@ traite comme un confort, pas comme un prérequis.
 Vérifications : `GET /api/team` expose le canal, la création renvoie nom + lien
 de connexion + mot de passe provisoire, et `/api/auth/forgot` répond de façon
 neutre sans révéler l'existence d'un compte.
+
+### Lien d'accès : rien ne se perd
+
+Un mot de passe provisoire affiché une seule fois est une impasse dès que la
+fenêtre est fermée. Le lien d'accès supprime le problème :
+
+- `POST /api/team/:id/access-link` → lien personnel `/invitation?token=…`,
+  valable **72 h**, **usage unique**, générable autant de fois que nécessaire.
+- Le membre ouvre le lien et **choisit lui-même son mot de passe** : aucun
+  secret ne circule, rien à retenir pour la direction.
+- Transmission en un geste : bouton **Copier le message** et bouton **WhatsApp**
+  depuis l'écran Équipe.
+- Un compte suspendu ne peut pas recevoir de lien (400) ; l'usage du lien
+  referme la demande d'accès éventuelle et journalise l'événement.
+- Table `access_links` migrée automatiquement ; aucun ancien lien ne redevient
+  valide.

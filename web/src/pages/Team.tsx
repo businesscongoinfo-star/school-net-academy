@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   UserPlus, ShieldCheck, KeyRound, UserX, UserCheck, Copy, Check, Users, Search,
-  Mail, Crown, Info, RefreshCw, MessageCircle,
+  Mail, Crown, Info, RefreshCw, MessageCircle, Link2,
 } from 'lucide-react';
 import { get, patch, post, ApiError } from '../lib/api';
 import { relativeTime } from '../lib/format';
@@ -87,6 +87,7 @@ export function Team() {
   const [formError, setFormError] = useState<string | null>(null);
   const [credentials, setCredentials] = useState<Credentials | null>(null);
   const [copied, setCopied] = useState(false);
+  const [accessLink, setAccessLink] = useState<{ member: Member; link: string; expiresAt: string } | null>(null);
 
   const { data, isLoading, isError, error: queryError, refetch, isFetching } = useQuery({
     queryKey: ['team'],
@@ -162,6 +163,27 @@ export function Team() {
     ].join('\n');
   }
 
+  const createLink = useMutation({
+    mutationFn: (id: string) => post<{ member: Member; link: string; expiresAt: string }>(`/team/${id}/access-link`),
+    onSuccess: (result) => {
+      setAccessLink(result);
+      setCopied(false);
+      queryClient.invalidateQueries({ queryKey: ['team'] });
+    },
+    onError: (error: ApiError) => toast.error('Lien impossible', error.message),
+  });
+
+  async function copyLink() {
+    if (!accessLink) return;
+    try {
+      await navigator.clipboard.writeText(linkMessage(accessLink));
+      setCopied(true);
+      toast.success('Lien copié', 'Transmettez-le au membre : il choisira son mot de passe.');
+    } catch {
+      toast.error('Copie impossible', 'Sélectionnez le lien affiché à l’écran.');
+    }
+  }
+
   async function copyCredentials() {
     if (!credentials) return;
     try {
@@ -171,6 +193,19 @@ export function Team() {
     } catch {
       toast.error('Copie impossible', 'Notez les identifiants affichés à l’écran.');
     }
+  }
+
+  function linkMessage(payload: { member: Member; link: string; expiresAt: string }) {
+    const school = data?.school?.name ?? 'votre établissement';
+    const expiry = new Date(payload.expiresAt).toLocaleDateString('fr-FR');
+    return [
+      `Bonjour ${payload.member.name},`,
+      `voici votre lien d'accès à School Net Academy — ${school}.`,
+      '',
+      payload.link,
+      '',
+      `Ouvrez-le et choisissez votre mot de passe avant le ${expiry} (lien personnel, usage unique).`,
+    ].join('\n');
   }
 
   const mail = data?.mail ?? null;
@@ -292,6 +327,38 @@ export function Team() {
         </Card>
       )}
 
+      {accessLink && (
+        <Card className="card-pad" style={{ marginTop: 16 }}>
+          <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <span className="empty-icon" style={{ margin: 0 }}><Link2 size={18} /></span>
+            <div className="grow">
+              <strong>Lien d'accès pour {accessLink.member.name}</strong>
+              <p className="small muted" style={{ marginTop: 4 }}>
+                Le membre ouvre ce lien et choisit lui-même son mot de passe. Valable jusqu'au{' '}
+                {new Date(accessLink.expiresAt).toLocaleDateString('fr-FR')}, à usage unique — et
+                vous pouvez en générer un nouveau à tout moment.
+              </p>
+              <code className="tiny" style={{ display: 'block', marginTop: 8, wordBreak: 'break-all' }}>
+                {accessLink.link}
+              </code>
+            </div>
+            <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
+              <Button icon={copied ? Check : Copy} onClick={copyLink}>
+                {copied ? 'Copié' : 'Copier le message'}
+              </Button>
+              <Button
+                icon={MessageCircle}
+                variant="ghost"
+                onClick={() => window.open(whatsappLink(linkMessage(accessLink), accessLink.member.phone), '_blank', 'noopener')}
+              >
+                WhatsApp
+              </Button>
+              <Button variant="ghost" onClick={() => setAccessLink(null)}>Fermer</Button>
+            </div>
+          </div>
+        </Card>
+      )}
+
       <div className="grid grid-2" style={{ marginTop: 16, alignItems: 'start' }}>
         <Card>
           <div className="card-head">
@@ -395,6 +462,17 @@ export function Team() {
                             >
                               Mot de passe
                             </Button>
+                            {member.status === 'actif' && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                icon={Link2}
+                                onClick={() => createLink.mutate(member.id)}
+                                loading={createLink.isPending && createLink.variables === member.id}
+                              >
+                                Lien d'accès
+                              </Button>
+                            )}
                             {member.status === 'actif' ? (
                               <Button
                                 size="sm"
