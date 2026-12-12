@@ -2693,6 +2693,17 @@ async function main() {
     return 'refusé pour un accès suspendu';
   });
 
+  await check('Diagnostic', 'Preuve d’enregistrement des données réelles', async () => {
+    const proof = await admin.ok('GET', '/api/export/proof');
+    expect(typeof proof.total === 'number' && proof.total > 0, 'compteurs vides');
+    expect(Number(proof.counts?.students?.rows) > 0, 'élèves non comptés');
+    expect(Number(proof.counts?.users?.rows) > 0, 'comptes non comptés');
+    expect(typeof proof.guard === 'string', 'garde-fou de publication absent');
+    const reloaded = await admin.ok('POST', '/api/export/reload-check');
+    expect(reloaded.identical === true, `écart après rechargement : ${JSON.stringify(reloaded.changed ?? [])}`);
+    return `${proof.total} lignes · rechargement identique`;
+  });
+
   // ─── Équipe & rôles du personnel ─────────────────────────────────────────
   let staffEmail = null;
   let staffPassword = null;

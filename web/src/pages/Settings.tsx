@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import {
   UserRound, ShieldCheck, Info, Save, KeyRound, Mail, Phone, BadgeCheck, GraduationCap,
   School, ExternalLink, MapPin, Bell, Download, Award, Database, HardDriveDownload, Loader2,
+  CheckCircle2, RefreshCw,
 } from 'lucide-react';
 import { patch, post, put, get, ApiError } from '../lib/api';
 import type { User } from '../lib/types';
@@ -600,6 +601,31 @@ type SelfDiagnostic = {
   mail?: { configured: boolean; provider: string | null; from: string | null; canDeliver: boolean; advice: string };
 };
 
+type ProofCount = { label: string; rows: number | null };
+type DataProof = {
+  checkedAt: string;
+  mode: string;
+  savedAt: string | null;
+  pending: boolean;
+  lastError: string | null;
+  counts: Record<string, ProofCount>;
+  total: number;
+  published: boolean;
+  guard: string;
+};
+type ReloadCheck = {
+  checkedAt: string;
+  mode: string;
+  reloaded: boolean;
+  version: number | string | null;
+  savedAt: string | null;
+  identical: boolean;
+  changed: { key: string; label: string; before: number; after: number }[];
+  counts: Record<string, ProofCount>;
+  total: number;
+  message: string;
+};
+
 type DataStatus = {
   mode: string;
   savedAt: string | null;
@@ -614,6 +640,9 @@ function DataPanel() {
   const [busy, setBusy] = useState<string | null>(null);
   const [diagnostic, setDiagnostic] = useState<SelfDiagnostic | null>(null);
   const [diagnosticError, setDiagnosticError] = useState<string | null>(null);
+  const [proof, setProof] = useState<DataProof | null>(null);
+  const [reloadCheck, setReloadCheck] = useState<ReloadCheck | null>(null);
+  const [proofError, setProofError] = useState<string | null>(null);
 
   const status = useQuery({
     queryKey: ['data-status'],
@@ -648,6 +677,23 @@ function DataPanel() {
       setDiagnostic(await get<SelfDiagnostic>('/diagnostics/self'));
     } catch (error) {
       setDiagnosticError(error instanceof ApiError ? `${error.message} (code ${error.status})` : 'Diagnostic indisponible.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function runProof(mode: 'check' | 'reload') {
+    setBusy(mode === 'check' ? 'proof' : 'reload');
+    setProofError(null);
+    try {
+      if (mode === 'check') {
+        setProof(await get<DataProof>('/export/proof'));
+      } else {
+        setReloadCheck(await post<ReloadCheck>('/export/reload-check'));
+        setProof(null);
+      }
+    } catch (error) {
+      setProofError(error instanceof ApiError ? `${error.message} (code ${error.status})` : 'Vérification impossible.');
     } finally {
       setBusy(null);
     }
@@ -724,6 +770,69 @@ function DataPanel() {
           La sauvegarde contient uniquement les données de votre établissement : fiches, notes, paiements,
           présences, emploi du temps et bibliothèque.
         </p>
+
+        <div className="callout" style={{ borderColor: 'var(--primary, #0f766e)' }}>
+          <Database size={16} />
+          <div className="grow">
+            <strong>Mes données sont-elles vraiment enregistrées ?</strong>
+            <p className="small">
+              Contrôlez-le vous-même : l'application compare ce que vous voyez avec l'instantané
+              publié sur le serveur. Un enregistrement n'est confirmé qu'une fois publié.
+            </p>
+            <div className="row gap-8" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+              <Button variant="ghost" icon={ShieldCheck} loading={busy === 'proof'} onClick={() => runProof('check')}>
+                Vérifier l'enregistrement
+              </Button>
+              <Button variant="ghost" icon={RefreshCw} loading={busy === 'reload'} onClick={() => runProof('reload')}>
+                Recharger depuis le serveur et comparer
+              </Button>
+            </div>
+            {proofError && <p className="small" style={{ color: 'var(--danger)', marginTop: 8 }}>{proofError}</p>}
+            {proof && (
+              <div className="stack" style={{ marginTop: 12 }}>
+                <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
+                  <span className="pill-soft tiny">{proof.published ? 'Publié sur le serveur' : 'En attente de publication'}</span>
+                  <span className="pill-soft tiny">Stockage : {proof.mode}</span>
+                  {proof.savedAt && (
+                    <span className="pill-soft tiny">
+                      Dernière publication : {new Date(proof.savedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' })}
+                    </span>
+                  )}
+                  <span className="pill-soft tiny">Total de lignes : {proof.total}</span>
+                </div>
+                <div className="tiny muted">
+                  {Object.entries(proof.counts)
+                    .filter(([, value]) => value.rows !== null)
+                    .map(([key, value]) => `${value.label} : ${value.rows}`)
+                    .join(' · ')}
+                </div>
+                {proof.lastError && <p className="tiny" style={{ color: 'var(--warning, #b45309)' }}>{proof.lastError}</p>}
+              </div>
+            )}
+            {reloadCheck && (
+              <div className="stack" style={{ marginTop: 12 }}>
+                <div className="callout" style={{ borderColor: reloadCheck.identical ? 'var(--success, #15803d)' : 'var(--warning, #b45309)' }}>
+                  <CheckCircle2 size={16} />
+                  <div>
+                    <strong>{reloadCheck.identical ? 'Vérifié : tout est bien enregistré' : 'Écart corrigé'}</strong>
+                    <p className="small">{reloadCheck.message}</p>
+                    {reloadCheck.savedAt && (
+                      <p className="tiny muted">
+                        Instantané serveur du {new Date(reloadCheck.savedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' })}
+                        {' · '}{reloadCheck.total} lignes
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {reloadCheck.changed.length > 0 && (
+                  <p className="tiny muted">
+                    {reloadCheck.changed.map((row) => `${row.label} : ${row.before} → ${row.after}`).join(' · ')}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
 
         <div className="callout">
           <Info size={16} />

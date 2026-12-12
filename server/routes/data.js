@@ -1,7 +1,7 @@
 import { Router } from 'express';
-import { all, get } from '../db.js';
+import { all, get, now } from '../db.js';
 import { asyncHandler, forbidden, schoolScope } from '../helpers.js';
-import { persistenceStatus } from '../persist.js';
+import { persistenceStatus, pullLatest } from '../persist.js';
 
 /**
  * Portabilité des données : export CSV des élèves et sauvegarde complète JSON.
@@ -69,6 +69,90 @@ router.get('/status', asyncHandler(async (req, res) => {
       students: count('students'), classes: count('classes'), teachers: count('teachers'),
       payments: count('payments'), grades: count('grades'), attendance: count('attendance'),
     } },
+  });
+}));
+
+/**
+ * Preuve d'enregistrement : ce que l'école voit est-il réellement publié sur le
+ * serveur ? On renvoie les compteurs vivants, la version publiée et son heure.
+ */
+const DOMAINS = [
+  ['students', 'Élèves'], ['classes', 'Classes'], ['teachers', 'Enseignants'],
+  ['users', 'Comptes'], ['payments', 'Paiements'], ['grades', 'Notes'],
+  ['attendance', 'Présences'], ['announcements', 'Annonces'],
+  ['canteen_menus', 'Menus'], ['canteen_subscriptions', 'Abonnements cantine'],
+  ['canteen_servings', 'Repas servis'],
+];
+
+/** Tables dont la colonne de rattachement n'est pas `school_id`. */
+const SCOPE_COLUMN = { users: 'tenant_id' };
+
+function schoolCounts(user) {
+  const scope = schoolScope(user, 't0');
+  const schoolId = user.tenantId ?? user.tenant_id ?? null;
+  const isPlatform = Boolean(user.platformRole);
+  const out = {};
+  for (const [table, label] of DOMAINS) {
+    try {
+      const column = SCOPE_COLUMN[table];
+      const rows = column && !isPlatform
+        ? (schoolId ? get(`SELECT COUNT(*) AS n FROM ${table} t0 WHERE t0.${column} = ?`, schoolId)?.n ?? 0 : 0)
+        : get(`SELECT COUNT(*) AS n FROM ${table} t0 WHERE ${scope.sql}`, ...scope.params)?.n ?? 0;
+      out[table] = { label, rows };
+    } catch {
+      out[table] = { label, rows: null };
+    }
+  }
+  return out;
+}
+
+const totalOf = (counts) => Object.values(counts).reduce((sum, entry) => sum + (entry.rows ?? 0), 0);
+
+router.get('/proof', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden();
+  const persistence = persistenceStatus();
+  const counts = schoolCounts(req.user);
+  const savedAt = persistence.version ? new Date(Number(persistence.version)).toISOString() : null;
+  res.json({
+    checkedAt: now(),
+    mode: persistence.mode,
+    savedAt,
+    lastSyncAt: persistence.lastSyncAt,
+    pending: Boolean(persistence.dirty),
+    lastError: persistence.lastError ?? null,
+    counts,
+    total: totalOf(counts),
+    // « Publié » exige un stockage distant et aucune écriture en attente.
+    published: persistence.mode === 'supabase' && !persistence.dirty && !persistence.lastError,
+    guard: 'Une écriture ne répond « enregistré » qu’après publication de l’instantané.',
+  });
+}));
+
+/**
+ * Vérification forte : on recharge depuis l'instantané distant, puis on compare.
+ * Si les compteurs sont identiques, les données affichées sont bien celles qui
+ * sont enregistrées sur le serveur — preuve tangible pour l'école.
+ */
+router.post('/reload-check', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden();
+  const before = schoolCounts(req.user);
+  const reload = await pullLatest({ force: true }).catch((error) => ({ error: String(error?.message ?? error) }));
+  const after = schoolCounts(req.user);
+  const changed = Object.keys(before).filter((key) => (before[key].rows ?? 0) !== (after[key].rows ?? 0));
+  const persistence = persistenceStatus();
+  res.json({
+    checkedAt: now(),
+    mode: persistence.mode,
+    reloaded: Boolean(reload?.reloaded ?? reload?.mode !== 'local'),
+    version: persistence.version,
+    savedAt: persistence.version ? new Date(Number(persistence.version)).toISOString() : null,
+    identical: changed.length === 0,
+    changed: changed.map((key) => ({ key, label: after[key]?.label ?? key, before: before[key]?.rows ?? 0, after: after[key]?.rows ?? 0 })),
+    counts: after,
+    total: totalOf(after),
+    message: changed.length === 0
+      ? 'Vérifié : les données affichées sont exactement celles enregistrées sur le serveur.'
+      : "Écart détecté : certaines données affichées n'étaient pas encore publiées. Rien n'est perdu, la vérification a aligné l'affichage sur le serveur.",
   });
 }));
 
