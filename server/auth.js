@@ -44,8 +44,25 @@ function selectUser(userId) {
   );
 }
 
+/**
+ * Établissement du compte. Si le rattachement manque (`tenant_id` vide) alors
+ * que la personne est propriétaire d'une école, on le retrouve par `owner_id` :
+ * sans cela toutes ses données deviennent invisibles (écrans à zéro) alors
+ * qu'elles sont bien enregistrées.
+ */
+function schoolOf(row) {
+  if (row.tenant_id) return row.tenant_id;
+  try {
+    const owned = get('SELECT id FROM tenants WHERE owner_id = ? LIMIT 1', row.id);
+    return owned?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function toUser(row) {
   const staffRole = row.staff_role ?? null;
+  const schoolId = schoolOf(row);
   return {
     id: row.id,
     email: row.email,
@@ -55,8 +72,8 @@ function toUser(row) {
     title: row.title,
     avatarColor: row.avatar_color,
     platformRole: row.platform_role ?? null,
-    tenantId: row.tenant_id ?? null,
-    schoolId: row.tenant_id ?? null,
+    tenantId: schoolId,
+    schoolId,
     // Fiche de poste du personnel : libellé lisible et domaines autorisés.
     staffRole,
     staffRoleLabel: staffRoleLabel(staffRole),

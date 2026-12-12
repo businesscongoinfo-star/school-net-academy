@@ -239,6 +239,22 @@ export function Dashboard() {
         </div>
       </section>
 
+      {!isLoading && !isParent && data && !data.school && (
+        <Card className="card-pad" style={{ marginBottom: 16, borderColor: 'var(--warning, #f59e0b)' }}>
+          <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <span className="empty-icon" style={{ margin: 0 }}><AlertTriangle size={18} /></span>
+            <div className="grow">
+              <strong>Votre compte n'est rattaché à aucun établissement</strong>
+              <p className="small" style={{ marginTop: 4 }}>
+                Vos données saisies sont bien enregistrées : elles sont seulement invisibles tant que le
+                rattachement manque. Le rattachement est réparé automatiquement au prochain démarrage du
+                serveur ; en attendant, écrivez au support depuis Paramètres.
+              </p>
+            </div>
+          </div>
+        </Card>
+      )}
+
       {showSetup && (
         <section className="dash-setup">
           <div className="dash-setup-head">

@@ -2704,6 +2704,18 @@ async function main() {
     return `${proof.total} lignes · rechargement identique`;
   });
 
+  await check('Diagnostic', 'Aucune donnée enregistrée hors de son école', async () => {
+    const health = await (await fetch(`${BASE}/api/health`)).json();
+    expect(health.scope && typeof health.scope.schools === 'number', 'scope absent de /api/health');
+    expect(health.scope.accountsWithoutSchool === 0, `${health.scope.accountsWithoutSchool} compte(s) sans école`);
+    const orphaned = Object.entries(health.scope.rowsWithoutSchool ?? {})
+      .filter(([, count]) => Number(count) > 0);
+    expect(orphaned.length === 0, `lignes sans école : ${JSON.stringify(health.scope.rowsWithoutSchool)}`);
+    const dashboard = await admin.ok('GET', '/api/dashboard');
+    expect(Boolean(dashboard.school?.id), 'tableau de bord sans établissement');
+    return `${health.scope.schools} école(s) · 0 ligne orpheline`;
+  });
+
   // ─── Équipe & rôles du personnel ─────────────────────────────────────────
   let staffEmail = null;
   let staffPassword = null;
