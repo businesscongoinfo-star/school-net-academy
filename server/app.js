@@ -55,6 +55,7 @@ import aiRoutes from './routes/ai.js';
 import { publicRouter as contentRoutes, adminRouter as contentAdminRoutes } from './routes/content.js';
 import publicDirectoryRoutes from './routes/public.js';
 import schoolProfileRoutes from './routes/school.js';
+import schoolsRoutes from './routes/schools.js';
 import verifyRoutes from './routes/verify.js';
 import { tenantOf, accessState, ensureSuperAdmins, pruneDemoStaff } from './platform.js';
 
@@ -663,6 +664,8 @@ app.use('/api/platform', (req, res, next) => {
 app.use('/api/public', publicDirectoryRoutes);
 // Fiche de l'établissement côté direction (annuaire public, coordonnées)
 app.use('/api/school', requireAuth, schoolGate, tenantGate, schoolProfileRoutes);
+// Plusieurs établissements sur un même compte : gérer, ajouter, changer d'établissement.
+app.use('/api/schools', requireAuth, schoolGate, schoolsRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/newsletter', newsletterRoutes);
 app.use('/api/verify', verifyRoutes);

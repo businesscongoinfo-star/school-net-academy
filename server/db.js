@@ -961,6 +961,9 @@ export function migrate() {
   ensureColumn('users', 'staff_role', 'TEXT');
   ensureColumn('users', 'status', "TEXT NOT NULL DEFAULT 'actif'");
   ensureColumn('users', 'created_by', 'TEXT');
+  // Établissement d'origine du compte : il reste connu même quand la direction
+  // ouvre un autre de ses établissements (`tenant_id` suit alors le point de vue).
+  ensureColumn('users', 'home_tenant_id', 'TEXT');
   // Colonnes ajoutées pour le volet universitaire (bases créées avant cette version)
   ensureColumn('students', 'student_type', "TEXT NOT NULL DEFAULT 'eleve'");
   ensureColumn('students', 'program_id', 'TEXT');
@@ -1255,6 +1258,10 @@ export function repairSchoolLinks() {
     const orphansOf = (table) => get(
       `SELECT COUNT(*) AS n FROM ${table} WHERE school_id IS NULL OR school_id = ''`,
     )?.n ?? 0;
+
+    run(`UPDATE users SET home_tenant_id = tenant_id
+          WHERE (home_tenant_id IS NULL OR home_tenant_id = '')
+            AND tenant_id IS NOT NULL AND tenant_id <> ''`);
 
     const tenants = all('SELECT id FROM tenants');
     if (tenants.length === 1) {

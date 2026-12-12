@@ -888,6 +888,8 @@ export interface AuditEntry {
   userId: string | null;
   userRole: string | null;
   schoolId: string | null;
+  /** Établissement d'origine du compte (retour après bascule). */
+  homeTenantId?: string | null;
   tenantId: string | null;
   before: unknown;
   after: unknown;
