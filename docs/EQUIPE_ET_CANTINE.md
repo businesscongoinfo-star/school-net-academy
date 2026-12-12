@@ -112,3 +112,19 @@ fenêtre est fermée. Le lien d'accès supprime le problème :
   referme la demande d'accès éventuelle et journalise l'événement.
 - Table `access_links` migrée automatiquement ; aucun ancien lien ne redevient
   valide.
+
+## 5. Prouver que les données réelles sont enregistrées
+
+L'école ne doit pas avoir à croire l'application sur parole.
+
+- `GET /api/export/proof` : compteurs réels de l'établissement (élèves, classes,
+  enseignants, comptes, paiements, notes, présences, annonces, cantine), version
+  publiée et heure de publication, écritures en attente, dernier incident.
+- `POST /api/export/reload-check` : **recharge l'instantané distant** puis
+  compare les compteurs avant/après. Réponse `identical: true` = ce qui est
+  affiché est exactement ce qui est enregistré sur le serveur.
+- Écran **Paramètres → Données & sauvegardes** : bloc « Mes données sont-elles
+  vraiment enregistrées ? » avec les deux boutons et le verdict lisible.
+- Rappel du garde-fou : une écriture ne répond « enregistré » qu'**après**
+  publication de l'instantané ; sinon l'API renvoie `503
+  PERSISTANCE_NON_CONFIRMEE` et rien n'est présenté comme sauvegardé.
