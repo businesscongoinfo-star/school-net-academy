@@ -2716,6 +2716,67 @@ async function main() {
     return `${health.scope.schools} école(s) · 0 ligne orpheline`;
   });
 
+  await check('Établissements', 'Ajouter un établissement sans rien perdre', async () => {
+    const before = await admin.ok('GET', '/api/schools/mine');
+    expect(before.items.length >= 1, 'aucun établissement rattaché au compte de direction');
+    const activeBefore = before.items.find((item) => item.active);
+    expect(activeBefore, 'aucun établissement courant');
+    expect(Number.isFinite(activeBefore.counts.students), 'compteurs absents');
+    // Photographie de référence : effectifs et personnel de l'établissement courant.
+    const dashBefore = await admin.ok('GET', '/api/dashboard');
+
+    let created = null;
+    try {
+      const res = await admin.ok('POST', '/api/schools', {
+        name: `Établissement de contrôle ${Date.now()}`,
+        kind: 'ecole', country: 'Congo', countryCode: 'CG', currency: 'XAF', city: 'Brazzaville',
+      }, 201);
+      created = res.school;
+      expect(created?.id, 'établissement non créé');
+      expect(created.active === false, 'le nouvel établissement ne doit pas devenir courant');
+
+      const after = await admin.ok('GET', '/api/schools/mine');
+      expect(after.items.length === before.items.length + 1, 'le nouvel établissement n’apparaît pas');
+      expect(after.active === activeBefore.id, 'l’établissement courant a changé sans action');
+
+      // Bascule : on ne voit que le nouvel espace, puis on revient et tout est là.
+      const switched = await admin.ok('POST', `/api/schools/${created.id}/activate`);
+      expect(switched.user?.tenantId === created.id, 'bascule non prise en compte');
+      const empty = await admin.ok('GET', '/api/dashboard');
+      expect(empty.school?.id === created.id, 'tableau de bord sur le mauvais établissement');
+      expect(empty.kpis.students === 0 && empty.kpis.teachers === 0, 'le nouvel espace devrait être vide');
+    } finally {
+      // Retour garanti sur l'établissement d'origine, même si un contrôle échoue.
+      await admin.ok('POST', `/api/schools/${activeBefore.id}/activate`);
+    }
+
+    const back = await admin.ok('GET', '/api/dashboard');
+    expect(back.school?.id === activeBefore.id, 'retour impossible sur l’établissement d’origine');
+    expect(back.kpis.students === dashBefore.kpis.students, 'effectif modifié après la bascule');
+    expect(back.kpis.teachers === dashBefore.kpis.teachers, 'enseignants modifiés après la bascule');
+
+    // Retrait réservé aux établissements vides.
+    if (created) await admin.ok('DELETE', `/api/schools/${created.id}`);
+    const final = await admin.ok('GET', '/api/schools/mine');
+    expect(final.items.length === before.items.length, 'établissement de contrôle non retiré');
+    return `${before.items.length} établissement(s), bascule aller-retour sans perte`;
+  });
+
+  await check('Établissements', 'Un établissement rempli ou courant ne peut pas être retiré', async () => {
+    const mine = await admin.ok('GET', '/api/schools/mine');
+    const active = mine.items.find((item) => item.active);
+    expect(active, 'aucun établissement courant');
+    const res = await admin.del(`/api/schools/${active.id}`);
+    expect([400, 403].includes(res.status), `retrait accepté (${res.status})`);
+    const still = await admin.ok('GET', '/api/schools/mine');
+    expect(still.items.some((item) => item.id === active.id), 'établissement courant supprimé');
+    const forbidden = await teacher.post('/api/schools', {
+      name: 'Établissement interdit', kind: 'ecole', country: 'Congo', countryCode: 'CG', currency: 'XAF',
+    });
+    expect(forbidden.status === 403, `un enseignant peut créer un établissement (${forbidden.status})`);
+    return 'retrait du courant refusé, création réservée à la direction';
+  });
+
   // ─── Équipe & rôles du personnel ─────────────────────────────────────────
   let staffEmail = null;
   let staffPassword = null;

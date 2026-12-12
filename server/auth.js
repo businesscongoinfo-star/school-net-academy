@@ -38,7 +38,7 @@ function verifyToken(token) {
 function selectUser(userId) {
   return get(
     `SELECT id, email, name, role, phone, title, avatar_color, platform_role, tenant_id,
-            staff_role, status
+            home_tenant_id, staff_role, status
        FROM users WHERE id = ?`,
     userId,
   );
@@ -60,7 +60,7 @@ function schoolOf(row) {
   }
 }
 
-function toUser(row) {
+export function toUser(row) {
   const staffRole = row.staff_role ?? null;
   const schoolId = schoolOf(row);
   return {
@@ -74,6 +74,9 @@ function toUser(row) {
     platformRole: row.platform_role ?? null,
     tenantId: schoolId,
     schoolId,
+    // Établissement d'origine : permet de revenir à son école après avoir
+    // ouvert un autre établissement du même compte.
+    homeTenantId: row.home_tenant_id || schoolId,
     // Fiche de poste du personnel : libellé lisible et domaines autorisés.
     staffRole,
     staffRoleLabel: staffRoleLabel(staffRole),
@@ -178,7 +181,7 @@ export function userFromRequest(req) {
 
   const row = get(
     `SELECT u.id, u.email, u.name, u.role, u.phone, u.title, u.avatar_color,
-            u.platform_role, u.tenant_id, u.staff_role, u.status, s.expires_at
+            u.platform_role, u.tenant_id, u.home_tenant_id, u.staff_role, u.status, s.expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = ?`,
     token,

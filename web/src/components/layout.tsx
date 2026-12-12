@@ -67,6 +67,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
     items: [
       { to: '/app/inscriptions', label: 'Inscriptions', icon: ClipboardList, roles: ['admin'] },
       { to: '/app/equipe', label: 'Équipe & accès', icon: Users, roles: ['admin'] },
+      { to: '/app/etablissements', label: 'Établissements', icon: Building2, roles: ['admin'] },
       { to: '/app/cantine', label: 'Cantine', icon: UtensilsCrossed, roles: ['admin', 'staff'], module: 'canteen' },
       { to: '/app/paiements', label: 'Paiements', icon: Wallet, roles: ['admin', 'parent'] },
       { to: '/app/paiements-avances', label: 'Paiements avancés', icon: ReceiptText, roles: ['admin'] },

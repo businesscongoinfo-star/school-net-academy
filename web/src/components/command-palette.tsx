@@ -1,10 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  ArrowRight, CornerDownLeft, CreditCard, GraduationCap, Layers, LayoutDashboard, Loader2,
-  LifeBuoy, Megaphone, ReceiptText, Search, School, Users, Wallet, X,
-  UtensilsCrossed,
-} from 'lucide-react';
+import { ArrowRight, CornerDownLeft, CreditCard, GraduationCap, Layers, LayoutDashboard, Loader2, LifeBuoy, Megaphone, ReceiptText, Search, School, Users, Wallet, X, UtensilsCrossed, Building2 } from 'lucide-react';
 import { get } from '../lib/api';
 import type { SearchItem, SearchResult } from '../lib/types';
 import { useAuth } from '../lib/auth';
@@ -41,6 +37,7 @@ const PAGES: { title: string; subtitle: string; href: string; icon: typeof Users
   { title: 'Bibliothèque', subtitle: 'Ouvrages et emprunts', href: '/app/bibliotheque', icon: Layers, roles: ['admin'] },
   { title: 'Annonces', subtitle: 'Communication', href: '/app/annonces', icon: Megaphone, roles: ['admin', 'teacher', 'parent'] },
   { title: 'Équipe & accès', subtitle: 'Créer les accès, attribuer les rôles', href: '/app/equipe', icon: Users, roles: ['admin'] },
+  { title: 'Établissements', subtitle: 'Ajouter un établissement, changer de point de vue', href: '/app/etablissements', icon: Building2, roles: ['admin'] },
   { title: 'Cantine', subtitle: 'Menus, abonnements et repas servis', href: '/app/cantine', icon: UtensilsCrossed, roles: ['admin', 'staff'], module: 'canteen' },
   { title: 'Assistance', subtitle: 'Ouvrir une demande, suivre les réponses', href: '/app/assistance', icon: LifeBuoy, roles: ['admin'] },
   { title: 'Paramètres', subtitle: 'Établissement et préférences', href: '/app/parametres', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent'] },
