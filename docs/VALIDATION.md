@@ -1,4 +1,4 @@
-# Validation — 11 décembre 2026
+# Validation — 12 décembre 2026
 
 État vérifié de la plateforme après les corrections d'inscription, de session et
 de persistance. Deux niveaux : l'audit fonctionnel complet, et un parcours
@@ -6,11 +6,11 @@ de persistance. Deux niveaux : l'audit fonctionnel complet, et un parcours
 
 ```
 npm run check
-→ typecheck + build + smoke + audit          246/246 vérifications réussies
+→ typecheck + build + smoke + audit          254/254 vérifications réussies
 → scripts/check-production.mjs                10/10 vérifications de production
 ```
 
-## 1. Audit fonctionnel — 246/246
+## 1. Audit fonctionnel — 254/254
 
 Couvre l'authentification, les référentiels, élèves, classes, enseignants,
 admissions, paiements et finance, notes et bulletins (dont le modèle par pays),
@@ -99,3 +99,38 @@ l'application : deux simultanées, une après redémarrage complet. Résultat :
 Cause corrigée : la base était ouverte avant la fin de la restauration (le
 processus lisait un fichier vide, puis publiait cet état vide). Voir
 [`PERSISTANCE_ET_INSCRIPTION.md`](PERSISTANCE_ET_INSCRIPTION.md).
+
+## 5. Dernier passage — 12 décembre 2026 (UTC)
+
+```
+npm run check
+→ typecheck + build + smoke + audit          254/254 vérifications réussies
+→ scripts/check-production.mjs                10/10 vérifications de production
+→ durabilité inter-instances                 OK
+```
+
+Contrôles ajoutés depuis le passage précédent :
+
+| Domaine | Vérification |
+|---|---|
+| Équipe & accès | `/api/team` expose le canal e-mail et le lien de connexion |
+| Équipe & accès | création d'un membre → nom + lien + mot de passe provisoire |
+| Équipe & accès | lien d'accès à usage unique → mot de passe choisi → connexion réelle |
+| Équipe & accès | lien non réutilisable ; refusé pour un compte suspendu |
+| Diagnostic | `/api/diagnostics/self` : rôle, école, colonnes, tables cantine, modules, e-mail |
+| Diagnostic | activation du module cantine par la direction ; refus (403) pour un enseignant |
+| Données | `/api/export/proof` : compteurs réels > 0 et garde-fou de publication |
+| Données | `/api/export/reload-check` : rechargement depuis l'instantané → `identical: true` |
+| Sécurité | `/api/auth/forgot` : réponse neutre, aucune fuite de l'existence du compte |
+
+### État de mise en production (au 12 décembre 2026, 00:26 UTC)
+
+- Production : `https://school-net-academy.vercel.app`, build **`1b12380`**.
+- `main` : **`4de86dd`** (PR #45), soit trois correctifs de plus **prêts mais non
+  déployés** (#43 transmission des accès, #44 lien d'accès, #45 preuve
+  d'enregistrement).
+- Cause : quota Vercel du plan gratuit (100 déploiements / 24 h) épuisé —
+  `create_deployment` répond `402 api-deployments-free-per-day`. Le déploiement
+  partira dès qu'un créneau se libère, sans autre action.
+- Données vérifiées intactes : élèves 1, classes 1, enseignants 4, comptes 3,
+  instantané publié à 00:23, `flush: saved`.
