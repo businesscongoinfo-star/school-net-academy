@@ -238,12 +238,12 @@ const routes = {
 // Éléments fonctionnels qui doivent apparaître sur chaque page.
 const EXPECTATIONS = {
   Dashboard: ['Tableau de bord'],
-  Reports: ['Rapports', 'Recouvrement'],
+  Reports: ['Rapports', 'Recouvrement', 'Imprimer / PDF'],
   Students: ['Élèves', 'Exporter', 'Nouvel élève'],
   Classes: ['Classes'],
   Teachers: ['Enseignants', 'Exporter'],
   Admissions: ['Inscriptions'],
-  Payments: ['Paiements', 'Exporter'],
+  Payments: ['Paiements', 'Exporter', 'Imprimer / PDF'],
   Finance: ['Paiements avancés', 'Plans de frais'],
   Courses: ['Cours'],
   Announcements: ['Annonces'],
@@ -256,7 +256,7 @@ const EXPECTATIONS = {
   Units: ['Unités'],
   Timetable: ['Emploi du temps'],
   Library: ['Bibliothèque', 'Exporter'],
-  Cards: ['Cartes scolaires', 'Pointer par carte'],
+  Cards: ['Cartes scolaires', 'Pointer par carte', 'Planche'],
   Attendance: ['Présences', 'Exporter'],
   Login: ['Se connecter'],
   Landing: ['School Net', 'Tarifs', 'Newsletter'],

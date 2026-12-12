@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Plus, Pencil, Trash2, Wallet, Clock, AlertCircle, CheckCircle2, SearchX, AlertTriangle,
-  Banknote, Receipt, ArrowUpRight, TrendingUp, Download,
+  Plus, Pencil, Trash2, Wallet, Clock, AlertCircle, CheckCircle2, SearchX, AlertTriangle, Banknote, Receipt, ArrowUpRight, TrendingUp, Download, Printer,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
+import { useDebounced } from '../lib/use-debounced';
 import type { Meta, Payment } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { PAYMENT_STATUS, labelOf, toneOf } from '../lib/labels';
@@ -33,6 +33,7 @@ export function Payments() {
   const isAdmin = user?.role === 'admin';
 
   const [search, setSearch] = useState('');
+  const searchTerm = useDebounced(search.trim());
   const [statusFilter, setStatusFilter] = useState('');
   const [methodFilter, setMethodFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
@@ -54,9 +55,9 @@ export function Payments() {
   }
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['payments', { search, statusFilter, methodFilter, typeFilter }],
+    queryKey: ['payments', { search: searchTerm, statusFilter, methodFilter, typeFilter }],
     queryFn: () => get<{ items: Payment[]; stats: Record<string, number> }>(
-      `/payments${qs({ search, status: statusFilter, method: methodFilter, type: typeFilter })}`,
+      `/payments${qs({ search: searchTerm, status: statusFilter, method: methodFilter, type: typeFilter })}`,
     ),
   });
 
@@ -194,10 +195,13 @@ export function Payments() {
         title={isAdmin ? 'Paiements' : 'Mes paiements'}
         subtitle={isAdmin ? 'Encaissements, échéances et relances de scolarité.' : 'Historique des frais de scolarité de vos enfants.'}
         actions={(
-          <>
+          <div className="row gap-8 wrap no-print">
+            <Button icon={Printer} onClick={() => window.print()} title="Imprimer la liste ou l'enregistrer en PDF">
+              Imprimer / PDF
+            </Button>
             <Button icon={Download} onClick={exportCsv} disabled={!items.length}>Exporter</Button>
             {isAdmin && <Button variant="primary" icon={Plus} onClick={() => openCreate()}>Enregistrer un paiement</Button>}
-          </>
+          </div>
         )}
       />
 
@@ -209,7 +213,7 @@ export function Payments() {
       </div>
 
       <Card className="mt-16">
-        <div className="table-toolbar">
+        <div className="table-toolbar no-print">
           <SearchInput value={search} onChange={setSearch} placeholder="Élève ou référence…" />
           <div className="filter-bar" style={{ marginLeft: 'auto' }}>
             <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Statut">
