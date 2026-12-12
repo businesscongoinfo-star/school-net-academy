@@ -1203,6 +1203,80 @@ export function backfillSchools() {
     }
     db.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_school ON ${table}(school_id);`);
   }
+  // Dernière étape : les données enregistrées doivent toutes être visibles par
+  // l'école qui les a saisies (sinon un écran semble vide alors que la base
+  // contient les lignes).
+  repairSchoolLinks();
+}
+
+/**
+ * Rattrapage des liens « école ↔ données ».
+ *
+ * Un écran vide alors que la base contient des lignes vient presque toujours de
+ * là : une ligne enregistrée sans `school_id` (compte dont le rattachement a été
+ * perdu, import, ancienne version) reste invisible pour toutes les requêtes
+ * cloisonnées par école. On répare, sans jamais supprimer ni déplacer une ligne
+ * déjà rattachée :
+ *
+ *   1. un compte propriétaire d'un établissement y est rattaché ;
+ *   2. une ligne qui porte un `tenant_id` mais pas de `school_id` reprend ce
+ *      rattachement ;
+ *   3. s'il n'existe qu'un seul établissement, les lignes orphelines lui
+ *      reviennent (aucune ambiguïté possible). Avec plusieurs écoles, on ne
+ *      devine pas : les orphelines sont seulement signalées.
+ */
+export function repairSchoolLinks() {
+  const report = { ownersLinked: 0, rowsLinked: 0, singleSchool: null, orphans: {} };
+  try {
+    const owners = all(
+      `SELECT u.id AS user_id, t.id AS tenant_id
+         FROM users u JOIN tenants t ON t.owner_id = u.id
+        WHERE u.tenant_id IS NULL OR u.tenant_id = ''`,
+    );
+    for (const row of owners) {
+      run('UPDATE users SET tenant_id = ? WHERE id = ?', row.tenant_id, row.user_id);
+      report.ownersLinked += 1;
+    }
+
+    const tenantColumn = (table) => db.prepare(`PRAGMA table_info(${table})`).all()
+      .some((column) => column.name === 'tenant_id');
+    for (const table of SCHOOL_TABLES) {
+      if (!tenantColumn(table)) continue;
+      const count = get(
+        `SELECT COUNT(*) AS n FROM ${table}
+          WHERE (school_id IS NULL OR school_id = '') AND tenant_id IS NOT NULL AND tenant_id <> ''`,
+      )?.n ?? 0;
+      if (!count) continue;
+      run(`UPDATE ${table} SET school_id = tenant_id
+            WHERE (school_id IS NULL OR school_id = '') AND tenant_id IS NOT NULL AND tenant_id <> ''`);
+      report.rowsLinked += count;
+    }
+
+    const orphansOf = (table) => get(
+      `SELECT COUNT(*) AS n FROM ${table} WHERE school_id IS NULL OR school_id = ''`,
+    )?.n ?? 0;
+
+    const tenants = all('SELECT id FROM tenants');
+    if (tenants.length === 1) {
+      const only = tenants[0].id;
+      for (const table of SCHOOL_TABLES) {
+        const count = orphansOf(table);
+        if (!count) continue;
+        run(`UPDATE ${table} SET school_id = ? WHERE school_id IS NULL OR school_id = ''`, only);
+        report.orphans[table] = count;
+        report.rowsLinked += count;
+      }
+      report.singleSchool = only;
+    } else {
+      for (const table of SCHOOL_TABLES) {
+        const count = orphansOf(table);
+        if (count) report.orphans[table] = count;
+      }
+    }
+  } catch (error) {
+    report.error = String(error?.message ?? error);
+  }
+  return report;
 }
 
 export function isEmpty() {

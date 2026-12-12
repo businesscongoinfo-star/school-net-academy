@@ -239,6 +239,10 @@ router.get('/', asyncHandler(async (req, res) => {
 
   res.json({
     role: user.role,
+    // Établissement du compte : si le rattachement manquait, tous les compteurs
+    // seraient à zéro. L'écran peut ainsi l'expliquer au lieu de laisser croire
+    // à une perte de données.
+    school: user.tenantId ? get('SELECT id, name FROM tenants WHERE id = ?', user.tenantId) ?? null : null,
     term,
     kpis: {
       students: students.actifs ?? 0,

@@ -407,6 +407,29 @@ app.get('/api/health', async (req, res) => {
         return { error: String(error?.message ?? error) };
       }
     })(),
+    // Cloisonnement : combien d'écoles, combien de lignes sans école. Une ligne
+    // orpheline est invisible dans les écrans (tableau de bord à zéro) : ce
+    // compteur public, sans donnée personnelle, rend le cas détectable.
+    scope: (() => {
+      try {
+        const tenants = rawDb.prepare('SELECT id FROM tenants').all();
+        const missing = {};
+        for (const table of ['students', 'classes', 'teachers', 'payments', 'grades', 'attendance']) {
+          missing[table] = rawDb.prepare(
+            `SELECT COUNT(*) AS n FROM ${table} WHERE school_id IS NULL OR school_id = ''`,
+          ).get()?.n ?? 0;
+        }
+        return {
+          schools: tenants.length,
+          accountsWithoutSchool: rawDb.prepare(
+            "SELECT COUNT(*) AS n FROM users WHERE (tenant_id IS NULL OR tenant_id = '') AND platform_role IS NULL",
+          ).get()?.n ?? 0,
+          rowsWithoutSchool: missing,
+        };
+      } catch (error) {
+        return { error: String(error?.message ?? error) };
+      }
+    })(),
     email: mail.configured ? mail.provider : 'non configuré',
     // Diagnostic d'envoi : un `curl /api/health` suffit à comprendre pourquoi
     // un e-mail n'arrive pas (domaine inexistant, fournisseur qui refuse…).

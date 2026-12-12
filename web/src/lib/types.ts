@@ -295,6 +295,8 @@ export interface ListResponse<T> {
 
 export interface DashboardData {
   role: Role;
+  /** Établissement du compte — `null` si le rattachement manque. */
+  school: { id: string; name: string } | null;
   term: string;
   kpis: {
     students: number; newStudents: number; teachers: number; classes: number; courses: number;
