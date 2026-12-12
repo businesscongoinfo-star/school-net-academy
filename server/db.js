@@ -140,6 +140,22 @@ CREATE TABLE IF NOT EXISTS password_resets (
   created_at TEXT NOT NULL
 );
 
+-- Liens d'accès à usage unique : la direction en génère un quand elle veut et
+-- le transmet (WhatsApp, SMS, e-mail). Le membre choisit lui-même son mot de
+-- passe ; aucun secret ne circule en clair et rien ne peut « se perdre ».
+CREATE TABLE IF NOT EXISTS access_links (
+  token TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  tenant_id TEXT,
+  created_by TEXT,
+  kind TEXT DEFAULT 'acces',
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_access_links_user ON access_links(user_id, created_at);
+
 CREATE TABLE IF NOT EXISTS impersonation_tokens (
   token TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,

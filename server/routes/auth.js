@@ -10,7 +10,7 @@ import {
   generateSecret, verifyTotp, otpauthUri, generateRecoveryCodes, hashRecoveryCode, consumeRecoveryCode,
 } from '../totp.js';
 import { recordAudit } from '../audit.js';
-import { parseBody, asyncHandler, HttpError, badRequest } from '../helpers.js';
+import { parseBody, asyncHandler, HttpError, badRequest, forbidden } from '../helpers.js';
 import { tenantPublic, accessState, tenantOf } from '../platform.js';
 import {
   supabaseAuthEnabled, requestPasswordRecovery, userFromAccessToken, setPasswordWithAccessToken,
@@ -275,6 +275,65 @@ router.post('/reset', asyncHandler(async (req, res) => {
  * serveur vérifie l'identité auprès de Supabase puis met à jour le mot de passe
  * applicatif ET celui de Supabase Auth.
  */
+/**
+ * Lien d'accès généré par la direction (« inviter ce membre »).
+ *
+ *   GET  /api/auth/invitation?token=…  → qui est concerné (écran de bienvenue)
+ *   POST /api/auth/invitation          → le membre choisit son mot de passe
+ *
+ * Aucun mot de passe ne circule : la direction peut régénérer un lien à tout
+ * moment, et le lien est à usage unique (72 h par défaut).
+ */
+router.get('/invitation', asyncHandler(async (req, res) => {
+  const token = String(req.query.token ?? '').trim();
+  const row = token ? get('SELECT * FROM access_links WHERE token = ?', token) : null;
+  if (!row || row.used_at || new Date(row.expires_at).getTime() < Date.now()) {
+    res.json({ valid: false, message: "Ce lien d'accès est invalide ou expiré. Demandez-en un nouveau à la direction." });
+    return;
+  }
+  const user = get('SELECT id, email, name, tenant_id FROM users WHERE id = ?', row.user_id);
+  if (!user) {
+    res.json({ valid: false, message: "Ce lien d'accès n'est plus valable. Demandez-en un nouveau à la direction." });
+    return;
+  }
+  const tenant = user.tenant_id ? get('SELECT name FROM tenants WHERE id = ?', user.tenant_id) : null;
+  res.json({
+    valid: true,
+    email: user.email,
+    name: user.name,
+    school: tenant?.name ?? null,
+    expiresAt: row.expires_at,
+  });
+}));
+
+router.post('/invitation', asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    token: z.string().min(10, 'Lien invalide.'),
+    password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères.').max(120),
+  }), req.body);
+  const row = get('SELECT * FROM access_links WHERE token = ?', data.token);
+  if (!row || row.used_at || new Date(row.expires_at).getTime() < Date.now()) {
+    throw badRequest("Ce lien d'accès est invalide ou expiré. Demandez-en un nouveau à la direction.");
+  }
+  const user = get('SELECT * FROM users WHERE id = ?', row.user_id);
+  if (!user) throw badRequest("Ce lien d'accès n'est plus valable.");
+  if ((user.status ?? 'actif') !== 'actif') {
+    throw forbidden("Cet accès est suspendu. Contactez la direction de votre établissement.");
+  }
+  const { hashPassword } = await import('../auth.js');
+  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(data.password), now(), user.id);
+  run('UPDATE access_links SET used_at = ? WHERE token = ?', now(), data.token);
+  run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = 'lien-acces', updated_at = ? WHERE user_id = ? AND status = 'ouverte'",
+    now(), now(), user.id);
+  if (supabaseAuthEnabled) {
+    void syncAuthUser({ email: user.email, password: data.password, name: user.name }).catch(() => null);
+  }
+  await logEvent('access_link_used', { email: user.email, school: user.tenant_id ?? null });
+  // Le mot de passe doit survivre à l'instance : on publie avant de répondre.
+  await persistNow();
+  res.json({ ok: true, email: user.email, message: 'Mot de passe créé. Vous pouvez vous connecter.' });
+}));
+
 router.post('/reset-supabase', asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     accessToken: z.string().min(20, 'Jeton invalide.'),

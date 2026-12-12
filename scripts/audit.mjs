@@ -2653,6 +2653,46 @@ async function main() {
     return 'réponse neutre, aucune fuite';
   });
 
+  await check('Diagnostic', 'Lien d’accès : le membre choisit son mot de passe', async () => {
+    const email = `audit.lien.${Date.now()}@ecole.cg`;
+    const created = await admin.ok('POST', '/api/team', {
+      name: 'Audit Lien', email, staffRole: 'comptable',
+    }, 201);
+    const link = await admin.ok('POST', `/api/team/${created.member.id}/access-link`, undefined, 201);
+    expect(String(link.link).includes('/invitation?token='), `lien inattendu : ${link.link}`);
+    const token = String(link.link).split('token=')[1];
+
+    const info = await (await fetch(`${BASE}/api/auth/invitation?token=${token}`)).json();
+    expect(info.valid === true && info.email === email, 'lien non reconnu');
+
+    const choose = await fetch(`${BASE}/api/auth/invitation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, password: 'LienAudit-2026' }),
+    });
+    expect(choose.status === 200, `choix du mot de passe → ${choose.status}`);
+
+    const login = await fetch(`${BASE}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password: 'LienAudit-2026' }),
+    });
+    expect(login.status === 200, `connexion avec le mot de passe choisi → ${login.status}`);
+
+    const reuse = await (await fetch(`${BASE}/api/auth/invitation?token=${token}`)).json();
+    expect(reuse.valid === false, 'le lien reste utilisable après usage');
+    return 'lien à usage unique, connexion effective';
+  });
+
+  await check('Diagnostic', 'Aucun lien d’accès pour un compte suspendu', async () => {
+    const email = `audit.susp.${Date.now()}@ecole.cg`;
+    const created = await admin.ok('POST', '/api/team', { name: 'Audit Suspendu', email, staffRole: 'comptable' }, 201);
+    await admin.ok('PATCH', `/api/team/${created.member.id}`, { status: 'suspendu' });
+    const res = await admin.post(`/api/team/${created.member.id}/access-link`);
+    expect(res.status === 400 || res.status === 403, `statut ${res.status}`);
+    return 'refusé pour un accès suspendu';
+  });
+
   // ─── Équipe & rôles du personnel ─────────────────────────────────────────
   let staffEmail = null;
   let staffPassword = null;
