@@ -1,9 +1,9 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle, ArrowRight, BarChart3, Download, GraduationCap, Lightbulb, Phone,
-  RefreshCw, ShieldAlert, TrendingUp, Users, Wallet, UserCheck, Target,
+  RefreshCw, ShieldAlert, TrendingUp, Users, Wallet, UserCheck, Target, Printer, SearchX,
 } from 'lucide-react';
 import { get } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -11,7 +11,8 @@ import { formatAverage, formatMoney, formatNumber } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
 import type { AnalyticsOverview, RiskStudent } from '../lib/types';
 import {
-  Badge, Button, Card, EmptyState, PageHeader, ProgressBar, SectionHead, StatCard, TableSkeleton,
+  Badge, Button, Card, EmptyState, PageHeader, ProgressBar, SearchInput, SectionHead, Select,
+  StatCard, TableSkeleton,
 } from '../components/ui';
 import { PresenceChart, RevenueChart, RiskBars } from '../components/charts';
 import { useToast } from '../components/toast';
@@ -43,6 +44,31 @@ export function Reports() {
 
   const kpis = data?.kpis;
   const risk = data?.risk ?? [];
+
+  /* Recherche rapide : le filtre s'applique instantanément, sans nouvel appel
+     réseau — la liste des élèves à accompagner est déjà chargée. */
+  const [search, setSearch] = useState('');
+  const [riskClass, setRiskClass] = useState('');
+  const [riskLevel, setRiskLevel] = useState('');
+
+  const classNames = useMemo(
+    () => Array.from(new Set(risk.map((row) => row.className).filter(Boolean))).sort((a, b) => a.localeCompare(b)),
+    [risk],
+  );
+
+  const riskFiltered = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return risk.filter((row) => {
+      if (riskClass && row.className !== riskClass) return false;
+      if (riskLevel && row.level !== riskLevel) return false;
+      if (!term) return true;
+      return [row.name, row.matricule, row.className, row.guardianName, row.guardianPhone, row.reasons.join(' ')]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(term));
+    });
+  }, [risk, search, riskClass, riskLevel]);
+
+  const hasRiskFilters = Boolean(search.trim() || riskClass || riskLevel);
 
   const exportRisk = () => {
     if (!risk.length) {
@@ -92,12 +118,29 @@ export function Reports() {
         title="Rapports & analyses"
         subtitle={`Pilotage ${data?.term ? `· ${data.term}` : ''} — 90 derniers jours${data ? ` (${data.period.from} → ${data.period.to})` : ''}`}
         actions={(
-          <div className="row gap-8 wrap">
+          <div className="row gap-8 wrap no-print">
             <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>Actualiser</Button>
+            <Button icon={Printer} onClick={() => window.print()} title="Imprimer ou enregistrer le rapport en PDF">
+              Imprimer / PDF
+            </Button>
             <Button variant="primary" icon={Download} onClick={exportRisk} disabled={!risk.length}>Export élèves à risque</Button>
           </div>
         )}
       />
+
+      {/* En-tête visible seulement à l'impression : le rapport papier garde son
+          contexte (établissement, période, date d'édition). */}
+      <div className="print-only report-print-head">
+        <div className="row gap-10" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
+          <strong>{user?.name ? `Rapport de ${user.name}` : 'Rapport de pilotage'}</strong>
+          <span>{new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}</span>
+        </div>
+        {data?.period && (
+          <span className="small muted">
+            Période analysée : {data.period.from} → {data.period.to}{data.term ? ` · ${data.term}` : ''}
+          </span>
+        )}
+      </div>
 
       <div className="grid grid-4 gap-16">
         <StatCard
@@ -227,11 +270,40 @@ export function Reports() {
               </div>
             )}
           />
+          {risk.length > 0 && (
+            <div className="filters-row no-print">
+              <SearchInput
+                value={search}
+                onChange={setSearch}
+                placeholder="Rechercher un élève, un matricule, un tuteur…"
+              />
+              <Select value={riskClass} onChange={(event) => setRiskClass(event.target.value)} aria-label="Classe">
+                <option value="">Toutes les classes</option>
+                {classNames.map((name) => <option key={name} value={name}>{name}</option>)}
+              </Select>
+              <Select value={riskLevel} onChange={(event) => setRiskLevel(event.target.value)} aria-label="Niveau de risque">
+                <option value="">Tous les niveaux</option>
+                {Object.entries(RISK_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </Select>
+              {hasRiskFilters && (
+                <Button variant="ghost" onClick={() => { setSearch(''); setRiskClass(''); setRiskLevel(''); }}>
+                  Réinitialiser
+                </Button>
+              )}
+            </div>
+          )}
           {isLoading ? <TableSkeleton rows={6} cols={6} /> : risk.length === 0 ? (
             <EmptyState
               icon={Target}
               title="Aucun signal d'alerte"
               description="Tous les élèves sont suivis : aucune absence répétée, aucun impayé significatif."
+            />
+          ) : riskFiltered.length === 0 ? (
+            <EmptyState
+              icon={SearchX}
+              title="Aucun élève ne correspond"
+              description="Ajustez la recherche ou réinitialisez les filtres pour retrouver la liste complète."
+              action={<Button onClick={() => { setSearch(''); setRiskClass(''); setRiskLevel(''); }}>Réinitialiser</Button>}
             />
           ) : (
             <div className="table-wrap">
@@ -239,11 +311,11 @@ export function Reports() {
                 <thead>
                   <tr>
                     <th>Élève</th><th>Classe</th><th>Score</th><th>Motifs</th>
-                    <th>Impayé</th><th>Moyenne</th><th>Tuteur</th><th />
+                    <th>Impayé</th><th>Moyenne</th><th>Tuteur</th><th className="no-print" />
                   </tr>
                 </thead>
                 <tbody>
-                  {risk.slice(0, 20).map((row) => (
+                  {riskFiltered.slice(0, 20).map((row) => (
                     <tr key={row.studentId}>
                       <td>
                         <div className="strong">{row.name}</div>
@@ -267,7 +339,7 @@ export function Reports() {
                           </a>
                         )}
                       </td>
-                      <td>
+                      <td className="no-print">
                         <Link className="btn btn-ghost btn-sm" to={`/app/presences?student=${row.studentId}`}>Suivre</Link>
                       </td>
                     </tr>
@@ -276,8 +348,15 @@ export function Reports() {
               </table>
             </div>
           )}
-          {risk.length > 20 && (
-            <div className="small muted mt-12">Les {risk.length - 20} autres élèves suivis sont inclus dans l’export CSV.</div>
+          {riskFiltered.length > 20 && (
+            <div className="small muted mt-12">
+              Les {riskFiltered.length - 20} autres élèves suivis sont inclus dans l’export CSV.
+            </div>
+          )}
+          {risk.length > 0 && hasRiskFilters && riskFiltered.length > 0 && (
+            <div className="small muted mt-8 no-print">
+              {riskFiltered.length} élève(s) sur {risk.length} correspondent à votre recherche.
+            </div>
           )}
         </div>
       </Card>

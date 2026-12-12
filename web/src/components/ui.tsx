@@ -83,8 +83,11 @@ export function Field({
 }
 
 export function SearchInput({
-  value, onChange, placeholder = 'Rechercher…', className,
-}: { value: string; onChange: (value: string) => void; placeholder?: string; className?: string }) {
+  value, onChange, placeholder = 'Rechercher…', className, autoFocus,
+}: {
+  value: string; onChange: (value: string) => void; placeholder?: string;
+  className?: string; autoFocus?: boolean;
+}) {
   return (
     <div className={clsx('search', className)}>
       <Search size={15} />
@@ -93,8 +96,22 @@ export function SearchInput({
         value={value}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape') onChange(''); }}
+        autoFocus={autoFocus}
         aria-label={placeholder}
+        type="search"
       />
+      {value && (
+        <button
+          type="button"
+          className="search-clear"
+          onClick={() => onChange('')}
+          aria-label="Effacer la recherche"
+          title="Effacer (Échap)"
+        >
+          ×
+        </button>
+      )}
     </div>
   );
 }

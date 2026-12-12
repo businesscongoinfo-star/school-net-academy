@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { QRCodeCanvas } from 'qrcode.react';
 import {
   CreditCard, Nfc, Printer, RefreshCw, SearchX, UserCheck, AlertTriangle, BadgeCheck, ScanLine, Link2,
+  FileDown, ImageDown, Layers,
 } from 'lucide-react';
 import { get, post, patch, qs, ApiError } from '../lib/api';
 import type { CardScanResult, CardsResponse, Meta, SchoolCard } from '../lib/types';
@@ -12,6 +14,9 @@ import {
 } from '../components/ui';
 import { Modal } from '../components/overlays';
 import { CardPreview } from '../components/card-preview';
+import { CardPrintSheet } from '../components/card-print-sheet';
+import { downloadCardPng, downloadCardsPdf, renderCard } from '../lib/card-export';
+import { useDebounced } from '../lib/use-debounced';
 import { usePermissions } from '../lib/permissions';
 import { ScanPanel } from '../components/scan-panel';
 import { useToast } from '../components/toast';
@@ -25,12 +30,18 @@ export function Cards() {
   const [state, setState] = useState('');
   const [selected, setSelected] = useState<SchoolCard | null>(null);
   const [nfcBusy, setNfcBusy] = useState(false);
+  /** Cartes en cours d'impression (planche au format réel). */
+  const [printing, setPrinting] = useState<SchoolCard[] | null>(null);
+  const [exporting, setExporting] = useState<'pdf' | 'png' | null>(null);
+  const qrRef = useRef<HTMLCanvasElement>(null);
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
 
+  const searchTerm = useDebounced(search.trim());
+
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['cards', { search, classId, state }],
-    queryFn: () => get<CardsResponse>(`/cards${qs({ search, classId, state })}`),
+    queryKey: ['cards', { search: searchTerm, classId, state }],
+    queryFn: () => get<CardsResponse>(`/cards${qs({ search: searchTerm, classId, state })}`),
   });
 
   const items = data?.items ?? [];
@@ -113,13 +124,57 @@ export function Cards() {
     }
   }
 
-  function printCard() {
-    document.body.classList.add('printing-card');
-    window.setTimeout(() => {
-      window.print();
-      window.setTimeout(() => document.body.classList.remove('printing-card'), 400);
-    }, 60);
+  /**
+   * Impression : on confie la sélection à une planche dédiée, aux dimensions
+   * réelles des cartes. Le navigateur ne peut ainsi ni couper, ni décaler, ni
+   * oublier le verso — et « Enregistrer au format PDF » y est proposé.
+   */
+  function printCards(list: SchoolCard[]) {
+    if (!list.length) {
+      toast.info('Aucune carte à imprimer', 'Sélectionnez un élève ou ajustez les filtres.');
+      return;
+    }
+    setPrinting(list);
   }
+
+  async function exportPdf() {
+    if (!selectedLive) return;
+    setExporting('pdf');
+    try {
+      const qr = qrRef.current;
+      const mask = { personal: !can('personal'), badge: !can('badge') };
+      const front = await renderCard(selectedLive, 'front', qr, mask);
+      const back = await renderCard(selectedLive, 'back', qr, mask);
+      downloadCardsPdf([front, back], selectedLive);
+      toast.success('PDF téléchargé', 'Recto et verso au format 85,6 × 54 mm, prêts à imprimer.');
+    } catch (error) {
+      toast.error('Export PDF impossible', (error as Error).message);
+    } finally {
+      setExporting(null);
+    }
+  }
+
+  async function exportPng() {
+    if (!selectedLive) return;
+    setExporting('png');
+    try {
+      const canvas = await renderCard(selectedLive, 'front', qrRef.current, { personal: !can('personal'), badge: !can('badge') });
+      downloadCardPng(canvas, selectedLive, 'front');
+      toast.success('Image téléchargée', 'Recto de la carte en 300 dpi (PNG).');
+    } catch (error) {
+      toast.error('Export image impossible', (error as Error).message);
+    } finally {
+      setExporting(null);
+    }
+  }
+
+  // Adresse encodée dans le QR : calculée seulement côté navigateur (le rendu
+  // de contrôle s'exécute aussi hors DOM).
+  const verifyUrl = useMemo(() => {
+    const origin = typeof window === 'undefined' ? '' : window.location.origin;
+    if (!selectedLive?.cardCode) return origin;
+    return `${origin}/verifier/${encodeURIComponent(selectedLive.cardCode)}`;
+  }, [selectedLive?.cardCode]);
 
   return (
     <>
@@ -127,9 +182,25 @@ export function Cards() {
         title="Cartes scolaires"
         subtitle="Une carte par élève : QR code, code-barres et badge NFC pour signer les présences."
         actions={(
-          <Button variant="secondary" icon={Printer} onClick={printCard} disabled={!selectedLive}>
-            Imprimer la carte
-          </Button>
+          <div className="row gap-8 wrap">
+            <Button
+              variant="secondary"
+              icon={Layers}
+              onClick={() => printCards(filtered.slice(0, 60))}
+              disabled={!filtered.length}
+              title="Imprimer les cartes affichées, recto puis verso, au format réel"
+            >
+              Planche ({Math.min(filtered.length, 60)})
+            </Button>
+            <Button
+              variant="secondary"
+              icon={Printer}
+              onClick={() => printCards(selectedLive ? [selectedLive] : [])}
+              disabled={!selectedLive}
+            >
+              Imprimer la carte
+            </Button>
+          </div>
         )}
       />
 
@@ -252,7 +323,23 @@ export function Cards() {
                     disabled={sign.isPending}>
                     Signer la présence
                   </Button>
-                  <Button variant="secondary" icon={Printer} onClick={printCard}>Imprimer la carte</Button>
+                  <div className="grid grid-2" style={{ gap: 8 }}>
+                    <Button variant="secondary" icon={Printer} onClick={() => printCards([selectedLive])}>
+                      Imprimer
+                    </Button>
+                    <Button
+                      variant="secondary" icon={FileDown}
+                      loading={exporting === 'pdf'} onClick={exportPdf}
+                    >
+                      Télécharger PDF
+                    </Button>
+                  </div>
+                  <Button
+                    variant="ghost" icon={ImageDown}
+                    loading={exporting === 'png'} onClick={exportPng}
+                  >
+                    Télécharger l'image (PNG)
+                  </Button>
                   {selectedLive.cardCode && (
                     <Button variant="ghost" icon={Link2} onClick={() => copyVerifyLink(selectedLive.cardCode!)}>
                       Copier le lien de vérification
@@ -303,7 +390,9 @@ export function Cards() {
         footer={selectedLive ? (
           <>
             <Button variant="secondary" onClick={() => setSelected(null)}>Fermer</Button>
-            <Button variant="secondary" icon={Printer} onClick={printCard}>Imprimer</Button>
+            <Button variant="secondary" icon={ImageDown} loading={exporting === 'png'} onClick={exportPng}>PNG</Button>
+            <Button variant="secondary" icon={FileDown} loading={exporting === 'pdf'} onClick={exportPdf}>PDF</Button>
+            <Button variant="secondary" icon={Printer} onClick={() => printCards([selectedLive])}>Imprimer</Button>
             <Button variant="primary" icon={UserCheck} onClick={() => sign.mutate(selectedLive.studentId)} disabled={sign.isPending}>
               Signer la présence
             </Button>
@@ -326,6 +415,22 @@ export function Cards() {
           </div>
         )}
       </Modal>
+
+      {/* QR de la carte sélectionnée, rendu hors écran : il est réutilisé tel
+          quel dans l'image et le PDF téléchargés. */}
+      {selectedLive && (
+        <div className="offscreen" aria-hidden style={{ position: 'fixed', left: -10000, top: 0 }}>
+          <QRCodeCanvas ref={qrRef} value={verifyUrl} size={720} level="M" bgColor="#ffffff" fgColor="#081b17" marginSize={0} />
+        </div>
+      )}
+
+      {printing && (
+        <CardPrintSheet
+          cards={printing}
+          title={`${printing[0]?.schoolName ?? ''} · cartes scolaires`.trim()}
+          onDone={() => setPrinting(null)}
+        />
+      )}
     </>
   );
 }

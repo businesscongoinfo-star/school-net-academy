@@ -1529,15 +1529,61 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .scan-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 /* ------------------------------- Impression ------------------------------- */
+/* ---------------------------- Recherche rapide ---------------------------- */
+/* Le bouton d'effacement n'apparaît que quand une recherche est en cours. */
+.search { position: relative; }
+.search-clear {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  width: 22px; height: 22px; border-radius: 50%; border: none;
+  background: var(--surface-2, #eef4f1); color: var(--ink-500, #55645f);
+  font-size: 15px; line-height: 1; cursor: pointer; display: grid; place-items: center;
+}
+.search-clear:hover { background: var(--line, #dde7e3); color: var(--ink-900, #0a1f1b); }
+.search input[type='search']::-webkit-search-cancel-button { display: none; }
+
+/* ------------------------- Impression des rapports ------------------------ */
+.print-only { display: none; }
+
 @media print {
-  body.printing-card * { visibility: hidden !important; }
-  body.printing-card .idc,
-  body.printing-card .idc * { visibility: visible !important; }
-  body.printing-card .idc {
-    position: fixed; inset: 20mm auto auto 20mm; margin: 0;
-    width: 85.6mm; max-width: none; box-shadow: none;
+  .print-only { display: block !important; }
+  .page { padding: 0 !important; }
+  .card { box-shadow: none !important; border-color: #d8e2de !important; break-inside: avoid; }
+  .table-wrap { overflow: visible !important; }
+  .stats-grid, .grid { gap: 8px !important; }
+  .insight-card { break-inside: avoid; }
+  .report-print-head {
+    margin: 0 0 10px; padding-bottom: 6px; border-bottom: 1px solid #c9d6d1;
+    font-size: 11pt; color: #111;
   }
-  @page { size: A4 portrait; margin: 0; }
+  table.table { font-size: 10.5px; }
+  table.table thead th { background: #f1f6f4 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
+/* -------------------- Planche d'impression des cartes ---------------------
+   Les cartes sortent au format réel (85,6 × 54 mm), rectos puis versos, dans un
+   conteneur dédié rendu hors de l'application : l'impression n'emporte que la
+   planche, y compris depuis un téléphone. */
+.print-sheet { display: none; }
+
+@media print {
+  @page { size: A4 portrait; margin: 10mm; }
+  body.printing-sheet { background: #fff !important; }
+  body.printing-sheet > #root { display: none !important; }
+  body.printing-sheet .print-sheet { display: block !important; }
+  .print-sheet { color: #111; font-family: var(--font-sans, "Inter", system-ui, sans-serif); }
+  .print-sheet-title { font-size: 11pt; font-weight: 700; margin: 0 0 1.5mm; }
+  .print-sheet-note { font-size: 8pt; color: #444; margin: 0 0 4mm; line-height: 1.4; }
+  .print-grid { display: flex; flex-wrap: wrap; gap: 4mm; }
+  .print-card-slot {
+    width: 85.6mm; height: 54mm;
+    break-inside: avoid; page-break-inside: avoid;
+  }
+  .print-card-slot .idc {
+    width: 85.6mm !important; height: 54mm !important; max-width: none !important;
+    border-radius: 3mm; box-shadow: none !important; border: 0.2mm solid #cfded9;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .print-section-break { break-before: page; page-break-before: always; }
 }
 
 /* ==========================================================================
@@ -2985,14 +3031,7 @@ kbd {
 .scope-notice svg { flex: none; margin-top: 2px; color: var(--ink-400); }
 
 /* --- impression : recto en haut, verso en dessous --- */
-@media print {
-  body.printing-card .card-preview-side.is-side-hidden { display: flex !important; }
-  body.printing-card .idc-side-front .idc { position: fixed; inset: 18mm auto auto 18mm; }
-  body.printing-card .idc-side-back .idc { position: fixed; inset: 82mm auto auto 18mm; }
-  body.printing-card .card-preview-bar,
-  body.printing-card .card-preview-hint,
-  body.printing-card .scope-notice { display: none !important; }
-}
+
 
 /* ==========================================================================
    Vérification publique d'une carte (page atteinte en scannant le QR code)

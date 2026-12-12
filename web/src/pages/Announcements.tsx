@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  Plus, Pencil, Trash2, Megaphone, Send, EyeOff, SearchX, AlertTriangle, Bell, Users,
-} from 'lucide-react';
+import { Plus, Pencil, Trash2, Megaphone, Send, EyeOff, SearchX, AlertTriangle, Bell, Users, Copy } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
+import { useDebounced } from '../lib/use-debounced';
 import type { Announcement } from '../lib/types';
 import { AUDIENCE, labelOf, toneOf } from '../lib/labels';
 import { formatDate, relativeTime } from '../lib/format';
@@ -25,6 +24,7 @@ export function Announcements() {
   const isAdmin = user?.role === 'admin';
 
   const [search, setSearch] = useState('');
+  const searchTerm = useDebounced(search.trim());
   const [filter, setFilter] = useState<'toutes' | 'publie' | 'brouillon'>('toutes');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Announcement | null>(null);
@@ -33,8 +33,8 @@ export function Announcements() {
   const [toDelete, setToDelete] = useState<Announcement | null>(null);
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['announcements', { search }],
-    queryFn: () => get<{ items: Announcement[]; canManage: boolean; stats: Record<string, number> }>(`/announcements${qs({ search })}`),
+    queryKey: ['announcements', { search: searchTerm }],
+    queryFn: () => get<{ items: Announcement[]; canManage: boolean; stats: Record<string, number> }>(`/announcements${qs({ search: searchTerm })}`),
   });
 
   const items = useMemo(() => data?.items ?? [], [data]);
@@ -48,6 +48,24 @@ export function Announcements() {
     setForm(emptyForm);
     setFormError(null);
     setFormOpen(true);
+  }
+
+  /**
+   * Rejouer une communication existante (rentrée, réunion, rappel de paiement) :
+   * le texte et l'audience sont repris, l'annonce repart en brouillon pour être
+   * relue et datée avant publication.
+   */
+  function openDuplicate(announcement: Announcement) {
+    setEditing(null);
+    setForm({
+      title: announcement.title,
+      body: announcement.body,
+      audience: announcement.audience,
+      status: 'brouillon',
+    });
+    setFormError(null);
+    setFormOpen(true);
+    toast.info('Copie prête à relire', 'Ajustez le texte puis publiez : rien n’est envoyé avant.');
   }
 
   function openEdit(announcement: Announcement) {
@@ -202,6 +220,7 @@ export function Announcements() {
                     label={announcement.status === 'publie' ? 'Dépublier' : 'Publier'}
                     onClick={() => statusMutation.mutate({ id: announcement.id, status: announcement.status === 'publie' ? 'brouillon' : 'publie' })}
                   />
+                  <IconButton icon={Copy} label="Dupliquer" onClick={() => openDuplicate(announcement)} />
                   <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(announcement)} />
                   <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(announcement)} />
                 </div>

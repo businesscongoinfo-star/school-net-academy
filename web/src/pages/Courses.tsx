@@ -6,6 +6,7 @@ import {
   ExternalLink, X,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
+import { useDebounced } from '../lib/use-debounced';
 import type { Course, CourseLesson, Meta } from '../lib/types';
 import { COURSE_STATUS, labelOf, toneOf } from '../lib/labels';
 import { formatNumber } from '../lib/format';
@@ -55,6 +56,7 @@ export function Courses() {
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState('');
+  const searchTerm = useDebounced(search.trim());
   const [statusFilter, setStatusFilter] = useState('');
   const [levelFilter, setLevelFilter] = useState('');
   const [formOpen, setFormOpen] = useState(false);
@@ -69,9 +71,9 @@ export function Courses() {
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['courses', { search, statusFilter, levelFilter }],
+    queryKey: ['courses', { search: searchTerm, statusFilter, levelFilter }],
     queryFn: () => get<{ items: Course[]; canManage: boolean; stats: Record<string, number> }>(
-      `/courses${qs({ search, status: statusFilter, level: levelFilter })}`,
+      `/courses${qs({ search: searchTerm, status: statusFilter, level: levelFilter })}`,
     ),
   });
 
