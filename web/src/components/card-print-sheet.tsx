@@ -12,8 +12,20 @@ import { StudentIdCard } from './student-card';
  * Rectos d'abord, versos ensuite, prêts à découper.
  */
 export function CardPrintSheet({
-  cards, title, onDone,
-}: { cards: SchoolCard[]; title?: string; onDone: () => void }) {
+  cards, title, onDone, mode = 'sheet',
+}: {
+  cards: SchoolCard[];
+  title?: string;
+  onDone: () => void;
+  /**
+   * `sheet` : planche A4 (plusieurs cartes, rectos puis versos).
+   * `card`  : une seule carte — la feuille prend **exactement** ses dimensions,
+   *           une page pour le recto, une pour le verso. Rien d'autre n'est
+   *           imprimé, et « Enregistrer au format PDF » produit un fichier au
+   *           format de la carte, prêt pour l'imprimeur.
+   */
+  mode?: 'sheet' | 'card';
+}) {
   const done = useRef(onDone);
   done.current = onDone;
 
@@ -42,6 +54,27 @@ export function CardPrintSheet({
   }, []);
 
   const heading = title ?? `${cards.length} carte(s) scolaire(s)`;
+
+  if (mode === 'card') {
+    const card = cards[0];
+    if (!card) return null;
+    return createPortal(
+      <>
+        {/* Feuille au format de la carte : le dialogue d'impression n'a plus
+            rien d'autre à proposer que le recto et le verso. */}
+        <style>{'@media print { @page { size: 85.6mm 54mm; margin: 0 !important; } }'}</style>
+        <div className="print-sheet print-sheet-card" role="document">
+          <div className="print-card-slot print-card-slot-full">
+            <StudentIdCard card={card} side="front" />
+          </div>
+          <div className="print-card-slot print-card-slot-full print-section-break">
+            <StudentIdCard card={card} side="back" />
+          </div>
+        </div>
+      </>,
+      document.body,
+    );
+  }
 
   return createPortal(
     <div className="print-sheet" role="document">

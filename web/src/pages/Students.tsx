@@ -19,6 +19,7 @@ import {
 import { Drawer, Modal, ConfirmDialog } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { CardPreview } from '../components/card-preview';
+import { CardPrintSheet } from '../components/card-print-sheet';
 import { Restricted, ScopeNotice } from '../components/restricted';
 import { usePermissions } from '../lib/permissions';
 import { preparePhoto } from '../lib/image';
@@ -59,6 +60,8 @@ export function Students() {
   const [toDelete, setToDelete] = useState<Student | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [cardPreview, setCardPreview] = useState<SchoolCard | null>(null);
+  /** Carte envoyée à l'impression : recto puis verso, rien d'autre. */
+  const [printingCard, setPrintingCard] = useState<SchoolCard | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoDirty, setPhotoDirty] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -566,19 +569,23 @@ export function Students() {
         footer={(
           <>
             <Link to="/app/cartes" className="btn btn-ghost">Gérer les cartes</Link>
-            <Button variant="secondary" icon={Printer} onClick={() => {
-              document.body.classList.add('printing-card');
-              window.setTimeout(() => {
-                window.print();
-                window.setTimeout(() => document.body.classList.remove('printing-card'), 400);
-              }, 60);
-            }}>Imprimer</Button>
+            <Button variant="secondary" icon={Printer} onClick={() => setPrintingCard(cardPreview)}>
+              Imprimer
+            </Button>
             <Button variant="primary" onClick={() => setCardPreview(null)}>Terminé</Button>
           </>
         )}
       >
         {cardPreview && <CardPreview card={cardPreview} />}
       </Modal>
+
+      {printingCard && (
+        <CardPrintSheet
+          cards={[printingCard]}
+          mode="card"
+          onDone={() => setPrintingCard(null)}
+        />
+      )}
 
       <ImportStudents
         open={importOpen}

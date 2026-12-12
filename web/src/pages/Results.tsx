@@ -18,6 +18,7 @@ import { ConfirmDialog, Modal } from '../components/overlays';
 import { QRCodeSVG } from 'qrcode.react';
 import JsBarcode from 'jsbarcode';
 import { useToast } from '../components/toast';
+import { useIsolatedPrint } from '../lib/print';
 
 /* --------------------------------- Types --------------------------------- */
 
@@ -148,6 +149,8 @@ const scaleValue = (value: number | null | undefined, scale: number) => {
 };
 
 export function Results() {
+  /** Impression isolée : seul le bulletin sort, pas l'écran Notes. */
+  const printBulletin = useIsolatedPrint();
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -790,7 +793,7 @@ export function Results() {
         footer={(
           <>
             <Button variant="ghost" onClick={() => setBulletin(null)}>Fermer</Button>
-            <Button variant="primary" icon={Printer} onClick={() => window.print()} disabled={report.isLoading || !report.data}>
+            <Button variant="primary" icon={Printer} onClick={printBulletin} disabled={report.isLoading || !report.data}>
               Imprimer / PDF
             </Button>
           </>

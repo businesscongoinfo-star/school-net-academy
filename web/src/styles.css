@@ -1568,7 +1568,10 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 @media print {
   @page { size: A4 portrait; margin: 10mm; }
   body.printing-sheet { background: #fff !important; }
+  /* Rien d'autre que la planche : ni l'application, ni une fiche modale
+     encore ouverte (rendue elle aussi dans `body`), ni les notifications. */
   body.printing-sheet > #root { display: none !important; }
+  body.printing-sheet > *:not(.print-sheet):not(style) { display: none !important; }
   body.printing-sheet .print-sheet { display: block !important; }
   .print-sheet { color: #111; font-family: var(--font-sans, "Inter", system-ui, sans-serif); }
   .print-sheet-title { font-size: 11pt; font-weight: 700; margin: 0 0 1.5mm; }
@@ -1584,6 +1587,19 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
   .print-section-break { break-before: page; page-break-before: always; }
+
+  /* Carte seule : la page fait exactement la taille de la carte. */
+  .print-sheet-card { margin: 0 !important; }
+  .print-card-slot-full { margin: 0 !important; }
+  .print-sheet-card .print-card-slot .idc { border-radius: 0 !important; border: none !important; }
+
+  /* Document isolé (bulletin, reçu) : la page qui est derrière ne s'imprime pas. */
+  body.printing-document > #root { display: none !important; }
+  body.printing-document > *:not(.overlay):not(style) { display: none !important; }
+  body.printing-document > .drawer,
+  body.printing-document > .drawer-overlay { display: none !important; }
+  body.printing-document > .overlay { padding: 0 !important; background: #fff !important; }
+  body.printing-document > .overlay .modal { box-shadow: none !important; }
 }
 
 /* ==========================================================================
