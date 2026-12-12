@@ -31,7 +31,7 @@ export function Cards() {
   const [selected, setSelected] = useState<SchoolCard | null>(null);
   const [nfcBusy, setNfcBusy] = useState(false);
   /** Cartes en cours d'impression (planche au format réel). */
-  const [printing, setPrinting] = useState<SchoolCard[] | null>(null);
+  const [printing, setPrinting] = useState<{ cards: SchoolCard[]; mode: 'sheet' | 'card' } | null>(null);
   const [exporting, setExporting] = useState<'pdf' | 'png' | null>(null);
   const qrRef = useRef<HTMLCanvasElement>(null);
 
@@ -129,12 +129,12 @@ export function Cards() {
    * réelles des cartes. Le navigateur ne peut ainsi ni couper, ni décaler, ni
    * oublier le verso — et « Enregistrer au format PDF » y est proposé.
    */
-  function printCards(list: SchoolCard[]) {
+  function printCards(list: SchoolCard[], mode: 'sheet' | 'card' = 'sheet') {
     if (!list.length) {
       toast.info('Aucune carte à imprimer', 'Sélectionnez un élève ou ajustez les filtres.');
       return;
     }
-    setPrinting(list);
+    setPrinting({ cards: list, mode });
   }
 
   async function exportPdf() {
@@ -195,7 +195,7 @@ export function Cards() {
             <Button
               variant="secondary"
               icon={Printer}
-              onClick={() => printCards(selectedLive ? [selectedLive] : [])}
+              onClick={() => printCards(selectedLive ? [selectedLive] : [], 'card')}
               disabled={!selectedLive}
             >
               Imprimer la carte
@@ -324,7 +324,7 @@ export function Cards() {
                     Signer la présence
                   </Button>
                   <div className="grid grid-2" style={{ gap: 8 }}>
-                    <Button variant="secondary" icon={Printer} onClick={() => printCards([selectedLive])}>
+                    <Button variant="secondary" icon={Printer} onClick={() => printCards([selectedLive], 'card')}>
                       Imprimer
                     </Button>
                     <Button
@@ -392,7 +392,7 @@ export function Cards() {
             <Button variant="secondary" onClick={() => setSelected(null)}>Fermer</Button>
             <Button variant="secondary" icon={ImageDown} loading={exporting === 'png'} onClick={exportPng}>PNG</Button>
             <Button variant="secondary" icon={FileDown} loading={exporting === 'pdf'} onClick={exportPdf}>PDF</Button>
-            <Button variant="secondary" icon={Printer} onClick={() => printCards([selectedLive])}>Imprimer</Button>
+            <Button variant="secondary" icon={Printer} onClick={() => printCards([selectedLive], 'card')}>Imprimer</Button>
             <Button variant="primary" icon={UserCheck} onClick={() => sign.mutate(selectedLive.studentId)} disabled={sign.isPending}>
               Signer la présence
             </Button>
@@ -426,8 +426,9 @@ export function Cards() {
 
       {printing && (
         <CardPrintSheet
-          cards={printing}
-          title={`${printing[0]?.schoolName ?? ''} · cartes scolaires`.trim()}
+          cards={printing.cards}
+          mode={printing.mode}
+          title={`${printing.cards[0]?.schoolName ?? ''} · cartes scolaires`.trim()}
           onDone={() => setPrinting(null)}
         />
       )}

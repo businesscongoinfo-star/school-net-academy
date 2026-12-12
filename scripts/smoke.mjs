@@ -2,6 +2,7 @@
  * Smoke test de rendu — monte chaque page avec les données réelles de l'API
  * via un rendu SSR et signale toute erreur d'exécution.
  */
+import { readFileSync } from 'node:fs';
 import { createServer } from 'vite';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
@@ -304,6 +305,26 @@ for (const [name, path] of Object.entries(pages)) {
     if (process.env.VERBOSE) console.error(error);
   }
 }
+
+/* --------------------- Garde-fous d'impression ---------------------------- */
+/*
+ * Les cartes ont déjà été imprimées une fois avec toute la page autour et la
+ * carte coupée : ces contrôles empêchent le retour de cette régression.
+ */
+const src = (relative) => readFileSync(new URL(`../web/src/${relative}`, import.meta.url), 'utf8');
+const guards = [
+  ['Rien ne s’imprime que la planche', src('styles.css').includes('body.printing-sheet > #root')],
+  ['Carte seule au format 85,6 × 54 mm', src('components/card-print-sheet.tsx').includes('size: 85.6mm 54mm')],
+  ['Recto puis verso sur deux pages', src('components/card-print-sheet.tsx').includes('print-section-break')],
+  ['Élèves : la carte remplace la page à l’impression', src('pages/Students.tsx').includes('CardPrintSheet')],
+  ['Cartes : planche et carte seule', src('pages/Cards.tsx').includes('CardPrintSheet')],
+  ['Bulletin : la page Notes ne s’imprime plus', src('pages/Results.tsx').includes('useIsolatedPrint')],
+  ['Ancienne impression retirée', !src('pages/Students.tsx').includes('printing-card') && !src('styles.css').includes('printing-card')],
+];
+const guardFailures = guards.filter(([, ok]) => !ok).map(([label]) => label);
+console.log(`\nImpression : ${guards.length - guardFailures.length}/${guards.length}`);
+for (const [label, ok] of guards) if (!ok) console.error(`✗ ${label}`);
+failures += guardFailures.length;
 
 await vite.close();
 console.log(failures ? `\n${failures} page(s) en échec` : '\nToutes les pages se rendent correctement.');
