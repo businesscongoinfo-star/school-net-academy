@@ -22,11 +22,13 @@ services:
       - key: NODE_ENV
         value: production
       # Plan gratuit : le disque est éphémère, les données vivent dans un
-      # instantané Supabase (identifiant distinct de celui de Vercel).
+      # instantané Supabase. `main` = l'instantané existant (l'école, ses
+      # élèves, ses paiements) : le service redémarre donc **avec les vraies
+      # données**, sans migration ni ressaisie.
       - key: DB_FILE
         value: /tmp/school-net.db
       - key: SNAPSHOT_ID
-        value: render
+        value: main
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
@@ -41,8 +43,8 @@ services:
         sync: false
       - key: SUPERADMIN_PASSWORD
         sync: false
-      - key: APP_URL
-        sync: false
+      # APP_URL n'est pas demandé : Render fournit `RENDER_EXTERNAL_URL`, reprise
+      # automatiquement par le serveur (voir server/env.js).
     # --- Plan Starter ou plus : disque persistant, plus besoin de Supabase ---
     # disk:
     #   name: school-net-data
