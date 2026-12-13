@@ -1081,6 +1081,65 @@ async function main() {
     expect(res.status === 403, `statut ${res.status}`);
   });
 
+  // ─── Identité de l'établissement sur les cartes ──────────────────────────
+  // L'école doit pouvoir poser SON logo et SA signature sur les cartes :
+  // le recto nomme l'établissement et la plateforme, le verso porte la
+  // signature et le cachet de la direction.
+  const LOGO_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  let brandingSchoolName = null;
+
+  await check('Identité', 'PUT /api/school/branding dépose logo, signature et cachet', async () => {
+    const json = await admin.ok('PUT', '/api/school/branding', {
+      logo: LOGO_PNG,
+      signature: LOGO_PNG,
+      stamp: LOGO_PNG,
+      cardSignerName: 'Chancelle Mabiala',
+      cardSignerTitle: 'Directrice générale',
+    });
+    expect(json.branding?.logo === LOGO_PNG, 'logo non enregistré');
+    expect(json.branding?.signature === LOGO_PNG, 'signature non enregistrée');
+    expect(json.branding?.signerTitle === 'Directrice générale', 'signataire non enregistré');
+    brandingSchoolName = json.branding?.schoolName ?? null;
+    expect(brandingSchoolName, 'nom de l’établissement absent');
+    return `${brandingSchoolName} · signature « ${json.branding.signerName} »`;
+  });
+
+  await check('Identité', 'La carte reprend le nom de l’école, la plateforme et la signature', async () => {
+    const json = await admin.ok('GET', `/api/cards/${cardStudentId}`);
+    const card = json.card;
+    expect(card.schoolName === brandingSchoolName, `nom « ${card.schoolName} » au lieu de « ${brandingSchoolName} »`);
+    expect(card.logo === LOGO_PNG, 'logo absent de la carte');
+    expect(card.signature === LOGO_PNG, 'signature absente de la carte');
+    expect(card.stamp === LOGO_PNG, 'cachet absent de la carte');
+    expect(card.platformName === 'School Net Academy', 'nom de la plateforme absent');
+    expect(card.signerTitle === 'Directrice générale', 'fonction du signataire absente');
+    return `${card.schoolName} · ${card.platformName} · ${card.signerTitle}`;
+  });
+
+  await check('Identité', 'Enseignant interdit de modifier l’identité → 403', async () => {
+    if (!teacher) throw new Error('compte enseignant indisponible');
+    const res = await teacher.put('/api/school/branding', { logo: LOGO_PNG });
+    expect(res.status === 403, `statut ${res.status}`);
+  });
+
+  await check('Identité', 'Page publique de vérification : école nommée avec son logo', async () => {
+    const json = await admin.ok('GET', `/api/verify/${encodeURIComponent(cardCode)}`);
+    expect(json.school?.name === brandingSchoolName, `école « ${json.school?.name} »`);
+    expect(json.school?.logo === LOGO_PNG, 'logo absent de la vérification');
+    expect(json.platform?.name === 'School Net Academy', 'plateforme absente');
+    return `${json.school.name} · ${json.platform.name}`;
+  });
+
+  await check('Identité', 'Retrait du logo : la carte garde le nom de l’école', async () => {
+    const json = await admin.ok('PUT', '/api/school/branding', {
+      logo: null, signature: null, stamp: null, cardSignerName: null, cardSignerTitle: null,
+    });
+    expect(json.branding?.logo === null, 'logo toujours présent');
+    const card = await admin.ok('GET', `/api/cards/${cardStudentId}`);
+    expect(card.card.schoolName === brandingSchoolName, 'nom de l’école perdu');
+    return `${card.card.schoolName} · logo retiré`;
+  });
+
 
   // ─── Plateforme, abonnements, équipe, newsletter, IA ─────────────────────
   const stamp = Date.now().toString().slice(-6);

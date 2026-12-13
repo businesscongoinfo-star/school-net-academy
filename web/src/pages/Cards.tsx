@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QRCodeCanvas } from 'qrcode.react';
 import {
   CreditCard, Nfc, Printer, RefreshCw, SearchX, UserCheck, AlertTriangle, BadgeCheck, ScanLine, Link2,
-  FileDown, ImageDown, Layers,
+  FileDown, ImageDown, Layers, Palette,
 } from 'lucide-react';
 import { get, post, patch, qs, ApiError } from '../lib/api';
 import type { CardScanResult, CardsResponse, Meta, SchoolCard } from '../lib/types';
@@ -23,7 +24,7 @@ import { useToast } from '../components/toast';
 
 export function Cards() {
   const toast = useToast();
-  const { can } = usePermissions();
+  const { can, isAdmin } = usePermissions();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [classId, setClassId] = useState('');
@@ -183,6 +184,11 @@ export function Cards() {
         subtitle="Une carte par élève : QR code, code-barres et badge NFC pour signer les présences."
         actions={(
           <div className="row gap-8 wrap">
+            {isAdmin && (
+              <Link to="/app/parametres?section=etablissement" className="btn btn-secondary" title="Déposer le logo, la signature et le cachet de l'établissement">
+                <Palette size={16} /> Logo & signature
+              </Link>
+            )}
             <Button
               variant="secondary"
               icon={Layers}

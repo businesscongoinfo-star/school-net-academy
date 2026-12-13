@@ -497,6 +497,15 @@ export interface SchoolCard {
   age?: number | null;
   schoolName: string;
   schoolShort: string;
+  /** Logo, signature et cachet déposés par l'établissement (data URL). */
+  logo?: string | null;
+  signature?: string | null;
+  stamp?: string | null;
+  signerName?: string | null;
+  signerTitle?: string | null;
+  /** Nom de la plateforme qui édite la carte (toujours affiché). */
+  platformName?: string;
+  platformShort?: string;
   city: string;
   schoolYear: string;
   validUntil: string;

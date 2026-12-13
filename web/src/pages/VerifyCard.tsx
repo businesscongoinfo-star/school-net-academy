@@ -28,7 +28,8 @@ interface VerifyResponse {
     validUntil: string;
     issuedAt: string | null;
   };
-  school?: { name: string; short: string; city: string };
+  school?: { name: string; short: string; city: string; logo?: string | null; signerTitle?: string | null };
+  platform?: { name: string; short: string };
   checkedAt?: string;
   notice?: string;
 }
@@ -152,7 +153,10 @@ export function VerifyCard() {
             <dl className="verify-grid">
               <div>
                 <dt><GraduationCap size={13} /> Établissement</dt>
-                <dd>{state.data?.school?.name ?? 'School Net Academy'}</dd>
+                <dd className="verify-school">
+                  {state.data?.school?.logo && <img src={state.data.school.logo} alt="" />}
+                  <span>{state.data?.school?.name ?? 'School Net Academy'}</span>
+                </dd>
               </div>
               <div>
                 <dt><CalendarClock size={13} /> Année scolaire</dt>
