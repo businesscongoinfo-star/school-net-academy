@@ -5,6 +5,9 @@ import { parseBody, asyncHandler, notFound, conflict, parentScope, schoolScope, 
 import { issueCard } from './cards.js';
 import { notifyGuardian } from '../platform.js';
 import { notifyStudent } from '../notify.js';
+import {
+  emailParentCredentials, ensureParentAccess, parentAccessSummary,
+} from '../parentAccess.js';
 import { redactStudent } from '../privacy.js';
 
 const router = Router();
@@ -444,6 +447,21 @@ router.post('/import', asyncHandler(async (req, res) => {
     throw badRequest(`Import interrompu : ${error.message}`);
   }
 
+  /*
+   * Chaque élève importé ouvre aussi l'accès de sa famille. Les identifiants ne
+   * sont envoyés par e-mail que pour un lot raisonnable, afin de ne pas vider
+   * le quota du jour sur un fichier de rentrée.
+   */
+  let accountsOpened = 0;
+  for (const student of created) {
+    const access = ensureParentAccess(student.id, { actorId: req.user.id });
+    if (!access?.credentials) continue;
+    accountsOpened += 1;
+    if (created.length <= 50) {
+      await emailParentCredentials(access, `${student.firstName} ${student.lastName}`).catch(() => null);
+    }
+  }
+
   if (notify && created.length <= 50) {
     for (const student of created) {
       await notifyGuardian(student.id, {
@@ -461,6 +479,7 @@ router.post('/import', asyncHandler(async (req, res) => {
     ready: prepared.length,
     created: created.length,
     skipped,
+    accountsOpened,
     students: created.slice(0, 50),
   });
 }));
@@ -538,6 +557,15 @@ router.post('/', asyncHandler(async (req, res) => {
   );
   // Chaque nouvel élève reçoit immédiatement sa carte (QR + code-barres + badge NFC).
   issueCard(id);
+  /*
+   * Espace parent automatique : l'e-mail du tuteur saisi sur la fiche suffit à
+   * ouvrir son accès. Il reçoit ses identifiants (affichés à la direction et
+   * envoyés par e-mail), puis voit son enfant dans « Mes enfants ».
+   */
+  const access = ensureParentAccess(id, { actorId: req.user.id });
+  if (access?.credentials) {
+    await emailParentCredentials(access, `${data.firstName} ${data.lastName}`).catch(() => null);
+  }
   // Les parents sont prévenus par notification et par SMS.
   notifyGuardian(id, {
     kind: 'inscription',
@@ -546,7 +574,7 @@ router.post('/', asyncHandler(async (req, res) => {
     sms: `School Net Academy : ${data.firstName} ${data.lastName} est bien inscrit(e). Consultez l'espace parent pour la suite.`,
   }).catch(() => undefined);
   const created = get('SELECT * FROM students WHERE id = ?', id);
-  res.status(201).json({ student: created });
+  res.status(201).json({ student: created, parentAccess: parentAccessSummary(access) });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
@@ -583,7 +611,50 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   run(`UPDATE students SET ${fields.join(', ')} WHERE id = ?`, ...params);
   const updated = get('SELECT * FROM students WHERE id = ?', req.params.id);
   notifyStudentChanges(existing, data, updated, req).catch(() => undefined);
-  res.json({ student: updated });
+
+  /*
+   * Renseigner (ou corriger) l'e-mail du tuteur ouvre son espace : le compte
+   * est créé avec un mot de passe provisoire, ou rattaché s'il existe déjà.
+   */
+  let access = null;
+  const emailChanged = data.guardianEmail !== undefined
+    && String(data.guardianEmail ?? '').trim().toLowerCase() !== String(existing.guardian_email ?? '').trim().toLowerCase();
+  if (emailChanged || (!existing.guardian_user_id && updated.guardian_email)) {
+    access = ensureParentAccess(req.params.id, { actorId: req.user.id });
+    if (access?.credentials) {
+      await emailParentCredentials(access, `${updated.first_name} ${updated.last_name}`).catch(() => null);
+    }
+  }
+  res.json({ student: updated, parentAccess: parentAccessSummary(access) });
+}));
+
+/**
+ * Accès parent d'un élève : création, rattachement, ou nouveau mot de passe
+ * provisoire. La direction récupère les identifiants une seule fois et peut les
+ * renvoyer par e-mail au tuteur.
+ */
+router.post('/:id/parent-access', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden("Seule la direction peut ouvrir un accès parent.");
+  const school = schoolScope(req.user);
+  const student = get(
+    `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName FROM students s WHERE s.id = ? AND ${school.sql}`,
+    req.params.id, ...school.params,
+  );
+  if (!student) throw notFound('Élève introuvable.');
+  const reset = Boolean(req.body?.reset);
+
+  const access = ensureParentAccess(req.params.id, { resetPassword: reset, actorId: req.user.id });
+  if (!access) throw notFound('Élève introuvable.');
+  if (access.status === 'other-role') {
+    throw conflict("Cette adresse e-mail appartient déjà à un compte du personnel : renseignez une autre adresse pour le parent.");
+  }
+  if (access.status === 'no-email') {
+    throw badRequest("Renseignez d'abord l'e-mail du tuteur sur la fiche de l'élève.");
+  }
+  if (access.credentials) {
+    await emailParentCredentials(access, `${student.firstName} ${student.lastName}`).catch(() => null);
+  }
+  res.json({ parentAccess: parentAccessSummary(access), studentId: req.params.id });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {

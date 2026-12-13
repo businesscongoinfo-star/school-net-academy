@@ -13,6 +13,7 @@ import {
   sendMail, welcomeEmail, newsletterEmail, mailerStatus, recentEmails, emailBrand,
   resendEmail, renderEmail, senderDiagnostics, explainMailError, senderAdvice, resetEmail,
   verifyMailTransport,
+  flushMailQueue,
 } from '../mailer.js';
 import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint, aiConfig, aiReady } from '../settings.js';
 import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
@@ -1015,7 +1016,7 @@ router.get('/integrations', requirePlatform('manager', 'support', 'marketing', '
 
 router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
-    provider: z.enum(['resend', 'smtp', 'none']),
+    provider: z.enum(['relay', 'resend', 'smtp', 'none']),
     from: z.string().max(160).optional(),
     replyTo: z.string().max(160).optional(),
     apiKey: z.string().max(200).nullable().optional(),
@@ -1023,6 +1024,8 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
     smtpPort: z.coerce.number().int().min(1).max(65535).nullable().optional(),
     smtpUser: z.string().max(160).nullable().optional(),
     smtpPass: z.string().max(200).nullable().optional(),
+    relayUrl: z.string().max(400).nullable().optional(),
+    relaySecret: z.string().max(200).nullable().optional(),
   }), req.body);
 
   const current = getSetting('mail', {}) || {};
@@ -1038,10 +1041,20 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
   if (data.smtpPort !== undefined && data.smtpPort !== null) next.smtpPort = data.smtpPort;
   if (data.smtpUser !== undefined) next.smtpUser = data.smtpUser ?? '';
   if (data.smtpPass !== undefined && !String(data.smtpPass ?? '').startsWith('•••')) next.smtpPass = data.smtpPass ?? '';
+  if (data.relayUrl !== undefined) next.relayUrl = String(data.relayUrl ?? '').trim();
+  if (data.relaySecret !== undefined && !String(data.relaySecret ?? '').startsWith('•••')) next.relaySecret = data.relaySecret ?? '';
 
   setSetting('mail', next);
   await logEvent('mail_settings_updated', { provider: next.provider });
-  res.json({ ok: true, mail: mailerStatus(), configured: mailReady() });
+
+  /*
+   * Dès qu'un canal est actif, les messages accumulés partent : la file locale
+   * n'est pas un cimetière. Le vidage se fait après la réponse (les identifiants
+   * de connexion sont déjà enregistrés) pour ne pas faire attendre l'écran.
+   */
+  const ready = mailReady();
+  if (ready) setTimeout(() => { flushMailQueue({ limit: 40 }).catch(() => null); }, 250);
+  res.json({ ok: true, mail: mailerStatus(), configured: ready, flushQueued: ready });
 }));
 
 /**

@@ -89,12 +89,24 @@ export function mailConfig() {
     || stored.fallbackFrom
     || 'School Net Academy <onboarding@resend.dev>';
   const fallback = normalizeSender(fallbackRaw, 'School Net Academy <onboarding@resend.dev>');
+  /*
+   * Relais maison : une simple URL HTTPS (Google Apps Script, passerelle
+   * interne, serveur SMTP de l'école exposé en HTTP). C'est le seul mode qui
+   * fonctionne partout, y compris sur une offre d'hébergement gratuite qui
+   * bloque les ports SMTP 25/465/587 : tout passe en 443.
+   */
+  const relayUrl = String(stored.relayUrl || process.env.MAIL_RELAY_URL || '').trim();
+  const relaySecret = String(stored.relaySecret || process.env.MAIL_RELAY_SECRET || '').trim();
   const provider = stored.provider
+    || (relayUrl ? 'relay' : '')
     || (stored.smtpHost || process.env.SMTP_HOST ? 'smtp' : '')
     || (stored.apiKey || process.env.RESEND_API_KEY ? 'resend' : '');
 
   return {
     provider,
+    relayUrl,
+    relaySecret,
+    relayConfigured: Boolean(relayUrl),
     from: sender.from,
     fromAddress: sender.address,
     fromValid: sender.valid,
@@ -181,6 +193,7 @@ export function aiReady() {
 /** SMTP « prêt » = hôte + identifiants (ou Resend avec clé). */
 export function mailReady() {
   const config = mailConfig();
+  if (config.provider === 'relay') return Boolean(config.relayUrl);
   if (config.provider === 'resend') return Boolean(config.resendApiKey);
   if (config.provider === 'smtp') return Boolean(config.smtp.host && config.smtp.user && config.smtp.pass);
   return false;

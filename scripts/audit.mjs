@@ -1796,6 +1796,88 @@ async function main() {
     return 'classe créée puis supprimée sans fuite';
   });
 
+  // ─── Espace parent automatique + relais e-mail ───────────────────────────
+  // Ces vérifications tournent dans l'école créée par l'audit : elles n'ajoutent
+  // aucun compte parent à l'école de démonstration.
+  let parentKidId = null;
+  let parentEmail = null;
+
+  await check('Espace parent', 'Inscription → compte parent créé automatiquement', async () => {
+    parentEmail = `famille.${stamp}@ecole-audit.cg`;
+    const res = await tenantClient.ok('POST', '/api/students', {
+      firstName: 'Amina', lastName: 'Nkodia', gender: 'F',
+      guardianName: 'Léa Nkodia', guardianPhone: '+242 06 000 11 22', guardianEmail: parentEmail,
+    }, 201);
+    parentKidId = res.student.id;
+    const access = res.parentAccess;
+    expect(access?.status === 'created', `statut ${access?.status}`);
+    expect(/^sna-[0-9a-f]{8}$/.test(access.credentials?.password ?? ''), 'mot de passe provisoire absent');
+    expect(access.credentials.email === parentEmail, 'identifiant différent de l’e-mail du tuteur');
+
+    const account = new Client('parent-auto');
+    const login = await account.post('/api/auth/login', { email: parentEmail, password: access.credentials.password });
+    expect(login.status === 200, `connexion parent → ${login.status}`);
+    expect(login.json.user?.role === 'parent', `rôle ${login.json.user?.role}`);
+    account.cookie = login.headers.get('set-cookie').split(';')[0];
+    const dashboard = await account.ok('GET', '/api/dashboard');
+    expect(dashboard.parentDashboard === true, 'tableau de bord parent absent');
+    expect(dashboard.children?.length === 1 && dashboard.children[0].firstName === 'Amina', 'enfant non rattaché');
+    return `compte créé, connexion ok, 1 enfant visible`;
+  });
+
+  await check('Espace parent', 'Fratrie : un seul compte pour toute la famille', async () => {
+    const res = await tenantClient.ok('POST', '/api/students', {
+      firstName: 'Boris', lastName: 'Nkodia', gender: 'M',
+      guardianName: 'Léa Nkodia', guardianEmail: parentEmail.toUpperCase(),
+    }, 201);
+    expect(res.parentAccess?.status === 'existing', `statut ${res.parentAccess?.status}`);
+    expect(!res.parentAccess.credentials, 'un second mot de passe a été généré');
+    const account = new Client('parent-auto');
+    const login = await account.post('/api/auth/login', { email: parentEmail, password: 'faux-mot-de-passe' });
+    expect(login.status === 401, `mot de passe inconnu accepté (${login.status})`);
+    return 'compte réutilisé, aucun mot de passe régénéré';
+  });
+
+  await check('Espace parent', 'Nouveau mot de passe : l’ancien est refusé', async () => {
+    const created = await tenantClient.ok('POST', '/api/students', {
+      firstName: 'Cyr', lastName: 'Mabiala', gender: 'M',
+      guardianName: 'Paul Mabiala', guardianEmail: `papa.${stamp}@ecole-audit.cg`,
+    }, 201);
+    const first = created.parentAccess.credentials.password;
+    const reset = await tenantClient.ok('POST', `/api/students/${created.student.id}/parent-access`, { reset: true });
+    expect(reset.parentAccess?.status === 'reset', `statut ${reset.parentAccess?.status}`);
+    const second = reset.parentAccess.credentials.password;
+    expect(second && second !== first, 'mot de passe inchangé');
+    const oldLogin = await new Client('parent-old').post('/api/auth/login', {
+      email: `papa.${stamp}@ecole-audit.cg`, password: first,
+    });
+    expect(oldLogin.status === 401, `ancien mot de passe encore valide (${oldLogin.status})`);
+    const newLogin = await new Client('parent-new').post('/api/auth/login', {
+      email: `papa.${stamp}@ecole-audit.cg`, password: second,
+    });
+    expect(newLogin.status === 200, `nouveau mot de passe refusé (${newLogin.status})`);
+    return 'ancien refusé, nouveau accepté';
+  });
+
+  await check('Espace parent', 'Élève sans e-mail du tuteur : refus explicite', async () => {
+    const res = await tenantClient.ok('POST', '/api/students', {
+      firstName: 'Sans', lastName: 'Contact', gender: 'M',
+    }, 201);
+    expect(res.parentAccess?.status === 'no-email', `statut ${res.parentAccess?.status}`);
+    const forced = await tenantClient.post(`/api/students/${res.student.id}/parent-access`, {});
+    expect(forced.status === 400, `accès ouvert sans adresse (${forced.status})`);
+    expect(/e-mail/i.test(forced.json?.error ?? ''), 'message peu explicite');
+    return (forced.json?.error ?? '').slice(0, 60);
+  });
+
+  await check('Espace parent', 'Relais e-mail maison exposé dans les réglages', async () => {
+    const json = await admin.ok('GET', '/api/notifications/settings');
+    expect(json.mail && 'relayConfigured' in json.mail, 'état du relais absent');
+    expect(typeof json.mail.relayUrl === 'string' || json.mail.relayUrl === null, 'URL du relais illisible');
+    expect(json.channels?.email && 'provider' in json.channels.email, 'canal e-mail absent');
+    return `relais : ${json.mail.relayConfigured ? 'configuré' : 'non configuré'} · canal ${json.channels.email.provider ?? 'aucun'}`;
+  });
+
   // ─── Module 11 : super administration (modules, santé, support, audit) ───
   await check('Module 11 — plateforme', 'Catalogue des modules activables', async () => {
     const json = await superClient.ok('GET', '/api/platform/modules');

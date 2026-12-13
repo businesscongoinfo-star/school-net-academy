@@ -5,6 +5,7 @@ import {
   Plus, Pencil, Trash2, Users, UserPlus, Wallet, GraduationCap, Phone, Mail, MapPin,
   CalendarDays, FileText, ArrowRight, SearchX, Eye, Award, AlertTriangle, Download,
   CreditCard, Printer, Camera, ImagePlus, UserRound, Loader2, Upload, FileSpreadsheet,
+  Copy, Check, ShieldCheck, KeyRound,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import type { ListResponse, Meta, SchoolCard, Student, StudentDetail } from '../lib/types';
@@ -26,6 +27,19 @@ import { preparePhoto } from '../lib/image';
 import { ImportStudents } from '../components/import-students';
 
 const PAGE_SIZE = 12;
+
+/**
+ * Accès parent renvoyé par l'API lors d'une inscription : identifiants créés
+ * une seule fois, à transmettre à la famille (et envoyés par e-mail).
+ */
+type ParentAccess = {
+  status: 'created' | 'reset' | 'existing' | 'no-email' | 'other-role';
+  email: string | null;
+  name: string | null;
+  credentials: { email: string; password: string; name: string; mustChange: boolean; loginUrl: string } | null;
+  loginUrl: string;
+  message: string | null;
+};
 
 type FormState = {
   firstName: string; lastName: string; gender: 'F' | 'M'; birthDate: string; classId: string;
@@ -58,6 +72,7 @@ export function Students() {
   const [form, setForm] = useState<FormState>(emptyForm);
   const [formError, setFormError] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<Student | null>(null);
+  const [parentAccess, setParentAccess] = useState<ParentAccess | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [cardPreview, setCardPreview] = useState<SchoolCard | null>(null);
   /** Carte envoyée à l'impression : recto puis verso, rien d'autre. */
@@ -153,7 +168,9 @@ export function Students() {
 
   const saveMutation = useMutation({
     mutationFn: (payload: FormState) => (
-      editing ? patch<{ student: Student }>(`/students/${editing.id}`, payload) : post<{ student: Student }>('/students', payload)
+      editing
+        ? patch<{ student: Student; parentAccess: ParentAccess | null }>(`/students/${editing.id}`, payload)
+        : post<{ student: Student; parentAccess: ParentAccess | null }>('/students', payload)
     ),
     onSuccess: async (result) => {
       queryClient.invalidateQueries({ queryKey: ['students'] });
@@ -161,12 +178,17 @@ export function Students() {
       queryClient.invalidateQueries({ queryKey: ['meta'] });
       queryClient.invalidateQueries({ queryKey: ['cards'] });
       setFormOpen(false);
+      // Le compte parent est ouvert automatiquement : ses identifiants
+      // s'affichent une seule fois, prêts à être transmis à la famille.
+      if (result.parentAccess?.credentials) setParentAccess(result.parentAccess);
       if (editing) {
         toast.success('Fiche mise à jour', `${form.firstName} ${form.lastName} a été modifié.`);
         return;
       }
       toast.success('Élève inscrit', `${form.firstName} ${form.lastName} rejoint la scolarité.`);
-      // La carte scolaire est émise automatiquement : on l'affiche tout de suite.
+      // La carte scolaire est émise automatiquement : on l'affiche tout de suite,
+      // sauf si l'accès parent vient déjà d'ouvrir une fenêtre.
+      if (result.parentAccess?.credentials) return;
       try {
         const { card } = await get<{ card: SchoolCard }>(`/cards/${result.student.id}`);
         setCardPreview(card);
@@ -551,10 +573,15 @@ export function Students() {
         confirmLabel="Supprimer définitivement"
       />
 
+      {parentAccess && (
+        <ParentAccessModal access={parentAccess} onClose={() => setParentAccess(null)} />
+      )}
+
       <StudentDrawer
         studentId={detailId}
         onClose={() => setDetailId(null)}
         canManage={isAdmin}
+        onParentAccess={setParentAccess}
         onEdit={(student) => { setDetailId(null); openEdit(student); }}
         onDelete={(student) => { setDetailId(null); setToDelete(student); }}
         onCard={(id) => { setDetailId(null); openCard(id); }}
@@ -601,11 +628,12 @@ export function Students() {
 /* -------------------------------------------------------------------------- */
 
 function StudentDrawer({
-  studentId, onClose, canManage, onEdit, onDelete, onCard,
+  studentId, onClose, canManage, onEdit, onDelete, onCard, onParentAccess,
 }: {
   studentId: string | null; onClose: () => void; canManage: boolean;
   onEdit: (student: Student) => void; onDelete: (student: Student) => void;
   onCard: (studentId: string) => void;
+  onParentAccess: (access: ParentAccess) => void;
 }) {
   const [tab, setTab] = useState<'apercu' | 'paiements' | 'resultats' | 'famille'>('apercu');
   const navigate = useNavigate();
@@ -820,7 +848,13 @@ function StudentDrawer({
               </>
             )}
 
-            {tab === 'famille' && <FamilyNotifications studentId={studentId!} />}
+            {tab === 'famille' && (
+              <FamilyNotifications
+                studentId={studentId!}
+                canManage={canManage}
+                onParentAccess={onParentAccess}
+              />
+            )}
 
             {tab === 'apercu' && isTeacher && (
               <ScopeNotice>
@@ -851,6 +885,172 @@ function InfoRow({ icon: Icon, label, value }: { icon: typeof Phone; label: stri
   );
 }
 
+/* ------------------------------ Accès parent ------------------------------ */
+
+/**
+ * Fenêtre « accès parent » : identifiants provisoires affichés une seule fois.
+ * Un clic copie un message prêt à envoyer par WhatsApp ou par SMS si l'e-mail
+ * de l'établissement n'est pas encore actif.
+ */
+function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose: () => void }) {
+  const toast = useToast();
+  const [copied, setCopied] = useState<string | null>(null);
+  const credentials = access.credentials;
+  const text = credentials
+    ? `School Net Academy — espace parent\nAdresse : ${access.loginUrl}\nIdentifiant : ${credentials.email}\nMot de passe provisoire : ${credentials.password}\nChangez ce mot de passe à la première connexion.`
+    : '';
+
+  async function copy(label: string, value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(label);
+      toast.success('Copié', 'Le contenu est dans le presse-papiers.');
+      setTimeout(() => setCopied(null), 2000);
+    } catch {
+      toast.error('Copie impossible', 'Sélectionnez le texte pour le copier.');
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={access.status === 'reset' ? 'Nouveau mot de passe parent' : 'Accès parent créé'}
+      footer={(
+        <>
+          {text && (
+            <Button variant="secondary" icon={copied === 'message' ? Check : Copy} onClick={() => copy('message', text)}>
+              {copied === 'message' ? 'Message copié' : 'Copier le message'}
+            </Button>
+          )}
+          <Button variant="primary" onClick={onClose}>Terminer</Button>
+        </>
+      )}
+    >
+      <div className="stack gap-14">
+        <div className="callout success">
+          <ShieldCheck size={17} />
+          <div className="small">
+            <strong>{access.message}</strong>
+            <p>
+              La famille se connecte sur <code>{access.loginUrl}</code> et retrouve l’élève dans
+              « Mes enfants » : scolarité, paiements, notes et absences.
+            </p>
+          </div>
+        </div>
+        {credentials ? (
+          <>
+            <div className="stack gap-6">
+              <span className="label">Identifiant (e-mail)</span>
+              <div className="row gap-8">
+                <Input readOnly value={credentials.email} onFocus={(event) => event.currentTarget.select()} />
+                <IconButton
+                  icon={copied === 'email' ? Check : Copy}
+                  label="Copier l’identifiant"
+                  onClick={() => copy('email', credentials.email)}
+                />
+              </div>
+            </div>
+            <div className="stack gap-6">
+              <span className="label">Mot de passe provisoire</span>
+              <div className="row gap-8">
+                <Input readOnly value={credentials.password} onFocus={(event) => event.currentTarget.select()} style={{ fontFamily: 'monospace', letterSpacing: 1 }} />
+                <IconButton
+                  icon={copied === 'password' ? Check : Copy}
+                  label="Copier le mot de passe"
+                  onClick={() => copy('password', credentials.password)}
+                />
+              </div>
+            </div>
+            <p className="small muted">
+              Ces identifiants ne seront plus affichés. Un e-mail de bienvenue a été adressé à
+              <strong> {credentials.email}</strong> ; s’il n’arrive pas, transmettez-les par téléphone
+              ou par WhatsApp. Le parent peut changer son mot de passe à la première connexion.
+            </p>
+          </>
+        ) : (
+          <p className="small muted">
+            Aucun nouvel identifiant n’a été généré : la famille possède déjà un compte et son mot de
+            passe reste inchangé. Utilisez « Nouveau mot de passe » pour le régénérer.
+          </p>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** Bloc « accès parent » de l'onglet Famille : état du compte + actions. */
+function ParentAccessPanel({
+  studentId, guardianEmail, hasAccount, canManage, onParentAccess,
+}: {
+  studentId: string; guardianEmail: string | null; hasAccount: boolean;
+  canManage: boolean; onParentAccess: (access: ParentAccess) => void;
+}) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [reset, setReset] = useState(false);
+
+  const open = useMutation({
+    mutationFn: (resetPassword: boolean) => post<{ parentAccess: ParentAccess }>(`/students/${studentId}/parent-access`, { reset: resetPassword }),
+    onSuccess: (result) => {
+      if (result.parentAccess?.credentials) onParentAccess(result.parentAccess);
+      else toast.info('Compte déjà actif', result.parentAccess?.message ?? 'La famille dispose déjà de son accès.');
+      queryClient.invalidateQueries({ queryKey: ['student', studentId] });
+      queryClient.invalidateQueries({ queryKey: ['family-notifications', studentId] });
+      setReset(false);
+    },
+    onError: (error) => toast.error(
+      'Accès parent impossible',
+      error instanceof ApiError ? error.message : 'Réessayez dans un instant.',
+    ),
+  });
+
+  return (
+    <Card>
+      <div className="card-head">
+        <h3>Accès parent</h3>
+        <Badge tone={hasAccount ? 'success' : guardianEmail ? 'warning' : 'neutral'}>
+          {hasAccount ? 'Compte actif' : guardianEmail ? 'À ouvrir' : 'E-mail manquant'}
+        </Badge>
+      </div>
+      <div className="card-body stack gap-10">
+        <p className="small muted" style={{ margin: 0 }}>
+          {hasAccount
+            ? 'La famille se connecte avec son adresse et retrouve cet élève dans « Mes enfants ».'
+            : guardianEmail
+              ? `L’accès est prêt : un clic crée le compte parent de ${guardianEmail} avec un mot de passe provisoire.`
+              : 'Renseignez l’e-mail du tuteur sur la fiche : l’accès parent s’ouvre alors automatiquement.'}
+        </p>
+        {canManage && guardianEmail && (
+          <div className="row gap-8 wrap">
+            {hasAccount ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={KeyRound}
+                loading={open.isPending && reset}
+                onClick={() => { setReset(true); open.mutate(true); }}
+              >
+                Nouveau mot de passe
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="primary"
+                icon={UserPlus}
+                loading={open.isPending && !reset}
+                onClick={() => { setReset(false); open.mutate(false); }}
+              >
+                Ouvrir l’accès parent
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 /* -------------------- Historique des envois à la famille ------------------- */
 
 type FamilyEmail = {
@@ -871,7 +1071,11 @@ const MAIL_TONE: Record<string, { label: string; tone: 'success' | 'warning' | '
   echec: { label: 'Échec', tone: 'danger' },
 };
 
-function FamilyNotifications({ studentId }: { studentId: string }) {
+function FamilyNotifications({
+  studentId, canManage, onParentAccess,
+}: {
+  studentId: string; canManage: boolean; onParentAccess: (access: ParentAccess) => void;
+}) {
   const { data, isLoading } = useQuery({
     queryKey: ['student-family', studentId],
     queryFn: () => get<FamilyFeed>(`/students/${studentId}/family-notifications`),
@@ -885,6 +1089,13 @@ function FamilyNotifications({ studentId }: { studentId: string }) {
 
   return (
     <>
+      <ParentAccessPanel
+        studentId={studentId}
+        guardianEmail={data.guardian.email}
+        hasAccount={data.guardian.hasAccount}
+        canManage={canManage}
+        onParentAccess={onParentAccess}
+      />
       <Card className="card-pad">
         <div className="row gap-10" style={{ alignItems: 'flex-start' }}>
           <span className="stat-icon" style={{ flex: 'none' }}><Mail size={16} /></span>

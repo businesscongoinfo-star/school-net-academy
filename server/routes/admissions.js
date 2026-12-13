@@ -7,6 +7,7 @@ import {
 } from '../helpers.js';
 import { notifyApplicant, notifyStaff } from '../notify.js';
 import { nextMatricule } from './students.js';
+import { emailParentCredentials, ensureParentAccess, parentAccessSummary } from '../parentAccess.js';
 
 const router = Router();
 
@@ -387,9 +388,16 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
 
   run("UPDATE admissions SET status = 'inscrite', decision_at = ?, updated_at = ? WHERE id = ?", ts, ts, admission.id);
 
+  // L'admission convertie ouvre l'espace parent de la famille.
+  const access = ensureParentAccess(studentId, { actorId: req.user.id });
+  if (access?.credentials) {
+    await emailParentCredentials(access, `${firstName} ${lastName}`).catch(() => null);
+  }
+
   res.status(201).json({
     student: get('SELECT id, matricule, first_name AS firstName, last_name AS lastName FROM students WHERE id = ?', studentId),
     admission: get('SELECT * FROM admissions WHERE id = ?', admission.id),
+    parentAccess: parentAccessSummary(access),
   });
 }));
 

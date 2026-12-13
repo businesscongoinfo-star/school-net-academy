@@ -94,6 +94,8 @@ export function mailerStatus() {
     fallbackFrom: config.fallbackFrom ?? null,
     fallbackUsed: Number(fallbackSent?.total ?? 0),
     smtpConfigured: Boolean(config.smtp?.host && config.smtp?.user && config.smtp?.pass),
+    relayConfigured: Boolean(config.relayUrl),
+    relayUrl: config.relayUrl || null,
     replyTo: config.replyTo,
     lastSentAt: lastSent?.sent_at ?? null,
     lastError: lastError ? { message: String(lastError.error).slice(0, 300), at: lastError.created_at } : null,
@@ -169,6 +171,28 @@ export function explainSmtpError(error) {
 export async function verifyMailTransport() {
   const config = mailConfig();
   const started = Date.now();
+  if (config.provider === 'relay') {
+    if (!config.relayUrl) {
+      return { ok: false, provider: 'relay', error: "Renseignez l'adresse du relais e-mail (URL HTTPS).", latencyMs: 0 };
+    }
+    try {
+      await sendWithRelay(config, {
+        to: config.replyTo || 'businesscongo.inf@gmail.com',
+        subject: 'Test du relais e-mail — School Net Academy',
+        text: 'Ce message confirme que le relais e-mail de votre établissement fonctionne.',
+        html: '<p>Ce message confirme que le relais e-mail de votre établissement fonctionne.</p>',
+      });
+      return { ok: true, provider: 'relay', latencyMs: Date.now() - started, from: config.from, error: null };
+    } catch (error) {
+      return {
+        ok: false,
+        provider: 'relay',
+        latencyMs: Date.now() - started,
+        from: config.from,
+        error: String(error?.message ?? error).slice(0, 300),
+      };
+    }
+  }
   if (config.provider === 'smtp') {
     if (!config.smtp.host || !config.smtp.user || !config.smtp.pass) {
       return { ok: false, provider: 'smtp', error: 'Renseignez le serveur, l’utilisateur et le mot de passe SMTP.', latencyMs: 0 };
@@ -324,6 +348,11 @@ export async function senderDiagnostics() {
     // Domaine de secours utilisé automatiquement si le fournisseur refuse l'envoi.
     fallbackDomain: (String(config.fallbackFrom ?? '').match(/@([^>\s]+)/)?.[1] ?? '').toLowerCase() || null,
   };
+  // Un relais maison décide lui-même de son expéditeur : le DNS du domaine
+  // affiché ne dit rien de sa capacité à envoyer.
+  if (config.provider === 'relay') {
+    return { ...base, exists: null, verified: null, providerStatus: null, records: [], relay: true };
+  }
   if (!domain || base.resendDev || base.localhost) {
     return { ...base, exists: null, verified: null, providerStatus: null, records: [] };
   }
@@ -377,7 +406,7 @@ export async function senderDiagnostics() {
 export function senderAdvice(sender) {
   // Un relais SMTP (Gmail, Brevo, Mailjet) accepte un expéditeur sans domaine
   // vérifié : le verdict DNS/Resend ne le concerne pas.
-  if (String(sender?.provider ?? '') === 'smtp') return '';
+  if (['smtp', 'relay'].includes(String(sender?.provider ?? ''))) return '';
   const domain = sender?.domain ?? '';
   if (!domain) return '';
   if (sender?.exists === false) {
@@ -436,6 +465,45 @@ async function sendWithResend(config, message) {
  * Resend). Les liens de réinitialisation et les reçus partent donc même quand
  * les DNS du domaine ne sont pas encore publiés.
  */
+/**
+ * Relais HTTPS maison (« système local ») : POST JSON
+ * `{ secret, to, subject, html, text, replyTo }` vers une URL que l'on
+ * contrôle. Réponse attendue : `{ ok: true }` (ou un identifiant).
+ *
+ * Aucun compte chez un fournisseur n'est nécessaire : un Google Apps Script
+ * branché sur le Gmail de l'établissement suffit, et l'envoi passe en 443 —
+ * donc il fonctionne même sur un hébergement qui coupe les ports SMTP, et il
+ * reste gratuit, sans domaine à vérifier.
+ */
+async function sendWithRelay(config, message) {
+  if (!config.relayUrl) throw new Error('Aucune adresse de relais e-mail configurée.');
+  const res = await fetch(config.relayUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(config.relaySecret ? { Authorization: `Bearer ${config.relaySecret}` } : {}),
+    },
+    // `redirect: 'follow'` : Apps Script répond par une redirection 302 vers
+    // googleusercontent.com, que fetch doit suivre pour lire `{ ok: true }`.
+    redirect: 'follow',
+    body: JSON.stringify({
+      secret: config.relaySecret || undefined,
+      to: message.to,
+      subject: message.subject,
+      html: message.html,
+      text: message.text,
+      replyTo: config.replyTo || undefined,
+    }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const raw = (await res.text()).slice(0, 500);
+  if (!res.ok) throw new Error(`Relais ${res.status}: ${raw}`);
+  let payload = null;
+  try { payload = JSON.parse(raw); } catch { /* réponse non JSON acceptée */ }
+  if (payload && payload.ok === false) throw new Error(`Relais : ${payload.error || 'envoi refusé'}`);
+  return payload?.id ?? 'relay';
+}
+
 const isSenderProblem = (message) => /not verified|only send testing|testing emails|invalid from|from address|\b422\b|\b403\b/i.test(String(message));
 
 async function sendWithSmtp(config, message) {
@@ -504,6 +572,12 @@ async function verifiedSenderFrom(apiKey) {
 }
 
 async function deliver(config, message) {
+  if (config.provider === 'relay') {
+    // Relais HTTPS : pas de secours d'expéditeur (c'est le compte qui envoie
+    // qui fixe l'adresse), donc un seul essai clair et actionnable.
+    const id = await sendWithRelay(config, message);
+    return { id, provider: 'relay' };
+  }
   if (config.provider === 'resend') {
     try {
       const id = await sendWithResend(config, message);
@@ -622,6 +696,39 @@ export async function resendEmail(row) {
       message, row.id);
     return { status: 'echec', error: message };
   }
+}
+
+/**
+ * Vide la file d'attente dès qu'un canal redevient disponible.
+ *
+ * C'est le complément de la file locale : tant qu'aucun fournisseur n'est
+ * configuré, les messages s'accumulent (`en_attente`) et les échecs restent
+ * lisibles. Au moment où le relais maison est enregistré (ou au redémarrage
+ * avec une configuration active), ces messages partent enfin — sans qu'il
+ * faille les relancer un par un.
+ */
+let flushing = null;
+export function flushMailQueue({ limit = 40 } = {}) {
+  if (flushing) return flushing;
+  if (!mailReady()) return Promise.resolve({ skipped: true, reason: 'Aucun fournisseur e-mail configuré.' });
+  flushing = (async () => {
+    // Fenêtre de 7 jours : on ne renvoie pas indéfiniment de vieux messages
+    // dont le contexte (identifiants provisoires, échéance) n'a plus de sens.
+    const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    const rows = all(
+      `SELECT * FROM email_outbox
+        WHERE status IN ('en_attente', 'echec') AND html IS NOT NULL AND created_at > ?
+        ORDER BY created_at ASC LIMIT ?`,
+      since, limit,
+    );
+    const summary = { tentatives: rows.length, envoye: 0, echec: 0, en_attente: 0 };
+    for (const row of rows) {
+      const result = await resendEmail(row).catch(() => ({ status: 'echec' }));
+      summary[result.status] = (summary[result.status] ?? 0) + 1;
+    }
+    return summary;
+  })().finally(() => { flushing = null; });
+  return flushing;
 }
 
 function stripHtml(html = '') {
