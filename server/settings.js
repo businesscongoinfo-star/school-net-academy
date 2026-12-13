@@ -97,13 +97,22 @@ export function mailConfig() {
    */
   const relayUrl = String(stored.relayUrl || process.env.MAIL_RELAY_URL || '').trim();
   const relaySecret = String(stored.relaySecret || process.env.MAIL_RELAY_SECRET || '').trim();
+  /*
+   * Brevo : API HTTPS gratuite (300 messages/jour) qui n'exige qu'une adresse
+   * d'expédition **confirmée par e-mail** — pas de domaine, pas de carte. C'est
+   * la solution de repli quand Google refuse de publier le relais Apps Script
+   * pour « Tout le monde ».
+   */
+  const brevoApiKey = String(stored.brevoApiKey || process.env.BREVO_API_KEY || '').trim();
   const provider = stored.provider
     || (relayUrl ? 'relay' : '')
+    || (brevoApiKey ? 'brevo' : '')
     || (stored.smtpHost || process.env.SMTP_HOST ? 'smtp' : '')
     || (stored.apiKey || process.env.RESEND_API_KEY ? 'resend' : '');
 
   return {
     provider,
+    brevoApiKey,
     relayUrl,
     relaySecret,
     relayConfigured: Boolean(relayUrl),
@@ -194,6 +203,7 @@ export function aiReady() {
 export function mailReady() {
   const config = mailConfig();
   if (config.provider === 'relay') return Boolean(config.relayUrl);
+  if (config.provider === 'brevo') return Boolean(config.brevoApiKey);
   if (config.provider === 'resend') return Boolean(config.resendApiKey);
   if (config.provider === 'smtp') return Boolean(config.smtp.host && config.smtp.user && config.smtp.pass);
   return false;

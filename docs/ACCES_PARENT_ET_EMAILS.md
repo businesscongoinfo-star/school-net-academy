@@ -51,6 +51,22 @@ message depuis la boîte Gmail de l'établissement.
 Quota : **100 destinataires/jour** avec un compte Gmail gratuit, **1 500** avec Google Workspace.
 Aucune carte bancaire, aucun domaine à acheter, aucune vérification DNS.
 
+### La solution de repli : Brevo (si Google refuse le partage public)
+
+Il arrive qu'un compte Google n'autorise pas « Qui a accès : **Tout le monde** » sur une
+application web (politique d'établissement, déploiement resté privé). Dans ce cas, Brevo prend le
+relais — toujours sans domaine et sans carte bancaire :
+
+1. Créer un compte gratuit sur **brevo.com** (300 messages/jour).
+2. *Expéditeurs* → *Ajouter un expéditeur* : votre adresse Gmail, puis **cliquer sur le lien de
+   confirmation** reçu par e-mail.
+3. *SMTP & API* → *Clés API* → copier la clé (`xkeysib-…`).
+4. Dans l'application : *Console → Intégrations → E-mails* → fournisseur **Brevo**, adresse
+   d'expédition **exactement** celle confirmée, coller la clé, puis **Envoyer un test**.
+
+L'envoi passe en HTTPS (443) : les ports SMTP bloqués par l'hébergement gratuit ne gênent pas.
+Variable d'environnement équivalente : `BREVO_API_KEY`.
+
 ### Vérifier le relais sans envoyer d'e-mail
 
 Le script répond en `GET` par `{"ok":true,"service":"relais e-mail School Net Academy"}`.

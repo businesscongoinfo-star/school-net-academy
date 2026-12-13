@@ -3369,6 +3369,20 @@ async function main() {
     return '365 jours, table platform_metrics uniquement';
   });
 
+  await check('Super administration', 'Brevo : fournisseur accepté et sans clé refusé clairement', async () => {
+    // Voie de secours quand le relais Apps Script ne peut pas être publié pour
+    // « Tout le monde » : l'API doit accepter le fournisseur, et refuser l'envoi
+    // avec une consigne lisible tant que la clé manque.
+    const saved = await superClient.ok('PUT', '/api/platform/integration/mail', { provider: 'brevo' });
+    expect(saved.mail?.provider === 'brevo', 'fournisseur Brevo refusé par l’API');
+    expect(saved.configured === false, 'Brevo annoncé configuré sans clé API');
+    const verify = await superClient.ok('POST', '/api/platform/integration/mail/verify', {});
+    expect(verify.ok === false, 'vérification Brevo réussie sans clé');
+    expect(/clé api/i.test(`${verify.error ?? ''} ${verify.advice ?? ''}`), 'message sans rapport avec la clé API');
+    await superClient.ok('PUT', '/api/platform/integration/mail', { provider: 'none' });
+    return 'fournisseur disponible · clé manquante signalée';
+  });
+
   await check('Super administration', 'Relais e-mail : une page de connexion Google est un échec', async () => {
     // Un relais mal publié renvoie la page de connexion Google en HTTP 200 :
     // sans contrôle, le message serait marqué « envoyé » et personne ne le

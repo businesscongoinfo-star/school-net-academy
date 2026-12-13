@@ -495,6 +495,7 @@ app.get('/api/health', async (req, res) => {
       // Relais maison (HTTPS) : le seul canal qui fonctionne sur une offre
       // gratuite, qui coupe les ports SMTP 25/465/587.
       relayConfigured: mail.relayConfigured ?? false,
+      brevoConfigured: mail.brevoConfigured ?? false,
       relayHost: (() => {
         try { return mail.relayUrl ? new URL(mail.relayUrl).host : null; } catch { return null; }
       })(),

@@ -1032,7 +1032,7 @@ router.get('/integrations', requirePlatform('manager', 'support', 'marketing', '
 
 router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
-    provider: z.enum(['relay', 'resend', 'smtp', 'none']),
+    provider: z.enum(['relay', 'resend', 'smtp', 'brevo', 'none']),
     from: z.string().max(160).optional(),
     replyTo: z.string().max(160).optional(),
     apiKey: z.string().max(200).nullable().optional(),
@@ -1042,6 +1042,7 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
     smtpPass: z.string().max(200).nullable().optional(),
     relayUrl: z.string().max(400).nullable().optional(),
     relaySecret: z.string().max(200).nullable().optional(),
+    brevoApiKey: z.string().max(200).nullable().optional(),
   }), req.body);
 
   const current = getSetting('mail', {}) || {};
@@ -1059,6 +1060,7 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
   if (data.smtpPass !== undefined && !String(data.smtpPass ?? '').startsWith('•••')) next.smtpPass = data.smtpPass ?? '';
   if (data.relayUrl !== undefined) next.relayUrl = String(data.relayUrl ?? '').trim();
   if (data.relaySecret !== undefined && !String(data.relaySecret ?? '').startsWith('•••')) next.relaySecret = data.relaySecret ?? '';
+  if (data.brevoApiKey !== undefined && !String(data.brevoApiKey ?? '').startsWith('•••')) next.brevoApiKey = String(data.brevoApiKey ?? '').trim();
 
   setSetting('mail', next);
   await logEvent('mail_settings_updated', { provider: next.provider });
