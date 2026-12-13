@@ -2485,7 +2485,7 @@ function AppsScriptRelay() {
  * valide sur son téléphone. La clé se configure ici, sans redéploiement.
  */
 function PaymentsIntegrationCard() {
-  const { success, error: toastError } = useToast();
+  const { success, info, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'payments-integration'],
@@ -2540,6 +2540,21 @@ function PaymentsIntegrationCard() {
     setForm((current) => ({ ...current, country: data.country }));
     setCountryInit(true);
   }
+
+  /*
+   * Rattrapage : interroge Monerails pour les abonnements payés dont le webhook
+   * n'est jamais arrivé (signature refusée, endpoint recréé, panne).
+   */
+  const reconcile = useMutation({
+    mutationFn: () => post<{ ok: boolean; checked: number; activated: number }>('/platform/integration/payments/reconcile', {}),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ['platform', 'payments-integration'] });
+      queryClient.invalidateQueries({ queryKey: ['platform', 'subscriptions'] });
+      if (result.activated > 0) success(`${result.activated} abonnement(s) activé(s) sur ${result.checked} paiement(s) vérifié(s).`);
+      else info(`${result.checked} paiement(s) vérifié(s) — aucun encaissement à activer.`);
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Vérification impossible.'),
+  });
 
   const selfTest = useMutation({
     mutationFn: () => post<{ ok: boolean; url?: string | null; reference?: string; error?: string }>('/platform/integration/payments/self-test', {}),
@@ -2658,6 +2673,15 @@ function PaymentsIntegrationCard() {
           </Button>
           <Button variant="secondary" icon={ShieldCheck} loading={test.isPending} onClick={() => test.mutate()}>
             Vérifier la connexion
+          </Button>
+          <Button
+            variant="secondary"
+            icon={RefreshCw}
+            loading={reconcile.isPending}
+            disabled={!data?.configured}
+            onClick={() => reconcile.mutate()}
+          >
+            Rattraper les paiements en attente
           </Button>
           <Button
             variant="secondary"

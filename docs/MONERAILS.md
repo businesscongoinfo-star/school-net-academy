@@ -140,6 +140,20 @@ terminé, abonnement expiré et compte suspendu.
   Établissements → **Activer un abonnement** (`POST /api/platform/tenants/:id/subscribe`),
   ou `POST /api/platform/tenants/:id/activate-manual` pour prolonger l'essai.
 
+### Filet de sécurité : confirmation serveur à serveur
+
+Même si le webhook est refusé ou retardé, l'abonnement s'active :
+
+- la page de retour appelle `POST /api/public/subscription/:reference/confirm`
+  (30 vérifications / 15 min / adresse) ;
+- l'équipe dispose de **« Rattraper les paiements en attente »**
+  (`POST /api/platform/integration/payments/reconcile`, rôles owner/manager) qui
+  repasse sur les intentions des 7 derniers jours.
+
+Dans les deux cas, c'est `GET /v1/checkout/sessions/:id` **avec la clé du serveur**
+qui fait foi : le navigateur ne peut jamais déclencher une activation, et une
+réponse inconnue ou une panne réseau ne modifie rien (« indéterminé »).
+
 ### Dépannage « signature invalide »
 
 Le secret est **propre à chaque endpoint** : celui affiché pour un autre webhook

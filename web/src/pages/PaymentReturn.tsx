@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Clock, AlertTriangle, ArrowRight, Loader2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { get } from '../lib/api';
+import { get, post } from '../lib/api';
 import { Logo } from '../components/logo';
 import { Button } from '../components/ui';
 import { formatDateTime } from '../lib/format';
@@ -24,9 +24,9 @@ const PLAN_LABEL: Record<string, string> = {
 /**
  * Retour de la page de paiement Monerails.
  *
- * Le paiement est confirmé par le webhook, pas par cette page : on interroge
- * donc l'état quelques secondes (l'opérateur peut mettre 5 à 30 secondes), puis
- * on affiche le résultat. Un rechargement manuel fonctionne aussi.
+ * Le paiement est confirmé par le webhook, et contrôlé en secours auprès de
+ * Monerails par le serveur : on interroge donc l'état quelques secondes (un
+ * opérateur peut mettre 5 à 30 secondes), puis on affiche le résultat.
  */
 export function PaymentReturn({ cancelled = false }: { cancelled?: boolean }) {
   const [params] = useSearchParams();
@@ -35,8 +35,19 @@ export function PaymentReturn({ cancelled = false }: { cancelled?: boolean }) {
 
   const { data, isFetching } = useQuery({
     queryKey: ['subscription-state', reference, tries],
-    queryFn: () => get<SubscriptionState>(`/public/subscription/${encodeURIComponent(reference)}`),
-    enabled: Boolean(reference),
+    queryFn: async () => {
+      /*
+       * Toutes les 30 secondes, on demande au serveur de vérifier le paiement
+       * directement auprès de Monerails : si le webhook est refusé ou retardé,
+       * l'abonnement s'active quand même — sur la foi du prestataire, jamais sur
+       * celle du navigateur.
+       */
+      if (tries % 6 === 0 && tries < 24) {
+        await post<{ status: string }>(`/public/subscription/${encodeURIComponent(reference)}/confirm`).catch(() => null);
+      }
+      return get<SubscriptionState>(`/public/subscription/${encodeURIComponent(reference)}`);
+    },
+    enabled: Boolean(reference) && !cancelled,
     refetchInterval: (query) => {
       const state = query.state.data?.status;
       // On arrête d'interroger dès que le paiement est définitif (2 minutes max).
