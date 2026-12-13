@@ -4,7 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft, ArrowRight, BookOpen, Building2, CalendarDays, Camera, Check, CheckCircle2,
   ClipboardList, CreditCard, FileText, GraduationCap, Image as ImageIcon, Mail, MapPin, Paperclip,
-  Search, School, Send, ShieldCheck, Smartphone, Users, Wallet, X,
+  Search, School, Send, ShieldCheck, Smartphone, Users, Wallet, X, Menu,
 } from 'lucide-react';
 import { ApiError, get, post, qs } from '../lib/api';
 import { Logo } from '../components/logo';
@@ -53,6 +53,7 @@ function hasCounts(school: { counts: { students: number; classes: number; teache
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
     <div className="pub">
       <header className="pub-nav">
@@ -65,6 +66,13 @@ function Shell({ children }: { children: React.ReactNode }) {
           <Link to="/connexion" className="btn btn-ghost">Se connecter</Link>
           <Link to="/inscription" className="btn btn-primary">Inscrire mon établissement</Link>
         </div>
+        <button className="pub-menu-toggle lp-menu-toggle" type="button" aria-expanded={menuOpen} aria-controls="pub-mobile-menu" aria-label={menuOpen ? 'Fermer le menu' : 'Ouvrir le menu'} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button>
+        {menuOpen && <nav id="pub-mobile-menu" className="lp-mobile-menu" aria-label="Navigation mobile" onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
+          <Link to="/" onClick={() => setMenuOpen(false)}>Accueil</Link>
+          <Link to="/ecoles" onClick={() => setMenuOpen(false)}>Écoles & universités</Link>
+          <Link to="/connexion" onClick={() => setMenuOpen(false)}>Se connecter</Link>
+          <Link className="lp-mobile-cta" to="/inscription" onClick={() => setMenuOpen(false)}>Inscrire mon établissement <ArrowRight size={16} /></Link>
+        </nav>}
       </header>
       {children}
       <footer className="pub-foot">

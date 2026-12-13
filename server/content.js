@@ -21,15 +21,16 @@ export const DEFAULT_CONTENT = {
     notes: ['Sans carte bancaire', 'Mobile Money accepté', 'Prêt en 3 minutes'],
   },
   stats: [
-    { value: '100+', label: 'Écoles accompagnées' },
-    { value: '20 000+', label: 'Élèves suivis' },
-    { value: '1 000+', label: 'Enseignants connectés' },
-    { value: '24/7', label: 'Support et assistance' },
+    { value: '7 jours', label: 'Essai gratuit, sans carte bancaire' },
+    { value: '3 min', label: 'Pour ouvrir votre espace' },
+    { value: '10', label: 'Copies de sauvegarde conservées' },
+    { value: '100 %', label: 'Vos données exportables' },
   ],
+  partners: [],
   pricing: {
     title: 'Un essai de 7 jours, puis une offre à votre mesure.',
     subtitle: "Prix affichés en FCFA et convertis automatiquement dans la devise de votre pays à l'inscription.",
-    note: 'Paiement Mobile Money, carte bancaire, virement ou espèces · aucune commission sur les frais de scolarité.',
+    note: 'Moyens de paiement et frais selon le pays et le prestataire.',
     plans: [
       {
         id: 'essentiel', name: 'Essentiel', tagline: 'Petite école', price: 15000, popular: false,

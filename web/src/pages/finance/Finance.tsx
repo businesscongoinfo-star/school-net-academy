@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { Banknote, BookOpenCheck, Landmark, Percent, ReceiptText, Settings2, BellRing, Wallet } from 'lucide-react';
@@ -33,7 +32,7 @@ const TABS: { id: TabId; label: string; icon: typeof BellRing }[] = [
 export function Finance() {
   const [searchParams, setSearchParams] = useSearchParams();
   const current = (searchParams.get('onglet') as TabId) || 'apercu';
-  const [tab, setTab] = useState<TabId>(TABS.some((item) => item.id === current) ? current : 'apercu');
+  const tab: TabId = TABS.some((item) => item.id === current) ? current : 'apercu';
 
   const settings = useQuery({
     queryKey: ['finance', 'settings'],
@@ -51,7 +50,6 @@ export function Finance() {
   const stats = invoices.data?.stats;
 
   function change(next: TabId) {
-    setTab(next);
     const params = new URLSearchParams(searchParams);
     params.set('onglet', next);
     setSearchParams(params, { replace: true });

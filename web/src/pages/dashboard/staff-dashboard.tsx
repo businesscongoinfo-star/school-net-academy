@@ -10,6 +10,7 @@ import type { StaffDashboardData } from '../../lib/types';
 import { useAuth } from '../../lib/auth';
 import { formatMoney, relativeTime } from '../../lib/format';
 import { Avatar, Badge, Button, Card, EmptyState, PageHeader, ProgressBar, StatCard } from '../../components/ui';
+import { MessagesCard } from '../../components/school-comms';
 
 /**
  * Tableau de bord du personnel (censeur, surveillant, secrétaire, comptable,
@@ -204,6 +205,10 @@ export function StaffDashboard() {
         </div>
       </Card>
 
+      <div className="mt-16">
+        <MessagesCard compact />
+      </div>
+
       <div className="dash-cols mt-16">
         <Card>
           <div className="card-head">
@@ -225,15 +230,71 @@ export function StaffDashboard() {
             </div>
             <div className="dash-divider" />
             {data?.library && (
-              <div className="row" style={{ justifyContent: 'space-between' }}>
-                <span className="small muted">Ouvrages disponibles</span>
-                <span className="strong">{data.library.available}</span>
+              <div className="stack gap-8">
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <span className="small muted">Ouvrages disponibles</span>
+                  <span className="strong">{data.library.available}</span>
+                </div>
+                {(data.library.overdueItems ?? []).length > 0 && (
+                  <div className="stack gap-6 mt-4">
+                    <div className="tiny strong" style={{ color: 'var(--danger, #bf3527)' }}>Prêts en retard</div>
+                    {(data.library.overdueItems ?? []).map((item) => (
+                      <div key={item.id} className="row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
+                        <span className="truncate">{item.bookTitle} · {item.studentName}</span>
+                        <Badge tone="danger">Retard</Badge>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
             {data?.canteen && (
-              <div className="row" style={{ justifyContent: 'space-between' }}>
-                <span className="small muted">Abonnés à la cantine</span>
-                <span className="strong">{data.canteen.subscribers}</span>
+              <div className="stack gap-8">
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <span className="small muted">Abonnés à la cantine</span>
+                  <span className="strong">{data.canteen.subscribers}</span>
+                </div>
+                {(data.canteen.menus ?? []).length > 0 && (
+                  <div className="stack gap-6 mt-4">
+                    <div className="tiny strong muted">Menu du jour</div>
+                    {(data.canteen.menus ?? []).map((m, idx) => (
+                      <div key={idx} className="row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
+                        <span className="truncate">{m.meal} · {m.title}</span>
+                        <span className="strong nowrap">{formatMoney(m.priceMinor, true)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {data?.admissions && (
+              <div className="stack gap-8">
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <span className="small muted">Inscriptions en attente</span>
+                  <Link to="/app/inscriptions" className="strong" style={{ color: 'var(--primary-700)' }}>
+                    {data.admissions.pending}
+                  </Link>
+                </div>
+                {data.admissions.recent.slice(0, 3).map((adm) => (
+                  <div key={adm.id} className="row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
+                    <span className="truncate">{adm.studentName} ({adm.level})</span>
+                    <Badge tone="warning">{adm.reference}</Badge>
+                  </div>
+                ))}
+              </div>
+            )}
+            {(data?.absents ?? []).length > 0 && (
+              <div className="stack gap-6">
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <span className="tiny strong muted">Absences & retards du jour</span>
+                  <Link to="/app/presences" className="tiny strong" style={{ color: 'var(--primary-700)' }}>Voir l’appel</Link>
+                </div>
+                {(data?.absents ?? []).slice(0, 4).map((a, idx) => (
+                  <div key={idx} className="row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
+                    <span className="truncate">{a.firstName} {a.lastName}{a.className ? ` · ${a.className}` : ''}</span>
+                    <Badge tone={a.status === 'absent' ? 'danger' : 'warning'}>{a.status === 'absent' ? 'Absent' : 'Retard'}</Badge>
+                  </div>
+                ))}
               </div>
             )}
             {data?.cash && (
@@ -242,7 +303,7 @@ export function StaffDashboard() {
                 <span className="strong">{formatMoney(data.cash.late, true)}</span>
               </div>
             )}
-            {!data?.library && !data?.canteen && !data?.cash && (
+            {!data?.library && !data?.canteen && !data?.cash && !data?.admissions && !(data?.absents ?? []).length && (
               <p className="small muted" style={{ lineHeight: 1.7 }}>
                 Votre rôle n’ouvre pas de suivi particulier. Les élèves et les présences restent visibles
                 pour vous orienter au quotidien.

@@ -60,6 +60,7 @@ const pages = {
   Finance: '/src/pages/finance/Finance.tsx',
   Courses: '/src/pages/Courses.tsx',
   Announcements: '/src/pages/Announcements.tsx',
+  Messages: '/src/pages/Messages.tsx',
   Support: '/src/pages/Support.tsx',
   Results: '/src/pages/Results.tsx',
   Residences: '/src/pages/Residences.tsx',
@@ -115,6 +116,8 @@ const subscriptions = await realFetch('/api/platform/subscriptions', true);
 const newsletter = await realFetch('/api/platform/newsletter', true);
 const sms = await realFetch('/api/platform/sms', true);
 const supportTickets = await realFetch('/api/support/tickets');
+const messagesInbox = await realFetch('/api/messages?status=ouvert');
+const publications = await realFetch('/api/grades/publications');
 const integrations = await realFetch('/api/platform/integrations', true);
 const notifications = await realFetch('/api/notifications');
 const financeSettings = await realFetch('/api/finance/settings');
@@ -166,6 +169,10 @@ const seed = [
   [['platform', 'newsletter'], newsletter],
   [['platform', 'sms'], sms],
   [['support', 'tickets'], supportTickets],
+  [['messages', 'ouvert'], messagesInbox],
+  [['messages', 'ouvert', 'dashboard'], messagesInbox],
+  [['publications'], publications],
+  [['publications', 'dashboard'], publications],
   [['platform', 'integrations'], integrations],
   [['notifications'], notifications],
   [['finance', 'settings'], financeSettings],
@@ -211,6 +218,7 @@ const routes = {
   Finance: '/app/paiements-avances',
   Courses: '/app/cours',
   Announcements: '/app/annonces',
+  Messages: '/app/messages',
   Support: '/app/assistance',
   Results: '/app/resultats',
   Settings: '/app/parametres',
@@ -248,6 +256,7 @@ const EXPECTATIONS = {
   Finance: ['Paiements avancés', 'Plans de frais'],
   Courses: ['Cours'],
   Announcements: ['Annonces'],
+  Messages: ['Messagerie', 'Nouvelle conversation'],
   Support: ['Assistance', 'Ouvrir un ticket'],
   Results: ['Notes', 'bulletins', 'Exporter', 'Bulletin'],
   Residences: ['Résidences', 'Nouvelle résidence'],
@@ -306,6 +315,20 @@ for (const [name, path] of Object.entries(pages)) {
   }
 }
 
+// Publication de partenaires : rendu réel sans doublons accessibles ni liens inventés.
+try {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['site-content'], { content: { partners: [
+    { name: 'Partenaire test', description: 'Éducation', logoUrl: '', website: 'https://example.com/' },
+    { name: 'Collaborateur test', description: '', logoUrl: '', website: '' },
+  ] } });
+  const { Landing } = await vite.ssrLoadModule('/src/pages/Landing.tsx');
+  const html = renderToString(React.createElement(QueryClientProvider, { client },
+    React.createElement(MemoryRouter, null, React.createElement(Landing))));
+  if (!html.includes('Partenaire test') || !html.includes('Ouvrir le menu') || !html.includes('campus-community.jpg') || !html.includes('aria-hidden="true"')) throw new Error('contenu ou navigation manquants');
+  console.log('✓ Accueil : illustration, menu mobile et partenaires');
+} catch (error) { failures += 1; console.error(`✗ Accueil partenaires : ${error.message}`); }
+
 /* ------------------ Tableaux de bord par rôle (données réelles) ------------ */
 /*
  * Chaque profil a son propre tableau de bord. On rend celui de l'enseignant, du
@@ -344,10 +367,10 @@ async function renderDashboard(session, queryKey) {
 
 const roleDashboards = [
   { label: 'Enseignant', email: 'prof.mbemba@schoolnet.academy', key: ['dashboard', 'teacher'],
-    expected: ['Tableau de bord', 'Séances du jour', 'Mes classes'],
+    expected: ['Tableau de bord', 'Séances du jour', 'Mes classes', 'Mes cours en ligne', 'Dernières notes saisies'],
     forbidden: ['Encaissements', 'Reste à recouvrer', 'Recouvrement'] },
   { label: 'Parent', email: 'parent.ondongo@schoolnet.academy', key: ['dashboard', 'parent'],
-    expected: ['Tableau de bord', 'Mes enfants'],
+    expected: ['Tableau de bord', 'Mes enfants', 'Emploi du temps du jour', 'Assiduité récente'],
     forbidden: ['Recouvrement', 'Élèves actifs', 'Encaissements'] },
 ];
 
@@ -397,6 +420,29 @@ for (const role of roleDashboards) {
     failures += 1;
     console.error(`✗ ${role.label} : ${error.message}`);
   }
+}
+
+// La page « Mes enfants » est rendue avec la session et les seules fiches du parent.
+try {
+  const session = await loginAs('parent.ondongo@schoolnet.academy');
+  if (!session) throw new Error('connexion parent impossible');
+  const response = await fetch(`${BASE}/api/students`, { headers: { cookie: session.cookie } });
+  if (!response.ok) throw new Error(`enfants : ${response.status}`);
+  const children = await response.json();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['students', noFilters], children);
+  const { Students } = await vite.ssrLoadModule('/src/pages/Students.tsx');
+  const html = renderToString(React.createElement(QueryClientProvider, { client },
+    React.createElement(MemoryRouter, { initialEntries: ['/app/mes-enfants'] },
+      React.createElement(AuthProvider, { initialUser: session.user },
+        React.createElement(ToastProvider, null, React.createElement(Students))))));
+  if (!html.includes('Mes enfants') || (children.items.length && !html.includes('Voir la fiche')) || html.includes('Nouvel élève')) {
+    throw new Error('cartes familiales absentes ou action direction affichée');
+  }
+  console.log(`✓ Mes enfants (parent) · ${children.items.length} fiche(s)`);
+} catch (error) {
+  failures += 1;
+  console.error(`✗ Mes enfants (parent) : ${error.message}`);
 }
 
 /* --------------------- Garde-fous d'impression ---------------------------- */

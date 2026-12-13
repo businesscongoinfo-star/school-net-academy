@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { all, get, now, run, uid } from '../db.js';
 import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, schoolScope, schoolIdOf, todayISO } from '../helpers.js';
 import { CANTEEN_MEALS, CANTEEN_PLANS } from '../canteen.js';
+import { notifyStudent } from '../notify.js';
 
 /**
  * Cantine de l'établissement.
@@ -154,6 +155,12 @@ router.post('/subscriptions', asyncHandler(async (req, res) => {
     subId, id, data.studentId, data.plan, data.mealsPerWeek, Math.round(data.price * 100),
     data.startDate ?? todayISO(), data.endDate ?? null, data.note?.trim() || null, req.user.id, ts, ts,
   );
+  void notifyStudent(data.studentId, {
+    kind: 'cantine',
+    title: 'Abonnement cantine activé',
+    body: `L’abonnement cantine (${data.plan}, ${data.mealsPerWeek} repas/sem.) est désormais actif à compter du ${data.startDate ?? todayISO()}.`,
+    sms: `School Net : abonnement cantine (${data.plan}) active pour votre enfant.`,
+  });
   res.status(201).json({ id: subId });
 }));
 
@@ -179,6 +186,15 @@ router.patch('/subscriptions/:id', asyncHandler(async (req, res) => {
   fields.push('updated_at = ?');
   params.push(now());
   run(`UPDATE canteen_subscriptions SET ${fields.join(', ')} WHERE id = ?`, ...params, row.id);
+  if (data.status && data.status !== row.status) {
+    const label = data.status === 'suspendu' ? 'suspendu' : 'réactivé';
+    void notifyStudent(row.student_id, {
+      kind: 'cantine',
+      title: `Abonnement cantine ${label}`,
+      body: `L’abonnement cantine de votre enfant a été ${label} par l’établissement.`,
+      sms: `School Net : abonnement cantine ${label}.`,
+    });
+  }
   res.json({ ok: true });
 }));
 

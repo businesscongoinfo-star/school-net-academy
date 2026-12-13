@@ -17,6 +17,8 @@ import {
 } from '../components/ui';
 import { ConfirmDialog, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
+import { FamilyInvoices } from './finance/FamilyInvoices';
+import { Link } from 'react-router-dom';
 
 const PAGE_SIZE = 12;
 
@@ -205,6 +207,7 @@ export function Payments() {
         )}
       />
 
+      {isAdmin ? <div className="row gap-8 wrap mb-16"><Link to="/app/paiements-avances?onglet=encaissements"><Button icon={Wallet}>Encaissements en ligne et retraits</Button></Link><Link to="/app/paiements-avances?onglet=frais"><Button icon={Receipt}>Configurer les frais scolaires</Button></Link></div> : <FamilyInvoices />}
       <div className="grid grid-4">
         <StatCard label="Total encaissé" value={formatMoney(stats.encaisse, true)} icon={Wallet} loading={isLoading} foot={<span>{stats.transactions ?? 0} transactions</span>} />
         <StatCard label="30 derniers jours" value={formatMoney(stats.recent, true)} icon={TrendingUp} tone="violet" loading={isLoading} foot={<><span className="trend up"><ArrowUpRight size={12} /></span><span>activité récente</span></>} />

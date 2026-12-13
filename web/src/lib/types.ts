@@ -298,6 +298,7 @@ export interface DashboardData {
   /** Établissement du compte — `null` si le rattachement manque. */
   school: { id: string; name: string } | null;
   term: string;
+  comms?: { unreadMessages: number; securityMessages: number; openSupportTickets: number };
   kpis: {
     students: number; newStudents: number; teachers: number; classes: number; courses: number;
     collected: number; pending: number; late: number; collected30d: number; payments30d: number;
@@ -363,6 +364,8 @@ export interface TeacherDashboardData {
     attendance: { date: string; total: number; present: number; absent: number; late: number };
   };
   myClasses: { id: string; name: string; level: string; room?: string | null; students: number; average: number | null }[];
+  myCourses?: { id: string; title: string; subject: string; level: string; status: string; lessonsCount: number; enrolledCount: number }[];
+  recentGrades?: { id: string; subject: string; score: number; coefficient: number; term: string; evaluatedAt?: string | null; studentName: string; className?: string | null }[];
   absents: { firstName: string; lastName: string; className?: string | null; status: string; session?: string | null }[];
   announcements: DashboardAnnouncement[];
 }
@@ -387,6 +390,12 @@ export interface ParentDashboardData {
     id: string; subject: string; score: number; maxScore: number; coefficient: number;
     term: string; evaluatedAt?: string | null; comment?: string | null; studentName: string;
   }[];
+  recentAttendance?: {
+    id: string; date: string; session?: string | null; status: string; note?: string | null;
+    studentName: string; className?: string | null;
+  }[];
+  today?: { day: string; schedule: DashboardSession[] };
+  openSupportTickets?: number;
   announcements: DashboardAnnouncement[];
 }
 
@@ -403,8 +412,19 @@ export interface StaffDashboardData {
     collected: number; late: number;
   };
   counts: { students: number; activeStudents: number; attendanceToday: number; presentToday: number };
-  library: { activeLoans: number; lateLoans: number; available: number } | null;
-  canteen: { subscribers: number; servedToday: number } | null;
+  library: {
+    activeLoans: number; lateLoans: number; available: number;
+    overdueItems?: { id: string; bookTitle: string; studentName: string; dueAt: string }[];
+  } | null;
+  canteen: {
+    subscribers: number; servedToday: number;
+    menus?: { meal: string; title: string; priceMinor: number }[];
+  } | null;
+  admissions?: {
+    pending: number;
+    recent: { id: string; reference: string; studentName: string; level: string; status: string; submittedAt: string }[];
+  } | null;
+  absents?: { firstName: string; lastName: string; className?: string | null; status: string; session?: string | null }[];
   cash: { collectedToday: number; late: number } | null;
   announcements: DashboardAnnouncement[];
 }
@@ -936,7 +956,7 @@ export interface SupportMessage {
   id: string;
   authorId?: string | null;
   authorName: string | null;
-  authorKind: 'agent' | 'ecole';
+  authorKind: 'agent' | 'ecole' | 'parent';
   body: string;
   createdAt: string;
 }
@@ -952,6 +972,7 @@ export interface SupportTicket {
   status: 'ouvert' | 'en_cours' | 'en_attente' | 'resolu' | 'ferme';
   requesterName: string | null;
   requesterEmail: string | null;
+  requesterRole?: string | null;
   assigneeId?: string | null;
   assigneeName?: string | null;
   createdAt: string;

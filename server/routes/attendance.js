@@ -109,14 +109,16 @@ router.post('/bulk', asyncHandler(async (req, res) => {
   const ts = now();
   const school = schoolScope(req.user);
   let updated = 0;
+  const toNotify = [];
   for (const studentId of data.studentIds) {
     const student = get(`SELECT id, class_id, program_id FROM students s WHERE s.id = ? AND ${school.sql}`,
       studentId, ...school.params);
     if (!student) continue;
     const existing = get(
-      'SELECT id FROM attendance WHERE student_id = ? AND date = ? AND COALESCE(session, ?) = ?',
+      'SELECT id, status FROM attendance WHERE student_id = ? AND date = ? AND COALESCE(session, ?) = ?',
       studentId, data.date, session, session,
     );
+    const previousStatus = existing?.status ?? null;
     if (existing) {
       run('UPDATE attendance SET status = ?, updated_at = ? WHERE id = ?', data.status, ts, existing.id);
     } else {
@@ -129,6 +131,20 @@ router.post('/bulk', asyncHandler(async (req, res) => {
       );
     }
     updated += 1;
+    if (['absent', 'retard'].includes(data.status) && data.status !== previousStatus) {
+      toNotify.push(studentId);
+    }
+  }
+  if (toNotify.length) {
+    const schoolId = schoolIdOf(req.user);
+    void (async () => {
+      for (let i = 0; i < toNotify.length; i += 8) {
+        const batch = toNotify.slice(i, i + 8);
+        await Promise.all(batch.map((studentId) => notifyAttendance({
+          studentId, status: data.status, date: data.date, session, schoolId,
+        })));
+      }
+    })().catch(() => {});
   }
   res.json({ ok: true, updated });
 }));

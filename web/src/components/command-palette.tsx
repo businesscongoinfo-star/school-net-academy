@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, CornerDownLeft, CreditCard, GraduationCap, Layers, LayoutDashboard, Loader2, LifeBuoy, Megaphone, ReceiptText, Search, School, Users, Wallet, X, UtensilsCrossed, Building2 } from 'lucide-react';
+import { ArrowRight, CornerDownLeft, CreditCard, GraduationCap, Layers, LayoutDashboard, Loader2, LifeBuoy, Megaphone, MessagesSquare, ReceiptText, Search, School, Users, Wallet, X, UtensilsCrossed, Building2 } from 'lucide-react';
 import { get } from '../lib/api';
 import type { SearchItem, SearchResult } from '../lib/types';
 import { useAuth } from '../lib/auth';
@@ -23,7 +23,8 @@ const ICONS: Record<string, typeof Users> = {
 type Entry = SearchItem & { group: string; icon: typeof Users };
 
 const PAGES: { title: string; subtitle: string; href: string; icon: typeof Users; roles: string[]; module?: string }[] = [
-  { title: 'Tableau de bord', subtitle: 'Vue d’ensemble', href: '/app', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent'] },
+  { title: 'Tableau de bord', subtitle: 'Vue d’ensemble', href: '/app', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent', 'staff'] },
+  { title: 'Messagerie', subtitle: 'Écrire à l’école, support et sécurité', href: '/app/messages', icon: MessagesSquare, roles: ['admin', 'teacher', 'parent', 'staff'] },
   { title: 'Rapports & analyses', subtitle: 'Indicateurs et risques', href: '/app/rapports', icon: Search, roles: ['admin', 'teacher'] },
   { title: 'Élèves', subtitle: 'Fiches, import et export', href: '/app/eleves', icon: Users, roles: ['admin', 'teacher'] },
   { title: 'Classes', subtitle: 'Effectifs et niveaux', href: '/app/classes', icon: School, roles: ['admin', 'teacher'] },
@@ -39,8 +40,8 @@ const PAGES: { title: string; subtitle: string; href: string; icon: typeof Users
   { title: 'Équipe & accès', subtitle: 'Créer les accès, attribuer les rôles', href: '/app/equipe', icon: Users, roles: ['admin'] },
   { title: 'Établissements', subtitle: 'Ajouter un établissement, changer de point de vue', href: '/app/etablissements', icon: Building2, roles: ['admin'] },
   { title: 'Cantine', subtitle: 'Menus, abonnements et repas servis', href: '/app/cantine', icon: UtensilsCrossed, roles: ['admin', 'staff'], module: 'canteen' },
-  { title: 'Assistance', subtitle: 'Ouvrir une demande, suivre les réponses', href: '/app/assistance', icon: LifeBuoy, roles: ['admin'] },
-  { title: 'Paramètres', subtitle: 'Établissement et préférences', href: '/app/parametres', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent'] },
+  { title: 'Assistance', subtitle: 'Ouvrir une demande, suivre les réponses', href: '/app/assistance', icon: LifeBuoy, roles: ['admin', 'parent'] },
+  { title: 'Paramètres', subtitle: 'Établissement et préférences', href: '/app/parametres', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent', 'staff'] },
 ];
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Award, Users, TrendingUp, Plus, Trash2, SearchX, AlertTriangle, Pencil, Download, FileText, Printer,
-  BookOpen, Layers, ClipboardCheck, Info, BookMarked,
+  BookOpen, Layers, ClipboardCheck, Info, BookMarked, Megaphone, CheckCircle2,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import type { Meta } from '../lib/types';
@@ -156,6 +156,7 @@ export function Results() {
   const queryClient = useQueryClient();
   const canEdit = user?.role === 'admin' || user?.role === 'teacher';
   const isAdmin = user?.role === 'admin';
+  const isParent = user?.role === 'parent';
 
   const [term, setTerm] = useState('');
   const [classFilter, setClassFilter] = useState('');
@@ -342,6 +343,33 @@ export function Results() {
     toast.success('Export CSV prêt', `${count} ligne(s) — ${activeTerm}.`);
   }
 
+  const publications = useQuery({
+    queryKey: ['publications'],
+    queryFn: () => get<{
+      items: { id: string; term: string; className: string | null; title: string; recipients: number; publishedAt: string }[];
+      children: { studentId: string; name: string; term: string; average: number | null; rank: number | null; classSize: number }[];
+    }>('/grades/publications'),
+    staleTime: 60_000,
+  });
+
+  const publish = useMutation({
+    mutationFn: () => post<{ notified: number; skipped: number; total: number; publication: { term: string } }>(
+      '/grades/publish',
+      { term: activeTerm, classId: classFilter || null },
+    ),
+    onSuccess: (result) => {
+      toast.success(
+        'Résultats publiés',
+        `${result.notified} famille(s) prévenue(s) par e-mail et SMS${result.skipped ? ` · ${result.skipped} sans note` : ''}.`,
+      );
+      queryClient.invalidateQueries({ queryKey: ['publications'] });
+    },
+    onError: (error) => toast.error('Publication impossible', error instanceof ApiError ? error.message : 'Réessayez.'),
+  });
+
+  const lastPublication = (publications.data?.items ?? []).find((item) => item.term === activeTerm) ?? null;
+  const myChildren = publications.data?.children ?? [];
+
   const detailRow = detail?.row ?? null;
   const detailEntry = detailRow && detail ? detailRow.subjects[detail.subject] : null;
 
@@ -352,6 +380,16 @@ export function Results() {
         subtitle="Évaluations pondérées par matière, moyennes, rangs et bulletins officiels."
         actions={(
           <>
+            {isAdmin && (
+              <Button
+                icon={Megaphone}
+                loading={publish.isPending}
+                disabled={!rows.length}
+                onClick={() => publish.mutate()}
+              >
+                Publier aux familles
+              </Button>
+            )}
             {isAdmin && <Button icon={BookMarked} onClick={() => setCatalogueOpen(true)}>Matières</Button>}
             <Button icon={Download} onClick={exportCsv} disabled={!rows.length}>Exporter</Button>
             {canEdit && <Button variant="primary" icon={Plus} onClick={() => openCreate()}>Saisir une note</Button>}
@@ -377,6 +415,55 @@ export function Results() {
           </div>
         </Card>
       )}
+
+      <Card className="mt-16 card-pad">
+        <div className="row gap-10" style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <div className="row gap-10" style={{ alignItems: 'center' }}>
+            <span
+              className="pub-state"
+              style={{ color: lastPublication ? 'var(--success)' : 'var(--warning)' }}
+            >
+              {lastPublication ? <CheckCircle2 size={22} /> : <Megaphone size={22} />}
+            </span>
+            <div>
+              <strong>
+                {lastPublication
+                  ? `Résultats ${activeTerm} publiés le ${formatDate(lastPublication.publishedAt)}`
+                  : `Résultats ${activeTerm} non publiés`}
+              </strong>
+              <div className="small muted">
+                {lastPublication
+                  ? `${lastPublication.recipients} famille(s) prévenue(s) par notification, e-mail et SMS.`
+                  : isParent
+                    ? 'Vous recevrez un e-mail et un SMS dès la publication par l’école.'
+                    : 'Publiez pour prévenir chaque famille : moyenne, rang et bulletin.'}
+              </div>
+            </div>
+          </div>
+          {isAdmin && (
+            <Button variant="primary" icon={Megaphone} loading={publish.isPending} disabled={!rows.length} onClick={() => publish.mutate()}>
+              Publier {classFilter ? 'cette classe' : 'tous les résultats'}
+            </Button>
+          )}
+        </div>
+        {isParent && myChildren.length > 0 && (
+          <div className="grid grid-3 mt-16">
+            {myChildren.map((child) => (
+              <div key={child.studentId} className="row gap-10" style={{ alignItems: 'center' }}>
+                <Avatar name={child.name} size="sm" />
+                <div>
+                  <div className="strong" style={{ fontSize: 13 }}>{child.name}</div>
+                  <div className="muted-xs">
+                    {child.average === null
+                      ? 'Pas encore de note'
+                      : `Moyenne ${child.average.toFixed(2)}/20${child.rank ? ` · rang ${child.rank}/${child.classSize}` : ''}`}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
 
       <Card className="mt-16">
         <div className="table-toolbar">

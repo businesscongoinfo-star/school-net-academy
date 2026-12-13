@@ -171,6 +171,7 @@ chacun de ces profils.
 | **Paiements avancés** (module 2) | Plans de frais et échéanciers, remises et bourses, factures, encaissements partiels, **reçus séquentiels**, rapprochement, relances J-7/J/J+7, caisse journalière avec écart, Mobile Money (MTN / Airtel / Orange) — voir `docs/MODULE_2_PAIEMENTS.md` |
 | **Résultats** | Saisir, modifier, supprimer des notes par matière et trimestre, moyennes pondérées, classement, taux de réussite |
 | **Cours en ligne** | Créer, modifier, supprimer, publier/dépublier (optimiste) avec couverture colorée ; **programme détaillé** (chapitres, leçons, exercices, quiz, ressources), durée et compteurs recalculés automatiquement, recherche/filtres, statistiques par matière et niveau — voir `docs/MODULE_COURS_EN_LIGNE.md` |
+| **Messagerie & résultats** | Les familles écrivent à l'école (support, scolarité, **sécurité**, santé, paiement) et reçoivent la réponse par e-mail et SMS ; l'école publie les résultats d'un trimestre et **chaque famille est prévenue individuellement** (moyenne + rang). Cartes dédiées sur les tableaux de bord des quatre rôles — voir `docs/MESSAGERIE_ET_RESULTATS.md` |
 | **Annonces** | Rédiger, publier/dépublier (optimiste), cibler une audience, supprimer |
 | **Facultés** | Créer, modifier, supprimer (protection si filières rattachées), consulter les filières et effectifs |
 | **Filières** | Licence, Master, Doctorat, BTS, Certificat : durée, crédits, frais, statut, maquette et étudiants |

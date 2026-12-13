@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Users, UserCheck, Award, Menu, BookOpen, Wallet, UtensilsCrossed, ReceiptText, Library, ClipboardList, CalendarDays } from 'lucide-react';
+import { LayoutDashboard, Users, UserCheck, Award, Menu, BookOpen, Wallet, UtensilsCrossed, ReceiptText, Library, ClipboardList, CalendarDays, MessagesSquare } from 'lucide-react';
 import { clsx } from 'clsx';
 import type { LucideIcon } from 'lucide-react';
 
@@ -23,6 +23,7 @@ const TABS: Record<string, Tab[]> = {
     { to: '/app/mes-enfants', label: 'Enfants', icon: Users },
     { to: '/app/paiements', label: 'Paiements', icon: Wallet },
     { to: '/app/resultats', label: 'Notes', icon: Award },
+    { to: '/app/messages', label: 'Messages', icon: MessagesSquare },
   ],
   // Personnel : une entrée par domaine autorisé (le menu suit le rôle).
   staff: [

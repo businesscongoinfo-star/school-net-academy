@@ -20,6 +20,7 @@ const Finance = lazy(() => import('./pages/finance/Finance').then((module) => ({
 const Courses = lazy(() => import('./pages/Courses').then((module) => ({ default: module.Courses })));
 const Announcements = lazy(() => import('./pages/Announcements').then((module) => ({ default: module.Announcements })));
 const Support = lazy(() => import('./pages/Support').then((module) => ({ default: module.Support })));
+const Messages = lazy(() => import('./pages/Messages').then((module) => ({ default: module.Messages })));
 const Results = lazy(() => import('./pages/Results').then((module) => ({ default: module.Results })));
 const Settings = lazy(() => import('./pages/Settings').then((module) => ({ default: module.Settings })));
 const Residences = lazy(() => import('./pages/Residences').then((module) => ({ default: module.Residences })));
@@ -87,6 +88,8 @@ const TITLES: Record<string, string> = {
   '/app/resultats': 'Résultats',
   '/app/cours': 'Cours en ligne',
   '/app/annonces': 'Annonces',
+  '/app/messages': 'Messagerie',
+  '/app/assistance': 'Assistance',
   '/app/parametres': 'Paramètres',
   '/app/abonnement': 'Abonnement',
   '/inscription': 'Créer mon établissement',
@@ -224,6 +227,7 @@ export function App() {
         <Route path="resultats" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><Results /></RoleGate>)} />
         <Route path="cours" element={page(<RoleGate roles={['admin', 'teacher']}><Courses /></RoleGate>)} />
         <Route path="annonces" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><Announcements /></RoleGate>)} />
+        <Route path="messages" element={page(<Messages />)} />
         <Route path="residences" element={page(<RoleGate roles={['admin', 'teacher']}><Residences /></RoleGate>)} />
         <Route path="facultes" element={page(<RoleGate roles={['admin', 'teacher']}><Faculties /></RoleGate>)} />
         <Route path="filieres" element={page(<RoleGate roles={['admin', 'teacher']}><Programs /></RoleGate>)} />
@@ -234,7 +238,7 @@ export function App() {
         <Route path="cartes" element={page(<RoleGate roles={['admin', 'teacher']}><Cards /></RoleGate>)} />
         <Route path="parametres" element={page(<Settings />)} />
         <Route path="abonnement" element={page(<Billing />)} />
-        <Route path="assistance" element={page(<RoleGate roles={['admin']}><Support /></RoleGate>)} />
+        <Route path="assistance" element={page(<RoleGate roles={['admin', 'parent', 'teacher', 'staff']}><Support /></RoleGate>)} />
       </Route>
 
         <Route path="*" element={<Suspense fallback={<Splash />}><NotFound /></Suspense>} />

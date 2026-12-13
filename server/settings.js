@@ -235,6 +235,14 @@ export const FAMILY_EVENTS = [
   { kind: 'bibliotheque', label: 'Prêt de bibliothèque', description: 'Emprunt et retour.' },
   { kind: 'carte', label: 'Carte scolaire', description: 'Émission et pointage.' },
   { kind: 'document', label: 'Document et bulletin', description: 'Bulletins, attestations, pièces.' },
+  { kind: 'resultats', label: 'Résultats publiés', description: 'Moyenne et rang après publication du trimestre.' },
+  { kind: 'message', label: 'Message de l’école', description: 'Réponse de l’école dans la messagerie.' },
+  { kind: 'support', label: 'Assistance & support', description: 'Réponses sur vos demandes d’assistance.' },
+  { kind: 'scolarite', label: 'Changement de classe ou statut', description: 'Changement de classe, statut ou coordonnées.' },
+  { kind: 'cours', label: 'Cours en ligne', description: 'Nouveau cours publié pour la classe.' },
+  { kind: 'emploi_temps', label: 'Emploi du temps', description: 'Séance ajoutée, modifiée ou annulée.' },
+  { kind: 'cantine', label: 'Cantine scolaire', description: 'Abonnement et suivi de cantine.' },
+  { kind: 'residence', label: 'Résidence & internat', description: 'Affectation ou libération de chambre.' },
 ];
 
 const NOTIFY_DEFAULTS = Object.fromEntries(
@@ -271,8 +279,9 @@ export function saveNotificationSettings(patch = {}) {
 /** Le canal est-il autorisé pour cet événement ? (inconnu = autorisé) */
 export function channelEnabled(kind, channel) {
   if (!kind) return true;
+  const key = kind === 'presence' ? 'absence' : kind;
   const matrix = notificationSettings();
-  const entry = matrix[kind];
+  const entry = matrix[key];
   if (!entry) return true;
   return Boolean(entry[channel]);
 }

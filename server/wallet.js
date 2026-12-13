@@ -27,22 +27,23 @@ function reference(schoolId) {
   return ref;
 }
 
-const ONLINE_INTENTS = `SELECT * FROM payment_intents
-   WHERE school_id = ? AND status = 'paye'
-     AND COALESCE(payload, '') NOT LIKE '%"kind":"subscription"%'`;
+const ONLINE_INTENTS = `SELECT i.*, s.first_name || ' ' || s.last_name AS student_name,
+       f.reference AS invoice_reference, p.name AS plan_name
+   FROM payment_intents i LEFT JOIN students s ON s.id = i.student_id
+   LEFT JOIN invoices f ON f.id = i.invoice_id LEFT JOIN fee_plans p ON p.id = f.plan_id
+   WHERE i.school_id = ? AND i.status = 'paye'
+     AND COALESCE(i.payload, '') NOT LIKE '%"kind":"subscription"%'`;
 
 export function walletOf(schoolId) {
   const tenant = get('SELECT id, name, currency FROM tenants WHERE id = ?', schoolId);
   const currency = String(tenant?.currency ?? 'XAF').toUpperCase();
-  const creditsRows = all(`${ONLINE_INTENTS} ORDER BY COALESCE(confirmed_at, created_at) DESC`, schoolId);
+  const creditsRows = all(`${ONLINE_INTENTS} ORDER BY COALESCE(i.confirmed_at, i.created_at) DESC`, schoolId);
   const creditsMinor = creditsRows.reduce((total, row) => total + (Number(row.amount_minor) || 0), 0);
 
   const withdrawals = all(
     `SELECT * FROM withdrawals WHERE school_id = ? ORDER BY created_at DESC LIMIT 100`, schoolId,
   );
-  const reserved = withdrawals
-    .filter((row) => ['demandee', 'validee', 'payee'].includes(row.status))
-    .reduce((total, row) => total + (Number(row.amount_minor) || 0), 0);
+  const reserved = Number(get("SELECT COALESCE(SUM(amount_minor), 0) AS total FROM withdrawals WHERE school_id = ? AND status IN ('demandee', 'validee', 'payee')", schoolId)?.total ?? 0);
 
   const movements = [
     ...creditsRows.map((row) => {
@@ -53,6 +54,8 @@ export function walletOf(schoolId) {
         kind: 'encaissement',
         label: payload.kind === 'admission' ? "Frais d'inscription en ligne" : 'Paiement de facture en ligne',
         reference: row.reference,
+        studentName: row.student_name ?? null, invoiceReference: row.invoice_reference ?? null,
+        planName: row.plan_name ?? null, provider: row.provider,
         amountMinor: Number(row.amount_minor) || 0,
         currency: row.currency,
         at: row.confirmed_at ?? row.created_at,

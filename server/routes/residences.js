@@ -5,6 +5,7 @@ import {
   parseBody, asyncHandler, forbidden, notFound, badRequest, schoolIdOf,
 } from '../helpers.js';
 import { recordAudit } from '../audit.js';
+import { notifyStudent } from '../notify.js';
 
 /**
  * Résidences étudiantes, internats et chambres.
@@ -384,6 +385,12 @@ router.post('/:id/assignments', asyncHandler(async (req, res) => {
     req, action: 'hebergement.affecte', entity: 'residence_assignment', entityId: id,
     after: { residence: residence.name, chambre: room.name, eleve: `${student.first_name} ${student.last_name}`, tarif: data.monthlyFee ?? null },
   });
+  void notifyStudent(student.id, {
+    kind: 'residence',
+    title: `Hébergement attribué : ${residence.name}`,
+    body: `${student.first_name} ${student.last_name} a été affecté(e) à la chambre ${room.name} (${residence.name}) à compter du ${data.checkIn || now().slice(0, 10)}.`,
+    sms: `School Net : chambre ${room.name} (${residence.name}) attribuee a ${student.first_name}.`,
+  });
   res.status(201).json({ assignment: get('SELECT * FROM residence_assignments WHERE id = ?', id) });
 }));
 
@@ -406,6 +413,12 @@ router.post('/assignments/:assignmentId/checkout', asyncHandler(async (req, res)
     req, action: 'hebergement.libere', entity: 'residence_assignment', entityId: existing.id,
     before: { eleve: existing.student_id, chambre: existing.room_id, entree: existing.check_in },
     after: { sortie: date },
+  });
+  void notifyStudent(existing.student_id, {
+    kind: 'residence',
+    title: 'Fin d’hébergement enregistrée',
+    body: `La libération de la chambre d’internat/résidence a été enregistrée en date du ${date}.`,
+    sms: `School Net : fin d'hebergement enregistree le ${date}.`,
   });
   res.json({ ok: true, date });
 }));

@@ -400,4 +400,158 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   res.json({ ok: true });
 }));
 
+/* ─────────────────── Publication des résultats aux familles ───────────────── */
+
+const firstNameOf = (fullName = '') => String(fullName).trim().split(/\s+/)[0] || '';
+
+/**
+ * Publie les résultats d'un trimestre (toute l'école ou une classe) et prévient
+ * chaque famille par notification, e-mail **et** SMS, avec la moyenne et le rang
+ * de son enfant. Les bulletins bloqués pour impayé (option de la direction) ne
+ * partent pas : le parent est invité à régulariser d'abord.
+ */
+router.post('/publish', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden('Seule la direction publie les résultats.');
+  const data = parseBody(z.object({
+    term: z.string().min(3).max(30).optional(),
+    classId: z.string().max(60).nullable().optional(),
+    title: z.string().max(160).nullable().optional(),
+    body: z.string().max(1000).nullable().optional(),
+    limit: z.coerce.number().int().min(1).max(400).default(200),
+  }), req.body ?? {});
+
+  const term = data.term || termNow();
+  const classId = data.classId || '';
+  const catalog = subjectCatalog(schoolIdOf(req.user));
+  const rows = gradeRows({ user: req.user, term, classId });
+  if (!rows.length) throw badRequest('Aucune note enregistrée pour cette période : rien à publier.');
+
+  const byStudent = groupResults(rows, catalog);
+  const { ranks, size } = ranksOf([...byStudent.values()]);
+  const finance = settingsOf(schoolIdOf(req.user));
+  const className = classId
+    ? get('SELECT name FROM classes WHERE id = ? AND school_id = ?', classId, schoolIdOf(req.user))?.name ?? null
+    : null;
+
+  const publicationId = uid('pub');
+  const ts = now();
+  const title = data.title?.trim() || `Résultats ${term}${className ? ` · ${className}` : ''}`;
+  const intro = data.body?.trim()
+    || 'Les résultats de la période sont publiés. Vous pouvez consulter le bulletin détaillé dans votre espace.';
+
+  let notified = 0;
+  let skipped = 0;
+  const targets = [];
+  for (const student of byStudent.values()) {
+    if (student.average === null || student.average === undefined) { skipped += 1; continue; }
+    if (finance.blockReportsOnDebt) {
+      const debt = studentDebt(student.studentId);
+      if (debt.balanceMinor > 0 && debt.balanceMinor >= finance.debtThresholdMinor) { skipped += 1; continue; }
+    }
+    targets.push(student);
+    if (targets.length >= data.limit) break;
+  }
+
+  run(
+    `INSERT INTO result_publications (id, tenant_id, term, class_id, class_name, title, body,
+       published_by, published_by_name, recipients, published_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    publicationId, schoolIdOf(req.user), term, classId || null, className, title, intro,
+    req.user.id, req.user.name ?? null, targets.length, ts, ts,
+  );
+
+  // Par paquets de 6 : un e-mail par famille, sans dépasser le temps de réponse.
+  for (let index = 0; index < targets.length; index += 6) {
+    const batch = targets.slice(index, index + 6);
+    await Promise.all(batch.map((student) => {
+      const rank = ranks.get(student.studentId) ?? null;
+      const average = Math.round(student.average * 100) / 100;
+      return notifyStudent(student.studentId, {
+        kind: 'resultats',
+        title: `${title} — ${firstNameOf(student.studentName)}`,
+        body: `${intro} ${firstNameOf(student.studentName)} : moyenne ${average}/20${rank ? `, rang ${rank} sur ${size}` : ''}.`,
+        sms: `School Net : résultats ${term} de ${firstNameOf(student.studentName)} : ${average}/20${rank ? ` (rang ${rank}/${size})` : ''}. Détail sur votre espace.`,
+        link: '/app/resultats',
+      });
+    }));
+    notified += batch.length;
+  }
+
+  recordAudit({
+    req, action: 'resultats.publies', entity: 'result_publication', entityId: publicationId,
+    after: { term, classId: classId || null, eleves: targets.length, ignores: skipped },
+  });
+
+  res.status(201).json({
+    publication: {
+      id: publicationId, term, classId: classId || null, className, title, body: intro,
+      recipients: targets.length, publishedAt: ts, publishedByName: req.user.name ?? null,
+    },
+    notified,
+    skipped,
+    total: byStudent.size,
+  });
+}));
+
+/** Les publications de résultats : journal de l'école, filtre côté familles. */
+router.get('/publications', asyncHandler(async (req, res) => {
+  const schoolId = schoolIdOf(req.user);
+  const isParent = req.user.role === 'parent';
+  const params = [schoolId ?? ''];
+  let filter = 'p.tenant_id = ?';
+  if (isParent) {
+    filter += ` AND (p.class_id IS NULL OR p.class_id IN (
+      SELECT s.class_id FROM students s
+       WHERE s.guardian_user_id = ? OR lower(s.guardian_email) = lower(?)))`;
+    params.push(req.user.id, req.user.email ?? '');
+  }
+  const items = all(
+    `SELECT p.* FROM result_publications p WHERE ${filter} ORDER BY p.published_at DESC LIMIT 40`,
+    ...params,
+  ).map((row) => ({
+    id: row.id, term: row.term, classId: row.class_id, className: row.class_name,
+    title: row.title, body: row.body, recipients: row.recipients,
+    publishedAt: row.published_at, publishedByName: row.published_by_name,
+  }));
+
+  // Côté famille : la moyenne et le rang de chaque enfant pour la publication.
+  // Le classement est calculé sur **toute la classe** (jamais sur les seules
+  // notes de la famille) : sinon chaque enfant serait « 1er sur 1 ».
+  let children = [];
+  if (isParent && items.length) {
+    const catalog = subjectCatalog(schoolId);
+    const mine = all(
+      `SELECT s.id, TRIM(COALESCE(s.first_name,'') || ' ' || COALESCE(s.last_name,'')) AS name, s.class_id AS classId
+         FROM students s
+        WHERE s.guardian_user_id = ? OR lower(s.guardian_email) = lower(?)`,
+      req.user.id, req.user.email ?? '',
+    );
+    for (const child of mine) {
+      const classRows = child.classId
+        ? all(
+          `SELECT g.id, g.student_id AS studentId, s.first_name AS firstName, s.last_name AS lastName,
+                  s.matricule, s.class_id AS classId, c.name AS className, c.level,
+                  g.subject, g.score, g.coefficient, g.kind, g.comment, g.evaluated_at AS evaluatedAt
+             FROM grades g
+             JOIN students s ON s.id = g.student_id
+             LEFT JOIN classes c ON c.id = s.class_id
+            WHERE g.term = ? AND s.class_id = ? AND (s.school_id = ? OR s.tenant_id = ?)
+              AND (s.status IS NULL OR s.status = 'actif')`,
+          items[0].term, child.classId, schoolId ?? '', schoolId ?? '',
+        )
+        : [];
+      const byStudent = groupResults(classRows, catalog);
+      const { ranks, size } = ranksOf([...byStudent.values()]);
+      const entry = byStudent.get(child.id);
+      children.push({
+        studentId: child.id, name: child.name, className: entry?.className ?? null,
+        term: items[0].term, average: entry?.average ?? null,
+        rank: ranks.get(child.id) ?? null, classSize: size,
+      });
+    }
+  }
+
+  res.json({ items, children, canPublish: req.user.role === 'admin' });
+}));
+
 export default router;

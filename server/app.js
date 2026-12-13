@@ -49,6 +49,7 @@ import { moduleForPath, staffCanAccess } from './roles.js';
 import { isModuleEnabled, modulesForTenant } from './modules.js';
 import moduleRoutes, { auditRouter } from './routes/modules.js';
 import supportRoutes from './routes/support.js';
+import messageRoutes from './routes/messages.js';
 import platformRoutes, { ensurePlatformSeed } from './routes/platform.js';
 import financeRoutes from './routes/finance.js';
 import webhookRoutes from './routes/webhooks.js';
@@ -777,6 +778,8 @@ app.use('/api/modules', requireAuth, schoolGate, tenantGate, moduleRoutes);
 app.use('/api/audit', requireAuth, schoolGate, tenantGate, auditRouter);
 // Support vu depuis l'école (tickets rattachés à l'établissement)
 app.use('/api/support', requireAuth, schoolGate, tenantGate, supportRoutes);
+// Messagerie école ↔ familles (support, scolarité, sécurité, santé, paiement)
+app.use('/api/messages', requireAuth, schoolGate, tenantGate, messageRoutes);
 // Équipe : la direction crée les comptes du personnel et attribue les rôles.
 app.use('/api/team', requireAuth, schoolGate, tenantGate, teamRoutes);
 // Cantine : menus, abonnements et repas servis.

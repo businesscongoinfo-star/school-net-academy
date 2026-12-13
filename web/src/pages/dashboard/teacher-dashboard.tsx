@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
-  ArrowRight, Award, BookOpen, CalendarClock, ClipboardList, Clock, GraduationCap,
-  Megaphone, RefreshCw, School, UserCheck, Users, AlertTriangle, Bell, Info,
+  ArrowRight, Award, BarChart3, BookOpen, CalendarClock, ClipboardList, Clock, GraduationCap,
+  Megaphone, MessagesSquare, RefreshCw, School, UserCheck, Users, AlertTriangle, Bell, Info,
 } from 'lucide-react';
 import { get } from '../../lib/api';
 import type { TeacherDashboardData } from '../../lib/types';
@@ -12,6 +12,7 @@ import { appreciationOf, AUDIENCE } from '../../lib/labels';
 import {
   Avatar, Badge, Button, Card, EmptyState, PageHeader, ProgressBar, SectionHead, StatCard, TableSkeleton,
 } from '../../components/ui';
+import { MessagesCard } from '../../components/school-comms';
 
 /**
  * Tableau de bord de l'enseignant.
@@ -27,8 +28,8 @@ const SHORTCUTS = [
   { to: '/app/resultats', label: 'Notes & bulletins', hint: 'Saisir les notes', icon: Award },
   { to: '/app/cours', label: 'Mes cours', hint: 'Contenus en ligne', icon: BookOpen },
   { to: '/app/emploi-du-temps', label: 'Emploi du temps', hint: 'Séances de la semaine', icon: CalendarClock },
-  { to: '/app/eleves', label: 'Mes élèves', hint: 'Fiches et contacts', icon: Users },
-  { to: '/app/annonces', label: 'Annonces', hint: 'Messages de l’école', icon: Megaphone },
+  { to: '/app/messages', label: 'Messagerie', hint: 'Échanges familles & école', icon: MessagesSquare },
+  { to: '/app/rapports', label: 'Rapports', hint: 'Analyses de classe', icon: BarChart3 },
 ];
 
 function greeting() {
@@ -56,7 +57,11 @@ export function TeacherDashboard() {
         title="Tableau de bord"
         subtitle={`${today.charAt(0).toUpperCase()}${today.slice(1)} · ${data?.term ?? 'Trimestre en cours'}`}
         actions={(
-          <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>Actualiser</Button>
+          <div className="row gap-8 wrap">
+            <Link to="/app/presences"><Button variant="primary" icon={UserCheck}>Faire l’appel</Button></Link>
+            <Link to="/app/resultats"><Button variant="secondary" icon={Award}>Saisir une note</Button></Link>
+            <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>Actualiser</Button>
+          </div>
         )}
       />
 
@@ -153,6 +158,10 @@ export function TeacherDashboard() {
           ))}
         </div>
       </Card>
+
+      <div className="mt-16">
+        <MessagesCard compact />
+      </div>
 
       <div className="dash-cols mt-16">
         <Card>
@@ -293,6 +302,70 @@ export function TeacherDashboard() {
             <div className="mt-16">
               <Link to="/app/cours"><Button size="sm" variant="secondary" icon={ClipboardList}>Mes cours en ligne</Button></Link>
             </div>
+          </div>
+        </Card>
+      </div>
+
+      <div className="dash-cols mt-16">
+        <Card>
+          <div className="card-head">
+            <div>
+              <h3>Mes cours en ligne</h3>
+              <p className="card-sub">Ressources et supports de cours</p>
+            </div>
+            <Link to="/app/cours" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir les cours</Link>
+          </div>
+          <div className="card-body">
+            {isLoading && <TableSkeleton rows={3} cols={2} />}
+            {!isLoading && !(data?.myCourses ?? []).length && (
+              <EmptyState icon={BookOpen} title="Aucun cours en ligne" description="Publiez des leçons et devoirs pour vos classes." />
+            )}
+            {(data?.myCourses ?? []).map((course) => (
+              <div className="list-row" key={course.id}>
+                <span className="stat-icon" style={{ width: 32, height: 32, borderRadius: 9 }}><BookOpen size={15} /></span>
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div className="strong truncate" style={{ fontSize: 13 }}>{course.title}</div>
+                  <div className="tiny muted">
+                    {course.subject} · {course.level} · {course.lessonsCount} leçon(s) · {course.enrolledCount} inscrit(s)
+                  </div>
+                </div>
+                <Badge tone={course.status === 'publie' ? 'success' : 'neutral'}>
+                  {course.status === 'publie' ? 'Publié' : 'Brouillon'}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        <Card>
+          <div className="card-head">
+            <div>
+              <h3>Dernières notes saisies</h3>
+              <p className="card-sub">{data?.term ?? 'Trimestre en cours'}</p>
+            </div>
+            <Link to="/app/resultats" className="small strong" style={{ color: 'var(--primary-700)' }}>Notes & bulletins</Link>
+          </div>
+          <div className="card-body">
+            {isLoading && <TableSkeleton rows={3} cols={3} />}
+            {!isLoading && !(data?.recentGrades ?? []).length && (
+              <EmptyState icon={Award} title="Aucune note récente" description="Vos dernières évaluations saisies apparaîtront ici." />
+            )}
+            {(data?.recentGrades ?? []).map((grade) => (
+              <div className="list-row" key={grade.id}>
+                <span className="stat-icon" style={{ width: 32, height: 32, borderRadius: 9 }}><Award size={15} /></span>
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div className="strong truncate" style={{ fontSize: 13 }}>{grade.studentName}</div>
+                  <div className="tiny muted">
+                    {grade.subject}{grade.className ? ` · ${grade.className}` : ''}
+                    {grade.evaluatedAt ? ` · ${formatDate(grade.evaluatedAt, true)}` : ''}
+                  </div>
+                </div>
+                <div className="right">
+                  <div className="strong nowrap">{formatAverage(grade.score)}/20</div>
+                  <div className="tiny muted">coef. {grade.coefficient}</div>
+                </div>
+              </div>
+            ))}
           </div>
         </Card>
       </div>

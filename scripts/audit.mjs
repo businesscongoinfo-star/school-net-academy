@@ -2053,6 +2053,27 @@ async function main() {
     return 'enregistré, visible publiquement, puis rétabli';
   });
 
+  await check('Super administration', 'Partenaires : édition sécurisée, affichage public et retrait', async () => {
+    const before = await superClient.ok('GET', '/api/platform/content');
+    const original = before.content.partners;
+    const partner = { name: 'Partenaire audit', description: 'Collaboration test', logoUrl: 'https://example.com/logo.png', website: 'https://example.com/' };
+    try {
+      const rejected = await admin.put('/api/platform/content', { partners: [partner] });
+      expect(rejected.status === 403, `direction autorisée à modifier le site (${rejected.status})`);
+      const invalid = await superClient.put('/api/platform/content', { partners: [{ ...partner, website: 'javascript:alert(1)' }] });
+      expect(invalid.status === 400, `lien dangereux accepté (${invalid.status})`);
+      const saved = await superClient.ok('PUT', '/api/platform/content', { partners: [partner] });
+      expect(saved.content.partners[0]?.name === partner.name, 'partenaire non enregistré');
+      const publicView = await new Client('public').ok('GET', '/api/content');
+      expect(publicView.content.partners[0]?.website === partner.website, 'partenaire absent du site public');
+      const removed = await superClient.ok('PUT', '/api/platform/content', { partners: [] });
+      expect(removed.content.partners.length === 0, 'retrait non enregistré');
+    } finally {
+      await superClient.ok('PUT', '/api/platform/content', { partners: original });
+    }
+    return 'droits contrôlés · URL HTTPS · publication et retrait';
+  });
+
   await check('Super administration', 'Un agent marketing ne voit pas les établissements', async () => {
     const email = `marketing.audit.${stamp}@schoolnet.academy`;
     const created = await superClient.ok('POST', '/api/platform/staff', {
@@ -2565,10 +2586,10 @@ async function main() {
 
   await check('Sécurité & site public', 'Contenu du site public accessible sans session', async () => {
     const json = await admin.ok('GET', '/api/content');
-    const sections = ['hero', 'stats', 'pricing', 'contact', 'banner']
+    const sections = ['hero', 'stats', 'pricing', 'contact', 'banner', 'partners']
       .filter((key) => key in (json.content ?? {}));
-    expect(sections.length === 5, `sections présentes : ${sections.join(', ')}`);
-    return `5 sections · ${json.content.pricing.plans.length} offres`;
+    expect(sections.length === 6, `sections présentes : ${sections.join(', ')}`);
+    return `6 sections · ${json.content.pricing.plans.length} offres`;
   });
 
   await check('Sécurité & site public', 'Écriture du site réservée à l’équipe plateforme', async () => {
@@ -2785,6 +2806,7 @@ async function main() {
   // anti-spam (6 demandes/heure par adresse) ne bloque pas les relances.
   const visitor = new Client('visiteur');
   visitor.forwardedFor = `203.0.113.${Math.floor(Math.random() * 250) + 2}`;
+  let auditThread = null;
   let publicReference = null;
   let publicComplete = null;
   let publicSchoolId = null;
@@ -2978,6 +3000,250 @@ async function main() {
     const parentDenied = await parent.post('/api/finance/withdrawals', { amountMinor: 6000, destination: '242060000000' });
     expect([401, 403].includes(parentDenied.status), `retrait ouvert à un parent (${parentDenied.status})`);
     return 'direction uniquement · minimum 5 000';
+  });
+
+  await check('Cloisonnement', 'Journal famille limité aux enfants du parent', async () => {
+    const family = await login('parent');
+    const own = await family.ok('GET', '/api/students');
+    const allStudents = await admin.ok('GET', '/api/students');
+    expect(own.items.length > 0, 'aucun enfant de démonstration');
+    const ids = new Set(own.items.map((item) => item.id));
+    const other = allStudents.items.find((item) => !ids.has(item.id));
+    expect(other, 'aucun autre élève pour tester le cloisonnement');
+    expect((await family.get(`/api/students/${own.items[0].id}/family-notifications`)).status === 200, 'journal de son enfant inaccessible');
+    expect((await family.get(`/api/students/${other.id}/family-notifications`)).status === 404, 'journal d’une autre famille accessible');
+    const teacher = await login('teacher');
+    expect((await teacher.get(`/api/students/${own.items[0].id}/family-notifications`)).status === 403, 'coordonnées familiales accessibles à l’enseignant');
+    return 'parent limité à ses enfants · journal masqué aux enseignants';
+  });
+
+  await check('Paiements & retraits', 'Factures familiales et portefeuille cloisonnés', async () => {
+    const family = await login('parent');
+    const invoices = await family.ok('GET', '/api/finance/invoices');
+    const children = await family.ok('GET', '/api/students');
+    const ids = new Set(children.items.map((child) => child.id));
+    expect(invoices.items.every((invoice) => ids.has(invoice.studentId)), 'facture d’un autre enfant visible');
+    for (const path of ['/api/finance/wallet', '/api/finance/withdrawals', '/api/finance/settings']) {
+      const denied = await family.get(path);
+      expect(denied.status === 403, `${path} accessible au parent (${denied.status})`);
+    }
+    const allInvoices = await admin.ok('GET', '/api/finance/invoices');
+    const other = allInvoices.items.find((invoice) => !ids.has(invoice.studentId));
+    if (other) {
+      const denied = await family.post(`/api/finance/invoices/${other.id}/checkout`, { msisdn: '+242060000000', amountMinor: 1000 });
+      expect(denied.status === 404, `facture d’une autre famille accessible (${denied.status})`);
+    }
+    const denied = await admin.post('/api/finance/invoices/inconnue/checkout', { msisdn: '+242060000000', amountMinor: 1000 });
+    expect(denied.status === 403, `paiement parent ouvert à la direction (${denied.status})`);
+    return 'factures limitées aux enfants · portefeuille réservé à la direction';
+  });
+
+  await check('Messagerie & résultats', 'Une famille écrit à l’école sur la sécurité, l’école répond', async () => {
+    const parent = await login('parent');
+    const inbox = await parent.ok('GET', '/api/messages');
+    expect(inbox.categories.length >= 5, 'sujets de demande absents');
+    expect(inbox.categories.some((category) => category.id === 'securite'), 'sujet « sécurité » absent');
+    const created = await parent.ok('POST', '/api/messages', {
+      subject: 'Portail resté ouvert hier soir', category: 'securite',
+      body: 'Bonjour, le portail était encore ouvert à 18h30. Pouvez-vous vérifier ?',
+      studentId: inbox.children?.[0]?.id ?? null,
+    }, 201);
+    expect(created.thread.category === 'securite', `sujet enregistré : ${created.thread.category}`);
+    const staffView = await admin.ok('GET', '/api/messages');
+    expect(staffView.items.some((item) => item.id === created.thread.id), 'demande invisible pour l’école');
+    expect(staffView.stats.nonLus >= 1, 'compteur de non-lus à zéro côté école');
+    await admin.ok('GET', `/api/messages/${created.thread.id}`);
+    const reply = await admin.ok('POST', `/api/messages/${created.thread.id}/messages`, {
+      body: 'Merci du signalement : la sécurité passe désormais à 18h30.',
+    }, 201);
+    expect(reply.message.authorRole === 'admin', 'rôle de l’auteur absent');
+    const thread = await parent.ok('GET', `/api/messages/${created.thread.id}`);
+    expect(thread.messages.length === 2, `messages reçus : ${thread.messages.length}`);
+    expect(thread.messages[1].mine === false, 'réponse de l’école non identifiée');
+    auditThread = created.thread.id;
+    return 'sécurité · école prévenue · réponse transmise';
+  });
+
+  await check('Messagerie & résultats', 'Cloisonnement : une famille ne lit pas les échanges d’une autre', async () => {
+    const parent = await login('parent');
+    const inbox = await parent.ok('GET', '/api/messages');
+    const mine = new Set((inbox.children ?? []).map((child) => child.id));
+    const students = await admin.ok('GET', '/api/students');
+    const other = students.items.find((student) => !mine.has(student.id));
+    expect(other, 'aucun élève hors famille de test');
+    const foreign = await admin.ok('POST', '/api/messages', {
+      subject: 'Convocation au secrétariat', category: 'scolarite',
+      body: 'Merci de passer au secrétariat avant vendredi.', studentId: other.id,
+    }, 201);
+    const denied = await parent.get(`/api/messages/${foreign.thread.id}`);
+    expect(denied.status === 404, `fil d’une autre famille lisible (${denied.status})`);
+    const closeAsked = await parent.post(`/api/messages/${auditThread}/close`, {});
+    expect(closeAsked.status === 403, `parent autorisé à clôturer (${closeAsked.status})`);
+    return 'fil d’une autre famille en 404 · clôture réservée à l’école';
+  });
+
+  await check('Messagerie & résultats', 'Résultats publiés : familles prévenues par notification, e-mail et SMS', async () => {
+    const meta = await admin.ok('GET', '/api/meta');
+    const parent = await login('parent');
+    const inbox = await parent.ok('GET', '/api/messages');
+    const students = await admin.ok('GET', '/api/students');
+    // On publie la classe où la famille de démonstration a réellement un enfant :
+    // c'est la seule façon de vérifier que la notification lui parvient.
+    const child = students.items.find((student) => (inbox.children ?? []).some((own) => own.id === student.id));
+    const cls = meta.classes.find((item) => item.name === child?.className) ?? meta.classes[0];
+    const published = await admin.ok('POST', '/api/grades/publish', {
+      term: meta.currentTerm, classId: cls.id,
+    }, 201);
+    expect(published.notified > 0, 'aucune famille prévenue');
+    expect(published.publication.title.includes(meta.currentTerm), 'titre de publication incomplet');
+    const notifications = await parent.ok('GET', '/api/notifications');
+    expect(notifications.items.some((item) => item.kind === 'resultats'), 'aucune notification « résultats » côté famille');
+    const publications = await parent.ok('GET', '/api/grades/publications');
+    expect(Array.isArray(publications.items), 'journal des publications absent');
+    const refused = await parent.post('/api/grades/publish', { term: meta.currentTerm });
+    expect(refused.status === 403, `parent autorisé à publier (${refused.status})`);
+    return `${published.notified} famille(s) · ${cls.name} · notification reçue`;
+  });
+
+  await check('Messagerie & résultats', 'Clôture d’une conversation et réouverture impossible', async () => {
+    const closed = await admin.ok('POST', `/api/messages/${auditThread}/close`, {});
+    expect(closed.thread.status === 'ferme', `statut : ${closed.thread.status}`);
+    const refused = await admin.post(`/api/messages/${auditThread}/messages`, { body: 'Encore un mot.' });
+    expect(refused.status === 400, `réponse acceptée sur un fil clos (${refused.status})`);
+    return 'fil clôturé · réponse refusée';
+  });
+
+  await check('Assistance', 'Ticket ouvert par un parent : cloisonnement, réponse direction & plateforme', async () => {
+    const parentClient = await login('parent');
+    const teacherClient = await login('teacher');
+    const beforeSms = await superClient.ok('GET', '/api/platform/sms');
+    const created = await parentClient.ok('POST', '/api/support/tickets', {
+      subject: 'Audit — assistance famille sur accès',
+      category: 'acces',
+      priority: 'haute',
+      message: 'Je ne vois pas encore le relevé de mon enfant sur l’application.',
+    }, 201);
+    const ticket = created.ticket;
+    expect(ticket?.id && ticket.requesterRole === 'parent', 'ticket parent mal enregistré');
+
+    const deniedTeacher = await teacherClient.get(`/api/support/tickets/${ticket.id}`);
+    expect(deniedTeacher.status === 404, `enseignant lit le ticket du parent (${deniedTeacher.status})`);
+
+    const schoolInbox = await admin.ok('GET', '/api/support/tickets');
+    expect((schoolInbox.items ?? []).some((item) => item.id === ticket.id && item.requesterRole === 'parent'),
+      'ticket parent absent côté direction');
+
+    await admin.ok('POST', `/api/support/tickets/${ticket.id}/messages`, {
+      body: 'Nous avons activé le dossier : votre accès est prêt.',
+    }, 201);
+    await superClient.ok('POST', `/api/platform/tickets/${ticket.id}/messages`, {
+      body: 'Équipe School Net : votre compte parent est bien synchronisé.',
+    }, 201);
+
+    await sleep(250);
+    const parentInbox = await parentClient.ok('GET', '/api/notifications');
+    expect((parentInbox.items ?? []).some((item) => item.kind === 'support' && item.title.includes(ticket.reference)),
+      'parent non notifié de la réponse au ticket');
+    const afterSms = await superClient.ok('GET', '/api/platform/sms');
+    expect((afterSms.stats?.total ?? 0) > (beforeSms.stats?.total ?? 0), 'aucun SMS envoyé au parent pour le ticket');
+    const mails = await superClient.ok('GET', '/api/platform/emails');
+    expect((mails.items ?? []).some((item) => item.to === ACCOUNTS.parent && item.kind === 'support'),
+      'e-mail support absent pour le parent');
+    return `${ticket.reference} · direction + plateforme · e-mail + SMS`;
+  });
+
+  await check('Notifications', 'Appel groupé (POST /attendance/bulk) → tuteur prévenu', async () => {
+    const parentClient = await login('parent');
+    const inbox = await parentClient.ok('GET', '/api/messages');
+    const childId = inbox.children?.[0]?.id;
+    expect(childId, 'aucun enfant rattaché au parent démo');
+    const date = isoDate(-(1400 + Math.floor(Math.random() * 500)));
+    await admin.ok('POST', '/api/attendance/bulk', {
+      date, session: 'Après-midi', status: 'retard', studentIds: [childId],
+    });
+    const journal = await waitForFamily(
+      admin, childId,
+      (data) => (data.notifications ?? []).some((item) => item.kind === 'presence' && String(item.body ?? '').includes(date)),
+    );
+    expect((journal?.notifications ?? []).some((item) => item.kind === 'presence' && String(item.body ?? '').includes(date)),
+      'notification présence manquante après appel groupé');
+    return `enfant ${childId} · date ${date} · notifié`;
+  });
+
+  await check('Notifications', 'Annonce aux familles → e-mail et SMS en file', async () => {
+    const beforeMail = await superClient.ok('GET', '/api/platform/emails');
+    const beforeSms = await superClient.ok('GET', '/api/platform/sms');
+    const title = `Info parents ${Date.now()}`;
+    await admin.ok('POST', '/api/announcements', {
+      title, body: 'Remise des livrets vendredi matin à 9h.', audience: 'parents', status: 'publie',
+    }, 201);
+    await sleep(300);
+    const afterMail = await superClient.ok('GET', '/api/platform/emails');
+    const afterSms = await superClient.ok('GET', '/api/platform/sms');
+    expect((afterMail.counts?.total ?? 0) > (beforeMail.counts?.total ?? 0), 'e-mail annonce parent absent');
+    expect((afterSms.stats?.total ?? 0) > (beforeSms.stats?.total ?? 0), 'SMS annonce parent absent');
+    return `e-mails +${(afterMail.counts?.total ?? 0) - (beforeMail.counts?.total ?? 0)} · SMS +${(afterSms.stats?.total ?? 0) - (beforeSms.stats?.total ?? 0)}`;
+  });
+
+  await check('Notifications', 'Cantine et résidence → tuteur prévenu à chaque mouvement', async () => {
+    const parentClient = await login('parent');
+    const inbox = await parentClient.ok('GET', '/api/messages');
+    const overview = await admin.ok('GET', '/api/canteen/overview');
+    const activeIds = new Set((overview.subscribers ?? []).map((item) => item.studentId));
+    const childId = (inbox.children ?? []).find((child) => !activeIds.has(child.id))?.id ?? inbox.children?.[0]?.id;
+    expect(childId, 'aucun enfant disponible pour le test cantine/résidence');
+
+    if (!activeIds.has(childId)) {
+      const sub = await admin.ok('POST', '/api/canteen/subscriptions', {
+        studentId: childId, plan: 'mois', mealsPerWeek: 5, price: 20000,
+      }, 201);
+      await waitForFamily(admin, childId, (data) => (data.notifications ?? []).some((item) => item.kind === 'cantine'));
+      await admin.ok('PATCH', `/api/canteen/subscriptions/${sub.id}`, { status: 'suspendu' });
+    } else {
+      const existing = overview.subscribers.find((item) => item.studentId === childId);
+      await admin.ok('PATCH', `/api/canteen/subscriptions/${existing.id}`, { status: 'suspendu' });
+      await admin.ok('PATCH', `/api/canteen/subscriptions/${existing.id}`, { status: 'actif' });
+    }
+    const canteenFamily = await waitForFamily(
+      admin, childId, (data) => (data.notifications ?? []).some((item) => item.kind === 'cantine'),
+    );
+    expect((canteenFamily?.notifications ?? []).some((item) => item.kind === 'cantine'), 'notification cantine absente');
+
+    const resCreated = await admin.ok('POST', '/api/residences', {
+      name: `Internat Audit ${Date.now()}`, kind: 'internat', gender: 'mixte', monthlyFee: 25000,
+    }, 201);
+    const resId = resCreated.residence.id;
+    try {
+      const roomCreated = await admin.ok('POST', `/api/residences/${resId}/rooms`, {
+        name: 'Chambre Audit 1', capacity: 2,
+      }, 201);
+      const assigned = await admin.ok('POST', `/api/residences/${resId}/assignments`, {
+        roomId: roomCreated.room.id, studentId: childId,
+      }, 201);
+      const resFamily = await waitForFamily(
+        admin, childId, (data) => (data.notifications ?? []).some((item) => item.kind === 'residence'),
+      );
+      expect((resFamily?.notifications ?? []).some((item) => item.kind === 'residence'), 'notification résidence absente');
+      await admin.ok('POST', `/api/residences/assignments/${assigned.assignment.id}/checkout`, {});
+    } finally {
+      await admin.ok('DELETE', `/api/residences/${resId}`);
+    }
+    return 'cantine + résidence notifiées et nettoyées';
+  });
+
+  await check('Tableaux de bord', 'Données enrichies présentes par rôle', async () => {
+    const teacherClient = await login('teacher');
+    const parentClient = await login('parent');
+    const [admDash, tchDash, parDash] = await Promise.all([
+      admin.ok('GET', '/api/dashboard'),
+      teacherClient.ok('GET', '/api/dashboard'),
+      parentClient.ok('GET', '/api/dashboard'),
+    ]);
+    expect(admDash.comms && typeof admDash.comms.openSupportTickets === 'number', 'comms admin absent');
+    expect(Array.isArray(tchDash.myCourses) && Array.isArray(tchDash.recentGrades), 'blocs enseignant absents');
+    expect(Array.isArray(parDash.recentAttendance) && Array.isArray(parDash.today?.schedule), 'blocs parent absents');
+    expect(typeof parDash.openSupportTickets === 'number', 'compteur tickets parent absent');
+    return `admin comms ok · teacher ${tchDash.myCourses.length} cours · parent ${parDash.today.schedule.length} séance(s)`;
   });
 
   await check('Annuaire public', 'Ménage des données de test', async () => {

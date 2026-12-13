@@ -66,8 +66,17 @@ const bannerSchema = z.object({
   enabled: z.boolean(), text: text(200), link: text(200), linkLabel: text(40),
 }).partial();
 
+// Seuls les liens HTTPS sont rendus publics : pas de javascript:, data: ou URL locale.
+const httpsUrl = z.string().trim().max(500).refine((value) => {
+  if (!value) return true;
+  try { const url = new URL(value); return url.protocol === 'https:' && !!url.hostname && !url.username && !url.password; } catch { return false; }
+}, 'Utilisez une adresse HTTPS complète ou laissez le champ vide.');
+const partnersSchema = z.array(z.object({
+  name: z.string().trim().min(1, 'Nom requis.').max(100), description: text(120), logoUrl: httpsUrl, website: httpsUrl,
+})).max(30);
+
 const SECTION_SCHEMAS = {
-  hero: heroSchema, stats: statsSchema, pricing: pricingSchema, contact: contactSchema, banner: bannerSchema,
+  hero: heroSchema, stats: statsSchema, partners: partnersSchema, pricing: pricingSchema, contact: contactSchema, banner: bannerSchema,
 };
 
 /** Met à jour une ou plusieurs sections : { hero: {...}, pricing: {...} }. */
@@ -98,7 +107,7 @@ adminRouter.put('/', requireAuth, requireWriter, asyncHandler(async (req, res) =
 
 /** Réinitialise une section aux textes d'origine. */
 adminRouter.post('/reset', requireAuth, requireWriter, asyncHandler(async (req, res) => {
-  const { section } = parseBody(z.object({ section: z.enum(['hero', 'stats', 'pricing', 'contact', 'banner']) }), req.body);
+  const { section } = parseBody(z.object({ section: z.enum(['hero', 'stats', 'partners', 'pricing', 'contact', 'banner']) }), req.body);
   resetSection(section);
   recordAudit({ req, action: 'site.contenu_reinitialise', entity: 'site_content', entityId: section });
   const { content, updatedAt } = readContent();

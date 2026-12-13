@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Save, RotateCcw, Eye, Type, BarChart3, CreditCard, Mail, Megaphone, Globe2, AlertTriangle,
+  Save, RotateCcw, Eye, Type, BarChart3, CreditCard, Mail, Megaphone, Globe2, AlertTriangle, Handshake, Plus, Trash2,
 } from 'lucide-react';
 import { ApiError, get, post, put } from '../../lib/api';
 import { Badge, Button, Card, Field, Input, Textarea } from '../../components/ui';
@@ -15,11 +15,12 @@ import { formatDate } from '../../lib/format';
  * restent disponibles via « Réinitialiser ».
  */
 
-type Section = 'hero' | 'stats' | 'pricing' | 'contact' | 'banner';
+type Section = 'hero' | 'stats' | 'pricing' | 'contact' | 'banner' | 'partners';
 
 const SECTIONS: { id: Section; label: string; icon: typeof Type }[] = [
   { id: 'hero', label: 'Page d’accueil', icon: Type },
   { id: 'stats', label: 'Chiffres clés', icon: BarChart3 },
+  { id: 'partners', label: 'Partenaires & collaborateurs', icon: Handshake },
   { id: 'pricing', label: 'Tarifs', icon: CreditCard },
   { id: 'contact', label: 'Contact', icon: Mail },
   { id: 'banner', label: 'Bandeau', icon: Megaphone },
@@ -49,7 +50,7 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['platform', 'content'] });
       queryClient.invalidateQueries({ queryKey: ['site-content'] });
-      success('Site public mis à jour', 'Les visiteurs voient le nouveau contenu immédiatement.');
+      success('Site public mis à jour', 'La mise à jour peut prendre quelques minutes selon le cache du navigateur.');
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
   });
@@ -186,6 +187,33 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
                 </div>
               ))}
               <p className="tiny muted span-2">Ces quatre chiffres apparaissent sous le bandeau d’accueil.</p>
+            </div>
+          )}
+
+          {section === 'partners' && (
+            <div className="stack gap-16">
+              <div><strong>Partenaires & collaborateurs</strong>
+                <p className="small muted">Ajoutez uniquement des partenaires réels et autorisés. Ils défilent sur la page d’accueil ; aucun exemple n’est publié par défaut. Le logo et le site doivent être des adresses HTTPS publiques.</p>
+              </div>
+              {draft.partners.map((partner, index) => (
+                <div key={index} className="form-grid" style={{ padding: 16, border: '1px solid var(--line)', borderRadius: 12 }}>
+                  <Field label={`Nom du partenaire ${index + 1}`}>
+                    <Input value={partner.name} maxLength={100} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, name: e.target.value } : item) })} />
+                  </Field>
+                  <Field label="Présentation courte (facultative)">
+                    <Input value={partner.description} maxLength={120} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, description: e.target.value } : item) })} />
+                  </Field>
+                  <Field label="URL HTTPS du logo (facultative)">
+                    <Input type="url" placeholder="https://…" value={partner.logoUrl} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, logoUrl: e.target.value } : item) })} />
+                  </Field>
+                  <Field label="Site HTTPS du partenaire (facultatif)">
+                    <Input type="url" placeholder="https://…" value={partner.website} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, website: e.target.value } : item) })} />
+                  </Field>
+                  <div className="span-2"><Button icon={Trash2} onClick={() => setDraft({ ...draft, partners: draft.partners.filter((_, i) => i !== index) })}>Retirer</Button></div>
+                </div>
+              ))}
+              {!draft.partners.length && <p className="small muted">Aucun partenaire publié pour le moment.</p>}
+              <div><Button icon={Plus} disabled={!canWrite || draft.partners.length >= 30} onClick={() => setDraft({ ...draft, partners: [...draft.partners, { name: '', description: '', logoUrl: '', website: '' }] })}>Ajouter un partenaire</Button></div>
             </div>
           )}
 

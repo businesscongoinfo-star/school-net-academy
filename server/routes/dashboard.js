@@ -157,6 +157,30 @@ function teacherDashboard(user) {
     ...schoolScope(user, 'a').params,
   );
 
+  const myCourses = me
+    ? all(
+      `SELECT c.id, c.title, c.subject, c.level, c.status,
+              c.lessons_count AS lessonsCount, c.enrolled_count AS enrolledCount
+         FROM courses c
+        WHERE c.teacher_id = ? AND ${schoolScope(user, 'c').sql}
+        ORDER BY c.updated_at DESC LIMIT 5`,
+      me.id, ...schoolScope(user, 'c').params,
+    )
+    : [];
+
+  const recentGrades = classIds.length
+    ? all(
+      `SELECT g.id, g.subject, g.score, g.coefficient, g.term, g.evaluated_at AS evaluatedAt,
+              s.first_name || ' ' || s.last_name AS studentName, c.name AS className
+         FROM grades g
+         JOIN students s ON s.id = g.student_id
+         LEFT JOIN classes c ON c.id = s.class_id
+        WHERE s.class_id IN (${marks})
+        ORDER BY COALESCE(g.evaluated_at, g.created_at) DESC LIMIT 5`,
+      ...classIds,
+    )
+    : [];
+
   return {
     role: 'teacher',
     teacherDashboard: true,
@@ -189,6 +213,8 @@ function teacherDashboard(user) {
       },
     },
     myClasses: classes,
+    myCourses,
+    recentGrades,
     absents,
     announcements,
   };
@@ -202,6 +228,7 @@ function parentDashboard(user) {
   const children = all(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.matricule,
             s.photo_thumb AS photo, s.student_type AS studentType, s.academic_level AS academicLevel,
+            s.class_id AS classId, s.program_id AS programId,
             c.name AS className,
             (SELECT ROUND(SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0), 2)
                FROM grades g WHERE g.student_id = s.id AND g.term = ?) AS average,
@@ -246,6 +273,51 @@ function parentDashboard(user) {
     )
     : [];
 
+  const recentAttendance = ids.length
+    ? all(
+      `SELECT a.id, a.date, a.session, a.status, a.note,
+              s.first_name || ' ' || s.last_name AS studentName, c.name AS className
+         FROM attendance a
+         JOIN students s ON s.id = a.student_id
+         LEFT JOIN classes c ON c.id = s.class_id
+        WHERE a.student_id IN (${marks}) AND a.status IN ('absent', 'retard', 'excuse')
+        ORDER BY a.date DESC LIMIT 5`,
+      ...ids,
+    )
+    : [];
+
+  const classIds = [...new Set(children.map((child) => child.classId).filter(Boolean))];
+  const programIds = [...new Set(children.map((child) => child.programId).filter(Boolean))];
+  const scheduleParts = [];
+  const scheduleParams = [DAY_NAMES[new Date().getDay()]];
+  if (classIds.length) {
+    scheduleParts.push(`s.class_id IN (${classIds.map(() => '?').join(', ')})`);
+    scheduleParams.push(...classIds);
+  }
+  if (programIds.length) {
+    scheduleParts.push(`s.program_id IN (${programIds.map(() => '?').join(', ')})`);
+    scheduleParams.push(...programIds);
+  }
+  const todaySchedule = scheduleParts.length
+    ? all(
+      `SELECT s.id, s.title, s.room, s.day, s.start_time AS startTime, s.end_time AS endTime, s.kind,
+              c.name AS className, p.name AS programName,
+              t.first_name || ' ' || t.last_name AS teacherName
+         FROM schedules s
+         LEFT JOIN classes c ON c.id = s.class_id
+         LEFT JOIN programs p ON p.id = s.program_id
+         LEFT JOIN teachers t ON t.id = s.teacher_id
+        WHERE s.day = ? AND (${scheduleParts.join(' OR ')})
+        ORDER BY s.start_time LIMIT 6`,
+      ...scheduleParams,
+    )
+    : [];
+
+  const openSupportTickets = get(
+    "SELECT COUNT(*) AS c FROM support_tickets WHERE created_by = ? AND status NOT IN ('resolu', 'ferme')",
+    user.id,
+  )?.c ?? 0;
+
   const announcements = all(
     `SELECT a.id, a.title, a.body, a.audience, a.published_at AS publishedAt, u.name AS authorName
        FROM announcements a LEFT JOIN users u ON u.id = a.author_id
@@ -278,6 +350,12 @@ function parentDashboard(user) {
     children,
     upcomingDues,
     recentGrades,
+    recentAttendance,
+    today: {
+      day: DAY_NAMES[new Date().getDay()],
+      schedule: todaySchedule,
+    },
+    openSupportTickets,
     announcements,
   };
 }
@@ -307,6 +385,15 @@ function staffDashboard(user) {
         ...schoolScope(user, 'l').params).c,
       available: get(`SELECT COALESCE(SUM(b.copies_available), 0) AS c FROM books b WHERE ${schoolScope(user, 'b').sql}`,
         ...schoolScope(user, 'b').params).c,
+      overdueItems: all(
+        `SELECT l.id, b.title AS bookTitle, s.first_name || ' ' || s.last_name AS studentName, l.due_at AS dueAt
+           FROM loans l
+           JOIN books b ON b.id = l.book_id
+           JOIN students s ON s.id = l.student_id
+          WHERE l.status = 'retard' AND ${schoolScope(user, 'l').sql}
+          ORDER BY l.due_at ASC LIMIT 4`,
+        ...schoolScope(user, 'l').params,
+      ),
     }
     : null;
 
@@ -318,8 +405,39 @@ function staffDashboard(user) {
       servedToday: get(`SELECT COUNT(*) AS c FROM canteen_servings cv
                          WHERE cv.day = ? AND ${schoolScope(user, 'cv').sql}`,
       todayISO(), ...schoolScope(user, 'cv').params).c,
+      menus: all(
+        `SELECT meal, title, price_minor AS priceMinor FROM canteen_menus m
+          WHERE m.day = ? AND ${schoolScope(user, 'm').sql}
+          ORDER BY meal LIMIT 4`,
+        todayISO(), ...schoolScope(user, 'm').params,
+      ),
     }
     : null;
+
+  const admissions = has('admissions')
+    ? {
+      pending: get(`SELECT COUNT(*) AS c FROM admissions a WHERE a.status IN ('en_attente', 'en_revue') AND ${schoolScope(user, 'a').sql}`,
+        ...schoolScope(user, 'a').params).c,
+      recent: all(
+        `SELECT a.id, a.reference, a.student_name AS studentName, a.level, a.status, a.submitted_at AS submittedAt
+           FROM admissions a WHERE a.status IN ('en_attente', 'en_revue') AND ${schoolScope(user, 'a').sql}
+          ORDER BY a.submitted_at DESC LIMIT 4`,
+        ...schoolScope(user, 'a').params,
+      ),
+    }
+    : null;
+
+  const absents = has('attendance')
+    ? all(
+      `SELECT s.first_name AS firstName, s.last_name AS lastName, c.name AS className, a.status, a.session
+         FROM attendance a
+         JOIN students s ON s.id = a.student_id
+         LEFT JOIN classes c ON c.id = s.class_id
+        WHERE a.date = ? AND a.status IN ('absent', 'retard') AND ${scope.sql}
+        ORDER BY a.status, s.last_name LIMIT 6`,
+      todayISO(), ...scope.params,
+    )
+    : [];
 
   // La caisse et les soldes ne sont ouverts qu'aux rôles financiers.
   const cash = has('payments') || has('finance')
@@ -360,6 +478,8 @@ function staffDashboard(user) {
     },
     library,
     canteen,
+    admissions,
+    absents,
     cash,
     announcements: all(
       `SELECT a.id, a.title, a.body, a.created_at AS createdAt
@@ -576,6 +696,24 @@ router.get('/', asyncHandler(async (req, res) => {
     ? Math.round(((collected30d.total - collectedPrev30d) / collectedPrev30d) * 1000) / 10
     : null;
 
+  const schoolId = schoolIdOf(user);
+  const comms = schoolId
+    ? {
+      unreadMessages: get(
+        "SELECT COUNT(*) AS c FROM message_threads WHERE tenant_id = ? AND status = 'ouvert' AND staff_unread > 0",
+        schoolId,
+      )?.c ?? 0,
+      securityMessages: get(
+        "SELECT COUNT(*) AS c FROM message_threads WHERE tenant_id = ? AND status = 'ouvert' AND category = 'securite' AND staff_unread > 0",
+        schoolId,
+      )?.c ?? 0,
+      openSupportTickets: get(
+        "SELECT COUNT(*) AS c FROM support_tickets WHERE tenant_id = ? AND status NOT IN ('resolu', 'ferme')",
+        schoolId,
+      )?.c ?? 0,
+    }
+    : { unreadMessages: 0, securityMessages: 0, openSupportTickets: 0 };
+
   res.json({
     role: user.role,
     // Établissement du compte : si le rattachement manquait, tous les compteurs
@@ -583,6 +721,7 @@ router.get('/', asyncHandler(async (req, res) => {
     // à une perte de données.
     school: user.tenantId ? get('SELECT id, name FROM tenants WHERE id = ?', user.tenantId) ?? null : null,
     term,
+    comms,
     kpis: {
       students: students.actifs ?? 0,
       newStudents: newStudents.c,
