@@ -17,7 +17,7 @@ import {
 } from '../mailer.js';
 import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint, aiConfig, aiReady } from '../settings.js';
 import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
-import { monerailsConfig, testMonerails, providersPublic } from '../momo.js';
+import { monerailsConfig, testMonerails, providersPublic, createSelfTestSession } from '../momo.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
 import { persistenceStatus, persistNow } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
@@ -1427,6 +1427,8 @@ router.get('/integration/payments', requirePlatform('owner', 'manager'), asyncHa
     baseUrl: config.baseUrl,
     source: stored.apiKey ? 'interface' : (process.env.MONERAILS_API_KEY ? 'environnement' : null),
     lastCheck: stored.lastCheck ?? null,
+    lastSelfTest: stored.lastSelfTest ?? null,
+    lastSelfTestEvent: stored.lastSelfTestEvent ?? null,
     operators: providersPublic().filter((provider) => ['monerails', 'mtn', 'orange', 'airtel'].includes(provider.code)),
   });
 }));
@@ -1459,6 +1461,23 @@ router.put('/integration/payments', requirePlatform('owner', 'manager'), asyncHa
 }));
 
 /** Test de la clé Monerails (lit le solde, ne crée aucun paiement). */
+/**
+ * Auto-test de bout en bout : crée un vrai lien de paiement Monerails (montant
+ * symbolique) et attend le webhook signé. Aucune facture, aucune donnée d'élève.
+ */
+router.post('/integration/payments/self-test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const result = await createSelfTestSession({ amount: 100, currency: 'XAF' });
+  if (result.ok) {
+    setSetting('payments', {
+      ...(getSetting('payments', {}) || {}),
+      lastSelfTest: { at: new Date().toISOString(), reference: result.reference, url: result.url, mode: result.mode },
+      lastSelfTestEvent: null,
+    });
+    await logEvent('payments_self_test_created', { provider: 'monerails', reference: result.reference });
+  }
+  res.status(result.ok ? 201 : 502).json(result);
+}));
+
 router.post('/integration/payments/test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const result = await testMonerails();
   setSetting('payments', {

@@ -3446,6 +3446,59 @@ async function main() {
     return `session ${intent.reference} · signature exigée · facture soldée`;
   });
 
+  await check('Super administration', 'Auto-test Monerails : lien de paiement créé et webhook reçu', async () => {
+    // Parcours de vérification utilisé par l'école après avoir collé ses clés :
+    // un vrai lien de paiement (100 FCFA), puis l'événement signé.
+    const http = await import('node:http');
+    const fake = http.createServer((request, response) => {
+      let body = '';
+      request.on('data', (chunk) => { body += chunk; });
+      request.on('end', () => {
+        const payload = JSON.parse(body || '{}');
+        response.writeHead(201, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({
+          id: 'cs_selftest', object: 'checkout.session', status: 'open',
+          url: `http://127.0.0.1:${fake.address().port}/payer/cs_selftest`,
+          amount: payload.amount, currency: payload.currency, client_reference: payload.client_reference,
+        }));
+      });
+    });
+    await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
+    const port = fake.address().port;
+
+    await superClient.ok('PUT', '/api/platform/integration/payments', {
+      apiKey: 'mr_test_audit', webhookSecret: 'whsec_audit', baseUrl: `http://127.0.0.1:${port}/v1`,
+    });
+    const created = await superClient.ok('POST', '/api/platform/integration/payments/self-test', {}, 201);
+    expect(created.ok === true && created.url, 'lien de paiement non créé');
+    expect(String(created.reference).startsWith('SELFTEST-'), `référence inattendue ${created.reference}`);
+
+    const { createHmac } = await import('node:crypto');
+    const event = JSON.stringify({
+      id: 'evt_selftest', object: 'event', type: 'checkout.session.completed', livemode: false,
+      data: { object: { id: 'cs_selftest', status: 'complete', amount: 100, currency: 'XAF',
+        client_reference: created.reference } },
+    });
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = createHmac('sha256', 'whsec_audit').update(`${timestamp}.${event}`).digest('hex');
+    const hook = await fetch(`${BASE}/api/webhooks/monerails`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Monerail-Signature': `t=${timestamp},v1=${signature}` },
+      body: event,
+    });
+    expect(hook.status === 200, `webhook refusé (${hook.status})`);
+    const hookBody = await hook.json();
+    expect(hookBody.selftest === true && hookBody.paid === true, 'webhook de test non reconnu');
+
+    const state = await superClient.ok('GET', '/api/platform/integration/payments');
+    expect(state.lastSelfTestEvent?.reference === created.reference, 'état du test non enregistré');
+    expect(state.lastSelfTest?.url, 'lien de paiement non mémorisé');
+
+    await superClient.ok('PUT', '/api/platform/integration/payments', { apiKey: '', webhookSecret: '', baseUrl: '' });
+    await new Promise((resolve) => fake.close(resolve));
+    return `${created.reference} · webhook signé reçu · état visible dans la console`;
+  });
+
   await check('Familles prévenues par e-mail', 'Chaque mouvement (note) part par e-mail ET par SMS', async () => {
     // La promesse produit : le parent est prévenu sur les deux canaux, même
     // quand l'appelant ne rédige pas de texte de SMS.

@@ -3,6 +3,7 @@ import express from 'express';
 const { Router, raw } = express;
 import { get } from '../db.js';
 import { verifyWebhookSignature, providerPublic, intentByReference, verifyMonerailsSignature } from '../momo.js';
+import { getSetting, setSetting } from '../settings.js';
 import { confirmIntent } from './finance.js';
 import { recordAudit } from '../audit.js';
 
@@ -62,6 +63,32 @@ router.post(
       ?? object.metadata?.reference
       ?? null;
     if (!reference) return res.status(400).json({ error: 'reference_manquante' });
+
+    /*
+     * Référence de test (« SELFTEST-… ») : aucun rapprochement de facture, on
+     * note simplement que le webhook signé est bien arrivé — c'est ce que la
+     * console affiche pour valider l'installation.
+     */
+    if (String(reference).startsWith('SELFTEST-')) {
+      const type = String(event.type ?? '');
+      const paid = type.endsWith('.completed') || object.status === 'complete' || object.status === 'succeeded';
+      setSetting('payments', {
+        ...(getSetting('payments', {}) || {}),
+        lastSelfTestEvent: {
+          at: new Date().toISOString(),
+          type,
+          reference: String(reference),
+          paid,
+          amount: object.amount ?? null,
+          currency: object.currency ?? null,
+        },
+      });
+      recordAudit({
+        req, action: 'paiement.monerails_autotest', entity: 'payment_intent',
+        after: { reference: String(reference), type, paid },
+      });
+      return res.status(200).json({ ok: true, selftest: true, paid });
+    }
 
     const intent = intentByReference(String(reference));
     if (!intent) return res.status(404).json({ error: 'intention_inconnue', reference });
