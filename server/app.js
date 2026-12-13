@@ -12,6 +12,8 @@ import { migrate, isEmpty, isDirty, onWrite, backfillSchools, dbFile } from './d
 import { restore, flush, scheduleSync, persistenceStatus, persistenceMode, writeGuard } from './persist.js';
 import { supabaseStatus, syncAuthUser } from './supabase.js';
 import { mailerStatus, senderDiagnostics, explainMailError, senderAdvice, mailDeliverySummary, probeRelay } from './mailer.js';
+import { monerailsConfig } from './momo.js';
+import { getSetting } from './settings.js';
 import { seed, resetDatabase, needsRepair } from './seed.js';
 import { demoSeedAllowed, purgeDemoData } from './demo.js';
 import { requireAuth, verifyPassword, createSession, hashPassword, userFromRequest } from './auth.js';
@@ -525,6 +527,32 @@ app.get('/api/health', async (req, res) => {
       lastError: mail.lastError?.message ?? null,
       advice: explainMailError(mail.lastError?.message ?? '') || senderAdvice(sender),
     },
+    /*
+     * Paiement en ligne : uniquement des indicateurs (jamais de clé, de solde
+     * ni de montant d'élève). Permet de vérifier depuis un simple navigateur
+     * que la clé est acceptée et que le webhook signé arrive bien.
+     */
+    payments: (() => {
+      try {
+        const config = monerailsConfig();
+        const stored = getSetting('payments', {}) || {};
+        return {
+          provider: 'monerails',
+          configured: Boolean(config.apiKey),
+          mode: config.apiKey ? (config.apiKey.startsWith('mr_live_') ? 'live' : 'test') : null,
+          webhookConfigured: Boolean(config.webhookSecret),
+          lastCheck: stored.lastCheck
+            ? { ok: Boolean(stored.lastCheck.ok), at: stored.lastCheck.at, latencyMs: stored.lastCheck.latencyMs ?? null, error: stored.lastCheck.error ?? null }
+            : null,
+          lastSelfTest: stored.lastSelfTest ? { at: stored.lastSelfTest.at, reference: stored.lastSelfTest.reference } : null,
+          lastSelfTestEvent: stored.lastSelfTestEvent
+            ? { at: stored.lastSelfTestEvent.at, type: stored.lastSelfTestEvent.type, paid: Boolean(stored.lastSelfTestEvent.paid) }
+            : null,
+        };
+      } catch (error) {
+        return { error: String(error?.message ?? error).slice(0, 160) };
+      }
+    })(),
     boot: bootInfo(),
   };
   healthCache = { at: Date.now(), body };
