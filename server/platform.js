@@ -310,6 +310,20 @@ export async function sendSms({ tenantId = null, to, body }) {
     return { id, status: 'simule' };
   }
 
+  /*
+   * Passerelle « téléphone de l'école » : le message attend que le téléphone
+   * vienne le chercher (quelques secondes en général). Il n'est pas « simulé » :
+   * il partira dès que l'appareil est en ligne, sans service payant.
+   */
+  if (config.provider === 'device') {
+    run(
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
+       VALUES (?, ?, ?, ?, 'en_attente', 'device', NULL, ?, NULL)`,
+      id, tenantId, target || String(to), body, createdAt,
+    );
+    return { id, status: 'en_attente', provider: 'device' };
+  }
+
   const result = await dispatchSms(config, target, body);
   run(
     `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
@@ -328,6 +342,15 @@ export async function resendSms(row) {
     return { id: row.id, status: 'simule' };
   }
   const config = smsConfig();
+  if (config.provider === 'device') {
+    // Remise en file : le téléphone la reprendra au prochain passage.
+    run(
+      `UPDATE sms_outbox SET status = 'en_attente', provider = 'device', error = NULL,
+              sent_at = NULL, claimed_at = NULL, claimed_by = NULL WHERE id = ?`,
+      row.id,
+    );
+    return { id: row.id, status: 'en_attente', provider: 'device' };
+  }
   const result = await dispatchSms(config, normalizePhone(row.to_number) || row.to_number, row.body);
   run(
     "UPDATE sms_outbox SET status = ?, provider = ?, error = ?, sent_at = ? WHERE id = ?",
@@ -335,6 +358,71 @@ export async function resendSms(row) {
     result.ok ? now() : null, row.id,
   );
   return { id: row.id, status: result.ok ? 'envoye' : 'echec', error: result.error };
+}
+
+/* ------------------- Passerelle SMS « téléphone de l'école » ---------------- */
+
+/** Un message réservé par un téléphone qui ne répond plus repart en file. */
+const CLAIM_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * Retire jusqu'à `limit` messages en attente pour un téléphone donné.
+ *
+ * Le téléphone n'a pas besoin d'adresse publique : c'est lui qui appelle cette
+ * fonction (via l'API), envoie les SMS par sa carte SIM, puis confirme. Aucun
+ * abonnement, aucun agrégateur, aucun coût au-delà du forfait SMS de l'école.
+ */
+export function claimSms({ limit = 10, device = 'téléphone' } = {}) {
+  const stale = new Date(Date.now() - CLAIM_TIMEOUT_MS).toISOString();
+  run(
+    `UPDATE sms_outbox SET status = 'en_attente', claimed_at = NULL, claimed_by = NULL
+      WHERE status = 'envoi' AND (claimed_at IS NULL OR claimed_at < ?)`,
+    stale,
+  );
+  const rows = all(
+    `SELECT id, to_number, body, created_at FROM sms_outbox
+      WHERE status = 'en_attente' AND provider = 'device'
+      ORDER BY created_at LIMIT ?`,
+    Math.max(1, Math.min(50, Number(limit) || 10)),
+  );
+  const claimedAt = now();
+  for (const row of rows) {
+    run("UPDATE sms_outbox SET status = 'envoi', claimed_at = ?, claimed_by = ? WHERE id = ?",
+      claimedAt, String(device).slice(0, 60), row.id);
+  }
+  return rows.map((row) => ({
+    id: row.id, to: row.to_number, body: row.body, createdAt: row.created_at,
+  }));
+}
+
+/** Confirmation d'envoi par le téléphone. */
+export function ackSms(id, { status, error = null } = {}) {
+  const row = get('SELECT id FROM sms_outbox WHERE id = ?', id);
+  if (!row) return null;
+  const sent = status === 'envoye';
+  run(
+    "UPDATE sms_outbox SET status = ?, error = ?, sent_at = ? WHERE id = ?",
+    sent ? 'envoye' : 'echec', sent ? null : String(error ?? 'refusé par le téléphone').slice(0, 300),
+    sent ? now() : null, id,
+  );
+  return { id, status: sent ? 'envoye' : 'echec' };
+}
+
+/** État de la passerelle pour la console (file, dernier contact). */
+export function smsGatewayState() {
+  const counts = get(
+    `SELECT SUM(CASE WHEN status = 'en_attente' AND provider = 'device' THEN 1 ELSE 0 END) AS attente,
+            SUM(CASE WHEN status = 'envoi' THEN 1 ELSE 0 END) AS envoi,
+            SUM(CASE WHEN status = 'envoye' THEN 1 ELSE 0 END) AS envoyes,
+            SUM(CASE WHEN status = 'echec' THEN 1 ELSE 0 END) AS echecs
+       FROM sms_outbox`,
+  ) ?? {};
+  return {
+    waiting: Number(counts.attente ?? 0),
+    sending: Number(counts.envoi ?? 0),
+    sent: Number(counts.envoyes ?? 0),
+    failed: Number(counts.echecs ?? 0),
+  };
 }
 
 /**

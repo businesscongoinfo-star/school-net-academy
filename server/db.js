@@ -1086,6 +1086,14 @@ export function migrate() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_sms_tenant ON sms_outbox(tenant_id, created_at);');
+  /*
+   * Passerelle SMS « téléphone de l'école » : le téléphone retire les messages
+   * à envoyer, les envoie par sa carte SIM, puis confirme. `claimed_at` permet
+   * de reprendre un message si le téléphone s'est déconnecté en cours d'envoi
+   * (sinon il resterait bloqué en « envoi » pour toujours).
+   */
+  ensureColumn('sms_outbox', 'claimed_at', 'TEXT');
+  ensureColumn('sms_outbox', 'claimed_by', 'TEXT');
   // ── Multi-écoles : chaque ligne métier appartient à un établissement ──────
   backfillSchools();
   // ── Modules transverses : audit, supervision, support, activation ─────────

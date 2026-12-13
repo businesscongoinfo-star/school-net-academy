@@ -156,7 +156,13 @@ export function smsConfig() {
     apiKey,
     username,
     sender: stored.sender || process.env.SMS_SENDER || 'SchoolNet',
-    source: stored.apiKey || stored.url ? 'interface' : (process.env.SMS_API_KEY ? 'environnement' : null),
+    // Passerelle « téléphone de l'école » : aucun service tiers, aucun coût.
+    // Le téléphone Android (carte SIM de l'école) interroge l'application et
+    // envoie les SMS lui-même ; le jeton l'authentifie.
+    deviceToken: String(stored.deviceToken || process.env.SMS_DEVICE_TOKEN || '').trim(),
+    deviceName: String(stored.deviceName || '').trim() || 'Téléphone de l’école',
+    lastSeenAt: stored.lastSeenAt || null,
+    source: stored.apiKey || stored.url || stored.deviceToken ? 'interface' : (process.env.SMS_API_KEY ? 'environnement' : null),
   };
 }
 
@@ -166,6 +172,9 @@ export function smsReady() {
   if (config.provider === 'twilio') return Boolean(config.username && config.apiKey);
   if (config.provider === 'africastalking') return Boolean(config.username && config.apiKey);
   if (config.provider === 'webhook') return Boolean(config.url && config.apiKey);
+  // Le téléphone n'a pas besoin d'URL publique : c'est lui qui vient chercher
+  // les messages. Seul le jeton compte.
+  if (config.provider === 'device') return Boolean(config.deviceToken);
   return false;
 }
 
