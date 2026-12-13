@@ -29,20 +29,29 @@ l'alternative recommandée quand Vercel bloque.
    rend les sessions indépendantes de la base : un redémarrage ne déconnecte personne.
 3. **Déployer** — Render construit et démarre (~3 min). L'adresse est
    `https://school-net-academy.onrender.com`.
-4. **Créer votre établissement** — ouvrez `/inscription`, puis connectez-vous
-   avec l'adresse et le mot de passe choisis. La base démarre **vide** : aucune
-   donnée fictive.
+4. **Retrouver vos données** — avec `SNAPSHOT_ID=main` (valeur par défaut du
+   blueprint), le service restaure l'instantané Supabase existant : l'école, ses
+   élèves, ses classes, ses paiements et ses comptes sont là dès le premier
+   démarrage. Les variables `SUPERADMIN_*` ne servent qu'en l'absence
+   d'instantané ; elles peuvent être laissées telles quelles.
 
 ## Où vivent les données
 
 | Plan | Disque | Persistance des données |
 | --- | --- | --- |
-| **Free** | éphémère (`/tmp`) | instantané Supabase (`SNAPSHOT_ID=render`) — sûr depuis le correctif « ne plus perdre les données » |
+| **Free** | éphémère (`/tmp`) | instantané Supabase (`SNAPSHOT_ID=main`, celui de l'école) — sûr depuis le correctif « ne plus perdre les données » |
 | Starter ou plus | disque persistant | fichier SQLite sur disque : aucune dépendance à Supabase |
 
 Le plan gratuit utilise donc `DB_FILE=/tmp/school-net.db` + Supabase, comme
-Vercel, mais **avec un identifiant d'instantané distinct** (`SNAPSHOT_ID=render`)
-pour ne jamais partager l'état avec le déploiement Vercel.
+Vercel. Le blueprint pointe volontairement sur l'instantané `main` : c'est
+celui qui contient l'établissement. Deux instances qui partageraient le même
+instantané ne peuvent pas se marcher dessus (bail d'écriture + refus de publier
+un état plus ancien, voir `server/persist.js`) ; pour un environnement de test,
+préférez un identifiant distinct, par exemple `SNAPSHOT_ID=render`.
+
+L'adresse publique n'a pas à être saisie : Render expose
+`RENDER_EXTERNAL_URL`, que le serveur reprend automatiquement comme `APP_URL`
+(liens des e-mails, notifications). Voir `server/env.js`.
 
 Pour passer au disque persistant (7 $/mois, hors offre gratuite) : décommentez
 le bloc `disk` de `render.yaml`, passez `DB_FILE` à

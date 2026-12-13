@@ -2,6 +2,7 @@
  * Application Express (API + interface compilée).
  * Exportée sans `listen()` pour pouvoir tourner en serverless (Vercel) ou en serveur Node.
  */
+import './env.js';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
