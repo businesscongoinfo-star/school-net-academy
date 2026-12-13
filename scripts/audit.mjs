@@ -203,6 +203,70 @@ async function main() {
     });
   }
 
+  // ─── Tableaux de bord par rôle : chacun voit son métier, rien d'autre ─────
+  await check('Tableaux de bord par rôle', 'Enseignant : ses classes, aucune donnée financière', async () => {
+    if (!teacher) throw new Error('compte enseignant indisponible');
+    const json = await teacher.ok('GET', '/api/dashboard');
+    expect(json.teacherDashboard === true, 'vue enseignant absente');
+    expect(Array.isArray(json.myClasses), 'classes de l’enseignant absentes');
+    expect(json.kpis.collected === 0 && json.kpis.pending === 0, 'montants transmis à un enseignant');
+    expect(!('revenueSeries' in json) && !('paymentMethods' in json) && !('upcomingDues' in json),
+      'séries financières transmises à un enseignant');
+    expect(Array.isArray(json.today?.schedule), 'séances du jour absentes');
+    return `${json.myClasses.length} classe(s) · ${json.kpis.students} élèves · 0 F`;
+  });
+
+  await check('Tableaux de bord par rôle', 'Enseignant : fiche liée au compte', async () => {
+    if (!teacher) throw new Error('compte enseignant indisponible');
+    const json = await teacher.ok('GET', '/api/dashboard');
+    expect(Boolean(json.teacher?.id), 'fiche enseignant non reliée au compte');
+    return `${json.teacher.name} · ${json.teacher.subject}`;
+  });
+
+  await check('Tableaux de bord par rôle', 'Parent : uniquement ses enfants', async () => {
+    if (!parent) throw new Error('compte parent indisponible');
+    const json = await parent.ok('GET', '/api/dashboard');
+    expect(json.parentDashboard === true, 'vue parent absente');
+    expect(Array.isArray(json.children) && json.children.length > 0, 'enfants absents');
+    expect(!('revenueSeries' in json) && !('topClasses' in json), 'données de l’école transmises à un parent');
+    expect(json.kpis.students === json.children.length, 'effectif scolaire transmis au parent');
+    return `${json.children.length} enfant(s) · moyenne ${json.kpis.average ?? '—'}`;
+  });
+
+  await check('Tableaux de bord par rôle', 'Personnel : les domaines de son rôle seulement', async () => {
+    const email = `audit.biblio.${Date.now()}@ecole.cg`;
+    const created = await admin.ok('POST', '/api/team', {
+      name: 'Audit Bibliothèque', email, staffRole: 'bibliothecaire', password: 'AuditBiblio-2026',
+    }, 201);
+    expect(created.member?.id, 'membre non créé');
+    const client = new Client('biblio');
+    const login = await client.post('/api/auth/login', { email, password: 'AuditBiblio-2026' });
+    expect(login.status === 200, `connexion bibliothécaire → ${login.status}`);
+    client.cookie = login.headers.get('set-cookie').split(';')[0];
+    const json = await client.ok('GET', '/api/dashboard');
+    expect(json.staffDashboard === true, 'vue personnel absente');
+    expect(json.staffRole === 'bibliothecaire', `rôle « ${json.staffRole} »`);
+    expect(json.library && typeof json.library.activeLoans === 'number', 'bloc bibliothèque absent');
+    expect(json.cash === null, 'caisse transmise à un bibliothécaire');
+    expect(!('revenueSeries' in json), 'séries financières transmises au personnel');
+    return `bibliothèque · ${json.library.activeLoans} prêt(s) · caisse masquée`;
+  });
+
+  await check('Tableaux de bord par rôle', 'Personnel financier : la caisse du jour', async () => {
+    const email = `audit.caisse.${Date.now()}@ecole.cg`;
+    await admin.ok('POST', '/api/team', {
+      name: 'Audit Caisse', email, staffRole: 'caissier', password: 'AuditCaisse-2026',
+    }, 201);
+    const client = new Client('caisse');
+    const login = await client.post('/api/auth/login', { email, password: 'AuditCaisse-2026' });
+    expect(login.status === 200, `connexion caissier → ${login.status}`);
+    client.cookie = login.headers.get('set-cookie').split(';')[0];
+    const json = await client.ok('GET', '/api/dashboard');
+    expect(json.cash && typeof json.cash.collectedToday === 'number', 'caisse du jour absente');
+    expect(json.library === null, 'bloc bibliothèque transmis à un caissier');
+    return `caisse ${json.cash.collectedToday} · impayés ${json.cash.late}`;
+  });
+
   // ─── Élèves ──────────────────────────────────────────────────────────────
   let studentId = null;
   await check('Élèves', 'GET /api/students', async () => {

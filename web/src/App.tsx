@@ -115,36 +115,15 @@ function RouteTitle() {
 const page = (element: ReactNode) => <Suspense fallback={<PageSkeleton />}>{element}</Suspense>;
 
 /**
- * Espace d'accueil d'un membre du personnel : il arrive directement sur son
- * métier (cantine, caisse, bibliothèque…) plutôt que sur le tableau de bord
- * financier de la direction.
+ * Accueil du personnel : son propre tableau de bord (domaines du rôle, vie de
+ * l'école, annonces). Il n'est plus renvoyé d'office vers un écran métier.
  */
-const STAFF_HOME: Record<string, string> = {
-  canteen: '/app/cantine',
-  payments: '/app/paiements-avances',
-  finance: '/app/paiements-avances',
-  grades: '/app/resultats',
-  attendance: '/app/presences',
-  students: '/app/eleves',
-  classes: '/app/classes',
-  admissions: '/app/inscriptions',
-  library: '/app/bibliotheque',
-  timetable: '/app/emploi-du-temps',
-  courses: '/app/cours',
-  university: '/app/facultes',
-  residences: '/app/residences',
-  cards: '/app/cartes',
-  announcements: '/app/annonces',
-  analytics: '/app/rapports',
-  teachers: '/app/enseignants',
-};
-
 function StaffLanding() {
-  const { user } = useAuth();
-  const first = (user?.staffModules ?? []).find((code) => STAFF_HOME[code]);
-  if (user?.staffModules?.includes('*')) return <Dashboard />;
-  if (!first) return <Dashboard />;
-  return <Navigate to={STAFF_HOME[first]} replace />;
+  // Le personnel dispose maintenant de son propre tableau de bord (ses
+  // domaines, la vie de l'école, les annonces). On ne le renvoie plus
+  // directement vers un écran métier : il choisit depuis son accueil, et
+  // l'accès direct reste possible depuis le menu.
+  return <Dashboard />;
 }
 
 function RequireAuth({ children }: { children: ReactNode }) {

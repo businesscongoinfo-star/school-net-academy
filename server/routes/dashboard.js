@@ -1,43 +1,382 @@
 import { Router } from 'express';
 import { all, get } from '../db.js';
-import { asyncHandler, parentScope, recentActivity, termNow, schoolScope } from '../helpers.js';
+import { asyncHandler, parentScope, recentActivity, termNow, schoolScope, schoolIdOf } from '../helpers.js';
 
 const router = Router();
 
 const MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const DAY_NAMES = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+const todayISO = () => new Date().toISOString().slice(0, 10);
+
+/**
+ * Tableaux de bord par rôle.
+ *
+ * Chaque profil ouvre sur **son** travail, et sur rien d'autre :
+ *   · direction  → l'établissement entier (effectifs, recouvrement, vie scolaire) ;
+ *   · enseignant → ses classes, ses séances, ses notes, ses cours (jamais les
+ *                  montants encaissés par les familles) ;
+ *   · personnel  → les domaines ouverts par son rôle (cantine, bibliothèque,
+ *                  caisse…), sans les autres ;
+ *   · parent     → ses enfants uniquement (notes, présences, échéances).
+ *
+ * Le serveur construit lui-même chaque vue : une donnée non autorisée n'est
+ * jamais envoyée au navigateur, elle n'est pas seulement masquée à l'écran.
+ */
+
+/**
+ * Fiche enseignant liée au compte.
+ *
+ * L'ordre de recherche suit la fiabilité du lien : identifiant direct
+ * (`teachers.user_id`, posé par le rattrapage au démarrage), puis e-mail, puis
+ * nom complet dans la même école.
+ */
+function teacherRecordOf(user) {
+  const schoolId = schoolIdOf(user);
+  if (!schoolId) return null;
+  const colonnes = 't.id, t.first_name AS firstName, t.last_name AS lastName, t.subject';
+  return get(
+    `SELECT ${colonnes} FROM teachers t WHERE t.user_id = ? LIMIT 1`,
+    user.id,
+  ) ?? get(
+    `SELECT ${colonnes} FROM teachers t
+      WHERE t.school_id = ? AND lower(t.email) = lower(?)
+      ORDER BY CASE WHEN t.status = 'actif' THEN 0 ELSE 1 END, t.created_at
+      LIMIT 1`,
+    schoolId, user.email,
+  ) ?? get(
+    `SELECT ${colonnes} FROM teachers t
+      WHERE t.school_id = ? AND lower(trim(t.first_name || ' ' || t.last_name)) = lower(trim(?))
+      ORDER BY CASE WHEN t.status = 'actif' THEN 0 ELSE 1 END, t.created_at
+      LIMIT 1`,
+    schoolId, user.name ?? '',
+  ) ?? null;
+}
+
+/** École du compte (nom affiché en en-tête du tableau de bord). */
+function schoolOf(user) {
+  return user.tenantId ? get('SELECT id, name FROM tenants WHERE id = ?', user.tenantId) ?? null : null;
+}
+
+/** Classes d'un enseignant : celles dont il est titulaire ou où il a une séance. */
+function teacherClasses(user, teacherId, term) {
+  const scope = schoolScope(user, 'c');
+  return all(
+    `SELECT c.id, c.name, c.level, c.room,
+            (SELECT COUNT(*) FROM students s WHERE s.class_id = c.id AND s.status = 'actif') AS students,
+            (SELECT ROUND(SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0), 2)
+               FROM grades g JOIN students s2 ON s2.id = g.student_id
+              WHERE s2.class_id = c.id AND g.term = ?) AS average
+       FROM classes c
+      WHERE ${scope.sql}
+        AND (c.teacher_id = ?
+             OR EXISTS (SELECT 1 FROM schedules sc WHERE sc.class_id = c.id AND sc.teacher_id = ?))
+      ORDER BY c.name COLLATE NOCASE`,
+    term, ...scope.params, teacherId, teacherId,
+  );
+}
+
+function teacherDashboard(user) {
+  const term = termNow();
+  const me = teacherRecordOf(user);
+  const classes = me ? teacherClasses(user, me.id, term) : [];
+  const classIds = classes.map((row) => row.id);
+  const marks = classIds.map(() => '?').join(', ');
+  const scopeS = schoolScope(user, 's');
+
+  const students = classIds.length
+    ? get(`SELECT COUNT(*) AS c FROM students s WHERE s.status = 'actif' AND s.class_id IN (${marks})`, ...classIds).c
+    : 0;
+
+  const attendance = classIds.length
+    ? get(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present,
+              SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END) AS absent,
+              SUM(CASE WHEN a.status = 'retard' THEN 1 ELSE 0 END) AS late
+         FROM attendance a JOIN students s ON s.id = a.student_id
+        WHERE a.date = ? AND s.class_id IN (${marks})`,
+      todayISO(), ...classIds,
+    )
+    : { total: 0, present: 0, absent: 0, late: 0 };
+
+  const average = classIds.length
+    ? get(
+      `SELECT ROUND(SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0), 2) AS avg
+         FROM grades g JOIN students s ON s.id = g.student_id
+        WHERE g.term = ? AND s.class_id IN (${marks})`,
+      term, ...classIds,
+    )?.avg ?? null
+    : null;
+
+  const gradesEntered = classIds.length
+    ? get(
+      `SELECT COUNT(*) AS c FROM grades g JOIN students s ON s.id = g.student_id
+        WHERE g.term = ? AND s.class_id IN (${marks})`,
+      term, ...classIds,
+    ).c
+    : 0;
+
+  const courses = me
+    ? get(`SELECT COUNT(*) AS total,
+                  SUM(CASE WHEN status = 'publie' THEN 1 ELSE 0 END) AS publies
+             FROM courses c WHERE c.teacher_id = ? AND ${schoolScope(user, 'c').sql}`,
+      me.id, ...schoolScope(user, 'c').params)
+    : { total: 0, publies: 0 };
+
+  const todaySchedule = me
+    ? all(
+      `SELECT s.id, s.title, s.room, s.day, s.start_time AS startTime, s.end_time AS endTime, s.kind,
+              c.name AS className, p.name AS programName
+         FROM schedules s
+         LEFT JOIN classes c ON c.id = s.class_id
+         LEFT JOIN programs p ON p.id = s.program_id
+        WHERE s.day = ? AND s.teacher_id = ? AND ${schoolScope(user, 's').sql}
+        ORDER BY s.start_time LIMIT 8`,
+      DAY_NAMES[new Date().getDay()], me.id, ...schoolScope(user, 's').params,
+    )
+    : [];
+
+  // Absences du jour dans ses classes : le motif d'une relance au titulaire.
+  const absents = classIds.length
+    ? all(
+      `SELECT s.first_name AS firstName, s.last_name AS lastName, c.name AS className, a.status, a.session
+         FROM attendance a
+         JOIN students s ON s.id = a.student_id
+         LEFT JOIN classes c ON c.id = s.class_id
+        WHERE a.date = ? AND a.status IN ('absent', 'retard') AND s.class_id IN (${marks})
+        ORDER BY a.status, s.last_name LIMIT 8`,
+      todayISO(), ...classIds,
+    )
+    : [];
+
+  const announcements = all(
+    `SELECT a.id, a.title, a.body, a.audience, a.published_at AS publishedAt, u.name AS authorName
+       FROM announcements a LEFT JOIN users u ON u.id = a.author_id
+      WHERE a.status = 'publie' AND a.audience IN ('tous', 'enseignants') AND ${schoolScope(user, 'a').sql}
+      ORDER BY a.published_at DESC LIMIT 3`,
+    ...schoolScope(user, 'a').params,
+  );
+
+  return {
+    role: 'teacher',
+    teacherDashboard: true,
+    school: schoolOf(user),
+    teacher: me ? { id: me.id, name: `${me.firstName} ${me.lastName}`, subject: me.subject } : null,
+    term,
+    kpis: {
+      students,
+      classes: classes.length,
+      courses: courses.publies ?? 0,
+      coursesTotal: courses.total ?? 0,
+      average,
+      gradesEntered,
+      sessionsToday: todaySchedule.length,
+      attendanceRate: attendance?.total ? Math.round((attendance.present / attendance.total) * 100) : null,
+      // Clés neutres : un tableau de bord d'enseignant ne contient aucun montant.
+      collected: 0,
+      pending: 0,
+      late: 0,
+    },
+    today: {
+      day: DAY_NAMES[new Date().getDay()],
+      schedule: todaySchedule,
+      attendance: {
+        date: todayISO(),
+        total: attendance?.total ?? 0,
+        present: attendance?.present ?? 0,
+        absent: attendance?.absent ?? 0,
+        late: attendance?.late ?? 0,
+      },
+    },
+    myClasses: classes,
+    absents,
+    announcements,
+  };
+}
+
+function parentDashboard(user) {
+  const term = termNow();
+  const scope = parentScope(user, 's');
+  const since = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+
+  const children = all(
+    `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.matricule,
+            s.photo_thumb AS photo, s.student_type AS studentType, s.academic_level AS academicLevel,
+            c.name AS className,
+            (SELECT ROUND(SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0), 2)
+               FROM grades g WHERE g.student_id = s.id AND g.term = ?) AS average,
+            (SELECT COALESCE(SUM(p.amount), 0) FROM payments p
+              WHERE p.student_id = s.id AND p.status = 'paye') AS paid,
+            (SELECT COALESCE(SUM(p.amount), 0) FROM payments p
+              WHERE p.student_id = s.id AND p.status IN ('en_attente', 'retard')) AS due,
+            (SELECT ROUND(100.0 * SUM(a.status = 'present') / NULLIF(COUNT(*), 0))
+               FROM attendance a WHERE a.student_id = s.id AND a.date >= ?) AS attendanceRate
+       FROM students s
+       LEFT JOIN classes c ON c.id = s.class_id
+      WHERE ${scope.sql}
+      ORDER BY s.last_name COLLATE NOCASE, s.first_name`,
+    term, since, ...scope.params,
+  );
+
+  const ids = children.map((child) => child.id);
+  const marks = ids.map(() => '?').join(', ') || 'NULL';
+
+  const upcomingDues = ids.length
+    ? all(
+      `SELECT p.id, p.reference, p.amount, p.due_date AS dueDate, p.status, p.type,
+              s.id AS studentId, s.first_name || ' ' || s.last_name AS studentName, c.name AS className
+         FROM payments p
+         JOIN students s ON s.id = p.student_id
+         LEFT JOIN classes c ON c.id = s.class_id
+        WHERE p.status IN ('en_attente', 'retard') AND s.id IN (${marks})
+        ORDER BY p.due_date ASC LIMIT 6`,
+      ...ids,
+    )
+    : [];
+
+  const recentGrades = ids.length
+    ? all(
+      `SELECT g.id, g.subject, g.score, g.max_score AS maxScore, g.coefficient, g.term,
+              g.evaluated_at AS evaluatedAt, g.comment,
+              s.first_name || ' ' || s.last_name AS studentName
+         FROM grades g JOIN students s ON s.id = g.student_id
+        WHERE s.id IN (${marks})
+        ORDER BY COALESCE(g.evaluated_at, g.created_at) DESC LIMIT 6`,
+      ...ids,
+    )
+    : [];
+
+  const announcements = all(
+    `SELECT a.id, a.title, a.body, a.audience, a.published_at AS publishedAt, u.name AS authorName
+       FROM announcements a LEFT JOIN users u ON u.id = a.author_id
+      WHERE a.status = 'publie' AND a.audience IN ('tous', 'parents') AND ${schoolScope(user, 'a').sql}
+      ORDER BY a.published_at DESC LIMIT 3`,
+    ...schoolScope(user, 'a').params,
+  );
+
+  const withAverage = children.filter((child) => child.average !== null && child.average !== undefined);
+  const average = withAverage.length
+    ? Math.round((withAverage.reduce((sum, child) => sum + child.average, 0) / withAverage.length) * 100) / 100
+    : null;
+  const due = children.reduce((sum, child) => sum + (child.due ?? 0), 0);
+  const paid = children.reduce((sum, child) => sum + (child.paid ?? 0), 0);
+
+  return {
+    role: 'parent',
+    parentDashboard: true,
+    school: schoolOf(user),
+    term,
+    kpis: {
+      students: children.length,
+      children: children.length,
+      average,
+      paid,
+      pending: due,
+      late: 0,
+      collected: 0,
+    },
+    children,
+    upcomingDues,
+    recentGrades,
+    announcements,
+  };
+}
+
+function staffDashboard(user) {
+  const scope = schoolScope(user);
+  const modules = user.staffModules ?? [];
+  const has = (name) => modules.includes('*') || modules.includes(name);
+
+  const counts = get(
+    `SELECT COUNT(*) AS total, SUM(CASE WHEN s.status = 'actif' THEN 1 ELSE 0 END) AS actifs
+       FROM students s WHERE ${scope.sql}`,
+    ...scope.params,
+  );
+  const attendance = get(
+    `SELECT COUNT(*) AS total, SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present
+       FROM attendance a JOIN students s ON s.id = a.student_id
+      WHERE a.date = ? AND ${scope.sql}`,
+    todayISO(), ...scope.params,
+  );
+
+  const library = has('library')
+    ? {
+      activeLoans: get(`SELECT COUNT(*) AS c FROM loans l WHERE l.status <> 'rendu' AND ${schoolScope(user, 'l').sql}`,
+        ...schoolScope(user, 'l').params).c,
+      lateLoans: get(`SELECT COUNT(*) AS c FROM loans l WHERE l.status = 'retard' AND ${schoolScope(user, 'l').sql}`,
+        ...schoolScope(user, 'l').params).c,
+      available: get(`SELECT COALESCE(SUM(b.copies_available), 0) AS c FROM books b WHERE ${schoolScope(user, 'b').sql}`,
+        ...schoolScope(user, 'b').params).c,
+    }
+    : null;
+
+  const canteen = has('canteen')
+    ? {
+      subscribers: get(`SELECT COUNT(*) AS c FROM canteen_subscriptions cs
+                         WHERE cs.status = 'actif' AND ${schoolScope(user, 'cs').sql}`,
+      ...schoolScope(user, 'cs').params).c,
+      servedToday: get(`SELECT COUNT(*) AS c FROM canteen_servings cv
+                         WHERE cv.day = ? AND ${schoolScope(user, 'cv').sql}`,
+      todayISO(), ...schoolScope(user, 'cv').params).c,
+    }
+    : null;
+
+  // La caisse et les soldes ne sont ouverts qu'aux rôles financiers.
+  const cash = has('payments') || has('finance')
+    ? {
+      collectedToday: get(
+        `SELECT COALESCE(SUM(p.amount), 0) AS total FROM payments p JOIN students s ON s.id = p.student_id
+          WHERE p.status = 'paye' AND substr(p.paid_at, 1, 10) = ? AND ${scope.sql}`,
+        todayISO(), ...scope.params,
+      ).total,
+      late: get(
+        `SELECT COALESCE(SUM(p.amount), 0) AS total FROM payments p JOIN students s ON s.id = p.student_id
+          WHERE p.status = 'retard' AND ${scope.sql}`,
+        ...scope.params,
+      ).total,
+    }
+    : null;
+
+  return {
+    staffDashboard: true,
+    role: 'staff',
+    school: schoolOf(user),
+    staffRole: user.staffRole ?? null,
+    staffRoleLabel: user.staffRoleLabel ?? null,
+    staffModules: modules,
+    kpis: {
+      students: counts?.total ?? 0,
+      activeStudents: counts?.actifs ?? 0,
+      attendanceToday: attendance?.total ?? 0,
+      presentToday: attendance?.present ?? 0,
+      collected: cash?.collectedToday ?? 0,
+      late: cash?.late ?? 0,
+    },
+    counts: {
+      students: counts?.total ?? 0,
+      activeStudents: counts?.actifs ?? 0,
+      attendanceToday: attendance?.total ?? 0,
+      presentToday: attendance?.present ?? 0,
+    },
+    library,
+    canteen,
+    cash,
+    announcements: all(
+      `SELECT a.id, a.title, a.body, a.created_at AS createdAt
+         FROM announcements a WHERE a.status = 'publie' AND ${schoolScope(user, 'a').sql}
+        ORDER BY a.created_at DESC LIMIT 5`,
+      ...schoolScope(user, 'a').params,
+    ),
+  };
+}
 
 router.get('/', asyncHandler(async (req, res) => {
   const user = req.user;
-  // Personnel (hors direction) : le tableau de bord de l'école contient des
-  // montants financiers. On renvoie une vue réduite, sans recettes ni soldes.
-  if (user.role === 'staff') {
-    const scope = schoolScope(user);
-    const counts = get(
-      `SELECT COUNT(*) AS total, SUM(CASE WHEN s.status = 'actif' THEN 1 ELSE 0 END) AS actifs
-         FROM students s WHERE ${scope.sql}`,
-      ...scope.params,
-    );
-    const attendance = get(
-      `SELECT COUNT(*) AS total, SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present
-         FROM attendance a JOIN students s ON s.id = a.student_id
-        WHERE a.date = ? AND ${scope.sql}`,
-      new Date().toISOString().slice(0, 10), ...scope.params,
-    );
-    return res.json({
-      staffDashboard: true,
-      staffRole: user.staffRole ?? null,
-      staffRoleLabel: user.staffRoleLabel ?? null,
-      staffModules: user.staffModules ?? [],
-      counts: { students: counts?.total ?? 0, activeStudents: counts?.actifs ?? 0,
-        attendanceToday: attendance?.total ?? 0, presentToday: attendance?.present ?? 0 },
-      announcements: all(
-        `SELECT a.id, a.title, a.body, a.created_at AS createdAt
-           FROM announcements a WHERE a.status = 'publie' AND ${schoolScope(user, 'a').sql}
-          ORDER BY a.created_at DESC LIMIT 5`,
-        ...schoolScope(user, 'a').params,
-      ),
-    });
-  }
+  // Chaque rôle reçoit uniquement les données de son travail (voir l'en-tête).
+  if (user.role === 'teacher') return res.json(teacherDashboard(user));
+  if (user.role === 'parent') return res.json(parentDashboard(user));
+  if (user.role === 'staff') return res.json(staffDashboard(user));
+
   const scope = parentScope(user);
   const school = schoolScope(user);
   // Périmètre cumulé : enfants du parent (le cas échéant) + école de l'utilisateur.
