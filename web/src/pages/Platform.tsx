@@ -2499,6 +2499,12 @@ function PaymentsIntegrationCard() {
   });
   const [form, setForm] = useState({ apiKey: '', webhookSecret: '' });
   const [copied, setCopied] = useState(false);
+  /*
+   * Onglet ouvert dès le clic : après une réponse réseau, les navigateurs
+   * bloquent window.open (« fenêtre surgissante »). On ouvre donc une page
+   * vide tout de suite, puis on la redirige vers la page Monerails.
+   */
+  const pendingTab = useRef<Window | null>(null);
 
   const save = useMutation({
     mutationFn: () => put<{ ok: boolean; configured: boolean; mode: string | null }>('/platform/integration/payments', {
@@ -2528,12 +2534,26 @@ function PaymentsIntegrationCard() {
   const selfTest = useMutation({
     mutationFn: () => post<{ ok: boolean; url?: string | null; reference?: string; error?: string }>('/platform/integration/payments/self-test', {}),
     onSuccess: (result) => {
-      if (!result.ok) { toastError(result.error ?? 'Monerails a refusé la création du lien.'); return; }
-      success(`Lien de paiement créé (${result.reference}) : la page s’ouvre dans un nouvel onglet.`);
-      if (result.url) window.open(result.url, '_blank', 'noopener,noreferrer');
+      const tab = pendingTab.current;
+      pendingTab.current = null;
+      if (!result.ok) {
+        if (tab) tab.close();
+        toastError(result.error ?? 'Monerails a refusé la création du lien.');
+        return;
+      }
+      if (tab && result.url) {
+        tab.location.href = result.url;
+        success(`Lien de paiement créé (${result.reference}) : la page s’ouvre dans l’onglet.`);
+      } else {
+        if (tab) tab.close();
+        success(`Lien de paiement créé (${result.reference}) : cliquez sur « Ouvrir la page de paiement » ci-dessous.`);
+      }
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Création impossible.'),
+    onError: (err) => {
+      if (pendingTab.current) { pendingTab.current.close(); pendingTab.current = null; }
+      toastError(err instanceof ApiError ? err.message : 'Création impossible.');
+    },
   });
 
   return (
@@ -2621,7 +2641,10 @@ function PaymentsIntegrationCard() {
             icon={Copy}
             loading={selfTest.isPending}
             disabled={!data?.configured}
-            onClick={() => selfTest.mutate()}
+            onClick={() => {
+              pendingTab.current = window.open('about:blank', '_blank');
+              selfTest.mutate();
+            }}
           >
             Tester un paiement (100 FCFA)
           </Button>
@@ -2637,6 +2660,34 @@ function PaymentsIntegrationCard() {
                   ? ` Webhook reçu le ${formatDateTime(data.lastSelfTestEvent.at)} — ${data.lastSelfTestEvent.type}${data.lastSelfTestEvent.paid ? ' (payé)' : ''}.`
                   : ' En attente du webhook : payez sur la page, puis rechargez cet écran.'}
               </p>
+              {data.lastSelfTest.url ? (
+                <div className="row gap-8 wrap" style={{ alignItems: 'center', marginTop: 6 }}>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    icon={LogIn}
+                    onClick={() => window.open(data.lastSelfTest?.url ?? '', '_blank', 'noopener,noreferrer')}
+                  >
+                    Ouvrir la page de paiement
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={Copy}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(data.lastSelfTest?.url ?? '');
+                        success('Lien copié : ouvrez-le sur le téléphone du parent.');
+                      } catch { toastError('Copie impossible.'); }
+                    }}
+                  >
+                    Copier le lien
+                  </Button>
+                  <span className="tiny muted">
+                    Utile sur téléphone : ce lien fonctionne dans n’importe quel navigateur, sans session.
+                  </span>
+                </div>
+              ) : null}
               {!data.lastSelfTestEvent ? (
                 <p className="tiny muted">
                   Si rien n’arrive après le paiement : vérifiez que l’URL déclarée dans Monerails
