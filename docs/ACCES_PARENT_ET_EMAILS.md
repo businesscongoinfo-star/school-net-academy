@@ -58,14 +58,19 @@ application web (politique d'établissement, déploiement resté privé). Dans c
 relais — toujours sans domaine et sans carte bancaire :
 
 1. Créer un compte gratuit sur **brevo.com** (300 messages/jour).
-2. *Expéditeurs* → *Ajouter un expéditeur* : votre adresse Gmail, puis **cliquer sur le lien de
+2. **Vérifier votre numéro de téléphone** : une bannière l'exige avant le premier envoi
+   (« Vous devez vérifier votre téléphone avant d'envoyer »).
+3. *Expéditeurs* → *Ajouter un expéditeur* : votre adresse Gmail, puis **cliquer sur le lien de
    confirmation** reçu par e-mail.
-3. *SMTP & API* → *Clés API* → copier la clé (`xkeysib-…`).
-4. Dans l'application : *Console → Intégrations → E-mails* → fournisseur **Brevo**, adresse
+4. *SMTP & API* → *Clés API* → copier la clé (`xkeysib-…`).
+5. Dans l'application : *Console → Intégrations → E-mails* → fournisseur **Brevo**, adresse
    d'expédition **exactement** celle confirmée, coller la clé, puis **Envoyer un test**.
 
 L'envoi passe en HTTPS (443) : les ports SMTP bloqués par l'hébergement gratuit ne gênent pas.
-Variable d'environnement équivalente : `BREVO_API_KEY`.
+
+L'application utilise l'API **transactionnelle** (`POST /v3/smtp/email`), et non l'API des campagnes
+marketing : chaque message part individuellement à un destinataire. Variable d'environnement
+équivalente : `BREVO_API_KEY`.
 
 ### Vérifier le relais sans envoyer d'e-mail
 

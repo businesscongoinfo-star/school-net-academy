@@ -2713,13 +2713,19 @@ function IntegrationsTab() {
               <div className="callout info">
                 <Info size={17} />
                 <div className="small">
-                  <strong>Brevo : aucune domaine à acheter, 300 messages par jour</strong>
+                  <strong>Brevo : aucun domaine à acheter, 300 messages par jour</strong>
                   <p>
-                    Solution de repli si le relais Apps Script ne peut pas être publié pour
-                    « Tout le monde ». Brevo demande seulement de <strong>confirmer une adresse
-                    d’expédition</strong> : Brevo → <em>Expéditeurs</em> → <em>Ajouter un expéditeur</em>,
-                    puis cliquez sur le lien reçu par e-mail. L’adresse saisie ci-dessus doit être
-                    exactement celle que vous avez confirmée (un Gmail suffit).
+                    Brevo demande deux validations, une seule fois :
+                    <strong>1.</strong> votre <strong>numéro de téléphone</strong> (bannière en haut du
+                    tableau de bord : « Vous devez vérifier votre téléphone avant d’envoyer ») ;
+                    <strong>2.</strong> une <strong>adresse d’expédition</strong> — Brevo →
+                    <em>Expéditeurs</em> → <em>Ajouter un expéditeur</em>, puis cliquez sur le lien reçu
+                    par e-mail. L’adresse saisie ci-dessus doit être exactement celle confirmée
+                    (un Gmail suffit).
+                  </p>
+                  <p className="muted">
+                    Nous utilisons l’API <strong>transactionnelle</strong> (<code>/v3/smtp/email</code>),
+                    pas les campagnes marketing : chaque identifiant part individuellement à sa famille.
                   </p>
                   <p className="muted">
                     Clé API : Brevo → <em>SMTP &amp; API</em> → <em>Clés API</em> (commence par « xkeysib- »).

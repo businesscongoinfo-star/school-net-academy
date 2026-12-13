@@ -475,6 +475,10 @@ export function explainMailError(message = '') {
       return 'Quota Brevo atteint (300 messages/jour en gratuit) : les messages restent en file et '
         + 'partiront demain, ou passez à une offre supérieure.';
     }
+    if (/activat|suspend|blocked|phone|téléphone|not allowed/i.test(text)) {
+      return 'Compte Brevo non encore activé : validez votre numéro de téléphone (bannière en haut du '
+        + 'tableau de bord : « Vous devez vérifier votre téléphone avant d’envoyer »), puis relancez le test.';
+    }
   }
   if (/relais|relay/i.test(text)) {
     if (/page de connexion|accounts\.google|page HTML/i.test(text)) {
