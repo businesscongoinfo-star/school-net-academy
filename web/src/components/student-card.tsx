@@ -84,12 +84,23 @@ export function StudentIdCard({
         </div>
 
         <div className="idc-sign">
-          <div><span>Signature du titulaire</span></div>
-          <div><span>Cachet de l’établissement</span></div>
+          <div className="idc-sign-holder">
+            <span>Signature du titulaire</span>
+          </div>
+          <div className="idc-sign-issuer">
+            {card.signature && <img className="idc-signature" src={card.signature} alt="" />}
+            {card.signerName && <b title={card.signerName}>{card.signerName}</b>}
+            <span>{card.signerTitle || "Le Chef d'établissement"}</span>
+          </div>
+          <div className="idc-sign-stamp">
+            {card.stamp
+              ? <img className="idc-stamp" src={card.stamp} alt="" />
+              : <span>Cachet de l’établissement</span>}
+          </div>
         </div>
 
         <footer className="idc-foot">
-          <span><ShieldCheck size={11} /> Carte propriété de {card.schoolName}</span>
+          <span><ShieldCheck size={11} /> Émise par {card.platformName ?? 'School Net Academy'}</span>
           <span>{card.schoolShort} · {card.schoolYear}</span>
         </footer>
       </article>
@@ -102,10 +113,14 @@ export function StudentIdCard({
 
       <header className="idc-head">
         <div className="idc-brand">
-          <span className="idc-mark"><GraduationCap size="1.3em" /></span>
+          {card.logo
+            ? <span className="idc-mark idc-mark-logo"><img src={card.logo} alt="" /></span>
+            : <span className="idc-mark"><GraduationCap size="1.3em" /></span>}
           <span className="idc-brand-text">
-            <span className="idc-school">{card.schoolName}</span>
-            <span className="idc-kind">Carte scolaire</span>
+            <span className="idc-school" title={card.schoolName}>{card.schoolName}</span>
+            <span className="idc-kind">
+              Carte scolaire · {card.platformName ?? 'School Net Academy'}
+            </span>
           </span>
         </div>
         <span className="idc-year">
@@ -157,8 +172,8 @@ export function StudentIdCard({
       </div>
 
       <footer className="idc-foot">
-        <span><ShieldCheck size={11} /> QR · Code 128{card.nfcTag ? ' · NFC' : ''}</span>
-        <span>{card.schoolShort} · {card.city}</span>
+        <span><ShieldCheck size={11} /> Carte propriété de {card.schoolName}</span>
+        <span>{card.platformShort ?? 'SNA'} · {card.city}</span>
       </footer>
     </article>
   );

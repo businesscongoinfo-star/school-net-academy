@@ -1071,6 +1071,13 @@ export function migrate() {
   ensureColumn('tenants', 'test_fee', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('tenants', 'test_fee_note', 'TEXT');
   ensureColumn('tenants', 'test_fee_required', 'INTEGER NOT NULL DEFAULT 0');
+  // Identité visuelle des documents officiels (cartes scolaires, attestations) :
+  // logo, signature et cachet de l'établissement, avec le signataire désigné.
+  ensureColumn('tenants', 'logo_url', 'TEXT');
+  ensureColumn('tenants', 'signature_url', 'TEXT');
+  ensureColumn('tenants', 'stamp_url', 'TEXT');
+  ensureColumn('tenants', 'card_signer_name', 'TEXT');
+  ensureColumn('tenants', 'card_signer_title', 'TEXT');
   // Journal d'e-mails : le contenu est conservé pour pouvoir relancer un envoi.
   ensureColumn('email_outbox', 'html', 'TEXT');
   ensureColumn('email_outbox', 'text_body', 'TEXT');

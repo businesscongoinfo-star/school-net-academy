@@ -12,6 +12,7 @@ import { asyncHandler, parseBody, forbidden, schoolIdOf, badRequest } from '../h
 import {
   COUNTRY_PROFILES, reportProfileFor, reportSettingsOf, saveReportSettings,
 } from '../reportProfiles.js';
+import { brandingOf, cleanImage, clearBrandingCache } from '../branding.js';
 
 const router = Router();
 
@@ -41,6 +42,13 @@ const shape = (school) => ({
   testFeeRequired: Number(school.test_fee_required ?? 0) === 1,
   plan: school.plan ?? null,
   status: school.status,
+  // Identité visuelle : logo, signature et cachet apposés sur les cartes et
+  // les documents remis aux familles.
+  logo: school.logo_url ?? null,
+  signature: school.signature_url ?? null,
+  stamp: school.stamp_url ?? null,
+  cardSignerName: school.card_signer_name ?? null,
+  cardSignerTitle: school.card_signer_title ?? null,
 });
 
 router.get('/profile', asyncHandler(async (req, res) => {
@@ -97,6 +105,56 @@ router.patch('/profile', asyncHandler(async (req, res) => {
   run(`UPDATE tenants SET ${fields.join(', ')} WHERE id = ?`, ...params);
 
   res.json({ ok: true, school: shape(get('SELECT * FROM tenants WHERE id = ?', school.id)) });
+}));
+
+/* ---------------------- Identité visuelle des documents ------------------- */
+
+/**
+ * Logo, signature et cachet de l'établissement.
+ *
+ * L'école dépose ses images une fois : elles apparaissent ensuite sur chaque
+ * carte scolaire (recto et verso), sur la page publique de vérification et sur
+ * les documents qu'elle imprime. Seule la direction peut les modifier — c'est
+ * elle qui engage l'établissement en apposant sa signature.
+ */
+router.put('/branding', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') {
+    throw forbidden('Seule la direction peut modifier l’identité de l’établissement.');
+  }
+  const school = loadSchool(req);
+  const data = parseBody(z.object({
+    logo: z.string().max(300_000).nullable().optional(),
+    signature: z.string().max(300_000).nullable().optional(),
+    stamp: z.string().max(300_000).nullable().optional(),
+    cardSignerName: z.string().trim().max(80).nullable().optional(),
+    cardSignerTitle: z.string().trim().max(80).nullable().optional(),
+  }), req.body);
+
+  const fields = [];
+  const params = [];
+  for (const [key, column, label] of [
+    ['logo', 'logo_url', 'Le logo'],
+    ['signature', 'signature_url', 'La signature'],
+    ['stamp', 'stamp_url', 'Le cachet'],
+  ]) {
+    const image = cleanImage(data[key], label);
+    if (image !== undefined) { fields.push(`${column} = ?`); params.push(image); }
+  }
+  for (const [key, column] of [['cardSignerName', 'card_signer_name'], ['cardSignerTitle', 'card_signer_title']]) {
+    if (data[key] !== undefined) {
+      fields.push(`${column} = ?`);
+      params.push(data[key] === '' ? null : data[key]);
+    }
+  }
+  if (!fields.length) throw badRequest('Aucune modification fournie.');
+
+  fields.push('updated_at = ?');
+  params.push(now(), school.id);
+  run(`UPDATE tenants SET ${fields.join(', ')} WHERE id = ?`, ...params);
+  clearBrandingCache(school.id);
+
+  const updated = get('SELECT * FROM tenants WHERE id = ?', school.id);
+  res.json({ ok: true, school: shape(updated), branding: brandingOf(school.id) });
 }));
 
 /* ------------------------- Modèle de bulletin ----------------------------- */

@@ -1313,6 +1313,11 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   background: linear-gradient(150deg, #0f766e, #0a5b53); color: #eafff9;
   box-shadow: 0 1px 2px rgba(6, 45, 40, 0.32);
 }
+/* Logo déposé par l'école : fond blanc, image contenue (aucune déformation). */
+.idc-mark-logo {
+  background: #ffffff; border: 1px solid #cbe4dd; overflow: hidden; padding: 0.5cqw;
+}
+.idc-mark-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .idc-brand-text { display: flex; flex-direction: column; min-width: 0; }
 .idc-school {
   font-family: var(--font-display); font-size: 2.5cqw; font-weight: 700;
@@ -1440,11 +1445,23 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .idc-verify-text b { font-size: 1.36cqw; font-weight: 600; color: #eafff9; word-break: break-all; }
 
 .idc-sign {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 6cqw;
-  padding: 2.1cqw 4.4cqw 0;
+  display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 3.4cqw;
+  padding: 1.4cqw 4.4cqw 0; margin-top: auto; align-items: end;
 }
-.idc-sign > div { border-top: 1px dashed rgba(255, 255, 255, 0.28); padding-top: 0.8cqw; }
-.idc-sign span { font-size: 1.28cqw; letter-spacing: 0.04em; color: #8fb3ab; }
+.idc-sign > div { border-top: 1px dashed rgba(255, 255, 255, 0.28); padding-top: 0.7cqw; min-width: 0; }
+.idc-sign span { font-size: 1.22cqw; letter-spacing: 0.04em; color: #8fb3ab; }
+/* Signature et cachet numérisés par l'établissement. */
+.idc-sign-issuer { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25cqw; }
+.idc-sign-issuer b {
+  font-size: 1.32cqw; font-weight: 700; color: #eafff9; line-height: 1.15;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.idc-signature, .idc-stamp {
+  max-width: 100%; max-height: 4.6cqw; object-fit: contain; display: block;
+  margin-bottom: 0.3cqw; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35));
+}
+.idc-sign-stamp { display: flex; flex-direction: column; align-items: flex-start; }
+.idc-sign-stamp .idc-stamp { opacity: 0.95; }
 .idc-back .idc-foot { color: #8fb3ab; }
 
 .idc-sm { max-width: 320px; }
@@ -3665,4 +3682,36 @@ kbd {
   .mobile-tabbar, .install-banner, .ai-launcher, .topbar, .sidebar, .global-progress { display: none !important; }
   .page { padding: 0 !important; }
   .modal { box-shadow: none; }
+}
+
+/* ---------------------- Identité de l'établissement ---------------------- */
+/* Logo, signature et cachet déposés par l'école : aperçu côte à côte, avec
+   dépôt, remplacement et retrait. Chaque vignette garde les proportions de son
+   usage réel sur la carte (logo carré, signature large, cachet carré). */
+.branding-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px;
+}
+.branding-slot {
+  display: flex; flex-direction: column; gap: 9px;
+  padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+}
+.branding-preview {
+  display: grid; place-items: center; width: 100%; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 9px; padding: 8px;
+}
+.branding-preview img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.branding-empty {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--ink-400, #8a9d98);
+}
+.branding-preview.is-dark { background: #0c2f29; border-color: #12352e; }
+.branding-preview.is-dark .branding-empty { color: #8fb3ab; }
+.branding-meta { display: flex; flex-direction: column; gap: 2px; min-height: 46px; }
+.branding-meta strong { font-size: 12.5px; }
+
+/* Page publique de vérification : l'école se reconnaît à son logo. */
+.verify-school { display: inline-flex; align-items: center; gap: 7px; }
+.verify-school img {
+  width: 22px; height: 22px; object-fit: contain; border-radius: 5px;
+  background: #fff; border: 1px solid var(--line); padding: 2px;
 }

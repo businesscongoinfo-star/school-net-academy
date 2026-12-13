@@ -4,6 +4,7 @@ import { all, get, run, now } from '../db.js';
 import { parseBody, asyncHandler, forbidden, badRequest, notFound } from '../helpers.js';
 import { redactCard } from '../privacy.js';
 import { schoolScope, schoolIdOf } from '../helpers.js';
+import { brandingOf } from '../branding.js';
 import { notifyStudent } from '../notify.js';
 
 const router = Router();
@@ -41,6 +42,7 @@ const baseSelect = `SELECT s.id AS studentId, s.first_name AS firstName, s.last_
        s.card_code AS cardCode, s.nfc_tag AS nfcTag, s.card_issued_at AS issuedAt,
        s.photo_url AS photo, s.photo_thumb AS photoThumb,
        s.guardian_name AS guardianName, s.guardian_phone AS guardianPhone,
+       s.school_id AS schoolId,
        s.class_id AS classId, c.name AS className, c.level AS level,
        s.program_id AS programId, p.name AS programName
   FROM students s
@@ -51,19 +53,33 @@ function ensureStaff(req) {
   if (req.user.role === 'parent') throw forbidden();
 }
 
-/** Enrichit la carte des informations d'affichage (établissement, année, validité). */
-function toCard(row) {
+/**
+ * Enrichit la carte des informations d'affichage.
+ *
+ * L'établissement n'est pas une valeur figée : on lit son nom, sa ville, son
+ * logo, sa signature et son cachet sur `tenants`. Une carte créée avant que
+ * l'école ne dépose son logo reste lisible (initiales et nom de la plateforme).
+ */
+function toCard(row, fallbackSchoolId = null) {
   if (!row) return null;
   const year = new Date().getFullYear();
   const birthYear = row.birthDate ? Number(String(row.birthDate).slice(0, 4)) : null;
+  const brand = brandingOf(row.schoolId ?? fallbackSchoolId);
   return {
     ...row,
     cardCode: row.cardCode ?? null,
     nfcTag: row.nfcTag ?? null,
     issuedAt: row.issuedAt ?? null,
-    schoolName: 'School Net Academy',
-    schoolShort: 'SNA',
-    city: 'Brazzaville',
+    schoolName: brand.schoolName,
+    schoolShort: brand.schoolShort,
+    city: brand.city ?? 'Brazzaville',
+    logo: brand.logo,
+    signature: brand.signature,
+    stamp: brand.stamp,
+    signerName: brand.signerName,
+    signerTitle: brand.signerTitle,
+    platformName: brand.platformName,
+    platformShort: brand.platformShort,
     schoolYear: `${year}-${year + 1}`,
     validUntil: `${year + 1}-07-31`,
     age: birthYear ? year - birthYear : null,
@@ -93,7 +109,7 @@ router.get('/', asyncHandler(async (req, res) => {
   if (state === 'nfc') filters.push('s.nfc_tag IS NOT NULL');
 
   const rows = all(`${baseSelect} WHERE ${filters.join(' AND ')} ORDER BY s.last_name COLLATE NOCASE, s.first_name`, ...params);
-  const items = rows.map((row) => redactCard(req.user, toCard(row)));
+  const items = rows.map((row) => redactCard(req.user, toCard(row, schoolIdOf(req.user))));
   const totals = get(`SELECT COUNT(*) AS total,
       SUM(CASE WHEN card_code IS NOT NULL THEN 1 ELSE 0 END) AS issued,
       SUM(CASE WHEN nfc_tag IS NOT NULL THEN 1 ELSE 0 END) AS nfc

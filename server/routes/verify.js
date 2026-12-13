@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { get } from '../db.js';
 import { asyncHandler } from '../helpers.js';
+import { brandingOf } from '../branding.js';
 
 /**
  * Vérification publique d'une carte scolaire.
@@ -72,7 +73,7 @@ router.get('/:code', asyncHandler(async (req, res) => {
   const row = get(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.status,
             s.student_type AS studentType, s.card_code AS cardCode, s.card_issued_at AS issuedAt,
-            s.photo_thumb AS photoThumb, s.updated_at AS updatedAt,
+            s.photo_thumb AS photoThumb, s.updated_at AS updatedAt, s.school_id AS schoolId,
             c.name AS className, p.name AS programName, s.academic_level AS academicLevel
        FROM students s
        LEFT JOIN classes c ON c.id = s.class_id
@@ -112,7 +113,19 @@ router.get('/:code', asyncHandler(async (req, res) => {
       validUntil: `${year + 1}-07-31`,
       issuedAt: toIsoDay(row.issuedAt),
     },
-    school: { name: 'School Net Academy', short: 'SNA', city: 'Brazzaville' },
+    // L'établissement est nommé, avec son logo : le porteur du téléphone voit
+    // tout de suite à quelle école appartient la carte présentée.
+    school: (() => {
+      const brand = brandingOf(row.schoolId);
+      return {
+        name: brand.schoolName,
+        short: brand.schoolShort,
+        city: brand.city ?? 'Brazzaville',
+        logo: brand.logo,
+        signerTitle: brand.signerTitle,
+      };
+    })(),
+    platform: { name: 'School Net Academy', short: 'SNA' },
     checkedAt: new Date().toISOString(),
     notice: 'Vérification d’authenticité uniquement — aucune donnée personnelle sensible n’est communiquée.',
   });

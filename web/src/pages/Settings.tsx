@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   UserRound, ShieldCheck, Info, Save, KeyRound, Mail, Phone, BadgeCheck, GraduationCap,
   School, ExternalLink, MapPin, Bell, Download, Award, Database, HardDriveDownload, Loader2,
@@ -13,6 +13,7 @@ import { ROLE_LABEL } from '../lib/labels';
 import { Avatar, Badge, Button, Card, Field, Input, PageHeader, Select, Tabs, Textarea } from '../components/ui';
 import { SecurityPanel } from '../components/SecurityPanel';
 import { NotificationsPanel } from '../components/NotificationsPanel';
+import { SchoolBrandingCard } from '../components/school-branding';
 import { InstallAppCard } from '../components/install-app';
 import { useToast } from '../components/toast';
 
@@ -23,12 +24,18 @@ type SchoolProfile = {
   email: string | null; phone: string | null; presentation: string | null;
   publicListing: boolean; admissionsOpen: boolean;
   testFee: number; testFeeNote: string | null;
+  logo: string | null; signature: string | null; stamp: string | null;
+  cardSignerName: string | null; cardSignerTitle: string | null;
 };
 
 export function Settings() {
   const { user, setUser } = useAuth();
   const toast = useToast();
-  const [section, setSection] = useState<Section>('profil');
+  // La page des cartes renvoie ici avec `?section=etablissement` : la direction
+  // tombe directement sur le dépôt du logo et de la signature.
+  const [searchParams] = useSearchParams();
+  const requested = searchParams.get('section') as Section | null;
+  const [section, setSection] = useState<Section>(requested ?? 'profil');
 
   const [profile, setProfile] = useState({
     name: user?.name ?? '',
@@ -173,7 +180,12 @@ export function Settings() {
           </Card>
         )}
 
-        {section === 'etablissement' && <SchoolProfileCard />}
+        {section === 'etablissement' && (
+          <div className="stack gap-16">
+            <SchoolProfileCard />
+            <SchoolBrandingCard />
+          </div>
+        )}
 
         {section === 'securite' && (
           <div className="stack gap-16">

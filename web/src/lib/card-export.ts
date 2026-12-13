@@ -125,7 +125,10 @@ function barcodeCanvas(code: string) {
 function paintCard(
   card: SchoolCard,
   side: CardSide,
-  sources: { qr?: HTMLCanvasElement | null; photo?: HTMLImageElement | null; mask?: CardMask },
+  sources: {
+    qr?: HTMLCanvasElement | null; photo?: HTMLImageElement | null; mask?: CardMask;
+    logo?: HTMLImageElement | null; signature?: HTMLImageElement | null; stamp?: HTMLImageElement | null;
+  },
 ) {
   const mask = sources.mask ?? {};
   const { canvas, ctx } = canvasOf();
@@ -157,29 +160,48 @@ function paintCard(
 
   const schoolName = card.schoolName ?? 'Établissement';
   const short = card.schoolShort || schoolName.slice(0, 3).toUpperCase();
+  const platform = card.platformName ?? 'School Net Academy';
 
   if (side === 'front') {
     /* ------------------------------- En-tête ------------------------------ */
-    const markGradient = ctx.createLinearGradient(pad, 34, pad + 84, 118);
-    markGradient.addColorStop(0, PRIMARY);
-    markGradient.addColorStop(1, PRIMARY_DARK);
-    ctx.fillStyle = markGradient;
-    roundRect(ctx, pad, 34, 84, 84, 22);
-    ctx.fill();
-    ctx.fillStyle = '#eafff9';
-    ctx.font = `700 34px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(short.slice(0, 2).toUpperCase(), pad + 42, 78);
+    if (sources.logo) {
+      // Logo déposé par l'école : cadre blanc, image contenue sans déformation.
+      ctx.fillStyle = '#ffffff';
+      roundRect(ctx, pad, 34, 84, 84, 22);
+      ctx.fill();
+      ctx.strokeStyle = LINE;
+      ctx.lineWidth = 2;
+      roundRect(ctx, pad, 34, 84, 84, 22);
+      ctx.stroke();
+      const inner = 70;
+      const ratio = Math.min(inner / sources.logo.width, inner / sources.logo.height);
+      const lw = sources.logo.width * ratio;
+      const lh = sources.logo.height * ratio;
+      ctx.drawImage(sources.logo, pad + (84 - lw) / 2, 34 + (84 - lh) / 2, lw, lh);
+    } else {
+      const markGradient = ctx.createLinearGradient(pad, 34, pad + 84, 118);
+      markGradient.addColorStop(0, PRIMARY);
+      markGradient.addColorStop(1, PRIMARY_DARK);
+      ctx.fillStyle = markGradient;
+      roundRect(ctx, pad, 34, 84, 84, 22);
+      ctx.fill();
+      ctx.fillStyle = '#eafff9';
+      ctx.font = `700 34px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(short.slice(0, 2).toUpperCase(), pad + 42, 78);
+    }
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = INK;
     ctx.font = `700 34px ${FONT}`;
-    ctx.fillText(fit(ctx, schoolName, 500), pad + 104, 74);
+    ctx.fillText(fit(ctx, schoolName, 470), pad + 104, 74);
     ctx.fillStyle = MUTED;
     ctx.font = `500 21px ${FONT}`;
-    ctx.fillText('Carte scolaire', pad + 104, 106);
+    // Le nom de la plateforme figure sous celui de l'école : la carte est un
+    // document de l'établissement, édité par School Net Academy.
+    ctx.fillText(fit(ctx, `Carte scolaire · ${platform}`, 470), pad + 104, 106);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = MUTED;
@@ -339,21 +361,54 @@ function paintCard(
     noteLines.forEach((line) => { ctx.fillText(line, qrX + qrSize / 2, noteY); noteY += 22; });
     ctx.textAlign = 'left';
 
-    // Signatures.
-    const signY = 470;
-    const signW = 400;
+    // Signatures : titulaire, direction (signature numérisée), cachet.
+    const signY = 462;
+    const signW = 250;
+    const columns = [pad, pad + signW + 40, W - pad - signW];
     ctx.strokeStyle = '#b9cfc9';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(pad, signY);
-    ctx.lineTo(pad + signW, signY);
-    ctx.moveTo(W - pad - signW, signY);
-    ctx.lineTo(W - pad, signY);
+    for (const x of columns) {
+      ctx.moveTo(x, signY);
+      ctx.lineTo(x + signW, signY);
+    }
     ctx.stroke();
+
+    // Signature de l'établissement, posée au-dessus de sa ligne.
+    if (sources.signature) {
+      const maxW = signW - 20;
+      const maxH = 62;
+      const ratio = Math.min(maxW / sources.signature.width, maxH / sources.signature.height);
+      const sw = sources.signature.width * ratio;
+      const sh = sources.signature.height * ratio;
+      ctx.drawImage(sources.signature, columns[1] + (signW - sw) / 2, signY - sh - 8, sw, sh);
+    }
     ctx.fillStyle = MUTED;
-    ctx.font = `500 17px ${FONT}`;
-    ctx.fillText('Signature du titulaire', pad, signY + 28);
-    ctx.fillText("Cachet de l'établissement", W - pad - signW, signY + 28);
+    ctx.font = `500 16px ${FONT}`;
+    ctx.fillText('Signature du titulaire', columns[0], signY + 26);
+    ctx.fillStyle = INK;
+    ctx.font = `700 18px ${FONT}`;
+    ctx.fillText(fit(ctx, card.signerName ?? 'La Direction', signW), columns[1], signY + 26);
+    ctx.fillStyle = MUTED;
+    ctx.font = `500 15px ${FONT}`;
+    ctx.fillText(fit(ctx, card.signerTitle ?? "Le Chef d'établissement", signW), columns[1], signY + 48);
+
+    // Cachet de l'école.
+    if (sources.stamp) {
+      const maxW = signW - 30;
+      const maxH = 62;
+      const ratio = Math.min(maxW / sources.stamp.width, maxH / sources.stamp.height);
+      const sw = sources.stamp.width * ratio;
+      const sh = sources.stamp.height * ratio;
+      ctx.drawImage(sources.stamp, columns[2] + (signW - sw) / 2, signY - sh - 8, sw, sh);
+      ctx.fillStyle = MUTED;
+      ctx.font = `500 15px ${FONT}`;
+      ctx.fillText("Cachet de l'établissement", columns[2], signY + 26);
+    } else {
+      ctx.fillStyle = MUTED;
+      ctx.font = `500 16px ${FONT}`;
+      ctx.fillText("Cachet de l'établissement", columns[2], signY + 26);
+    }
   }
 
   /* -------------------------------- Pied -------------------------------- */
@@ -363,7 +418,7 @@ function paintCard(
   ctx.font = `500 17px ${FONT}`;
   ctx.fillText(fit(ctx, `Carte propriété de ${schoolName}`, 620), pad, H - 32);
   ctx.textAlign = 'right';
-  ctx.fillText(fit(ctx, `${short}${card.city ? ` · ${card.city}` : ''}`, 300), W - pad, H - 32);
+  ctx.fillText(fit(ctx, `${card.platformShort ?? 'SNA'}${card.city ? ` · ${card.city}` : ''}`, 300), W - pad, H - 32);
   ctx.textAlign = 'left';
 
   ctx.restore();
@@ -390,8 +445,14 @@ export async function renderCard(
   qr?: HTMLCanvasElement | null,
   mask: CardMask = {},
 ): Promise<HTMLCanvasElement> {
-  const photo = card.photo ? await loadImage(card.photo) : null;
-  return paintCard(maskedCard(card, mask), side, { qr, photo, mask });
+  const visible = maskedCard(card, mask);
+  const [photo, logo, signature, stamp] = await Promise.all([
+    visible.photo ? loadImage(visible.photo) : Promise.resolve(null),
+    visible.logo ? loadImage(visible.logo) : Promise.resolve(null),
+    visible.signature ? loadImage(visible.signature) : Promise.resolve(null),
+    visible.stamp ? loadImage(visible.stamp) : Promise.resolve(null),
+  ]);
+  return paintCard(visible, side, { qr, photo, logo, signature, stamp, mask });
 }
 
 /* --------------------------------- Fichiers -------------------------------- */
