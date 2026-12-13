@@ -78,3 +78,7 @@ modules, abonnement, équipe, suspension d'agent, mur d'abonnement, site public,
 - **SMS gratuits** : le téléphone Android de l'école sert de passerelle (aucun
   abonnement) — voir `docs/SMS_GRATUIT.md`. API appareil : `/api/gateway/*`,
   authentifiée par le jeton d'appairage.
+- **Paiements en ligne** : Monerails (Mobile Money + carte, 22 pays) — voir
+  `docs/MONERAILS.md`. Webhook signé : `POST /api/webhooks/monerails`.
+- **Familles prévenues** : chaque mouvement génère in-app + e-mail + SMS — voir
+  `docs/NOTIFICATIONS_PARENTS.md`.

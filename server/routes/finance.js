@@ -875,7 +875,7 @@ router.post('/momo/intents', asyncHandler(async (req, res) => {
   requireAdmin(req);
   const data = parseBody(z.object({
     invoiceId: z.string().min(1, 'Facture requise.'),
-    provider: z.enum(['mtn', 'airtel', 'orange']),
+    provider: z.enum(['mtn', 'airtel', 'orange', 'monerails']),
     msisdn: z.string().min(6, 'Numéro requis.').max(30),
     amountMinor: z.coerce.number().int().min(1).optional(),
   }), req.body);
@@ -907,7 +907,7 @@ router.post('/momo/intents', asyncHandler(async (req, res) => {
     reference,
     status: result.status,
     externalRef: result.externalRef,
-    payload: { mode: result.mode, message: result.message },
+    payload: { mode: result.mode, message: result.message, checkoutUrl: result.checkoutUrl ?? null },
   });
 
   recordAudit({
@@ -920,6 +920,8 @@ router.post('/momo/intents', asyncHandler(async (req, res) => {
       id, reference, provider: data.provider, msisdn: data.msisdn,
       amountMinor, amount: fromMinor(amountMinor, invoice.currency), currency: invoice.currency,
       status: result.status, externalRef: result.externalRef, mode: result.mode, message: result.message,
+      // Monerails : URL de la page de paiement hébergée, à ouvrir sur le téléphone.
+      checkoutUrl: result.checkoutUrl ?? null,
     },
   });
 }));

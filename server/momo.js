@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { run, get, now, uid } from './db.js';
+import { getSetting } from './settings.js';
 
 /**
  * Paiement Mobile Money — connecteurs MTN MoMo, Airtel Money et Orange Money.
@@ -33,13 +34,48 @@ export const PROVIDERS = {
     label: 'Orange Money',
     env: ['MOMO_ORANGE_BASE_URL', 'MOMO_ORANGE_CLIENT_ID', 'MOMO_ORANGE_CLIENT_SECRET'],
   },
+  /*
+   * Monerails (monerails.com) : une seule API pour MTN, Orange, Airtel, Wave…
+   * dans 22 pays africains, plus le paiement par carte sur la page hébergée.
+   * Aucune intégration opérateur à maintenir : on crée une session de paiement
+   * et on redirige le parent vers la page Monerails, qui gère le choix de
+   * l'opérateur, le code reçu par SMS et le reçu. C'est la voie recommandée :
+   * elle fonctionne aussi sur un téléphone sans application.
+   */
+  monerails: {
+    code: 'monerails',
+    label: 'Monerails (Mobile Money + carte)',
+    env: ['MONERAILS_API_KEY'],
+  },
 };
+
+/**
+ * Réglages Monerails : la console (base de données) est prioritaire sur les
+ * variables d'environnement, pour pouvoir brancher les clés sans redéployer.
+ */
+export function monerailsConfig() {
+  const stored = getSetting('payments', {}) || {};
+  return {
+    apiKey: String(stored.apiKey || process.env.MONERAILS_API_KEY || '').trim(),
+    webhookSecret: String(stored.webhookSecret || process.env.MONERAILS_WEBHOOK_SECRET || '').trim(),
+    baseUrl: String(stored.baseUrl || process.env.MONERAILS_BASE_URL || 'https://api.monerails.com/v1').replace(/\/$/, ''),
+  };
+}
 
 export const providerPublic = (code) => {
   const provider = PROVIDERS[code];
   if (!provider) return null;
-  const configured = provider.env.every((key) => Boolean(process.env[key]));
-  return { code: provider.code, label: provider.label, configured, mode: configured ? 'reel' : 'simulation' };
+  const configured = code === 'monerails'
+    ? Boolean(monerailsConfig().apiKey)
+    : provider.env.every((key) => Boolean(process.env[key]));
+  return {
+    code: provider.code,
+    label: provider.label,
+    configured,
+    mode: configured ? 'reel' : 'simulation',
+    live: code === 'monerails' && configured ? monerailsConfig().apiKey.startsWith('mr_live_') : null,
+    webhook: code === 'monerails' ? Boolean(monerailsConfig().webhookSecret) : null,
+  };
 };
 
 export const providersPublic = () => Object.keys(PROVIDERS).map(providerPublic);
@@ -88,6 +124,77 @@ export function verifyWebhookSignature(rawBody, headers) {
 }
 
 /**
+ * Signature Monerails : en-tête `Monerail-Signature: t=<ts>,v1=<hmac>`.
+ * HMAC-SHA256 de `<ts>.<corps brut>` avec le secret `whsec_…`, tolérance 5 min.
+ * Plusieurs `v1` peuvent cohabiter pendant une rotation de secret.
+ */
+export function verifyMonerailsSignature(rawBody, header, secret = null) {
+  const key = secret ?? monerailsConfig().webhookSecret;
+  if (!key) return { ok: false, reason: 'secret de webhook Monerails non configuré' };
+  let timestamp = '';
+  const signatures = [];
+  for (const item of String(header ?? '').split(',')) {
+    const index = item.indexOf('=');
+    if (index <= 0) continue;
+    const name = item.slice(0, index).trim();
+    const value = item.slice(index + 1).trim();
+    if (name === 't') timestamp = value;
+    if (name === 'v1') signatures.push(value);
+  }
+  if (!/^\d+$/.test(timestamp) || !signatures.length) {
+    return { ok: false, reason: 'en-tête de signature incomplet' };
+  }
+  // Un événement capté ne doit pas pouvoir être rejoué plus tard.
+  if (Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300) {
+    return { ok: false, reason: 'horodatage trop ancien' };
+  }
+  const expected = crypto.createHmac('sha256', key).update(`${timestamp}.`).update(rawBody).digest();
+  const ok = signatures.some((signature) => {
+    const given = Buffer.from(signature, 'hex');
+    return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+  });
+  return { ok, reason: ok ? null : 'signature invalide' };
+}
+
+/** Vérifie que la clé API fonctionne (sans créer de paiement). */
+export async function testMonerails() {
+  const settings = monerailsConfig();
+  if (!settings.apiKey) {
+    return { ok: false, error: 'Aucune clé API Monerails enregistrée.', configured: false };
+  }
+  const started = Date.now();
+  try {
+    const response = await fetch(`${settings.baseUrl}/balance`, {
+      headers: { Authorization: `Bearer ${settings.apiKey}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const latencyMs = Date.now() - started;
+    if (!response.ok) {
+      const text = (await response.text()).slice(0, 160);
+      return {
+        ok: false,
+        configured: true,
+        latencyMs,
+        error: response.status === 401
+          ? 'Clé refusée par Monerails : recopiez-la depuis Console Monerails → Developers → API keys.'
+          : `Monerails ${response.status} : ${text}`,
+      };
+    }
+    const payload = await response.json().catch(() => ({}));
+    return {
+      ok: true,
+      configured: true,
+      latencyMs,
+      mode: settings.apiKey.startsWith('mr_live_') ? 'live' : 'test',
+      webhookConfigured: Boolean(settings.webhookSecret),
+      balances: Array.isArray(payload?.data) ? payload.data.slice(0, 6) : undefined,
+    };
+  } catch (error) {
+    return { ok: false, configured: true, latencyMs: Date.now() - started, error: String(error?.message ?? error).slice(0, 200) };
+  }
+}
+
+/**
  * Demande de paiement à l'opérateur.
  * Renvoie `{ status, externalRef, mode, message }` — jamais d'exception métier
  * bloquante : une panne d'opérateur laisse l'intention « en_attente ».
@@ -95,6 +202,66 @@ export function verifyWebhookSignature(rawBody, headers) {
 export async function requestPayment({ provider, msisdn, amountMinor, currency, reference, description = '' }) {
   const config = providerPublic(provider);
   if (!config) throw Object.assign(new Error('Opérateur inconnu.'), { status: 400 });
+
+  if (provider === 'monerails') {
+    if (!config.configured) {
+      return {
+        status: 'en_attente',
+        mode: 'simulation',
+        externalRef: `SIM-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+        message: 'Mode simulation : renseignez la clé API Monerails dans Console → Intégrations → Paiements en ligne.',
+      };
+    }
+    const settings = monerailsConfig();
+    const appUrl = (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '');
+    try {
+      const response = await fetch(`${settings.baseUrl}/checkout/sessions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${settings.apiKey}`,
+          'Content-Type': 'application/json',
+          // Idempotence : un double clic ne crée pas deux paiements.
+          'Idempotency-Key': reference,
+        },
+        body: JSON.stringify({
+          amount: Math.round(Number(amountMinor)),
+          currency,
+          title: 'Frais scolaires',
+          description: description.slice(0, 200),
+          success_url: `${appUrl}/app/paiements?paiement=reussi&ref=${encodeURIComponent(reference)}`,
+          cancel_url: `${appUrl}/app/paiements?paiement=annule&ref=${encodeURIComponent(reference)}`,
+          client_reference: reference,
+          metadata: { reference, description: description.slice(0, 200) },
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const code = payload?.error?.code ?? `http_${response.status}`;
+        const text = payload?.error?.message ?? JSON.stringify(payload).slice(0, 160);
+        return {
+          status: 'echec',
+          mode: 'reel',
+          externalRef: null,
+          message: `Monerails : ${code} — ${text}`.slice(0, 220),
+        };
+      }
+      return {
+        status: 'en_attente',
+        mode: 'reel',
+        externalRef: payload?.id ?? null,
+        checkoutUrl: payload?.url ?? null,
+        message: 'Page de paiement Monerails prête : le parent règle sur son téléphone.',
+      };
+    } catch (error) {
+      return {
+        status: 'echec',
+        mode: 'reel',
+        externalRef: null,
+        message: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 160)}`,
+      };
+    }
+  }
 
   if (!config.configured) {
     return {
