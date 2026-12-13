@@ -36,7 +36,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
   {
     title: 'Pilotage',
     items: [
-      { to: '/app', label: 'Tableau de bord', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent'] },
+      { to: '/app', label: 'Tableau de bord', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent', 'staff'] },
       { to: '/app/rapports', label: 'Rapports & analyses', icon: BarChart3, roles: ['admin', 'teacher'] },
     ],
   },

@@ -1284,6 +1284,84 @@ export function backfillSchools() {
   // l'école qui les a saisies (sinon un écran semble vide alors que la base
   // contient les lignes).
   repairSchoolLinks();
+  // Puis : chaque compte enseignant retrouve sa fiche (classes, séances, notes).
+  linkTeacherAccounts();
+}
+
+/**
+ * Relie les comptes enseignants à leur fiche « enseignant ».
+ *
+ * Un compte d'enseignant (`users.role = 'teacher'`) et sa fiche administrative
+ * (`teachers`) sont deux objets distincts : la fiche porte les classes, les
+ * séances, les notes et les cours, le compte porte l'accès. Tant qu'ils ne sont
+ * pas reliés, l'enseignant ouvre un tableau de bord vide alors que son travail
+ * existe en base.
+ *
+ * Le rapprochement se fait par e-mail, puis par nom complet dans la même école
+ * (les fiches créées avant l'ouverture du compte n'ont pas la même adresse).
+ * Idempotent : un lien existant n'est jamais écrasé.
+ */
+export function linkTeacherAccounts() {
+  // Le rattrapage peut être appelé avant que toutes les colonnes existent
+  // (migration en cours) : on s'assure de leur présence et on ne bloque jamais
+  // un démarrage si le schéma n'est pas encore complet.
+  try {
+    ensureColumn('teachers', 'user_id', 'TEXT');
+    ensureColumn('teachers', 'school_id', 'TEXT');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_teachers_user ON teachers(user_id);');
+  } catch (error) {
+    console.error('[db] rapprochement des comptes enseignants ignoré :', error?.message ?? error);
+    return 0;
+  }
+  const ts = new Date().toISOString();
+
+  // 1. Même adresse e-mail dans la même école (priorité à l'école du compte,
+  //    puis à un compte plateforme sans école). Pas de `ORDER BY` corrélé :
+  //    SQLite refuse une colonne de la table mise à jour dans le tri d'une
+  //    sous-requête — on exprime donc la priorité par deux sous-requêtes.
+  db.exec(`
+    UPDATE teachers SET user_id = COALESCE(
+      (SELECT u.id FROM users u
+        WHERE lower(u.email) = lower(teachers.email)
+          AND u.role IN ('teacher', 'staff', 'admin')
+          AND u.tenant_id = teachers.school_id
+        LIMIT 1),
+      (SELECT u.id FROM users u
+        WHERE lower(u.email) = lower(teachers.email)
+          AND u.role IN ('teacher', 'staff', 'admin')
+          AND u.tenant_id IS NULL
+        LIMIT 1)
+    ), updated_at = '${ts}'
+    WHERE (user_id IS NULL OR user_id = '')
+      AND EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = lower(teachers.email));
+  `);
+
+  // 2. Même nom complet dans la même école (fiche « Prosper Mbemba » / compte
+  //    « Prosper Mbemba » saisis séparément).
+  db.exec(`
+    UPDATE teachers SET user_id = COALESCE(
+      (SELECT u.id FROM users u
+        WHERE lower(trim(u.name)) = lower(trim(teachers.first_name || ' ' || teachers.last_name))
+          AND u.tenant_id = teachers.school_id AND u.role = 'teacher'
+        LIMIT 1),
+      (SELECT u.id FROM users u
+        WHERE lower(trim(u.name)) = lower(trim(teachers.first_name || ' ' || teachers.last_name))
+          AND u.tenant_id = teachers.school_id
+        LIMIT 1)
+    ), updated_at = '${ts}'
+    WHERE (user_id IS NULL OR user_id = '')
+      AND school_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM users u
+         WHERE lower(trim(u.name)) = lower(trim(teachers.first_name || ' ' || teachers.last_name))
+           AND u.tenant_id = teachers.school_id
+      );
+  `);
+
+  // Un lien devenu orphelin (compte supprimé) est libéré pour un futur rattachement.
+  run(`UPDATE teachers SET user_id = NULL
+        WHERE user_id IS NOT NULL AND user_id NOT IN (SELECT id FROM users)`);
+  return get("SELECT COUNT(*) AS c FROM teachers WHERE user_id IS NOT NULL")?.c ?? 0;
 }
 
 /**

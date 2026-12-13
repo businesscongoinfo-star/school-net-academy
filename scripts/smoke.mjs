@@ -306,6 +306,99 @@ for (const [name, path] of Object.entries(pages)) {
   }
 }
 
+/* ------------------ Tableaux de bord par rôle (données réelles) ------------ */
+/*
+ * Chaque profil a son propre tableau de bord. On rend celui de l'enseignant, du
+ * parent et d'un membre du personnel avec les vraies données de l'API, et on
+ * vérifie ce qui doit — et ne doit pas — y apparaître.
+ */
+async function loginAs(email, password = 'demo1234') {
+  const res = await fetch(`${BASE}/api/auth/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!res.ok) return null;
+  const cookieHeader = res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const body = await res.json();
+  return { cookie: cookieHeader, user: body.user };
+}
+
+async function renderDashboard(session, queryKey) {
+  const dashboard = await fetch(`${BASE}/api/dashboard`, { headers: { cookie: session.cookie } });
+  if (!dashboard.ok) throw new Error(`/api/dashboard → ${dashboard.status}`);
+  const data = await dashboard.json();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(queryKey, data);
+  client.setQueryData(['auth', 'me'], { user: session.user });
+  const { Dashboard } = await vite.ssrLoadModule('/src/pages/Dashboard.tsx');
+  const { AuthProvider: Auth } = await vite.ssrLoadModule('/src/lib/auth.tsx');
+  const { ToastProvider: Toasts } = await vite.ssrLoadModule('/src/components/toast.tsx');
+  const html = renderToString(
+    React.createElement(QueryClientProvider, { client },
+      React.createElement(MemoryRouter, { initialEntries: ['/app'] },
+        React.createElement(Auth, { initialUser: session.user },
+          React.createElement(Toasts, null, React.createElement(Dashboard, null))))),
+  );
+  return { html, data };
+}
+
+const roleDashboards = [
+  { label: 'Enseignant', email: 'prof.mbemba@schoolnet.academy', key: ['dashboard', 'teacher'],
+    expected: ['Tableau de bord', 'Séances du jour', 'Mes classes'],
+    forbidden: ['Encaissements', 'Reste à recouvrer', 'Recouvrement'] },
+  { label: 'Parent', email: 'parent.ondongo@schoolnet.academy', key: ['dashboard', 'parent'],
+    expected: ['Tableau de bord', 'Mes enfants'],
+    forbidden: ['Recouvrement', 'Élèves actifs', 'Encaissements'] },
+];
+
+// Compte du personnel : créé une fois par la direction (rôle bibliothécaire).
+const staffEmail = 'personnel.smoke@schoolnet.academy';
+const staffPassword = 'Smoke!2026-personnel';
+let staffSession = await loginAs(staffEmail, staffPassword);
+if (!staffSession) {
+  await fetch(`${BASE}/api/team`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({
+      name: 'Awa Smoke', email: staffEmail, staffRole: 'bibliothecaire', password: staffPassword,
+    }),
+  });
+  staffSession = await loginAs(staffEmail, staffPassword);
+}
+roleDashboards.push({
+  label: 'Personnel', session: staffSession, key: ['dashboard', 'staff'],
+  expected: ['Tableau de bord', 'Mes domaines de travail'],
+  forbidden: ['Recouvrement', 'Encaissements', 'Caisse du jour'],
+});
+
+console.log('\nTableaux de bord par rôle :');
+for (const role of roleDashboards) {
+  const session = role.session ?? await loginAs(role.email);
+  if (!session) {
+    console.error(`✗ ${role.label} : connexion impossible`);
+    failures += 1;
+    continue;
+  }
+  try {
+    const { html } = await renderDashboard(session, role.key);
+    const text = html.replace(/<[^>]*>/g, ' ');
+    const missing = role.expected.filter((needle) => !text.includes(needle));
+    const leaks = role.forbidden.filter((needle) => text.includes(needle));
+    const suspicious = /undefined|NaN/.test(text);
+    const ok = html.length > 500 && !missing.length && !leaks.length && !suspicious;
+    console.log(
+      `${ok ? '✓' : '✗'} ${role.label.padEnd(12)} ${String(html.length).padStart(6)} car.`
+      + `${missing.length ? ` (manquant : ${missing.join(', ')})` : ''}`
+      + `${leaks.length ? ` (donnée non autorisée : ${leaks.join(', ')})` : ''}`
+      + `${suspicious ? ' (texte suspect)' : ''}`,
+    );
+    if (!ok) failures += 1;
+  } catch (error) {
+    failures += 1;
+    console.error(`✗ ${role.label} : ${error.message}`);
+  }
+}
+
 /* --------------------- Garde-fous d'impression ---------------------------- */
 /*
  * Les cartes ont déjà été imprimées une fois avec toute la page autour et la

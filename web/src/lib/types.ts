@@ -332,6 +332,83 @@ export interface DashboardData {
   announcements: { id: string; title: string; body: string; audience: string; publishedAt?: string | null; authorName?: string | null }[];
 }
 
+/* --------------------- Tableaux de bord par métier ---------------------- */
+
+/** Séance d'emploi du temps telle que l'affiche un tableau de bord. */
+export interface DashboardSession {
+  id: string; title: string; room?: string | null; day: string; startTime: string; endTime: string;
+  kind: string; className?: string | null; programName?: string | null; teacherName?: string | null;
+}
+
+export interface DashboardAnnouncement {
+  id: string; title: string; body: string; audience?: string; publishedAt?: string | null;
+  createdAt?: string; authorName?: string | null;
+}
+
+/** Vue « enseignant » : ses classes, ses séances, ses notes — aucun montant. */
+export interface TeacherDashboardData {
+  role: 'teacher';
+  teacherDashboard: true;
+  school: { id: string; name: string } | null;
+  teacher: { id: string; name: string; subject: string } | null;
+  term: string;
+  kpis: {
+    students: number; classes: number; courses: number; coursesTotal: number;
+    average: number | null; gradesEntered: number; sessionsToday: number;
+    attendanceRate: number | null; collected: number; pending: number; late: number;
+  };
+  today: {
+    day: string;
+    schedule: DashboardSession[];
+    attendance: { date: string; total: number; present: number; absent: number; late: number };
+  };
+  myClasses: { id: string; name: string; level: string; room?: string | null; students: number; average: number | null }[];
+  absents: { firstName: string; lastName: string; className?: string | null; status: string; session?: string | null }[];
+  announcements: DashboardAnnouncement[];
+}
+
+/** Vue « parent » : uniquement ses enfants. */
+export interface ParentChild {
+  id: string; firstName: string; lastName: string; matricule: string;
+  photo?: string | null; studentType?: 'eleve' | 'etudiant' | null; academicLevel?: string | null;
+  className?: string | null; average: number | null; paid: number; due: number;
+  attendanceRate: number | null;
+}
+
+export interface ParentDashboardData {
+  role: 'parent';
+  parentDashboard: true;
+  school: { id: string; name: string } | null;
+  term: string;
+  kpis: { students: number; children: number; average: number | null; paid: number; pending: number; late: number; collected: number };
+  children: ParentChild[];
+  upcomingDues: DashboardData['upcomingDues'];
+  recentGrades: {
+    id: string; subject: string; score: number; maxScore: number; coefficient: number;
+    term: string; evaluatedAt?: string | null; comment?: string | null; studentName: string;
+  }[];
+  announcements: DashboardAnnouncement[];
+}
+
+/** Vue « personnel » : les domaines ouverts par le rôle (cantine, caisse…). */
+export interface StaffDashboardData {
+  staffDashboard: true;
+  role: 'staff';
+  school: { id: string; name: string } | null;
+  staffRole: string | null;
+  staffRoleLabel: string | null;
+  staffModules: string[];
+  kpis: {
+    students: number; activeStudents: number; attendanceToday: number; presentToday: number;
+    collected: number; late: number;
+  };
+  counts: { students: number; activeStudents: number; attendanceToday: number; presentToday: number };
+  library: { activeLoans: number; lateLoans: number; available: number } | null;
+  canteen: { subscribers: number; servedToday: number } | null;
+  cash: { collectedToday: number; late: number } | null;
+  announcements: DashboardAnnouncement[];
+}
+
 export interface StudentDetail {
   student: Student & {
     annualFee: number; outstanding: number; guardian_user_id?: string | null;
