@@ -2493,6 +2493,8 @@ function PaymentsIntegrationCard() {
       configured: boolean; mode: string | null; keyHint: string | null;
       webhookConfigured: boolean; webhookUrl: string; baseUrl: string; source: string | null;
       lastCheck: { ok: boolean; at: string; error: string | null } | null;
+      lastSelfTest: { at: string; reference: string; url: string | null; mode: string } | null;
+      lastSelfTestEvent: { at: string; type: string; reference: string; paid: boolean; amount: number | null } | null;
     }>('/platform/integration/payments'),
   });
   const [form, setForm] = useState({ apiKey: '', webhookSecret: '' });
@@ -2521,6 +2523,17 @@ function PaymentsIntegrationCard() {
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test impossible.'),
+  });
+
+  const selfTest = useMutation({
+    mutationFn: () => post<{ ok: boolean; url?: string | null; reference?: string; error?: string }>('/platform/integration/payments/self-test', {}),
+    onSuccess: (result) => {
+      if (!result.ok) { toastError(result.error ?? 'Monerails a refusé la création du lien.'); return; }
+      success(`Lien de paiement créé (${result.reference}) : la page s’ouvre dans un nouvel onglet.`);
+      if (result.url) window.open(result.url, '_blank', 'noopener,noreferrer');
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Création impossible.'),
   });
 
   return (
@@ -2603,8 +2616,36 @@ function PaymentsIntegrationCard() {
           <Button variant="secondary" icon={ShieldCheck} loading={test.isPending} onClick={() => test.mutate()}>
             Vérifier la connexion
           </Button>
-          <span className="tiny muted">Le test lit votre solde Monerails : aucun paiement n’est créé.</span>
+          <Button
+            variant="secondary"
+            icon={Copy}
+            loading={selfTest.isPending}
+            disabled={!data?.configured}
+            onClick={() => selfTest.mutate()}
+          >
+            Tester un paiement (100 FCFA)
+          </Button>
         </div>
+        {data?.lastSelfTest ? (
+          <div className="callout info">
+            <Info size={17} />
+            <div className="small grow">
+              <strong>Dernier test : {data.lastSelfTest.reference}</strong>
+              <p>
+                Lien créé le {formatDateTime(data.lastSelfTest.at)} ({data.lastSelfTest.mode === 'live' ? 'clés réelles' : 'mode test'}).
+                {data.lastSelfTestEvent
+                  ? ` Webhook reçu le ${formatDateTime(data.lastSelfTestEvent.at)} — ${data.lastSelfTestEvent.type}${data.lastSelfTestEvent.paid ? ' (payé)' : ''}.`
+                  : ' En attente du webhook : payez sur la page, puis rechargez cet écran.'}
+              </p>
+              {!data.lastSelfTestEvent ? (
+                <p className="tiny muted">
+                  Si rien n’arrive après le paiement : vérifiez que l’URL déclarée dans Monerails
+                  (Developers → Webhooks) est bien celle ci-dessus, et que le secret du webhook est enregistré.
+                </p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
       </div>
     </Card>
   );

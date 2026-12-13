@@ -57,6 +57,21 @@ Si le webhook n'arrive pas (réseau coupé côté opérateur), l'intention reste
 « en attente » : elle apparaît dans **Finances → Relances & Mobile Money** et peut
 être rapprochée à la main.
 
+## Tester sans facture : le lien de paiement de 100 FCFA
+
+Console → Intégrations → Paiements en ligne → **Tester un paiement (100 FCFA)** :
+
+1. un vrai lien de paiement Monerails est créé (référence `SELFTEST-…`) et ouvert
+   dans un nouvel onglet ;
+2. payez sur la page (en mode test, aucun argent ne circule) ;
+3. revenez dans la console : **« Webhook reçu — checkout.session.completed (payé) »**
+   s'affiche sous le bouton.
+
+Si le webhook n'arrive pas : l'URL déclarée dans Monerails (*Developers →
+Webhooks*) n'est pas `https://<votre-domaine>/api/webhooks/monerails`, ou le
+secret du webhook n'a pas été enregistré. C'est le contrôle le plus rapide avant
+de faire payer une vraie famille.
+
 ## Mode test
 
 Avec une clé `mr_test_…`, la page de paiement est une page de test : les montants

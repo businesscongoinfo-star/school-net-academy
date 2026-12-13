@@ -156,6 +156,60 @@ export function verifyMonerailsSignature(rawBody, header, secret = null) {
   return { ok, reason: ok ? null : 'signature invalide' };
 }
 
+/**
+ * Lien de paiement de test : crée une vraie session Monerails pour un montant
+ * symbolique, **sans facture**. Sert à vérifier en une minute que la clé, la
+ * page de paiement et le webhook signé fonctionnent, sans toucher aux données
+ * de l'établissement. La référence `SELFTEST-…` n'est jamais rapprochée d'une
+ * facture : le webhook se contente de l'enregistrer.
+ */
+export async function createSelfTestSession({ amount = 100, currency = 'XAF' } = {}) {
+  const settings = monerailsConfig();
+  if (!settings.apiKey) {
+    return { ok: false, error: 'Aucune clé API Monerails enregistrée.' };
+  }
+  const reference = `SELFTEST-${Date.now().toString(36).toUpperCase()}`;
+  const appUrl = (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '');
+  try {
+    const response = await fetch(`${settings.baseUrl}/checkout/sessions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${settings.apiKey}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': reference,
+      },
+      body: JSON.stringify({
+        amount: Math.max(1, Math.round(Number(amount) || 100)),
+        currency,
+        title: 'Test de paiement School Net Academy',
+        description: 'Paiement de vérification : aucun frais scolaire n’est concerné.',
+        success_url: `${appUrl}/`,
+        cancel_url: `${appUrl}/`,
+        client_reference: reference,
+        metadata: { selftest: '1', reference },
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const code = payload?.error?.code ?? `http_${response.status}`;
+      const text = payload?.error?.message ?? JSON.stringify(payload).slice(0, 160);
+      return { ok: false, error: `Monerails : ${code} — ${text}`.slice(0, 240) };
+    }
+    return {
+      ok: true,
+      reference,
+      url: payload?.url ?? null,
+      sessionId: payload?.id ?? null,
+      mode: settings.apiKey.startsWith('mr_live_') ? 'live' : 'test',
+      amount: Math.max(1, Math.round(Number(amount) || 100)),
+      currency,
+    };
+  } catch (error) {
+    return { ok: false, error: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 180)}` };
+  }
+}
+
 /** Vérifie que la clé API fonctionne (sans créer de paiement). */
 export async function testMonerails() {
   const settings = monerailsConfig();
