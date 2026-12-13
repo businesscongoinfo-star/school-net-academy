@@ -445,7 +445,8 @@ app.get('/api/health', async (req, res) => {
     time: new Date().toISOString(),
     // Empreinte du build déployé : permet de vérifier en un appel qu'une mise
     // en production a bien pris (et pas un artefact en cache).
-    build: (process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 7),
+    // Render expose RENDER_GIT_COMMIT, Vercel VERCEL_GIT_COMMIT_SHA.
+    build: (process.env.RENDER_GIT_COMMIT || process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 7),
     persistence: persistence.mode,
     snapshot: {
       version: persistence.version,
@@ -691,7 +692,7 @@ app.get('/api/diagnostics/self', requireAuth, (req, res) => {
   const expected = ['canteen_menus', 'canteen_subscriptions', 'canteen_servings'];
 
   res.json({
-    build: (process.env.VERCEL_GIT_COMMIT_SHA ?? '').slice(0, 7) || persistenceStatus()?.mode || null,
+    build: (process.env.RENDER_GIT_COMMIT || process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 7) || persistenceStatus()?.mode || null,
     user: {
       id: user.id, email: user.email, role: user.role,
       staffRole: user.staffRole ?? null, platformRole: user.platformRole ?? null,
