@@ -1982,14 +1982,22 @@ function SmsTab({ canManage }: { canManage: boolean }) {
       items: SmsMessage[];
       stats: { total: number; envoyes: number; simules: number; echecs: number };
       configured: boolean; provider: string | null; sender: string; hint: string | null; source: string | null;
+      device?: {
+        provider: boolean; name: string; tokenHint: string | null; lastSeenAt: string | null;
+        waiting: number; sending: number; sent: number; failed: number;
+      };
     }>('/platform/sms'),
   });
 
   const [form, setForm] = useState({
     provider: 'webhook', url: '', username: '', apiKey: '', sender: 'SchoolNet',
+    deviceName: 'Téléphone de l’école',
   });
   const [testTo, setTestTo] = useState('');
   const [initialised, setInitialised] = useState(false);
+  // Jeton d'appairage du téléphone : affiché une seule fois, à recopier.
+  const [deviceToken, setDeviceToken] = useState('');
+  const [tokenCopied, setTokenCopied] = useState(false);
 
   if (data && !initialised) {
     const provider = data.provider || 'webhook';
@@ -1998,6 +2006,7 @@ function SmsTab({ canManage }: { canManage: boolean }) {
       provider,
       sender: data.sender || current.sender,
       url: (data as unknown as { url?: string }).url ?? '',
+      deviceName: data.device?.name || current.deviceName,
     }));
     setInitialised(true);
   }
@@ -2005,15 +2014,19 @@ function SmsTab({ canManage }: { canManage: boolean }) {
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['platform'] });
 
   const save = useMutation({
-    mutationFn: () => put('/platform/integration/sms', {
+    mutationFn: () => put<{ ok: boolean; deviceToken?: string }>('/platform/integration/sms', {
       provider: form.provider,
       url: form.provider === 'webhook' ? form.url || null : (form.url || null),
       username: form.username || null,
       apiKey: form.apiKey || undefined,
       sender: form.sender || 'SchoolNet',
+      deviceName: form.deviceName || null,
     }),
-    onSuccess: () => {
-      success('Passerelle SMS enregistrée.');
+    onSuccess: (result) => {
+      success(form.provider === 'device'
+        ? 'Passerelle téléphone enregistrée : recopiez le jeton dans le téléphone.'
+        : 'Passerelle SMS enregistrée.');
+      if (result?.deviceToken) setDeviceToken(result.deviceToken);
       setForm((current) => ({ ...current, apiKey: '' }));
       invalidate();
     },
@@ -2021,15 +2034,27 @@ function SmsTab({ canManage }: { canManage: boolean }) {
   });
 
   const test = useMutation({
-    mutationFn: () => post<{ ok: boolean; status: string; latencyMs: number; error?: string | null }>(
+    mutationFn: () => post<{ ok: boolean; status: string; latencyMs: number; queued?: boolean; message?: string; error?: string | null }>(
       '/platform/integration/sms/test', { to: testTo },
     ),
     onSuccess: (result) => {
-      if (result.ok) success(`SMS de test remis à la passerelle (${result.latencyMs} ms).`);
+      if (result.queued) success(result.message ?? 'SMS en file : il part au prochain passage du téléphone.');
+      else if (result.ok) success(`SMS de test remis à la passerelle (${result.latencyMs} ms).`);
       else toastError(result.error ?? "Envoi impossible : vérifiez la passerelle.");
       invalidate();
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test impossible.'),
+  });
+
+  const rotateToken = useMutation({
+    mutationFn: () => post<{ ok: boolean; deviceToken: string }>('/platform/integration/sms/device-token', {}),
+    onSuccess: (result) => {
+      setDeviceToken(result.deviceToken);
+      setTokenCopied(false);
+      success('Nouveau jeton créé : l’ancien ne fonctionne plus. Recopiez-le dans le téléphone.');
+      invalidate();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Génération impossible.'),
   });
 
   const retryOne = useMutation({
@@ -2099,6 +2124,7 @@ function SmsTab({ canManage }: { canManage: boolean }) {
             <div className="grid grid-2">
               <Field label="Fournisseur" hint="Twilio et Africa's Talking sont pris en charge nativement.">
                 <Select value={form.provider} onChange={(event) => setForm({ ...form, provider: event.target.value })}>
+                  <option value="device">Téléphone de l’école — gratuit, sans service externe</option>
                   <option value="webhook">Passerelle HTTP (JSON)</option>
                   <option value="twilio">Twilio</option>
                   <option value="africastalking">Africa's Talking</option>
@@ -2143,6 +2169,94 @@ function SmsTab({ canManage }: { canManage: boolean }) {
                 </Field>
               )}
             </div>
+            {form.provider === 'device' ? (
+              <div className="callout info">
+                <Info size={17} />
+                <div className="grow small">
+                  <strong>Le téléphone de l’école envoie les SMS — aucun abonnement</strong>
+                  <p>
+                    Un téléphone Android avec la carte SIM de l’école interroge l’application toutes
+                    les 10 secondes, envoie les SMS par sa carte, puis confirme. Seul le forfait SMS
+                    de l’école est consommé : ni Twilio, ni agrégateur, ni carte bancaire. Le numéro
+                    affiché chez les familles est celui de l’école.
+                  </p>
+                  <p className="muted row gap-8 wrap">
+                    <Badge tone={data?.device?.lastSeenAt ? 'success' : 'warning'} dot>
+                      {data?.device?.lastSeenAt ? 'Téléphone vu récemment' : 'Téléphone jamais connecté'}
+                    </Badge>
+                    <span>
+                      {data?.device?.lastSeenAt
+                        ? `Dernier contact : ${formatDateTime(data.device.lastSeenAt)}`
+                        : 'Démarrez le script sur le téléphone pour le premier contact.'}
+                    </span>
+                    <span>·</span>
+                    <span>{data?.device?.waiting ?? 0} en file</span>
+                    <span>·</span>
+                    <span>{data?.device?.sending ?? 0} en cours</span>
+                    <span>·</span>
+                    <span>{data?.device?.sent ?? 0} envoyé(s)</span>
+                  </p>
+                  <div className="row gap-8 wrap" style={{ alignItems: 'center', marginTop: 6 }}>
+                    <Button size="sm" variant="secondary" icon={RefreshCw} loading={rotateToken.isPending} onClick={() => rotateToken.mutate()}>
+                      {deviceToken ? 'Générer un autre jeton' : 'Générer le jeton d’appairage'}
+                    </Button>
+                    <span className="tiny muted">
+                      {deviceToken ? 'Jeton affiché une seule fois : recopiez-le maintenant.' : `Jeton enregistré : ${data?.device?.tokenHint ?? '—'}`}
+                    </span>
+                  </div>
+                  {deviceToken ? (
+                    <div className="row gap-8" style={{ alignItems: 'center', marginTop: 8 }}>
+                      <Input readOnly value={deviceToken} style={{ fontFamily: 'monospace', fontSize: 12 }} />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={tokenCopied ? Check : Copy}
+                        onClick={async () => {
+                          try { await navigator.clipboard.writeText(deviceToken); setTokenCopied(true); } catch { setTokenCopied(false); }
+                        }}
+                      >
+                        {tokenCopied ? 'Copié' : 'Copier'}
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {form.provider === 'device' ? (
+              <>
+                <Field label="Nom de l’appareil" hint="Affiché dans la console (ex. « Téléphone de la direction »).">
+                  <Input value={form.deviceName} onChange={(event) => setForm({ ...form, deviceName: event.target.value })} />
+                </Field>
+                <details className="card-pad" style={{ border: '1px solid var(--border)', borderRadius: 12 }}>
+                  <summary className="strong" style={{ cursor: 'pointer' }}>
+                    Voir le script à installer sur le téléphone (Termux, gratuit)
+                  </summary>
+                  <p className="small muted" style={{ marginTop: 10 }}>
+                    Installez <strong>Termux</strong> et <strong>Termux:API</strong> depuis F-Droid, puis collez
+                    le script dans Termux. Laissez le téléphone branché et Termux ouvert : il enverra les SMS
+                    au fur et à mesure.
+                  </p>
+                  <pre style={{ maxHeight: 300, overflow: 'auto', fontSize: 11.5, padding: 12, borderRadius: 10, background: 'var(--surface-2)' }}>
+                    {smsGatewayScript(typeof window !== 'undefined' ? window.location.origin : 'https://school-net-academy.onrender.com', deviceToken || 'GÉNÉREZ-D’ABORD-LE-JETON')}
+                  </pre>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={Copy}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(smsGatewayScript(window.location.origin, deviceToken));
+                        success('Script copié.');
+                      } catch { toastError('Copie impossible : sélectionnez le texte à la main.'); }
+                    }}
+                  >
+                    Copier le script
+                  </Button>
+                </details>
+              </>
+            ) : null}
+
             <div className="row gap-8 wrap">
               <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate()}>
                 Enregistrer la passerelle
@@ -2188,8 +2302,8 @@ function SmsTab({ canManage }: { canManage: boolean }) {
                     <td className="strong nowrap">{message.to}</td>
                     <td className="small">{message.body}</td>
                     <td>
-                      <Badge tone={message.status === 'envoye' ? 'success' : message.status === 'echec' ? 'danger' : 'neutral'}>
-                        {{ envoye: 'Envoyé', simule: 'Simulé', echec: 'Échec' }[message.status] ?? message.status}
+                      <Badge tone={message.status === 'envoye' ? 'success' : message.status === 'echec' ? 'danger' : message.status === 'en_attente' || message.status === 'envoi' ? 'info' : 'neutral'}>
+                        {{ envoye: 'Envoyé', simule: 'Simulé', echec: 'Échec', en_attente: 'En file', envoi: 'En cours' }[message.status] ?? message.status}
                       </Badge>
                       {message.status === 'echec' && message.error && (
                         <div className="tiny muted" style={{ maxWidth: 220 }}>{message.error}</div>
@@ -2249,6 +2363,46 @@ type IntegrationsPayload = {
   settings: { key: string; value: Record<string, unknown>; updatedAt: string }[];
 };
 
+
+/**
+ * Script de la passerelle SMS « téléphone de l'école ».
+ *
+ * Le téléphone interroge l'application, envoie les SMS par sa carte SIM, puis
+ * confirme. Aucun service tiers, aucune adresse publique côté école : seul le
+ * forfait SMS de l'école est consommé.
+ */
+const smsGatewayScript = (apiUrl: string, token: string) => `# Passerelle SMS School Net Academy — Android (Termux, gratuit)
+# 1. Installez Termux et Termux:API depuis F-Droid
+# 2. Dans Termux :
+#      pkg update && pkg install -y curl jq termux-api
+# 3. Collez ce script :  nano passerelle-sms.sh   (puis Ctrl+O, Entrée, Ctrl+X)
+# 4. Lancez-le :         bash passerelle-sms.sh
+#    (laissez le téléphone branché, Termux ouvert ; accordez l'autorisation SMS)
+
+API="${apiUrl}"
+JETON="${token}"
+APPAREIL="Téléphone de l’école"
+
+while true; do
+  REPONSE=$(curl -s -m 25 -H "x-gateway-token: $JETON" -H "x-device-name: $APPAREIL" \
+    "$API/api/gateway/sms?limit=10")
+  echo "$REPONSE" | jq -c '.messages[]?' | while read -r MESSAGE; do
+    ID=$(echo "$MESSAGE" | jq -r '.id')
+    NUMERO=$(echo "$MESSAGE" | jq -r '.to')
+    TEXTE=$(echo "$MESSAGE" | jq -r '.body')
+    if termux-sms-send -n "$NUMERO" "$TEXTE"; then
+      curl -s -X POST -H "x-gateway-token: $JETON" -H 'Content-Type: application/json' \
+        -d '{"status":"envoye"}' "$API/api/gateway/sms/$ID" > /dev/null
+      echo "Envoyé à $NUMERO"
+    else
+      curl -s -X POST -H "x-gateway-token: $JETON" -H 'Content-Type: application/json' \
+        -d '{"status":"echec","error":"refusé par le téléphone"}' "$API/api/gateway/sms/$ID" > /dev/null
+      echo "Échec pour $NUMERO"
+    fi
+  done
+  sleep 10
+done
+`;
 
 const RELAY_SCRIPT = `// Relais e-mail School Net Academy — Google Apps Script
 // 1. script.google.com → Nouveau projet → collez ce code

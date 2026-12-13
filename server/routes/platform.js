@@ -7,7 +7,7 @@ import { hashPassword, createSession, sessionCookie, revokeAllSessions } from '.
 import {
   PLANS, planById, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
   PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, resendSms, notifyGuardian,
-  FX_RATES, SUPPORTED_CURRENCIES, convert, formatMoney,
+  smsGatewayState, FX_RATES, SUPPORTED_CURRENCIES, convert, formatMoney,
 } from '../platform.js';
 import {
   sendMail, welcomeEmail, newsletterEmail, mailerStatus, recentEmails, emailBrand,
@@ -1353,11 +1353,13 @@ router.post('/integration/ai/test', requirePlatform('owner', 'manager'), asyncHa
 
 router.put('/integration/sms', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
-    provider: z.enum(['webhook', 'twilio', 'africastalking', 'none']).optional(),
+    provider: z.enum(['webhook', 'twilio', 'africastalking', 'device', 'none']).optional(),
     url: z.string().max(300).nullable().optional(),
     apiKey: z.string().max(300).nullable().optional(),
     username: z.string().max(120).nullable().optional(),
     sender: z.string().max(30).nullable().optional(),
+    deviceName: z.string().max(60).nullable().optional(),
+    deviceToken: z.string().max(120).nullable().optional(),
   }), req.body);
   const current = getSetting('sms', {}) || {};
   const next = { ...current };
@@ -1370,18 +1372,44 @@ router.put('/integration/sms', requirePlatform('owner', 'manager'), asyncHandler
   if (data.apiKey !== undefined && !String(data.apiKey ?? '').startsWith('•••')) next.apiKey = String(data.apiKey ?? '').trim();
   if (data.username !== undefined) next.username = String(data.username ?? '').trim();
   if (data.sender !== undefined) next.sender = String(data.sender ?? '').trim() || 'SchoolNet';
+  if (data.deviceName !== undefined) next.deviceName = String(data.deviceName ?? '').trim() || undefined;
+  if (data.deviceToken !== undefined && !String(data.deviceToken ?? '').startsWith('•••')) {
+    next.deviceToken = String(data.deviceToken ?? '').trim();
+  }
+  /*
+   * Passerelle « téléphone de l'école » : le jeton est créé automatiquement au
+   * premier passage en mode appareil — l'utilisateur n'a qu'à le recopier dans
+   * le téléphone. Sans jeton, il n'y aurait rien à configurer côté école.
+   */
+  if (next.provider === 'device' && !next.deviceToken) {
+    next.deviceToken = crypto.randomBytes(24).toString('hex');
+  }
   setSetting('sms', next);
   await logEvent('sms_settings_updated', { provider: next.provider });
   res.json({
     ok: true,
+    // Le jeton n'est renvoyé qu'ici (mise en place) : il sert à appairer le téléphone.
+    deviceToken: smsConfig().provider === 'device' ? smsConfig().deviceToken : undefined,
     sms: {
       configured: smsReady(), provider: smsConfig().provider || null,
       sender: smsConfig().sender, hint: smsHint(), source: smsConfig().source,
+      deviceName: smsConfig().deviceName, deviceTokenHint: smsConfig().deviceToken ? `••••${smsConfig().deviceToken.slice(-4)}` : null,
     },
   });
 }));
 
 /** Envoi d'un SMS de contrôle : confirme que la passerelle répond vraiment. */
+/**
+ * Nouveau jeton d'appairage du téléphone (l'ancien cesse aussitôt de marcher).
+ * Utile si le téléphone est perdu ou remplacé.
+ */
+router.post('/integration/sms/device-token', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const token = crypto.randomBytes(24).toString('hex');
+  setSetting('sms', { ...(getSetting('sms', {}) || {}), deviceToken: token, provider: 'device' });
+  await logEvent('sms_device_token_rotated', { provider: 'device' });
+  res.json({ ok: true, deviceToken: token, configured: smsReady() });
+}));
+
 router.post('/integration/sms/test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     to: z.string().min(6, 'Numéro requis.').max(30),
@@ -1399,8 +1427,17 @@ router.post('/integration/sms/test', requirePlatform('owner', 'manager'), asyncH
     body: data.body?.trim() || 'School Net Academy : test de la passerelle SMS. Si vous lisez ce message, les envois fonctionnent.',
   });
   const latencyMs = Date.now() - startedAt;
-  res.status(result?.status === 'envoye' ? 200 : 502).json({
-    ok: result?.status === 'envoye', status: result?.status, latencyMs,
+  // Passerelle téléphone : le message attend que l'appareil le retire, ce n'est
+  // pas un échec — le statut final apparaîtra dans le journal.
+  const queued = result?.status === 'en_attente';
+  res.status(result?.status === 'envoye' || queued ? 200 : 502).json({
+    ok: result?.status === 'envoye' || queued,
+    status: result?.status,
+    queued,
+    message: queued
+      ? 'Message en file : il partira dès que le téléphone de l’école se connectera (quelques secondes).'
+      : undefined,
+    latencyMs,
     provider: result?.provider ?? smsConfig().provider, error: result?.error ?? null, configured: true,
   });
 }));
@@ -1454,6 +1491,14 @@ router.get('/sms', requirePlatform('manager', 'support', 'finance', 'owner'), as
     sender: smsConfig().sender,
     hint: smsHint(),
     source: smsConfig().source,
+    // Passerelle « téléphone de l'école »
+    device: {
+      provider: smsConfig().provider === 'device',
+      name: smsConfig().deviceName,
+      tokenHint: smsConfig().deviceToken ? `••••${smsConfig().deviceToken.slice(-4)}` : null,
+      lastSeenAt: smsConfig().lastSeenAt,
+      ...smsGatewayState(),
+    },
   });
 }));
 

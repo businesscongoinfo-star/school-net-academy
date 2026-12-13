@@ -50,6 +50,7 @@ import supportRoutes from './routes/support.js';
 import platformRoutes, { ensurePlatformSeed } from './routes/platform.js';
 import financeRoutes from './routes/finance.js';
 import webhookRoutes from './routes/webhooks.js';
+import smsGatewayRoutes from './routes/gateway.js';
 import notificationRoutes from './routes/notifications.js';
 import newsletterRoutes from './routes/newsletter.js';
 import aiRoutes from './routes/ai.js';
@@ -305,6 +306,11 @@ app.use(writeGuard());
 /** Webhooks opérateurs : corps brut nécessaire au calcul de la signature HMAC,
  *  donc montés avant le parseur JSON global. Aucune session requise. */
 app.use('/api/webhooks', webhookRoutes);
+/*
+ * Passerelle SMS « téléphone de l'école » : appelée par le téléphone de
+ * l'établissement (jeton dédié), pas par un navigateur. Aucun service payant.
+ */
+app.use('/api', smsGatewayRoutes);
 
 // L'annuaire public reçoit des photos et des pièces jointes (1 Mo par
 // document) : la limite est relevée pour ces seules routes, avant le parseur

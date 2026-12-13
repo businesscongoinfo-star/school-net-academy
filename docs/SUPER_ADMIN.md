@@ -70,3 +70,11 @@ jamais se réactiver.
 notification ne pointe vers une page inexistante), rendu de toutes les pages, 279 vérifications
 d'audit dont le cycle complet de la super administration (création d'établissement, suspension,
 modules, abonnement, équipe, suspension d'agent, mur d'abonnement, site public, RBAC).
+
+## Notifications et canaux
+
+- **E-mails** : relais maison (Apps Script), Brevo, SMTP ou Resend — voir
+  `docs/ACCES_PARENT_ET_EMAILS.md`. Diagnostic direct : `GET /api/health?relay=1`.
+- **SMS gratuits** : le téléphone Android de l'école sert de passerelle (aucun
+  abonnement) — voir `docs/SMS_GRATUIT.md`. API appareil : `/api/gateway/*`,
+  authentifiée par le jeton d'appairage.

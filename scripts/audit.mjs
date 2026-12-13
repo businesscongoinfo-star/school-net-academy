@@ -3426,6 +3426,51 @@ async function main() {
     return 'échec explicite + consigne « Qui a accès : Tout le monde »';
   });
 
+  await check('Super administration', 'SMS gratuits : le téléphone de l’école envoie la file', async () => {
+    /*
+     * Passerelle sans service tiers : le téléphone interroge l'API, envoie le
+     * SMS par sa carte SIM, puis confirme. On joue ici le rôle du téléphone.
+     */
+    const saved = await superClient.ok('PUT', '/api/platform/integration/sms', {
+      provider: 'device', deviceName: 'Téléphone (audit)',
+    });
+    const token = saved.deviceToken;
+    expect(typeof token === 'string' && token.length >= 32, 'jeton d’appairage absent');
+    expect(saved.sms?.configured === true, 'passerelle téléphone annoncée non configurée');
+
+    const test = await superClient.ok('POST', '/api/platform/integration/sms/test', { to: '065065891' });
+    expect(test.queued === true && test.ok === true, 'SMS de test non mis en file');
+
+    const refused = await fetch(`${BASE}/api/gateway/sms`);
+    expect(refused.status === 401, `passerelle accessible sans jeton (${refused.status})`);
+
+    const claim = await (await fetch(`${BASE}/api/gateway/sms?limit=10`, {
+      headers: { 'x-gateway-token': token, 'x-device-name': 'Téléphone (audit)' },
+    })).json();
+    expect(Array.isArray(claim.messages) && claim.messages.length >= 1, 'aucun message remis au téléphone');
+    const message = claim.messages[0];
+    expect(/^\+?\d{6,}$/.test(String(message.to).replace(/[^\d+]/g, '')), `numéro illisible : ${message.to}`);
+
+    const ack = await (await fetch(`${BASE}/api/gateway/sms/${message.id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-gateway-token': token },
+      body: JSON.stringify({ status: 'envoye' }),
+    })).json();
+    expect(ack.ok === true && ack.sent >= 1, 'confirmation d’envoi refusée');
+
+    const empty = await (await fetch(`${BASE}/api/gateway/sms?limit=10`, {
+      headers: { 'x-gateway-token': token },
+    })).json();
+    expect((empty.messages ?? []).every((row) => row.id !== message.id), 'message déjà envoyé remis une seconde fois');
+
+    const journal = await superClient.ok('GET', '/api/platform/sms');
+    expect(journal.device?.sent >= 1, 'envoi absent du journal');
+    expect(journal.device?.tokenHint?.startsWith('••••'), 'empreinte du jeton absente');
+
+    await superClient.ok('PUT', '/api/platform/integration/sms', { provider: 'none' });
+    return `jeton exigé · ${message.to} · confirmé · journal à jour`;
+  });
+
   // ─── Restitution ─────────────────────────────────────────────────────────
   console.log('');
   for (const [group, items] of groups) {
