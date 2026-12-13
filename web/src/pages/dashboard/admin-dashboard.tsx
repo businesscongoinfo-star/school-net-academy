@@ -17,6 +17,7 @@ import {
 } from '../../components/ui';
 import { LevelBars, MethodDonut, RevenueChart } from '../../components/charts';
 import { tones } from '../../components/tone';
+import { MessagesCard, PublicationsCard } from '../../components/school-comms';
 
 function greeting() {
   const hour = new Date().getHours();
@@ -434,6 +435,13 @@ export function AdminDashboard() {
       )}
 
       {!isParent && <OnlineWalletCard />}
+
+      {!isParent && (
+        <div className="dash-cols mt-16">
+          <MessagesCard />
+          <PublicationsCard />
+        </div>
+      )}
 
       {/* Finances : recettes et canaux d'encaissement */}
       {!isParent && (

@@ -12,6 +12,7 @@ import { appreciationOf, AUDIENCE } from '../../lib/labels';
 import {
   Avatar, Badge, Button, Card, EmptyState, PageHeader, ProgressBar, SectionHead, StatCard, TableSkeleton,
 } from '../../components/ui';
+import { MessagesCard } from '../../components/school-comms';
 
 /**
  * Tableau de bord de l'enseignant.
@@ -153,6 +154,10 @@ export function TeacherDashboard() {
           ))}
         </div>
       </Card>
+
+      <div className="mt-16">
+        <MessagesCard compact />
+      </div>
 
       <div className="dash-cols mt-16">
         <Card>

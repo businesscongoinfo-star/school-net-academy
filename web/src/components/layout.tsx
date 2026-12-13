@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Users, GraduationCap, School, ClipboardList, Wallet, BookOpen,
-  Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, UserRound,
+  Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, UserRound, MessagesSquare,
   Building2, Layers, CalendarDays, Library, UserCheck, CreditCard, BadgeDollarSign,
   ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone, Keyboard, ReceiptText, Home,
   UtensilsCrossed,
@@ -38,6 +38,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
     title: 'Pilotage',
     items: [
       { to: '/app', label: 'Tableau de bord', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent', 'staff'] },
+      { to: '/app/messages', label: 'Messagerie', icon: MessagesSquare, roles: ['admin', 'teacher', 'parent', 'staff'] },
       { to: '/app/rapports', label: 'Rapports & analyses', icon: BarChart3, roles: ['admin', 'teacher'] },
     ],
   },

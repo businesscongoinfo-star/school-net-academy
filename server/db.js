@@ -854,6 +854,63 @@ CREATE INDEX IF NOT EXISTS idx_withdrawals_school ON withdrawals(school_id, crea
 `;
 
 
+/**
+ * Messagerie de l'école : fils parents ↔ école et publications de résultats.
+ * - `message_threads` : un fil par sujet (support, scolarité, sécurité…)
+ * - `message_thread_messages` : les messages du fil, avec l'auteur et son rôle
+ * - `result_publications` : trace des bulletins publiés (trimestre, classe)
+ */
+const MESSAGING_SCHEMA = `
+CREATE TABLE IF NOT EXISTS message_threads (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'autre',
+  status TEXT NOT NULL DEFAULT 'ouvert',
+  student_id TEXT,
+  created_by TEXT,
+  created_by_role TEXT,
+  created_by_name TEXT,
+  last_message_at TEXT,
+  last_message_preview TEXT,
+  last_author_role TEXT,
+  staff_unread INTEGER NOT NULL DEFAULT 0,
+  parent_unread INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS message_thread_messages (
+  id TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL,
+  tenant_id TEXT,
+  author_id TEXT,
+  author_name TEXT,
+  author_role TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS result_publications (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  term TEXT NOT NULL,
+  class_id TEXT,
+  class_name TEXT,
+  title TEXT NOT NULL,
+  body TEXT,
+  published_by TEXT,
+  published_by_name TEXT,
+  recipients INTEGER NOT NULL DEFAULT 0,
+  published_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_threads_tenant ON message_threads(tenant_id, last_message_at);
+CREATE INDEX IF NOT EXISTS idx_thread_messages ON message_thread_messages(thread_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_result_publications ON result_publications(tenant_id, published_at);
+`;
+
 /** Notation : catalogue des matières (coefficients, crédits) et hébergement. */
 const GRADING_SCHEMA = `
 CREATE TABLE IF NOT EXISTS subjects (
@@ -1127,6 +1184,8 @@ export function migrate() {
   ensureColumn('grades', 'weight', 'INTEGER NOT NULL DEFAULT 1');
   db.exec('CREATE INDEX IF NOT EXISTS idx_grades_student_term ON grades(student_id, term);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_grades_school_term ON grades(school_id, term);');
+  // ── Messagerie école ↔ familles et publications de résultats ─────────────
+  db.exec(MESSAGING_SCHEMA);
   // ── Dossiers d'inscription en ligne : pièces jointes, frais, convocation ──
   db.exec(ADMISSION_SCHEMA);
   ensureColumn('admissions', 'photo_url', 'TEXT');

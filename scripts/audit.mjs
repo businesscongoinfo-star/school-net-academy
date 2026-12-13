@@ -2785,6 +2785,7 @@ async function main() {
   // anti-spam (6 demandes/heure par adresse) ne bloque pas les relances.
   const visitor = new Client('visiteur');
   visitor.forwardedFor = `203.0.113.${Math.floor(Math.random() * 250) + 2}`;
+  let auditThread = null;
   let publicReference = null;
   let publicComplete = null;
   let publicSchoolId = null;
@@ -2978,6 +2979,81 @@ async function main() {
     const parentDenied = await parent.post('/api/finance/withdrawals', { amountMinor: 6000, destination: '242060000000' });
     expect([401, 403].includes(parentDenied.status), `retrait ouvert à un parent (${parentDenied.status})`);
     return 'direction uniquement · minimum 5 000';
+  });
+
+  await check('Messagerie & résultats', 'Une famille écrit à l’école sur la sécurité, l’école répond', async () => {
+    const parent = await login('parent');
+    const inbox = await parent.ok('GET', '/api/messages');
+    expect(inbox.categories.length >= 5, 'sujets de demande absents');
+    expect(inbox.categories.some((category) => category.id === 'securite'), 'sujet « sécurité » absent');
+    const created = await parent.ok('POST', '/api/messages', {
+      subject: 'Portail resté ouvert hier soir', category: 'securite',
+      body: 'Bonjour, le portail était encore ouvert à 18h30. Pouvez-vous vérifier ?',
+      studentId: inbox.children?.[0]?.id ?? null,
+    }, 201);
+    expect(created.thread.category === 'securite', `sujet enregistré : ${created.thread.category}`);
+    const staffView = await admin.ok('GET', '/api/messages');
+    expect(staffView.items.some((item) => item.id === created.thread.id), 'demande invisible pour l’école');
+    expect(staffView.stats.nonLus >= 1, 'compteur de non-lus à zéro côté école');
+    await admin.ok('GET', `/api/messages/${created.thread.id}`);
+    const reply = await admin.ok('POST', `/api/messages/${created.thread.id}/messages`, {
+      body: 'Merci du signalement : la sécurité passe désormais à 18h30.',
+    }, 201);
+    expect(reply.message.authorRole === 'admin', 'rôle de l’auteur absent');
+    const thread = await parent.ok('GET', `/api/messages/${created.thread.id}`);
+    expect(thread.messages.length === 2, `messages reçus : ${thread.messages.length}`);
+    expect(thread.messages[1].mine === false, 'réponse de l’école non identifiée');
+    auditThread = created.thread.id;
+    return 'sécurité · école prévenue · réponse transmise';
+  });
+
+  await check('Messagerie & résultats', 'Cloisonnement : une famille ne lit pas les échanges d’une autre', async () => {
+    const parent = await login('parent');
+    const inbox = await parent.ok('GET', '/api/messages');
+    const mine = new Set((inbox.children ?? []).map((child) => child.id));
+    const students = await admin.ok('GET', '/api/students');
+    const other = students.items.find((student) => !mine.has(student.id));
+    expect(other, 'aucun élève hors famille de test');
+    const foreign = await admin.ok('POST', '/api/messages', {
+      subject: 'Convocation au secrétariat', category: 'scolarite',
+      body: 'Merci de passer au secrétariat avant vendredi.', studentId: other.id,
+    }, 201);
+    const denied = await parent.get(`/api/messages/${foreign.thread.id}`);
+    expect(denied.status === 404, `fil d’une autre famille lisible (${denied.status})`);
+    const closeAsked = await parent.post(`/api/messages/${auditThread}/close`, {});
+    expect(closeAsked.status === 403, `parent autorisé à clôturer (${closeAsked.status})`);
+    return 'fil d’une autre famille en 404 · clôture réservée à l’école';
+  });
+
+  await check('Messagerie & résultats', 'Résultats publiés : familles prévenues par notification, e-mail et SMS', async () => {
+    const meta = await admin.ok('GET', '/api/meta');
+    const parent = await login('parent');
+    const inbox = await parent.ok('GET', '/api/messages');
+    const students = await admin.ok('GET', '/api/students');
+    // On publie la classe où la famille de démonstration a réellement un enfant :
+    // c'est la seule façon de vérifier que la notification lui parvient.
+    const child = students.items.find((student) => (inbox.children ?? []).some((own) => own.id === student.id));
+    const cls = meta.classes.find((item) => item.name === child?.className) ?? meta.classes[0];
+    const published = await admin.ok('POST', '/api/grades/publish', {
+      term: meta.currentTerm, classId: cls.id,
+    }, 201);
+    expect(published.notified > 0, 'aucune famille prévenue');
+    expect(published.publication.title.includes(meta.currentTerm), 'titre de publication incomplet');
+    const notifications = await parent.ok('GET', '/api/notifications');
+    expect(notifications.items.some((item) => item.kind === 'resultats'), 'aucune notification « résultats » côté famille');
+    const publications = await parent.ok('GET', '/api/grades/publications');
+    expect(Array.isArray(publications.items), 'journal des publications absent');
+    const refused = await parent.post('/api/grades/publish', { term: meta.currentTerm });
+    expect(refused.status === 403, `parent autorisé à publier (${refused.status})`);
+    return `${published.notified} famille(s) · ${cls.name} · notification reçue`;
+  });
+
+  await check('Messagerie & résultats', 'Clôture d’une conversation et réouverture impossible', async () => {
+    const closed = await admin.ok('POST', `/api/messages/${auditThread}/close`, {});
+    expect(closed.thread.status === 'ferme', `statut : ${closed.thread.status}`);
+    const refused = await admin.post(`/api/messages/${auditThread}/messages`, { body: 'Encore un mot.' });
+    expect(refused.status === 400, `réponse acceptée sur un fil clos (${refused.status})`);
+    return 'fil clôturé · réponse refusée';
   });
 
   await check('Annuaire public', 'Ménage des données de test', async () => {

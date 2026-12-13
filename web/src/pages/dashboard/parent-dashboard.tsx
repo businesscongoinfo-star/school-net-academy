@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight, Award, Bell, CalendarClock, Megaphone, RefreshCw, Users, Wallet, AlertTriangle,
-  BookOpen, UserCheck,
+  BookOpen, UserCheck, LifeBuoy, MessagesSquare,
 } from 'lucide-react';
 import { get } from '../../lib/api';
 import type { ParentDashboardData } from '../../lib/types';
@@ -12,6 +12,7 @@ import { appreciationOf, AUDIENCE } from '../../lib/labels';
 import {
   Avatar, Badge, Button, Card, EmptyState, PageHeader, ProgressBar, SectionHead, StatCard, TableSkeleton,
 } from '../../components/ui';
+import { MessagesCard, PublicationsCard } from '../../components/school-comms';
 
 /**
  * Tableau de bord du parent.
@@ -26,6 +27,7 @@ const SHORTCUTS = [
   { to: '/app/paiements', label: 'Paiements', hint: 'Reçus et échéances', icon: Wallet },
   { to: '/app/resultats', label: 'Résultats', hint: 'Notes et bulletins', icon: Award },
   { to: '/app/annonces', label: 'Annonces', hint: 'Messages de l’école', icon: Megaphone },
+  { to: '/app/messages', label: 'Écrire à l’école', hint: 'Support, sécurité, scolarité', icon: MessagesSquare },
 ];
 
 function greeting() {
@@ -125,6 +127,11 @@ export function ParentDashboard() {
           ))}
         </div>
       </Card>
+
+      <div className="dash-cols mt-16">
+        <MessagesCard />
+        <PublicationsCard />
+      </div>
 
       <div className="mt-16">
         <Card>

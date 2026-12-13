@@ -3724,3 +3724,33 @@ kbd {
   width: 22px; height: 22px; object-fit: contain; border-radius: 5px;
   background: #fff; border: 1px solid var(--line); padding: 2px;
 }
+
+/* ─── Messagerie de l'école (fils parents ↔ école) ──────────────────────── */
+.thread-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+.thread-item:hover { border-color: var(--primary-200, #c7d2fe); }
+.thread-item.is-active { border-color: var(--primary); background: var(--primary-soft, #eef2ff); }
+.thread-item.is-unread { box-shadow: inset 3px 0 0 var(--primary); }
+.thread-subject {
+  font-size: 13px; font-weight: 600; color: var(--ink-900);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px;
+}
+.thread-preview {
+  margin-top: 4px; font-size: 12px; color: var(--ink-500);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px;
+}
+.conversation { display: flex; flex-direction: column; gap: 10px; }
+.bubble { max-width: 78%; border-radius: 14px; padding: 9px 12px; border: 1px solid var(--border); }
+.bubble-theirs { align-self: flex-start; background: var(--surface); }
+.bubble-mine { align-self: flex-end; background: var(--primary-soft, #eef2ff); border-color: var(--primary-200, #c7d2fe); }
+.bubble-meta { font-size: 11px; color: var(--ink-400, #8a94a6); margin-bottom: 3px; }
+.bubble-body { font-size: 13px; color: var(--ink-800); white-space: pre-wrap; line-height: 1.45; }

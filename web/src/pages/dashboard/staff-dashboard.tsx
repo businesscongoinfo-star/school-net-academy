@@ -10,6 +10,7 @@ import type { StaffDashboardData } from '../../lib/types';
 import { useAuth } from '../../lib/auth';
 import { formatMoney, relativeTime } from '../../lib/format';
 import { Avatar, Badge, Button, Card, EmptyState, PageHeader, ProgressBar, StatCard } from '../../components/ui';
+import { MessagesCard } from '../../components/school-comms';
 
 /**
  * Tableau de bord du personnel (censeur, surveillant, secrétaire, comptable,
@@ -203,6 +204,10 @@ export function StaffDashboard() {
           )}
         </div>
       </Card>
+
+      <div className="mt-16">
+        <MessagesCard compact />
+      </div>
 
       <div className="dash-cols mt-16">
         <Card>

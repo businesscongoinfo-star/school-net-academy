@@ -235,6 +235,8 @@ export const FAMILY_EVENTS = [
   { kind: 'bibliotheque', label: 'Prêt de bibliothèque', description: 'Emprunt et retour.' },
   { kind: 'carte', label: 'Carte scolaire', description: 'Émission et pointage.' },
   { kind: 'document', label: 'Document et bulletin', description: 'Bulletins, attestations, pièces.' },
+  { kind: 'resultats', label: 'Résultats publiés', description: 'Moyenne et rang après publication du trimestre.' },
+  { kind: 'message', label: 'Message de l’école', description: 'Réponse de l’école dans la messagerie.' },
 ];
 
 const NOTIFY_DEFAULTS = Object.fromEntries(
