@@ -2335,7 +2335,7 @@ function IntegrationsTab() {
   const [mailForm, setMailForm] = useState({
     provider: 'resend', from: 'School Net Academy <no-reply@school-net-academy.com>',
     replyTo: 'businesscongo.inf@gmail.com', apiKey: '', smtpHost: '', smtpPort: '587', smtpUser: '', smtpPass: '',
-    relayUrl: '', relaySecret: '',
+    relayUrl: '', relaySecret: '', brevoApiKey: '',
   });
   const [testTo, setTestTo] = useState('businesscongo.inf@gmail.com');
   const [initialised, setInitialised] = useState(false);
@@ -2353,6 +2353,7 @@ function IntegrationsTab() {
       smtpPort: String(mail.smtpPort || data.mail.smtp.port || 587),
       smtpUser: String(mail.smtpUser || data.mail.smtp.user || ''),
       relayUrl: String(mail.relayUrl || data.mail.relayUrl || ''),
+      brevoApiKey: String(mail.brevoApiKey || ''),
     }));
     const ai = stored('ai') as Record<string, unknown>;
     setAiForm((current) => ({ ...current, model: String(ai.model || data.ai.model || current.model) }));
@@ -2382,6 +2383,7 @@ function IntegrationsTab() {
       smtpPass: mailForm.smtpPass || undefined,
       relayUrl: mailForm.relayUrl || null,
       relaySecret: mailForm.relaySecret || undefined,
+      brevoApiKey: mailForm.brevoApiKey || undefined,
     };
   };
 
@@ -2431,8 +2433,15 @@ function IntegrationsTab() {
     },
     onSuccess: (result) => {
       if (result.ok) {
+        // Un relais envoie réellement un message de test : le dire clairement.
+        const canal = result.provider === 'smtp' ? 'SMTP'
+          : result.provider === 'relay' ? 'relais e-mail'
+          : result.provider === 'brevo' ? 'clé Brevo'
+          : 'Resend';
         success(
-          `Connexion ${result.provider === 'smtp' ? 'SMTP' : 'Resend'} vérifiée en ${result.latencyMs} ms — les e-mails peuvent partir.`,
+          result.provider === 'relay'
+            ? `Relais e-mail vérifié en ${result.latencyMs} ms — un message de test vient de partir.`
+            : `Connexion ${canal} vérifiée en ${result.latencyMs} ms — les e-mails peuvent partir.`,
         );
       } else {
         toastError(result.advice || result.error || 'Vérification impossible.');
@@ -2648,6 +2657,7 @@ function IntegrationsTab() {
             <Field label="Fournisseur">
               <Select value={mailForm.provider} onChange={(event) => setMailForm({ ...mailForm, provider: event.target.value })}>
                 <option value="relay">Relais maison — gratuit, sans domaine (recommandé)</option>
+                <option value="brevo">Brevo (clé API, sans domaine)</option>
                 <option value="resend">Resend (clé API)</option>
                 <option value="smtp">SMTP (Gmail, Brevo, Mailjet…)</option>
                 <option value="none">Désactivé</option>
@@ -2695,6 +2705,37 @@ function IntegrationsTab() {
                 </Field>
               </div>
               <AppsScriptRelay />
+            </>
+          ) : null}
+
+          {mailForm.provider === 'brevo' ? (
+            <>
+              <div className="callout info">
+                <Info size={17} />
+                <div className="small">
+                  <strong>Brevo : aucune domaine à acheter, 300 messages par jour</strong>
+                  <p>
+                    Solution de repli si le relais Apps Script ne peut pas être publié pour
+                    « Tout le monde ». Brevo demande seulement de <strong>confirmer une adresse
+                    d’expédition</strong> : Brevo → <em>Expéditeurs</em> → <em>Ajouter un expéditeur</em>,
+                    puis cliquez sur le lien reçu par e-mail. L’adresse saisie ci-dessus doit être
+                    exactement celle que vous avez confirmée (un Gmail suffit).
+                  </p>
+                  <p className="muted">
+                    Clé API : Brevo → <em>SMTP &amp; API</em> → <em>Clés API</em> (commence par « xkeysib- »).
+                    L’envoi passe par HTTPS, donc les ports SMTP bloqués de l’hébergement gratuit
+                    ne gênent pas.
+                  </p>
+                </div>
+              </div>
+              <Field label="Clé API Brevo" hint="Brevo → SMTP & API → Clés API v3.">
+                <Input
+                  type="password"
+                  value={mailForm.brevoApiKey}
+                  onChange={(event) => setMailForm({ ...mailForm, brevoApiKey: event.target.value })}
+                  placeholder="xkeysib-…"
+                />
+              </Field>
             </>
           ) : null}
 

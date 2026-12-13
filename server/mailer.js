@@ -96,6 +96,7 @@ export function mailerStatus() {
     smtpConfigured: Boolean(config.smtp?.host && config.smtp?.user && config.smtp?.pass),
     relayConfigured: Boolean(config.relayUrl),
     relayUrl: config.relayUrl || null,
+    brevoConfigured: Boolean(config.brevoApiKey),
     replyTo: config.replyTo,
     lastSentAt: lastSent?.sent_at ?? null,
     lastError: lastError ? { message: String(lastError.error).slice(0, 300), at: lastError.created_at } : null,
@@ -189,6 +190,36 @@ export async function verifyMailTransport() {
         provider: 'relay',
         latencyMs: Date.now() - started,
         from: config.from,
+        error: String(error?.message ?? error).slice(0, 300),
+      };
+    }
+  }
+  if (config.provider === 'brevo') {
+    if (!config.brevoApiKey) {
+      return { ok: false, provider: 'brevo', error: 'Renseignez la clé API Brevo.', latencyMs: 0 };
+    }
+    try {
+      // `GET /v3/account` valide la clé sans consommer de crédit d'envoi.
+      const res = await fetch('https://api.brevo.com/v3/account', {
+        headers: { 'api-key': config.brevoApiKey, Accept: 'application/json' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        return {
+          ok: false, provider: 'brevo', latencyMs: Date.now() - started,
+          error: res.status === 401
+            ? 'Brevo 401 : clé API refusée.'
+            : `Brevo ${res.status} : ${(await res.text()).slice(0, 160)}`,
+        };
+      }
+      const account = await res.json().catch(() => ({}));
+      return {
+        ok: true, provider: 'brevo', latencyMs: Date.now() - started,
+        from: config.from, account: account?.email ?? null, error: null,
+      };
+    } catch (error) {
+      return {
+        ok: false, provider: 'brevo', latencyMs: Date.now() - started,
         error: String(error?.message ?? error).slice(0, 300),
       };
     }
@@ -353,6 +384,11 @@ export async function senderDiagnostics() {
   if (config.provider === 'relay') {
     return { ...base, exists: null, verified: null, providerStatus: null, records: [], relay: true };
   }
+  // Brevo : seule compte la confirmation de l'adresse d'expédition, pas le DNS
+  // du domaine — un simple Gmail confirmé suffit.
+  if (config.provider === 'brevo') {
+    return { ...base, exists: null, verified: null, providerStatus: null, records: [], brevo: true };
+  }
   if (!domain || base.resendDev || base.localhost) {
     return { ...base, exists: null, verified: null, providerStatus: null, records: [] };
   }
@@ -406,7 +442,7 @@ export async function senderDiagnostics() {
 export function senderAdvice(sender) {
   // Un relais SMTP (Gmail, Brevo, Mailjet) accepte un expéditeur sans domaine
   // vérifié : le verdict DNS/Resend ne le concerne pas.
-  if (['smtp', 'relay'].includes(String(sender?.provider ?? ''))) return '';
+  if (['smtp', 'relay', 'brevo'].includes(String(sender?.provider ?? ''))) return '';
   const domain = sender?.domain ?? '';
   if (!domain) return '';
   if (sender?.exists === false) {
@@ -426,6 +462,20 @@ export function senderAdvice(sender) {
 /** Traduit une erreur d'envoi en conseil actionnable (console d'administration). */
 export function explainMailError(message = '') {
   const text = String(message);
+  if (/brevo/i.test(text)) {
+    if (/\b401\b|clé api|api key/i.test(text)) {
+      return 'Brevo refuse la clé API : copiez-la à nouveau depuis Brevo → SMTP & API → Clés API v3 '
+        + '(elle commence par « xkeysib- »).';
+    }
+    if (/expédition non confirmée|not verified|sender/i.test(text)) {
+      return "Brevo n'envoie que depuis une adresse confirmée : Brevo → Expéditeurs → ajoutez votre "
+        + 'adresse, cliquez sur le lien reçu, puis remettez exactement cette adresse dans « Expéditeur ».';
+    }
+    if (/\b429\b|quota|limit/i.test(text)) {
+      return 'Quota Brevo atteint (300 messages/jour en gratuit) : les messages restent en file et '
+        + 'partiront demain, ou passez à une offre supérieure.';
+    }
+  }
   if (/relais|relay/i.test(text)) {
     if (/page de connexion|accounts\.google|page HTML/i.test(text)) {
       return "Le relais e-mail n'est pas accessible publiquement : Apps Script → Déployer → Gérer les déploiements → ✏️ → « Qui a accès : Tout le monde » → redéployer, puis coller l'URL /exec.";
@@ -464,6 +514,62 @@ async function sendWithResend(config, message) {
   });
   if (!res.ok) throw new Error(`Resend ${res.status}: ${(await res.text()).slice(0, 300)}`);
   return (await res.json())?.id ?? 'resend';
+}
+
+/**
+ * Brevo (ex-Sendinblue) : API HTTPS, 300 messages/jour gratuits.
+ *
+ * C'est la solution de repli quand le relais Apps Script ne peut pas être
+ * publié pour « Tout le monde » : Brevo ne demande **aucun domaine** — il
+ * suffit de confirmer une adresse d'expédition par e-mail (gratuit, sans
+ * carte). L'envoi passe en 443, donc il fonctionne sur un hébergement qui
+ * bloque les ports SMTP.
+ */
+async function sendWithBrevo(config, message) {
+  if (!config.brevoApiKey) throw new Error('Aucune clé API Brevo configurée.');
+  const sender = normalizeSenderIdentity(message.from || config.from);
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key': config.brevoApiKey,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      sender,
+      to: [{ email: message.to }],
+      subject: message.subject,
+      htmlContent: message.html,
+      textContent: message.text || undefined,
+      replyTo: config.replyTo ? { email: (config.replyTo.match(/[^\s<>@,;]+@[^\s<>@,;]+/) ?? [config.replyTo])[0] } : undefined,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const raw = (await res.text()).slice(0, 400);
+  if (!res.ok) {
+    if (res.status === 401) {
+      throw new Error('Brevo 401 : clé API refusée — recopiez la clé depuis Brevo → SMTP & API → Clés API.');
+    }
+    if (/sender|from|not valid|not verified/i.test(raw)) {
+      throw new Error(
+        `Brevo ${res.status} : adresse d'expédition non confirmée — validez-la dans `
+        + `Brevo → Expéditeurs, puis utilisez exactement cette adresse. ${raw}`,
+      );
+    }
+    throw new Error(`Brevo ${res.status}: ${raw}`);
+  }
+  let payload = null;
+  try { payload = JSON.parse(raw); } catch { /* identifiant absent */ }
+  return payload?.messageId ?? payload?.messageIds?.[0] ?? 'brevo';
+}
+
+/** « Nom <adresse> » → `{ name, email }` pour les API qui séparent les deux. */
+function normalizeSenderIdentity(value) {
+  const raw = String(value ?? '');
+  const email = (raw.match(/[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+/) ?? [])[0];
+  const name = raw.replace(/<[^>]*>/, '').replace(/["']/g, '').trim() || 'School Net Academy';
+  if (!email) throw new Error("Adresse d'expédition invalide : indiquez « Nom <adresse@domaine> ».");
+  return { name, email };
 }
 
 /**
@@ -651,6 +757,12 @@ async function deliver(config, message) {
     // qui fixe l'adresse), donc un seul essai clair et actionnable.
     const id = await sendWithRelay(config, message);
     return { id, provider: 'relay' };
+  }
+  if (config.provider === 'brevo') {
+    // Pas de secours d'expéditeur : Brevo n'accepte que des adresses
+    // explicitement confirmées, deviner une autre adresse serait inutile.
+    const id = await sendWithBrevo(config, message);
+    return { id, provider: 'brevo' };
   }
   if (config.provider === 'resend') {
     try {
