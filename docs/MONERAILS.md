@@ -140,6 +140,14 @@ terminé, abonnement expiré et compte suspendu.
   Établissements → **Activer un abonnement** (`POST /api/platform/tenants/:id/subscribe`),
   ou `POST /api/platform/tenants/:id/activate-manual` pour prolonger l'essai.
 
+### Dépannage « signature invalide »
+
+Le secret est **propre à chaque endpoint** : celui affiché pour un autre webhook
+(ou un ancien endpoint supprimé) ne vérifiera jamais les signatures. L'écran
+Intégrations → Paiements affiche l'empreinte du secret enregistré (longueur,
+début, fin) : elle doit correspondre à celle de l'endpoint qui pointe vers
+`https://<domaine>/api/webhooks/monerails`.
+
 ### Prérequis pour un paiement réel
 
 `MONERAILS_API_KEY` (`mr_test_…` ou `mr_live_…`) et `MONERAILS_WEBHOOK_SECRET`

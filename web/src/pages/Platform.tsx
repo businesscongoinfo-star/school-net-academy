@@ -2492,6 +2492,7 @@ function PaymentsIntegrationCard() {
     queryFn: () => get<{
       configured: boolean; mode: string | null; keyHint: string | null;
       webhookConfigured: boolean; webhookUrl: string; baseUrl: string; country: string; source: string | null;
+      webhookSecretHint: { length: number; prefix: string; suffix: string; hasPrefix: boolean } | null;
       lastCheck: { ok: boolean; at: string; error: string | null } | null;
       lastSelfTest: { at: string; reference: string; url: string | null; mode: string } | null;
       lastSelfTestEvent: { at: string; type: string; reference: string; paid: boolean; amount: number | null } | null;
@@ -2606,7 +2607,9 @@ function PaymentsIntegrationCard() {
           </Field>
           <Field
             label="Secret du webhook"
-            hint={data?.webhookConfigured ? 'Secret enregistré (whsec_…).' : 'Fourni à la création du webhook dans Monerails (whsec_…).'}
+            hint={data?.webhookSecretHint
+              ? `Enregistré : ${data.webhookSecretHint.length} caractères, début « ${data.webhookSecretHint.prefix}… », fin « …${data.webhookSecretHint.suffix} ». Comparez avec le secret de cet endpoint dans Monerails.`
+              : 'Fourni à la création du webhook dans Monerails (whsec_…).'}
           >
             <Input
               type="password"
