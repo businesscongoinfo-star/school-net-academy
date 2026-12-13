@@ -701,6 +701,8 @@ export interface PlatformStaff {
   lastLoginAt?: string | null;
   createdAt: string;
   active?: boolean;
+  /** `suspendu` coupe la connexion sans supprimer l'historique de l'agent. */
+  status?: 'actif' | 'suspendu' | string | null;
 }
 
 export interface NotificationItem {

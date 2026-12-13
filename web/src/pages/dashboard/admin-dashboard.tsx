@@ -161,7 +161,7 @@ export function AdminDashboard() {
     { key: 'classe', label: 'Créer la première classe', hint: 'Niveau, effectif, salle', to: '/app/classes', done: (kpis?.classes ?? 0) > 0 },
     { key: 'equipe', label: 'Ajouter les enseignants', hint: 'Ils reçoivent un accès', to: '/app/enseignants', done: (kpis?.teachers ?? 0) > 0 },
     { key: 'eleve', label: 'Inscrire un premier élève', hint: 'Fiche, matricule, carte', to: '/app/eleves?new=1', done: (kpis?.students ?? 0) > 0 },
-    { key: 'frais', label: 'Définir la grille de frais', hint: 'Échéances et encaissements', to: '/app/finance', done: (kpis?.transactions ?? 0) > 0 },
+    { key: 'frais', label: 'Définir la grille de frais', hint: 'Échéances et encaissements', to: '/app/paiements-avances', done: (kpis?.transactions ?? 0) > 0 },
   ];
   const setupDone = setupSteps.filter((step) => step.done).length;
   const showSetup = isAdmin && !isLoading && !setupHidden && setupDone < setupSteps.length;

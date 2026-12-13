@@ -138,7 +138,7 @@ router.post('/tickets/:id/messages', asyncHandler(async (req, res) => {
       kind: 'support',
       title: `Nouveau message — ${ticket.reference}`,
       body: data.body.slice(0, 160),
-      link: '/app/plateforme?tab=support',
+      link: '/plateforme?tab=support',
     });
   }
   res.status(201).json({ ticket: { ...student(ticket), messages: messagesOf(ticket.id) } });
