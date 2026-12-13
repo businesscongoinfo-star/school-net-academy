@@ -534,6 +534,50 @@ async function sendWithRelay(config, message) {
   return payload?.id ?? 'relay';
 }
 
+/**
+ * Sonde du relais maison : appelle l'URL en GET (le script répond `{ok:true}`)
+ * et distingue les trois échecs réels — injoignable, page de connexion Google,
+ * réponse inattendue. Rendue publique via `/api/health?relay=1` pour vérifier
+ * depuis un simple navigateur ce que voit le serveur.
+ */
+export async function probeRelay(url) {
+  const started = Date.now();
+  const url_ = String(url || '').trim();
+  if (!url_) return { url: null, ok: false, ms: 0, error: 'Aucune URL de relais configurée.' };
+  let res;
+  try {
+    res = await fetch(url_, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: { Accept: 'text/html,application/json' },
+      signal: AbortSignal.timeout(12_000),
+    });
+  } catch (error) {
+    return {
+      url: url_, ok: false, reachable: false, ms: Date.now() - started, loginPage: false,
+      error: `Relais injoignable depuis le serveur : ${error?.message ?? error}`,
+    };
+  }
+  const raw = (await res.text()).slice(0, 400);
+  const loginPage = /accounts\.google\.com/i.test(res.url ?? '') || /^\s*<(!doctype|html)/i.test(raw);
+  let payload = null;
+  try { payload = JSON.parse(raw); } catch { /* réponse non JSON */ }
+  const ok = Boolean(res.ok) && Boolean(payload) && payload.ok !== false && !loginPage;
+  return {
+    url: url_,
+    ok,
+    reachable: true,
+    status: res.status,
+    ms: Date.now() - started,
+    loginPage,
+    service: payload?.service ?? null,
+    error: ok ? null : loginPage
+      ? "Page de connexion Google : « Qui a accès » n'est pas réglé sur « Tout le monde », "
+        + "ou cette URL appartient à un ancien déploiement non public."
+      : `Réponse inattendue (${res.status}) : ${raw.slice(0, 120)}`,
+  };
+}
+
 const isSenderProblem = (message) => /not verified|only send testing|testing emails|invalid from|from address|\b422\b|\b403\b/i.test(String(message));
 
 async function sendWithSmtp(config, message) {

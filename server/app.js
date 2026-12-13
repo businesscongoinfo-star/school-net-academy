@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { migrate, isEmpty, isDirty, onWrite, backfillSchools, dbFile } from './db.js';
 import { restore, flush, scheduleSync, persistenceStatus, persistenceMode, writeGuard } from './persist.js';
 import { supabaseStatus, syncAuthUser } from './supabase.js';
-import { mailerStatus, senderDiagnostics, explainMailError, senderAdvice, mailDeliverySummary } from './mailer.js';
+import { mailerStatus, senderDiagnostics, explainMailError, senderAdvice, mailDeliverySummary, probeRelay } from './mailer.js';
 import { seed, resetDatabase, needsRepair } from './seed.js';
 import { demoSeedAllowed, purgeDemoData } from './demo.js';
 import { requireAuth, verifyPassword, createSession, hashPassword, userFromRequest } from './auth.js';
@@ -378,11 +378,48 @@ try {
  */
 let healthCache = { at: 0, body: null };
 
+/*
+ * `&url=` : sonde une URL de relais précise sans l'enregistrer — indispensable
+ * pour diagnostiquer avant configuration. Restreinte aux déploiements Apps
+ * Script (`script.google.com/macros/s/…/exec`) : on n'ouvre ni proxy HTTP
+ * générique ni accès à d'autres hôtes, et aucune donnée de l'application n'est
+ * transmise au service interrogé.
+ */
+async function relayProbeFor(rawUrl, configuredUrl) {
+  const raw = String(rawUrl ?? '').trim();
+  if (!raw) return probeRelay(configuredUrl);
+  let allowed = false;
+  try {
+    const candidate = new URL(raw);
+    allowed = candidate.protocol === 'https:'
+      && candidate.host === 'script.google.com'
+      && /^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(candidate.pathname);
+  } catch { allowed = false; }
+  if (!allowed) {
+    return {
+      url: null, ok: false, ms: 0, loginPage: false,
+      error: 'Sonde refusée : seuls les déploiements Apps Script '
+        + '(https://script.google.com/macros/s/…/exec) peuvent être testés.',
+    };
+  }
+  return probeRelay(raw);
+}
+
 app.get('/api/health', async (req, res) => {
+  // `?relay=1` : sonde active du relais e-mail (appel sortant), pour vérifier
+  // depuis un navigateur ce que le serveur voit réellement. Jamais en cache ni
+  // dans le corps mémorisé, afin de ne pas ralentir la surveillance.
+  const withRelay = String(req.query.relay ?? '') === '1';
+
   const cached = Date.now() - healthCache.at < 10_000 ? healthCache.body : null;
   if (cached) {
     res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=10');
-    res.json({ ...cached, time: new Date().toISOString() });
+    // L'URL du relais n'est pas publiée dans /api/health (elle contient un
+    // déploiement nominatif) : la sonde la relit depuis la configuration.
+    const relayProbe = withRelay
+      ? await relayProbeFor(req.query.url, mailerStatus().relayUrl)
+      : undefined;
+    res.json({ ...cached, ...(relayProbe ? { relayProbe } : {}), time: new Date().toISOString() });
     return;
   }
   const persistence = persistenceStatus();
@@ -478,8 +515,9 @@ app.get('/api/health', async (req, res) => {
     boot: bootInfo(),
   };
   healthCache = { at: Date.now(), body };
+  const relayProbe = withRelay ? await relayProbeFor(req.query.url, mail.relayUrl) : undefined;
   res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=10');
-  res.json({ ...body, time: new Date().toISOString() });
+  res.json({ ...body, ...(relayProbe ? { relayProbe } : {}), time: new Date().toISOString() });
 });
 
 /** État des intégrations (Supabase, e-mail, persistance) — réservé à l'équipe. */
