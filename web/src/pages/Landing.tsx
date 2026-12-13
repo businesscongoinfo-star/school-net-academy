@@ -1,9 +1,10 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight, BarChart3, BookOpen, CalendarCheck, ClipboardList,
   GraduationCap, Megaphone, ShieldCheck, Users, Wallet, Award, ArrowUpRight, Check, CalendarDays,
   Bell, CreditCard, Globe2, MessageSquare, Nfc, QrCode, ScanLine, Sparkles, Building2,
-  UserCog, Smartphone, Send, Star, Rocket, PlayCircle, Receipt, Landmark, School, Search,
+  UserCog, Smartphone, Send, Star, Rocket, PlayCircle, Receipt, Landmark, School, Search, Menu, X,
 } from 'lucide-react';
 import { Logo } from '../components/logo';
 import { NewsletterForm } from '../components/newsletter-form';
@@ -20,6 +21,7 @@ const NAV = [
   { label: 'Paiements', href: '#paiements' },
   { label: 'Cartes & SMS', href: '#nouveautes' },
   { label: 'Tarifs', href: '#tarifs' },
+  { label: 'Partenaires', href: '#partenaires' },
   { label: 'Contact', href: '#contact' },
 ];
 
@@ -86,6 +88,7 @@ const MODULES = [
 ];
 
 export function Landing() {
+  const [menuOpen, setMenuOpen] = useState(false);
   const site = useSiteContent();
   const content = mergeContent(site.data);
   return (
@@ -107,6 +110,17 @@ export function Landing() {
             Essai gratuit <ArrowRight size={15} />
           </Link>
         </div>
+        <button className="lp-menu-toggle" type="button" aria-label={menuOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
+          aria-expanded={menuOpen} aria-controls="lp-mobile-menu" onClick={() => setMenuOpen(!menuOpen)}>
+          {menuOpen ? <X size={22} /> : <Menu size={22} />}
+        </button>
+        {menuOpen && <nav id="lp-mobile-menu" className="lp-mobile-menu" aria-label="Navigation mobile" onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
+          {NAV.map((item) => item.href.startsWith('/')
+            ? <Link key={item.label} to={item.href} onClick={() => setMenuOpen(false)}>{item.label}</Link>
+            : <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)}>{item.label}</a>)}
+          <Link to="/connexion" onClick={() => setMenuOpen(false)}>Se connecter</Link>
+          <Link to="/inscription" className="lp-mobile-cta" onClick={() => setMenuOpen(false)}>Créer mon compte <ArrowRight size={16} /></Link>
+        </nav>}
       </header>
 
       {content.banner.enabled && content.banner.text && (
@@ -158,50 +172,9 @@ export function Landing() {
             </div>
           </div>
 
-          <div className="lp-preview" aria-hidden="true">
-            <div className="lp-preview-top">
-              <span className="dot" />
-              <span className="dot" />
-              <span className="dot" />
-              <span className="tiny muted" style={{ marginLeft: 8 }}>schoolnet.academy / tableau de bord</span>
-            </div>
-            <div className="lp-preview-body">
-              <div className="lp-mini-side">
-                <div className="item a" />
-                <div className="item" />
-                <div className="item" />
-                <div className="item" />
-                <div className="item" style={{ marginTop: 'auto' }} />
-              </div>
-              <div className="lp-mini-main">
-                <div className="lp-mini-kpis">
-                  <div className="lp-mini-kpi"><div className="a" /><div className="b" /></div>
-                  <div className="lp-mini-kpi"><div className="a" /><div className="b" /></div>
-                  <div className="lp-mini-kpi"><div className="a" /><div className="b" /></div>
-                </div>
-                <div className="lp-mini-chart">
-                  {[32, 46, 38, 60, 52, 74, 66, 88].map((height, index) => (
-                    <i key={index} style={{ height: `${height}%` }} />
-                  ))}
-                </div>
-                <div style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {[0, 1, 2].map((row) => (
-                    <div key={row} className="row gap-8">
-                      <span className="skeleton" style={{ width: 18, height: 18, borderRadius: '50%' }} />
-                      <span className="skeleton" style={{ height: 8, width: `${50 + row * 12}%` }} />
-                      <span className="skeleton" style={{ height: 8, width: 34, marginLeft: 'auto' }} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-            <div className="lp-float">
-              <span className="stat-icon" style={{ width: 28, height: 28, borderRadius: 8 }}><BarChart3 size={14} /></span>
-              <div>
-                <div className="v">{formatMoney(26940000, true)}</div>
-                <div className="l">encaissés ce mois · exemple</div>
-              </div>
-            </div>
+          <div className="lp-community-visual">
+            <img src="/images/campus-community.jpg" alt="Des étudiants et une enseignante échangent autour d’un ordinateur dans une bibliothèque" fetchPriority="high" />
+            <div className="lp-community-badge"><span><GraduationCap size={19} /></span><div><strong>Ensemble pour l’éducation</strong><small>Écoles, équipes & familles connectées</small></div></div>
           </div>
         </div>
       </section>
@@ -213,6 +186,27 @@ export function Landing() {
             <div className="l">{stat.label}</div>
           </div>
         ))}
+      </section>
+
+      <section className="lp-partners" id="partenaires" aria-labelledby="partners-title">
+        <div className="lp-section-inner">
+          <div className="lp-partners-heading"><div><div className="lp-eyebrow-sm">Construire ensemble</div>
+            <h2 id="partners-title">Nos partenaires & collaborateurs</h2></div>
+            <p>À leurs côtés, nous accompagnons la communauté éducative.</p></div>
+          {content.partners.length > 0 ? <div className="lp-partners-viewport" tabIndex={0} aria-label="Liste des partenaires, défilement horizontal">
+            <div className={`lp-partners-track${content.partners.length > 1 ? ' is-moving' : ''}`}>
+              {[0, ...(content.partners.length > 1 ? [1] : [])].map((copy) => <div className="lp-partners-group" key={copy} aria-hidden={copy === 1 ? true : undefined}>
+                {content.partners.map((partner, index) => {
+                  const card = <><span className="lp-partner-logo">{partner.logoUrl ? <img src={partner.logoUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span aria-hidden="true">{partner.name.slice(0, 1).toUpperCase()}</span>}</span>
+                    <span><strong>{partner.name}</strong>{partner.description && <small>{partner.description}</small>}</span></>;
+                  return partner.website
+                    ? <a className="lp-partner" href={partner.website} key={index} target="_blank" rel="noopener noreferrer" tabIndex={copy ? -1 : undefined}>{card}<ArrowUpRight size={15} aria-hidden="true" /></a>
+                    : <div className="lp-partner" key={index}>{card}</div>;
+                })}
+              </div>)}
+            </div>
+          </div> : <div className="lp-partners-empty"><span>Vous souhaitez contribuer à l’éducation à nos côtés ?</span><a href="#contact">Devenir partenaire <ArrowRight size={15} /></a></div>}
+        </div>
       </section>
 
       <section className="lp-section" id="fonctionnalites">

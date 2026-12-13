@@ -13,6 +13,7 @@ export type SiteContent = {
     ctaPrimary: string; ctaSecondary: string; notes: string[];
   };
   stats: { value: string; label: string }[];
+  partners: { name: string; description: string; logoUrl: string; website: string }[];
   pricing: {
     title: string; subtitle: string; note: string;
     plans: { id?: string; name: string; tagline: string; price: number; popular?: boolean; features: string[] }[];
@@ -40,10 +41,11 @@ export const DEFAULT_CONTENT: SiteContent = {
     { value: '10', label: 'Copies de sauvegarde conservées' },
     { value: '100 %', label: 'Vos données exportables' },
   ],
+  partners: [],
   pricing: {
     title: 'Un essai de 7 jours, puis une offre à votre mesure.',
     subtitle: "Prix affichés en FCFA et convertis automatiquement dans la devise de votre pays à l'inscription.",
-    note: 'Paiement Mobile Money, carte bancaire, virement ou espèces · aucune commission sur les frais de scolarité.',
+    note: 'Moyens de paiement et frais selon le pays et le prestataire.',
     plans: [
       { id: 'essentiel', name: 'Essentiel', tagline: 'Petite école', price: 15000, popular: false, features: ['Élèves, classes, présences', 'Paiements & reçus', 'Cartes scolaires QR + NFC', '3 comptes utilisateurs'] },
       { id: 'pro', name: 'Pro', tagline: 'École & université', price: 45000, popular: true, features: ['Tout Essentiel', 'Facultés, filières, UE & crédits', 'Emploi du temps & bibliothèque', 'SMS aux parents & notifications', '10 comptes utilisateurs'] },
@@ -84,6 +86,7 @@ export function mergeContent(data?: ApiResponse | null): SiteContent {
   return {
     hero: { ...DEFAULT_CONTENT.hero, ...(remote.hero ?? {}) },
     stats: remote.stats?.length ? remote.stats : DEFAULT_CONTENT.stats,
+    partners: Array.isArray(remote.partners) ? remote.partners : DEFAULT_CONTENT.partners,
     pricing: {
       ...DEFAULT_CONTENT.pricing,
       ...(remote.pricing ?? {}),

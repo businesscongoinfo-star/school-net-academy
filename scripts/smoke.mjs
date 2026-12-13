@@ -315,6 +315,20 @@ for (const [name, path] of Object.entries(pages)) {
   }
 }
 
+// Publication de partenaires : rendu réel sans doublons accessibles ni liens inventés.
+try {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['site-content'], { content: { partners: [
+    { name: 'Partenaire test', description: 'Éducation', logoUrl: '', website: 'https://example.com/' },
+    { name: 'Collaborateur test', description: '', logoUrl: '', website: '' },
+  ] } });
+  const { Landing } = await vite.ssrLoadModule('/src/pages/Landing.tsx');
+  const html = renderToString(React.createElement(QueryClientProvider, { client },
+    React.createElement(MemoryRouter, null, React.createElement(Landing))));
+  if (!html.includes('Partenaire test') || !html.includes('Ouvrir le menu') || !html.includes('campus-community.jpg') || !html.includes('aria-hidden="true"')) throw new Error('contenu ou navigation manquants');
+  console.log('✓ Accueil : illustration, menu mobile et partenaires');
+} catch (error) { failures += 1; console.error(`✗ Accueil partenaires : ${error.message}`); }
+
 /* ------------------ Tableaux de bord par rôle (données réelles) ------------ */
 /*
  * Chaque profil a son propre tableau de bord. On rend celui de l'enseignant, du

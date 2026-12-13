@@ -2053,6 +2053,27 @@ async function main() {
     return 'enregistré, visible publiquement, puis rétabli';
   });
 
+  await check('Super administration', 'Partenaires : édition sécurisée, affichage public et retrait', async () => {
+    const before = await superClient.ok('GET', '/api/platform/content');
+    const original = before.content.partners;
+    const partner = { name: 'Partenaire audit', description: 'Collaboration test', logoUrl: 'https://example.com/logo.png', website: 'https://example.com/' };
+    try {
+      const rejected = await admin.put('/api/platform/content', { partners: [partner] });
+      expect(rejected.status === 403, `direction autorisée à modifier le site (${rejected.status})`);
+      const invalid = await superClient.put('/api/platform/content', { partners: [{ ...partner, website: 'javascript:alert(1)' }] });
+      expect(invalid.status === 400, `lien dangereux accepté (${invalid.status})`);
+      const saved = await superClient.ok('PUT', '/api/platform/content', { partners: [partner] });
+      expect(saved.content.partners[0]?.name === partner.name, 'partenaire non enregistré');
+      const publicView = await new Client('public').ok('GET', '/api/content');
+      expect(publicView.content.partners[0]?.website === partner.website, 'partenaire absent du site public');
+      const removed = await superClient.ok('PUT', '/api/platform/content', { partners: [] });
+      expect(removed.content.partners.length === 0, 'retrait non enregistré');
+    } finally {
+      await superClient.ok('PUT', '/api/platform/content', { partners: original });
+    }
+    return 'droits contrôlés · URL HTTPS · publication et retrait';
+  });
+
   await check('Super administration', 'Un agent marketing ne voit pas les établissements', async () => {
     const email = `marketing.audit.${stamp}@schoolnet.academy`;
     const created = await superClient.ok('POST', '/api/platform/staff', {
@@ -2565,10 +2586,10 @@ async function main() {
 
   await check('Sécurité & site public', 'Contenu du site public accessible sans session', async () => {
     const json = await admin.ok('GET', '/api/content');
-    const sections = ['hero', 'stats', 'pricing', 'contact', 'banner']
+    const sections = ['hero', 'stats', 'pricing', 'contact', 'banner', 'partners']
       .filter((key) => key in (json.content ?? {}));
-    expect(sections.length === 5, `sections présentes : ${sections.join(', ')}`);
-    return `5 sections · ${json.content.pricing.plans.length} offres`;
+    expect(sections.length === 6, `sections présentes : ${sections.join(', ')}`);
+    return `6 sections · ${json.content.pricing.plans.length} offres`;
   });
 
   await check('Sécurité & site public', 'Écriture du site réservée à l’équipe plateforme', async () => {
