@@ -51,6 +51,26 @@ message depuis la boîte Gmail de l'établissement.
 Quota : **100 destinataires/jour** avec un compte Gmail gratuit, **1 500** avec Google Workspace.
 Aucune carte bancaire, aucun domaine à acheter, aucune vérification DNS.
 
+### Vérifier le relais sans envoyer d'e-mail
+
+Le script répond en `GET` par `{"ok":true,"service":"relais e-mail School Net Academy"}`.
+Ouvrez l'URL `/exec` dans une **fenêtre de navigation privée** :
+
+- ce texte brut s'affiche → le déploiement est public, l'envoi fonctionnera ;
+- une **page de connexion Google** s'affiche → *Déployer → Gérer les déployements → ✏️* sur la
+  ligne du déploiement, *Qui a accès : **Tout le monde***, puis *Déployer*. L'URL ne change pas,
+  et modifier un déploiement existant ne crée pas de nouvelle adresse.
+
+Depuis le serveur lui-même (ce que voit réellement l'application) :
+
+```bash
+curl -s "https://<votre-domaine>/api/health?relay=1" | jq .relayProbe
+```
+
+`relayProbe` distingue les trois échecs : relais **injoignable**, **page de connexion Google**
+(`loginPage: true`), ou **réponse inattendue**. Sans `?relay=1`, la sonde n'est pas appelée :
+la surveillance de santé ne dépend jamais d'un service externe.
+
 Variables d'environnement équivalentes :
 
 ```bash

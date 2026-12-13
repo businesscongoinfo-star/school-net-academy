@@ -3383,7 +3383,17 @@ async function main() {
     expect(/Tout le monde/i.test(message), `message inexploitable : ${message.slice(0, 90)}`);
     const verify = await superClient.ok('POST', '/api/platform/integration/mail/verify', {});
     expect(verify.ok === false && /Tout le monde/i.test(verify.advice ?? ''), 'vérification muette');
+    // La sonde publique `/api/health?relay=1` doit voir la même chose que
+    // l'envoi : sinon on croirait le relais sain depuis un navigateur.
+    const health = await superClient.ok('GET', '/api/health?relay=1');
+    expect(health.relayProbe?.ok === false, 'sonde du relais trop indulgente');
+    expect(health.relayProbe?.loginPage === true, 'page de connexion non signalée par la sonde');
+    // Diagnostic à distance : une URL Apps Script fournie sans être enregistrée.
+    const remote = await superClient.ok('GET', `/api/health?relay=1&url=${encodeURIComponent(`${BASE}/`)}`);
+    expect(/Sonde refusée/.test(remote.relayProbe?.error ?? ''), 'sonde : une URL hors Apps Script est acceptée');
     await superClient.ok('PUT', '/api/platform/integration/mail', { provider: 'none' });
+    const off = await superClient.ok('GET', '/api/health?relay=1');
+    expect(off.relayProbe?.ok === false, 'sonde sans relais configuré : résultat inattendu');
     return 'échec explicite + consigne « Qui a accès : Tout le monde »';
   });
 
