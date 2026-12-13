@@ -164,7 +164,7 @@ router.post('/', asyncHandler(async (req, res) => {
     kind: 'admission',
     title: 'Nouveau dossier d’inscription',
     body: `${createdAdmission.student_name} postule en ${createdAdmission.level} (réf. ${createdAdmission.reference}).`,
-    link: '/app/admissions',
+    link: '/app/inscriptions',
   });
   if (createdAdmission.guardian_email || createdAdmission.guardian_phone) {
     void notifyApplicant(createdAdmission, {

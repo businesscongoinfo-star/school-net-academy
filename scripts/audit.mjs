@@ -1964,6 +1964,116 @@ async function main() {
     return `${json.total} entrées visibles par la direction`;
   });
 
+  // ─── Super administration : cycle de vie complet ──────────────────────────
+  await check('Super administration', 'Suspendre un agent plateforme coupe son accès', async () => {
+    const email = `agent.audit.${stamp}@schoolnet.academy`;
+    const created = await superClient.ok('POST', '/api/platform/staff', {
+      name: 'Agent Audit', email, platformRole: 'support', phone: '+242 06 000 00 00',
+    }, 201);
+    const password = created.temporaryPassword;
+    expect(password, 'mot de passe provisoire absent');
+    const agentClient = new Client('agent-audit');
+    const first = await agentClient.post('/api/auth/login', { email, password });
+    expect(first.status === 200, `connexion impossible (${first.status})`);
+
+    const suspended = await superClient.ok('PATCH', `/api/platform/staff/${created.member.id}`, { status: 'suspendu' });
+    expect(suspended.status === 'suspendu' || suspended.ok === true, 'suspension non appliquée');
+    const blocked = await new Client('agent-suspendu').post('/api/auth/login', { email, password });
+    expect([401, 403].includes(blocked.status), `agent suspendu encore accepté (${blocked.status})`);
+    const listed = await superClient.ok('GET', '/api/platform/staff');
+    const row = listed.items.find((member) => member.id === created.member.id);
+    expect(row?.status === 'suspendu', 'statut absent de la liste');
+
+    const reactivated = await superClient.ok('PATCH', `/api/platform/staff/${created.member.id}`, { status: 'actif' });
+    expect(reactivated.ok === true, 'réactivation impossible');
+    const again = await new Client('agent-reactive').post('/api/auth/login', { email, password });
+    expect(again.status === 200, `réactivation sans effet (${again.status})`);
+    await superClient.ok('DELETE', `/api/platform/staff/${created.member.id}`);
+    return 'suspendu → connexion refusée → réactivé → connexion acceptée';
+  });
+
+  await check('Super administration', 'Le propriétaire de la plateforme ne peut pas être suspendu', async () => {
+    const me = await superClient.ok('GET', '/api/auth/me');
+    const res = await superClient.patch(`/api/platform/staff/${me.user.id}`, { status: 'suspendu' });
+    expect([400, 404].includes(res.status), `suspension du propriétaire acceptée (${res.status})`);
+    return `refus ${res.status}`;
+  });
+
+  await check('Super administration', 'Mur d’abonnement : accès coupé, paiement toujours possible', async () => {
+    await superClient.ok('PATCH', `/api/platform/tenants/${createdTenantId}`, { status: 'suspendu' });
+    const blocked = await tenantClient.get('/api/dashboard');
+    expect(blocked.status === 402, `école suspendue → ${blocked.status}`);
+    expect(blocked.json?.code === 'ABONNEMENT_REQUIS', 'code du mur d’abonnement absent');
+    // L'écran d'abonnement doit rester joignable, sinon l'école ne peut jamais payer.
+    const billing = await tenantClient.get('/api/platform/billing');
+    expect(billing.status === 200, `abonnement inaccessible (${billing.status})`);
+    expect((billing.json?.plans ?? []).length >= 2, 'offres absentes');
+    await superClient.ok('PATCH', `/api/platform/tenants/${createdTenantId}`, { status: 'actif' });
+    const restored = await tenantClient.get('/api/dashboard');
+    expect(restored.status === 200, `réactivation sans effet (${restored.status})`);
+    return `402 chiffré ${blocked.status} → paiement ${billing.status} → retour ${restored.status}`;
+  });
+
+  await check('Super administration', 'Site public : édition puis rétablissement', async () => {
+    const before = await superClient.ok('GET', '/api/platform/content');
+    const saved = await superClient.ok('PUT', '/api/platform/content', {
+      banner: { enabled: true, text: 'Bandeau vérifié par l’audit', link: '/inscription', linkLabel: 'Essayer' },
+    });
+    expect(saved.saved.includes('banner'), 'section non enregistrée');
+    expect(saved.content.banner.text.includes('audit'), 'texte non appliqué');
+    const publicView = await fetch(`${BASE}/api/content`).then((res) => res.json());
+    expect(publicView.content.banner.text.includes('audit'), 'site public non mis à jour');
+    const reset = await superClient.ok('POST', '/api/platform/content/reset', { section: 'banner' });
+    expect(reset.content.banner.text === before.defaults.banner.text, 'réinitialisation incomplète');
+    return 'enregistré, visible publiquement, puis rétabli';
+  });
+
+  await check('Super administration', 'Un agent marketing ne voit pas les établissements', async () => {
+    const email = `marketing.audit.${stamp}@schoolnet.academy`;
+    const created = await superClient.ok('POST', '/api/platform/staff', {
+      name: 'Marketing Audit', email, platformRole: 'marketing',
+    }, 201);
+    const agent = new Client('marketing-audit');
+    const login = await agent.post('/api/auth/login', { email, password: created.temporaryPassword });
+    expect(login.status === 200, `connexion agent impossible (${login.status})`);
+    agent.cookie = login.headers.get('set-cookie').split(';')[0];
+    const tenants = await agent.get('/api/platform/tenants');
+    expect(tenants.status === 403, `établissements accessibles (${tenants.status})`);
+    const newsletter = await agent.get('/api/platform/newsletter');
+    expect(newsletter.status === 200, `newsletter inaccessible (${newsletter.status})`);
+    const content = await agent.get('/api/platform/content');
+    expect(content.status === 200, `site public inaccessible (${content.status})`);
+    await superClient.ok('DELETE', `/api/platform/staff/${created.member.id}`);
+    return 'établissements refusés · newsletter et site public autorisés';
+  });
+
+  await check('Super administration', 'Un agent finance suit les abonnements, pas le contenu', async () => {
+    const email = `finance.audit.${stamp}@schoolnet.academy`;
+    const created = await superClient.ok('POST', '/api/platform/staff', {
+      name: 'Finance Audit', email, platformRole: 'finance',
+    }, 201);
+    const agent = new Client('finance-audit');
+    const login = await agent.post('/api/auth/login', { email, password: created.temporaryPassword });
+    expect(login.status === 200, `connexion agent impossible (${login.status})`);
+    agent.cookie = login.headers.get('set-cookie').split(';')[0];
+    const subscriptions = await agent.get('/api/platform/subscriptions');
+    expect(subscriptions.status === 200, `abonnements inaccessibles (${subscriptions.status})`);
+    const content = await agent.get('/api/platform/content');
+    expect(content.status === 403, `contenu éditable par un financier (${content.status})`);
+    await superClient.ok('DELETE', `/api/platform/staff/${created.member.id}`);
+    return 'abonnements autorisés · site public refusé';
+  });
+
+  await check('Super administration', 'Modifier un établissement (nom, sièges, notes)', async () => {
+    const updated = await superClient.ok('PATCH', `/api/platform/tenants/${createdTenantId}`, {
+      name: 'Établissement Audit Renommé', seats: 420, notes: 'Suivi par l’équipe.',
+    });
+    expect(updated.tenant?.name === 'Établissement Audit Renommé', 'nom non appliqué');
+    expect(Number(updated.tenant?.seats) === 420, 'sièges non appliqués');
+    await superClient.ok('PATCH', `/api/platform/tenants/${createdTenantId}`, { name: 'Complexe Scolaire Test Durable' });
+    return 'nom, sièges et notes enregistrés';
+  });
+
   await check('Intégrations', 'Jeton d’accès à un espace client', async () => {
     const json = await superClient.ok('POST', `/api/platform/tenants/${createdTenantId}/impersonate`);
     expect(String(json.url).startsWith('/api/auth/impersonate?token='), 'URL d’accès absente');

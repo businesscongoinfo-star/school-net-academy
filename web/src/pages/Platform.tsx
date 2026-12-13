@@ -1533,6 +1533,22 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Modification impossible.'),
   });
 
+  /*
+   * Suspendre plutôt que supprimer : l'agent garde son historique (audit,
+   * tickets traités) et peut être réactivé si la collaboration reprend.
+   */
+  const setStatus = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: 'actif' | 'suspendu' }) => patch(`/platform/staff/${id}`, { status }),
+    onSuccess: (_result, variables) => {
+      success(variables.status === 'suspendu' ? 'Agent suspendu' : 'Agent réactivé',
+        variables.status === 'suspendu'
+          ? 'Ses sessions sont fermées immédiatement ; son historique est conservé.'
+          : 'Il peut se reconnecter dès maintenant.');
+      onChanged();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Modification impossible.'),
+  });
+
   const remove = useMutation({
     mutationFn: (id: string) => del(`/platform/staff/${id}`),
     onSuccess: () => { success('Agent retiré de la plateforme.'); onChanged(); },
@@ -1584,6 +1600,7 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
                 <tr>
                   <th>Agent</th>
                   <th>Rôle</th>
+                  <th>Statut</th>
                   <th>Dernière connexion</th>
                   <th>Créé le</th>
                   <th className="right">Actions</th>
@@ -1608,10 +1625,29 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
                         ))}
                       </Select>
                     </td>
+                    <td>
+                      <Badge tone={member.status === 'suspendu' ? 'danger' : 'success'} dot>
+                        {member.status === 'suspendu' ? 'Suspendu' : 'Actif'}
+                      </Badge>
+                    </td>
                     <td>{member.lastLoginAt ? formatDateTime(member.lastLoginAt) : 'Jamais'}</td>
                     <td>{formatDate(member.createdAt)}</td>
                     <td>
                       <div className="row gap-6" style={{ justifyContent: 'flex-end' }}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon={member.status === 'suspendu' ? Power : Ban}
+                          disabled={!canWrite || member.platformRole === 'owner'}
+                          loading={setStatus.isPending && setStatus.variables?.id === member.id}
+                          onClick={() => {
+                            const next = member.status === 'suspendu' ? 'actif' : 'suspendu';
+                            if (next === 'suspendu' && !window.confirm(`Suspendre ${member.name} ? Ses sessions seront fermées.`)) return;
+                            setStatus.mutate({ id: member.id, status: next });
+                          }}
+                        >
+                          {member.status === 'suspendu' ? 'Réactiver' : 'Suspendre'}
+                        </Button>
                         <IconButton
                           icon={Trash2}
                           label="Retirer cet agent"

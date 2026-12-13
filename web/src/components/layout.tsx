@@ -20,6 +20,7 @@ import { AiChat } from './ai-chat';
 import { useToast } from './toast';
 import { CommandPalette } from './command-palette';
 import { ShortcutsDialog } from './shortcuts';
+import { onPaymentRequired } from '../lib/api';
 import { nextTheme, onThemeChange, readTheme, setTheme } from '../lib/theme';
 import type { Theme } from '../lib/theme';
 
@@ -131,6 +132,23 @@ export function AppShell() {
     const off = onThemeChange(setThemeState);
     return () => { off(); };
   }, []);
+
+  /*
+   * Mur d'abonnement : dès qu'une route métier répond 402, la direction est
+   * conduite vers l'écran qui permet de payer — au lieu de rester bloquée sur
+   * des pages vides avec des messages d'erreur.
+   */
+  useEffect(() => {
+    const off = onPaymentRequired(() => {
+      if (location.pathname.startsWith('/app/abonnement')) return;
+      toast.error(
+        'Abonnement requis',
+        'Votre essai est terminé ou votre compte est suspendu : choisissez une offre pour rouvrir votre espace.',
+      );
+      navigate('/app/abonnement', { replace: true });
+    });
+    return () => { off(); };
+  }, [location.pathname, navigate, toast]);
 
   // Indicateur réseau : prévient sans interrompre le travail en cours.
   useEffect(() => {

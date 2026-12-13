@@ -409,6 +409,12 @@ const guards = [
   ['Rien ne s’imprime que la planche', src('styles.css').includes('body.printing-sheet > #root')],
   ['Carte seule au format 85,6 × 54 mm', src('components/card-print-sheet.tsx').includes('size: 85.6mm 54mm')],
   ['Recto puis verso sur deux pages', src('components/card-print-sheet.tsx').includes('print-section-break')],
+  [
+    'Mur d’abonnement : redirection vers l’écran de paiement',
+    src('lib/api.ts').includes('ABONNEMENT_REQUIS')
+      && src('lib/api.ts').includes('onPaymentRequired')
+      && src('components/layout.tsx').includes('onPaymentRequired'),
+  ],
   ['Élèves : la carte remplace la page à l’impression', src('pages/Students.tsx').includes('CardPrintSheet')],
   ['Cartes : planche et carte seule', src('pages/Cards.tsx').includes('CardPrintSheet')],
   ['Bulletin : la page Notes ne s’imprime plus', src('pages/Results.tsx').includes('useIsolatedPrint')],

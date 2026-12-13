@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import { parseBody, asyncHandler, badRequest, notFound, forbidden } from '../helpers.js';
-import { hashPassword, createSession, sessionCookie } from '../auth.js';
+import { hashPassword, createSession, sessionCookie, revokeAllSessions } from '../auth.js';
 import {
   PLANS, planById, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
   PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, resendSms, notifyGuardian,
@@ -774,7 +774,8 @@ const staffSchema = z.object({
 
 router.get('/staff', requirePlatform('manager', 'support'), asyncHandler(async (req, res) => {
   const rows = all(
-    `SELECT id, name, email, phone, platform_role AS platformRole, title, created_at AS createdAt, last_login_at AS lastLoginAt
+    `SELECT id, name, email, phone, platform_role AS platformRole, title,
+            COALESCE(status, 'actif') AS status, created_at AS createdAt, last_login_at AS lastLoginAt
        FROM users WHERE platform_role IS NOT NULL ORDER BY created_at`,
   );
   res.json({
@@ -792,8 +793,8 @@ router.post('/staff', requirePlatform('manager'), asyncHandler(async (req, res) 
   const password = data.password ?? `agent.${Math.random().toString(36).slice(2, 10)}`;
   run(
     `INSERT INTO users (id, email, password_hash, name, role, phone, title, avatar_color, platform_role,
-       tenant_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'admin', ?, ?, ?, ?, NULL, ?, ?)`,
+       tenant_id, created_at, updated_at, status)
+     VALUES (?, ?, ?, ?, 'admin', ?, ?, ?, ?, NULL, ?, ?, 'actif')`,
     id, email, hashPassword(password), data.name.trim(), data.phone ?? null,
     PLATFORM_ROLES[data.platformRole]?.label ?? 'Agent', '#0f766e', data.platformRole, ts, ts,
   );
@@ -831,6 +832,7 @@ router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, 
     platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer']).optional(),
     phone: z.string().max(40).nullable().optional(),
     password: z.string().min(8).max(120).optional(),
+    status: z.enum(['actif', 'suspendu']).optional(),
   }), req.body);
   const fields = [];
   const params = [];
@@ -838,11 +840,25 @@ router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, 
   if (data.platformRole) { fields.push('platform_role = ?', 'title = ?'); params.push(data.platformRole, PLATFORM_ROLES[data.platformRole].label); }
   if (data.phone !== undefined) { fields.push('phone = ?'); params.push(data.phone); }
   if (data.password) { fields.push('password_hash = ?'); params.push(hashPassword(data.password)); }
+  if (data.status) {
+    if (member.platform_role === 'owner' && data.status === 'suspendu') {
+      throw badRequest('Le propriétaire de la plateforme ne peut pas être suspendu.');
+    }
+    fields.push('status = ?');
+    params.push(data.status);
+  }
   if (!fields.length) throw badRequest('Aucune modification fournie.');
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
   run(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, ...params);
-  res.json({ ok: true });
+  // Une suspension coupe immédiatement les sessions ouvertes : un agent qui
+  // quitte l'équipe ne doit pas garder l'accès jusqu'à l'expiration du cookie.
+  if (data.status === 'suspendu') {
+    revokeAllSessions(req.params.id);
+    void logEvent('platform_staff_suspended', { staffId: req.params.id, by: req.user.id });
+  }
+  if (data.status === 'actif') void logEvent('platform_staff_reactivated', { staffId: req.params.id, by: req.user.id });
+  res.json({ ok: true, status: data.status ?? null });
 }));
 
 router.delete('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, res) => {

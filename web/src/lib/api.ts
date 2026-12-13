@@ -27,6 +27,30 @@ export function onUnauthorized(listener: (status: number) => void) {
 }
 
 /**
+ * Mur d'abonnement (402 `ABONNEMENT_REQUIS`).
+ *
+ * Quand l'essai est terminé ou le compte suspendu, toutes les routes métier
+ * répondent 402. Sans traitement, l'utilisateur ne voyait que des messages
+ * d'erreur répétés, sans jamais trouver l'écran qui permet de payer et de
+ * rouvrir son espace. On prévient donc la coquille de l'application, qui
+ * redirige une seule fois vers l'abonnement.
+ */
+const paywallListeners = new Set<() => void>();
+let paywallNotifiedAt = 0;
+
+export function onPaymentRequired(listener: () => void) {
+  paywallListeners.add(listener);
+  return () => paywallListeners.delete(listener);
+}
+
+function notifyPaymentRequired() {
+  // Une page déclenche plusieurs requêtes : une seule redirection suffit.
+  if (Date.now() - paywallNotifiedAt < 2000) return;
+  paywallNotifiedAt = Date.now();
+  paywallListeners.forEach((listener) => listener());
+}
+
+/**
  * Vérification avant déconnexion : un 401 isolé (instance serverless qui n'a pas
  * encore rechargé l'instantané, redémarrage à froid) ne doit pas éjecter
  * l'utilisateur. La session est confirmée par un appel à `/auth/me` ; on ne
@@ -88,6 +112,9 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
     if (res.status === 401) {
       const alive = await sessionAlive(path);
       if (!alive) listeners.forEach((l) => l(401));
+    }
+    if (res.status === 402 && (payload as { code?: string } | null)?.code === 'ABONNEMENT_REQUIS') {
+      notifyPaymentRequired();
     }
     const serverError = (payload as { error?: string } | null)?.error;
     if (!isJson) {
