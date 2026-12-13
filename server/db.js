@@ -1286,6 +1286,46 @@ export function backfillSchools() {
   repairSchoolLinks();
   // Puis : chaque compte enseignant retrouve sa fiche (classes, séances, notes).
   linkTeacherAccounts();
+  // Enfin : chaque élève retrouve le compte parent de sa famille.
+  linkParentAccounts();
+}
+
+/**
+ * Relie les élèves au compte parent qui porte l'e-mail de leur tuteur.
+ *
+ * Sans ce lien, une information destinée à une famille dépend du repli
+ * « l'école n'a qu'un seul compte parent » : dès la deuxième famille inscrite,
+ * plus rien ne part. Le rapprochement se limite à la même école et à la même
+ * adresse, et ne remplace jamais un lien existant.
+ */
+export function linkParentAccounts() {
+  try {
+    ensureColumn('students', 'guardian_user_id', 'TEXT');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_students_guardian ON students(guardian_user_id);');
+    const ts = new Date().toISOString();
+    const before = get(
+      "SELECT COUNT(*) AS n FROM students WHERE guardian_user_id IS NULL OR guardian_user_id = ''",
+    )?.n ?? 0;
+    db.exec(`
+      UPDATE students SET guardian_user_id = (
+        SELECT u.id FROM users u
+         WHERE u.role = 'parent'
+           AND lower(trim(u.email)) = lower(trim(students.guardian_email))
+           AND (u.tenant_id = COALESCE(students.school_id, students.tenant_id)
+                OR u.tenant_id IS NULL)
+         LIMIT 1
+      ), updated_at = '${ts}'
+      WHERE (guardian_user_id IS NULL OR guardian_user_id = '')
+        AND guardian_email IS NOT NULL AND trim(guardian_email) <> '';
+    `);
+    const after = get(
+      "SELECT COUNT(*) AS n FROM students WHERE guardian_user_id IS NULL OR guardian_user_id = ''",
+    )?.n ?? 0;
+    return before - after;
+  } catch (error) {
+    console.error('[db] rapprochement des comptes parents ignoré :', error?.message ?? error);
+    return 0;
+  }
 }
 
 /**

@@ -2192,6 +2192,7 @@ type IntegrationsPayload = {
     configured: boolean; provider: string | null; from: string; replyTo: string | null;
     counts: { total: number; sent: number; pending: number; failed: number };
     smtp: { host: string; port: number; user: string };
+    relayConfigured?: boolean; relayUrl?: string | null;
     lastSentAt: string | null;
     lastError: { message: string; at: string } | null;
   };
@@ -2212,6 +2213,80 @@ type IntegrationsPayload = {
   settings: { key: string; value: Record<string, unknown>; updatedAt: string }[];
 };
 
+
+const RELAY_SCRIPT = `// Relais e-mail School Net Academy — Google Apps Script
+// 1. script.google.com → Nouveau projet → collez ce code
+// 2. Remplacez le secret ci-dessous par une phrase longue et unique
+// 3. Déployer → Nouvelle version → Application web
+//    · Exécuter en tant que : moi
+//    · Qui a accès : tout le monde
+// 4. Copiez l'URL /exec dans « URL du relais » ci-dessus
+
+const SECRET = 'remplacez-par-un-secret-long';
+
+function doPost(e) {
+  try {
+    const body = JSON.parse(e.postData.contents);
+    if (SECRET && body.secret !== SECRET) {
+      return json({ ok: false, error: 'secret invalide' });
+    }
+    if (!body.to || !body.subject) {
+      return json({ ok: false, error: 'destinataire ou sujet manquant' });
+    }
+    const options = {
+      htmlBody: body.html || body.text || '',
+      body: body.text || '',
+      name: 'School Net Academy',
+    };
+    if (body.replyTo) options.replyTo = body.replyTo;
+    MailApp.sendEmail(body.to, body.subject, body.text || '', options);
+    return json({ ok: true, remaining: MailApp.getRemainingDailyQuota() });
+  } catch (err) {
+    return json({ ok: false, error: String(err) });
+  }
+}
+
+function doGet() {
+  return json({ ok: true, service: 'relais e-mail School Net Academy' });
+}
+
+function json(payload) {
+  return ContentService.createTextOutput(JSON.stringify(payload))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
+
+/** Mode d'emploi du relais maison, avec le script prêt à coller. */
+function AppsScriptRelay() {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(RELAY_SCRIPT);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <details className="card-pad" style={{ border: '1px solid var(--border)', borderRadius: 12 }}>
+      <summary className="strong" style={{ cursor: 'pointer' }}>
+        Voir le script du relais (Google Apps Script, gratuit)
+      </summary>
+      <p className="small muted" style={{ marginTop: 10 }}>
+        Le script utilise la boîte Google de l’établissement : 100 destinataires par jour en gratuit,
+        1 500 avec Google Workspace. Le quota se réinitialise chaque jour, sans carte bancaire et
+        sans domaine à acheter.
+      </p>
+      <pre style={{ maxHeight: 320, overflow: 'auto', fontSize: 12, padding: 12, borderRadius: 10, background: 'var(--surface-2)' }}>
+        {RELAY_SCRIPT}
+      </pre>
+      <Button size="sm" variant="secondary" icon={copied ? Check : Copy} onClick={copy}>
+        {copied ? 'Script copié' : 'Copier le script'}
+      </Button>
+    </details>
+  );
+}
+
 function IntegrationsTab() {
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
@@ -2224,6 +2299,7 @@ function IntegrationsTab() {
   const [mailForm, setMailForm] = useState({
     provider: 'resend', from: 'School Net Academy <no-reply@school-net-academy.com>',
     replyTo: 'businesscongo.inf@gmail.com', apiKey: '', smtpHost: '', smtpPort: '587', smtpUser: '', smtpPass: '',
+    relayUrl: '', relaySecret: '',
   });
   const [testTo, setTestTo] = useState('businesscongo.inf@gmail.com');
   const [initialised, setInitialised] = useState(false);
@@ -2240,6 +2316,7 @@ function IntegrationsTab() {
       smtpHost: String(mail.smtpHost || data.mail.smtp.host || ''),
       smtpPort: String(mail.smtpPort || data.mail.smtp.port || 587),
       smtpUser: String(mail.smtpUser || data.mail.smtp.user || ''),
+      relayUrl: String(mail.relayUrl || data.mail.relayUrl || ''),
     }));
     const ai = stored('ai') as Record<string, unknown>;
     setAiForm((current) => ({ ...current, model: String(ai.model || data.ai.model || current.model) }));
@@ -2263,10 +2340,16 @@ function IntegrationsTab() {
       smtpPort: Number(mailForm.smtpPort) || 587,
       smtpUser: mailForm.smtpUser || null,
       smtpPass: mailForm.smtpPass || undefined,
+      relayUrl: mailForm.relayUrl || null,
+      relaySecret: mailForm.relaySecret || undefined,
       });
     },
-    onSuccess: () => {
-      success('Configuration e-mail enregistrée.');
+    onSuccess: (result) => {
+      const queued = (result as { flushQueued?: boolean } | undefined)?.flushQueued;
+      success(
+        'Configuration e-mail enregistrée.',
+        queued ? 'Les messages en attente partent maintenant.' : undefined,
+      );
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
@@ -2413,7 +2496,11 @@ function IntegrationsTab() {
             <span className={`status-dot ${mail?.configured ? 'on' : 'off'}`} />
             <div className="grow">
               <div className="strong">E-mails</div>
-              <div className="tiny muted">{mail?.configured ? (mail.provider === 'resend' ? 'Resend' : 'SMTP') : 'Aucun expéditeur'}</div>
+              <div className="tiny muted">
+                {mail?.configured
+                  ? (mail.provider === 'relay' ? 'Relais maison (HTTPS)' : mail.provider === 'resend' ? 'Resend' : 'SMTP')
+                  : 'Aucun expéditeur'}
+              </div>
             </div>
             <Badge tone={mail?.configured ? 'success' : 'warning'}>{mail?.configured ? 'Actif' : 'À configurer'}</Badge>
           </div>
@@ -2511,7 +2598,8 @@ function IntegrationsTab() {
           <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <Field label="Fournisseur">
               <Select value={mailForm.provider} onChange={(event) => setMailForm({ ...mailForm, provider: event.target.value })}>
-                <option value="resend">Resend (clé API — recommandé)</option>
+                <option value="relay">Relais maison — gratuit, sans domaine (recommandé)</option>
+                <option value="resend">Resend (clé API)</option>
                 <option value="smtp">SMTP (Gmail, Brevo, Mailjet…)</option>
                 <option value="none">Désactivé</option>
               </Select>
@@ -2520,6 +2608,45 @@ function IntegrationsTab() {
               <Input value={mailForm.from} onChange={(event) => setMailForm({ ...mailForm, from: event.target.value })} placeholder="School Net Academy <no-reply@votre-domaine.com>" />
             </Field>
           </div>
+
+          {mailForm.provider === 'relay' ? (
+            <>
+              <div className="callout info">
+                <Info size={17} />
+                <div className="small">
+                  <strong>Le relais maison : vos e-mails partent gratuitement, à tout moment</strong>
+                  <p>
+                    Aucun compte chez un fournisseur, aucun domaine à vérifier. Une petite passerelle
+                    (Google Apps Script, 20 lignes) reliée à la boîte Gmail de l’établissement reçoit
+                    un appel HTTPS et envoie le message. Tout passe par le port 443 : l’envoi fonctionne
+                    même sur un hébergement gratuit qui bloque les ports SMTP — et c’est gratuit.
+                  </p>
+                  <p className="muted">
+                    Collez l’URL <code>/exec</code> du script ci-dessous, puis le même secret que dans
+                    le script. Cliquez ensuite sur <strong>Envoyer un test</strong>.
+                  </p>
+                </div>
+              </div>
+              <div className="grid" style={{ gridTemplateColumns: '2fr 1fr', gap: 14 }}>
+                <Field label="URL du relais (HTTPS)" hint="Google Apps Script → Déployer → Application web → URL se terminant par /exec.">
+                  <Input
+                    value={mailForm.relayUrl}
+                    onChange={(event) => setMailForm({ ...mailForm, relayUrl: event.target.value })}
+                    placeholder="https://script.google.com/macros/s/…/exec"
+                  />
+                </Field>
+                <Field label="Secret partagé" hint="La même valeur que dans le script (const SECRET).">
+                  <Input
+                    type="password"
+                    value={mailForm.relaySecret}
+                    onChange={(event) => setMailForm({ ...mailForm, relaySecret: event.target.value })}
+                    placeholder="••••••••"
+                  />
+                </Field>
+              </div>
+              <AppsScriptRelay />
+            </>
+          ) : null}
 
           {mailForm.provider === 'resend' ? (
             <Field label="Clé API Resend" hint="resend.com → API Keys (gratuit : 3 000 e-mails/mois).">
