@@ -30,6 +30,8 @@ let flushing = null;
 let lastSyncAt = null;
 let lastError = null;
 let lastPullAt = 0;
+/** Dernière copie d'historique conservée (une toutes les 30 minutes). */
+let lastHistoryAt = 0;
 
 /**
  * Identité de cette instance (processus). Elle sert de propriétaire du verrou
@@ -495,7 +497,12 @@ async function publishSnapshot() {
     await logEvent('snapshot', { bytes: raw.length, gz: payload.length, version });
     // Copie d'historique : si une publication devait un jour écraser de bonnes
     // données, la version précédente reste récupérable (voir docs/PERSISTANCE…).
-    void keepHistory(version, payload).catch(() => null);
+    // Une copie toutes les 30 minutes suffit : une copie à chaque écriture
+    // doublait le volume envoyé à Supabase sans rien apporter de plus.
+    if (Date.now() - lastHistoryAt > 30 * 60_000) {
+      lastHistoryAt = Date.now();
+      void keepHistory(version, payload).catch(() => null);
+    }
     return { saved: true, bytes: raw.length };
   } catch (error) {
     lastError = String(error.message);

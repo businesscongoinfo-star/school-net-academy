@@ -370,11 +370,24 @@ try {
   pruneMetrics(365);
 } catch { /* environnement sans minuteur */ }
 
+/**
+ * Cache court de la sonde de santé : elle interroge plusieurs tables et le DNS
+ * du domaine d'expédition à chaque appel. Dix secondes suffisent pour un
+ * diagnostic, et cela évite de payer ce travail à chaque surveillance.
+ */
+let healthCache = { at: 0, body: null };
+
 app.get('/api/health', async (req, res) => {
+  const cached = Date.now() - healthCache.at < 10_000 ? healthCache.body : null;
+  if (cached) {
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=10');
+    res.json({ ...cached, time: new Date().toISOString() });
+    return;
+  }
   const persistence = persistenceStatus();
   const mail = mailerStatus();
   const sender = await senderDiagnostics().catch(() => null);
-  res.json({
+  const body = {
     ok: true,
     service: 'school-net-academy',
     time: new Date().toISOString(),
@@ -456,7 +469,10 @@ app.get('/api/health', async (req, res) => {
       advice: explainMailError(mail.lastError?.message ?? '') || senderAdvice(sender),
     },
     boot: bootInfo(),
-  });
+  };
+  healthCache = { at: Date.now(), body };
+  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=10');
+  res.json({ ...body, time: new Date().toISOString() });
 });
 
 /** État des intégrations (Supabase, e-mail, persistance) — réservé à l'équipe. */

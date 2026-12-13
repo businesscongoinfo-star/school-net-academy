@@ -185,12 +185,25 @@ CREATE TABLE IF NOT EXISTS app_settings (
 );
 `;
 
+/**
+ * Écritures de **supervision** : elles ne rendent pas la base « à sauvegarder ».
+ *
+ * La publication d'un instantané coûte cher (copie complète de la base, compression,
+ * envoi vers Supabase). Les relevés de performance sont consolidés toutes les
+ * minutes ; sans cette exception, chaque minute d'activité déclenchait une
+ * sauvegarde complète pour quelques compteurs internes. Ces relevés restent
+ * locaux à l'instance : c'est un diagnostic, pas une donnée d'établissement.
+ */
+function isTelemetryWrite(sql) {
+  return /^\s*(INSERT|REPLACE|UPDATE|DELETE)\b/i.test(sql) && /\bplatform_metrics\b/i.test(sql);
+}
+
 /** Façade conservant l'API d'origine (`db.prepare`, `db.exec`) sur un handle paresseux. */
 export const db = {
   prepare: (sql) => openDatabase().prepare(sql),
   exec: (sql) => {
     const result = openDatabase().exec(sql);
-    if (!/^\s*(PRAGMA|BEGIN|COMMIT|ROLLBACK|SELECT)/i.test(sql)) markDirty();
+    if (!/^\s*(PRAGMA|BEGIN|COMMIT|ROLLBACK|SELECT)/i.test(sql) && !isTelemetryWrite(sql)) markDirty();
     return result;
   },
 };
@@ -199,7 +212,7 @@ export const all = (sql, ...params) => openDatabase().prepare(sql).all(...params
 export const get = (sql, ...params) => openDatabase().prepare(sql).get(...params) ?? null;
 export const run = (sql, ...params) => {
   const result = openDatabase().prepare(sql).run(...params);
-  markDirty();
+  if (!isTelemetryWrite(sql)) markDirty();
   return result;
 };
 
