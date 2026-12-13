@@ -548,6 +548,10 @@ app.get('/api/health', async (req, res) => {
           lastSelfTestEvent: stored.lastSelfTestEvent
             ? { at: stored.lastSelfTestEvent.at, type: stored.lastSelfTestEvent.type, paid: Boolean(stored.lastSelfTestEvent.paid) }
             : null,
+          // Un webhook refusé explique un paiement qui n'a pas soldé la facture.
+          lastWebhookError: stored.lastWebhookError
+            ? { at: stored.lastWebhookError.at, reason: stored.lastWebhookError.reason }
+            : null,
         };
       } catch (error) {
         return { error: String(error?.message ?? error).slice(0, 160) };

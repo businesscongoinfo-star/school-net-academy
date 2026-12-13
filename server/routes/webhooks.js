@@ -41,6 +41,16 @@ router.post(
     const rawBody = req.body instanceof Buffer ? req.body.toString('utf8') : JSON.stringify(req.body ?? {});
     const signature = verifyMonerailsSignature(rawBody, req.headers['monerail-signature']);
     if (!signature.ok) {
+      /*
+       * Un webhook refusé est la première cause d'un paiement « invisible » :
+       * secret différent de celui de Monerails, ou URL déclarée ailleurs. On
+       * garde la trace (sans le corps, qui peut contenir des données client)
+       * pour l'afficher dans la console et dans /api/health.
+       */
+      setSetting('payments', {
+        ...(getSetting('payments', {}) || {}),
+        lastWebhookError: { at: new Date().toISOString(), reason: String(signature.reason ?? 'signature invalide') },
+      });
       recordAudit({ req, action: 'paiement.webhook_refuse', entity: 'payment_intent', after: { fournisseur: 'monerails', motif: signature.reason } });
       return res.status(401).json({ error: 'signature_invalide', detail: signature.reason });
     }
