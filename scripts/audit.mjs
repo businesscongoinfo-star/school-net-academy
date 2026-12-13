@@ -3369,6 +3369,21 @@ async function main() {
     return '365 jours, table platform_metrics uniquement';
   });
 
+  await check('Super administration', 'Relais e-mail : une adresse e-mail dans « URL » est refusée', async () => {
+    // Cas réel : le directeur colle son adresse Gmail dans le champ URL ; sans
+    // contrôle, chaque envoi échouait sur « Failed to parse URL from …@gmail.com ».
+    const before = await superClient.ok('GET', '/api/platform/integrations');
+    const attempt = await superClient.request('PUT', '/api/platform/integration/mail', {
+      provider: 'relay', relayUrl: 'direction.ecole@gmail.com',
+    });
+    expect(attempt.status === 400, `statut ${attempt.status} au lieu de 400`);
+    const message = attempt.raw;
+    expect(/URL du relais/i.test(message) && /\/exec/.test(message), 'message sans consigne sur le lien /exec');
+    const after = await superClient.ok('GET', '/api/platform/integrations');
+    expect(after.mail?.provider === before.mail?.provider, 'configuration modifiée malgré le refus');
+    return 'refus 400 + consigne « collez le lien …/exec »';
+  });
+
   await check('Super administration', 'Brevo : fournisseur accepté et sans clé refusé clairement', async () => {
     // Voie de secours quand le relais Apps Script ne peut pas être publié pour
     // « Tout le monde » : l'API doit accepter le fournisseur, et refuser l'envoi

@@ -2387,6 +2387,31 @@ function IntegrationsTab() {
     };
   };
 
+  /*
+   * Contrôle avant envoi : une adresse e-mail collée dans le champ « URL du
+   * relais » doit être arrêtée ici, sinon chaque envoi échoue avec un message
+   * technique (« Failed to parse URL from …@gmail.com »).
+   */
+  const mailFormProblem = (): string | null => {
+    if (mailForm.provider === 'relay') {
+      if (!mailForm.relayUrl.trim()) return "Collez l'URL du relais (https://script.google.com/macros/s/…/exec).";
+      if (!/^https?:\/\//i.test(mailForm.relayUrl.trim())) {
+        return "« URL du relais » doit être le lien du déploiement (https://…/exec), "
+          + "pas une adresse e-mail : celle-ci se met dans « Adresse d'expédition ».";
+      }
+    }
+    if (mailForm.provider === 'brevo' && !mailForm.brevoApiKey.trim()) {
+      return 'Collez la clé API Brevo (xkeysib-…).';
+    }
+    return null;
+  };
+  /** Lance une action après contrôle du formulaire (et affiche le problème sinon). */
+  const guardedMail = (action: () => void) => () => {
+    const problem = mailFormProblem();
+    if (problem) { toastError(problem); return; }
+    action();
+  };
+
   const saveMail = useMutation({
     mutationFn: () => put('/platform/integration/mail', mailPayload()),
     onSuccess: (result) => {
@@ -2818,15 +2843,15 @@ function IntegrationsTab() {
           </Field>
 
           <div className="row gap-10 wrap">
-            <Button variant="primary" icon={MailCheck} loading={saveMail.isPending} onClick={() => saveMail.mutate()}>
+            <Button variant="primary" icon={MailCheck} loading={saveMail.isPending} onClick={guardedMail(() => saveMail.mutate())}>
               Enregistrer la configuration
             </Button>
-            <Button variant="secondary" icon={ShieldCheck} loading={verifyMail.isPending} onClick={() => verifyMail.mutate()}>
+            <Button variant="secondary" icon={ShieldCheck} loading={verifyMail.isPending} onClick={guardedMail(() => verifyMail.mutate())}>
               Vérifier la connexion
             </Button>
             <div className="row gap-8" style={{ alignItems: 'center' }}>
               <Input value={testTo} onChange={(event) => setTestTo(event.target.value)} placeholder="votre@adresse.com" style={{ minWidth: 260 }} />
-              <Button variant="secondary" icon={Send} loading={testMail.isPending} onClick={() => testMail.mutate()}>
+              <Button variant="secondary" icon={Send} loading={testMail.isPending} onClick={guardedMail(() => testMail.mutate())}>
                 Envoyer un test
               </Button>
             </div>

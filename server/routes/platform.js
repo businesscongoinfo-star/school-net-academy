@@ -1045,6 +1045,34 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
     brevoApiKey: z.string().max(200).nullable().optional(),
   }), req.body);
 
+  /*
+   * Erreur fréquente : coller son adresse e-mail dans le champ « URL du relais ».
+   * Sans ce contrôle, chaque envoi échouait sur « Failed to parse URL from
+   * …@gmail.com » — incompréhensible pour un directeur d'école.
+   */
+  if (data.provider === 'relay' && String(data.relayUrl ?? '').trim()) {
+    const raw = String(data.relayUrl).trim();
+    // `http://` reste accepté pour une passerelle interne (réseau de l'école) ;
+    // ce qui est refusé, c'est une adresse e-mail ou un lien incomplet.
+    let valid = false;
+    try {
+      const parsed = new URL(raw);
+      valid = /^https?:$/.test(parsed.protocol) && Boolean(parsed.hostname)
+        && !/@/.test(parsed.username + parsed.password);
+    } catch { valid = false; }
+    if (!valid) {
+      return res.status(400).json({
+        error: /@/.test(raw)
+          ? "« URL du relais » contient une adresse e-mail. Collez le lien du déploiement Apps Script "
+            + '(il commence par https://script.google.com/ et se termine par /exec) ; votre adresse '
+            + "d'expédition se met dans le champ « Adresse d'expédition »."
+          : "URL du relais invalide : elle doit être complète et commencer par https:// "
+            + '(par exemple https://script.google.com/macros/s/…/exec).',
+        field: 'relayUrl',
+      });
+    }
+  }
+
   const current = getSetting('mail', {}) || {};
   const next = {
     ...current,
