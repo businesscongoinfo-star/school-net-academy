@@ -13,10 +13,10 @@ import { formatDate, formatNumber } from '../lib/format';
 import type { BillingResponse, Plan } from '../lib/types';
 
 const METHODS = [
-  { id: 'mobile_money', label: 'Mobile Money', hint: 'MTN, Airtel, Orange, Moov, Wave', icon: Smartphone },
-  { id: 'carte', label: 'Carte bancaire', hint: 'Visa, Mastercard — 3D Secure', icon: CreditCard },
-  { id: 'virement', label: 'Virement bancaire', hint: 'Coordonnées envoyées par e-mail', icon: Landmark },
-  { id: 'especes', label: 'Espèces / agence', hint: 'Paiement au guichet partenaire', icon: Banknote },
+  { id: 'mobile_money', label: 'Mobile Money', hint: 'Paiement en ligne immédiat', icon: Smartphone },
+  { id: 'carte', label: 'Carte bancaire', hint: 'Paiement en ligne immédiat', icon: CreditCard },
+  { id: 'virement', label: 'Virement bancaire', hint: 'Activation après réception', icon: Landmark },
+  { id: 'especes', label: 'Espèces / agence', hint: 'Activation après validation', icon: Banknote },
 ] as const;
 
 const STATUS_LABEL: Record<string, string> = {
@@ -40,7 +40,6 @@ export function Billing() {
   const [planId, setPlanId] = useState('pro');
   const [method, setMethod] = useState<(typeof METHODS)[number]['id']>('mobile_money');
   const [phone, setPhone] = useState(user?.phone ?? '');
-  const [card, setCard] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -65,27 +64,43 @@ export function Billing() {
     plan.localCurrency ?? currency,
   );
 
+  const online = method === 'mobile_money' || method === 'carte';
+
   async function pay() {
     setError(null);
-    if (method === 'mobile_money' && phone.trim().length < 6) {
-      setError('Indiquez le numéro Mobile Money à débiter.');
-      return;
-    }
-    if (method === 'carte' && card.replace(/\s/g, '').length < 12) {
-      setError("Numéro de carte incomplet (12 à 19 chiffres). L'encaissement par carte est simulé tant qu'aucun prestataire n'est configuré.");
+    if (online) {
+      setPending(true);
+      try {
+        // Paiement réel : on ouvre la page sécurisée Monerails (Mobile Money dans
+        // tous les pays couverts + carte bancaire). L'abonnement s'active seul
+        // dès la confirmation du prestataire, via le webhook signé.
+        const result = await post<{ url: string; reference: string }>(
+          '/platform/billing/checkout',
+          { plan: planId, phone: phone.trim() || null },
+        );
+        window.location.assign(result.url);
+        return;
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : 'Ouverture du paiement en ligne impossible.');
+      } finally {
+        setPending(false);
+      }
       return;
     }
     setPending(true);
     try {
-      const result = await post<{ subscription: { reference: string; amount: number; currency: string } }>(
+      // Règlement hors ligne : la demande part chez l'équipe (ticket), qui
+      // vérifie l'encaissement puis active l'abonnement. Aucune activation
+      // automatique sur simple déclaration.
+      const result = await post<{ pending: boolean; reference: string }>(
         '/platform/billing/pay',
         { plan: planId, method, phone: phone.trim() || null },
       );
-      setDone(result.subscription.reference);
+      setDone(result.reference);
       await refresh();
       await queryClient.invalidateQueries({ queryKey: ['billing'] });
-      queryClient.invalidateQueries({ queryKey: ['notifications'] });
-      toastSuccess(`Paiement confirmé — référence ${result.subscription.reference}.`);
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      toastSuccess(`Demande envoyée — ticket ${result.reference}. Activation dès vérification.`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Paiement impossible pour le moment.');
     } finally {
@@ -126,8 +141,8 @@ export function Billing() {
         <div className="callout success">
           <CheckCircle2 size={17} />
           <div>
-            <strong>Paiement enregistré — {done}</strong>
-            <p className="small">Votre établissement est actif pour 30 jours (12 mois pour l'offre Université). Une notification et un reçu sont disponibles ci-dessous.</p>
+            <strong>Demande envoyée — ticket {done}</strong>
+            <p className="small">Notre équipe vérifie le règlement et active votre abonnement (30 jours, 12 mois pour l'offre Université). Vous recevrez une notification dès l'activation.</p>
           </div>
         </div>
       )}
@@ -189,14 +204,22 @@ export function Billing() {
             ))}
           </div>
 
-          {method === 'mobile_money' && (
-            <Field label="Numéro Mobile Money" hint="Le montant sera prélevé dans votre devise locale.">
-              <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
-            </Field>
+          {online && (
+            <div className="callout">
+              <ShieldCheck size={16} />
+              <div>
+                <strong>Paiement sécurisé Monerails</strong>
+                <p className="small">
+                  Vous êtes redirigé vers la page de paiement : choisissez votre réseau
+                  (MTN MoMo, Airtel Money, Orange Money, Moov, Wave…) ou réglez par carte
+                  bancaire. L'abonnement s'active automatiquement dès la confirmation.
+                </p>
+              </div>
+            </div>
           )}
-          {method === 'carte' && (
-            <Field label="Numéro de carte" hint="Démonstration : aucun débit réel n'est effectué.">
-              <Input inputMode="numeric" value={card} onChange={(event) => setCard(event.target.value)} placeholder="4242 4242 4242 4242" />
+          {method === 'mobile_money' && (
+            <Field label="Numéro Mobile Money (facultatif)" hint="Pré-rempli sur la page de paiement ; vous pourrez le corriger.">
+              <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
             </Field>
           )}
           {method === 'virement' && (
@@ -204,7 +227,7 @@ export function Billing() {
               <Landmark size={16} />
               <div>
                 <strong>Coordonnées bancaires</strong>
-                <p className="small">Banque : UBA Congo · IBAN : CG39 3000 1000 2000 3000 4000 555<br />Référence à rappeler : {data?.tenant?.name ?? 'votre établissement'}. Le compte est activé dès réception.</p>
+                <p className="small">Banque : UBA Congo · IBAN : CG39 3000 1000 2000 3000 4000 555<br />Référence à rappeler : {data?.tenant?.name ?? 'votre établissement'}. Déclarez le virement ci-dessous : l'accès est ouvert dès réception par notre équipe.</p>
               </div>
             </div>
           )}
@@ -213,7 +236,7 @@ export function Billing() {
               <Banknote size={16} />
               <div>
                 <strong>Paiement au guichet</strong>
-                <p className="small">Présentez la référence de votre établissement dans l'agence partenaire ; l'accès est ouvert dès validation par le financier.</p>
+                <p className="small">Présentez la référence de votre établissement dans l'agence partenaire, puis déclarez le règlement ci-dessous ; l'accès est ouvert dès validation.</p>
               </div>
             </div>
           )}
@@ -221,10 +244,10 @@ export function Billing() {
           {error && <p className="error-text" style={{ marginTop: 10 }}>{error}</p>}
 
           <div className="row gap-10" style={{ marginTop: 16, alignItems: 'center' }}>
-            <Button variant="primary" icon={ShieldCheck} loading={pending} onClick={pay} disabled={!selected}>
-              Payer {selected ? priceOf(selected) : ''}
+            <Button variant="primary" icon={online ? CreditCard : ShieldCheck} loading={pending} onClick={pay} disabled={!selected}>
+              {online ? `Payer ${selected ? priceOf(selected) : ''} en ligne` : 'Déclarer le paiement'}
             </Button>
-            <span className="tiny muted"><LockKeyhole size={12} /> transaction chiffrée</span>
+            <span className="tiny muted"><LockKeyhole size={12} /> {online ? 'Monerails · 3D Secure' : 'activation par notre équipe'}</span>
           </div>
         </Card>
 
