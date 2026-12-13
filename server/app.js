@@ -550,7 +550,10 @@ app.get('/api/health', async (req, res) => {
             : null,
           // Un webhook refusé explique un paiement qui n'a pas soldé la facture.
           lastWebhookError: stored.lastWebhookError
-            ? { at: stored.lastWebhookError.at, reason: stored.lastWebhookError.reason }
+            ? {
+              at: stored.lastWebhookError.at, reason: stored.lastWebhookError.reason,
+              t: stored.lastWebhookError.t ?? null, length: stored.lastWebhookError.length ?? null,
+            }
             : null,
         };
       } catch (error) {

@@ -1425,6 +1425,7 @@ router.get('/integration/payments', requirePlatform('owner', 'manager'), asyncHa
     webhookConfigured: Boolean(config.webhookSecret),
     webhookUrl: `${(process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '')}/api/webhooks/monerails`,
     baseUrl: config.baseUrl,
+    country: config.country,
     source: stored.apiKey ? 'interface' : (process.env.MONERAILS_API_KEY ? 'environnement' : null),
     lastCheck: stored.lastCheck ?? null,
     lastSelfTest: stored.lastSelfTest ?? null,
@@ -1438,6 +1439,7 @@ router.put('/integration/payments', requirePlatform('owner', 'manager'), asyncHa
     apiKey: z.string().max(200).nullable().optional(),
     webhookSecret: z.string().max(200).nullable().optional(),
     baseUrl: z.string().max(200).nullable().optional(),
+    country: z.string().length(2).nullable().optional(),
   }), req.body);
   const current = getSetting('payments', {}) || {};
   const next = { ...current };
@@ -1449,6 +1451,7 @@ router.put('/integration/payments', requirePlatform('owner', 'manager'), asyncHa
     next.webhookSecret = String(data.webhookSecret ?? '').trim();
   }
   if (data.baseUrl !== undefined) next.baseUrl = String(data.baseUrl ?? '').trim() || undefined;
+  if (data.country !== undefined && data.country) next.country = String(data.country).toUpperCase();
   setSetting('payments', next);
   await logEvent('payments_settings_updated', { provider: 'monerails', configured: Boolean(next.apiKey) });
   const config = monerailsConfig();

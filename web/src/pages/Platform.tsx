@@ -2491,14 +2491,14 @@ function PaymentsIntegrationCard() {
     queryKey: ['platform', 'payments-integration'],
     queryFn: () => get<{
       configured: boolean; mode: string | null; keyHint: string | null;
-      webhookConfigured: boolean; webhookUrl: string; baseUrl: string; source: string | null;
+      webhookConfigured: boolean; webhookUrl: string; baseUrl: string; country: string; source: string | null;
       lastCheck: { ok: boolean; at: string; error: string | null } | null;
       lastSelfTest: { at: string; reference: string; url: string | null; mode: string } | null;
       lastSelfTestEvent: { at: string; type: string; reference: string; paid: boolean; amount: number | null } | null;
       lastWebhookError: { at: string; reason: string } | null;
     }>('/platform/integration/payments'),
   });
-  const [form, setForm] = useState({ apiKey: '', webhookSecret: '' });
+  const [form, setForm] = useState({ apiKey: '', webhookSecret: '', country: 'CG' });
   const [copied, setCopied] = useState(false);
   /*
    * Onglet ouvert dès le clic : après une réponse réseau, les navigateurs
@@ -2511,12 +2511,13 @@ function PaymentsIntegrationCard() {
     mutationFn: () => put<{ ok: boolean; configured: boolean; mode: string | null }>('/platform/integration/payments', {
       apiKey: form.apiKey || undefined,
       webhookSecret: form.webhookSecret || undefined,
+      country: form.country || undefined,
     }),
     onSuccess: (result) => {
       success(result.configured
         ? `Monerails enregistré (${result.mode === 'live' ? 'clés réelles' : 'mode test'}).`
         : 'Clé enregistrée, mais l’intégration reste incomplète.');
-      setForm({ apiKey: '', webhookSecret: '' });
+      setForm({ apiKey: '', webhookSecret: '', country: form.country });
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
@@ -2531,6 +2532,13 @@ function PaymentsIntegrationCard() {
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test impossible.'),
   });
+
+  // Le pays conditionne les opérateurs affichés sur la page de paiement.
+  const [countryInit, setCountryInit] = useState(false);
+  if (data?.country && !countryInit) {
+    setForm((current) => ({ ...current, country: data.country }));
+    setCountryInit(true);
+  }
 
   const selfTest = useMutation({
     mutationFn: () => post<{ ok: boolean; url?: string | null; reference?: string; error?: string }>('/platform/integration/payments/self-test', {}),
@@ -2583,6 +2591,17 @@ function PaymentsIntegrationCard() {
               value={form.apiKey}
               onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
               placeholder="mr_live_…"
+            />
+          </Field>
+          <Field
+            label="Pays des paiements"
+            hint="Code ISO à 2 lettres : CG (Congo), CM, GA, CD, SN, CI… La page n’affiche que les opérateurs de ce pays."
+          >
+            <Input
+              value={form.country}
+              maxLength={2}
+              onChange={(event) => setForm({ ...form, country: event.target.value.toUpperCase() })}
+              placeholder="CG"
             />
           </Field>
           <Field
