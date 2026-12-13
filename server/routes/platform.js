@@ -1082,7 +1082,11 @@ router.post('/integration/mail/verify', requirePlatform('owner', 'manager'), asy
   const result = await verifyMailTransport();
   const sender = await senderDiagnostics().catch(() => null);
   await logEvent('mail_connection_checked', { provider: result.provider, ok: result.ok });
-  res.json({ ...result, sender, advice: result.ok ? '' : (result.error ?? '') });
+  res.json({
+    ...result,
+    sender,
+    advice: result.ok ? '' : (explainMailError(result.error ?? '') || result.error || ''),
+  });
 }));
 
 router.post('/integration/mail/test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {

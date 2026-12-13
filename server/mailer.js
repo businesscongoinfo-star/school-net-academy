@@ -426,6 +426,14 @@ export function senderAdvice(sender) {
 /** Traduit une erreur d'envoi en conseil actionnable (console d'administration). */
 export function explainMailError(message = '') {
   const text = String(message);
+  if (/relais|relay/i.test(text)) {
+    if (/page de connexion|accounts\.google|page HTML/i.test(text)) {
+      return "Le relais e-mail n'est pas accessible publiquement : Apps Script → Déployer → Gérer les déploiements → ✏️ → « Qui a accès : Tout le monde » → redéployer, puis coller l'URL /exec.";
+    }
+    if (/secret/i.test(text)) return "Le secret partagé ne correspond pas : recopiez exactement la constante SECRET du script dans la configuration.";
+    if (/fetch failed|timed out|timeout|ENOTFOUND/i.test(text)) return "Le relais est injoignable : vérifiez l'URL (elle doit finir par /exec) et que le déploiement est actif.";
+    if (/quota|limit/i.test(text)) return 'Quota Google atteint pour aujourd’hui : le relais repart demain (100 destinataires/jour en gratuit).';
+  }
   if (/domain is not verified|not verified|verify a domain/i.test(text)) {
     return "Le domaine de l'adresse d'expédition n'est pas vérifié chez Resend : ajoutez-le dans resend.com/domains et publiez les enregistrements DNS, ou utilisez une adresse déjà vérifiée.";
   }
@@ -497,10 +505,32 @@ async function sendWithRelay(config, message) {
     signal: AbortSignal.timeout(20_000),
   });
   const raw = (await res.text()).slice(0, 500);
-  if (!res.ok) throw new Error(`Relais ${res.status}: ${raw}`);
+  const html = /^\s*</.test(raw);
+  if (!res.ok) {
+    if (html) {
+      throw new Error(
+        `Le relais renvoie une page HTML au lieu d'une réponse JSON (statut ${res.status}) : `
+        + "vérifiez l'URL du déploiement (elle doit finir par /exec) et « Qui a accès : Tout le monde ».",
+      );
+    }
+    throw new Error(`Relais ${res.status}: ${raw}`);
+  }
+  /*
+   * Google renvoie la page de connexion (HTML) quand l'application web n'est pas
+   * publiée pour « Tout le monde ». Sans ce contrôle, on lisait un 200 muet et
+   * l'e-mail était marqué « envoyé » alors que rien n'était parti.
+   */
+  if (html || /accounts\.google\.com/i.test(res.url ?? '')) {
+    throw new Error(
+      "Le relais répond par une page de connexion Google : dans Apps Script, ouvrez "
+      + '« Déployer » → « Gérer les déploiements » → ✏️, choisissez « Qui a accès : Tout le monde », '
+      + 'puis redéployez.',
+    );
+  }
   let payload = null;
-  try { payload = JSON.parse(raw); } catch { /* réponse non JSON acceptée */ }
-  if (payload && payload.ok === false) throw new Error(`Relais : ${payload.error || 'envoi refusé'}`);
+  try { payload = JSON.parse(raw); } catch { /* réponse non JSON */ }
+  if (!payload) throw new Error(`Réponse inattendue du relais : ${raw.slice(0, 160)}`);
+  if (payload.ok === false) throw new Error(`Relais : ${payload.error || 'envoi refusé'}`);
   return payload?.id ?? 'relay';
 }
 
