@@ -17,6 +17,8 @@ import {
 import {
   providersPublic, providerPublic, requestPayment, storeIntent, intentById, intentReference,
 } from '../momo.js';
+import { walletOf, requestWithdrawal, publicWithdrawal } from '../wallet.js';
+import { withdrawalPolicy, collectionTarget } from '../paymentNetwork.js';
 
 /**
  * Module 2 — paiements avancés.
@@ -40,7 +42,49 @@ function requireAdmin(req) {
 
 router.get('/settings', asyncHandler(async (req, res) => {
   const schoolId = schoolOf(req);
-  res.json({ settings: settingsOf(schoolId), providers: providersPublic() });
+  res.json({
+    settings: settingsOf(schoolId),
+    providers: providersPublic(),
+    wallet: walletOf(schoolId),
+    admissionFee: admissionFeeOf(schoolId),
+  });
+}));
+
+/** Frais d'inscription en ligne de l'établissement (montant + libellé). */
+function admissionFeeOf(schoolId) {
+  const tenant = get('SELECT test_fee, test_fee_note, test_fee_required, currency FROM tenants WHERE id = ?', schoolId);
+  return {
+    amountMinor: Number(tenant?.test_fee ?? 0) || 0,
+    note: tenant?.test_fee_note ?? null,
+    required: Number(tenant?.test_fee_required ?? 0) === 1,
+    currency: String(tenant?.currency ?? 'XAF').toUpperCase(),
+  };
+}
+
+/**
+ * Les frais d'inscription relèvent de l'école : elle fixe le montant, le
+ * libellé et s'ils sont obligatoires. C'est ce montant que la famille paie en
+ * ligne depuis son dossier d'inscription.
+ */
+router.put('/admission-fee', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const data = parseBody(z.object({
+    amountMinor: z.coerce.number().int().min(0).max(100_000_000),
+    note: z.string().max(240).nullable().optional(),
+    required: z.boolean().optional(),
+  }), req.body);
+  const schoolId = schoolOf(req);
+  const before = admissionFeeOf(schoolId);
+  run(
+    'UPDATE tenants SET test_fee = ?, test_fee_note = ?, test_fee_required = ?, updated_at = ? WHERE id = ?',
+    data.amountMinor, data.note ?? null, data.required ? 1 : 0, now(), schoolId,
+  );
+  const after = admissionFeeOf(schoolId);
+  recordAudit({
+    req, action: 'finance.frais_inscription', entity: 'tenant', entityId: schoolId,
+    before, after,
+  });
+  res.json({ admissionFee: after });
 }));
 
 router.put('/settings', asyncHandler(async (req, res) => {
@@ -51,6 +95,9 @@ router.put('/settings', asyncHandler(async (req, res) => {
     blockReportsOnDebt: z.boolean().optional(),
     debtThresholdMinor: z.coerce.number().int().min(0).max(1_000_000_000).optional(),
     installmentDefault: z.coerce.number().int().min(1).max(24).optional(),
+    // Encaissement en ligne : la direction l'active quand elle est prête.
+    onlineCollection: z.boolean().optional(),
+    onlineNote: z.string().max(240).nullable().optional(),
   }), req.body);
   const schoolId = schoolOf(req);
   const before = settingsOf(schoolId);
@@ -60,6 +107,54 @@ router.put('/settings', asyncHandler(async (req, res) => {
     before, after,
   });
   res.json({ settings: after });
+}));
+
+/* ==================== ENCAISSEMENT EN LIGNE & RETRAITS =================== */
+
+/**
+ * Portefeuille de l'école : encaissements en ligne encaissés, retraits
+ * demandés, solde disponible. Affiché dans le tableau de bord.
+ */
+router.get('/wallet', asyncHandler(async (req, res) => {
+  const schoolId = schoolOf(req);
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', schoolId);
+  res.json({
+    wallet: walletOf(schoolId),
+    policy: withdrawalPolicy(),
+    target: collectionTarget(tenant),
+    onlineCollection: settingsOf(schoolId).onlineCollection,
+  });
+}));
+
+/** Demande de retrait du solde en ligne (réservée à la direction). */
+router.post('/withdrawals', asyncHandler(async (req, res) => {
+  requireAdmin(req);
+  const data = parseBody(z.object({
+    amountMinor: z.coerce.number().int().min(1).max(1_000_000_000),
+    method: z.enum(['mobile_money', 'bank']).default('mobile_money'),
+    destination: z.string().trim().min(6, 'Numéro ou compte à créditer requis.').max(120),
+    note: z.string().max(240).nullable().optional(),
+  }), req.body);
+  const schoolId = schoolOf(req);
+  const withdrawal = requestWithdrawal({
+    schoolId,
+    amountMinor: data.amountMinor,
+    method: data.method,
+    destination: data.destination,
+    note: data.note ?? null,
+    userId: req.user.id,
+  });
+  recordAudit({
+    req, action: 'finance.demande_retrait', entity: 'withdrawal', entityId: withdrawal.id,
+    after: { reference: withdrawal.reference, montant: withdrawal.amountMinor, frais: withdrawal.feeMinor },
+  });
+  res.status(201).json({ withdrawal, wallet: walletOf(schoolId) });
+}));
+
+router.get('/withdrawals', asyncHandler(async (req, res) => {
+  const schoolId = schoolOf(req);
+  const rows = all('SELECT * FROM withdrawals WHERE school_id = ? ORDER BY created_at DESC LIMIT 100', schoolId);
+  res.json({ items: rows.map(publicWithdrawal), policy: withdrawalPolicy() });
 }));
 
 /* ============================ PLANS DE FRAIS ============================ */

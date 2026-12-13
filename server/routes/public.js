@@ -14,6 +14,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
+import { collectionTarget } from '../paymentNetwork.js';
 import { parseBody, asyncHandler, badRequest, notFound, conflict, makeReference } from '../helpers.js';
 import { accessState } from '../platform.js';
 import { notifyStaff } from '../notify.js';
@@ -426,6 +427,22 @@ function dossierByToken(token) {
   return admission;
 }
 
+/**
+ * Le dossier peut-il être réglé en ligne ? Dépend de trois choses : l'école a
+ * activé l'encaissement en ligne, son pays est ouvert côté plateforme, et un
+ * agrégateur est prêt pour ce pays.
+ */
+function onlinePaymentOf(admission) {
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', admission.school_id);
+  const settings = get('SELECT online_collection FROM finance_settings WHERE school_id = ?', admission.school_id);
+  const enabled = Number(settings?.online_collection ?? 0) === 1 && Boolean(tenant);
+  if (!enabled) return { available: false, reason: "L'établissement n'a pas activé le paiement en ligne." };
+  const target = collectionTarget(tenant);
+  return target.ok
+    ? { available: true, provider: target.provider.label, currency: String(tenant.currency ?? 'XAF').toUpperCase() }
+    : { available: false, reason: target.reason };
+}
+
 function dossierPublic(admission) {
   const documents = all(
     'SELECT id, kind, label, file_name AS fileName, mime, size, created_at AS createdAt FROM admission_documents WHERE admission_id = ? ORDER BY created_at',
@@ -454,6 +471,8 @@ function dossierPublic(admission) {
     },
     testFee: Number(admission.test_fee ?? 0),
     testFeeStatus: admission.test_fee_status ?? 'non_requis',
+    // Paiement en ligne proposé seulement si l'école l'a activé et que le pays est ouvert.
+    onlinePayment: onlinePaymentOf(admission),
     testFeeMethod: admission.test_fee_method ?? null,
     testDate: admission.test_date ?? null,
     testTime: admission.test_time ?? null,
@@ -507,6 +526,21 @@ router.post('/admissions/:token/documents', asyncHandler(async (req, res) => {
   res.status(201).json({ ok: true, dossier: dossierPublic(dossierByToken(req.params.token)) });
 }));
 
+/**
+ * Confirmation d'un règlement en ligne depuis le dossier famille.
+ * Le serveur interroge Monerails : la page ne peut pas s'auto-déclarer payée.
+ */
+router.post('/admissions/:token/confirm', asyncHandler(async (req, res) => {
+  const admission = dossierByToken(req.params.token);
+  const pending = all(
+    `SELECT reference FROM admission_payments WHERE admission_id = ? AND provider = 'monerails'
+       AND status = 'en_attente' ORDER BY created_at DESC LIMIT 1`, admission.id,
+  )[0];
+  const { reconcileSchoolCollection } = await import('../collections.js');
+  const outcome = pending ? await reconcileSchoolCollection(pending.reference) : { ok: false, state: 'inconnu' };
+  res.json({ ok: outcome.ok, check: outcome.state, dossier: dossierPublic(dossierByToken(req.params.token)) });
+}));
+
 /* ---------------------------- Frais de test ------------------------------ */
 
 /**
@@ -521,16 +555,53 @@ router.post('/admissions/:token/documents', asyncHandler(async (req, res) => {
 router.post('/admissions/:token/pay', asyncHandler(async (req, res) => {
   const admission = dossierByToken(req.params.token);
   const data = parseBody(z.object({
-    method: z.enum(['momo', 'sur_place']).default('momo'),
+    // `en_ligne` : page Monerails (Mobile Money ou carte), confirmée par webhook.
+    method: z.enum(['momo', 'sur_place', 'en_ligne']).default('momo'),
     provider: z.enum(['mtn', 'airtel', 'orange']).nullable().optional(),
     phone: z.string().trim().max(40).nullable().optional(),
   }), req.body);
 
   const amount = Number(admission.test_fee ?? 0);
-  if (!amount) throw badRequest('Cet établissement ne demande pas de frais de test.');
-  if (admission.test_fee_status === 'paye') throw conflict('Les frais de test sont déjà réglés.');
+  if (!amount) throw badRequest('Cet établissement ne demande pas de frais d’inscription.');
+  if (admission.test_fee_status === 'paye') throw conflict('Les frais d’inscription sont déjà réglés.');
   if (!['a_payer', 'en_attente'].includes(admission.test_fee_status)) {
-    throw badRequest('Les frais de test ne sont pas attendus pour ce dossier.');
+    throw badRequest('Les frais d’inscription ne sont pas attendus pour ce dossier.');
+  }
+
+  /*
+   * Paiement en ligne réel : l'école doit avoir activé l'encaissement en ligne,
+   * et son pays doit être ouvert par la plateforme. Le montant est encaissé sur
+   * le compte de l'école ; le dossier passe en « payé » au webhook signé.
+   */
+  if (data.method === 'en_ligne') {
+    const settings = get('SELECT online_collection FROM finance_settings WHERE school_id = ?', admission.school_id);
+    if (Number(settings?.online_collection ?? 0) !== 1) {
+      throw badRequest("Cet établissement n'a pas activé le paiement en ligne. Choisissez « sur place » ou « Mobile Money ».");
+    }
+    const tenant = get('SELECT * FROM tenants WHERE id = ?', admission.school_id);
+    const { startAdmissionCheckout } = await import('../collections.js');
+    const checkout = await startAdmissionCheckout({ tenant, admission, amountMinor: amount });
+    if (!checkout.ok) throw badRequest(checkout.error);
+    run(
+      `INSERT INTO admission_payments (id, admission_id, school_id, reference, amount, currency, method, provider, phone, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'Mobile Money', 'monerails', ?, 'en_attente', ?)`,
+      uid('adp'), admission.id, admission.school_id, checkout.reference, amount,
+      admission.school_currency ?? 'XAF', data.phone ?? admission.guardian_phone ?? null, now(),
+    );
+    run(
+      'UPDATE admissions SET test_fee_status = ?, test_fee_method = ?, updated_at = ? WHERE id = ?',
+      'en_attente', 'Mobile Money (en ligne)', now(), admission.id,
+    );
+    res.status(201).json({
+      ok: true,
+      status: 'en_attente',
+      reference: checkout.reference,
+      amount,
+      currency: checkout.currency,
+      checkoutUrl: checkout.url,
+      message: "Page de paiement ouverte : réglez par Mobile Money ou carte, l'établissement est crédité dès confirmation.",
+    });
+    return;
   }
 
   const ts = now();

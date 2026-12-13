@@ -49,6 +49,29 @@ export type InvoiceStats = {
 export type FinanceSettings = {
   currency: string; dunningEnabled: boolean; blockReportsOnDebt: boolean;
   debtThresholdMinor: number; installmentDefault: number;
+  /** Encaissement en ligne : toggle décidé par la direction. */
+  onlineCollection: boolean; onlineNote: string | null;
+};
+
+/** Frais d'inscription réglés en ligne par les familles. */
+export type AdmissionFee = {
+  amountMinor: number; note: string | null; required: boolean; currency: string;
+};
+
+export type Withdrawal = {
+  id: string; reference: string; amountMinor: number; feeMinor: number; netMinor: number;
+  currency: string; method: 'mobile_money' | 'bank'; destination: string;
+  status: 'demandee' | 'validee' | 'payee' | 'refusee';
+  note: string | null; createdAt: string; processedAt: string | null;
+};
+
+export type Wallet = {
+  schoolId: string; schoolName: string | null; currency: string;
+  creditsMinor: number; reservedMinor: number; availableMinor: number;
+  policy: { feePercent: number; minMinor: number };
+  withdrawals: Withdrawal[];
+  movements: { id: string; kind: 'encaissement' | 'retrait'; label: string; reference: string; amountMinor: number; currency: string; at: string }[];
+  onlineCollection: boolean;
 };
 
 export type MomoProvider = { code: 'mtn' | 'airtel' | 'orange'; label: string; configured: boolean; mode: 'reel' | 'simulation' };

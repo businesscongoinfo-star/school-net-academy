@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft, ArrowRight, BookOpen, Building2, CalendarDays, Camera, Check, CheckCircle2,
-  ClipboardList, FileText, GraduationCap, Image as ImageIcon, Mail, MapPin, Paperclip,
+  ClipboardList, CreditCard, FileText, GraduationCap, Image as ImageIcon, Mail, MapPin, Paperclip,
   Search, School, Send, ShieldCheck, Smartphone, Users, Wallet, X,
 } from 'lucide-react';
 import { ApiError, get, post, qs } from '../lib/api';
@@ -254,6 +254,7 @@ type Dossier = {
   testFee: number;
   testFeeStatus: string;
   testFeeMethod: string | null;
+  onlinePayment?: { available: boolean; provider?: string; currency?: string; reason?: string };
   testDate: string | null;
   testTime: string | null;
   testPlace: string | null;
@@ -301,9 +302,11 @@ const FEE_LABELS: Record<string, string> = {
 
 /** Bloc « frais de test » : état + règlement Mobile Money ou sur place. */
 function FeePanel({
-  token, amount, currency, status, note, onPaid,
+  token, amount, currency, status, note, online, onPaid,
 }: {
-  token: string; amount: number; currency: string; status: string; note?: string | null; onPaid?: () => void;
+  token: string; amount: number; currency: string; status: string; note?: string | null;
+  online?: { available: boolean; provider?: string; reason?: string } | null;
+  onPaid?: () => void;
 }) {
   const [provider, setProvider] = useState<'mtn' | 'airtel' | 'orange'>('mtn');
   const [phone, setPhone] = useState('');
@@ -311,11 +314,22 @@ function FeePanel({
   const [error, setError] = useState<string | null>(null);
 
   const pay = useMutation({
-    mutationFn: (method: 'momo' | 'sur_place') => post<{ message: string; status: string }>(
+    mutationFn: (method: 'momo' | 'sur_place' | 'en_ligne') => post<{
+      message: string; status: string; checkoutUrl?: string | null;
+    }>(
       `/public/admissions/${token}/pay`,
       method === 'momo' ? { method, provider, phone: phone || null } : { method },
     ),
-    onSuccess: (result) => { setMessage(result.message); setError(null); onPaid?.(); },
+    onSuccess: (result) => {
+      // Paiement réel : la page Monerails prend le relais (Mobile Money ou carte).
+      if (result.checkoutUrl) {
+        window.location.assign(result.checkoutUrl);
+        return;
+      }
+      setMessage(result.message);
+      setError(null);
+      onPaid?.();
+    },
     onError: (err) => setError(err instanceof ApiError ? err.message : 'Paiement impossible pour le moment.'),
   });
 
@@ -344,9 +358,15 @@ function FeePanel({
             </Field>
           </div>
           <div className="row gap-8 wrap">
-            <Button variant="primary" icon={Wallet} loading={pay.isPending} onClick={() => pay.mutate('momo')}>
-              Payer par Mobile Money
-            </Button>
+            {online?.available ? (
+              <Button variant="primary" icon={CreditCard} loading={pay.isPending} onClick={() => pay.mutate('en_ligne')}>
+                Payer en ligne ({amount.toLocaleString('fr-FR')} {currency})
+              </Button>
+            ) : (
+              <Button variant="primary" icon={Wallet} loading={pay.isPending} onClick={() => pay.mutate('momo')}>
+                Payer par Mobile Money
+              </Button>
+            )}
             <Button variant="secondary" loading={pay.isPending} onClick={() => pay.mutate('sur_place')}>
               Je réglerai sur place
             </Button>
@@ -946,6 +966,7 @@ export function AdmissionTracking() {
             amount={Number(dossier.testFee ?? 0)}
             currency={dossier.school.currency}
             status={dossier.testFeeStatus}
+            online={dossier.onlinePayment ?? null}
             note={dossier.school.testFeeNote}
             onPaid={() => { void refetch(); }}
           />

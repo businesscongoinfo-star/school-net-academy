@@ -12,6 +12,7 @@
 import { all, run, get, now, uid } from './db.js';
 import { convert, planById, PLANS } from './platform.js';
 import { monerailsConfig } from './momo.js';
+import { countryOnline, onlineCountryName } from './paymentNetwork.js';
 
 /** Référence lisible d'un abonnement : SUB-2026-00042. */
 export function subscriptionReference() {
@@ -73,6 +74,14 @@ export async function startSubscriptionCheckout({ tenant, plan, phone = null, mo
     return {
       ok: false,
       error: "Le paiement en ligne n'est pas encore activé : la clé Monerails doit être enregistrée par l'administration.",
+    };
+  }
+  const country = String(tenant.country_code ?? '').toUpperCase();
+  if (country && !countryOnline(country)) {
+    return {
+      ok: false,
+      error: `Le paiement en ligne est momentanément fermé pour ${onlineCountryName(country)}. `
+        + "Écrivez-nous : nous activons votre pays ou réglons votre abonnement autrement.",
     };
   }
   const planInfo = planById(plan) ?? PLANS[0];

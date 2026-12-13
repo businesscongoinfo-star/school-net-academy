@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Save, Settings2, ShieldCheck, Smartphone } from 'lucide-react';
+import { KeyRound, Save, Settings2, ShieldCheck, Smartphone, Wallet } from 'lucide-react';
 import { put, ApiError } from '../../lib/api';
 import { formatMoney } from '../../lib/format';
 import { Badge, Button, Card, Field, Input, SectionHead, Select } from '../../components/ui';
@@ -9,10 +9,20 @@ import type { FinanceSettings, MomoProvider } from './types';
 
 const CURRENCIES = ['XAF', 'XOF', 'EUR', 'USD', 'CDF', 'GNF', 'MAD'];
 
-export function SettingsTab({ settings, providers }: { settings: FinanceSettings | null; providers: MomoProvider[] }) {
+export function SettingsTab({
+  settings, providers, admissionFee,
+}: {
+  settings: FinanceSettings | null; providers: MomoProvider[];
+  admissionFee?: { amountMinor: number; note: string | null; required: boolean; currency: string } | null;
+}) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [form, setForm] = useState({ currency: 'XAF', dunningEnabled: true, blockReportsOnDebt: false, threshold: '0', installments: '3' });
+  const [form, setForm] = useState({
+    currency: 'XAF', dunningEnabled: true, blockReportsOnDebt: false, threshold: '0', installments: '3',
+    onlineCollection: false,
+  });
+  // Frais d'inscription : montant, libellé et caractère obligatoire.
+  const [feeForm, setFeeForm] = useState({ amount: '0', note: '', required: false });
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -23,8 +33,18 @@ export function SettingsTab({ settings, providers }: { settings: FinanceSettings
       blockReportsOnDebt: settings.blockReportsOnDebt,
       threshold: String(settings.debtThresholdMinor),
       installments: String(settings.installmentDefault),
+      onlineCollection: Boolean(settings.onlineCollection),
     });
   }, [settings]);
+
+  useEffect(() => {
+    if (!admissionFee) return;
+    setFeeForm({
+      amount: String(admissionFee.amountMinor),
+      note: admissionFee.note ?? '',
+      required: Boolean(admissionFee.required),
+    });
+  }, [admissionFee]);
 
   const save = useMutation({
     mutationFn: () => put('/finance/settings', {
@@ -33,9 +53,23 @@ export function SettingsTab({ settings, providers }: { settings: FinanceSettings
       blockReportsOnDebt: form.blockReportsOnDebt,
       debtThresholdMinor: Number(form.threshold) || 0,
       installmentDefault: Number(form.installments) || 3,
+      onlineCollection: form.onlineCollection,
     }),
     onSuccess: () => {
       toast.success('Réglages enregistrés', 'Les prochaines factures et relances en tiendront compte.');
+      queryClient.invalidateQueries({ queryKey: ['finance'] });
+    },
+    onError: (mutationError: ApiError) => setError(mutationError.message),
+  });
+
+  const saveFee = useMutation({
+    mutationFn: () => put('/finance/admission-fee', {
+      amountMinor: Number(feeForm.amount) || 0,
+      note: feeForm.note || null,
+      required: feeForm.required,
+    }),
+    onSuccess: () => {
+      toast.success('Frais d’inscription enregistrés', 'Les familles verront ce montant sur leur dossier.');
       queryClient.invalidateQueries({ queryKey: ['finance'] });
     },
     onError: (mutationError: ApiError) => setError(mutationError.message),
@@ -61,6 +95,15 @@ export function SettingsTab({ settings, providers }: { settings: FinanceSettings
               <input id="sDunning" type="checkbox" checked={form.dunningEnabled}
                 onChange={(event) => setForm({ ...form, dunningEnabled: event.target.checked })} />
               <span>Relances automatiques à J-7, J et J+7 (SMS + notification in-app)</span>
+            </label>
+
+            <label className="row gap-8 span-2" htmlFor="sOnline" style={{ cursor: 'pointer' }}>
+              <input id="sOnline" type="checkbox" checked={form.onlineCollection}
+                onChange={(event) => setForm({ ...form, onlineCollection: event.target.checked })} />
+              <span>
+                <strong>Encaisser les paiements en ligne</strong> — les familles règlent les frais d’inscription
+                (Mobile Money ou carte) directement sur votre compte.
+              </span>
             </label>
 
             <label className="row gap-8 span-2" htmlFor="sBlock" style={{ cursor: 'pointer' }}>
@@ -91,6 +134,31 @@ export function SettingsTab({ settings, providers }: { settings: FinanceSettings
         </Card>
 
         <Card>
+          <SectionHead title="Frais d’inscription en ligne" action={<Wallet size={16} />} />
+          <div className="form-grid">
+            <Field label="Montant des frais" hint="0 = aucun frais demandé à la famille">
+              <Input type="number" min={0} step={500} value={feeForm.amount}
+                onChange={(event) => setFeeForm({ ...feeForm, amount: event.target.value })} />
+            </Field>
+            <Field label="Libellé affiché">
+              <Input value={feeForm.note} onChange={(event) => setFeeForm({ ...feeForm, note: event.target.value })}
+                placeholder="Frais de dossier non remboursables" />
+            </Field>
+            <label className="row gap-8 span-2" htmlFor="sFeeRequired" style={{ cursor: 'pointer' }}>
+              <input id="sFeeRequired" type="checkbox" checked={feeForm.required}
+                onChange={(event) => setFeeForm({ ...feeForm, required: event.target.checked })} />
+              <span>Rendre ces frais obligatoires avant l’étude du dossier</span>
+            </label>
+          </div>
+          <p className="muted-xs">
+            Montant actuel : <strong>{formatMoney(Number(feeForm.amount) || 0)}</strong>. C’est ce montant que la
+            famille paie en ligne depuis son dossier ; l’argent arrive sur votre solde, retirable dans
+            « Encaissements & retraits ».
+          </p>
+          <Button variant="primary" icon={Save} loading={saveFee.isPending} onClick={() => saveFee.mutate()}>
+            Enregistrer les frais
+          </Button>
+
           <SectionHead title="Connecteurs Mobile Money" action={<Smartphone size={16} />} />
           <div className="stack-12">
             {providers.map((provider) => (

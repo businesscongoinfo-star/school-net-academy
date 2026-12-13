@@ -19,6 +19,11 @@ import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfi
 import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
 import { monerailsConfig, testMonerails, providersPublic, createSelfTestSession } from '../momo.js';
 import { activateSubscription, startSubscriptionCheckout } from '../subscriptions.js';
+import {
+  ADAPTERS, countriesTable, providers, setCountry, saveProvider, deleteProvider,
+  withdrawalPolicy, setWithdrawalPolicy,
+} from '../paymentNetwork.js';
+import { pendingWithdrawals, publicWithdrawal, decideWithdrawal } from '../wallet.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
 import { persistenceStatus, persistNow } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
@@ -840,6 +845,107 @@ router.post('/billing/pay', asyncHandler(async (req, res) => {
     schoolId: tenant.id, tenantId: tenant.id,
   });
   res.status(202).json({ pending: true, reference, ticketId: id, plan: plan.id });
+}));
+
+/* --------------------- Réseau de paiement & retraits --------------------- */
+
+/**
+ * Pays ouverts à l'encaissement en ligne + agrégateurs (principal et secours).
+ * C'est le tableau de bord demandé : l'administrateur active ou ferme un pays,
+ * et branche plusieurs prestataires de paiement.
+ */
+router.get('/payment-network', requirePlatform('manager', 'finance', 'support'), asyncHandler(async (req, res) => {
+  res.json({
+    countries: countriesTable(),
+    providers: providers(),
+    adapters: ADAPTERS,
+    withdrawal: withdrawalPolicy(),
+  });
+}));
+
+router.put('/payment-network/country', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    code: z.string().length(2),
+    enabled: z.boolean(),
+    note: z.string().max(200).nullable().optional(),
+  }), req.body);
+  const country = setCountry(data.code, data.enabled, data.note ?? null);
+  recordAudit({
+    req, action: 'plateforme.pays_paiement', entity: 'country', entityId: data.code,
+    after: { enabled: data.enabled, note: data.note ?? null },
+  });
+  res.json({ country });
+}));
+
+router.post('/payment-network/providers', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    id: z.string().max(60).nullable().optional(),
+    label: z.string().min(2, 'Nom de l’agrégateur requis.').max(80),
+    adapter: z.string().min(2).max(20),
+    enabled: z.boolean().optional(),
+    priority: z.coerce.number().int().min(0).max(99).optional(),
+    countries: z.array(z.string().length(2)).max(60).optional(),
+    apiKey: z.string().max(300).nullable().optional(),
+    webhookSecret: z.string().max(300).nullable().optional(),
+    note: z.string().max(240).nullable().optional(),
+  }), req.body);
+  const provider = saveProvider(data);
+  recordAudit({
+    req, action: 'plateforme.agregateur_paiement', entity: 'payment_provider', entityId: provider?.id ?? null,
+    after: { label: data.label, adapter: data.adapter, enabled: data.enabled !== false, priority: data.priority ?? 50 },
+  });
+  res.status(201).json({ provider });
+}));
+
+router.delete('/payment-network/providers/:id', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  if (req.params.id === 'monerails') throw badRequest('Monerails est l’agrégateur intégré : désactivez-le depuis Intégrations → Paiements.');
+  deleteProvider(req.params.id);
+  recordAudit({ req, action: 'plateforme.agregateur_supprime', entity: 'payment_provider', entityId: req.params.id });
+  res.status(204).end();
+}));
+
+/** Politique de retrait : pourcentage de frais et montant minimum. */
+router.put('/payment-network/withdrawal', requirePlatform('owner', 'manager', 'finance'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    feePercent: z.coerce.number().min(0).max(10).optional(),
+    minMinor: z.coerce.number().int().min(0).max(10_000_000).optional(),
+  }), req.body);
+  const before = withdrawalPolicy();
+  const after = setWithdrawalPolicy(data);
+  recordAudit({ req, action: 'plateforme.frais_retrait', entity: 'payment_network', before, after });
+  res.json({ withdrawal: after });
+}));
+
+/** Demandes de retrait des établissements (validation de l'équipe). */
+router.get('/withdrawals', requirePlatform('manager', 'finance', 'support'), asyncHandler(async (req, res) => {
+  const status = String(req.query.status ?? '');
+  const items = status
+    ? all(
+      `SELECT w.*, t.name AS school_name FROM withdrawals w LEFT JOIN tenants t ON t.id = w.school_id
+        WHERE w.status = ? ORDER BY w.created_at DESC LIMIT 200`, status,
+    ).map((row) => ({ ...publicWithdrawal(row), schoolName: row.school_name }))
+    : pendingWithdrawals(100).concat(
+      all(
+        `SELECT w.*, t.name AS school_name FROM withdrawals w LEFT JOIN tenants t ON t.id = w.school_id
+          WHERE w.status IN ('payee', 'refusee') ORDER BY w.created_at DESC LIMIT 50`,
+      ).map((row) => ({ ...publicWithdrawal(row), schoolName: row.school_name })),
+    );
+  res.json({ items, policy: withdrawalPolicy() });
+}));
+
+router.post('/withdrawals/:id/decide', requirePlatform('manager', 'finance', 'owner'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    decision: z.enum(['valider', 'payer', 'refuser']),
+    note: z.string().max(240).nullable().optional(),
+  }), req.body);
+  const withdrawal = decideWithdrawal({
+    id: req.params.id, decision: data.decision, note: data.note ?? null, userId: req.user.id,
+  });
+  recordAudit({
+    req, action: `plateforme.retrait_${data.decision}`, entity: 'withdrawal', entityId: withdrawal.id,
+    after: { reference: withdrawal.reference, montant: withdrawal.amountMinor, statut: withdrawal.status },
+  });
+  res.json({ withdrawal });
 }));
 
 /* --------------------------------- Équipe -------------------------------- */

@@ -433,6 +433,8 @@ export function AdminDashboard() {
         </div>
       )}
 
+      {!isParent && <OnlineWalletCard />}
+
       {/* Finances : recettes et canaux d'encaissement */}
       {!isParent && (
         <div className="dash-cols mt-16">
@@ -745,3 +747,60 @@ export function AdminDashboard() {
 }
 
 export default AdminDashboard;
+
+/**
+ * Carte « Encaissements en ligne » du tableau de bord.
+ *
+ * Visible seulement pour la direction, quand le module financier est ouvert :
+ * solde retirable, retraits en cours et raccourci vers la demande de retrait.
+ * En cas de module fermé ou d'erreur, la carte disparaît silencieusement plutôt
+ * que d'afficher un bloc vide.
+ */
+function OnlineWalletCard() {
+  const wallet = useQuery({
+    queryKey: ['finance', 'wallet', 'dashboard'],
+    queryFn: () => get<{
+      wallet: { availableMinor: number; creditsMinor: number; currency: string; withdrawals: { status: string }[] };
+      onlineCollection: boolean;
+    }>('/finance/wallet'),
+    retry: false,
+    staleTime: 60_000,
+  });
+
+  if (wallet.isError || !wallet.data) return null;
+  const data = wallet.data.wallet;
+  const pending = data.withdrawals.filter((item) => ['demandee', 'validee'].includes(item.status)).length;
+
+  return (
+    <Card className="mt-16">
+      <div className="card-head">
+        <div>
+          <h3>Encaissements en ligne</h3>
+          <p className="card-sub">
+            {wallet.data.onlineCollection
+              ? 'Frais d’inscription et factures réglés en ligne par les familles'
+              : 'Activez l’encaissement en ligne pour recevoir les paiements des familles'}
+          </p>
+        </div>
+        <Badge tone={wallet.data.onlineCollection ? 'success' : 'warning'} dot>
+          {wallet.data.onlineCollection ? 'Ouvert' : 'Désactivé'}
+        </Badge>
+      </div>
+      <div className="card-body">
+        <div className="grid grid-3">
+          <StatCard label="Solde retirable" icon={Wallet} value={`${formatNumber(data.availableMinor)} ${data.currency}`} />
+          <StatCard label="Encaissé en ligne" icon={ArrowUpRight} tone="info" value={`${formatNumber(data.creditsMinor)} ${data.currency}`} />
+          <StatCard label="Retraits en cours" icon={RefreshCw} tone="amber" value={formatNumber(pending)} foot={<span>En attente de validation</span>} />
+        </div>
+        <div className="row gap-8 mt-16">
+          <Link to="/app/paiements-avances?onglet=encaissements">
+            <Button variant="primary" icon={ArrowRight}>Gérer les encaissements et retraits</Button>
+          </Link>
+          <Link to="/app/inscriptions">
+            <Button variant="secondary" icon={ClipboardList}>Voir les inscriptions</Button>
+          </Link>
+        </div>
+      </div>
+    </Card>
+  );
+}

@@ -2926,6 +2926,60 @@ async function main() {
     return 'masquage puis réactivation';
   });
 
+  await check('Paiements & retraits', 'Un pays fermé bloque l’encaissement en ligne', async () => {
+    await superClient.ok('PUT', '/api/platform/payment-network/country', { code: 'CG', enabled: false });
+    const closed = await admin.ok('GET', '/api/finance/wallet');
+    expect(closed.target?.ok === false, 'pays fermé mais encaissement toujours autorisé');
+    expect(/fermé/i.test(String(closed.target?.reason ?? '')), `motif inattendu : ${closed.target?.reason}`);
+    const dossier = await visitor.ok('GET', `/api/public/admissions/${publicComplete.token}`);
+    expect(dossier.dossier.onlinePayment?.available === false, 'dossier payable en ligne depuis un pays fermé');
+    await superClient.ok('PUT', '/api/platform/payment-network/country', { code: 'CG', enabled: true });
+    const opened = await admin.ok('GET', '/api/finance/wallet');
+    expect(!/fermé/i.test(String(opened.target?.reason ?? '')), 'pays rouvert mais encaissement toujours refusé');
+    return 'Congo fermé puis rouvert';
+  });
+
+  await check('Paiements & retraits', 'Agrégateur de secours enregistré puis retiré', async () => {
+    const created = await superClient.ok('POST', '/api/platform/payment-network/providers', {
+      label: 'Secours audit', adapter: 'orange', priority: 30, countries: ['CG'], apiKey: 'sk_audit_1234',
+    }, 201);
+    expect(created.provider?.id, 'agrégateur non créé');
+    expect(created.provider.hasKey === true, 'clé non enregistrée');
+    const list = await superClient.ok('GET', '/api/platform/payment-network');
+    expect(list.providers.some((provider) => provider.id === created.provider.id), 'agrégateur absent de la liste');
+    expect(list.providers.some((provider) => provider.adapter === 'orange' && provider.ready !== true), 'agrégateur annoncé prêt à tort');
+    const removed = await superClient.del(`/api/platform/payment-network/providers/${created.provider.id}`);
+    expect([200, 204].includes(removed.status), `suppression → ${removed.status}`);
+    const after = await superClient.ok('GET', '/api/platform/payment-network');
+    expect(!after.providers.some((provider) => provider.id === created.provider.id), 'agrégateur toujours présent');
+    return 'ajout · liste · retrait';
+  });
+
+  await check('Paiements & retraits', 'L’école fixe ses frais d’inscription', async () => {
+    const saved = await admin.ok('PUT', '/api/finance/admission-fee', {
+      amountMinor: 12000, note: 'Frais de dossier', required: true,
+    });
+    expect(saved.admissionFee?.amountMinor === 12000, `montant non enregistré : ${saved.admissionFee?.amountMinor}`);
+    const settings = await admin.ok('GET', '/api/finance/settings');
+    expect(settings.admissionFee?.amountMinor === 12000, 'frais absents des réglages');
+    return '12 000 FCFA · obligatoires';
+  });
+
+  await check('Paiements & retraits', 'Retrait réservé à la direction, minimum appliqué', async () => {
+    const wallet = await admin.ok('GET', '/api/finance/wallet');
+    expect(typeof wallet.wallet?.availableMinor === 'number', 'solde absent');
+    expect(wallet.wallet.availableMinor >= 0, 'solde négatif');
+    const teacher = await login('teacher');
+    const refused = await teacher.post('/api/finance/withdrawals', { amountMinor: 6000, destination: '242060000000' });
+    expect([401, 403].includes(refused.status), `retrait ouvert à un enseignant (${refused.status})`);
+    const tooSmall = await admin.post('/api/finance/withdrawals', { amountMinor: 100, destination: '242060000000' });
+    expect(tooSmall.status === 400, `retrait sous le minimum accepté (${tooSmall.status})`);
+    const parent = await login('parent');
+    const parentDenied = await parent.post('/api/finance/withdrawals', { amountMinor: 6000, destination: '242060000000' });
+    expect([401, 403].includes(parentDenied.status), `retrait ouvert à un parent (${parentDenied.status})`);
+    return 'direction uniquement · minimum 5 000';
+  });
+
   await check('Annuaire public', 'Ménage des données de test', async () => {
     if (publicComplete) await admin.del(`/api/admissions/${publicComplete.id}`);
     await admin.ok('PATCH', '/api/school/profile', { testFee: 0, testFeeNote: null });

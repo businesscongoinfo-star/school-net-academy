@@ -24,6 +24,7 @@ import { HealthTab } from './platform/HealthTab';
 import { SupportTab } from './platform/SupportTab';
 import { AuditTab } from './platform/AuditTab';
 import { ContentTab } from './platform/ContentTab';
+import { PaymentsTab } from './platform/PaymentsTab';
 import { AccessRequestsPanel } from './platform/AccessRequests';
 import { COUNTRIES, formatCurrency } from '../lib/countries';
 import { formatDate, formatDateTime, formatNumber, initials as initialsOf, relativeTime } from '../lib/format';
@@ -34,7 +35,7 @@ import type {
 } from '../lib/types';
 
 type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'support' | 'audit'
-  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content';
+  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments';
 
 const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'overview', label: "Vue d'ensemble", icon: TrendingUp },
@@ -49,13 +50,14 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'sms', label: 'Journal SMS', icon: MessageSquare },
   { id: 'integrations', label: 'Intégrations', icon: Wifi },
   { id: 'content', label: 'Site public', icon: Globe2 },
+  { id: 'payments', label: 'Paiements & pays', icon: Wallet },
 ];
 
 const ROLE_CAPS: Record<PlatformRole, TabId[]> = {
-  owner: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content'],
-  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content'],
+  owner: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
+  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
   support: ['overview', 'tenants', 'health', 'support', 'staff', 'sms'],
-  finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms'],
+  finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms', 'payments'],
   marketing: ['overview', 'newsletter', 'content'],
   closer: ['overview', 'tenants'],
 };
@@ -164,6 +166,10 @@ const TAB_META: Record<TabId, {
   content: {
     label: 'Site public', title: 'Site public', group: 'systeme', icon: Globe2,
     subtitle: 'Textes, chiffres, tarifs et bandeau affichés sur la page d’accueil publique.',
+  },
+  payments: {
+    label: 'Paiements & pays', title: 'Paiements, pays et retraits', group: 'revenus', icon: Wallet,
+    subtitle: 'Ouvrez l’encaissement en ligne pays par pays, branchez plusieurs agrégateurs et validez les retraits.',
   },
 };
 
@@ -457,6 +463,9 @@ export function Platform() {
         )}
         {activeTab === 'sms' && <SmsTab canManage={['owner', 'manager'].includes(role)} />}
         {activeTab === 'integrations' && <IntegrationsTab />}
+        {activeTab === 'payments' && (
+          <PaymentsTab canWrite={['owner', 'manager', 'finance'].includes(role)} />
+        )}
         {activeTab === 'content' && <ContentTab canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
         </main>
       </div>
