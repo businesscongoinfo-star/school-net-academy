@@ -496,6 +496,12 @@ app.get('/api/health', async (req, res) => {
       // gratuite, qui coupe les ports SMTP 25/465/587.
       relayConfigured: mail.relayConfigured ?? false,
       brevoConfigured: mail.brevoConfigured ?? false,
+      // `null` = aucune URL, `false` = URL illisible (adresse e-mail collée par
+      // erreur, lien tronqué) : le diagnostic se fait sans ouvrir la console.
+      relayUrlValid: (() => {
+        if (!mail.relayUrl) return null;
+        try { return new URL(mail.relayUrl).protocol === 'https:'; } catch { return false; }
+      })(),
       relayHost: (() => {
         try { return mail.relayUrl ? new URL(mail.relayUrl).host : null; } catch { return null; }
       })(),
