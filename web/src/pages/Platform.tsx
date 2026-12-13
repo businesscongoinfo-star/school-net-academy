@@ -2359,15 +2359,19 @@ function IntegrationsTab() {
     setInitialised(true);
   }
 
-  const saveMail = useMutation({
-    mutationFn: () => {
-      // Un relais SMTP n'accepte que l'adresse du compte utilisé : si l'adresse
-      // d'expédition saisie n'en contient pas, on prend celle de l'utilisateur.
-      const account = mailForm.smtpUser.trim();
-      const from = mailForm.provider === 'smtp' && !/@/.test(mailForm.from) && account.includes('@')
-        ? `School Net Academy <${account}>`
-        : mailForm.from;
-      return put('/platform/integration/mail', {
+  /*
+   * Un test lancé sur un formulaire non enregistré donne un résultat trompeur
+   * (« le relais ne répond pas » alors que l'URL n'a jamais été sauvegardée).
+   * On enregistre donc la configuration saisie juste avant chaque test.
+   */
+  const mailPayload = () => {
+    // Un relais SMTP n'accepte que l'adresse du compte utilisé : si l'adresse
+    // d'expédition saisie n'en contient pas, on prend celle de l'utilisateur.
+    const account = mailForm.smtpUser.trim();
+    const from = mailForm.provider === 'smtp' && !/@/.test(mailForm.from) && account.includes('@')
+      ? `School Net Academy <${account}>`
+      : mailForm.from;
+    return {
       provider: mailForm.provider,
       from,
       replyTo: mailForm.replyTo,
@@ -2378,8 +2382,11 @@ function IntegrationsTab() {
       smtpPass: mailForm.smtpPass || undefined,
       relayUrl: mailForm.relayUrl || null,
       relaySecret: mailForm.relaySecret || undefined,
-      });
-    },
+    };
+  };
+
+  const saveMail = useMutation({
+    mutationFn: () => put('/platform/integration/mail', mailPayload()),
     onSuccess: (result) => {
       const queued = (result as { flushQueued?: boolean } | undefined)?.flushQueued;
       success(
@@ -2415,10 +2422,13 @@ function IntegrationsTab() {
   });
 
   const verifyMail = useMutation({
-    mutationFn: () => post<{
-      ok: boolean; provider: string | null; host?: string; port?: number;
-      latencyMs: number; error: string | null; advice?: string;
-    }>('/platform/integration/mail/verify', {}),
+    mutationFn: async () => {
+      await put('/platform/integration/mail', mailPayload());
+      return post<{
+        ok: boolean; provider: string | null; host?: string; port?: number;
+        latencyMs: number; error: string | null; advice?: string;
+      }>('/platform/integration/mail/verify', {});
+    },
     onSuccess: (result) => {
       if (result.ok) {
         success(
@@ -2476,10 +2486,13 @@ function IntegrationsTab() {
   });
 
   const testMail = useMutation({
-    mutationFn: () => post<{
+    mutationFn: async () => {
+      await put('/platform/integration/mail', mailPayload());
+      return post<{
       ok: boolean; status: string; error?: string; advice?: string; domainMissing?: boolean;
       sender?: { domain: string | null; exists: boolean | null };
-    }>('/platform/integration/mail/test', { to: testTo }),
+    }>('/platform/integration/mail/test', { to: testTo });
+    },
     onSuccess: (result) => {
       if (result.status === 'envoye') success(`E-mail de test envoyé à ${testTo}.`);
       else toastError(result.advice || result.error || "Envoi impossible : vérifiez la configuration.");
@@ -2658,8 +2671,9 @@ function IntegrationsTab() {
                     même sur un hébergement gratuit qui bloque les ports SMTP — et c’est gratuit.
                   </p>
                   <p className="muted">
-                    Collez l’URL <code>/exec</code> du script ci-dessous, puis le même secret que dans
-                    le script. Cliquez ensuite sur <strong>Envoyer un test</strong>.
+                    Collez l’URL <code>/exec</code> du déploiement, puis le même secret que dans
+                    le script. Les réglages saisis sont <strong>enregistrés automatiquement</strong> avant
+                    chaque test : cliquez sur <strong>Envoyer un test</strong> et lisez le résultat.
                   </p>
                 </div>
               </div>
