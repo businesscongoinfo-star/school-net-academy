@@ -1502,6 +1502,20 @@ router.get('/integration/payments', requirePlatform('owner', 'manager'), asyncHa
     mode: config.apiKey ? (config.apiKey.startsWith('mr_live_') ? 'live' : 'test') : null,
     keyHint: config.apiKey ? `••••${config.apiKey.slice(-4)}` : null,
     webhookConfigured: Boolean(config.webhookSecret),
+    /*
+     * Empreinte du secret enregistré : elle permet de comparer avec celui de la
+     * console Monerails (Developers → Webhooks → cet endpoint) sans jamais
+     * renvoyer le secret. Un « signature invalide » vient presque toujours d'un
+     * secret recopié depuis un autre endpoint.
+     */
+    webhookSecretHint: config.webhookSecret
+      ? {
+        length: config.webhookSecret.length,
+        prefix: config.webhookSecret.slice(0, 8),
+        suffix: config.webhookSecret.slice(-4),
+        hasPrefix: config.webhookSecret.startsWith('whsec_'),
+      }
+      : null,
     webhookUrl: `${(process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '')}/api/webhooks/monerails`,
     baseUrl: config.baseUrl,
     country: config.country,
