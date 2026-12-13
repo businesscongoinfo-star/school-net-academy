@@ -27,7 +27,6 @@ celui du compte parent rattaché.
 | Présences | absence, retard, correction de pointage | `presence` |
 | Paiements | encaissement (espèces, mobile money, virement) | `paiement` |
 | Facturation | facture émise, relance, remise | `facture` |
-| Discipline / vie scolaire | incident, sanction, convocation | `vie_scolaire` |
 | Classe | changement de classe, affectation | `classe` |
 | Cours en ligne | cours publié, devoir assigné | `cours` |
 | Emploi du temps | modification de créneau | `emploi_du_temps` |
@@ -63,3 +62,7 @@ type d'événement (par exemple SMS pour les notes, pour maîtriser son forfait)
 2. Surveiller les **échecs** (adresse invalide, forfait SMS vide) depuis la console.
 3. Ne pas couper le canal e-mail : c'est le seul qui ne dépend ni du forfait ni
    du téléphone de l'école.
+
+> Cette liste reflète les écrans réellement branchés aujourd'hui. Règle de
+> contribution : **tout nouvel écran qui touche un élève appelle `notifyStudent`**
+> — le texte de SMS est facultatif, il sera composé automatiquement.
