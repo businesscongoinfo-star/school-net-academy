@@ -140,6 +140,26 @@ terminé, abonnement expiré et compte suspendu.
   Établissements → **Activer un abonnement** (`POST /api/platform/tenants/:id/subscribe`),
   ou `POST /api/platform/tenants/:id/activate-manual` pour prolonger l'essai.
 
+### Pourquoi un paiement est refusé (« Paiement refusé par l'opérateur »)
+
+Ce message est affiché par la page Monerails : **c'est l'opérateur Mobile Money
+qui refuse**, pas le site. Causes courantes, dans l'ordre :
+
+- solde Mobile Money insuffisant (45 000 FCFA + frais opérateur) ;
+- compte Mobile Money non activé pour les paiements en ligne, ou non enregistré ;
+- numéro appartenant à un autre opérateur que celui sélectionné (Congo : MTN 06…,
+  Airtel 04/05…) ;
+- demande d'approbation non validée sur le téléphone (code USSD / PIN), délai
+  dépassé ;
+- plafond journalier de l'opérateur atteint, compte bloqué, ou nom du titulaire
+  différent de celui saisi.
+
+Le motif exact est désormais conservé (`failure_code`, `failure_message`) dans
+`payment_intents.payload.failure`, journalisé (`abonnement.paiement_echec`) et
+affiché sur `/paiement/annule` — il n'apparaît que si le webhook est accepté,
+d'où l'importance du secret (§ suivant). Sans motif remonté, aucun montant n'est
+activé : l'école reste en essai.
+
 ### Filet de sécurité : confirmation serveur à serveur
 
 Même si le webhook est refusé ou retardé, l'abonnement s'active :

@@ -15,6 +15,8 @@ type SubscriptionState = {
   paidUntil: string | null;
   amount: number | null;
   currency: string | null;
+  failure?: { code: string | null; message: string | null; at: string } | null;
+  check?: string | null;
 };
 
 const PLAN_LABEL: Record<string, string> = {
@@ -96,10 +98,24 @@ export function PaymentReturn({ cancelled = false }: { cancelled?: boolean }) {
                 {cancelled ? 'Paiement annulé' : 'Paiement non abouti'}
               </h1>
             </div>
+            {data?.failure?.message ? (
+              <div className="callout danger">
+                <AlertTriangle size={16} />
+                <div>
+                  <strong>Motif donné par l'opérateur</strong>
+                  <p className="small">{data.failure.message}</p>
+                </div>
+              </div>
+            ) : null}
             <p className="small muted">
               Aucun montant n'a été débité. Vous pouvez recommencer depuis votre espace
               (<strong>Abonnement</strong>) ou en choisissant une offre. Votre essai gratuit reste
               disponible, et vos données sont conservées.
+            </p>
+            <p className="tiny muted">
+              Paiement refusé ? Vérifiez le solde du compte Mobile Money, que le numéro est bien
+              enregistré chez cet opérateur, et validez la demande de confirmation (code USSD ou PIN)
+              sur le téléphone.
             </p>
             <div className="row gap-8">
               <Link to="/inscription"><Button variant="primary" icon={ArrowRight}>Choisir une offre</Button></Link>
