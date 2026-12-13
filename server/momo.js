@@ -269,7 +269,7 @@ export async function testMonerails() {
  * Renvoie `{ status, externalRef, mode, message }` — jamais d'exception métier
  * bloquante : une panne d'opérateur laisse l'intention « en_attente ».
  */
-export async function requestPayment({ provider, msisdn, amountMinor, currency, reference, description = '' }) {
+export async function requestPayment({ provider, msisdn, amountMinor, currency, reference, description = '', country = null }) {
   const config = providerPublic(provider);
   if (!config) throw Object.assign(new Error('Opérateur inconnu.'), { status: 400 });
 
@@ -298,7 +298,7 @@ export async function requestPayment({ provider, msisdn, amountMinor, currency, 
           currency,
           title: 'Frais scolaires',
           description: description.slice(0, 200),
-          countries: [settings.country],
+          countries: [country || settings.country],
           success_url: `${appUrl}/app/paiements?paiement=reussi&ref=${encodeURIComponent(reference)}`,
           cancel_url: `${appUrl}/app/paiements?paiement=annule&ref=${encodeURIComponent(reference)}`,
           client_reference: reference,
@@ -312,7 +312,7 @@ export async function requestPayment({ provider, msisdn, amountMinor, currency, 
         const text = payload?.error?.message ?? JSON.stringify(payload).slice(0, 160);
         return {
           status: 'echec',
-          mode: 'reel',
+          mode: 'reel', uncertain: response.status >= 500,
           externalRef: null,
           message: `Monerails : ${code} — ${text}`.slice(0, 220),
         };
@@ -329,7 +329,7 @@ export async function requestPayment({ provider, msisdn, amountMinor, currency, 
         status: 'echec',
         mode: 'reel',
         externalRef: null,
-        message: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 160)}`,
+        uncertain: true, message: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 160)}`,
       };
     }
   }
@@ -371,7 +371,7 @@ export async function requestPayment({ provider, msisdn, amountMinor, currency, 
         status: 'echec',
         mode: 'reel',
         externalRef: null,
-        message: `Opérateur ${provider} : HTTP ${response.status} ${JSON.stringify(payload).slice(0, 160)}`,
+        uncertain: response.status >= 500, message: `Opérateur ${provider} : HTTP ${response.status} ${JSON.stringify(payload).slice(0, 160)}`,
       };
     }
     return {
@@ -385,7 +385,7 @@ export async function requestPayment({ provider, msisdn, amountMinor, currency, 
       status: 'echec',
       mode: 'reel',
       externalRef: null,
-      message: String(error?.message ?? error).slice(0, 200),
+      uncertain: true, message: String(error?.message ?? error).slice(0, 200),
     };
   }
 }

@@ -53,6 +53,16 @@ export function ParentDashboard() {
     .filter((due) => due.dueDate)
     .sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)))[0];
 
+  // Ne jamais présenter des zéros ou un état « à jour » lorsque l'API
+  // n'a pas encore répondu ou que son chargement a échoué.
+  if (!data && (isLoading || isError)) return <>
+    <PageHeader title="Tableau de bord" subtitle="Suivi de votre famille" />
+    <Card className="card-pad">{isError ? <EmptyState icon={AlertTriangle}
+      title="Les données n’ont pas pu être chargées" description="Vérifiez votre connexion puis réessayez."
+      action={<Button variant="primary" onClick={() => refetch()}>Réessayer</Button>} />
+      : <TableSkeleton rows={4} cols={3} />}</Card>
+  </>;
+
   return (
     <>
       <PageHeader
@@ -164,9 +174,10 @@ export function ParentDashboard() {
                       {child.className ?? child.academicLevel ?? 'Non affecté'} · {child.matricule}
                       {child.attendanceRate !== null ? ` · présence ${child.attendanceRate}%` : ''}
                     </div>
-                    <div className="progress mt-8" style={{ maxWidth: 260 }}><span style={{ width: `${progress}%` }} /></div>
+                    {total > 0 && <div className="progress mt-8" style={{ maxWidth: 260 }}><span style={{ width: `${progress}%` }} /></div>}
                     <div className="row gap-8 wrap mt-6">
-                      <span className="tiny muted">{progress}% des frais réglés</span>
+                      {total > 0 && <span className="tiny muted">{progress}% des paiements enregistrés réglés</span>}
+                      <Link to={`/app/mes-enfants?enfant=${encodeURIComponent(child.id)}`} className="tiny strong" style={{ color: 'var(--primary-700)' }}>Voir sa fiche</Link>
                       <Link to="/app/resultats" className="tiny strong" style={{ color: 'var(--primary-700)' }}>Notes</Link>
                       <Link to="/app/paiements" className="tiny strong" style={{ color: 'var(--primary-700)' }}>Paiements</Link>
                       <Link to="/app/messages" className="tiny strong" style={{ color: 'var(--primary-700)' }}>Écrire à l’école</Link>
@@ -177,7 +188,7 @@ export function ParentDashboard() {
                       {child.average !== null && child.average !== undefined ? `${formatAverage(child.average)}/20` : '—'}
                     </div>
                     <div className="tiny muted">
-                      {child.due > 0 ? `${formatMoney(child.due, true)} à régler` : 'À jour'}
+                      {child.due > 0 ? `${formatMoney(child.due, true)} à régler` : 'Aucun paiement en attente enregistré'}
                     </div>
                   </div>
                 </div>
@@ -233,7 +244,7 @@ export function ParentDashboard() {
             <div className="card-body" style={{ paddingTop: 10 }}>
               {isLoading && <TableSkeleton rows={3} cols={3} />}
               {!isLoading && !(data?.upcomingDues ?? []).length && (
-                <EmptyState icon={CalendarClock} title="Aucune échéance" description="Tous les paiements sont réglés." />
+                <EmptyState icon={CalendarClock} title="Aucune échéance" description="Aucune échéance à venir n’est enregistrée." />
               )}
               {(data?.upcomingDues ?? []).slice(0, 4).map((due) => {
                 const days = daysUntil(due.dueDate);

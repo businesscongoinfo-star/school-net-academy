@@ -123,13 +123,15 @@ router.get('/', asyncHandler(async (req, res) => {
  * transmis au tuteur + notifications reçues dans l'espace parent.
  */
 router.get('/:id/family-notifications', asyncHandler(async (req, res) => {
+  if (!['admin', 'parent'].includes(req.user.role)) throw forbidden();
   const school = schoolScope(req.user);
+  const family = parentScope(req.user);
   const student = get(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName,
             s.guardian_email AS guardianEmail, s.guardian_phone AS guardianPhone,
             s.guardian_user_id AS guardianUserId
-       FROM students s WHERE s.id = ? AND ${school.sql}`,
-    req.params.id, ...school.params,
+       FROM students s WHERE s.id = ? AND ${school.sql} AND ${family.sql}`,
+    req.params.id, ...school.params, ...family.params,
   );
   if (!student) throw notFound('Élève introuvable.');
 

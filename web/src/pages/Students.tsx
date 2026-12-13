@@ -108,6 +108,17 @@ export function Students() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
+  // Un lien du tableau de bord ouvre directement la bonne fiche, uniquement
+  // après vérification de sa présence dans la liste autorisée par l'API.
+  useEffect(() => {
+    const requested = searchParams.get('enfant');
+    if (!isParent || !requested || !data) return;
+    if (data.items.some((student) => student.id === requested)) setDetailId(requested);
+    const next = new URLSearchParams(searchParams);
+    next.delete('enfant');
+    setSearchParams(next, { replace: true });
+  }, [isParent, data, searchParams, setSearchParams]);
+
   function openCreate() {
     setEditing(null);
     setForm(emptyForm);
@@ -286,17 +297,17 @@ export function Students() {
         )}
       />
 
-      <div className="grid grid-4">
+      {!isParent && <div className="grid grid-4">
         <StatCard label={isParent ? 'Enfants inscrits' : 'Élèves au total'} value={stats.total ?? 0} icon={Users} loading={isLoading} foot={<span>{stats.actifs ?? 0} actifs</span>} />
         <StatCard label="Nouvelles inscriptions" value={stats.nouveaux ?? 0} icon={UserPlus} tone="violet" loading={isLoading} foot={<span>30 derniers jours</span>} />
         <StatCard label="Solde à recouvrer" value={formatMoney(stats.soldeDu, true)} icon={Wallet} tone="amber" loading={isLoading} foot={<span>Frais annuels restants</span>} />
         <StatCard label="Moyenne générale" value={`${formatAverage(classAverage)}/20`} icon={Award} tone="info" loading={isLoading} foot={<span>{data?.term ?? 'Période en cours'}</span>} />
-      </div>
+      </div>}
 
       <Card className="mt-16">
         <div className="table-toolbar">
           <SearchInput value={search} onChange={setSearch} placeholder="Nom, matricule ou tuteur…" />
-          <div className="filter-bar" style={{ marginLeft: 'auto' }}>
+          {!isParent && <div className="filter-bar" style={{ marginLeft: 'auto' }}>
             <Select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Filtrer par profil">
               <option value="">Élèves & étudiants</option>
               <option value="eleve">Élèves (école)</option>
@@ -314,7 +325,7 @@ export function Students() {
                 <option key={key} value={key}>{value.label}</option>
               ))}
             </Select>
-          </div>
+          </div>}
         </div>
 
         {isLoading && <TableSkeleton rows={7} cols={6} />}
@@ -337,13 +348,31 @@ export function Students() {
               <Button onClick={() => { setSearch(''); setClassFilter(''); setStatusFilter(''); setTypeFilter(''); }}>Réinitialiser les filtres</Button>
             ) : isAdmin ? (
               <Button variant="primary" icon={Plus} onClick={openCreate}>Inscrire un élève</Button>
-            ) : undefined}
+            ) : isParent ? <Link className="btn btn-primary" to="/app/messages">Contacter l’école</Link> : undefined}
           />
         )}
 
         {!isLoading && !isError && visible.length > 0 && (
           <>
-            <div className="table-wrap">
+            {isParent ? <div className="grid grid-3" style={{ padding: 16 }}>
+              {visible.map((student) => <Card key={student.id} className="card-pad">
+                <div className="row gap-12" style={{ alignItems: 'center' }}>
+                  <Avatar name={`${student.firstName} ${student.lastName}`} color={colorFor(student.id)} src={student.photoThumb} size="lg" />
+                  <div className="grow"><div className="strong">{student.firstName} {student.lastName}</div>
+                    <div className="small muted">{student.className ?? student.programName ?? 'Classe non affectée'}</div>
+                    <div className="tiny muted">{student.matricule}</div>
+                  </div>
+                  <Badge tone={toneOf(STUDENT_STATUS, student.status)}>{labelOf(STUDENT_STATUS, student.status)}</Badge>
+                </div>
+                <div className="row gap-8 wrap mt-16" style={{ alignItems: 'center' }}>
+                  <span className="small muted">Moyenne · {data?.term ?? 'période en cours'}</span>
+                  <ScorePill value={student.average ?? null} />
+                </div>
+                <div className="row gap-8 wrap mt-16">
+                  <Button variant="primary" icon={Eye} onClick={() => setDetailId(student.id)}>Voir la fiche</Button>
+                </div>
+              </Card>)}
+            </div> : <div className="table-wrap">
               <table className="table">
                 <thead>
                   <tr>
@@ -412,7 +441,7 @@ export function Students() {
                   })}
                 </tbody>
               </table>
-            </div>
+            </div>}
             <Pagination page={page} pageSize={PAGE_SIZE} total={filtered.length} onPage={setPage} />
           </>
         )}
@@ -637,9 +666,9 @@ function StudentDrawer({
 }) {
   const [tab, setTab] = useState<'apercu' | 'paiements' | 'resultats' | 'famille'>('apercu');
   const navigate = useNavigate();
-  const { can, isTeacher } = usePermissions();
+  const { can, isTeacher, isParent } = usePermissions();
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['student', studentId],
     queryFn: () => get<StudentDetail>(`/students/${studentId}`),
     enabled: Boolean(studentId),
@@ -653,7 +682,9 @@ function StudentDrawer({
 
   return (
     <Drawer open={Boolean(studentId)} onClose={onClose} label="Fiche élève">
-      {isLoading || !student ? (
+      {isError ? (
+        <div className="drawer-body"><EmptyState icon={AlertTriangle} title="Fiche indisponible" description="Impossible de charger cette fiche. Vérifiez votre connexion puis réessayez." action={<Button onClick={() => refetch()}>Réessayer</Button>} /></div>
+      ) : isLoading || !student ? (
         <>
           <div className="drawer-head">
             <div className="skeleton" style={{ width: 52, height: 52, borderRadius: '50%' }} />
@@ -697,17 +728,17 @@ function StudentDrawer({
                     ? [{ value: 'paiements' as const, label: 'Paiements', count: data?.payments.length }]
                     : []),
                   { value: 'resultats', label: 'Résultats' },
-                  { value: 'famille', label: 'Famille' },
+                  ...(!isTeacher ? [{ value: 'famille' as const, label: 'Famille' }] : []),
                 ]}
               />
-              <Button size="sm" variant="secondary" icon={CreditCard} onClick={() => onCard(studentId!)}>
+              {!isParent && <Button size="sm" variant="secondary" icon={CreditCard} onClick={() => onCard(studentId!)}>
                 Carte scolaire
-              </Button>
+              </Button>}
             </div>
 
             {tab === 'apercu' && (
               <>
-                {can('finance') && (
+                {can('finance') && !isParent && (
                 <Card className="card-pad">
                   <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
                     <span className="label">Scolarité annuelle</span>
@@ -757,6 +788,11 @@ function StudentDrawer({
                 </Card>
 
                 <div className="stack gap-8">
+                  {isParent && <div className="row gap-8 wrap">
+                    <Link className="btn btn-primary" to="/app/resultats">Voir les résultats</Link>
+                    <Link className="btn btn-secondary" to="/app/paiements">Voir les paiements</Link>
+                    <Link className="btn btn-secondary" to="/app/messages">Écrire à l’école</Link>
+                  </div>}
                   {canManage && (
                     <Button
                       variant="primary"

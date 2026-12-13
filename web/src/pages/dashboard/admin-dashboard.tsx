@@ -795,7 +795,7 @@ function OnlineWalletCard() {
     queryKey: ['finance', 'wallet', 'dashboard'],
     queryFn: () => get<{
       wallet: { availableMinor: number; creditsMinor: number; currency: string; withdrawals: { status: string }[] };
-      onlineCollection: boolean;
+      onlineCollection: boolean; decimals: number;
     }>('/finance/wallet'),
     retry: false,
     staleTime: 60_000,
@@ -822,8 +822,8 @@ function OnlineWalletCard() {
       </div>
       <div className="card-body">
         <div className="grid grid-3">
-          <StatCard label="Solde retirable" icon={Wallet} value={`${formatNumber(data.availableMinor)} ${data.currency}`} />
-          <StatCard label="Encaissé en ligne" icon={ArrowUpRight} tone="info" value={`${formatNumber(data.creditsMinor)} ${data.currency}`} />
+          <StatCard label="Solde théorique brut" icon={Wallet} value={`${formatNumber(data.availableMinor / 10 ** wallet.data.decimals)} ${data.currency}`} />
+          <StatCard label="Encaissé en ligne" icon={ArrowUpRight} tone="info" value={`${formatNumber(data.creditsMinor / 10 ** wallet.data.decimals)} ${data.currency}`} />
           <StatCard label="Retraits en cours" icon={RefreshCw} tone="amber" value={formatNumber(pending)} foot={<span>En attente de validation</span>} />
         </div>
         <div className="row gap-8 mt-16">

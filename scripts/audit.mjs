@@ -2981,6 +2981,42 @@ async function main() {
     return 'direction uniquement · minimum 5 000';
   });
 
+  await check('Cloisonnement', 'Journal famille limité aux enfants du parent', async () => {
+    const family = await login('parent');
+    const own = await family.ok('GET', '/api/students');
+    const allStudents = await admin.ok('GET', '/api/students');
+    expect(own.items.length > 0, 'aucun enfant de démonstration');
+    const ids = new Set(own.items.map((item) => item.id));
+    const other = allStudents.items.find((item) => !ids.has(item.id));
+    expect(other, 'aucun autre élève pour tester le cloisonnement');
+    expect((await family.get(`/api/students/${own.items[0].id}/family-notifications`)).status === 200, 'journal de son enfant inaccessible');
+    expect((await family.get(`/api/students/${other.id}/family-notifications`)).status === 404, 'journal d’une autre famille accessible');
+    const teacher = await login('teacher');
+    expect((await teacher.get(`/api/students/${own.items[0].id}/family-notifications`)).status === 403, 'coordonnées familiales accessibles à l’enseignant');
+    return 'parent limité à ses enfants · journal masqué aux enseignants';
+  });
+
+  await check('Paiements & retraits', 'Factures familiales et portefeuille cloisonnés', async () => {
+    const family = await login('parent');
+    const invoices = await family.ok('GET', '/api/finance/invoices');
+    const children = await family.ok('GET', '/api/students');
+    const ids = new Set(children.items.map((child) => child.id));
+    expect(invoices.items.every((invoice) => ids.has(invoice.studentId)), 'facture d’un autre enfant visible');
+    for (const path of ['/api/finance/wallet', '/api/finance/withdrawals', '/api/finance/settings']) {
+      const denied = await family.get(path);
+      expect(denied.status === 403, `${path} accessible au parent (${denied.status})`);
+    }
+    const allInvoices = await admin.ok('GET', '/api/finance/invoices');
+    const other = allInvoices.items.find((invoice) => !ids.has(invoice.studentId));
+    if (other) {
+      const denied = await family.post(`/api/finance/invoices/${other.id}/checkout`, { msisdn: '+242060000000', amountMinor: 1000 });
+      expect(denied.status === 404, `facture d’une autre famille accessible (${denied.status})`);
+    }
+    const denied = await admin.post('/api/finance/invoices/inconnue/checkout', { msisdn: '+242060000000', amountMinor: 1000 });
+    expect(denied.status === 403, `paiement parent ouvert à la direction (${denied.status})`);
+    return 'factures limitées aux enfants · portefeuille réservé à la direction';
+  });
+
   await check('Messagerie & résultats', 'Une famille écrit à l’école sur la sécurité, l’école répond', async () => {
     const parent = await login('parent');
     const inbox = await parent.ok('GET', '/api/messages');

@@ -408,6 +408,29 @@ for (const role of roleDashboards) {
   }
 }
 
+// La page « Mes enfants » est rendue avec la session et les seules fiches du parent.
+try {
+  const session = await loginAs('parent.ondongo@schoolnet.academy');
+  if (!session) throw new Error('connexion parent impossible');
+  const response = await fetch(`${BASE}/api/students`, { headers: { cookie: session.cookie } });
+  if (!response.ok) throw new Error(`enfants : ${response.status}`);
+  const children = await response.json();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['students', noFilters], children);
+  const { Students } = await vite.ssrLoadModule('/src/pages/Students.tsx');
+  const html = renderToString(React.createElement(QueryClientProvider, { client },
+    React.createElement(MemoryRouter, { initialEntries: ['/app/mes-enfants'] },
+      React.createElement(AuthProvider, { initialUser: session.user },
+        React.createElement(ToastProvider, null, React.createElement(Students))))));
+  if (!html.includes('Mes enfants') || (children.items.length && !html.includes('Voir la fiche')) || html.includes('Nouvel élève')) {
+    throw new Error('cartes familiales absentes ou action direction affichée');
+  }
+  console.log(`✓ Mes enfants (parent) · ${children.items.length} fiche(s)`);
+} catch (error) {
+  failures += 1;
+  console.error(`✗ Mes enfants (parent) : ${error.message}`);
+}
+
 /* --------------------- Garde-fous d'impression ---------------------------- */
 /*
  * Les cartes ont déjà été imprimées une fois avec toute la page autour et la

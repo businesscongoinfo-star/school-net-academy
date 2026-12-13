@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { all, get, run, now, uid } from '../db.js';
+import { all, get, run, now, uid, db } from '../db.js';
 import {
   parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, schoolScope, schoolIdOf,
   parentScope,
@@ -19,6 +19,7 @@ import {
 } from '../momo.js';
 import { walletOf, requestWithdrawal, publicWithdrawal } from '../wallet.js';
 import { withdrawalPolicy, collectionTarget } from '../paymentNetwork.js';
+import { onlineCountry } from '../countries.js';
 
 /**
  * Module 2 — paiements avancés.
@@ -41,6 +42,7 @@ function requireAdmin(req) {
 /* ============================== PARAMÈTRES =============================== */
 
 router.get('/settings', asyncHandler(async (req, res) => {
+  requireAdmin(req);
   const schoolId = schoolOf(req);
   res.json({
     settings: settingsOf(schoolId),
@@ -116,11 +118,14 @@ router.put('/settings', asyncHandler(async (req, res) => {
  * demandés, solde disponible. Affiché dans le tableau de bord.
  */
 router.get('/wallet', asyncHandler(async (req, res) => {
+  requireAdmin(req);
   const schoolId = schoolOf(req);
   const tenant = get('SELECT * FROM tenants WHERE id = ?', schoolId);
   res.json({
     wallet: walletOf(schoolId),
     policy: withdrawalPolicy(),
+    decimals: decimalsOf(tenant?.currency),
+    country: onlineCountry(tenant?.country_code),
     target: collectionTarget(tenant),
     onlineCollection: settingsOf(schoolId).onlineCollection,
   });
@@ -152,6 +157,7 @@ router.post('/withdrawals', asyncHandler(async (req, res) => {
 }));
 
 router.get('/withdrawals', asyncHandler(async (req, res) => {
+  requireAdmin(req);
   const schoolId = schoolOf(req);
   const rows = all('SELECT * FROM withdrawals WHERE school_id = ? ORDER BY created_at DESC LIMIT 100', schoolId);
   res.json({ items: rows.map(publicWithdrawal), policy: withdrawalPolicy() });
@@ -459,7 +465,7 @@ router.get('/invoices', asyncHandler(async (req, res) => {
       ORDER BY i.created_at DESC LIMIT 500`,
     ...params,
   );
-  const items = rows.map((row) => invoicePublic(row));
+  const items = rows.map((row) => ({ ...invoicePublic(row), decimals: decimalsOf(row.currency) }));
   const currency = settingsOf(schoolId).currency;
   const netMinor = items.reduce((sum, item) => sum + item.netMinor, 0);
   const paidMinor = items.reduce((sum, item) => sum + item.paidMinor, 0);
@@ -966,6 +972,82 @@ router.get('/momo/intents', asyncHandler(async (req, res) => {
   });
 }));
 
+// Historique des demandes en ligne, limité aux enfants de la famille.
+router.get('/family/payment-intents', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'parent') throw forbidden();
+  const scope = parentScope(req.user, 's');
+  const rows = all(`SELECT i.reference, i.amount_minor, i.currency, i.status, i.provider,
+    i.created_at, i.confirmed_at, s.first_name || ' ' || s.last_name AS student_name,
+    f.reference AS invoice_reference, p.name AS plan_name
+    FROM payment_intents i JOIN students s ON s.id = i.student_id
+    JOIN invoices f ON f.id = i.invoice_id LEFT JOIN fee_plans p ON p.id = f.plan_id
+    WHERE i.school_id = ? AND ${scope.sql} ORDER BY i.created_at DESC LIMIT 100`, schoolOf(req), ...scope.params);
+  res.json({ items: rows.map((row) => ({ reference: row.reference, amount: fromMinor(row.amount_minor, row.currency),
+    currency: row.currency, status: row.status, provider: row.provider, createdAt: row.created_at,
+    confirmedAt: row.confirmed_at, studentName: row.student_name, invoiceReference: row.invoice_reference,
+    planName: row.plan_name })) });
+}));
+
+// Paiement d'une facture par son parent : jamais de simulation présentée comme un paiement réel.
+router.post('/invoices/:id/checkout', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'parent') throw forbidden();
+  const data = parseBody(z.object({ msisdn: z.string().trim().min(6).max(30), amountMinor: z.number().int().min(1).max(1_000_000_000) }), req.body);
+  const schoolId = schoolOf(req);
+  const guard = parentScope(req.user, 's');
+  const invoice = get(`SELECT i.* FROM invoices i JOIN students s ON s.id = i.student_id
+    WHERE i.id = ? AND i.school_id = ? AND ${guard.sql}`, req.params.id, schoolId, ...guard.params);
+  if (!invoice) throw notFound('Facture introuvable.');
+  const balance = Math.max(0, Number(invoice.net_minor) - Number(invoice.paid_minor));
+  if (!balance || invoice.status === 'annulee') throw conflict('Cette facture ne peut pas être réglée.');
+  if (data.amountMinor > balance) throw badRequest('Le montant dépasse le solde de la facture.');
+  if (!settingsOf(schoolId).onlineCollection) throw badRequest("L'établissement n'a pas activé le paiement en ligne.");
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', schoolId);
+  if (!onlineCountry(tenant?.country_code)) throw badRequest('Le pays de l’établissement doit être renseigné avant le paiement en ligne.');
+  const target = collectionTarget(tenant);
+  if (!target.ok) throw badRequest(target.reason);
+  const provider = target.provider.adapter;
+  if (!providerPublic(provider)?.configured) throw badRequest('Le prestataire de paiement n’est pas complètement configuré.');
+  // Réserver l'intention avant tout appel réseau : le webhook peut arriver
+  // immédiatement et deux clics ne doivent pas créer deux demandes simultanées.
+  let id;
+  let reference;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const current = get('SELECT * FROM invoices WHERE id = ? AND school_id = ?', invoice.id, schoolId);
+    if (!current || current.status === 'annulee' || data.amountMinor > Number(current.net_minor) - Number(current.paid_minor)) {
+      throw conflict('Le solde de la facture a changé. Actualisez avant de payer.');
+    }
+    const pending = get("SELECT id FROM payment_intents WHERE invoice_id = ? AND school_id = ? AND status = 'en_attente'", invoice.id, schoolId);
+    if (pending) throw conflict('Un paiement est déjà en attente pour cette facture. Contactez votre établissement avant de réessayer.');
+    reference = intentReference();
+    id = storeIntent({ schoolId, invoiceId: invoice.id, studentId: invoice.student_id,
+      provider, msisdn: data.msisdn, amountMinor: data.amountMinor, currency: invoice.currency, reference,
+      status: 'en_attente', externalRef: null, payload: { mode: 'reel', message: 'Initialisation du paiement' } });
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  const result = await requestPayment({ provider, msisdn: data.msisdn, amountMinor: data.amountMinor,
+    currency: invoice.currency, reference, country: target.country,
+    description: `Frais scolaires ${invoice.reference}` });
+  if (result.status === 'echec' || result.mode !== 'reel') {
+    // Une panne réseau peut masquer une transaction créée chez le prestataire.
+    // Elle reste en attente pour rapprochement, plutôt que permettre un double débit.
+    const uncertain = result.mode === 'reel' && result.uncertain === true;
+    run("UPDATE payment_intents SET status = ?, updated_at = ?, payload = ? WHERE id = ? AND status = 'en_attente'",
+      uncertain ? 'en_attente' : 'echec', now(), JSON.stringify({ mode: result.mode, message: result.message }), id);
+    throw badRequest(uncertain ? `Résultat incertain (${reference}). Contactez l’établissement avant de réessayer.` : (result.message || 'Paiement indisponible.'));
+  }
+  run("UPDATE payment_intents SET external_ref = ?, updated_at = ? WHERE id = ?", result.externalRef ?? null, now(), id);
+  if (provider === 'monerails' && !result.checkoutUrl) {
+    throw badRequest(`Page de paiement indisponible (${reference}). Contactez l’établissement avant de réessayer.`);
+  }
+  recordAudit({ req, action: 'paiement.parent_demande', entity: 'payment_intent', entityId: id,
+    after: { reference, facture: invoice.reference, montantMinor: data.amountMinor } });
+  res.status(201).json({ intent: { reference, status: result.status, message: result.message, checkoutUrl: result.checkoutUrl ?? null } });
+}));
+
 router.post('/momo/intents', asyncHandler(async (req, res) => {
   requireAdmin(req);
   const data = parseBody(z.object({
@@ -1041,22 +1123,27 @@ router.post('/momo/intents/:id/simulate', asyncHandler(async (req, res) => {
 
 /** Confirmation commune (webhook ou simulation) : encaisse et génère le reçu. */
 export async function confirmIntent(intent, req = null, payload = null) {
-  if (intent.status === 'paye') {
-    return { ok: true, alreadyConfirmed: true, intentId: intent.id };
+  let result;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const current = get('SELECT * FROM payment_intents WHERE id = ?', intent.id);
+    if (!current) throw notFound('Intention introuvable.');
+    if (current.status === 'paye') {
+      db.exec('COMMIT');
+      return { ok: true, alreadyConfirmed: true, intentId: current.id };
+    }
+    if (!current.invoice_id) throw conflict('Intention sans facture : rapprochement impossible.');
+    result = registerPayment({ schoolId: current.school_id, invoiceId: current.invoice_id,
+      amountMinor: Number(current.amount_minor) || 0, method: 'Mobile Money',
+      providerRef: current.external_ref ?? null, note: `Mobile Money ${current.provider} — ${current.reference}` });
+    run("UPDATE payment_intents SET status = 'paye', confirmed_at = ?, updated_at = ?, payload = ? WHERE id = ?",
+      now(), now(), payload ? JSON.stringify(payload).slice(0, 4000) : current.payload, current.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
-  if (!intent.invoice_id) throw conflict('Intention sans facture : rapprochement impossible.');
-  const result = registerPayment({
-    schoolId: intent.school_id,
-    invoiceId: intent.invoice_id,
-    amountMinor: Number(intent.amount_minor) || 0,
-    method: 'Mobile Money',
-    providerRef: intent.external_ref ?? null,
-    note: `Mobile Money ${intent.provider} — ${intent.reference}`,
-  });
-  run(
-    "UPDATE payment_intents SET status = 'paye', confirmed_at = ?, updated_at = ?, payload = ? WHERE id = ?",
-    now(), now(), payload ? JSON.stringify(payload).slice(0, 4000) : intent.payload, intent.id,
-  );
+
   if (req) {
     recordAudit({
       req, action: 'paiement.momo_confirme', entity: 'payment_intent', entityId: intent.id,

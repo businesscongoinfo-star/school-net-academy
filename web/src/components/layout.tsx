@@ -5,7 +5,7 @@ import {
   Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, UserRound, MessagesSquare,
   Building2, Layers, CalendarDays, Library, UserCheck, CreditCard, BadgeDollarSign,
   ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone, Keyboard, ReceiptText, Home,
-  UtensilsCrossed,
+  UtensilsCrossed, Banknote,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useIsFetching } from '@tanstack/react-query';
@@ -73,6 +73,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
       { to: '/app/cantine', label: 'Cantine', icon: UtensilsCrossed, roles: ['admin', 'staff'], module: 'canteen' },
       { to: '/app/paiements', label: 'Paiements', icon: Wallet, roles: ['admin', 'parent'] },
       { to: '/app/paiements-avances', label: 'Paiements avancés', icon: ReceiptText, roles: ['admin'] },
+      { to: '/app/paiements-avances?onglet=encaissements', label: 'Encaissements & retraits', icon: Banknote, roles: ['admin'] },
       { to: '/app/resultats', label: 'Résultats', icon: Award, roles: ['admin', 'teacher', 'parent'] },
       { to: '/app/abonnement', label: 'Abonnement', icon: BadgeDollarSign, roles: ['admin'] },
       { to: '/app/assistance', label: 'Assistance', icon: LifeBuoy, roles: ['admin', 'parent'] },

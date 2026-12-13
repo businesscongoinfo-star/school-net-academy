@@ -120,6 +120,36 @@ router.post(
     const failed = type.endsWith('.expired') || type.endsWith('.failed') || type.endsWith('.canceled')
       || ['failed', 'expired', 'canceled'].includes(String(object.status));
 
+    // Pour les factures, répondre seulement après le rapprochement atomique :
+    // une erreur doit pouvoir être retentée par le prestataire.
+    if (intent.invoice_id) {
+      if (paid) {
+        const received = Number(object.amount ?? object.net ?? 0);
+        if (Number.isFinite(received) && received > 0 && received !== Number(intent.amount_minor)) {
+          recordAudit({ action: 'paiement.monerails_montant_invalide', entity: 'payment_intent', entityId: intent.id,
+            after: { attenduMinor: Number(intent.amount_minor), recu: received } });
+          return res.status(400).json({ error: 'montant_incoherent' });
+        }
+        if (object.currency && String(object.currency).toUpperCase() !== String(intent.currency).toUpperCase()) {
+          return res.status(400).json({ error: 'devise_incoherente' });
+        }
+        try {
+          const result = await confirmIntent(intent, { user: { id: null, name: 'webhook:monerails', role: 'systeme' },
+            ip: req.ip, headers: req.headers }, object);
+          return res.json({ received: true, ...result });
+        } catch (error) {
+          recordAudit({ action: 'paiement.rapprochement_echec', entity: 'payment_intent', entityId: intent.id,
+            after: { reference: intent.reference, erreur: String(error.message).slice(0, 200) } });
+          return res.status(500).json({ error: 'rapprochement_impossible' });
+        }
+      }
+      if (failed) {
+        const { run, now } = await import('../db.js');
+        run("UPDATE payment_intents SET status = 'echec', updated_at = ? WHERE id = ? AND status = 'en_attente'", now(), intent.id);
+      }
+      return res.json({ received: true });
+    }
+
     // Réponse immédiate : Monerails réessaie en cas de lenteur.
     res.status(200).json({ received: true });
 

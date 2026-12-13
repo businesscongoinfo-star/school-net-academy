@@ -36,7 +36,7 @@ export type Invoice = {
   discountId: string | null; discountName: string | null;
   grossMinor: number; discountMinor: number; netMinor: number; paidMinor: number;
   balanceMinor: number; gross: number; discount: number; net: number; paid: number;
-  balance: number; status: 'emise' | 'partielle' | 'payee' | 'annulee';
+  balance: number; decimals: number; status: 'emise' | 'partielle' | 'payee' | 'annulee';
   issuedAt: string | null; dueDate: string | null; createdAt: string;
 };
 
@@ -70,7 +70,7 @@ export type Wallet = {
   creditsMinor: number; reservedMinor: number; availableMinor: number;
   policy: { feePercent: number; minMinor: number };
   withdrawals: Withdrawal[];
-  movements: { id: string; kind: 'encaissement' | 'retrait'; label: string; reference: string; amountMinor: number; currency: string; at: string }[];
+  movements: { id: string; kind: 'encaissement' | 'retrait'; label: string; reference: string; amountMinor: number; currency: string; at: string; studentName?: string | null; invoiceReference?: string | null; planName?: string | null; provider?: string | null }[];
   onlineCollection: boolean;
 };
 
