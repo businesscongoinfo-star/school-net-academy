@@ -49,7 +49,14 @@ router.post(
        */
       setSetting('payments', {
         ...(getSetting('payments', {}) || {}),
-        lastWebhookError: { at: new Date().toISOString(), reason: String(signature.reason ?? 'signature invalide') },
+        lastWebhookError: {
+          at: new Date().toISOString(),
+          reason: String(signature.reason ?? 'signature invalide'),
+          // Aide au diagnostic : horodatage reçu, taille du corps, nb de v1.
+          t: signature.t ?? null,
+          length: signature.length ?? null,
+          variants: signature.variants ?? null,
+        },
       });
       recordAudit({ req, action: 'paiement.webhook_refuse', entity: 'payment_intent', after: { fournisseur: 'monerails', motif: signature.reason } });
       return res.status(401).json({ error: 'signature_invalide', detail: signature.reason });

@@ -59,6 +59,10 @@ export function monerailsConfig() {
     apiKey: String(stored.apiKey || process.env.MONERAILS_API_KEY || '').trim(),
     webhookSecret: String(stored.webhookSecret || process.env.MONERAILS_WEBHOOK_SECRET || '').trim(),
     baseUrl: String(stored.baseUrl || process.env.MONERAILS_BASE_URL || 'https://api.monerails.com/v1').replace(/\/$/, ''),
+    // Pays des paiements (ISO 3166-1 alpha-2) : la page Monerails n'affiche que
+    // les opérateurs réellement disponibles pour ce pays — sans lui, la famille
+    // voit une liste mélangeant plusieurs pays.
+    country: String(stored.country || process.env.MONERAILS_COUNTRY || 'CG').toUpperCase().slice(0, 2),
   };
 }
 
@@ -148,12 +152,23 @@ export function verifyMonerailsSignature(rawBody, header, secret = null) {
   if (Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300) {
     return { ok: false, reason: 'horodatage trop ancien' };
   }
-  const expected = crypto.createHmac('sha256', key).update(`${timestamp}.`).update(rawBody).digest();
-  const ok = signatures.some((signature) => {
-    const given = Buffer.from(signature, 'hex');
-    return given.length === expected.length && crypto.timingSafeEqual(given, expected);
-  });
-  return { ok, reason: ok ? null : 'signature invalide' };
+  /*
+   * Le secret est fourni sous la forme `whsec_…`. Selon la façon dont la clé a
+   * été recopiée (avec ou sans préfixe), Monerails peut signer avec la chaîne
+   * complète. On essaie les deux écritures du **même** secret : cela ne change
+   * rien à la sécurité, et évite un échec incompréhensible (« signature
+   * invalide » alors que le secret est le bon).
+   */
+  const candidates = [key, key.replace(/^whsec_/, '')].filter((value, index, list) => value && list.indexOf(value) === index);
+  for (const candidate of candidates) {
+    const expected = crypto.createHmac('sha256', candidate).update(`${timestamp}.`).update(rawBody).digest();
+    const ok = signatures.some((signature) => {
+      const given = Buffer.from(signature, 'hex');
+      return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+    });
+    if (ok) return { ok: true, reason: null };
+  }
+  return { ok: false, reason: 'signature invalide', t: timestamp, length: rawBody.length, variants: candidates.length };
 }
 
 /**
@@ -183,6 +198,7 @@ export async function createSelfTestSession({ amount = 100, currency = 'XAF' } =
         currency,
         title: 'Test de paiement School Net Academy',
         description: 'Paiement de vérification : aucun frais scolaire n’est concerné.',
+        countries: [settings.country],
         success_url: `${appUrl}/`,
         cancel_url: `${appUrl}/`,
         client_reference: reference,
@@ -282,6 +298,7 @@ export async function requestPayment({ provider, msisdn, amountMinor, currency, 
           currency,
           title: 'Frais scolaires',
           description: description.slice(0, 200),
+          countries: [settings.country],
           success_url: `${appUrl}/app/paiements?paiement=reussi&ref=${encodeURIComponent(reference)}`,
           cancel_url: `${appUrl}/app/paiements?paiement=annule&ref=${encodeURIComponent(reference)}`,
           client_reference: reference,
