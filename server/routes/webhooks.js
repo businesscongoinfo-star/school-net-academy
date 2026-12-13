@@ -4,6 +4,8 @@ const { Router, raw } = express;
 import { get } from '../db.js';
 import { verifyWebhookSignature, providerPublic, intentByReference, verifyMonerailsSignature } from '../momo.js';
 import { getSetting, setSetting } from '../settings.js';
+import { notify, sendSms } from '../platform.js';
+import { emailTo } from '../notify.js';
 import { confirmIntent } from './finance.js';
 import { recordAudit } from '../audit.js';
 
@@ -120,6 +122,47 @@ router.post(
 
     // Réponse immédiate : Monerails réessaie en cas de lenteur.
     res.status(200).json({ received: true });
+
+    /*
+     * Abonnement de la plateforme : l'intention n'a pas de facture d'élève,
+     * elle porte le tenant à activer. Le webhook active l'accès, prolonge
+     * `paid_until` et prévient la direction par e-mail et SMS.
+     */
+    if (!intent.invoice_id) {
+      if (!paid) {
+        recordAudit({
+          action: 'abonnement.paiement_echec', entity: 'payment_intent', entityId: intent.id,
+          after: { reference: intent.reference, type },
+        });
+        return;
+      }
+      const { activateFromIntent } = await import('../subscriptions.js');
+      const activated = activateFromIntent(intent);
+      if (activated.ok && !activated.alreadyConfirmed) {
+        const owner = activated.tenant?.owner_id
+          ? get('SELECT id, name, email, phone FROM users WHERE id = ?', activated.tenant.owner_id)
+          : null;
+        const title = `Abonnement ${activated.plan?.name ?? ''} activé — ${activated.tenant.name}`;
+        const body = `Paiement reçu (${intent.reference}). Votre établissement est actif jusqu'au `
+          + `${String(activated.tenant.paid_until ?? '').slice(0, 10)}.`;
+        if (owner?.id) {
+          notify({ userId: owner.id, tenantId: activated.tenant.id, kind: 'paiement', title, body, link: '/app/abonnement' });
+        }
+        if (owner?.email) {
+          emailTo({ to: owner.email, name: owner.name, title, body, ctaPath: '/app', ctaLabel: 'Ouvrir mon espace' }).catch(() => null);
+        }
+        const phone = owner?.phone || activated.tenant.phone;
+        if (phone) {
+          sendSms({ tenantId: activated.tenant.id, to: phone, body: `SchoolNet : abonnement active jusqu'au ${String(activated.tenant.paid_until ?? '').slice(0, 10)}. Merci !` }).catch(() => null);
+        }
+        recordAudit({
+          action: 'abonnement.paiement_en_ligne', entity: 'subscription', entityId: activated.subscription?.id ?? null,
+          after: { reference: intent.reference, plan: activated.plan?.id, montant: intent.amount_minor, devise: intent.currency },
+          schoolId: activated.tenant.id, tenantId: activated.tenant.id,
+        });
+      }
+      return;
+    }
 
     if (paid) {
       // Montant incohérent = on refuse : jamais encaisser moins que dû.

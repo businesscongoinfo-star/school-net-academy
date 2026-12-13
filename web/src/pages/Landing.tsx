@@ -597,9 +597,13 @@ export function Landing() {
                 <ul>
                   {plan.features.map((feature) => <li key={feature}><Check size={13} /> {feature}</li>)}
                 </ul>
-                <Link to="/inscription" className={plan.popular ? 'btn btn-primary btn-block' : 'btn btn-secondary btn-block'}>
-                  Démarrer l'essai
+                <Link
+                  to={`/inscription?plan=${encodeURIComponent(plan.id ?? 'pro')}&pay=1`}
+                  className={plan.popular ? 'btn btn-primary btn-block' : 'btn btn-secondary btn-block'}
+                >
+                  Payer et activer
                 </Link>
+                <Link to="/inscription" className="lp-price-trial">ou essayer 7 jours gratuitement</Link>
               </div>
             ))}
           </div>

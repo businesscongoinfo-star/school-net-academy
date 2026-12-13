@@ -18,6 +18,7 @@ import {
 import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint, aiConfig, aiReady } from '../settings.js';
 import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
 import { monerailsConfig, testMonerails, providersPublic, createSelfTestSession } from '../momo.js';
+import { activateSubscription, startSubscriptionCheckout } from '../subscriptions.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
 import { persistenceStatus, persistNow } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
@@ -82,6 +83,8 @@ const signupSchema = z.object({
   phone: z.string().max(40).nullable().optional(),
   plan: z.string().max(20).optional(),
   newsletter: z.boolean().optional(),
+  // Paiement immédiat de l'abonnement depuis le site public (Monerails).
+  payNow: z.boolean().optional(),
 });
 
 router.post('/signup', asyncHandler(async (req, res) => {
@@ -152,10 +155,29 @@ router.post('/signup', asyncHandler(async (req, res) => {
   // instance qui ne connaît pas encore cet établissement.
   await persistNow();
 
+  /*
+   * « Payer maintenant » : l'établissement choisit son offre sur le site public
+   * et règle tout de suite (Mobile Money ou carte, tous les pays). L'abonnement
+   * n'est activé qu'à la confirmation du webhook Monerails ; en attendant, le
+   * compte démarre en essai, sans blocage.
+   */
+  let checkout = null;
+  if (data.payNow) {
+    const target = get('SELECT * FROM tenants WHERE id = ?', tenantId);
+    checkout = await startSubscriptionCheckout({
+      tenant: target, plan: plan?.id ?? 'pro', phone: data.phone ?? null,
+    }).catch((error) => ({ ok: false, error: String(error?.message ?? error) }));
+  }
+
   const { token, expiresAt } = createSession(userId);
   res.setHeader('Set-Cookie', sessionCookie(token));
   const tenant = get('SELECT * FROM tenants WHERE id = ?', tenantId);
   res.status(201).json({
+    // Présent uniquement si le paiement en ligne est configuré : le site
+    // redirige alors vers la page Monerails.
+    checkoutUrl: checkout?.ok ? checkout.url : null,
+    checkoutReference: checkout?.ok ? checkout.reference : null,
+    checkoutError: checkout && !checkout.ok ? checkout.error : null,
     user: {
       id: userId, email, name: data.adminName.trim(), role: 'admin',
       phone: data.phone ?? null, title: 'Direction', avatarColor: '#0f766e',
@@ -419,24 +441,8 @@ router.patch('/tenants/:id', requirePlatform('owner', 'manager', 'finance'), asy
 
 /* ------------------------------- Abonnements ----------------------------- */
 
-function activateSubscription({ tenant, plan, method, phone }) {
-  const periodStart = now();
-  const periodEnd = addDays(plan.id === 'universite' ? 365 : 30);
-  const id = uid('sub');
-  const currency = tenant.currency || 'XAF';
-  const localAmount = convert(plan.priceFcfa, currency);
-  run(
-    `INSERT INTO subscriptions (id, reference, tenant_id, plan, amount, amount_fcfa, currency, method,
-       status, period_start, period_end, payer_phone, note, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paye', ?, ?, ?, ?, ?)`,
-    id, invoiceReference(), tenant.id, plan.id, localAmount, plan.priceFcfa, currency, method,
-    periodStart, periodEnd, phone ?? null,
-    `Abonnement ${plan.name} — ${tenant.name} (${plan.priceFcfa} FCFA)`, periodStart,
-  );
-  run("UPDATE tenants SET status = 'actif', plan = ?, seats = ?, paid_until = ?, updated_at = ? WHERE id = ?",
-    plan.id, plan.seats, periodEnd, periodStart, tenant.id);
-  return get('SELECT * FROM subscriptions WHERE id = ?', id);
-}
+/* L'activation d'abonnement vit dans server/subscriptions.js : elle est aussi
+ * déclenchée par le webhook Monerails (paiement en ligne). */
 
 const paySchema = z.object({
   plan: z.string().min(2, 'Offre requise.'),
@@ -744,6 +750,40 @@ router.get('/billing', asyncHandler(async (req, res) => {
 }));
 
 /** Paiement de l'abonnement par l'établissement lui-même (Mobile Money / carte). */
+/**
+ * Paiement en ligne de l'abonnement (depuis l'espace école, y compris quand
+ * l'accès est bloqué : cette route n'est pas soumise au mur d'abonnement).
+ */
+router.post('/billing/checkout', asyncHandler(async (req, res) => {
+  if (!req.user) return res.status(401).json({ error: 'Non authentifié.' });
+  if (req.user.role !== 'admin') throw forbidden();
+  const tenant = req.user.tenantId ? get('SELECT * FROM tenants WHERE id = ?', req.user.tenantId) : null;
+  if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
+  const data = parseBody(z.object({
+    plan: z.string().min(2).max(20),
+    phone: z.string().max(40).nullable().optional(),
+    months: z.coerce.number().int().min(1).max(12).optional(),
+  }), req.body);
+  const plan = planById(data.plan);
+  if (!plan) throw badRequest('Offre inconnue.');
+  const result = await startSubscriptionCheckout({
+    tenant, plan: plan.id, phone: data.phone ?? null, months: data.months ?? 1,
+  });
+  if (!result.ok) return res.status(502).json({ ok: false, error: result.error });
+  await logEvent('abonnement.paiement_en_ligne', {
+    tenantId: tenant.id, plan: plan.id, reference: result.reference, mode: result.mode,
+  });
+  res.status(201).json({ ok: true, ...result });
+}));
+
+/**
+ * Paiement hors ligne déclaré par la direction (virement, espèces au guichet).
+ *
+ * Sécurité : le site **n'active jamais** un abonnement sur la simple déclaration
+ * du client. La demande part en ticket chez l'équipe plateforme, qui contrôle
+ * l'encaissement puis active l'abonnement (`POST /tenants/:id/subscribe`).
+ * Le paiement en ligne, lui, s'active tout seul via le webhook Monerails.
+ */
 router.post('/billing/pay', asyncHandler(async (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Non authentifié.' });
   if (req.user.role !== 'admin') throw forbidden();
@@ -753,14 +793,53 @@ router.post('/billing/pay', asyncHandler(async (req, res) => {
   const plan = planById(data.plan);
   if (!plan) throw badRequest('Offre inconnue.');
   if (data.method === 'mobile_money' && !data.phone) throw badRequest('Numéro Mobile Money requis.');
-  const invoice = activateSubscription({ tenant, plan, method: data.method, phone: data.phone });
+
+  const id = uid('tkt');
+  const reference = ticketReference();
+  const ts = now();
+  const label = { virement: 'Virement bancaire', especes: 'Espèces / guichet', mobile_money: 'Mobile Money', carte: 'Carte bancaire' }[data.method] ?? data.method;
+  const subject = `Règlement hors ligne à valider — ${plan.name} (${formatMoney(convert(plan.priceFcfa, tenant.currency), tenant.currency)})`;
+  const message = [
+    `${req.user.name} (${req.user.email}) déclare un règlement par ${label}.`,
+    `Établissement : ${tenant.name} · devise ${tenant.currency}.`,
+    `Offre demandée : ${plan.name} — ${plan.priceFcfa} FCFA.`,
+    data.phone ? `Numéro utilisé : ${data.phone}.` : null,
+    "Vérifier l'encaissement puis activer l'abonnement (Établissements → Activer un abonnement).",
+  ].filter(Boolean).join('\n');
+  run(
+    `INSERT INTO support_tickets (id, reference, tenant_id, subject, category, priority, status,
+       requester_name, requester_email, assignee_id, created_by, created_at, updated_at, closed_at)
+     VALUES (?, ?, ?, ?, 'facturation', 'haute', 'ouvert', ?, ?, NULL, ?, ?, ?, NULL)`,
+    id, reference, tenant.id, subject.slice(0, 160), req.user.name, req.user.email, req.user.id, ts, ts,
+  );
+  run(
+    `INSERT INTO support_messages (id, ticket_id, author_id, author_name, author_kind, body, created_at)
+     VALUES (?, ?, ?, ?, 'ecole', ?, ?)`,
+    uid('msg'), id, req.user.id, req.user.name, message, ts,
+  );
   notify({
     userId: req.user.id, tenantId: tenant.id, kind: 'paiement',
-    title: `Paiement confirmé — ${plan.name}`,
-    body: `Référence ${invoice.reference}. ${formatMoney(invoice.amount, invoice.currency)} — actif jusqu'au ${invoice.period_end.slice(0, 10)}.`,
+    title: `Demande enregistrée — ${plan.name}`,
+    body: `Ticket ${reference}. Notre équipe vérifie le règlement et active votre abonnement dès confirmation.`,
     link: '/app/abonnement',
   });
-  res.status(201).json({ subscription: invoice, tenant: tenantPublic(get('SELECT * FROM tenants WHERE id = ?', tenant.id)) });
+  // L'équipe plateforme est prévenue dans son espace (cloche de notifications).
+  for (const agent of all(
+    "SELECT id FROM users WHERE platform_role IN ('owner', 'manager', 'finance')",
+  )) {
+    notify({
+      userId: agent.id, kind: 'systeme',
+      title: `Règlement hors ligne à valider — ${tenant.name}`,
+      body: `${label} · ${plan.name} · ticket ${reference}.`,
+      link: '/plateforme',
+    });
+  }
+  recordAudit({
+    req, action: 'abonnement.demande_hors_ligne', entity: 'ticket', entityId: id,
+    after: { reference, plan: plan.id, method: data.method, tenant: tenant.name },
+    schoolId: tenant.id, tenantId: tenant.id,
+  });
+  res.status(202).json({ pending: true, reference, ticketId: id, plan: plan.id });
 }));
 
 /* --------------------------------- Équipe -------------------------------- */

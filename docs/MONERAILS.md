@@ -99,3 +99,51 @@ Le module garde les connecteurs directs MTN / Airtel / Orange (variables
 `MOMO_*`) : utiles si une école obtient un accès opérateur direct. Les deux voies
 cohabitent ; Monerails est simplement plus rapide à mettre en place et couvre
 plus de pays.
+
+## Parcours d'abonnement public (client → paiement → activation)
+
+1. Sur le site public, le client choisit son offre (`/inscription?plan=pro&pay=1`
+   depuis la grille tarifaire) puis « Payer et activer mon espace ».
+2. L'API `POST /api/platform/signup` crée l'espace (essai) puis ouvre une session
+   Monerails (`startSubscriptionCheckout`, `server/subscriptions.js`) **sans
+   restriction de pays** : la page affiche Mobile Money (tous opérateurs du pays)
+   et carte bancaire. La référence `ABO-…` est stockée dans `payment_intents`
+   sans facture d'élève (`invoice_id NULL`) et porte `metadata.kind = subscription`.
+3. Le client règle ; Monerails appelle le webhook signé. La branche « intention
+   sans facture » active l'abonnement (`activateFromIntent` → `activateSubscription`) :
+   `status = actif`, `paid_until = +30 j` (365 j pour Université), ligne
+   `subscriptions` créée, e-mail + SMS + notification à la direction, audit
+   `abonnement.paiement_en_ligne`. La prolongation part de `paid_until` existant :
+   aucun jour payé n'est perdu.
+4. La page `/paiement/succes?ref=…` interroge `GET /api/public/subscription/:reference`
+   (polling 5 s) et confirme l'activation ; `/paiement/annule` invite à réessayer.
+
+Depuis l'espace connecté, la page **Abonnement** utilise
+`POST /api/platform/billing/checkout` (même parcours, redirection
+`window.location.assign`).
+
+### Échéance = fermeture immédiate
+
+`accessState()` compare `paid_until` à l'heure courante **à chaque requête** :
+pas de tâche de nuit, pas de cache. Dès l'échéance dépassée, l'API répond
+`402 ABONNEMENT_REQUIS` sur tout le périmètre de l'établissement, sauf
+`/platform/billing*`, `/auth/*` et le site public. Le message distingue essai
+terminé, abonnement expiré et compte suspendu.
+
+### Activation manuelle (règlement hors ligne)
+
+- Le client déclare un virement ou un règlement au guichet :
+  `POST /api/platform/billing/pay` renvoie **202** avec un ticket
+  (`TCK-…`, catégorie `facturation`) et prévient l'équipe. **Aucune activation
+  n'a lieu** : un client ne s'ouvre jamais l'accès tout seul.
+- L'équipe plateforme vérifie l'encaissement puis active :
+  Établissements → **Activer un abonnement** (`POST /api/platform/tenants/:id/subscribe`),
+  ou `POST /api/platform/tenants/:id/activate-manual` pour prolonger l'essai.
+
+### Prérequis pour un paiement réel
+
+`MONERAILS_API_KEY` (`mr_test_…` ou `mr_live_…`) et `MONERAILS_WEBHOOK_SECRET`
+(`whsec_…`, préfixe compris) doivent être enregistrés dans
+**Plateforme → Intégrations → Paiements**, avec l'URL
+`https://<domaine>/api/webhooks/monerails`. En mode test, seuls les numéros de
+test sont acceptés (Congo `24200000001` succès, `…002` en attente, `…003` échec).

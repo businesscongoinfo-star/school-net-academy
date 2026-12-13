@@ -261,11 +261,17 @@ function tenantGate(req, res, next) {
   if (!req.user?.tenantId) return next();
   const access = accessState(tenantOf(req.user));
   if (access.blocked) {
-    res.status(402).json({
-      error: "Votre essai gratuit est terminé. Choisissez une offre pour retrouver l'accès.",
-      code: 'ABONNEMENT_REQUIS',
-      access,
-    });
+    /*
+     * Message adapté au motif : essai terminé, abonnement arrivé à échéance ou
+     * compte suspendu. L'échéance est calculée à chaque requête (`paid_until`),
+     * donc la fermeture est immédiate, sans attendre une tâche de nuit.
+     */
+    const error = access.status === 'essai_expire'
+      ? "Votre essai gratuit de 7 jours est terminé. Choisissez une offre pour retrouver l'accès."
+      : access.status === 'suspendu'
+        ? "L'accès de votre établissement est suspendu. Contactez notre équipe pour le rétablir."
+        : "Votre abonnement est arrivé à échéance. Renouvelez-le pour retrouver immédiatement l'accès à votre espace.";
+    res.status(402).json({ error, code: 'ABONNEMENT_REQUIS', access });
     return;
   }
   next();

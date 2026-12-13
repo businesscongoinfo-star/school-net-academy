@@ -32,6 +32,7 @@ const Attendance = lazy(() => import('./pages/Attendance').then((module) => ({ d
 const Cards = lazy(() => import('./pages/Cards').then((module) => ({ default: module.Cards })));
 const NotFound = lazy(() => import('./pages/NotFound').then((module) => ({ default: module.NotFound })));
 const Signup = lazy(() => import('./pages/Signup').then((module) => ({ default: module.Signup })));
+const PaymentReturn = lazy(() => import('./pages/PaymentReturn').then((module) => ({ default: module.PaymentReturn })));
 const Billing = lazy(() => import('./pages/Billing').then((module) => ({ default: module.Billing })));
 const Platform = lazy(() => import('./pages/Platform').then((module) => ({ default: module.Platform })));
 const ForgotPassword = lazy(() => import('./pages/Password').then((module) => ({ default: module.ForgotPassword })));
@@ -170,6 +171,8 @@ export function App() {
       <Route path="/" element={<Landing />} />
       <Route path="/connexion" element={<Login />} />
       <Route path="/inscription" element={page(<Signup />)} />
+      <Route path="/paiement/succes" element={page(<PaymentReturn />)} />
+      <Route path="/paiement/annule" element={page(<PaymentReturn cancelled />)} />
       <Route path="/mot-de-passe-oublie" element={page(<ForgotPassword />)} />
       <Route path="/reinitialiser" element={page(<ResetPassword />)} />
       <Route path="/invitation" element={page(<Invitation />)} />

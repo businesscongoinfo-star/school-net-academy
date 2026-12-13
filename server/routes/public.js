@@ -237,6 +237,17 @@ function cleanDocuments(list = []) {
   });
 }
 
+/**
+ * État d'un paiement d'abonnement — page de retour Monerails.
+ * Aucune donnée sensible : nom de l'établissement, offre, date de fin.
+ */
+router.get('/subscription/:reference', asyncHandler(async (req, res) => {
+  const { publicSubscriptionState } = await import('../subscriptions.js');
+  const state = publicSubscriptionState(req.params.reference);
+  if (!state.found) throw notFound('Paiement introuvable.');
+  res.json(state);
+}));
+
 router.post('/schools/:id/admissions', asyncHandler(async (req, res) => {
   const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || 'inconnu';
   if (!rateLimit(`${ip}:${req.params.id}`)) {

@@ -1320,17 +1320,30 @@ async function main() {
     return `${json.currency} · ${json.plans.length} offres`;
   });
 
-  await check('Abonnement', 'Paiement self-service → accès actif', async () => {
+  await check('Abonnement', 'Règlement hors ligne → demande à valider, aucune activation seule', async () => {
+    // Un client ne doit jamais s'ouvrir l'accès en déclarant un virement :
+    // la demande part en ticket, l'équipe vérifie l'encaissement puis active.
     const json = await signupClient.ok('POST', '/api/platform/billing/pay', {
-      plan: 'pro', method: 'mobile_money', phone: '+243 81 000 00 00',
-    }, 201);
-    expect(json.subscription?.reference?.startsWith('SUB-'), 'référence de facture absente');
-    expect(json.subscription.amount > 0, 'montant nul');
-    expect(json.tenant?.status === 'actif', 'établissement non activé');
+      plan: 'pro', method: 'virement',
+    }, 202);
+    expect(json.pending === true, 'demande non marquée en attente');
+    expect(String(json.reference ?? '').startsWith('TCK-'), 'ticket de vérification absent');
     const billing = await signupClient.ok('GET', '/api/platform/billing');
-    expect(billing.access?.blocked === false, 'accès toujours bloqué');
-    expect(billing.invoices.length >= 1, 'facture non listée');
-    return `${json.subscription.reference} · ${json.subscription.amount} ${json.subscription.currency}`;
+    expect(billing.invoices.length === 0, 'abonnement activé sans vérification du règlement');
+    const tickets = await superClient.ok('GET', `/api/platform/tickets?tenantId=${signupTenantId}`);
+    expect(tickets.items.some((item) => item.reference === json.reference), 'demande absente du support');
+    return `${json.reference} · en attente de validation`;
+  });
+
+  await check('Abonnement', 'Paiement en ligne : session Monerails réservée à la direction', async () => {
+    const anonymous = await new Client('anonyme').post('/api/platform/billing/checkout', { plan: 'pro' });
+    expect(anonymous.status === 401, `session ouverte sans compte → ${anonymous.status}`);
+    const parent = await login('parent');
+    const refused = await parent.post('/api/platform/billing/checkout', { plan: 'pro' });
+    expect([401, 403].includes(refused.status), `parent autorisé à payer → ${refused.status}`);
+    const publicRef = await new Client('anonyme').get('/api/public/subscription/ABO-INCONNU-000');
+    expect(publicRef.status === 404, `référence inconnue exposée → ${publicRef.status}`);
+    return 'session protégée · référence inconnue en 404';
   });
 
   await check('Abonnement', 'Établissement suspendu → 402 ABONNEMENT_REQUIS', async () => {

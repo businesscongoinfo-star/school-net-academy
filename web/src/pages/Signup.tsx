@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Eye, EyeOff, Globe2,
   GraduationCap, Mail, Search, School, ShieldCheck, Sparkles, Wallet,
@@ -17,6 +17,7 @@ const STEPS = ['Établissement', 'Pays & devise', 'Offre', 'Votre compte'];
 export function Signup() {
   const { user, setUser } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { success, info } = useToast();
 
   const [step, setStep] = useState(0);
@@ -24,12 +25,22 @@ export function Signup() {
   const [kind, setKind] = useState<'ecole' | 'universite' | 'mixte'>('ecole');
   const [countryCode, setCountryCode] = useState('CG');
   const [search, setSearch] = useState('');
-  const [planId, setPlanId] = useState('pro');
+  const [planId, setPlanId] = useState(() => searchParams.get('plan') ?? 'pro');
   const [adminName, setAdminName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [newsletter, setNewsletter] = useState(true);
+  /*
+   * « Payer maintenant » : le client choisit son offre et règle immédiatement
+   * (Mobile Money ou carte, tous les pays couverts par Monerails). L'abonnement
+   * s'active tout seul dès la confirmation du paiement ; sans paiement, l'essai
+   * gratuit de 7 jours démarre normalement.
+   */
+  // Un lien « Payer et activer » arrive avec ?plan=pro&pay=1 : l'offre et le
+  // paiement immédiat sont déjà choisis, le visiteur n'a plus qu'à saisir ses
+  // informations.
+  const [payNow, setPayNow] = useState(() => searchParams.get('pay') === '1');
   const [accepted, setAccepted] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
@@ -77,7 +88,10 @@ export function Signup() {
     }
     setPending(true);
     try {
-      const data = await post<{ user: User; emailDelivered?: boolean }>('/platform/signup', {
+      const data = await post<{
+        user: User; emailDelivered?: boolean;
+        checkoutUrl?: string | null; checkoutReference?: string | null; checkoutError?: string | null;
+      }>('/platform/signup', {
         schoolName: schoolName.trim(),
         kind,
         country: country.name,
@@ -89,8 +103,17 @@ export function Signup() {
         phone: phone.trim() || null,
         plan: planId,
         newsletter,
+        payNow,
       });
       setUser(data.user);
+      if (payNow && data.checkoutUrl) {
+        // Navigation complète : la page de paiement Monerails prend le relais.
+        window.location.assign(data.checkoutUrl);
+        return;
+      }
+      if (payNow && data.checkoutError) {
+        info('Paiement en ligne indisponible', `${data.checkoutError} Votre essai gratuit de 7 jours démarre quand même.`);
+      }
       success(`Bienvenue ${adminName.split(' ')[0]} ! Votre essai gratuit de 7 jours démarre maintenant.`);
       // L'espace est créé dans tous les cas ; si l'e-mail de bienvenue n'a pas pu
       // partir, on le dit clairement plutôt que de laisser l'utilisateur attendre.
@@ -269,10 +292,42 @@ export function Signup() {
                   </button>
                 );
               })}
-              <p className="tiny muted">
-                Aucun prélèvement aujourd'hui : l'essai de 7 jours est offert. Vous choisirez le moyen de
-                paiement (Mobile Money, carte, virement) à la fin de l'essai.
-              </p>
+              <div className="stack gap-8">
+                <button
+                  type="button"
+                  className={`plan-card${payNow ? ' active' : ''}`}
+                  onClick={() => setPayNow(true)}
+                >
+                  <div className="row gap-10" style={{ alignItems: 'center' }}>
+                    <Wallet size={18} />
+                    <div className="grow">
+                      <strong>Payer maintenant et activer immédiatement</strong>
+                      <p className="tiny muted">
+                        Mobile Money (MTN, Airtel, Orange, Wave…) ou carte bancaire, dans tous les pays
+                        couverts. Vous êtes redirigé vers la page de paiement sécurisée Monerails ;
+                        l'abonnement s'active dès la confirmation, sans attendre.
+                      </p>
+                    </div>
+                    <span className="badge badge-primary">Recommandé</span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className={`plan-card${payNow ? '' : ' active'}`}
+                  onClick={() => setPayNow(false)}
+                >
+                  <div className="row gap-10" style={{ alignItems: 'center' }}>
+                    <Sparkles size={18} />
+                    <div className="grow">
+                      <strong>Essayer 7 jours gratuitement</strong>
+                      <p className="tiny muted">
+                        Aucun prélèvement aujourd'hui. Vous activerez l'abonnement à la fin de l'essai,
+                        depuis votre espace ou par Mobile Money.
+                      </p>
+                    </div>
+                  </div>
+                </button>
+              </div>
             </div>
           )}
 
@@ -346,8 +401,8 @@ export function Signup() {
                 Continuer
               </Button>
             ) : (
-              <Button variant="primary" icon={ShieldCheck} loading={pending} disabled={!accepted} onClick={submit}>
-                Démarrer mon essai gratuit
+              <Button variant="primary" icon={payNow ? Wallet : ShieldCheck} loading={pending} disabled={!accepted} onClick={submit}>
+                {payNow ? 'Payer et activer mon espace' : 'Démarrer mon essai gratuit'}
               </Button>
             )}
           </div>
