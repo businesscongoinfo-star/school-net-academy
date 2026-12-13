@@ -60,6 +60,7 @@ const pages = {
   Finance: '/src/pages/finance/Finance.tsx',
   Courses: '/src/pages/Courses.tsx',
   Announcements: '/src/pages/Announcements.tsx',
+  Messages: '/src/pages/Messages.tsx',
   Support: '/src/pages/Support.tsx',
   Results: '/src/pages/Results.tsx',
   Residences: '/src/pages/Residences.tsx',
@@ -115,6 +116,8 @@ const subscriptions = await realFetch('/api/platform/subscriptions', true);
 const newsletter = await realFetch('/api/platform/newsletter', true);
 const sms = await realFetch('/api/platform/sms', true);
 const supportTickets = await realFetch('/api/support/tickets');
+const messagesInbox = await realFetch('/api/messages?status=ouvert');
+const publications = await realFetch('/api/grades/publications');
 const integrations = await realFetch('/api/platform/integrations', true);
 const notifications = await realFetch('/api/notifications');
 const financeSettings = await realFetch('/api/finance/settings');
@@ -166,6 +169,10 @@ const seed = [
   [['platform', 'newsletter'], newsletter],
   [['platform', 'sms'], sms],
   [['support', 'tickets'], supportTickets],
+  [['messages', 'ouvert'], messagesInbox],
+  [['messages', 'ouvert', 'dashboard'], messagesInbox],
+  [['publications'], publications],
+  [['publications', 'dashboard'], publications],
   [['platform', 'integrations'], integrations],
   [['notifications'], notifications],
   [['finance', 'settings'], financeSettings],
@@ -211,6 +218,7 @@ const routes = {
   Finance: '/app/paiements-avances',
   Courses: '/app/cours',
   Announcements: '/app/annonces',
+  Messages: '/app/messages',
   Support: '/app/assistance',
   Results: '/app/resultats',
   Settings: '/app/parametres',
@@ -248,6 +256,7 @@ const EXPECTATIONS = {
   Finance: ['Paiements avancés', 'Plans de frais'],
   Courses: ['Cours'],
   Announcements: ['Annonces'],
+  Messages: ['Messagerie', 'Nouvelle conversation'],
   Support: ['Assistance', 'Ouvrir un ticket'],
   Results: ['Notes', 'bulletins', 'Exporter', 'Bulletin'],
   Residences: ['Résidences', 'Nouvelle résidence'],
@@ -344,10 +353,10 @@ async function renderDashboard(session, queryKey) {
 
 const roleDashboards = [
   { label: 'Enseignant', email: 'prof.mbemba@schoolnet.academy', key: ['dashboard', 'teacher'],
-    expected: ['Tableau de bord', 'Séances du jour', 'Mes classes'],
+    expected: ['Tableau de bord', 'Séances du jour', 'Mes classes', 'Mes cours en ligne', 'Dernières notes saisies'],
     forbidden: ['Encaissements', 'Reste à recouvrer', 'Recouvrement'] },
   { label: 'Parent', email: 'parent.ondongo@schoolnet.academy', key: ['dashboard', 'parent'],
-    expected: ['Tableau de bord', 'Mes enfants'],
+    expected: ['Tableau de bord', 'Mes enfants', 'Emploi du temps du jour', 'Assiduité récente'],
     forbidden: ['Recouvrement', 'Élèves actifs', 'Encaissements'] },
 ];
 

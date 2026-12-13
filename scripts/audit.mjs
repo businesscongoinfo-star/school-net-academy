@@ -3056,6 +3056,139 @@ async function main() {
     return 'fil clôturé · réponse refusée';
   });
 
+  await check('Assistance', 'Ticket ouvert par un parent : cloisonnement, réponse direction & plateforme', async () => {
+    const parentClient = await login('parent');
+    const teacherClient = await login('teacher');
+    const beforeSms = await superClient.ok('GET', '/api/platform/sms');
+    const created = await parentClient.ok('POST', '/api/support/tickets', {
+      subject: 'Audit — assistance famille sur accès',
+      category: 'acces',
+      priority: 'haute',
+      message: 'Je ne vois pas encore le relevé de mon enfant sur l’application.',
+    }, 201);
+    const ticket = created.ticket;
+    expect(ticket?.id && ticket.requesterRole === 'parent', 'ticket parent mal enregistré');
+
+    const deniedTeacher = await teacherClient.get(`/api/support/tickets/${ticket.id}`);
+    expect(deniedTeacher.status === 404, `enseignant lit le ticket du parent (${deniedTeacher.status})`);
+
+    const schoolInbox = await admin.ok('GET', '/api/support/tickets');
+    expect((schoolInbox.items ?? []).some((item) => item.id === ticket.id && item.requesterRole === 'parent'),
+      'ticket parent absent côté direction');
+
+    await admin.ok('POST', `/api/support/tickets/${ticket.id}/messages`, {
+      body: 'Nous avons activé le dossier : votre accès est prêt.',
+    }, 201);
+    await superClient.ok('POST', `/api/platform/tickets/${ticket.id}/messages`, {
+      body: 'Équipe School Net : votre compte parent est bien synchronisé.',
+    }, 201);
+
+    await sleep(250);
+    const parentInbox = await parentClient.ok('GET', '/api/notifications');
+    expect((parentInbox.items ?? []).some((item) => item.kind === 'support' && item.title.includes(ticket.reference)),
+      'parent non notifié de la réponse au ticket');
+    const afterSms = await superClient.ok('GET', '/api/platform/sms');
+    expect((afterSms.stats?.total ?? 0) > (beforeSms.stats?.total ?? 0), 'aucun SMS envoyé au parent pour le ticket');
+    const mails = await superClient.ok('GET', '/api/platform/emails');
+    expect((mails.items ?? []).some((item) => item.to === ACCOUNTS.parent && item.kind === 'support'),
+      'e-mail support absent pour le parent');
+    return `${ticket.reference} · direction + plateforme · e-mail + SMS`;
+  });
+
+  await check('Notifications', 'Appel groupé (POST /attendance/bulk) → tuteur prévenu', async () => {
+    const parentClient = await login('parent');
+    const inbox = await parentClient.ok('GET', '/api/messages');
+    const childId = inbox.children?.[0]?.id;
+    expect(childId, 'aucun enfant rattaché au parent démo');
+    const date = isoDate(-(1400 + Math.floor(Math.random() * 500)));
+    await admin.ok('POST', '/api/attendance/bulk', {
+      date, session: 'Après-midi', status: 'retard', studentIds: [childId],
+    });
+    const journal = await waitForFamily(
+      admin, childId,
+      (data) => (data.notifications ?? []).some((item) => item.kind === 'presence' && String(item.body ?? '').includes(date)),
+    );
+    expect((journal?.notifications ?? []).some((item) => item.kind === 'presence' && String(item.body ?? '').includes(date)),
+      'notification présence manquante après appel groupé');
+    return `enfant ${childId} · date ${date} · notifié`;
+  });
+
+  await check('Notifications', 'Annonce aux familles → e-mail et SMS en file', async () => {
+    const beforeMail = await superClient.ok('GET', '/api/platform/emails');
+    const beforeSms = await superClient.ok('GET', '/api/platform/sms');
+    const title = `Info parents ${Date.now()}`;
+    await admin.ok('POST', '/api/announcements', {
+      title, body: 'Remise des livrets vendredi matin à 9h.', audience: 'parents', status: 'publie',
+    }, 201);
+    await sleep(300);
+    const afterMail = await superClient.ok('GET', '/api/platform/emails');
+    const afterSms = await superClient.ok('GET', '/api/platform/sms');
+    expect((afterMail.counts?.total ?? 0) > (beforeMail.counts?.total ?? 0), 'e-mail annonce parent absent');
+    expect((afterSms.stats?.total ?? 0) > (beforeSms.stats?.total ?? 0), 'SMS annonce parent absent');
+    return `e-mails +${(afterMail.counts?.total ?? 0) - (beforeMail.counts?.total ?? 0)} · SMS +${(afterSms.stats?.total ?? 0) - (beforeSms.stats?.total ?? 0)}`;
+  });
+
+  await check('Notifications', 'Cantine et résidence → tuteur prévenu à chaque mouvement', async () => {
+    const parentClient = await login('parent');
+    const inbox = await parentClient.ok('GET', '/api/messages');
+    const overview = await admin.ok('GET', '/api/canteen/overview');
+    const activeIds = new Set((overview.subscribers ?? []).map((item) => item.studentId));
+    const childId = (inbox.children ?? []).find((child) => !activeIds.has(child.id))?.id ?? inbox.children?.[0]?.id;
+    expect(childId, 'aucun enfant disponible pour le test cantine/résidence');
+
+    if (!activeIds.has(childId)) {
+      const sub = await admin.ok('POST', '/api/canteen/subscriptions', {
+        studentId: childId, plan: 'mois', mealsPerWeek: 5, price: 20000,
+      }, 201);
+      await waitForFamily(admin, childId, (data) => (data.notifications ?? []).some((item) => item.kind === 'cantine'));
+      await admin.ok('PATCH', `/api/canteen/subscriptions/${sub.id}`, { status: 'suspendu' });
+    } else {
+      const existing = overview.subscribers.find((item) => item.studentId === childId);
+      await admin.ok('PATCH', `/api/canteen/subscriptions/${existing.id}`, { status: 'suspendu' });
+      await admin.ok('PATCH', `/api/canteen/subscriptions/${existing.id}`, { status: 'actif' });
+    }
+    const canteenFamily = await waitForFamily(
+      admin, childId, (data) => (data.notifications ?? []).some((item) => item.kind === 'cantine'),
+    );
+    expect((canteenFamily?.notifications ?? []).some((item) => item.kind === 'cantine'), 'notification cantine absente');
+
+    const resCreated = await admin.ok('POST', '/api/residences', {
+      name: `Internat Audit ${Date.now()}`, kind: 'internat', gender: 'mixte', monthlyFee: 25000,
+    }, 201);
+    const resId = resCreated.residence.id;
+    try {
+      const roomCreated = await admin.ok('POST', `/api/residences/${resId}/rooms`, {
+        name: 'Chambre Audit 1', capacity: 2,
+      }, 201);
+      const assigned = await admin.ok('POST', `/api/residences/${resId}/assignments`, {
+        roomId: roomCreated.room.id, studentId: childId,
+      }, 201);
+      const resFamily = await waitForFamily(
+        admin, childId, (data) => (data.notifications ?? []).some((item) => item.kind === 'residence'),
+      );
+      expect((resFamily?.notifications ?? []).some((item) => item.kind === 'residence'), 'notification résidence absente');
+      await admin.ok('POST', `/api/residences/assignments/${assigned.assignment.id}/checkout`, {});
+    } finally {
+      await admin.ok('DELETE', `/api/residences/${resId}`);
+    }
+    return 'cantine + résidence notifiées et nettoyées';
+  });
+
+  await check('Tableaux de bord', 'Données enrichies présentes par rôle', async () => {
+    const teacherClient = await login('teacher');
+    const parentClient = await login('parent');
+    const [admDash, tchDash, parDash] = await Promise.all([
+      admin.ok('GET', '/api/dashboard'),
+      teacherClient.ok('GET', '/api/dashboard'),
+      parentClient.ok('GET', '/api/dashboard'),
+    ]);
+    expect(admDash.comms && typeof admDash.comms.openSupportTickets === 'number', 'comms admin absent');
+    expect(Array.isArray(tchDash.myCourses) && Array.isArray(tchDash.recentGrades), 'blocs enseignant absents');
+    expect(Array.isArray(parDash.recentAttendance) && Array.isArray(parDash.today?.schedule), 'blocs parent absents');
+    expect(typeof parDash.openSupportTickets === 'number', 'compteur tickets parent absent');
+    return `admin comms ok · teacher ${tchDash.myCourses.length} cours · parent ${parDash.today.schedule.length} séance(s)`;
+  });
+
   await check('Annuaire public', 'Ménage des données de test', async () => {
     if (publicComplete) await admin.del(`/api/admissions/${publicComplete.id}`);
     await admin.ok('PATCH', '/api/school/profile', { testFee: 0, testFeeNote: null });

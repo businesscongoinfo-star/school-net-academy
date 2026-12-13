@@ -15,9 +15,9 @@
  * faire échouer l'action métier (paiement, note, inscription…).
  */
 import { all, get } from './db.js';
-import { notify, notifyGuardian, sendSms } from './platform.js';
+import { defaultSmsText, notify, notifyGuardian, sendSms } from './platform.js';
 import { renderEmail, sendMail } from './mailer.js';
-import { mailReady } from './settings.js';
+import { channelEnabled, mailReady } from './settings.js';
 
 const APP_URL = (process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/+$/, '');
 const appLink = (path = '/app') => `${APP_URL}${path}`;
@@ -28,10 +28,27 @@ export function staffOf(schoolId, roles = ['admin', 'teacher']) {
   if (!schoolId || !roles.length) return [];
   const placeholders = roles.map(() => '?').join(', ');
   return all(
-    `SELECT id, name, email, role FROM users
+    `SELECT id, name, email, role, phone FROM users
       WHERE tenant_id = ? AND role IN (${placeholders}) AND email IS NOT NULL`,
     schoolId, ...roles,
   );
+}
+
+/** Téléphone d'un compte utilisateur (fiche user, ou téléphone tuteur d'un enfant). */
+export function phoneForUser(user) {
+  if (!user) return null;
+  if (user.phone) return user.phone;
+  if (user.role === 'parent') {
+    const row = get(
+      `SELECT guardian_phone AS phone FROM students
+        WHERE (guardian_user_id = ? OR lower(guardian_email) = lower(?))
+          AND guardian_phone IS NOT NULL AND trim(guardian_phone) <> ''
+        ORDER BY updated_at DESC LIMIT 1`,
+      user.id, user.email ?? '',
+    );
+    return row?.phone ?? null;
+  }
+  return null;
 }
 
 /** Nom de l'établissement (pour les messages). */
@@ -132,7 +149,7 @@ export async function notifyApplicant(admission, { title, body, sms = '', kind =
   return admission.reference ?? null;
 }
 
-/** Diffusion d'une annonce selon son audience. */
+/** Diffusion d'une annonce selon son audience (notification, e-mail et SMS aux familles). */
 export async function notifyAnnouncement({ announcement, schoolId, excludeUserId = null }) {
   if (!announcement) return 0;
   const audience = announcement.audience ?? 'tous';
@@ -149,19 +166,73 @@ export async function notifyAnnouncement({ announcement, schoolId, excludeUserId
       });
     } catch { /* non bloquant */ }
   });
-  // Les enseignants reçoivent aussi l'e-mail : ils doivent pouvoir s'organiser.
-  if (mailReady()) {
-    await Promise.all(recipients
-      .filter((user) => user.role === 'teacher' || user.role === 'admin')
-      .map((user) => emailTo({
-        to: user.email, name: user.name, kind: 'annonce',
-        title: `Annonce : ${announcement.title}`,
-        body: announcement.body,
-        ctaPath: '/app/annonces', ctaLabel: 'Lire l’annonce',
-        footnote: `${schoolName(schoolId)} · annonce publiée sur School Net Academy.`,
-      })));
+
+  const emailAllowed = channelEnabled('annonce', 'email');
+  const smsAllowed = channelEnabled('annonce', 'sms');
+  const targets = recipients.filter((user) => user.role === 'parent' || (mailReady() && (user.role === 'teacher' || user.role === 'admin')));
+  for (let index = 0; index < targets.length; index += 8) {
+    const batch = targets.slice(index, index + 8);
+    await Promise.all(batch.map(async (user) => {
+      const tasks = [];
+      if (emailAllowed && (user.role === 'parent' || mailReady())) {
+        tasks.push(emailTo({
+          to: user.email, name: user.name, kind: 'annonce',
+          title: `Annonce : ${announcement.title}`,
+          body: announcement.body,
+          ctaPath: '/app/annonces', ctaLabel: 'Lire l’annonce',
+          footnote: `${schoolName(schoolId)} · annonce publiée sur School Net Academy.`,
+        }));
+      }
+      if (smsAllowed && user.role === 'parent') {
+        const phone = phoneForUser(user);
+        if (phone) {
+          tasks.push(sendSms({
+            tenantId: schoolId,
+            to: phone,
+            body: defaultSmsText(`Annonce : ${announcement.title}`, announcement.body),
+          }).catch(() => null));
+        }
+      }
+      await Promise.all(tasks);
+    }));
   }
   return recipients.length;
+}
+
+/**
+ * Prévient l'auteur d'un ticket d'assistance (parent ou membre d'école) :
+ * notification dans l'application, e-mail et SMS (si un téléphone existe).
+ */
+export async function notifyTicketCreator(ticket, { title, body = '', sms = '', link = '/app/assistance' }) {
+  if (!ticket?.created_by) return null;
+  const user = get(
+    'SELECT id, name, email, role, phone, tenant_id AS tenantId FROM users WHERE id = ?',
+    ticket.created_by,
+  );
+  if (!user) return null;
+  const tenantId = ticket.tenant_id ?? user.tenantId ?? null;
+  try {
+    notify({ userId: user.id, tenantId, kind: 'support', title, body, link });
+  } catch { /* non bloquant */ }
+
+  const tasks = [];
+  if (user.email && channelEnabled('support', 'email')) {
+    tasks.push(emailTo({
+      to: user.email, name: user.name, title, body, kind: 'support',
+      ctaPath: link, ctaLabel: 'Voir la réponse',
+      footnote: `${schoolName(tenantId)} · ticket ${ticket.reference}.`,
+    }));
+  }
+  const phone = phoneForUser(user);
+  if (phone && channelEnabled('support', 'sms')) {
+    tasks.push(sendSms({
+      tenantId,
+      to: phone,
+      body: sms || defaultSmsText(title, body),
+    }).catch(() => null));
+  }
+  await Promise.all(tasks);
+  return user;
 }
 
 /**

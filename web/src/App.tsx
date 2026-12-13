@@ -89,6 +89,7 @@ const TITLES: Record<string, string> = {
   '/app/cours': 'Cours en ligne',
   '/app/annonces': 'Annonces',
   '/app/messages': 'Messagerie',
+  '/app/assistance': 'Assistance',
   '/app/parametres': 'Paramètres',
   '/app/abonnement': 'Abonnement',
   '/inscription': 'Créer mon établissement',
@@ -237,7 +238,7 @@ export function App() {
         <Route path="cartes" element={page(<RoleGate roles={['admin', 'teacher']}><Cards /></RoleGate>)} />
         <Route path="parametres" element={page(<Settings />)} />
         <Route path="abonnement" element={page(<Billing />)} />
-        <Route path="assistance" element={page(<RoleGate roles={['admin']}><Support /></RoleGate>)} />
+        <Route path="assistance" element={page(<RoleGate roles={['admin', 'parent', 'teacher', 'staff']}><Support /></RoleGate>)} />
       </Route>
 
         <Route path="*" element={<Suspense fallback={<Splash />}><NotFound /></Suspense>} />

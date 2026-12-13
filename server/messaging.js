@@ -9,9 +9,9 @@
  * jamais empêcher la famille d'écrire à l'école.
  */
 import { all, get } from './db.js';
-import { notify } from './platform.js';
-import { emailTo, notifyStaff, staffOf } from './notify.js';
-import { sendSms } from './platform.js';
+import { notify, sendSms } from './platform.js';
+import { emailTo, notifyStaff, phoneForUser, staffOf } from './notify.js';
+import { channelEnabled } from './settings.js';
 
 /** Catégories proposées aux familles (libellé français, identifiant stable). */
 export const CATEGORIES = [
@@ -77,44 +77,57 @@ export async function notifyThreadMessage({ thread, message, from, schoolId }) {
     : `School Net : l'école a répondu à votre message « ${snippet(thread.subject, 40)} ». Consultez votre espace.`;
 
   if (from === 'parent') {
-    // L'école (direction + enseignants) doit voir le message tout de suite.
+    // L'école (direction, enseignants et personnel) doit voir le message tout de suite.
     await notifyStaff({
       schoolId: tenantId, title, body, kind: 'message', link: '/app/messages',
+      roles: ['admin', 'teacher', 'staff'],
       excludeUserId: message.author_id ?? null, ctaLabel: 'Ouvrir la messagerie',
     }).catch(() => null);
     return 1;
   }
 
+  const emailAllowed = channelEnabled('message', 'email');
+  const smsAllowed = channelEnabled('message', 'sms');
   const parents = parentUsersOf(thread.student_id);
+  const notifiedIds = new Set();
   parents.forEach((parent) => {
+    notifiedIds.add(parent.id);
     try {
       notify({ userId: parent.id, tenantId, kind: 'message', title, body, link: '/app/messages' });
     } catch { /* la boîte in-app ne doit jamais bloquer la réponse */ }
   });
-  await Promise.all(parents.map((parent) => emailTo({
-    to: parent.email, name: parent.name, title, body, kind: 'message',
-    ctaPath: '/app/messages', ctaLabel: 'Répondre à l’école',
-    footnote: 'Vous recevez ce message car votre enfant est inscrit dans cet établissement.',
-  }).catch(() => null)));
-  if (sms && parents.length) {
-    const phone = thread.student_id
+  if (emailAllowed && parents.length) {
+    await Promise.all(parents.map((parent) => emailTo({
+      to: parent.email, name: parent.name, title, body, kind: 'message',
+      ctaPath: '/app/messages', ctaLabel: 'Répondre à l’école',
+      footnote: 'Vous recevez ce message car votre enfant est inscrit dans cet établissement.',
+    }).catch(() => null)));
+  }
+  if (smsAllowed && sms && parents.length) {
+    const phone = (thread.student_id
       ? get('SELECT guardian_phone AS phone FROM students WHERE id = ?', thread.student_id)?.phone
-      : null;
+      : null) || phoneForUser(parents[0]);
     if (phone) await sendSms({ tenantId, to: phone, body: sms }).catch(() => null);
   }
-  // Fil créé par un parent sans élève rattaché (support, sécurité) : on répond
-  // aussi au compte qui a ouvert le fil.
-  if (!parents.length && thread.created_by) {
-    const author = get('SELECT id, name, email, role, tenant_id AS tenantId FROM users WHERE id = ?', thread.created_by);
+  // Fil créé par un parent sans élève rattaché (ou autre compte auteur) :
+  // on répond aussi directement au compte qui a ouvert le fil (in-app, e-mail et SMS).
+  if (thread.created_by && !notifiedIds.has(thread.created_by)) {
+    const author = get('SELECT id, name, email, role, phone, tenant_id AS tenantId FROM users WHERE id = ?', thread.created_by);
     if (author) {
       try {
         notify({ userId: author.id, tenantId, kind: 'message', title, body, link: '/app/messages' });
       } catch { /* non bloquant */ }
-      await emailTo({
-        to: author.email, name: author.name, title, body, kind: 'message',
-        ctaPath: '/app/messages', ctaLabel: 'Répondre à l’école',
-        footnote: 'Réponse à votre demande adressée à l’établissement.',
-      }).catch(() => null);
+      if (emailAllowed) {
+        await emailTo({
+          to: author.email, name: author.name, title, body, kind: 'message',
+          ctaPath: '/app/messages', ctaLabel: 'Répondre à l’école',
+          footnote: 'Réponse à votre demande adressée à l’établissement.',
+        }).catch(() => null);
+      }
+      if (smsAllowed && sms) {
+        const phone = phoneForUser(author);
+        if (phone) await sendSms({ tenantId, to: phone, body: sms }).catch(() => null);
+      }
     }
   }
   return parents.length || 1;

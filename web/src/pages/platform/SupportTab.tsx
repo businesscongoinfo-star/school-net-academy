@@ -151,7 +151,11 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
                     <td className="mono small">{ticket.reference}</td>
                     <td>
                       <strong>{ticket.subject}</strong>
-                      <div className="tiny muted">{ticket.messageCount ?? 0} message(s)</div>
+                      <div className="tiny muted">
+                        {ticket.messageCount ?? 0} message(s)
+                        {ticket.requesterName ? ` · ${ticket.requesterName}` : ''}
+                        {ticket.requesterRole === 'parent' ? ' (parent)' : ''}
+                      </div>
                     </td>
                     <td className="small">{ticket.tenantName ?? '—'}</td>
                     <td><Badge tone={PRIORITY_TONE[ticket.priority]}>{ticket.priority}</Badge></td>
@@ -204,6 +208,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
             <Field label="Catégorie">
               <Select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
                 <option value="technique">Technique</option>
+                <option value="acces">Compte & accès</option>
                 <option value="facturation">Facturation</option>
                 <option value="formation">Formation</option>
                 <option value="donnees">Données</option>
@@ -276,7 +281,11 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
                   </div>
                   <p className="small" style={{ whiteSpace: 'pre-wrap' }}>{message.body}</p>
                   <span className="tiny muted">
-                    {message.authorKind === 'agent' ? 'Équipe School Net' : 'Établissement'}
+                    {message.authorKind === 'agent'
+                      ? 'Équipe School Net'
+                      : message.authorKind === 'parent'
+                        ? 'Parent / Famille'
+                        : 'Établissement'}
                   </span>
                 </div>
               ))}

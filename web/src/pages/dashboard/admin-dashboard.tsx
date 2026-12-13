@@ -5,7 +5,7 @@ import {
   ArrowRight, ArrowUpRight, Award, BookOpen, CalendarClock, ClipboardList, GraduationCap,
   Megaphone, TrendingDown, TrendingUp, UserPlus, Users, Wallet, AlertTriangle, School, Bell,
   Building2, Layers, Library, UserCheck, Clock, CreditCard, RefreshCw, BarChart3, FileText, Ban,
-  CheckCircle2, Circle,
+  CheckCircle2, Circle, MessagesSquare, LifeBuoy, ShieldAlert,
 } from 'lucide-react';
 import { get } from '../../lib/api';
 import type { DashboardData, Student } from '../../lib/types';
@@ -43,6 +43,8 @@ const ADMIN_SHORTCUTS: Shortcut[] = [
   { to: '/app/classes', label: 'Classes', hint: 'Effectifs et niveaux', icon: School },
   { to: '/app/emploi-du-temps', label: 'Emploi du temps', hint: 'Séances et salles', icon: CalendarClock },
   { to: '/app/cartes', label: 'Cartes scolaires', hint: 'QR, code-barres, NFC', icon: CreditCard },
+  { to: '/app/messages', label: 'Messagerie', hint: 'Familles et sécurité', icon: MessagesSquare },
+  { to: '/app/assistance', label: 'Assistance', hint: 'Tickets et support', icon: LifeBuoy },
   { to: '/app/rapports', label: 'Rapports', hint: 'Analyses et risques', icon: BarChart3 },
 ];
 
@@ -121,6 +123,30 @@ export function AdminDashboard() {
 
   // Ce qui mérite une action aujourd'hui, dans l'ordre d'urgence.
   const todos: { key: string; tone: 'danger' | 'warning' | 'info'; icon: typeof Ban; title: string; detail: string; to: string }[] = [];
+  if (isAdmin && (data?.comms?.securityMessages ?? 0) > 0) {
+    todos.push({
+      key: 'securite', tone: 'danger', icon: ShieldAlert,
+      title: `${data?.comms?.securityMessages} message(s) « sécurité » non lu(s)`,
+      detail: 'Consultez et répondez sans délai dans la messagerie.',
+      to: '/app/messages',
+    });
+  }
+  if (isAdmin && (data?.comms?.unreadMessages ?? 0) > 0) {
+    todos.push({
+      key: 'messages', tone: 'info', icon: MessagesSquare,
+      title: `${data?.comms?.unreadMessages} message(s) de famille en attente`,
+      detail: 'Les familles reçoivent votre réponse par e-mail et SMS.',
+      to: '/app/messages',
+    });
+  }
+  if (isAdmin && (data?.comms?.openSupportTickets ?? 0) > 0) {
+    todos.push({
+      key: 'support', tone: 'warning', icon: LifeBuoy,
+      title: `${data?.comms?.openSupportTickets} ticket(s) d’assistance ouvert(s)`,
+      detail: 'Demandes de l’école ou des parents à suivre.',
+      to: '/app/assistance',
+    });
+  }
   if (isAdmin && (kpis?.late ?? 0) > 0) {
     todos.push({
       key: 'impayes', tone: 'danger', icon: Wallet,

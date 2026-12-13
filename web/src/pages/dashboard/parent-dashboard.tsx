@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
-  ArrowRight, Award, Bell, CalendarClock, Megaphone, RefreshCw, Users, Wallet, AlertTriangle,
+  ArrowRight, Award, Bell, CalendarClock, Clock, Megaphone, RefreshCw, Users, Wallet, AlertTriangle,
   BookOpen, UserCheck, LifeBuoy, MessagesSquare,
 } from 'lucide-react';
 import { get } from '../../lib/api';
@@ -10,7 +10,7 @@ import { useAuth } from '../../lib/auth';
 import { formatAverage, formatDate, formatMoney, daysUntil, relativeTime } from '../../lib/format';
 import { appreciationOf, AUDIENCE } from '../../lib/labels';
 import {
-  Avatar, Badge, Button, Card, EmptyState, PageHeader, ProgressBar, SectionHead, StatCard, TableSkeleton,
+  Avatar, Badge, Button, Card, EmptyState, PageHeader, SectionHead, StatCard, TableSkeleton,
 } from '../../components/ui';
 import { MessagesCard, PublicationsCard } from '../../components/school-comms';
 
@@ -28,6 +28,7 @@ const SHORTCUTS = [
   { to: '/app/resultats', label: 'Résultats', hint: 'Notes et bulletins', icon: Award },
   { to: '/app/annonces', label: 'Annonces', hint: 'Messages de l’école', icon: Megaphone },
   { to: '/app/messages', label: 'Écrire à l’école', hint: 'Support, sécurité, scolarité', icon: MessagesSquare },
+  { to: '/app/assistance', label: 'Assistance', hint: 'Support école & plateforme', icon: LifeBuoy },
 ];
 
 function greeting() {
@@ -164,7 +165,12 @@ export function ParentDashboard() {
                       {child.attendanceRate !== null ? ` · présence ${child.attendanceRate}%` : ''}
                     </div>
                     <div className="progress mt-8" style={{ maxWidth: 260 }}><span style={{ width: `${progress}%` }} /></div>
-                    <div className="tiny muted mt-4">{progress}% des frais réglés</div>
+                    <div className="row gap-8 wrap mt-6">
+                      <span className="tiny muted">{progress}% des frais réglés</span>
+                      <Link to="/app/resultats" className="tiny strong" style={{ color: 'var(--primary-700)' }}>Notes</Link>
+                      <Link to="/app/paiements" className="tiny strong" style={{ color: 'var(--primary-700)' }}>Paiements</Link>
+                      <Link to="/app/messages" className="tiny strong" style={{ color: 'var(--primary-700)' }}>Écrire à l’école</Link>
+                    </div>
                   </div>
                   <div className="right">
                     <div className="strong">
@@ -281,6 +287,76 @@ export function ParentDashboard() {
             </div>
           </Card>
         </div>
+      </div>
+
+      <div className="dash-cols mt-16">
+        <Card>
+          <div className="card-head">
+            <div>
+              <h3>Emploi du temps du jour</h3>
+              <p className="card-sub">{data?.today?.day ?? 'Aujourd’hui'} · cours de vos enfants</p>
+            </div>
+            <Link to="/app/mes-enfants" className="small strong" style={{ color: 'var(--primary-700)' }}>Fiches</Link>
+          </div>
+          <div className="card-body">
+            {isLoading && <TableSkeleton rows={3} cols={3} />}
+            {!isLoading && !(data?.today?.schedule ?? []).length && (
+              <EmptyState icon={CalendarClock} title="Aucun cours programmé aujourd’hui" description="Les séances de la semaine s’affichent ici les jours de classe." />
+            )}
+            {(data?.today?.schedule ?? []).map((session) => (
+              <div key={session.id} className="list-row">
+                <span className="tag" style={{ minWidth: 82, justifyContent: 'center' }}>
+                  <Clock size={11} /> {session.startTime}
+                </span>
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div className="cell-main truncate">{session.title}</div>
+                  <div className="cell-sub">
+                    {session.className ?? session.programName ?? '—'}
+                    {session.room ? ` · ${session.room}` : ''}
+                    {session.teacherName ? ` · ${session.teacherName}` : ''}
+                  </div>
+                </div>
+                <Badge tone="neutral">{session.kind}</Badge>
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        <Card>
+          <div className="card-head">
+            <div>
+              <h3>Assiduité récente</h3>
+              <p className="card-sub">Absences, retards et demandes d’assistance</p>
+            </div>
+            <Link to="/app/assistance" className="small strong" style={{ color: 'var(--primary-700)' }}>
+              Assistance{(data?.openSupportTickets ?? 0) > 0 ? ` (${data?.openSupportTickets})` : ''}
+            </Link>
+          </div>
+          <div className="card-body">
+            {isLoading && <TableSkeleton rows={3} cols={3} />}
+            {!isLoading && !(data?.recentAttendance ?? []).length && (
+              <EmptyState icon={UserCheck} title="Aucune absence signalée" description="Vos enfants ont été assidus sur les derniers relevés." />
+            )}
+            {(data?.recentAttendance ?? []).map((item) => (
+              <div className="list-row" key={item.id}>
+                <Avatar name={item.studentName} size="sm" color={item.status === 'absent' ? '#bf3527' : '#c98a1a'} />
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div className="strong truncate" style={{ fontSize: 12.5 }}>{item.studentName}</div>
+                  <div className="tiny muted">
+                    {formatDate(item.date)}{item.session ? ` · ${item.session}` : ''}{item.className ? ` · ${item.className}` : ''}
+                  </div>
+                </div>
+                <Badge tone={item.status === 'absent' ? 'danger' : item.status === 'retard' ? 'warning' : 'info'}>
+                  {item.status === 'absent' ? 'Absent' : item.status === 'retard' ? 'Retard' : 'Excusé'}
+                </Badge>
+              </div>
+            ))}
+            <div className="row gap-8 wrap mt-16">
+              <Link to="/app/assistance"><Button size="sm" variant="secondary" icon={LifeBuoy}>Contacter le support</Button></Link>
+              <Link to="/app/messages"><Button size="sm" variant="ghost" icon={MessagesSquare}>Sécurité / Direction</Button></Link>
+            </div>
+          </div>
+        </Card>
       </div>
 
       <div className="tiny muted mt-16">

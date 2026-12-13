@@ -1,17 +1,19 @@
 /**
- * Assistance — vue de l'école.
+ * Assistance — vue de l'école et des familles.
  *
- * Une école ouvre un ticket, suit les réponses de l'équipe School Net Academy
- * et poursuit la conversation. Chaque message de l'équipe déclenche une
- * notification (in-app + e-mail) vers la direction, et chaque message de
- * l'école prévient l'équipe plateforme.
+ * Un parent ou la direction ouvre un ticket d'assistance, suit les réponses de
+ * l'équipe de l'école et de l'équipe School Net Academy, et poursuit la
+ * conversation. Chaque réponse déclenche une notification dans l'espace, un
+ * e-mail et (côté famille) un SMS.
  */
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Headphones, LifeBuoy, MessageSquare, Plus, Send, ShieldQuestion,
+  Headphones, LifeBuoy, MessageSquare, MessagesSquare, Plus, Send, ShieldQuestion,
 } from 'lucide-react';
 import { get, post, ApiError } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { formatDateTime, relativeTime } from '../lib/format';
 import {
   Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, StatCard, TableSkeleton, Textarea,
@@ -29,6 +31,8 @@ type Ticket = {
   category: string;
   priority: string;
   status: TicketStatus;
+  requesterName?: string | null;
+  requesterRole?: string | null;
   createdAt: string;
   updatedAt: string;
   closedAt: string | null;
@@ -38,7 +42,7 @@ type Ticket = {
 type TicketMessage = {
   id: string;
   authorName: string;
-  authorKind: 'ecole' | 'agent';
+  authorKind: 'ecole' | 'agent' | 'parent';
   body: string;
   createdAt: string;
 };
@@ -55,9 +59,10 @@ const STATUS: Record<TicketStatus, { label: string; tone: Tone }> = {
 
 const CATEGORIES = [
   { id: 'technique', label: 'Problème technique' },
-  { id: 'facturation', label: 'Facturation & abonnement' },
-  { id: 'formation', label: 'Formation & accompagnement' },
-  { id: 'donnees', label: 'Données & import' },
+  { id: 'acces', label: 'Compte & accès' },
+  { id: 'facturation', label: 'Facturation & paiements' },
+  { id: 'formation', label: 'Aide & prise en main' },
+  { id: 'donnees', label: 'Données & corrections' },
   { id: 'autre', label: 'Autre demande' },
 ];
 
@@ -68,12 +73,25 @@ const PRIORITIES = [
   { id: 'urgente', label: 'Urgente' },
 ];
 
+const AUTHOR_KIND_LABEL: Record<TicketMessage['authorKind'], string> = {
+  agent: 'Équipe School Net',
+  ecole: 'Direction de l’école',
+  parent: 'Famille / Parent',
+};
+
 export function Support() {
+  const { user } = useAuth();
+  const isParent = user?.role === 'parent';
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
-  const [form, setForm] = useState({ subject: '', category: 'technique', priority: 'normale', message: '' });
+  const [form, setForm] = useState({
+    subject: '',
+    category: isParent ? 'acces' : 'technique',
+    priority: 'normale',
+    message: '',
+  });
   const [reply, setReply] = useState('');
 
   const list = useQuery({
@@ -95,9 +113,9 @@ export function Support() {
   const create = useMutation({
     mutationFn: () => post<{ ticket: Ticket }>('/support/tickets', form).then((result) => result.ticket),
     onSuccess: (ticket) => {
-      success(`Ticket ${ticket.reference} ouvert : l'équipe vous répond sous 24 h.`);
+      success(`Ticket ${ticket.reference} ouvert : le support vous répond ici, par e-mail et SMS.`);
       setCreating(false);
-      setForm({ subject: '', category: 'technique', priority: 'normale', message: '' });
+      setForm({ subject: '', category: isParent ? 'acces' : 'technique', priority: 'normale', message: '' });
       setSelected(ticket.id);
       invalidate();
     },
@@ -108,7 +126,7 @@ export function Support() {
     mutationFn: () => post(`/support/tickets/${selected}/messages`, { body: reply }),
     onSuccess: () => {
       setReply('');
-      success('Message envoyé à l’équipe.');
+      success(isParent ? 'Message envoyé au support.' : 'Réponse envoyée.');
       invalidate();
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Envoi impossible.'),
@@ -121,13 +139,34 @@ export function Support() {
     <div className="stack gap-18">
       <PageHeader
         title="Assistance"
-        subtitle="Une question, un blocage, une demande de formation : l'équipe School Net Academy vous répond ici."
+        subtitle={isParent
+          ? 'Contactez le support de votre école et l’assistance School Net Academy. Les réponses arrivent ici, par e-mail et par SMS.'
+          : 'Demandes d’assistance de votre établissement et tickets ouverts par les familles.'}
         actions={(
-          <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
-            Ouvrir un ticket
-          </Button>
+          <div className="row gap-8 wrap">
+            <Link to="/app/messages">
+              <Button variant="secondary" icon={MessagesSquare}>Messagerie de l’école</Button>
+            </Link>
+            <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
+              Ouvrir un ticket
+            </Button>
+          </div>
         )}
       />
+
+      {isParent && (
+        <div className="callout info row gap-12" style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <div className="row gap-10" style={{ alignItems: 'center' }}>
+            <MessagesSquare size={18} />
+            <span className="small">
+              Pour discuter avec les enseignants, la vie scolaire ou signaler un sujet de <strong>sécurité</strong>, ouvrez directement la messagerie interne.
+            </span>
+          </div>
+          <Link to="/app/messages">
+            <Button size="sm" variant="secondary">Écrire à l’école / Sécurité</Button>
+          </Link>
+        </div>
+      )}
 
       <div className="grid grid-4">
         <StatCard label="Tickets" value={list.data?.stats.total ?? 0} icon={LifeBuoy} />
@@ -139,7 +178,7 @@ export function Support() {
       <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.35fr)', alignItems: 'start' }}>
         <Card>
           <div className="card-head">
-            <h3>Mes demandes</h3>
+            <h3>{isParent ? 'Mes demandes d’assistance' : 'Demandes de l’école & des parents'}</h3>
             <Badge tone="neutral">{items.length}</Badge>
           </div>
           {list.isLoading ? (
@@ -148,7 +187,9 @@ export function Support() {
             <div className="card-body">
               <EmptyState
                 title="Aucune demande"
-                description="Ouvrez un ticket : notre équipe vous accompagne sur la configuration, la facturation ou la formation."
+                description={isParent
+                  ? 'Ouvrez un ticket pour joindre le support de l’école et l’équipe School Net Academy.'
+                  : 'Ouvrez un ticket : notre équipe vous accompagne sur la configuration, la facturation ou la formation.'}
                 icon={LifeBuoy}
               />
             </div>
@@ -164,9 +205,16 @@ export function Support() {
                     onClick={() => setSelected(item.id)}
                   >
                     <div className="grow">
-                      <strong>{item.subject}</strong>
+                      <div className="row gap-6 wrap" style={{ alignItems: 'center' }}>
+                        <strong>{item.subject}</strong>
+                        {!isParent && item.requesterRole === 'parent' && (
+                          <Badge tone="warning">Parent</Badge>
+                        )}
+                      </div>
                       <div className="tiny muted">
-                        {item.reference} · {CATEGORIES.find((c) => c.id === item.category)?.label ?? item.category}
+                        {item.reference}
+                        {!isParent && item.requesterName ? ` · ${item.requesterName}` : ''}
+                        {' · '}{CATEGORIES.find((c) => c.id === item.category)?.label ?? item.category}
                         {' · '}{item.messageCount} message{item.messageCount > 1 ? 's' : ''}
                       </div>
                     </div>
@@ -186,7 +234,7 @@ export function Support() {
             <div className="card-body">
               <EmptyState
                 title="Sélectionnez une demande"
-                description="Le fil de discussion et les réponses de l'équipe s'affichent ici."
+                description="Le fil de discussion et les réponses du support s'affichent ici."
                 icon={MessageSquare}
               />
             </div>
@@ -200,7 +248,9 @@ export function Support() {
                 <div>
                   <h3>{ticket.subject}</h3>
                   <div className="tiny muted">
-                    {ticket.reference} · ouverte {formatDateTime(ticket.createdAt)}
+                    {ticket.reference}
+                    {ticket.requesterName ? ` · par ${ticket.requesterName}` : ''}
+                    {' · '}ouverte {formatDateTime(ticket.createdAt)}
                   </div>
                 </div>
                 <Badge tone={(STATUS[ticket.status] ?? { tone: 'neutral' as Tone }).tone} dot>
@@ -213,7 +263,7 @@ export function Support() {
                     <div className="support-msg-head">
                       <strong>{message.authorName}</strong>
                       <span className="tiny muted">
-                        {message.authorKind === 'agent' ? 'Équipe School Net' : 'Votre établissement'}
+                        {AUTHOR_KIND_LABEL[message.authorKind] ?? 'Établissement'}
                         {' · '}{formatDateTime(message.createdAt)}
                       </span>
                     </div>
@@ -276,7 +326,9 @@ export function Support() {
           <Field label="Objet" hint="Résumez votre demande en une phrase.">
             <Input
               value={form.subject}
-              placeholder="Ex. : les bulletins du 1er trimestre ne s’impriment pas"
+              placeholder={isParent
+                ? 'Ex. : difficulté d’accès aux bulletins ou problème de paiement'
+                : 'Ex. : les bulletins du 1er trimestre ne s’impriment pas'}
               onChange={(event) => setForm({ ...form, subject: event.target.value })}
             />
           </Field>

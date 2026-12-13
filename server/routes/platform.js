@@ -27,7 +27,7 @@ import { pendingWithdrawals, publicWithdrawal, decideWithdrawal } from '../walle
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
 import { persistenceStatus, persistNow } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
-import { notifyStaff } from '../notify.js';
+import { notifyStaff, notifyTicketCreator } from '../notify.js';
 import { metricsSnapshot, healthProbe } from '../metrics.js';
 import {
   MODULES, MODULE_CODES, modulesForTenant, setModuleOverride, moduleByCode,
@@ -1936,7 +1936,7 @@ const TICKET_STATUS_LABEL = {
   resolu: 'résolu', ferme: 'fermé',
 };
 const TICKET_PRIORITIES = ['basse', 'normale', 'haute', 'urgente'];
-const TICKET_CATEGORIES = ['technique', 'facturation', 'formation', 'donnees', 'autre'];
+const TICKET_CATEGORIES = ['technique', 'acces', 'facturation', 'formation', 'donnees', 'autre'];
 
 function ticketReference() {
   const year = new Date().getFullYear();
@@ -1963,6 +1963,7 @@ export function ticketPublic(row, messages = null) {
     status: row.status,
     requesterName: row.requester_name,
     requesterEmail: row.requester_email,
+    requesterRole: row.requester_role ?? null,
     assigneeId: row.assignee_id,
     assigneeName: row.assignee_name ?? null,
     createdAt: row.created_at,
@@ -1974,12 +1975,13 @@ export function ticketPublic(row, messages = null) {
   };
 }
 
-const TICKET_SELECT = `SELECT t.*, ten.name AS tenant_name, u.name AS assignee_name,
+const TICKET_SELECT = `SELECT t.*, ten.name AS tenant_name, u.name AS assignee_name, req_u.role AS requester_role,
     (SELECT COUNT(*) FROM support_messages m WHERE m.ticket_id = t.id) AS message_count,
     (SELECT MAX(created_at) FROM support_messages m WHERE m.ticket_id = t.id) AS last_message_at
   FROM support_tickets t
   LEFT JOIN tenants ten ON ten.id = t.tenant_id
-  LEFT JOIN users u ON u.id = t.assignee_id`;
+  LEFT JOIN users u ON u.id = t.assignee_id
+  LEFT JOIN users req_u ON req_u.id = t.created_by`;
 
 router.get('/tickets', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
   const { status = '', priority = '', tenantId = '', search = '' } = req.query;
@@ -2072,16 +2074,35 @@ router.post('/tickets/:id/messages', requirePlatform('manager', 'support', 'fina
     after: { reference: ticket.reference, extrait: data.body.slice(0, 120) },
     schoolId: ticket.tenant_id, tenantId: ticket.tenant_id,
   });
-  // L'école est prévenue : notification dans son espace + e-mail à la direction.
-  void notifyStaff({
-    schoolId: ticket.tenant_id,
-    roles: ['admin'],
-    kind: 'support',
-    title: `Réponse de l'assistance — ${ticket.reference}`,
-    body: data.body.slice(0, 300),
-    link: '/app/assistance',
-    ctaLabel: 'Lire la réponse',
-  }).catch(() => null);
+  // L'auteur (parent, équipe) et/ou la direction sont prévenus : in-app, e-mail et SMS.
+  const creator = ticket.created_by ? get('SELECT id, role FROM users WHERE id = ?', ticket.created_by) : null;
+  if (creator && creator.role !== 'admin') {
+    void notifyTicketCreator(ticket, {
+      title: `Réponse de l'assistance — ${ticket.reference}`,
+      body: data.body.slice(0, 300),
+      sms: `School Net : l'assistance a repondu a votre demande ${ticket.reference}. Consultez votre espace.`,
+      link: '/app/assistance',
+    }).catch(() => null);
+    void notifyStaff({
+      schoolId: ticket.tenant_id,
+      roles: ['admin'],
+      kind: 'support',
+      title: `Réponse de l'assistance — ${ticket.reference}`,
+      body: data.body.slice(0, 300),
+      link: '/app/assistance',
+      email: false,
+    }).catch(() => null);
+  } else {
+    void notifyStaff({
+      schoolId: ticket.tenant_id,
+      roles: ['admin'],
+      kind: 'support',
+      title: `Réponse de l'assistance — ${ticket.reference}`,
+      body: data.body.slice(0, 300),
+      link: '/app/assistance',
+      ctaLabel: 'Lire la réponse',
+    }).catch(() => null);
+  }
 
   const messages = all('SELECT * FROM support_messages WHERE ticket_id = ? ORDER BY created_at ASC', ticket.id)
     .map((row) => ({
@@ -2119,15 +2140,26 @@ router.patch('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'o
     schoolId: ticket.tenant_id, tenantId: ticket.tenant_id,
   });
   if (data.status && data.status !== ticket.status) {
-    void notifyStaff({
-      schoolId: ticket.tenant_id,
-      roles: ['admin'],
-      kind: 'support',
-      title: `Ticket ${ticket.reference} — ${TICKET_STATUS_LABEL[data.status] ?? data.status}`,
-      body: ticket.subject,
-      link: '/app/assistance',
-      ctaLabel: 'Suivre mon ticket',
-    }).catch(() => null);
+    const statusTitle = `Ticket ${ticket.reference} — ${TICKET_STATUS_LABEL[data.status] ?? data.status}`;
+    const creator = ticket.created_by ? get('SELECT id, role FROM users WHERE id = ?', ticket.created_by) : null;
+    if (creator && creator.role !== 'admin') {
+      void notifyTicketCreator(ticket, {
+        title: statusTitle,
+        body: ticket.subject,
+        sms: `School Net : votre demande ${ticket.reference} est ${TICKET_STATUS_LABEL[data.status] ?? data.status}.`,
+        link: '/app/assistance',
+      }).catch(() => null);
+    } else {
+      void notifyStaff({
+        schoolId: ticket.tenant_id,
+        roles: ['admin'],
+        kind: 'support',
+        title: statusTitle,
+        body: ticket.subject,
+        link: '/app/assistance',
+        ctaLabel: 'Suivre mon ticket',
+      }).catch(() => null);
+    }
   }
   res.json({ ticket: ticketPublic(get(`${TICKET_SELECT} WHERE t.id = ?`, ticket.id)) });
 }));

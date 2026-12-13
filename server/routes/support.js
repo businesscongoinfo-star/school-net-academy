@@ -1,18 +1,26 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
-import { parseBody, asyncHandler, notFound, forbidden, badRequest } from '../helpers.js';
+import { parseBody, asyncHandler, notFound, forbidden, badRequest, schoolIdOf } from '../helpers.js';
 import { recordAudit } from '../audit.js';
 import { notify } from '../platform.js';
+import { notifyStaff, notifyTicketCreator } from '../notify.js';
 
 /**
- * Support vu depuis l'école : une école ouvre un ticket, suit les réponses de
- * l'équipe et y répond. Tout est rattaché à `school_id` : une école ne peut ni
- * lister ni lire les tickets d'une autre (404 et non 403, pour ne rien révéler).
+ * Support vu depuis l'établissement : la direction, les parents (et
+ * l'équipe) peuvent ouvrir une demande d'assistance, suivre les réponses de
+ * l'équipe School Net Academy ou de la direction, et y répondre.
+ *
+ * Cloisonnement :
+ * - une école ne voit jamais les tickets d'une autre (404) ;
+ * - un parent (ou enseignant/personnel) ne voit **que** ses propres tickets
+ *   (jamais ceux d'une autre famille ni les tickets internes de la direction) ;
+ * - la direction voit les tickets de son établissement et peut répondre aux
+ *   demandes de ses familles.
  */
 const router = Router();
 
-const CATEGORIES = ['technique', 'facturation', 'formation', 'donnees', 'autre'];
+const CATEGORIES = ['technique', 'acces', 'facturation', 'formation', 'donnees', 'autre'];
 const PRIORITIES = ['basse', 'normale', 'haute', 'urgente'];
 
 function ticketReference() {
@@ -27,13 +35,17 @@ function ticketReference() {
   return reference;
 }
 
-const student = (row) => ({
+const ticketOut = (row) => ({
   id: row.id,
   reference: row.reference,
   subject: row.subject,
   category: row.category,
   priority: row.priority,
   status: row.status,
+  requesterName: row.requester_name ?? null,
+  requesterEmail: row.requester_email ?? null,
+  requesterRole: row.requester_role ?? null,
+  createdBy: row.created_by ?? null,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
   closedAt: row.closed_at,
@@ -49,17 +61,68 @@ const messagesOf = (ticketId) => all(MESSAGE_SELECT, ticketId).map((row) => ({
   createdAt: row.created_at,
 }));
 
+function resolveSchoolId(req) {
+  const id = req.schoolId ?? schoolIdOf(req.user);
+  if (!id) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+  return id;
+}
+
+function loadTicket(id, req) {
+  const schoolId = resolveSchoolId(req);
+  const isAdmin = req.user.role === 'admin';
+  const ticket = isAdmin
+    ? get(
+      `SELECT t.*, req_u.role AS requester_role
+         FROM support_tickets t
+         LEFT JOIN users req_u ON req_u.id = t.created_by
+        WHERE t.id = ? AND t.tenant_id = ?`,
+      id, schoolId,
+    )
+    : get(
+      `SELECT t.*, req_u.role AS requester_role
+         FROM support_tickets t
+         LEFT JOIN users req_u ON req_u.id = t.created_by
+        WHERE t.id = ? AND t.tenant_id = ? AND t.created_by = ?`,
+      id, schoolId, req.user.id,
+    );
+  if (!ticket) throw notFound('Ticket introuvable.');
+  return { ticket, schoolId };
+}
+
+function notifyPlatformAgents({ tenantId, title, body }) {
+  const staff = all('SELECT id FROM users WHERE platform_role IS NOT NULL LIMIT 5');
+  for (const member of staff) {
+    try {
+      notify({ userId: member.id, tenantId, kind: 'support', title, body, link: '/plateforme?tab=support' });
+    } catch { /* notification non bloquante */ }
+  }
+}
+
 router.get('/tickets', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
-  const schoolId = req.schoolId ?? req.user.schoolId;
-  const items = all(
-    `SELECT t.*, (SELECT COUNT(*) FROM support_messages m WHERE m.ticket_id = t.id) AS message_count
-       FROM support_tickets t WHERE t.tenant_id = ?
-      ORDER BY t.updated_at DESC LIMIT 100`,
-    schoolId,
-  );
+  const schoolId = resolveSchoolId(req);
+  const isAdmin = req.user.role === 'admin';
+  const items = isAdmin
+    ? all(
+      `SELECT t.*, req_u.role AS requester_role,
+              (SELECT COUNT(*) FROM support_messages m WHERE m.ticket_id = t.id) AS message_count
+         FROM support_tickets t
+         LEFT JOIN users req_u ON req_u.id = t.created_by
+        WHERE t.tenant_id = ?
+        ORDER BY t.updated_at DESC LIMIT 100`,
+      schoolId,
+    )
+    : all(
+      `SELECT t.*, req_u.role AS requester_role,
+              (SELECT COUNT(*) FROM support_messages m WHERE m.ticket_id = t.id) AS message_count
+         FROM support_tickets t
+         LEFT JOIN users req_u ON req_u.id = t.created_by
+        WHERE t.tenant_id = ? AND t.created_by = ?
+        ORDER BY t.updated_at DESC LIMIT 100`,
+      schoolId, req.user.id,
+    );
+
   res.json({
-    items: items.map(student),
+    items: items.map(ticketOut),
     stats: {
       total: items.length,
       ouverts: items.filter((t) => t.status === 'ouvert').length,
@@ -70,7 +133,7 @@ router.get('/tickets', asyncHandler(async (req, res) => {
 }));
 
 router.post('/tickets', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  const schoolId = resolveSchoolId(req);
   const data = parseBody(z.object({
     subject: z.string().min(4, 'Objet requis.').max(160),
     category: z.enum(CATEGORIES).default('autre'),
@@ -78,10 +141,11 @@ router.post('/tickets', asyncHandler(async (req, res) => {
     message: z.string().min(5, 'Décrivez votre demande.').max(4000),
   }), req.body);
 
-  const schoolId = req.schoolId ?? req.user.schoolId;
   const id = uid('tkt');
   const ts = now();
   const reference = ticketReference();
+  const authorKind = req.user.role === 'parent' ? 'parent' : 'ecole';
+
   run(
     `INSERT INTO support_tickets (id, reference, tenant_id, subject, category, priority, status,
        requester_name, requester_email, assignee_id, created_by, created_at, updated_at, closed_at)
@@ -91,57 +155,98 @@ router.post('/tickets', asyncHandler(async (req, res) => {
   );
   run(
     `INSERT INTO support_messages (id, ticket_id, author_id, author_name, author_kind, body, created_at)
-     VALUES (?, ?, ?, ?, 'ecole', ?, ?)`,
-    uid('msg'), id, req.user.id, req.user.name, data.message, ts,
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    uid('msg'), id, req.user.id, req.user.name, authorKind, data.message, ts,
   );
   recordAudit({
     req, action: 'support.ouverture', entity: 'ticket', entityId: id,
-    after: { reference, subject: data.subject, categorie: data.category, priorite: data.priority },
+    after: { reference, subject: data.subject, categorie: data.category, priorite: data.priority, role: req.user.role },
   });
-  res.status(201).json({ ticket: student(get(
-    `SELECT t.*, 1 AS message_count FROM support_tickets t WHERE t.id = ?`, id,
-  )) });
+
+  notifyPlatformAgents({
+    tenantId: schoolId,
+    title: `Nouveau ticket — ${reference}`,
+    body: `${req.user.name} : ${data.subject}`.slice(0, 160),
+  });
+  if (req.user.role !== 'admin') {
+    void notifyStaff({
+      schoolId,
+      roles: ['admin'],
+      kind: 'support',
+      title: `Ticket d’assistance (${req.user.name}) — ${reference}`,
+      body: `${data.subject} : ${data.message.slice(0, 160)}`,
+      link: '/app/assistance',
+      ctaLabel: 'Répondre au ticket',
+    }).catch(() => null);
+  }
+
+  res.status(201).json({
+    ticket: ticketOut(get(
+      `SELECT t.*, req_u.role AS requester_role, 1 AS message_count
+         FROM support_tickets t LEFT JOIN users req_u ON req_u.id = t.created_by
+        WHERE t.id = ?`,
+      id,
+    )),
+  });
 }));
 
 router.get('/tickets/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
-  const schoolId = req.schoolId ?? req.user.schoolId;
-  const ticket = get('SELECT * FROM support_tickets WHERE id = ? AND tenant_id = ?', req.params.id, schoolId);
-  if (!ticket) throw notFound('Ticket introuvable.');
-  res.json({ ticket: { ...student(ticket), messages: messagesOf(ticket.id) } });
+  const { ticket } = loadTicket(req.params.id, req);
+  res.json({ ticket: { ...ticketOut(ticket), messages: messagesOf(ticket.id) } });
 }));
 
 router.post('/tickets/:id/messages', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
-  const schoolId = req.schoolId ?? req.user.schoolId;
-  const ticket = get('SELECT * FROM support_tickets WHERE id = ? AND tenant_id = ?', req.params.id, schoolId);
-  if (!ticket) throw notFound('Ticket introuvable.');
+  const { ticket, schoolId } = loadTicket(req.params.id, req);
   if (ticket.status === 'ferme') throw badRequest('Ce ticket est fermé : ouvrez-en un nouveau.');
   const data = parseBody(z.object({ body: z.string().min(1, 'Message requis.').max(4000) }), req.body);
   const ts = now();
+  const authorKind = req.user.role === 'parent' ? 'parent' : 'ecole';
+
   run(
     `INSERT INTO support_messages (id, ticket_id, author_id, author_name, author_kind, body, created_at)
-     VALUES (?, ?, ?, ?, 'ecole', ?, ?)`,
-    uid('msg'), ticket.id, req.user.id, req.user.name, data.body, ts,
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    uid('msg'), ticket.id, req.user.id, req.user.name, authorKind, data.body, ts,
   );
   run("UPDATE support_tickets SET status = CASE WHEN status IN ('resolu','en_attente') THEN 'en_cours' ELSE status END, updated_at = ? WHERE id = ?", ts, ticket.id);
   recordAudit({
     req, action: 'support.message', entity: 'ticket', entityId: ticket.id,
     after: { reference: ticket.reference, extrait: data.body.slice(0, 120) },
   });
-  // L'équipe plateforme est prévenue dans son centre de notifications.
-  const staff = all("SELECT id FROM users WHERE platform_role IS NOT NULL LIMIT 5");
-  for (const member of staff) {
-    notify({
-      userId: member.id,
-      tenantId: schoolId,
+
+  notifyPlatformAgents({
+    tenantId: schoolId,
+    title: `Nouveau message — ${ticket.reference}`,
+    body: data.body.slice(0, 160),
+  });
+
+  if (req.user.role !== 'admin') {
+    void notifyStaff({
+      schoolId,
+      roles: ['admin'],
       kind: 'support',
-      title: `Nouveau message — ${ticket.reference}`,
-      body: data.body.slice(0, 160),
-      link: '/plateforme?tab=support',
-    });
+      title: `Réponse sur ticket (${req.user.name}) — ${ticket.reference}`,
+      body: data.body.slice(0, 200),
+      link: '/app/assistance',
+      ctaLabel: 'Lire la suite',
+    }).catch(() => null);
+  } else if (ticket.created_by && ticket.created_by !== req.user.id) {
+    // La direction répond à un ticket ouvert par un parent ou un membre de l'équipe.
+    void notifyTicketCreator(ticket, {
+      title: `Réponse du support de l’école — ${ticket.reference}`,
+      body: data.body.slice(0, 300),
+      sms: `School Net : le support de l'école a répondu à votre demande ${ticket.reference}. Consultez votre espace.`,
+      link: '/app/assistance',
+    }).catch(() => null);
   }
-  res.status(201).json({ ticket: { ...student(ticket), messages: messagesOf(ticket.id) } });
+
+  const updated = get(
+    `SELECT t.*, req_u.role AS requester_role,
+            (SELECT COUNT(*) FROM support_messages m WHERE m.ticket_id = t.id) AS message_count
+       FROM support_tickets t LEFT JOIN users req_u ON req_u.id = t.created_by
+      WHERE t.id = ?`,
+    ticket.id,
+  );
+  res.status(201).json({ ticket: { ...ticketOut(updated), messages: messagesOf(ticket.id) } });
 }));
 
 export default router;

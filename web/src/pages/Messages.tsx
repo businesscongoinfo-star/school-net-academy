@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCheck, MessageSquarePlus, MessagesSquare, Send, ShieldAlert, LifeBuoy, Lock,
@@ -143,7 +144,16 @@ export function Messages() {
         subtitle={isParent
           ? 'Écrivez au support, à la direction ou à la sécurité de l’école. Vous recevez la réponse par e-mail et SMS.'
           : 'Les demandes des familles : support, scolarité, sécurité, santé, paiement.'}
-        actions={<Button variant="primary" icon={MessageSquarePlus} onClick={() => setComposeOpen(true)}>Nouvelle conversation</Button>}
+        actions={(
+          <div className="row gap-8 wrap">
+            {(isParent || user?.role === 'admin') && (
+              <Link to="/app/assistance">
+                <Button variant="secondary" icon={LifeBuoy}>Tickets d’assistance</Button>
+              </Link>
+            )}
+            <Button variant="primary" icon={MessageSquarePlus} onClick={() => setComposeOpen(true)}>Nouvelle conversation</Button>
+          </div>
+        )}
       />
 
       <div className="grid grid-3" style={{ marginBottom: 16 }}>
