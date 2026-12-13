@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Banknote, BookOpenCheck, Landmark, Percent, ReceiptText, Settings2, BellRing } from 'lucide-react';
+import { Banknote, BookOpenCheck, Landmark, Percent, ReceiptText, Settings2, BellRing, Wallet } from 'lucide-react';
 import { get } from '../../lib/api';
 import { PageHeader, Tabs } from '../../components/ui';
 import { OverviewTab } from './OverviewTab';
@@ -10,9 +10,10 @@ import { DiscountsTab } from './DiscountsTab';
 import { CashbookTab } from './CashbookTab';
 import { DunningTab } from './DunningTab';
 import { SettingsTab } from './SettingsTab';
+import { WalletTab } from './WalletTab';
 import type { FinanceSettings, InvoiceStats, MomoProvider } from './types';
 
-type TabId = 'apercu' | 'frais' | 'remises' | 'caisse' | 'relances' | 'reglages';
+type TabId = 'apercu' | 'frais' | 'remises' | 'caisse' | 'relances' | 'encaissements' | 'reglages';
 
 const TABS: { id: TabId; label: string; icon: typeof BellRing }[] = [
   { id: 'apercu', label: 'Factures & échéanciers', icon: ReceiptText },
@@ -20,6 +21,7 @@ const TABS: { id: TabId; label: string; icon: typeof BellRing }[] = [
   { id: 'remises', label: 'Remises & bourses', icon: Percent },
   { id: 'caisse', label: 'Caisse du jour', icon: Landmark },
   { id: 'relances', label: 'Relances & Mobile Money', icon: BellRing },
+  { id: 'encaissements', label: 'Encaissements & retraits', icon: Wallet },
   { id: 'reglages', label: 'Réglages financiers', icon: Settings2 },
 ];
 
@@ -35,7 +37,11 @@ export function Finance() {
 
   const settings = useQuery({
     queryKey: ['finance', 'settings'],
-    queryFn: () => get<{ settings: FinanceSettings; providers: MomoProvider[] }>('/finance/settings'),
+    queryFn: () => get<{
+      settings: FinanceSettings; providers: MomoProvider[];
+      wallet?: { availableMinor: number; currency: string };
+      admissionFee?: { amountMinor: number; note: string | null; required: boolean; currency: string };
+    }>('/finance/settings'),
   });
   const invoices = useQuery({
     queryKey: ['finance', 'invoices', 'resume'],
@@ -70,8 +76,18 @@ export function Finance() {
       {tab === 'remises' && <DiscountsTab currency={settings.data?.settings.currency ?? 'XAF'} />}
       {tab === 'caisse' && <CashbookTab currency={settings.data?.settings.currency ?? 'XAF'} />}
       {tab === 'relances' && <DunningTab settings={settings.data?.settings ?? null} />}
+      {tab === 'encaissements' && (
+        <WalletTab
+          onlineCollection={Boolean(settings.data?.settings.onlineCollection)}
+          onEnable={() => change('reglages')}
+        />
+      )}
       {tab === 'reglages' && (
-        <SettingsTab settings={settings.data?.settings ?? null} providers={settings.data?.providers ?? []} />
+        <SettingsTab
+          settings={settings.data?.settings ?? null}
+          providers={settings.data?.providers ?? []}
+          admissionFee={settings.data?.admissionFee ?? null}
+        />
       )}
 
       <div className="m-card-note mt-16" style={{ display: 'flex', gap: 10, alignItems: 'center', color: 'var(--muted)', fontSize: 12.5 }}>

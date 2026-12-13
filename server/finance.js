@@ -25,6 +25,9 @@ export function settingsOf(schoolId) {
       blockReportsOnDebt: Number(row.block_reports_on_debt) === 1,
       debtThresholdMinor: Number(row.debt_threshold_minor) || 0,
       installmentDefault: Number(row.installment_default) || 3,
+      // Encaissement en ligne : l'école décide elle-même de l'ouvrir ou non.
+      onlineCollection: Number(row.online_collection ?? 0) === 1,
+      onlineNote: row.online_note ?? null,
     };
   }
   const tenant = get('SELECT currency FROM tenants WHERE id = ?', schoolId);
@@ -35,6 +38,8 @@ export function settingsOf(schoolId) {
     blockReportsOnDebt: false,
     debtThresholdMinor: 0,
     installmentDefault: 3,
+    onlineCollection: false,
+    onlineNote: null,
   };
 }
 
@@ -46,17 +51,20 @@ export function saveSettings(schoolId, patch) {
   if (existing) {
     run(
       `UPDATE finance_settings SET currency = ?, dunning_enabled = ?, block_reports_on_debt = ?,
-         debt_threshold_minor = ?, installment_default = ?, updated_at = ? WHERE school_id = ?`,
+         debt_threshold_minor = ?, installment_default = ?, online_collection = ?, online_note = ?,
+         updated_at = ? WHERE school_id = ?`,
       next.currency, next.dunningEnabled ? 1 : 0, next.blockReportsOnDebt ? 1 : 0,
-      next.debtThresholdMinor, next.installmentDefault, ts, schoolId,
+      next.debtThresholdMinor, next.installmentDefault,
+      next.onlineCollection ? 1 : 0, next.onlineNote ?? null, ts, schoolId,
     );
   } else {
     run(
       `INSERT INTO finance_settings (school_id, currency, dunning_enabled, block_reports_on_debt,
-         debt_threshold_minor, installment_default, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+         debt_threshold_minor, installment_default, online_collection, online_note, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       schoolId, next.currency, next.dunningEnabled ? 1 : 0, next.blockReportsOnDebt ? 1 : 0,
-      next.debtThresholdMinor, next.installmentDefault, ts,
+      next.debtThresholdMinor, next.installmentDefault,
+      next.onlineCollection ? 1 : 0, next.onlineNote ?? null, ts,
     );
   }
   return next;

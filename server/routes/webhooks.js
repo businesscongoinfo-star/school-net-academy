@@ -129,6 +129,8 @@ router.post(
      * `paid_until` et prévient la direction par e-mail et SMS.
      */
     if (!intent.invoice_id) {
+      let meta = {};
+      try { meta = JSON.parse(intent.payload || '{}'); } catch { /* format ancien */ }
       if (!paid) {
         /*
          * On conserve le motif de l'opérateur (`failure_code`, `failure_message`) :
@@ -146,6 +148,22 @@ router.post(
         });
         return;
       }
+      /*
+       * Frais d'inscription payés en ligne : l'argent va à l'établissement, le
+       * dossier passe en « payé » et le montant entre dans son portefeuille.
+       */
+      if (meta.kind === 'admission') {
+        const { confirmSchoolCollection } = await import('../collections.js');
+        const result = confirmSchoolCollection(intent);
+        recordAudit({
+          action: result.ok ? 'admission.paiement_en_ligne' : 'admission.paiement_invalide',
+          entity: 'admission', entityId: meta.admissionId ?? null,
+          after: { reference: intent.reference, montant: intent.amount_minor, devise: intent.currency, ok: result.ok },
+          schoolId: intent.school_id, tenantId: intent.school_id,
+        });
+        return;
+      }
+
       const { activateFromIntent } = await import('../subscriptions.js');
       const activated = activateFromIntent(intent);
       if (activated.ok && !activated.alreadyConfirmed) {

@@ -8,6 +8,14 @@ import { persistenceMode } from './persist.js';
 import { mailReady } from './settings.js';
 import { flushMailQueue } from './mailer.js';
 
+/*
+ * Un envoi de notification ou une intégration qui échoue ne doit jamais arrêter
+ * le serveur : on journalise et on continue de répondre aux écoles.
+ */
+process.on('unhandledRejection', (error) => {
+  console.error('[promesse rejetée]', error?.message ?? error);
+});
+
 await ready;
 
 const server = app.listen(PORT, '0.0.0.0', () => {

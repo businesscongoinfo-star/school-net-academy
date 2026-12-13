@@ -799,6 +799,25 @@ CREATE INDEX IF NOT EXISTS idx_fee_plans_school ON fee_plans(school_id, year);
 
 /** Dossiers d'inscription en ligne : pièces jointes et frais de test. */
 const ADMISSION_SCHEMA = `
+-- Retraits des encaissements en ligne d'un établissement (Mobile Money / banque).
+CREATE TABLE IF NOT EXISTS withdrawals (
+  id TEXT PRIMARY KEY,
+  reference TEXT NOT NULL,
+  school_id TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  fee_minor INTEGER NOT NULL DEFAULT 0,
+  net_minor INTEGER NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'XAF',
+  method TEXT NOT NULL DEFAULT 'mobile_money',
+  destination TEXT,
+  status TEXT NOT NULL DEFAULT 'demandee',
+  note TEXT,
+  requested_by TEXT,
+  decided_by TEXT,
+  created_at TEXT NOT NULL,
+  processed_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS admission_documents (
   id TEXT PRIMARY KEY,
   admission_id TEXT NOT NULL REFERENCES admissions(id) ON DELETE CASCADE,
@@ -831,6 +850,7 @@ CREATE TABLE IF NOT EXISTS admission_payments (
 CREATE INDEX IF NOT EXISTS idx_admission_docs ON admission_documents(admission_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_admission_docs_student ON admission_documents(student_id);
 CREATE INDEX IF NOT EXISTS idx_admission_payments ON admission_payments(admission_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_withdrawals_school ON withdrawals(school_id, created_at);
 `;
 
 
@@ -1126,6 +1146,9 @@ export function migrate() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_admissions_ref ON admissions(reference);');
   // ── Module financier : plans de frais, factures, caisse, mobile money ─────
   db.exec(FINANCE_SCHEMA);
+  // Encaissement en ligne : ouverture décidée par l'école elle-même.
+  ensureColumn('finance_settings', 'online_collection', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('finance_settings', 'online_note', 'TEXT');
   // Index de lecture (après la création de toutes les colonnes : une base
   // neuve ou restaurée n'a pas forcément `school_id` avant ce point).
   for (const index of [
