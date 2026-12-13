@@ -3369,6 +3369,24 @@ async function main() {
     return '365 jours, table platform_metrics uniquement';
   });
 
+  await check('Super administration', 'Relais e-mail : une page de connexion Google est un échec', async () => {
+    // Un relais mal publié renvoie la page de connexion Google en HTTP 200 :
+    // sans contrôle, le message serait marqué « envoyé » et personne ne le
+    // recevrait. On simule avec la page HTML de l'application elle-même.
+    const saved = await superClient.ok('PUT', '/api/platform/integration/mail', {
+      provider: 'relay', relayUrl: `${BASE}/`, relaySecret: 'secret-audit',
+    });
+    expect(saved.configured === true, 'relais non enregistré');
+    const test = await superClient.ok('POST', '/api/platform/integration/mail/test', { to: 'relais.audit@ecole-test.cg' });
+    expect(test.ok === false, 'envoi annoncé alors que le relais répond du HTML');
+    const message = `${test.error ?? ''} ${test.advice ?? ''}`;
+    expect(/Tout le monde/i.test(message), `message inexploitable : ${message.slice(0, 90)}`);
+    const verify = await superClient.ok('POST', '/api/platform/integration/mail/verify', {});
+    expect(verify.ok === false && /Tout le monde/i.test(verify.advice ?? ''), 'vérification muette');
+    await superClient.ok('PUT', '/api/platform/integration/mail', { provider: 'none' });
+    return 'échec explicite + consigne « Qui a accès : Tout le monde »';
+  });
+
   // ─── Restitution ─────────────────────────────────────────────────────────
   console.log('');
   for (const [group, items] of groups) {
