@@ -130,9 +130,19 @@ router.post(
      */
     if (!intent.invoice_id) {
       if (!paid) {
+        /*
+         * On conserve le motif de l'opérateur (`failure_code`, `failure_message`) :
+         * c'est la seule façon de répondre au client qui demande « pourquoi mon
+         * paiement est refusé ? » (solde, compte non activé, approbation, etc.).
+         */
+        const { noteIntentFailure } = await import('../subscriptions.js');
+        const failure = noteIntentFailure(intent, {
+          code: object.failure_code ?? object.status ?? type,
+          message: object.failure_message ?? null,
+        });
         recordAudit({
           action: 'abonnement.paiement_echec', entity: 'payment_intent', entityId: intent.id,
-          after: { reference: intent.reference, type },
+          after: { reference: intent.reference, type, motif: failure.message, code: failure.code },
         });
         return;
       }

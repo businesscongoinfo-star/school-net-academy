@@ -139,6 +139,23 @@ export async function startSubscriptionCheckout({ tenant, plan, phone = null, mo
   }
 }
 
+/**
+ * Enregistre le motif d'un paiement refusé.
+ *
+ * Sans cela, le client ne voit qu'un « paiement refusé » anonyme et l'équipe ne
+ * peut pas dire pourquoi (solde insuffisant, compte non activé, numéro d'un
+ * autre opérateur, approbation non faite…). Le motif est celui du prestataire :
+ * `failure_code` et `failure_message` de Monerails.
+ */
+export function noteIntentFailure(intent, { code = null, message = null, status = 'echec' } = {}) {
+  let payload = {};
+  try { payload = JSON.parse(intent.payload || '{}'); } catch { /* format ancien */ }
+  payload.failure = { code, message, at: now() };
+  run('UPDATE payment_intents SET status = ?, payload = ?, updated_at = ? WHERE id = ?',
+    status, JSON.stringify(payload), now(), intent.id);
+  return payload.failure;
+}
+
 /** Abonnement correspondant à une référence de paiement (webhook, page de retour). */
 export function subscriptionIntent(reference) {
   const intent = get('SELECT * FROM payment_intents WHERE reference = ?', String(reference ?? ''));
@@ -179,6 +196,8 @@ export function publicSubscriptionState(reference) {
     paidUntil: tenant?.paid_until ?? null,
     amount: found.intent.amount_minor,
     currency: found.intent.currency,
+    // Motif donné par l'opérateur (jamais de donnée personnelle au-delà).
+    failure: found.payload.failure ?? null,
   };
 }
 
@@ -221,8 +240,11 @@ export async function reconcileSubscription(reference) {
     return { ok: activated.ok, state: 'paye', activated };
   }
   if (failed) {
-    run("UPDATE payment_intents SET status = 'echec', updated_at = ? WHERE id = ?", now(), intent.id);
-    return { ok: false, state: 'echec' };
+    const failure = noteIntentFailure(intent, {
+      code: payload?.failure_code ?? payload?.status ?? 'failed',
+      message: payload?.failure_message ?? null,
+    });
+    return { ok: false, state: 'echec', failure };
   }
   return { ok: false, state: 'en_attente' };
 }
