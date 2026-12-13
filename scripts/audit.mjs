@@ -1346,6 +1346,18 @@ async function main() {
     return 'session protégée · référence inconnue en 404';
   });
 
+  await check('Abonnement', 'Rattrapage Monerails : réservé à l’équipe, sans activation à l’aveugle', async () => {
+    const parent = await login('parent');
+    const refused = await parent.post('/api/platform/integration/payments/reconcile', {});
+    expect(refused.status === 403, `rattrapage ouvert au parent → ${refused.status}`);
+    const json = await superClient.ok('POST', '/api/platform/integration/payments/reconcile', {});
+    expect(typeof json.checked === 'number', 'nombre de paiements vérifiés absent');
+    expect(json.activated === 0, 'abonnement activé sans confirmation du prestataire');
+    const unknown = await new Client('anonyme').post('/api/public/subscription/ABO-INCONNU-000/confirm', {});
+    expect(unknown.status === 404, `référence inconnue confirmable → ${unknown.status}`);
+    return `${json.checked} paiement(s) vérifié(s) · 0 activé`;
+  });
+
   await check('Abonnement', 'Établissement suspendu → 402 ABONNEMENT_REQUIS', async () => {
     await superClient.ok('PATCH', `/api/platform/tenants/${signupTenantId}`, { status: 'suspendu' });
     const blocked = await signupClient.get('/api/students');

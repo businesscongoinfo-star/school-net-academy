@@ -9,7 +9,7 @@
  * L'accès est ensuite piloté par `accessState()` : `paid_until` dépassé →
  * l'API répond 402 et l'espace se ferme jusqu'au paiement suivant.
  */
-import { run, get, now, uid } from './db.js';
+import { all, run, get, now, uid } from './db.js';
 import { convert, planById, PLANS } from './platform.js';
 import { monerailsConfig } from './momo.js';
 
@@ -180,4 +180,69 @@ export function publicSubscriptionState(reference) {
     amount: found.intent.amount_minor,
     currency: found.intent.currency,
   };
+}
+
+/**
+ * Vérifie un paiement d'abonnement **directement auprès de Monerails**
+ * (serveur à serveur, avec la clé API) et active l'abonnement si le prestataire
+ * confirme l'encaissement.
+ *
+ * Pourquoi : un webhook peut être refusé (secret différent, endpoint recréé) ou
+ * retardé. Cette vérification ne dépend d'aucune donnée envoyée par le
+ * navigateur : seul Monerails peut dire « cette session est payée ». Si l'API ne
+ * répond pas ou ne reconnaît pas la session, on ne touche à rien et on le dit.
+ */
+export async function reconcileSubscription(reference) {
+  const found = subscriptionIntent(reference);
+  if (!found) return { ok: false, state: 'inconnu', error: 'Paiement introuvable.' };
+  const { intent } = found;
+  if (intent.status === 'paye') return { ok: true, state: 'paye', alreadyConfirmed: true };
+  const config = monerailsConfig();
+  if (!config.apiKey) return { ok: false, state: 'indetermine', error: "Clé Monerails absente." };
+  if (!intent.external_ref) return { ok: false, state: 'indetermine', error: 'Session de paiement inconnue.' };
+  let payload = null;
+  try {
+    const response = await fetch(`${config.baseUrl}/checkout/sessions/${encodeURIComponent(intent.external_ref)}`, {
+      headers: { Authorization: `Bearer ${config.apiKey}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+    payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      return { ok: false, state: 'indetermine', error: `Monerails : http_${response.status}` };
+    }
+  } catch (error) {
+    return { ok: false, state: 'indetermine', error: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 120)}` };
+  }
+  const status = String(payload?.status ?? payload?.payment_status ?? '').toLowerCase();
+  const paid = ['complete', 'completed', 'succeeded', 'paid', 'successful'].includes(status);
+  const failed = ['expired', 'failed', 'canceled', 'cancelled'].includes(status);
+  if (paid) {
+    const activated = activateFromIntent(intent);
+    return { ok: activated.ok, state: 'paye', activated };
+  }
+  if (failed) {
+    run("UPDATE payment_intents SET status = 'echec', updated_at = ? WHERE id = ?", now(), intent.id);
+    return { ok: false, state: 'echec' };
+  }
+  return { ok: false, state: 'en_attente' };
+}
+
+/**
+ * Repasse sur les intentions d'abonnement en attente des derniers jours.
+ * Utilisé par l'équipe (console) quand un webhook n'est pas arrivé.
+ */
+export async function reconcilePendingSubscriptions({ days = 7, limit = 25 } = {}) {
+  const since = new Date(Date.now() - days * 86400000).toISOString();
+  const rows = all(
+    `SELECT reference FROM payment_intents
+      WHERE provider = 'monerails' AND invoice_id IS NULL AND status = 'en_attente'
+        AND created_at >= ? ORDER BY created_at DESC LIMIT ?`,
+    since, limit,
+  );
+  const results = [];
+  for (const row of rows) {
+    const outcome = await reconcileSubscription(row.reference);
+    if (outcome.state === 'paye' && !outcome.alreadyConfirmed) results.push({ reference: row.reference, activated: true });
+  }
+  return { checked: rows.length, activated: results.length, items: results };
 }

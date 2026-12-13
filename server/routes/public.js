@@ -248,6 +248,37 @@ router.get('/subscription/:reference', asyncHandler(async (req, res) => {
   res.json(state);
 }));
 
+/**
+ * Confirmation active d'un paiement d'abonnement (page de retour).
+ *
+ * Le navigateur ne prouve rien : la route interroge Monerails avec la clé du
+ * serveur. Elle n'active donc que ce que le prestataire confirme réellement.
+ * 30 vérifications par quart d'heure et par adresse, pour ne pas marteler l'API.
+ */
+const confirms = new Map();
+
+router.post('/subscription/:reference/confirm', asyncHandler(async (req, res) => {
+  const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || 'inconnu';
+  const key = `${ip}:${req.params.reference}`;
+  const nowMs = Date.now();
+  const record = confirms.get(key) ?? { count: 0, since: nowMs };
+  if (nowMs - record.since > 15 * 60 * 1000) {
+    record.count = 0;
+    record.since = nowMs;
+  }
+  if (record.count >= 30) {
+    throw badRequest('Trop de vérifications pour ce paiement. Réessayez dans quelques minutes.');
+  }
+  record.count += 1;
+  confirms.set(key, record);
+
+  const { reconcileSubscription, publicSubscriptionState } = await import('../subscriptions.js');
+  const outcome = await reconcileSubscription(req.params.reference);
+  const state = publicSubscriptionState(req.params.reference);
+  if (!state.found) throw notFound('Paiement introuvable.');
+  res.json({ ...state, check: outcome.state, detail: outcome.error ?? null });
+}));
+
 router.post('/schools/:id/admissions', asyncHandler(async (req, res) => {
   const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || 'inconnu';
   if (!rateLimit(`${ip}:${req.params.id}`)) {

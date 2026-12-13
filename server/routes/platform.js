@@ -1574,6 +1574,21 @@ router.post('/integration/payments/self-test', requirePlatform('owner', 'manager
   res.status(result.ok ? 201 : 502).json(result);
 }));
 
+/**
+ * Rattrapage des abonnements payés dont le webhook n'est jamais arrivé
+ * (signature refusée, endpoint recréé, panne réseau). On interroge Monerails
+ * pour chaque intention en attente des 7 derniers jours.
+ */
+router.post('/integration/payments/reconcile', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const { reconcilePendingSubscriptions } = await import('../subscriptions.js');
+  const result = await reconcilePendingSubscriptions({ days: 7 });
+  recordAudit({
+    req, action: 'abonnement.rattrapage_paiements', entity: 'payment_intent',
+    after: { verifies: result.checked, actives: result.activated },
+  });
+  res.json({ ok: true, ...result });
+}));
+
 router.post('/integration/payments/test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const result = await testMonerails();
   setSetting('payments', {
