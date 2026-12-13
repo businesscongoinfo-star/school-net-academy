@@ -426,6 +426,42 @@ export function smsGatewayState() {
 }
 
 /**
+ * Téléphone du tuteur quand la fiche élève n'en porte pas : on prend celui du
+ * compte parent rattaché. Sans ce repli, un parent joignable par e-mail ne
+ * recevait jamais de SMS.
+ */
+function guardianAccountPhone(userIds = []) {
+  for (const userId of userIds.slice(0, 3)) {
+    const row = get('SELECT phone FROM users WHERE id = ? AND phone IS NOT NULL AND phone <> \'\'', userId);
+    if (row?.phone) return String(row.phone);
+  }
+  return null;
+}
+
+/**
+ * Texte de SMS par défaut, à partir du titre de l'événement.
+ *
+ * Contraintes d'un vrai SMS : 160 caractères pour un seul message facturé,
+ * pas de HTML, et les caractères typographiques (’, —) sont remplacés par
+ * des équivalents ASCII que tous les téléphones affichent.
+ */
+export function defaultSmsText(title, body = '') {
+  const clean = (value) => String(value ?? '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u00a0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const head = clean(title);
+  const tail = clean(body);
+  let text = `SchoolNet : ${head}`;
+  if (tail && tail !== head) text += ` - ${tail.slice(0, 60)}`;
+  return text.length > 160 ? `${text.slice(0, 157)}...` : text;
+}
+
+/**
  * Prévient les tuteurs d'un élève — notification dans l'application, SMS et
  * **e-mail aux adresses connues** (fiche élève et compte parent rattaché).
  *
@@ -499,8 +535,16 @@ export async function notifyGuardian(studentId, { kind, title, body, sms, link =
   const smsAllowed = channelEnabled(kind, 'sms');
   const emailAllowed = channelEnabled(kind, 'email');
 
-  if (student.guardianPhone && sms && smsAllowed) {
-    await sendSms({ tenantId: student.tenantId ?? null, to: student.guardianPhone, body: sms }).catch(() => null);
+  /*
+   * SMS : la règle de l'établissement est « le parent est prévenu à chaque
+   * mouvement concernant son enfant ». Quand l'appelant ne fournit pas de texte
+   * (note, présence, changement de classe…), on en compose un à partir du titre :
+   * le SMS part quand même, au lieu de rester silencieux.
+   */
+  const phone = student.guardianPhone || guardianAccountPhone(recipientIds);
+  const smsBody = String(sms ?? '').trim() || defaultSmsText(title, body);
+  if (phone && smsBody && smsAllowed) {
+    await sendSms({ tenantId: student.tenantId ?? null, to: phone, body: smsBody }).catch(() => null);
   }
 
   // E-mail : canal garanti de l'information des familles.

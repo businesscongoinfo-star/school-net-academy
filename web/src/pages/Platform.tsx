@@ -2477,6 +2477,139 @@ function AppsScriptRelay() {
   );
 }
 
+/**
+ * Intégration Monerails (paiement en ligne) : clé API, secret de webhook, test.
+ *
+ * Monerails regroupe MTN MoMo, Orange Money, Airtel Money, Wave… dans 22 pays
+ * et affiche une page de paiement hébergée : le parent choisit son opérateur et
+ * valide sur son téléphone. La clé se configure ici, sans redéploiement.
+ */
+function PaymentsIntegrationCard() {
+  const { success, error: toastError } = useToast();
+  const queryClient = useQueryClient();
+  const { data, isLoading } = useQuery({
+    queryKey: ['platform', 'payments-integration'],
+    queryFn: () => get<{
+      configured: boolean; mode: string | null; keyHint: string | null;
+      webhookConfigured: boolean; webhookUrl: string; baseUrl: string; source: string | null;
+      lastCheck: { ok: boolean; at: string; error: string | null } | null;
+    }>('/platform/integration/payments'),
+  });
+  const [form, setForm] = useState({ apiKey: '', webhookSecret: '' });
+  const [copied, setCopied] = useState(false);
+
+  const save = useMutation({
+    mutationFn: () => put<{ ok: boolean; configured: boolean; mode: string | null }>('/platform/integration/payments', {
+      apiKey: form.apiKey || undefined,
+      webhookSecret: form.webhookSecret || undefined,
+    }),
+    onSuccess: (result) => {
+      success(result.configured
+        ? `Monerails enregistré (${result.mode === 'live' ? 'clés réelles' : 'mode test'}).`
+        : 'Clé enregistrée, mais l’intégration reste incomplète.');
+      setForm({ apiKey: '', webhookSecret: '' });
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
+  });
+
+  const test = useMutation({
+    mutationFn: () => post<{ ok: boolean; mode?: string; latencyMs?: number; error?: string }>('/platform/integration/payments/test', {}),
+    onSuccess: (result) => {
+      if (result.ok) success(`Clé Monerails validée (${result.mode === 'live' ? 'réelle' : 'test'}) en ${result.latencyMs ?? 0} ms.`);
+      else toastError(result.error ?? 'Clé Monerails refusée.');
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test impossible.'),
+  });
+
+  return (
+    <Card>
+      <div className="card-head">
+        <div>
+          <h3>Paiements en ligne (Monerails)</h3>
+          <p className="small muted">
+            Mobile Money (MTN, Orange, Airtel…) et carte, dans 22 pays africains, par une seule API.
+            Le parent paie sur une page sécurisée hébergée par Monerails ; la confirmation revient par
+            webhook signé et la facture se solde toute seule.
+          </p>
+        </div>
+        <Badge tone={data?.configured ? 'success' : 'warning'}>
+          {isLoading ? '…' : data?.configured ? (data.mode === 'live' ? 'Actif (réel)' : 'Actif (test)') : 'Non configuré'}
+        </Badge>
+      </div>
+      <div className="card-body stack gap-14">
+        <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <Field
+            label="Clé API Monerails"
+            hint={data?.keyHint ? `Clé enregistrée : ${data.keyHint}` : 'Console Monerails → Developers → API keys (mr_test_… ou mr_live_…).'}
+          >
+            <Input
+              type="password"
+              value={form.apiKey}
+              onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
+              placeholder="mr_live_…"
+            />
+          </Field>
+          <Field
+            label="Secret du webhook"
+            hint={data?.webhookConfigured ? 'Secret enregistré (whsec_…).' : 'Fourni à la création du webhook dans Monerails (whsec_…).'}
+          >
+            <Input
+              type="password"
+              value={form.webhookSecret}
+              onChange={(event) => setForm({ ...form, webhookSecret: event.target.value })}
+              placeholder="whsec_…"
+            />
+          </Field>
+        </div>
+        <div className="callout info">
+          <Info size={17} />
+          <div className="small grow">
+            <strong>Adresse à déclarer dans Monerails</strong>
+            <p>
+              Dans la console Monerails → <em>Developers</em> → <em>Webhooks</em>, créez un endpoint avec
+              l’adresse ci-dessous et cochez les événements <em>Payments</em>. Le secret affiché à la création
+              (une seule fois) se colle dans le champ ci-dessus.
+            </p>
+            <div className="row gap-8" style={{ alignItems: 'center' }}>
+              <Input readOnly value={data?.webhookUrl ?? ''} style={{ fontFamily: 'monospace', fontSize: 12 }} />
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={copied ? Check : Copy}
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(data?.webhookUrl ?? '');
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 2000);
+                  } catch { setCopied(false); }
+                }}
+              >
+                {copied ? 'Copié' : 'Copier'}
+              </Button>
+            </div>
+            <p className="tiny muted">
+              {data?.lastCheck
+                ? `Dernier test : ${data.lastCheck.ok ? 'réussi' : 'échec'} le ${formatDateTime(data.lastCheck.at)}${data.lastCheck.error ? ` — ${data.lastCheck.error}` : ''}`
+                : 'Aucun test effectué pour l’instant.'}
+            </p>
+          </div>
+        </div>
+        <div className="row gap-8 wrap">
+          <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate()}>
+            Enregistrer les clés
+          </Button>
+          <Button variant="secondary" icon={ShieldCheck} loading={test.isPending} onClick={() => test.mutate()}>
+            Vérifier la connexion
+          </Button>
+          <span className="tiny muted">Le test lit votre solde Monerails : aucun paiement n’est créé.</span>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 function IntegrationsTab() {
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
@@ -3055,6 +3188,8 @@ function IntegrationsTab() {
           )}
         </div>
       </Card>
+
+      <PaymentsIntegrationCard />
 
       <Card>
         <div className="card-head">

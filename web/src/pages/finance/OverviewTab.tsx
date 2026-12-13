@@ -124,7 +124,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
   const [momoForm, setMomoForm] = useState({ provider: 'mtn', msisdn: '', amount: '' });
   const [momoError, setMomoError] = useState<string | null>(null);
   const momo = useMutation({
-    mutationFn: () => post<{ intent: MomoIntent & { message?: string; mode?: string } }>('/finance/momo/intents', {
+    mutationFn: () => post<{ intent: MomoIntent & { message?: string; mode?: string; checkoutUrl?: string | null } }>('/finance/momo/intents', {
       invoiceId: openInvoice,
       provider: momoForm.provider,
       msisdn: momoForm.msisdn,
@@ -132,6 +132,14 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
     }),
     onSuccess: (result) => {
       const intent = result.intent;
+      /*
+       * Monerails : on ouvre la page de paiement hébergée dans un nouvel onglet.
+       * Le parent y choisit son opérateur (MTN, Orange, Airtel…) et valide sur
+       * son téléphone ; le paiement est confirmé par le webhook signé.
+       */
+      if (intent.checkoutUrl) {
+        window.open(intent.checkoutUrl, '_blank', 'noopener,noreferrer');
+      }
       toast.success(
         intent.mode === 'simulation' ? 'Demande simulée' : 'Demande envoyée à l’opérateur',
         `${intent.reference} · ${intent.message ?? ''}`,
@@ -527,6 +535,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
           <Field label="Opérateur" htmlFor="momoProvider">
             <Select id="momoProvider" value={momoForm.provider}
               onChange={(event) => setMomoForm({ ...momoForm, provider: event.target.value })}>
+              <option value="monerails">Monerails — page de paiement (recommandé)</option>
               <option value="mtn">MTN Mobile Money</option>
               <option value="airtel">Airtel Money</option>
               <option value="orange">Orange Money</option>
@@ -547,8 +556,9 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
           )}
           <p className="muted-xs span-2" style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
             <CheckCircle2 size={14} />
-            Sans clés opérateur configurées, la demande passe en simulation : confirmez-la depuis l’onglet
-            « Relances & Mobile Money » pour tester tout le parcours.
+            Avec <strong>Monerails</strong>, une page de paiement s’ouvre : le parent choisit son opérateur
+            et valide sur son téléphone. Sans clé configurée, la demande reste en simulation et se confirme
+            depuis l’onglet « Relances &amp; Mobile Money ».
           </p>
         </div>
       </Modal>

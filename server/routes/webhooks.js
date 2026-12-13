@@ -2,7 +2,7 @@ import express from 'express';
 
 const { Router, raw } = express;
 import { get } from '../db.js';
-import { verifyWebhookSignature, providerPublic, intentByReference } from '../momo.js';
+import { verifyWebhookSignature, providerPublic, intentByReference, verifyMonerailsSignature } from '../momo.js';
 import { confirmIntent } from './finance.js';
 import { recordAudit } from '../audit.js';
 
@@ -25,6 +25,84 @@ const mapStatus = (status) => {
   if (['failed', 'failure', 'echec', 'échec', 'rejected', 'cancelled', 'canceled', 'expired'].includes(value)) return 'echec';
   return 'en_attente';
 };
+
+/**
+ * Webhook Monerails — `POST /api/webhooks/monerails`.
+ *
+ * Signature `Monerail-Signature: t=…,v1=…` (HMAC du corps brut), vérifiée avant
+ * toute lecture. On ne fait jamais confiance au contenu : la référence
+ * (`client_reference`) est relue en base pour retrouver l'intention et l'école.
+ */
+router.post(
+  '/monerails',
+  raw({ type: '*/*', limit: '256kb' }),
+  async (req, res) => {
+    const rawBody = req.body instanceof Buffer ? req.body.toString('utf8') : JSON.stringify(req.body ?? {});
+    const signature = verifyMonerailsSignature(rawBody, req.headers['monerail-signature']);
+    if (!signature.ok) {
+      recordAudit({ req, action: 'paiement.webhook_refuse', entity: 'payment_intent', after: { fournisseur: 'monerails', motif: signature.reason } });
+      return res.status(401).json({ error: 'signature_invalide', detail: signature.reason });
+    }
+
+    let event = {};
+    try {
+      event = JSON.parse(rawBody || '{}');
+    } catch {
+      return res.status(400).json({ error: 'corps_invalide' });
+    }
+
+    const type = String(event.type ?? '');
+    // Seuls les événements de paiement nous intéressent ici.
+    if (!type.startsWith('checkout.session.') && !type.startsWith('collection.')) {
+      return res.status(200).json({ received: true, ignored: type });
+    }
+
+    const object = event.data?.object ?? {};
+    const reference = object.client_reference
+      ?? object.metadata?.reference
+      ?? null;
+    if (!reference) return res.status(400).json({ error: 'reference_manquante' });
+
+    const intent = intentByReference(String(reference));
+    if (!intent) return res.status(404).json({ error: 'intention_inconnue', reference });
+    if (intent.provider !== 'monerails') {
+      return res.status(409).json({ error: 'fournisseur_incoherent', attendu: intent.provider });
+    }
+
+    const paid = type.endsWith('.completed') || object.status === 'complete'
+      || object.status === 'succeeded';
+    const failed = type.endsWith('.expired') || type.endsWith('.failed') || type.endsWith('.canceled')
+      || ['failed', 'expired', 'canceled'].includes(String(object.status));
+
+    // Réponse immédiate : Monerails réessaie en cas de lenteur.
+    res.status(200).json({ received: true });
+
+    if (paid) {
+      // Montant incohérent = on refuse : jamais encaisser moins que dû.
+      const received = Number(object.amount ?? object.net ?? 0);
+      const expected = Number(intent.amount_minor) || 0;
+      if (Number.isFinite(received) && received > 0 && expected > 0 && received !== expected) {
+        recordAudit({
+          action: 'paiement.monerails_montant_invalide', entity: 'payment_intent', entityId: intent.id,
+          after: { attenduMinor: expected, recu: received },
+        });
+        return;
+      }
+      try {
+        await confirmIntent(intent, {
+          user: { id: null, name: 'webhook:monerails', role: 'systeme' },
+          ip: req.ip,
+          headers: req.headers,
+        }, object);
+      } catch { /* la facture reste impayée : l'école rapproche manuellement */ }
+    } else {
+      recordAudit({
+        action: 'paiement.monerails_echec', entity: 'payment_intent', entityId: intent.id,
+        after: { reference: intent.reference, statut: 'echec', type },
+      });
+    }
+  },
+);
 
 router.post(
   '/momo/:provider',
@@ -102,7 +180,7 @@ router.post(
 /** Sonde publique : indique les opérateurs configurés (aucun secret exposé). */
 router.get('/momo', (req, res) => {
   res.json({
-    providers: ['mtn', 'airtel', 'orange'].map(providerPublic),
+    providers: ['mtn', 'airtel', 'orange', 'monerails'].map(providerPublic),
     signature: process.env.MOMO_WEBHOOK_SECRET
       ? 'hmac-sha256'
       : 'refusee (aucun secret configuré) — confirmation via l’endpoint de simulation réservé à la direction',

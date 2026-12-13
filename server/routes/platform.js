@@ -17,6 +17,7 @@ import {
 } from '../mailer.js';
 import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint, aiConfig, aiReady } from '../settings.js';
 import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
+import { monerailsConfig, testMonerails, providersPublic } from '../momo.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
 import { persistenceStatus, persistNow } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
@@ -1408,6 +1409,64 @@ router.post('/integration/sms/device-token', requirePlatform('owner', 'manager')
   setSetting('sms', { ...(getSetting('sms', {}) || {}), deviceToken: token, provider: 'device' });
   await logEvent('sms_device_token_rotated', { provider: 'device' });
   res.json({ ok: true, deviceToken: token, configured: smsReady() });
+}));
+
+/* ---------------------- Paiements en ligne (Monerails) ------------------- */
+
+/** État de l'intégration Monerails : clé présente, mode test/live, webhook. */
+router.get('/integration/payments', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const config = monerailsConfig();
+  const stored = getSetting('payments', {}) || {};
+  res.json({
+    provider: 'monerails',
+    configured: Boolean(config.apiKey),
+    mode: config.apiKey ? (config.apiKey.startsWith('mr_live_') ? 'live' : 'test') : null,
+    keyHint: config.apiKey ? `••••${config.apiKey.slice(-4)}` : null,
+    webhookConfigured: Boolean(config.webhookSecret),
+    webhookUrl: `${(process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '')}/api/webhooks/monerails`,
+    baseUrl: config.baseUrl,
+    source: stored.apiKey ? 'interface' : (process.env.MONERAILS_API_KEY ? 'environnement' : null),
+    lastCheck: stored.lastCheck ?? null,
+    operators: providersPublic().filter((provider) => ['monerails', 'mtn', 'orange', 'airtel'].includes(provider.code)),
+  });
+}));
+
+router.put('/integration/payments', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    apiKey: z.string().max(200).nullable().optional(),
+    webhookSecret: z.string().max(200).nullable().optional(),
+    baseUrl: z.string().max(200).nullable().optional(),
+  }), req.body);
+  const current = getSetting('payments', {}) || {};
+  const next = { ...current };
+  // Un secret masqué (••••) n'écrase pas celui enregistré.
+  if (data.apiKey !== undefined && !String(data.apiKey ?? '').startsWith('•••')) {
+    next.apiKey = String(data.apiKey ?? '').trim();
+  }
+  if (data.webhookSecret !== undefined && !String(data.webhookSecret ?? '').startsWith('•••')) {
+    next.webhookSecret = String(data.webhookSecret ?? '').trim();
+  }
+  if (data.baseUrl !== undefined) next.baseUrl = String(data.baseUrl ?? '').trim() || undefined;
+  setSetting('payments', next);
+  await logEvent('payments_settings_updated', { provider: 'monerails', configured: Boolean(next.apiKey) });
+  const config = monerailsConfig();
+  res.json({
+    ok: true,
+    configured: Boolean(config.apiKey),
+    mode: config.apiKey ? (config.apiKey.startsWith('mr_live_') ? 'live' : 'test') : null,
+    webhookConfigured: Boolean(config.webhookSecret),
+  });
+}));
+
+/** Test de la clé Monerails (lit le solde, ne crée aucun paiement). */
+router.post('/integration/payments/test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const result = await testMonerails();
+  setSetting('payments', {
+    ...(getSetting('payments', {}) || {}),
+    lastCheck: { ok: result.ok, at: new Date().toISOString(), error: result.error ?? null, latencyMs: result.latencyMs ?? null },
+  });
+  await logEvent('payments_connection_checked', { provider: 'monerails', ok: result.ok });
+  res.status(result.ok ? 200 : 502).json(result);
 }));
 
 router.post('/integration/sms/test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
