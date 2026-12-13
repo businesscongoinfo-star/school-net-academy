@@ -2495,6 +2495,7 @@ function PaymentsIntegrationCard() {
       lastCheck: { ok: boolean; at: string; error: string | null } | null;
       lastSelfTest: { at: string; reference: string; url: string | null; mode: string } | null;
       lastSelfTestEvent: { at: string; type: string; reference: string; paid: boolean; amount: number | null } | null;
+      lastWebhookError: { at: string; reason: string } | null;
     }>('/platform/integration/payments'),
   });
   const [form, setForm] = useState({ apiKey: '', webhookSecret: '' });
@@ -2692,6 +2693,12 @@ function PaymentsIntegrationCard() {
                 <p className="tiny muted">
                   Si rien n’arrive après le paiement : vérifiez que l’URL déclarée dans Monerails
                   (Developers → Webhooks) est bien celle ci-dessus, et que le secret du webhook est enregistré.
+                </p>
+              ) : null}
+              {data.lastWebhookError ? (
+                <p className="tiny" style={{ color: 'var(--danger, #b91c1c)' }}>
+                  Dernier webhook refusé le {formatDateTime(data.lastWebhookError.at)} : {data.lastWebhookError.reason}.
+                  Recopiez le secret affiché dans Monerails (Developers → Webhooks) — ou faites-le tourner.
                 </p>
               ) : null}
             </div>
