@@ -455,6 +455,12 @@ app.get('/api/health', async (req, res) => {
       fromValid: mail.fromValid ?? null,
       fallbackFrom: mail.fallbackFrom ?? null,
       fallbackUsed: mail.fallbackUsed ?? null,
+      // Relais maison (HTTPS) : le seul canal qui fonctionne sur une offre
+      // gratuite, qui coupe les ports SMTP 25/465/587.
+      relayConfigured: mail.relayConfigured ?? false,
+      relayHost: (() => {
+        try { return mail.relayUrl ? new URL(mail.relayUrl).host : null; } catch { return null; }
+      })(),
       // Domaine d'expédition : existe-t-il dans le DNS, et Resend l'a-t-il vérifié ?
       senderDomain: sender?.domain ?? null,
       senderDomainExists: sender?.exists ?? null,
