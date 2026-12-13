@@ -1,0 +1,135 @@
+/**
+ * Vérifie la réparation du schéma après la migration des rôles du personnel.
+ *
+ * Incident constaté en production (instance Render restaurée depuis Supabase) :
+ * la connexion répondait « Une erreur interne est survenue ». En cause,
+ * `ensureStaffRoleSupport()` renommait `users` en `users_legacy_migration` ;
+ * depuis SQLite 3.25 ce RENAME réécrit les références des autres tables, donc
+ * `sessions` gardait `REFERENCES users_legacy_migration(id)` — une table
+ * supprimée juste après. Toute ouverture de session échouait alors avec
+ * « no such table: main.users_legacy_migration ».
+ *
+ * Le test reproduit une base abîmée puis vérifie que `migrate()` la répare.
+ *
+ * Usage : node scripts/check-schema-repair.mjs
+ */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sna-schema-'));
+const file = path.join(tmp, 'school-net.db');
+
+let failures = 0;
+const ok = (name, detail = '') => console.log(`  ✔ ${name}${detail ? ` — ${detail}` : ''}`);
+const ko = (name, detail = '') => { failures += 1; console.log(`  ✘ ${name}${detail ? ` — ${detail}` : ''}`); };
+
+function migrate() {
+  const result = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', "const m = await import('./server/db.js'); m.migrate();"],
+    { cwd: root, env: { ...process.env, DB_FILE: file, SESSION_MODE: 'stateful' }, encoding: 'utf8' },
+  );
+  if (result.status !== 0) {
+    throw new Error(`migrate() a échoué : ${(result.stderr || result.stdout || '').trim().split('\n').slice(-3).join(' | ')}`);
+  }
+}
+
+/** Ramène la base à l'état d'une instance touchée par l'ancienne migration. */
+function corrompre(db) {
+  const usersSql = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'users'").get().sql;
+  const oldSql = usersSql.replace("'staff'", "'jamais_utilise'").replace('CREATE TABLE users', 'CREATE TABLE users_old');
+  const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  const liste = cols.map((c) => `"${c}"`).join(', ');
+  const valeurs = cols.map((c) => (c === 'role' ? "CASE WHEN role = 'staff' THEN 'admin' ELSE role END" : `"${c}"`)).join(', ');
+  db.exec('PRAGMA foreign_keys = OFF');
+  db.exec('PRAGMA legacy_alter_table = ON');
+  db.exec(oldSql);
+  db.exec(`INSERT INTO users_old (${liste}) SELECT ${valeurs} FROM users`);
+  const total = db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
+  db.exec('DROP TABLE users');
+  db.exec('ALTER TABLE users_old RENAME TO users');
+  // Référence cassée laissée par l'ancienne migration.
+  db.exec('DROP TABLE IF EXISTS sessions');
+  db.exec(`CREATE TABLE sessions (
+    token TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users_legacy_migration(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  )`);
+  const sessionsSql = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'sessions'").get().sql;
+  db.close();
+  return { total, sessionsSql };
+}
+
+console.log('Schéma — réparation après migration des rôles :');
+
+migrate();
+let total = 0;
+{
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA foreign_keys = ON');
+  const etat = corrompre(db);
+  total = etat.total;
+  if (etat.sessionsSql.includes('users_legacy_migration')) ok('base de test bien abîmée', 'sessions → users_legacy_migration');
+  else ko('base de test non abîmée', 'fixture invalide');
+}
+
+try {
+  migrate();
+} catch (error) {
+  ko('migrate() sur base abîmée', error.message);
+}
+
+{
+  const db = new DatabaseSync(file);
+  const sessionsSql = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'sessions'").get().sql;
+  const cible = sessionsSql.match(/REFERENCES\s+(\w+)/)?.[1];
+  if (cible === 'users') ok('clé étrangère de sessions réparée', '→ users');
+  else ko('clé étrangère de sessions', `→ ${cible ?? 'aucune'}`);
+
+  if (db.prepare("SELECT name FROM sqlite_master WHERE name = 'users_legacy_migration'").get()) {
+    ko('table de migration supprimée', 'users_legacy_migration existe encore');
+  } else ok('table de migration supprimée');
+
+  const usersSql = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'users'").get().sql;
+  if (usersSql.includes("'staff'")) ok('rôle staff accepté', 'migration des rôles appliquée');
+  else ko('rôle staff refusé');
+
+  const apres = db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
+  if (apres === total) ok('aucun compte perdu', `${apres} compte(s)`);
+  else ko('comptes perdus', `${apres} au lieu de ${total}`);
+
+  db.exec('PRAGMA foreign_keys = ON');
+  // Base neuve : on crée un compte minimal pour tester l'ouverture de session.
+  if (!db.prepare('SELECT id FROM users LIMIT 1').get()) {
+    const infos = db.prepare('PRAGMA table_info(users)').all();
+    const colonnes = [];
+    const valeurs = [];
+    for (const c of infos) {
+      if (c.name === 'id') { colonnes.push('id'); valeurs.push("'test-user'"); continue; }
+      if (c.name === 'role') { colonnes.push('role'); valeurs.push("'admin'"); continue; }
+      if (!c.notnull || c.dflt_value != null) continue;
+      colonnes.push(`"${c.name}"`);
+      valeurs.push("'test-" + c.name + "'");
+    }
+    db.prepare(`INSERT INTO users (${colonnes.join(', ')}) VALUES (${valeurs.join(', ')})`).run();
+  }
+  const row = db.prepare('SELECT id FROM users LIMIT 1').get();
+  try {
+    db.prepare('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
+      .run('jeton-de-test', row.id, '2026-01-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z');
+    ok('ouverture de session possible', 'connexion débloquée');
+  } catch (error) {
+    ko('ouverture de session impossible', error.message);
+  }
+  db.close();
+}
+
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log(failures ? `\n${failures} vérification(s) en échec.` : '\nSchéma : OK (connexion rétablie sur les bases abîmées).');
+process.exit(failures ? 1 : 0);

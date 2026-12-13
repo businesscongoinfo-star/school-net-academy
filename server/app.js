@@ -512,22 +512,36 @@ app.get('/api/diagnostics', (req, res) => {
   };
 
   run('db', () => dbGet('SELECT COUNT(*) AS c FROM users').c);
-  run('adminDemoPassword', () => {
-    const row = dbGet("SELECT password_hash FROM users WHERE role = 'admin' LIMIT 1");
-    return row ? verifyPassword(process.env.DIAG_PASSWORD || 'demo1234', row.password_hash) : 'aucun compte direction';
-  });
-  run('teacherDemoPassword', () => {
-    const row = dbGet("SELECT password_hash FROM users WHERE role = 'teacher' LIMIT 1");
-    return row ? verifyPassword(process.env.DIAG_PASSWORD || 'demo1234', row.password_hash) : 'aucun compte enseignant';
-  });
+  /*
+   * Les deux contrôles « mot de passe de démonstration » sont **indicatifs**.
+   * En production, les comptes réels n'utilisent évidemment pas demo1234 : les
+   * compter comme des échecs faisait répondre 500 à cet endpoint alors que la
+   * base et l'authentification allaient très bien, ce qui faisait croire à une
+   * panne. Seuls db / hashRoundtrip / sessionToken décident du statut.
+   */
+  const diagPassword = process.env.DIAG_PASSWORD;
+  const compteDemo = (role, libelle) => {
+    const row = dbGet('SELECT password_hash FROM users WHERE role = ? LIMIT 1', role);
+    if (!row) return `aucun compte ${libelle}`;
+    if (diagPassword) return verifyPassword(diagPassword, row.password_hash);
+    return verifyPassword('demo1234', row.password_hash) ? 'demo1234 actif' : 'compte réel (aucun mot de passe de démonstration)';
+  };
+  run('adminDemoPassword', () => compteDemo('admin', 'direction'));
+  run('teacherDemoPassword', () => compteDemo('teacher', 'enseignant'));
   run('hashRoundtrip', () => verifyPassword('mot-de-passe-test', hashPassword('mot-de-passe-test')));
   run('sessionToken', () => {
     const row = dbGet("SELECT id FROM users WHERE role = 'admin' LIMIT 1");
+    if (!row) return 'aucun compte direction';
     const { token } = createSession(row.id);
-    return typeof token === 'string' && token.includes('.') ? token.split('.')[1].length : 'jeton invalide';
+    // En mode « stateful » le jeton est un identifiant aléatoire (pas de point) ;
+    // en mode « stateless » c'est un jeton signé « corps.signature ». Les deux
+    // sont valides : comparer sa longueur suffit à prouver que la session
+    // s'ouvre vraiment (c'est l'écriture en base qui échouait auparavant).
+    if (typeof token !== 'string' || token.length < 16) return 'jeton invalide';
+    return token.includes('.') ? token.split('.')[1].length : token.length;
   });
 
-  if ([checks.db, checks.adminDemoPassword, checks.teacherDemoPassword, checks.hashRoundtrip, checks.sessionToken]
+  if ([checks.db, checks.hashRoundtrip, checks.sessionToken]
     .some((value) => typeof value === 'string' || value === false)) ok = false;
 
   res.status(ok ? 200 : 500).json({

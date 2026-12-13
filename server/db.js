@@ -937,6 +937,15 @@ function ensureStaffRoleSupport() {
   const legacy = 'users_legacy_migration';
   db.exec('PRAGMA foreign_keys = OFF');
   db.exec('BEGIN');
+  /*
+   * `legacy_alter_table` est indispensable : depuis SQLite 3.25, un RENAME
+   * réécrit les références des **autres** tables. `sessions` se retrouvait
+   * alors avec `REFERENCES users_legacy_migration(id)` — une table supprimée
+   * juste après. Toute ouverture de session échouait ensuite avec
+   * « no such table: main.users_legacy_migration » : connexion impossible.
+   * Avec ce pragma, la référence reste `users`, que l'on recrée juste après.
+   */
+  db.exec('PRAGMA legacy_alter_table = ON');
   try {
     db.exec(`DROP TABLE IF EXISTS ${legacy}`);
     db.exec(`ALTER TABLE users RENAME TO ${legacy}`);
@@ -949,11 +958,53 @@ function ensureStaffRoleSupport() {
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
+    db.exec('PRAGMA legacy_alter_table = OFF');
     db.exec('PRAGMA foreign_keys = ON');
     throw error;
   }
+  db.exec('PRAGMA legacy_alter_table = OFF');
   db.exec('PRAGMA foreign_keys = ON');
   return true;
+}
+
+/**
+ * Répare les bases abîmées par l'ancienne migration.
+ *
+ * Sur les bases déjà migrées avant le correctif ci-dessus, certaines tables
+ * (typiquement `sessions`) portent encore `REFERENCES users_legacy_migration` :
+ * elles sont reconstruites à l'identique en pointant sur `users`. Sans cela, la
+ * connexion répond « erreur interne » sur une instance restaurée depuis un
+ * instantané.
+ */
+function repairLegacyReferences() {
+  const broken = db.prepare(
+    "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql LIKE '%users_legacy_migration%'",
+  ).all();
+  if (!broken.length) return 0;
+  db.exec('PRAGMA foreign_keys = OFF');
+  for (const { name, sql } of broken) {
+    const temporary = `${name}__repair`;
+    const rebuilt = String(sql)
+      .replace(/users_legacy_migration/g, 'users')
+      .replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?"?[\w]+"?/i, `CREATE TABLE "${temporary}"`);
+    db.exec('BEGIN');
+    try {
+      db.exec(`DROP TABLE IF EXISTS "${temporary}"`);
+      db.exec(rebuilt);
+      db.exec(`INSERT INTO "${temporary}" SELECT * FROM "${name}"`);
+      db.exec(`DROP TABLE "${name}"`);
+      db.exec(`ALTER TABLE "${temporary}" RENAME TO "${name}"`);
+      db.exec('COMMIT');
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch { /* rien à annuler */ }
+      console.error('[db] réparation impossible pour', name, error?.message ?? error);
+    }
+  }
+  db.exec('PRAGMA foreign_keys = ON');
+  // Les index des tables reconstruites ont disparu avec elles : le schéma les
+  // recrée (toutes les instructions sont « IF NOT EXISTS »).
+  db.exec(SCHEMA);
+  return broken.length;
 }
 
 function ensureColumn(table, column, definition) {
@@ -965,6 +1016,9 @@ function ensureColumn(table, column, definition) {
 
 export function migrate() {
   db.exec(SCHEMA);
+  // Bases abîmées par une ancienne migration de `users` (voir ci-dessus).
+  const repaired = repairLegacyReferences();
+  if (repaired) console.log(`[db] ${repaired} table(s) réparée(s) : références « users_legacy_migration » remises sur « users ».`);
   // Cantine scolaire : tables créées tôt pour que les index et le
   // cloisonnement par école puissent s'appuyer dessus.
   db.exec(CANTEEN_SCHEMA);
