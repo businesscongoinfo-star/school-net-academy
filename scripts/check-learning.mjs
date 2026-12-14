@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 
 const reservation = createServer();
 await new Promise((resolve) => reservation.listen(0, '127.0.0.1', resolve));
@@ -33,7 +34,9 @@ try {
   }
   const admin = await login('direction@schoolnet.academy');
   const parent = await login('parent.ondongo@schoolnet.academy');
-  assert.deepEqual(await api(parent, 'GET', '/api/learning/tutor/status'), { configured: false });
+  const db = new DatabaseSync(join(dir, 'test.db'));
+  db.prepare("UPDATE tenants SET paid_until = ? WHERE id = 'tnt_demo'").run(new Date(Date.now() + 86400000).toISOString()); db.close();
+  assert.deepEqual(await api(parent, 'GET', '/api/learning/tutor/status'), { configured: false, entitled: true });
   await api(parent, 'POST', '/api/learning/tutor/question', { question: 'Comment apprendre ?', language: 'fr', consent: true }, 503);
   const children = (await api(parent, 'GET', '/api/students')).items;
   const level = children.find((item) => item.status === 'actif' && item.level)?.level;

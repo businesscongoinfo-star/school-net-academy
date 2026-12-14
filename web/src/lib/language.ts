@@ -14,6 +14,7 @@ export function useLanguage(): PublicLanguage {
 }
 type Translations = Record<string, [string, string, string]>;
 const strings: Translations = {
+  "Assistant pédagogique": ["Learning assistant", "Msaidizi wa masomo", "المساعد التعليمي"],
   "Apprendre à la maison": ["Learn at home", "Jifunze nyumbani", "التعلّم في المنزل"],
   "Cours et activités": ["Courses and activities", "Kozi na shughuli", "الدروس والأنشطة"],
   "Envoyer": ["Send", "Tuma", "إرسال"],
@@ -658,6 +659,7 @@ const strings: Translations = {
   'Se déconnecter': ['Sign out', 'Toka', 'تسجيل الخروج'], 'Rechercher': ['Search', 'Tafuta', 'بحث'],
 };
 const portuguese: Record<string, string> = {
+  "Assistant pédagogique": "Assistente de aprendizagem",
   "Apprendre à la maison": "Aprender em casa",
   "Cours et activités": "Cursos e atividades",
   "Envoyer": "Enviar",
