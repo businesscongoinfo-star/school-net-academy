@@ -8,6 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import { get } from './api';
 
 export type SiteContent = {
+  branding: { logoUrl: string };
   hero: {
     badge: string; eyebrow: string; titleLine1: string; titleAccent: string; lead: string;
     ctaPrimary: string; ctaSecondary: string; notes: string[];
@@ -42,6 +43,7 @@ export const DEFAULT_CONTENT: SiteContent = {
     { value: '10', label: 'Copies de sauvegarde conservées' },
     { value: '100 %', label: 'Vos données exportables' },
   ],
+  branding: { logoUrl: '' },
   partners: [],
   illustrations: [
     { src: '/images/ecoliers-classe.jpg', alt: 'Écoliers en uniforme étudiant ensemble en classe' },
@@ -90,6 +92,7 @@ export function useSiteContent() {
 export function mergeContent(data?: ApiResponse | null): SiteContent {
   const remote = data?.content ?? {};
   return {
+    branding: { ...DEFAULT_CONTENT.branding, ...(remote.branding ?? {}) },
     hero: { ...DEFAULT_CONTENT.hero, ...(remote.hero ?? {}) },
     stats: remote.stats?.length ? remote.stats : DEFAULT_CONTENT.stats,
     partners: Array.isArray(remote.partners) ? remote.partners : DEFAULT_CONTENT.partners,

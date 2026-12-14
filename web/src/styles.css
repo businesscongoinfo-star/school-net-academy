@@ -3840,3 +3840,7 @@ kbd {
 
 /* Le bandeau reste lisible si toutes les illustrations sont retirées. */
 .lp-hero-inner-no-image { grid-template-columns: minmax(0, 1fr); }
+
+/* Logo global personnalisé, sans déformer l’image importée. */
+.brand-custom { display: block; width: auto; max-width: 160px; height: 42px; max-height: 42px; object-fit: contain; }
+.brand-custom-compact { width: 36px; height: 36px; }

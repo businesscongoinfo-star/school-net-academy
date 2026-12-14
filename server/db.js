@@ -1103,6 +1103,7 @@ export function migrate() {
   // Comptes du personnel : rôle `staff` + fiche de poste, état et auteur.
   // Les index sur `users` sont créés plus bas, une fois `tenant_id` ajouté.
   ensureStaffRoleSupport();
+  ensureColumn('users', 'profile_photo', 'TEXT');
   ensureColumn('users', 'staff_role', 'TEXT');
   ensureColumn('users', 'status', "TEXT NOT NULL DEFAULT 'actif'");
   ensureColumn('users', 'created_by', 'TEXT');

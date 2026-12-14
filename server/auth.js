@@ -37,7 +37,7 @@ function verifyToken(token) {
 
 function selectUser(userId) {
   return get(
-    `SELECT id, email, name, role, phone, title, avatar_color, platform_role, tenant_id,
+    `SELECT id, email, name, role, phone, title, avatar_color, profile_photo, platform_role, tenant_id,
             home_tenant_id, staff_role, status
        FROM users WHERE id = ?`,
     userId,
@@ -71,6 +71,7 @@ export function toUser(row) {
     phone: row.phone,
     title: row.title,
     avatarColor: row.avatar_color,
+    profilePhoto: row.profile_photo ?? null,
     platformRole: row.platform_role ?? null,
     tenantId: schoolId,
     schoolId,
@@ -180,7 +181,7 @@ export function userFromRequest(req) {
   }
 
   const row = get(
-    `SELECT u.id, u.email, u.name, u.role, u.phone, u.title, u.avatar_color,
+    `SELECT u.id, u.email, u.name, u.role, u.phone, u.title, u.avatar_color, u.profile_photo,
             u.platform_role, u.tenant_id, u.home_tenant_id, u.staff_role, u.status, s.expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = ?`,

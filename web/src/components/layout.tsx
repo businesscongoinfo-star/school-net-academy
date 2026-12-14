@@ -282,7 +282,7 @@ export function AppShell() {
             <p>Le secrétariat répond du lundi au vendredi, de 7h30 à 16h00.</p>
           </div>
           <div className="sidebar-user">
-            <Avatar name={user.name} color={user.avatarColor} size="sm" />
+            <Avatar name={user.name} color={user.avatarColor} src={user.profilePhoto} size="sm" />
             <div className="grow" style={{ minWidth: 0 }}>
               <div className="name truncate">{user.name}</div>
               <div className="role">{ROLE_LABEL[user.role] ?? user.role}</div>
@@ -338,7 +338,7 @@ export function AppShell() {
             <NotificationsBell />
             <div style={{ position: 'relative' }} ref={menuRef}>
               <button className="topbar-user" onClick={() => setMenuOpen((open) => !open)} aria-expanded={menuOpen}>
-                <Avatar name={user.name} color={user.avatarColor} size="sm" />
+                <Avatar name={user.name} color={user.avatarColor} src={user.profilePhoto} size="sm" />
                 <span className="meta">
                   <strong>{user.name.split(' ')[0]}</strong>
                   <span>{ROLE_LABEL[user.role] ?? user.role}</span>

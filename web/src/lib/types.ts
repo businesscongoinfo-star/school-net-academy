@@ -33,6 +33,7 @@ export interface User {
   phone?: string | null;
   title?: string | null;
   avatarColor?: string | null;
+  profilePhoto?: string | null;
   platformRole?: PlatformRole | null;
   tenantId?: string | null;
   tenant?: TenantSummary | null;
