@@ -1105,7 +1105,7 @@ router.get('/newsletter', requirePlatform('manager', 'marketing'), asyncHandler(
   );
   res.json({
     campaigns: campaigns.map((row) => ({
-      id: row.id, subject: row.subject, body: row.body, audience: row.audience, status: row.status,
+      id: row.id, subject: row.subject, body: row.body, imageUrl: row.image_url ?? null, audience: row.audience, status: row.status,
       recipients: row.recipients, sentAt: row.sent_at, createdAt: row.created_at,
     })),
     subscribers: subscribers.map((row) => ({
@@ -1122,20 +1122,20 @@ router.post('/newsletter', requirePlatform('manager', 'marketing'), asyncHandler
     subject: z.string().min(3, 'Objet requis.').max(140),
     body: z.string().min(10, 'Message trop court.').max(6000),
     audience: z.enum(['abonnes', 'tous', 'essais', 'clients']).default('abonnes'),
-    send: z.boolean().optional(),
+    imageUrl: z.string().regex(/^\/api\/content\/assets\/[a-f0-9]{32}$/).nullable().optional(),
+    send: z.literal(false).optional(),
   }), req.body);
+  if (data.imageUrl && !get('SELECT key FROM site_content WHERE key = ?', `asset_${data.imageUrl.split('/').at(-1)}`)) throw badRequest('Image introuvable.');
 
   const id = uid('nwc');
   const ts = now();
-  const recipients = data.send ? subscriberAudience(data.audience).length : 0;
   run(
-    `INSERT INTO newsletter_campaigns (id, subject, body, audience, status, recipients, sent_at, created_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id, data.subject, data.body, data.audience, data.send ? 'envoyee' : 'brouillon',
-    recipients, data.send ? ts : null, req.user.id, ts,
+    `INSERT INTO newsletter_campaigns (id, subject, body, image_url, audience, status, recipients, sent_at, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, 'brouillon', 0, NULL, ?, ?)`,
+    id, data.subject, data.body, data.imageUrl ?? null, data.audience, req.user.id, ts,
   );
   res.status(201).json({
-    campaign: { id, subject: data.subject, body: data.body, audience: data.audience, status: data.send ? 'envoyee' : 'brouillon', recipients, sentAt: data.send ? ts : null, createdAt: ts },
+    campaign: { id, subject: data.subject, body: data.body, imageUrl: data.imageUrl ?? null, audience: data.audience, status: 'brouillon', recipients: 0, sentAt: null, createdAt: ts },
   });
 }));
 
@@ -1152,7 +1152,8 @@ router.post('/newsletter/:id/send', requirePlatform('manager', 'marketing'), asy
     if (!email) continue;
     results.total += 1;
     const unsubscribeUrl = `${base}/desabonnement?email=${encodeURIComponent(email)}`;
-    const message = newsletterEmail({ subject: campaign.subject, body: campaign.body, unsubscribeUrl });
+    const imageUrl = campaign.image_url ? `${base}${campaign.image_url}` : null;
+    const message = newsletterEmail({ subject: campaign.subject, body: campaign.body, imageUrl, unsubscribeUrl });
     const sent = await sendMail({ to: email, kind: 'newsletter', ...message });
     results[sent.status] = (results[sent.status] ?? 0) + 1;
   }

@@ -999,7 +999,7 @@ export function paymentReceiptEmail({ guardianName, studentName, amount, referen
   };
 }
 
-export function newsletterEmail({ subject, body, unsubscribeUrl }) {
+export function newsletterEmail({ subject, body, imageUrl, unsubscribeUrl }) {
   const paragraphs = String(body || '')
     .split(/\n{2,}/)
     .map((block) => `<p style="margin:0 0 16px;color:#334155;font-size:15px;line-height:1.75">${escapeHtml(block).replace(/\n/g, '<br>')}</p>`)
@@ -1010,7 +1010,10 @@ export function newsletterEmail({ subject, body, unsubscribeUrl }) {
       title: subject,
       preheader: String(body || '').slice(0, 120),
       intro: null,
-      blocks: [{ html: paragraphs }],
+      blocks: [
+        ...(imageUrl ? [{ html: `<img src="${escapeHtml(imageUrl)}" alt="Illustration de la newsletter" style="display:block;width:100%;max-width:504px;height:auto;border-radius:10px;margin:0 0 20px">` }] : []),
+        { html: paragraphs },
+      ],
       cta: { label: 'Découvrir School Net Academy', url: absolute('/') },
       footnote: unsubscribeUrl
         ? `Vous recevez cette lettre car vous êtes abonné. <a href="${escapeHtml(unsubscribeUrl)}" style="color:${BRAND.color}">Se désinscrire</a>.`

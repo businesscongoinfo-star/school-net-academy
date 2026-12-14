@@ -1415,6 +1415,25 @@ async function main() {
     return `${json.stats.actifs} abonnés actifs`;
   });
 
+  await check('Newsletter', 'Photo facultative : import, brouillon et envoi', async () => {
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+    const asset = await superClient.ok('POST', '/api/platform/content/assets', { data: png }, 201);
+    const body = { subject: `Photo audit ${stamp}`, body: 'Une newsletter avec une image de test.', audience: 'abonnes' };
+    const denied = await admin.post('/api/platform/newsletter', { ...body, imageUrl: asset.url });
+    expect(denied.status === 403, `campagne autorisée à la direction (${denied.status})`);
+    const invalid = await superClient.post('/api/platform/newsletter', { ...body, imageUrl: 'https://example.com/image.jpg' });
+    expect(invalid.status === 400, 'URL externe acceptée');
+    const missing = await superClient.post('/api/platform/newsletter', { ...body, imageUrl: '/api/content/assets/00000000000000000000000000000000' });
+    expect(missing.status === 400, 'image absente acceptée');
+    const created = await superClient.ok('POST', '/api/platform/newsletter', { ...body, imageUrl: asset.url }, 201);
+    expect(created.campaign.imageUrl === asset.url && created.campaign.status === 'brouillon', 'image ou brouillon non enregistré');
+    const list = await superClient.ok('GET', '/api/platform/newsletter');
+    expect(list.campaigns.find((c) => c.id === created.campaign.id)?.imageUrl === asset.url, 'image absente après relecture');
+    const sent = await superClient.ok('POST', `/api/platform/newsletter/${created.campaign.id}/send`, {});
+    expect(sent.recipients > 0 && typeof sent.queued === 'number', 'résultat de l’envoi absent');
+    return 'droits · validation · photo conservée · envoi';
+  });
+
   await check('Newsletter', 'Création et envoi d’une campagne', async () => {
     const created = await superClient.ok('POST', '/api/platform/newsletter', {
       subject: `Audit ${stamp} — nouveautés`, body: 'Message de test envoyé par le script d’audit.', audience: 'abonnes',

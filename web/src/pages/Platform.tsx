@@ -29,6 +29,7 @@ import { AccessRequestsPanel } from './platform/AccessRequests';
 import { COUNTRIES, formatCurrency } from '../lib/countries';
 import { formatDate, formatDateTime, formatNumber, initials as initialsOf, relativeTime } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
+import { prepareBrandingImage } from '../lib/image';
 import type {
   NewsletterCampaign, NewsletterSubscriber, PlatformOverview, PlatformStaff, PlatformTenant,
   PlatformRole, SmsMessage, SubscriptionInvoice, TenantSummary,
@@ -1844,6 +1845,8 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [audience, setAudience] = useState('abonnes');
+  const [imageUrl, setImageUrl] = useState('');
+  const [uploading, setUploading] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'newsletter'],
@@ -1853,31 +1856,50 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
     }>('/platform/newsletter'),
   });
 
+  type SendResult = { delivered: number; queued: number; failed: number; recipients: number };
+  const summary = (result: SendResult) => `${result.delivered} envoyé(s), ${result.queued} en attente, ${result.failed} en échec sur ${result.recipients} destinataire(s).`;
   const create = useMutation({
-    mutationFn: (sendNow: boolean) => post<{ campaign: NewsletterCampaign }>('/platform/newsletter', { subject, body, audience, send: sendNow }),
-    onSuccess: async (result) => {
-      const campaign = result.campaign;
-      if (campaign.status === 'brouillon') {
-        notify('Campagne enregistrée en brouillon.');
-      } else {
-        await post(`/platform/newsletter/${campaign.id}/send`, {});
-        queryClient.invalidateQueries({ queryKey: ['platform'] });
-        notify(`Campagne envoyée à ${campaign.recipients} abonnés.`);
+    mutationFn: async (sendNow: boolean) => {
+      const result = await post<{ campaign: NewsletterCampaign }>('/platform/newsletter', { subject, body, audience, imageUrl: imageUrl || null, send: false });
+      if (!sendNow) return { sendResult: null, sendError: false };
+      try {
+        const sendResult = await post<SendResult>(`/platform/newsletter/${result.campaign.id}/send`, {});
+        return { sendResult, sendError: false };
+      } catch {
+        return { sendResult: null, sendError: true };
       }
-      setSubject('');
-      setBody('');
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+      if (result.sendError) notify('Campagne enregistrée en brouillon, mais envoi impossible. Réessayez depuis la liste.', 'error');
+      else if (result.sendResult) notify(summary(result.sendResult));
+      else notify('Campagne enregistrée en brouillon.');
+      setSubject(''); setBody(''); setImageUrl('');
+    },
+    onError: (err) => notify(err instanceof ApiError ? err.message : 'Enregistrement impossible.', 'error'),
+  });
+
+  const send = useMutation({
+    mutationFn: (id: string) => post<SendResult>(`/platform/newsletter/${id}/send`, {}),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+      notify(summary(result));
     },
     onError: (err) => notify(err instanceof ApiError ? err.message : 'Envoi impossible.', 'error'),
   });
 
-  const send = useMutation({
-    mutationFn: (id: string) => post(`/platform/newsletter/${id}/send`, {}),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['platform'] });
-      notify('Campagne envoyée.');
-    },
-    onError: (err) => notify(err instanceof ApiError ? err.message : 'Envoi impossible.', 'error'),
-  });
+  async function chooseImage(file?: File) {
+    if (!file) return;
+    setUploading(true);
+    try {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Choisissez une image JPG, PNG ou WebP.');
+      const data = await prepareBrandingImage(file, { maxSize: 1200, maxBytes: 160000 });
+      const uploaded = await post<{ url: string }>('/platform/content/assets', { data });
+      setImageUrl(uploaded.url);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Import impossible.', 'error');
+    } finally { setUploading(false); }
+  }
 
   const campaigns = data?.campaigns ?? [];
   const subscribers = data?.subscribers ?? [];
@@ -1903,6 +1925,12 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
             <Field label="Message" hint="Le prénom de l'établissement peut être inséré avec {{ecole}}.">
               <Textarea rows={7} value={body} onChange={(event) => setBody(event.target.value)} placeholder={"Bonjour,\n\nCette rentrée, ..."} />
             </Field>
+            <label className="small strong">Photo de la newsletter (facultative)
+              <input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploading || create.isPending} style={{ display: 'block', marginTop: 8, maxWidth: '100%' }} onChange={(event) => { void chooseImage(event.target.files?.[0]); event.target.value = ''; }} />
+            </label>
+            {uploading && <p className="small muted" role="status">Préparation de la photo…</p>}
+            {imageUrl && <div className="stack gap-8"><img src={imageUrl} alt="Aperçu de la photo de la newsletter" style={{ width: '100%', maxWidth: 320, borderRadius: 10 }} /><div><Button size="sm" variant="secondary" icon={Trash2} onClick={() => setImageUrl('')} disabled={uploading}>Retirer la photo</Button></div></div>}
+            <p className="small muted">Utilisez une photo autorisée. Certains lecteurs de courriel peuvent bloquer les images jusqu’à leur autorisation.</p>
             <Field label="Audience">
               <Select value={audience} onChange={(event) => setAudience(event.target.value)}>
                 {AUDIENCES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
@@ -1913,7 +1941,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                 variant="secondary"
                 icon={Pencil}
                 loading={create.isPending}
-                disabled={subject.trim().length < 3 || body.trim().length < 10}
+                disabled={uploading || subject.trim().length < 3 || body.trim().length < 10}
                 onClick={() => create.mutate(false)}
               >
                 Enregistrer en brouillon
@@ -1922,7 +1950,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                 variant="primary"
                 icon={Send}
                 loading={create.isPending}
-                disabled={subject.trim().length < 3 || body.trim().length < 10}
+                disabled={uploading || subject.trim().length < 3 || body.trim().length < 10}
                 onClick={() => create.mutate(true)}
               >
                 Envoyer maintenant
@@ -1946,6 +1974,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                 <div key={campaign.id} className="campaign-row">
                   <div className="grow">
                     <strong>{campaign.subject}</strong>
+                    {campaign.imageUrl && <div><img src={campaign.imageUrl} alt="Photo de la campagne" loading="lazy" style={{ width: 96, maxWidth: '100%', borderRadius: 8, marginTop: 6 }} /></div>}
                     <div className="tiny muted">
                       {campaign.status === 'envoyee'
                         ? `Envoyée ${relativeTime(campaign.sentAt)} · ${campaign.recipients} destinataires`
