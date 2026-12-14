@@ -332,6 +332,9 @@ try {
   ] } });
   const gallery = renderToString(React.createElement(QueryClientProvider, { client }, React.createElement(MemoryRouter, null, React.createElement(Landing))));
   if (!gallery.includes('Salle de classe') || !gallery.includes('Image suivante') || !gallery.includes('Mettre en pause')) throw new Error('carrousel accessible absent');
+  client.setQueryData(['site-content'], { content: { illustrations: [] } });
+  const noImages = renderToString(React.createElement(QueryClientProvider, { client }, React.createElement(MemoryRouter, null, React.createElement(Landing))));
+  if (noImages.includes('lp-community-image') || !noImages.includes('lp-hero-inner-no-image')) throw new Error('suppression des images ignorée');
   console.log('✓ Accueil : illustration, menu mobile, carrousel et partenaires');
 } catch (error) { failures += 1; console.error(`✗ Accueil partenaires : ${error.message}`); }
 

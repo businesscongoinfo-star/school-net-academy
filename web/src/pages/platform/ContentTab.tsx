@@ -82,7 +82,7 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
 
   async function uploadImage(file: File, kind: 'logo' | 'illustration') {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Choisissez une image JPG, PNG ou WebP.');
-    const data = await prepareBrandingImage(file, kind === 'logo' ? { maxSize: 400, maxBytes: 80000 } : { maxSize: 1200, maxBytes: 180000 });
+    const data = await prepareBrandingImage(file, kind === 'logo' ? { maxSize: 400, maxBytes: 80000 } : { maxSize: 1200, maxBytes: 160000 });
     return (await post<{ url: string }>('/platform/content/assets', { data })).url;
   }
   async function pickLogo(file: File | undefined, index: number) {
@@ -104,6 +104,16 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
         const url = await uploadImage(file, 'illustration');
         setDraft((current) => ({ ...current, illustrations: [...current.illustrations, { src: url, alt: 'Élèves et étudiants dans leur établissement' }] }));
       }
+    } catch (error) { toastError(error instanceof Error ? error.message : 'Image impossible à importer.'); }
+    finally { setUploading(false); }
+  }
+
+  async function replaceIllustration(file: File | undefined, index: number) {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const url = await uploadImage(file, 'illustration');
+      setDraft((current) => ({ ...current, illustrations: current.illustrations.map((item, i) => i === index ? { ...item, src: url } : item) }));
     } catch (error) { toastError(error instanceof Error ? error.message : 'Image impossible à importer.'); }
     finally { setUploading(false); }
   }
@@ -270,9 +280,11 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
               <img src={image.src} alt={`Aperçu ${index + 1}`} style={{ width: '100%', maxWidth: 260, aspectRatio: '3 / 2', objectFit: 'cover', borderRadius: 10 }} />
               <div className="stack gap-8"><Field label="Description accessible de l’image" hint="Décrivez brièvement la scène.">
                 <Input maxLength={160} value={image.alt} onChange={(e) => setDraft({ ...draft, illustrations: draft.illustrations.map((item, i) => i === index ? { ...item, alt: e.target.value } : item) })} />
-              </Field><div><Button icon={Trash2} disabled={!canWrite || uploading} onClick={() => setDraft({ ...draft, illustrations: draft.illustrations.filter((_, i) => i !== index) })}>Retirer cette image</Button></div></div>
+              </Field><label className="small strong">Remplacer cette image
+                <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canWrite || uploading} style={{ display: 'block', marginTop: 8, maxWidth: '100%' }} onChange={(e) => { void replaceIllustration(e.target.files?.[0], index); e.target.value = ''; }} />
+              </label><div><Button icon={Trash2} disabled={!canWrite || uploading} onClick={() => setDraft({ ...draft, illustrations: draft.illustrations.filter((_, i) => i !== index) })}>Retirer cette image</Button></div></div>
             </div>)}
-            {!draft.illustrations.length && <p className="small muted">L’illustration par défaut est affichée jusqu’à la publication de vos images.</p>}
+            {!draft.illustrations.length && <p className="small muted">Aucune image ne sera affichée après enregistrement. Vous pouvez ajouter des images ou réinitialiser la section.</p>}
           </div>}
 
           {section === 'pricing' && (

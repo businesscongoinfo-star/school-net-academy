@@ -110,7 +110,8 @@ const httpsUrl = z.string().trim().max(500).refine((value) => {
 }, 'Utilisez une adresse HTTPS complète ou laissez le champ vide.');
 const assetUrl = z.string().regex(/^\/api\/content\/assets\/[a-f0-9]{32}$/, 'Image non valide.');
 const logoUrl = z.union([httpsUrl, assetUrl]);
-const illustrationsSchema = z.array(z.object({ src: assetUrl, alt: z.string().trim().min(1, 'Description requise.').max(160) })).max(6);
+const builtinIllustration = z.enum(['/images/ecoliers-classe.jpg', '/images/ecoliers-campus.jpg', '/images/campus-community.webp']);
+const illustrationsSchema = z.array(z.object({ src: z.union([assetUrl, builtinIllustration]), alt: z.string().trim().min(1, 'Description requise.').max(160) })).max(6);
 const partnersSchema = z.array(z.object({
   name: z.string().trim().min(1, 'Nom requis.').max(100), description: text(120), logoUrl, website: httpsUrl,
 })).max(30);

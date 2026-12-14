@@ -2118,6 +2118,19 @@ async function main() {
       const pub = await new Client('public').ok('GET', '/api/content');
       expect(pub.content.illustrations[0]?.src === asset.url && pub.content.partners[0]?.logoUrl === asset.url, 'image non publiée');
       expect(!JSON.stringify(pub).includes('iVBORw0KGgo'), 'le contenu inclut des données image volumineuses');
+      const denied = await admin.put('/api/platform/content', { illustrations: [] });
+      expect(denied.status === 403, 'suppression permise à un utilisateur non autorisé');
+      const empty = await superClient.ok('PUT', '/api/platform/content', { illustrations: [] });
+      expect(empty.content.illustrations.length === 0, 'suppression non enregistrée');
+      const publicEmpty = await new Client('public').ok('GET', '/api/content');
+      expect(publicEmpty.content.illustrations.length === 0, 'images toujours publiées après suppression');
+      const reset = await superClient.ok('POST', '/api/platform/content/reset', { section: 'illustrations' });
+      expect(reset.content.illustrations.length === 3, 'images initiales non restaurées');
+      const edited = reset.content.illustrations.slice(0, 1).map((item) => ({ ...item, alt: 'Description modifiée' }));
+      const savedDefault = await superClient.ok('PUT', '/api/platform/content', { illustrations: edited });
+      expect(savedDefault.content.illustrations[0]?.alt === 'Description modifiée', 'image initiale non modifiable');
+      const forbiddenPath = await superClient.put('/api/platform/content', { illustrations: [{ src: '/images/autre.jpg', alt: 'Test' }] });
+      expect(forbiddenPath.status === 400, 'chemin non autorisé accepté');
       const missing = await superClient.put('/api/platform/content', { illustrations: [{ src: '/api/content/assets/00000000000000000000000000000000', alt: 'Test' }] });
       expect(missing.status === 400, `image inexistante acceptée (${missing.status})`);
     } finally {
