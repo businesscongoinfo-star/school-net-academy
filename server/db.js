@@ -569,6 +569,28 @@ CREATE TABLE IF NOT EXISTS audit_log (
   created_at TEXT NOT NULL
 );
 
+-- Archivage de présentation de la plateforme : aucune écriture sur les paiements.
+CREATE TABLE IF NOT EXISTS platform_financial_archives (
+  kind TEXT NOT NULL CHECK (kind IN ('subscription', 'school_payment')),
+  record_id TEXT NOT NULL,
+  archived_at TEXT NOT NULL,
+  archived_by TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  PRIMARY KEY (kind, record_id)
+);
+CREATE TABLE IF NOT EXISTS platform_financial_archive_events (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('subscription', 'school_payment')),
+  record_id TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('archive', 'restore')),
+  reason TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  actor_name TEXT NOT NULL,
+  snapshot_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_financial_archive_events_time ON platform_financial_archive_events(created_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS tenant_modules (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,

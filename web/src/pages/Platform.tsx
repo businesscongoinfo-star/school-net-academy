@@ -26,6 +26,7 @@ import { SupportTab } from './platform/SupportTab';
 import { AuditTab } from './platform/AuditTab';
 import { ContentTab } from './platform/ContentTab';
 import { PaymentsTab } from './platform/PaymentsTab';
+import { FinancialArchives } from './platform/FinancialArchives';
 import { AccessRequestsPanel } from './platform/AccessRequests';
 import { COUNTRIES, formatCurrency } from '../lib/countries';
 import { formatDate, formatDateTime, formatNumber, initials as initialsOf, relativeTime } from '../lib/format';
@@ -458,7 +459,7 @@ export function Platform() {
         {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
         {activeTab === 'audit' && <AuditTab />}
         {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} onChanged={invalidate} />}
-        {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} />}
+        {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} canArchive={role === 'owner'} />}
         {activeTab === 'newsletter' && (
           <NewsletterTab
             notify={(message, kind) => (kind === 'error' ? toastError(message) : success(message))}
@@ -1749,7 +1750,7 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
 
 /* ------------------------------- Abonnements ------------------------------ */
 
-function SubscriptionsTab({ onChanged }: { onChanged: () => void }) {
+function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; canArchive: boolean }) {
   const { success, error: toastError } = useToast();
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'subscriptions'],
@@ -1813,6 +1814,8 @@ function SubscriptionsTab({ onChanged }: { onChanged: () => void }) {
           </div>
         )}
       </Card>
+
+      {canArchive && <FinancialArchives />}
 
       <Modal
         open={Boolean(invoice)}
