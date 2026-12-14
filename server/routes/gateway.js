@@ -17,8 +17,9 @@ import { smsConfig, getSetting, setSetting } from '../settings.js';
 import { claimSms, ackSms, smsGatewayState } from '../platform.js';
 
 const router = Router();
-// Monté avant le parseur JSON global : le téléphone envoie du JSON ici.
-router.use(express.json({ limit: '64kb' }));
+// La limite du téléphone ne concerne que /api/gateway : ce routeur est
+// monté sur /api et ne doit pas parser les images ou autres requêtes du site.
+router.use('/gateway', express.json({ limit: '64kb' }));
 
 /* ------------------------- Limitation des tentatives ---------------------- */
 /*
