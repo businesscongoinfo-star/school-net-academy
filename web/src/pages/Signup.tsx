@@ -7,6 +7,7 @@ import {
 import { useAuth } from '../lib/auth';
 import { ApiError, get, post } from '../lib/api';
 import { Logo } from '../components/logo';
+import { MonerailsCoverage } from '../components/monerails-coverage';
 import { Button, Field, Input } from '../components/ui';
 import { useToast } from '../components/toast';
 import { COUNTRIES, countryByCode, convertFromFcfa, formatCurrency } from '../lib/countries';
@@ -292,6 +293,7 @@ export function Signup() {
                   </button>
                 );
               })}
+              {payNow && <MonerailsCoverage schoolCountry={countryCode} />}
               <div className="stack gap-8">
                 <button
                   type="button"
@@ -303,8 +305,7 @@ export function Signup() {
                     <div className="grow">
                       <strong>Payer maintenant et activer immédiatement</strong>
                       <p className="tiny muted">
-                        Mobile Money (MTN, Airtel, Orange, Wave…) ou carte bancaire, dans tous les pays
-                        couverts. Vous êtes redirigé vers la page de paiement sécurisée Monerails ;
+                        Mobile Money ou carte bancaire selon disponibilité du prestataire et du pays. Vous êtes redirigé vers la page de paiement sécurisée Monerails ;
                         l'abonnement s'active dès la confirmation, sans attendre.
                       </p>
                     </div>

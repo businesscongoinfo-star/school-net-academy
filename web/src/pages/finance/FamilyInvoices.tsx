@@ -4,6 +4,8 @@ import { CreditCard } from 'lucide-react';
 import { ApiError, get, post } from '../../lib/api';
 import { Badge, Button, Card, Field, Input, SectionHead, Select } from '../../components/ui';
 import type { Invoice } from './types';
+import { MonerailsCoverage } from '../../components/monerails-coverage';
+import { useAuth } from '../../lib/auth';
 import { formatDateTime, formatNumber } from '../../lib/format';
 
 type OnlinePayment = { reference: string; amount: number; currency: string; status: string; provider: string;
@@ -11,6 +13,7 @@ type OnlinePayment = { reference: string; amount: number; currency: string; stat
 
 /** Seules les factures des enfants rattachés au parent sont renvoyées par l'API. */
 export function FamilyInvoices() {
+  const { user } = useAuth();
   const [invoiceId, setInvoiceId] = useState('');
   const [amount, setAmount] = useState('');
   const [phone, setPhone] = useState('');
@@ -57,6 +60,7 @@ export function FamilyInvoices() {
         </Select>
       </Field>
       {selected && <>
+        <MonerailsCoverage schoolCountry={user?.tenant?.countryCode} />
         <Field label={`Montant à payer (${selected.currency})`} hint={`Solde de cette facture : ${formatNumber(selected.balance)} ${selected.currency}. Un paiement partiel est possible.`}>
           <Input type="number" min="0" step={1 / factor} max={selected.balance} value={amount} onChange={(event) => { setAmount(event.target.value); setConfirming(false); }} />
         </Field>

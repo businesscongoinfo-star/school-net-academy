@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { ApiError, get, post, qs } from '../lib/api';
 import { Logo } from '../components/logo';
+import { MonerailsCoverage } from '../components/monerails-coverage';
 import { Button, Field, Input, Select, Textarea } from '../components/ui';
 import { formatNumber } from '../lib/format';
 import { preparePhoto } from '../lib/image';
@@ -354,6 +355,7 @@ function FeePanel({
       {note && <p className="small muted" style={{ margin: '2px 0 0' }}>{note}</p>}
       {status !== 'paye' && status !== 'exonere' && (
         <>
+          {online?.available && <MonerailsCoverage />}
           <div className="pub-fee-grid">
             <Field label="Opérateur">
               <Select value={provider} onChange={(event) => setProvider(event.target.value as 'mtn' | 'airtel' | 'orange')}>
