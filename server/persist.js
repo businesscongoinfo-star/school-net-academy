@@ -332,12 +332,14 @@ export function writeGuard() {
     const oauthCallback = req.method === 'GET' && path === '/api/auth/oauth/google/callback';
     if (!supabaseConfigured || (!MUTATING.has(req.method) && !oauthCallback) || !path.startsWith('/api')) return next();
 
-    const protectedAuth = ['/api/auth/login', '/api/auth/mfa/verify', '/api/platform/signup'].includes(path) || oauthCallback;
+    const financialArchive = req.method === 'POST' && /^\/api\/platform\/financial-records\/(subscription|school_payment)\/[^/]+\/(archive|restore)$/.test(path);
+    const protectedAuth = ['/api/auth/login', '/api/auth/mfa/verify', '/api/platform/signup'].includes(path) || oauthCallback || financialArchive;
+    const protectedError = financialArchive ? 'Archivage temporairement indisponible. Réessayez.' : 'Connexion temporairement indisponible. Réessayez dans un instant.';
     let ctx;
     try {
       ctx = await beginWrite();
     } catch {
-      if (protectedAuth) return res.status(503).json({ error: 'Connexion temporairement indisponible. Réessayez dans un instant.' });
+      if (protectedAuth) return res.status(503).json({ error: protectedError });
       return next();
     }
 
@@ -345,7 +347,7 @@ export function writeGuard() {
     // est indisponible : un compteur local ne protège pas les autres instances.
     if (protectedAuth && (!ctx.leased || ctx.reload?.error)) {
       ctx.release();
-      return res.status(503).json({ error: 'Connexion temporairement indisponible. Réessayez dans un instant.' });
+      return res.status(503).json({ error: protectedError });
     }
     let done = false;
     const originalEnd = res.end.bind(res);

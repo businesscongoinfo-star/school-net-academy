@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { readGoogleSignup, clearGoogleSignupCookie } from '../googleSignup.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { all, get, run, now, uid } from '../db.js';
+import { all, get, run, now, uid, db } from '../db.js';
 import { parseBody, asyncHandler, badRequest, notFound, forbidden } from '../helpers.js';
 import { hashPassword, createSession, sessionCookie, revokeAllSessions } from '../auth.js';
 import {
@@ -323,6 +323,7 @@ router.get('/overview', requirePlatform('manager'), asyncHandler(async (req, res
     `SELECT s.id, s.reference, s.amount, s.currency, s.plan, s.method, s.status, s.created_at AS createdAt,
             t.name AS tenantName
        FROM subscriptions s JOIN tenants t ON t.id = s.tenant_id
+      WHERE NOT EXISTS (SELECT 1 FROM platform_financial_archives a WHERE a.kind = 'subscription' AND a.record_id = s.id)
       ORDER BY s.created_at DESC LIMIT 8`,
   );
 
@@ -748,6 +749,7 @@ router.get('/subscriptions', requirePlatform('manager', 'finance'), asyncHandler
   const rows = all(
     `SELECT s.*, t.name AS tenantName, t.country AS tenantCountry
        FROM subscriptions s JOIN tenants t ON t.id = s.tenant_id
+      WHERE NOT EXISTS (SELECT 1 FROM platform_financial_archives a WHERE a.kind = 'subscription' AND a.record_id = s.id)
       ORDER BY s.created_at DESC LIMIT 200`,
   );
   const totals = get("SELECT COUNT(*) AS c, COALESCE(SUM(COALESCE(amount_fcfa, amount)), 0) AS total FROM subscriptions WHERE status = 'paye'");
@@ -761,6 +763,83 @@ router.get('/subscriptions', requirePlatform('manager', 'finance'), asyncHandler
     })),
     stats: { count: totals?.c ?? 0, total: totals?.total ?? 0 },
   });
+}));
+
+/** Archives de présentation réservées au propriétaire de la plateforme.
+ * Les tables de paiements, reçus, factures, allocations et statistiques ne
+ * sont jamais modifiées. Le journal est écrit dans la même transaction. */
+function financialRecord(kind, id) {
+  if (kind === 'subscription') return get(
+    `SELECT s.id, s.reference, s.amount, s.currency, s.status, s.method,
+            s.created_at AS createdAt, s.tenant_id AS schoolId, t.name AS schoolName
+       FROM subscriptions s LEFT JOIN tenants t ON t.id = s.tenant_id WHERE s.id = ?`, id);
+  return get(
+    `SELECT p.id, p.reference, p.receipt_number AS receiptNumber, p.amount, p.currency,
+            p.status, p.method, p.type, p.created_at AS createdAt, p.school_id AS schoolId,
+            t.name AS schoolName
+       FROM payments p LEFT JOIN tenants t ON t.id = p.school_id WHERE p.id = ?`, id);
+}
+
+router.get('/financial-records', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const kind = z.enum(['subscription', 'school_payment']).safeParse(req.query.kind);
+  if (!kind.success) throw badRequest('Type de paiement invalide.');
+  const archived = req.query.archived === '1';
+  const offset = Math.min(1_000_000, Math.max(0, Number.parseInt(String(req.query.offset ?? '0'), 10) || 0));
+  const limit = 25;
+  const table = kind.data === 'subscription' ? 'subscriptions' : 'payments';
+  const search = String(req.query.search ?? '').trim().slice(0, 80);
+  const schoolColumn = kind.data === 'subscription' ? 'tenant_id' : 'school_id';
+  const match = kind.data === 'school_payment'
+    ? "(r.reference LIKE ? OR COALESCE(r.receipt_number, '') LIKE ? OR COALESCE(t.name, '') LIKE ?)"
+    : "(r.reference LIKE ? OR COALESCE(t.name, '') LIKE ?)";
+  const term = `%${search}%`;
+  const params = search ? (kind.data === 'school_payment' ? [term, term, term] : [term, term]) : [];
+  const rows = all(
+    `SELECT r.id FROM ${table} r LEFT JOIN tenants t ON t.id = r.${schoolColumn}
+     WHERE ${archived ? '' : 'NOT '}EXISTS
+      (SELECT 1 FROM platform_financial_archives a WHERE a.kind = ? AND a.record_id = r.id)
+      ${search ? `AND ${match}` : ''}
+     ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?`, kind.data, ...params, limit + 1, offset);
+  const items = rows.slice(0, limit).map((row) => financialRecord(kind.data, row.id));
+  res.json({ items, offset, limit, hasMore: rows.length > limit });
+}));
+
+router.get('/financial-archive-history', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const offset = Math.min(1_000_000, Math.max(0, Number.parseInt(String(req.query.offset ?? '0'), 10) || 0));
+  const rows = all(`SELECT e.*, EXISTS (SELECT 1 FROM platform_financial_archives a
+       WHERE a.kind = e.kind AND a.record_id = e.record_id) AS archived
+       FROM platform_financial_archive_events e ORDER BY e.created_at DESC, e.rowid DESC LIMIT 26 OFFSET ?`, offset);
+  res.json({ items: rows.slice(0, 25).map((r) => ({ id: r.id, kind: r.kind, recordId: r.record_id,
+    action: r.action, reason: r.reason, actorName: r.actor_name, createdAt: r.created_at,
+    snapshot: JSON.parse(r.snapshot_json), archived: Boolean(r.archived) })), offset, limit: 25, hasMore: rows.length > 25 });
+}));
+
+router.post('/financial-records/:kind/:id/:action', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const kind = z.enum(['subscription', 'school_payment']).safeParse(req.params.kind);
+  const action = z.enum(['archive', 'restore']).safeParse(req.params.action);
+  if (!kind.success || !action.success) throw badRequest('Action invalide.');
+  const { reason } = parseBody(z.object({ reason: z.string().trim().min(5, 'Indiquez un motif de 5 caractères minimum.').max(300) }), req.body);
+  const snapshot = financialRecord(kind.data, req.params.id);
+  if (!snapshot) throw notFound('Paiement introuvable.');
+  const archived = Boolean(get('SELECT 1 FROM platform_financial_archives WHERE kind = ? AND record_id = ?', kind.data, snapshot.id));
+  if ((action.data === 'archive') === archived) throw badRequest(archived ? 'Ce paiement est déjà archivé.' : 'Ce paiement n’est pas archivé.');
+  const ts = now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (action.data === 'archive') {
+      run('INSERT INTO platform_financial_archives (kind, record_id, archived_at, archived_by, reason) VALUES (?, ?, ?, ?, ?)', kind.data, snapshot.id, ts, req.user.id, reason);
+    } else {
+      run('DELETE FROM platform_financial_archives WHERE kind = ? AND record_id = ?', kind.data, snapshot.id);
+    }
+    run(`INSERT INTO platform_financial_archive_events (id, kind, record_id, action, reason, actor_id, actor_name, snapshot_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, uid('fae'), kind.data, snapshot.id, action.data, reason, req.user.id, req.user.name, JSON.stringify(snapshot), ts);
+    const audit = recordAudit({ req, action: action.data === 'archive' ? 'plateforme.paiement_archive' : 'plateforme.paiement_restaure',
+      entity: kind.data, entityId: snapshot.id, tenantId: snapshot.schoolId, schoolId: snapshot.schoolId,
+      before: snapshot, after: { action: action.data, motif: reason, totauxModifies: false } });
+    if (!audit) throw new Error('Journalisation impossible.');
+    db.exec('COMMIT');
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  res.json({ ok: true, archived: action.data === 'archive' });
 }));
 
 /** Espace facturation de l'établissement connecté. */
@@ -2213,6 +2292,9 @@ router.get('/audit', requirePlatform('manager', 'support', 'owner'), asyncHandle
   const { search = '', action = '', entity = '', from = '', to = '', tenantId = '' } = req.query;
   const filters = ['1 = 1'];
   const params = [];
+  if ((req.user.platformRole ?? req.user.platform_role) !== 'owner') {
+    filters.push("action NOT IN ('plateforme.paiement_archive', 'plateforme.paiement_restaure')");
+  }
   if (tenantId) { filters.push('tenant_id = ?'); params.push(tenantId); }
   const data = listAudit({
     scopeSql: filters.join(' AND '),

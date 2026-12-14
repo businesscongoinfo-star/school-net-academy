@@ -1405,6 +1405,71 @@ async function main() {
     return `${list.items.length} factures · ${list.stats.total} FCFA`;
   });
 
+  await check('Plateforme', 'Archives financières : autorisations, historique et totaux conservés', async () => {
+    const before = await superClient.ok('GET', '/api/platform/subscriptions');
+    const subscription = before.items.find((item) => item.tenantId === signupTenantId);
+    expect(subscription, 'abonnement de test introuvable');
+    const students = await admin.ok('GET', '/api/students');
+    const payment = await admin.ok('POST', '/api/payments', { studentId: students.items[0].id, amount: 1200, type: 'Scolarité', method: 'Espèces', status: 'paye' }, 201);
+    const paymentId = payment.payment.id;
+    const beforeSchool = await admin.ok('GET', '/api/payments');
+    const beforeOverview = await superClient.ok('GET', '/api/platform/overview');
+    const schoolPath = `/api/platform/financial-records/school_payment/${paymentId}`;
+    const subPath = `/api/platform/financial-records/subscription/${subscription.id}`;
+    expect((await admin.post(`${schoolPath}/archive`, { reason: 'Test direction non autorisé' })).status === 403, 'direction peut archiver');
+    expect((await new Client('anonymous').get('/api/platform/financial-archive-history')).status === 401, 'historique ouvert au public');
+    expect((await superClient.post(`${subPath}/archive`, { reason: 'non' })).status === 400, 'motif trop court accepté');
+    const email = `archives.finance.${stamp}@schoolnet.academy`;
+    const agent = await superClient.ok('POST', '/api/platform/staff', { name: 'Finance Audit', email, platformRole: 'finance' }, 201);
+    try {
+      const finance = new Client('finance-archive');
+      const session = await finance.post('/api/auth/login', { email, password: agent.temporaryPassword });
+      expect(session.status === 200, 'connexion finance impossible');
+      expect((await finance.get('/api/platform/financial-records?kind=school_payment')).status === 403, 'données scolaires visibles par finance');
+      expect((await finance.post(`${subPath}/archive`, { reason: 'Test rôle financier' })).status === 403, 'finance peut archiver');
+    } finally { await superClient.ok('DELETE', `/api/platform/staff/${agent.member.id}`); }
+    try {
+      await superClient.ok('POST', `${subPath}/archive`, { reason: 'Archivage test abonnement' });
+      await superClient.ok('POST', `${schoolPath}/archive`, { reason: 'Archivage test scolaire' });
+      expect((await superClient.post(`${schoolPath}/archive`, { reason: 'Deuxième archivage test' })).status === 400, 'doublon accepté');
+      const after = await superClient.ok('GET', '/api/platform/subscriptions');
+      expect(!after.items.some((item) => item.id === subscription.id), 'abonnement encore dans la liste principale');
+      expect(after.stats.total === before.stats.total && after.stats.count === before.stats.count, 'totaux des abonnements modifiés');
+      const afterOverview = await superClient.ok('GET', '/api/platform/overview');
+      expect(afterOverview.kpis.revenue === beforeOverview.kpis.revenue, 'revenu modifié');
+      const school = await admin.ok('GET', '/api/payments');
+      expect(school.items.some((item) => item.id === paymentId) && school.stats.encaisse === beforeSchool.stats.encaisse, 'paiement ou total école modifié');
+      const archived = await superClient.ok('GET', '/api/platform/financial-records?kind=school_payment&archived=1');
+      expect(archived.items.some((item) => item.id === paymentId), 'paiement archivé introuvable');
+      const searchArchive = await superClient.ok('GET', `/api/platform/financial-records?kind=school_payment&archived=1&search=${encodeURIComponent(payment.payment.reference)}`);
+      expect(searchArchive.items.some((item) => item.id === paymentId), 'recherche de reçu archivé impossible');
+      const history = await superClient.ok('GET', '/api/platform/financial-archive-history');
+      const entry = history.items.find((item) => item.recordId === paymentId && item.action === 'archive');
+      expect(entry?.reason === 'Archivage test scolaire' && entry.snapshot.amount === 1200 && entry.actorName, 'historique incomplet');
+      const audit = await superClient.ok('GET', '/api/platform/audit?action=plateforme.paiement_archive');
+      expect(audit.items.some((item) => item.entityId === paymentId), 'journal audit absent');
+      const managerEmail = `archives.manager.${stamp}@schoolnet.academy`;
+      const managerStaff = await superClient.ok('POST', '/api/platform/staff', { name: 'Manager Audit', email: managerEmail, platformRole: 'manager' }, 201);
+      try {
+        const manager = new Client('manager-archive');
+        const logged = await manager.post('/api/auth/login', { email: managerEmail, password: managerStaff.temporaryPassword });
+        expect(logged.status === 200, 'connexion gestionnaire impossible');
+        expect((await manager.get('/api/platform/financial-archive-history')).status === 403, 'historique propriétaire ouvert au gestionnaire');
+        expect((await manager.post(`${schoolPath}/restore`, { reason: 'Tentative non autorisée' })).status === 403, 'gestionnaire peut rétablir');
+        const managerAudit = await manager.ok('GET', '/api/platform/audit?action=plateforme.paiement_archive');
+        expect(managerAudit.items.length === 0, 'audit propriétaire exposé au gestionnaire');
+      } finally { await superClient.ok('DELETE', `/api/platform/staff/${managerStaff.member.id}`); }
+    } finally {
+      await superClient.post(`${subPath}/restore`, { reason: 'Rétablissement après test' });
+      await superClient.post(`${schoolPath}/restore`, { reason: 'Rétablissement après test' });
+    }
+    const restored = await superClient.ok('GET', '/api/platform/subscriptions');
+    expect(restored.items.some((item) => item.id === subscription.id), 'abonnement non rétabli');
+    const events = await superClient.ok('GET', '/api/platform/financial-archive-history');
+    expect(events.items.some((item) => item.recordId === paymentId && item.action === 'restore'), 'rétablissement non journalisé');
+    return 'propriétaire seul · archivage et rétablissement tracés · totaux inchangés';
+  });
+
   await check('Newsletter', 'Inscription publique + audience', async () => {
     const res = await new Client('nwl').post('/api/newsletter/subscribe', {
       email: `abonne.${stamp}@ecole-test.cd`, name: 'Abonné Audit', countryCode: 'CG', source: 'audit',

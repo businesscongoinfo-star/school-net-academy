@@ -23,6 +23,8 @@ const ACTION_LABEL: Record<string, string> = {
   'support.reponse': 'Réponse support',
   'support.message': 'Message de l’école',
   'support.maj': 'Ticket mis à jour',
+  'plateforme.paiement_archive': 'Paiement archivé (plateforme)',
+  'plateforme.paiement_restaure': 'Paiement rétabli (plateforme)',
   'paiement.modifie': 'Paiement modifié',
   'paiement.supprime': 'Paiement supprimé',
   'note.modifiee': 'Note modifiée',
