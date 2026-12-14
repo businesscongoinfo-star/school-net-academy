@@ -16,6 +16,7 @@ import { NotificationsPanel } from '../components/NotificationsPanel';
 import { SchoolBrandingCard } from '../components/school-branding';
 import { InstallAppCard } from '../components/install-app';
 import { useToast } from '../components/toast';
+import { compressImage } from '../lib/image';
 
 type Section = 'profil' | 'etablissement' | 'bulletin' | 'notifications' | 'donnees' | 'securite' | 'application' | 'apropos';
 
@@ -29,7 +30,7 @@ type SchoolProfile = {
 };
 
 export function Settings() {
-  const { user, setUser } = useAuth();
+  const { user, setUser, refresh } = useAuth();
   const toast = useToast();
   // La page des cartes renvoie ici avec `?section=etablissement` : la direction
   // tombe directement sur le dépôt du logo et de la signature.
@@ -43,6 +44,7 @@ export function Settings() {
     phone: user?.phone ?? '',
     title: user?.title ?? '',
   });
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
 
   const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '', confirm: '' });
@@ -51,7 +53,7 @@ export function Settings() {
   const profileMutation = useMutation({
     mutationFn: (payload: typeof profile) => patch<{ user: User }>('/auth/profile', payload),
     onSuccess: (data) => {
-      setUser(data.user);
+      setUser({ ...user!, ...data.user });
       toast.success('Profil mis à jour', 'Vos informations ont été enregistrées.');
       setProfileError(null);
     },
@@ -71,6 +73,22 @@ export function Settings() {
     onError: (error: ApiError) => setPasswordError(error.message),
   });
 
+  async function updatePhoto(file?: File, remove = false) {
+    if (!file && !remove) return;
+    setPhotoBusy(true);
+    try {
+      let photo: string | null = null;
+      if (file) {
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Choisissez une photo JPG, PNG ou WebP.');
+        photo = await compressImage(file, { maxSize: 320, quality: 0.75 });
+      }
+      await put('/auth/profile/photo', { photo });
+      await refresh();
+      toast.success(remove ? 'Photo retirée' : 'Photo de profil enregistrée');
+    } catch (error) { toast.error('Photo non enregistrée', error instanceof Error ? error.message : 'Réessayez.'); }
+    finally { setPhotoBusy(false); }
+  }
+
   if (!user) return null;
 
   return (
@@ -80,7 +98,11 @@ export function Settings() {
       <div className="settings-grid">
         <Card className="card-pad">
           <div className="stack" style={{ alignItems: 'center', textAlign: 'center', paddingBottom: 16 }}>
-            <Avatar name={user.name} color={user.avatarColor} size="lg" />
+            <Avatar name={user.name} color={user.avatarColor} src={user.profilePhoto} size="lg" />
+            <label className="small strong" style={{ marginTop: 8 }}>Changer ma photo
+              <input type="file" accept="image/jpeg,image/png,image/webp" disabled={photoBusy} style={{ display: 'block', maxWidth: 220, marginTop: 6 }} onChange={(event) => { void updatePhoto(event.target.files?.[0]); event.target.value = ''; }} />
+            </label>
+            {user.profilePhoto && <Button size="sm" variant="ghost" disabled={photoBusy} onClick={() => void updatePhoto(undefined, true)}>Retirer ma photo</Button>}
             <div className="strong mt-8">{user.name}</div>
             <Badge tone="primary">{ROLE_LABEL[user.role]}</Badge>
             <div className="tiny muted">{user.email}</div>

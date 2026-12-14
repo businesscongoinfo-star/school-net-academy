@@ -117,7 +117,7 @@ router.get('/schools', asyncHandler(async (req, res) => {
 
   const countries = [...new Set(items.map((item) => item.country))].sort((a, b) => a.localeCompare(b, 'fr'));
 
-  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     items,
     total: items.length,
@@ -139,7 +139,7 @@ router.get('/schools/:id', asyncHandler(async (req, res) => {
     tenant.id,
   ).map((row) => row.level);
 
-  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     school: publicCard(tenant),
     contact: { phone: tenant.phone ?? null, email: tenant.email ?? null },

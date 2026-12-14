@@ -16,9 +16,10 @@ import { prepareBrandingImage } from '../../lib/image';
  * restent disponibles via « Réinitialiser ».
  */
 
-type Section = 'hero' | 'stats' | 'pricing' | 'contact' | 'banner' | 'partners' | 'illustrations';
+type Section = 'branding' | 'hero' | 'stats' | 'pricing' | 'contact' | 'banner' | 'partners' | 'illustrations';
 
 const SECTIONS: { id: Section; label: string; icon: typeof Type }[] = [
+  { id: 'branding', label: 'Logo plateforme', icon: ImagePlus },
   { id: 'hero', label: 'Page d’accueil', icon: Type },
   { id: 'stats', label: 'Chiffres clés', icon: BarChart3 },
   { id: 'partners', label: 'Partenaires & collaborateurs', icon: Handshake },
@@ -29,7 +30,7 @@ const SECTIONS: { id: Section; label: string; icon: typeof Type }[] = [
 ];
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-export function ContentTab({ canWrite }: { canWrite: boolean }) {
+export function ContentTab({ canWrite, canManageBrand }: { canWrite: boolean; canManageBrand: boolean }) {
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const [section, setSection] = useState<Section>('hero');
@@ -85,6 +86,16 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
     const data = await prepareBrandingImage(file, kind === 'logo' ? { maxSize: 400, maxBytes: 80000 } : { maxSize: 1200, maxBytes: 160000 });
     return (await post<{ url: string }>('/platform/content/assets', { data })).url;
   }
+  async function pickPlatformLogo(file?: File) {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const url = await uploadImage(file, 'logo');
+      setDraft((current) => ({ ...current, branding: { logoUrl: url } }));
+    } catch (error) { toastError(error instanceof Error ? error.message : 'Logo impossible à importer.'); }
+    finally { setUploading(false); }
+  }
+
   async function pickLogo(file: File | undefined, index: number) {
     if (!file) return;
     setUploading(true);
@@ -160,7 +171,7 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
       </Card>
 
       <div className="plat-tabs" role="tablist" aria-label="Sections du site">
-        {SECTIONS.map((entry) => (
+        {SECTIONS.filter((entry) => entry.id !== 'branding' || canManageBrand).map((entry) => (
           <button
             key={entry.id}
             type="button"
@@ -187,6 +198,15 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
         <Card className="card-pad"><div className="skeleton" style={{ height: 220 }} /></Card>
       ) : (
         <Card className="card-pad">
+          {section === 'branding' && canManageBrand && <div className="stack gap-16">
+            <div><h3>Logo de la plateforme</h3><p className="small muted">Choisissez un logo depuis votre appareil. Il sera affiché sur les pages publiques, de connexion et dans l’application. Le logo propre à chaque école reste inchangé. Cliquez sur Enregistrer pour publier.</p></div>
+            {draft.branding.logoUrl ? <img src={draft.branding.logoUrl} alt="Aperçu du logo de la plateforme" style={{ maxWidth: '100%', width: 220, maxHeight: 100, objectFit: 'contain', objectPosition: 'left' }} /> : <p className="small muted">Logo School Net Academy par défaut.</p>}
+            <label className="small strong">Choisir ou remplacer le logo
+              <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canManageBrand || uploading} style={{ display: 'block', marginTop: 8, maxWidth: '100%' }} onChange={(event) => { void pickPlatformLogo(event.target.files?.[0]); event.target.value = ''; }} />
+            </label>
+            {uploading && <p role="status" className="small muted">Préparation du logo…</p>}
+            {draft.branding.logoUrl && <div><Button icon={Trash2} disabled={uploading} onClick={() => setDraft({ ...draft, branding: { logoUrl: '' } })}>Rétablir le logo par défaut</Button></div>}
+          </div>}
           {section === 'hero' && (
             <div className="form-grid">
               <Field label="Pastille" hint="Petit badge devant la ligne d’accroche.">

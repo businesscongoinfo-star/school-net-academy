@@ -117,6 +117,7 @@ const partnersSchema = z.array(z.object({
 })).max(30);
 
 const SECTION_SCHEMAS = {
+  branding: z.object({ logoUrl: z.union([z.literal(''), assetUrl]) }),
   hero: heroSchema, stats: statsSchema, partners: partnersSchema, illustrations: illustrationsSchema, pricing: pricingSchema, contact: contactSchema, banner: bannerSchema,
 };
 
@@ -128,11 +129,12 @@ adminRouter.put('/', requireAuth, requireWriter, asyncHandler(async (req, res) =
   const unknown = sections.filter((section) => !SECTION_SCHEMAS[section]);
   if (unknown.length) throw badRequest(`Section inconnue : ${unknown.join(', ')}.`);
 
+  if (sections.includes('branding') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier le logo.');
   const current = readContent().content;
   const saved = [];
   sections.forEach((section) => {
     const data = parseBody(SECTION_SCHEMAS[section], body[section]);
-    const urls = section === 'partners' ? data.map((item) => item.logoUrl) : section === 'illustrations' ? data.map((item) => item.src) : [];
+    const urls = section === 'branding' ? [data.logoUrl] : section === 'partners' ? data.map((item) => item.logoUrl) : section === 'illustrations' ? data.map((item) => item.src) : [];
     for (const url of urls) {
       if (url?.startsWith('/api/content/assets/') && !get('SELECT key FROM site_content WHERE key = ?', `asset_${url.split('/').at(-1)}`)) throw badRequest('Une image sélectionnée est introuvable.');
     }
@@ -152,7 +154,8 @@ adminRouter.put('/', requireAuth, requireWriter, asyncHandler(async (req, res) =
 
 /** Réinitialise une section aux textes d'origine. */
 adminRouter.post('/reset', requireAuth, requireWriter, asyncHandler(async (req, res) => {
-  const { section } = parseBody(z.object({ section: z.enum(['hero', 'stats', 'partners', 'illustrations', 'pricing', 'contact', 'banner']) }), req.body);
+  const { section } = parseBody(z.object({ section: z.enum(['branding', 'hero', 'stats', 'partners', 'illustrations', 'pricing', 'contact', 'banner']) }), req.body);
+  if (section === 'branding' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier le logo.');
   resetSection(section);
   recordAudit({ req, action: 'site.contenu_reinitialise', entity: 'site_content', entityId: section });
   const { content, updatedAt } = readContent();

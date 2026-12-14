@@ -26,6 +26,7 @@ export const DEFAULT_CONTENT = {
     { value: '10', label: 'Copies de sauvegarde conservées' },
     { value: '100 %', label: 'Vos données exportables' },
   ],
+  branding: { logoUrl: '' },
   partners: [],
   illustrations: [
     { src: '/images/ecoliers-classe.jpg', alt: 'Écoliers en uniforme étudiant ensemble en classe' },

@@ -2067,7 +2067,16 @@ async function main() {
   });
 
   await check('Super administration', 'Mur d’abonnement : accès coupé, paiement toujours possible', async () => {
+    const listedBefore = await new Client('public-suspend').get('/api/public/schools');
+    expect(listedBefore.status === 200 && listedBefore.json.items.some((item) => item.id === createdTenantId), 'école non visible avant suspension');
+    expect((listedBefore.headers.get('cache-control') ?? '').includes('no-store'), 'annuaire mis en cache');
     await superClient.ok('PATCH', `/api/platform/tenants/${createdTenantId}`, { status: 'suspendu' });
+    const afterSuspend = await new Client('public-suspend').get('/api/public/schools');
+    expect(!afterSuspend.json.items.some((item) => item.id === createdTenantId), 'école suspendue visible dans l’annuaire');
+    const detailSuspend = await new Client('public-suspend').get(`/api/public/schools/${createdTenantId}`);
+    expect(detailSuspend.status === 404, `fiche suspendue accessible (${detailSuspend.status})`);
+    const admissionsSuspend = await new Client('public-suspend').post(`/api/public/schools/${createdTenantId}/admissions`, {});
+    expect(admissionsSuspend.status === 404, `inscription suspendue accessible (${admissionsSuspend.status})`);
     const blocked = await tenantClient.get('/api/dashboard');
     expect(blocked.status === 402, `école suspendue → ${blocked.status}`);
     expect(blocked.json?.code === 'ABONNEMENT_REQUIS', 'code du mur d’abonnement absent');
@@ -2076,6 +2085,8 @@ async function main() {
     expect(billing.status === 200, `abonnement inaccessible (${billing.status})`);
     expect((billing.json?.plans ?? []).length >= 2, 'offres absentes');
     await superClient.ok('PATCH', `/api/platform/tenants/${createdTenantId}`, { status: 'actif' });
+    const listedAfter = await new Client('public-suspend').get('/api/public/schools');
+    expect(listedAfter.json.items.some((item) => item.id === createdTenantId), 'école non restaurée après réactivation');
     const restored = await tenantClient.get('/api/dashboard');
     expect(restored.status === 200, `réactivation sans effet (${restored.status})`);
     return `402 chiffré ${blocked.status} → paiement ${billing.status} → retour ${restored.status}`;
@@ -2158,6 +2169,25 @@ async function main() {
     return 'import réservé · images séparées et mises en cache · publication réversible';
   });
 
+  await check('Super administration', 'Logo plateforme : publication et restauration', async () => {
+    const before = await superClient.ok('GET', '/api/platform/content');
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+    const image = await superClient.ok('POST', '/api/platform/content/assets', { data: png }, 201);
+    try {
+      const denied = await admin.put('/api/platform/content', { branding: { logoUrl: image.url } });
+      expect(denied.status === 403, 'direction autorisée à changer le logo plateforme');
+      const invalid = await superClient.put('/api/platform/content', { branding: { logoUrl: 'https://example.com/logo.png' } });
+      expect(invalid.status === 400, 'URL non contrôlée autorisée');
+      const missing = await superClient.put('/api/platform/content', { branding: { logoUrl: '/api/content/assets/00000000000000000000000000000000' } });
+      expect(missing.status === 400, 'logo inexistant accepté');
+      await superClient.ok('PUT', '/api/platform/content', { branding: { logoUrl: image.url } });
+      const published = await new Client('public').ok('GET', '/api/content');
+      expect(published.content.branding.logoUrl === image.url, 'logo non publié');
+      const reset = await superClient.ok('POST', '/api/platform/content/reset', { section: 'branding' });
+      expect(reset.content.branding.logoUrl === '', 'logo initial non restauré');
+    } finally { await superClient.ok('PUT', '/api/platform/content', { branding: before.content.branding }); }
+  });
+
   await check('Super administration', 'Un agent marketing ne voit pas les établissements', async () => {
     const email = `marketing.audit.${stamp}@schoolnet.academy`;
     const created = await superClient.ok('POST', '/api/platform/staff', {
@@ -2173,6 +2203,10 @@ async function main() {
     expect(newsletter.status === 200, `newsletter inaccessible (${newsletter.status})`);
     const content = await agent.get('/api/platform/content');
     expect(content.status === 200, `site public inaccessible (${content.status})`);
+    const forbiddenLogo = await agent.put('/api/platform/content', { branding: { logoUrl: '' } });
+    expect(forbiddenLogo.status === 403, `logo plateforme modifiable par marketing (${forbiddenLogo.status})`);
+    const forbiddenReset = await agent.post('/api/platform/content/reset', { section: 'branding' });
+    expect(forbiddenReset.status === 403, `logo réinitialisable par marketing (${forbiddenReset.status})`);
     await superClient.ok('DELETE', `/api/platform/staff/${created.member.id}`);
     return 'établissements refusés · newsletter et site public autorisés';
   });
@@ -2694,12 +2728,34 @@ async function main() {
     return 'bandeau publié puis restauré';
   });
 
+  await check('Sécurité & site public', 'Photo de profil personnelle et contrôlée', async () => {
+    const me = await admin.ok('GET', '/api/auth/me');
+    const original = me.user.profilePhoto ?? null;
+    const photo = 'data:image/jpeg;base64,/9j/2Q==';
+    try {
+      const anonymous = await new Client('anonymous').put('/api/auth/profile/photo', { photo });
+      expect(anonymous.status === 401, 'photo modifiable sans session');
+      const invalid = await admin.put('/api/auth/profile/photo', { photo: 'data:image/jpeg;base64,QUJDRA==' });
+      expect(invalid.status === 400, 'photo invalide acceptée');
+      await admin.ok('PUT', '/api/auth/profile/photo', { photo });
+      const updated = await admin.ok('GET', '/api/auth/me');
+      expect(updated.user.profilePhoto === photo, 'photo non conservée');
+      const other = await parent.ok('GET', '/api/auth/me');
+      expect(other.user.profilePhoto !== photo, 'photo révélée sur un autre compte');
+      await admin.ok('PUT', '/api/auth/profile/photo', { photo: null });
+      const removed = await admin.ok('GET', '/api/auth/me');
+      expect(removed.user.profilePhoto === null, 'photo non retirée');
+    } finally { await admin.ok('PUT', '/api/auth/profile/photo', { photo: original }); }
+  });
+
   await check('Sécurité & site public', 'Double authentification : activation, connexion en deux étapes, désactivation', async () => {
     const setup = await superClient.ok('POST', '/api/auth/mfa/setup');
     expect(Boolean(setup.secret) && setup.secret.length >= 16, 'secret TOTP absent');
     try {
       const enabled = await superClient.ok('POST', '/api/auth/mfa/enable', { code: totp(setup.secret) });
       expect(enabled.recoveryCodes?.length === 10, 'codes de secours absents');
+      const restart = await superClient.post('/api/auth/mfa/setup');
+      expect(restart.status === 400, 'une configuration 2FA active peut être désactivée sans code');
       const mfaClient = new Client('mfa');
       const step1 = await mfaClient.post('/api/auth/login', {
         email: 'superadmin@schoolnet.academy', password: PASSWORD,

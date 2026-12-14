@@ -28,6 +28,7 @@ const loginSchema = z.object({
 });
 
 const attempts = new Map();
+const mfaAttempts = new Map();
 
 /** Journal de connexion (succès, échec, étape 2FA) : affiché dans les paramètres. */
 function recordLogin(user, req, status, method = 'mot de passe') {
@@ -128,7 +129,7 @@ router.post('/login', asyncHandler(async (req, res) => {
   res.json({
     user: {
       id: user.id, email: user.email, name: user.name, role: user.role,
-      phone: user.phone, title: user.title, avatarColor: user.avatar_color,
+      phone: user.phone, title: user.title, avatarColor: user.avatar_color, profilePhoto: user.profile_photo ?? null,
       platformRole: user.platform_role ?? null,
       // Personnel : fiche de poste et domaines autorisés (menu filtré côté écran).
       staffRole: user.staff_role ?? null,
@@ -518,6 +519,7 @@ async function fetchProfile(provider, config, code, req) {
     });
     if (!info.ok) throw new Error('Profil Google illisible.');
     const profile = await info.json();
+    if (profile.email_verified !== true || !profile.sub) throw new Error('Adresse Google non vérifiée.');
     return { email: profile.email, name: profile.name ?? profile.email, avatar: null };
   }
 
@@ -527,7 +529,7 @@ async function fetchProfile(provider, config, code, req) {
   if (!info.ok) throw new Error('Profil Facebook illisible.');
   const profile = await info.json();
   if (!profile.email) throw new Error("Facebook n'a pas partagé d'adresse e-mail.");
-  return { email: profile.email, name: profile.name ?? profile.email, avatar: null };
+  throw new Error('Connexion Facebook indisponible : vérification de l’adresse impossible.');
 }
 
 router.get('/oauth/:provider/callback', asyncHandler(async (req, res) => {
@@ -566,12 +568,14 @@ router.get('/oauth/:provider/callback', asyncHandler(async (req, res) => {
       res.redirect(`${baseUrl(req)}/inscription?email=${encodeURIComponent(email)}&social=${provider}`);
       return;
     }
+    if (String(user.status ?? 'actif') !== 'actif') { res.status(403).send(page('Ce compte est suspendu. Contactez votre établissement.')); return; }
+    if (Number(user.mfa_enabled) === 1) { res.status(403).send(page('La double authentification est active : connectez-vous avec votre mot de passe et votre code de sécurité.')); return; }
     const session = createSession(user.id);
     run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
     res.setHeader('Set-Cookie', [sessionCookie(session.token), 'sna_oauth=; Path=/; HttpOnly; Max-Age=0']);
     res.redirect(`${baseUrl(req)}/app`);
   } catch (error) {
-    res.status(502).send(page(`Connexion impossible : ${String(error.message ?? error)}`));
+    res.status(502).send(page('Connexion impossible ou adresse non vérifiée. Réessayez ou utilisez votre mot de passe.'));
   }
 }));
 
@@ -600,6 +604,19 @@ router.patch('/profile', requireAuth, asyncHandler(async (req, res) => {
 
   const user = get('SELECT id, email, name, role, phone, title, avatar_color AS avatarColor FROM users WHERE id = ?', req.user.id);
   res.json({ user });
+}));
+
+// Photo propre au compte, jamais un avatar d'élève ou d'établissement.
+router.put('/profile/photo', requireAuth, asyncHandler(async (req, res) => {
+  const { photo } = parseBody(z.object({ photo: z.string().max(150000).nullable() }), req.body);
+  if (photo !== null) {
+    const match = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/.exec(photo);
+    if (!match) throw badRequest('Photo JPEG invalide.');
+    const image = Buffer.from(match[1], 'base64');
+    if (image.length < 4 || image.length > 110000 || image[0] !== 0xff || image[1] !== 0xd8 || image[2] !== 0xff || image[image.length - 2] !== 0xff || image[image.length - 1] !== 0xd9) throw badRequest('Photo invalide ou trop volumineuse.');
+  }
+  run('UPDATE users SET profile_photo = ?, updated_at = ? WHERE id = ?', photo, now(), req.user.id);
+  res.json({ ok: true });
 }));
 
 router.post('/password', requireAuth, asyncHandler(async (req, res) => {
@@ -640,6 +657,7 @@ router.get('/mfa', requireAuth, asyncHandler(async (req, res) => {
 
 /** Génère un secret et l'URI otpauth (QR code à scanner). */
 router.post('/mfa/setup', requireAuth, asyncHandler(async (req, res) => {
+  if (Number(get('SELECT mfa_enabled FROM users WHERE id = ?', req.user.id)?.mfa_enabled) === 1) throw badRequest('La double authentification est déjà active.');
   const secret = generateSecret();
   run('UPDATE users SET mfa_secret = ?, mfa_enabled = 0, updated_at = ? WHERE id = ?', secret, now(), req.user.id);
   res.json({
@@ -716,7 +734,10 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
   const payload = readMfaTicket(data.ticket);
   if (!payload) throw new HttpError(401, 'Session de connexion expirée. Recommencez la connexion.');
   const user = get('SELECT * FROM users WHERE id = ?', payload.uid);
-  if (!user || Number(user.mfa_enabled) !== 1) throw new HttpError(401, 'Compte introuvable ou 2FA désactivée.');
+  if (!user || Number(user.mfa_enabled) !== 1 || String(user.status ?? 'actif') !== 'actif') throw new HttpError(401, 'Compte introuvable, suspendu ou 2FA désactivée.');
+  const previous = mfaAttempts.get(user.id);
+  const attempt = previous && Date.now() - previous.since < 10 * 60 * 1000 ? previous : { count: 0, since: Date.now() };
+  if (attempt.count >= 8) throw new HttpError(429, 'Trop de tentatives de code. Réessayez dans quelques minutes.');
 
   let valid = verifyTotp(user.mfa_secret, data.code);
   let remaining = null;
@@ -725,9 +746,11 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
     valid = Boolean(remaining);
   }
   if (!valid) {
+    mfaAttempts.set(user.id, { ...attempt, count: attempt.count + 1 });
     recordLogin(user, req, 'echec', 'code 2FA');
     throw new HttpError(401, 'Code invalide ou expiré. Réessayez.');
   }
+  mfaAttempts.delete(user.id);
   if (remaining) {
     run('UPDATE users SET mfa_recovery = ? WHERE id = ?', JSON.stringify(remaining), user.id);
   }
@@ -739,7 +762,7 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
   res.json({
     user: {
       id: user.id, email: user.email, name: user.name, role: user.role,
-      phone: user.phone, title: user.title, avatarColor: user.avatar_color,
+      phone: user.phone, title: user.title, avatarColor: user.avatar_color, profilePhoto: user.profile_photo ?? null,
       platformRole: user.platform_role ?? null, tenant,
     },
     access: accessState(tenant ? tenantOf(user) : null),

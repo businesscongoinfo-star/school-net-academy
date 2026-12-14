@@ -17,6 +17,7 @@ import {
   TableSkeleton, Textarea,
 } from '../components/ui';
 import { ConfirmDialog, Drawer, Modal } from '../components/overlays';
+import { Logo } from '../components/logo';
 import { NotificationsBell } from '../components/notifications-bell';
 import { useToast } from '../components/toast';
 import { ModulesTab } from './platform/ModulesTab';
@@ -368,7 +369,7 @@ export function Platform() {
       <div className="plat-shell">
       <aside className="plat-side" aria-label="Navigation de la super administration">
         <div className="plat-side-head">
-          <span className="plat-side-logo"><Crown size={18} /></span>
+          <span className="plat-side-logo"><Logo compact /></span>
           <div>
             <strong>School Net Academy</strong>
             <span>Super administration</span>
@@ -468,7 +469,7 @@ export function Platform() {
         {activeTab === 'payments' && (
           <PaymentsTab canConfigure={['owner', 'manager'].includes(role)} canWrite={['owner', 'manager', 'finance'].includes(role)} />
         )}
-        {activeTab === 'content' && <ContentTab canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
+        {activeTab === 'content' && <ContentTab canManageBrand={role === 'owner'} canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
         </main>
       </div>
     </div>

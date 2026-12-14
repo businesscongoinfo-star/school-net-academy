@@ -98,18 +98,19 @@ export function Directory() {
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['public', 'schools'],
     queryFn: () => get<DirectoryPayload>('/public/schools'),
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchInterval: 15_000,
   });
 
   const items = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return (data?.items ?? [])
+    return (isError ? [] : (data?.items ?? []))
       .filter((school) => (kind ? school.kind === kind : true))
       .filter((school) => {
         if (!term) return true;
         return `${school.name} ${school.city ?? ''} ${school.country}`.toLowerCase().includes(term);
       });
-  }, [data, search, kind]);
+  }, [data, search, kind, isError]);
 
   return (
     <Shell>
@@ -414,11 +415,12 @@ export function SchoolProfile() {
   const [docs, setDocs] = useState<LocalDoc[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ['public', 'school', id],
     queryFn: () => get<SchoolPayload>(`/public/schools/${id}`),
     enabled: Boolean(id),
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchInterval: 15_000,
   });
 
   const submit = useMutation({
@@ -441,7 +443,7 @@ export function SchoolProfile() {
     onError: (err) => setError(err instanceof ApiError ? err.message : 'Envoi impossible. Réessayez dans un instant.'),
   });
 
-  const school = data?.school;
+  const school = isError ? undefined : data?.school;
 
   // L’onglet du navigateur prend le nom de l’établissement (partage, historique).
   useEffect(() => {
