@@ -215,7 +215,7 @@ export function Canteen() {
         <StatCard label="Abonnés aux repas" value={stats?.subscribers ?? 0} icon={Users} loading={isLoading}
           foot={<span className="tiny muted">{stats?.suspended ?? 0} abonnement(s) suspendu(s)</span>} />
         <StatCard label={__snaT("Repas servis")} value={stats?.served ?? 0} icon={Soup} tone="info" loading={isLoading}
-          foot={<span className="tiny muted">sur {stats?.expected ?? 0} attendu(s)</span>} />
+          foot={<span className="tiny muted">{__snaT("sur")} {stats?.expected ?? 0} attendu(s)</span>} />
         <StatCard label="Recettes du mois" value={formatCurrency(stats?.revenue ?? 0)} icon={Wallet} tone="violet" loading={isLoading} />
         <StatCard label="Menus publiés" value={data?.menus.length ?? 0} icon={UtensilsCrossed} tone="amber" loading={isLoading} />
       </div>

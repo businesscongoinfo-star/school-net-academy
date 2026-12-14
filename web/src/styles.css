@@ -4262,3 +4262,11 @@ kbd {
 .auth-language-notice { border-radius: 8px; margin-bottom: 14px; }
 .sidebar-language { padding: 8px 14px; }
 .sidebar-language select { width: 100%; }
+
+/* L'inscription doit rester dans la fenêtre même avec des libellés longs. */
+.signup-main { min-width: 0; }
+@media (max-width: 960px) { .signup { grid-template-columns: minmax(0, 1fr); } }
+.signup-card .form-grid > *, .signup-card .field { min-width: 0; }
+.signup-card .checkbox span { overflow-wrap: anywhere; }
+.signup-navigation { flex-wrap: wrap; }
+.signup-navigation .btn { max-width: 100%; white-space: normal; }

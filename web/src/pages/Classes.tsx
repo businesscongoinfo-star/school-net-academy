@@ -303,7 +303,7 @@ function ClassDrawer({ classRoom, onClose }: { classRoom: ClassRoom | null; onCl
           <div className="card card-pad">
             <div className="stat-label">{__snaT("Effectif")}</div>
             <div className="stat-value" style={{ fontSize: 22 }}>{data?.class.studentCount ?? classRoom?.studentCount ?? 0}</div>
-            <div className="tiny muted">sur {classRoom?.capacity} places</div>
+            <div className="tiny muted">{__snaT("sur")} {classRoom?.capacity} places</div>
           </div>
           <div className="card card-pad">
             <div className="stat-label">{__snaT("Frais annuels")}</div>

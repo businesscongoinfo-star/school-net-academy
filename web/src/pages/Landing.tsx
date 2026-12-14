@@ -13,7 +13,7 @@ import { formatMoney } from '../lib/format';
 import { COUNTRIES } from '../lib/countries';
 import { DEFAULT_CONTENT, mergeContent, useSiteContent } from '../lib/content';
 import { PUBLIC_COPY } from '../lib/public-languages';
-import { useLanguage } from '../lib/language';
+import { useLanguage, translate } from '../lib/language';
 import { LanguageSelector } from '../components/language-selector';
 
 const NAV = [
@@ -102,6 +102,7 @@ const MODULES = [
 export function Landing() {
   const [menuOpen, setMenuOpen] = useState(false);
   const language = useLanguage();
+  const t = (text: string) => translate(language, text);
   const translation = language === 'fr' ? null : PUBLIC_COPY[language];
   const direction = language === 'ar' ? 'rtl' : 'ltr';
   const site = useSiteContent();
@@ -273,18 +274,17 @@ export function Landing() {
         <div className="lp-section-inner">
           <div className="lp-section-head">
             <div className="lp-eyebrow-sm">Fonctionnalités</div>
-            <h2>Tout ce dont l'école a besoin, sans tableur ni cahier.</h2>
+            <h2 lang={language} dir={direction}>{t("Tout ce dont l'école a besoin, sans tableur ni cahier.")}</h2>
             <p>
-              Une plateforme unique pour la direction, le secrétariat, les enseignants et les familles —
-              avec les bons accès pour chacun.
+              {t("Une plateforme unique pour la direction, le secrétariat, les enseignants et les familles — avec les bons accès pour chacun.")}
             </p>
           </div>
           <div className="lp-features">
             {FEATURES.map((feature) => (
               <div className="lp-feature" key={feature.title}>
                 <span className="ic"><feature.icon size={19} /></span>
-                <h3>{feature.title}</h3>
-                <p>{feature.text}</p>
+                <h3 lang={language} dir={direction}>{t(feature.title)}</h3>
+                <p lang={language} dir={direction}>{t(feature.text)}</p>
               </div>
             ))}
           </div>
@@ -294,8 +294,8 @@ export function Landing() {
       <section className="lp-section" id="modules" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }}>
         <div className="lp-section-inner">
           <div className="lp-section-head">
-            <div className="lp-eyebrow-sm">Modules inclus</div>
-            <h2>Un espace de travail complet, accessible en un clic.</h2>
+            <div className="lp-eyebrow-sm" lang={language} dir={direction}>{t("Modules inclus")}</div>
+            <h2 lang={language} dir={direction}>{t("Un espace de travail complet, accessible en un clic.")}</h2>
           </div>
           <div className="lp-modules">
             {MODULES.slice(0, 4).map((module, index) => (
@@ -306,7 +306,7 @@ export function Landing() {
             ))}
           </div>
           <details className="lp-more-modules">
-            <summary>Découvrir tous les modules <span aria-hidden="true">+</span></summary>
+            <summary>{t("Découvrir tous les modules")} <span aria-hidden="true">+</span></summary>
             <div className="lp-modules">
               {MODULES.slice(4).map((module, index) => (
                 <div className="lp-module" key={module.name}>
