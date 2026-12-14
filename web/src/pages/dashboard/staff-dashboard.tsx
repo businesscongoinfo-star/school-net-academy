@@ -96,7 +96,7 @@ export function StaffDashboard() {
       <section className="hello-card">
         <h2>{t(greeting())}, {user?.name.split(' ')[0]} 👋</h2>
         <p>
-          Votre espace {roleLabel.toLowerCase()} : {available.length
+          {__snaT("Votre espace")} {roleLabel.toLowerCase()} : {available.length
             ? `vous avez accès à ${available.length} domaine(s) — ${available.slice(0, 3).map((entry) => entry.label.toLowerCase()).join(', ')}${available.length > 3 ? '…' : ''}.`
             : 'aucun domaine ne vous est encore ouvert. La direction peut élargir votre accès depuis Équipe & accès.'}
         </p>
@@ -118,13 +118,13 @@ export function StaffDashboard() {
           {data?.canteen && (
             <div>
               <div className="v">{data.canteen.servedToday}</div>
-              <div className="l">Repas servis aujourd’hui</div>
+              <div className="l">{__snaT("Repas servis aujourd’hui")}</div>
             </div>
           )}
           {data?.cash && (
             <div>
               <div className="v">{formatMoney(data.cash.collectedToday, true)}</div>
-              <div className="l">Encaissé aujourd’hui</div>
+              <div className="l">{__snaT("Encaissé aujourd’hui")}</div>
             </div>
           )}
         </div>
@@ -187,7 +187,7 @@ export function StaffDashboard() {
           {!isLoading && !available.length && (
             <EmptyState
               icon={Info}
-              title="Aucun domaine ouvert"
+              title={__snaT("Aucun domaine ouvert")}
               description="Demandez à la direction d’ajuster votre rôle depuis Équipe & accès : chaque rôle ouvre un ensemble précis d’écrans."
             />
           )}
@@ -196,8 +196,8 @@ export function StaffDashboard() {
               <Link key={entry.module} to={entry.to} className="dash-shortcut">
                 <span className="dash-shortcut-icon"><entry.icon size={16} /></span>
                 <span className="grow">
-                  <strong>{entry.label}</strong>
-                  <span className="tiny muted">{entry.hint}</span>
+                  <strong>{t(entry.label)}</strong>
+                  <span className="tiny muted">{t(entry.hint)}</span>
                 </span>
                 <ArrowRight size={14} className="dash-shortcut-arrow" />
               </Link>
@@ -220,13 +220,13 @@ export function StaffDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Vie de l’école")}</h3>
-              <p className="card-sub">Repères du jour</p>
+              <p className="card-sub">{__snaT("Repères du jour")}</p>
             </div>
             <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Présences")}</Link>
           </div>
           <div className="card-body stack gap-12">
             <div className="row" style={{ justifyContent: 'space-between' }}>
-              <span className="small muted">Taux de présence du jour</span>
+              <span className="small muted">{__snaT("Taux de présence du jour")}</span>
               <span className="strong">{attendanceRate === null ? '—' : `${attendanceRate}%`}</span>
             </div>
             <ProgressBar value={attendanceRate ?? 0} tone="primary" />
@@ -238,12 +238,12 @@ export function StaffDashboard() {
             {data?.library && (
               <div className="stack gap-8">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className="small muted">Ouvrages disponibles</span>
+                  <span className="small muted">{__snaT("Ouvrages disponibles")}</span>
                   <span className="strong">{data.library.available}</span>
                 </div>
                 {(data.library.overdueItems ?? []).length > 0 && (
                   <div className="stack gap-6 mt-4">
-                    <div className="tiny strong" style={{ color: 'var(--danger, #bf3527)' }}>Prêts en retard</div>
+                    <div className="tiny strong" style={{ color: 'var(--danger, #bf3527)' }}>{__snaT("Prêts en retard")}</div>
                     {(data.library.overdueItems ?? []).map((item) => (
                       <div key={item.id} className="row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
                         <span className="truncate">{item.bookTitle} · {item.studentName}</span>
@@ -257,12 +257,12 @@ export function StaffDashboard() {
             {data?.canteen && (
               <div className="stack gap-8">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className="small muted">Abonnés à la cantine</span>
+                  <span className="small muted">{__snaT("Abonnés à la cantine")}</span>
                   <span className="strong">{data.canteen.subscribers}</span>
                 </div>
                 {(data.canteen.menus ?? []).length > 0 && (
                   <div className="stack gap-6 mt-4">
-                    <div className="tiny strong muted">Menu du jour</div>
+                    <div className="tiny strong muted">{__snaT("Menu du jour")}</div>
                     {(data.canteen.menus ?? []).map((m, idx) => (
                       <div key={idx} className="row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
                         <span className="truncate">{m.meal} · {m.title}</span>
@@ -276,7 +276,7 @@ export function StaffDashboard() {
             {data?.admissions && (
               <div className="stack gap-8">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className="small muted">Inscriptions en attente</span>
+                  <span className="small muted">{__snaT("Inscriptions en attente")}</span>
                   <Link to="/app/inscriptions" className="strong" style={{ color: 'var(--primary-700)' }}>
                     {data.admissions.pending}
                   </Link>
@@ -292,8 +292,8 @@ export function StaffDashboard() {
             {(data?.absents ?? []).length > 0 && (
               <div className="stack gap-6">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className="tiny strong muted">Absences & retards du jour</span>
-                  <Link to="/app/presences" className="tiny strong" style={{ color: 'var(--primary-700)' }}>Voir l’appel</Link>
+                  <span className="tiny strong muted">{__snaT("Absences & retards du jour")}</span>
+                  <Link to="/app/presences" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir l’appel")}</Link>
                 </div>
                 {(data?.absents ?? []).slice(0, 4).map((a, idx) => (
                   <div key={idx} className="row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
@@ -305,7 +305,7 @@ export function StaffDashboard() {
             )}
             {data?.cash && (
               <div className="row" style={{ justifyContent: 'space-between' }}>
-                <span className="small muted">Impayés à relancer</span>
+                <span className="small muted">{__snaT("Impayés à relancer")}</span>
                 <span className="strong">{formatMoney(data.cash.late, true)}</span>
               </div>
             )}
@@ -322,7 +322,7 @@ export function StaffDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Annonces")}</h3>
-              <p className="card-sub">Dernières communications de l’école</p>
+              <p className="card-sub">{__snaT("Dernières communications de l’école")}</p>
             </div>
             <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir")}</Link>
           </div>
@@ -340,7 +340,7 @@ export function StaffDashboard() {
               </div>
             ))}
             {!isLoading && !(data?.announcements ?? []).length && (
-              <EmptyState icon={Megaphone} title={t("Aucune annonce")} description="Les communications de la direction apparaîtront ici." />
+              <EmptyState icon={Megaphone} title={t("Aucune annonce")} description={__snaT("Les communications de la direction apparaîtront ici.")} />
             )}
           </div>
         </Card>
