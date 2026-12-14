@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS newsletter_campaigns (
   id TEXT PRIMARY KEY,
   subject TEXT NOT NULL,
   body TEXT NOT NULL,
+  image_url TEXT,
   audience TEXT NOT NULL DEFAULT 'abonnes',
   status TEXT NOT NULL DEFAULT 'brouillon',
   recipients INTEGER NOT NULL DEFAULT 0,
@@ -1136,6 +1137,7 @@ export function migrate() {
   ensureColumn('users', 'session_epoch', 'INTEGER DEFAULT 0');
   ensureColumn('students', 'tenant_id', 'TEXT');
   db.exec(PLATFORM_SCHEMA);
+  ensureColumn('newsletter_campaigns', 'image_url', 'TEXT');
   ensureColumn('tenants', 'owner_id', 'TEXT');
   // Fin de la période payée (abonnement manuel ou encaissé en ligne)
   ensureColumn('tenants', 'paid_until', 'TEXT');

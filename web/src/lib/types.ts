@@ -746,6 +746,7 @@ export interface NewsletterSubscriber {
 }
 
 export interface NewsletterCampaign {
+  imageUrl?: string | null;
   id: string;
   subject: string;
   body: string;
