@@ -25,6 +25,7 @@ import { MessagesCard, PublicationsCard } from '../../components/school-comms';
  */
 
 const SHORTCUTS = [
+  { to: '/app/apprendre', label: 'Apprendre à la maison', hint: 'Cours et activités', icon: BookOpen },
   { to: '/app/mes-enfants', label: 'Mes enfants', hint: 'Fiche et suivi', icon: Users },
   { to: '/app/paiements', label: 'Paiements', hint: 'Reçus et échéances', icon: Wallet },
   { to: '/app/resultats', label: 'Résultats', hint: 'Notes et bulletins', icon: Award },
@@ -136,8 +137,8 @@ export function ParentDashboard() {
             <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
               <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
               <span className="grow">
-                <strong>{shortcut.label}</strong>
-                <span className="tiny muted">{shortcut.hint}</span>
+                <strong>{__snaT(shortcut.label)}</strong>
+                <span className="tiny muted">{__snaT(shortcut.hint)}</span>
               </span>
               <ArrowRight size={14} className="dash-shortcut-arrow" />
             </Link>

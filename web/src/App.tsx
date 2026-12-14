@@ -19,6 +19,7 @@ const Admissions = lazy(() => import('./pages/Admissions').then((module) => ({ d
 const Payments = lazy(() => import('./pages/Payments').then((module) => ({ default: module.Payments })));
 const Finance = lazy(() => import('./pages/finance/Finance').then((module) => ({ default: module.Finance })));
 const Courses = lazy(() => import('./pages/Courses').then((module) => ({ default: module.Courses })));
+const Learning = lazy(() => import('./pages/Learning').then((module) => ({ default: module.Learning })));
 const Announcements = lazy(() => import('./pages/Announcements').then((module) => ({ default: module.Announcements })));
 const Support = lazy(() => import('./pages/Support').then((module) => ({ default: module.Support })));
 const Messages = lazy(() => import('./pages/Messages').then((module) => ({ default: module.Messages })));
@@ -88,6 +89,7 @@ const TITLES: Record<string, string> = {
   '/app/paiements': 'Paiements',
   '/app/resultats': 'Résultats',
   '/app/cours': 'Cours en ligne',
+  '/app/apprendre': 'Apprendre à la maison',
   '/app/annonces': 'Annonces',
   '/app/messages': 'Messagerie',
   '/app/assistance': 'Assistance',
@@ -230,6 +232,7 @@ export function App() {
         <Route path="paiements-avances" element={page(<RoleGate roles={['admin']}><Finance /></RoleGate>)} />
         <Route path="resultats" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><Results /></RoleGate>)} />
         <Route path="cours" element={page(<RoleGate roles={['admin', 'teacher']}><Courses /></RoleGate>)} />
+        <Route path="apprendre" element={page(<RoleGate roles={['parent']}><Learning /></RoleGate>)} />
         <Route path="annonces" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><Announcements /></RoleGate>)} />
         <Route path="messages" element={page(<Messages />)} />
         <Route path="residences" element={page(<RoleGate roles={['admin', 'teacher']}><Residences /></RoleGate>)} />

@@ -19,11 +19,29 @@ const schema = z.object({
   color: z.string().max(20).nullable().optional(),
 });
 
+// Les familles ne peuvent voir que les cours publiés correspondant au niveau
+// d'un enfant actif rattaché à leur compte dans le même établissement.
+function readerScope(user, alias = 'c') {
+  if (user.role === 'admin' || user.role === 'teacher' || user.role === 'staff') return { sql: '1 = 1', params: [] };
+  if (user.role !== 'parent') throw forbidden();
+  return {
+    sql: `${alias}.status = 'publie' AND EXISTS (
+      SELECT 1 FROM students pupil
+      LEFT JOIN classes class ON class.id = pupil.class_id AND class.school_id = ${alias}.school_id
+      WHERE pupil.school_id = ${alias}.school_id AND pupil.guardian_user_id = ? AND pupil.status = 'actif'
+        AND lower(trim(COALESCE(NULLIF(trim(class.level), ''), pupil.academic_level))) = lower(trim(${alias}.level))
+    )`,
+    params: [user.id],
+  };
+}
+
 router.get('/', asyncHandler(async (req, res) => {
   const { search = '', status = '', level = '' } = req.query;
   const school = schoolScope(req.user, 'c');
-  const filters = [school.sql];
-  const params = [...school.params];
+  const reader = readerScope(req.user, 'c');
+  const filters = [school.sql, reader.sql];
+  const params = [...school.params, ...reader.params];
+  const visibleLesson = req.user.role === 'parent' ? " AND l.status = 'publie'" : '';
   const isTeacher = req.user.role === 'teacher';
   if (search) {
     filters.push('(c.title LIKE ? OR c.subject LIKE ?)');
@@ -39,21 +57,24 @@ router.get('/', asyncHandler(async (req, res) => {
             c.enrolled_count AS enrolledCount, c.description, c.color, c.created_at AS createdAt,
             c.updated_at AS updatedAt,
             t.first_name || ' ' || t.last_name AS teacherName,
-            (SELECT COUNT(*) FROM course_lessons l WHERE l.course_id = c.id) AS outlineCount,
-            (SELECT COALESCE(SUM(l.duration_minutes), 0) FROM course_lessons l WHERE l.course_id = c.id) AS outlineMinutes
-       FROM courses c LEFT JOIN teachers t ON t.id = c.teacher_id
+            (SELECT COUNT(*) FROM course_lessons l WHERE l.course_id = c.id${visibleLesson}) AS outlineCount,
+            (SELECT COALESCE(SUM(l.duration_minutes), 0) FROM course_lessons l WHERE l.course_id = c.id${visibleLesson}) AS outlineMinutes
+       FROM courses c LEFT JOIN teachers t ON t.id = c.teacher_id AND t.school_id = c.school_id
       WHERE ${filters.join(' AND ')}
       ORDER BY c.updated_at DESC`,
     ...params,
   ).map((course) => ({
     ...course,
+    enrolledCount: req.user.role === 'parent' ? 0 : course.enrolledCount,
+    lessonsCount: req.user.role === 'parent' ? Number(course.outlineCount) : course.lessonsCount,
+    durationHours: req.user.role === 'parent' ? Math.round(Number(course.outlineMinutes) / 6) / 10 : course.durationHours,
     /** Nombre de leçons saisies dans le programme détaillé (0 = non renseigné). */
     outlineCount: Number(course.outlineCount) || 0,
     outlineMinutes: Number(course.outlineMinutes) || 0,
-    effectiveLessons: Number(course.outlineCount) || course.lessonsCount,
-    effectiveHours: Number(course.outlineMinutes)
+    effectiveLessons: req.user.role === 'parent' ? Number(course.outlineCount) : (Number(course.outlineCount) || course.lessonsCount),
+    effectiveHours: req.user.role === 'parent'
       ? Math.round((Number(course.outlineMinutes) / 60) * 10) / 10
-      : course.durationHours,
+      : Number(course.outlineMinutes) ? Math.round((Number(course.outlineMinutes) / 60) * 10) / 10 : course.durationHours,
   }));
 
   res.json({
@@ -118,7 +139,7 @@ router.post('/', asyncHandler(async (req, res) => {
       title: `Nouveau cours en ligne : ${data.title}`,
       body: `Un cours de ${data.subject} (niveau ${data.level}) vient d'être publié : « ${data.title} ». `
         + 'Votre enfant peut le consulter dès maintenant depuis son espace.',
-      link: '/app/cours',
+      link: '/app/apprendre',
     });
   }
   res.status(201).json({ course: get('SELECT * FROM courses WHERE id = ?', id) });
@@ -168,10 +189,18 @@ const lessonSchema = z.object({
   kind: z.enum(['chapitre', 'lecon', 'exercice', 'quiz', 'ressource']).default('lecon'),
   durationMinutes: z.coerce.number().int().min(0).max(600).default(60),
   status: z.enum(['publie', 'brouillon']).default('publie'),
-  resourceUrl: z.string().max(400).nullable().optional(),
+  resourceUrl: z.string().max(400).refine((value) => !value || Boolean(safeResourceUrl(value)), 'Utilisez un lien HTTPS valide.').nullable().optional(),
   summary: z.string().max(600).nullable().optional(),
   position: z.coerce.number().int().min(0).max(500).optional(),
 });
+
+function safeResourceUrl(value) {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname && !url.username && !url.password ? url.href : null;
+  } catch { return null; }
+}
 
 const lessonPublic = (row) => ({
   id: row.id,
@@ -179,7 +208,7 @@ const lessonPublic = (row) => ({
   kind: row.kind,
   durationMinutes: Number(row.duration_minutes) || 0,
   status: row.status,
-  resourceUrl: row.resource_url,
+  resourceUrl: safeResourceUrl(row.resource_url),
   summary: row.summary,
   position: Number(row.position) || 0,
 });
@@ -203,16 +232,17 @@ function refreshCourseTotals(courseId) {
 /** Détail d'un cours : informations, enseignant et programme. */
 router.get('/:id', asyncHandler(async (req, res) => {
   const school = schoolScope(req.user, 'c');
+  const reader = readerScope(req.user, 'c');
   const course = get(
     `SELECT c.*, t.first_name || ' ' || t.last_name AS teacher_name
-       FROM courses c LEFT JOIN teachers t ON t.id = c.teacher_id
-      WHERE c.id = ? AND ${school.sql}`,
-    req.params.id, ...school.params,
+       FROM courses c LEFT JOIN teachers t ON t.id = c.teacher_id AND t.school_id = c.school_id
+      WHERE c.id = ? AND ${school.sql} AND ${reader.sql}`,
+    req.params.id, ...school.params, ...reader.params,
   );
   if (!course) throw notFound('Cours introuvable.');
 
   const lessons = all(
-    'SELECT * FROM course_lessons WHERE course_id = ? ORDER BY position, rowid',
+    `SELECT * FROM course_lessons WHERE course_id = ?${req.user.role === 'parent' ? " AND status = 'publie'" : ''} ORDER BY position, rowid`,
     course.id,
   ).map(lessonPublic);
 
@@ -225,9 +255,9 @@ router.get('/:id', asyncHandler(async (req, res) => {
       teacherId: course.teacher_id,
       teacherName: course.teacher_name ?? null,
       status: course.status,
-      lessonsCount: Number(course.lessons_count) || 0,
-      durationHours: Number(course.duration_hours) || 0,
-      enrolledCount: Number(course.enrolled_count) || 0,
+      lessonsCount: req.user.role === 'parent' ? lessons.length : Number(course.lessons_count) || 0,
+      durationHours: req.user.role === 'parent' ? Math.round(lessons.reduce((sum, item) => sum + item.durationMinutes, 0) / 6) / 10 : Number(course.duration_hours) || 0,
+      enrolledCount: req.user.role === 'parent' ? 0 : Number(course.enrolled_count) || 0,
       description: course.description,
       color: course.color,
       createdAt: course.created_at,
@@ -356,7 +386,7 @@ router.post('/:id/publish', asyncHandler(async (req, res) => {
       title: `Nouveau cours en ligne : ${course.title}`,
       body: `Un cours de ${course.subject} (niveau ${course.level}) vient d'être publié : « ${course.title} ». `
         + 'Votre enfant peut le consulter dès maintenant depuis son espace.',
-      link: '/app/cours',
+      link: '/app/apprendre',
     });
   }
   res.json({ course: { id: course.id, status: next } });
