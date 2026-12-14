@@ -25,6 +25,15 @@ const NAV = [
   { label: 'Contact', href: '#contact' },
 ];
 
+// Couverture géographique annoncée par Monerails : elle ne vaut pas activation
+// de l'encaissement pour chaque établissement ou chaque opérateur.
+const PAYMENT_COUNTRIES = [
+  'Congo-Brazzaville', 'RD Congo', 'Cameroun', 'Gabon', 'Tchad', 'République centrafricaine',
+  "Côte d’Ivoire", 'Sénégal', 'Bénin', 'Togo', 'Burkina Faso', 'Ghana', 'Nigeria',
+  'Guinée', 'Guinée-Bissau', 'Gambie', 'Mali', 'Niger', 'Kenya', 'Ouganda', 'Tanzanie', 'Rwanda',
+];
+const PAYMENT_NETWORKS = ['MTN MoMo', 'Airtel Money', 'Orange Money', 'Wave', 'M-Pesa'];
+
 const FEATURES = [
   {
     icon: ClipboardList,
@@ -94,6 +103,7 @@ export function Landing() {
   const slides = content.illustrations;
   const [slideIndex, setSlideIndex] = useState(0);
   const [slidePaused, setSlidePaused] = useState(false);
+  const [paymentsPaused, setPaymentsPaused] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const currentSlide = slides.length ? slides[slideIndex % slides.length] : undefined;
   useEffect(() => {
@@ -203,6 +213,29 @@ export function Landing() {
             <div className="l">{stat.label}</div>
           </div>
         ))}
+      </section>
+
+      <section className="lp-coverage" aria-labelledby="lp-coverage-title">
+        <div className="lp-section-inner">
+          <div className="lp-coverage-head">
+            <div>
+              <div className="lp-eyebrow-sm">Paiements en ligne</div>
+              <h2 id="lp-coverage-title">Des solutions adaptées à votre pays</h2>
+              <p>Exemples de réseaux : {PAYMENT_NETWORKS.join(' · ')}.</p>
+            </div>
+            {!reducedMotion && <button className="lp-coverage-pause" type="button" aria-pressed={paymentsPaused} onClick={() => setPaymentsPaused(!paymentsPaused)}>
+              {paymentsPaused ? 'Reprendre le défilement' : 'Mettre en pause'}
+            </button>}
+          </div>
+          <div className="lp-coverage-viewport" tabIndex={0} aria-label="Pays annoncés par Monerails, liste défilante">
+            <div className={`lp-coverage-track${paymentsPaused || reducedMotion ? '' : ' is-moving'}`}>
+              {[0, 1].map((copy) => <div className="lp-coverage-group" key={copy} aria-hidden={copy === 1 ? true : undefined}>
+                {PAYMENT_COUNTRIES.map((country) => <span className="lp-coverage-country" key={country}><Globe2 size={15} aria-hidden="true" /> {country}</span>)}
+              </div>)}
+            </div>
+          </div>
+          <p className="lp-coverage-note">Pays annoncés par Monerails. Réseaux et paiement en ligne selon le pays, l’établissement et l’activation du prestataire ; couverture à confirmer avant utilisation.</p>
+        </div>
       </section>
 
       <section className="lp-partners" id="partenaires" aria-labelledby="partners-title">
