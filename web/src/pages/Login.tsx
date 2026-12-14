@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Crown, Eye, EyeOff, Lock, Mail, ShieldCheck, Smartphone, Sparkles } from 'lucide-react';
 import { useAuth } from '../lib/auth';
-import { ApiError, post } from '../lib/api';
-import { useToast } from '../components/toast';
+import { ApiError } from '../lib/api';
 import { Logo } from '../components/logo';
 import { Button, Field, Input } from '../components/ui';
 import { Avatar } from '../components/ui';
@@ -36,7 +35,6 @@ export function Login() {
   const { user, login, loginMfa } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { info } = useToast();
   // Adresse mémorisée : préremplie après une déconnexion ou une expiration de
   // session, pour éviter de tout ressaisir.
   const [email, setEmail] = useState(() => {
@@ -72,24 +70,6 @@ export function Login() {
     if (user) navigate(nextPath && !user.platformRole ? nextPath : homeFor(user), { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, navigate]);
-
-  async function social(provider: 'google') {
-    setError(null);
-    try {
-      const data = await post<{ error?: string; hint?: string; url?: string }>(`/auth/oauth/${provider}`, {});
-      if (data.url) {
-        window.location.href = data.url;
-        return;
-      }
-      info(data.error ?? 'Connexion sociale indisponible.', data.hint);
-    } catch (err) {
-      const detail = (err as ApiError & { details?: { hint?: string } }).details;
-      info(
-        err instanceof ApiError ? err.message : 'Connexion sociale indisponible.',
-        detail?.hint ?? "La connexion Google doit être configurée sur le serveur. Vous pouvez utiliser votre adresse Gmail avec un mot de passe en attendant.",
-      );
-    }
-  }
 
   async function submit(nextEmail: string, nextPassword: string, key: string) {
     setError(null);
@@ -146,9 +126,10 @@ export function Login() {
 
       <div className="auth-form-side">
         <div className="auth-form">
-          <Link to="/" className="row gap-6 small muted" style={{ marginBottom: 22 }}>
+          <Link to="/" className="auth-back row gap-6 small muted">
             <ArrowLeft size={14} /> Retour au site
           </Link>
+          <div className="auth-form-eyebrow"><ShieldCheck size={14} /> Espace personnel</div>
           <h2>{mfa ? 'Vérification en deux étapes' : 'Connexion à votre espace'}</h2>
           <p className="sub">
             {mfa
@@ -162,7 +143,7 @@ export function Login() {
               onSubmit={(event) => { event.preventDefault(); submitCode(); }}
             >
               {error && (
-                <div className="form-alert">
+                <div className="form-alert" role="alert">
                   {error}
                 </div>
               )}
@@ -200,13 +181,6 @@ export function Login() {
           )}
 
           {!mfa && (<>
-          <div className="social-row">
-            <button type="button" className="social-btn" onClick={() => social('google')}>
-              <span className="social-icon google">G</span> Continuer avec Google
-            </button>
-          </div>
-          <div className="auth-divider">ou avec votre e-mail</div>
-
           {expired && (
             <div className="form-alert" role="status" style={{ marginBottom: 14 }}>
               <ShieldCheck size={14} /> Votre session a expiré et vous avez été déconnecté pour votre sécurité.
@@ -222,7 +196,7 @@ export function Login() {
             }}
           >
             {error && (
-              <div className="form-alert">
+              <div className="form-alert" role="alert">
                 {error}
                 {errorCode === 'COMPTE_INCONNU' && (
                   <div style={{ marginTop: 10 }}>

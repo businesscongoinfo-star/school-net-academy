@@ -171,7 +171,7 @@ export function Messages() {
         </Card>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: 'minmax(260px, 340px) 1fr', gap: 16, alignItems: 'start' }}>
+      <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: 'minmax(260px, 340px) 1fr', gap: 16, alignItems: 'start' }}>
         <Card>
           <div className="card-head">
             <div>

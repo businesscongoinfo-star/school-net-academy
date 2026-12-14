@@ -175,7 +175,7 @@ export function Support() {
         <StatCard label="Résolus" value={list.data?.stats.resolus ?? 0} icon={Headphones} tone="primary" />
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.35fr)', alignItems: 'start' }}>
+      <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.35fr)', alignItems: 'start' }}>
         <Card>
           <div className="card-head">
             <h3>{isParent ? 'Mes demandes d’assistance' : 'Demandes de l’école & des parents'}</h3>

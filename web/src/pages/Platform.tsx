@@ -1423,7 +1423,7 @@ Mot de passe : ${result.temporaryPassword}`);
           <Field label="Nom de l'établissement">
             <Input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Complexe scolaire Les Étoiles" />
           </Field>
-          <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <Field label="Type">
               <Select value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value as typeof form.kind })}>
                 <option value="ecole">École</option>
@@ -1450,7 +1450,7 @@ Mot de passe : ${result.temporaryPassword}`);
               </Select>
             </Field>
           </div>
-          <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <Field label="Responsable">
               <Input required value={form.ownerName} onChange={(event) => setForm({ ...form, ownerName: event.target.value })} placeholder="Nom & prénom" />
             </Field>
@@ -1458,7 +1458,7 @@ Mot de passe : ${result.temporaryPassword}`);
               <Input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="direction@ecole.cg" />
             </Field>
           </div>
-          <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <Field label="Téléphone" hint="Facultatif">
               <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 06 000 00 00" />
             </Field>
@@ -2692,7 +2692,7 @@ function PaymentsIntegrationCard() {
         </Badge>
       </div>
       <div className="card-body stack gap-14">
-        <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+        <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
           <Field
             label="Clé API Monerails"
             hint={data?.keyHint ? `Clé enregistrée : ${data.keyHint}` : 'Console Monerails → Developers → API keys (mr_test_… ou mr_live_…).'}
@@ -3205,7 +3205,7 @@ function IntegrationsTab() {
               </div>
             </div>
           )}
-          <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <Field label="Fournisseur">
               <Select value={mailForm.provider} onChange={(event) => setMailForm({ ...mailForm, provider: event.target.value })}>
                 <option value="relay">Relais maison — gratuit, sans domaine (recommandé)</option>
@@ -3239,7 +3239,7 @@ function IntegrationsTab() {
                   </p>
                 </div>
               </div>
-              <div className="grid" style={{ gridTemplateColumns: '2fr 1fr', gap: 14 }}>
+              <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '2fr 1fr', gap: 14 }}>
                 <Field label="URL du relais (HTTPS)" hint="Google Apps Script → Déployer → Application web → URL se terminant par /exec.">
                   <Input
                     value={mailForm.relayUrl}
@@ -3327,7 +3327,7 @@ function IntegrationsTab() {
                 Outlook
               </Button>
             </div>
-            <div className="grid" style={{ gridTemplateColumns: '2fr 1fr 2fr 2fr', gap: 14 }}>
+            <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '2fr 1fr 2fr 2fr', gap: 14 }}>
               <Field label="Serveur SMTP">
                 <Input value={mailForm.smtpHost} onChange={(event) => setMailForm({ ...mailForm, smtpHost: event.target.value })} placeholder="smtp.brevo.com" />
               </Field>
@@ -3446,7 +3446,7 @@ function IntegrationsTab() {
           </Badge>
         </div>
         <div className="card-body stack gap-14">
-          <div className="grid" style={{ gridTemplateColumns: '2fr 1fr', gap: 14 }}>
+          <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '2fr 1fr', gap: 14 }}>
             <Field
               label="Clé API secrète (sk-…)"
               hint={data?.ai?.hint

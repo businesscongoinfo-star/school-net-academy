@@ -826,7 +826,7 @@ function OnlineWalletCard() {
           <StatCard label="Encaissé en ligne" icon={ArrowUpRight} tone="info" value={`${formatNumber(data.creditsMinor / 10 ** wallet.data.decimals)} ${data.currency}`} />
           <StatCard label="Retraits en cours" icon={RefreshCw} tone="amber" value={formatNumber(pending)} foot={<span>En attente de validation</span>} />
         </div>
-        <div className="row gap-8 mt-16">
+        <div className="row gap-8 mt-16 dashboard-wallet-actions">
           <Link to="/app/paiements-avances?onglet=encaissements">
             <Button variant="primary" icon={ArrowRight}>Gérer les encaissements et retraits</Button>
           </Link>

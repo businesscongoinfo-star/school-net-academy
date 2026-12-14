@@ -144,7 +144,7 @@ export function PublicationsCard() {
               : 'Publiez les résultats : chaque famille reçoit la moyenne et le rang par e-mail et SMS.'}
           </p>
         )}
-        <div className="row gap-8 mt-8">
+        <div className="row gap-8 mt-8 wrap">
           <Link to="/app/resultats"><Button variant="secondary" icon={Award}>{isParent ? 'Voir les notes' : 'Résultats & publication'}</Button></Link>
           {isParent && (
             <Link to="/app/messages"><Button variant="ghost" icon={ShieldAlert}>Signaler un problème</Button></Link>
