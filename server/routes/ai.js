@@ -2,35 +2,15 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { parseBody, asyncHandler } from '../helpers.js';
 import { aiConfig, aiReady } from '../settings.js';
-import { logEvent } from '../supabase.js';
 
 const router = Router();
 
-/**
- * Assistant « School Net IA ».
- * - Si OPENAI_API_KEY est configurée, la réponse vient du modèle.
- * - Sinon (ou en cas d'erreur réseau), une base de connaissances locale répond :
- *   l'assistant reste utile pour la démonstration, sans dépendance externe.
- */
-
-const SYSTEM_PROMPT = `Tu es "School Net IA", l'assistant de la plateforme School Net Academy
-(gestion d'écoles et d'universités au Congo et en Afrique). Tu réponds en français, de façon
-concise (3 à 6 phrases maximum), avec un ton professionnel et chaleureux.
-Tu connais : les élèves et étudiants, les classes, les facultés/filières LMD, les unités
-d'enseignement et crédits, l'emploi du temps, la bibliothèque, les présences, les paiements
-(FCFA, Mobile Money), les bulletins, les cartes scolaires à QR code / code-barres / badge NFC,
-les abonnements (essai gratuit de 7 jours, offres Essentiel 15 000 FCFA/mois, Pro 45 000
-FCFA/mois, Université 120 000 FCFA/mois), la newsletter et les SMS aux parents.
-Si la question sort du domaine, ramène poliment vers la gestion scolaire.
-Ne promets jamais d'action que tu ne peux pas exécuter : propose le bon écran ou le contact du support.`;
-
+// Assistant public gratuit : réponses prédéfinies sur la plateforme uniquement.
 const KNOWLEDGE = [
   {
     keys: ['prix', 'tarif', 'abonnement', 'combien', 'offre', 'plan', 'payer', 'fcfa'],
-    answer: "Trois offres : **Essentiel** 15 000 FCFA/mois (petite école), **Pro** 45 000 FCFA/mois "
-      + "(école + université, SMS et notifications) et **Université** 120 000 FCFA/mois (campus, LMD illimité). "
-      + "Chaque création d'établissement commence par **7 jours d'essai gratuit**. Le paiement se fait par "
-      + "Mobile Money, carte bancaire, virement ou espèces depuis l'écran « Abonnement ».",
+    answer: "Les offres et leurs tarifs sont présentés sur la page « Tarifs ». "
+      + "Les moyens de paiement disponibles dépendent du pays et de la configuration de l’établissement." ,
   },
   {
     keys: ['essai', 'gratuit', '7 jours', 'expire', 'bloque'],
@@ -104,51 +84,7 @@ router.post('/chat', asyncHandler(async (req, res) => {
   }), req.body);
 
   const question = [...data.messages].reverse().find((message) => message.role === 'user')?.content ?? '';
-  const config = aiConfig();
-  const apiKey = config.apiKey;
-
-  if (!apiKey) {
-    res.json({ reply: localAnswer(question), source: 'local' });
-    return;
-  }
-
-  try {
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model: config.model,
-        temperature: config.temperature,
-        max_tokens: config.maxTokens,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          ...data.messages.slice(-8).map((message) => ({ role: message.role, content: message.content.slice(0, 1200) })),
-        ],
-      }),
-    });
-    if (!response.ok) {
-      const reason = response.status === 401 ? 'clé API refusée'
-        : response.status === 429 ? 'quota ou débit dépassé'
-          : response.status === 404 ? 'modèle introuvable'
-            : `erreur ${response.status}`;
-      throw new Error(reason);
-    }
-    const payload = await response.json();
-    const reply = payload?.choices?.[0]?.message?.content?.trim();
-    if (!reply) throw new Error('réponse vide');
-    await logEvent('ai_chat', {
-      model: config.model, origin: config.origin,
-      tokens: payload?.usage?.total_tokens ?? null, characters: reply.length,
-    });
-    res.json({ reply, source: 'openai', model: config.model });
-  } catch (error) {
-    await logEvent('ai_chat_error', { model: config.model, error: String(error?.message ?? error).slice(0, 200) });
-    res.json({
-      reply: localAnswer(question),
-      source: 'local',
-      note: `Assistant IA indisponible (${String(error?.message ?? error).slice(0, 120)}).`,
-    });
-  }
+  res.json({ reply: localAnswer(question), source: 'local' });
 }));
 
 /** État de l'assistant (modèle configuré, sans jamais exposer la clé). */

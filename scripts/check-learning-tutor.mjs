@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 
 const dir = await mkdtemp(join(tmpdir(), 'sna-tutor-'));
 const mock = join(dir, 'mock.mjs');
@@ -32,8 +33,20 @@ try {
   const publicStatus = await request('/api/ai/status');
   assert.equal(publicStatus.status, 200); assert(!publicStatus.text.includes('SECRET_UPSTREAM_DIAGNOSTIC'));
   assert.deepEqual(Object.keys(publicStatus.data.lastCheck).sort(), ['at', 'ok']);
+  const free = await request('/api/ai/chat', 'POST', { messages: [{ role: 'user', content: 'Résous cet exercice de mathématiques difficile.' }] });
+  assert.equal(free.status, 200); assert.equal(free.data.source, 'local');
+  assert(!free.data.reply.includes('étape par étape'));
+  const unentitled = await request(base + '/status', 'GET', undefined, cookie);
+  assert.deepEqual(unentitled.data, { configured: true, entitled: false });
+  assert.equal((await request(base + '/question', 'POST', { question: 'Un exercice ?', language: 'fr', consent: true }, cookie)).status, 403);
+  const database = new DatabaseSync(join(dir, 'db.sqlite'));
+  database.prepare("UPDATE tenants SET paid_until = ? WHERE id = 'tnt_demo'").run(new Date(Date.now() + 86400000).toISOString());
+  database.close();
   const status = await request(base + '/status', 'GET', undefined, cookie);
-  assert.equal(status.status, 200); assert.deepEqual(status.data, { configured: true });
+  assert.equal(status.status, 200); assert.deepEqual(status.data, { configured: true, entitled: true });
+  const teacherLogin = await request('/api/auth/login', 'POST', { email: 'prof.mbemba@schoolnet.academy', password: 'demo1234' });
+  assert.equal(teacherLogin.status, 200, teacherLogin.text);
+  assert.equal((await request(base + '/status', 'GET', undefined, teacherLogin.cookie)).data.entitled, true);
   const body = { question: 'Comment calculer une fraction ?', language: 'fr', consent: true };
   assert.equal((await request(base + '/question', 'POST', { ...body, consent: false }, cookie)).status, 400);
   assert.equal((await request(base + '/question', 'POST', { ...body, studentId: 'secret' }, cookie)).status, 400);
@@ -47,5 +60,8 @@ try {
   assert.equal(failed.status, 503); assert(!failed.text.includes('provider sensitive detail'));
   for (let i = 0; i < 10; i++) assert.equal((await request(base + '/question', 'POST', body, cookie)).status, 200);
   assert.equal((await request(base + '/question', 'POST', body, cookie)).status, 429);
+  const expired = new DatabaseSync(join(dir, 'db.sqlite'));
+  expired.prepare("UPDATE tenants SET paid_until = ? WHERE id = 'tnt_demo'").run(new Date(Date.now() - 86400000).toISOString()); expired.close();
+  assert.equal((await request(base + '/question', 'POST', body, cookie)).status, 402);
   console.log('✓ Tuteur OpenAI simulé : session, consentement, minimisation, erreurs et limite vérifiés.');
 } finally { child.kill('SIGTERM'); await new Promise((resolve) => child.once('exit', resolve)); await rm(dir, { recursive: true, force: true }); }

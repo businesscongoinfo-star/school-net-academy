@@ -81,7 +81,7 @@ curl https://VOTRE-SERVICE.onrender.com/api/health
 
 ## Assistant pédagogique OpenAI
 
-L'espace familial propose un assistant pédagogique séparé de l'assistant public.
+L'espace familial et l'espace de l'enseignant proposent un tuteur pédagogique séparé de l'aide publique locale. L'accès exige un établissement actif avec une offre et une date `paid_until` future : un essai ou un statut actif sans échéance ne suffit pas.
 Le propriétaire peut configurer l'intégration OpenAI existante dans l'espace
 plateforme ou définir `OPENAI_API_KEY` comme variable secrète dans Render
 (Environment). `OPENAI_MODEL` est facultatif ; le modèle par défaut est

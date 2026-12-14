@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { aiConfig } from '../settings.js';
+import { tenantOf } from '../platform.js';
 import { asyncHandler, parseBody } from '../helpers.js';
 
 const router = Router();
@@ -21,9 +22,15 @@ router.use((req, res, next) => {
   next();
 });
 
-router.get('/status', (_req, res) => res.json({ configured: Boolean(aiConfig().apiKey) }));
+function paidAccess(user) {
+  const tenant = tenantOf(user);
+  const expiry = Date.parse(tenant?.paid_until ?? '');
+  return Boolean(tenant && tenant.status === 'actif' && tenant.plan && Number.isFinite(expiry) && expiry > Date.now());
+}
+router.get('/status', (req, res) => res.json({ configured: Boolean(aiConfig().apiKey), entitled: paidAccess(req.user) }));
 
 router.post('/question', asyncHandler(async (req, res) => {
+  if (!paidAccess(req.user)) return res.status(403).json({ error: 'Un abonnement établissement actif est nécessaire.', code: 'AI_SUBSCRIPTION_REQUIRED' });
   const data = parseBody(z.object({
     question: z.string().trim().min(2).max(1800),
     language: z.enum(['fr', 'en', 'sw', 'ar', 'pt']),

@@ -3020,7 +3020,7 @@ function IntegrationsTab() {
       model: aiForm.model,
     }),
     onSuccess: () => {
-      success('Clé OpenAI enregistrée : l’assistant répond désormais via le modèle.');
+      success('Configuration OpenAI enregistrée. Testez la connexion pour vérifier sa disponibilité.');
       setAiForm({ ...aiForm, apiKey: '' });
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
@@ -3156,7 +3156,7 @@ function IntegrationsTab() {
             </Badge>
           </div>
           <p className="small muted" style={{ marginTop: 10 }}>
-            {data?.ai?.configured ? 'Réponses générées par OpenAI.' : 'Réponses issues de la base de connaissances.'}
+            {data?.ai?.configured ? 'OpenAI configuré pour le tuteur des établissements abonnés ; testez la connexion.' : 'Tuteur pédagogique indisponible. L’aide publique reste locale.'}
           </p>
         </Card>
         <Card className="card-pad">
@@ -3447,9 +3447,9 @@ function IntegrationsTab() {
           <div>
             <h3>Assistant IA (OpenAI)</h3>
             <p className="small muted">
-              Collez la clé secrète de votre projet OpenAI : l’assistant « School Net IA » répond alors avec le
-              modèle choisi, immédiatement et sans redéploiement. Sans clé, il répond depuis la base de
-              connaissances locale.
+              La clé OpenAI configure le tuteur pédagogique des établissements abonnés. L’assistant public
+              utilise uniquement une base locale. Une clé enregistrée ne garantit pas que le service est disponible :
+              utilisez le bouton de test.
             </p>
           </div>
           <Badge tone={data?.ai?.configured ? 'success' : 'warning'}>
@@ -3506,9 +3506,8 @@ function IntegrationsTab() {
               <div>
                 <strong>Clé OpenAI non renseignée</strong>
                 <p className="small">
-                  L’assistant fonctionne en mode local : il répond aux questions fréquentes (abonnements, cartes
-                  NFC, présences, paiements, newsletter) sans appeler OpenAI. Dès qu’une clé valide est enregistrée,
-                  les réponses passent par le modèle choisi.
+                  L’aide publique répond aux questions fréquentes depuis la base locale. Le tuteur pédagogique
+                  nécessite une clé OpenAI valide et un abonnement établissement actif.
                 </p>
               </div>
             </div>
