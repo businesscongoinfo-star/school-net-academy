@@ -10,6 +10,8 @@
  * suppression et contrôle des droits par rôle. Le script nettoie derrière lui.
  */
 
+import fs from 'node:fs';
+
 const BASE = process.env.BASE || 'http://127.0.0.1:3000';
 const PASSWORD = process.env.DEMO_PASSWORD || 'demo1234';
 
@@ -1432,6 +1434,27 @@ async function main() {
     const sent = await superClient.ok('POST', `/api/platform/newsletter/${created.campaign.id}/send`, {});
     expect(sent.recipients > 0 && typeof sent.queued === 'number', 'résultat de l’envoi absent');
     return 'droits · validation · photo conservée · envoi';
+  });
+
+  await check('Newsletter', 'Photo réelle de plus de 64 Ko acceptée sans ouvrir les limites', async () => {
+    const image = fs.readFileSync(new URL('./fixtures/newsletter-photo.jpg', import.meta.url));
+    expect(image.length > 65536 && image.length < 165000, `taille de la photo : ${image.length}`);
+    const data = `data:image/jpeg;base64,${image.toString('base64')}`;
+    const denied = await admin.post('/api/platform/content/assets', { data });
+    expect(denied.status === 403, `image acceptée hors plateforme : ${denied.status}`);
+    const uploaded = await superClient.ok('POST', '/api/platform/content/assets', { data }, 201);
+    const response = await fetch(`${BASE}${uploaded.url}`);
+    expect(response.status === 200 && response.headers.get('content-type')?.startsWith('image/jpeg'), 'photo non lisible');
+    expect(Buffer.from(await response.arrayBuffer()).equals(image), 'photo modifiée ou tronquée');
+    const campaign = await superClient.ok('POST', '/api/platform/newsletter', {
+      subject: `Grande photo ${stamp}`, body: 'Brouillon de vérification de photo.', audience: 'abonnes', imageUrl: uploaded.url,
+    }, 201);
+    expect(campaign.campaign.imageUrl === uploaded.url, 'photo non rattachée à la campagne');
+    const oversizedGateway = await superClient.post('/api/gateway/sms/test', { body: 'x'.repeat(70000) });
+    expect(oversizedGateway.status === 413, `limite passerelle SMS : ${oversizedGateway.status}`);
+    const oversized = await superClient.post('/api/platform/content/assets', { data: 'x'.repeat(1100000) });
+    expect(oversized.status === 413 && /volumineux/i.test(oversized.json?.error ?? ''), `limite globale : ${oversized.status}`);
+    return `${image.length} octets · brouillon · contrôle des limites`;
   });
 
   await check('Newsletter', 'Création et envoi d’une campagne', async () => {

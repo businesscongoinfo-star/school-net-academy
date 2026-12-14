@@ -863,7 +863,8 @@ app.use((err, req, res, next) => {
   if (status >= 500) console.error(err);
   res.locals.errorMessage = err.message;
   res.status(status).json({
-    error: status >= 500 ? 'Une erreur interne est survenue. Réessayez.' : err.message,
+    error: err.type === 'entity.too.large' ? 'Le fichier ou la demande est trop volumineux. Réduisez sa taille puis réessayez.'
+      : status >= 500 ? 'Une erreur interne est survenue. Réessayez.' : err.message,
     details: err.details?.map?.((d) => ({ path: d.path?.join('.'), message: d.message })),
     // Code lisible par l'interface (ex. COMPTE_INCONNU → proposer la création).
     code: err.details?.code ?? err.code ?? null,
