@@ -258,13 +258,13 @@ export function Login() {
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   required
-                  style={{ paddingRight: 40 }}
+                  style={{ paddingRight: 48 }}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((value) => !value)}
                   aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-                  style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: 'var(--ink-400)', padding: 4, display: 'grid', placeItems: 'center' }}
+                  className="auth-password-toggle"
                 >
                   {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
