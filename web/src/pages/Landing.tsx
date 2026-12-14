@@ -202,6 +202,23 @@ export function Landing() {
         </div>
       </section>
 
+      <section className="lp-benefits" aria-label="Les atouts de School Net Academy">
+        <div className="lp-benefits-inner">
+          {[
+            { icon: GraduationCap, label: 'Gestion scolaire', detail: 'intelligente' },
+            { icon: CalendarCheck, label: 'Suivi', detail: 'en temps réel' },
+            { icon: BarChart3, label: 'Résultats', detail: 'à portée de main' },
+            { icon: BookOpen, label: 'Accès à', detail: 'la bibliothèque' },
+            { icon: Users, label: 'Une communauté', detail: 'éducative unie' },
+          ].map(({ icon: Icon, label, detail }) => (
+            <div className="lp-benefit" key={label}>
+              <span className="lp-benefit-icon"><Icon size={21} strokeWidth={2} aria-hidden="true" /></span>
+              <span><strong>{label}</strong><small>{detail}</small></span>
+            </div>
+          ))}
+        </div>
+      </section>
+
       <section className="lp-stats">
         {content.stats.map((stat) => (
           <div className="lp-stat" key={stat.label}>
