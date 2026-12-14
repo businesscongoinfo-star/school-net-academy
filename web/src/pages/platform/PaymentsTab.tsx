@@ -47,7 +47,7 @@ const WITHDRAWAL_STATUS: Record<string, string> = {
  *  - les agrégateurs : Monerails en principal, puis plusieurs de secours ;
  *  - les frais de retrait et les demandes de retrait des établissements.
  */
-export function PaymentsTab({ canWrite, currency = 'XAF' }: { canWrite: boolean; currency?: string }) {
+export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canWrite: boolean; canConfigure: boolean; currency?: string }) {
   const queryClient = useQueryClient();
   const { success, error: toastError } = useToast();
   const [form, setForm] = useState({
@@ -174,7 +174,7 @@ export function PaymentsTab({ canWrite, currency = 'XAF' }: { canWrite: boolean;
                         size="sm"
                         variant={row.enabled ? 'secondary' : 'primary'}
                         icon={row.enabled ? Check : X}
-                        disabled={!canWrite || toggleCountry.isPending}
+                        disabled={!canConfigure || toggleCountry.isPending}
                         onClick={() => toggleCountry.mutate(row)}
                       >
                         {row.enabled ? 'Ouvert' : 'Fermé'}
@@ -212,7 +212,7 @@ export function PaymentsTab({ canWrite, currency = 'XAF' }: { canWrite: boolean;
                   <Badge tone={provider.ready ? 'success' : provider.available ? 'warning' : 'neutral'}>
                     {provider.ready ? 'Prêt' : provider.available ? 'Clé manquante' : 'À connecter'}
                   </Badge>
-                  {provider.custom && canWrite && (
+                  {provider.custom && canConfigure && (
                     <Button size="sm" variant="ghost" icon={Trash2} onClick={() => removeProvider.mutate(provider.id)}>
                       Retirer
                     </Button>
@@ -222,7 +222,7 @@ export function PaymentsTab({ canWrite, currency = 'XAF' }: { canWrite: boolean;
             ))}
           </div>
 
-          {canWrite && (
+          {canConfigure && (
             <>
               <SectionHead title="Ajouter un agrégateur de secours" action={<Plus size={15} />} />
               <div className="form-grid">

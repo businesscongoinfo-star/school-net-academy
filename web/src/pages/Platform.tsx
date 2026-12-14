@@ -201,7 +201,7 @@ export function Platform() {
   const overview = useQuery({
     queryKey: ['platform', 'overview'],
     queryFn: () => get<PlatformOverview>('/platform/overview'),
-    enabled: allowed.includes('overview'),
+    enabled: role === 'owner' || role === 'manager',
   });
 
   // Indicateurs du menu : essais à convertir, tickets ouverts, état des services.
@@ -439,7 +439,7 @@ export function Platform() {
           </div>
         )}
 
-        {activeTab === 'overview' && (
+        {activeTab === 'overview' && (role === 'owner' || role === 'manager') && (
           <OverviewTab
             data={overview.data}
             loading={overview.isLoading}
@@ -449,7 +449,8 @@ export function Platform() {
             openTickets={allowed.includes('support') ? (ticketsBadge.data?.stats.ouverts ?? 0) : 0}
           />
         )}
-        {activeTab === 'tenants' && <TenantsTab canManage={['manager', 'finance', 'owner'].includes(role)} onChanged={invalidate} />}
+        {activeTab === 'overview' && !['owner', 'manager'].includes(role) && <RoleWorkspace role={role} onNavigate={go} />}
+        {activeTab === 'tenants' && <TenantsTab role={role} canManage={['manager', 'finance', 'owner'].includes(role)} onChanged={invalidate} />}
         {activeTab === 'modules' && <ModulesTab canWrite={['manager', 'owner'].includes(role)} />}
         {activeTab === 'health' && <HealthTab />}
         {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
@@ -464,7 +465,7 @@ export function Platform() {
         {activeTab === 'sms' && <SmsTab canManage={['owner', 'manager'].includes(role)} />}
         {activeTab === 'integrations' && <IntegrationsTab />}
         {activeTab === 'payments' && (
-          <PaymentsTab canWrite={['owner', 'manager', 'finance'].includes(role)} />
+          <PaymentsTab canConfigure={['owner', 'manager'].includes(role)} canWrite={['owner', 'manager', 'finance'].includes(role)} />
         )}
         {activeTab === 'content' && <ContentTab canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
         </main>
@@ -729,9 +730,10 @@ const PAY_METHOD_LABEL: Record<string, string> = {
 };
 
 function TenantDrawer({
-  tenantId, canManage, onClose, onChanged, onSubscribe, notify,
+  tenantId, canManage, role, onClose, onChanged, onSubscribe, notify,
 }: {
   tenantId: string | null;
+  role: string;
   canManage: boolean;
   onClose: () => void;
   onChanged: () => void;
@@ -854,6 +856,7 @@ function TenantDrawer({
                 <Button
                   variant="secondary"
                   icon={LogIn}
+                  disabled={!['owner', 'manager', 'support'].includes(role)}
                   onClick={async () => {
                     try {
                       const { url } = await post<{ url: string }>(`/platform/tenants/${tenant.id}/impersonate`);
@@ -865,16 +868,16 @@ function TenantDrawer({
                 >
                   Ouvrir l’espace
                 </Button>
-                <Button variant="secondary" icon={CreditCard} onClick={() => onSubscribe(tenant)} disabled={!canManage}>
+                <Button variant="secondary" icon={CreditCard} onClick={() => onSubscribe(tenant)} disabled={!['owner', 'manager', 'finance', 'closer'].includes(role)}>
                   Encaisser un abonnement
                 </Button>
                 <Button variant="primary" icon={CalendarPlus} onClick={() => setManualOpen(true)} disabled={!canManage}>
                   Abonnement manuel
                 </Button>
-                <Button variant="secondary" icon={Send} loading={remind.isPending} onClick={() => remind.mutate()} disabled={!canManage}>
+                <Button variant="secondary" icon={Send} loading={remind.isPending} onClick={() => remind.mutate()} disabled={!['owner', 'manager', 'support', 'closer'].includes(role)}>
                   Relancer
                 </Button>
-                <Button variant="secondary" icon={KeyRound} onClick={() => setConfirm('reset')} disabled={!canManage}>
+                <Button variant="secondary" icon={KeyRound} onClick={() => setConfirm('reset')} disabled={!['owner', 'manager', 'support'].includes(role)}>
                   Réinitialiser l’accès
                 </Button>
                 {tenant.status === 'suspendu' ? (
@@ -1113,7 +1116,25 @@ function TenantDrawer({
 
 /* ------------------------------ Établissements ---------------------------- */
 
-function TenantsTab({ canManage, onChanged }: { canManage: boolean; onChanged: () => void }) {
+function RoleWorkspace({ role, onNavigate }: { role: string; onNavigate: (tab: TabId) => void }) {
+  const workspace = useQuery({ queryKey: ['platform', 'workspace', role], queryFn: () => get<{ metrics: Record<string, number> }>('/platform/workspace') });
+  const config: Record<string, { intro: string; metrics: [string, string][]; actions: [TabId, string][] }> = {
+    support: { intro: 'Traitez les demandes, accompagnez les établissements et rétablissez leurs accès.', metrics: [['ouverts', 'Tickets ouverts'], ['enCours', 'Tickets en cours'], ['urgents', 'Tickets prioritaires'], ['acces', 'Demandes d’accès ouvertes']], actions: [['support', 'Traiter les tickets'], ['staff', 'Demandes d’accès'], ['tenants', 'Accompagner une école'], ['health', 'Vérifier les services']] },
+    finance: { intro: 'Suivez les abonnements et les demandes de retrait ; les transferts restent manuels.', metrics: [['retraits', 'Retraits à traiter'], ['abonnements', 'Abonnements enregistrés'], ['tickets', 'Tickets de facturation ouverts']], actions: [['payments', 'Traiter les retraits'], ['subscriptions', 'Suivre les abonnements'], ['support', 'Tickets de facturation'], ['tenants', 'Consulter les établissements']] },
+    marketing: { intro: 'Animez la communication et actualisez le site public.', metrics: [['abonnes', 'Abonnés actifs'], ['brouillons', 'Campagnes en brouillon'], ['campagnes', 'Campagnes envoyées']], actions: [['newsletter', 'Préparer une campagne'], ['content', 'Modifier le site public']] },
+    closer: { intro: 'Accompagnez les prospects, créez les établissements et suivez leurs essais.', metrics: [['essais', 'Établissements en essai'], ['bloques', 'Accès bloqués'], ['actifs', 'Établissements actifs']], actions: [['tenants', 'Suivre les établissements']] },
+  };
+  const item = config[role];
+  if (!item) return null;
+  return <div className="stack gap-16">
+    <div className="callout"><div><strong>Votre espace de travail</strong><p className="small">{item.intro}</p></div></div>
+    {workspace.isError ? <div className="callout warning">Impossible de charger les indicateurs. Actualisez la page.</div> :
+      <div className="grid grid-4">{item.metrics.map(([key, label]) => <StatCard key={key} label={label} value={workspace.isLoading ? '…' : formatNumber(workspace.data?.metrics[key] ?? 0)} icon={Activity} />)}</div>}
+    <Card><div className="card-head"><h3>Actions de votre métier</h3></div><div className="card-body"><div className="plat-actions-grid">{item.actions.map(([tab, label]) => <Button key={label} variant="secondary" onClick={() => onNavigate(tab)}>{label}</Button>)}</div></div></Card>
+  </div>;
+}
+
+function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: boolean; onChanged: () => void }) {
   const { success, error: toastError } = useToast();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
@@ -1189,7 +1210,7 @@ function TenantsTab({ canManage, onChanged }: { canManage: boolean; onChanged: (
           >
             Exporter
           </Button>
-          <Button variant="primary" icon={Plus} disabled={!canManage} onClick={() => setCreating(true)}>
+          <Button variant="primary" icon={Plus} disabled={!['owner', 'manager', 'closer'].includes(role)} onClick={() => setCreating(true)}>
             Nouvel établissement
           </Button>
         </div>
@@ -1299,6 +1320,7 @@ function TenantsTab({ canManage, onChanged }: { canManage: boolean; onChanged: (
       />
       <TenantDrawer
         tenantId={detailId}
+        role={role}
         canManage={canManage}
         onClose={() => setDetailId(null)}
         onChanged={() => { onChanged(); }}

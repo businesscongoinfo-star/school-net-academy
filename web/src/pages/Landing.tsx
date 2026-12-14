@@ -91,7 +91,7 @@ export function Landing() {
   const [menuOpen, setMenuOpen] = useState(false);
   const site = useSiteContent();
   const content = mergeContent(site.data);
-  const slides = content.illustrations.length ? content.illustrations : [{ src: '/images/campus-community.webp', alt: 'Des étudiants échangent autour d’un ordinateur dans une bibliothèque' }];
+  const slides = content.illustrations.length ? content.illustrations : [{ src: '/images/ecoliers-classe.jpg', alt: 'Écoliers en uniforme étudiant ensemble en classe' }, { src: '/images/ecoliers-campus.jpg', alt: 'Écoliers en uniforme dans une cour d’école africaine' }, { src: '/images/campus-community.webp', alt: 'Des étudiants échangent autour d’un ordinateur dans une bibliothèque' }];
   const [slideIndex, setSlideIndex] = useState(0);
   const [slidePaused, setSlidePaused] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);

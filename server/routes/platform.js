@@ -297,7 +297,7 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
 
 /* ------------------------------- Vue d'ensemble -------------------------- */
 
-router.get('/overview', requirePlatform('manager', 'finance', 'support', 'marketing', 'closer'), asyncHandler(async (req, res) => {
+router.get('/overview', requirePlatform('manager'), asyncHandler(async (req, res) => {
   const tenants = all('SELECT * FROM tenants ORDER BY created_at DESC');
   const nowMs = Date.now();
   const actifs = tenants.filter((tenant) => accessState(tenant).status === 'actif');
@@ -338,6 +338,40 @@ router.get('/overview', requirePlatform('manager', 'finance', 'support', 'market
     invoices: recentInvoices,
     staff,
   });
+}));
+
+/** Indicateurs adaptés au métier : aucune donnée financière ou liste d'équipe
+ * n'est transmise aux rôles qui n'en ont pas besoin. */
+router.get('/workspace', requirePlatform('manager', 'support', 'finance', 'marketing', 'closer'), asyncHandler(async (req, res) => {
+  const role = req.user.platformRole ?? req.user.platform_role;
+  const count = (sql) => Number(get(sql)?.c ?? 0);
+  let metrics = {};
+  if (role === 'support') {
+    metrics = {
+      ouverts: count("SELECT COUNT(*) AS c FROM support_tickets WHERE status = 'ouvert'"),
+      enCours: count("SELECT COUNT(*) AS c FROM support_tickets WHERE status = 'en_cours'"),
+      urgents: count("SELECT COUNT(*) AS c FROM support_tickets WHERE status NOT IN ('resolu','ferme') AND priority IN ('haute','urgente')"),
+      acces: count("SELECT COUNT(*) AS c FROM access_requests WHERE status = 'ouverte'"),
+    };
+  } else if (role === 'finance') {
+    metrics = {
+      retraits: count("SELECT COUNT(*) AS c FROM withdrawals WHERE status IN ('demandee','validee')"),
+      abonnements: count('SELECT COUNT(*) AS c FROM subscriptions'),
+      tickets: count("SELECT COUNT(*) AS c FROM support_tickets WHERE status = 'ouvert' AND category = 'facturation'"),
+    };
+  } else if (role === 'marketing') {
+    metrics = {
+      abonnes: count("SELECT COUNT(*) AS c FROM newsletter_subscribers WHERE status = 'actif'"),
+      brouillons: count("SELECT COUNT(*) AS c FROM newsletter_campaigns WHERE status = 'brouillon'"),
+      campagnes: count("SELECT COUNT(*) AS c FROM newsletter_campaigns WHERE status = 'envoyee'"),
+    };
+  } else if (role === 'closer') {
+    const tenants = all('SELECT * FROM tenants');
+    metrics = { essais: tenants.filter((t) => accessState(t).status === 'essai').length,
+      bloques: tenants.filter((t) => accessState(t).blocked).length,
+      actifs: tenants.filter((t) => accessState(t).status === 'actif').length };
+  }
+  res.json({ role, metrics });
 }));
 
 /* ------------------------------ Établissements --------------------------- */
