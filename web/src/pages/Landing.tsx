@@ -30,10 +30,10 @@ const NAV = [
 
 // Couverture géographique annoncée par Monerails : elle ne vaut pas activation
 // de l'encaissement pour chaque établissement ou chaque opérateur.
-const PAYMENT_COUNTRIES = [
-  'Congo-Brazzaville', 'RD Congo', 'Cameroun', 'Gabon', 'Tchad', 'République centrafricaine',
-  "Côte d’Ivoire", 'Sénégal', 'Bénin', 'Togo', 'Burkina Faso', 'Ghana', 'Nigeria',
-  'Guinée', 'Guinée-Bissau', 'Gambie', 'Mali', 'Niger', 'Kenya', 'Ouganda', 'Tanzanie', 'Rwanda',
+const PAYMENT_COUNTRIES: [string, string][] = [
+  ['CG', 'Congo-Brazzaville'], ['CD', 'RD Congo'], ['CM', 'Cameroun'], ['GA', 'Gabon'], ['TD', 'Tchad'], ['CF', 'République centrafricaine'],
+  ['CI', 'Côte d’Ivoire'], ['SN', 'Sénégal'], ['BJ', 'Bénin'], ['TG', 'Togo'], ['BF', 'Burkina Faso'], ['GH', 'Ghana'], ['NG', 'Nigeria'],
+  ['GN', 'Guinée'], ['GW', 'Guinée-Bissau'], ['GM', 'Gambie'], ['ML', 'Mali'], ['NE', 'Niger'], ['KE', 'Kenya'], ['UG', 'Ouganda'], ['TZ', 'Tanzanie'], ['RW', 'Rwanda'],
 ];
 const PAYMENT_NETWORKS = ['MTN MoMo', 'Airtel Money', 'Orange Money', 'Wave', 'M-Pesa'];
 
@@ -105,6 +105,8 @@ export function Landing() {
   const t = (text: string) => translate(language, text);
   const translation = language === 'fr' ? null : PUBLIC_COPY[language];
   const direction = language === 'ar' ? 'rtl' : 'ltr';
+  let regionNames: Intl.DisplayNames | null = null;
+  try { regionNames = new Intl.DisplayNames([language], { type: 'region' }); } catch { /* anciennes versions de navigateur */ }
   // Le CMS reste prioritaire : seul un texte strictement identique à sa valeur
   // par défaut est traduit, jamais un contenu saisi par l'administrateur.
   const defaultText = (value: string, original?: string) => value === original ? t(value) : value;
@@ -152,7 +154,7 @@ export function Landing() {
           aria-expanded={menuOpen} aria-controls="lp-mobile-menu" onClick={() => setMenuOpen(!menuOpen)}>
           {menuOpen ? <X size={22} /> : <Menu size={22} />}
         </button>
-        {menuOpen && <nav id="lp-mobile-menu" className="lp-mobile-menu" lang={language} dir={direction} aria-label="Navigation mobile" onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
+        {menuOpen && <nav id="lp-mobile-menu" className="lp-mobile-menu" lang={language} dir={direction} aria-label={t("Navigation mobile")} onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
           {NAV.map((item, index) => item.href.startsWith('/')
             ? <Link key={item.label} to={item.href} onClick={() => setMenuOpen(false)}>{translation?.nav[index] ?? item.label}</Link>
             : <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)}>{translation?.nav[index] ?? item.label}</a>)}
@@ -165,10 +167,10 @@ export function Landing() {
 
       {content.banner.enabled && content.banner.text && (
         <div className="lp-banner">
-          <span>{content.banner.text}</span>
+          <span>{defaultText(content.banner.text, DEFAULT_CONTENT.banner.text)}</span>
           {content.banner.link && (
             <Link to={content.banner.link} className="lp-banner-link">
-              {content.banner.linkLabel || 'En savoir plus'} <ArrowRight size={13} />
+              {content.banner.linkLabel ? defaultText(content.banner.linkLabel, DEFAULT_CONTENT.banner.linkLabel) : t('En savoir plus')} <ArrowRight size={13} />
             </Link>
           )}
         </div>
@@ -192,7 +194,7 @@ export function Landing() {
               </Link>
               <a href="#tarifs" className="btn btn-lg" lang={translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? language : 'fr'} dir={direction}>{translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? translation.secondary : content.hero.ctaSecondary}</a>
             </div>
-            <a className="lp-guide-link" href="/documents/guide-school-net-academy.pdf" download><Download size={17} /> {t("Télécharger le guide de la plateforme")} <span>PDF</span></a>
+            <a className="lp-guide-link" href="/documents/guide-school-net-academy.pdf" download><Download size={17} /> {t("Télécharger le guide de la plateforme")} <span>PDF · FR</span></a>
             <p className="lp-hero-link">
               {t("Vous cherchez une école pour votre enfant ?")}{' '}
               <Link to="/ecoles">{t("Parcourir les établissements")} <ArrowRight size={13} /></Link>
@@ -208,7 +210,7 @@ export function Landing() {
           </div>
 
           {currentSlide && <div className="lp-community-visual">
-            <img className="lp-community-image" src={currentSlide.src} alt={currentSlide.alt} fetchPriority="high" decoding="async" onError={(event) => { if (event.currentTarget.src.endsWith('/images/campus-community.webp')) event.currentTarget.src = '/images/campus-community.jpg'; }} />
+            <img className="lp-community-image" src={currentSlide.src} alt={defaultText(currentSlide.alt, DEFAULT_CONTENT.illustrations.find((image) => image.src === currentSlide.src)?.alt)} fetchPriority="high" decoding="async" onError={(event) => { if (event.currentTarget.src.endsWith('/images/campus-community.webp')) event.currentTarget.src = '/images/campus-community.jpg'; }} />
             {slides.length > 1 && <div className="lp-community-controls" role="group" aria-label={t("Images de la communauté éducative")}>
               <button type="button" aria-label={t("Image précédente")} onClick={() => setSlideIndex((slideIndex - 1 + slides.length) % slides.length)}>‹</button>
               <span aria-live="off">{slideIndex % slides.length + 1} / {slides.length}</span>
@@ -244,7 +246,7 @@ export function Landing() {
           <div className="lp-coverage-viewport" tabIndex={0} aria-label={t("Pays annoncés par Monerails, liste défilante")}>
             <div className={`lp-coverage-track${paymentsPaused || reducedMotion ? '' : ' is-moving'}`}>
               {[0, 1].map((copy) => <div className="lp-coverage-group" key={copy} aria-hidden={copy === 1 ? true : undefined}>
-                {PAYMENT_COUNTRIES.map((country) => <span className="lp-coverage-country" key={country}><Globe2 size={15} aria-hidden="true" /> {country}</span>)}
+                {PAYMENT_COUNTRIES.map(([code, country]) => <span className="lp-coverage-country" key={code}><Globe2 size={15} aria-hidden="true" /> {language === 'fr' ? country : regionNames?.of(code) ?? country}</span>)}
               </div>)}
             </div>
           </div>
@@ -273,10 +275,10 @@ export function Landing() {
         </div>
       </section>
 
-      <section className="lp-section" id="fonctionnalites">
+      <section className="lp-section" dir={direction} id="fonctionnalites" lang={language}>
         <div className="lp-section-inner">
           <div className="lp-section-head">
-            <div className="lp-eyebrow-sm">Fonctionnalités</div>
+            <div className="lp-eyebrow-sm">{t("Fonctionnalités")}</div>
             <h2 lang={language} dir={direction}>{t("Tout ce dont l'école a besoin, sans tableur ni cahier.")}</h2>
             <p>
               {t("Une plateforme unique pour la direction, le secrétariat, les enseignants et les familles — avec les bons accès pour chacun.")}
@@ -294,7 +296,7 @@ export function Landing() {
         </div>
       </section>
 
-      <section className="lp-section" id="modules" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }}>
+      <section className="lp-section" dir={direction} id="modules" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }} lang={language}>
         <div className="lp-section-inner">
           <div className="lp-section-head">
             <div className="lp-eyebrow-sm" lang={language} dir={direction}>{t("Modules inclus")}</div>
@@ -322,29 +324,26 @@ export function Landing() {
         </div>
       </section>
 
-      <section className="lp-section" id="admissions">
+      <section className="lp-section" dir={direction} id="admissions" lang={language}>
         <div className="lp-section-inner lp-split">
           <div>
-            <div className="lp-eyebrow-sm">Admissions</div>
+            <div className="lp-eyebrow-sm">{t("Admissions")}</div>
             <h2 style={{ fontSize: 32, letterSpacing: '-0.03em', marginTop: 10, lineHeight: 1.15 }}>
-              De la demande d'inscription au premier cours.
-            </h2>
+              {t("De la demande d'inscription au premier cours.")}</h2>
             <p style={{ color: 'var(--ink-500)', marginTop: 14, lineHeight: 1.65 }}>
-              Le dossier est créé, examiné puis accepté. La conversion en élève inscrit génère
-              automatiquement le matricule, la fiche et les frais d'inscription à encaisser.
-            </p>
+              {t("Le dossier est créé, examiné puis accepté. La conversion en élève inscrit génère automatiquement le matricule, la fiche et les frais d'inscription à encaisser.")}</p>
             <ul style={{ listStyle: 'none', padding: 0, margin: '20px 0 0', display: 'flex', flexDirection: 'column', gap: 11 }}>
               {['Suivi des statuts en temps réel', 'Contrôle des places disponibles par classe', 'Historique complet des décisions'].map((item) => (
                 <li key={item} className="row gap-10" style={{ fontSize: 13.5 }}>
                   <span style={{ width: 20, height: 20, borderRadius: '50%', background: 'var(--primary-soft)', color: 'var(--primary)', display: 'grid', placeItems: 'center', flex: 'none' }}>
                     <Check size={12} />
                   </span>
-                  {item}
+                  {t(item)}
                 </li>
               ))}
             </ul>
             <Link to="/connexion" className="btn btn-primary mt-16">
-              Tester le parcours <ArrowRight size={15} />
+              {t("Tester le parcours")}<ArrowRight size={15} />
             </Link>
           </div>
           <div className="card card-pad" style={{ background: '#fff', boxShadow: 'var(--shadow-md)' }}>
@@ -358,30 +357,27 @@ export function Landing() {
                   <step.icon size={16} />
                 </span>
                 <div className="grow">
-                  <div className="strong" style={{ fontSize: 13.5 }}>{step.label}</div>
-                  <div className="tiny muted">{step.meta}</div>
+                  <div className="strong" style={{ fontSize: 13.5 }}>{t(step.label)}</div>
+                  <div className="tiny muted">{t(step.meta)}</div>
                 </div>
-                <span className={`badge badge-${step.tone}`}>Étape {index + 1}</span>
+                <span className={`badge badge-${step.tone}`}>{t("Étape")} {index + 1}</span>
               </div>
             ))}
             <div className="mt-16" style={{ padding: 12, background: 'var(--primary-softer)', borderRadius: 10, fontSize: 12.5, color: 'var(--primary-700)' }}>
-              <strong>Astuce :</strong> la conversion crée aussi l'échéance des frais d'inscription.
+              {t("Astuce : la conversion crée aussi l'échéance des frais d'inscription.")}
             </div>
           </div>
         </div>
       </section>
 
 
-      <section className="lp-section" id="paiements" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }}>
+      <section className="lp-section" dir={direction} id="paiements" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }} lang={language}>
         <div className="lp-section-inner lp-split">
           <div>
-            <div className="lp-eyebrow-sm">Paiements avancés</div>
-            <h2>De la facture au reçu, sans jamais perdre un franc.</h2>
+            <div className="lp-eyebrow-sm">{t("Paiements avancés")}</div>
+            <h2>{t("De la facture au reçu, sans jamais perdre un franc.")}</h2>
             <p>
-              Définissez une fois les frais de chaque classe, puis laissez la plateforme générer les
-              échéanciers : inscription, tranches de scolarité, cantine ou transport. Chaque encaissement —
-              même partiel — produit un <strong>reçu numéroté sans trou</strong>, et la caisse du jour
-              s'équilibre au centime.
+              {t("Définissez une fois les frais de chaque classe, puis laissez la plateforme générer les échéanciers : inscription, tranches de scolarité, cantine ou transport. Chaque encaissement — même partiel — produit un reçu numéroté sans trou, et la caisse du jour s'équilibre au centime.")}
             </p>
             <ul style={{ listStyle: 'none', padding: 0, margin: '20px 0 0', display: 'flex', flexDirection: 'column', gap: 11 }}>
               {[
@@ -396,7 +392,7 @@ export function Landing() {
                   <span style={{ width: 20, height: 20, borderRadius: '50%', background: 'var(--primary-soft)', color: 'var(--primary)', display: 'grid', placeItems: 'center', flex: 'none' }}>
                     <Check size={12} />
                   </span>
-                  {item}
+                  {t(item)}
                 </li>
               ))}
             </ul>
@@ -405,10 +401,10 @@ export function Landing() {
             <div className="lp-pay-panel">
               <div className="lp-pay-head">
                 <div>
-                  <div className="lp-pay-ref">Aperçu · Facture FAC-2026-0042 · Merveille Ondongo · 6ème A</div>
+                  <div className="lp-pay-ref">{t("Aperçu · Facture FAC-2026-0042 · Merveille Ondongo · 6ème A")}</div>
                   <div className="lp-pay-total">221 250 FCFA</div>
                 </div>
-                <span className="lp-pay-pill ok">Bourse −25 %</span>
+                <span className="lp-pay-pill ok">{t("Bourse −25 %")}</span>
               </div>
               <div style={{ marginTop: 14 }}>
                 {[
@@ -418,33 +414,30 @@ export function Landing() {
                   { label: 'Tranche 3 · mars', amount: '67 500', state: 'due', text: 'À venir' },
                 ].map((row) => (
                   <div key={row.label} className="lp-pay-row">
-                    <span className="label">{row.label}</span>
+                    <span className="label">{t(row.label)}</span>
                     <span className="amount">{row.amount}</span>
-                    <span className={`lp-pay-pill ${row.state}`}>{row.text}</span>
+                    <span className={`lp-pay-pill ${row.state}`}>{t(row.text)}</span>
                   </div>
                 ))}
               </div>
               <div className="lp-pay-foot">
-                <span><Receipt size={13} style={{ verticalAlign: '-2px' }} /> Reçu REC-2026-000128</span>
-                <span><Landmark size={13} style={{ verticalAlign: '-2px' }} /> Caisse équilibrée</span>
+                <span><Receipt size={13} style={{ verticalAlign: '-2px' }} /> {t("Reçu REC-2026-000128")}</span>
+                <span><Landmark size={13} style={{ verticalAlign: '-2px' }} /> {t("Caisse équilibrée")}</span>
               </div>
               <div className="tiny muted" style={{ marginTop: 10 }}>
-                Aperçu d'un dossier de scolarité — vos propres données restent dans votre espace.
-              </div>
+                {t("Aperçu d'un dossier de scolarité — vos propres données restent dans votre espace.")}</div>
             </div>
           </div>
         </div>
       </section>
 
-      <section className="lp-section lp-showcase" id="nouveautes">
+      <section className="lp-section lp-showcase" dir={direction} id="nouveautes" lang={language}>
         <div className="lp-section-inner">
           <div className="lp-section-head">
-            <div className="lp-eyebrow-sm">Nouveautés de la rentrée</div>
-            <h2>La carte scolaire intelligente, les parents informés en temps réel.</h2>
+            <div className="lp-eyebrow-sm">{t("Nouveautés de la rentrée")}</div>
+            <h2>{t("La carte scolaire intelligente, les parents informés en temps réel.")}</h2>
             <p>
-              Chaque élève reçoit une carte d'identité scolaire avec QR code, code-barres et badge NFC.
-              Un scan et la présence est signée ; une inscription ou un paiement et les parents reçoivent
-              une notification dans l'application <strong>et</strong> un SMS.
+              {t("Chaque élève reçoit une carte d'identité scolaire avec QR code, code-barres et badge NFC. Un scan et la présence est signée ; une inscription ou un paiement et les parents reçoivent une notification dans l'application et un SMS.")}
             </p>
           </div>
 
@@ -455,12 +448,12 @@ export function Landing() {
                   <span className="brand-mark sm"><GraduationCap size={13} /></span>
                   <div>
                     <strong>School Net Academy</strong>
-                    <span>Élève · 6ème A</span>
+                    <span>{t("Élève · 6ème A")}</span>
                   </div>
                   <span className="lp-card-chip" />
                 </div>
                 <div className="lp-school-card-name">Merveille Ondongo</div>
-                <div className="lp-school-card-meta">Matricule SNA-2026-042 · 2025–2026</div>
+                <div className="lp-school-card-meta">{t("Matricule SNA-2026-042 · 2025–2026")}</div>
                 <div className="lp-school-card-bottom">
                   <span className="lp-qr" aria-hidden>
                     {Array.from({ length: 36 }).map((_, index) => <i key={index} className={index % 3 === 0 || index % 7 === 0 ? 'on' : ''} />)}
@@ -482,13 +475,13 @@ export function Landing() {
                 <div key={item.title} className="lp-showcase-item">
                   <span className="ic"><item.icon size={17} /></span>
                   <div>
-                    <strong>{item.title}</strong>
-                    <p>{item.text}</p>
+                    <strong>{t(item.title)}</strong>
+                    <p>{t(item.text)}</p>
                   </div>
                 </div>
               ))}
               <Link to="/inscription" className="btn btn-primary">
-                Tester avec mon établissement <ArrowRight size={15} />
+                {t("Tester avec mon établissement")}<ArrowRight size={15} />
               </Link>
             </div>
           </div>
@@ -500,22 +493,22 @@ export function Landing() {
                 <div className="lp-notif">
                   <span className="lp-notif-icon"><CreditCard size={13} /></span>
                   <div>
-                    <strong>Paiement reçu</strong>
-                    <span>Scolarité · 45 000 FCFA</span>
+                    <strong>{t("Paiement reçu")}</strong>
+                    <span>{t("Scolarité · 45 000 FCFA")}</span>
                   </div>
                 </div>
                 <div className="lp-notif">
                   <span className="lp-notif-icon sms"><MessageSquare size={13} /></span>
                   <div>
-                    <strong>SMS au +242 06 580 82 65</strong>
-                    <span>Votre enfant est bien inscrit en 6ème A.</span>
+                    <strong>{t("SMS au +242 06 580 82 65")}</strong>
+                    <span>{t("Votre enfant est bien inscrit en 6ème A.")}</span>
                   </div>
                 </div>
                 <div className="lp-notif">
                   <span className="lp-notif-icon nfc"><Nfc size={13} /></span>
                   <div>
-                    <strong>Présence signée</strong>
-                    <span>08:02 · Portail principal</span>
+                    <strong>{t("Présence signée")}</strong>
+                    <span>{t("08:02 · Portail principal")}</span>
                   </div>
                 </div>
               </div>
@@ -523,26 +516,22 @@ export function Landing() {
             <div className="lp-phone-caption">
               <Sparkles size={15} />
               <div>
-                <strong>Les familles rassurées, l'école déchargée.</strong>
-                <p>Les équipes passent moins de temps au téléphone et plus de temps sur la pédagogie.</p>
+                <strong>{t("Les familles rassurées, l'école déchargée.")}</strong>
+                <p>{t("Les équipes passent moins de temps au téléphone et plus de temps sur la pédagogie.")}</p>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      <section className="lp-section lp-platform-section">
+      <section className="lp-section lp-platform-section" dir={direction} lang={language}>
         <div className="lp-section-inner lp-split">
           <div>
-            <div className="lp-eyebrow-sm">Super administration</div>
+            <div className="lp-eyebrow-sm">{t("Super administration")}</div>
             <h2 style={{ fontSize: 32, letterSpacing: '-0.03em', marginTop: 10, lineHeight: 1.15 }}>
-              Une équipe, plusieurs espaces, des droits précis.
-            </h2>
+              {t("Une équipe, plusieurs espaces, des droits précis.")}</h2>
             <p style={{ color: 'var(--ink-500)', marginTop: 14, lineHeight: 1.65 }}>
-              Le propriétaire de la plateforme crée ses agents — support, financier, gestionnaire,
-              marketeur, closer — et chacun n'accède qu'à ce qui le concerne : établissements,
-              facturation, campagnes ou journal SMS.
-            </p>
+              {t("Le propriétaire de la plateforme crée ses agents — support, financier, gestionnaire, marketeur, closer — et chacun n'accède qu'à ce qui le concerne : établissements, facturation, campagnes ou journal SMS.")}</p>
             <ul style={{ listStyle: 'none', padding: 0, margin: '20px 0 0', display: 'flex', flexDirection: 'column', gap: 11 }}>
               {[
                 'Rôles séparés et vérifiés côté serveur (RBAC)',
@@ -556,7 +545,7 @@ export function Landing() {
                   <span style={{ width: 20, height: 20, borderRadius: '50%', background: 'var(--primary-soft)', color: 'var(--primary)', display: 'grid', placeItems: 'center', flex: 'none' }}>
                     <Check size={12} />
                   </span>
-                  {item}
+                  {t(item)}
                 </li>
               ))}
             </ul>
@@ -572,8 +561,8 @@ export function Landing() {
               <div key={item.role} className="lp-role">
                 <span className="ic"><item.icon size={16} /></span>
                 <div className="grow">
-                  <strong>{item.role}</strong>
-                  <p>{item.scope}</p>
+                  <strong>{t(item.role)}</strong>
+                  <p>{t(item.scope)}</p>
                 </div>
                 <Check size={14} />
               </div>
@@ -583,17 +572,14 @@ export function Landing() {
       </section>
 
       {/* Les familles trouvent ici l'école de leur enfant */}
-      <section className="lp-section lp-familles" id="etablissements">
+      <section className="lp-section lp-familles" dir={direction} id="etablissements" lang={language}>
         <div className="lp-section-inner lp-split">
           <div>
-            <div className="lp-eyebrow-sm">Pour les familles</div>
+            <div className="lp-eyebrow-sm">{t("Pour les familles")}</div>
             <h2 style={{ fontSize: 32, letterSpacing: '-0.03em', marginTop: 10, lineHeight: 1.15 }}>
-              Trouvez l’école ou l’université de votre enfant, sans vous déplacer.
-            </h2>
+              {t("Trouvez l’école ou l’université de votre enfant, sans vous déplacer.")}</h2>
             <p style={{ color: 'var(--ink-500)', marginTop: 14, lineHeight: 1.65 }}>
-              L’annuaire recense les établissements équipés de School Net Academy. Choisissez-en un,
-              déposez la demande d’inscription en ligne : l’établissement l’examine et vous répond.
-            </p>
+              {t("L’annuaire recense les établissements équipés de School Net Academy. Choisissez-en un, déposez la demande d’inscription en ligne : l’établissement l’examine et vous répond.")}</p>
             <ul style={{ listStyle: 'none', padding: 0, margin: '20px 0 0', display: 'flex', flexDirection: 'column', gap: 11 }}>
               {[
                 'Recherche par nom, ville ou pays',
@@ -605,19 +591,19 @@ export function Landing() {
                   <span style={{ width: 20, height: 20, borderRadius: '50%', background: 'var(--primary-soft)', color: 'var(--primary)', display: 'grid', placeItems: 'center', flex: 'none' }}>
                     <Check size={12} />
                   </span>
-                  {item}
+                  {t(item)}
                 </li>
               ))}
             </ul>
             <div className="cta" style={{ marginTop: 22 }}>
-              <Link to="/ecoles" className="btn btn-primary">Voir les établissements <ArrowRight size={16} /></Link>
+              <Link to="/ecoles" className="btn btn-primary">{t("Voir les établissements")}<ArrowRight size={16} /></Link>
             </div>
           </div>
 
           <div className="lp-family-card">
             <div className="lp-family-head">
               <Search size={15} />
-              <span>Nom de l’établissement, ville, pays…</span>
+              <span>{t("Nom de l’établissement, ville, pays…")}</span>
             </div>
             {[
               { name: 'Groupe scolaire Les Palmiers', meta: 'École · Abidjan, Côte d’Ivoire', open: true },
@@ -628,24 +614,23 @@ export function Landing() {
                 <span className="lp-family-ic"><School size={15} /></span>
                 <div className="grow">
                   <strong>{school.name}</strong>
-                  <span>{school.meta}</span>
+                  <span>{t(school.meta)}</span>
                 </div>
                 <span className={school.open ? 'pub-status open' : 'pub-status closed'}>
-                  {school.open ? 'Ouvert' : 'Fermé'}
+                  {t(school.open ? 'Ouvert' : 'Fermé')}
                 </span>
               </div>
             ))}
             <p className="tiny muted" style={{ marginTop: 10 }}>
-              Exemple d’annuaire — les établissements réels sont dans la page publique.
-            </p>
+              {t("Exemple d’annuaire — les établissements réels sont dans la page publique.")}</p>
           </div>
         </div>
       </section>
 
-      <section className="lp-section" id="tarifs" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }}>
+      <section className="lp-section" dir={direction} id="tarifs" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }}>
         <div className="lp-section-inner">
           <div className="lp-section-head">
-            <div className="lp-eyebrow-sm">Tarifs</div>
+            <div className="lp-eyebrow-sm">{t("Tarifs")}</div>
             <h2>{defaultText(content.pricing.title, DEFAULT_CONTENT.pricing.title)}</h2>
             <p>{defaultText(content.pricing.subtitle, DEFAULT_CONTENT.pricing.subtitle)}</p>
           </div>
@@ -653,7 +638,7 @@ export function Landing() {
             {content.pricing.plans.map((plan, index) => (
               <div key={plan.id ?? `${plan.name}-${index}`} className={`lp-price${plan.popular ? ' popular' : ''}`}>
                 {plan.popular && <span className="lp-price-flag"><Star size={12} /> {t("Le plus choisi")}</span>}
-                <strong className="lp-price-name">{plan.name}</strong>
+                <strong className="lp-price-name">{defaultText(plan.name, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.name)}</strong>
                 <span className="lp-price-tag">{defaultText(plan.tagline, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.tagline)}</span>
                 <div className="lp-price-amount">
                   {formatMoney(plan.price)}
@@ -678,10 +663,10 @@ export function Landing() {
         </div>
       </section>
 
-      <section className="lp-section lp-newsletter-section" id="newsletter">
+      <section className="lp-section lp-newsletter-section" dir={direction} id="newsletter">
         <div className="lp-section-inner lp-newsletter-card">
           <div className="grow">
-            <div className="lp-eyebrow-sm">Newsletter</div>
+            <div className="lp-eyebrow-sm">{t("Newsletter")}</div>
             <h2 style={{ fontSize: 30, letterSpacing: '-0.03em', marginTop: 8 }}>
               {t("Les bonnes pratiques de gestion scolaire, une fois par mois.")}
             </h2>
@@ -717,22 +702,22 @@ export function Landing() {
         <div className="row gap-10">
           <span className="brand-mark" style={{ width: 30, height: 30, borderRadius: 9 }}><GraduationCap size={16} /></span>
           <span className="strong" style={{ fontSize: 13 }}>School Net Academy</span>
-          <span className="copy">· Brazzaville, République du Congo</span>
+          <span className="copy">· {t("Brazzaville, République du Congo")}</span>
         </div>
         <div className="links">
           <a href={`mailto:${content.contact.email}`}>{content.contact.email}</a>
           <span>{content.contact.phone}</span>
-          <Link to="/connexion">Connexion</Link>
-          <Link to="/inscription">Créer un compte</Link>
-          <Link to="/mot-de-passe-oublie">Mot de passe oublié</Link>
-          <Link to="/conditions">Conditions</Link>
-          <Link to="/confidentialite">Confidentialité</Link>
+          <Link to="/connexion">{t("Connexion")}</Link>
+          <Link to="/inscription">{t("Créer un compte")}</Link>
+          <Link to="/mot-de-passe-oublie">{t("Mot de passe oublié")}</Link>
+          <Link to="/conditions">{t("Conditions")}</Link>
+          <Link to="/confidentialite">{t("Confidentialité")}</Link>
         </div>
         {Object.values(content.social).some(Boolean) && <div className="lp-social"><strong>{t("Suivez-nous")}</strong><div className="lp-social-links">
           {([
             ['facebook', 'Facebook', Globe2], ['instagram', 'Instagram', Globe2], ['linkedin', 'LinkedIn', Globe2],
             ['youtube', 'YouTube', Globe2], ['tiktok', 'TikTok', Globe2], ['x', 'X', Globe2],
-          ] as const).map(([key, label, Icon]) => content.social[key] && <a key={key} href={content.social[key]} target="_blank" rel="noopener noreferrer" aria-label={`${label} (nouvelle fenêtre)`}><Icon size={16} aria-hidden="true" /> {label}</a>)}
+          ] as const).map(([key, label, Icon]) => content.social[key] && <a key={key} href={content.social[key]} target="_blank" rel="noopener noreferrer" aria-label={`${label} (${t("nouvelle fenêtre")})`}><Icon size={16} aria-hidden="true" /> {label}</a>)}
         </div></div>}
         <div className="lp-footer-newsletter">
           <strong>{t("Restons en contact")}</strong>

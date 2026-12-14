@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, Send, Sparkles, X } from 'lucide-react';
 import { ApiError, post } from '../lib/api';
+import { useLanguage, translate } from '../lib/language';
 
 type Message = { role: 'user' | 'assistant'; content: string };
+
+const GREETING = "Bonjour 👋 Je suis **School Net IA**. Posez-moi une question sur la scolarité, les paiements, les cartes scolaires, les abonnements ou la newsletter.";
 
 const SUGGESTIONS = [
   'Combien coûte un abonnement ?',
@@ -12,11 +15,13 @@ const SUGGESTIONS = [
 ];
 
 export function AiChat({ floating = true, compact = false }: { floating?: boolean; compact?: boolean }) {
+  const language = useLanguage();
+  const t = (text: string) => translate(language, text);
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'assistant',
-      content: "Bonjour 👋 Je suis **School Net IA**. Posez-moi une question sur la scolarité, les paiements, les cartes scolaires, les abonnements ou la newsletter.",
+      content: GREETING,
     },
   ]);
   const [input, setInput] = useState('');
@@ -44,7 +49,7 @@ export function AiChat({ floating = true, compact = false }: { floating?: boolea
       setMessages((current) => [...current, { role: 'assistant', content: data.reply }]);
       setSource(data.source ?? 'local');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "L'assistant est momentanément indisponible.");
+      setError(err instanceof ApiError ? err.message : t("L'assistant est momentanément indisponible."));
     } finally {
       setPending(false);
     }
@@ -56,34 +61,35 @@ export function AiChat({ floating = true, compact = false }: { floating?: boolea
         type="button"
         className={floating ? 'ai-launcher' : 'ai-launcher inline'}
         onClick={() => setOpen(true)}
-        aria-label="Ouvrir l'assistant School Net IA"
+        aria-label={t("Ouvrir l'assistant School Net IA")}
       >
         <Sparkles size={18} />
-        <span>Assistance IA</span>
+        <span>{t("Assistance IA")}</span>
       </button>
     );
   }
 
   return (
-    <div className={floating ? 'ai-panel' : `ai-panel inline${compact ? ' compact' : ''}`} role="dialog" aria-label="Assistant School Net IA">
+    <div className={floating ? 'ai-panel' : `ai-panel inline${compact ? ' compact' : ''}`} role="dialog" dir={language === 'ar' ? 'rtl' : 'ltr'} aria-label={t("Assistant School Net IA")}>
       <div className="ai-head">
         <span className="ai-avatar"><Bot size={16} /></span>
         <div className="grow">
           <strong>School Net IA</strong>
           <div className="tiny">
-            {source === 'openai' ? 'Connecté à OpenAI' : 'Assistant de la plateforme · réponses instantanées'}
+            {t(source === 'openai' ? 'Connecté à OpenAI' : 'Assistant de la plateforme · réponses instantanées')}
           </div>
         </div>
-        <button type="button" className="icon-btn" onClick={() => setOpen(false)} aria-label="Fermer l'assistant">
+        <button type="button" className="icon-btn" onClick={() => setOpen(false)} aria-label={t("Fermer l'assistant")}>
           <X size={15} />
         </button>
       </div>
 
       <div className="ai-body" ref={listRef}>
+        {language !== 'fr' && <p className="tiny muted" role="status">{t("Les réponses de l’assistant peuvent rester en français.")}</p>}
         {messages.map((message, index) => (
           <div key={index} className={`ai-msg ${message.role}`}>
             {message.role === 'assistant' && <span className="ai-bubble-icon"><Bot size={13} /></span>}
-            <div className="ai-bubble" dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }} />
+            <div className="ai-bubble" dangerouslySetInnerHTML={{ __html: renderMarkdown(index === 0 && message.role === 'assistant' && message.content === GREETING ? t(GREETING) : message.content) }} />
           </div>
         ))}
         {pending && (
@@ -97,7 +103,7 @@ export function AiChat({ floating = true, compact = false }: { floating?: boolea
           <div className="ai-suggestions">
             {SUGGESTIONS.map((suggestion) => (
               <button key={suggestion} type="button" className="ai-chip" onClick={() => send(suggestion)}>
-                {suggestion}
+                {t(suggestion)}
               </button>
             ))}
           </div>
@@ -115,10 +121,10 @@ export function AiChat({ floating = true, compact = false }: { floating?: boolea
           className="input"
           value={input}
           onChange={(event) => setInput(event.target.value)}
-          placeholder="Écrivez votre question…"
-          aria-label="Votre question"
+          placeholder={t("Écrivez votre question…")}
+          aria-label={t("Votre question")}
         />
-        <button type="submit" className="btn btn-primary btn-icon" disabled={pending || !input.trim()} aria-label="Envoyer">
+        <button type="submit" className="btn btn-primary btn-icon" disabled={pending || !input.trim()} aria-label={t("Envoyer")}>
           <Send size={15} />
         </button>
       </form>
