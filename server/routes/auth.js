@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { googleSignupCookie, clearGoogleSignupCookie, readGoogleSignup } from '../googleSignup.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
@@ -418,7 +419,6 @@ function authorizeUrl(req, provider, config) {
     state,
   });
   if (provider === 'google') {
-    params.set('access_type', 'offline');
     params.set('prompt', 'select_account');
   }
   return { url: `${config.authorize}?${params.toString()}`, state };
@@ -457,7 +457,7 @@ router.get('/oauth/:provider', (req, res) => {
     return;
   }
   if (!config.clientId) {
-    const hint = `Renseignez ${config.envHint} sur le serveur (ou dans les variables d'environnement Vercel), puis réessayez. En attendant, la connexion par e-mail reste disponible.`;
+    const hint = `Renseignez ${config.envHint} dans les variables d’environnement du serveur Render, puis réessayez. En attendant, la connexion par e-mail reste disponible.`;
     res.status(501).json({
       error: `La connexion ${config.label} n'est pas encore configurée sur cette installation.`,
       hint,
@@ -485,7 +485,7 @@ router.post('/oauth/:provider', (req, res) => {
     return;
   }
   if (!config.clientId) {
-    const hint = `Renseignez ${config.envHint} sur le serveur (ou dans les variables d'environnement Vercel), puis réessayez. En attendant, la connexion par e-mail reste disponible.`;
+    const hint = `Renseignez ${config.envHint} dans les variables d’environnement du serveur Render, puis réessayez. En attendant, la connexion par e-mail reste disponible.`;
     res.status(501).json({
       error: `La connexion ${config.label} n'est pas encore configurée sur cette installation.`,
       hint,
@@ -512,6 +512,7 @@ async function fetchProfile(provider, config, code, req) {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
     body,
+    signal: AbortSignal.timeout(10000),
   });
   const token = await tokenRes.json().catch(() => ({}));
   if (!tokenRes.ok || !token.access_token) {
@@ -521,11 +522,13 @@ async function fetchProfile(provider, config, code, req) {
   if (provider === 'google') {
     const info = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
       headers: { Authorization: `Bearer ${token.access_token}` },
+      signal: AbortSignal.timeout(10000),
     });
     if (!info.ok) throw new Error('Profil Google illisible.');
     const profile = await info.json();
     if (profile.email_verified !== true || !profile.sub) throw new Error('Adresse Google non vérifiée.');
-    return { email: profile.email, name: profile.name ?? profile.email, avatar: null };
+    if (typeof profile.email !== 'string' || profile.email.length > 160 || !z.string().email().safeParse(profile.email).success || typeof profile.sub !== 'string' || profile.sub.length > 255) throw new Error('Profil Google invalide.');
+    return { sub: profile.sub, email: profile.email.toLowerCase().trim(), name: String(profile.name ?? '').slice(0, 80), avatar: null };
   }
 
   const info = await fetch(
@@ -567,22 +570,40 @@ router.get('/oauth/:provider/callback', asyncHandler(async (req, res) => {
 
   try {
     const profile = await fetchProfile(provider, config, String(req.query.code), req);
-    const email = String(profile.email ?? '').toLowerCase().trim();
-    const user = email ? get('SELECT * FROM users WHERE lower(email) = ?', email) : null;
+    // Ne jamais rattacher un compte existant par correspondance d'e-mail : seul
+    // le sujet Google immuable enregistré lors de l'inscription est accepté.
+    const identity = get('SELECT user_id FROM google_identities WHERE subject = ?', profile.sub);
+    const user = identity ? get('SELECT * FROM users WHERE id = ?', identity.user_id) : null;
     if (!user) {
-      res.redirect(`${baseUrl(req)}/inscription?email=${encodeURIComponent(email)}&social=${provider}`);
+      if (get('SELECT id FROM users WHERE lower(email) = ?', profile.email)) {
+        res.status(403).send(page('Un compte existe déjà avec cette adresse. Connectez-vous avec votre mot de passe ; le rattachement Google des comptes existants n’est pas encore disponible.'));
+        return;
+      }
+      res.setHeader('Set-Cookie', [googleSignupCookie(profile), 'sna_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + (process.env.NODE_ENV === 'production' ? '; Secure' : '')]);
+      res.redirect('/inscription?social=google');
       return;
     }
     if (String(user.status ?? 'actif') !== 'actif') { res.status(403).send(page('Ce compte est suspendu. Contactez votre établissement.')); return; }
     if (Number(user.mfa_enabled) === 1) { res.status(403).send(page('La double authentification est active : connectez-vous avec votre mot de passe et votre code de sécurité.')); return; }
     const session = createSession(user.id);
     run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
-    res.setHeader('Set-Cookie', [sessionCookie(session.token), 'sna_oauth=; Path=/; HttpOnly; Max-Age=0']);
+    res.setHeader('Set-Cookie', [sessionCookie(session.token), clearGoogleSignupCookie(), 'sna_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + (process.env.NODE_ENV === 'production' ? '; Secure' : '')]);
     res.redirect(`${baseUrl(req)}/app`);
   } catch (error) {
     res.status(502).send(page('Connexion impossible ou adresse non vérifiée. Réessayez ou utilisez votre mot de passe.'));
   }
 }));
+
+router.get('/google-signup', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const profile = readGoogleSignup(req);
+  res.json({ profile: profile ? { email: profile.email, name: profile.name || '' } : null });
+});
+
+router.post('/google-signup/cancel', (req, res) => {
+  res.setHeader('Set-Cookie', clearGoogleSignupCookie());
+  res.json({ ok: true });
+});
 
 router.patch('/profile', requireAuth, asyncHandler(async (req, res) => {
   const data = parseBody(z.object({

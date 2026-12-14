@@ -329,9 +329,10 @@ export function writeGuard() {
   const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
   return async function durableWrites(req, res, next) {
     const path = String(req.path || req.url || '');
-    if (!supabaseConfigured || !MUTATING.has(req.method) || !path.startsWith('/api')) return next();
+    const oauthCallback = req.method === 'GET' && path === '/api/auth/oauth/google/callback';
+    if (!supabaseConfigured || (!MUTATING.has(req.method) && !oauthCallback) || !path.startsWith('/api')) return next();
 
-    const protectedAuth = ['/api/auth/login', '/api/auth/mfa/verify'].includes(path);
+    const protectedAuth = ['/api/auth/login', '/api/auth/mfa/verify', '/api/platform/signup'].includes(path) || oauthCallback;
     let ctx;
     try {
       ctx = await beginWrite();
@@ -365,6 +366,7 @@ export function writeGuard() {
         res.statusCode = 503;
         res.removeHeader('Content-Length');
         res.removeHeader('ETag');
+        res.removeHeader('Set-Cookie');
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         originalEnd(payload, 'utf8');
       } catch {

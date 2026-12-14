@@ -248,6 +248,12 @@ const USERS_TABLE = `CREATE TABLE IF NOT EXISTS users (
 const SCHEMA = `
 ${USERS_TABLE}
 
+CREATE TABLE IF NOT EXISTS google_identities (
+  subject TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS login_events (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,

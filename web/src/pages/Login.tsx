@@ -73,7 +73,7 @@ export function Login() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, navigate]);
 
-  async function social(provider: 'google' | 'facebook') {
+  async function social(provider: 'google') {
     setError(null);
     try {
       const data = await post<{ error?: string; hint?: string; url?: string }>(`/auth/oauth/${provider}`, {});
@@ -86,7 +86,7 @@ export function Login() {
       const detail = (err as ApiError & { details?: { hint?: string } }).details;
       info(
         err instanceof ApiError ? err.message : 'Connexion sociale indisponible.',
-        detail?.hint ?? "Configurez GOOGLE_CLIENT_ID / FACEBOOK_APP_ID sur le serveur pour activer la connexion sociale.",
+        detail?.hint ?? "La connexion Google doit être configurée sur le serveur. Vous pouvez utiliser votre adresse Gmail avec un mot de passe en attendant.",
       );
     }
   }
@@ -132,28 +132,15 @@ export function Login() {
         <Link to="/" className="row gap-10" style={{ position: 'relative', zIndex: 1 }}>
           <Logo />
         </Link>
-        <div style={{ position: 'relative', zIndex: 1, marginTop: 64 }}>
-          <span className="lp-eyebrow" style={{ background: 'rgba(255,255,255,0.1)', borderColor: 'rgba(255,255,255,0.18)', color: '#cfeae4' }}>
-            <Sparkles size={13} /> Espace école
-          </span>
-          <h1 style={{ marginTop: 22 }}>La scolarité de vos élèves, sans aucune friction.</h1>
-          <p className="lead">
-            Inscriptions, paiements, notes et cours en ligne : tout est centralisé, à jour et
-            accessible selon votre rôle.
-          </p>
-        </div>
-        <div className="auth-quote">
-          <p>
-            « Nous avons abandonné les cahiers de suivi. Les relances d'impayés et les bulletins se
-            font désormais en quelques minutes, et les parents voient les mêmes informations que nous. »
-          </p>
-          <div className="who">
-            <Avatar name="Chancelle Mabiala" color="#2dd4bf" size="sm" />
-            <div>
-              <strong>Chancelle Mabiala</strong>
-              <span>Directrice générale, School Net Academy</span>
-            </div>
+        <div className="auth-story">
+          <span className="auth-story-tag"><Sparkles size={14} /> L’éducation, ensemble</span>
+          <h1>Chaque parcours mérite de belles réussites<span>.</span></h1>
+          <p className="lead">Un espace pour réunir les écoles, les élèves et les familles, à chaque étape de la scolarité.</p>
+          <div className="auth-illustration" role="img" aria-label="Photographies d’élèves apprenant ensemble">
+            <img src="/images/login-photo-classe.webp" alt="" />
+            <img className="auth-illustration-next" src="/images/login-photo-etude.webp" alt="" />
           </div>
+          <div className="auth-story-footer"><span className="auth-story-dots" aria-hidden="true"><i /><i /></span><span>Ensemble, faisons grandir l’avenir.</span></div>
         </div>
       </div>
 
@@ -166,7 +153,7 @@ export function Login() {
           <p className="sub">
             {mfa
               ? <>Saisissez le code à 6 chiffres de votre application d'authentification pour <strong>{mfa.email}</strong>.</>
-              : 'Adresse e-mail ou compte social — un seul espace pour tout gérer.'}
+              : 'Heureux de vous retrouver ! Connectez-vous pour continuer.'}
           </p>
 
           {mfa && (
@@ -215,10 +202,7 @@ export function Login() {
           {!mfa && (<>
           <div className="social-row">
             <button type="button" className="social-btn" onClick={() => social('google')}>
-              <span className="social-icon google">G</span> Google
-            </button>
-            <button type="button" className="social-btn" onClick={() => social('facebook')}>
-              <span className="social-icon facebook">f</span> Facebook
+              <span className="social-icon google">G</span> Continuer avec Google
             </button>
           </div>
           <div className="auth-divider">ou avec votre e-mail</div>
