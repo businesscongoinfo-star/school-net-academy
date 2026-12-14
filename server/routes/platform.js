@@ -1630,8 +1630,10 @@ router.post('/integration/ai/test', requirePlatform('owner', 'manager'), asyncHa
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) {
-      const body = await response.text().catch(() => '');
-      throw new Error(`OpenAI ${response.status} — ${body.slice(0, 160)}`);
+      const reason = response.status === 401 ? 'clé API refusée'
+        : response.status === 429 ? 'quota ou débit dépassé'
+          : response.status === 404 ? 'modèle introuvable' : `erreur ${response.status}`;
+      throw new Error(`OpenAI : ${reason}`);
     }
     const payload = await response.json();
     const latencyMs = Date.now() - startedAt;
@@ -1650,7 +1652,8 @@ router.post('/integration/ai/test', requirePlatform('owner', 'manager'), asyncHa
     });
   } catch (error) {
     const latencyMs = Date.now() - startedAt;
-    const message = String(error?.message ?? error).slice(0, 220);
+    const detail = String(error?.message ?? '');
+    const message = detail.startsWith('OpenAI : ') ? detail : 'Connexion OpenAI impossible ou délai dépassé.';
     setSetting('ai', {
       ...(getSetting('ai', {}) || {}),
       lastCheck: { ok: false, at: new Date().toISOString(), model: config.model, latencyMs, error: message },
