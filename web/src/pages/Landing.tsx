@@ -179,12 +179,6 @@ export function Landing() {
               ))}
             </div>
             <div className="lp-trust">
-              <span className="avatars">
-                <span className="avatar" style={{ background: '#0f766e' }}>CM</span>
-                <span className="avatar" style={{ background: '#b45309' }}>PM</span>
-                <span className="avatar" style={{ background: '#6d28d9' }}>NO</span>
-                <span className="avatar" style={{ background: '#1d4ed8' }}>+</span>
-              </span>
               <span>Déjà utilisé par les équipes de direction, enseignants et parents.</span>
             </div>
           </div>
@@ -199,23 +193,6 @@ export function Landing() {
             </div>}
             <div className="lp-community-badge"><span><GraduationCap size={19} /></span><div><strong>Ensemble pour l’éducation</strong><small>Écoles, équipes & familles connectées</small></div></div>
           </div>}
-        </div>
-      </section>
-
-      <section className="lp-benefits" aria-label="Les atouts de School Net Academy">
-        <div className="lp-benefits-inner">
-          {[
-            { icon: GraduationCap, label: 'Gestion scolaire', detail: 'intelligente' },
-            { icon: CalendarCheck, label: 'Suivi', detail: 'en temps réel' },
-            { icon: BarChart3, label: 'Résultats', detail: 'à portée de main' },
-            { icon: BookOpen, label: 'Accès à', detail: 'la bibliothèque' },
-            { icon: Users, label: 'Une communauté', detail: 'éducative unie' },
-          ].map(({ icon: Icon, label, detail }) => (
-            <div className="lp-benefit" key={label}>
-              <span className="lp-benefit-icon"><Icon size={21} strokeWidth={2} aria-hidden="true" /></span>
-              <span><strong>{label}</strong><small>{detail}</small></span>
-            </div>
-          ))}
         </div>
       </section>
 
@@ -278,16 +255,24 @@ export function Landing() {
             <h2>Un espace de travail complet, accessible en un clic.</h2>
           </div>
           <div className="lp-modules">
-            {MODULES.map((module, index) => (
+            {MODULES.slice(0, 4).map((module, index) => (
               <div className="lp-module" key={module.name}>
                 <span className="n">{String(index + 1).padStart(2, '0')}</span>
-                <div>
-                  <strong>{module.name}</strong>
-                  <p>{module.text}</p>
-                </div>
+                <div><strong>{module.name}</strong><p>{module.text}</p></div>
               </div>
             ))}
           </div>
+          <details className="lp-more-modules">
+            <summary>Découvrir tous les modules <span aria-hidden="true">+</span></summary>
+            <div className="lp-modules">
+              {MODULES.slice(4).map((module, index) => (
+                <div className="lp-module" key={module.name}>
+                  <span className="n">{String(index + 5).padStart(2, '0')}</span>
+                  <div><strong>{module.name}</strong><p>{module.text}</p></div>
+                </div>
+              ))}
+            </div>
+          </details>
         </div>
       </section>
 
