@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, Copy, KeyRound, Link2, Mail, RefreshCw, ShieldQuestion } from 'lucide-react';
@@ -27,6 +28,8 @@ type Payload = {
  * L'équipe peut copier un lien, poser un mot de passe temporaire ou clore.
  */
 export function AccessRequestsPanel() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const toast = useToast();
   const queryClient = useQueryClient();
   const [status, setStatus] = useState('ouverte');
@@ -94,7 +97,7 @@ export function AccessRequestsPanel() {
             <Badge tone={(data?.counts.open ?? 0) > 0 ? 'warning' : 'success'}>
               {data?.counts.open ?? 0} ouverte(s)
             </Badge>
-            <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => refetch()}>Actualiser</Button>
+            <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => refetch()}>{__snaT("Actualiser")}</Button>
           </div>
         </div>
 
@@ -135,7 +138,7 @@ export function AccessRequestsPanel() {
 
           {isLoading && <TableSkeleton rows={3} cols={4} />}
           {isError && (
-            <EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} />
+            <EmptyState icon={AlertTriangle} title={__snaT("Chargement impossible")} action={<Button onClick={() => refetch()}>{__snaT("Réessayer")}</Button>} />
           )}
           {!isLoading && !isError && items.length === 0 && (
             <EmptyState
@@ -149,12 +152,12 @@ export function AccessRequestsPanel() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Compte</th>
-                    <th>Établissement</th>
+                    <th>{__snaT("Compte")}</th>
+                    <th>{__snaT("Établissement")}</th>
                     <th>Demandée le</th>
                     <th>Tentatives</th>
-                    <th>Statut</th>
-                    <th aria-label="Actions" />
+                    <th>{__snaT("Statut")}</th>
+                    <th aria-label={__snaT("Actions")} />
                   </tr>
                 </thead>
                 <tbody>
@@ -222,7 +225,7 @@ export function AccessRequestsPanel() {
         description={result ? `${result.request.email}${result.sent ? ' · envoyé par e-mail' : ' · à transmettre vous-même'}` : undefined}
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setResult(null)}>Fermer</Button>
+            <Button variant="ghost" onClick={() => setResult(null)}>{__snaT("Fermer")}</Button>
             <Button variant="primary" icon={Copy} onClick={() => result && copy(result.value)}>Copier</Button>
           </>
         )}

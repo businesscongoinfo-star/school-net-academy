@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -48,6 +49,8 @@ const WITHDRAWAL_STATUS: Record<string, string> = {
  *  - les frais de retrait et les demandes de retrait des établissements.
  */
 export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canWrite: boolean; canConfigure: boolean; currency?: string }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const queryClient = useQueryClient();
   const { success, error: toastError } = useToast();
   const [form, setForm] = useState({
@@ -147,8 +150,8 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
             <table className="table">
               <thead>
                 <tr>
-                  <th>Pays</th>
-                  <th>Devise</th>
+                  <th>{__snaT("Pays")}</th>
+                  <th>{__snaT("Devise")}</th>
                   <th>Opérateurs Mobile Money</th>
                   <th>Agrégateurs</th>
                   <th style={{ width: 130 }}>Encaissement</th>
@@ -229,7 +232,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                 <Field label="Nom affiché">
                   <Input value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} placeholder="Orange Money direct" />
                 </Field>
-                <Field label="Type">
+                <Field label={__snaT("Type")}>
                   <Select value={form.adapter} onChange={(event) => setForm({ ...form, adapter: event.target.value })}>
                     {(network.data?.adapters ?? []).map((adapter) => (
                       <option key={adapter.id} value={adapter.id}>
@@ -238,10 +241,10 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                     ))}
                   </Select>
                 </Field>
-                <Field label="Priorité" hint="0 = essayé en premier">
+                <Field label={__snaT("Priorité")} hint="0 = essayé en premier">
                   <Input type="number" min={0} max={99} value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })} />
                 </Field>
-                <Field label="Pays" hint="Codes ISO séparés par des virgules, vide = tous">
+                <Field label={__snaT("Pays")} hint="Codes ISO séparés par des virgules, vide = tous">
                   <Input value={form.countries} onChange={(event) => setForm({ ...form, countries: event.target.value })} placeholder="CG, CM, GA" />
                 </Field>
                 <Field label="Clé API">

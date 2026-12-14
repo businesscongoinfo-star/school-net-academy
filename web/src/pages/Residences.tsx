@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -49,6 +50,8 @@ const KIND_LABEL: Record<string, string> = {
 const GENDER_LABEL: Record<string, string> = { mixte: 'Mixte', filles: 'Filles', garcons: 'Garçons' };
 
 export function Residences() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -203,7 +206,7 @@ export function Residences() {
   return (
     <>
       <PageHeader
-        title="Résidences & internat"
+        title={__snaT("Résidences & internat")}
         subtitle="Cités universitaires, chambres, lits et affectation des étudiants."
         actions={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle résidence</Button> : undefined}
       />
@@ -224,7 +227,7 @@ export function Residences() {
 
       {list.isError && (
         <Card className="mt-16">
-          <EmptyState icon={AlertTriangle} title="Chargement impossible" description="La liste des résidences n'a pas pu être récupérée." action={<Button onClick={() => list.refetch()}>Réessayer</Button>} />
+          <EmptyState icon={AlertTriangle} title={__snaT("Chargement impossible")} description="La liste des résidences n'a pas pu être récupérée." action={<Button onClick={() => list.refetch()}>{__snaT("Réessayer")}</Button>} />
         </Card>
       )}
 
@@ -241,7 +244,7 @@ export function Residences() {
 
       {!list.isLoading && !list.isError && items.length > 0 && filtered.length === 0 && (
         <Card className="mt-16">
-          <EmptyState icon={SearchX} title="Aucune résidence trouvée" description="Ajustez votre recherche." action={<Button onClick={() => setSearch('')}>Réinitialiser</Button>} />
+          <EmptyState icon={SearchX} title="Aucune résidence trouvée" description="Ajustez votre recherche." action={<Button onClick={() => setSearch('')}>{__snaT("Réinitialiser")}</Button>} />
         </Card>
       )}
 
@@ -301,7 +304,7 @@ export function Residences() {
         wide
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setSelectedId(null)}>Fermer</Button>
+            <Button variant="ghost" onClick={() => setSelectedId(null)}>{__snaT("Fermer")}</Button>
             {isAdmin && (
               <>
                 <Button variant="soft" icon={DoorOpen} onClick={() => { setRoomError(null); setRoomOpen(true); }}>Ajouter une chambre</Button>
@@ -378,17 +381,17 @@ export function Residences() {
         description="Un bâtiment peut accueillir plusieurs chambres ; le tarif mensuel sert de valeur par défaut."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setFormOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>{__snaT("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>{editing ? 'Enregistrer' : 'Créer la résidence'}</Button>
           </>
         )}
       >
         <div className="form-grid">
           {formError && <div className="form-alert span-2">{formError}</div>}
-          <Field label="Nom" htmlFor="resName" className="span-2">
+          <Field label={__snaT("Nom")} htmlFor="resName" className="span-2">
             <Input id="resName" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Cité universitaire Nord" />
           </Field>
-          <Field label="Type" htmlFor="resKind">
+          <Field label={__snaT("Type")} htmlFor="resKind">
             <Select id="resKind" value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value })}>
               <option value="residence">Résidence universitaire</option>
               <option value="internat">Internat</option>
@@ -396,26 +399,26 @@ export function Residences() {
               <option value="appartement">Appartement</option>
             </Select>
           </Field>
-          <Field label="Accueil" htmlFor="resGender">
+          <Field label={__snaT("Accueil")} htmlFor="resGender">
             <Select id="resGender" value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value })}>
               <option value="mixte">Mixte</option>
               <option value="filles">Filles uniquement</option>
               <option value="garcons">Garçons uniquement</option>
             </Select>
           </Field>
-          <Field label="Adresse" htmlFor="resAddress">
+          <Field label={__snaT("Adresse")} htmlFor="resAddress">
             <Input id="resAddress" value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="15, avenue de l'Université" />
           </Field>
-          <Field label="Ville" htmlFor="resCity">
+          <Field label={__snaT("Ville")} htmlFor="resCity">
             <Input id="resCity" value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Brazzaville" />
           </Field>
           <Field label="Loyer mensuel (FCFA)" htmlFor="resFee">
             <Input id="resFee" type="number" min={0} step={500} value={form.monthlyFee} onChange={(event) => setForm({ ...form, monthlyFee: event.target.value })} placeholder="25000" />
           </Field>
-          <Field label="Responsable" htmlFor="resManager">
+          <Field label={__snaT("Responsable")} htmlFor="resManager">
             <Input id="resManager" value={form.managerName} onChange={(event) => setForm({ ...form, managerName: event.target.value })} placeholder="Nom du gestionnaire" />
           </Field>
-          <Field label="Téléphone" htmlFor="resPhone">
+          <Field label={__snaT("Téléphone")} htmlFor="resPhone">
             <Input id="resPhone" value={form.managerPhone} onChange={(event) => setForm({ ...form, managerPhone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
           <Field label="Note interne" htmlFor="resNote" className="span-2">
@@ -432,7 +435,7 @@ export function Residences() {
         description="Chaque chambre a un nombre de lits : c'est la capacité d'accueil."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setRoomOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setRoomOpen(false)}>{__snaT("Annuler")}</Button>
             <Button
               variant="primary"
               loading={roomMutation.isPending}
@@ -448,7 +451,7 @@ export function Residences() {
       >
         <div className="form-grid">
           {roomError && <div className="form-alert span-2">{roomError}</div>}
-          <Field label="Nom" htmlFor="roomName">
+          <Field label={__snaT("Nom")} htmlFor="roomName">
             <Input id="roomName" value={roomForm.name} onChange={(event) => setRoomForm({ ...roomForm, name: event.target.value })} placeholder="Chambre 101" />
           </Field>
           <Field label="Étage" htmlFor="roomFloor">
@@ -471,7 +474,7 @@ export function Residences() {
         description="Seuls les étudiants sans hébergement actif apparaissent ici."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setAssignOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setAssignOpen(false)}>{__snaT("Annuler")}</Button>
             <Button
               variant="primary"
               loading={assignMutation.isPending}
@@ -489,7 +492,7 @@ export function Residences() {
         <div className="form-grid">
           {assignError && <div className="form-alert span-2">{assignError}</div>}
           <Field label="Rechercher un étudiant" htmlFor="assignSearch" className="span-2">
-            <Input id="assignSearch" value={studentSearch} onChange={(event) => setStudentSearch(event.target.value)} placeholder="Nom ou matricule…" />
+            <Input id="assignSearch" value={studentSearch} onChange={(event) => setStudentSearch(event.target.value)} placeholder={__snaT("Nom ou matricule…")} />
           </Field>
           <Field label="Étudiant" htmlFor="assignStudent" className="span-2">
             <Select id="assignStudent" value={assignForm.studentId} onChange={(event) => setAssignForm({ ...assignForm, studentId: event.target.value })}>
@@ -513,7 +516,7 @@ export function Residences() {
           <Field label="Loyer appliqué (optionnel)" htmlFor="assignFee">
             <Input id="assignFee" type="number" min={0} step={500} value={assignForm.monthlyFee} onChange={(event) => setAssignForm({ ...assignForm, monthlyFee: event.target.value })} placeholder="Loyer de la chambre" />
           </Field>
-          <Field label="Note" htmlFor="assignNote" className="span-2">
+          <Field label={__snaT("Note")} htmlFor="assignNote" className="span-2">
             <Input id="assignNote" value={assignForm.note} onChange={(event) => setAssignForm({ ...assignForm, note: event.target.value })} placeholder="Caution versée, régime particulier…" />
           </Field>
         </div>

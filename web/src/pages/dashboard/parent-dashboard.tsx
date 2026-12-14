@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useLanguage, translate } from '../../lib/language';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -40,6 +41,8 @@ function greeting() {
 }
 
 export function ParentDashboard() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user } = useAuth();
@@ -98,11 +101,11 @@ export function ParentDashboard() {
               {formatAverage(kpis?.average ?? null)}
               <span style={{ fontSize: 12, color: '#8dc2b8' }}>/20</span>
             </div>
-            <div className="l">Moyenne générale</div>
+            <div className="l">{__snaT("Moyenne générale")}</div>
           </div>
           <div>
             <div className="v">{formatMoney(kpis?.pending ?? 0, true)}</div>
-            <div className="l">Reste à régler</div>
+            <div className="l">{__snaT("Reste à régler")}</div>
           </div>
           {nextDue && (
             <div>
@@ -208,7 +211,7 @@ export function ParentDashboard() {
               <h3>{t("Dernières notes")}</h3>
               <p className="card-sub">{data?.term ?? 'Trimestre en cours'}</p>
             </div>
-            <Link to="/app/resultats" className="small strong" style={{ color: 'var(--primary-700)' }}>Résultats</Link>
+            <Link to="/app/resultats" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Résultats")}</Link>
           </div>
           <div className="card-body">
             {isLoading && <TableSkeleton rows={3} cols={3} />}
@@ -242,7 +245,7 @@ export function ParentDashboard() {
                 <h3>{t("Échéances à venir")}</h3>
                 <p className="card-sub">Vos prochains règlements</p>
               </div>
-              <Link to="/app/paiements" className="small strong" style={{ color: 'var(--primary-700)' }}>Paiements</Link>
+              <Link to="/app/paiements" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Paiements")}</Link>
             </div>
             <div className="card-body" style={{ paddingTop: 10 }}>
               {isLoading && <TableSkeleton rows={3} cols={3} />}
@@ -277,7 +280,7 @@ export function ParentDashboard() {
                 <h3>{t("Annonces")}</h3>
                 <p className="card-sub">Messages de l’école</p>
               </div>
-              <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir</Link>
+              <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir")}</Link>
             </div>
             <div className="card-body" style={{ paddingTop: 10 }}>
               {isLoading && <TableSkeleton rows={2} cols={2} />}
@@ -343,7 +346,7 @@ export function ParentDashboard() {
               <p className="card-sub">Absences, retards et demandes d’assistance</p>
             </div>
             <Link to="/app/assistance" className="small strong" style={{ color: 'var(--primary-700)' }}>
-              Assistance{(data?.openSupportTickets ?? 0) > 0 ? ` (${data?.openSupportTickets})` : ''}
+              {__snaT("Assistance")}{(data?.openSupportTickets ?? 0) > 0 ? ` (${data?.openSupportTickets})` : ''}
             </Link>
           </div>
           <div className="card-body">

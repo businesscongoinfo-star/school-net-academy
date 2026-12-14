@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useLanguage, translate } from '../../lib/language';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -68,6 +69,8 @@ const PARENT_SHORTCUTS: Shortcut[] = [
 const SETUP_KEY = 'sna.setup.dismissed';
 
 export function AdminDashboard() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user } = useAuth();
@@ -212,7 +215,7 @@ export function AdminDashboard() {
             {isAdmin && (
               <>
                 <Link to="/app/eleves?new=1" className="btn btn-secondary"><UserPlus size={15} /> Nouvel élève</Link>
-                <Link to="/app/paiements?new=1" className="btn btn-primary"><Wallet size={15} /> Encaisser</Link>
+                <Link to="/app/paiements?new=1" className="btn btn-primary"><Wallet size={15} /> {__snaT("Encaisser")}</Link>
               </>
             )}
           </div>
@@ -234,7 +237,7 @@ export function AdminDashboard() {
           </div>
           <div>
             <div className="v">{formatAverage(isParent ? childrenAverage : kpis?.average ?? null)}<span style={{ fontSize: 12, color: '#8dc2b8' }}>/20</span></div>
-            <div className="l">Moyenne générale</div>
+            <div className="l">{__snaT("Moyenne générale")}</div>
           </div>
           {isAdmin && (
             <>
@@ -256,7 +259,7 @@ export function AdminDashboard() {
               </div>
               <div>
                 <div className="v">{formatNumber(kpis?.courses ?? 0)}</div>
-                <div className="l">Cours publiés</div>
+                <div className="l">{__snaT("Cours publiés")}</div>
               </div>
             </>
           )}
@@ -376,7 +379,7 @@ export function AdminDashboard() {
           <>
             <StatCard label={t("Mes enfants")} icon={Users} loading={isLoading} value={formatNumber(totalStudents)} foot={<span>Inscrits cette année</span>} />
             <StatCard label={t("Moyenne")} icon={Award} tone="violet" loading={isLoading} value={`${formatAverage(childrenAverage)}/20`} foot={<Badge tone={appreciationOf(childrenAverage).tone}>{appreciationOf(childrenAverage).label}</Badge>} />
-            <StatCard label={t("Solde restant")} icon={Wallet} tone="danger" loading={isLoading} value={formatMoney((kpis?.pending ?? 0) + (kpis?.late ?? 0), true)} foot={<span>Échéances à venir</span>} />
+            <StatCard label={t("Solde restant")} icon={Wallet} tone="danger" loading={isLoading} value={formatMoney((kpis?.pending ?? 0) + (kpis?.late ?? 0), true)} foot={<span>{__snaT("Échéances à venir")}</span>} />
             <StatCard label={t("Prochaine échéance")} icon={CalendarClock} tone="amber" loading={isLoading} value={nextDue ? formatDate(nextDue.dueDate) : 'Aucune'} foot={<span>{nextDue ? formatMoney(nextDue.amount) : 'Tout est réglé'}</span>} />
           </>
         )}
@@ -562,7 +565,7 @@ export function AdminDashboard() {
                 <h3>{t("Échéances à venir")}</h3>
                 <p className="card-sub">{isParent ? 'Vos prochains règlements' : 'Les prochains encaissements attendus'}</p>
               </div>
-              <Link to="/app/paiements" className="small strong" style={{ color: 'var(--primary-700)' }}>Paiements</Link>
+              <Link to="/app/paiements" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Paiements")}</Link>
             </div>
             <div className="card-body" style={{ paddingTop: 10 }}>
               {isLoading && <TableSkeleton rows={4} cols={3} />}
@@ -595,7 +598,7 @@ export function AdminDashboard() {
                 <h3>{t("Annonces")}</h3>
                 <p className="card-sub">Dernières communications publiées</p>
               </div>
-              <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir</Link>
+              <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir")}</Link>
             </div>
             <div className="card-body" style={{ paddingTop: 10 }}>
               {isLoading && <TableSkeleton rows={2} cols={2} />}
@@ -629,7 +632,7 @@ export function AdminDashboard() {
               <span className="dash-fact-icon"><UserCheck size={15} /></span>
               <div>
                 <div className="dash-fact-value">{data.today.attendance.total ? `${attendanceRate} %` : '—'}</div>
-                <div className="dash-fact-label">Présence du jour</div>
+                <div className="dash-fact-label">{__snaT("Présence du jour")}</div>
               </div>
             </div>
             <div className="dash-fact">
@@ -693,7 +696,7 @@ export function AdminDashboard() {
                   <h3>Vie scolaire</h3>
                   <p className="card-sub">Assiduité et suivi de la journée</p>
                 </div>
-                <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>Pointer</Link>
+                <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Pointer")}</Link>
               </div>
               <div className="card-body stack gap-12">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -712,14 +715,14 @@ export function AdminDashboard() {
                   <span className="strong">{formatNumber(data.university.library.available)} / {formatNumber(data.university.library.copies)}</span>
                 </div>
                 <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className="small muted">Unités d'enseignement</span>
+                  <span className="small muted">{__snaT("Unités d'enseignement")}</span>
                   <span className="strong">{formatNumber(data.university.courseUnits)}</span>
                 </div>
                 <div className="row gap-8 wrap pt-4">
-                  <Link to="/app/facultes"><Button size="sm" variant="secondary" icon={Building2}>Facultés</Button></Link>
+                  <Link to="/app/facultes"><Button size="sm" variant="secondary" icon={Building2}>{__snaT("Facultés")}</Button></Link>
                   <Link to="/app/unites"><Button size="sm" variant="secondary" icon={Layers}>Unités</Button></Link>
                   {isAdmin && (
-                    <Link to="/app/bibliotheque"><Button size="sm" variant="secondary" icon={Library}>Bibliothèque</Button></Link>
+                    <Link to="/app/bibliotheque"><Button size="sm" variant="secondary" icon={Library}>{__snaT("Bibliothèque")}</Button></Link>
                   )}
                 </div>
               </div>
@@ -737,7 +740,7 @@ export function AdminDashboard() {
                 <h3>Répartition par niveau</h3>
                 <p className="card-sub">Élèves actifs par classe</p>
               </div>
-              <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>Classes</Link>
+              <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Classes")}</Link>
             </div>
             <div className="card-body">
               {isLoading ? <div className="skeleton" style={{ height: 210 }} /> : <LevelBars data={data?.studentsByLevel ?? []} />}

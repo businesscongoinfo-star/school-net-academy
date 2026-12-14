@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -17,6 +18,8 @@ import type { CatalogResponse, Plan, User } from '../lib/types';
 const STEPS = ['Établissement', 'Pays & devise', 'Offre', 'Votre compte'];
 
 export function Signup() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user, setUser } = useAuth();
@@ -199,7 +202,7 @@ export function Signup() {
             <span className="pill-soft"><Globe2 size={13} /> {country.name}</span>
             <span className="pill-soft"><Wallet size={13} /> {country.currency}</span>
           </div>
-          <h2>Créer mon établissement</h2>
+          <h2>{__snaT("Créer mon établissement")}</h2>
           <p className="sub">Étape {step + 1} sur {STEPS.length} — {t(STEPS[step])}</p>
           {googleLoading ? <p className="small muted" role="status">Vérification du compte Google…</p> : googleProfile ? (
             <p className="pill-soft" role="status">Google vérifié : {googleProfile.email}</p>
@@ -413,8 +416,8 @@ export function Signup() {
               <label className="checkbox">
                 <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
                 <span>
-                  J'accepte les <Link className="link-inline" to="/conditions" target="_blank" onClick={(event) => event.stopPropagation()}>conditions d'utilisation</Link> et
-                  la <Link className="link-inline" to="/confidentialite" target="_blank" onClick={(event) => event.stopPropagation()}>politique de confidentialité</Link>.
+                  J'accepte les <Link className="link-inline" to="/conditions" target="_blank" onClick={(event) => event.stopPropagation()}>{__snaT("conditions d'utilisation")}</Link> et
+                  la <Link className="link-inline" to="/confidentialite" target="_blank" onClick={(event) => event.stopPropagation()}>{__snaT("politique de confidentialité")}</Link>.
                 </span>
               </label>
             </div>

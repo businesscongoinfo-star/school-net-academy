@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, CheckCircle2, KeyRound, School, UserRound } from 'lucide-react';
@@ -52,6 +53,8 @@ function AuthFrame({ title, subtitle, children }: { title: string; subtitle: str
 }
 
 export function Invitation() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const token = params.get('token') ?? '';
@@ -117,7 +120,7 @@ export function Invitation() {
           </div>
         </div>
         <p className="small muted" style={{ marginTop: 14 }}>
-          Vous avez déjà un mot de passe ? <Link to="/connexion">Se connecter</Link>.
+          Vous avez déjà un mot de passe ? <Link to="/connexion">{__snaT("Se connecter")}</Link>.
           Sinon, utilisez <Link to="/mot-de-passe-oublie">mot de passe oublié</Link>.
         </p>
       </AuthFrame>
@@ -154,7 +157,7 @@ export function Invitation() {
         </div>
       </div>
       <form className="stack gap-14" onSubmit={submit}>
-        <Field label="Nouveau mot de passe" hint="8 caractères minimum.">
+        <Field label={__snaT("Nouveau mot de passe")} hint="8 caractères minimum.">
           <Input
             type="password"
             value={password}
@@ -164,7 +167,7 @@ export function Invitation() {
             minLength={8}
           />
         </Field>
-        <Field label="Confirmer le mot de passe">
+        <Field label={__snaT("Confirmer le mot de passe")}>
           <Input
             type="password"
             value={confirm}

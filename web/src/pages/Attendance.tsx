@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -29,6 +30,8 @@ const OPTIONS: { value: Status; icon: typeof CheckCircle2 }[] = [
 const today = () => new Date().toISOString().slice(0, 10);
 
 export function Attendance() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user } = useAuth();
@@ -162,7 +165,7 @@ export function Attendance() {
         subtitle={t("Pointage quotidien des élèves et des étudiants, séance par séance.")}
         actions={(
           <>
-            <Button icon={Download} onClick={exportCsv} disabled={!records.length}>Exporter</Button>
+            <Button icon={Download} onClick={exportCsv} disabled={!records.length}>{__snaT("Exporter")}</Button>
             <Button
               variant="primary"
               icon={ClipboardCheck}

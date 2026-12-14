@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,6 +24,8 @@ const STATUS: Record<string, { label: string; tone: 'success' | 'warning' | 'dan
  * suit l'avancement. Les frais de transfert sont retenus à la demande.
  */
 export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: boolean; onEnable: () => void }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const queryClient = useQueryClient();
   const { success, error: toastError } = useToast();
   const [form, setForm] = useState({ amount: '', method: 'mobile_money', destination: '', note: '' });
@@ -55,7 +58,7 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Demande impossible.'),
   });
 
-  if (wallet.isError) return <div className="callout danger">Impossible de charger les encaissements. <Button onClick={() => wallet.refetch()}>Réessayer</Button></div>;
+  if (wallet.isError) return <div className="callout danger">Impossible de charger les encaissements. <Button onClick={() => wallet.refetch()}>{__snaT("Réessayer")}</Button></div>;
 
   if (wallet.isLoading || !data) {
     return <TableSkeleton rows={4} cols={3} />;
@@ -67,7 +70,7 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
   return (
     <div className="stack gap-16">
       <div className="grid grid-3">
-        <StatCard label="Encaissé en ligne" value={`${money(data.creditsMinor)} ${currency}`} icon={WalletIcon} />
+        <StatCard label={__snaT("Encaissé en ligne")} value={`${money(data.creditsMinor)} ${currency}`} icon={WalletIcon} />
         <StatCard label="Retraits engagés" value={`${money(data.reservedMinor)} ${currency}`} icon={ArrowDownToLine} />
         <StatCard label="Solde théorique brut" value={`${money(data.availableMinor)} ${currency}`} icon={Banknote} />
       </div>

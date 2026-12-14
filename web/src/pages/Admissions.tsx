@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -34,6 +35,8 @@ const emptyForm: FormState = {
 };
 
 export function Admissions() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const toast = useToast();
@@ -256,7 +259,7 @@ export function Admissions() {
   return (
     <>
       <PageHeader
-        title="Inscriptions"
+        title={__snaT("Inscriptions")}
         subtitle="Suivez les demandes d'admission et convertissez les dossiers acceptés."
         actions={<Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle demande</Button>}
       />
@@ -321,12 +324,12 @@ export function Admissions() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Candidat</th>
+                    <th>{__snaT("Candidat")}</th>
                     <th>{t("Niveau")}</th>
-                    <th className="hide-sm">Tuteur</th>
+                    <th className="hide-sm">{__snaT("Tuteur")}</th>
                     <th className="hide-sm">Déposé</th>
                     <th>{t("Statut")}</th>
-                    <th>Décision</th>
+                    <th>{__snaT("Décision")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -421,7 +424,7 @@ export function Admissions() {
           <Field label="Nom complet de l'élève" htmlFor="aName">
             <Input id="aName" value={form.studentName} onChange={(event) => setForm({ ...form, studentName: event.target.value })} placeholder="Prince Okemba" />
           </Field>
-          <Field label="Niveau souhaité" htmlFor="aLevel">
+          <Field label={__snaT("Niveau souhaité")} htmlFor="aLevel">
             <Select id="aLevel" value={form.level} onChange={(event) => setForm({ ...form, level: event.target.value })}>
               {(meta.data?.levels ?? []).map((level) => <option key={level} value={level}>{level}</option>)}
             </Select>
@@ -459,7 +462,7 @@ export function Admissions() {
               ))}
             </Select>
           </Field>
-          <Field label="Observations" htmlFor="aNotes" className="span-2">
+          <Field label={__snaT("Observations")} htmlFor="aNotes" className="span-2">
             <Textarea id="aNotes" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="Pièces manquantes, entretien à planifier…" />
           </Field>
         </div>
@@ -532,11 +535,11 @@ export function Admissions() {
             </div>
             <div className="drawer-body">
               <Card className="card-pad">
-                <div className="label" style={{ marginBottom: 10 }}>Candidat</div>
+                <div className="label" style={{ marginBottom: 10 }}>{__snaT("Candidat")}</div>
                 <div className="stack gap-10 small">
-                  <div className="row"><span className="muted" style={{ width: 110 }}>Niveau</span><strong>{detail.level}</strong></div>
+                  <div className="row"><span className="muted" style={{ width: 110 }}>{__snaT("Niveau")}</span><strong>{detail.level}</strong></div>
                   <div className="row"><span className="muted" style={{ width: 110 }}>Naissance</span><span>{formatDate(detail.birthDate)}</span></div>
-                  <div className="row"><span className="muted" style={{ width: 110 }}>Sexe</span><span>{detail.gender === 'F' ? 'Fille' : 'Garçon'}</span></div>
+                  <div className="row"><span className="muted" style={{ width: 110 }}>{__snaT("Sexe")}</span><span>{detail.gender === 'F' ? 'Fille' : 'Garçon'}</span></div>
                   <div className="row"><span className="muted" style={{ width: 110 }}>École précédente</span><span>{detail.previousSchool ?? '—'}</span></div>
                   <div className="row"><span className="muted" style={{ width: 110 }}>Source</span><span>{detail.source ?? '—'}</span></div>
                 </div>
@@ -552,7 +555,7 @@ export function Admissions() {
               {/* Pièces jointes déposées par la famille */}
               <Card className="card-pad">
                 <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-                  <div className="label">Pièces jointes</div>
+                  <div className="label">{__snaT("Pièces jointes")}</div>
                   <span className="tiny muted">{dossier.data?.documents.length ?? detail.documentCount ?? 0} document(s)</span>
                 </div>
                 {dossier.isLoading && <div className="small muted">Chargement…</div>}
@@ -628,10 +631,10 @@ export function Admissions() {
                     </p>
                   )}
                   <div className="grid grid-2" style={{ gap: 10 }}>
-                    <Field label="Date">
+                    <Field label={__snaT("Date")}>
                       <Input type="date" value={testForm.date} onChange={(event) => setTestForm({ ...testForm, date: event.target.value })} />
                     </Field>
-                    <Field label="Heure">
+                    <Field label={__snaT("Heure")}>
                       <Input type="time" value={testForm.time} onChange={(event) => setTestForm({ ...testForm, time: event.target.value })} />
                     </Field>
                   </div>
@@ -656,7 +659,7 @@ export function Admissions() {
 
               {detail.notes && (
                 <Card className="card-pad">
-                  <div className="label" style={{ marginBottom: 6 }}>Observations</div>
+                  <div className="label" style={{ marginBottom: 6 }}>{__snaT("Observations")}</div>
                   <p className="small muted">{detail.notes}</p>
                 </Card>
               )}

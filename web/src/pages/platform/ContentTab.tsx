@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -32,6 +33,8 @@ const SECTIONS: { id: Section; label: string; icon: typeof Type }[] = [
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function ContentTab({ canWrite, canManageBrand }: { canWrite: boolean; canManageBrand: boolean }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const [section, setSection] = useState<Section>('hero');
@@ -76,7 +79,7 @@ export function ContentTab({ canWrite, canManageBrand }: { canWrite: boolean; ca
         <div className="row gap-10" style={{ alignItems: 'center' }}>
           <AlertTriangle size={18} />
           <span className="grow">Impossible de charger le contenu du site.</span>
-          <Button onClick={() => refetch()}>Réessayer</Button>
+          <Button onClick={() => refetch()}>{__snaT("Réessayer")}</Button>
         </div>
       </Card>
     );
@@ -149,7 +152,7 @@ export function ContentTab({ canWrite, canManageBrand }: { canWrite: boolean; ca
         <div className="row gap-12 wrap" style={{ alignItems: 'center' }}>
           <span className="plat-mini-icon"><Globe2 size={16} /></span>
           <div className="grow">
-            <strong>Site public</strong>
+            <strong>{__snaT("Site public")}</strong>
             <div className="tiny muted">
               Textes de la page d’accueil — enregistrés sans redéploiement.
               {data?.updatedAt ? ` Dernière modification : ${formatDate(data.updatedAt)}.` : ' Aucune modification pour l’instant.'}
@@ -376,13 +379,13 @@ export function ContentTab({ canWrite, canManageBrand }: { canWrite: boolean; ca
               <Field label="E-mail public">
                 <Input type="email" value={draft.contact.email} onChange={(e) => setContact('email', e.target.value)} />
               </Field>
-              <Field label="Téléphone">
+              <Field label={__snaT("Téléphone")}>
                 <Input value={draft.contact.phone} onChange={(e) => setContact('phone', e.target.value)} />
               </Field>
-              <Field label="Adresse">
+              <Field label={__snaT("Adresse")}>
                 <Input value={draft.contact.address} onChange={(e) => setContact('address', e.target.value)} />
               </Field>
-              <Field label="Horaires">
+              <Field label={__snaT("Horaires")}>
                 <Input value={draft.contact.hours} onChange={(e) => setContact('hours', e.target.value)} />
               </Field>
             </div>

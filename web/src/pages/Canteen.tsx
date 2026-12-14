@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -52,6 +53,8 @@ const PLAN_LABEL: Record<string, string> = {
 };
 
 export function Canteen() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const toast = useToast();
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -161,7 +164,7 @@ export function Canteen() {
   return (
     <>
       <PageHeader
-        title="Cantine"
+        title={__snaT("Cantine")}
         subtitle="Menus du jour, abonnements aux repas et pointage des élèves."
         actions={(
           <>
@@ -211,7 +214,7 @@ export function Canteen() {
       <div className="grid grid-4">
         <StatCard label="Abonnés aux repas" value={stats?.subscribers ?? 0} icon={Users} loading={isLoading}
           foot={<span className="tiny muted">{stats?.suspended ?? 0} abonnement(s) suspendu(s)</span>} />
-        <StatCard label="Repas servis" value={stats?.served ?? 0} icon={Soup} tone="info" loading={isLoading}
+        <StatCard label={__snaT("Repas servis")} value={stats?.served ?? 0} icon={Soup} tone="info" loading={isLoading}
           foot={<span className="tiny muted">sur {stats?.expected ?? 0} attendu(s)</span>} />
         <StatCard label="Recettes du mois" value={formatCurrency(stats?.revenue ?? 0)} icon={Wallet} tone="violet" loading={isLoading} />
         <StatCard label="Menus publiés" value={data?.menus.length ?? 0} icon={UtensilsCrossed} tone="amber" loading={isLoading} />
@@ -310,7 +313,7 @@ export function Canteen() {
           </div>
           <div className="row gap-8">
             <SearchCheck size={15} className="muted" />
-            <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un élève…" />
+            <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={__snaT("Rechercher un élève…")} />
           </div>
         </div>
         {isLoading ? (
@@ -329,11 +332,11 @@ export function Canteen() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Élève</th>
+                  <th>{__snaT("Élève")}</th>
                   <th>Formule</th>
                   <th>Tarif</th>
                   <th>Repas du jour</th>
-                  <th style={{ width: 160 }}>Actions</th>
+                  <th style={{ width: 160 }}>{__snaT("Actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -395,7 +398,7 @@ export function Canteen() {
         description="Un seul menu par date et par service : réenregistrer met à jour celui qui existe."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setMenuOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setMenuOpen(false)}>{__snaT("Annuler")}</Button>
             <Button variant="primary" icon={UtensilsCrossed} loading={saveMenu.isPending} onClick={() => saveMenu.mutate()}>
               Enregistrer le menu
             </Button>
@@ -411,10 +414,10 @@ export function Canteen() {
                 ))}
               </Select>
             </Field>
-            <Field label="Date">
+            <Field label={__snaT("Date")}>
               <Input type="date" value={day} onChange={(event) => setDay(event.target.value)} />
             </Field>
-            <Field label="Intitulé" required>
+            <Field label={__snaT("Intitulé")} required>
               <Input value={menuForm.title} onChange={(event) => setMenuForm({ ...menuForm, title: event.target.value })} placeholder="Riz sauce arachide + banane" />
             </Field>
             <Field label="Prix par repas (FCFA)">
@@ -424,7 +427,7 @@ export function Canteen() {
               <Input type="number" min={0} value={menuForm.capacity} onChange={(event) => setMenuForm({ ...menuForm, capacity: event.target.value })} />
             </Field>
           </div>
-          <Field label="Description">
+          <Field label={__snaT("Description")}>
             <Textarea rows={3} value={menuForm.description} onChange={(event) => setMenuForm({ ...menuForm, description: event.target.value })} placeholder="Composition, allergènes…" />
           </Field>
           {error && <div className="callout" style={{ borderColor: 'var(--danger)' }}><Info size={16} /><p className="small">{error}</p></div>}
@@ -438,7 +441,7 @@ export function Canteen() {
         description="Un seul abonnement actif par élève."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setSubOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setSubOpen(false)}>{__snaT("Annuler")}</Button>
             <Button
               variant="primary"
               icon={UserPlus}
@@ -452,7 +455,7 @@ export function Canteen() {
         )}
       >
         <div className="stack">
-          <Field label="Élève" required>
+          <Field label={__snaT("Élève")} required>
             <Select value={subForm.studentId} onChange={(event) => setSubForm({ ...subForm, studentId: event.target.value })}>
               <option value="">Choisir un élève…</option>
               {(students.data?.items ?? []).map((student) => (
@@ -476,7 +479,7 @@ export function Canteen() {
             <Field label="Montant de l'abonnement (FCFA)">
               <Input type="number" min={0} step={500} value={subForm.price} onChange={(event) => setSubForm({ ...subForm, price: event.target.value })} />
             </Field>
-            <Field label="Début">
+            <Field label={__snaT("Début")}>
               <Input type="date" value={day} onChange={(event) => setDay(event.target.value)} />
             </Field>
           </div>

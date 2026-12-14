@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Clock, AlertTriangle, ArrowRight, Loader2 } from 'lucide-react';
@@ -31,6 +32,8 @@ const PLAN_LABEL: Record<string, string> = {
  * opérateur peut mettre 5 à 30 secondes), puis on affiche le résultat.
  */
 export function PaymentReturn({ cancelled = false }: { cancelled?: boolean }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [params] = useSearchParams();
   const reference = params.get('ref') ?? '';
   const [tries, setTries] = useState(0);
@@ -86,8 +89,8 @@ export function PaymentReturn({ cancelled = false }: { cancelled?: boolean }) {
               l'inscription : connectez-vous pour retrouver votre espace.
             </p>
             <div className="row gap-8">
-              <Link to="/connexion"><Button variant="primary" icon={ArrowRight}>Se connecter</Button></Link>
-              <Link to="/"><Button variant="secondary">Retour au site</Button></Link>
+              <Link to="/connexion"><Button variant="primary" icon={ArrowRight}>{__snaT("Se connecter")}</Button></Link>
+              <Link to="/"><Button variant="secondary">{__snaT("Retour au site")}</Button></Link>
             </div>
           </>
         ) : status === 'echec' ? (
@@ -109,7 +112,7 @@ export function PaymentReturn({ cancelled = false }: { cancelled?: boolean }) {
             ) : null}
             <p className="small muted">
               Aucun montant n'a été débité. Vous pouvez recommencer depuis votre espace
-              (<strong>Abonnement</strong>) ou en choisissant une offre. Votre essai gratuit reste
+              (<strong>{__snaT("Abonnement")}</strong>) ou en choisissant une offre. Votre essai gratuit reste
               disponible, et vos données sont conservées.
             </p>
             <p className="tiny muted">
@@ -119,7 +122,7 @@ export function PaymentReturn({ cancelled = false }: { cancelled?: boolean }) {
             </p>
             <div className="row gap-8">
               <Link to="/inscription"><Button variant="primary" icon={ArrowRight}>Choisir une offre</Button></Link>
-              <Link to="/connexion"><Button variant="secondary">Se connecter</Button></Link>
+              <Link to="/connexion"><Button variant="secondary">{__snaT("Se connecter")}</Button></Link>
             </div>
           </>
         ) : (
@@ -144,7 +147,7 @@ export function PaymentReturn({ cancelled = false }: { cancelled?: boolean }) {
                 sinon, recommencez le paiement depuis votre espace.
               </p>
             ) : null}
-            <Link to="/"><Button variant="secondary">Retour au site</Button></Link>
+            <Link to="/"><Button variant="secondary">{__snaT("Retour au site")}</Button></Link>
           </>
         )}
       </div>

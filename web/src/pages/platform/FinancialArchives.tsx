@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, RotateCcw } from 'lucide-react';
@@ -20,6 +21,8 @@ const labels: Record<Mode, string> = {
 
 /** Vue exclusivement propriétaire : l'archive ne touche aucun livre comptable. */
 export function FinancialArchives() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const queryClient = useQueryClient();
   const { success, error: toastError } = useToast();
   const [mode, setMode] = useState<Mode>('school_active');
@@ -61,10 +64,10 @@ export function FinancialArchives() {
         </Field>
         {mode !== 'history' && <Field label="Rechercher par référence ou établissement" htmlFor="financial-archive-search"><Input id="financial-archive-search" value={search} maxLength={80} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} placeholder="Référence, reçu ou établissement" /></Field>}
         {list.isLoading && <TableSkeleton rows={4} cols={4} />}
-        {list.isError && <p className="form-alert" role="alert">Chargement impossible. Réessayez. <Button size="sm" onClick={() => list.refetch()}>Réessayer</Button></p>}
+        {list.isError && <p className="form-alert" role="alert">Chargement impossible. Réessayez. <Button size="sm" onClick={() => list.refetch()}>{__snaT("Réessayer")}</Button></p>}
         {!list.isLoading && !list.isError && !records.length && !history.length && <EmptyState title="Aucune opération" description="Aucun élément dans cette liste." icon={Archive} />}
         {!list.isLoading && !list.isError && (records.length > 0 || history.length > 0) && <div className="table-wrap"><table className="table">
-          <thead><tr><th>Référence</th><th>Établissement</th><th>Montant</th><th>{mode === 'history' ? 'Action et motif' : 'Date'}</th><th className="right">{mode === 'history' ? 'Auteur' : 'Action'}</th></tr></thead>
+          <thead><tr><th>{__snaT("Référence")}</th><th>{__snaT("Établissement")}</th><th>{__snaT("Montant")}</th><th>{mode === 'history' ? 'Action et motif' : 'Date'}</th><th className="right">{mode === 'history' ? 'Auteur' : 'Action'}</th></tr></thead>
           <tbody>{mode === 'history' ? history.map((entry) => <tr key={entry.id}>
             <td>{entry.snapshot.receiptNumber || entry.snapshot.reference}<div className="tiny muted">{entry.kind === 'subscription' ? 'Abonnement' : 'Paiement scolaire'}</div></td>
             <td>{entry.snapshot.schoolName || 'Établissement non renseigné'}</td><td>{formatCurrency(entry.snapshot.amount, entry.snapshot.currency)}</td>
@@ -79,7 +82,7 @@ export function FinancialArchives() {
       </div>
       <Modal open={Boolean(chosen)} onClose={() => { if (!change.isPending) setChosen(null); }} title={chosen?.action === 'restore' ? 'Rétablir cette opération ?' : 'Archiver cette opération ?'}
         description="Cette action ne supprime ni le paiement ni son reçu et ne change aucun total."
-        footer={<><Button variant="secondary" disabled={change.isPending} onClick={() => setChosen(null)}>Annuler</Button><Button variant="primary" loading={change.isPending} disabled={reason.trim().length < 5} onClick={() => { if (chosen) change.mutate(chosen); }}>{chosen?.action === 'restore' ? 'Rétablir' : 'Archiver'}</Button></>}>
+        footer={<><Button variant="secondary" disabled={change.isPending} onClick={() => setChosen(null)}>{__snaT("Annuler")}</Button><Button variant="primary" loading={change.isPending} disabled={reason.trim().length < 5} onClick={() => { if (chosen) change.mutate(chosen); }}>{chosen?.action === 'restore' ? 'Rétablir' : 'Archiver'}</Button></>}>
         <div className="stack gap-14"><p className="small">{chosen?.item.reference} · {chosen?.item.schoolName || 'Établissement non renseigné'} · {chosen && formatCurrency(chosen.item.amount, chosen.item.currency)}</p>
           <Field label="Motif obligatoire" htmlFor="financial-archive-reason" hint="Au moins 5 caractères. Ce motif sera conservé dans l’historique."><Textarea id="financial-archive-reason" rows={3} maxLength={300} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
         </div>

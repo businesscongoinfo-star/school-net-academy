@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useLanguage, translate } from '../lib/language';
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -106,6 +107,8 @@ function payloadOf(form: FormState) {
 }
 
 export function Teachers() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user } = useAuth();
@@ -242,7 +245,7 @@ export function Teachers() {
         subtitle="Fiche complète : identité, contrat, rémunération, photo et affectations."
         actions={isAdmin ? (
           <>
-            <Button icon={Download} onClick={exportCsv} disabled={!items.length}>Exporter</Button>
+            <Button icon={Download} onClick={exportCsv} disabled={!items.length}>{__snaT("Exporter")}</Button>
             <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvel enseignant</Button>
           </>
         ) : undefined}
@@ -311,8 +314,8 @@ export function Teachers() {
                 <thead>
                   <tr>
                     <th>{t("Enseignant")}</th>
-                    <th>Matière</th>
-                    <th className="hide-sm">Contact</th>
+                    <th>{__snaT("Matière")}</th>
+                    <th className="hide-sm">{__snaT("Contact")}</th>
                     <th className="hide-sm">Contrat</th>
                     <th>{t("Statut")}</th>
                     <th aria-label={t("Actions")} />
@@ -625,7 +628,7 @@ export function Teachers() {
 
             {profile.data.teacher.notes && (
               <>
-                <div className="section-head mt-16"><h2>Notes</h2></div>
+                <div className="section-head mt-16"><h2>{__snaT("Notes")}</h2></div>
                 <p className="muted-xs" style={{ whiteSpace: 'pre-wrap' }}>{profile.data.teacher.notes}</p>
               </>
             )}

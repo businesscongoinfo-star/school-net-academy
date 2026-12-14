@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -52,6 +53,8 @@ function lessonPayload(form: LessonForm) {
 }
 
 export function Courses() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const toast = useToast();
   const queryClient = useQueryClient();
 
@@ -249,14 +252,14 @@ export function Courses() {
   return (
     <>
       <PageHeader
-        title="Cours en ligne"
+        title={__snaT("Cours en ligne")}
         subtitle="Catalogue, programme détaillé (chapitres, leçons, exercices) et publication aux élèves."
         actions={<Button variant="primary" icon={Plus} onClick={openCreate}>Nouveau cours</Button>}
       />
 
       <div className="grid grid-4">
         <StatCard label="Cours au catalogue" value={stats.total ?? 0} icon={BookOpen} loading={isLoading} foot={<span>{stats.publies ?? 0} publiés</span>} />
-        <StatCard label="Brouillons" value={stats.brouillons ?? 0} icon={Layers} tone="amber" loading={isLoading} foot={<span>{stats.archives ?? 0} archivé(s)</span>} />
+        <StatCard label={__snaT("Brouillons")} value={stats.brouillons ?? 0} icon={Layers} tone="amber" loading={isLoading} foot={<span>{stats.archives ?? 0} archivé(s)</span>} />
         <StatCard label="Apprenants" value={formatNumber(stats.apprenants ?? 0)} icon={Users} tone="violet" loading={isLoading} foot={<span>Inscrits aux cours publiés</span>} />
         <StatCard label="Leçons au programme" value={stats.lecons ?? 0} icon={PlayCircle} tone="info" loading={isLoading}
           foot={<span>{stats.programmes ?? 0} programme(s) détaillé(s) · {stats.heures ?? 0} h</span>} />
@@ -264,22 +267,22 @@ export function Courses() {
 
       <div className="row gap-10 wrap mt-16">
         <SearchInput value={search} onChange={setSearch} placeholder="Rechercher un cours ou une matière…" />
-        <Select value={levelFilter} onChange={(event) => setLevelFilter(event.target.value)} style={{ width: 'auto', minWidth: 140 }} aria-label="Niveau">
+        <Select value={levelFilter} onChange={(event) => setLevelFilter(event.target.value)} style={{ width: 'auto', minWidth: 140 }} aria-label={__snaT("Niveau")}>
           <option value="">Tous les niveaux</option>
           {(meta.data?.levels ?? []).map((level) => <option key={level} value={level}>{level}</option>)}
         </Select>
-        <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} style={{ width: 'auto', minWidth: 140 }} aria-label="Statut">
+        <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} style={{ width: 'auto', minWidth: 140 }} aria-label={__snaT("Statut")}>
           <option value="">Tous les statuts</option>
           {Object.entries(COURSE_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
         </Select>
         {(search || levelFilter || statusFilter) && (
-          <Button variant="ghost" onClick={() => { setSearch(''); setLevelFilter(''); setStatusFilter(''); }}>Réinitialiser</Button>
+          <Button variant="ghost" onClick={() => { setSearch(''); setLevelFilter(''); setStatusFilter(''); }}>{__snaT("Réinitialiser")}</Button>
         )}
       </div>
 
       {isLoading && <Card className="mt-16"><TableSkeleton rows={4} cols={3} /></Card>}
 
-      {isError && <Card className="mt-16"><EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} /></Card>}
+      {isError && <Card className="mt-16"><EmptyState icon={AlertTriangle} title={__snaT("Chargement impossible")} action={<Button onClick={() => refetch()}>{__snaT("Réessayer")}</Button>} /></Card>}
 
       {!isLoading && !isError && items.length === 0 && (
         <Card className="mt-16">
@@ -352,7 +355,7 @@ export function Courses() {
         wide
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setFormOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>{__snaT("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
               {editing ? 'Enregistrer' : 'Créer le cours'}
             </Button>
@@ -368,23 +371,23 @@ export function Courses() {
           <Field label="Titre du cours" htmlFor="cTitle" className="span-2">
             <Input id="cTitle" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="Mathématiques — Fonctions et dérivées" />
           </Field>
-          <Field label="Matière" htmlFor="cSubject">
+          <Field label={__snaT("Matière")} htmlFor="cSubject">
             <Select id="cSubject" value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })}>
               {(meta.data?.subjects ?? []).map((subject) => <option key={subject} value={subject}>{subject}</option>)}
             </Select>
           </Field>
-          <Field label="Niveau" htmlFor="cLevel">
+          <Field label={__snaT("Niveau")} htmlFor="cLevel">
             <Select id="cLevel" value={form.level} onChange={(event) => setForm({ ...form, level: event.target.value })}>
               {(meta.data?.levels ?? []).map((level) => <option key={level} value={level}>{level}</option>)}
             </Select>
           </Field>
-          <Field label="Enseignant" htmlFor="cTeacher">
+          <Field label={__snaT("Enseignant")} htmlFor="cTeacher">
             <Select id="cTeacher" value={form.teacherId} onChange={(event) => setForm({ ...form, teacherId: event.target.value })}>
               <option value="">Non assigné</option>
               {(meta.data?.teachers ?? []).map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.name}</option>)}
             </Select>
           </Field>
-          <Field label="Statut" htmlFor="cStatus">
+          <Field label={__snaT("Statut")} htmlFor="cStatus">
             <Select id="cStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
               {Object.entries(COURSE_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
             </Select>
@@ -395,7 +398,7 @@ export function Courses() {
           <Field label="Durée (heures)" htmlFor="cHours">
             <Input id="cHours" type="number" min={0} value={form.durationHours} onChange={(event) => setForm({ ...form, durationHours: event.target.value })} />
           </Field>
-          <Field label="Description" htmlFor="cDescription" className="span-2">
+          <Field label={__snaT("Description")} htmlFor="cDescription" className="span-2">
             <Textarea id="cDescription" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Objectifs, chapitres couverts, ressources…" />
           </Field>
           <Field label="Couleur de couverture" className="span-2">
@@ -425,7 +428,7 @@ export function Courses() {
         description={detailCourse ? `${detailCourse.subject} · ${detailCourse.level}${detailCourse.teacherName ? ` · ${detailCourse.teacherName}` : ''}` : undefined}
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setDetailId(null)}>Fermer</Button>
+            <Button variant="ghost" onClick={() => setDetailId(null)}>{__snaT("Fermer")}</Button>
             {detailCourse && detail.data?.canManage && (
               <Button
                 variant="primary"
@@ -442,7 +445,7 @@ export function Courses() {
         {detail.isLoading && <TableSkeleton rows={4} cols={2} />}
         {detail.isError && (
           <EmptyState icon={AlertTriangle} title="Programme indisponible"
-            action={<Button onClick={() => detail.refetch()}>Réessayer</Button>} />
+            action={<Button onClick={() => detail.refetch()}>{__snaT("Réessayer")}</Button>} />
         )}
         {detailCourse && (
           <>
@@ -507,7 +510,7 @@ export function Courses() {
                 <div className="span-2 section-head">
                   <h2><FilePlus2 size={14} /> {editingLesson ? 'Modifier la leçon' : 'Ajouter une leçon'}</h2>
                   {editingLesson && (
-                    <button type="button" className="link" onClick={resetLessonForm}><X size={12} /> Annuler</button>
+                    <button type="button" className="link" onClick={resetLessonForm}><X size={12} /> {__snaT("Annuler")}</button>
                   )}
                 </div>
                 {lessonError && (
@@ -515,12 +518,12 @@ export function Courses() {
                     {lessonError}
                   </div>
                 )}
-                <Field label="Titre" htmlFor="lessonTitle" className="span-2">
+                <Field label={__snaT("Titre")} htmlFor="lessonTitle" className="span-2">
                   <Input id="lessonTitle" value={lessonForm.title}
                     onChange={(event) => setLessonForm({ ...lessonForm, title: event.target.value })}
                     placeholder="Chapitre 1 — Généralités sur les fonctions" />
                 </Field>
-                <Field label="Type" htmlFor="lessonKind">
+                <Field label={__snaT("Type")} htmlFor="lessonKind">
                   <Select id="lessonKind" value={lessonForm.kind}
                     onChange={(event) => setLessonForm({ ...lessonForm, kind: event.target.value as CourseLesson['kind'] })}>
                     {LESSON_KINDS.map((kind) => <option key={kind.value} value={kind.value}>{kind.label}</option>)}

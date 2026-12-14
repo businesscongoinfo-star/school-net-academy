@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useState } from 'react';
 import { Headphones, MessageSquare, Plus, Send } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -22,6 +23,8 @@ const PRIORITY_TONE: Record<string, 'neutral' | 'info' | 'warning' | 'danger'> =
 
 /** Support : tickets d'assistance rattachés à un établissement. */
 export function SupportTab({ canWrite }: { canWrite: boolean }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const [status, setStatus] = useState('');
@@ -97,13 +100,13 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
       <div className="grid grid-4">
         <StatCard label="Tickets" value={formatNumber(stats?.total ?? 0)} icon={Headphones} foot={`${stats?.resolus ?? 0} résolu(s)`} />
         <StatCard label="Ouverts" value={formatNumber(stats?.ouverts ?? 0)} icon={MessageSquare} tone="primary" foot="À traiter" />
-        <StatCard label="En cours" value={formatNumber(stats?.enCours ?? 0)} icon={MessageSquare} foot="Pris en charge" />
+        <StatCard label={__snaT("En cours")} value={formatNumber(stats?.enCours ?? 0)} icon={MessageSquare} foot="Pris en charge" />
         <StatCard label="Urgents" value={formatNumber(stats?.urgents ?? 0)} icon={Headphones} foot="Priorité haute ou urgente" />
       </div>
 
       <div className="row gap-10 wrap" style={{ alignItems: 'end' }}>
         <label className="field grow" style={{ minWidth: 240 }}>
-          <span className="label">Rechercher</span>
+          <span className="label">{__snaT("Rechercher")}</span>
           <Input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -111,7 +114,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
           />
         </label>
         <label className="field" style={{ minWidth: 180 }}>
-          <span className="label">Statut</span>
+          <span className="label">{__snaT("Statut")}</span>
           <Select value={status} onChange={(event) => setStatus(event.target.value)}>
             <option value="">Tous les statuts</option>
             {Object.entries(STATUS_LABEL).map(([value, label]) => (
@@ -136,11 +139,11 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Référence</th>
-                  <th>Objet</th>
+                  <th>{__snaT("Référence")}</th>
+                  <th>{__snaT("Objet")}</th>
                   <th>École</th>
-                  <th>Priorité</th>
-                  <th>Statut</th>
+                  <th>{__snaT("Priorité")}</th>
+                  <th>{__snaT("Statut")}</th>
                   <th>Dernier message</th>
                   <th />
                 </tr>
@@ -181,7 +184,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
         description="Le ticket est rattaché à l’établissement choisi et visible par son équipe."
         footer={
           <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
-            <Button variant="secondary" onClick={() => setCreating(false)}>Annuler</Button>
+            <Button variant="secondary" onClick={() => setCreating(false)}>{__snaT("Annuler")}</Button>
             <Button loading={create.isPending} onClick={() => create.mutate()} disabled={form.subject.trim().length < 4}>
               Créer le ticket
             </Button>
@@ -197,7 +200,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
               ))}
             </Select>
           </Field>
-          <Field label="Objet">
+          <Field label={__snaT("Objet")}>
             <Input
               value={form.subject}
               onChange={(event) => setForm({ ...form, subject: event.target.value })}
@@ -205,7 +208,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
             />
           </Field>
           <div className="grid grid-2">
-            <Field label="Catégorie">
+            <Field label={__snaT("Catégorie")}>
               <Select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
                 <option value="technique">Technique</option>
                 <option value="acces">Compte & accès</option>
@@ -215,7 +218,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
                 <option value="autre">Autre</option>
               </Select>
             </Field>
-            <Field label="Priorité">
+            <Field label={__snaT("Priorité")}>
               <Select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })}>
                 <option value="basse">Basse</option>
                 <option value="normale">Normale</option>
@@ -256,7 +259,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
                 </Button>
               ))}
             </div>
-            <Button variant="secondary" onClick={() => setOpenId(null)}>Fermer</Button>
+            <Button variant="secondary" onClick={() => setOpenId(null)}>{__snaT("Fermer")}</Button>
           </div>
         }
       >

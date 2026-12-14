@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -54,24 +55,26 @@ function hasCounts(school: { counts: { students: number; classes: number; teache
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [menuOpen, setMenuOpen] = useState(false);
   return (
     <div className="pub">
       <header className="pub-nav">
         <Link to="/" className="row gap-10"><Logo /></Link>
         <nav className="pub-links">
-          <Link to="/">Accueil</Link>
+          <Link to="/">{__snaT("Accueil")}</Link>
           <Link to="/ecoles" className="active">Écoles &amp; universités</Link>
         </nav>
         <div className="pub-nav-actions">
-          <Link to="/connexion" className="btn btn-ghost">Se connecter</Link>
+          <Link to="/connexion" className="btn btn-ghost">{__snaT("Se connecter")}</Link>
           <Link to="/inscription" className="btn btn-primary">Inscrire mon établissement</Link>
         </div>
         <button className="pub-menu-toggle lp-menu-toggle" type="button" aria-expanded={menuOpen} aria-controls="pub-mobile-menu" aria-label={menuOpen ? 'Fermer le menu' : 'Ouvrir le menu'} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button>
         {menuOpen && <nav id="pub-mobile-menu" className="lp-mobile-menu" aria-label="Navigation mobile" onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
-          <Link to="/" onClick={() => setMenuOpen(false)}>Accueil</Link>
+          <Link to="/" onClick={() => setMenuOpen(false)}>{__snaT("Accueil")}</Link>
           <Link to="/ecoles" onClick={() => setMenuOpen(false)}>Écoles & universités</Link>
-          <Link to="/connexion" onClick={() => setMenuOpen(false)}>Se connecter</Link>
+          <Link to="/connexion" onClick={() => setMenuOpen(false)}>{__snaT("Se connecter")}</Link>
           <Link className="lp-mobile-cta" to="/inscription" onClick={() => setMenuOpen(false)}>Inscrire mon établissement <ArrowRight size={16} /></Link>
         </nav>}
       </header>
@@ -93,6 +96,8 @@ const kindIcon = (kind: string) => (kind === 'universite' ? GraduationCap : kind
 /* ------------------------------- Annuaire -------------------------------- */
 
 export function Directory() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('');
 
@@ -174,7 +179,7 @@ export function Directory() {
         {isError && (
           <div className="form-alert pub-retry">
             <span>L’annuaire n’a pas pu être chargé. Vérifiez votre connexion puis réessayez.</span>
-            <Button variant="secondary" onClick={() => refetch()}>Réessayer</Button>
+            <Button variant="secondary" onClick={() => refetch()}>{__snaT("Réessayer")}</Button>
           </div>
         )}
 
@@ -318,6 +323,8 @@ function FeePanel({
   online?: { available: boolean; provider?: string; reason?: string } | null;
   onPaid?: () => void;
 }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [provider, setProvider] = useState<'mtn' | 'airtel' | 'orange'>('mtn');
   const [phone, setPhone] = useState('');
   const [message, setMessage] = useState<string | null>(null);
@@ -357,7 +364,7 @@ function FeePanel({
         <>
           {online?.available && <MonerailsCoverage />}
           <div className="pub-fee-grid">
-            <Field label="Opérateur">
+            <Field label={__snaT("Opérateur")}>
               <Select value={provider} onChange={(event) => setProvider(event.target.value as 'mtn' | 'airtel' | 'orange')}>
                 <option value="mtn">MTN Mobile Money</option>
                 <option value="airtel">Airtel Money</option>
@@ -407,6 +414,8 @@ type Created = {
 };
 
 export function SchoolProfile() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const [form, setForm] = useState({ ...emptyForm });
@@ -581,7 +590,7 @@ export function SchoolProfile() {
           <div className="pub-done">
             <CheckCircle2 size={26} />
             <h2>{done.duplicate ? 'Demande déjà transmise' : 'Demande transmise !'}</h2>
-            <p>Référence <strong>{done.reference}</strong> — {done.message}</p>
+            <p>{__snaT("Référence")} <strong>{done.reference}</strong> — {done.message}</p>
             <p className="small muted">
               {done.duplicate
                 ? 'Aucune nouvelle demande n’a été créée : le dossier est déjà en cours d’examen.'
@@ -676,20 +685,20 @@ export function SchoolProfile() {
                     placeholder="Ex. Jean Mabiala"
                   />
                 </Field>
-                <Field label="Date de naissance">
+                <Field label={__snaT("Date de naissance")}>
                   <Input
                     type="date"
                     value={form.birthDate}
                     onChange={(event) => setForm({ ...form, birthDate: event.target.value })}
                   />
                 </Field>
-                <Field label="Sexe">
+                <Field label={__snaT("Sexe")}>
                   <Select value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value })}>
                     <option value="F">Fille</option>
                     <option value="M">Garçon</option>
                   </Select>
                 </Field>
-                <Field label="Niveau souhaité">
+                <Field label={__snaT("Niveau souhaité")}>
                   {data?.levels.length ? (
                     <Select value={form.level} onChange={(event) => setForm({ ...form, level: event.target.value })} required>
                       <option value="">Choisir un niveau…</option>
@@ -713,7 +722,7 @@ export function SchoolProfile() {
                     placeholder="Ex. Clarisse Mabiala"
                   />
                 </Field>
-                <Field label="Téléphone">
+                <Field label={__snaT("Téléphone")}>
                   <Input
                     value={form.guardianPhone}
                     onChange={(event) => setForm({ ...form, guardianPhone: event.target.value })}
@@ -826,7 +835,7 @@ export function SchoolProfile() {
                 <Button type="submit" variant="primary" icon={Send} loading={submit.isPending} disabled={!school.admissionsOpen}>
                   Envoyer la demande
                 </Button>
-                <Link to="/ecoles" className="btn btn-ghost">Annuler</Link>
+                <Link to="/ecoles" className="btn btn-ghost">{__snaT("Annuler")}</Link>
               </div>
             </form>
           </>
@@ -853,6 +862,8 @@ function stepIndex(dossier: Dossier) {
 }
 
 export function AdmissionTracking() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { token = '' } = useParams();
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploaded, setUploaded] = useState<string | null>(null);
@@ -985,7 +996,7 @@ export function AdmissionTracking() {
 
           <div className="pub-docs" style={{ marginTop: 14 }}>
             <div className="pub-docs-head">
-              <strong><Paperclip size={15} /> Pièces jointes</strong>
+              <strong><Paperclip size={15} /> {__snaT("Pièces jointes")}</strong>
               <span className="tiny muted">{dossier.documents.length} document(s)</span>
             </div>
             {dossier.documents.length ? (

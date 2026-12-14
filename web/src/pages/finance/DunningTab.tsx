@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellRing, CheckCircle2, Smartphone, Terminal, TriangleAlert } from 'lucide-react';
@@ -13,6 +14,8 @@ import {
 } from './types';
 
 export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const queryClient = useQueryClient();
   const toast = useToast();
   const [simulate, setSimulate] = useState<MomoIntent | null>(null);
@@ -110,7 +113,7 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Facture</th><th>Élève</th><th>Échéance</th><th>Stade</th><th className="num">Solde</th></tr></thead>
+              <thead><tr><th>Facture</th><th>{__snaT("Élève")}</th><th>Échéance</th><th>Stade</th><th className="num">{__snaT("Solde")}</th></tr></thead>
               <tbody>
                 {dunning.data.upcoming.map((row) => (
                   <tr key={row.id}>
@@ -134,7 +137,7 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
             <SectionHead title="Historique des relances" />
             <div className="table-wrap">
               <table className="table">
-                <thead><tr><th>Facture</th><th>Élève</th><th>Stade</th><th>Canal</th><th>Message</th><th>Envoyée</th></tr></thead>
+                <thead><tr><th>Facture</th><th>{__snaT("Élève")}</th><th>Stade</th><th>Canal</th><th>Message</th><th>Envoyée</th></tr></thead>
                 <tbody>
                   {dunning.data.sent.slice(0, 20).map((row) => (
                     <tr key={row.id}>
@@ -175,7 +178,7 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Référence</th><th>Opérateur</th><th>Numéro</th><th>Élève</th><th className="num">Montant</th><th>Statut</th><th>Créée</th><th /></tr></thead>
+              <thead><tr><th>{__snaT("Référence")}</th><th>{__snaT("Opérateur")}</th><th>Numéro</th><th>{__snaT("Élève")}</th><th className="num">{__snaT("Montant")}</th><th>{__snaT("Statut")}</th><th>Créée</th><th /></tr></thead>
               <tbody>
                 {momo.data.items.map((intent) => {
                   const meta = MOMO_STATUS[intent.status] ?? { label: intent.status, tone: 'warning' as const };
@@ -211,7 +214,7 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
         description="En mode simulation, cette action encaisse le paiement et génère le reçu, exactement comme le webhook de l’opérateur."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setSimulate(null)}>Fermer</Button>
+            <Button variant="ghost" onClick={() => setSimulate(null)}>{__snaT("Fermer")}</Button>
             <Button variant="secondary" loading={newRequest.isPending} onClick={() => newRequest.mutate()}>
               Relancer la demande
             </Button>
@@ -226,10 +229,10 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
         )}
       >
         <div className="form-grid">
-          <Field label="Référence" htmlFor="simRef">
+          <Field label={__snaT("Référence")} htmlFor="simRef">
             <Input id="simRef" value={simulate?.reference ?? ''} readOnly />
           </Field>
-          <Field label="Montant" htmlFor="simAmount">
+          <Field label={__snaT("Montant")} htmlFor="simAmount">
             <Input id="simAmount" value={simulate ? formatMoney(simulate.amount) : ''} readOnly />
           </Field>
           <Field label="Numéro du payeur" htmlFor="simMsisdn" className="span-2">

@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -26,6 +27,8 @@ const emptyForm: FormState = {
 };
 
 export function Programs() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -130,7 +133,7 @@ export function Programs() {
       />
 
       <div className="grid grid-4">
-        <StatCard label="Filières" value={stats.total ?? 0} icon={Layers} loading={isLoading} foot={<span>{facultyOptions.length} faculté(s)</span>} />
+        <StatCard label={__snaT("Filières")} value={stats.total ?? 0} icon={Layers} loading={isLoading} foot={<span>{facultyOptions.length} faculté(s)</span>} />
         <StatCard label="Masters" value={stats.masters ?? 0} icon={GraduationCap} tone="violet" loading={isLoading} foot={<span>Bac+4 / Bac+5</span>} />
         <StatCard label="Étudiants inscrits" value={stats.students ?? 0} icon={Users} tone="info" loading={isLoading} foot={<span>Toutes filières</span>} />
         <StatCard label="Crédits cumulés" value={stats.credits ?? 0} icon={BookOpen} tone="amber" loading={isLoading} foot={<span>Système LMD</span>} />
@@ -140,13 +143,13 @@ export function Programs() {
         <div className="table-toolbar" style={{ flexWrap: 'wrap' }}>
           <SearchInput value={search} onChange={setSearch} placeholder="Rechercher une filière…" />
           <div className="filter-bar">
-            <Select value={facultyId} onChange={(event) => setFacultyId(event.target.value)} aria-label="Faculté">
+            <Select value={facultyId} onChange={(event) => setFacultyId(event.target.value)} aria-label={__snaT("Faculté")}>
               <option value="">Toutes les facultés</option>
               {facultyOptions.map((faculty) => (
                 <option key={faculty.id} value={faculty.id}>{faculty.code} — {faculty.name}</option>
               ))}
             </Select>
-            <Select value={degree} onChange={(event) => setDegree(event.target.value)} aria-label="Diplôme">
+            <Select value={degree} onChange={(event) => setDegree(event.target.value)} aria-label={__snaT("Diplôme")}>
               <option value="">Tous les diplômes</option>
               {degrees.map((option) => <option key={option} value={option}>{option}</option>)}
             </Select>
@@ -162,7 +165,7 @@ export function Programs() {
 
         {isError && (
           <div className="card-pad">
-            <EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} />
+            <EmptyState icon={AlertTriangle} title={__snaT("Chargement impossible")} action={<Button onClick={() => refetch()}>{__snaT("Réessayer")}</Button>} />
           </div>
         )}
 
@@ -182,14 +185,14 @@ export function Programs() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Filière</th>
-                  <th className="hide-sm">Faculté</th>
-                  <th>Diplôme</th>
+                  <th>{__snaT("Filière")}</th>
+                  <th className="hide-sm">{__snaT("Faculté")}</th>
+                  <th>{__snaT("Diplôme")}</th>
                   <th className="hide-sm">Maquette</th>
                   <th className="hide-sm">Étudiants</th>
                   <th className="hide-sm">Frais / an</th>
-                  <th>Statut</th>
-                  <th aria-label="Actions" />
+                  <th>{__snaT("Statut")}</th>
+                  <th aria-label={__snaT("Actions")} />
                 </tr>
               </thead>
               <tbody>
@@ -237,7 +240,7 @@ export function Programs() {
         wide
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setFormOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>{__snaT("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
               {editing ? 'Enregistrer' : 'Créer la filière'}
             </Button>
@@ -250,13 +253,13 @@ export function Programs() {
               {formError}
             </div>
           )}
-          <Field label="Intitulé" htmlFor="pName" className="span-2">
+          <Field label={__snaT("Intitulé")} htmlFor="pName" className="span-2">
             <Input id="pName" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Informatique" />
           </Field>
           <Field label="Sigle" htmlFor="pCode">
             <Input id="pCode" value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} placeholder="INF" />
           </Field>
-          <Field label="Faculté" htmlFor="pFaculty">
+          <Field label={__snaT("Faculté")} htmlFor="pFaculty">
             <Select id="pFaculty" value={form.facultyId} onChange={(event) => setForm({ ...form, facultyId: event.target.value })}>
               <option value="">Sélectionner…</option>
               {facultyOptions.map((faculty) => (
@@ -264,12 +267,12 @@ export function Programs() {
               ))}
             </Select>
           </Field>
-          <Field label="Diplôme" htmlFor="pDegree">
+          <Field label={__snaT("Diplôme")} htmlFor="pDegree">
             <Select id="pDegree" value={form.degree} onChange={(event) => setForm({ ...form, degree: event.target.value })}>
               {degrees.map((option) => <option key={option} value={option}>{option}</option>)}
             </Select>
           </Field>
-          <Field label="Statut" htmlFor="pStatus">
+          <Field label={__snaT("Statut")} htmlFor="pStatus">
             <Select id="pStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
               <option value="ouverte">Ouverte</option>
               <option value="fermee">Fermée</option>
@@ -282,10 +285,10 @@ export function Programs() {
           <Field label="Crédits requis" htmlFor="pCredits">
             <Input id="pCredits" type="number" min={1} max={600} value={form.totalCredits} onChange={(event) => setForm({ ...form, totalCredits: event.target.value })} />
           </Field>
-          <Field label="Frais annuels (FCFA)" htmlFor="pFee" className="span-2">
+          <Field label={__snaT("Frais annuels (FCFA)")} htmlFor="pFee" className="span-2">
             <Input id="pFee" type="number" min={0} step={5000} value={form.tuitionFee} onChange={(event) => setForm({ ...form, tuitionFee: event.target.value })} />
           </Field>
-          <Field label="Description" htmlFor="pDesc" className="span-2">
+          <Field label={__snaT("Description")} htmlFor="pDesc" className="span-2">
             <Textarea id="pDesc" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Objectifs, débouchés, conditions d'admission…" />
           </Field>
         </div>
@@ -307,6 +310,8 @@ export function Programs() {
 }
 
 function ProgramDrawer({ program, onClose }: { program: Program | null; onClose: () => void }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { data, isLoading } = useQuery({
     queryKey: ['program', program?.id],
     queryFn: () => get<{ program: Program; units: any[]; students: any[] }>(`/programs/${program?.id}`),
@@ -326,7 +331,7 @@ function ProgramDrawer({ program, onClose }: { program: Program | null; onClose:
             {program?.degree} · {program?.facultyName} · {program?.durationYears} ans
           </div>
         </div>
-        <button className="icon-btn" onClick={onClose} aria-label="Fermer"><span style={{ fontSize: 18 }}>×</span></button>
+        <button className="icon-btn" onClick={onClose} aria-label={__snaT("Fermer")}><span style={{ fontSize: 18 }}>×</span></button>
       </div>
 
       <div className="drawer-body">
@@ -336,12 +341,12 @@ function ProgramDrawer({ program, onClose }: { program: Program | null; onClose:
             <div className="stat-value">{program?.creditedUnits ?? 0}<span className="small muted"> / {program?.totalCredits}</span></div>
           </div>
           <div className="stat-card">
-            <div className="stat-label">Frais annuels</div>
+            <div className="stat-label">{__snaT("Frais annuels")}</div>
             <div className="stat-value" style={{ fontSize: 19 }}>{formatMoney(program?.tuitionFee)}</div>
           </div>
         </div>
 
-        <div className="section-head mt-16"><h2>Unités d'enseignement</h2><Badge tone="neutral">{data?.units.length ?? 0}</Badge></div>
+        <div className="section-head mt-16"><h2>{__snaT("Unités d'enseignement")}</h2><Badge tone="neutral">{data?.units.length ?? 0}</Badge></div>
         {isLoading && <TableSkeleton rows={3} cols={3} />}
         {(data?.units ?? []).map((unit) => (
           <Card key={unit.id} className="card-pad">

@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { Banknote, BookOpenCheck, Landmark, Percent, ReceiptText, Settings2, BellRing, Wallet } from 'lucide-react';
@@ -30,6 +31,8 @@ const TABS: { id: TabId; label: string; icon: typeof BellRing }[] = [
  * remises et bourses, caisse journalière, relances et mobile money, réglages.
  */
 export function Finance() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [searchParams, setSearchParams] = useSearchParams();
   const current = (searchParams.get('onglet') as TabId) || 'apercu';
   const tab: TabId = TABS.some((item) => item.id === current) ? current : 'apercu';
@@ -58,7 +61,7 @@ export function Finance() {
   return (
     <>
       <PageHeader
-        title="Paiements avancés"
+        title={__snaT("Paiements avancés")}
         subtitle="Plans de frais, échéanciers, encaissements partiels, reçus numérotés, caisse et mobile money."
       />
 

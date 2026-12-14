@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -150,6 +151,8 @@ const scaleValue = (value: number | null | undefined, scale: number) => {
 };
 
 export function Results() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   /** Impression isolée : seul le bulletin sort, pas l'écran Notes. */
@@ -394,8 +397,8 @@ export function Results() {
               </Button>
             )}
             {isAdmin && <Button icon={BookMarked} onClick={() => setCatalogueOpen(true)}>Matières</Button>}
-            <Button icon={Download} onClick={exportCsv} disabled={!rows.length}>Exporter</Button>
-            {canEdit && <Button variant="primary" icon={Plus} onClick={() => openCreate()}>Saisir une note</Button>}
+            <Button icon={Download} onClick={exportCsv} disabled={!rows.length}>{__snaT("Exporter")}</Button>
+            {canEdit && <Button variant="primary" icon={Plus} onClick={() => openCreate()}>{__snaT("Saisir une note")}</Button>}
           </>
         )}
       />
@@ -515,7 +518,7 @@ export function Results() {
                       </th>
                     );
                   })}
-                  <th>Moyenne</th>
+                  <th>{__snaT("Moyenne")}</th>
                   <th>Mention</th>
                   <th aria-label={t("Actions")} />
                 </tr>
@@ -804,7 +807,7 @@ export function Results() {
                 <tr>
                   <th>{t("Matière")}</th>
                   <th style={{ width: 120 }}>Coefficient</th>
-                  <th style={{ width: 110 }}>Crédits</th>
+                  <th style={{ width: 110 }}>{__snaT("Crédits")}</th>
                   <th aria-label={t("Actions")} />
                 </tr>
               </thead>
@@ -846,7 +849,7 @@ export function Results() {
           <Field label="Coefficient" htmlFor="newCoef">
             <Input id="newCoef" type="number" min={1} max={10} value={newSubject.coefficient} onChange={(event) => setNewSubject({ ...newSubject, coefficient: event.target.value })} />
           </Field>
-          <Field label="Crédits" htmlFor="newCredits">
+          <Field label={__snaT("Crédits")} htmlFor="newCredits">
             <Input id="newCredits" type="number" min={0} max={60} value={newSubject.credits} onChange={(event) => setNewSubject({ ...newSubject, credits: event.target.value })} />
           </Field>
           <Button

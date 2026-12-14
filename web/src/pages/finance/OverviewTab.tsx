@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -27,6 +28,8 @@ const formatCurrency = (amount: number, currency: string) =>
 const fromMinorUi = (minor: number, currency: string) => (currency === 'XAF' ? minor : minor / 100);
 
 export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currency: string }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -190,9 +193,9 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
           foot={`${data?.total ?? 0} facture(s)`} loading={invoices.isLoading} />
         <StatCard label="Encaissé" value={formatCurrency(data?.paid ?? 0, currency)} icon={Wallet} tone="info"
           foot={`Taux de recouvrement ${data?.tauxRecouvrement ?? 0} %`} loading={invoices.isLoading} />
-        <StatCard label="Solde à recouvrer" value={formatCurrency(data?.balance ?? 0, currency)} icon={AlertTriangle} tone="amber"
+        <StatCard label={__snaT("Solde à recouvrer")} value={formatCurrency(data?.balance ?? 0, currency)} icon={AlertTriangle} tone="amber"
           foot={nextDue ? `Prochaine échéance : ${formatDate(nextDue.dueDate)}` : 'Aucune échéance en attente'} loading={invoices.isLoading} />
-        <StatCard label="En retard" value={data?.enRetard ?? 0} icon={TrendingUp} tone="danger"
+        <StatCard label={__snaT("En retard")} value={data?.enRetard ?? 0} icon={TrendingUp} tone="danger"
           foot={`${data?.partielles ?? 0} paiement(s) partiel(s) en cours`} loading={invoices.isLoading} />
       </div>
 
@@ -209,7 +212,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
             <Button variant={overdueOnly ? 'primary' : 'secondary'} onClick={() => setOverdueOnly((value) => !value)}>
               En retard
             </Button>
-            <Button icon={Download} onClick={exportCsv} disabled={!items.length}>Exporter</Button>
+            <Button icon={Download} onClick={exportCsv} disabled={!items.length}>{__snaT("Exporter")}</Button>
             {isAdmin && (
               <Button variant="primary" icon={Plus} onClick={() => setAssignOpen(true)}>Nouvelle facture</Button>
             )}
@@ -232,14 +235,14 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
             <table className="table">
               <thead>
                 <tr>
-                  <th>Référence</th>
-                  <th>Élève</th>
+                  <th>{__snaT("Référence")}</th>
+                  <th>{__snaT("Élève")}</th>
                   <th>Plan</th>
                   <th className="num">Net</th>
                   <th className="num">Payé</th>
-                  <th className="num">Solde</th>
+                  <th className="num">{__snaT("Solde")}</th>
                   <th>Échéance</th>
-                  <th>Statut</th>
+                  <th>{__snaT("Statut")}</th>
                   <th />
                 </tr>
               </thead>
@@ -302,11 +305,11 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
         description={detail.data ? `${detail.data.invoice.studentName} · ${detail.data.invoice.className ?? 'sans classe'}` : undefined}
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setOpenInvoice(null)}>Fermer</Button>
+            <Button variant="ghost" onClick={() => setOpenInvoice(null)}>{__snaT("Fermer")}</Button>
             {isAdmin && detail.data && detail.data.invoice.balanceMinor > 0 && detail.data.invoice.status !== 'annulee' && (
               <>
                 <Button icon={Smartphone} onClick={() => { setMomoOpen(true); setMomoError(null); }}>Mobile money</Button>
-                <Button variant="primary" icon={Banknote} onClick={() => { setPayOpen(true); setPayError(null); }}>Encaisser</Button>
+                <Button variant="primary" icon={Banknote} onClick={() => { setPayOpen(true); setPayError(null); }}>{__snaT("Encaisser")}</Button>
               </>
             )}
           </>
@@ -322,11 +325,11 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
                 <strong>{formatCurrency(detail.data.invoice.net, detail.data.invoice.currency)}</strong>
               </div>
               <div>
-                <div className="muted-xs">Déjà réglé</div>
+                <div className="muted-xs">{__snaT("Déjà réglé")}</div>
                 <strong>{formatCurrency(detail.data.invoice.paid, detail.data.invoice.currency)}</strong>
               </div>
               <div>
-                <div className="muted-xs">Solde</div>
+                <div className="muted-xs">{__snaT("Solde")}</div>
                 <strong>{formatCurrency(detail.data.invoice.balance, detail.data.invoice.currency)}</strong>
               </div>
             </div>
@@ -342,7 +345,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
             <div className="table-wrap mb-16">
               <table className="table">
                 <thead>
-                  <tr><th>Échéance</th><th>Date</th><th className="num">Montant</th><th className="num">Réglé</th><th /></tr>
+                  <tr><th>Échéance</th><th>{__snaT("Date")}</th><th className="num">{__snaT("Montant")}</th><th className="num">Réglé</th><th /></tr>
                 </thead>
                 <tbody>
                   {detail.data.items.map((item) => (
@@ -362,14 +365,14 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
               </table>
             </div>
 
-            <h4 className="mb-8">Encaissements</h4>
+            <h4 className="mb-8">{__snaT("Encaissements")}</h4>
             {!detail.data.payments.length ? (
               <p className="muted-xs">Aucun encaissement enregistré.</p>
             ) : (
               <div className="table-wrap">
                 <table className="table">
                   <thead>
-                    <tr><th>Reçu</th><th>Moyen</th><th className="num">Montant</th><th>Date</th></tr>
+                    <tr><th>{__snaT("Reçu")}</th><th>{__snaT("Moyen")}</th><th className="num">{__snaT("Montant")}</th><th>{__snaT("Date")}</th></tr>
                   </thead>
                   <tbody>
                     {detail.data.payments.map((payment) => (
@@ -396,7 +399,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
         description="Affectez un plan de frais à un élève : l’échéancier est généré automatiquement."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setAssignOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setAssignOpen(false)}>{__snaT("Annuler")}</Button>
             <Button
               variant="primary"
               loading={createInvoice.isPending}
@@ -413,7 +416,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
         )}
       >
         <div className="form-grid">
-          <Field label="Élève" htmlFor="fStudent" className="span-2">
+          <Field label={__snaT("Élève")} htmlFor="fStudent" className="span-2">
             <Select id="fStudent" value={assignForm.studentId}
               onChange={(event) => setAssignForm({ ...assignForm, studentId: event.target.value })}>
               <option value="">Sélectionner un élève…</option>
@@ -466,7 +469,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
         description={detail.data ? `Solde restant : ${formatCurrency(detail.data.invoice.balance, detail.data.invoice.currency)}` : undefined}
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setPayOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setPayOpen(false)}>{__snaT("Annuler")}</Button>
             <Button
               variant="primary"
               loading={pay.isPending}
@@ -486,7 +489,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
             <Input id="payAmount" type="number" min={0} step={500} value={payForm.amount}
               onChange={(event) => setPayForm({ ...payForm, amount: event.target.value })} placeholder="50000" />
           </Field>
-          <Field label="Moyen de paiement" htmlFor="payMethod">
+          <Field label={__snaT("Moyen de paiement")} htmlFor="payMethod">
             <Select id="payMethod" value={payForm.method}
               onChange={(event) => setPayForm({ ...payForm, method: event.target.value })}>
               {METHODS.map((method) => <option key={method} value={method}>{method}</option>)}
@@ -516,7 +519,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
         description="Le reçu est généré automatiquement à la confirmation de l’opérateur."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setMomoOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setMomoOpen(false)}>{__snaT("Annuler")}</Button>
             <Button
               variant="primary"
               loading={momo.isPending}
@@ -532,7 +535,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
         )}
       >
         <div className="form-grid">
-          <Field label="Opérateur" htmlFor="momoProvider">
+          <Field label={__snaT("Opérateur")} htmlFor="momoProvider">
             <Select id="momoProvider" value={momoForm.provider}
               onChange={(event) => setMomoForm({ ...momoForm, provider: event.target.value })}>
               <option value="monerails">Monerails — page de paiement (recommandé)</option>

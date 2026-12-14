@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { GraduationCap, Pencil, Percent, Plus } from 'lucide-react';
@@ -18,6 +19,8 @@ type FormState = {
 const blank = (): FormState => ({ name: '', kind: 'pourcentage', value: '', scholarship: false, reason: '', status: 'actif' });
 
 export function DiscountsTab({ currency }: { currency: string }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const queryClient = useQueryClient();
   const toast = useToast();
   const [open, setOpen] = useState(false);
@@ -99,7 +102,7 @@ export function DiscountsTab({ currency }: { currency: string }) {
           <div className="table-wrap">
             <table className="table">
               <thead>
-                <tr><th>Remise</th><th>Type</th><th className="num">Valeur</th><th>Motif</th><th className="num">Utilisations</th><th>Statut</th><th /></tr>
+                <tr><th>Remise</th><th>{__snaT("Type")}</th><th className="num">Valeur</th><th>Motif</th><th className="num">Utilisations</th><th>{__snaT("Statut")}</th><th /></tr>
               </thead>
               <tbody>
                 {items.map((discount) => (
@@ -133,7 +136,7 @@ export function DiscountsTab({ currency }: { currency: string }) {
         description={`Montants exprimés en ${currency}.`}
         footer={(
           <>
-            <Button variant="ghost" onClick={() => { setOpen(false); setEditing(null); }}>Annuler</Button>
+            <Button variant="ghost" onClick={() => { setOpen(false); setEditing(null); }}>{__snaT("Annuler")}</Button>
             <Button
               variant="primary"
               loading={save.isPending}
@@ -151,11 +154,11 @@ export function DiscountsTab({ currency }: { currency: string }) {
         )}
       >
         <div className="form-grid">
-          <Field label="Nom" htmlFor="dName" className="span-2">
+          <Field label={__snaT("Nom")} htmlFor="dName" className="span-2">
             <Input id="dName" value={form.name} placeholder="Bourse excellence, Remise fratrie…"
               onChange={(event) => setForm({ ...form, name: event.target.value })} />
           </Field>
-          <Field label="Type" htmlFor="dKind">
+          <Field label={__snaT("Type")} htmlFor="dKind">
             <Select id="dKind" value={form.kind}
               onChange={(event) => setForm({ ...form, kind: event.target.value as 'pourcentage' | 'montant' })}>
               <option value="pourcentage">Pourcentage</option>
@@ -166,7 +169,7 @@ export function DiscountsTab({ currency }: { currency: string }) {
             <Input id="dValue" type="number" min={0} step={form.kind === 'pourcentage' ? 0.5 : 500}
               value={form.value} onChange={(event) => setForm({ ...form, value: event.target.value })} />
           </Field>
-          <Field label="Statut" htmlFor="dStatus">
+          <Field label={__snaT("Statut")} htmlFor="dStatus">
             <Select id="dStatus" value={form.status}
               onChange={(event) => setForm({ ...form, status: event.target.value as 'actif' | 'archive' })}>
               <option value="actif">Active</option>

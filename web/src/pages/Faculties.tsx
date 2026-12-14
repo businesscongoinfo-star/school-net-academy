@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -21,6 +22,8 @@ type FormState = {
 const emptyForm: FormState = { name: '', code: '', dean: '', building: '', phone: '', email: '', description: '' };
 
 export function Faculties() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -94,23 +97,23 @@ export function Faculties() {
   return (
     <>
       <PageHeader
-        title="Facultés"
+        title={__snaT("Facultés")}
         subtitle="Structures universitaires, doyens et filières rattachées."
         actions={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle faculté</Button> : undefined}
       />
 
       <div className="grid grid-4">
-        <StatCard label="Facultés" value={stats.total ?? 0} icon={Building2} loading={isLoading} foot={<span>Université School Net</span>} />
-        <StatCard label="Filières" value={stats.programs ?? 0} icon={Layers} tone="info" loading={isLoading} foot={<span>Licence, Master, Doctorat</span>} />
+        <StatCard label={__snaT("Facultés")} value={stats.total ?? 0} icon={Building2} loading={isLoading} foot={<span>Université School Net</span>} />
+        <StatCard label={__snaT("Filières")} value={stats.programs ?? 0} icon={Layers} tone="info" loading={isLoading} foot={<span>Licence, Master, Doctorat</span>} />
         <StatCard label="Étudiants" value={stats.students ?? 0} icon={Users} tone="violet" loading={isLoading} foot={<span>Inscrits actifs</span>} />
-        <StatCard label="Unités d'enseignement" value={items.reduce((sum, faculty) => sum + faculty.unitCount, 0)} icon={BookOpen} tone="amber" loading={isLoading} foot={<span>Toutes facultés</span>} />
+        <StatCard label={__snaT("Unités d'enseignement")} value={items.reduce((sum, faculty) => sum + faculty.unitCount, 0)} icon={BookOpen} tone="amber" loading={isLoading} foot={<span>Toutes facultés</span>} />
       </div>
 
       {isLoading && <Card className="mt-16"><TableSkeleton rows={4} cols={3} /></Card>}
 
       {isError && (
         <Card className="mt-16">
-          <EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} />
+          <EmptyState icon={AlertTriangle} title={__snaT("Chargement impossible")} action={<Button onClick={() => refetch()}>{__snaT("Réessayer")}</Button>} />
         </Card>
       )}
 
@@ -177,7 +180,7 @@ export function Faculties() {
         description="Les filières et unités d'enseignement y seront rattachées."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setFormOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>{__snaT("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
               {editing ? 'Enregistrer' : 'Créer la faculté'}
             </Button>
@@ -190,7 +193,7 @@ export function Faculties() {
               {formError}
             </div>
           )}
-          <Field label="Nom" htmlFor="fName" className="span-2">
+          <Field label={__snaT("Nom")} htmlFor="fName" className="span-2">
             <Input id="fName" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Faculté des Sciences et Techniques" />
           </Field>
           <Field label="Sigle" htmlFor="fCode">
@@ -202,13 +205,13 @@ export function Faculties() {
           <Field label="Bâtiment" htmlFor="fBuilding">
             <Input id="fBuilding" value={form.building} onChange={(event) => setForm({ ...form, building: event.target.value })} placeholder="Bâtiment A" />
           </Field>
-          <Field label="Téléphone" htmlFor="fPhone">
+          <Field label={__snaT("Téléphone")} htmlFor="fPhone">
             <Input id="fPhone" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
           <Field label="E-mail" htmlFor="fEmail" className="span-2">
             <Input id="fEmail" type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="secretariat.fst@schoolnet.academy" />
           </Field>
-          <Field label="Description" htmlFor="fDesc" className="span-2">
+          <Field label={__snaT("Description")} htmlFor="fDesc" className="span-2">
             <Textarea id="fDesc" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Domaines couverts par la faculté…" />
           </Field>
         </div>
@@ -230,6 +233,8 @@ export function Faculties() {
 }
 
 function FacultyDrawer({ faculty, onClose }: { faculty: Faculty | null; onClose: () => void }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { data, isLoading } = useQuery({
     queryKey: ['faculty', faculty?.id],
     queryFn: () => get<{ faculty: Faculty; programs: any[] }>(`/faculties/${faculty?.id}`),
@@ -244,7 +249,7 @@ function FacultyDrawer({ faculty, onClose }: { faculty: Faculty | null; onClose:
           <h2 style={{ fontSize: 17 }}>{faculty?.name}</h2>
           <div className="small muted mt-4">{faculty?.code} · {faculty?.studentCount} étudiant(s)</div>
         </div>
-        <button className="icon-btn" onClick={onClose} aria-label="Fermer"><span style={{ fontSize: 18 }}>×</span></button>
+        <button className="icon-btn" onClick={onClose} aria-label={__snaT("Fermer")}><span style={{ fontSize: 18 }}>×</span></button>
       </div>
       <div className="drawer-body">
         {isLoading && <TableSkeleton rows={4} cols={3} />}

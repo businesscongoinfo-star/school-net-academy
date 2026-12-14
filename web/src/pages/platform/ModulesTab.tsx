@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useMemo, useState } from 'react';
 import {
   Building2, Check, Layers, Lock, RotateCcw, ShieldCheck, Sparkles, X,
@@ -21,6 +22,8 @@ import type {
  * Chaque changement est journalisé côté serveur dans le journal d'audit.
  */
 export function ModulesTab({ canWrite }: { canWrite: boolean }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const [tenantId, setTenantId] = useState('');
@@ -83,7 +86,7 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
       <Card className="card-pad stack gap-14">
         <div className="row gap-12 wrap" style={{ alignItems: 'flex-end' }}>
           <label className="field grow" style={{ minWidth: 260 }}>
-            <span className="label">Établissement</span>
+            <span className="label">{__snaT("Établissement")}</span>
             <Select value={activeId} onChange={(event) => setTenantId(event.target.value)}>
               {list.map((tenant) => (
                 <option key={tenant.id} value={tenant.id}>

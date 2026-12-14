@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -42,6 +43,8 @@ interface VerifyResponse {
  * directement sur la signature de présence.
  */
 export function VerifyCard() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { code = '' } = useParams();
   const { user } = useAuth();
   const toast = useToast();
@@ -152,14 +155,14 @@ export function VerifyCard() {
 
             <dl className="verify-grid">
               <div>
-                <dt><GraduationCap size={13} /> Établissement</dt>
+                <dt><GraduationCap size={13} /> {__snaT("Établissement")}</dt>
                 <dd className="verify-school">
                   {state.data?.school?.logo && <img src={state.data.school.logo} alt="" />}
                   <span>{state.data?.school?.name ?? 'School Net Academy'}</span>
                 </dd>
               </div>
               <div>
-                <dt><CalendarClock size={13} /> Année scolaire</dt>
+                <dt><CalendarClock size={13} /> {__snaT("Année scolaire")}</dt>
                 <dd>{card.schoolYear}</dd>
               </div>
               <div>

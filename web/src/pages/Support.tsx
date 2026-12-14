@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 /**
  * Assistance — vue de l'école et des familles.
  *
@@ -80,6 +81,8 @@ const AUTHOR_KIND_LABEL: Record<TicketMessage['authorKind'], string> = {
 };
 
 export function Support() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user } = useAuth();
   const isParent = user?.role === 'parent';
   const { success, error: toastError } = useToast();
@@ -138,7 +141,7 @@ export function Support() {
   return (
     <div className="stack gap-18">
       <PageHeader
-        title="Assistance"
+        title={__snaT("Assistance")}
         subtitle={isParent
           ? 'Contactez le support de votre école et l’assistance School Net Academy. Les réponses arrivent ici, par e-mail et par SMS.'
           : 'Demandes d’assistance de votre établissement et tickets ouverts par les familles.'}
@@ -171,7 +174,7 @@ export function Support() {
       <div className="grid grid-4">
         <StatCard label="Tickets" value={list.data?.stats.total ?? 0} icon={LifeBuoy} />
         <StatCard label="Ouverts" value={list.data?.stats.ouverts ?? 0} icon={ShieldQuestion} tone="info" />
-        <StatCard label="En cours" value={list.data?.stats.enCours ?? 0} icon={MessageSquare} tone="primary" />
+        <StatCard label={__snaT("En cours")} value={list.data?.stats.enCours ?? 0} icon={MessageSquare} tone="primary" />
         <StatCard label="Résolus" value={list.data?.stats.resolus ?? 0} icon={Headphones} tone="primary" />
       </div>
 
@@ -309,7 +312,7 @@ export function Support() {
         footer={(
           <div className="row gap-8">
             <div className="grow" />
-            <Button variant="secondary" onClick={() => setCreating(false)}>Annuler</Button>
+            <Button variant="secondary" onClick={() => setCreating(false)}>{__snaT("Annuler")}</Button>
             <Button
               variant="primary"
               icon={Send}
@@ -323,7 +326,7 @@ export function Support() {
         )}
       >
         <div className="stack gap-12">
-          <Field label="Objet" hint="Résumez votre demande en une phrase.">
+          <Field label={__snaT("Objet")} hint="Résumez votre demande en une phrase.">
             <Input
               value={form.subject}
               placeholder={isParent
@@ -333,14 +336,14 @@ export function Support() {
             />
           </Field>
           <div className="grid grid-2">
-            <Field label="Catégorie">
+            <Field label={__snaT("Catégorie")}>
               <Select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
                 {CATEGORIES.map((category) => (
                   <option key={category.id} value={category.id}>{category.label}</option>
                 ))}
               </Select>
             </Field>
-            <Field label="Priorité">
+            <Field label={__snaT("Priorité")}>
               <Select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })}>
                 {PRIORITIES.map((priority) => (
                   <option key={priority.id} value={priority.id}>{priority.label}</option>

@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle, Banknote, CheckCircle2, CreditCard, Landmark, LockKeyhole, Receipt,
@@ -29,6 +30,8 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export function Billing() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user, refresh } = useAuth();
   const { success: toastSuccess } = useToast();
   const queryClient = useQueryClient();
@@ -186,7 +189,7 @@ export function Billing() {
 
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
         <Card className="card-pad">
-          <h3 className="card-title">Moyen de paiement</h3>
+          <h3 className="card-title">{__snaT("Moyen de paiement")}</h3>
           <p className="card-sub">Paiement sécurisé — aucune donnée bancaire n'est stockée.</p>
           <div className="method-grid">
             {METHODS.map((option) => (

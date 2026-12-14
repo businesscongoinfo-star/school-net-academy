@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useLanguage, translate } from '../../lib/language';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -41,6 +42,8 @@ function greeting() {
 }
 
 export function TeacherDashboard() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user } = useAuth();
@@ -208,7 +211,7 @@ export function TeacherDashboard() {
               <h3>{t("Mes classes")}</h3>
               <p className="card-sub">Effectif et moyenne du trimestre</p>
             </div>
-            <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>Classes</Link>
+            <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Classes")}</Link>
           </div>
           <div className="card-body stack gap-12">
             {isLoading && <TableSkeleton rows={3} cols={3} />}
@@ -245,7 +248,7 @@ export function TeacherDashboard() {
               <h3>{t("Absences et retards du jour")}</h3>
               <p className="card-sub">À suivre avant la fin de la journée</p>
             </div>
-            <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>Pointer</Link>
+            <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Pointer")}</Link>
           </div>
           <div className="card-body">
             {!isLoading && !(data?.absents ?? []).length && (
@@ -281,7 +284,7 @@ export function TeacherDashboard() {
               <h3>{t("Annonces de l’école")}</h3>
               <p className="card-sub">Communications qui vous concernent</p>
             </div>
-            <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir</Link>
+            <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir")}</Link>
           </div>
           <div className="card-body" style={{ paddingTop: 10 }}>
             {isLoading && <TableSkeleton rows={2} cols={2} />}
@@ -346,7 +349,7 @@ export function TeacherDashboard() {
               <h3>{t("Dernières notes saisies")}</h3>
               <p className="card-sub">{data?.term ?? 'Trimestre en cours'}</p>
             </div>
-            <Link to="/app/resultats" className="small strong" style={{ color: 'var(--primary-700)' }}>Notes & bulletins</Link>
+            <Link to="/app/resultats" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Notes & bulletins")}</Link>
           </div>
           <div className="card-body">
             {isLoading && <TableSkeleton rows={3} cols={3} />}

@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, BookOpenCheck, CreditCard, Pencil, Percent, Plus, Trash2, X } from 'lucide-react';
@@ -22,6 +23,8 @@ const DEFAULT_LINES: LineForm[] = [
 ];
 
 export function PlansTab({ settings }: { settings: FinanceSettings | null }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const queryClient = useQueryClient();
   const toast = useToast();
   const currency = settings?.currency ?? 'XAF';
@@ -164,8 +167,8 @@ export function PlansTab({ settings }: { settings: FinanceSettings | null }) {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Plan</th><th>Année</th><th>Niveau</th><th className="num">Total</th>
-                  <th className="num">Échéances</th><th className="num">Factures</th><th>Statut</th><th />
+                  <th>Plan</th><th>Année</th><th>{__snaT("Niveau")}</th><th className="num">{__snaT("Total")}</th>
+                  <th className="num">Échéances</th><th className="num">Factures</th><th>{__snaT("Statut")}</th><th />
                 </tr>
               </thead>
               <tbody>
@@ -207,7 +210,7 @@ export function PlansTab({ settings }: { settings: FinanceSettings | null }) {
         description="Chaque ligne devient une échéance de la facture. Le décalage est exprimé en jours depuis la première échéance."
         footer={(
           <>
-            <Button variant="ghost" onClick={closeForm}>Annuler</Button>
+            <Button variant="ghost" onClick={closeForm}>{__snaT("Annuler")}</Button>
             <Button
               variant="primary"
               loading={save.isPending}
@@ -230,7 +233,7 @@ export function PlansTab({ settings }: { settings: FinanceSettings | null }) {
             <Input id="planName" value={form.name} placeholder="Scolarité 6e — 2025-2026"
               onChange={(event) => setForm({ ...form, name: event.target.value })} />
           </Field>
-          <Field label="Année scolaire" htmlFor="planYear">
+          <Field label={__snaT("Année scolaire")} htmlFor="planYear">
             <Input id="planYear" value={form.year} placeholder="2025-2026"
               onChange={(event) => setForm({ ...form, year: event.target.value })} />
           </Field>
@@ -278,11 +281,11 @@ export function PlansTab({ settings }: { settings: FinanceSettings | null }) {
             </div>
           </div>
 
-          <Field label="Notes internes" htmlFor="planNotes" className="span-2">
+          <Field label={__snaT("Notes internes")} htmlFor="planNotes" className="span-2">
             <Textarea id="planNotes" rows={2} value={form.notes} maxLength={600}
               onChange={(event) => setForm({ ...form, notes: event.target.value })} />
           </Field>
-          <Field label="Statut" htmlFor="planStatus">
+          <Field label={__snaT("Statut")} htmlFor="planStatus">
             <Select id="planStatus" value={form.status}
               onChange={(event) => setForm({ ...form, status: event.target.value as 'actif' | 'archive' })}>
               <option value="actif">Actif</option>

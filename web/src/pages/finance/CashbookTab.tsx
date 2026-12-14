@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Landmark, LockKeyhole, Unlock } from 'lucide-react';
@@ -13,6 +14,8 @@ import type { Cashbook } from './types';
 const today = () => new Date().toISOString().slice(0, 10);
 
 export function CashbookTab({ currency }: { currency: string }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const queryClient = useQueryClient();
   const toast = useToast();
   const [date, setDate] = useState(today());
@@ -100,7 +103,7 @@ export function CashbookTab({ currency }: { currency: string }) {
           <div className="table-wrap">
             <table className="table">
               <thead>
-                <tr><th>Reçu</th><th>Élève</th><th>Moyen</th><th>Type</th><th className="num">Montant</th><th>Heure</th></tr>
+                <tr><th>{__snaT("Reçu")}</th><th>{__snaT("Élève")}</th><th>{__snaT("Moyen")}</th><th>{__snaT("Type")}</th><th className="num">{__snaT("Montant")}</th><th>{__snaT("Heure")}</th></tr>
               </thead>
               <tbody>
                 {book.payments.map((payment) => (
@@ -140,7 +143,7 @@ export function CashbookTab({ currency }: { currency: string }) {
             <SectionHead title="Dernières clôtures" />
             <div className="table-wrap">
               <table className="table">
-                <thead><tr><th>Journée</th><th>Statut</th><th className="num">Attendu</th><th className="num">Compté</th><th className="num">Écart</th></tr></thead>
+                <thead><tr><th>Journée</th><th>{__snaT("Statut")}</th><th className="num">Attendu</th><th className="num">Compté</th><th className="num">Écart</th></tr></thead>
                 <tbody>
                   {book.history.map((row) => (
                     <tr key={row.date}>
@@ -165,8 +168,8 @@ export function CashbookTab({ currency }: { currency: string }) {
         description={`Journée du ${formatDate(date, true)}`}
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setOpenModal(false)}>Annuler</Button>
-            <Button variant="primary" loading={openSession.isPending} onClick={() => { setError(null); openSession.mutate(); }}>Ouvrir</Button>
+            <Button variant="ghost" onClick={() => setOpenModal(false)}>{__snaT("Annuler")}</Button>
+            <Button variant="primary" loading={openSession.isPending} onClick={() => { setError(null); openSession.mutate(); }}>{__snaT("Ouvrir")}</Button>
           </>
         )}
       >
@@ -184,7 +187,7 @@ export function CashbookTab({ currency }: { currency: string }) {
         description={`Attendu : ${formatMoney(book?.total ?? 0)}`}
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setCloseModal(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setCloseModal(false)}>{__snaT("Annuler")}</Button>
             <Button variant="primary" loading={closeSession.isPending} onClick={() => { setError(null); closeSession.mutate(); }}>Clôturer</Button>
           </>
         )}
@@ -197,7 +200,7 @@ export function CashbookTab({ currency }: { currency: string }) {
           <Field label="Écart" htmlFor="cDiff">
             <Input id="cDiff" value={formatMoney(difference)} readOnly />
           </Field>
-          <Field label="Observations" htmlFor="cNotes" className="span-2">
+          <Field label={__snaT("Observations")} htmlFor="cNotes" className="span-2">
             <Textarea id="cNotes" rows={2} maxLength={500} value={notes}
               onChange={(event) => setNotes(event.target.value)} placeholder="Justification de l’écart, remise de fonds…" />
           </Field>
