@@ -91,7 +91,7 @@ export function NotificationsPanel() {
         </div>
       </Card>
 
-      <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
+      <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
         <Card className="card-pad">
           <div className="row gap-10">
             <span className={`status-dot ${email.ready ? 'on' : 'off'}`} />

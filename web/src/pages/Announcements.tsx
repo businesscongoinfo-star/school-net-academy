@@ -192,7 +192,7 @@ export function Announcements() {
       <div className="stack gap-16 mt-16">
         {filtered.map((announcement) => (
           <Card key={announcement.id} className="card-pad">
-            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+            <div className="row announcement-heading" style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
               <div className="row gap-10" style={{ alignItems: 'flex-start' }}>
                 <span className="stat-icon" style={{ width: 34, height: 34, borderRadius: 10, flex: 'none' }}>
                   <Bell size={16} />

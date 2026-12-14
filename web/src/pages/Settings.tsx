@@ -409,7 +409,7 @@ function ReportModelCard() {
         <Badge tone="primary">{data?.profile.country ?? '—'} · /{data?.profile.scale}</Badge>
       </div>
       <div className="card-body stack gap-14">
-        <div className="grid" style={{ gridTemplateColumns: '1.2fr 1fr 1fr', gap: 14 }}>
+        <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1.2fr 1fr 1fr', gap: 14 }}>
           <Field label="Pays du modèle">
             <Select value={form.countryCode} onChange={(event) => applyCountry(event.target.value)}>
               {(data?.countries ?? []).map((entry) => (
@@ -432,7 +432,7 @@ function ReportModelCard() {
         <Field label="En-tête officiel (ministère)" hint="Imprimé en haut du bulletin, juste au-dessus du nom de l’établissement.">
           <Input value={form.ministry} onChange={(event) => setForm({ ...form, ministry: event.target.value })} maxLength={220} />
         </Field>
-        <div className="grid" style={{ gridTemplateColumns: '1fr 140px', gap: 14 }}>
+        <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 140px', gap: 14 }}>
           <Field label="Direction / division de rattachement" hint="Facultatif : direction départementale, division provinciale…">
             <Input value={form.division} onChange={(event) => setForm({ ...form, division: event.target.value })} maxLength={160} />
           </Field>

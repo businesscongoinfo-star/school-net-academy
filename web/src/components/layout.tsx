@@ -311,7 +311,7 @@ export function AppShell() {
             <strong>{current?.label ?? 'Espace'}</strong>
           </div>
           <div className="topbar-actions">
-            <button type="button" className="topbar-search" onClick={() => setPaletteOpen(true)} title="Rechercher (Ctrl/⌘ + K)">
+            <button type="button" className="topbar-search" onClick={() => setPaletteOpen(true)} aria-label="Rechercher" title="Rechercher (Ctrl/⌘ + K)">
               <Search size={15} />
               <span className="hide-sm">Rechercher…</span>
               <kbd className="hide-sm">⌘K</kbd>
@@ -337,7 +337,7 @@ export function AppShell() {
             )}
             <NotificationsBell />
             <div style={{ position: 'relative' }} ref={menuRef}>
-              <button className="topbar-user" onClick={() => setMenuOpen((open) => !open)} aria-expanded={menuOpen}>
+              <button className="topbar-user" onClick={() => setMenuOpen((open) => !open)} aria-label="Menu du compte" aria-expanded={menuOpen}>
                 <Avatar name={user.name} color={user.avatarColor} src={user.profilePhoto} size="sm" />
                 <span className="meta">
                   <strong>{user.name.split(' ')[0]}</strong>
