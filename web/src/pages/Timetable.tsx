@@ -1,3 +1,4 @@
+import { useLanguage, translate } from '../lib/language';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Pencil, Trash2, CalendarDays, Clock, MapPin, AlertTriangle, ChevronRight } from 'lucide-react';
@@ -24,6 +25,8 @@ const emptyForm: FormState = {
 const TODAY_LABEL = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'][new Date().getDay()];
 
 export function Timetable() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -145,7 +148,7 @@ export function Timetable() {
   return (
     <>
       <PageHeader
-        title="Emploi du temps"
+        title={t("Emploi du temps")}
         subtitle="Planning hebdomadaire des classes et des amphis, séance par séance."
         actions={canEdit ? <Button variant="primary" icon={Plus} onClick={() => openCreate()}>Nouvelle séance</Button> : undefined}
       />
@@ -160,11 +163,11 @@ export function Timetable() {
       <Card className="mt-16">
         <div className="table-toolbar" style={{ flexWrap: 'wrap' }}>
           <div className="filter-bar">
-            <Select value={scopeClass} onChange={(event) => { setScopeClass(event.target.value); if (event.target.value) setScopeProgram(''); }} aria-label="Classe">
+            <Select value={scopeClass} onChange={(event) => { setScopeClass(event.target.value); if (event.target.value) setScopeProgram(''); }} aria-label={t("Classe")}>
               <option value="">Toutes les classes</option>
               {classes.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
             </Select>
-            <Select value={scopeProgram} onChange={(event) => { setScopeProgram(event.target.value); if (event.target.value) setScopeClass(''); }} aria-label="Filière">
+            <Select value={scopeProgram} onChange={(event) => { setScopeProgram(event.target.value); if (event.target.value) setScopeClass(''); }} aria-label={t("Filière")}>
               <option value="">Toutes les filières</option>
               {programs.map((option) => <option key={option.id} value={option.id}>{option.code} — {option.name}</option>)}
             </Select>
@@ -181,7 +184,7 @@ export function Timetable() {
 
         {isError && (
           <div className="card-pad">
-            <EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} />
+            <EmptyState icon={AlertTriangle} title={t("Chargement impossible")} action={<Button onClick={() => refetch()}>{t("Réessayer")}</Button>} />
           </div>
         )}
 
@@ -258,7 +261,7 @@ export function Timetable() {
                 Supprimer
               </Button>
             )}
-            <Button variant="ghost" onClick={() => setFormOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>{t("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
               {editing ? 'Enregistrer' : 'Planifier'}
             </Button>
@@ -271,57 +274,57 @@ export function Timetable() {
               {formError}
             </div>
           )}
-          <Field label="Intitulé" htmlFor="sTitle" className="span-2">
+          <Field label={t("Intitulé")} htmlFor="sTitle" className="span-2">
             <Input id="sTitle" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="Mathématiques — équations du second degré" />
           </Field>
-          <Field label="Affectation" htmlFor="sScope">
+          <Field label={t("Affectation")} htmlFor="sScope">
             <Select id="sScope" value={form.scope} onChange={(event) => setForm({ ...form, scope: event.target.value as FormState['scope'] })}>
               <option value="classe">Classe (école)</option>
               <option value="filiere">Filière (université)</option>
             </Select>
           </Field>
           {form.scope === 'classe' ? (
-            <Field label="Classe" htmlFor="sClass">
+            <Field label={t("Classe")} htmlFor="sClass">
               <Select id="sClass" value={form.classId} onChange={(event) => setForm({ ...form, classId: event.target.value })}>
                 <option value="">Sélectionner…</option>
                 {classes.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
               </Select>
             </Field>
           ) : (
-            <Field label="Filière" htmlFor="sProgram">
+            <Field label={t("Filière")} htmlFor="sProgram">
               <Select id="sProgram" value={form.programId} onChange={(event) => setForm({ ...form, programId: event.target.value })}>
                 <option value="">Sélectionner…</option>
                 {programs.map((option) => <option key={option.id} value={option.id}>{option.code} — {option.name}</option>)}
               </Select>
             </Field>
           )}
-          <Field label="Jour" htmlFor="sDay">
+          <Field label={t("Jour")} htmlFor="sDay">
             <Select id="sDay" value={form.day} onChange={(event) => setForm({ ...form, day: event.target.value })}>
               {(meta?.days ?? ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi']).map((day) => (
                 <option key={day} value={day}>{day}</option>
               ))}
             </Select>
           </Field>
-          <Field label="Type de séance" htmlFor="sKind">
+          <Field label={t("Type de séance")} htmlFor="sKind">
             <Select id="sKind" value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value })}>
               {(meta?.scheduleKinds ?? ['Cours', 'TD', 'TP', 'Examen', 'Soutenance']).map((kind) => (
                 <option key={kind} value={kind}>{kind}</option>
               ))}
             </Select>
           </Field>
-          <Field label="Début" htmlFor="sStart">
+          <Field label={t("Début")} htmlFor="sStart">
             <Input id="sStart" type="time" value={form.startTime} onChange={(event) => setForm({ ...form, startTime: event.target.value })} />
           </Field>
-          <Field label="Fin" htmlFor="sEnd">
+          <Field label={t("Fin")} htmlFor="sEnd">
             <Input id="sEnd" type="time" value={form.endTime} onChange={(event) => setForm({ ...form, endTime: event.target.value })} />
           </Field>
-          <Field label="Enseignant" htmlFor="sTeacher">
+          <Field label={t("Enseignant")} htmlFor="sTeacher">
             <Select id="sTeacher" value={form.teacherId} onChange={(event) => setForm({ ...form, teacherId: event.target.value })}>
               <option value="">À affecter</option>
               {teachers.map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.name}</option>)}
             </Select>
           </Field>
-          <Field label="Salle / Amphi" htmlFor="sRoom">
+          <Field label={t("Salle / Amphi")} htmlFor="sRoom">
             <Input id="sRoom" value={form.room} onChange={(event) => setForm({ ...form, room: event.target.value })} placeholder="Salle 204 / Amphi B" />
           </Field>
         </div>

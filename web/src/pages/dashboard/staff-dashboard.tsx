@@ -1,3 +1,4 @@
+import { useLanguage, translate } from '../../lib/language';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
@@ -52,6 +53,8 @@ function greeting() {
 }
 
 export function StaffDashboard() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const { user } = useAuth();
   const { data, isLoading, isFetching, refetch, isError } = useQuery({
     queryKey: ['dashboard', 'staff'],
@@ -71,24 +74,24 @@ export function StaffDashboard() {
   return (
     <>
       <PageHeader
-        title="Tableau de bord"
+        title={t("Tableau de bord")}
         subtitle={`${roleLabel}${data?.school ? ` · ${data.school.name}` : ''}`}
-        actions={<Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>Actualiser</Button>}
+        actions={<Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>{t("Actualiser")}</Button>}
       />
 
       {isError && (
         <Card className="card-pad">
           <EmptyState
             icon={AlertTriangle}
-            title="Les données n’ont pas pu être chargées"
-            description="Vérifiez votre connexion puis réessayez."
-            action={<Button variant="primary" onClick={() => refetch()}>Réessayer</Button>}
+            title={t("Les données n’ont pas pu être chargées")}
+            description={t("Vérifiez votre connexion puis réessayez.")}
+            action={<Button variant="primary" onClick={() => refetch()}>{t("Réessayer")}</Button>}
           />
         </Card>
       )}
 
       <section className="hello-card">
-        <h2>{greeting()}, {user?.name.split(' ')[0]} 👋</h2>
+        <h2>{t(greeting())}, {user?.name.split(' ')[0]} 👋</h2>
         <p>
           Votre espace {roleLabel.toLowerCase()} : {available.length
             ? `vous avez accès à ${available.length} domaine(s) — ${available.slice(0, 3).map((entry) => entry.label.toLowerCase()).join(', ')}${available.length > 3 ? '…' : ''}.`
@@ -126,43 +129,43 @@ export function StaffDashboard() {
 
       <div className="grid grid-4 mt-16">
         <StatCard
-          label="Élèves de l’école" icon={Users} loading={isLoading}
+          label={t("Élèves de l’école")} icon={Users} loading={isLoading}
           value={String(data?.kpis.activeStudents ?? 0)}
           foot={<span>{data?.kpis.students ?? 0} inscrit(s) au total</span>}
         />
         <StatCard
-          label="Présents aujourd’hui" icon={UserCheck} tone="info" loading={isLoading}
+          label={t("Présents aujourd’hui")} icon={UserCheck} tone="info" loading={isLoading}
           value={`${data?.kpis.presentToday ?? 0}`}
           foot={<span>sur {data?.kpis.attendanceToday ?? 0} pointage(s)</span>}
         />
         {data?.library ? (
           <StatCard
-            label="Prêts en cours" icon={Library} tone="violet" loading={isLoading}
+            label={t("Prêts en cours")} icon={Library} tone="violet" loading={isLoading}
             value={String(data.library.activeLoans)}
             foot={<span>{data.library.lateLoans} en retard · {data.library.available} ouvrages disponibles</span>}
           />
         ) : (
           <StatCard
-            label="Domaines ouverts" icon={ClipboardList} tone="violet" loading={isLoading}
+            label={t("Domaines ouverts")} icon={ClipboardList} tone="violet" loading={isLoading}
             value={String(available.length)}
             foot={<span>selon votre rôle</span>}
           />
         )}
         {data?.cash ? (
           <StatCard
-            label="Caisse du jour" icon={Wallet} tone="amber" loading={isLoading}
+            label={t("Caisse du jour")} icon={Wallet} tone="amber" loading={isLoading}
             value={formatMoney(data.cash.collectedToday, true)}
             foot={<span>{formatMoney(data.cash.late, true)} en retard à recouvrer</span>}
           />
         ) : data?.canteen ? (
           <StatCard
-            label="Repas servis" icon={UtensilsCrossed} tone="amber" loading={isLoading}
+            label={t("Repas servis")} icon={UtensilsCrossed} tone="amber" loading={isLoading}
             value={String(data.canteen.servedToday)}
             foot={<span>{data.canteen.subscribers} abonné(s) actif(s)</span>}
           />
         ) : (
           <StatCard
-            label="Présence du jour" icon={UserCheck} tone="amber" loading={isLoading}
+            label={t("Présence du jour")} icon={UserCheck} tone="amber" loading={isLoading}
             value={attendanceRate === null ? '—' : `${attendanceRate} %`}
             foot={<span>{data?.kpis.presentToday ?? 0} présent(s)</span>}
           />
@@ -172,7 +175,7 @@ export function StaffDashboard() {
       <Card className="mt-16">
         <div className="card-head">
           <div>
-            <h3>Mes domaines de travail</h3>
+            <h3>{t("Mes domaines de travail")}</h3>
             <p className="card-sub">Les écrans que votre rôle {roleLabel.toLowerCase()} vous ouvre</p>
           </div>
           <Badge tone="neutral" dot>{available.length} domaine(s)</Badge>
@@ -213,7 +216,7 @@ export function StaffDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>Vie de l’école</h3>
+              <h3>{t("Vie de l’école")}</h3>
               <p className="card-sub">Repères du jour</p>
             </div>
             <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>Présences</Link>
@@ -315,7 +318,7 @@ export function StaffDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>Annonces</h3>
+              <h3>{t("Annonces")}</h3>
               <p className="card-sub">Dernières communications de l’école</p>
             </div>
             <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir</Link>
@@ -334,7 +337,7 @@ export function StaffDashboard() {
               </div>
             ))}
             {!isLoading && !(data?.announcements ?? []).length && (
-              <EmptyState icon={Megaphone} title="Aucune annonce" description="Les communications de la direction apparaîtront ici." />
+              <EmptyState icon={Megaphone} title={t("Aucune annonce")} description="Les communications de la direction apparaîtront ici." />
             )}
           </div>
         </Card>

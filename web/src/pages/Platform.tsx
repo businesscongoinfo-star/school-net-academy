@@ -28,6 +28,9 @@ import { ContentTab } from './platform/ContentTab';
 import { PaymentsTab } from './platform/PaymentsTab';
 import { FinancialArchives } from './platform/FinancialArchives';
 import { AccessRequestsPanel } from './platform/AccessRequests';
+import { useLanguage, translate } from '../lib/language';
+import { PUBLIC_COPY } from '../lib/public-languages';
+import { LanguageSelector } from '../components/language-selector';
 import { COUNTRIES, formatCurrency } from '../lib/countries';
 import { formatDate, formatDateTime, formatNumber, initials as initialsOf, relativeTime } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
@@ -177,6 +180,8 @@ const TAB_META: Record<TabId, {
 };
 
 export function Platform() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { success, error: toastError } = useToast();
@@ -274,6 +279,7 @@ export function Platform() {
       items: TABS
         .filter((entry) => allowed.includes(entry.id) && TAB_META[entry.id].group === group.id)
         .filter((entry) => !normalized
+          || t(entry.label).toLowerCase().includes(normalized)
           || entry.label.toLowerCase().includes(normalized)
           || TAB_META[entry.id].title.toLowerCase().includes(normalized)
           || TAB_META[entry.id].subtitle.toLowerCase().includes(normalized)
@@ -289,7 +295,7 @@ export function Platform() {
           ref={searchRef}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Rechercher un espace…"
+          placeholder={t('Rechercher un espace…')}
           aria-label="Rechercher un espace de la plateforme"
         />
         {query ? (
@@ -300,7 +306,7 @@ export function Platform() {
       <nav className="plat-nav" aria-label="Sections de la plateforme">
         {visibleGroups.map((group) => (
           <div className="plat-nav-group" key={group.id}>
-            <div className="plat-nav-label" title={group.hint}>{group.label}</div>
+            <div className="plat-nav-label" title={group.hint}>{t(group.label)}</div>
             {group.items.map((entry) => {
               const item = TAB_META[entry.id];
               const badge = badges[entry.id];
@@ -314,7 +320,7 @@ export function Platform() {
                   title={item.subtitle}
                 >
                   <entry.icon size={16} />
-                  <span className="plat-nav-txt">{entry.label}</span>
+                  <span className="plat-nav-txt">{t(entry.label)}</span>
                   {badge && <span className={`plat-nav-badge ${badge.tone}`}>{badge.label}</span>}
                 </button>
               );
@@ -343,7 +349,7 @@ export function Platform() {
       <span className="plat-user-avatar">{initialsOf(user?.name)}</span>
       <div className="grow">
         <strong>{user?.name ?? 'Super administrateur'}</strong>
-        <span>{PLATFORM_ROLE_LABEL[role]}</span>
+        <span>{t(PLATFORM_ROLE_LABEL[role])}</span>
       </div>
       {user?.tenant && (
         <Link className="plat-icon-btn" to="/app" title="Revenir à l’espace école" aria-label="Espace école">
@@ -388,7 +394,7 @@ export function Platform() {
               <span className="plat-side-logo"><Crown size={18} /></span>
               <div className="grow">
                 <strong>Super administration</strong>
-                <span>{PLATFORM_ROLE_LABEL[role]}</span>
+                <span>{t(PLATFORM_ROLE_LABEL[role])}</span>
               </div>
               <button type="button" className="icon-btn" onClick={() => setMenuOpen(false)} aria-label="Fermer">
                 <X size={16} />
@@ -406,11 +412,12 @@ export function Platform() {
             <Menu size={16} />
           </button>
           <div className="plat-topbar-title">
-            <div className="plat-eyebrow">{groupLabel}</div>
-            <h1>{meta.title}</h1>
+            <div className="plat-eyebrow">{t(groupLabel)}</div>
+            <h1 lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{t(meta.title)}</h1>
             <p>{meta.subtitle}</p>
           </div>
           <div className="plat-topbar-actions">
+            <LanguageSelector />
             <NotificationsBell />
             <div className="plat-today">
               <CalendarDays size={14} />
@@ -422,11 +429,12 @@ export function Platform() {
           </div>
         </header>
 
+        {language !== 'fr' && <div className="app-language-notice" role="status" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{PUBLIC_COPY[language].notice}</div>}
         <div className={`plat-hero role-${role}`} aria-label="Vos accès plateforme">
           {(() => { const Icon = ROLE_ICON[role]; return <span className="plat-hero-icon"><Icon size={20} /></span>; })()}
           <div className="plat-hero-text">
             <div className="plat-hero-role">
-              <strong>{PLATFORM_ROLE_LABEL[role]}</strong>
+              <strong>{t(PLATFORM_ROLE_LABEL[role])}</strong>
               <span className="plat-hero-dot" aria-hidden="true">•</span>
               <span>{allowed.length} espaces accessibles sur {TABS.length}</span>
             </div>

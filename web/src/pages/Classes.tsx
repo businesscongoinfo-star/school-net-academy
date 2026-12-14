@@ -1,3 +1,4 @@
+import { useLanguage, translate } from '../lib/language';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -26,6 +27,8 @@ const emptyForm: FormState = {
 };
 
 export function Classes() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -109,16 +112,16 @@ export function Classes() {
   return (
     <>
       <PageHeader
-        title="Classes"
+        title={t("Classes")}
         subtitle="Effectifs, salles et enseignants titulaires."
         actions={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle classe</Button> : undefined}
       />
 
       <div className="grid grid-4">
-        <StatCard label="Classes ouvertes" value={data?.stats.total ?? 0} icon={School} loading={isLoading} foot={<span>{data?.stats.students ?? 0} élèves affectés</span>} />
-        <StatCard label="Places disponibles" value={data?.stats.places ?? 0} icon={DoorOpen} tone="info" loading={isLoading} foot={<span>Capacité restante</span>} />
+        <StatCard label={t("Classes ouvertes")} value={data?.stats.total ?? 0} icon={School} loading={isLoading} foot={<span>{data?.stats.students ?? 0} élèves affectés</span>} />
+        <StatCard label={t("Places disponibles")} value={data?.stats.places ?? 0} icon={DoorOpen} tone="info" loading={isLoading} foot={<span>Capacité restante</span>} />
         <StatCard label="Recouvrement" value={formatMoney(data?.stats.collected, true)} icon={Wallet} tone="amber" loading={isLoading} foot={<span>Tous paiements confondus</span>} />
-        <StatCard label="Niveaux" value={new Set(items.map((cls) => cls.level)).size} icon={GraduationCap} tone="violet" loading={isLoading} foot={<span>De la 6ème à la Terminale</span>} />
+        <StatCard label={t("Niveaux")} value={new Set(items.map((cls) => cls.level)).size} icon={GraduationCap} tone="violet" loading={isLoading} foot={<span>De la 6ème à la Terminale</span>} />
       </div>
 
       <div className="row gap-10 wrap mt-16">
@@ -138,7 +141,7 @@ export function Classes() {
 
       {isError && (
         <Card className="mt-16">
-          <EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} />
+          <EmptyState icon={AlertTriangle} title={t("Chargement impossible")} action={<Button onClick={() => refetch()}>{t("Réessayer")}</Button>} />
         </Card>
       )}
 
@@ -168,8 +171,8 @@ export function Classes() {
                 </div>
                 {isAdmin && (
                   <div className="actions" style={{ opacity: 1 }}>
-                    <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(cls)} />
-                    <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(cls)} />
+                    <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(cls)} />
+                    <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(cls)} />
                   </div>
                 )}
               </div>
@@ -210,7 +213,7 @@ export function Classes() {
         description="Les effectifs et les frais sont utilisés dans toute la plateforme."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setFormOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>{t("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
               {editing ? 'Enregistrer' : 'Créer la classe'}
             </Button>
@@ -223,20 +226,20 @@ export function Classes() {
               {formError}
             </div>
           )}
-          <Field label="Nom de la classe" htmlFor="className">
+          <Field label={t("Nom de la classe")} htmlFor="className">
             <Input id="className" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="6ème A" />
           </Field>
-          <Field label="Niveau" htmlFor="classLevel">
+          <Field label={t("Niveau")} htmlFor="classLevel">
             <Select id="classLevel" value={form.level} onChange={(event) => setForm({ ...form, level: event.target.value })}>
               {(meta.data?.levels ?? ['6ème', '5ème', '4ème', '3ème', '2nde', '1ère', 'Terminale']).map((level) => (
                 <option key={level} value={level}>{level}</option>
               ))}
             </Select>
           </Field>
-          <Field label="Salle" htmlFor="classRoom">
+          <Field label={t("Salle")} htmlFor="classRoom">
             <Input id="classRoom" value={form.room} onChange={(event) => setForm({ ...form, room: event.target.value })} placeholder="Salle 101" />
           </Field>
-          <Field label="Enseignant titulaire" htmlFor="classTeacher">
+          <Field label={t("Enseignant titulaire")} htmlFor="classTeacher">
             <Select id="classTeacher" value={form.teacherId} onChange={(event) => setForm({ ...form, teacherId: event.target.value })}>
               <option value="">Non assigné</option>
               {(meta.data?.teachers ?? []).map((teacher) => (
@@ -244,10 +247,10 @@ export function Classes() {
               ))}
             </Select>
           </Field>
-          <Field label="Capacité" htmlFor="classCapacity">
+          <Field label={t("Capacité")} htmlFor="classCapacity">
             <Input id="classCapacity" type="number" min={1} max={120} value={form.capacity} onChange={(event) => setForm({ ...form, capacity: event.target.value })} />
           </Field>
-          <Field label="Frais annuels (FCFA)" htmlFor="classFee">
+          <Field label={t("Frais annuels (FCFA)")} htmlFor="classFee">
             <Input id="classFee" type="number" min={0} step={5000} value={form.tuitionFee} onChange={(event) => setForm({ ...form, tuitionFee: event.target.value })} />
           </Field>
           <Field label="Horaires" htmlFor="classSchedule" className="span-2">

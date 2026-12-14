@@ -1,3 +1,4 @@
+import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -28,6 +29,8 @@ const OPTIONS: { value: Status; icon: typeof CheckCircle2 }[] = [
 const today = () => new Date().toISOString().slice(0, 10);
 
 export function Attendance() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -155,8 +158,8 @@ export function Attendance() {
   return (
     <>
       <PageHeader
-        title="Présences"
-        subtitle="Pointage quotidien des élèves et des étudiants, séance par séance."
+        title={t("Présences")}
+        subtitle={t("Pointage quotidien des élèves et des étudiants, séance par séance.")}
         actions={(
           <>
             <Button icon={Download} onClick={exportCsv} disabled={!records.length}>Exporter</Button>
@@ -180,23 +183,23 @@ export function Attendance() {
       </Card>
 
       <div className="grid grid-4 mt-16">
-        <StatCard label="Pointés" value={marked} icon={Users} loading={isLoading} foot={<span>sur {roster.length} inscrit(s)</span>} />
-        <StatCard label="Présents" value={counts.present} icon={CheckCircle2} tone="info" loading={isLoading} foot={<span>{counts.retard} retard(s)</span>} />
-        <StatCard label="Absents" value={counts.absent} icon={XCircle} tone="danger" loading={isLoading} foot={<span>{counts.excuse} excusé(s)</span>} />
-        <StatCard label="Taux de présence" value={rate === null ? '—' : `${rate}%`} icon={CalendarDays} tone="violet" loading={isLoading} foot={<span>{date}</span>} />
+        <StatCard label={t("Pointés")} value={marked} icon={Users} loading={isLoading} foot={<span>sur {roster.length} inscrit(s)</span>} />
+        <StatCard label={t("Présents")} value={counts.present} icon={CheckCircle2} tone="info" loading={isLoading} foot={<span>{counts.retard} retard(s)</span>} />
+        <StatCard label={t("Absents")} value={counts.absent} icon={XCircle} tone="danger" loading={isLoading} foot={<span>{counts.excuse} excusé(s)</span>} />
+        <StatCard label={t("Taux de présence")} value={rate === null ? '—' : `${rate}%`} icon={CalendarDays} tone="violet" loading={isLoading} foot={<span>{date}</span>} />
       </div>
 
       <Card className="mt-16">
         <div className="card-pad" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
-          <Field label="Date" htmlFor="aDate" className="mb-0">
+          <Field label={t("Date")} htmlFor="aDate" className="mb-0">
             <Input id="aDate" type="date" value={date} max={today()} onChange={(event) => setDate(event.target.value)} style={{ width: 170 }} />
           </Field>
-          <Field label="Séance" htmlFor="aSession" className="mb-0">
+          <Field label={t("Séance")} htmlFor="aSession" className="mb-0">
             <Select id="aSession" value={session} onChange={(event) => setSession(event.target.value)} style={{ width: 140 }}>
               {sessions.map((option) => <option key={option} value={option}>{option}</option>)}
             </Select>
           </Field>
-          <Field label="Type" htmlFor="aScope" className="mb-0">
+          <Field label={t("Type")} htmlFor="aScope" className="mb-0">
             <Select
               id="aScope"
               value={scope}
@@ -211,14 +214,14 @@ export function Attendance() {
             </Select>
           </Field>
           {scope === 'classe' ? (
-            <Field label="Classe" htmlFor="aClass" className="mb-0">
+            <Field label={t("Classe")} htmlFor="aClass" className="mb-0">
               <Select id="aClass" value={classId} onChange={(event) => { setClassId(event.target.value); setProgramId(''); }} style={{ width: 180 }}>
                 <option value="">Sélectionner une classe…</option>
                 {classes.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
               </Select>
             </Field>
           ) : (
-            <Field label="Filière" htmlFor="aProgram" className="mb-0">
+            <Field label={t("Filière")} htmlFor="aProgram" className="mb-0">
               <Select id="aProgram" value={programId} onChange={(event) => { setProgramId(event.target.value); setClassId(''); }} style={{ width: 230 }}>
                 <option value="">Sélectionner une filière…</option>
                 {programs.map((option) => <option key={option.id} value={option.id}>{option.code} — {option.name}</option>)}
@@ -226,7 +229,7 @@ export function Attendance() {
             </Field>
           )}
           <div className="grow" />
-          <SearchInput value={search} onChange={setSearch} placeholder="Nom ou matricule…" className="mb-0" />
+          <SearchInput value={search} onChange={setSearch} placeholder={t("Nom ou matricule…")} className="mb-0" />
         </div>
       </Card>
 
@@ -235,7 +238,7 @@ export function Attendance() {
       {isError && (
         <Card className="mt-16">
           <div className="card-pad">
-            <EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} />
+            <EmptyState icon={AlertTriangle} title={t("Chargement impossible")} action={<Button onClick={() => refetch()}>{t("Réessayer")}</Button>} />
           </div>
         </Card>
       )}

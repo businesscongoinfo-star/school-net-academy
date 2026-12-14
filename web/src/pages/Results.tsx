@@ -1,3 +1,4 @@
+import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -149,6 +150,8 @@ const scaleValue = (value: number | null | undefined, scale: number) => {
 };
 
 export function Results() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   /** Impression isolée : seul le bulletin sort, pas l'écran Notes. */
   const printBulletin = useIsolatedPrint();
   const { user } = useAuth();
@@ -376,8 +379,8 @@ export function Results() {
   return (
     <>
       <PageHeader
-        title="Notes & bulletins"
-        subtitle="Évaluations pondérées par matière, moyennes, rangs et bulletins officiels."
+        title={t("Notes & bulletins")}
+        subtitle={t("Évaluations pondérées par matière, moyennes, rangs et bulletins officiels.")}
         actions={(
           <>
             {isAdmin && (
@@ -398,10 +401,10 @@ export function Results() {
       />
 
       <div className="grid grid-4">
-        <StatCard label="Élèves évalués" value={stats?.eleves ?? 0} icon={Users} loading={isLoading} foot={<span>{data?.term}</span>} />
-        <StatCard label="Moyenne générale" value={`${formatAverage(stats?.moyenne ?? null)}/20`} icon={Award} tone="violet" loading={isLoading} foot={<Badge tone={appreciationOf(stats?.moyenne ?? null).tone}>{appreciationOf(stats?.moyenne ?? null).label}</Badge>} />
-        <StatCard label="Taux de réussite" value={`${stats?.reussite ?? 0}%`} icon={TrendingUp} tone="info" loading={isLoading} foot={<span>Moyenne ≥ 10/20</span>} />
-        <StatCard label="Évaluations saisies" value={stats?.evaluations ?? 0} icon={ClipboardCheck} tone="amber" loading={isLoading} foot={<span>{subjects.length} matière(s) notée(s)</span>} />
+        <StatCard label={t("Élèves évalués")} value={stats?.eleves ?? 0} icon={Users} loading={isLoading} foot={<span>{data?.term}</span>} />
+        <StatCard label={t("Moyenne générale")} value={`${formatAverage(stats?.moyenne ?? null)}/20`} icon={Award} tone="violet" loading={isLoading} foot={<Badge tone={appreciationOf(stats?.moyenne ?? null).tone}>{appreciationOf(stats?.moyenne ?? null).label}</Badge>} />
+        <StatCard label={t("Taux de réussite")} value={`${stats?.reussite ?? 0}%`} icon={TrendingUp} tone="info" loading={isLoading} foot={<span>Moyenne ≥ 10/20</span>} />
+        <StatCard label={t("Évaluations saisies")} value={stats?.evaluations ?? 0} icon={ClipboardCheck} tone="amber" loading={isLoading} foot={<span>{subjects.length} matière(s) notée(s)</span>} />
       </div>
 
       {(stats?.bulletinsBloques ?? 0) > 0 && (
@@ -473,17 +476,17 @@ export function Results() {
             options={(meta.data?.terms ?? ['Trimestre 1', 'Trimestre 2', 'Trimestre 3']).map((item) => ({ value: item, label: item }))}
           />
           <div className="filter-bar" style={{ marginLeft: 'auto' }}>
-            <Select value={classFilter} onChange={(event) => setClassFilter(event.target.value)} aria-label="Classe">
+            <Select value={classFilter} onChange={(event) => setClassFilter(event.target.value)} aria-label={t("Classe")}>
               <option value="">Toutes les classes</option>
               {(meta.data?.classes ?? []).map((cls) => <option key={cls.id} value={cls.id}>{cls.name}</option>)}
             </Select>
-            <SearchInput value={search} onChange={setSearch} placeholder="Rechercher un élève…" />
+            <SearchInput value={search} onChange={setSearch} placeholder={t("Rechercher un élève…")} />
           </div>
         </div>
 
         {isLoading && <TableSkeleton rows={7} cols={6} />}
 
-        {isError && <EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} />}
+        {isError && <EmptyState icon={AlertTriangle} title={t("Chargement impossible")} action={<Button onClick={() => refetch()}>{t("Réessayer")}</Button>} />}
 
         {!isLoading && !isError && rows.length === 0 && (
           <EmptyState
@@ -500,7 +503,7 @@ export function Results() {
               <thead>
                 <tr>
                   <th style={{ width: 48 }}>Rang</th>
-                  <th>Élève</th>
+                  <th>{t("Élève")}</th>
                   {subjects.map((subject) => {
                     const stat = data?.subjectStats?.[subject];
                     return (
@@ -514,7 +517,7 @@ export function Results() {
                   })}
                   <th>Moyenne</th>
                   <th>Mention</th>
-                  <th aria-label="Actions" />
+                  <th aria-label={t("Actions")} />
                 </tr>
               </thead>
               <tbody>
@@ -568,7 +571,7 @@ export function Results() {
                     <td>
                       <div className="actions">
                         <Button size="sm" variant="ghost" icon={FileText} onClick={() => setBulletin(row)}>Bulletin</Button>
-                        {canEdit && <IconButton icon={Pencil} label="Ajouter une note" onClick={() => openCreate(row.studentId, '')} />}
+                        {canEdit && <IconButton icon={Pencil} label={t("Ajouter une note")} onClick={() => openCreate(row.studentId, '')} />}
                       </div>
                     </td>
                   </tr>
@@ -596,7 +599,7 @@ export function Results() {
           ? `${detailRow.className ?? 'Sans classe'} · ${activeTerm} · moyenne de la matière ${fmt(detailEntry?.score)}/20`
           : undefined}
         wide
-        footer={<Button variant="ghost" onClick={() => setDetail(null)}>Fermer</Button>}
+        footer={<Button variant="ghost" onClick={() => setDetail(null)}>{t("Fermer")}</Button>}
       >
         {detailRow && detail && (
           <div className="stack gap-12">
@@ -611,12 +614,12 @@ export function Results() {
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>Type</th>
-                      <th>Date</th>
-                      <th>Note</th>
+                      <th>{t("Type")}</th>
+                      <th>{t("Date")}</th>
+                      <th>{t("Note")}</th>
                       <th>Poids</th>
-                      <th>Commentaire</th>
-                      <th aria-label="Actions" />
+                      <th>{t("Commentaire")}</th>
+                      <th aria-label={t("Actions")} />
                     </tr>
                   </thead>
                   <tbody>
@@ -631,7 +634,7 @@ export function Results() {
                           <div className="actions">
                             <IconButton
                               icon={Pencil}
-                              label="Modifier"
+                              label={t("Modifier")}
                               onClick={() => {
                                 setForm({
                                   id: evaluation.id, studentId: detail.row.studentId, subject: detail.subject,
@@ -644,7 +647,7 @@ export function Results() {
                             />
                             <IconButton
                               icon={Trash2}
-                              label="Supprimer"
+                              label={t("Supprimer")}
                               tone="danger"
                               onClick={() => evaluation.id && setToDelete({ id: evaluation.id, label: `${detail.subject} · ${detailRow.studentName}` })}
                             />
@@ -667,7 +670,7 @@ export function Results() {
 
             <Card className="card-pad">
               <div className="row gap-8 wrap" style={{ alignItems: 'flex-end' }}>
-                <Field label="Type" htmlFor="evKind">
+                <Field label={t("Type")} htmlFor="evKind">
                   <Select id="evKind" value={evaluationDraft.kind} onChange={(event) => setEvaluationDraft({ ...evaluationDraft, kind: event.target.value })}>
                     {kinds.map((kind) => <option key={kind.id} value={kind.id}>{kind.label}</option>)}
                   </Select>
@@ -678,7 +681,7 @@ export function Results() {
                 <Field label="Poids" htmlFor="evCoef">
                   <Input id="evCoef" type="number" min={1} max={10} value={evaluationDraft.coefficient} onChange={(event) => setEvaluationDraft({ ...evaluationDraft, coefficient: event.target.value })} />
                 </Field>
-                <Field label="Commentaire" htmlFor="evComment">
+                <Field label={t("Commentaire")} htmlFor="evComment">
                   <Input id="evComment" value={evaluationDraft.comment} onChange={(event) => setEvaluationDraft({ ...evaluationDraft, comment: event.target.value })} placeholder="Bon travail…" />
                 </Field>
                 <Button
@@ -721,7 +724,7 @@ export function Results() {
                 Supprimer
               </Button>
             )}
-            <Button variant="ghost" onClick={() => setForm(null)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setForm(null)}>{t("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
               {form?.id ? 'Enregistrer' : 'Ajouter la note'}
             </Button>
@@ -731,7 +734,7 @@ export function Results() {
         {form && (
           <div className="form-grid">
             {formError && <div className="form-alert span-2">{formError}</div>}
-            <Field label="Élève" htmlFor="gStudent" className="span-2">
+            <Field label={t("Élève")} htmlFor="gStudent" className="span-2">
               <Select id="gStudent" value={form.studentId} onChange={(event) => setForm({ ...form, studentId: event.target.value })}>
                 <option value="">Sélectionner un élève…</option>
                 {(meta.data?.students ?? []).map((student) => (
@@ -739,25 +742,25 @@ export function Results() {
                 ))}
               </Select>
             </Field>
-            <Field label="Matière" htmlFor="gSubject">
+            <Field label={t("Matière")} htmlFor="gSubject">
               <Select id="gSubject" value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })}>
                 {(meta.data?.subjects ?? subjects).map((subject) => <option key={subject} value={subject}>{subject}</option>)}
               </Select>
             </Field>
-            <Field label="Période" htmlFor="gTerm">
+            <Field label={t("Période")} htmlFor="gTerm">
               <Select id="gTerm" value={form.term} onChange={(event) => setForm({ ...form, term: event.target.value })}>
                 {(meta.data?.terms ?? []).map((item) => <option key={item} value={item}>{item}</option>)}
               </Select>
             </Field>
-            <Field label="Type d’évaluation" htmlFor="gKind">
+            <Field label={t("Type d’évaluation")} htmlFor="gKind">
               <Select id="gKind" value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value })}>
                 {kinds.map((kind) => <option key={kind.id} value={kind.id}>{kind.label}</option>)}
               </Select>
             </Field>
-            <Field label="Note sur 20" htmlFor="gScore">
+            <Field label={t("Note sur 20")} htmlFor="gScore">
               <Input id="gScore" type="number" min={0} max={20} step={0.25} value={form.score} onChange={(event) => setForm({ ...form, score: event.target.value })} placeholder="14.5" />
             </Field>
-            <Field label="Poids de l’évaluation" htmlFor="gCoef">
+            <Field label={t("Poids de l’évaluation")} htmlFor="gCoef">
               <Input id="gCoef" type="number" min={1} max={10} value={form.coefficient} onChange={(event) => setForm({ ...form, coefficient: event.target.value })} />
             </Field>
             <Field label="Appréciation de l'enseignant" htmlFor="gComment" className="span-2">
@@ -781,7 +784,7 @@ export function Results() {
                 Importer {catalogue.data.missing.length} matière(s) notée(s)
               </Button>
             ) : null}
-            <Button variant="ghost" onClick={() => setCatalogueOpen(false)}>Fermer</Button>
+            <Button variant="ghost" onClick={() => setCatalogueOpen(false)}>{t("Fermer")}</Button>
           </>
         )}
       >
@@ -799,10 +802,10 @@ export function Results() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Matière</th>
+                  <th>{t("Matière")}</th>
                   <th style={{ width: 120 }}>Coefficient</th>
                   <th style={{ width: 110 }}>Crédits</th>
-                  <th aria-label="Actions" />
+                  <th aria-label={t("Actions")} />
                 </tr>
               </thead>
               <tbody>
@@ -879,7 +882,7 @@ export function Results() {
         wide
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setBulletin(null)}>Fermer</Button>
+            <Button variant="ghost" onClick={() => setBulletin(null)}>{t("Fermer")}</Button>
             <Button variant="primary" icon={Printer} onClick={printBulletin} disabled={report.isLoading || !report.data}>
               Imprimer / PDF
             </Button>
@@ -888,7 +891,7 @@ export function Results() {
       >
         {report.isLoading && <TableSkeleton rows={8} cols={5} />}
         {report.isError && (
-          <EmptyState icon={AlertTriangle} title="Bulletin indisponible" description="Impossible de charger les moyennes de cet élève." action={<Button onClick={() => report.refetch()}>Réessayer</Button>} />
+          <EmptyState icon={AlertTriangle} title="Bulletin indisponible" description="Impossible de charger les moyennes de cet élève." action={<Button onClick={() => report.refetch()}>{t("Réessayer")}</Button>} />
         )}
         {report.data && (() => {
           // Le bulletin suit le modèle du pays : échelle, seuil de réussite et

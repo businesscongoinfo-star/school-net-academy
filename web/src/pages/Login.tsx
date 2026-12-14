@@ -6,6 +6,9 @@ import { ApiError } from '../lib/api';
 import { Logo } from '../components/logo';
 import { Button, Field, Input } from '../components/ui';
 import { Avatar } from '../components/ui';
+import { useLanguage, translate } from '../lib/language';
+import { PUBLIC_COPY } from '../lib/public-languages';
+import { LanguageSelector } from '../components/language-selector';
 
 /**
  * Comptes de test : ils n'apparaissent **jamais** en production, uniquement
@@ -33,6 +36,8 @@ function homeFor(user?: { platformRole?: string | null; tenant?: unknown } | nul
 
 export function Login() {
   const { user, login, loginMfa } = useAuth();
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   // Adresse mémorisée : préremplie après une déconnexion ou une expiration de
@@ -113,28 +118,30 @@ export function Login() {
           <Logo />
         </Link>
         <div className="auth-story">
-          <span className="auth-story-tag"><Sparkles size={14} /> L’éducation, ensemble</span>
-          <h1>Chaque parcours mérite de belles réussites<span>.</span></h1>
-          <p className="lead">Un espace pour réunir les écoles, les élèves et les familles, à chaque étape de la scolarité.</p>
+          <span className="auth-story-tag"><Sparkles size={14} /> {t('L’éducation, ensemble')}</span>
+          <h1 dir={language === 'ar' ? 'rtl' : 'ltr'}>{t('Chaque parcours mérite de belles réussites')}<span>.</span></h1>
+          <p className="lead" dir={language === 'ar' ? 'rtl' : 'ltr'}>{t('Un espace pour réunir les écoles, les élèves et les familles, à chaque étape de la scolarité.')}</p>
           <div className="auth-illustration" role="img" aria-label="Photographies d’élèves apprenant ensemble">
             <img src="/images/login-photo-classe.webp" alt="" />
             <img className="auth-illustration-next" src="/images/login-photo-etude.webp" alt="" />
           </div>
-          <div className="auth-story-footer"><span className="auth-story-dots" aria-hidden="true"><i /><i /></span><span>Ensemble, faisons grandir l’avenir.</span></div>
+          <div className="auth-story-footer"><span className="auth-story-dots" aria-hidden="true"><i /><i /></span><span>{t('Ensemble, faisons grandir l’avenir.')}</span></div>
         </div>
       </div>
 
       <div className="auth-form-side">
         <div className="auth-form">
+          <div className="auth-language"><LanguageSelector /></div>
+          {language !== 'fr' && <p className="auth-language-notice" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{PUBLIC_COPY[language].notice}</p>}
           <Link to="/" className="auth-back row gap-6 small muted">
-            <ArrowLeft size={14} /> Retour au site
+            <ArrowLeft size={14} /> {t('Retour au site')}
           </Link>
-          <div className="auth-form-eyebrow"><ShieldCheck size={14} /> Espace personnel</div>
-          <h2>{mfa ? 'Vérification en deux étapes' : 'Connexion à votre espace'}</h2>
+          <div className="auth-form-eyebrow"><ShieldCheck size={14} /> {t('Espace personnel')}</div>
+          <h2 lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{mfa ? t('Vérification en deux étapes') : t('Connexion à votre espace')}</h2>
           <p className="sub">
             {mfa
               ? <>Saisissez le code à 6 chiffres de votre application d'authentification pour <strong>{mfa.email}</strong>.</>
-              : 'Heureux de vous retrouver ! Connectez-vous pour continuer.'}
+              : t('Heureux de vous retrouver ! Connectez-vous pour continuer.')}
           </p>
 
           {mfa && (
@@ -147,7 +154,7 @@ export function Login() {
                   {error}
                 </div>
               )}
-              <Field label="Code de vérification" htmlFor="otp">
+              <Field label={t('Code de vérification')} htmlFor="otp">
                 <div className="input-with-icon">
                   <Smartphone size={15} />
                   <Input
@@ -164,14 +171,14 @@ export function Login() {
                 </div>
               </Field>
               <Button type="submit" variant="primary" size="lg" block loading={pending === 'mfa'} disabled={code.trim().length < 6}>
-                Valider <ArrowRight size={16} />
+                {t('Valider')} <ArrowRight size={16} />
               </Button>
               <button
                 type="button"
                 className="link-btn"
                 onClick={() => { setMfa(null); setCode(''); setError(null); }}
               >
-                Revenir à la connexion
+                {t('Revenir à la connexion')}
               </button>
               <p className="tiny muted" style={{ lineHeight: 1.6 }}>
                 Vous avez perdu votre téléphone ? Utilisez l'un de vos <strong>codes de secours</strong> à la place
@@ -183,8 +190,8 @@ export function Login() {
           {!mfa && (<>
           {expired && (
             <div className="form-alert" role="status" style={{ marginBottom: 14 }}>
-              <ShieldCheck size={14} /> Votre session a expiré et vous avez été déconnecté pour votre sécurité.
-              Votre compte, vos données et vos réglages sont conservés : reconnectez-vous pour reprendre.
+              <ShieldCheck size={14} /> {t('Votre session a expiré et vous avez été déconnecté pour votre sécurité.')}{' '}
+              {t('Votre compte, vos données et vos réglages sont conservés : reconnectez-vous pour reprendre.')}
             </div>
           )}
 
@@ -201,13 +208,13 @@ export function Login() {
                 {errorCode === 'COMPTE_INCONNU' && (
                   <div style={{ marginTop: 10 }}>
                     <Link to="/inscription" className="btn btn-primary btn-sm" style={{ display: 'inline-flex' }}>
-                      Créer mon établissement <ArrowRight size={14} />
+                      {t('Créer mon établissement')} <ArrowRight size={14} />
                     </Link>
                   </div>
                 )}
               </div>
             )}
-            <Field label="Adresse e-mail" htmlFor="email">
+            <Field label={t('Adresse e-mail')} htmlFor="email">
               <div className="input-with-icon">
                 <Mail size={15} />
                 <Input
@@ -221,7 +228,7 @@ export function Login() {
                 />
               </div>
             </Field>
-            <Field label="Mot de passe" htmlFor="password">
+            <Field label={t('Mot de passe')} htmlFor="password">
               <div className="input-with-icon">
                 <Lock size={15} />
                 <Input
@@ -237,7 +244,7 @@ export function Login() {
                 <button
                   type="button"
                   onClick={() => setShowPassword((value) => !value)}
-                  aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                  aria-label={t(showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe')}
                   className="auth-password-toggle"
                 >
                   {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -245,10 +252,10 @@ export function Login() {
               </div>
             </Field>
             <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
-              <Link to="/mot-de-passe-oublie" className="link-btn">Mot de passe oublié ?</Link>
+              <Link to="/mot-de-passe-oublie" className="link-btn">{t('Mot de passe oublié ?')}</Link>
             </div>
             <Button type="submit" variant="primary" size="lg" block loading={pending === 'form'}>
-              Se connecter <ArrowRight size={16} />
+              {t('Se connecter')} <ArrowRight size={16} />
             </Button>
           </form>
 
@@ -284,17 +291,17 @@ export function Login() {
 
           <div className="auth-signup-cta">
             <div className="grow">
-              <strong>Votre établissement n'a pas encore d'espace ?</strong>
-              <span>Créez-le en 3 minutes — 7 jours d'essai gratuit, sans carte bancaire.</span>
+              <strong>{t("Votre établissement n'a pas encore d'espace ?")}</strong>
+              <span>{t('Créez-le en 3 minutes — 7 jours d’essai gratuit, sans carte bancaire.')}</span>
             </div>
             <Link to="/inscription" className="btn btn-secondary">
-              Créer mon établissement <ArrowRight size={15} />
+              {t('Créer mon établissement')} <ArrowRight size={15} />
             </Link>
           </div>
 
           <p className="tiny muted" style={{ marginTop: 14, lineHeight: 1.6 }}>
-            Vous cherchez un établissement pour votre enfant ?{' '}
-            <Link className="link-inline" to="/ecoles">Voir les écoles et universités</Link> et déposez
+            {t('Vous cherchez un établissement pour votre enfant ?')}{' '}
+            <Link className="link-inline" to="/ecoles">{t('Voir les écoles et universités')}</Link> et déposez
             une demande d’inscription en ligne.
           </p>
 

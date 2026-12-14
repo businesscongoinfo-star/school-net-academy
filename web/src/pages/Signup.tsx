@@ -1,3 +1,4 @@
+import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -16,6 +17,8 @@ import type { CatalogResponse, Plan, User } from '../lib/types';
 const STEPS = ['Établissement', 'Pays & devise', 'Offre', 'Votre compte'];
 
 export function Signup() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const { user, setUser } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -197,7 +200,7 @@ export function Signup() {
             <span className="pill-soft"><Wallet size={13} /> {country.currency}</span>
           </div>
           <h2>Créer mon établissement</h2>
-          <p className="sub">Étape {step + 1} sur {STEPS.length} — {STEPS[step]}</p>
+          <p className="sub">Étape {step + 1} sur {STEPS.length} — {t(STEPS[step])}</p>
           {googleLoading ? <p className="small muted" role="status">Vérification du compte Google…</p> : googleProfile ? (
             <p className="pill-soft" role="status">Google vérifié : {googleProfile.email}</p>
           ) : (
@@ -215,7 +218,7 @@ export function Signup() {
                 onClick={() => index <= step && setStep(index)}
               >
                 <span className="num">{index < step ? <Check size={12} /> : index + 1}</span>
-                <span className="hide-sm">{label}</span>
+                <span className="hide-sm">{t(label)}</span>
               </button>
             ))}
           </div>
@@ -265,7 +268,7 @@ export function Signup() {
                     placeholder="Rechercher un pays…"
                   />
                 </div>
-                <div className="country-list" role="listbox" aria-label="Pays">
+                <div className="country-list" role="listbox" aria-label={t("Pays")}>
                   {filtered.map((item) => (
                     <button
                       key={item.code}
@@ -370,7 +373,7 @@ export function Signup() {
               <Field label="Votre nom complet">
                 <Input autoFocus value={adminName} onChange={(event) => setAdminName(event.target.value)} placeholder="Ex. Chancelle Mabiala" />
               </Field>
-              <Field label="Adresse e-mail" hint={googleProfile ? 'Adresse vérifiée par Google.' : 'Elle servira d’identifiant de connexion ; une adresse Gmail convient.'}>
+              <Field label={t("Adresse e-mail")} hint={googleProfile ? 'Adresse vérifiée par Google.' : 'Elle servira d’identifiant de connexion ; une adresse Gmail convient.'}>
                 <Input type="email" value={email} readOnly={Boolean(googleProfile)} onChange={(event) => setEmail(event.target.value)} placeholder="direction@mon-ecole.cg" />
               </Field>
               <div className="form-grid">

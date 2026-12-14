@@ -2,6 +2,7 @@ import { NavLink } from 'react-router-dom';
 import { LayoutDashboard, Users, UserCheck, Award, Menu, BookOpen, Wallet, UtensilsCrossed, ReceiptText, Library, ClipboardList, CalendarDays, MessagesSquare } from 'lucide-react';
 import { clsx } from 'clsx';
 import type { LucideIcon } from 'lucide-react';
+import { useLanguage, translate } from '../lib/language';
 
 type Tab = { to: string; label: string; icon: LucideIcon; end?: boolean; module?: string };
 
@@ -53,6 +54,7 @@ const FALLBACK: Tab[] = [
 export function MobileTabBar({ role, modules, onMore, moreOpen = false }: {
   role: string; modules?: string[] | null; onMore: () => void; moreOpen?: boolean;
 }) {
+  const language = useLanguage();
   const base = TABS[role] ?? FALLBACK;
   // Personnel : on garde l'accueil et les domaines réellement autorisés,
   // dans la limite de quatre gestes + « Plus ».
@@ -69,7 +71,7 @@ export function MobileTabBar({ role, modules, onMore, moreOpen = false }: {
           className={({ isActive }) => clsx('mobile-tab', isActive && 'active')}
         >
           <tab.icon size={20} />
-          <span>{tab.label}</span>
+          <span lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{translate(language, tab.label)}</span>
         </NavLink>
       ))}
       <button
@@ -79,7 +81,7 @@ export function MobileTabBar({ role, modules, onMore, moreOpen = false }: {
         aria-label="Ouvrir toutes les sections"
       >
         <Menu size={20} />
-        <span>Plus</span>
+        <span>{translate(language, 'Plus')}</span>
       </button>
     </nav>
   );

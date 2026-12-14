@@ -1,3 +1,4 @@
+import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
@@ -28,6 +29,8 @@ type FormState = {
 };
 
 export function Payments() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -209,25 +212,25 @@ export function Payments() {
 
       {isAdmin ? <div className="row gap-8 wrap mb-16"><Link to="/app/paiements-avances?onglet=encaissements"><Button icon={Wallet}>Encaissements en ligne et retraits</Button></Link><Link to="/app/paiements-avances?onglet=frais"><Button icon={Receipt}>Configurer les frais scolaires</Button></Link></div> : <FamilyInvoices />}
       <div className="grid grid-4">
-        <StatCard label="Total encaissé" value={formatMoney(stats.encaisse, true)} icon={Wallet} loading={isLoading} foot={<span>{stats.transactions ?? 0} transactions</span>} />
-        <StatCard label="30 derniers jours" value={formatMoney(stats.recent, true)} icon={TrendingUp} tone="violet" loading={isLoading} foot={<><span className="trend up"><ArrowUpRight size={12} /></span><span>activité récente</span></>} />
-        <StatCard label="En attente" value={formatMoney(stats.enAttente, true)} icon={Clock} tone="amber" loading={isLoading} foot={<span>Échéances à venir</span>} />
-        <StatCard label="En retard" value={formatMoney(stats.retard, true)} icon={AlertCircle} tone="danger" loading={isLoading} foot={<span>Relances à effectuer</span>} />
+        <StatCard label={t("Total encaissé")} value={formatMoney(stats.encaisse, true)} icon={Wallet} loading={isLoading} foot={<span>{stats.transactions ?? 0} transactions</span>} />
+        <StatCard label={t("30 derniers jours")} value={formatMoney(stats.recent, true)} icon={TrendingUp} tone="violet" loading={isLoading} foot={<><span className="trend up"><ArrowUpRight size={12} /></span><span>activité récente</span></>} />
+        <StatCard label={t("En attente")} value={formatMoney(stats.enAttente, true)} icon={Clock} tone="amber" loading={isLoading} foot={<span>Échéances à venir</span>} />
+        <StatCard label={t("En retard")} value={formatMoney(stats.retard, true)} icon={AlertCircle} tone="danger" loading={isLoading} foot={<span>Relances à effectuer</span>} />
       </div>
 
       <Card className="mt-16">
         <div className="table-toolbar no-print">
-          <SearchInput value={search} onChange={setSearch} placeholder="Élève ou référence…" />
+          <SearchInput value={search} onChange={setSearch} placeholder={t("Élève ou référence…")} />
           <div className="filter-bar" style={{ marginLeft: 'auto' }}>
-            <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Statut">
+            <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label={t("Statut")}>
               <option value="">Tous les statuts</option>
               {Object.entries(PAYMENT_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
             </Select>
-            <Select value={methodFilter} onChange={(event) => setMethodFilter(event.target.value)} aria-label="Moyen de paiement">
+            <Select value={methodFilter} onChange={(event) => setMethodFilter(event.target.value)} aria-label={t("Moyen de paiement")}>
               <option value="">Tous les moyens</option>
               {(meta.data?.paymentMethods ?? []).map((method) => <option key={method} value={method}>{method}</option>)}
             </Select>
-            <Select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Type de frais">
+            <Select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label={t("Type de frais")}>
               <option value="">Tous les frais</option>
               {(meta.data?.paymentTypes ?? []).map((type) => <option key={type} value={type}>{type}</option>)}
             </Select>
@@ -236,7 +239,7 @@ export function Payments() {
 
         {isLoading && <TableSkeleton rows={7} cols={6} />}
 
-        {isError && <EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} />}
+        {isError && <EmptyState icon={AlertTriangle} title={t("Chargement impossible")} action={<Button onClick={() => refetch()}>{t("Réessayer")}</Button>} />}
 
         {!isLoading && !isError && visible.length === 0 && (
           <EmptyState
@@ -257,13 +260,13 @@ export function Payments() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Élève</th>
+                    <th>{t("Élève")}</th>
                     <th className="hide-sm">Référence</th>
                     <th>Frais</th>
                     <th className="hide-sm">Moyen</th>
                     <th>Montant</th>
-                    <th>Statut</th>
-                    <th aria-label="Actions" />
+                    <th>{t("Statut")}</th>
+                    <th aria-label={t("Actions")} />
                   </tr>
                 </thead>
                 <tbody>
@@ -313,8 +316,8 @@ export function Payments() {
                                 onClick={() => statusMutation.mutate({ id: payment.id, status: 'en_attente' })}
                               />
                             )}
-                            {isAdmin && <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(payment)} />}
-                            {isAdmin && <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(payment)} />}
+                            {isAdmin && <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(payment)} />}
+                            {isAdmin && <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(payment)} />}
                           </div>
                         </td>
                       </tr>
@@ -336,7 +339,7 @@ export function Payments() {
         wide
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setFormOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>{t("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
               {editing ? 'Enregistrer' : 'Encaisser'}
             </Button>
@@ -349,7 +352,7 @@ export function Payments() {
               {formError}
             </div>
           )}
-          <Field label="Élève" htmlFor="pStudent" className="span-2">
+          <Field label={t("Élève")} htmlFor="pStudent" className="span-2">
             <Select id="pStudent" value={form.studentId} onChange={(event) => setForm({ ...form, studentId: event.target.value })}>
               <option value="">Sélectionner un élève…</option>
               {(meta.data?.students ?? []).map((student) => (
@@ -357,37 +360,37 @@ export function Payments() {
               ))}
             </Select>
           </Field>
-          <Field label="Montant (FCFA)" htmlFor="pAmount">
+          <Field label={t("Montant (FCFA)")} htmlFor="pAmount">
             <Input id="pAmount" type="number" min={0} step={500} value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} placeholder="150000" />
           </Field>
-          <Field label="Type de frais" htmlFor="pType">
+          <Field label={t("Type de frais")} htmlFor="pType">
             <Select id="pType" value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value })}>
               {(meta.data?.paymentTypes ?? []).map((type) => <option key={type} value={type}>{type}</option>)}
             </Select>
           </Field>
-          <Field label="Moyen de paiement" htmlFor="pMethod">
+          <Field label={t("Moyen de paiement")} htmlFor="pMethod">
             <Select id="pMethod" value={form.method} onChange={(event) => setForm({ ...form, method: event.target.value })}>
               {(meta.data?.paymentMethods ?? []).map((method) => <option key={method} value={method}>{method}</option>)}
             </Select>
           </Field>
-          <Field label="Statut" htmlFor="pStatus">
+          <Field label={t("Statut")} htmlFor="pStatus">
             <Select id="pStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
               {Object.entries(PAYMENT_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
             </Select>
           </Field>
-          <Field label="Date de paiement" htmlFor="pPaid" hint="Utilisée pour les encaissements.">
+          <Field label={t("Date de paiement")} htmlFor="pPaid" hint="Utilisée pour les encaissements.">
             <Input id="pPaid" type="date" value={form.paidAt} onChange={(event) => setForm({ ...form, paidAt: event.target.value })} />
           </Field>
-          <Field label="Date d'échéance" htmlFor="pDue">
+          <Field label={t("Date d'échéance")} htmlFor="pDue">
             <Input id="pDue" type="date" value={form.dueDate} onChange={(event) => setForm({ ...form, dueDate: event.target.value })} />
           </Field>
-          <Field label="Trimestre" htmlFor="pTerm">
+          <Field label={t("Trimestre")} htmlFor="pTerm">
             <Select id="pTerm" value={form.term} onChange={(event) => setForm({ ...form, term: event.target.value })}>
               <option value="">Non précisé</option>
               {(meta.data?.terms ?? []).map((term) => <option key={term} value={term}>{term}</option>)}
             </Select>
           </Field>
-          <Field label="Note" htmlFor="pNote" className="span-2">
+          <Field label={t("Note")} htmlFor="pNote" className="span-2">
             <Textarea id="pNote" value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} placeholder="Référence Mobile Money, reçu, remarque…" />
           </Field>
         </div>

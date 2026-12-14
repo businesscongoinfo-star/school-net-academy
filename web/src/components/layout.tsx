@@ -23,6 +23,9 @@ import { ShortcutsDialog } from './shortcuts';
 import { onPaymentRequired } from '../lib/api';
 import { nextTheme, onThemeChange, readTheme, setTheme } from '../lib/theme';
 import type { Theme } from '../lib/theme';
+import { useLanguage, translate } from '../lib/language';
+import { PUBLIC_COPY } from '../lib/public-languages';
+import { LanguageSelector } from './language-selector';
 
 export interface NavItem {
   to: string;
@@ -99,6 +102,8 @@ const ALL_ITEMS = SECTIONS.flatMap((section) => section.items);
 
 export function AppShell() {
   const { user, logout } = useAuth();
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const toast = useToast();
   const fetching = useIsFetching();
   const location = useLocation();
@@ -241,7 +246,7 @@ export function AppShell() {
             if (!items.length) return null;
             return (
               <div key={section.title}>
-                <div className="sidebar-section">{section.title}</div>
+                <div className="sidebar-section">{t(section.title)}</div>
                 {items.map((item) => (
                   <NavLink
                     key={item.to}
@@ -250,19 +255,19 @@ export function AppShell() {
                     className={({ isActive }) => clsx('sidebar-link', isActive && 'active')}
                   >
                     <item.icon size={17} />
-                    <span>{item.label}</span>
+                    <span lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{t(item.label)}</span>
                   </NavLink>
                 ))}
               </div>
             );
           })}
-          <div className="sidebar-section">Compte</div>
+          <div className="sidebar-section">{t('Compte')}</div>
           <NavLink
             to={isPlatformOnly ? '/plateforme/parametres' : '/app/parametres'}
             className={({ isActive }) => clsx('sidebar-link', isActive && 'active')}
           >
             <Settings size={17} />
-            <span>Paramètres</span>
+            <span>{t('Paramètres')}</span>
           </NavLink>
           {trialLabel && (
             <NavLink to="/app/abonnement" className={clsx('sidebar-plan', access?.blocked && 'danger')}>
@@ -273,6 +278,7 @@ export function AppShell() {
           )}
         </nav>
 
+        <div className="sidebar-language"><LanguageSelector /></div>
         <div className="sidebar-foot">
           <div className="sidebar-help">
             <div className="row gap-8">
@@ -308,7 +314,7 @@ export function AppShell() {
           <div className="page-crumb">
             <span className="hide-sm">School Net Academy</span>
             <span className="hide-sm">/</span>
-            <strong>{current?.label ?? 'Espace'}</strong>
+            <strong>{t(current?.label ?? 'Espace')}</strong>
           </div>
           <div className="topbar-actions">
             <button type="button" className="topbar-search" onClick={() => setPaletteOpen(true)} aria-label="Rechercher" title="Rechercher (Ctrl/⌘ + K)">
@@ -381,6 +387,7 @@ export function AppShell() {
           </div>
         </header>
 
+        {language !== 'fr' && <div className="app-language-notice" role="status" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{PUBLIC_COPY[language].notice}</div>}
         <InstallAppBanner />
         <main className="page" id="contenu-principal" tabIndex={-1}>
           <Outlet />
