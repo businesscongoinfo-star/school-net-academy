@@ -91,11 +91,11 @@ export function ParentDashboard() {
 
       <section className="hello-card">
         <h2>{t(greeting())}, {user?.name.split(' ')[0]} 👋</h2>
-        <p>La scolarité de vos enfants en un coup d’œil : résultats, présences et paiements.</p>
+        <p>{__snaT("La scolarité de vos enfants en un coup d’œil : résultats, présences et paiements.")}</p>
         <div className="hello-stats">
           <div>
             <div className="v">{kpis?.children ?? 0}</div>
-            <div className="l">Enfant(s) inscrit(s)</div>
+            <div className="l">{__snaT("Enfant(s) inscrit(s)")}</div>
           </div>
           <div>
             <div className="v">
@@ -119,12 +119,12 @@ export function ParentDashboard() {
 
       <div className="grid grid-4 mt-16">
         <StatCard label={t("Mes enfants")} icon={Users} loading={isLoading} value={String(kpis?.children ?? 0)}
-          foot={<span>Inscrits cette année</span>} />
+          foot={<span>{__snaT("Inscrits cette année")}</span>} />
         <StatCard label={t("Moyenne")} icon={Award} tone="violet" loading={isLoading}
           value={`${formatAverage(kpis?.average ?? null)}/20`}
           foot={<Badge tone={appreciationOf(kpis?.average ?? null).tone}>{appreciationOf(kpis?.average ?? null).label}</Badge>} />
         <StatCard label={t("Déjà réglé")} icon={Wallet} tone="info" loading={isLoading}
-          value={formatMoney(kpis?.paid ?? 0, true)} foot={<span>Frais de scolarité</span>} />
+          value={formatMoney(kpis?.paid ?? 0, true)} foot={<span>{__snaT("Frais de scolarité")}</span>} />
         <StatCard label={t("Reste à régler")} icon={CalendarClock} tone="danger" loading={isLoading}
           value={formatMoney(kpis?.pending ?? 0, true)}
           foot={<span>{nextDue ? `Échéance ${formatDate(nextDue.dueDate)}` : 'Aucune échéance'}</span>} />
@@ -156,9 +156,9 @@ export function ParentDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Mes enfants")}</h3>
-              <p className="card-sub">Situation scolaire et financière</p>
+              <p className="card-sub">{__snaT("Situation scolaire et financière")}</p>
             </div>
-            <Link to="/app/mes-enfants" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir les fiches</Link>
+            <Link to="/app/mes-enfants" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir les fiches")}</Link>
           </div>
           <div className="card-body stack gap-12">
             {isLoading && <TableSkeleton rows={2} cols={3} />}
@@ -166,7 +166,7 @@ export function ParentDashboard() {
               <EmptyState
                 icon={Users}
                 title={t("Aucun enfant rattaché")}
-                description="Contactez le secrétariat pour associer votre compte à la fiche de votre enfant."
+                description={__snaT("Contactez le secrétariat pour associer votre compte à la fiche de votre enfant.")}
               />
             )}
             {children.map((child) => {
@@ -187,7 +187,7 @@ export function ParentDashboard() {
                       <Link to={`/app/mes-enfants?enfant=${encodeURIComponent(child.id)}`} className="tiny strong" style={{ color: 'var(--primary-700)' }}>Voir sa fiche</Link>
                       <Link to="/app/resultats" className="tiny strong" style={{ color: 'var(--primary-700)' }}>Notes</Link>
                       <Link to="/app/paiements" className="tiny strong" style={{ color: 'var(--primary-700)' }}>Paiements</Link>
-                      <Link to="/app/messages" className="tiny strong" style={{ color: 'var(--primary-700)' }}>Écrire à l’école</Link>
+                      <Link to="/app/messages" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t("Écrire à l’école")}</Link>
                     </div>
                   </div>
                   <div className="right">
@@ -217,7 +217,7 @@ export function ParentDashboard() {
           <div className="card-body">
             {isLoading && <TableSkeleton rows={3} cols={3} />}
             {!isLoading && !(data?.recentGrades ?? []).length && (
-              <EmptyState icon={BookOpen} title={t("Aucune note publiée")} description="Les évaluations saisies par les enseignants apparaîtront ici." />
+              <EmptyState icon={BookOpen} title={t("Aucune note publiée")} description={__snaT("Les évaluations saisies par les enseignants apparaîtront ici.")} />
             )}
             {(data?.recentGrades ?? []).map((grade) => (
               <div className="list-row" key={grade.id}>
@@ -244,14 +244,14 @@ export function ParentDashboard() {
             <div className="card-head">
               <div>
                 <h3>{t("Échéances à venir")}</h3>
-                <p className="card-sub">Vos prochains règlements</p>
+                <p className="card-sub">{__snaT("Vos prochains règlements")}</p>
               </div>
               <Link to="/app/paiements" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Paiements")}</Link>
             </div>
             <div className="card-body" style={{ paddingTop: 10 }}>
               {isLoading && <TableSkeleton rows={3} cols={3} />}
               {!isLoading && !(data?.upcomingDues ?? []).length && (
-                <EmptyState icon={CalendarClock} title={t("Aucune échéance")} description="Aucune échéance à venir n’est enregistrée." />
+                <EmptyState icon={CalendarClock} title={t("Aucune échéance")} description={__snaT("Aucune échéance à venir n’est enregistrée.")} />
               )}
               {(data?.upcomingDues ?? []).slice(0, 4).map((due) => {
                 const days = daysUntil(due.dueDate);
@@ -279,7 +279,7 @@ export function ParentDashboard() {
             <div className="card-head">
               <div>
                 <h3>{t("Annonces")}</h3>
-                <p className="card-sub">Messages de l’école</p>
+                <p className="card-sub">{__snaT("Messages de l’école")}</p>
               </div>
               <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir")}</Link>
             </div>
@@ -300,7 +300,7 @@ export function ParentDashboard() {
                 </div>
               ))}
               {!isLoading && !(data?.announcements ?? []).length && (
-                <EmptyState icon={Megaphone} title={t("Aucune annonce")} description="Les communications de l’école apparaîtront ici." />
+                <EmptyState icon={Megaphone} title={t("Aucune annonce")} description={__snaT("Les communications de l’école apparaîtront ici.")} />
               )}
             </div>
           </Card>
@@ -311,15 +311,15 @@ export function ParentDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>Emploi du temps du jour</h3>
+              <h3>{__snaT("Emploi du temps du jour")}</h3>
               <p className="card-sub">{data?.today?.day ?? 'Aujourd’hui'} · cours de vos enfants</p>
             </div>
-            <Link to="/app/mes-enfants" className="small strong" style={{ color: 'var(--primary-700)' }}>Fiches</Link>
+            <Link to="/app/mes-enfants" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Fiches")}</Link>
           </div>
           <div className="card-body">
             {isLoading && <TableSkeleton rows={3} cols={3} />}
             {!isLoading && !(data?.today?.schedule ?? []).length && (
-              <EmptyState icon={CalendarClock} title="Aucun cours programmé aujourd’hui" description="Les séances de la semaine s’affichent ici les jours de classe." />
+              <EmptyState icon={CalendarClock} title={__snaT("Aucun cours programmé aujourd’hui")} description={__snaT("Les séances de la semaine s’affichent ici les jours de classe.")} />
             )}
             {(data?.today?.schedule ?? []).map((session) => (
               <div key={session.id} className="list-row">
@@ -343,8 +343,8 @@ export function ParentDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>Assiduité récente</h3>
-              <p className="card-sub">Absences, retards et demandes d’assistance</p>
+              <h3>{__snaT("Assiduité récente")}</h3>
+              <p className="card-sub">{__snaT("Absences, retards et demandes d’assistance")}</p>
             </div>
             <Link to="/app/assistance" className="small strong" style={{ color: 'var(--primary-700)' }}>
               {__snaT("Assistance")}{(data?.openSupportTickets ?? 0) > 0 ? ` (${data?.openSupportTickets})` : ''}
@@ -353,7 +353,7 @@ export function ParentDashboard() {
           <div className="card-body">
             {isLoading && <TableSkeleton rows={3} cols={3} />}
             {!isLoading && !(data?.recentAttendance ?? []).length && (
-              <EmptyState icon={UserCheck} title="Aucune absence signalée" description="Vos enfants ont été assidus sur les derniers relevés." />
+              <EmptyState icon={UserCheck} title={__snaT("Aucune absence signalée")} description={__snaT("Vos enfants ont été assidus sur les derniers relevés.")} />
             )}
             {(data?.recentAttendance ?? []).map((item) => (
               <div className="list-row" key={item.id}>
@@ -370,7 +370,7 @@ export function ParentDashboard() {
               </div>
             ))}
             <div className="row gap-8 wrap mt-16">
-              <Link to="/app/assistance"><Button size="sm" variant="secondary" icon={LifeBuoy}>Contacter le support</Button></Link>
+              <Link to="/app/assistance"><Button size="sm" variant="secondary" icon={LifeBuoy}>{__snaT("Contacter le support")}</Button></Link>
               <Link to="/app/messages"><Button size="sm" variant="ghost" icon={MessagesSquare}>Sécurité / Direction</Button></Link>
             </div>
           </div>

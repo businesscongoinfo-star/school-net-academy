@@ -243,11 +243,11 @@ export function AdminDashboard() {
             <>
               <div>
                 <div className="v">{formatMoney(kpis?.collected30d, true)}</div>
-                <div className="l">Encaissé sur 30 jours</div>
+                <div className="l">{__snaT("Encaissé sur 30 jours")}</div>
               </div>
               <div>
                 <div className="v">{formatNumber(kpis?.admissionsPending ?? 0)}</div>
-                <div className="l">Dossiers à traiter</div>
+                <div className="l">{__snaT("Dossiers à traiter")}</div>
               </div>
             </>
           )}
@@ -255,7 +255,7 @@ export function AdminDashboard() {
             <>
               <div>
                 <div className="v">{formatNumber(kpis?.classes ?? 0)}</div>
-                <div className="l">Classes suivies</div>
+                <div className="l">{__snaT("Classes suivies")}</div>
               </div>
               <div>
                 <div className="v">{formatNumber(kpis?.courses ?? 0)}</div>
@@ -343,7 +343,7 @@ export function AdminDashboard() {
               foot={<><span className="trend up"><ArrowUpRight size={13} /></span><span>+{kpis?.newStudents ?? 0} ce mois-ci</span></>}
             />
             <StatCard
-              label="Encaissé (30 jours)" icon={Wallet} tone="amber" loading={isLoading}
+              label={__snaT("Encaissé (30 jours)")} icon={Wallet} tone="amber" loading={isLoading}
               value={formatMoney(kpis?.collected30d, true)}
               foot={kpis?.growth !== null && kpis?.growth !== undefined ? (
                 <>
@@ -353,10 +353,10 @@ export function AdminDashboard() {
                   </span>
                   <span>vs 30 j précédents</span>
                 </>
-              ) : <span>Sur la période</span>}
+              ) : <span>{__snaT("Sur la période")}</span>}
             />
             <StatCard
-              label="Reste à recouvrer" icon={CalendarClock} tone="danger" loading={isLoading}
+              label={__snaT("Reste à recouvrer")} icon={CalendarClock} tone="danger" loading={isLoading}
               value={formatMoney((kpis?.pending ?? 0) + (kpis?.late ?? 0), true)}
               foot={<><span className="trend down">{formatMoney(kpis?.late, true)}</span><span>en retard</span></>}
             />
@@ -371,13 +371,13 @@ export function AdminDashboard() {
           <>
             <StatCard label={t("Élèves suivis")} icon={Users} loading={isLoading} value={formatNumber(kpis?.students)} foot={<span>Sur l'ensemble des classes</span>} />
             <StatCard label={t("Classes")} icon={School} tone="info" loading={isLoading} value={formatNumber(kpis?.classes)} foot={<span>{kpis?.teachers ?? 0} enseignants actifs</span>} />
-            <StatCard label={t("Cours publiés")} icon={BookOpen} tone="amber" loading={isLoading} value={formatNumber(kpis?.courses)} foot={<span>Plateforme en ligne</span>} />
+            <StatCard label={t("Cours publiés")} icon={BookOpen} tone="amber" loading={isLoading} value={formatNumber(kpis?.courses)} foot={<span>{__snaT("Plateforme en ligne")}</span>} />
             <StatCard label={t("Moyenne générale")} icon={Award} tone="violet" loading={isLoading} value={`${formatAverage(kpis?.average)}/20`} foot={<Badge tone={appreciationOf(kpis?.average ?? null).tone}>{appreciationOf(kpis?.average ?? null).label}</Badge>} />
           </>
         )}
         {isParent && (
           <>
-            <StatCard label={t("Mes enfants")} icon={Users} loading={isLoading} value={formatNumber(totalStudents)} foot={<span>Inscrits cette année</span>} />
+            <StatCard label={t("Mes enfants")} icon={Users} loading={isLoading} value={formatNumber(totalStudents)} foot={<span>{__snaT("Inscrits cette année")}</span>} />
             <StatCard label={t("Moyenne")} icon={Award} tone="violet" loading={isLoading} value={`${formatAverage(childrenAverage)}/20`} foot={<Badge tone={appreciationOf(childrenAverage).tone}>{appreciationOf(childrenAverage).label}</Badge>} />
             <StatCard label={t("Solde restant")} icon={Wallet} tone="danger" loading={isLoading} value={formatMoney((kpis?.pending ?? 0) + (kpis?.late ?? 0), true)} foot={<span>{__snaT("Échéances à venir")}</span>} />
             <StatCard label={t("Prochaine échéance")} icon={CalendarClock} tone="amber" loading={isLoading} value={nextDue ? formatDate(nextDue.dueDate) : 'Aucune'} foot={<span>{nextDue ? formatMoney(nextDue.amount) : 'Tout est réglé'}</span>} />
@@ -393,8 +393,8 @@ export function AdminDashboard() {
             <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
               <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
               <span className="grow">
-                <strong>{shortcut.label}</strong>
-                <span className="tiny muted">{shortcut.hint}</span>
+                <strong>{t(shortcut.label)}</strong>
+                <span className="tiny muted">{t(shortcut.hint)}</span>
               </span>
               <ArrowRight size={14} className="dash-shortcut-arrow" />
             </Link>
@@ -434,9 +434,9 @@ export function AdminDashboard() {
             <div className="card-head">
               <div>
                 <h3>{t("Mes enfants")}</h3>
-                <p className="card-sub">Situation scolaire et financière</p>
+                <p className="card-sub">{__snaT("Situation scolaire et financière")}</p>
               </div>
-              <Link to="/app/mes-enfants" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir les fiches</Link>
+              <Link to="/app/mes-enfants" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir les fiches")}</Link>
             </div>
             <div className="card-body stack gap-12">
               {children.isLoading && <TableSkeleton rows={2} cols={3} />}
@@ -459,7 +459,7 @@ export function AdminDashboard() {
                 );
               })}
               {!children.isLoading && !(children.data?.items ?? []).length && (
-                <EmptyState icon={Users} title={t("Aucun enfant rattaché")} description="Contactez le secrétariat pour associer votre compte à la fiche de votre enfant." />
+                <EmptyState icon={Users} title={t("Aucun enfant rattaché")} description={__snaT("Contactez le secrétariat pour associer votre compte à la fiche de votre enfant.")} />
               )}
             </div>
           </Card>
@@ -503,7 +503,7 @@ export function AdminDashboard() {
               ) : data?.paymentMethods?.length ? (
                 <MethodDonut data={data.paymentMethods} />
               ) : (
-                <EmptyState icon={Wallet} title="Aucun encaissement" description="Les répartitions apparaîtront dès le premier paiement." />
+                <EmptyState icon={Wallet} title={__snaT("Aucun encaissement")} description={__snaT("Les répartitions apparaîtront dès le premier paiement.")} />
               )}
             </div>
           </Card>
@@ -516,10 +516,10 @@ export function AdminDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Activité récente")}</h3>
-              <p className="card-sub">Dernières écritures dans la plateforme</p>
+              <p className="card-sub">{__snaT("Dernières écritures dans la plateforme")}</p>
             </div>
             <Link to={isAdmin ? '/app/inscriptions' : '/app/resultats'} className="small strong" style={{ color: 'var(--primary-700)' }}>
-              Tout voir <ArrowRight size={13} style={{ verticalAlign: -2 }} />
+              {__snaT("Tout voir")} <ArrowRight size={13} style={{ verticalAlign: -2 }} />
             </Link>
           </div>
           <div className="card-body" style={{ paddingTop: 8 }}>
@@ -553,7 +553,7 @@ export function AdminDashboard() {
               );
             })}
             {!isLoading && !(data?.recentActivity ?? []).length && (
-              <EmptyState icon={FileText} title={t("Aucune activité")} description="Les inscriptions, paiements et publications apparaîtront ici." />
+              <EmptyState icon={FileText} title={t("Aucune activité")} description={__snaT("Les inscriptions, paiements et publications apparaîtront ici.")} />
             )}
           </div>
         </Card>
@@ -587,7 +587,7 @@ export function AdminDashboard() {
                 );
               })}
               {!isLoading && !(data?.upcomingDues ?? []).length && (
-                <EmptyState icon={CalendarClock} title={t("Aucune échéance")} description="Tous les paiements sont réglés." />
+                <EmptyState icon={CalendarClock} title={t("Aucune échéance")} description={__snaT("Tous les paiements sont réglés.")} />
               )}
             </div>
           </Card>
@@ -596,7 +596,7 @@ export function AdminDashboard() {
             <div className="card-head">
               <div>
                 <h3>{t("Annonces")}</h3>
-                <p className="card-sub">Dernières communications publiées</p>
+                <p className="card-sub">{__snaT("Dernières communications publiées")}</p>
               </div>
               <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir")}</Link>
             </div>
@@ -617,7 +617,7 @@ export function AdminDashboard() {
                 </div>
               ))}
               {!isLoading && !(data?.announcements ?? []).length && (
-                <EmptyState icon={Megaphone} title={t("Aucune annonce")} description="Les communications publiées apparaîtront ici." />
+                <EmptyState icon={Megaphone} title={t("Aucune annonce")} description={__snaT("Les communications publiées apparaîtront ici.")} />
               )}
             </div>
           </Card>
@@ -663,9 +663,9 @@ export function AdminDashboard() {
               <div className="card-head">
                 <div>
                   <h3>Séances de {data.today.day.toLowerCase()}</h3>
-                  <p className="card-sub">Emploi du temps du jour</p>
+                  <p className="card-sub">{__snaT("Emploi du temps du jour")}</p>
                 </div>
-                <Link to="/app/emploi-du-temps" className="small strong" style={{ color: 'var(--primary-700)' }}>Planning</Link>
+                <Link to="/app/emploi-du-temps" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Planning")}</Link>
               </div>
               <div className="card-body">
                 {data.today.schedule.length === 0 && (
@@ -693,14 +693,14 @@ export function AdminDashboard() {
             <Card>
               <div className="card-head">
                 <div>
-                  <h3>Vie scolaire</h3>
-                  <p className="card-sub">Assiduité et suivi de la journée</p>
+                  <h3>{__snaT("Vie scolaire")}</h3>
+                  <p className="card-sub">{__snaT("Assiduité et suivi de la journée")}</p>
                 </div>
                 <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Pointer")}</Link>
               </div>
               <div className="card-body stack gap-12">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className="small muted">Taux de présence du jour</span>
+                  <span className="small muted">{__snaT("Taux de présence du jour")}</span>
                   <span className="strong">{data.today.attendance.total ? `${attendanceRate}%` : '—'}</span>
                 </div>
                 <ProgressBar value={attendanceRate} tone="primary" />
@@ -711,7 +711,7 @@ export function AdminDashboard() {
                 </div>
                 <div className="dash-divider" />
                 <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className="small muted">Ouvrages disponibles</span>
+                  <span className="small muted">{__snaT("Ouvrages disponibles")}</span>
                   <span className="strong">{formatNumber(data.university.library.available)} / {formatNumber(data.university.library.copies)}</span>
                 </div>
                 <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -737,8 +737,8 @@ export function AdminDashboard() {
           <Card>
             <div className="card-head">
               <div>
-                <h3>Répartition par niveau</h3>
-                <p className="card-sub">Élèves actifs par classe</p>
+                <h3>{__snaT("Répartition par niveau")}</h3>
+                <p className="card-sub">{__snaT("Élèves actifs par classe")}</p>
               </div>
               <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Classes")}</Link>
             </div>
@@ -749,8 +749,8 @@ export function AdminDashboard() {
           <Card>
             <div className="card-head">
               <div>
-                <h3>Classes les plus remplies</h3>
-                <p className="card-sub">Effectif et encaissements par classe</p>
+                <h3>{__snaT("Classes les plus remplies")}</h3>
+                <p className="card-sub">{__snaT("Effectif et encaissements par classe")}</p>
               </div>
               <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>Gérer</Link>
             </div>
@@ -772,7 +772,7 @@ export function AdminDashboard() {
                 </div>
               ))}
               {!isLoading && !(data?.topClasses ?? []).length && (
-                <EmptyState icon={School} title={t("Aucune classe")} description="Créez vos classes pour suivre leurs effectifs." />
+                <EmptyState icon={School} title={t("Aucune classe")} description={__snaT("Créez vos classes pour suivre leurs effectifs.")} />
               )}
             </div>
           </Card>
@@ -797,6 +797,8 @@ export default AdminDashboard;
  * que d'afficher un bloc vide.
  */
 function OnlineWalletCard() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const wallet = useQuery({
@@ -830,16 +832,16 @@ function OnlineWalletCard() {
       </div>
       <div className="card-body">
         <div className="grid grid-3">
-          <StatCard label="Solde théorique brut" icon={Wallet} value={`${formatNumber(data.availableMinor / 10 ** wallet.data.decimals)} ${data.currency}`} />
+          <StatCard label={__snaT("Solde théorique brut")} icon={Wallet} value={`${formatNumber(data.availableMinor / 10 ** wallet.data.decimals)} ${data.currency}`} />
           <StatCard label={t("Encaissé en ligne")} icon={ArrowUpRight} tone="info" value={`${formatNumber(data.creditsMinor / 10 ** wallet.data.decimals)} ${data.currency}`} />
-          <StatCard label={t("Retraits en cours")} icon={RefreshCw} tone="amber" value={formatNumber(pending)} foot={<span>En attente de validation</span>} />
+          <StatCard label={t("Retraits en cours")} icon={RefreshCw} tone="amber" value={formatNumber(pending)} foot={<span>{__snaT("En attente de validation")}</span>} />
         </div>
         <div className="row gap-8 mt-16 dashboard-wallet-actions">
           <Link to="/app/paiements-avances?onglet=encaissements">
-            <Button variant="primary" icon={ArrowRight}>Gérer les encaissements et retraits</Button>
+            <Button variant="primary" icon={ArrowRight}>{__snaT("Gérer les encaissements et retraits")}</Button>
           </Link>
           <Link to="/app/inscriptions">
-            <Button variant="secondary" icon={ClipboardList}>Voir les inscriptions</Button>
+            <Button variant="secondary" icon={ClipboardList}>{__snaT("Voir les inscriptions")}</Button>
           </Link>
         </div>
       </div>

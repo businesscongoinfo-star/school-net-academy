@@ -87,7 +87,7 @@ export function TeacherDashboard() {
           <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
             <span className="empty-icon" style={{ margin: 0 }}><Info size={18} /></span>
             <div className="grow">
-              <strong>Votre fiche enseignant n’est pas encore reliée à ce compte</strong>
+              <strong>{__snaT("Votre fiche enseignant n’est pas encore reliée à ce compte")}</strong>
               <p className="small" style={{ marginTop: 4 }}>
                 Vos classes, séances et notes existent peut-être dans l’établissement, mais sous une autre
                 adresse e-mail. Demandez à la direction d’enregistrer la même adresse
@@ -109,19 +109,19 @@ export function TeacherDashboard() {
         <div className="hello-stats">
           <div>
             <div className="v">{kpis?.students ?? 0}</div>
-            <div className="l">Élèves dans mes classes</div>
+            <div className="l">{__snaT("Élèves dans mes classes")}</div>
           </div>
           <div>
             <div className="v">{kpis?.classes ?? 0}</div>
-            <div className="l">Classes suivies</div>
+            <div className="l">{__snaT("Classes suivies")}</div>
           </div>
           <div>
             <div className="v">{formatAverage(kpis?.average ?? null)}<span style={{ fontSize: 12, color: '#8dc2b8' }}>/20</span></div>
-            <div className="l">Moyenne de mes classes</div>
+            <div className="l">{__snaT("Moyenne de mes classes")}</div>
           </div>
           <div>
             <div className="v">{kpis?.sessionsToday ?? 0}</div>
-            <div className="l">Séances aujourd’hui</div>
+            <div className="l">{__snaT("Séances aujourd’hui")}</div>
           </div>
         </div>
       </section>
@@ -156,8 +156,8 @@ export function TeacherDashboard() {
             <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
               <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
               <span className="grow">
-                <strong>{shortcut.label}</strong>
-                <span className="tiny muted">{shortcut.hint}</span>
+                <strong>{t(shortcut.label)}</strong>
+                <span className="tiny muted">{t(shortcut.hint)}</span>
               </span>
               <ArrowRight size={14} className="dash-shortcut-arrow" />
             </Link>
@@ -176,15 +176,15 @@ export function TeacherDashboard() {
               <h3>{t("Séances du jour")}</h3>
               <p className="card-sub">{data?.today.day ?? ''} · emploi du temps personnel</p>
             </div>
-            <Link to="/app/emploi-du-temps" className="small strong" style={{ color: 'var(--primary-700)' }}>Planning</Link>
+            <Link to="/app/emploi-du-temps" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Planning")}</Link>
           </div>
           <div className="card-body">
             {isLoading && <TableSkeleton rows={3} cols={3} />}
             {!isLoading && !(data?.today.schedule ?? []).length && (
               <EmptyState
                 icon={CalendarClock}
-                title="Aucune séance aujourd’hui"
-                description="Votre emploi du temps reprend au prochain jour de cours."
+                title={__snaT("Aucune séance aujourd’hui")}
+                description={__snaT("Votre emploi du temps reprend au prochain jour de cours.")}
               />
             )}
             {(data?.today.schedule ?? []).map((session) => (
@@ -209,7 +209,7 @@ export function TeacherDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Mes classes")}</h3>
-              <p className="card-sub">Effectif et moyenne du trimestre</p>
+              <p className="card-sub">{__snaT("Effectif et moyenne du trimestre")}</p>
             </div>
             <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Classes")}</Link>
           </div>
@@ -218,8 +218,8 @@ export function TeacherDashboard() {
             {!isLoading && !(data?.myClasses ?? []).length && (
               <EmptyState
                 icon={School}
-                title="Aucune classe rattachée"
-                description="La direction peut vous confier une classe depuis l’écran Classes."
+                title={__snaT("Aucune classe rattachée")}
+                description={__snaT("La direction peut vous confier une classe depuis l’écran Classes.")}
               />
             )}
             {(data?.myClasses ?? []).map((cls) => (
@@ -246,13 +246,13 @@ export function TeacherDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Absences et retards du jour")}</h3>
-              <p className="card-sub">À suivre avant la fin de la journée</p>
+              <p className="card-sub">{__snaT("À suivre avant la fin de la journée")}</p>
             </div>
             <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Pointer")}</Link>
           </div>
           <div className="card-body">
             {!isLoading && !(data?.absents ?? []).length && (
-              <EmptyState icon={UserCheck} title="Personne à signaler" description="Aucune absence ni retard enregistré aujourd’hui dans vos classes." />
+              <EmptyState icon={UserCheck} title={__snaT("Personne à signaler")} description={__snaT("Aucune absence ni retard enregistré aujourd’hui dans vos classes.")} />
             )}
             {(data?.absents ?? []).map((row, index) => (
               <div className="list-row" key={`${row.lastName}-${index}`}>
@@ -269,7 +269,7 @@ export function TeacherDashboard() {
             {rate !== null && (
               <div className="mt-16">
                 <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-                  <span className="small muted">Taux de présence du jour</span>
+                  <span className="small muted">{__snaT("Taux de présence du jour")}</span>
                   <span className="strong">{rate}%</span>
                 </div>
                 <ProgressBar value={rate} tone="primary" />
@@ -282,7 +282,7 @@ export function TeacherDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Annonces de l’école")}</h3>
-              <p className="card-sub">Communications qui vous concernent</p>
+              <p className="card-sub">{__snaT("Communications qui vous concernent")}</p>
             </div>
             <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir")}</Link>
           </div>
@@ -303,7 +303,7 @@ export function TeacherDashboard() {
               </div>
             ))}
             {!isLoading && !(data?.announcements ?? []).length && (
-              <EmptyState icon={Megaphone} title={t("Aucune annonce")} description="Les communications de la direction apparaîtront ici." />
+              <EmptyState icon={Megaphone} title={t("Aucune annonce")} description={__snaT("Les communications de la direction apparaîtront ici.")} />
             )}
             <div className="mt-16">
               <Link to="/app/cours"><Button size="sm" variant="secondary" icon={ClipboardList}>{t("Mes cours en ligne")}</Button></Link>
@@ -317,14 +317,14 @@ export function TeacherDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Mes cours en ligne")}</h3>
-              <p className="card-sub">Ressources et supports de cours</p>
+              <p className="card-sub">{__snaT("Ressources et supports de cours")}</p>
             </div>
-            <Link to="/app/cours" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir les cours</Link>
+            <Link to="/app/cours" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir les cours")}</Link>
           </div>
           <div className="card-body">
             {isLoading && <TableSkeleton rows={3} cols={2} />}
             {!isLoading && !(data?.myCourses ?? []).length && (
-              <EmptyState icon={BookOpen} title={t("Aucun cours en ligne")} description="Publiez des leçons et devoirs pour vos classes." />
+              <EmptyState icon={BookOpen} title={t("Aucun cours en ligne")} description={__snaT("Publiez des leçons et devoirs pour vos classes.")} />
             )}
             {(data?.myCourses ?? []).map((course) => (
               <div className="list-row" key={course.id}>
@@ -354,7 +354,7 @@ export function TeacherDashboard() {
           <div className="card-body">
             {isLoading && <TableSkeleton rows={3} cols={3} />}
             {!isLoading && !(data?.recentGrades ?? []).length && (
-              <EmptyState icon={Award} title="Aucune note récente" description="Vos dernières évaluations saisies apparaîtront ici." />
+              <EmptyState icon={Award} title={__snaT("Aucune note récente")} description={__snaT("Vos dernières évaluations saisies apparaîtront ici.")} />
             )}
             {(data?.recentGrades ?? []).map((grade) => (
               <div className="list-row" key={grade.id}>
