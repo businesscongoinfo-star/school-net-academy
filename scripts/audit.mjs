@@ -1306,6 +1306,29 @@ async function main() {
     return 'support → finance → suppression';
   });
 
+  await check('Plateforme', 'Espaces métier : indicateurs cloisonnés par rôle', async () => {
+    for (const [role, keys] of Object.entries({
+      support: ['ouverts', 'enCours', 'urgents', 'acces'],
+      finance: ['retraits', 'abonnements', 'tickets'],
+      marketing: ['abonnes', 'brouillons', 'campagnes'],
+      closer: ['essais', 'bloques', 'actifs'],
+      manager: [],
+    })) {
+      const email = `workspace.${role}.${stamp}@schoolnet.academy`;
+      const created = await superClient.ok('POST', '/api/platform/staff', { name: `Audit ${role}`, email, platformRole: role }, 201);
+      try {
+        const agent = new Client(role);
+        const session = await agent.post('/api/auth/login', { email, password: created.temporaryPassword });
+        expect(session.status === 200, `${role} connexion ${session.status}`);
+        const workspace = await agent.get('/api/platform/workspace');
+        expect(workspace.status === 200 && workspace.json.role === role, `${role} espace ${workspace.status}`);
+        expect(JSON.stringify(Object.keys(workspace.json.metrics).sort()) === JSON.stringify(keys.sort()), `${role} indicateurs inattendus`);
+        const overview = await agent.get('/api/platform/overview');
+        expect(overview.status === (role === 'manager' ? 200 : 403), `${role} overview ${overview.status}`);
+      } finally { await superClient.ok('DELETE', `/api/platform/staff/${created.member.id}`); }
+    }
+  });
+
   await check('Plateforme', 'Parent interdit sur la plateforme → 403', async () => {
     if (!parent) throw new Error('compte parent indisponible');
     const res = await parent.get('/api/platform/overview');

@@ -325,7 +325,7 @@ try {
   const { Landing } = await vite.ssrLoadModule('/src/pages/Landing.tsx');
   const html = renderToString(React.createElement(QueryClientProvider, { client },
     React.createElement(MemoryRouter, null, React.createElement(Landing))));
-  if (!html.includes('Partenaire test') || !html.includes('Ouvrir le menu') || !html.includes('campus-community.webp') || !html.includes('aria-hidden="true"')) throw new Error('contenu ou navigation manquants');
+  if (!html.includes('Partenaire test') || !html.includes('Ouvrir le menu') || !html.includes('ecoliers-classe.jpg') || !html.includes('aria-hidden="true"')) throw new Error('contenu ou navigation manquants');
   client.setQueryData(['site-content'], { content: { illustrations: [
     { src: '/api/content/assets/11111111111111111111111111111111', alt: 'Salle de classe' },
     { src: '/api/content/assets/22222222222222222222222222222222', alt: 'Bibliothèque' },
