@@ -4197,3 +4197,24 @@ kbd {
   .lp-community-badge { left: 10px; bottom: 10px; padding: 9px 11px; }
   .lp-stat .v { font-size: 21px; }
 }
+
+/* Couverture Mobile Money : une liste lisible, mise en pause à tout moment. */
+.lp-coverage { padding: 42px 40px; background: #f5f9fc; border-block: 1px solid #e7eff6; overflow: hidden; }
+.lp-coverage-head { display: flex; gap: 18px; align-items: end; justify-content: space-between; margin-bottom: 20px; }
+.lp-coverage-head h2 { margin-top: 6px; color: #082b62; font-size: clamp(21px, 2.4vw, 28px); letter-spacing: -.035em; }
+.lp-coverage-head p, .lp-coverage-note { color: #506a81; font-size: 13px; line-height: 1.55; margin-top: 7px; }
+.lp-coverage-pause { flex: none; color: #084b91; border: 1px solid #cbddec; background: #fff; border-radius: 9px; padding: 9px 12px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.lp-coverage-pause:hover { background: #edf6ff; }
+.lp-coverage-pause:focus-visible, .lp-coverage-viewport:focus-visible { outline: 3px solid #008d50; outline-offset: 3px; }
+.lp-coverage-viewport { overflow-x: auto; scrollbar-width: thin; padding: 4px 0 8px; }
+.lp-coverage-track, .lp-coverage-group { display: flex; width: max-content; }
+.lp-coverage-group { gap: 9px; padding-right: 9px; }
+.lp-coverage-track.is-moving { animation: lp-coverage-scroll 70s linear infinite; }
+.lp-coverage-viewport:hover .lp-coverage-track, .lp-coverage-viewport:focus .lp-coverage-track, .lp-coverage-viewport:focus-within .lp-coverage-track { animation-play-state: paused; }
+.lp-coverage-country { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; padding: 10px 14px; background: white; border: 1px solid #ddeaf3; border-radius: 10px; color: #173c64; font-size: 13px; font-weight: 700; }
+.lp-coverage-country svg { color: #008d50; }
+.lp-coverage-note { font-size: 12px; margin-top: 9px; }
+@keyframes lp-coverage-scroll { to { transform: translateX(-50%); } }
+@media (max-width: 820px) { .lp-coverage { padding: 36px 20px; } }
+@media (max-width: 560px) { .lp-coverage-head { align-items: start; flex-direction: column; gap: 10px; } }
+@media (prefers-reduced-motion: reduce) { .lp-coverage-track.is-moving { animation: none; } }
