@@ -105,6 +105,9 @@ export function Landing() {
   const t = (text: string) => translate(language, text);
   const translation = language === 'fr' ? null : PUBLIC_COPY[language];
   const direction = language === 'ar' ? 'rtl' : 'ltr';
+  // Le CMS reste prioritaire : seul un texte strictement identique à sa valeur
+  // par défaut est traduit, jamais un contenu saisi par l'administrateur.
+  const defaultText = (value: string, original?: string) => value === original ? t(value) : value;
   const site = useSiteContent();
   const content = mergeContent(site.data);
   const slides = content.illustrations;
@@ -189,72 +192,72 @@ export function Landing() {
               </Link>
               <a href="#tarifs" className="btn btn-lg" lang={translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? language : 'fr'} dir={direction}>{translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? translation.secondary : content.hero.ctaSecondary}</a>
             </div>
-            <a className="lp-guide-link" href="/documents/guide-school-net-academy.pdf" download><Download size={17} /> Télécharger le guide de la plateforme <span>PDF</span></a>
+            <a className="lp-guide-link" href="/documents/guide-school-net-academy.pdf" download><Download size={17} /> {t("Télécharger le guide de la plateforme")} <span>PDF</span></a>
             <p className="lp-hero-link">
-              Vous cherchez une école pour votre enfant ?{' '}
-              <Link to="/ecoles">Parcourir les établissements <ArrowRight size={13} /></Link>
+              {t("Vous cherchez une école pour votre enfant ?")}{' '}
+              <Link to="/ecoles">{t("Parcourir les établissements")} <ArrowRight size={13} /></Link>
             </p>
             <div className="lp-hero-note">
-              {content.hero.notes.map((note) => (
-                <span key={note} className="row gap-6"><Check size={13} /> {note}</span>
+              {content.hero.notes.map((note, index) => (
+                <span key={note} className="row gap-6"><Check size={13} /> {defaultText(note, DEFAULT_CONTENT.hero.notes[index])}</span>
               ))}
             </div>
             <div className="lp-trust">
-              <span>Déjà utilisé par les équipes de direction, enseignants et parents.</span>
+              <span>{t("Déjà utilisé par les équipes de direction, enseignants et parents.")}</span>
             </div>
           </div>
 
           {currentSlide && <div className="lp-community-visual">
             <img className="lp-community-image" src={currentSlide.src} alt={currentSlide.alt} fetchPriority="high" decoding="async" onError={(event) => { if (event.currentTarget.src.endsWith('/images/campus-community.webp')) event.currentTarget.src = '/images/campus-community.jpg'; }} />
-            {slides.length > 1 && <div className="lp-community-controls" role="group" aria-label="Images de la communauté éducative">
-              <button type="button" aria-label="Image précédente" onClick={() => setSlideIndex((slideIndex - 1 + slides.length) % slides.length)}>‹</button>
+            {slides.length > 1 && <div className="lp-community-controls" role="group" aria-label={t("Images de la communauté éducative")}>
+              <button type="button" aria-label={t("Image précédente")} onClick={() => setSlideIndex((slideIndex - 1 + slides.length) % slides.length)}>‹</button>
               <span aria-live="off">{slideIndex % slides.length + 1} / {slides.length}</span>
-              <button type="button" aria-label="Image suivante" onClick={() => setSlideIndex((slideIndex + 1) % slides.length)}>›</button>
-              {!reducedMotion && <button type="button" onClick={() => setSlidePaused(!slidePaused)} aria-label={slidePaused ? 'Reprendre le défilement des images' : 'Mettre en pause le défilement des images'}>{slidePaused ? 'Reprendre' : 'Pause'}</button>}
+              <button type="button" aria-label={t("Image suivante")} onClick={() => setSlideIndex((slideIndex + 1) % slides.length)}>›</button>
+              {!reducedMotion && <button type="button" onClick={() => setSlidePaused(!slidePaused)} aria-label={t(slidePaused ? 'Reprendre le défilement des images' : 'Mettre en pause le défilement des images')}>{t(slidePaused ? 'Reprendre' : 'Pause')}</button>}
             </div>}
-            <div className="lp-community-badge"><span><GraduationCap size={19} /></span><div><strong>Ensemble pour l’éducation</strong><small>Écoles, équipes & familles connectées</small></div></div>
+            <div className="lp-community-badge"><span><GraduationCap size={19} /></span><div><strong>{t("Ensemble pour l’éducation")}</strong><small>{t("Écoles, équipes & familles connectées")}</small></div></div>
           </div>}
         </div>
       </section>
 
-      <section className="lp-stats">
-        {content.stats.map((stat) => (
+      <section className="lp-stats" dir={direction}>
+        {content.stats.map((stat, index) => (
           <div className="lp-stat" key={stat.label}>
-            <div className="v">{stat.value}</div>
-            <div className="l">{stat.label}</div>
+            <div className="v">{defaultText(stat.value, DEFAULT_CONTENT.stats[index]?.value)}</div>
+            <div className="l">{defaultText(stat.label, DEFAULT_CONTENT.stats[index]?.label)}</div>
           </div>
         ))}
       </section>
 
-      <section className="lp-coverage" aria-labelledby="lp-coverage-title">
+      <section className="lp-coverage" dir={direction} aria-labelledby="lp-coverage-title">
         <div className="lp-section-inner">
           <div className="lp-coverage-head">
             <div>
-              <div className="lp-eyebrow-sm">Paiements en ligne</div>
-              <h2 id="lp-coverage-title">Des solutions adaptées à votre pays</h2>
-              <p>Exemples de réseaux : {PAYMENT_NETWORKS.join(' · ')}.</p>
+              <div className="lp-eyebrow-sm">{t('Paiements en ligne')}</div>
+              <h2 id="lp-coverage-title">{t('Des solutions adaptées à votre pays')}</h2>
+              <p>{t("Exemples de réseaux")} : {PAYMENT_NETWORKS.join(' · ')}.</p>
             </div>
             {!reducedMotion && <button className="lp-coverage-pause" type="button" aria-pressed={paymentsPaused} onClick={() => setPaymentsPaused(!paymentsPaused)}>
-              {paymentsPaused ? 'Reprendre le défilement' : 'Mettre en pause'}
+              {t(paymentsPaused ? 'Reprendre le défilement' : 'Mettre en pause')}
             </button>}
           </div>
-          <div className="lp-coverage-viewport" tabIndex={0} aria-label="Pays annoncés par Monerails, liste défilante">
+          <div className="lp-coverage-viewport" tabIndex={0} aria-label={t("Pays annoncés par Monerails, liste défilante")}>
             <div className={`lp-coverage-track${paymentsPaused || reducedMotion ? '' : ' is-moving'}`}>
               {[0, 1].map((copy) => <div className="lp-coverage-group" key={copy} aria-hidden={copy === 1 ? true : undefined}>
                 {PAYMENT_COUNTRIES.map((country) => <span className="lp-coverage-country" key={country}><Globe2 size={15} aria-hidden="true" /> {country}</span>)}
               </div>)}
             </div>
           </div>
-          <p className="lp-coverage-note">Pays annoncés par Monerails. Réseaux et paiement en ligne selon le pays, l’établissement et l’activation du prestataire ; couverture à confirmer avant utilisation.</p>
+          <p className="lp-coverage-note">{t('Pays annoncés par Monerails. Réseaux et paiement en ligne selon le pays, l’établissement et l’activation du prestataire ; couverture à confirmer avant utilisation.')}</p>
         </div>
       </section>
 
-      <section className="lp-partners" id="partenaires" aria-labelledby="partners-title">
+      <section className="lp-partners" dir={direction} id="partenaires" aria-labelledby="partners-title">
         <div className="lp-section-inner">
-          <div className="lp-partners-heading"><div><div className="lp-eyebrow-sm">Construire ensemble</div>
-            <h2 id="partners-title">Nos partenaires & collaborateurs</h2></div>
-            <p>À leurs côtés, nous accompagnons la communauté éducative.</p></div>
-          {content.partners.length > 0 ? <div className="lp-partners-viewport" tabIndex={0} aria-label="Liste des partenaires, défilement horizontal">
+          <div className="lp-partners-heading"><div><div className="lp-eyebrow-sm">{t('Construire ensemble')}</div>
+            <h2 id="partners-title">{t('Nos partenaires & collaborateurs')}</h2></div>
+            <p>{t('À leurs côtés, nous accompagnons la communauté éducative.')}</p></div>
+          {content.partners.length > 0 ? <div className="lp-partners-viewport" tabIndex={0} aria-label={t("Liste des partenaires, défilement horizontal")}>
             <div className={`lp-partners-track${content.partners.length > 1 ? ' is-moving' : ''}`}>
               {[0, ...(content.partners.length > 1 ? [1] : [])].map((copy) => <div className="lp-partners-group" key={copy} aria-hidden={copy === 1 ? true : undefined}>
                 {content.partners.map((partner, index) => {
@@ -266,7 +269,7 @@ export function Landing() {
                 })}
               </div>)}
             </div>
-          </div> : <div className="lp-partners-empty"><span>Vous souhaitez contribuer à l’éducation à nos côtés ?</span><a href="#contact">Devenir partenaire <ArrowRight size={15} /></a></div>}
+          </div> : <div className="lp-partners-empty"><span>{t('Vous souhaitez contribuer à l’éducation à nos côtés ?')}</span><a href="#contact">{t("Devenir partenaire")} <ArrowRight size={15} /></a></div>}
         </div>
       </section>
 
@@ -279,7 +282,7 @@ export function Landing() {
               {t("Une plateforme unique pour la direction, le secrétariat, les enseignants et les familles — avec les bons accès pour chacun.")}
             </p>
           </div>
-          <div className="lp-features">
+          <div className="lp-features" dir={direction}>
             {FEATURES.map((feature) => (
               <div className="lp-feature" key={feature.title}>
                 <span className="ic"><feature.icon size={19} /></span>
@@ -297,21 +300,21 @@ export function Landing() {
             <div className="lp-eyebrow-sm" lang={language} dir={direction}>{t("Modules inclus")}</div>
             <h2 lang={language} dir={direction}>{t("Un espace de travail complet, accessible en un clic.")}</h2>
           </div>
-          <div className="lp-modules">
+          <div className="lp-modules" dir={direction}>
             {MODULES.slice(0, 4).map((module, index) => (
               <div className="lp-module" key={module.name}>
                 <span className="n">{String(index + 1).padStart(2, '0')}</span>
-                <div><strong>{module.name}</strong><p>{module.text}</p></div>
+                <div lang={language} dir={direction}><strong>{t(module.name)}</strong><p>{t(module.text)}</p></div>
               </div>
             ))}
           </div>
           <details className="lp-more-modules">
             <summary>{t("Découvrir tous les modules")} <span aria-hidden="true">+</span></summary>
-            <div className="lp-modules">
+            <div className="lp-modules" dir={direction}>
               {MODULES.slice(4).map((module, index) => (
                 <div className="lp-module" key={module.name}>
                   <span className="n">{String(index + 5).padStart(2, '0')}</span>
-                  <div><strong>{module.name}</strong><p>{module.text}</p></div>
+                  <div lang={language} dir={direction}><strong>{t(module.name)}</strong><p>{t(module.text)}</p></div>
                 </div>
               ))}
             </div>
@@ -643,34 +646,34 @@ export function Landing() {
         <div className="lp-section-inner">
           <div className="lp-section-head">
             <div className="lp-eyebrow-sm">Tarifs</div>
-            <h2>{content.pricing.title}</h2>
-            <p>{content.pricing.subtitle}</p>
+            <h2>{defaultText(content.pricing.title, DEFAULT_CONTENT.pricing.title)}</h2>
+            <p>{defaultText(content.pricing.subtitle, DEFAULT_CONTENT.pricing.subtitle)}</p>
           </div>
-          <div className="lp-pricing">
+          <div className="lp-pricing" dir={direction}>
             {content.pricing.plans.map((plan, index) => (
               <div key={plan.id ?? `${plan.name}-${index}`} className={`lp-price${plan.popular ? ' popular' : ''}`}>
-                {plan.popular && <span className="lp-price-flag"><Star size={12} /> Le plus choisi</span>}
+                {plan.popular && <span className="lp-price-flag"><Star size={12} /> {t("Le plus choisi")}</span>}
                 <strong className="lp-price-name">{plan.name}</strong>
-                <span className="lp-price-tag">{plan.tagline}</span>
+                <span className="lp-price-tag">{defaultText(plan.tagline, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.tagline)}</span>
                 <div className="lp-price-amount">
                   {formatMoney(plan.price)}
-                  <span>/mois</span>
+                  <span>{t("/mois")}</span>
                 </div>
                 <ul>
-                  {plan.features.map((feature) => <li key={feature}><Check size={13} /> {feature}</li>)}
+                  {plan.features.map((feature, featureIndex) => <li key={feature}><Check size={13} /> {defaultText(feature, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.features[featureIndex])}</li>)}
                 </ul>
                 <Link
                   to={`/inscription?plan=${encodeURIComponent(plan.id ?? 'pro')}&pay=1`}
                   className={plan.popular ? 'btn btn-primary btn-block' : 'btn btn-secondary btn-block'}
                 >
-                  Payer et activer
+                  {t("Payer et activer")}
                 </Link>
-                <Link to="/inscription" className="lp-price-trial">ou essayer 7 jours gratuitement</Link>
+                <Link to="/inscription" className="lp-price-trial">{t("ou essayer 7 jours gratuitement")}</Link>
               </div>
             ))}
           </div>
           <p className="lp-pricing-note">
-            <Globe2 size={14} /> {COUNTRIES.length} pays · {content.pricing.note}
+            <Globe2 size={14} /> {COUNTRIES.length} {t("Pays").toLocaleLowerCase(language)} · {defaultText(content.pricing.note, DEFAULT_CONTENT.pricing.note)}
           </p>
         </div>
       </section>
@@ -680,11 +683,10 @@ export function Landing() {
           <div className="grow">
             <div className="lp-eyebrow-sm">Newsletter</div>
             <h2 style={{ fontSize: 30, letterSpacing: '-0.03em', marginTop: 8 }}>
-              Les bonnes pratiques de gestion scolaire, une fois par mois.
+              {t("Les bonnes pratiques de gestion scolaire, une fois par mois.")}
             </h2>
             <p style={{ color: 'var(--ink-500)', marginTop: 10 }}>
-              Guides pratiques, nouveautés de la plateforme et retours d'expérience d'écoles et
-              d'universités africaines. Sans spam, désinscription en un clic.
+              {t("Guides pratiques, nouveautés de la plateforme et retours d'expérience d'écoles et d'universités africaines. Sans spam, désinscription en un clic.")}
             </p>
           </div>
           <div className="lp-newsletter-side">
@@ -693,25 +695,25 @@ export function Landing() {
         </div>
       </section>
 
-      <section className="lp-cta" id="contact">
+      <section className="lp-cta" dir={direction} id="contact">
         <div style={{ position: 'relative', zIndex: 1 }}>
-          <h2>{content.contact.title}</h2>
-          <p>{content.contact.text}</p>
+          <h2>{defaultText(content.contact.title, DEFAULT_CONTENT.contact.title)}</h2>
+          <p>{defaultText(content.contact.text, DEFAULT_CONTENT.contact.text)}</p>
         </div>
         <div style={{ position: 'relative', zIndex: 1, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <Link to="/inscription" className="btn btn-lg" style={{ background: '#fff', borderColor: '#fff', color: 'var(--primary-700)' }}>
-            Créer mon compte <ArrowUpRight size={16} />
+            {t("Créer mon compte")} <ArrowUpRight size={16} />
           </Link>
           <Link to="/ecoles" className="btn btn-lg" style={{ background: 'transparent', borderColor: 'rgba(255,255,255,0.35)', color: '#fff' }}>
-            <PlayCircle size={16} /> Voir les établissements
+            <PlayCircle size={16} /> {t("Voir les établissements")}
           </Link>
           <a href={`mailto:${content.contact.email}`} className="btn btn-lg" style={{ background: 'transparent', borderColor: 'rgba(255,255,255,0.35)', color: '#fff' }}>
-            Nous contacter
+            {t("Nous contacter")}
           </a>
         </div>
       </section>
 
-      <footer className="lp-footer">
+      <footer className="lp-footer" dir={direction}>
         <div className="row gap-10">
           <span className="brand-mark" style={{ width: 30, height: 30, borderRadius: 9 }}><GraduationCap size={16} /></span>
           <span className="strong" style={{ fontSize: 13 }}>School Net Academy</span>
@@ -726,17 +728,17 @@ export function Landing() {
           <Link to="/conditions">Conditions</Link>
           <Link to="/confidentialite">Confidentialité</Link>
         </div>
-        {Object.values(content.social).some(Boolean) && <div className="lp-social"><strong>Suivez-nous</strong><div className="lp-social-links">
+        {Object.values(content.social).some(Boolean) && <div className="lp-social"><strong>{t("Suivez-nous")}</strong><div className="lp-social-links">
           {([
             ['facebook', 'Facebook', Globe2], ['instagram', 'Instagram', Globe2], ['linkedin', 'LinkedIn', Globe2],
             ['youtube', 'YouTube', Globe2], ['tiktok', 'TikTok', Globe2], ['x', 'X', Globe2],
           ] as const).map(([key, label, Icon]) => content.social[key] && <a key={key} href={content.social[key]} target="_blank" rel="noopener noreferrer" aria-label={`${label} (nouvelle fenêtre)`}><Icon size={16} aria-hidden="true" /> {label}</a>)}
         </div></div>}
         <div className="lp-footer-newsletter">
-          <strong>Restons en contact</strong>
+          <strong>{t("Restons en contact")}</strong>
           <NewsletterForm source="pied de page" compact />
         </div>
-        <div className="copy">© {new Date().getFullYear()} School Net Academy. Tous droits réservés.</div>
+        <div className="copy">© {new Date().getFullYear()} School Net Academy. {t("Tous droits réservés.")}</div>
       </footer>
 
       <AiChat />

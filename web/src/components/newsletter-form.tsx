@@ -3,8 +3,11 @@ import { CheckCircle2, Mail, Send } from 'lucide-react';
 import { ApiError, post } from '../lib/api';
 import { Button, Input } from './ui';
 import { DEFAULT_COUNTRY } from '../lib/countries';
+import { useLanguage, translate } from '../lib/language';
 
 export function NewsletterForm({ source = 'accueil', compact = false }: { source?: string; compact?: boolean }) {
+  const language = useLanguage();
+  const t = (text: string) => translate(language, text);
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [state, setState] = useState<'idle' | 'pending' | 'done'>('idle');
@@ -15,7 +18,7 @@ export function NewsletterForm({ source = 'accueil', compact = false }: { source
     event.preventDefault();
     setError(null);
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      setError('Adresse e-mail invalide.');
+      setError(t('Adresse e-mail invalide.'));
       return;
     }
     setState('pending');
@@ -30,7 +33,7 @@ export function NewsletterForm({ source = 'accueil', compact = false }: { source
       setState('done');
     } catch (err) {
       setState('idle');
-      setError(err instanceof ApiError ? err.message : 'Inscription impossible. Réessayez.');
+      setError(err instanceof ApiError ? err.message : t('Inscription impossible. Réessayez.'));
     }
   }
 
@@ -39,8 +42,8 @@ export function NewsletterForm({ source = 'accueil', compact = false }: { source
       <div className="newsletter-done">
         <CheckCircle2 size={17} />
         <div>
-          <strong>Inscription confirmée</strong>
-          <p className="small">{message ?? 'Merci ! Vous recevrez nos nouveautés une fois par mois.'}</p>
+          <strong>{t("Inscription confirmée")}</strong>
+          <p className="small">{message === 'Inscription confirmée. À très vite dans votre boîte mail !' ? t(message) : message ?? t('Merci ! Vous recevrez nos nouveautés une fois par mois.')}</p>
         </div>
       </div>
     );
@@ -52,8 +55,8 @@ export function NewsletterForm({ source = 'accueil', compact = false }: { source
         <Input
           value={name}
           onChange={(event) => setName(event.target.value)}
-          placeholder="Votre nom (facultatif)"
-          aria-label="Votre nom"
+          placeholder={t("Votre nom (facultatif)")}
+          aria-label={t("Votre nom")}
         />
       )}
       <Input
@@ -61,15 +64,15 @@ export function NewsletterForm({ source = 'accueil', compact = false }: { source
         value={email}
         onChange={(event) => setEmail(event.target.value)}
         placeholder="vous@mon-ecole.cg"
-        aria-label="Votre adresse e-mail"
+        aria-label={t("Votre adresse e-mail")}
         required
       />
       <Button type="submit" variant="primary" icon={state === 'pending' ? undefined : Send} loading={state === 'pending'}>
-        {compact ? "S'inscrire" : "Recevoir la newsletter"}
+        {t(compact ? "S'inscrire" : "Recevoir la newsletter")}
       </Button>
       {error && <p className="error-text">{error}</p>}
       <p className="tiny muted newsletter-note">
-        <Mail size={12} /> 1 e-mail par mois · désinscription en un clic · aucune revente de données.
+        <Mail size={12} /> {t("1 e-mail par mois · désinscription en un clic · aucune revente de données.")}
       </p>
     </form>
   );
