@@ -127,12 +127,11 @@ router.post('/chat', asyncHandler(async (req, res) => {
       }),
     });
     if (!response.ok) {
-      const detail = await response.text().catch(() => '');
       const reason = response.status === 401 ? 'clé API refusée'
         : response.status === 429 ? 'quota ou débit dépassé'
           : response.status === 404 ? 'modèle introuvable'
             : `erreur ${response.status}`;
-      throw new Error(`${reason}${detail ? ` — ${detail.slice(0, 120)}` : ''}`);
+      throw new Error(reason);
     }
     const payload = await response.json();
     const reply = payload?.choices?.[0]?.message?.content?.trim();
@@ -160,7 +159,8 @@ router.get('/status', (req, res) => {
     model: config.model,
     origin: config.origin,
     hint: config.hint,
-    lastCheck: config.lastCheck,
+    // Les erreurs historiques du fournisseur peuvent contenir des fragments de clé.
+    lastCheck: config.lastCheck ? { ok: Boolean(config.lastCheck.ok), at: config.lastCheck.at ?? null } : null,
     fallback: 'Base de connaissances locale (français)',
   });
 });
