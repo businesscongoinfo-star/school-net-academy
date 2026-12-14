@@ -3916,3 +3916,38 @@ kbd {
   .auth-form { padding: 24px 20px; border-radius: 18px; }
 }
 @media (prefers-reduced-motion: reduce) { .auth-illustration-next { animation: none; opacity: 0; } }
+
+/* Connexion sur téléphone : la photo reste visible sans repousser le formulaire. */
+.auth-password-toggle {
+  position: absolute; right: 0; top: 50%; transform: translateY(-50%);
+  width: 44px; height: 44px; display: grid; place-items: center;
+  border: 0; border-radius: 8px; background: transparent; color: var(--ink-500);
+}
+.auth-password-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: -4px; }
+@media (max-width: 820px) {
+  .auth { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; min-height: 100dvh; }
+  .auth-art {
+    display: block; padding: max(14px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) 16px max(18px, env(safe-area-inset-left));
+  }
+  .auth-art > a { min-height: 36px; width: fit-content; }
+  .auth-art .brand-custom { max-height: 40px; max-width: 150px; width: auto; object-fit: contain; }
+  .auth-story { display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, 32%); gap: 14px; align-items: center; padding: 12px 0 0; }
+  .auth-story-tag, .auth-art .auth-story .lead, .auth-story-footer { display: none; }
+  .auth-art .auth-story h1 { margin: 0; font-size: clamp(19px, 4.8vw, 27px); line-height: 1.16; }
+  .auth-illustration { width: 100%; aspect-ratio: 1.45; border-radius: 12px; box-shadow: none; }
+  .auth-form-side { align-items: flex-start; padding: 14px max(14px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+  .auth-form { max-width: 560px; padding: 22px 20px; border-radius: 18px; min-width: 0; }
+  .auth-form h2 { font-size: clamp(22px, 5.8vw, 26px); line-height: 1.2; overflow-wrap: anywhere; }
+  .auth-form .sub { font-size: 13px; overflow-wrap: anywhere; }
+  .auth-form .input { font-size: 16px; min-height: 48px; }
+  .auth-form .social-btn, .auth-form .btn-lg { min-height: 48px; }
+  .auth-form .auth-signup-cta { min-width: 0; }
+  .auth-form .auth-signup-cta .btn { height: auto; min-height: 48px; padding: 10px 14px; text-align: center; white-space: normal; }
+  .auth-form .link-btn { min-height: 44px; display: inline-flex; align-items: center; }
+}
+@media (max-width: 360px) {
+  .auth-art { padding-left: 14px; padding-right: 14px; }
+  .auth-story { grid-template-columns: minmax(0, 1fr) 92px; gap: 10px; }
+  .auth-art .auth-story h1 { font-size: 19px; }
+  .auth-form { padding: 20px 16px; }
+}
