@@ -202,13 +202,13 @@ export function requirePlatform(...roles) {
 
 /* ------------------------------ Notifications ---------------------------- */
 
-export function notify({ userId, tenantId = null, kind, title, body = null, link = null }) {
+export function notify({ userId, tenantId = null, studentId = null, kind, title, body = null, link = null }) {
   if (!userId) return null;
   const id = uid('ntf');
   run(
-    `INSERT INTO notifications (id, user_id, tenant_id, kind, title, body, link, read_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-    id, userId, tenantId, kind, title, body, link, now(),
+    `INSERT INTO notifications (id, user_id, tenant_id, student_id, kind, title, body, link, read_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+    id, userId, tenantId, studentId, kind, title, body, link, now(),
   );
   return id;
 }
@@ -497,36 +497,23 @@ export async function notifyGuardian(studentId, { kind, title, body, sms, link =
   };
 
   if (student.guardianUserId) {
-    userIds.add(student.guardianUserId);
-    const owner = get('SELECT id, email, name FROM users WHERE id = ?', student.guardianUserId);
-    if (owner) addEmail(owner.email, owner.name);
+    const owner = get("SELECT id, email, name FROM users WHERE id = ? AND role = 'parent' AND tenant_id = ?", student.guardianUserId, student.tenantId);
+    if (owner) { userIds.add(owner.id); addEmail(owner.email, owner.name); }
   }
   if (student.guardianEmail) {
     addEmail(student.guardianEmail, student.guardianName);
     const linked = all(
-      "SELECT id, email, name FROM users WHERE role = 'parent' AND lower(email) = lower(?)",
-      student.guardianEmail,
+      "SELECT id, email, name FROM users WHERE role = 'parent' AND tenant_id = ? AND lower(email) = lower(?)",
+      student.tenantId, student.guardianEmail,
     );
     linked.forEach((user) => { userIds.add(user.id); addEmail(user.email, user.name); });
   }
-  let recipientIds = [...userIds];
-  if (!recipientIds.length) {
-    // Repli utilisé uniquement quand l'établissement n'a qu'UN compte parent
-    // (démonstration) : on n'envoie jamais les informations d'une famille à
-    // une autre famille du même établissement.
-    const parents = all(
-      "SELECT id, email, name FROM users WHERE role = 'parent' AND tenant_id = ? ORDER BY created_at LIMIT 2",
-      student.tenantId ?? '',
-    );
-    if (parents.length === 1) {
-      recipientIds = [parents[0].id];
-      addEmail(parents[0].email, parents[0].name);
-    }
-  }
+  const recipientIds = [...userIds];
+  // Ne jamais deviner la famille à partir du seul parent de l'établissement.
 
   recipientIds.forEach((userId) => {
     try {
-      notify({ userId, tenantId: student.tenantId ?? null, kind, title, body, link });
+      notify({ userId, tenantId: student.tenantId ?? null, studentId, kind, title, body, link });
     } catch { /* la boîte in-app ne doit jamais bloquer l'action métier */ }
   });
 
@@ -551,6 +538,7 @@ export async function notifyGuardian(studentId, { kind, title, body, sms, link =
   if (email && emailAllowed) {
     await Promise.all([...emails.values()].slice(0, 3).map((entry) => sendMail({
       to: entry.address,
+      tenantId: student.tenantId ?? null, studentId,
       kind,
       subject: title,
       html: renderEmail({

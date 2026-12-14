@@ -70,6 +70,14 @@ export function ensureParentAccess(studentId, { resetPassword = false, actorId =
     return { status: 'other-role', user, student };
   }
 
+  // Une école ne peut jamais réinitialiser un compte d'une autre école.
+  if (user && String(user.tenant_id ?? '') !== String(student.schoolId ?? '')) {
+    return { status: 'other-school', student };
+  }
+  if (user && String(user.email ?? '').trim().toLowerCase() !== email) {
+    return { status: 'other-role', student };
+  }
+
   let credentials = null;
   let created = false;
 
@@ -150,6 +158,7 @@ export function parentAccessSummary(access) {
       existing: 'La famille possède déjà un compte : aucune donnée modifiée.',
       'no-email': "Aucun e-mail sur cette fiche : renseignez l'adresse du tuteur pour créer son accès.",
       'other-role': "Cette adresse appartient déjà à un compte personnel de l'établissement : utilisez une autre adresse pour le parent.",
+      'other-school': "Cette adresse est liée à un autre établissement. Contactez la plateforme pour un accès sécurisé.",
     }[access.status] ?? null,
   };
 }

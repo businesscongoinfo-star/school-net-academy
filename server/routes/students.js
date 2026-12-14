@@ -112,7 +112,7 @@ router.get('/', asyncHandler(async (req, res) => {
     eleves: items.filter((s) => s.studentType !== 'etudiant').length,
     etudiants: items.filter((s) => s.studentType === 'etudiant').length,
     nouveaux: items.filter((s) => s.enrolledAt && s.enrolledAt > new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)).length,
-    soldeDu: items.reduce((sum, s) => sum + Math.max(0, (s.tuitionFee ?? s.programFee ?? 0) + 25000 - s.paidTotal), 0),
+    soldeDu: req.user.role === 'teacher' ? null : items.reduce((sum, s) => sum + Math.max(0, (s.tuitionFee ?? s.programFee ?? 0) + 25000 - s.paidTotal), 0),
   };
 
   res.json({ items: visible, stats, term });
@@ -129,7 +129,7 @@ router.get('/:id/family-notifications', asyncHandler(async (req, res) => {
   const student = get(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName,
             s.guardian_email AS guardianEmail, s.guardian_phone AS guardianPhone,
-            s.guardian_user_id AS guardianUserId
+            s.guardian_user_id AS guardianUserId, COALESCE(s.school_id, s.tenant_id) AS tenantId
        FROM students s WHERE s.id = ? AND ${school.sql} AND ${family.sql}`,
     req.params.id, ...school.params, ...family.params,
   );
@@ -141,45 +141,25 @@ router.get('/:id/family-notifications', asyncHandler(async (req, res) => {
     if (address) targets.add(address);
   };
   add(student.guardianEmail);
-  if (student.guardianUserId) {
-    const owner = get('SELECT email FROM users WHERE id = ?', student.guardianUserId);
-    add(owner?.email);
-  }
-  const linked = student.guardianEmail
-    ? all("SELECT id, email FROM users WHERE role = 'parent' AND lower(email) = lower(?)", student.guardianEmail)
-    : [];
-  linked.forEach((user) => add(user.email));
-
+  const owner = student.guardianUserId
+    ? get("SELECT id, email FROM users WHERE id = ? AND role = 'parent' AND tenant_id = ?", student.guardianUserId, student.tenantId)
+    : null;
+  if (owner) add(owner.email);
   const addresses = [...targets];
-  const emails = addresses.length
-    ? all(
-      `SELECT id, to_email AS recipient, subject, kind, status, error, created_at AS createdAt, sent_at AS sentAt
-         FROM email_outbox WHERE lower(to_email) IN (${addresses.map(() => '?').join(', ')})
-        ORDER BY created_at DESC LIMIT 25`,
-      ...addresses,
-    )
-    : [];
-
-  let userIds = [student.guardianUserId, ...linked.map((user) => user.id)].filter(Boolean);
-  if (!userIds.length) {
-    // Même repli que `notifyGuardian`, limité aux établissements qui n'ont
-    // qu'un seul compte parent (démonstration).
-    const tenantId = get('SELECT COALESCE(school_id, tenant_id) AS tenantId FROM students WHERE id = ?', req.params.id)?.tenantId ?? '';
-    const parents = all(
-      "SELECT id, email FROM users WHERE role = 'parent' AND tenant_id = ? ORDER BY created_at LIMIT 2",
-      tenantId,
-    );
-    if (parents.length === 1) {
-      userIds = [parents[0].id];
-      add(parents[0].email);
-    }
-  }
+  // Anciennes lignes non attribuées volontairement masquées : une adresse
+  // identique ne prouve ni l'école, ni l'élève concerné.
+  const emails = addresses.length ? all(
+    `SELECT id, to_email AS recipient, subject, kind, status, error, created_at AS createdAt, sent_at AS sentAt
+       FROM email_outbox WHERE tenant_id = ? AND student_id = ?
+        AND lower(to_email) IN (${addresses.map(() => '?').join(', ')})
+      ORDER BY created_at DESC LIMIT 25`, student.tenantId, student.id, ...addresses,
+  ) : [];
+  const userIds = owner ? [owner.id] : [];
   const inApp = userIds.length
     ? all(
       `SELECT id, kind, title, body, link, read_at AS readAt, created_at AS createdAt
-         FROM notifications WHERE user_id IN (${userIds.map(() => '?').join(', ')})
-        ORDER BY created_at DESC LIMIT 25`,
-      ...userIds,
+         FROM notifications WHERE user_id = ? AND tenant_id = ? AND student_id = ?
+        ORDER BY created_at DESC LIMIT 25`, owner.id, student.tenantId, student.id,
     )
     : [];
 
@@ -608,6 +588,9 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     }
   }
   if (!fields.length) throw badRequest('Aucune modification fournie.');
+  const emailChanged = data.guardianEmail !== undefined
+    && String(data.guardianEmail ?? '').trim().toLowerCase() !== String(existing.guardian_email ?? '').trim().toLowerCase();
+  if (emailChanged) fields.push('guardian_user_id = NULL');
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
   run(`UPDATE students SET ${fields.join(', ')} WHERE id = ?`, ...params);
@@ -619,8 +602,6 @@ router.patch('/:id', asyncHandler(async (req, res) => {
    * est créé avec un mot de passe provisoire, ou rattaché s'il existe déjà.
    */
   let access = null;
-  const emailChanged = data.guardianEmail !== undefined
-    && String(data.guardianEmail ?? '').trim().toLowerCase() !== String(existing.guardian_email ?? '').trim().toLowerCase();
   if (emailChanged || (!existing.guardian_user_id && updated.guardian_email)) {
     access = ensureParentAccess(req.params.id, { actorId: req.user.id });
     if (access?.credentials) {
@@ -647,6 +628,9 @@ router.post('/:id/parent-access', asyncHandler(async (req, res) => {
 
   const access = ensureParentAccess(req.params.id, { resetPassword: reset, actorId: req.user.id });
   if (!access) throw notFound('Élève introuvable.');
+  if (access.status === 'other-school') {
+    throw conflict('Cette adresse est déjà associée à un autre établissement. Contactez la plateforme pour un accès sécurisé.');
+  }
   if (access.status === 'other-role') {
     throw conflict("Cette adresse e-mail appartient déjà à un compte du personnel : renseignez une autre adresse pour le parent.");
   }

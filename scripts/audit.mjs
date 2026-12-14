@@ -1469,8 +1469,9 @@ async function main() {
   const tick = () => Date.now();
 
   await check('Notifications', 'Note saisie → tuteur notifié', async () => {
-    const students = await admin.ok('GET', '/api/students');
+    const students = await parent.ok('GET', '/api/students');
     const student = students.items[0];
+    expect(student, 'aucun enfant rattaché au parent de test');
     await admin.ok('POST', '/api/grades', {
       studentId: student.id, subject: 'Français', term: 'Trimestre 1',
       score: 14 + Math.random(), coefficient: 1,
@@ -1482,10 +1483,10 @@ async function main() {
   });
 
   await check('Notifications', 'Absence pointée → SMS + notification au tuteur', async () => {
-    const students = await admin.ok('GET', '/api/students');
-    // Un élève dont le tuteur a un téléphone : sinon aucun SMS ne peut partir.
-    const withPhone = students.items.filter((item) => item.guardianPhone);
-    const student = withPhone[Math.floor(Math.random() * Math.max(1, withPhone.length))] ?? students.items[0];
+    const students = await parent.ok('GET', '/api/students');
+    // Le parent ne doit recevoir que les notifications de ses propres enfants.
+    const student = students.items.find((item) => item.guardianPhone);
+    expect(student, 'aucun enfant du parent avec téléphone de tuteur');
     const before = await sm();
     // Date tirée loin dans le passé : un même jour déjà pointé ne renotifie pas.
     const date = isoDate(-(1 + Math.floor(Math.random() * 1200)));
@@ -1924,6 +1925,37 @@ async function main() {
     });
     expect(newLogin.status === 200, `nouveau mot de passe refusé (${newLogin.status})`);
     return 'ancien refusé, nouveau accepté';
+  });
+
+  await check('Espace parent', 'Une autre école ne peut pas réinitialiser un compte parent', async () => {
+    const created = await tenantClient.ok('POST', '/api/students', {
+      firstName: 'Test', lastName: 'AutreEcole', gender: 'F', guardianEmail: ACCOUNTS.parent,
+    }, 201);
+    expect(created.parentAccess?.status === 'other-school', `statut ${created.parentAccess?.status}`);
+    const reset = await tenantClient.post(`/api/students/${created.student.id}/parent-access`, { reset: true });
+    expect(reset.status === 409, `réinitialisation inter-écoles : ${reset.status}`);
+    const inbox = await parent.ok('GET', '/api/messages');
+    expect(!inbox.children.some(child => child.id === created.student.id), 'enfant d’une autre école exposé en messagerie');
+    const original = await new Client('parent-protege').post('/api/auth/login', { email: ACCOUNTS.parent, password: PASSWORD });
+    expect(original.status === 200, 'le compte parent a été modifié');
+    return 'compte et mot de passe préservés';
+  });
+
+  await check('Espace parent', 'Changement de tuteur : ancien accès retiré', async () => {
+    const created = await admin.ok('POST', '/api/students', {
+      firstName: 'Test', lastName: 'ChangementTuteur', gender: 'F', guardianEmail: ACCOUNTS.parent,
+    }, 201);
+    const before = await parent.get(`/api/students/${created.student.id}`);
+    expect(before.status === 200, 'ancien parent non rattaché');
+    await admin.ok('PATCH', `/api/students/${created.student.id}`, { guardianEmail: `nouveau.${stamp}@example.test` });
+    const after = await parent.get(`/api/students/${created.student.id}`);
+    expect(after.status === 404, `ancien parent toujours autorisé : ${after.status}`);
+    const inbox = await parent.ok('GET', '/api/messages');
+    expect(!inbox.children.some(child => child.id === created.student.id), 'ancien enfant toujours présent en messagerie');
+    const message = await parent.post('/api/messages', { subject: 'Test retrait accès', body: 'Message de vérification.', studentId: created.student.id });
+    expect(message.status === 404, `ancien parent peut écrire sur la fiche : ${message.status}`);
+    await admin.del(`/api/students/${created.student.id}`);
+    return 'ancien rattachement supprimé';
   });
 
   await check('Espace parent', 'Élève sans e-mail du tuteur : refus explicite', async () => {
@@ -2440,6 +2472,10 @@ async function main() {
     expect(Array.isArray(first.restrictedFields) && first.restrictedFields.length > 0, 'aucun marqueur de cloisonnement');
     const detail = await teacher.ok('GET', `/api/students/${first.id}`);
     expect(detail.student?.guardianPhone == null, 'téléphone exposé dans la fiche');
+    for (const field of ['guardian_name', 'guardian_phone', 'guardian_email', 'guardian_user_id', 'birth_date', 'address', 'notes']) {
+      expect(detail.student?.[field] == null, `${field} exposé dans la fiche individuelle`);
+    }
+    expect(list.stats?.soldeDu == null, 'solde financier agrégé exposé à un enseignant');
     expect((detail.payments ?? []).length === 0, 'paiements exposés à un enseignant');
     expect((detail.grades ?? []).length >= 0, 'résultats inattendus');
     return 'état civil, coordonnées et finances retirés';
@@ -2933,6 +2969,23 @@ async function main() {
     return `${feed.emails.length} e-mails · ${feed.notifications.length} notifications`;
   });
 
+  await check('Cloisonnement', 'Journaux distincts pour deux élèves avec le même tuteur', async () => {
+    const marker = `Fratrie${Date.now()}`;
+    const created = await admin.ok('POST', '/api/students', {
+      firstName: marker, lastName: 'Audit', gender: 'F', classId,
+      guardianName: 'Tuteur Audit', guardianEmail: familyEmail,
+    }, 201);
+    const sibling = created.student ?? created.item ?? created;
+    try {
+      const own = await waitForFamily(admin, sibling.id, data => (data.emails ?? []).some(mail => mail.subject.includes(marker)));
+      const other = await waitForFamily(admin, familyStudent.id);
+      expect(own?.emails.some(mail => mail.subject.includes(marker)), 'message de la fratrie absent');
+      expect(!other?.emails.some(mail => mail.subject.includes(marker)), 'message de l’autre élève exposé');
+      expect(!other?.notifications.some(item => item.title.includes(marker) || String(item.body ?? '').includes(marker)), 'notification de l’autre élève exposée');
+      return 'même adresse · messages limités à chaque élève';
+    } finally { await admin.del(`/api/students/${sibling.id}`); }
+  });
+
   await check('Familles prévenues par e-mail', 'Nettoyage des données de test', async () => {
     if (familyGradeId) await admin.del(`/api/grades/${familyGradeId}`);
     if (familyAttendanceId) await admin.del(`/api/attendance/${familyAttendanceId}`);
@@ -3099,6 +3152,15 @@ async function main() {
     const opened = await admin.ok('GET', '/api/finance/wallet');
     expect(!/fermé/i.test(String(opened.target?.reason ?? '')), 'pays rouvert mais encaissement toujours refusé');
     return 'Congo fermé puis rouvert';
+  });
+
+  await check('Paiements & retraits', 'SasPay annoncé en préparation sans activation ni clé', async () => {
+    const list = await superClient.ok('GET', '/api/platform/payment-network');
+    const adapter = list.adapters.find(item => item.id === 'saspay');
+    expect(adapter && adapter.available === false, 'SasPay annoncé actif à tort');
+    const refusal = await superClient.post('/api/platform/payment-network/providers', { label: 'SasPay', adapter: 'saspay', apiKey: 'fake-test-key' });
+    expect(refusal.status === 400, `enregistrement anticipé de clé accepté : ${refusal.status}`);
+    return 'aucune activation ni clé avant intégration';
   });
 
   await check('Paiements & retraits', 'Agrégateur de secours enregistré puis retiré', async () => {

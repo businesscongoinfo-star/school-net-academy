@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, CheckCircle2, KeyRound, Mail, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, KeyRound, Mail, ShieldCheck } from 'lucide-react';
 import { ApiError, post } from '../lib/api';
 import { Logo } from '../components/logo';
 import { Button, Field, Input } from '../components/ui';
@@ -71,38 +71,13 @@ export function ForgotPassword() {
     <AuthFrame title="Mot de passe oublié" subtitle="Indiquez l'adresse e-mail de votre compte : nous vous envoyons un lien de réinitialisation.">
       {sent ? (
         <div className="stack gap-14">
-          {sent.delivered ? (
-            <div className="callout success">
-              <CheckCircle2 size={17} />
-              <div>
-                <strong>E-mail envoyé</strong>
-                <p className="small">
-                  Vérifiez votre boîte de réception et les indésirables : le lien expire dans 30 minutes.
-                  S'il n'arrive pas, écrivez-nous à <a href="mailto:businesscongo.inf@gmail.com">businesscongo.inf@gmail.com</a>.
-                </p>
-              </div>
+          <div className="callout success">
+            <CheckCircle2 size={17} />
+            <div>
+              <strong>Demande reçue</strong>
+              <p className="small">Si un compte correspond à cette adresse, consultez votre boîte de réception et vos indésirables. Si vous ne recevez rien, contactez la direction de votre établissement ou <a href="mailto:businesscongo.inf@gmail.com">notre assistance</a>.</p>
             </div>
-          ) : (
-            <div className="callout warning">
-              <AlertTriangle size={17} />
-              <div>
-                <strong>Le lien n'a pas pu être envoyé automatiquement</strong>
-                <p className="small">
-                  Votre demande est bien enregistrée (référence {sent.requestId ?? 'transmise'}) et notre équipe
-                  la voit dans la console d’administration : elle peut vous renvoyer un lien ou un mot de passe
-                  temporaire. Écrivez-nous à{' '}
-                  <a href={`mailto:${sent.supportEmail ?? 'businesscongo.inf@gmail.com'}`}>
-                    {sent.supportEmail ?? 'businesscongo.inf@gmail.com'}
-                  </a>{' '}
-                  en indiquant l’adresse {email} : l’accès est rétabli rapidement.
-                </p>
-                <p className="small">
-                  Astuce : vérifiez aussi les indésirables, et demandez à la direction de votre établissement
-                  de vous réinviter depuis son espace si vous avez un compte école.
-                </p>
-              </div>
-            </div>
-          )}
+          </div>
           {sent.resetPath && (
             <Link className="btn btn-primary btn-block" to={sent.resetPath}>
               <KeyRound size={15} /> Ouvrir le lien de réinitialisation

@@ -33,7 +33,7 @@ const PAGE_SIZE = 12;
  * une seule fois, à transmettre à la famille (et envoyés par e-mail).
  */
 type ParentAccess = {
-  status: 'created' | 'reset' | 'existing' | 'no-email' | 'other-role';
+  status: 'created' | 'reset' | 'existing' | 'no-email' | 'other-role' | 'other-school';
   email: string | null;
   name: string | null;
   credentials: { email: string; password: string; name: string; mustChange: boolean; loginUrl: string } | null;
@@ -1185,7 +1185,7 @@ function FamilyNotifications({
               })}
             </div>
           ) : (
-            <EmptyState icon={Mail} title="Aucun e-mail envoyé" description="Les prochains événements de l’élève apparaîtront ici." />
+            <EmptyState icon={Mail} title="Aucun e-mail envoyé" description="Seuls les messages attribués à cet élève apparaissent ici ; les anciens messages non attribués restent masqués." />
           )}
         </div>
       </Card>

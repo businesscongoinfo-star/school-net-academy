@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import {
-  verifyPassword, createSession, destroySession, sessionCookie, clearCookie, requireAuth, parseCookies,
+  verifyPassword, hashPassword, createSession, destroySession, sessionCookie, clearCookie, requireAuth, parseCookies,
   createMfaTicket, readMfaTicket, revokeAllSessions, sessionEpochOf,
 } from '../auth.js';
 import {
@@ -27,8 +27,24 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Mot de passe requis.'),
 });
 
-const attempts = new Map();
-const mfaAttempts = new Map();
+const UNKNOWN_USER_HASH = hashPassword(crypto.randomBytes(32).toString('hex'));
+// Les compteurs suivent la base et son verrou de publication inter-instances.
+// Les adresses ne sont pas conservées en clair dans cette table.
+function limitKey(kind, value) {
+  return crypto.createHash('sha256').update(`${kind}:${value}`).digest('hex');
+}
+function getAttempts(key, windowMs) {
+  const current = get('SELECT count, since FROM auth_attempt_limits WHERE key = ?', key);
+  return current && Date.now() - Number(current.since) < windowMs ? current : { count: 0, since: Date.now() };
+}
+function failedAttempt(key, previous) {
+  run(`INSERT INTO auth_attempt_limits (key, count, since) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET count = excluded.count, since = excluded.since`,
+    key, Number(previous.count) + 1, previous.since);
+  // Nettoyage opportuniste des fenêtres expirées, sans croissance indéfinie.
+  run('DELETE FROM auth_attempt_limits WHERE since < ?', Date.now() - 24 * 60 * 60 * 1000);
+}
+function clearAttempts(key) { run('DELETE FROM auth_attempt_limits WHERE key = ?', key); }
 
 /** Journal de connexion (succès, échec, étape 2FA) : affiché dans les paramètres. */
 function recordLogin(user, req, status, method = 'mot de passe') {
@@ -61,7 +77,8 @@ async function securityAlert(user, { title, body }) {
 router.post('/login', asyncHandler(async (req, res) => {
   const { email, password } = parseBody(loginSchema, req.body);
   const key = email.toLowerCase().trim();
-  const record = attempts.get(key) ?? { count: 0, since: Date.now() };
+  const limit = limitKey('login', key);
+  const record = getAttempts(limit, 5 * 60 * 1000);
   if (record.count >= 8 && Date.now() - record.since < 5 * 60 * 1000) {
     throw new HttpError(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
   }
@@ -76,32 +93,19 @@ router.post('/login', asyncHandler(async (req, res) => {
     const pull = await pullLatest({ force: true }).catch(() => null);
     if (pull?.reloaded) user = get('SELECT * FROM users WHERE lower(email) = ?', key);
   }
-  if (!user) {
-    recordLogin({ email: key }, req, 'echec', 'compte inconnu');
-    attempts.set(key, { count: record.count + 1, since: record.count ? record.since : Date.now() });
-    // Message honnête : cette adresse n'a jamais créé d'espace. Sans cela, une
-    // école qui a perdu son compte (ancienne version) reste bloquée sur
-    // « identifiants incorrects » sans comprendre qu'il faut le recréer.
-    throw new HttpError(
-      401,
-      "Aucun compte n'est associé à cette adresse e-mail. Créez votre espace en 3 minutes : votre établissement, vos données et votre abonnement seront ensuite conservés.",
-      { code: 'COMPTE_INCONNU', hint: 'Si vous avez déjà créé un espace, vérifiez l’orthographe de l’adresse (une seule adresse par établissement).' },
-    );
+  // Même réponse pour une adresse inconnue ou un mot de passe erroné : ne pas
+  // permettre l'énumération des comptes. Toujours effectuer un calcul scrypt.
+  if (!user || !verifyPassword(password, user.password_hash)) {
+    if (!user) verifyPassword(password, UNKNOWN_USER_HASH);
+    recordLogin(user ?? { email: key }, req, 'echec', 'identifiants');
+    failedAttempt(limit, record);
+    throw new HttpError(401, 'Adresse e-mail ou mot de passe incorrect.');
   }
   if (String(user.status ?? 'actif') !== 'actif') {
     recordLogin(user, req, 'echec', 'compte suspendu');
-    throw new HttpError(
-      403,
-      "Votre accès a été suspendu par la direction de l'établissement. Vos données sont intactes : demandez la réactivation à la direction.",
-      { code: 'COMPTE_SUSPENDU' },
-    );
+    throw new HttpError(403, "Votre accès a été suspendu par la direction de l'établissement. Contactez-la pour le réactiver.", { code: 'COMPTE_SUSPENDU' });
   }
-  if (!verifyPassword(password, user.password_hash)) {
-    recordLogin(user, req, 'echec', 'mot de passe');
-    attempts.set(key, { count: record.count + 1, since: record.count ? record.since : Date.now() });
-    throw new HttpError(401, 'Mot de passe incorrect. Utilisez « Mot de passe oublié » ou vérifiez votre saisie.');
-  }
-  attempts.delete(key);
+  clearAttempts(limit);
 
   // Double authentification : le mot de passe seul n'ouvre pas la session.
   if (Number(user.mfa_enabled) === 1) {
@@ -174,7 +178,7 @@ router.post('/forgot', asyncHandler(async (req, res) => {
   const user = get('SELECT id, email, name, tenant_id FROM users WHERE lower(email) = ?', email);
   const generic = {
     ok: true,
-    message: "Si un compte existe pour cette adresse, un lien de réinitialisation vient d'être envoyé par e-mail.",
+    message: "Si un compte existe pour cette adresse, consultez votre boîte e-mail pour la suite de votre demande.",
   };
   if (!user) { res.json(generic); return; }
 
@@ -232,6 +236,7 @@ router.post('/forgot', asyncHandler(async (req, res) => {
 
   // Lien de secours uniquement hors production (développement local / démo).
   const allowLink = process.env.NODE_ENV !== 'production' || process.env.ALLOW_RESET_LINK === '1';
+  if (process.env.NODE_ENV === 'production') return res.json(generic);
   res.json({
     ...generic,
     delivered: results.sent,
@@ -735,8 +740,8 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
   if (!payload) throw new HttpError(401, 'Session de connexion expirée. Recommencez la connexion.');
   const user = get('SELECT * FROM users WHERE id = ?', payload.uid);
   if (!user || Number(user.mfa_enabled) !== 1 || String(user.status ?? 'actif') !== 'actif') throw new HttpError(401, 'Compte introuvable, suspendu ou 2FA désactivée.');
-  const previous = mfaAttempts.get(user.id);
-  const attempt = previous && Date.now() - previous.since < 10 * 60 * 1000 ? previous : { count: 0, since: Date.now() };
+  const limit = limitKey('mfa', user.id);
+  const attempt = getAttempts(limit, 10 * 60 * 1000);
   if (attempt.count >= 8) throw new HttpError(429, 'Trop de tentatives de code. Réessayez dans quelques minutes.');
 
   let valid = verifyTotp(user.mfa_secret, data.code);
@@ -746,11 +751,11 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
     valid = Boolean(remaining);
   }
   if (!valid) {
-    mfaAttempts.set(user.id, { ...attempt, count: attempt.count + 1 });
+    failedAttempt(limit, attempt);
     recordLogin(user, req, 'echec', 'code 2FA');
     throw new HttpError(401, 'Code invalide ou expiré. Réessayez.');
   }
-  mfaAttempts.delete(user.id);
+  clearAttempts(limit);
   if (remaining) {
     run('UPDATE users SET mfa_recovery = ? WHERE id = ?', JSON.stringify(remaining), user.id);
   }

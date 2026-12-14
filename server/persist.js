@@ -331,13 +331,21 @@ export function writeGuard() {
     const path = String(req.path || req.url || '');
     if (!supabaseConfigured || !MUTATING.has(req.method) || !path.startsWith('/api')) return next();
 
+    const protectedAuth = ['/api/auth/login', '/api/auth/mfa/verify'].includes(path);
     let ctx;
     try {
       ctx = await beginWrite();
     } catch {
-      return next(); // le verrou ne doit jamais empêcher le service de répondre
+      if (protectedAuth) return res.status(503).json({ error: 'Connexion temporairement indisponible. Réessayez dans un instant.' });
+      return next();
     }
 
+    // Pour les limites de connexion, refuser les tentatives si le verrou partagé
+    // est indisponible : un compteur local ne protège pas les autres instances.
+    if (protectedAuth && (!ctx.leased || ctx.reload?.error)) {
+      ctx.release();
+      return res.status(503).json({ error: 'Connexion temporairement indisponible. Réessayez dans un instant.' });
+    }
     let done = false;
     const originalEnd = res.end.bind(res);
 
@@ -369,7 +377,7 @@ export function writeGuard() {
       Promise.resolve()
         .then(() => ctx.commit())
         .then((result) => {
-          if (result?.ok || res.statusCode >= 400) {
+          if (result?.ok || (res.statusCode >= 400 && !protectedAuth)) {
             // Une réponse en erreur n'a rien promis : on la laisse passer.
             release();
             return originalEnd(chunk, encoding, callback);
@@ -441,8 +449,9 @@ async function publishSnapshot() {
       void reloadRemote(version).catch(() => null);
       return { saved: false, error: lastError, stale: true };
     }
-  } catch {
-    /* contrôle impossible : on tente la sauvegarde */
+  } catch (error) {
+    lastError = `Vérification de version impossible : publication suspendue (${String(error?.message ?? error).slice(0, 120)})`;
+    return { saved: false, error: lastError, blocked: true };
   }
 
   /**
@@ -458,8 +467,9 @@ async function publishSnapshot() {
         console.error('[persist]', lastError);
         return { saved: false, error: lastError, blocked: true };
       }
-    } catch {
-      /* contrôle impossible : on tente la sauvegarde */
+    } catch (error) {
+      lastError = `Vérification de restauration impossible : publication suspendue (${String(error?.message ?? error).slice(0, 120)})`;
+      return { saved: false, error: lastError, blocked: true };
     }
   }
 

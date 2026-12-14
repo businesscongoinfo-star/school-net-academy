@@ -806,7 +806,7 @@ async function deliver(config, message) {
  * relancé tel quel depuis l'administration (`resendEmail`).
  * Les erreurs passagères (429, 5xx, réseau) sont retentées une fois.
  */
-export async function sendMail({ to, subject, html, text = '', kind = 'transactionnel' }) {
+export async function sendMail({ to, subject, html, text = '', kind = 'transactionnel', tenantId = null, studentId = null }) {
   const email = String(to || '').toLowerCase().trim();
   if (!email || !email.includes('@')) return { status: 'echec', provider: null, error: 'Adresse e-mail invalide.' };
 
@@ -828,9 +828,9 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
   }
 
   run(
-    `INSERT INTO email_outbox (id, to_email, subject, kind, status, provider, error, created_at, sent_at, html, text_body, attempts)
-     VALUES (?, ?, ?, ?, 'en_attente', ?, NULL, ?, NULL, ?, ?, 0)`,
-    id, email, subject, kind, config.provider || null, ts, storedHtml, body,
+    `INSERT INTO email_outbox (id, to_email, subject, kind, status, provider, error, created_at, sent_at, html, text_body, attempts, tenant_id, student_id)
+     VALUES (?, ?, ?, ?, 'en_attente', ?, NULL, ?, NULL, ?, ?, 0, ?, ?)`,
+    id, email, subject, kind, config.provider || null, ts, storedHtml, body, tenantId, studentId,
   );
 
   if (!ready) {

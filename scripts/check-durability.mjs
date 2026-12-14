@@ -141,8 +141,12 @@ async function main() {
 
   launch('A', 3621);
   launch('B', 3622);
-  const healthA = await waitFor('http://127.0.0.1:3621/api/health');
-  const healthB = await waitFor('http://127.0.0.1:3622/api/health');
+  await waitFor('http://127.0.0.1:3621/api/health');
+  await waitFor('http://127.0.0.1:3622/api/health');
+  const superA = sessionCookie((await api(3621, '/api/auth/login', { method: 'POST', body: { email: 'super@example.org', password: 'SuperSecret123!' } })).cookies);
+  const superB = sessionCookie((await api(3622, '/api/auth/login', { method: 'POST', body: { email: 'super@example.org', password: 'SuperSecret123!' } })).cookies);
+  const healthA = (await api(3621, '/api/health', { cookie: superA })).data;
+  const healthB = (await api(3622, '/api/health', { cookie: superB })).data;
   ok('deux instances démarrées', `persistance ${healthA.persistence}`);
   if (healthA.persistence !== 'supabase') ko('persistance distante active', healthA.persistence);
   if (healthA.persistence === 'supabase' && healthB.persistence === 'supabase') ok('les deux instances partagent l’instantané');
@@ -160,6 +164,17 @@ async function main() {
   });
   if (created.status >= 200 && created.status < 300) ok('inscription acceptée', `HTTP ${created.status}`);
   else ko('inscription acceptée', `HTTP ${created.status} ${JSON.stringify(created.data).slice(0, 200)}`);
+
+  // Huit échecs répartis entre serveurs doivent bloquer aussi l'autre instance.
+  const unknown = `absent+${Date.now()}@example.test`;
+  let failed = true;
+  for (let i = 0; i < 8; i++) {
+    const r = await api(i % 2 ? 3622 : 3621, '/api/auth/login', { method: 'POST', body: { email: unknown, password: 'incorrect' } });
+    if (r.status !== 401) failed = false;
+  }
+  const blocked = await api(3622, '/api/auth/login', { method: 'POST', body: { email: unknown, password: 'incorrect' } });
+  if (failed && blocked.status === 429) ok('limite de connexion partagée entre instances');
+  else ko('limite de connexion partagée entre instances', `dernier statut ${blocked.status}`);
 
   await remoteSummary('après inscription');
 
@@ -240,7 +255,9 @@ async function main() {
   await new Promise((resolve) => setTimeout(resolve, 800));
 
   launch('C', 3623);
-  const healthC0 = await waitFor('http://127.0.0.1:3623/api/health');
+  await waitFor('http://127.0.0.1:3623/api/health');
+  const superC = sessionCookie((await api(3623, '/api/auth/login', { method: 'POST', body: { email: 'super@example.org', password: 'SuperSecret123!' } })).cookies);
+  const healthC0 = (await api(3623, '/api/health', { cookie: superC })).data;
   if (healthC0.boot?.restored?.restored) ok('instantané restauré', `${healthC0.boot.restored.bytes} octets`);
   else ko('instantané restauré', JSON.stringify(healthC0.boot?.restored));
   const loginC = await api(3623, '/api/auth/login', { method: 'POST', body: { email, password } });
@@ -278,7 +295,7 @@ async function main() {
   }
 
   // --- Le verrou d'écriture est bien actif ---------------------------------
-  const healthC = await api(3623, '/api/health');
+  const healthC = await api(3623, '/api/health', { cookie: superC });
   const lease = healthC.data?.snapshot?.lease ?? null;
   if (lease?.supported === true) ok('verrou d’écriture actif', `bail ${lease.held ? 'pris' : 'libre'} (${lease.holder})`);
   else ko('verrou d’écriture actif', JSON.stringify(lease));
