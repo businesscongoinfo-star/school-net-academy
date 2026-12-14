@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import crypto from 'node:crypto';
+import { get, run, now } from '../db.js';
 import { z } from 'zod';
 import { parseBody, asyncHandler, forbidden, badRequest } from '../helpers.js';
 import { requireAuth } from '../auth.js';
@@ -23,12 +25,47 @@ publicRouter.get('/', asyncHandler(async (_req, res) => {
   res.json({ content, updatedAt });
 }));
 
+// Les images sont servies séparément : le JSON public reste léger et les
+// fichiers immuables peuvent être mis en cache par le navigateur.
+publicRouter.get('/assets/:id', asyncHandler(async (req, res) => {
+  if (!/^[a-f0-9]{32}$/.test(req.params.id)) return res.sendStatus(404);
+  const row = get('SELECT value FROM site_content WHERE key = ?', `asset_${req.params.id}`);
+  if (!row) return res.sendStatus(404);
+  let image;
+  try { image = JSON.parse(row.value); } catch { return res.sendStatus(404); }
+  if (!['image/jpeg', 'image/png'].includes(image.type)) return res.sendStatus(404);
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.type(image.type).send(Buffer.from(image.data, 'base64'));
+}));
+
 function requireWriter(req, res, next) {
   if (!WRITERS.includes(req.user.platformRole)) {
     return next(forbidden('Seule l’équipe plateforme peut modifier le site public.'));
   }
   return next();
 }
+
+// Fichier déjà redimensionné dans le navigateur ; seules les images JPEG/PNG
+// avec signature valide sont conservées. Aucun SVG ou script n'est servi.
+adminRouter.post('/assets', requireAuth, requireWriter, asyncHandler(async (req, res) => {
+  const { data } = parseBody(z.object({ data: z.string().max(220000) }), req.body);
+  const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/]+={0,2})$/.exec(data);
+  if (!match) throw badRequest('Image JPEG ou PNG requise.');
+  const buffer = Buffer.from(match[2], 'base64');
+  const jpeg = buffer.length >= 4 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff && buffer[buffer.length - 2] === 0xff && buffer[buffer.length - 1] === 0xd9;
+  const png = buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+  if (!buffer.length || buffer.length > 165000 || (match[1] === 'image/jpeg' ? !jpeg : !png)) throw badRequest('Image invalide ou trop volumineuse.');
+  const id = crypto.createHash('sha256').update(buffer).digest('hex').slice(0, 32);
+  const key = `asset_${id}`;
+  if (!get('SELECT key FROM site_content WHERE key = ?', key)) {
+    const count = get("SELECT COUNT(*) AS total FROM site_content WHERE key LIKE 'asset_%'");
+    if (Number(count.total) >= 400) throw badRequest('Limite de stockage des images atteinte. Contactez le support.');
+    run('INSERT INTO site_content (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)', key, JSON.stringify({ type: match[1], data: match[2] }), now(), req.user.id);
+  }
+  recordAudit({ req, action: 'site.image_ajoutee', entity: 'site_image', entityId: id, after: { type: match[1], bytes: buffer.length } });
+  res.status(201).json({ url: `/api/content/assets/${id}` });
+}));
 
 adminRouter.get('/', requireAuth, requireWriter, asyncHandler(async (_req, res) => {
   const { content, updatedAt } = readContent();
@@ -71,12 +108,15 @@ const httpsUrl = z.string().trim().max(500).refine((value) => {
   if (!value) return true;
   try { const url = new URL(value); return url.protocol === 'https:' && !!url.hostname && !url.username && !url.password; } catch { return false; }
 }, 'Utilisez une adresse HTTPS complète ou laissez le champ vide.');
+const assetUrl = z.string().regex(/^\/api\/content\/assets\/[a-f0-9]{32}$/, 'Image non valide.');
+const logoUrl = z.union([httpsUrl, assetUrl]);
+const illustrationsSchema = z.array(z.object({ src: assetUrl, alt: z.string().trim().min(1, 'Description requise.').max(160) })).max(6);
 const partnersSchema = z.array(z.object({
-  name: z.string().trim().min(1, 'Nom requis.').max(100), description: text(120), logoUrl: httpsUrl, website: httpsUrl,
+  name: z.string().trim().min(1, 'Nom requis.').max(100), description: text(120), logoUrl, website: httpsUrl,
 })).max(30);
 
 const SECTION_SCHEMAS = {
-  hero: heroSchema, stats: statsSchema, partners: partnersSchema, pricing: pricingSchema, contact: contactSchema, banner: bannerSchema,
+  hero: heroSchema, stats: statsSchema, partners: partnersSchema, illustrations: illustrationsSchema, pricing: pricingSchema, contact: contactSchema, banner: bannerSchema,
 };
 
 /** Met à jour une ou plusieurs sections : { hero: {...}, pricing: {...} }. */
@@ -91,6 +131,10 @@ adminRouter.put('/', requireAuth, requireWriter, asyncHandler(async (req, res) =
   const saved = [];
   sections.forEach((section) => {
     const data = parseBody(SECTION_SCHEMAS[section], body[section]);
+    const urls = section === 'partners' ? data.map((item) => item.logoUrl) : section === 'illustrations' ? data.map((item) => item.src) : [];
+    for (const url of urls) {
+      if (url?.startsWith('/api/content/assets/') && !get('SELECT key FROM site_content WHERE key = ?', `asset_${url.split('/').at(-1)}`)) throw badRequest('Une image sélectionnée est introuvable.');
+    }
     // Fusion avec l'existant : un champ omis conserve sa valeur.
     const merged = Array.isArray(current[section]) ? data : { ...current[section], ...data };
     writeSection(section, merged, req.user.id);
@@ -107,7 +151,7 @@ adminRouter.put('/', requireAuth, requireWriter, asyncHandler(async (req, res) =
 
 /** Réinitialise une section aux textes d'origine. */
 adminRouter.post('/reset', requireAuth, requireWriter, asyncHandler(async (req, res) => {
-  const { section } = parseBody(z.object({ section: z.enum(['hero', 'stats', 'partners', 'pricing', 'contact', 'banner']) }), req.body);
+  const { section } = parseBody(z.object({ section: z.enum(['hero', 'stats', 'partners', 'illustrations', 'pricing', 'contact', 'banner']) }), req.body);
   resetSection(section);
   recordAudit({ req, action: 'site.contenu_reinitialise', entity: 'site_content', entityId: section });
   const { content, updatedAt } = readContent();

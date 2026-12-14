@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight, BarChart3, BookOpen, CalendarCheck, ClipboardList,
@@ -91,6 +91,23 @@ export function Landing() {
   const [menuOpen, setMenuOpen] = useState(false);
   const site = useSiteContent();
   const content = mergeContent(site.data);
+  const slides = content.illustrations.length ? content.illustrations : [{ src: '/images/campus-community.webp', alt: 'Des étudiants échangent autour d’un ordinateur dans une bibliothèque' }];
+  const [slideIndex, setSlideIndex] = useState(0);
+  const [slidePaused, setSlidePaused] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const currentSlide = slides[slideIndex % slides.length];
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReducedMotion(media.matches);
+    update();
+    media.addEventListener?.('change', update);
+    return () => media.removeEventListener?.('change', update);
+  }, []);
+  useEffect(() => {
+    if (slides.length < 2 || slidePaused || reducedMotion) return;
+    const timer = window.setInterval(() => { if (!document.hidden) setSlideIndex((index) => (index + 1) % slides.length); }, 6000);
+    return () => window.clearInterval(timer);
+  }, [slides.length, slidePaused, reducedMotion]);
   return (
     <div className="lp">
       <header className="lp-nav">
@@ -173,7 +190,13 @@ export function Landing() {
           </div>
 
           <div className="lp-community-visual">
-            <img src="/images/campus-community.jpg" alt="Des étudiants et une enseignante échangent autour d’un ordinateur dans une bibliothèque" fetchPriority="high" />
+            <img className="lp-community-image" src={currentSlide.src} alt={currentSlide.alt} fetchPriority="high" decoding="async" onError={(event) => { if (event.currentTarget.src.endsWith('/images/campus-community.webp')) event.currentTarget.src = '/images/campus-community.jpg'; }} />
+            {slides.length > 1 && <div className="lp-community-controls" role="group" aria-label="Images de la communauté éducative">
+              <button type="button" aria-label="Image précédente" onClick={() => setSlideIndex((slideIndex - 1 + slides.length) % slides.length)}>‹</button>
+              <span aria-live="off">{slideIndex % slides.length + 1} / {slides.length}</span>
+              <button type="button" aria-label="Image suivante" onClick={() => setSlideIndex((slideIndex + 1) % slides.length)}>›</button>
+              {!reducedMotion && <button type="button" onClick={() => setSlidePaused(!slidePaused)} aria-label={slidePaused ? 'Reprendre le défilement des images' : 'Mettre en pause le défilement des images'}>{slidePaused ? 'Reprendre' : 'Pause'}</button>}
+            </div>}
             <div className="lp-community-badge"><span><GraduationCap size={19} /></span><div><strong>Ensemble pour l’éducation</strong><small>Écoles, équipes & familles connectées</small></div></div>
           </div>
         </div>
@@ -197,7 +220,7 @@ export function Landing() {
             <div className={`lp-partners-track${content.partners.length > 1 ? ' is-moving' : ''}`}>
               {[0, ...(content.partners.length > 1 ? [1] : [])].map((copy) => <div className="lp-partners-group" key={copy} aria-hidden={copy === 1 ? true : undefined}>
                 {content.partners.map((partner, index) => {
-                  const card = <><span className="lp-partner-logo">{partner.logoUrl ? <img src={partner.logoUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span aria-hidden="true">{partner.name.slice(0, 1).toUpperCase()}</span>}</span>
+                  const card = <><span className="lp-partner-logo">{partner.logoUrl ? <img src={partner.logoUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" /> : <span aria-hidden="true">{partner.name.slice(0, 1).toUpperCase()}</span>}</span>
                     <span><strong>{partner.name}</strong>{partner.description && <small>{partner.description}</small>}</span></>;
                   return partner.website
                     ? <a className="lp-partner" href={partner.website} key={index} target="_blank" rel="noopener noreferrer" tabIndex={copy ? -1 : undefined}>{card}<ArrowUpRight size={15} aria-hidden="true" /></a>
