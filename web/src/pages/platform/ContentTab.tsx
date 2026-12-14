@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Save, RotateCcw, Eye, Type, BarChart3, CreditCard, Mail, Megaphone, Globe2, AlertTriangle, Handshake, Plus, Trash2, ImagePlus,
+  Save, RotateCcw, Eye, Type, BarChart3, CreditCard, Mail, Megaphone, Globe2, AlertTriangle, Handshake, Plus, Trash2, ImagePlus, Share2,
 } from 'lucide-react';
 import { ApiError, get, post, put } from '../../lib/api';
 import { Badge, Button, Card, Field, Input, Textarea } from '../../components/ui';
@@ -16,7 +16,7 @@ import { prepareBrandingImage } from '../../lib/image';
  * restent disponibles via « Réinitialiser ».
  */
 
-type Section = 'branding' | 'hero' | 'stats' | 'pricing' | 'contact' | 'banner' | 'partners' | 'illustrations';
+type Section = 'branding' | 'hero' | 'stats' | 'pricing' | 'contact' | 'banner' | 'partners' | 'illustrations' | 'social';
 
 const SECTIONS: { id: Section; label: string; icon: typeof Type }[] = [
   { id: 'branding', label: 'Logo plateforme', icon: ImagePlus },
@@ -26,6 +26,7 @@ const SECTIONS: { id: Section; label: string; icon: typeof Type }[] = [
   { id: 'illustrations', label: 'Images d’accueil', icon: ImagePlus },
   { id: 'pricing', label: 'Tarifs', icon: CreditCard },
   { id: 'contact', label: 'Contact', icon: Mail },
+  { id: 'social', label: 'Réseaux sociaux', icon: Share2 },
   { id: 'banner', label: 'Bandeau', icon: Megaphone },
 ];
 
@@ -171,7 +172,7 @@ export function ContentTab({ canWrite, canManageBrand }: { canWrite: boolean; ca
       </Card>
 
       <div className="plat-tabs" role="tablist" aria-label="Sections du site">
-        {SECTIONS.filter((entry) => entry.id !== 'branding' || canManageBrand).map((entry) => (
+        {SECTIONS.filter((entry) => !['branding', 'social'].includes(entry.id) || canManageBrand).map((entry) => (
           <button
             key={entry.id}
             type="button"
@@ -206,6 +207,13 @@ export function ContentTab({ canWrite, canManageBrand }: { canWrite: boolean; ca
             </label>
             {uploading && <p role="status" className="small muted">Préparation du logo…</p>}
             {draft.branding.logoUrl && <div><Button icon={Trash2} disabled={uploading} onClick={() => setDraft({ ...draft, branding: { logoUrl: '' } })}>Rétablir le logo par défaut</Button></div>}
+          </div>}
+          {section === 'social' && canManageBrand && <div className="stack gap-16">
+            <div><h3>Réseaux sociaux</h3><p className="small muted">Ajoutez les adresses HTTPS de vos pages officielles. Seuls les liens renseignés apparaîtront en bas de la page publique. Laissez un champ vide pour le masquer.</p></div>
+            <div className="form-grid">{([
+              ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['linkedin', 'LinkedIn'],
+              ['youtube', 'YouTube'], ['tiktok', 'TikTok'], ['x', 'X'],
+            ] as const).map(([key, label]) => <Field key={key} label={label} htmlFor={`social-${key}`}><Input id={`social-${key}`} type="url" maxLength={500} placeholder="https://…" value={draft.social[key]} onChange={(e) => setDraft({ ...draft, social: { ...draft.social, [key]: e.target.value } })} /></Field>)}</div>
           </div>}
           {section === 'hero' && (
             <div className="form-grid">

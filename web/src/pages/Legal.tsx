@@ -81,23 +81,21 @@ export function Unsubscribe() {
 
 function LegalLayout({ title, updated, children }: { title: string; updated: string; children: React.ReactNode }) {
   return (
-    <div style={{ maxWidth: 860, margin: '0 auto', padding: '48px 24px 80px' }}>
-      <Link to="/" className="row gap-8" style={{ marginBottom: 28 }}><Logo /></Link>
-      <h1 style={{ fontSize: 32, marginBottom: 6 }}>{title}</h1>
-      <p className="small muted" style={{ marginBottom: 28 }}>Dernière mise à jour : {updated}</p>
-      <div className="card card-pad stack gap-18" style={{ lineHeight: 1.75, fontSize: 14.5 }}>
-        {children}
-      </div>
-      <p className="small muted" style={{ marginTop: 24 }}>
-        Une question ? Écrivez à <a href="mailto:businesscongo.inf@gmail.com">businesscongo.inf@gmail.com</a>.
-      </p>
+    <div className="legal-page">
+      <header className="legal-header"><Link to="/" className="row gap-8"><Logo /></Link><Link to="/" className="legal-back"><ArrowLeft size={15} /> Retour à l’accueil</Link></header>
+      <main className="legal-main">
+        <div className="legal-intro"><span className="legal-label">INFORMATIONS LÉGALES</span><h1>{title}</h1><p>Dernière mise à jour : {updated}</p></div>
+        <article className="legal-content">{children}</article>
+        <aside className="legal-contact"><strong>Une question ?</strong><p>Notre équipe est à votre écoute pour toute demande relative à ces informations.</p><a href="mailto:businesscongo.inf@gmail.com">businesscongo.inf@gmail.com</a></aside>
+        <nav className="legal-nav" aria-label="Autres informations légales"><Link to="/conditions">Conditions d’utilisation</Link><Link to="/confidentialite">Politique de confidentialité</Link></nav>
+      </main>
     </div>
   );
 }
 
 export function Terms() {
   return (
-    <LegalLayout title="Conditions d'utilisation" updated="2 novembre 2026">
+    <LegalLayout title="Conditions d'utilisation" updated="1 novembre 2026">
       <p>
         School Net Academy est une plateforme de gestion scolaire et universitaire éditée à Brazzaville
         (République du Congo). En créant un compte, vous acceptez les présentes conditions.
@@ -126,8 +124,7 @@ export function Terms() {
       </p>
       <h3>5. Résiliation</h3>
       <p>
-        Vous pouvez cesser d'utiliser le service à tout moment. Sur demande écrite, les données de votre
-        établissement sont exportées puis supprimées dans un délai de 30 jours.
+        Vous pouvez cesser d'utiliser le service à tout moment. Sur demande écrite, contactez-nous pour organiser l’export ou la suppression des données, sous réserve des obligations légales de conservation.
       </p>
       <h3>6. Contact</h3>
       <p>Support : <a href="mailto:businesscongo.inf@gmail.com">businesscongo.inf@gmail.com</a> — du lundi au samedi.</p>
@@ -137,7 +134,7 @@ export function Terms() {
 
 export function Privacy() {
   return (
-    <LegalLayout title="Politique de confidentialité" updated="2 novembre 2026">
+    <LegalLayout title="Politique de confidentialité" updated="1 novembre 2026">
       <p>
         Cette politique explique quelles données sont traitées par School Net Academy, pourquoi et comment
         elles sont protégées.
@@ -156,14 +153,11 @@ export function Privacy() {
       </p>
       <h3>3. Hébergement et sous-traitants</h3>
       <p>
-        L'application est hébergée par Vercel (États-Unis / Union européenne) et les données persistantes
-        ainsi que les e-mails transactionnels sont gérés par Supabase (région Europe de l'Ouest). Aucune
-        donnée n'est revendue.
+        L’application est hébergée sur Render. Selon la configuration du service, Supabase peut être utilisé pour la persistance des données ; des prestataires distincts peuvent intervenir pour les e-mails, SMS ou paiements. Leurs services et lieux de traitement dépendent de la configuration effective. Aucune donnée personnelle n’est vendue.
       </p>
       <h3>4. Durée de conservation</h3>
       <p>
-        Les données sont conservées pendant la durée de l'abonnement, puis 30 jours après la résiliation
-        afin de permettre l'export, avant suppression définitive.
+        Les données sont conservées pendant l’utilisation du service et selon les besoins de sauvegarde, de sécurité et les obligations légales applicables. Contactez-nous pour connaître les modalités d’export ou de suppression et les délais applicables à votre demande.
       </p>
       <h3>5. Vos droits</h3>
       <p>
