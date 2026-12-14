@@ -35,7 +35,31 @@ router.post('/question', asyncHandler(async (req, res) => {
     question: z.string().trim().min(2).max(1800),
     language: z.enum(['fr', 'en', 'sw', 'ar', 'pt']),
     consent: z.literal(true),
+    image: z.string().max(2_700_000).optional(),
+    audio: z.string().max(2_100_000).optional(),
   }).strict(), req.body);
+  if (data.image && data.audio) return res.status(400).json({ error: 'Envoyez une image ou un enregistrement à la fois.' });
+  let image = null;
+  let audio = null;
+  if (data.image) {
+    const match = /^data:image\/(jpeg|png);base64,([A-Za-z0-9+/]+={0,2})$/.exec(data.image);
+    if (!match) return res.status(400).json({ error: 'Image JPEG ou PNG invalide.' });
+    const bytes = Buffer.from(match[2], 'base64');
+    const jpeg = bytes.length > 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
+    const png = bytes.length > 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    if (bytes.length > 2_000_000 || !(match[1] === 'jpeg' ? jpeg : png)) return res.status(400).json({ error: 'Image invalide ou trop volumineuse.' });
+    image = data.image;
+  }
+  if (data.audio) {
+    const match = /^data:audio\/(webm|ogg|mp4);base64,([A-Za-z0-9+/]+={0,2})$/.exec(data.audio);
+    if (!match) return res.status(400).json({ error: 'Format audio non pris en charge.' });
+    const bytes = Buffer.from(match[2], 'base64');
+    const valid = match[1] === 'webm' ? bytes.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
+      : match[1] === 'ogg' ? bytes.subarray(0, 4).toString() === 'OggS'
+        : bytes.length > 8 && bytes.subarray(4, 8).toString() === 'ftyp';
+    if (!valid || bytes.length > 1_500_000) return res.status(400).json({ error: 'Enregistrement invalide ou trop volumineux.' });
+    audio = { bytes, type: `audio/${match[1]}`, extension: match[1] };
+  }
   const config = aiConfig();
   if (!config.apiKey) return res.status(503).json({ error: 'L’assistant pédagogique n’est pas configuré.' });
   const now = Date.now();
@@ -46,12 +70,28 @@ router.post('/question', asyncHandler(async (req, res) => {
   if (entry.pending || entry.count >= LIMIT) return res.status(429).json({ error: 'Veuillez patienter avant de poser une autre question.' });
   entry.count++; entry.pending = true; windows.set(key, entry);
   try {
+    let question = data.question;
+    if (audio) {
+      const form = new FormData();
+      form.append('model', 'whisper-1');
+      form.append('file', new Blob([audio.bytes], { type: audio.type }), `voice.${audio.extension}`);
+      const transcriptResponse = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+        method: 'POST', headers: { Authorization: `Bearer ${config.apiKey}` }, body: form,
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!transcriptResponse.ok) return res.status(503).json({ error: 'Transcription indisponible.' });
+      const transcript = (await transcriptResponse.json())?.text;
+      if (typeof transcript !== 'string' || !transcript.trim()) return res.status(422).json({ error: 'Aucune parole détectée.' });
+      question += `\nMessage vocal transcrit : ${transcript.trim().slice(0, 4000)}`;
+    }
     const response = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.apiKey}` },
       body: JSON.stringify({ model: config.model, temperature: config.temperature, max_tokens: config.maxTokens,
-        messages: [{ role: 'system', content: PROMPT }, { role: 'user', content: `Langue de réponse : ${data.language}.\nQuestion : ${data.question}` }] }),
-      signal: AbortSignal.timeout(25_000),
+        messages: [{ role: 'system', content: PROMPT }, { role: 'user', content: image
+          ? [{ type: 'text', text: `Langue de réponse : ${data.language}. Question : ${question}` }, { type: 'image_url', image_url: { url: image, detail: 'low' } }]
+          : `Langue de réponse : ${data.language}.\nQuestion : ${question}` }] }),
+      signal: AbortSignal.timeout(audio ? 12_000 : 25_000),
     });
     if (!response.ok) return res.status(503).json({ error: 'L’assistant pédagogique est temporairement indisponible.' });
     const payload = await response.json();

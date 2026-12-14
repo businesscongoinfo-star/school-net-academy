@@ -326,6 +326,8 @@ app.use('/api', smsGatewayRoutes);
 // document) : la limite est relevée pour ces seules routes, avant le parseur
 // général. Le reste de l'API garde 1 Mo.
 app.use('/api/public', express.json({ limit: '16mb' }));
+// Taille bornée, réservée au tuteur authentifié pour les images et l'audio.
+app.use('/api/learning/tutor/question', requireAuth, express.json({ limit: '4mb' }));
 
 app.use(express.json({ limit: '1mb' }));
 
@@ -333,7 +335,7 @@ app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
   next();
 });
 
