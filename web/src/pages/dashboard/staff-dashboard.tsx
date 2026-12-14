@@ -139,7 +139,7 @@ export function StaffDashboard() {
         <StatCard
           label={t("Présents aujourd’hui")} icon={UserCheck} tone="info" loading={isLoading}
           value={`${data?.kpis.presentToday ?? 0}`}
-          foot={<span>sur {data?.kpis.attendanceToday ?? 0} pointage(s)</span>}
+          foot={<span>{__snaT("sur")} {data?.kpis.attendanceToday ?? 0} pointage(s)</span>}
         />
         {data?.library ? (
           <StatCard

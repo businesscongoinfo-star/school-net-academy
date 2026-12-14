@@ -186,7 +186,7 @@ export function Attendance() {
       </Card>
 
       <div className="grid grid-4 mt-16">
-        <StatCard label={t("Pointés")} value={marked} icon={Users} loading={isLoading} foot={<span>sur {roster.length} inscrit(s)</span>} />
+        <StatCard label={t("Pointés")} value={marked} icon={Users} loading={isLoading} foot={<span>{__snaT("sur")} {roster.length} inscrit(s)</span>} />
         <StatCard label={t("Présents")} value={counts.present} icon={CheckCircle2} tone="info" loading={isLoading} foot={<span>{counts.retard} retard(s)</span>} />
         <StatCard label={t("Absents")} value={counts.absent} icon={XCircle} tone="danger" loading={isLoading} foot={<span>{counts.excuse} excusé(s)</span>} />
         <StatCard label={t("Taux de présence")} value={rate === null ? '—' : `${rate}%`} icon={CalendarDays} tone="violet" loading={isLoading} foot={<span>{date}</span>} />

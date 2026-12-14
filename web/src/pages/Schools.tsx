@@ -253,7 +253,7 @@ export function Schools() {
           </>
         )}
       >
-        <Field label="Nom de l'établissement" required>
+        <Field label={__snaT("Nom de l'établissement")} required>
           <Input
             value={form.name}
             onChange={(event) => setForm({ ...form, name: event.target.value })}

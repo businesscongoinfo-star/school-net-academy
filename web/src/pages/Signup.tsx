@@ -1,4 +1,3 @@
-import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -9,6 +8,8 @@ import {
 import { useAuth } from '../lib/auth';
 import { ApiError, get, post } from '../lib/api';
 import { Logo } from '../components/logo';
+import { LanguageSelector } from '../components/language-selector';
+import { PUBLIC_COPY } from '../lib/public-languages';
 import { MonerailsCoverage } from '../components/monerails-coverage';
 import { Button, Field, Input } from '../components/ui';
 import { useToast } from '../components/toast';
@@ -18,8 +19,6 @@ import type { CatalogResponse, Plan, User } from '../lib/types';
 const STEPS = ['Établissement', 'Pays & devise', 'Offre', 'Votre compte'];
 
 export function Signup() {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user, setUser } = useAuth();
@@ -57,6 +56,14 @@ export function Signup() {
   const [googleLoading, setGoogleLoading] = useState(searchParams.get('social') === 'google');
 
   const country = countryByCode(countryCode);
+  const countryNames = useMemo(() => {
+    try { return new Intl.DisplayNames([language], { type: 'region' }); }
+    catch { return null; }
+  }, [language]);
+  const countryLabel = (item: { code: string; name: string }) => {
+    const translated = countryNames?.of(item.code);
+    return translated && translated !== item.code ? translated : item.name;
+  };
 
   useEffect(() => {
     if (searchParams.get('social') !== 'google') return;
@@ -92,8 +99,8 @@ export function Signup() {
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
     if (!term) return COUNTRIES;
-    return COUNTRIES.filter((c) => c.name.toLowerCase().includes(term) || c.code.toLowerCase().includes(term));
-  }, [search]);
+    return COUNTRIES.filter((c) => c.name.toLowerCase().includes(term) || countryLabel(c).toLowerCase().includes(term) || c.code.toLowerCase().includes(term));
+  }, [search, countryNames]);
 
   const plans: Plan[] = catalog?.plans ?? [];
   const selectedPlan = plans.find((plan) => plan.id === planId) ?? null;
@@ -108,12 +115,12 @@ export function Signup() {
     setError(null);
     if (googleLoading) return;
     if (password.length < 8) {
-      setError('Le mot de passe doit contenir au moins 8 caractères.');
+      setError(t('Le mot de passe doit contenir au moins 8 caractères.'));
       setStep(3);
       return;
     }
     if (!accepted) {
-      setError("Merci d'accepter les conditions d'utilisation et la politique de confidentialité.");
+      setError(t("Merci d'accepter les conditions d'utilisation et la politique de confidentialité."));
       setStep(3);
       return;
     }
@@ -175,20 +182,19 @@ export function Signup() {
         <Link to="/" className="row gap-10" style={{ marginBottom: 28 }}>
           <Logo />
         </Link>
-        <h1>Ouvrez l'espace numérique de votre établissement en 3 minutes.</h1>
+        <h1>{t("Ouvrez l'espace numérique de votre établissement en 3 minutes.")}</h1>
         <p className="lead">
-          Écoles, collèges et universités : scolarité, paiements, présences, cartes à QR code,
-          SMS aux parents et assistant IA. Essai gratuit de 7 jours, sans engagement.
+          {t("Écoles, collèges et universités : scolarité, paiements, présences, cartes à QR code, SMS aux parents et assistant IA. Essai gratuit de 7 jours, sans engagement.")}
         </p>
         <ul className="signup-points">
-          <li><CheckCircle2 size={16} /> 7 jours d'essai gratuit, puis abonnement au mois</li>
-          <li><CheckCircle2 size={16} /> Devise et prix adaptés à votre pays</li>
-          <li><CheckCircle2 size={16} /> Paiement Mobile Money, carte bancaire ou virement</li>
-          <li><CheckCircle2 size={16} /> Espace vierge et guidé : classe, équipe, élèves, frais</li>
-          <li><CheckCircle2 size={16} /> Vos données restent cloisonnées à votre établissement</li>
+          <li><CheckCircle2 size={16} /> {t("7 jours d'essai gratuit, puis abonnement au mois")}</li>
+          <li><CheckCircle2 size={16} /> {t('Devise et prix adaptés à votre pays')}</li>
+          <li><CheckCircle2 size={16} /> {t('Paiement Mobile Money, carte bancaire ou virement')}</li>
+          <li><CheckCircle2 size={16} /> {t('Espace vierge et guidé : classe, équipe, élèves, frais')}</li>
+          <li><CheckCircle2 size={16} /> {t('Vos données restent cloisonnées à votre établissement')}</li>
         </ul>
         <div className="signup-badge">
-          <div className="row gap-8"><Sparkles size={15} /> Espace <strong>prêt en 3 minutes</strong>, sans carte bancaire</div>
+          <div className="row gap-8"><Sparkles size={15} /> {t("Espace prêt en 3 minutes, sans carte bancaire")}</div>
           <span>Brazzaville · Kinshasa · Abidjan · Dakar · Libreville</span>
         </div>
         <div className="signup-orbs" aria-hidden>
@@ -196,19 +202,21 @@ export function Signup() {
         </div>
       </aside>
 
-      <main className="signup-main">
+      <main className="signup-main" dir={language === 'ar' ? 'rtl' : 'ltr'}>
         <div className="signup-card">
+          <LanguageSelector />
+          {language !== 'fr' && <p className="app-language-notice" role="status" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{PUBLIC_COPY[language].notice}</p>}
           <div className="row gap-8" style={{ marginBottom: 6 }}>
-            <span className="pill-soft"><Globe2 size={13} /> {country.name}</span>
+            <span className="pill-soft"><Globe2 size={13} /> {countryLabel(country)}</span>
             <span className="pill-soft"><Wallet size={13} /> {country.currency}</span>
           </div>
-          <h2>{__snaT("Créer mon établissement")}</h2>
-          <p className="sub">Étape {step + 1} sur {STEPS.length} — {t(STEPS[step])}</p>
-          {googleLoading ? <p className="small muted" role="status">Vérification du compte Google…</p> : googleProfile ? (
-            <p className="pill-soft" role="status">Google vérifié : {googleProfile.email}</p>
+          <h2>{t("Créer mon établissement")}</h2>
+          <p className="sub">{t("Étape")} {step + 1} {t("sur")} {STEPS.length} — {t(STEPS[step])}</p>
+          {googleLoading ? <p className="small muted" role="status">{t("Vérification du compte Google…")}</p> : googleProfile ? (
+            <p className="pill-soft" role="status">{t("Google vérifié")} : {googleProfile.email}</p>
           ) : (
             <button type="button" className="social-btn" style={{ width: '100%', marginTop: 16 }} onClick={startGoogle}>
-              <span className="social-icon google">G</span> Créer avec Google
+              <span className="social-icon google">G</span> {t("Créer avec Google")}
             </button>
           )}
 
@@ -228,8 +236,9 @@ export function Signup() {
 
           {step === 0 && (
             <div className="stack gap-16">
-              <Field label="Nom de l'établissement" hint="Tel qu'il apparaîtra sur les bulletins et reçus.">
+              <Field htmlFor="signup-school" label={t("Nom de l'établissement")} hint={t("Tel qu'il apparaîtra sur les bulletins et reçus.")}>
                 <Input
+                  id="signup-school"
                   autoFocus
                   value={schoolName}
                   onChange={(event) => setSchoolName(event.target.value)}
@@ -237,7 +246,7 @@ export function Signup() {
                 />
               </Field>
               <div className="field">
-                <span className="label">Type d'établissement</span>
+                <span className="label">{t("Type d'établissement")}</span>
                 <div className="kind-grid">
                   {[
                     { id: 'ecole', label: 'École / collège / lycée', icon: School },
@@ -251,7 +260,7 @@ export function Signup() {
                       onClick={() => setKind(option.id as typeof kind)}
                     >
                       <option.icon size={18} />
-                      <span>{option.label}</span>
+                      <span>{t(option.label)}</span>
                     </button>
                   ))}
                 </div>
@@ -262,13 +271,14 @@ export function Signup() {
           {step === 1 && (
             <div className="stack gap-14">
               <div className="field">
-                <span className="label">Pays de l'établissement</span>
+                <span className="label">{t("Pays de l'établissement")}</span>
                 <div className="search" style={{ minWidth: 0 }}>
                   <Search size={15} />
                   <Input
+                    aria-label={t("Rechercher un pays…")}
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Rechercher un pays…"
+                    placeholder={t("Rechercher un pays…")}
                   />
                 </div>
                 <div className="country-list" role="listbox" aria-label={t("Pays")}>
@@ -282,19 +292,18 @@ export function Signup() {
                       onClick={() => setCountryCode(item.code)}
                     >
                       <span className="flag">{item.code}</span>
-                      <span className="grow truncate">{item.name}</span>
+                      <span className="grow truncate">{countryLabel(item)}</span>
                       <span className="tiny muted">{item.currency}</span>
                     </button>
                   ))}
-                  {!filtered.length && <p className="small muted" style={{ padding: 12 }}>Aucun pays ne correspond.</p>}
+                  {!filtered.length && <p className="small muted" style={{ padding: 12 }}>{t("Aucun pays ne correspond.")}</p>}
                 </div>
               </div>
               <div className="currency-note">
                 <div>
-                  <strong>Devise détectée : {country.currency}</strong>
+                  <strong>{t("Devise détectée")} : {country.currency}</strong>
                   <p className="small muted">
-                    Les prix des abonnements et les montants de l'application s'afficheront en {country.currency}.
-                    Indécis du pays ? Aucun souci, vous pourrez le modifier ensuite.
+                    {t("Les prix des abonnements et les montants de l’application s’afficheront en")} {country.currency}. {t("Vous pourrez modifier le pays ensuite.")}
                   </p>
                 </div>
                 <span className="currency-chip">{country.currency}</span>
@@ -327,7 +336,7 @@ export function Signup() {
                       </div>
                     </div>
                     <p className="tiny muted" style={{ marginTop: 6 }}>
-                      {plan.priceFcfa.toLocaleString('fr-FR')} FCFA · {plan.seats >= 999 ? 'utilisateurs illimités' : `${plan.seats} comptes`}
+                      {plan.priceFcfa.toLocaleString('fr-FR')} FCFA · {plan.seats >= 999 ? t('utilisateurs illimités') : `${plan.seats} ${t('comptes')}`}
                     </p>
                   </button>
                 );
@@ -342,13 +351,12 @@ export function Signup() {
                   <div className="row gap-10" style={{ alignItems: 'center' }}>
                     <Wallet size={18} />
                     <div className="grow">
-                      <strong>Payer maintenant et activer immédiatement</strong>
+                      <strong>{t("Payer maintenant et activer immédiatement")}</strong>
                       <p className="tiny muted">
-                        Mobile Money ou carte bancaire selon disponibilité du prestataire et du pays. Vous êtes redirigé vers la page de paiement sécurisée Monerails ;
-                        l'abonnement s'active dès la confirmation, sans attendre.
+                        {t("Mobile Money ou carte bancaire selon disponibilité du prestataire et du pays. Vous êtes redirigé vers la page de paiement sécurisée Monerails ; l'abonnement s'active dès la confirmation, sans attendre.")}
                       </p>
                     </div>
-                    <span className="badge badge-primary">Recommandé</span>
+                    <span className="badge badge-primary">{t("Recommandé")}</span>
                   </div>
                 </button>
                 <button
@@ -359,10 +367,9 @@ export function Signup() {
                   <div className="row gap-10" style={{ alignItems: 'center' }}>
                     <Sparkles size={18} />
                     <div className="grow">
-                      <strong>Essayer 7 jours gratuitement</strong>
+                      <strong>{t("Essayer 7 jours gratuitement")}</strong>
                       <p className="tiny muted">
-                        Aucun prélèvement aujourd'hui. Vous activerez l'abonnement à la fin de l'essai,
-                        depuis votre espace ou par Mobile Money.
+                        {t("Aucun prélèvement aujourd'hui. Vous activerez l'abonnement à la fin de l'essai, depuis votre espace ou par Mobile Money.")}
                       </p>
                     </div>
                   </div>
@@ -373,19 +380,20 @@ export function Signup() {
 
           {step === 3 && (
             <div className="stack gap-14">
-              <Field label="Votre nom complet">
-                <Input autoFocus value={adminName} onChange={(event) => setAdminName(event.target.value)} placeholder="Ex. Chancelle Mabiala" />
+              <Field htmlFor="signup-name" label={t("Votre nom complet")}>
+                <Input id="signup-name" autoFocus value={adminName} onChange={(event) => setAdminName(event.target.value)} placeholder="Ex. Chancelle Mabiala" />
               </Field>
-              <Field label={t("Adresse e-mail")} hint={googleProfile ? 'Adresse vérifiée par Google.' : 'Elle servira d’identifiant de connexion ; une adresse Gmail convient.'}>
-                <Input type="email" value={email} readOnly={Boolean(googleProfile)} onChange={(event) => setEmail(event.target.value)} placeholder="direction@mon-ecole.cg" />
+              <Field htmlFor="signup-email" label={t("Adresse e-mail")} hint={t(googleProfile ? 'Adresse vérifiée par Google.' : 'Elle servira d’identifiant de connexion ; une adresse Gmail convient.')}>
+                <Input id="signup-email" type="email" value={email} readOnly={Boolean(googleProfile)} onChange={(event) => setEmail(event.target.value)} placeholder="direction@mon-ecole.cg" />
               </Field>
               <div className="form-grid">
-                <Field label="Téléphone (Mobile Money)">
-                  <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder={`${country.dial} 06 000 00 00`} />
+                <Field htmlFor="signup-phone" label={t("Téléphone (Mobile Money)")}>
+                  <Input id="signup-phone" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder={`${country.dial} 06 000 00 00`} />
                 </Field>
-                <Field label={googleProfile ? "Mot de passe de secours" : "Mot de passe"} hint={googleProfile ? "8 caractères minimum. Il permet aussi la connexion si Google est indisponible ou si la double authentification est activée." : "8 caractères minimum."}>
+                <Field htmlFor="signup-password" label={t(googleProfile ? "Mot de passe de secours" : "Mot de passe")} hint={t(googleProfile ? "8 caractères minimum. Il permet aussi la connexion si Google est indisponible ou si la double authentification est activée." : "8 caractères minimum.")}>
                   <div className="input-with-icon plain">
                     <Input
+                      id="signup-password"
                       type={showPassword ? 'text' : 'password'}
                       autoComplete="new-password"
                       value={password}
@@ -397,7 +405,7 @@ export function Signup() {
                       type="button"
                       className="input-reveal"
                       onClick={() => setShowPassword((value) => !value)}
-                      aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                      aria-label={t(showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe')}
                     >
                       {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                     </button>
@@ -411,13 +419,12 @@ export function Signup() {
               </div>
               <label className="checkbox">
                 <input type="checkbox" checked={newsletter} onChange={(event) => setNewsletter(event.target.checked)} />
-                <span>Recevoir la newsletter (nouveautés, guides, offres) — 1 e-mail par mois.</span>
+                <span>{t("Recevoir la newsletter (nouveautés, guides, offres) — 1 e-mail par mois.")}</span>
               </label>
               <label className="checkbox">
                 <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
                 <span>
-                  J'accepte les <Link className="link-inline" to="/conditions" target="_blank" onClick={(event) => event.stopPropagation()}>{__snaT("conditions d'utilisation")}</Link> et
-                  la <Link className="link-inline" to="/confidentialite" target="_blank" onClick={(event) => event.stopPropagation()}>{__snaT("politique de confidentialité")}</Link>.
+                  {t("J'accepte les")} <Link className="link-inline" to="/conditions" target="_blank" onClick={(event) => event.stopPropagation()}>{t("conditions d'utilisation")}</Link> {t("et la")} <Link className="link-inline" to="/confidentialite" target="_blank" onClick={(event) => event.stopPropagation()}>{t("politique de confidentialité")}</Link>.
                 </span>
               </label>
             </div>
@@ -429,27 +436,27 @@ export function Signup() {
             </p>
           )}
 
-          <div className="row gap-10" style={{ marginTop: 22 }}>
+          <div className="row gap-10 signup-navigation" style={{ marginTop: 22 }}>
             {step > 0 && (
               <Button variant="ghost" icon={ArrowLeft} onClick={() => setStep((value) => value - 1)}>
-                Retour
+                {t("Retour")}
               </Button>
             )}
             <div className="grow" />
             {step < 3 ? (
               <Button variant="primary" icon={ArrowRight} disabled={!canNext} onClick={() => setStep((value) => value + 1)}>
-                Continuer
+                {t("Continuer")}
               </Button>
             ) : (
               <Button variant="primary" icon={payNow ? Wallet : ShieldCheck} loading={pending} disabled={!accepted || googleLoading} onClick={submit}>
-                {payNow ? 'Payer et activer mon espace' : 'Démarrer mon essai gratuit'}
+                {t(payNow ? 'Payer et activer mon espace' : 'Démarrer mon essai gratuit')}
               </Button>
             )}
           </div>
 
-          <div className="auth-divider">déjà inscrit ?</div>
+          <div className="auth-divider">{t("déjà inscrit ?")}</div>
           <Link className="btn btn-secondary btn-block" to="/connexion">
-            <Mail size={15} /> Se connecter à mon espace
+            <Mail size={15} /> {t("Se connecter à mon espace")}
           </Link>
         </div>
       </main>

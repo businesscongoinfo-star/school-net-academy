@@ -4,30 +4,35 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, KeyRound, Mail, ShieldCheck } from 'lucide-react';
 import { ApiError, post } from '../lib/api';
 import { Logo } from '../components/logo';
+import { LanguageSelector } from '../components/language-selector';
+import { PUBLIC_COPY } from '../lib/public-languages';
 import { Button, Field, Input } from '../components/ui';
 
 function AuthFrame({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   return (
     <div className="auth">
       <aside className="auth-art">
         <Link to="/" className="row gap-10">
           <Logo />
         </Link>
-        <h1>Un accès simple, sécurisé et sans paperasse.</h1>
+        <h1>{__snaT("Un accès simple, sécurisé et sans paperasse.")}</h1>
         <p className="lead">
-          School Net Academy protège les données de votre établissement. En cas d'oubli, un lien
-          de réinitialisation valable 30 minutes vous est envoyé.
+          {__snaT("School Net Academy protège les données de votre établissement. En cas d'oubli, un lien de réinitialisation valable 30 minutes vous est envoyé.")}
         </p>
         <ul className="signup-points">
-          <li><CheckCircle2 size={16} /> Mot de passe chiffré (scrypt)</li>
-          <li><CheckCircle2 size={16} /> Sessions signées, déconnexion immédiate</li>
-          <li><CheckCircle2 size={16} /> Support joignable 7j/7 par e-mail</li>
+          <li><CheckCircle2 size={16} /> {__snaT("Mot de passe chiffré (scrypt)")}</li>
+          <li><CheckCircle2 size={16} /> {__snaT("Sessions signées, déconnexion immédiate")}</li>
+          <li><CheckCircle2 size={16} /> {__snaT("Support joignable 7j/7 par e-mail")}</li>
         </ul>
       </aside>
-      <main className="auth-form-side">
+      <main className="auth-form-side" dir={__snaLanguage === 'ar' ? 'rtl' : 'ltr'}>
         <div className="auth-form">
+          <LanguageSelector />
+          {__snaLanguage !== 'fr' && <p className="app-language-notice" role="status" lang={__snaLanguage} dir={__snaLanguage === 'ar' ? 'rtl' : 'ltr'}>{PUBLIC_COPY[__snaLanguage].notice}</p>}
           <Link to="/connexion" className="row gap-6 small muted" style={{ marginBottom: 18 }}>
-            <ArrowLeft size={14} /> Retour à la connexion
+            <ArrowLeft size={14} /> {__snaT("Retour à la connexion")}
           </Link>
           <h2>{title}</h2>
           <p className="sub">{subtitle}</p>
@@ -64,26 +69,26 @@ export function ForgotPassword() {
       }>('/auth/forgot', { email: email.trim() });
       setSent(data);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Demande impossible. Réessayez.');
+      setError(err instanceof ApiError ? err.message : __snaT('Demande impossible. Réessayez.'));
     } finally {
       setPending(false);
     }
   }
 
   return (
-    <AuthFrame title="Mot de passe oublié" subtitle="Indiquez l'adresse e-mail de votre compte : nous vous envoyons un lien de réinitialisation.">
+    <AuthFrame title={__snaT("Mot de passe oublié")} subtitle={__snaT("Indiquez l'adresse e-mail de votre compte : nous vous envoyons un lien de réinitialisation.")}>
       {sent ? (
         <div className="stack gap-14">
           <div className="callout success">
             <CheckCircle2 size={17} />
             <div>
-              <strong>Demande reçue</strong>
+              <strong>{__snaT("Demande reçue")}</strong>
               <p className="small">Si un compte correspond à cette adresse, consultez votre boîte de réception et vos indésirables. Si vous ne recevez rien, contactez la direction de votre établissement ou <a href="mailto:businesscongo.inf@gmail.com">notre assistance</a>.</p>
             </div>
           </div>
           {sent.resetPath && (
             <Link className="btn btn-primary btn-block" to={sent.resetPath}>
-              <KeyRound size={15} /> Ouvrir le lien de réinitialisation
+              <KeyRound size={15} /> {__snaT("Ouvrir le lien de réinitialisation")}
             </Link>
           )}
           <Link className="btn btn-secondary btn-block" to="/connexion">{__snaT("Retour à la connexion")}</Link>
@@ -94,6 +99,7 @@ export function ForgotPassword() {
             <Mail size={16} />
             <Input
               type="email"
+              aria-label={__snaT("Adresse e-mail")}
               required
               autoFocus
               value={email}
@@ -103,7 +109,7 @@ export function ForgotPassword() {
           </div>
           {error && <p className="error-text">{error}</p>}
           <Button type="submit" variant="primary" block icon={Mail} loading={pending}>
-            Envoyer le lien de réinitialisation
+            {__snaT("Envoyer le lien de réinitialisation")}
           </Button>
           <p className="tiny muted center">
             Un problème persistant ? Écrivez à <a href="mailto:businesscongo.inf@gmail.com">businesscongo.inf@gmail.com</a>.
@@ -144,8 +150,8 @@ export function ResetPassword() {
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
-    if (password.length < 8) return setError('Le mot de passe doit contenir au moins 8 caractères.');
-    if (password !== confirm) return setError('Les deux mots de passe ne correspondent pas.');
+    if (password.length < 8) return setError(__snaT('Le mot de passe doit contenir au moins 8 caractères.'));
+    if (password !== confirm) return setError(__snaT('Les deux mots de passe ne correspondent pas.'));
     setPending(true);
     try {
       if (accessToken) await post('/auth/reset-supabase', { accessToken, password });
@@ -153,7 +159,7 @@ export function ResetPassword() {
       setDone(true);
       window.setTimeout(() => navigate('/connexion', { replace: true }), 1600);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Réinitialisation impossible.');
+      setError(err instanceof ApiError ? err.message : __snaT('Réinitialisation impossible.'));
     } finally {
       setPending(false);
     }
@@ -161,41 +167,41 @@ export function ResetPassword() {
 
   if (supabase.error) {
     return (
-      <AuthFrame title="Lien expiré" subtitle={supabase.error}>
-        <Link className="btn btn-primary btn-block" to="/mot-de-passe-oublie">Demander un nouveau lien</Link>
+      <AuthFrame title={__snaT("Lien expiré")} subtitle={supabase.error}>
+        <Link className="btn btn-primary btn-block" to="/mot-de-passe-oublie">{__snaT("Demander un nouveau lien")}</Link>
       </AuthFrame>
     );
   }
 
   if (!token && !accessToken) {
     return (
-      <AuthFrame title="Lien invalide" subtitle="Ce lien de réinitialisation est incomplet ou a déjà été utilisé.">
-        <Link className="btn btn-primary btn-block" to="/mot-de-passe-oublie">Demander un nouveau lien</Link>
+      <AuthFrame title={__snaT("Lien invalide")} subtitle={__snaT("Ce lien de réinitialisation est incomplet ou a déjà été utilisé.")}>
+        <Link className="btn btn-primary btn-block" to="/mot-de-passe-oublie">{__snaT("Demander un nouveau lien")}</Link>
       </AuthFrame>
     );
   }
 
   return (
-    <AuthFrame title={__snaT("Nouveau mot de passe")} subtitle="Choisissez un mot de passe d'au moins 8 caractères, différent des précédents.">
+    <AuthFrame title={__snaT("Nouveau mot de passe")} subtitle={__snaT("Choisissez un mot de passe d'au moins 8 caractères, différent des précédents.")}>
       {done ? (
         <div className="callout success">
           <CheckCircle2 size={17} />
           <div>
-            <strong>Mot de passe mis à jour</strong>
-            <p className="small">Redirection vers la page de connexion…</p>
+            <strong>{__snaT("Mot de passe mis à jour")}</strong>
+            <p className="small">{__snaT("Redirection vers la page de connexion…")}</p>
           </div>
         </div>
       ) : (
         <form onSubmit={submit} className="stack gap-16">
-          <Field label={__snaT("Nouveau mot de passe")}>
-            <Input type="password" autoFocus value={password} onChange={(event) => setPassword(event.target.value)} placeholder="••••••••" />
+          <Field htmlFor="reset-password" label={__snaT("Nouveau mot de passe")}>
+            <Input id="reset-password" type="password" autoFocus value={password} onChange={(event) => setPassword(event.target.value)} placeholder="••••••••" />
           </Field>
-          <Field label={__snaT("Confirmer le mot de passe")}>
-            <Input type="password" value={confirm} onChange={(event) => setConfirm(event.target.value)} placeholder="••••••••" />
+          <Field htmlFor="reset-confirm" label={__snaT("Confirmer le mot de passe")}>
+            <Input id="reset-confirm" type="password" value={confirm} onChange={(event) => setConfirm(event.target.value)} placeholder="••••••••" />
           </Field>
           {error && <p className="error-text">{error}</p>}
           <Button type="submit" variant="primary" block icon={ShieldCheck} loading={pending}>
-            Enregistrer le mot de passe
+            {__snaT("Enregistrer le mot de passe")}
           </Button>
         </form>
       )}

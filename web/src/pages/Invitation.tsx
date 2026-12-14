@@ -23,6 +23,8 @@ type Invitation = {
 };
 
 function AuthFrame({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   return (
     <div className="auth">
       <aside className="auth-art">
@@ -33,7 +35,7 @@ function AuthFrame({ title, subtitle, children }: { title: string; subtitle: str
           et ne peut servir qu'une seule fois.
         </p>
         <ul className="signup-points">
-          <li><CheckCircle2 size={16} /> Mot de passe chiffré (scrypt)</li>
+          <li><CheckCircle2 size={16} /> {__snaT("Mot de passe chiffré (scrypt)")}</li>
           <li><CheckCircle2 size={16} /> Aucun mot de passe transmis en clair</li>
           <li><CheckCircle2 size={16} /> Vos données restent celles de votre établissement</li>
         </ul>
@@ -157,7 +159,7 @@ export function Invitation() {
         </div>
       </div>
       <form className="stack gap-14" onSubmit={submit}>
-        <Field label={__snaT("Nouveau mot de passe")} hint="8 caractères minimum.">
+        <Field label={__snaT("Nouveau mot de passe")} hint={__snaT("8 caractères minimum.")}>
           <Input
             type="password"
             value={password}
