@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { readGoogleSignup, clearGoogleSignupCookie } from '../googleSignup.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
@@ -84,7 +85,9 @@ const signupSchema = z.object({
   currency: z.string().min(3).max(3),
   adminName: z.string().min(3, 'Votre nom est requis.').max(80),
   email: z.string().email('Adresse e-mail invalide.').max(160),
-  password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères.').max(120),
+  password: z.string().max(120).optional(),
+  googleSignup: z.boolean().optional(),
+  accepted: z.boolean().optional(),
   phone: z.string().max(40).nullable().optional(),
   plan: z.string().max(20).optional(),
   newsletter: z.boolean().optional(),
@@ -94,7 +97,11 @@ const signupSchema = z.object({
 
 router.post('/signup', asyncHandler(async (req, res) => {
   const data = parseBody(signupSchema, req.body);
-  const email = data.email.toLowerCase().trim();
+  const profile = data.googleSignup ? readGoogleSignup(req) : null;
+  if (data.googleSignup && (!profile || data.accepted !== true)) throw badRequest('Inscription Google expirée ou conditions non acceptées. Recommencez avec Google.');
+  if (!data.password || data.password.length < 8) throw badRequest('Le mot de passe doit contenir au moins 8 caractères.');
+  const email = profile ? profile.email : data.email.toLowerCase().trim();
+  if (profile && get('SELECT user_id FROM google_identities WHERE subject = ?', profile.sub)) throw badRequest('Ce compte Google est déjà lié. Connectez-vous.');
   if (get('SELECT id FROM users WHERE lower(email) = ?', email)) {
     throw badRequest('Un compte existe déjà avec cette adresse. Connectez-vous plutôt.');
   }
@@ -120,6 +127,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
     userId, email, hashPassword(data.password), data.adminName.trim(), data.phone ?? null,
     'Direction', tenantId, ts, ts,
   );
+  if (profile) run('INSERT INTO google_identities (subject, user_id, created_at) VALUES (?, ?, ?)', profile.sub, userId, ts);
   run('UPDATE tenants SET owner_id = ? WHERE id = ?', userId, tenantId);
 
   if (data.newsletter) {
@@ -175,7 +183,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
   }
 
   const { token, expiresAt } = createSession(userId);
-  res.setHeader('Set-Cookie', sessionCookie(token));
+  res.setHeader('Set-Cookie', [sessionCookie(token), clearGoogleSignupCookie()]);
   const tenant = get('SELECT * FROM tenants WHERE id = ?', tenantId);
   res.status(201).json({
     // Présent uniquement si le paiement en ligne est configuré : le site

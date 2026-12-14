@@ -28,7 +28,7 @@ export function Signup() {
   const [search, setSearch] = useState('');
   const [planId, setPlanId] = useState(() => searchParams.get('plan') ?? 'pro');
   const [adminName, setAdminName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => (searchParams.get('email') ?? '').slice(0, 160));
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [newsletter, setNewsletter] = useState(true);
@@ -47,8 +47,31 @@ export function Signup() {
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [googleProfile, setGoogleProfile] = useState<{ email: string; name: string } | null>(null);
+  const [googleLoading, setGoogleLoading] = useState(searchParams.get('social') === 'google');
 
   const country = countryByCode(countryCode);
+
+  useEffect(() => {
+    if (searchParams.get('social') !== 'google') return;
+    get<{ profile: { email: string; name: string } | null }>('/auth/google-signup')
+      .then(({ profile }) => {
+        if (profile) { setGoogleProfile(profile); setEmail(profile.email); setAdminName(profile.name); }
+        else setError('La vérification Google a expiré. Recommencez avec Google ou utilisez un mot de passe.');
+      })
+      .catch(() => setError('Vérification Google indisponible. Réessayez.'))
+      .finally(() => setGoogleLoading(false));
+  }, [searchParams]);
+
+  async function startGoogle() {
+    setError(null);
+    try {
+      const result = await post<{ url: string }>('/auth/oauth/google', {});
+      window.location.assign(result.url);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Connexion Google indisponible.');
+    }
+  }
 
   useEffect(() => {
     if (user && !pending) navigate('/app', { replace: true });
@@ -77,6 +100,7 @@ export function Signup() {
 
   async function submit() {
     setError(null);
+    if (googleLoading) return;
     if (password.length < 8) {
       setError('Le mot de passe doit contenir au moins 8 caractères.');
       setStep(3);
@@ -101,6 +125,8 @@ export function Signup() {
         adminName: adminName.trim(),
         email: email.trim().toLowerCase(),
         password,
+        googleSignup: Boolean(googleProfile),
+        accepted,
         phone: phone.trim() || null,
         plan: planId,
         newsletter,
@@ -172,6 +198,13 @@ export function Signup() {
           </div>
           <h2>Créer mon établissement</h2>
           <p className="sub">Étape {step + 1} sur {STEPS.length} — {STEPS[step]}</p>
+          {googleLoading ? <p className="small muted" role="status">Vérification du compte Google…</p> : googleProfile ? (
+            <p className="pill-soft" role="status">Google vérifié : {googleProfile.email}</p>
+          ) : (
+            <button type="button" className="social-btn" style={{ width: '100%', marginTop: 16 }} onClick={startGoogle}>
+              <span className="social-icon google">G</span> Créer avec Google
+            </button>
+          )}
 
           <div className="stepper">
             {STEPS.map((label, index) => (
@@ -337,14 +370,14 @@ export function Signup() {
               <Field label="Votre nom complet">
                 <Input autoFocus value={adminName} onChange={(event) => setAdminName(event.target.value)} placeholder="Ex. Chancelle Mabiala" />
               </Field>
-              <Field label="Adresse e-mail" hint="Elle servira d'identifiant de connexion.">
-                <Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="direction@mon-ecole.cg" />
+              <Field label="Adresse e-mail" hint={googleProfile ? 'Adresse vérifiée par Google.' : 'Elle servira d’identifiant de connexion ; une adresse Gmail convient.'}>
+                <Input type="email" value={email} readOnly={Boolean(googleProfile)} onChange={(event) => setEmail(event.target.value)} placeholder="direction@mon-ecole.cg" />
               </Field>
               <div className="form-grid">
                 <Field label="Téléphone (Mobile Money)">
                   <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder={`${country.dial} 06 000 00 00`} />
                 </Field>
-                <Field label="Mot de passe" hint="8 caractères minimum.">
+                <Field label={googleProfile ? "Mot de passe de secours" : "Mot de passe"} hint={googleProfile ? "8 caractères minimum. Il permet aussi la connexion si Google est indisponible ou si la double authentification est activée." : "8 caractères minimum."}>
                   <div className="input-with-icon plain">
                     <Input
                       type={showPassword ? 'text' : 'password'}
@@ -402,7 +435,7 @@ export function Signup() {
                 Continuer
               </Button>
             ) : (
-              <Button variant="primary" icon={payNow ? Wallet : ShieldCheck} loading={pending} disabled={!accepted} onClick={submit}>
+              <Button variant="primary" icon={payNow ? Wallet : ShieldCheck} loading={pending} disabled={!accepted || googleLoading} onClick={submit}>
                 {payNow ? 'Payer et activer mon espace' : 'Démarrer mon essai gratuit'}
               </Button>
             )}

@@ -16,6 +16,7 @@
     "audit": "node scripts/audit.mjs",
     "check:links": "node scripts/check-links.mjs",
     "check": "npm run typecheck && node scripts/check-links.mjs && npm run build && node scripts/smoke.mjs && node scripts/audit.mjs && node scripts/check-family-checkout.mjs && node scripts/check-production.mjs && node scripts/check-schema-repair.mjs && node scripts/check-durability.mjs",
+    "check:google": "node scripts/check-google-signup.mjs",
     "check:prod": "node scripts/check-production.mjs",
     "check:durability": "node scripts/check-durability.mjs",
     "check:schema": "node scripts/check-schema-repair.mjs"
