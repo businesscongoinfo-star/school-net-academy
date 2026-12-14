@@ -1,3 +1,5 @@
+import { readPublicLanguage } from './public-languages';
+
 const nf = new Intl.NumberFormat('fr-FR');
 
 export function formatMoney(value: number | null | undefined, compact = false): string {
@@ -19,22 +21,35 @@ export function formatAverage(value: number | null | undefined): string {
   return new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
 }
 
-const dateFmt = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
-const longDateFmt = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
-const timeFmt = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
+// Les dates suivent la langue choisie, sans modifier les valeurs stockées.
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+function dateFormatter(kind: 'short' | 'long' | 'time'): Intl.DateTimeFormat {
+  const language = readPublicLanguage();
+  const key = `${language}:${kind}`;
+  let result = dateFormats.get(key);
+  if (!result) {
+    const options: Intl.DateTimeFormatOptions = kind === 'short'
+      ? { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }
+      : kind === 'long' ? { day: 'numeric', month: 'long', year: 'numeric' }
+        : { hour: '2-digit', minute: '2-digit' };
+    result = new Intl.DateTimeFormat(language === 'fr' ? 'fr-FR' : language, options);
+    dateFormats.set(key, result);
+  }
+  return result;
+}
 
 export function formatDate(value?: string | null, long = false): string {
   if (!value) return '—';
   const d = new Date(value.length === 10 ? `${value}T00:00:00Z` : value);
   if (Number.isNaN(d.getTime())) return '—';
-  return long ? longDateFmt.format(d) : dateFmt.format(d);
+  return dateFormatter(long ? 'long' : 'short').format(d);
 }
 
 export function formatDateTime(value?: string | null): string {
   if (!value) return '—';
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return '—';
-  return `${dateFmt.format(d)} · ${timeFmt.format(d)}`;
+  return `${dateFormatter('short').format(d)} · ${dateFormatter('time').format(d)}`;
 }
 
 export function toDateInput(value?: string | null): string {
@@ -48,6 +63,17 @@ export function relativeTime(value?: string | null): string {
   if (Number.isNaN(d.getTime())) return '—';
   const diff = Date.now() - d.getTime();
   const minutes = Math.round(diff / 60000);
+  const language = readPublicLanguage();
+  if (language !== 'fr') {
+    const relative = new Intl.RelativeTimeFormat(language, { numeric: 'auto' });
+    if (minutes < 1) return relative.format(0, 'second');
+    if (minutes < 60) return relative.format(-minutes, 'minute');
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return relative.format(-hours, 'hour');
+    const days = Math.round(hours / 24);
+    if (days < 30) return relative.format(-days, 'day');
+    return formatDate(value);
+  }
   if (minutes < 1) return "à l'instant";
   if (minutes < 60) return `il y a ${minutes} min`;
   const hours = Math.round(minutes / 60);

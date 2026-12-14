@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './lib/auth';
+import { useLanguage, translate } from './lib/language';
 import { AppShell } from './components/layout';
 import { ErrorBoundary } from './components/error-boundary';
 import { Logo } from './components/logo';
@@ -106,13 +107,14 @@ const TITLES: Record<string, string> = {
 /** Met à jour le titre de l'onglet selon la page courante. */
 function RouteTitle() {
   const { pathname } = useLocation();
+  const language = useLanguage();
   useEffect(() => {
     const label = TITLES[pathname]
       ?? (pathname.startsWith('/verifier/') ? 'Vérification de carte' : null)
       ?? (/^\/ecoles\/[^/]+$/.test(pathname) ? 'Fiche établissement' : null)
       ?? (/^\/dossier\/[^/]+$/.test(pathname) ? 'Suivi de mon dossier' : null);
-    document.title = label ? (pathname === '/' ? label : `${label} · School Net Academy`) : 'Page introuvable · School Net Academy';
-  }, [pathname]);
+    document.title = label ? (pathname === '/' ? label : `${translate(language, label)} · School Net Academy`) : `${translate(language, 'Page introuvable')} · School Net Academy`;
+  }, [pathname, language]);
   return null;
 }
 
@@ -167,6 +169,8 @@ function RoleGate({ roles, module, children }: { roles: string[]; module?: strin
 }
 
 export function App() {
+  // Recalcule aussi les dates des pages ouvertes lors d'un changement de langue.
+  useLanguage();
   return (
     <ErrorBoundary>
       <RouteTitle />

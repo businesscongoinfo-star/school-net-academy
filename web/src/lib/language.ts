@@ -14,6 +14,27 @@ export function useLanguage(): PublicLanguage {
 }
 type Translations = Record<string, [string, string, string]>;
 const strings: Translations = {
+  "Confirmer": ["Confirm", "Thibitisha", "تأكيد"],
+  "Cette action est définitive. Vérifiez les informations avant de poursuivre.": ["This action is permanent. Check the information before continuing.", "Hatua hii ni ya kudumu. Kagua taarifa kabla ya kuendelea.", "هذا الإجراء نهائي. تحقق من المعلومات قبل المتابعة."],
+  "Réservé à la direction": ["Restricted to administrators", "Kwa uongozi pekee", "مخصص للإدارة"],
+  "Votre profil ne permet pas de consulter cette information.": ["Your role does not allow you to view this information.", "Jukumu lako halikuruhusu kuona taarifa hii.", "لا يسمح دورك بالاطلاع على هذه المعلومات."],
+
+  "Rechercher…": ["Search…", "Tafuta…", "بحث…"],
+  "Aucun résultat": ["No results", "Hakuna matokeo", "لا توجد نتائج"],
+  "Affichage de": ["Showing", "Inaonyesha", "عرض"],
+  "Page précédente": ["Previous page", "Ukurasa uliotangulia", "الصفحة السابقة"],
+  "Page suivante": ["Next page", "Ukurasa unaofuata", "الصفحة التالية"],
+  "Effacer la recherche": ["Clear search", "Futa utafutaji", "مسح البحث"],
+  "Effacer (Échap)": ["Clear (Escape)", "Futa (Escape)", "مسح (Escape)"],
+  "Navigation principale": ["Main navigation", "Menyu kuu", "التنقل الرئيسي"],
+  "Ouvrir toutes les sections": ["Open all sections", "Fungua sehemu zote", "فتح جميع الأقسام"],
+  "Page introuvable": ["Page not found", "Ukurasa haujapatikana", "الصفحة غير موجودة"],
+  "Vérification de carte": ["Card verification", "Uthibitishaji wa kadi", "التحقق من البطاقة"],
+  "Fiche établissement": ["Institution profile", "Wasifu wa taasisi", "ملف المؤسسة"],
+  "Suivi de mon dossier": ["Track my application", "Fuatilia ombi langu", "متابعة طلبي"],
+  "Chargement des données": ["Loading data", "Inapakia data", "جارٍ تحميل البيانات"],
+  "Chargement de la page": ["Loading page", "Inapakia ukurasa", "جارٍ تحميل الصفحة"],
+
   "Inscriptions sans papier": ["Paperless admissions", "Udahili bila karatasi", "تسجيل بلا أوراق"],
   "Recevez les demandes, suivez chaque dossier et convertissez un candidat accepté en élève inscrit en un clic.": ["Receive applications, track each file and enrol an accepted applicant in one click.", "Pokea maombi, fuatilia kila jalada na umsajili mwombaji aliyekubaliwa kwa mbofyo mmoja.", "استقبل الطلبات وتابع كل ملف وسجّل المرشح المقبول بنقرة واحدة."],
   "Scolarité et paiements": ["Fees and payments", "Ada na malipo", "الرسوم والمدفوعات"],
@@ -413,6 +434,27 @@ const strings: Translations = {
   'Se déconnecter': ['Sign out', 'Toka', 'تسجيل الخروج'], 'Rechercher': ['Search', 'Tafuta', 'بحث'],
 };
 const portuguese: Record<string, string> = {
+  "Confirmer": "Confirmar",
+  "Cette action est définitive. Vérifiez les informations avant de poursuivre.": "Esta ação é definitiva. Verifique as informações antes de continuar.",
+  "Réservé à la direction": "Reservado à direção",
+  "Votre profil ne permet pas de consulter cette information.": "O seu perfil não permite consultar esta informação.",
+
+  "Rechercher…": "Pesquisar…",
+  "Aucun résultat": "Sem resultados",
+  "Affichage de": "A mostrar",
+  "Page précédente": "Página anterior",
+  "Page suivante": "Página seguinte",
+  "Effacer la recherche": "Limpar pesquisa",
+  "Effacer (Échap)": "Limpar (Escape)",
+  "Navigation principale": "Navegação principal",
+  "Ouvrir toutes les sections": "Abrir todas as secções",
+  "Page introuvable": "Página não encontrada",
+  "Vérification de carte": "Verificação do cartão",
+  "Fiche établissement": "Perfil da instituição",
+  "Suivi de mon dossier": "Acompanhar a minha candidatura",
+  "Chargement des données": "A carregar dados",
+  "Chargement de la page": "A carregar página",
+
   "Inscriptions sans papier": "Inscrições sem papel",
   "Recevez les demandes, suivez chaque dossier et convertissez un candidat accepté en élève inscrit en un clic.": "Receba candidaturas, acompanhe cada processo e inscreva um candidato aceite com um clique.",
   "Scolarité et paiements": "Propinas e pagamentos",
