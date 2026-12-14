@@ -325,8 +325,14 @@ try {
   const { Landing } = await vite.ssrLoadModule('/src/pages/Landing.tsx');
   const html = renderToString(React.createElement(QueryClientProvider, { client },
     React.createElement(MemoryRouter, null, React.createElement(Landing))));
-  if (!html.includes('Partenaire test') || !html.includes('Ouvrir le menu') || !html.includes('campus-community.jpg') || !html.includes('aria-hidden="true"')) throw new Error('contenu ou navigation manquants');
-  console.log('✓ Accueil : illustration, menu mobile et partenaires');
+  if (!html.includes('Partenaire test') || !html.includes('Ouvrir le menu') || !html.includes('campus-community.webp') || !html.includes('aria-hidden="true"')) throw new Error('contenu ou navigation manquants');
+  client.setQueryData(['site-content'], { content: { illustrations: [
+    { src: '/api/content/assets/11111111111111111111111111111111', alt: 'Salle de classe' },
+    { src: '/api/content/assets/22222222222222222222222222222222', alt: 'Bibliothèque' },
+  ] } });
+  const gallery = renderToString(React.createElement(QueryClientProvider, { client }, React.createElement(MemoryRouter, null, React.createElement(Landing))));
+  if (!gallery.includes('Salle de classe') || !gallery.includes('Image suivante') || !gallery.includes('Mettre en pause')) throw new Error('carrousel accessible absent');
+  console.log('✓ Accueil : illustration, menu mobile, carrousel et partenaires');
 } catch (error) { failures += 1; console.error(`✗ Accueil partenaires : ${error.message}`); }
 
 /* ------------------ Tableaux de bord par rôle (données réelles) ------------ */

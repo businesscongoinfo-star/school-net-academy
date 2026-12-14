@@ -27,6 +27,7 @@ export const DEFAULT_CONTENT = {
     { value: '100 %', label: 'Vos données exportables' },
   ],
   partners: [],
+  illustrations: [],
   pricing: {
     title: 'Un essai de 7 jours, puis une offre à votre mesure.',
     subtitle: "Prix affichés en FCFA et convertis automatiquement dans la devise de votre pays à l'inscription.",
@@ -67,7 +68,7 @@ const SECTIONS = Object.keys(DEFAULT_CONTENT);
 
 /** Contenu effectif = valeurs par défaut écrasées par ce qui a été enregistré. */
 export function readContent() {
-  const rows = all('SELECT key, value, updated_at AS updatedAt FROM site_content');
+  const rows = all(`SELECT key, value, updated_at AS updatedAt FROM site_content WHERE key IN (${SECTIONS.map(() => '?').join(',')})`, ...SECTIONS);
   const stored = {};
   let updatedAt = null;
   rows.forEach((row) => {

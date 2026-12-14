@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Save, RotateCcw, Eye, Type, BarChart3, CreditCard, Mail, Megaphone, Globe2, AlertTriangle, Handshake, Plus, Trash2,
+  Save, RotateCcw, Eye, Type, BarChart3, CreditCard, Mail, Megaphone, Globe2, AlertTriangle, Handshake, Plus, Trash2, ImagePlus,
 } from 'lucide-react';
 import { ApiError, get, post, put } from '../../lib/api';
 import { Badge, Button, Card, Field, Input, Textarea } from '../../components/ui';
 import { useToast } from '../../components/toast';
 import { DEFAULT_CONTENT, mergeContent, type SiteContent } from '../../lib/content';
 import { formatDate } from '../../lib/format';
+import { prepareBrandingImage } from '../../lib/image';
 
 /**
  * Édition du site public (héros, chiffres, tarifs, contact, bandeau).
@@ -15,12 +16,13 @@ import { formatDate } from '../../lib/format';
  * restent disponibles via « Réinitialiser ».
  */
 
-type Section = 'hero' | 'stats' | 'pricing' | 'contact' | 'banner' | 'partners';
+type Section = 'hero' | 'stats' | 'pricing' | 'contact' | 'banner' | 'partners' | 'illustrations';
 
 const SECTIONS: { id: Section; label: string; icon: typeof Type }[] = [
   { id: 'hero', label: 'Page d’accueil', icon: Type },
   { id: 'stats', label: 'Chiffres clés', icon: BarChart3 },
   { id: 'partners', label: 'Partenaires & collaborateurs', icon: Handshake },
+  { id: 'illustrations', label: 'Images d’accueil', icon: ImagePlus },
   { id: 'pricing', label: 'Tarifs', icon: CreditCard },
   { id: 'contact', label: 'Contact', icon: Mail },
   { id: 'banner', label: 'Bandeau', icon: Megaphone },
@@ -32,6 +34,7 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
   const queryClient = useQueryClient();
   const [section, setSection] = useState<Section>('hero');
   const [draft, setDraft] = useState<SiteContent>(DEFAULT_CONTENT);
+  const [uploading, setUploading] = useState(false);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['platform', 'content'],
@@ -77,6 +80,34 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
     );
   }
 
+  async function uploadImage(file: File, kind: 'logo' | 'illustration') {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Choisissez une image JPG, PNG ou WebP.');
+    const data = await prepareBrandingImage(file, kind === 'logo' ? { maxSize: 400, maxBytes: 80000 } : { maxSize: 1200, maxBytes: 180000 });
+    return (await post<{ url: string }>('/platform/content/assets', { data })).url;
+  }
+  async function pickLogo(file: File | undefined, index: number) {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const url = await uploadImage(file, 'logo');
+      setDraft((current) => ({ ...current, partners: current.partners.map((item, i) => i === index ? { ...item, logoUrl: url } : item) }));
+    } catch (error) { toastError(error instanceof Error ? error.message : 'Image impossible à importer.'); }
+    finally { setUploading(false); }
+  }
+  async function pickIllustrations(files: File[]) {
+    if (!files.length) return;
+    const remaining = 6 - draft.illustrations.length;
+    if (files.length > remaining) { toastError(`Vous pouvez ajouter encore ${remaining} image(s) au maximum.`); return; }
+    setUploading(true);
+    try {
+      for (const file of files) {
+        const url = await uploadImage(file, 'illustration');
+        setDraft((current) => ({ ...current, illustrations: [...current.illustrations, { src: url, alt: 'Élèves et étudiants dans leur établissement' }] }));
+      }
+    } catch (error) { toastError(error instanceof Error ? error.message : 'Image impossible à importer.'); }
+    finally { setUploading(false); }
+  }
+
   const setHero = (key: keyof SiteContent['hero'], value: string | string[]) =>
     setDraft({ ...draft, hero: { ...draft.hero, [key]: value } });
   const setContact = (key: keyof SiteContent['contact'], value: string) =>
@@ -109,7 +140,7 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
           <Button
             variant="primary"
             icon={Save}
-            disabled={!canWrite || !dirty}
+            disabled={!canWrite || !dirty || uploading}
             loading={save.isPending}
             onClick={() => save.mutate({ [section]: draft[section] } as Record<string, unknown>)}
           >
@@ -134,6 +165,7 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
         <button
           type="button"
           className="tab-btn"
+          disabled={!canWrite || uploading}
           style={{ marginLeft: 'auto' }}
           onClick={() => { setDraft(initial); reset.mutate(section); }}
         >
@@ -193,8 +225,9 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
           {section === 'partners' && (
             <div className="stack gap-16">
               <div><strong>Partenaires & collaborateurs</strong>
-                <p className="small muted">Ajoutez uniquement des partenaires réels et autorisés. Ils défilent sur la page d’accueil ; aucun exemple n’est publié par défaut. Le logo et le site doivent être des adresses HTTPS publiques.</p>
+                <p className="small muted">Ajoutez uniquement des partenaires réels et autorisés. Ils défilent sur la page d’accueil ; aucun exemple n’est publié par défaut. Choisissez un logo depuis votre appareil ou indiquez son URL HTTPS. Publiez seulement des photos pour lesquelles vous disposez des autorisations nécessaires.</p>
               </div>
+              {uploading && <p role="status" className="small muted">Préparation et envoi de l’image…</p>}
               {draft.partners.map((partner, index) => (
                 <div key={index} className="form-grid" style={{ padding: 16, border: '1px solid var(--line)', borderRadius: 12 }}>
                   <Field label={`Nom du partenaire ${index + 1}`}>
@@ -203,19 +236,44 @@ export function ContentTab({ canWrite }: { canWrite: boolean }) {
                   <Field label="Présentation courte (facultative)">
                     <Input value={partner.description} maxLength={120} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, description: e.target.value } : item) })} />
                   </Field>
-                  <Field label="URL HTTPS du logo (facultative)">
-                    <Input type="url" placeholder="https://…" value={partner.logoUrl} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, logoUrl: e.target.value } : item) })} />
+                  <Field label="Logo du partenaire" hint="Choisir une photo sur votre appareil ou renseigner une URL HTTPS.">
+                    <div className="stack gap-8">
+                      {partner.logoUrl && <img src={partner.logoUrl} alt={`Aperçu du logo ${partner.name}`} style={{ width: 76, height: 76, objectFit: 'contain', background: '#f2f7f5', borderRadius: 8 }} />}
+                      <label className={`content-image-picker${!canWrite || uploading ? ' is-disabled' : ''}`}>
+                        <ImagePlus size={16} /> {uploading ? 'Préparation de la photo…' : 'Choisir une photo dans la galerie ou les dossiers'}
+                        <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canWrite || uploading} aria-label={`Choisir le logo du partenaire ${index + 1}`} onChange={(e) => { void pickLogo(e.target.files?.[0], index); e.target.value = ''; }} />
+                      </label>
+                      {partner.logoUrl && <div><Button size="sm" variant="ghost" disabled={!canWrite || uploading} onClick={() => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, logoUrl: '' } : item) })}>Retirer la photo</Button></div>}
+                      <Input aria-label={`URL du logo du partenaire ${index + 1}`} placeholder="Ou coller une URL HTTPS (facultatif)" value={partner.logoUrl} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, logoUrl: e.target.value } : item) })} />
+                    </div>
                   </Field>
                   <Field label="Site HTTPS du partenaire (facultatif)">
                     <Input type="url" placeholder="https://…" value={partner.website} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, website: e.target.value } : item) })} />
                   </Field>
-                  <div className="span-2"><Button icon={Trash2} onClick={() => setDraft({ ...draft, partners: draft.partners.filter((_, i) => i !== index) })}>Retirer</Button></div>
+                  <div className="span-2"><Button icon={Trash2} disabled={!canWrite || uploading} onClick={() => setDraft({ ...draft, partners: draft.partners.filter((_, i) => i !== index) })}>Retirer</Button></div>
                 </div>
               ))}
               {!draft.partners.length && <p className="small muted">Aucun partenaire publié pour le moment.</p>}
-              <div><Button icon={Plus} disabled={!canWrite || draft.partners.length >= 30} onClick={() => setDraft({ ...draft, partners: [...draft.partners, { name: '', description: '', logoUrl: '', website: '' }] })}>Ajouter un partenaire</Button></div>
+              <div><Button icon={Plus} disabled={!canWrite || uploading || draft.partners.length >= 30} onClick={() => setDraft({ ...draft, partners: [...draft.partners, { name: '', description: '', logoUrl: '', website: '' }] })}>Ajouter un partenaire</Button></div>
             </div>
           )}
+
+          {section === 'illustrations' && <div className="stack gap-16">
+            <div><strong>Images du bandeau d’accueil</strong>
+              <p className="small muted">Sélectionnez jusqu’à six images JPG, PNG ou WebP depuis la galerie ou vos dossiers. Elles sont compressées puis défilent sur la page publique. Utilisez uniquement des photos autorisées, notamment pour les mineurs. Cliquez sur Enregistrer pour publier.</p>
+            </div>
+            <label className="small strong">Ajouter des images
+              <input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={!canWrite || uploading || draft.illustrations.length >= 6} style={{ display: 'block', marginTop: 8 }} onChange={(e) => { void pickIllustrations(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
+            </label>
+            {uploading && <p role="status" className="small muted">Préparation et envoi des images…</p>}
+            {draft.illustrations.map((image, index) => <div key={`${image.src}-${index}`} className="form-grid" style={{ border: '1px solid var(--line)', borderRadius: 12, padding: 16 }}>
+              <img src={image.src} alt={`Aperçu ${index + 1}`} style={{ width: '100%', maxWidth: 260, aspectRatio: '3 / 2', objectFit: 'cover', borderRadius: 10 }} />
+              <div className="stack gap-8"><Field label="Description accessible de l’image" hint="Décrivez brièvement la scène.">
+                <Input maxLength={160} value={image.alt} onChange={(e) => setDraft({ ...draft, illustrations: draft.illustrations.map((item, i) => i === index ? { ...item, alt: e.target.value } : item) })} />
+              </Field><div><Button icon={Trash2} disabled={!canWrite || uploading} onClick={() => setDraft({ ...draft, illustrations: draft.illustrations.filter((_, i) => i !== index) })}>Retirer cette image</Button></div></div>
+            </div>)}
+            {!draft.illustrations.length && <p className="small muted">L’illustration par défaut est affichée jusqu’à la publication de vos images.</p>}
+          </div>}
 
           {section === 'pricing' && (
             <div className="stack gap-16">

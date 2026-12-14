@@ -2074,6 +2074,35 @@ async function main() {
     return 'droits contrôlés · URL HTTPS · publication et retrait';
   });
 
+  await check('Super administration', 'Images du site : import contrôlé, cache et publication', async () => {
+    const before = await superClient.ok('GET', '/api/platform/content');
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+    const unauthorized = await admin.post('/api/platform/content/assets', { data: png });
+    expect(unauthorized.status === 403, `import autorisé à la direction (${unauthorized.status})`);
+    const invalid = await superClient.post('/api/platform/content/assets', { data: 'data:image/png;base64,QUJDRA==' });
+    expect(invalid.status === 400, `fausse image acceptée (${invalid.status})`);
+    const asset = await superClient.ok('POST', '/api/platform/content/assets', { data: png }, 201);
+    expect(/^\/api\/content\/assets\/[a-f0-9]{32}$/.test(asset.url), 'URL image inattendue');
+    const duplicate = await superClient.ok('POST', '/api/platform/content/assets', { data: png }, 201);
+    expect(duplicate.url === asset.url, 'déduplication absente');
+    const image = await fetch(`${BASE}${asset.url}`);
+    expect(image.ok && image.headers.get('content-type')?.includes('image/png'), 'image publique indisponible');
+    expect((image.headers.get('cache-control') ?? '').includes('immutable'), 'cache image absent');
+    const bytes = Buffer.from(await image.arrayBuffer());
+    expect(bytes.equals(Buffer.from(png.split(',')[1], 'base64')), 'image modifiée');
+    try {
+      await superClient.ok('PUT', '/api/platform/content', { illustrations: [{ src: asset.url, alt: 'Élèves en classe' }], partners: [{ name: 'Test', description: '', logoUrl: asset.url, website: '' }] });
+      const pub = await new Client('public').ok('GET', '/api/content');
+      expect(pub.content.illustrations[0]?.src === asset.url && pub.content.partners[0]?.logoUrl === asset.url, 'image non publiée');
+      expect(!JSON.stringify(pub).includes('iVBORw0KGgo'), 'le contenu inclut des données image volumineuses');
+      const missing = await superClient.put('/api/platform/content', { illustrations: [{ src: '/api/content/assets/00000000000000000000000000000000', alt: 'Test' }] });
+      expect(missing.status === 400, `image inexistante acceptée (${missing.status})`);
+    } finally {
+      await superClient.ok('PUT', '/api/platform/content', { illustrations: before.content.illustrations, partners: before.content.partners });
+    }
+    return 'import réservé · images séparées et mises en cache · publication réversible';
+  });
+
   await check('Super administration', 'Un agent marketing ne voit pas les établissements', async () => {
     const email = `marketing.audit.${stamp}@schoolnet.academy`;
     const created = await superClient.ok('POST', '/api/platform/staff', {
@@ -2586,10 +2615,10 @@ async function main() {
 
   await check('Sécurité & site public', 'Contenu du site public accessible sans session', async () => {
     const json = await admin.ok('GET', '/api/content');
-    const sections = ['hero', 'stats', 'pricing', 'contact', 'banner', 'partners']
+    const sections = ['hero', 'stats', 'pricing', 'contact', 'banner', 'partners', 'illustrations']
       .filter((key) => key in (json.content ?? {}));
-    expect(sections.length === 6, `sections présentes : ${sections.join(', ')}`);
-    return `6 sections · ${json.content.pricing.plans.length} offres`;
+    expect(sections.length === 7, `sections présentes : ${sections.join(', ')}`);
+    return `7 sections · ${json.content.pricing.plans.length} offres`;
   });
 
   await check('Sécurité & site public', 'Écriture du site réservée à l’équipe plateforme', async () => {
