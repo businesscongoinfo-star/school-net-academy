@@ -1,3 +1,4 @@
+import { useLanguage, translate } from '../lib/language';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -30,6 +31,8 @@ function inTwoWeeks() {
 }
 
 export function Library() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -200,7 +203,7 @@ export function Library() {
   return (
     <>
       <PageHeader
-        title="Bibliothèque"
+        title={t("Bibliothèque")}
         subtitle="Catalogue, exemplaires disponibles et suivi des prêts."
         actions={(
           <>
@@ -224,7 +227,7 @@ export function Library() {
       />
 
       <div className="grid grid-4">
-        <StatCard label="Ouvrages" value={stats.total ?? 0} icon={BookOpen} loading={booksQuery.isLoading || loansQuery.isLoading} foot={<span>{stats.copies ?? 0} exemplaires</span>} />
+        <StatCard label={t("Ouvrages")} value={stats.total ?? 0} icon={BookOpen} loading={booksQuery.isLoading || loansQuery.isLoading} foot={<span>{stats.copies ?? 0} exemplaires</span>} />
         <StatCard label="Disponibles" value={stats.disponibles ?? 0} icon={LibraryIcon} tone="info" loading={booksQuery.isLoading} foot={<span>Prêts possibles</span>} />
         <StatCard label="Prêts en cours" value={stats.enCours ?? 0} icon={Users} tone="violet" loading={loansQuery.isLoading} foot={<span>{stats.emprunts ?? 0} ouvrages sortis</span>} />
         <StatCard label="Retards" value={stats.retards ?? 0} icon={AlertTriangle} tone="danger" loading={loansQuery.isLoading} foot={<span>Relances à effectuer</span>} />
@@ -247,7 +250,7 @@ export function Library() {
             <div className="table-toolbar" style={{ flexWrap: 'wrap' }}>
               <SearchInput value={search} onChange={setSearch} placeholder="Titre, auteur ou ISBN…" />
               <div className="filter-bar">
-                <Select value={category} onChange={(event) => setCategory(event.target.value)} aria-label="Catégorie">
+                <Select value={category} onChange={(event) => setCategory(event.target.value)} aria-label={t("Catégorie")}>
                   <option value="">Toutes catégories</option>
                   {(booksQuery.data?.categories ?? []).map((option) => <option key={option} value={option}>{option}</option>)}
                 </Select>
@@ -261,7 +264,7 @@ export function Library() {
 
             {booksQuery.isLoading && <div className="card-pad"><TableSkeleton rows={6} cols={4} /></div>}
             {booksQuery.isError && (
-              <div className="card-pad"><EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => booksQuery.refetch()}>Réessayer</Button>} /></div>
+              <div className="card-pad"><EmptyState icon={AlertTriangle} title={t("Chargement impossible")} action={<Button onClick={() => booksQuery.refetch()}>{t("Réessayer")}</Button>} /></div>
             )}
             {!booksQuery.isLoading && !booksQuery.isError && books.length === 0 && (
               <div className="card-pad">
@@ -284,7 +287,7 @@ export function Library() {
                       <th className="hide-sm">Rayon</th>
                       <th>Disponibilité</th>
                       <th>Emprunts</th>
-                      <th aria-label="Actions" />
+                      <th aria-label={t("Actions")} />
                     </tr>
                   </thead>
                   <tbody>
@@ -326,8 +329,8 @@ export function Library() {
                                 }}
                               />
                             )}
-                            {isAdmin && <IconButton icon={Pencil} label="Modifier" onClick={() => openEditBook(book)} />}
-                            {isAdmin && <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(book)} />}
+                            {isAdmin && <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEditBook(book)} />}
+                            {isAdmin && <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(book)} />}
                           </div>
                         </td>
                       </tr>
@@ -379,8 +382,8 @@ export function Library() {
                       <th>Emprunteur</th>
                       <th className="hide-sm">Sortie</th>
                       <th>Échéance</th>
-                      <th>Statut</th>
-                      <th aria-label="Actions" />
+                      <th>{t("Statut")}</th>
+                      <th aria-label={t("Actions")} />
                     </tr>
                   </thead>
                   <tbody>
@@ -443,7 +446,7 @@ export function Library() {
         description="Le nombre d'exemplaires détermine les prêts possibles."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setBookOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setBookOpen(false)}>{t("Annuler")}</Button>
             <Button variant="primary" loading={saveBook.isPending} onClick={submitBook}>
               {editingBook ? 'Enregistrer' : 'Ajouter'}
             </Button>
@@ -456,13 +459,13 @@ export function Library() {
               {bookError}
             </div>
           )}
-          <Field label="Titre" htmlFor="bTitle" className="span-2">
+          <Field label={t("Titre")} htmlFor="bTitle" className="span-2">
             <Input id="bTitle" value={bookForm.title} onChange={(event) => setBookForm({ ...bookForm, title: event.target.value })} placeholder="Les Bouts de bois de Dieu" />
           </Field>
-          <Field label="Auteur" htmlFor="bAuthor">
+          <Field label={t("Auteur")} htmlFor="bAuthor">
             <Input id="bAuthor" value={bookForm.author} onChange={(event) => setBookForm({ ...bookForm, author: event.target.value })} placeholder="Sembène Ousmane" />
           </Field>
-          <Field label="Catégorie" htmlFor="bCat">
+          <Field label={t("Catégorie")} htmlFor="bCat">
             <Input id="bCat" value={bookForm.category} onChange={(event) => setBookForm({ ...bookForm, category: event.target.value })} placeholder="Roman, Sciences…" />
           </Field>
           <Field label="ISBN" htmlFor="bIsbn">
@@ -471,7 +474,7 @@ export function Library() {
           <Field label="Rayon" htmlFor="bShelf">
             <Input id="bShelf" value={bookForm.shelf} onChange={(event) => setBookForm({ ...bookForm, shelf: event.target.value })} placeholder="A1" />
           </Field>
-          <Field label="Exemplaires" htmlFor="bCopies" className="span-2">
+          <Field label={t("Exemplaires")} htmlFor="bCopies" className="span-2">
             <Input id="bCopies" type="number" min={1} max={500} value={bookForm.copiesTotal} onChange={(event) => setBookForm({ ...bookForm, copiesTotal: event.target.value })} />
           </Field>
         </div>
@@ -485,7 +488,7 @@ export function Library() {
         description="Un exemplaire sera déduit de la disponibilité jusqu'au retour."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setLoanOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setLoanOpen(false)}>{t("Annuler")}</Button>
             <Button variant="primary" loading={createLoan.isPending} onClick={submitLoan}>Valider le prêt</Button>
           </>
         )}

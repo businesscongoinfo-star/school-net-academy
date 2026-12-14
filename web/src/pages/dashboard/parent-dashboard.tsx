@@ -1,3 +1,4 @@
+import { useLanguage, translate } from '../../lib/language';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
@@ -39,13 +40,15 @@ function greeting() {
 }
 
 export function ParentDashboard() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const { user } = useAuth();
   const { data, isLoading, isFetching, refetch, isError } = useQuery({
     queryKey: ['dashboard', 'parent'],
     queryFn: () => get<ParentDashboardData>('/dashboard'),
   });
 
-  const today = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  const today = new Intl.DateTimeFormat(language === 'fr' ? 'fr-FR' : language === 'en' ? 'en' : language === 'sw' ? 'sw' : language === 'pt' ? 'pt' : 'ar', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
     .format(new Date());
   const kpis = data?.kpis;
   const children = data?.children ?? [];
@@ -56,34 +59,34 @@ export function ParentDashboard() {
   // Ne jamais présenter des zéros ou un état « à jour » lorsque l'API
   // n'a pas encore répondu ou que son chargement a échoué.
   if (!data && (isLoading || isError)) return <>
-    <PageHeader title="Tableau de bord" subtitle="Suivi de votre famille" />
+    <PageHeader title={t("Tableau de bord")} subtitle={t("Suivi de votre famille")} />
     <Card className="card-pad">{isError ? <EmptyState icon={AlertTriangle}
-      title="Les données n’ont pas pu être chargées" description="Vérifiez votre connexion puis réessayez."
-      action={<Button variant="primary" onClick={() => refetch()}>Réessayer</Button>} />
+      title={t("Les données n’ont pas pu être chargées")} description={t("Vérifiez votre connexion puis réessayez.")}
+      action={<Button variant="primary" onClick={() => refetch()}>{t("Réessayer")}</Button>} />
       : <TableSkeleton rows={4} cols={3} />}</Card>
   </>;
 
   return (
     <>
       <PageHeader
-        title="Tableau de bord"
+        title={t("Tableau de bord")}
         subtitle={`${today.charAt(0).toUpperCase()}${today.slice(1)} · ${data?.term ?? 'Trimestre en cours'}`}
-        actions={<Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>Actualiser</Button>}
+        actions={<Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>{t("Actualiser")}</Button>}
       />
 
       {isError && (
         <Card className="card-pad">
           <EmptyState
             icon={AlertTriangle}
-            title="Les données n’ont pas pu être chargées"
-            description="Vérifiez votre connexion puis réessayez."
-            action={<Button variant="primary" onClick={() => refetch()}>Réessayer</Button>}
+            title={t("Les données n’ont pas pu être chargées")}
+            description={t("Vérifiez votre connexion puis réessayez.")}
+            action={<Button variant="primary" onClick={() => refetch()}>{t("Réessayer")}</Button>}
           />
         </Card>
       )}
 
       <section className="hello-card">
-        <h2>{greeting()}, {user?.name.split(' ')[0]} 👋</h2>
+        <h2>{t(greeting())}, {user?.name.split(' ')[0]} 👋</h2>
         <p>La scolarité de vos enfants en un coup d’œil : résultats, présences et paiements.</p>
         <div className="hello-stats">
           <div>
@@ -111,20 +114,20 @@ export function ParentDashboard() {
       </section>
 
       <div className="grid grid-4 mt-16">
-        <StatCard label="Mes enfants" icon={Users} loading={isLoading} value={String(kpis?.children ?? 0)}
+        <StatCard label={t("Mes enfants")} icon={Users} loading={isLoading} value={String(kpis?.children ?? 0)}
           foot={<span>Inscrits cette année</span>} />
-        <StatCard label="Moyenne" icon={Award} tone="violet" loading={isLoading}
+        <StatCard label={t("Moyenne")} icon={Award} tone="violet" loading={isLoading}
           value={`${formatAverage(kpis?.average ?? null)}/20`}
           foot={<Badge tone={appreciationOf(kpis?.average ?? null).tone}>{appreciationOf(kpis?.average ?? null).label}</Badge>} />
-        <StatCard label="Déjà réglé" icon={Wallet} tone="info" loading={isLoading}
+        <StatCard label={t("Déjà réglé")} icon={Wallet} tone="info" loading={isLoading}
           value={formatMoney(kpis?.paid ?? 0, true)} foot={<span>Frais de scolarité</span>} />
-        <StatCard label="Reste à régler" icon={CalendarClock} tone="danger" loading={isLoading}
+        <StatCard label={t("Reste à régler")} icon={CalendarClock} tone="danger" loading={isLoading}
           value={formatMoney(kpis?.pending ?? 0, true)}
           foot={<span>{nextDue ? `Échéance ${formatDate(nextDue.dueDate)}` : 'Aucune échéance'}</span>} />
       </div>
 
       <Card className="card-pad mt-16">
-        <SectionHead title="Raccourcis" action={<span className="small muted">{SHORTCUTS.length} actions fréquentes</span>} />
+        <SectionHead title={t("Raccourcis")} action={<span className="small muted">{SHORTCUTS.length} actions fréquentes</span>} />
         <div className="dash-shortcuts">
           {SHORTCUTS.map((shortcut) => (
             <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
@@ -148,7 +151,7 @@ export function ParentDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>Mes enfants</h3>
+              <h3>{t("Mes enfants")}</h3>
               <p className="card-sub">Situation scolaire et financière</p>
             </div>
             <Link to="/app/mes-enfants" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir les fiches</Link>
@@ -158,7 +161,7 @@ export function ParentDashboard() {
             {!isLoading && !children.length && (
               <EmptyState
                 icon={Users}
-                title="Aucun enfant rattaché"
+                title={t("Aucun enfant rattaché")}
                 description="Contactez le secrétariat pour associer votre compte à la fiche de votre enfant."
               />
             )}
@@ -202,7 +205,7 @@ export function ParentDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>Dernières notes</h3>
+              <h3>{t("Dernières notes")}</h3>
               <p className="card-sub">{data?.term ?? 'Trimestre en cours'}</p>
             </div>
             <Link to="/app/resultats" className="small strong" style={{ color: 'var(--primary-700)' }}>Résultats</Link>
@@ -210,7 +213,7 @@ export function ParentDashboard() {
           <div className="card-body">
             {isLoading && <TableSkeleton rows={3} cols={3} />}
             {!isLoading && !(data?.recentGrades ?? []).length && (
-              <EmptyState icon={BookOpen} title="Aucune note publiée" description="Les évaluations saisies par les enseignants apparaîtront ici." />
+              <EmptyState icon={BookOpen} title={t("Aucune note publiée")} description="Les évaluations saisies par les enseignants apparaîtront ici." />
             )}
             {(data?.recentGrades ?? []).map((grade) => (
               <div className="list-row" key={grade.id}>
@@ -236,7 +239,7 @@ export function ParentDashboard() {
           <Card>
             <div className="card-head">
               <div>
-                <h3>Échéances à venir</h3>
+                <h3>{t("Échéances à venir")}</h3>
                 <p className="card-sub">Vos prochains règlements</p>
               </div>
               <Link to="/app/paiements" className="small strong" style={{ color: 'var(--primary-700)' }}>Paiements</Link>
@@ -244,7 +247,7 @@ export function ParentDashboard() {
             <div className="card-body" style={{ paddingTop: 10 }}>
               {isLoading && <TableSkeleton rows={3} cols={3} />}
               {!isLoading && !(data?.upcomingDues ?? []).length && (
-                <EmptyState icon={CalendarClock} title="Aucune échéance" description="Aucune échéance à venir n’est enregistrée." />
+                <EmptyState icon={CalendarClock} title={t("Aucune échéance")} description="Aucune échéance à venir n’est enregistrée." />
               )}
               {(data?.upcomingDues ?? []).slice(0, 4).map((due) => {
                 const days = daysUntil(due.dueDate);
@@ -271,7 +274,7 @@ export function ParentDashboard() {
           <Card>
             <div className="card-head">
               <div>
-                <h3>Annonces</h3>
+                <h3>{t("Annonces")}</h3>
                 <p className="card-sub">Messages de l’école</p>
               </div>
               <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir</Link>
@@ -293,7 +296,7 @@ export function ParentDashboard() {
                 </div>
               ))}
               {!isLoading && !(data?.announcements ?? []).length && (
-                <EmptyState icon={Megaphone} title="Aucune annonce" description="Les communications de l’école apparaîtront ici." />
+                <EmptyState icon={Megaphone} title={t("Aucune annonce")} description="Les communications de l’école apparaîtront ici." />
               )}
             </div>
           </Card>

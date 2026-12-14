@@ -1,3 +1,4 @@
+import { useLanguage, translate } from '../../lib/language';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
@@ -40,13 +41,15 @@ function greeting() {
 }
 
 export function TeacherDashboard() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const { user } = useAuth();
   const { data, isLoading, isFetching, refetch, isError } = useQuery({
     queryKey: ['dashboard', 'teacher'],
     queryFn: () => get<TeacherDashboardData>('/dashboard'),
   });
 
-  const today = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  const today = new Intl.DateTimeFormat(language === 'fr' ? 'fr-FR' : language === 'en' ? 'en' : language === 'sw' ? 'sw' : language === 'pt' ? 'pt' : 'ar', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
     .format(new Date());
   const kpis = data?.kpis;
   const rate = kpis?.attendanceRate ?? null;
@@ -54,13 +57,13 @@ export function TeacherDashboard() {
   return (
     <>
       <PageHeader
-        title="Tableau de bord"
+        title={t("Tableau de bord")}
         subtitle={`${today.charAt(0).toUpperCase()}${today.slice(1)} · ${data?.term ?? 'Trimestre en cours'}`}
         actions={(
           <div className="row gap-8 wrap">
-            <Link to="/app/presences"><Button variant="primary" icon={UserCheck}>Faire l’appel</Button></Link>
-            <Link to="/app/resultats"><Button variant="secondary" icon={Award}>Saisir une note</Button></Link>
-            <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>Actualiser</Button>
+            <Link to="/app/presences"><Button variant="primary" icon={UserCheck}>{t("Faire l’appel")}</Button></Link>
+            <Link to="/app/resultats"><Button variant="secondary" icon={Award}>{t("Saisir une note")}</Button></Link>
+            <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>{t("Actualiser")}</Button>
           </div>
         )}
       />
@@ -69,9 +72,9 @@ export function TeacherDashboard() {
         <Card className="card-pad">
           <EmptyState
             icon={AlertTriangle}
-            title="Les données n’ont pas pu être chargées"
-            description="Vérifiez votre connexion puis réessayez."
-            action={<Button variant="primary" onClick={() => refetch()}>Réessayer</Button>}
+            title={t("Les données n’ont pas pu être chargées")}
+            description={t("Vérifiez votre connexion puis réessayez.")}
+            action={<Button variant="primary" onClick={() => refetch()}>{t("Réessayer")}</Button>}
           />
         </Card>
       )}
@@ -94,7 +97,7 @@ export function TeacherDashboard() {
       )}
 
       <section className="hello-card">
-        <h2>{greeting()}, {user?.name.split(' ')[0]} 👋</h2>
+        <h2>{t(greeting())}, {user?.name.split(' ')[0]} 👋</h2>
         <p>
           {data?.teacher
             ? `${data.teacher.subject} · ${data.teacher.name} — vos classes, vos séances et les notes du trimestre en un coup d’œil.`
@@ -122,29 +125,29 @@ export function TeacherDashboard() {
 
       <div className="grid grid-4 mt-16">
         <StatCard
-          label="Élèves suivis" icon={Users} loading={isLoading}
+          label={t("Élèves suivis")} icon={Users} loading={isLoading}
           value={String(kpis?.students ?? 0)}
           foot={<span>{kpis?.classes ?? 0} classe(s)</span>}
         />
         <StatCard
-          label="Notes saisies" icon={Award} tone="violet" loading={isLoading}
+          label={t("Notes saisies")} icon={Award} tone="violet" loading={isLoading}
           value={String(kpis?.gradesEntered ?? 0)}
           foot={<span>{data?.term ?? 'Trimestre'}</span>}
         />
         <StatCard
-          label="Présence du jour" icon={UserCheck} tone="info" loading={isLoading}
+          label={t("Présence du jour")} icon={UserCheck} tone="info" loading={isLoading}
           value={rate === null ? '—' : `${rate}%`}
           foot={<span>{data?.today.attendance.total ?? 0} pointage(s) dans mes classes</span>}
         />
         <StatCard
-          label="Moyenne" icon={GraduationCap} tone="amber" loading={isLoading}
+          label={t("Moyenne")} icon={GraduationCap} tone="amber" loading={isLoading}
           value={`${formatAverage(kpis?.average ?? null)}/20`}
           foot={<Badge tone={appreciationOf(kpis?.average ?? null).tone}>{appreciationOf(kpis?.average ?? null).label}</Badge>}
         />
       </div>
 
       <Card className="card-pad mt-16">
-        <SectionHead title="Raccourcis" action={<span className="small muted">{SHORTCUTS.length} actions fréquentes</span>} />
+        <SectionHead title={t("Raccourcis")} action={<span className="small muted">{SHORTCUTS.length} actions fréquentes</span>} />
         <div className="dash-shortcuts">
           {SHORTCUTS.map((shortcut) => (
             <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
@@ -167,7 +170,7 @@ export function TeacherDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>Séances du jour</h3>
+              <h3>{t("Séances du jour")}</h3>
               <p className="card-sub">{data?.today.day ?? ''} · emploi du temps personnel</p>
             </div>
             <Link to="/app/emploi-du-temps" className="small strong" style={{ color: 'var(--primary-700)' }}>Planning</Link>
@@ -202,7 +205,7 @@ export function TeacherDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>Mes classes</h3>
+              <h3>{t("Mes classes")}</h3>
               <p className="card-sub">Effectif et moyenne du trimestre</p>
             </div>
             <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>Classes</Link>
@@ -239,7 +242,7 @@ export function TeacherDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>Absences et retards du jour</h3>
+              <h3>{t("Absences et retards du jour")}</h3>
               <p className="card-sub">À suivre avant la fin de la journée</p>
             </div>
             <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>Pointer</Link>
@@ -275,7 +278,7 @@ export function TeacherDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>Annonces de l’école</h3>
+              <h3>{t("Annonces de l’école")}</h3>
               <p className="card-sub">Communications qui vous concernent</p>
             </div>
             <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir</Link>
@@ -297,10 +300,10 @@ export function TeacherDashboard() {
               </div>
             ))}
             {!isLoading && !(data?.announcements ?? []).length && (
-              <EmptyState icon={Megaphone} title="Aucune annonce" description="Les communications de la direction apparaîtront ici." />
+              <EmptyState icon={Megaphone} title={t("Aucune annonce")} description="Les communications de la direction apparaîtront ici." />
             )}
             <div className="mt-16">
-              <Link to="/app/cours"><Button size="sm" variant="secondary" icon={ClipboardList}>Mes cours en ligne</Button></Link>
+              <Link to="/app/cours"><Button size="sm" variant="secondary" icon={ClipboardList}>{t("Mes cours en ligne")}</Button></Link>
             </div>
           </div>
         </Card>
@@ -310,7 +313,7 @@ export function TeacherDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>Mes cours en ligne</h3>
+              <h3>{t("Mes cours en ligne")}</h3>
               <p className="card-sub">Ressources et supports de cours</p>
             </div>
             <Link to="/app/cours" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir les cours</Link>
@@ -318,7 +321,7 @@ export function TeacherDashboard() {
           <div className="card-body">
             {isLoading && <TableSkeleton rows={3} cols={2} />}
             {!isLoading && !(data?.myCourses ?? []).length && (
-              <EmptyState icon={BookOpen} title="Aucun cours en ligne" description="Publiez des leçons et devoirs pour vos classes." />
+              <EmptyState icon={BookOpen} title={t("Aucun cours en ligne")} description="Publiez des leçons et devoirs pour vos classes." />
             )}
             {(data?.myCourses ?? []).map((course) => (
               <div className="list-row" key={course.id}>
@@ -340,7 +343,7 @@ export function TeacherDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>Dernières notes saisies</h3>
+              <h3>{t("Dernières notes saisies")}</h3>
               <p className="card-sub">{data?.term ?? 'Trimestre en cours'}</p>
             </div>
             <Link to="/app/resultats" className="small strong" style={{ color: 'var(--primary-700)' }}>Notes & bulletins</Link>

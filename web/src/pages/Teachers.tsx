@@ -1,3 +1,4 @@
+import { useLanguage, translate } from '../lib/language';
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -105,6 +106,8 @@ function payloadOf(form: FormState) {
 }
 
 export function Teachers() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -235,7 +238,7 @@ export function Teachers() {
   return (
     <>
       <PageHeader
-        title="Enseignants"
+        title={t("Enseignants")}
         subtitle="Fiche complète : identité, contrat, rémunération, photo et affectations."
         actions={isAdmin ? (
           <>
@@ -246,7 +249,7 @@ export function Teachers() {
       />
 
       <div className="grid grid-4">
-        <StatCard label="Enseignants" value={data?.stats.total ?? 0} icon={GraduationCap} loading={isLoading}
+        <StatCard label={t("Enseignants")} value={data?.stats.total ?? 0} icon={GraduationCap} loading={isLoading}
           foot={<span>{data?.stats.actifs ?? 0} en poste · {data?.stats.conge ?? 0} en congé</span>} />
         <StatCard label="Matières couvertes" value={data?.stats.matieres ?? 0} icon={BookOpen} tone="info"
           loading={isLoading} foot={<span>{data?.stats.contrats ?? 0} contrats renseignés</span>} />
@@ -287,7 +290,7 @@ export function Teachers() {
         {isLoading && <TableSkeleton rows={6} cols={5} />}
 
         {isError && (
-          <EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} />
+          <EmptyState icon={AlertTriangle} title={t("Chargement impossible")} action={<Button onClick={() => refetch()}>{t("Réessayer")}</Button>} />
         )}
 
         {!isLoading && !isError && visible.length === 0 && (
@@ -307,12 +310,12 @@ export function Teachers() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Enseignant</th>
+                    <th>{t("Enseignant")}</th>
                     <th>Matière</th>
                     <th className="hide-sm">Contact</th>
                     <th className="hide-sm">Contrat</th>
-                    <th>Statut</th>
-                    <th aria-label="Actions" />
+                    <th>{t("Statut")}</th>
+                    <th aria-label={t("Actions")} />
                   </tr>
                 </thead>
                 <tbody>
@@ -352,8 +355,8 @@ export function Teachers() {
                       <td>
                         <div className="actions">
                           <IconButton icon={Eye} label="Voir la fiche" onClick={() => setProfileOf(teacher.id)} />
-                          {isAdmin && <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(teacher)} />}
-                          {isAdmin && <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(teacher)} />}
+                          {isAdmin && <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(teacher)} />}
+                          {isAdmin && <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(teacher)} />}
                         </div>
                       </td>
                     </tr>
@@ -375,7 +378,7 @@ export function Teachers() {
         description="Identité complète, pièce d'identité, diplôme, contrat, rémunération, contact d'urgence et photo."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setFormOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>{t("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
               {editing ? 'Enregistrer' : 'Ajouter'}
             </Button>
@@ -414,35 +417,35 @@ export function Teachers() {
           </div>
 
           <div className="span-2"><div className="section-head"><h2>État civil</h2></div></div>
-          <Field label="Prénom" htmlFor="tFirstName">
+          <Field label={t("Prénom")} htmlFor="tFirstName">
             <Input id="tFirstName" value={form.firstName} onChange={(event) => setForm({ ...form, firstName: event.target.value })} />
           </Field>
-          <Field label="Nom" htmlFor="tLastName">
+          <Field label={t("Nom")} htmlFor="tLastName">
             <Input id="tLastName" value={form.lastName} onChange={(event) => setForm({ ...form, lastName: event.target.value })} />
           </Field>
-          <Field label="Sexe" htmlFor="tGender">
+          <Field label={t("Sexe")} htmlFor="tGender">
             <Select id="tGender" value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value })}>
               <option value="">Non précisé</option>
               <option value="M">Masculin</option>
               <option value="F">Féminin</option>
             </Select>
           </Field>
-          <Field label="Situation familiale" htmlFor="tMarital">
+          <Field label={t("Situation familiale")} htmlFor="tMarital">
             <Select id="tMarital" value={form.maritalStatus} onChange={(event) => setForm({ ...form, maritalStatus: event.target.value })}>
               <option value="">Non précisée</option>
               {MARITAL.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
             </Select>
           </Field>
-          <Field label="Date de naissance" htmlFor="tBirth">
+          <Field label={t("Date de naissance")} htmlFor="tBirth">
             <Input id="tBirth" type="date" value={form.birthDate} onChange={(event) => setForm({ ...form, birthDate: event.target.value })} />
           </Field>
-          <Field label="Lieu de naissance" htmlFor="tBirthPlace">
+          <Field label={t("Lieu de naissance")} htmlFor="tBirthPlace">
             <Input id="tBirthPlace" value={form.birthPlace} onChange={(event) => setForm({ ...form, birthPlace: event.target.value })} placeholder="Brazzaville" />
           </Field>
-          <Field label="Nationalité" htmlFor="tNationality">
+          <Field label={t("Nationalité")} htmlFor="tNationality">
             <Input id="tNationality" value={form.nationality} onChange={(event) => setForm({ ...form, nationality: event.target.value })} />
           </Field>
-          <Field label="Pièce d'identité" htmlFor="tIdType">
+          <Field label={t("Pièce d'identité")} htmlFor="tIdType">
             <Select id="tIdType" value={form.idType} onChange={(event) => setForm({ ...form, idType: event.target.value })}>
               <option value="">Aucune</option>
               <option value="CNI">Carte nationale d'identité</option>
@@ -451,45 +454,45 @@ export function Teachers() {
               <option value="autre">Autre</option>
             </Select>
           </Field>
-          <Field label="Numéro de la pièce" htmlFor="tIdNumber">
+          <Field label={t("Numéro de la pièce")} htmlFor="tIdNumber">
             <Input id="tIdNumber" value={form.idNumber} onChange={(event) => setForm({ ...form, idNumber: event.target.value })}
               placeholder="Visible uniquement par la direction" />
           </Field>
 
           <div className="span-2"><div className="section-head"><h2>Coordonnées</h2></div></div>
-          <Field label="Adresse e-mail" htmlFor="tEmail">
+          <Field label={t("Adresse e-mail")} htmlFor="tEmail">
             <Input id="tEmail" type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="prenom.nom@schoolnet.academy" />
           </Field>
-          <Field label="Téléphone" htmlFor="tPhone">
+          <Field label={t("Téléphone")} htmlFor="tPhone">
             <Input id="tPhone" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
-          <Field label="Adresse" htmlFor="tAddress">
+          <Field label={t("Adresse")} htmlFor="tAddress">
             <Input id="tAddress" value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="12 rue des Écoles" />
           </Field>
-          <Field label="Ville" htmlFor="tCity">
+          <Field label={t("Ville")} htmlFor="tCity">
             <Input id="tCity" value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Brazzaville" />
           </Field>
 
           <div className="span-2"><div className="section-head"><h2>Poste &amp; compétences</h2></div></div>
-          <Field label="Matière principale" htmlFor="tSubject">
+          <Field label={t("Matière principale")} htmlFor="tSubject">
             <Input id="tSubject" value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })} placeholder="Mathématiques" />
           </Field>
-          <Field label="Spécialité / mention" htmlFor="tSpecialty">
+          <Field label={t("Spécialité / mention")} htmlFor="tSpecialty">
             <Input id="tSpecialty" value={form.specialty} onChange={(event) => setForm({ ...form, specialty: event.target.value })} placeholder="Analyse, algèbre…" />
           </Field>
-          <Field label="Plus haut diplôme" htmlFor="tDiploma">
+          <Field label={t("Plus haut diplôme")} htmlFor="tDiploma">
             <Input id="tDiploma" value={form.diploma} onChange={(event) => setForm({ ...form, diploma: event.target.value })} placeholder="Licence en mathématiques" />
           </Field>
-          <Field label="Date d'embauche" htmlFor="tHired">
+          <Field label={t("Date d'embauche")} htmlFor="tHired">
             <Input id="tHired" type="date" value={form.hiredAt} onChange={(event) => setForm({ ...form, hiredAt: event.target.value })} />
           </Field>
-          <Field label="Type de contrat" htmlFor="tContract">
+          <Field label={t("Type de contrat")} htmlFor="tContract">
             <Select id="tContract" value={form.contractType} onChange={(event) => setForm({ ...form, contractType: event.target.value })}>
               <option value="">Non précisé</option>
               {CONTRACTS.map((contract) => <option key={contract.value} value={contract.value}>{contract.label}</option>)}
             </Select>
           </Field>
-          <Field label="Statut" htmlFor="tStatus">
+          <Field label={t("Statut")} htmlFor="tStatus">
             <Select id="tStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
               {Object.entries(TEACHER_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
             </Select>
@@ -502,10 +505,10 @@ export function Teachers() {
                 <Input id="tSalary" type="number" min={0} step={500} value={form.salary}
                   onChange={(event) => setForm({ ...form, salary: event.target.value })} placeholder="250000" />
               </Field>
-              <Field label="Banque" htmlFor="tBank">
+              <Field label={t("Banque")} htmlFor="tBank">
                 <Input id="tBank" value={form.bankName} onChange={(event) => setForm({ ...form, bankName: event.target.value })} placeholder="LCB, BGFI…" />
               </Field>
-              <Field label="Compte bancaire" htmlFor="tAccount" className="span-2">
+              <Field label={t("Compte bancaire")} htmlFor="tAccount" className="span-2">
                 <Input id="tAccount" value={form.bankAccount} onChange={(event) => setForm({ ...form, bankAccount: event.target.value })}
                   placeholder="Numéro de compte ou Mobile Money" />
               </Field>
@@ -519,11 +522,11 @@ export function Teachers() {
           <Field label="Personne à prévenir" htmlFor="tEmergencyName">
             <Input id="tEmergencyName" value={form.emergencyName} onChange={(event) => setForm({ ...form, emergencyName: event.target.value })} />
           </Field>
-          <Field label="Téléphone d'urgence" htmlFor="tEmergencyPhone">
+          <Field label={t("Téléphone d'urgence")} htmlFor="tEmergencyPhone">
             <Input id="tEmergencyPhone" value={form.emergencyPhone} onChange={(event) => setForm({ ...form, emergencyPhone: event.target.value })} />
           </Field>
 
-          <Field label="Notes internes" htmlFor="tNotes" className="span-2">
+          <Field label={t("Notes internes")} htmlFor="tNotes" className="span-2">
             <Textarea id="tNotes" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })}
               placeholder="Disponibilités, remarques, historique…" />
           </Field>
@@ -541,7 +544,7 @@ export function Teachers() {
           : undefined}
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setProfileOf(null)}>Fermer</Button>
+            <Button variant="ghost" onClick={() => setProfileOf(null)}>{t("Fermer")}</Button>
             {isAdmin && profile.data && (
               <Button variant="primary" icon={Pencil} onClick={() => { const teacher = profile.data!.teacher; setProfileOf(null); openEdit(teacher); }}>
                 Modifier la fiche

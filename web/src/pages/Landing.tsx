@@ -11,7 +11,10 @@ import { NewsletterForm } from '../components/newsletter-form';
 import { AiChat } from '../components/ai-chat';
 import { formatMoney } from '../lib/format';
 import { COUNTRIES } from '../lib/countries';
-import { mergeContent, useSiteContent } from '../lib/content';
+import { DEFAULT_CONTENT, mergeContent, useSiteContent } from '../lib/content';
+import { PUBLIC_COPY } from '../lib/public-languages';
+import { useLanguage } from '../lib/language';
+import { LanguageSelector } from '../components/language-selector';
 
 const NAV = [
   { label: 'Accueil', href: '#accueil' },
@@ -98,6 +101,9 @@ const MODULES = [
 
 export function Landing() {
   const [menuOpen, setMenuOpen] = useState(false);
+  const language = useLanguage();
+  const translation = language === 'fr' ? null : PUBLIC_COPY[language];
+  const direction = language === 'ar' ? 'rtl' : 'ltr';
   const site = useSiteContent();
   const content = mergeContent(site.data);
   const slides = content.illustrations;
@@ -124,31 +130,34 @@ export function Landing() {
         <Link to="/" className="row gap-10">
           <Logo />
         </Link>
-        <nav className="lp-links">
-          {NAV.map((item) => (
+        <nav className="lp-links" lang={language} dir={direction}>
+          {NAV.map((item, index) => (
             item.href.startsWith('/')
-              ? <Link key={item.label} to={item.href}>{item.label}</Link>
-              : <a key={item.label} href={item.href}>{item.label}</a>
+              ? <Link key={item.label} to={item.href}>{translation?.nav[index] ?? item.label}</Link>
+              : <a key={item.label} href={item.href}>{translation?.nav[index] ?? item.label}</a>
           ))}
         </nav>
-        <div className="actions">
-          <Link to="/connexion" className="btn btn-ghost">Se connecter</Link>
+        <LanguageSelector className="lp-language" />
+        <div className="actions" lang={language} dir={direction}>
+          <Link to="/connexion" className="btn btn-ghost">{translation?.signin ?? 'Se connecter'}</Link>
           <Link to="/inscription" className="btn btn-primary">
-            Essai gratuit <ArrowRight size={15} />
+            {translation?.trial ?? 'Essai gratuit'} <ArrowRight size={15} />
           </Link>
         </div>
-        <button className="lp-menu-toggle" type="button" aria-label={menuOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
+        <button className="lp-menu-toggle" type="button" aria-label={menuOpen ? (translation?.menuClose ?? 'Fermer le menu') : (translation?.menuOpen ?? 'Ouvrir le menu')}
           aria-expanded={menuOpen} aria-controls="lp-mobile-menu" onClick={() => setMenuOpen(!menuOpen)}>
           {menuOpen ? <X size={22} /> : <Menu size={22} />}
         </button>
-        {menuOpen && <nav id="lp-mobile-menu" className="lp-mobile-menu" aria-label="Navigation mobile" onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
-          {NAV.map((item) => item.href.startsWith('/')
-            ? <Link key={item.label} to={item.href} onClick={() => setMenuOpen(false)}>{item.label}</Link>
-            : <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)}>{item.label}</a>)}
-          <Link to="/connexion" onClick={() => setMenuOpen(false)}>Se connecter</Link>
-          <Link to="/inscription" className="lp-mobile-cta" onClick={() => setMenuOpen(false)}>Créer mon compte <ArrowRight size={16} /></Link>
+        {menuOpen && <nav id="lp-mobile-menu" className="lp-mobile-menu" lang={language} dir={direction} aria-label="Navigation mobile" onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
+          {NAV.map((item, index) => item.href.startsWith('/')
+            ? <Link key={item.label} to={item.href} onClick={() => setMenuOpen(false)}>{translation?.nav[index] ?? item.label}</Link>
+            : <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)}>{translation?.nav[index] ?? item.label}</a>)}
+          <Link to="/connexion" onClick={() => setMenuOpen(false)}>{translation?.signin ?? 'Se connecter'}</Link>
+          <Link to="/inscription" className="lp-mobile-cta" onClick={() => setMenuOpen(false)}>{translation?.primary ?? 'Créer mon compte'} <ArrowRight size={16} /></Link>
         </nav>}
       </header>
+
+      {translation && <div className="lp-language-notice" role="status" lang={language} dir={direction}>{translation.notice}</div>}
 
       {content.banner.enabled && content.banner.text && (
         <div className="lp-banner">
@@ -164,20 +173,20 @@ export function Landing() {
       <section className="lp-hero" id="accueil">
         <div className={`lp-hero-inner${currentSlide ? '' : ' lp-hero-inner-no-image'}`}>
           <div>
-            <span className="lp-eyebrow">
-              {content.hero.badge && <span className="pill">{content.hero.badge}</span>}
-              {content.hero.eyebrow || `Écoles & universités · ${COUNTRIES.length} pays`}
+            <span className="lp-eyebrow" lang={language} dir={direction}>
+              {content.hero.badge && <span className="pill">{translation && content.hero.badge === DEFAULT_CONTENT.hero.badge ? translation.badge : content.hero.badge}</span>}
+              {translation && (content.hero.eyebrow === DEFAULT_CONTENT.hero.eyebrow || content.hero.eyebrow === `Écoles & universités · ${COUNTRIES.length} pays`) ? translation.eyebrow : content.hero.eyebrow || `Écoles & universités · ${COUNTRIES.length} pays`}
             </span>
-            <h1>
-              {content.hero.titleLine1}<br />
-              <em>{content.hero.titleAccent}</em>
+            <h1 lang={translation && content.hero.titleLine1 === DEFAULT_CONTENT.hero.titleLine1 && content.hero.titleAccent === DEFAULT_CONTENT.hero.titleAccent ? language : 'fr'} dir={translation && content.hero.titleLine1 === DEFAULT_CONTENT.hero.titleLine1 && content.hero.titleAccent === DEFAULT_CONTENT.hero.titleAccent ? direction : 'ltr'}>
+              {translation && content.hero.titleLine1 === DEFAULT_CONTENT.hero.titleLine1 ? translation.title : content.hero.titleLine1}<br />
+              <em>{translation && content.hero.titleAccent === DEFAULT_CONTENT.hero.titleAccent ? translation.accent : content.hero.titleAccent}</em>
             </h1>
-            <p className="lead">{content.hero.lead}</p>
+            <p className="lead" lang={translation && content.hero.lead === DEFAULT_CONTENT.hero.lead ? language : 'fr'} dir={translation && content.hero.lead === DEFAULT_CONTENT.hero.lead ? direction : 'ltr'}>{translation && content.hero.lead === DEFAULT_CONTENT.hero.lead ? translation.lead : content.hero.lead}</p>
             <div className="cta">
               <Link to="/inscription" className="btn btn-primary btn-lg">
-                {content.hero.ctaPrimary} <ArrowRight size={17} />
+                <span lang={translation && content.hero.ctaPrimary === DEFAULT_CONTENT.hero.ctaPrimary ? language : 'fr'} dir={direction}>{translation && content.hero.ctaPrimary === DEFAULT_CONTENT.hero.ctaPrimary ? translation.primary : content.hero.ctaPrimary}</span> <ArrowRight size={17} />
               </Link>
-              <a href="#tarifs" className="btn btn-lg">{content.hero.ctaSecondary}</a>
+              <a href="#tarifs" className="btn btn-lg" lang={translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? language : 'fr'} dir={direction}>{translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? translation.secondary : content.hero.ctaSecondary}</a>
             </div>
             <a className="lp-guide-link" href="/documents/guide-school-net-academy.pdf" download><Download size={17} /> Télécharger le guide de la plateforme <span>PDF</span></a>
             <p className="lp-hero-link">

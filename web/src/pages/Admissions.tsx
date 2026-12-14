@@ -1,3 +1,4 @@
+import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
@@ -33,6 +34,8 @@ const emptyForm: FormState = {
 };
 
 export function Admissions() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const toast = useToast();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -301,7 +304,7 @@ export function Admissions() {
 
         {isLoading && <TableSkeleton rows={6} cols={6} />}
 
-        {isError && <EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} />}
+        {isError && <EmptyState icon={AlertTriangle} title={t("Chargement impossible")} action={<Button onClick={() => refetch()}>{t("Réessayer")}</Button>} />}
 
         {!isLoading && !isError && visible.length === 0 && (
           <EmptyState
@@ -319,10 +322,10 @@ export function Admissions() {
                 <thead>
                   <tr>
                     <th>Candidat</th>
-                    <th>Niveau</th>
+                    <th>{t("Niveau")}</th>
                     <th className="hide-sm">Tuteur</th>
                     <th className="hide-sm">Déposé</th>
-                    <th>Statut</th>
+                    <th>{t("Statut")}</th>
                     <th>Décision</th>
                   </tr>
                 </thead>
@@ -380,8 +383,8 @@ export function Admissions() {
                             <Badge tone="violet"><CheckCircle2 size={11} /> Converti</Badge>
                           )}
                           <IconButton icon={Eye} label="Voir le dossier" onClick={() => { setDecisionNote(admission.decisionNote ?? ''); setDetail(admission); }} />
-                          <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(admission)} />
-                          <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(admission)} />
+                          <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(admission)} />
+                          <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(admission)} />
                         </div>
                       </td>
                     </tr>
@@ -402,7 +405,7 @@ export function Admissions() {
         wide
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setFormOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>{t("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
               {editing ? 'Enregistrer' : 'Enregistrer la demande'}
             </Button>
@@ -423,10 +426,10 @@ export function Admissions() {
               {(meta.data?.levels ?? []).map((level) => <option key={level} value={level}>{level}</option>)}
             </Select>
           </Field>
-          <Field label="Date de naissance" htmlFor="aBirth">
+          <Field label={t("Date de naissance")} htmlFor="aBirth">
             <Input id="aBirth" type="date" value={form.birthDate} onChange={(event) => setForm({ ...form, birthDate: event.target.value })} />
           </Field>
-          <Field label="Sexe" htmlFor="aGender">
+          <Field label={t("Sexe")} htmlFor="aGender">
             <Select id="aGender" value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value as 'F' | 'M' })}>
               <option value="F">Fille</option>
               <option value="M">Garçon</option>
@@ -435,7 +438,7 @@ export function Admissions() {
           <Field label="Nom du parent / tuteur" htmlFor="aGuardian">
             <Input id="aGuardian" value={form.guardianName} onChange={(event) => setForm({ ...form, guardianName: event.target.value })} />
           </Field>
-          <Field label="Téléphone" htmlFor="aPhone">
+          <Field label={t("Téléphone")} htmlFor="aPhone">
             <Input id="aPhone" value={form.guardianPhone} onChange={(event) => setForm({ ...form, guardianPhone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
           <Field label="E-mail" htmlFor="aEmail">
@@ -469,7 +472,7 @@ export function Admissions() {
         description={toEnroll ? `${toEnroll.studentName} · niveau ${toEnroll.level}` : ''}
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setToEnroll(null)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setToEnroll(null)}>{t("Annuler")}</Button>
             <Button
               variant="primary"
               icon={UserPlus}
@@ -525,7 +528,7 @@ export function Admissions() {
                 </div>
                 <div className="small muted mt-4">{detail.reference} · déposé {relativeTime(detail.submittedAt)}</div>
               </div>
-              <button className="icon-btn" onClick={() => setDetail(null)} aria-label="Fermer"><span style={{ fontSize: 18 }}>×</span></button>
+              <button className="icon-btn" onClick={() => setDetail(null)} aria-label={t("Fermer")}><span style={{ fontSize: 18 }}>×</span></button>
             </div>
             <div className="drawer-body">
               <Card className="card-pad">

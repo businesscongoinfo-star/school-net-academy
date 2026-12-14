@@ -4247,3 +4247,18 @@ kbd {
 .legal-nav a { color: #19528b; }
 @media (prefers-reduced-motion: no-preference) { .legal-intro { animation: lp-welcome .55s ease both; } .lp-guide-link, .lp-social-links a { transition: color .2s ease, border-color .2s ease; } }
 @media (max-width: 560px) { .legal-header { padding: 15px 18px; } .legal-back { font-size: 12px; } .legal-main { padding: 38px 18px 60px; } .legal-content { padding: 22px; } }
+
+/* Sélecteur provisoire : seuls les textes explicitement traduits changent. */
+.lp-language { flex: none; margin-left: auto; }
+.lp-language select { min-height: 42px; max-width: 120px; padding: 7px 8px; border: 1px solid #dce8f3; border-radius: 10px; background: white; color: #082b62; font: inherit; font-size: 12px; font-weight: 700; }
+.lp-language select:focus-visible { outline: 3px solid #008d50; outline-offset: 2px; }
+.lp-language-notice { padding: 8px 18px; background: #edf7f4; color: #12543f; text-align: center; font-size: 12px; }
+.lp-nav .actions { margin-left: 0; }
+@media (max-width: 560px) { .lp-language select { max-width: 92px; font-size: 11px; } .lp-nav .actions { display: none; } }
+.language-selector select { min-height: 40px; padding: 7px 9px; border: 1px solid #dce8f3; border-radius: 9px; background: white; color: #082b62; font: inherit; font-size: 12px; font-weight: 700; }
+.language-selector select:focus-visible { outline: 3px solid #008d50; outline-offset: 2px; }
+.auth-language { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+.auth-language-notice, .app-language-notice { padding: 10px 16px; background: #edf7f4; color: #12543f; font-size: 12px; line-height: 1.5; }
+.auth-language-notice { border-radius: 8px; margin-bottom: 14px; }
+.sidebar-language { padding: 8px 14px; }
+.sidebar-language select { width: 100%; }

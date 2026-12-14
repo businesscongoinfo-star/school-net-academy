@@ -1,3 +1,4 @@
+import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -55,6 +56,8 @@ const emptyForm: FormState = {
 };
 
 export function Students() {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -299,14 +302,14 @@ export function Students() {
 
       {!isParent && <div className="grid grid-4">
         <StatCard label={isParent ? 'Enfants inscrits' : 'Élèves au total'} value={stats.total ?? 0} icon={Users} loading={isLoading} foot={<span>{stats.actifs ?? 0} actifs</span>} />
-        <StatCard label="Nouvelles inscriptions" value={stats.nouveaux ?? 0} icon={UserPlus} tone="violet" loading={isLoading} foot={<span>30 derniers jours</span>} />
-        <StatCard label="Solde à recouvrer" value={formatMoney(stats.soldeDu, true)} icon={Wallet} tone="amber" loading={isLoading} foot={<span>Frais annuels restants</span>} />
-        <StatCard label="Moyenne générale" value={`${formatAverage(classAverage)}/20`} icon={Award} tone="info" loading={isLoading} foot={<span>{data?.term ?? 'Période en cours'}</span>} />
+        <StatCard label={t("Nouvelles inscriptions")} value={stats.nouveaux ?? 0} icon={UserPlus} tone="violet" loading={isLoading} foot={<span>30 derniers jours</span>} />
+        <StatCard label={t("Solde à recouvrer")} value={formatMoney(stats.soldeDu, true)} icon={Wallet} tone="amber" loading={isLoading} foot={<span>Frais annuels restants</span>} />
+        <StatCard label={t("Moyenne générale")} value={`${formatAverage(classAverage)}/20`} icon={Award} tone="info" loading={isLoading} foot={<span>{data?.term ?? 'Période en cours'}</span>} />
       </div>}
 
       <Card className="mt-16">
         <div className="table-toolbar">
-          <SearchInput value={search} onChange={setSearch} placeholder="Nom, matricule ou tuteur…" />
+          <SearchInput value={search} onChange={setSearch} placeholder={t("Nom, matricule ou tuteur…")} />
           {!isParent && <div className="filter-bar" style={{ marginLeft: 'auto' }}>
             <Select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Filtrer par profil">
               <option value="">Élèves & étudiants</option>
@@ -333,9 +336,9 @@ export function Students() {
         {isError && (
           <EmptyState
             icon={AlertTriangle}
-            title="Chargement impossible"
+            title={t("Chargement impossible")}
             description="Une erreur est survenue lors de la récupération des élèves."
-            action={<Button variant="primary" onClick={() => refetch()}>Réessayer</Button>}
+            action={<Button variant="primary" onClick={() => refetch()}>{t("Réessayer")}</Button>}
           />
         )}
 
@@ -369,20 +372,20 @@ export function Students() {
                   <ScorePill value={student.average ?? null} />
                 </div>
                 <div className="row gap-8 wrap mt-16">
-                  <Button variant="primary" icon={Eye} onClick={() => setDetailId(student.id)}>Voir la fiche</Button>
+                  <Button variant="primary" icon={Eye} onClick={() => setDetailId(student.id)}>{t("Voir la fiche")}</Button>
                 </div>
               </Card>)}
             </div> : <div className="table-wrap">
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Élève</th>
-                    <th>Classe</th>
+                    <th>{t("Élève")}</th>
+                    <th>{t("Classe")}</th>
                     <th className="hide-sm">Tuteur</th>
                     <th>Moyenne</th>
                     <th className="hide-sm">Scolarité</th>
-                    <th>Statut</th>
-                    <th aria-label="Actions" />
+                    <th>{t("Statut")}</th>
+                    <th aria-label={t("Actions")} />
                   </tr>
                 </thead>
                 <tbody>
@@ -430,10 +433,10 @@ export function Students() {
                         </td>
                         <td>
                           <div className="actions" onClick={(event) => event.stopPropagation()}>
-                            <IconButton icon={Eye} label="Voir la fiche" onClick={() => setDetailId(student.id)} />
-                            <IconButton icon={CreditCard} label="Carte scolaire" onClick={() => openCard(student.id)} />
-                            {isAdmin && <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(student)} />}
-                            {isAdmin && <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(student)} />}
+                            <IconButton icon={Eye} label={t("Voir la fiche")} onClick={() => setDetailId(student.id)} />
+                            <IconButton icon={CreditCard} label={t("Carte scolaire")} onClick={() => openCard(student.id)} />
+                            {isAdmin && <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(student)} />}
+                            {isAdmin && <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(student)} />}
                           </div>
                         </td>
                       </tr>
@@ -455,7 +458,7 @@ export function Students() {
         wide
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setFormOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>{t("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
               {editing ? 'Enregistrer' : "Inscrire l'élève"}
             </Button>
@@ -513,22 +516,22 @@ export function Students() {
               {formError}
             </div>
           )}
-          <Field label="Prénom" htmlFor="firstName">
+          <Field label={t("Prénom")} htmlFor="firstName">
             <Input id="firstName" value={form.firstName} onChange={(event) => setForm({ ...form, firstName: event.target.value })} placeholder="Aya" />
           </Field>
-          <Field label="Nom" htmlFor="lastName">
+          <Field label={t("Nom")} htmlFor="lastName">
             <Input id="lastName" value={form.lastName} onChange={(event) => setForm({ ...form, lastName: event.target.value })} placeholder="Mbemba" />
           </Field>
-          <Field label="Sexe" htmlFor="gender">
+          <Field label={t("Sexe")} htmlFor="gender">
             <Select id="gender" value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value as 'F' | 'M' })}>
               <option value="F">Fille</option>
               <option value="M">Garçon</option>
             </Select>
           </Field>
-          <Field label="Date de naissance" htmlFor="birthDate">
+          <Field label={t("Date de naissance")} htmlFor="birthDate">
             <Input id="birthDate" type="date" value={form.birthDate} onChange={(event) => setForm({ ...form, birthDate: event.target.value })} />
           </Field>
-          <Field label="Profil" htmlFor="studentType" hint="École (classe) ou université (filière).">
+          <Field label={t("Profil")} htmlFor="studentType" hint="École (classe) ou université (filière).">
             <Select
               id="studentType"
               value={form.studentType}
@@ -539,7 +542,7 @@ export function Students() {
             </Select>
           </Field>
           {form.studentType === 'eleve' ? (
-            <Field label="Classe" htmlFor="classId" hint="La classe détermine les frais annuels.">
+            <Field label={t("Classe")} htmlFor="classId" hint="La classe détermine les frais annuels.">
               <Select id="classId" value={form.classId} onChange={(event) => setForm({ ...form, classId: event.target.value })}>
                 <option value="">Non affecté</option>
                 {(meta.data?.classes ?? []).map((cls) => (
@@ -549,7 +552,7 @@ export function Students() {
             </Field>
           ) : (
             <>
-              <Field label="Filière" htmlFor="programId" hint="Les frais suivent la filière.">
+              <Field label={t("Filière")} htmlFor="programId" hint="Les frais suivent la filière.">
                 <Select id="programId" value={form.programId} onChange={(event) => setForm({ ...form, programId: event.target.value })}>
                   <option value="">Non affecté</option>
                   {(meta.data?.programs ?? []).map((program) => (
@@ -557,7 +560,7 @@ export function Students() {
                   ))}
                 </Select>
               </Field>
-              <Field label="Niveau" htmlFor="academicLevel">
+              <Field label={t("Niveau")} htmlFor="academicLevel">
                 <Select id="academicLevel" value={form.academicLevel} onChange={(event) => setForm({ ...form, academicLevel: event.target.value })}>
                   <option value="">Non défini</option>
                   {(meta.data?.academicLevels ?? ['L1', 'L2', 'L3', 'M1', 'M2']).map((level) => (
@@ -567,20 +570,20 @@ export function Students() {
               </Field>
             </>
           )}
-          <Field label="Statut" htmlFor="status">
+          <Field label={t("Statut")} htmlFor="status">
             <Select id="status" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
               {Object.entries(STUDENT_STATUS).map(([key, value]) => (
                 <option key={key} value={key}>{value.label}</option>
               ))}
             </Select>
           </Field>
-          <Field label="Nom du tuteur" htmlFor="guardianName">
+          <Field label={t("Nom du tuteur")} htmlFor="guardianName">
             <Input id="guardianName" value={form.guardianName} onChange={(event) => setForm({ ...form, guardianName: event.target.value })} placeholder="Nadège Ondongo" />
           </Field>
-          <Field label="Téléphone du tuteur" htmlFor="guardianPhone">
+          <Field label={t("Téléphone du tuteur")} htmlFor="guardianPhone">
             <Input id="guardianPhone" value={form.guardianPhone} onChange={(event) => setForm({ ...form, guardianPhone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
-          <Field label="E-mail du tuteur" htmlFor="guardianEmail">
+          <Field label={t("E-mail du tuteur")} htmlFor="guardianEmail">
             <Input id="guardianEmail" type="email" value={form.guardianEmail} onChange={(event) => setForm({ ...form, guardianEmail: event.target.value })} placeholder="parent@exemple.cg" />
           </Field>
           <Field label="Adresse" htmlFor="address">
@@ -664,6 +667,8 @@ function StudentDrawer({
   onCard: (studentId: string) => void;
   onParentAccess: (access: ParentAccess) => void;
 }) {
+  const language = useLanguage();
+  const t = (value: string) => translate(language, value);
   const [tab, setTab] = useState<'apercu' | 'paiements' | 'resultats' | 'famille'>('apercu');
   const navigate = useNavigate();
   const { can, isTeacher, isParent } = usePermissions();
@@ -683,7 +688,7 @@ function StudentDrawer({
   return (
     <Drawer open={Boolean(studentId)} onClose={onClose} label="Fiche élève">
       {isError ? (
-        <div className="drawer-body"><EmptyState icon={AlertTriangle} title="Fiche indisponible" description="Impossible de charger cette fiche. Vérifiez votre connexion puis réessayez." action={<Button onClick={() => refetch()}>Réessayer</Button>} /></div>
+        <div className="drawer-body"><EmptyState icon={AlertTriangle} title="Fiche indisponible" description="Impossible de charger cette fiche. Vérifiez votre connexion puis réessayez." action={<Button onClick={() => refetch()}>{t("Réessayer")}</Button>} /></div>
       ) : isLoading || !student ? (
         <>
           <div className="drawer-head">
@@ -712,7 +717,7 @@ function StudentDrawer({
                 {student.matricule} · {student.className ?? 'Non affecté'} · {student.gender === 'F' ? 'Fille' : 'Garçon'}
               </div>
             </div>
-            <button className="icon-btn" onClick={onClose} aria-label="Fermer">
+            <button className="icon-btn" onClick={onClose} aria-label={t("Fermer")}>
               <span style={{ fontSize: 18 }}>×</span>
             </button>
           </div>
@@ -768,9 +773,9 @@ function StudentDrawer({
                         : <Restricted compact />}
                     />
                     {student.programName ? (
-                      <InfoRow icon={GraduationCap} label="Filière" value={`${student.programName}${student.academicLevel ? ` · ${student.academicLevel}` : ''}${student.facultyName ? ` · ${student.facultyName}` : ''}`} />
+                      <InfoRow icon={GraduationCap} label={t("Filière")} value={`${student.programName}${student.academicLevel ? ` · ${student.academicLevel}` : ''}${student.facultyName ? ` · ${student.facultyName}` : ''}`} />
                     ) : (
-                      <InfoRow icon={GraduationCap} label="Classe" value={`${student.className ?? 'Non affecté'}${student.mainTeacher ? ` · ${student.mainTeacher}` : ''}`} />
+                      <InfoRow icon={GraduationCap} label={t("Classe")} value={`${student.className ?? 'Non affecté'}${student.mainTeacher ? ` · ${student.mainTeacher}` : ''}`} />
                     )}
                     <InfoRow icon={Users} label="Tuteur" value={can('guardian') ? (student.guardianName ?? '—') : <Restricted compact />} />
                     <InfoRow icon={Phone} label="Téléphone" value={can('contact') ? (student.guardianPhone ?? '—') : <Restricted compact />} />
@@ -808,7 +813,7 @@ function StudentDrawer({
                       <Button icon={Pencil} onClick={() => onEdit(student)} className="grow">Modifier la fiche</Button>
                     )}
                     {canManage && (
-                      <Button variant="soft-danger" icon={Trash2} onClick={() => onDelete(student)}>Supprimer</Button>
+                      <Button variant="soft-danger" icon={Trash2} onClick={() => onDelete(student)}>{t("Supprimer")}</Button>
                     )}
                   </div>
                 </div>
