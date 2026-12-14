@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -180,6 +181,8 @@ const TAB_META: Record<TabId, {
 };
 
 export function Platform() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user, logout } = useAuth();
@@ -299,14 +302,14 @@ export function Platform() {
           aria-label="Rechercher un espace de la plateforme"
         />
         {query ? (
-          <button type="button" onClick={() => setQuery('')} aria-label="Effacer la recherche"><X size={13} /></button>
+          <button type="button" onClick={() => setQuery('')} aria-label={__snaT("Effacer la recherche")}><X size={13} /></button>
         ) : <kbd>/</kbd>}
       </label>
 
       <nav className="plat-nav" aria-label="Sections de la plateforme">
         {visibleGroups.map((group) => (
           <div className="plat-nav-group" key={group.id}>
-            <div className="plat-nav-label" title={group.hint}>{t(group.label)}</div>
+            <div className="plat-nav-label" title={t(group.hint)}>{t(group.label)}</div>
             {group.items.map((entry) => {
               const item = TAB_META[entry.id];
               const badge = badges[entry.id];
@@ -317,7 +320,7 @@ export function Platform() {
                   className={`plat-nav-btn${activeTab === entry.id ? ' active' : ''}`}
                   aria-current={activeTab === entry.id ? 'page' : undefined}
                   onClick={() => go(entry.id)}
-                  title={item.subtitle}
+                  title={t(item.subtitle)}
                 >
                   <entry.icon size={16} />
                   <span className="plat-nav-txt">{t(entry.label)}</span>
@@ -356,14 +359,14 @@ export function Platform() {
           <ExternalLink size={15} />
         </Link>
       )}
-      <Link className="plat-icon-btn" to="/plateforme/parametres" title="Mes paramètres" aria-label="Paramètres">
+      <Link className="plat-icon-btn" to="/plateforme/parametres" title="Mes paramètres" aria-label={__snaT("Paramètres")}>
         <Settings2 size={15} />
       </Link>
       <button
         type="button"
         className="plat-icon-btn"
-        title="Se déconnecter"
-        aria-label="Se déconnecter"
+        title={__snaT("Se déconnecter")}
+        aria-label={__snaT("Se déconnecter")}
         onClick={() => { void logout(); }}
       >
         <LogOut size={15} />
@@ -379,7 +382,7 @@ export function Platform() {
           <span className="plat-side-logo"><Logo compact /></span>
           <div>
             <strong>School Net Academy</strong>
-            <span>Super administration</span>
+            <span>{__snaT("Super administration")}</span>
           </div>
         </div>
         {nav}
@@ -393,10 +396,10 @@ export function Platform() {
             <div className="plat-side-head">
               <span className="plat-side-logo"><Crown size={18} /></span>
               <div className="grow">
-                <strong>Super administration</strong>
+                <strong>{__snaT("Super administration")}</strong>
                 <span>{t(PLATFORM_ROLE_LABEL[role])}</span>
               </div>
-              <button type="button" className="icon-btn" onClick={() => setMenuOpen(false)} aria-label="Fermer">
+              <button type="button" className="icon-btn" onClick={() => setMenuOpen(false)} aria-label={__snaT("Fermer")}>
                 <X size={16} />
               </button>
             </div>
@@ -414,14 +417,14 @@ export function Platform() {
           <div className="plat-topbar-title">
             <div className="plat-eyebrow">{t(groupLabel)}</div>
             <h1 lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{t(meta.title)}</h1>
-            <p>{meta.subtitle}</p>
+            <p>{t(meta.subtitle)}</p>
           </div>
           <div className="plat-topbar-actions">
             <LanguageSelector />
             <NotificationsBell />
             <div className="plat-today">
               <CalendarDays size={14} />
-              <span>{new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+              <span>{new Date().toLocaleDateString(language === 'fr' ? 'fr-FR' : language, { weekday: 'long', day: 'numeric', month: 'long' })}</span>
             </div>
             <Button variant="secondary" icon={RefreshCw} onClick={() => invalidate()} loading={overview.isFetching}>
               Actualiser
@@ -438,7 +441,7 @@ export function Platform() {
               <span className="plat-hero-dot" aria-hidden="true">•</span>
               <span>{allowed.length} espaces accessibles sur {TABS.length}</span>
             </div>
-            <p>{ROLE_MISSION[role]}</p>
+            <p>{t(ROLE_MISSION[role])}</p>
           </div>
           <Badge tone={probeTone as 'success' | 'warning' | 'danger'} dot>{probeLabel}</Badge>
         </div>
@@ -497,6 +500,8 @@ function OverviewTab({
   onNavigate: (tab: TabId) => void;
   openTickets?: number;
 }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
   const [target, setTarget] = useState<TenantSummary | null>(null);
 
@@ -523,15 +528,15 @@ function OverviewTab({
   return (
     <div className="stack gap-20">
       <div className="plat-section-head">
-        <h2>Indicateurs clés</h2>
-        <span>Tous établissements confondus</span>
+        <h2>{__snaT("Indicateurs clés")}</h2>
+        <span>{__snaT("Tous établissements confondus")}</span>
       </div>
 
       <div className="grid grid-4">
-        <StatCard label="Établissements" value={formatNumber(kpis.tenants)} icon={Building2} foot={`${kpis.actifs} actifs · ${kpis.essais} en essai`} />
-        <StatCard label="Revenu mensuel (MRR)" value={formatCurrency(kpis.mrr, 'XAF')} icon={TrendingUp} tone="primary" foot="Abonnements actifs" />
-        <StatCard label="Encaissé (30 j)" value={formatCurrency(kpis.revenue30d, 'XAF')} icon={Wallet} foot={`${formatCurrency(kpis.revenue, 'XAF')} au total`} />
-        <StatCard label="Abonnés newsletter" value={formatNumber(kpis.subscribers)} icon={Mail} foot={`${kpis.staff} agents plateforme`} />
+        <StatCard label={__snaT("Établissements")} value={formatNumber(kpis.tenants)} icon={Building2} foot={`${kpis.actifs} actifs · ${kpis.essais} en essai`} />
+        <StatCard label={__snaT("Revenu mensuel (MRR)")} value={formatCurrency(kpis.mrr, 'XAF')} icon={TrendingUp} tone="primary" foot="Abonnements actifs" />
+        <StatCard label={__snaT("Encaissé (30 j)")} value={formatCurrency(kpis.revenue30d, 'XAF')} icon={Wallet} foot={`${formatCurrency(kpis.revenue, 'XAF')} au total`} />
+        <StatCard label={__snaT("Abonnés newsletter")} value={formatNumber(kpis.subscribers)} icon={Mail} foot={`${kpis.staff} agents plateforme`} />
       </div>
 
       {(() => {
@@ -584,15 +589,15 @@ function OverviewTab({
       })()}
 
       <div className="plat-section-head">
-        <h2>Raccourcis</h2>
-        <span>Actions les plus fréquentes de votre périmètre</span>
+        <h2>{__snaT("Raccourcis")}</h2>
+        <span>{__snaT("Actions les plus fréquentes de votre périmètre")}</span>
       </div>
 
       <div className="plat-quick">
         {quickLinks.map((link) => (
           <button key={link.id} type="button" className="plat-quick-btn" onClick={() => onNavigate(link.id)}>
             <span className="plat-quick-icon"><link.icon size={15} /></span>
-            <span>{link.label}</span>
+            <span>{__snaT(link.label)}</span>
             <ArrowRight size={13} className="plat-quick-arrow" />
           </button>
         ))}
@@ -603,7 +608,7 @@ function OverviewTab({
           <div className="plat-mini">
             <span className="plat-mini-icon"><Gauge size={16} /></span>
             <div>
-              <div className="tiny muted">Taux de conversion essai → payant</div>
+              <div className="tiny muted">{__snaT("Taux de conversion essai → payant")}</div>
               <div className="plat-mini-value">{conversion}%</div>
             </div>
           </div>
@@ -614,7 +619,7 @@ function OverviewTab({
           <div className="plat-mini">
             <span className="plat-mini-icon"><CircleDollarSign size={16} /></span>
             <div>
-              <div className="tiny muted">Panier moyen par établissement</div>
+              <div className="tiny muted">{__snaT("Panier moyen par établissement")}</div>
               <div className="plat-mini-value">{formatCurrency(kpis.actifs ? Math.round(kpis.mrr / kpis.actifs) : 0, 'XAF')}</div>
             </div>
           </div>
@@ -624,7 +629,7 @@ function OverviewTab({
           <div className="plat-mini">
             <span className="plat-mini-icon"><CalendarClock size={16} /></span>
             <div>
-              <div className="tiny muted">Essais à convertir</div>
+              <div className="tiny muted">{__snaT("Essais à convertir")}</div>
               <div className="plat-mini-value">{kpis.essais}</div>
             </div>
           </div>
@@ -635,11 +640,11 @@ function OverviewTab({
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
         <Card>
           <div className="card-head">
-            <h3>Essais en cours</h3>
+            <h3>{__snaT("Essais en cours")}</h3>
             <Badge tone="warning">{data.trials.length}</Badge>
           </div>
           <div className="card-body stack gap-10">
-            {!data.trials.length && <EmptyState title="Aucun essai en cours" description="Tous les établissements ont une offre active." icon={CalendarClock} />}
+            {!data.trials.length && <EmptyState title={__snaT("Aucun essai en cours")} description={__snaT("Tous les établissements ont une offre active.")} icon={CalendarClock} />}
             {data.trials.map((tenant) => {
               const days = tenant.access?.daysLeft ?? 0;
               return (
@@ -671,11 +676,11 @@ function OverviewTab({
 
         <Card>
           <div className="card-head">
-            <h3>Derniers encaissements</h3>
+            <h3>{__snaT("Derniers encaissements")}</h3>
             <Badge tone="neutral">{data.invoices.length}</Badge>
           </div>
           <div className="card-body stack gap-10">
-            {!data.invoices.length && <EmptyState title="Pas encore d'encaissement" description="Les paiements d'abonnement apparaîtront ici." icon={CreditCard} />}
+            {!data.invoices.length && <EmptyState title={__snaT("Pas encore d'encaissement")} description={__snaT("Les paiements d'abonnement apparaîtront ici.")} icon={CreditCard} />}
             {data.invoices.map((invoice) => (
               <div key={invoice.id} className="trial-row">
                 <div className="grow">
@@ -694,7 +699,7 @@ function OverviewTab({
 
       <Card>
         <div className="card-head">
-          <h3>Équipe plateforme</h3>
+          <h3>{__snaT("Équipe plateforme")}</h3>
           <Badge tone="neutral">{data.staff.length} agents</Badge>
         </div>
         <div className="card-body staff-chips">
@@ -751,6 +756,8 @@ function TenantDrawer({
   onSubscribe: (tenant: PlatformTenant) => void;
   notify: (message: string, kind: 'success' | 'error') => void;
 }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const queryClient = useQueryClient();
   const [manualOpen, setManualOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -823,18 +830,18 @@ function TenantDrawer({
 
   return (
     <>
-      <Drawer open={Boolean(tenantId)} onClose={onClose} label="Fiche établissement">
+      <Drawer open={Boolean(tenantId)} onClose={onClose} label={__snaT("Fiche établissement")}>
         <div className="drawer-head">
           <div className="grow">
-            <div className="tiny muted">Établissement</div>
+            <div className="tiny muted">{__snaT("Établissement")}</div>
             <h2>{tenant?.name ?? 'Chargement…'}</h2>
             <div className="row gap-8 wrap mt-4">
-              {meta && <Badge tone={meta.tone} dot>{meta.label}</Badge>}
+              {meta && <Badge tone={meta.tone} dot>{__snaT(meta.label)}</Badge>}
               {tenant?.plan && <Badge tone="neutral">{tenant.plan}</Badge>}
               <span className="tiny muted">{tenant?.country} · {tenant?.currency}</span>
             </div>
           </div>
-          <IconButton icon={X} label="Fermer" onClick={onClose} />
+          <IconButton icon={X} label={__snaT("Fermer")} onClick={onClose} />
         </div>
 
         {detail.isLoading || !tenant ? (
@@ -842,9 +849,9 @@ function TenantDrawer({
         ) : (
           <div className="drawer-body stack gap-16">
             <div className="grid grid-3">
-              <div className="plat-fact"><span>Élèves</span><strong>{formatNumber(detail.data?.counts.students ?? 0)}</strong></div>
-              <div className="plat-fact"><span>Classes</span><strong>{formatNumber(detail.data?.counts.classes ?? 0)}</strong></div>
-              <div className="plat-fact"><span>Enseignants</span><strong>{formatNumber(detail.data?.counts.teachers ?? 0)}</strong></div>
+              <div className="plat-fact"><span>{__snaT("Élèves")}</span><strong>{formatNumber(detail.data?.counts.students ?? 0)}</strong></div>
+              <div className="plat-fact"><span>{__snaT("Classes")}</span><strong>{formatNumber(detail.data?.counts.classes ?? 0)}</strong></div>
+              <div className="plat-fact"><span>{__snaT("Enseignants")}</span><strong>{formatNumber(detail.data?.counts.teachers ?? 0)}</strong></div>
             </div>
 
             <div className="plat-kv">
@@ -858,11 +865,11 @@ function TenantDrawer({
                 </strong>
               </div>
               <div><span>Sièges</span><strong>{tenant.seats ?? '—'}</strong></div>
-              <div><span>Créé le</span><strong>{formatDate(tenant.createdAt)}</strong></div>
+              <div><span>{__snaT("Créé le")}</span><strong>{formatDate(tenant.createdAt)}</strong></div>
             </div>
 
             <div>
-              <div className="plat-drawer-title">Actions</div>
+              <div className="plat-drawer-title">{__snaT("Actions")}</div>
               <div className="plat-actions-grid">
                 <Button
                   variant="secondary"
@@ -923,12 +930,12 @@ function TenantDrawer({
             )}
 
             <div>
-              <div className="plat-drawer-title">Responsable</div>
+              <div className="plat-drawer-title">{__snaT("Responsable")}</div>
               {detail.data?.owner ? (
                 <div className="plat-kv">
-                  <div><span>Nom</span><strong>{detail.data.owner.name}</strong></div>
+                  <div><span>{__snaT("Nom")}</span><strong>{detail.data.owner.name}</strong></div>
                   <div><span>E-mail</span><strong>{detail.data.owner.email}</strong></div>
-                  <div><span>Téléphone</span><strong>{detail.data.owner.phone ?? tenant.phone ?? '—'}</strong></div>
+                  <div><span>{__snaT("Téléphone")}</span><strong>{detail.data.owner.phone ?? tenant.phone ?? '—'}</strong></div>
                   <div><span>Dernière connexion</span><strong>{detail.data.owner.lastLoginAt ? relativeTime(detail.data.owner.lastLoginAt) : 'jamais'}</strong></div>
                 </div>
               ) : <p className="small muted">Aucun compte de direction rattaché.</p>}
@@ -958,14 +965,14 @@ function TenantDrawer({
               ) : (
                 <div className="table-wrap">
                   <table className="table">
-                    <thead><tr><th>Référence</th><th>Offre</th><th>Montant</th><th>Moyen</th><th>Période</th></tr></thead>
+                    <thead><tr><th>{__snaT("Référence")}</th><th>{__snaT("Offre")}</th><th>{__snaT("Montant")}</th><th>{__snaT("Moyen")}</th><th>{__snaT("Période")}</th></tr></thead>
                     <tbody>
                       {detail.data.subscriptions.map((subscription) => (
                         <tr key={subscription.id}>
                           <td className="small strong nowrap">{subscription.reference}</td>
                           <td className="small">{subscription.plan}</td>
                           <td className="small nowrap">{formatCurrency(subscription.amount, subscription.currency)}</td>
-                          <td className="small">{PAY_METHOD_LABEL[subscription.method] ?? subscription.method}</td>
+                          <td className="small">{__snaT(PAY_METHOD_LABEL[subscription.method] ?? subscription.method)}</td>
                           <td className="small nowrap">{formatDate(subscription.periodStart)} → {formatDate(subscription.periodEnd)}</td>
                         </tr>
                       ))}
@@ -1006,7 +1013,7 @@ function TenantDrawer({
         description={tenant ? `${tenant.name} · devise ${tenant.currency}` : undefined}
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setManualOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setManualOpen(false)}>{__snaT("Annuler")}</Button>
             <Button variant="primary" icon={CalendarPlus} loading={activate.isPending} onClick={() => activate.mutate()}>
               Activer pour {manual.months} mois
             </Button>
@@ -1015,7 +1022,7 @@ function TenantDrawer({
       >
         <div className="stack gap-14">
           <div className="grid grid-2">
-            <Field label="Offre">
+            <Field label={__snaT("Offre")}>
               <Select value={manual.plan} onChange={(event) => setManual({ ...manual, plan: event.target.value })}>
                 <option value="essentiel">Essentiel</option>
                 <option value="pro">Pro</option>
@@ -1027,7 +1034,7 @@ function TenantDrawer({
                 {['1', '2', '3', '6', '12'].map((month) => <option key={month} value={month}>{month} mois</option>)}
               </Select>
             </Field>
-            <Field label="Moyen" hint="« Offert » enregistre un montant nul (geste commercial).">
+            <Field label={__snaT("Moyen")} hint="« Offert » enregistre un montant nul (geste commercial).">
               <Select value={manual.method} onChange={(event) => setManual({ ...manual, method: event.target.value })}>
                 <option value="especes">Espèces</option>
                 <option value="virement">Virement</option>
@@ -1065,7 +1072,7 @@ function TenantDrawer({
         title="Informations de l’établissement"
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setEditOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setEditOpen(false)}>{__snaT("Annuler")}</Button>
             <Button
               variant="primary"
               icon={Save}
@@ -1086,17 +1093,17 @@ function TenantDrawer({
         )}
       >
         <div className="stack gap-12">
-          <Field label="Nom de l’établissement">
+          <Field label={__snaT("Nom de l’établissement")}>
             <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
           </Field>
           <div className="grid grid-2">
             <Field label="E-mail de contact">
               <Input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} />
             </Field>
-            <Field label="Téléphone">
+            <Field label={__snaT("Téléphone")}>
               <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
             </Field>
-            <Field label="Ville" hint="Affichée dans l’annuaire public.">
+            <Field label={__snaT("Ville")} hint="Affichée dans l’annuaire public.">
               <Input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Ex. Brazzaville" />
             </Field>
           </div>
@@ -1128,6 +1135,8 @@ function TenantDrawer({
 /* ------------------------------ Établissements ---------------------------- */
 
 function RoleWorkspace({ role, onNavigate }: { role: string; onNavigate: (tab: TabId) => void }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const workspace = useQuery({ queryKey: ['platform', 'workspace', role], queryFn: () => get<{ metrics: Record<string, number> }>('/platform/workspace') });
   const config: Record<string, { intro: string; metrics: [string, string][]; actions: [TabId, string][] }> = {
     support: { intro: 'Traitez les demandes, accompagnez les établissements et rétablissez leurs accès.', metrics: [['ouverts', 'Tickets ouverts'], ['enCours', 'Tickets en cours'], ['urgents', 'Tickets prioritaires'], ['acces', 'Demandes d’accès ouvertes']], actions: [['support', 'Traiter les tickets'], ['staff', 'Demandes d’accès'], ['tenants', 'Accompagner une école'], ['health', 'Vérifier les services']] },
@@ -1138,14 +1147,16 @@ function RoleWorkspace({ role, onNavigate }: { role: string; onNavigate: (tab: T
   const item = config[role];
   if (!item) return null;
   return <div className="stack gap-16">
-    <div className="callout"><div><strong>Votre espace de travail</strong><p className="small">{item.intro}</p></div></div>
-    {workspace.isError ? <div className="callout warning">Impossible de charger les indicateurs. Actualisez la page.</div> :
-      <div className="grid grid-4">{item.metrics.map(([key, label]) => <StatCard key={key} label={label} value={workspace.isLoading ? '…' : formatNumber(workspace.data?.metrics[key] ?? 0)} icon={Activity} />)}</div>}
-    <Card><div className="card-head"><h3>Actions de votre métier</h3></div><div className="card-body"><div className="plat-actions-grid">{item.actions.map(([tab, label]) => <Button key={label} variant="secondary" onClick={() => onNavigate(tab)}>{label}</Button>)}</div></div></Card>
+    <div className="callout"><div><strong>{__snaT("Votre espace de travail")}</strong><p className="small">{__snaT(item.intro)}</p></div></div>
+    {workspace.isError ? <div className="callout warning">{__snaT("Impossible de charger les indicateurs. Actualisez la page.")}</div> :
+      <div className="grid grid-4">{item.metrics.map(([key, label]) => <StatCard key={key} label={__snaT(label)} value={workspace.isLoading ? '…' : formatNumber(workspace.data?.metrics[key] ?? 0)} icon={Activity} />)}</div>}
+    <Card><div className="card-head"><h3>{__snaT("Actions de votre métier")}</h3></div><div className="card-body"><div className="plat-actions-grid">{item.actions.map(([tab, label]) => <Button key={label} variant="secondary" onClick={() => onNavigate(tab)}>{__snaT(label)}</Button>)}</div></div></Card>
   </div>;
 }
 
 function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: boolean; onChanged: () => void }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
@@ -1239,7 +1250,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
               className={`chip-filter${status === filter.id ? ' active' : ''}`}
               onClick={() => setStatus(filter.id)}
             >
-              {filter.label}
+              {__snaT(filter.label)}
             </button>
           ))}
         </div>
@@ -1255,13 +1266,13 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
             <table className="table">
               <thead>
                 <tr>
-                  <th>Établissement</th>
-                  <th>Pays</th>
-                  <th>Statut</th>
-                  <th>Offre</th>
+                  <th>{__snaT("Établissement")}</th>
+                  <th>{__snaT("Pays")}</th>
+                  <th>{__snaT("Statut")}</th>
+                  <th>{__snaT("Offre")}</th>
                   <th>Utilisateurs</th>
-                  <th>Créé le</th>
-                  <th className="right">Actions</th>
+                  <th>{__snaT("Créé le")}</th>
+                  <th className="right">{__snaT("Actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1280,7 +1291,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                         <div className="tiny muted">{tenant.currency}</div>
                       </td>
                       <td>
-                        <Badge tone={meta.tone} dot>{meta.label}</Badge>
+                        <Badge tone={meta.tone} dot>{__snaT(meta.label)}</Badge>
                         {tenant.access?.status === 'essai' && (
                           <div className="tiny muted">{tenant.access.daysLeft} j restants</div>
                         )}
@@ -1348,6 +1359,8 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
 function CreateTenantModal({
   open, onClose, onDone, notify,
 }: { open: boolean; onClose: () => void; onDone: () => void; notify: (message: string, kind?: 'success' | 'error') => void }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [form, setForm] = useState({
     name: '', kind: 'ecole' as 'ecole' | 'universite' | 'mixte', country: 'Congo-Brazzaville',
     countryCode: 'CG', currency: 'XAF', ownerName: '', email: '', phone: '', plan: 'pro',
@@ -1424,23 +1437,23 @@ Mot de passe : ${result.temporaryPassword}`);
           </Card>
           <p className="tiny muted">Le responsable peut modifier ce mot de passe dès sa première connexion (Paramètres → Sécurité).</p>
           <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
-            <Button variant="secondary" onClick={close}>Fermer</Button>
+            <Button variant="secondary" onClick={close}>{__snaT("Fermer")}</Button>
           </div>
         </div>
       ) : (
         <form className="stack gap-14" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
-          <Field label="Nom de l'établissement">
+          <Field label={__snaT("Nom de l'établissement")}>
             <Input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Complexe scolaire Les Étoiles" />
           </Field>
           <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-            <Field label="Type">
+            <Field label={__snaT("Type")}>
               <Select value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value as typeof form.kind })}>
                 <option value="ecole">École</option>
                 <option value="universite">Université</option>
                 <option value="mixte">École + université</option>
               </Select>
             </Field>
-            <Field label="Pays">
+            <Field label={__snaT("Pays")}>
               <Select
                 value={form.countryCode}
                 onChange={(event) => {
@@ -1460,18 +1473,18 @@ Mot de passe : ${result.temporaryPassword}`);
             </Field>
           </div>
           <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-            <Field label="Responsable">
+            <Field label={__snaT("Responsable")}>
               <Input required value={form.ownerName} onChange={(event) => setForm({ ...form, ownerName: event.target.value })} placeholder="Nom & prénom" />
             </Field>
-            <Field label="Adresse e-mail">
+            <Field label={__snaT("Adresse e-mail")}>
               <Input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="direction@ecole.cg" />
             </Field>
           </div>
           <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-            <Field label="Téléphone" hint="Facultatif">
+            <Field label={__snaT("Téléphone")} hint="Facultatif">
               <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 06 000 00 00" />
             </Field>
-            <Field label="Offre" hint={`Devise : ${currentCountry?.currency ?? form.currency}`}>
+            <Field label={__snaT("Offre")} hint={`Devise : ${currentCountry?.currency ?? form.currency}`}>
               <Select value={form.plan} onChange={(event) => setForm({ ...form, plan: event.target.value })}>
                 <option value="essentiel">Essentiel</option>
                 <option value="pro">Pro</option>
@@ -1481,7 +1494,7 @@ Mot de passe : ${result.temporaryPassword}`);
           </div>
           <p className="tiny muted">Un mot de passe provisoire est généré automatiquement et envoyé au responsable.</p>
           <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
-            <Button type="button" variant="secondary" onClick={close}>Annuler</Button>
+            <Button type="button" variant="secondary" onClick={close}>{__snaT("Annuler")}</Button>
             <Button type="submit" variant="primary" icon={Plus} loading={create.isPending}>Créer l'espace</Button>
           </div>
         </form>
@@ -1491,6 +1504,8 @@ Mot de passe : ${result.temporaryPassword}`);
 }
 
 function ConvertModal({ tenant, onClose, onDone }: { tenant: TenantSummary | null; onClose: () => void; onDone: () => void }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
   const [plan, setPlan] = useState('pro');
   const [method, setMethod] = useState('mobile_money');
@@ -1510,7 +1525,7 @@ function ConvertModal({ tenant, onClose, onDone }: { tenant: TenantSummary | nul
       description={tenant ? `${tenant.name} · devise ${tenant.currency}` : undefined}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>Annuler</Button>
+          <Button variant="ghost" onClick={onClose}>{__snaT("Annuler")}</Button>
           <Button variant="primary" icon={ShieldCheck} loading={activate.isPending} onClick={() => activate.mutate()}>
             Activer l'offre
           </Button>
@@ -1518,16 +1533,16 @@ function ConvertModal({ tenant, onClose, onDone }: { tenant: TenantSummary | nul
       }
     >
       <div className="stack gap-14">
-        <Field label="Offre">
+        <Field label={__snaT("Offre")}>
           <Select value={plan} onChange={(event) => setPlan(event.target.value)}>
             <option value="essentiel">Essentiel — 15 000 FCFA / mois</option>
             <option value="pro">Pro — 45 000 FCFA / mois</option>
             <option value="universite">Université — 120 000 FCFA / an</option>
           </Select>
         </Field>
-        <Field label="Moyen de paiement">
+        <Field label={__snaT("Moyen de paiement")}>
           <Select value={method} onChange={(event) => setMethod(event.target.value)}>
-            {METHODS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            {METHODS.map((item) => <option key={item.id} value={item.id}>{__snaT(item.label)}</option>)}
           </Select>
         </Field>
         {method === 'mobile_money' && (
@@ -1546,6 +1561,8 @@ function ConvertModal({ tenant, onClose, onDone }: { tenant: TenantSummary | nul
 /* --------------------------------- Équipe -------------------------------- */
 
 function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () => void }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', platformRole: 'support' as PlatformRole, phone: '' });
@@ -1609,12 +1626,12 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
             <Card key={role} className="card-pad role-card">
               <div className="row gap-8">
                 <span className="role-banner-icon"><Icon size={15} /></span>
-                <strong className="grow">{PLATFORM_ROLE_LABEL[role]}</strong>
+                <strong className="grow">{__snaT(PLATFORM_ROLE_LABEL[role])}</strong>
                 <Badge tone="neutral">{count}</Badge>
               </div>
-              <p className="small muted" style={{ marginTop: 8 }}>{ROLE_MISSION[role]}</p>
+              <p className="small muted" style={{ marginTop: 8 }}>{__snaT(ROLE_MISSION[role])}</p>
               <div className="row gap-6 wrap" style={{ marginTop: 10 }}>
-                {ROLE_CAPS[role].map((id) => <span key={id} className="pill-soft">{TABS.find((t) => t.id === id)?.label}</span>)}
+                {ROLE_CAPS[role].map((id) => <span key={id} className="pill-soft">{__snaT(TABS.find((t) => t.id === id)?.label ?? id)}</span>)}
               </div>
             </Card>
           );
@@ -1641,11 +1658,11 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
               <thead>
                 <tr>
                   <th>Agent</th>
-                  <th>Rôle</th>
-                  <th>Statut</th>
+                  <th>{__snaT("Rôle")}</th>
+                  <th>{__snaT("Statut")}</th>
                   <th>Dernière connexion</th>
-                  <th>Créé le</th>
-                  <th className="right">Actions</th>
+                  <th>{__snaT("Créé le")}</th>
+                  <th className="right">{__snaT("Actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1663,7 +1680,7 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
                         style={{ maxWidth: 170 }}
                       >
                         {(Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).map((role) => (
-                          <option key={role} value={role}>{PLATFORM_ROLE_LABEL[role]}</option>
+                          <option key={role} value={role}>{__snaT(PLATFORM_ROLE_LABEL[role])}</option>
                         ))}
                       </Select>
                     </td>
@@ -1714,7 +1731,7 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
         description="Chaque agent dispose de son propre espace et de ses accès selon son rôle."
         footer={
           <>
-            <Button variant="ghost" onClick={() => setOpen(false)}>Fermer</Button>
+            <Button variant="ghost" onClick={() => setOpen(false)}>{__snaT("Fermer")}</Button>
             <Button variant="primary" icon={Plus} loading={create.isPending} onClick={() => create.mutate()} disabled={!form.name || !form.email}>
               Créer le compte
             </Button>
@@ -1723,24 +1740,24 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
       >
         <div className="stack gap-14">
           <div className="form-grid">
-            <Field label="Nom complet">
+            <Field label={__snaT("Nom complet")}>
               <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Ex. Léa Mouyabi" />
             </Field>
-            <Field label="Adresse e-mail">
+            <Field label={__snaT("Adresse e-mail")}>
               <Input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="prenom.nom@schoolnet.academy" />
             </Field>
-            <Field label="Rôle">
+            <Field label={__snaT("Rôle")}>
               <Select value={form.platformRole} onChange={(event) => setForm({ ...form, platformRole: event.target.value as PlatformRole })}>
                 {(Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).filter((role) => role !== 'owner').map((role) => (
-                  <option key={role} value={role}>{PLATFORM_ROLE_LABEL[role]}</option>
+                  <option key={role} value={role}>{__snaT(PLATFORM_ROLE_LABEL[role])}</option>
                 ))}
               </Select>
             </Field>
-            <Field label="Téléphone">
+            <Field label={__snaT("Téléphone")}>
               <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 06 000 00 00" />
             </Field>
           </div>
-          <p className="tiny muted">{ROLE_MISSION[form.platformRole]}</p>
+          <p className="tiny muted">{__snaT(ROLE_MISSION[form.platformRole])}</p>
           {tempPassword && (
             <div className="callout success">
               <ShieldCheck size={16} />
@@ -1759,6 +1776,8 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
 /* ------------------------------- Abonnements ------------------------------ */
 
 function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; canArchive: boolean }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'subscriptions'],
@@ -1790,11 +1809,11 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
             <table className="table">
               <thead>
                 <tr>
-                  <th>Référence</th>
-                  <th>Établissement</th>
-                  <th>Offre</th>
-                  <th>Montant</th>
-                  <th>Période</th>
+                  <th>{__snaT("Référence")}</th>
+                  <th>{__snaT("Établissement")}</th>
+                  <th>{__snaT("Offre")}</th>
+                  <th>{__snaT("Montant")}</th>
+                  <th>{__snaT("Période")}</th>
                   <th className="right">Détail</th>
                 </tr>
               </thead>
@@ -1837,12 +1856,12 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
             <p className="small muted">Brazzaville, République du Congo · service@schoolnet.academy</p>
             <div className="sep" />
             <div className="receipt-line"><span>Client</span><strong>{invoice.tenantName}</strong></div>
-            <div className="receipt-line"><span>Offre</span><strong>{invoice.plan}</strong></div>
-            <div className="receipt-line"><span>Moyen</span><strong>{METHODS.find((m) => m.id === invoice.method)?.label ?? invoice.method}</strong></div>
-            <div className="receipt-line"><span>Période</span><strong>{formatDate(invoice.periodStart)} → {formatDate(invoice.periodEnd)}</strong></div>
-            <div className="receipt-line"><span>Statut</span><Badge tone="success">{invoice.status}</Badge></div>
+            <div className="receipt-line"><span>{__snaT("Offre")}</span><strong>{invoice.plan}</strong></div>
+            <div className="receipt-line"><span>{__snaT("Moyen")}</span><strong>{METHODS.find((m) => m.id === invoice.method)?.label ?? invoice.method}</strong></div>
+            <div className="receipt-line"><span>{__snaT("Période")}</span><strong>{formatDate(invoice.periodStart)} → {formatDate(invoice.periodEnd)}</strong></div>
+            <div className="receipt-line"><span>{__snaT("Statut")}</span><Badge tone="success">{invoice.status}</Badge></div>
             <div className="sep" />
-            <div className="receipt-line total"><span>Total</span><strong>{formatCurrency(invoice.amount, invoice.currency)}</strong></div>
+            <div className="receipt-line total"><span>{__snaT("Total")}</span><strong>{formatCurrency(invoice.amount, invoice.currency)}</strong></div>
           </div>
         )}
       </Modal>
@@ -1853,6 +1872,8 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
 /* ------------------------------- Newsletter ------------------------------- */
 
 function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 'success') => void }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const queryClient = useQueryClient();
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
@@ -1947,10 +1968,10 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
   return (
     <div className="stack gap-16">
       <div className="grid grid-4">
-        <StatCard label="Abonnés actifs" value={formatNumber(stats.actifs)} icon={Mail} tone="primary" />
+        <StatCard label={__snaT("Abonnés actifs")} value={formatNumber(stats.actifs)} icon={Mail} tone="primary" />
         <StatCard label="Désinscrits" value={formatNumber(stats.desinscrits)} icon={XCircle} />
-        <StatCard label="Campagnes envoyées" value={formatNumber(campaigns.filter((c) => c.status === 'envoyee').length)} icon={Send} />
-        <StatCard label="Brouillons" value={formatNumber(campaigns.filter((c) => c.status !== 'envoyee').length)} icon={Pencil} />
+        <StatCard label={__snaT("Campagnes envoyées")} value={formatNumber(campaigns.filter((c) => c.status === 'envoyee').length)} icon={Send} />
+        <StatCard label={__snaT("Brouillons")} value={formatNumber(campaigns.filter((c) => c.status !== 'envoyee').length)} icon={Pencil} />
       </div>
 
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
@@ -1958,7 +1979,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
           <h3 className="card-title">{copiedFrom ? "Modifier une copie" : "Nouvelle campagne"}</h3>
           <p className="card-sub">{copiedFrom ? `Copie de « ${copiedFrom} ». L’original reste inchangé ; enregistrez ou envoyez cette nouvelle campagne.` : "Rédigez votre message, choisissez l’audience et envoyez."}</p>
           <div className="stack gap-14" style={{ marginTop: 12 }}>
-            <Field label="Objet">
+            <Field label={__snaT("Objet")}>
               <Input value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="Ex. Rentrée : découvrez les cartes scolaires NFC" />
             </Field>
             <Field label="Message" hint="Le prénom de l'établissement peut être inséré avec {{ecole}}.">
@@ -1970,9 +1991,9 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
             {uploading && <p className="small muted" role="status">Préparation de la photo…</p>}
             {imageUrl && <div className="stack gap-8"><img src={imageUrl} alt="Aperçu de la photo de la newsletter" style={{ width: '100%', maxWidth: 320, borderRadius: 10 }} /><div><Button size="sm" variant="secondary" icon={Trash2} onClick={() => setImageUrl('')} disabled={uploading}>Retirer la photo</Button></div></div>}
             <p className="small muted">Utilisez une photo autorisée. Certains lecteurs de courriel peuvent bloquer les images jusqu’à leur autorisation.</p>
-            <Field label="Audience">
+            <Field label={__snaT("Audience")}>
               <Select value={audience} onChange={(event) => setAudience(event.target.value)}>
-                {AUDIENCES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                {AUDIENCES.map((item) => <option key={item.id} value={item.id}>{__snaT(item.label)}</option>)}
               </Select>
             </Field>
             <div className="row gap-8 newsletter-actions">
@@ -2053,7 +2074,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
           <div className="table-wrap" style={{ maxHeight: 420, overflowY: 'auto' }}>
             <table className="table">
               <thead>
-                <tr><th>E-mail</th><th>Nom</th><th>Pays</th><th>Source</th><th>Statut</th><th>Inscrit le</th></tr>
+                <tr><th>E-mail</th><th>{__snaT("Nom")}</th><th>{__snaT("Pays")}</th><th>Source</th><th>{__snaT("Statut")}</th><th>Inscrit le</th></tr>
               </thead>
               <tbody>
                 {subscribers.map((subscriber) => (
@@ -2080,6 +2101,8 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
 /* ---------------------------------- SMS ---------------------------------- */
 
 function SmsTab({ canManage }: { canManage: boolean }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({
@@ -2400,7 +2423,7 @@ function SmsTab({ canManage }: { canManage: boolean }) {
           <div className="table-wrap">
             <table className="table">
               <thead>
-                <tr><th>Destinataire</th><th>Message</th><th>Statut</th><th>Date</th><th className="right">Action</th></tr>
+                <tr><th>Destinataire</th><th>Message</th><th>{__snaT("Statut")}</th><th>{__snaT("Date")}</th><th className="right">{__snaT("Action")}</th></tr>
               </thead>
               <tbody>
                 {items.map((message) => (
@@ -2862,6 +2885,8 @@ function PaymentsIntegrationCard() {
 }
 
 function IntegrationsTab() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const { data, isLoading, refetch } = useQuery({
@@ -3188,7 +3213,7 @@ function IntegrationsTab() {
               Réservations, reçus de paiement, newsletter, liens de réinitialisation : tout passe par ce fournisseur.
             </p>
           </div>
-          <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => refetch()}>Actualiser</Button>
+          <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => refetch()}>{__snaT("Actualiser")}</Button>
         </div>
         <div className="card-body stack gap-14">
           {senderProblem && (
@@ -3594,7 +3619,7 @@ function IntegrationsTab() {
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Destinataire</th><th>Objet</th><th>Type</th><th>Statut</th><th>Date</th><th className="right">Action</th></tr></thead>
+              <thead><tr><th>Destinataire</th><th>{__snaT("Objet")}</th><th>{__snaT("Type")}</th><th>{__snaT("Statut")}</th><th>{__snaT("Date")}</th><th className="right">{__snaT("Action")}</th></tr></thead>
               <tbody>
                 {(data?.emails ?? []).map((email) => (
                   <tr key={email.id}>
