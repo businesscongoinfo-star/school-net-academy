@@ -380,7 +380,7 @@ export function Platform() {
       </aside>
 
       {menuOpen && (
-        <div className="plat-drawer" role="dialog" aria-modal="true" aria-label="Menu de la plateforme">
+        <div id="platform-mobile-menu" className="plat-drawer" role="dialog" aria-modal="true" aria-label="Menu de la plateforme">
           <button type="button" className="plat-drawer-backdrop" aria-label="Fermer le menu" onClick={() => setMenuOpen(false)} />
           <div className="plat-drawer-panel">
             <div className="plat-side-head">
@@ -401,7 +401,7 @@ export function Platform() {
 
       <main className="plat-main">
         <header className="plat-topbar">
-          <button type="button" className="plat-mobile-btn" onClick={() => setMenuOpen(true)} aria-label="Ouvrir le menu">
+          <button type="button" className="plat-mobile-btn" onClick={() => setMenuOpen(true)} aria-label="Ouvrir le menu" aria-expanded={menuOpen} aria-controls="platform-mobile-menu">
             <Menu size={16} />
           </button>
           <div className="plat-topbar-title">
@@ -1848,6 +1848,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
   const [audience, setAudience] = useState('abonnes');
   const [imageUrl, setImageUrl] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [copiedFrom, setCopiedFrom] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'newsletter'],
@@ -1872,10 +1873,10 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
     },
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['platform'] });
-      if (result.sendError) notify('Campagne enregistrée en brouillon, mais envoi impossible. Réessayez depuis la liste.', 'error');
+      if (result.sendError) notify('Campagne enregistrée, mais résultat de l’envoi inconnu. Vérifiez la liste et le journal avant de réessayer pour éviter les doublons.', 'error');
       else if (result.sendResult) notify(summary(result.sendResult));
       else notify('Campagne enregistrée en brouillon.');
-      setSubject(''); setBody(''); setImageUrl('');
+      setSubject(''); setBody(''); setImageUrl(''); setAudience('abonnes'); setCopiedFrom(null);
     },
     onError: (err) => notify(err instanceof ApiError ? err.message : 'Enregistrement impossible.', 'error'),
   });
@@ -1888,6 +1889,32 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
     },
     onError: (err) => notify(err instanceof ApiError ? err.message : 'Envoi impossible.', 'error'),
   });
+
+  const relaunch = useMutation({
+    mutationFn: async (campaign: NewsletterCampaign) => {
+      const copy = await post<{ campaign: NewsletterCampaign }>('/platform/newsletter', {
+        subject: campaign.subject, body: campaign.body, audience: campaign.audience,
+        imageUrl: campaign.imageUrl || null, send: false,
+      });
+      try {
+        return { result: await post<SendResult>(`/platform/newsletter/${copy.campaign.id}/send`, {}), failed: false };
+      } catch {
+        return { result: null, failed: true };
+      }
+    },
+    onSuccess: ({ result, failed }) => {
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+      if (failed) notify('Copie enregistrée, mais résultat de la relance inconnu. Vérifiez la liste et le journal avant de réessayer pour éviter les doublons.', 'error');
+      else if (result) notify(summary(result));
+    },
+    onError: (err) => notify(err instanceof ApiError ? err.message : 'Création de la copie impossible.', 'error'),
+  });
+
+  function editCopy(campaign: NewsletterCampaign) {
+    if ((subject || body || imageUrl) && !window.confirm('Remplacer le contenu du formulaire ? Les modifications non enregistrées seront perdues.')) return;
+    setSubject(campaign.subject); setBody(campaign.body); setAudience(campaign.audience);
+    setImageUrl(campaign.imageUrl || ''); setCopiedFrom(campaign.subject);
+  }
 
   async function chooseImage(file?: File) {
     if (!file) return;
@@ -1917,8 +1944,8 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
 
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
         <Card className="card-pad">
-          <h3 className="card-title">Nouvelle campagne</h3>
-          <p className="card-sub">Rédigez votre message, choisissez l'audience et envoyez.</p>
+          <h3 className="card-title">{copiedFrom ? "Modifier une copie" : "Nouvelle campagne"}</h3>
+          <p className="card-sub">{copiedFrom ? `Copie de « ${copiedFrom} ». L’original reste inchangé ; enregistrez ou envoyez cette nouvelle campagne.` : "Rédigez votre message, choisissez l’audience et envoyez."}</p>
           <div className="stack gap-14" style={{ marginTop: 12 }}>
             <Field label="Objet">
               <Input value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="Ex. Rentrée : découvrez les cartes scolaires NFC" />
@@ -1937,7 +1964,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                 {AUDIENCES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
               </Select>
             </Field>
-            <div className="row gap-8">
+            <div className="row gap-8 newsletter-actions">
               <Button
                 variant="secondary"
                 icon={Pencil}
@@ -1952,7 +1979,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                 icon={Send}
                 loading={create.isPending}
                 disabled={uploading || subject.trim().length < 3 || body.trim().length < 10}
-                onClick={() => create.mutate(true)}
+                onClick={() => { if (window.confirm("Envoyer cette campagne à l’audience sélectionnée ? Les destinataires pourront recevoir à nouveau ce message.")) create.mutate(true); }}
               >
                 Envoyer maintenant
               </Button>
@@ -1983,13 +2010,20 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                       {' · '}{AUDIENCES.find((a) => a.id === campaign.audience)?.label ?? campaign.audience}
                     </div>
                   </div>
-                  {campaign.status === 'envoyee' ? (
-                    <Badge tone="success">Envoyée</Badge>
-                  ) : (
-                    <Button size="sm" variant="soft" icon={Send} loading={send.isPending} onClick={() => send.mutate(campaign.id)}>
-                      Envoyer
+                  <div className="row gap-8 newsletter-actions">
+                    <Button size="sm" variant="secondary" icon={Pencil} disabled={uploading || create.isPending} onClick={() => editCopy(campaign)}>
+                      Modifier une copie
                     </Button>
-                  )}
+                    {campaign.status === 'envoyee' ? (
+                      <Button size="sm" variant="soft" icon={RefreshCw} loading={relaunch.isPending} disabled={relaunch.isPending || send.isPending} onClick={() => {
+                        if (window.confirm(`Relancer « ${campaign.subject} » ? Une nouvelle copie sera envoyée à l’audience actuelle, y compris aux personnes qui l’ont déjà reçue.`)) relaunch.mutate(campaign);
+                      }}>Relancer</Button>
+                    ) : (
+                      <Button size="sm" variant="soft" icon={Send} loading={send.isPending} disabled={send.isPending || relaunch.isPending} onClick={() => {
+                        if (window.confirm(`Envoyer « ${campaign.subject} » à l’audience actuelle ?`)) send.mutate(campaign.id);
+                      }}>Envoyer</Button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

@@ -3849,3 +3849,28 @@ kbd {
 .payment-coverage summary { cursor: pointer; font-weight: 700; font-size: 13px; }
 .payment-coverage-body { display: grid; gap: 8px; margin-top: 10px; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .payment-coverage-body p { margin: 3px 0 0; }
+
+/* Navigation et formulaires sur téléphone : conserver des actions accessibles
+   sans agrandir toute la page, y compris avec les zones sûres iOS. */
+@media (max-width: 820px) {
+  .grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plat-page .plat-shell { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  .plat-drawer-panel { height: 100dvh; padding-top: max(18px, env(safe-area-inset-top)); padding-bottom: max(18px, env(safe-area-inset-bottom)); overscroll-behavior: contain; }
+  .plat-page .plat-search input { font-size: 16px; }
+  .plat-mobile-btn, .plat-nav-btn, .plat-icon-btn { min-height: 44px; }
+  .plat-mobile-btn, .plat-icon-btn { min-width: 44px; }
+  .plat-main, .plat-main .grid > *, .plat-main .card { min-width: 0; }
+  .plat-main .card-head { flex-wrap: wrap; }
+  .plat-main .table-wrap { max-width: 100%; }
+  .mobile-tab { min-width: 0; }
+  .mobile-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (max-width: 560px) {
+  .grid-5 { grid-template-columns: minmax(0, 1fr); }
+  .newsletter-actions { flex-direction: column; align-items: stretch; }
+  .newsletter-actions .btn { width: 100%; white-space: normal; height: auto; min-height: 44px; padding: 10px 12px; }
+  .plat-page .plat-topbar-actions { justify-content: flex-end; }
+  .plat-page .plat-hero { padding: 14px; }
+  .plat-page .plat-hero .badge { grid-column: 1 / -1; justify-self: start; white-space: normal; height: auto; min-height: 24px; }
+  .plat-page .stat-value { overflow-wrap: anywhere; }
+}
