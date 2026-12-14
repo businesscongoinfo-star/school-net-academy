@@ -13,6 +13,7 @@ import { formatMoney } from '../lib/format';
 import { COUNTRIES } from '../lib/countries';
 import { DEFAULT_CONTENT, mergeContent, useSiteContent } from '../lib/content';
 import { PUBLIC_COPY } from '../lib/public-languages';
+import { translatePublicCms } from '../lib/public-cms-translations';
 import { useLanguage, translate } from '../lib/language';
 import { LanguageSelector } from '../components/language-selector';
 
@@ -107,11 +108,17 @@ export function Landing() {
   const direction = language === 'ar' ? 'rtl' : 'ltr';
   let regionNames: Intl.DisplayNames | null = null;
   try { regionNames = new Intl.DisplayNames([language], { type: 'region' }); } catch { /* anciennes versions de navigateur */ }
-  // Le CMS reste prioritaire : seul un texte strictement identique à sa valeur
-  // par défaut est traduit, jamais un contenu saisi par l'administrateur.
-  const defaultText = (value: string, original?: string) => value === original ? t(value) : value;
+  // Les traductions s'appliquent seulement aux valeurs par défaut ou aux
+  // textes publics vérifiés ; tout autre contenu du CMS reste inchangé.
+  const defaultText = (value: string, original?: string) => value === original ? t(value) : translatePublicCms(value, language);
+  const heroText = (value: string, original: string, translated: string) =>
+    translation && value.trim() === original.trim() ? translated : translatePublicCms(value, language);
   const site = useSiteContent();
   const content = mergeContent(site.data);
+  const heroTitle = heroText(content.hero.titleLine1, DEFAULT_CONTENT.hero.titleLine1, translation?.title ?? content.hero.titleLine1);
+  const heroAccent = heroText(content.hero.titleAccent, DEFAULT_CONTENT.hero.titleAccent, translation?.accent ?? content.hero.titleAccent);
+  const heroLead = heroText(content.hero.lead, DEFAULT_CONTENT.hero.lead, translation?.lead ?? content.hero.lead);
+  const titleTranslated = heroTitle !== content.hero.titleLine1 && heroAccent !== content.hero.titleAccent;
   const slides = content.illustrations;
   const [slideIndex, setSlideIndex] = useState(0);
   const [slidePaused, setSlidePaused] = useState(false);
@@ -180,14 +187,14 @@ export function Landing() {
         <div className={`lp-hero-inner${currentSlide ? '' : ' lp-hero-inner-no-image'}`}>
           <div>
             <span className="lp-eyebrow" lang={language} dir={direction}>
-              {content.hero.badge && <span className="pill">{translation && content.hero.badge === DEFAULT_CONTENT.hero.badge ? translation.badge : content.hero.badge}</span>}
-              {translation && (content.hero.eyebrow === DEFAULT_CONTENT.hero.eyebrow || content.hero.eyebrow === `Écoles & universités · ${COUNTRIES.length} pays`) ? translation.eyebrow : content.hero.eyebrow || `Écoles & universités · ${COUNTRIES.length} pays`}
+              {content.hero.badge && <span className="pill">{heroText(content.hero.badge, DEFAULT_CONTENT.hero.badge, translation?.badge ?? content.hero.badge)}</span>}
+              {translation && content.hero.eyebrow === `Écoles & universités · ${COUNTRIES.length} pays` ? translation.eyebrow : heroText(content.hero.eyebrow || `Écoles & universités · ${COUNTRIES.length} pays`, DEFAULT_CONTENT.hero.eyebrow, translation?.eyebrow ?? content.hero.eyebrow)}
             </span>
-            <h1 lang={translation && content.hero.titleLine1 === DEFAULT_CONTENT.hero.titleLine1 && content.hero.titleAccent === DEFAULT_CONTENT.hero.titleAccent ? language : 'fr'} dir={translation && content.hero.titleLine1 === DEFAULT_CONTENT.hero.titleLine1 && content.hero.titleAccent === DEFAULT_CONTENT.hero.titleAccent ? direction : 'ltr'}>
-              {translation && content.hero.titleLine1 === DEFAULT_CONTENT.hero.titleLine1 ? translation.title : content.hero.titleLine1}<br />
-              <em>{translation && content.hero.titleAccent === DEFAULT_CONTENT.hero.titleAccent ? translation.accent : content.hero.titleAccent}</em>
+            <h1 lang={titleTranslated ? language : 'fr'} dir={titleTranslated ? direction : 'auto'}>
+              {heroTitle}<br />
+              <em>{heroAccent}</em>
             </h1>
-            <p className="lead" lang={translation && content.hero.lead === DEFAULT_CONTENT.hero.lead ? language : 'fr'} dir={translation && content.hero.lead === DEFAULT_CONTENT.hero.lead ? direction : 'ltr'}>{translation && content.hero.lead === DEFAULT_CONTENT.hero.lead ? translation.lead : content.hero.lead}</p>
+            <p className="lead" lang={heroLead !== content.hero.lead ? language : 'fr'} dir={heroLead !== content.hero.lead ? direction : 'auto'}>{heroLead}</p>
             <div className="cta">
               <Link to="/inscription" className="btn btn-primary btn-lg">
                 <span lang={translation && content.hero.ctaPrimary === DEFAULT_CONTENT.hero.ctaPrimary ? language : 'fr'} dir={direction}>{translation && content.hero.ctaPrimary === DEFAULT_CONTENT.hero.ctaPrimary ? translation.primary : content.hero.ctaPrimary}</span> <ArrowRight size={17} />
@@ -264,7 +271,7 @@ export function Landing() {
               {[0, ...(content.partners.length > 1 ? [1] : [])].map((copy) => <div className="lp-partners-group" key={copy} aria-hidden={copy === 1 ? true : undefined}>
                 {content.partners.map((partner, index) => {
                   const card = <><span className="lp-partner-logo">{partner.logoUrl ? <img src={partner.logoUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" /> : <span aria-hidden="true">{partner.name.slice(0, 1).toUpperCase()}</span>}</span>
-                    <span><strong>{partner.name}</strong>{partner.description && <small>{partner.description}</small>}</span></>;
+                    <span><strong>{partner.name}</strong>{partner.description && <small dir="auto">{translatePublicCms(partner.description, language)}</small>}</span></>;
                   return partner.website
                     ? <a className="lp-partner" href={partner.website} key={index} target="_blank" rel="noopener noreferrer" tabIndex={copy ? -1 : undefined}>{card}<ArrowUpRight size={15} aria-hidden="true" /></a>
                     : <div className="lp-partner" key={index}>{card}</div>;
