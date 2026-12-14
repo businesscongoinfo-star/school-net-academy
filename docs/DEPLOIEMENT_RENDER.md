@@ -78,3 +78,28 @@ curl https://VOTRE-SERVICE.onrender.com/api/health
 - `"boot": {"steps": {"seed": …}}` : **aucune** mention de démonstration
 - Puis : inscription d'un établissement, déconnexion, connexion → le compte
   doit être retrouvé (c'est précisément ce qui échouait avant le correctif).
+
+## Assistant pédagogique OpenAI
+
+L'espace familial propose un assistant pédagogique séparé de l'assistant public.
+Le propriétaire peut configurer l'intégration OpenAI existante dans l'espace
+plateforme ou définir `OPENAI_API_KEY` comme variable secrète dans Render
+(Environment). `OPENAI_MODEL` est facultatif ; le modèle par défaut est
+`gpt-4o-mini`. Une clé enregistrée dans les réglages plateforme est prioritaire
+sur celle de l'environnement. Ne placez jamais de clé dans le dépôt ou dans
+le navigateur. Le test d'intégration plateforme permet de vérifier réellement
+la clé, le modèle et le quota ; une clé présente ne prouve pas que l'API répond.
+
+La question saisie est transmise à OpenAI après accord explicite dans le
+formulaire, sans transmission automatique du dossier élève ni de l'historique
+des échanges. Les utilisateurs sont invités à ne pas saisir de données
+personnelles. Les réponses peuvent être erronées et ne remplacent pas une
+correction de l'enseignant. Si la clé manque ou si OpenAI échoue, aucune
+réponse pédagogique locale n'est inventée : l'indisponibilité est indiquée.
+L'utilisation de l'API est soumise aux tarifs et aux conditions du fournisseur ;
+examiner au préalable les exigences de confidentialité et de protection des
+mineurs applicables à l'établissement. La limite locale de 12 questions par
+15 minutes et par compte est un garde-fou par processus, non une limite
+partagée entre plusieurs instances ou persistante après redémarrage ; prévoir
+une limitation centralisée et un budget fournisseur avant un déploiement à
+plusieurs instances ou à grande échelle.

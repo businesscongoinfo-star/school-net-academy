@@ -4270,3 +4270,31 @@ kbd {
 .signup-card .checkbox span { overflow-wrap: anywhere; }
 .signup-navigation { flex-wrap: wrap; }
 .signup-navigation .btn { max-width: 100%; white-space: normal; }
+
+/* Espace d'apprentissage accessible depuis le compte familial. */
+.learning-page { display: grid; gap: 18px; }
+.learning-notice { display: flex; gap: 10px; align-items: flex-start; padding: 14px 16px; border: 1px solid #b8ddd4; border-radius: 14px; background: var(--primary-softer); color: var(--primary-700); font-size: 13px; line-height: 1.5; }
+.learning-notice svg { flex: none; }
+.learning-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 16px; }
+.learning-course { min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 20px; }
+.learning-course h2, .learning-detail h2 { font-size: 18px; overflow-wrap: anywhere; }
+.learning-course .btn { margin-top: auto; align-self: flex-start; }
+.learning-detail { display: grid; gap: 14px; min-width: 0; }
+.learning-description { white-space: pre-wrap; line-height: 1.65; overflow-wrap: anywhere; }
+.learning-lessons { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.learning-lessons li { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.learning-lesson-number { width: 30px; height: 30px; display: grid; place-items: center; flex: none; border-radius: 9px; background: var(--primary-softer); color: var(--primary-700); font-weight: 700; }
+.learning-lesson-title { font-weight: 700; overflow-wrap: anywhere; }
+.learning-resource { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; color: var(--primary-700); font-weight: 650; }
+.learning-warning { border-top: 1px solid var(--line); padding-top: 12px; }
+.learning-tutor { display: grid; gap: 12px; min-width: 0; }
+.learning-tutor h2 { display: flex; align-items: center; gap: 8px; font-size: 18px; }
+.learning-tutor p { line-height: 1.55; }
+.learning-tutor-privacy { padding: 12px; border-radius: 10px; background: var(--primary-softer); font-size: 13px; }
+.learning-tutor-form { display: grid; gap: 10px; }
+.learning-tutor-form textarea.input { min-height: 100px; height: auto; resize: vertical; padding: 10px; }
+.learning-tutor-form > .btn { justify-self: start; }
+.learning-tutor-consent { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.5; }
+.learning-tutor-consent input { margin-top: 4px; flex: none; }
+.learning-tutor-answer { border: 1px solid var(--line); border-radius: 12px; padding: 14px; overflow-wrap: anywhere; }
+.learning-tutor-answer p { white-space: pre-wrap; margin: 10px 0; }

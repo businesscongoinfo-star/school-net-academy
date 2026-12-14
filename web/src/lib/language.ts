@@ -14,6 +14,8 @@ export function useLanguage(): PublicLanguage {
 }
 type Translations = Record<string, [string, string, string]>;
 const strings: Translations = {
+  "Apprendre à la maison": ["Learn at home", "Jifunze nyumbani", "التعلّم في المنزل"],
+  "Cours et activités": ["Courses and activities", "Kozi na shughuli", "الدروس والأنشطة"],
   "Envoyer": ["Send", "Tuma", "إرسال"],
   "Navigation mobile": ["Mobile navigation", "Menyu ya simu", "التنقل على الهاتف"],
   "SMS au +242 06 580 82 65": ["SMS to +242 06 580 82 65", "SMS kwa +242 06 580 82 65", "رسالة إلى +242 06 580 82 65"],
@@ -656,6 +658,8 @@ const strings: Translations = {
   'Se déconnecter': ['Sign out', 'Toka', 'تسجيل الخروج'], 'Rechercher': ['Search', 'Tafuta', 'بحث'],
 };
 const portuguese: Record<string, string> = {
+  "Apprendre à la maison": "Aprender em casa",
+  "Cours et activités": "Cursos e atividades",
   "Envoyer": "Enviar",
   "Navigation mobile": "Navegação móvel",
   "SMS au +242 06 580 82 65": "SMS para +242 06 580 82 65",

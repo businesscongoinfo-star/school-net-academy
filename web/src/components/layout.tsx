@@ -86,6 +86,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
     title: 'Pédagogie',
     items: [
       { to: '/app/cours', label: 'Cours en ligne', icon: BookOpen, roles: ['admin', 'teacher'] },
+      { to: '/app/apprendre', label: 'Apprendre à la maison', icon: BookOpen, roles: ['parent'] },
       { to: '/app/annonces', label: 'Annonces', icon: Megaphone, roles: ['admin', 'teacher', 'parent'] },
     ],
   },
