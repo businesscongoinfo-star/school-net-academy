@@ -406,7 +406,7 @@ export function Platform() {
         </div>
       )}
 
-      <main className="plat-main">
+      <main className="plat-main" dir={language === 'ar' ? 'rtl' : 'ltr'}>
         <header className="plat-topbar">
           <button type="button" className="plat-mobile-btn" onClick={() => setMenuOpen(true)} aria-label="Ouvrir le menu" aria-expanded={menuOpen} aria-controls="platform-mobile-menu">
             <Menu size={16} />

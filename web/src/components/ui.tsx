@@ -3,6 +3,7 @@ import { clsx } from 'clsx';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { initials } from '../lib/format';
+import { useLanguage, translate } from '../lib/language';
 import { tones } from './tone';
 import type { Tone } from './tone';
 
@@ -83,22 +84,24 @@ export function Field({
 }
 
 export function SearchInput({
-  value, onChange, placeholder = 'Rechercher…', className, autoFocus,
+  value, onChange, placeholder, className, autoFocus,
 }: {
   value: string; onChange: (value: string) => void; placeholder?: string;
   className?: string; autoFocus?: boolean;
 }) {
+  const language = useLanguage();
+  const displayPlaceholder = placeholder ?? translate(language, 'Rechercher…');
   return (
     <div className={clsx('search', className)}>
       <Search size={15} />
       <input
         className="input"
         value={value}
-        placeholder={placeholder}
+        placeholder={displayPlaceholder}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Escape') onChange(''); }}
         autoFocus={autoFocus}
-        aria-label={placeholder}
+        aria-label={displayPlaceholder}
         type="search"
       />
       {value && (
@@ -106,8 +109,8 @@ export function SearchInput({
           type="button"
           className="search-clear"
           onClick={() => onChange('')}
-          aria-label="Effacer la recherche"
-          title="Effacer (Échap)"
+          aria-label={translate(language, 'Effacer la recherche')}
+          title={translate(language, 'Effacer (Échap)')}
         >
           ×
         </button>
@@ -203,8 +206,9 @@ export function SkeletonLine({ width = '100%', height = 11 }: { width?: string |
 }
 
 export function TableSkeleton({ rows = 6, cols = 5 }: { rows?: number; cols?: number }) {
+  const language = useLanguage();
   return (
-    <div aria-busy="true" aria-label="Chargement des données">
+    <div aria-busy="true" aria-label={translate(language, 'Chargement des données')}>
       {Array.from({ length: rows }).map((_, r) => (
         <div className="sk-row" key={r}>
           {Array.from({ length: cols }).map((__, c) => (
@@ -221,8 +225,9 @@ export function TableSkeleton({ rows = 6, cols = 5 }: { rows?: number; cols?: nu
 }
 
 export function PageSkeleton() {
+  const language = useLanguage();
   return (
-    <div aria-busy="true" aria-label="Chargement de la page">
+    <div aria-busy="true" aria-label={translate(language, 'Chargement de la page')}>
       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 22 }}>
         <div className="stack gap-8">
           <div className="skeleton" style={{ height: 22, width: 220 }} />
@@ -284,6 +289,8 @@ export function Tabs<T extends string>({
 export function Pagination({
   page, pageSize, total, onPage,
 }: { page: number; pageSize: number; total: number; onPage: (page: number) => void }) {
+  const language = useLanguage();
+  const t = (text: string) => translate(language, text);
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const to = Math.min(page * pageSize, total);
@@ -295,10 +302,10 @@ export function Pagination({
   return (
     <div className="table-foot">
       <span className="small muted">
-        {total === 0 ? 'Aucun résultat' : <>Affichage de <strong>{from}–{to}</strong> sur <strong>{total}</strong></>}
+        {total === 0 ? t('Aucun résultat') : <>{t('Affichage de')} <strong>{from}–{to}</strong> {t('sur')} <strong>{total}</strong></>}
       </span>
       <div className="pagination">
-        <button onClick={() => onPage(page - 1)} disabled={page <= 1} aria-label="Page précédente">
+        <button onClick={() => onPage(page - 1)} disabled={page <= 1} aria-label={t("Page précédente")}>
           <ChevronLeft size={14} />
         </button>
         {list.map((item, index) => (
@@ -306,7 +313,7 @@ export function Pagination({
             ? <button key={item} className={item === page ? 'active' : ''} onClick={() => onPage(item)}>{item}</button>
             : <span key={`gap-${index}`} className="muted" style={{ padding: '0 4px' }}>…</span>
         ))}
-        <button onClick={() => onPage(page + 1)} disabled={page >= pages} aria-label="Page suivante">
+        <button onClick={() => onPage(page + 1)} disabled={page >= pages} aria-label={t("Page suivante")}>
           <ChevronRight size={14} />
         </button>
       </div>

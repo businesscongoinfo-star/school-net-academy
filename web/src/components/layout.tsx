@@ -389,7 +389,7 @@ export function AppShell() {
 
         {language !== 'fr' && <div className="app-language-notice" role="status" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{PUBLIC_COPY[language].notice}</div>}
         <InstallAppBanner />
-        <main className="page" id="contenu-principal" tabIndex={-1}>
+        <main className="page" id="contenu-principal" tabIndex={-1} dir={language === 'ar' ? 'rtl' : 'ltr'}>
           <Outlet />
         </main>
         <MobileTabBar role={role} modules={user.staffModules} onMore={() => setSidebarOpen(true)} moreOpen={sidebarOpen} />

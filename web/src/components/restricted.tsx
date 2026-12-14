@@ -1,4 +1,5 @@
 import { Lock } from 'lucide-react';
+import { useLanguage, translate } from '../lib/language';
 
 /**
  * Marqueur d'information cloisonnée.
@@ -8,7 +9,7 @@ import { Lock } from 'lucide-react';
  * pas accessible, et sait à qui s'adresser.
  */
 export function Restricted({
-  label = 'Réservé à la direction',
+  label,
   hint,
   compact = false,
 }: {
@@ -16,10 +17,11 @@ export function Restricted({
   hint?: string;
   compact?: boolean;
 }) {
+  const language = useLanguage();
   return (
-    <span className={`restricted${compact ? ' is-compact' : ''}`} title={hint ?? 'Votre profil ne permet pas de consulter cette information.'}>
+    <span className={`restricted${compact ? ' is-compact' : ''}`} title={hint ?? translate(language, 'Votre profil ne permet pas de consulter cette information.')}>
       <Lock size={compact ? 10 : 11} aria-hidden />
-      <span>{label}</span>
+      <span>{label ?? translate(language, 'Réservé à la direction')}</span>
     </span>
   );
 }

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X, AlertTriangle } from 'lucide-react';
 import { Button, IconButton } from './ui';
+import { useLanguage, translate } from '../lib/language';
 
 function useLockScroll(active: boolean) {
   useEffect(() => {
@@ -30,19 +31,20 @@ export function Modal({
   open: boolean; onClose: () => void; title: string; description?: string;
   children: ReactNode; footer?: ReactNode; wide?: boolean;
 }) {
+  const language = useLanguage();
   useLockScroll(open);
   useEscape(open, onClose);
   if (!open) return null;
 
   return createPortal(
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={wide ? 'modal wide' : 'modal'} role="dialog" aria-modal="true" aria-label={title}>
+      <div dir={language === 'ar' ? 'rtl' : 'ltr'} className={wide ? 'modal wide' : 'modal'} role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-head">
           <div>
             <h2>{title}</h2>
             {description && <p>{description}</p>}
           </div>
-          <IconButton icon={X} label="Fermer" className="close" onClick={onClose} />
+          <IconButton icon={X} label={translate(language, "Fermer")} className="close" onClick={onClose} />
         </div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
@@ -55,6 +57,7 @@ export function Modal({
 export function Drawer({
   open, onClose, children, label,
 }: { open: boolean; onClose: () => void; children: ReactNode; label: string }) {
+  const language = useLanguage();
   useLockScroll(open);
   useEscape(open, onClose);
   if (!open) return null;
@@ -62,7 +65,7 @@ export function Drawer({
   return createPortal(
     <>
       <div className="drawer-overlay" onClick={onClose} />
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label={label}>
+      <aside className="drawer" dir={language === 'ar' ? 'rtl' : 'ltr'} role="dialog" aria-modal="true" aria-label={label}>
         {children}
       </aside>
     </>,
@@ -71,11 +74,13 @@ export function Drawer({
 }
 
 export function ConfirmDialog({
-  open, onClose, onConfirm, title, description, confirmLabel = 'Confirmer', loading, danger = true,
+  open, onClose, onConfirm, title, description, confirmLabel, loading, danger = true,
 }: {
   open: boolean; onClose: () => void; onConfirm: () => void; title: string; description?: string;
   confirmLabel?: string; loading?: boolean; danger?: boolean;
 }) {
+  const language = useLanguage();
+  const t = (text: string) => translate(language, text);
   return (
     <Modal
       open={open}
@@ -84,8 +89,8 @@ export function ConfirmDialog({
       description={description}
       footer={(
         <>
-          <Button variant="ghost" onClick={onClose}>Annuler</Button>
-          <Button variant={danger ? 'danger' : 'primary'} loading={loading} onClick={onConfirm}>{confirmLabel}</Button>
+          <Button variant="ghost" onClick={onClose}>{t("Annuler")}</Button>
+          <Button variant={danger ? 'danger' : 'primary'} loading={loading} onClick={onConfirm}>{confirmLabel ?? t("Confirmer")}</Button>
         </>
       )}
     >
@@ -94,7 +99,7 @@ export function ConfirmDialog({
           <AlertTriangle size={18} />
         </span>
         <p className="small muted" style={{ lineHeight: 1.6 }}>
-          Cette action est définitive. Vérifiez les informations avant de poursuivre.
+          {t("Cette action est définitive. Vérifiez les informations avant de poursuivre.")}
         </p>
       </div>
     </Modal>

@@ -62,7 +62,7 @@ export function MobileTabBar({ role, modules, onMore, moreOpen = false }: {
     ? base.filter((tab) => !tab.module || (modules ?? []).includes(tab.module)).slice(0, 4)
     : base;
   return (
-    <nav className="mobile-tabbar" aria-label="Navigation principale">
+    <nav className="mobile-tabbar" aria-label={translate(language, "Navigation principale")}>
       {tabs.map((tab) => (
         <NavLink
           key={tab.to}
@@ -78,7 +78,7 @@ export function MobileTabBar({ role, modules, onMore, moreOpen = false }: {
         type="button"
         className={clsx('mobile-tab', moreOpen && 'active')}
         onClick={onMore}
-        aria-label="Ouvrir toutes les sections"
+        aria-label={translate(language, "Ouvrir toutes les sections")}
       >
         <Menu size={20} />
         <span>{translate(language, 'Plus')}</span>
