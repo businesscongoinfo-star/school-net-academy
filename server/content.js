@@ -27,6 +27,7 @@ export const DEFAULT_CONTENT = {
     { value: '100 %', label: 'Vos données exportables' },
   ],
   branding: { logoUrl: '' },
+  social: { facebook: '', instagram: '', linkedin: '', youtube: '', tiktok: '', x: '' },
   partners: [],
   illustrations: [
     { src: '/images/ecoliers-classe.jpg', alt: 'Écoliers en uniforme étudiant ensemble en classe' },

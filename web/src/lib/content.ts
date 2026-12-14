@@ -9,6 +9,7 @@ import { get } from './api';
 
 export type SiteContent = {
   branding: { logoUrl: string };
+  social: { facebook: string; instagram: string; linkedin: string; youtube: string; tiktok: string; x: string };
   hero: {
     badge: string; eyebrow: string; titleLine1: string; titleAccent: string; lead: string;
     ctaPrimary: string; ctaSecondary: string; notes: string[];
@@ -44,6 +45,7 @@ export const DEFAULT_CONTENT: SiteContent = {
     { value: '100 %', label: 'Vos données exportables' },
   ],
   branding: { logoUrl: '' },
+  social: { facebook: '', instagram: '', linkedin: '', youtube: '', tiktok: '', x: '' },
   partners: [],
   illustrations: [
     { src: '/images/ecoliers-classe.jpg', alt: 'Écoliers en uniforme étudiant ensemble en classe' },
@@ -93,6 +95,7 @@ export function mergeContent(data?: ApiResponse | null): SiteContent {
   const remote = data?.content ?? {};
   return {
     branding: { ...DEFAULT_CONTENT.branding, ...(remote.branding ?? {}) },
+    social: { ...DEFAULT_CONTENT.social, ...(remote.social ?? {}) },
     hero: { ...DEFAULT_CONTENT.hero, ...(remote.hero ?? {}) },
     stats: remote.stats?.length ? remote.stats : DEFAULT_CONTENT.stats,
     partners: Array.isArray(remote.partners) ? remote.partners : DEFAULT_CONTENT.partners,

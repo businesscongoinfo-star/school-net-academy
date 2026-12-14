@@ -118,6 +118,7 @@ const partnersSchema = z.array(z.object({
 
 const SECTION_SCHEMAS = {
   branding: z.object({ logoUrl: z.union([z.literal(''), assetUrl]) }),
+  social: z.object({ facebook: httpsUrl, instagram: httpsUrl, linkedin: httpsUrl, youtube: httpsUrl, tiktok: httpsUrl, x: httpsUrl }).strict(),
   hero: heroSchema, stats: statsSchema, partners: partnersSchema, illustrations: illustrationsSchema, pricing: pricingSchema, contact: contactSchema, banner: bannerSchema,
 };
 
@@ -129,6 +130,7 @@ adminRouter.put('/', requireAuth, requireWriter, asyncHandler(async (req, res) =
   const unknown = sections.filter((section) => !SECTION_SCHEMAS[section]);
   if (unknown.length) throw badRequest(`Section inconnue : ${unknown.join(', ')}.`);
 
+  if (sections.includes('social') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur peut modifier les réseaux sociaux.');
   if (sections.includes('branding') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier le logo.');
   const current = readContent().content;
   const saved = [];
@@ -154,7 +156,8 @@ adminRouter.put('/', requireAuth, requireWriter, asyncHandler(async (req, res) =
 
 /** Réinitialise une section aux textes d'origine. */
 adminRouter.post('/reset', requireAuth, requireWriter, asyncHandler(async (req, res) => {
-  const { section } = parseBody(z.object({ section: z.enum(['branding', 'hero', 'stats', 'partners', 'illustrations', 'pricing', 'contact', 'banner']) }), req.body);
+  const { section } = parseBody(z.object({ section: z.enum(['branding', 'hero', 'stats', 'partners', 'illustrations', 'pricing', 'contact', 'banner', 'social']) }), req.body);
+  if (section === 'social' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur peut modifier les réseaux sociaux.');
   if (section === 'branding' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier le logo.');
   resetSection(section);
   recordAudit({ req, action: 'site.contenu_reinitialise', entity: 'site_content', entityId: section });

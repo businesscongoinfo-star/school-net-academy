@@ -4,7 +4,7 @@ import {
   ArrowRight, BarChart3, BookOpen, CalendarCheck, ClipboardList,
   GraduationCap, Megaphone, ShieldCheck, Users, Wallet, Award, ArrowUpRight, Check, CalendarDays,
   Bell, CreditCard, Globe2, MessageSquare, Nfc, QrCode, ScanLine, Sparkles, Building2,
-  UserCog, Smartphone, Send, Star, Rocket, PlayCircle, Receipt, Landmark, School, Search, Menu, X,
+  UserCog, Smartphone, Send, Star, Rocket, PlayCircle, Receipt, Landmark, School, Search, Menu, X, Download,
 } from 'lucide-react';
 import { Logo } from '../components/logo';
 import { NewsletterForm } from '../components/newsletter-form';
@@ -179,6 +179,7 @@ export function Landing() {
               </Link>
               <a href="#tarifs" className="btn btn-lg">{content.hero.ctaSecondary}</a>
             </div>
+            <a className="lp-guide-link" href="/documents/guide-school-net-academy.pdf" download><Download size={17} /> Télécharger le guide de la plateforme <span>PDF</span></a>
             <p className="lp-hero-link">
               Vous cherchez une école pour votre enfant ?{' '}
               <Link to="/ecoles">Parcourir les établissements <ArrowRight size={13} /></Link>
@@ -716,6 +717,12 @@ export function Landing() {
           <Link to="/conditions">Conditions</Link>
           <Link to="/confidentialite">Confidentialité</Link>
         </div>
+        {Object.values(content.social).some(Boolean) && <div className="lp-social"><strong>Suivez-nous</strong><div className="lp-social-links">
+          {([
+            ['facebook', 'Facebook', Globe2], ['instagram', 'Instagram', Globe2], ['linkedin', 'LinkedIn', Globe2],
+            ['youtube', 'YouTube', Globe2], ['tiktok', 'TikTok', Globe2], ['x', 'X', Globe2],
+          ] as const).map(([key, label, Icon]) => content.social[key] && <a key={key} href={content.social[key]} target="_blank" rel="noopener noreferrer" aria-label={`${label} (nouvelle fenêtre)`}><Icon size={16} aria-hidden="true" /> {label}</a>)}
+        </div></div>}
         <div className="lp-footer-newsletter">
           <strong>Restons en contact</strong>
           <NewsletterForm source="pied de page" compact />

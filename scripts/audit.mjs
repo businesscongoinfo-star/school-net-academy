@@ -1257,6 +1257,31 @@ async function main() {
     return `${res.json.user.name} (${res.json.user.platformRole})`;
   });
 
+  await check('Site public', 'Réseaux sociaux : propriétaire, HTTPS et publication', async () => {
+    const original = (await superClient.ok('GET', '/api/platform/content')).content.social;
+    const social = { facebook: 'https://www.facebook.com/schoolnet', instagram: '', linkedin: '', youtube: '', tiktok: '', x: '' };
+    const email = `social.audit.${stamp}@schoolnet.academy`;
+    const member = await superClient.ok('POST', '/api/platform/staff', { name: 'Marketing test', email, platformRole: 'marketing' }, 201);
+    try {
+      const marketing = new Client('marketing-social');
+      const session = await marketing.post('/api/auth/login', { email, password: member.temporaryPassword });
+      expect(session.status === 200, 'connexion marketing impossible');
+      const refused = await marketing.put('/api/platform/content', { social });
+      expect(refused.status === 403, `modification ouverte à marketing : ${refused.status}`);
+      const reset = await marketing.post('/api/platform/content/reset', { section: 'social' });
+      expect(reset.status === 403, `réinitialisation ouverte à marketing : ${reset.status}`);
+      const invalid = await superClient.put('/api/platform/content', { social: { ...social, facebook: 'javascript:alert(1)' } });
+      expect(invalid.status === 400, `lien non sécurisé accepté : ${invalid.status}`);
+      await superClient.ok('PUT', '/api/platform/content', { social });
+      const publicContent = await admin.ok('GET', '/api/content');
+      expect(publicContent.content.social.facebook === social.facebook, 'lien non publié');
+    } finally {
+      await superClient.ok('PUT', '/api/platform/content', { social: original });
+      await superClient.ok('DELETE', `/api/platform/staff/${member.member.id}`);
+    }
+    return 'liens HTTPS · contrôle propriétaire · publication';
+  });
+
   await check('Plateforme', 'GET /api/platform/overview', async () => {
     const json = await superClient.ok('GET', '/api/platform/overview');
     expect(json.kpis?.tenants >= 2, 'compteur d’établissements incohérent');
