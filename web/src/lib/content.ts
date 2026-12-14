@@ -43,7 +43,11 @@ export const DEFAULT_CONTENT: SiteContent = {
     { value: '100 %', label: 'Vos données exportables' },
   ],
   partners: [],
-  illustrations: [],
+  illustrations: [
+    { src: '/images/ecoliers-classe.jpg', alt: 'Écoliers en uniforme étudiant ensemble en classe' },
+    { src: '/images/ecoliers-campus.jpg', alt: 'Écoliers en uniforme dans une cour d’école africaine' },
+    { src: '/images/campus-community.webp', alt: 'Des étudiants échangent autour d’un ordinateur dans une bibliothèque' },
+  ],
   pricing: {
     title: 'Un essai de 7 jours, puis une offre à votre mesure.',
     subtitle: "Prix affichés en FCFA et convertis automatiquement dans la devise de votre pays à l'inscription.",

@@ -91,11 +91,11 @@ export function Landing() {
   const [menuOpen, setMenuOpen] = useState(false);
   const site = useSiteContent();
   const content = mergeContent(site.data);
-  const slides = content.illustrations.length ? content.illustrations : [{ src: '/images/ecoliers-classe.jpg', alt: 'Écoliers en uniforme étudiant ensemble en classe' }, { src: '/images/ecoliers-campus.jpg', alt: 'Écoliers en uniforme dans une cour d’école africaine' }, { src: '/images/campus-community.webp', alt: 'Des étudiants échangent autour d’un ordinateur dans une bibliothèque' }];
+  const slides = content.illustrations;
   const [slideIndex, setSlideIndex] = useState(0);
   const [slidePaused, setSlidePaused] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
-  const currentSlide = slides[slideIndex % slides.length];
+  const currentSlide = slides.length ? slides[slideIndex % slides.length] : undefined;
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
     const update = () => setReducedMotion(media.matches);
@@ -152,7 +152,7 @@ export function Landing() {
       )}
 
       <section className="lp-hero" id="accueil">
-        <div className="lp-hero-inner">
+        <div className={`lp-hero-inner${currentSlide ? '' : ' lp-hero-inner-no-image'}`}>
           <div>
             <span className="lp-eyebrow">
               {content.hero.badge && <span className="pill">{content.hero.badge}</span>}
@@ -189,7 +189,7 @@ export function Landing() {
             </div>
           </div>
 
-          <div className="lp-community-visual">
+          {currentSlide && <div className="lp-community-visual">
             <img className="lp-community-image" src={currentSlide.src} alt={currentSlide.alt} fetchPriority="high" decoding="async" onError={(event) => { if (event.currentTarget.src.endsWith('/images/campus-community.webp')) event.currentTarget.src = '/images/campus-community.jpg'; }} />
             {slides.length > 1 && <div className="lp-community-controls" role="group" aria-label="Images de la communauté éducative">
               <button type="button" aria-label="Image précédente" onClick={() => setSlideIndex((slideIndex - 1 + slides.length) % slides.length)}>‹</button>
@@ -198,7 +198,7 @@ export function Landing() {
               {!reducedMotion && <button type="button" onClick={() => setSlidePaused(!slidePaused)} aria-label={slidePaused ? 'Reprendre le défilement des images' : 'Mettre en pause le défilement des images'}>{slidePaused ? 'Reprendre' : 'Pause'}</button>}
             </div>}
             <div className="lp-community-badge"><span><GraduationCap size={19} /></span><div><strong>Ensemble pour l’éducation</strong><small>Écoles, équipes & familles connectées</small></div></div>
-          </div>
+          </div>}
         </div>
       </section>
 
