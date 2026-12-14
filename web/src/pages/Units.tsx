@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Pencil, Trash2, BookOpen, Clock, Layers, AlertTriangle } from 'lucide-react';
@@ -23,6 +24,8 @@ const emptyForm: FormState = {
 };
 
 export function Units() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -108,29 +111,29 @@ export function Units() {
   return (
     <>
       <PageHeader
-        title="Unités d'enseignement"
+        title={__snaT("Unités d'enseignement")}
         subtitle="Maquette LMD : crédits, volumes horaires et enseignants affectés."
         actions={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle unité</Button> : undefined}
       />
 
       <div className="grid grid-4">
         <StatCard label="Unités" value={stats.total ?? 0} icon={BookOpen} loading={isLoading} foot={<span>{stats.programs ?? 0} filière(s)</span>} />
-        <StatCard label="Crédits" value={stats.credits ?? 0} icon={Layers} tone="violet" loading={isLoading} foot={<span>Système LMD</span>} />
+        <StatCard label={__snaT("Crédits")} value={stats.credits ?? 0} icon={Layers} tone="violet" loading={isLoading} foot={<span>Système LMD</span>} />
         <StatCard label="Volume horaire" value={`${stats.hours ?? 0} h`} icon={Clock} tone="info" loading={isLoading} foot={<span>Cumul des UE</span>} />
-        <StatCard label="Enseignants" value={new Set(items.map((unit) => unit.teacherId).filter(Boolean)).size} icon={BookOpen} tone="amber" loading={isLoading} foot={<span>Affectés aux UE</span>} />
+        <StatCard label={__snaT("Enseignants")} value={new Set(items.map((unit) => unit.teacherId).filter(Boolean)).size} icon={BookOpen} tone="amber" loading={isLoading} foot={<span>Affectés aux UE</span>} />
       </div>
 
       <Card className="mt-16">
         <div className="table-toolbar" style={{ flexWrap: 'wrap' }}>
           <SearchInput value={search} onChange={setSearch} placeholder="Rechercher une unité…" />
           <div className="filter-bar">
-            <Select value={programId} onChange={(event) => setProgramId(event.target.value)} aria-label="Filière">
+            <Select value={programId} onChange={(event) => setProgramId(event.target.value)} aria-label={__snaT("Filière")}>
               <option value="">Toutes les filières</option>
               {programs.map((program) => (
                 <option key={program.id} value={program.id}>{program.code} — {program.name}</option>
               ))}
             </Select>
-            <Select value={semester} onChange={(event) => setSemester(event.target.value)} aria-label="Semestre">
+            <Select value={semester} onChange={(event) => setSemester(event.target.value)} aria-label={__snaT("Semestre")}>
               <option value="">Tous les semestres</option>
               {[1, 2, 3, 4, 5, 6].map((value) => <option key={value} value={value}>Semestre {value}</option>)}
             </Select>
@@ -140,7 +143,7 @@ export function Units() {
         {isLoading && <div className="card-pad"><TableSkeleton rows={6} cols={5} /></div>}
         {isError && (
           <div className="card-pad">
-            <EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} />
+            <EmptyState icon={AlertTriangle} title={__snaT("Chargement impossible")} action={<Button onClick={() => refetch()}>{__snaT("Réessayer")}</Button>} />
           </div>
         )}
         {!isLoading && !isError && items.length === 0 && (
@@ -160,13 +163,13 @@ export function Units() {
               <thead>
                 <tr>
                   <th>Unité</th>
-                  <th className="hide-sm">Filière</th>
-                  <th>Semestre</th>
-                  <th>Crédits</th>
+                  <th className="hide-sm">{__snaT("Filière")}</th>
+                  <th>{__snaT("Semestre")}</th>
+                  <th>{__snaT("Crédits")}</th>
                   <th className="hide-sm">Heures</th>
-                  <th className="hide-sm">Enseignant</th>
-                  <th>Statut</th>
-                  <th aria-label="Actions" />
+                  <th className="hide-sm">{__snaT("Enseignant")}</th>
+                  <th>{__snaT("Statut")}</th>
+                  <th aria-label={__snaT("Actions")} />
                 </tr>
               </thead>
               <tbody>
@@ -210,7 +213,7 @@ export function Units() {
         wide
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setFormOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>{__snaT("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
               {editing ? 'Enregistrer' : "Créer l'unité"}
             </Button>
@@ -223,13 +226,13 @@ export function Units() {
               {formError}
             </div>
           )}
-          <Field label="Intitulé" htmlFor="uTitle" className="span-2">
+          <Field label={__snaT("Intitulé")} htmlFor="uTitle" className="span-2">
             <Input id="uTitle" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="Bases de données relationnelles" />
           </Field>
           <Field label="Code" htmlFor="uCode">
             <Input id="uCode" value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} placeholder="INF-110" />
           </Field>
-          <Field label="Filière" htmlFor="uProgram">
+          <Field label={__snaT("Filière")} htmlFor="uProgram">
             <Select id="uProgram" value={form.programId} onChange={(event) => setForm({ ...form, programId: event.target.value })}>
               <option value="">Sélectionner…</option>
               {programs.map((program) => (
@@ -237,18 +240,18 @@ export function Units() {
               ))}
             </Select>
           </Field>
-          <Field label="Semestre" htmlFor="uSemester">
+          <Field label={__snaT("Semestre")} htmlFor="uSemester">
             <Select id="uSemester" value={form.semester} onChange={(event) => setForm({ ...form, semester: event.target.value })}>
               {[1, 2, 3, 4, 5, 6, 7, 8].map((value) => <option key={value} value={value}>Semestre {value}</option>)}
             </Select>
           </Field>
-          <Field label="Crédits" htmlFor="uCredits">
+          <Field label={__snaT("Crédits")} htmlFor="uCredits">
             <Input id="uCredits" type="number" min={0} max={60} value={form.credits} onChange={(event) => setForm({ ...form, credits: event.target.value })} />
           </Field>
           <Field label="Volume horaire" htmlFor="uHours">
             <Input id="uHours" type="number" min={0} max={500} value={form.hours} onChange={(event) => setForm({ ...form, hours: event.target.value })} />
           </Field>
-          <Field label="Enseignant" htmlFor="uTeacher">
+          <Field label={__snaT("Enseignant")} htmlFor="uTeacher">
             <Select id="uTeacher" value={form.teacherId} onChange={(event) => setForm({ ...form, teacherId: event.target.value })}>
               <option value="">À affecter</option>
               {teachers.map((teacher) => (
@@ -256,13 +259,13 @@ export function Units() {
               ))}
             </Select>
           </Field>
-          <Field label="Statut" htmlFor="uStatus">
+          <Field label={__snaT("Statut")} htmlFor="uStatus">
             <Select id="uStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
               <option value="actif">Actif</option>
               <option value="archive">Archivé</option>
             </Select>
           </Field>
-          <Field label="Description" htmlFor="uDesc" className="span-2">
+          <Field label={__snaT("Description")} htmlFor="uDesc" className="span-2">
             <Textarea id="uDesc" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Contenu et objectifs pédagogiques…" />
           </Field>
         </div>

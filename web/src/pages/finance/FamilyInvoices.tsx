@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CreditCard } from 'lucide-react';
@@ -13,6 +14,8 @@ type OnlinePayment = { reference: string; amount: number; currency: string; stat
 
 /** Seules les factures des enfants rattachés au parent sont renvoyées par l'API. */
 export function FamilyInvoices() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user } = useAuth();
   const [invoiceId, setInvoiceId] = useState('');
   const [amount, setAmount] = useState('');
@@ -50,7 +53,7 @@ export function FamilyInvoices() {
     <SectionHead title="Payer les frais en ligne" action={<CreditCard size={18} />} />
     <p className="muted-xs">Choisissez la facture de votre enfant. Le paiement est affecté à cette facture et confirmé uniquement après retour du prestataire.</p>
     {invoices.isLoading && <p>Chargement des factures…</p>}
-    {invoices.isError && <p>Impossible de charger les factures. <Button onClick={() => invoices.refetch()}>Réessayer</Button></p>}
+    {invoices.isError && <p>Impossible de charger les factures. <Button onClick={() => invoices.refetch()}>{__snaT("Réessayer")}</Button></p>}
     {!invoices.isLoading && !invoices.isError && !due.length && <p className="muted-xs">Aucune facture à régler.</p>}
     {due.length > 0 && <div className="stack gap-12">
       <Field label="Enfant et frais à régler">
@@ -72,7 +75,7 @@ export function FamilyInvoices() {
             <p>{selected.studentName} · {selected.planName || 'Frais scolaires'} · facture {selected.reference}</p>
             <p>{formatNumber(numericAmount)} {selected.currency} · numéro {phone.trim()}</p>
             <p className="small">Vérifiez et confirmez le numéro à débiter sur la page sécurisée ou auprès de votre opérateur : il peut vous demander une confirmation supplémentaire. Ne recommencez pas si le paiement reste en attente.</p>
-            <div className="row gap-8 wrap"><Button onClick={() => setConfirming(false)} disabled={checkout.isPending}>Modifier</Button><Button variant="primary" loading={checkout.isPending} disabled={checkout.isPending || !validAmount} onClick={() => checkout.mutate()}>Confirmer le paiement</Button></div>
+            <div className="row gap-8 wrap"><Button onClick={() => setConfirming(false)} disabled={checkout.isPending}>{__snaT("Modifier")}</Button><Button variant="primary" loading={checkout.isPending} disabled={checkout.isPending || !validAmount} onClick={() => checkout.mutate()}>Confirmer le paiement</Button></div>
           </div>
         </div>}
       </>}
@@ -80,7 +83,7 @@ export function FamilyInvoices() {
     {message && <p role="status">{message}</p>}
     <SectionHead title="Historique des paiements en ligne" />
     {history.isLoading && <p className="muted-xs">Chargement…</p>}
-    {history.isError && <p>Historique indisponible. <Button onClick={() => history.refetch()}>Réessayer</Button></p>}
+    {history.isError && <p>Historique indisponible. <Button onClick={() => history.refetch()}>{__snaT("Réessayer")}</Button></p>}
     {!history.isLoading && !history.isError && !history.data?.items.length && <p className="muted-xs">Aucune demande de paiement en ligne.</p>}
     <div className="stack gap-8">{history.data?.items.map((item) => <div className="row gap-10 wrap" key={item.reference} style={{ justifyContent: 'space-between' }}>
       <div><strong>{item.studentName} · {formatNumber(item.amount)} {item.currency}</strong><div className="muted-xs">{item.planName || 'Frais scolaires'} · {item.invoiceReference} · {item.reference} · {formatDateTime(item.createdAt)}</div></div>

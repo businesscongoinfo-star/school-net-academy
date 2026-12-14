@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useLanguage, translate } from '../lib/language';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -27,6 +28,8 @@ const emptyForm: FormState = {
 };
 
 export function Classes() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user } = useAuth();
@@ -131,7 +134,7 @@ export function Classes() {
           {(meta.data?.levels ?? []).map((level) => <option key={level} value={level}>{level}</option>)}
         </Select>
         {(search || levelFilter) && (
-          <Button variant="ghost" onClick={() => { setSearch(''); setLevelFilter(''); }}>Réinitialiser</Button>
+          <Button variant="ghost" onClick={() => { setSearch(''); setLevelFilter(''); }}>{__snaT("Réinitialiser")}</Button>
         )}
       </div>
 
@@ -253,7 +256,7 @@ export function Classes() {
           <Field label={t("Frais annuels (FCFA)")} htmlFor="classFee">
             <Input id="classFee" type="number" min={0} step={5000} value={form.tuitionFee} onChange={(event) => setForm({ ...form, tuitionFee: event.target.value })} />
           </Field>
-          <Field label="Horaires" htmlFor="classSchedule" className="span-2">
+          <Field label={__snaT("Horaires")} htmlFor="classSchedule" className="span-2">
             <Input id="classSchedule" value={form.schedule} onChange={(event) => setForm({ ...form, schedule: event.target.value })} placeholder="07:30 — 12:30" />
           </Field>
         </div>
@@ -275,6 +278,8 @@ export function Classes() {
 }
 
 function ClassDrawer({ classRoom, onClose }: { classRoom: ClassRoom | null; onClose: () => void }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { data, isLoading } = useQuery({
     queryKey: ['class', classRoom?.id],
     queryFn: () => get<{ class: ClassRoom; students: Student[] }>(`/classes/${classRoom?.id}`),
@@ -291,17 +296,17 @@ function ClassDrawer({ classRoom, onClose }: { classRoom: ClassRoom | null; onCl
             {classRoom?.level} · {classRoom?.room ?? 'Salle non définie'} · {classRoom?.teacherName ?? 'Sans titulaire'}
           </div>
         </div>
-        <button className="icon-btn" onClick={onClose} aria-label="Fermer"><span style={{ fontSize: 18 }}>×</span></button>
+        <button className="icon-btn" onClick={onClose} aria-label={__snaT("Fermer")}><span style={{ fontSize: 18 }}>×</span></button>
       </div>
       <div className="drawer-body">
         <div className="grid grid-2" style={{ gap: 10 }}>
           <div className="card card-pad">
-            <div className="stat-label">Effectif</div>
+            <div className="stat-label">{__snaT("Effectif")}</div>
             <div className="stat-value" style={{ fontSize: 22 }}>{data?.class.studentCount ?? classRoom?.studentCount ?? 0}</div>
             <div className="tiny muted">sur {classRoom?.capacity} places</div>
           </div>
           <div className="card card-pad">
-            <div className="stat-label">Frais annuels</div>
+            <div className="stat-label">{__snaT("Frais annuels")}</div>
             <div className="stat-value" style={{ fontSize: 22 }}>{formatMoney(classRoom?.tuitionFee, true)}</div>
             <div className="tiny muted">par élève</div>
           </div>

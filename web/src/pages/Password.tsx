@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, KeyRound, Mail, ShieldCheck } from 'lucide-react';
@@ -38,6 +39,8 @@ function AuthFrame({ title, subtitle, children }: { title: string; subtitle: str
 }
 
 export function ForgotPassword() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [email, setEmail] = useState('');
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState<{
@@ -83,7 +86,7 @@ export function ForgotPassword() {
               <KeyRound size={15} /> Ouvrir le lien de réinitialisation
             </Link>
           )}
-          <Link className="btn btn-secondary btn-block" to="/connexion">Retour à la connexion</Link>
+          <Link className="btn btn-secondary btn-block" to="/connexion">{__snaT("Retour à la connexion")}</Link>
         </div>
       ) : (
         <form onSubmit={submit} className="stack gap-16">
@@ -125,6 +128,8 @@ function readSupabaseTokens() {
 }
 
 export function ResetPassword() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const token = params.get('token') ?? '';
@@ -171,7 +176,7 @@ export function ResetPassword() {
   }
 
   return (
-    <AuthFrame title="Nouveau mot de passe" subtitle="Choisissez un mot de passe d'au moins 8 caractères, différent des précédents.">
+    <AuthFrame title={__snaT("Nouveau mot de passe")} subtitle="Choisissez un mot de passe d'au moins 8 caractères, différent des précédents.">
       {done ? (
         <div className="callout success">
           <CheckCircle2 size={17} />
@@ -182,10 +187,10 @@ export function ResetPassword() {
         </div>
       ) : (
         <form onSubmit={submit} className="stack gap-16">
-          <Field label="Nouveau mot de passe">
+          <Field label={__snaT("Nouveau mot de passe")}>
             <Input type="password" autoFocus value={password} onChange={(event) => setPassword(event.target.value)} placeholder="••••••••" />
           </Field>
-          <Field label="Confirmer le mot de passe">
+          <Field label={__snaT("Confirmer le mot de passe")}>
             <Input type="password" value={confirm} onChange={(event) => setConfirm(event.target.value)} placeholder="••••••••" />
           </Field>
           {error && <p className="error-text">{error}</p>}

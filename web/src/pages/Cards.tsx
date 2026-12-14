@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,6 +24,8 @@ import { ScanPanel } from '../components/scan-panel';
 import { useToast } from '../components/toast';
 
 export function Cards() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const toast = useToast();
   const { can, isAdmin } = usePermissions();
   const queryClient = useQueryClient();
@@ -180,7 +183,7 @@ export function Cards() {
   return (
     <>
       <PageHeader
-        title="Cartes scolaires"
+        title={__snaT("Cartes scolaires")}
         subtitle="Une carte par élève : QR code, code-barres et badge NFC pour signer les présences."
         actions={(
           <div className="row gap-8 wrap">
@@ -241,7 +244,7 @@ export function Cards() {
           <div className="card-body">
             <div className="filters-row">
               <SearchInput value={search} onChange={setSearch} placeholder="Nom, matricule ou code carte…" />
-              <Select value={classId} onChange={(event) => setClassId(event.target.value)} aria-label="Classe">
+              <Select value={classId} onChange={(event) => setClassId(event.target.value)} aria-label={__snaT("Classe")}>
                 <option value="">Toutes les classes</option>
                 {(meta.data?.classes ?? []).map((cls) => (
                   <option key={cls.id} value={cls.id}>{cls.name}</option>
@@ -259,8 +262,8 @@ export function Cards() {
               <EmptyState
                 icon={AlertTriangle}
                 title="Les cartes n'ont pas pu être chargées"
-                description="Vérifiez votre connexion puis réessayez."
-                action={<Button variant="primary" onClick={() => refetch()}>Réessayer</Button>}
+                description={__snaT("Vérifiez votre connexion puis réessayez.")}
+                action={<Button variant="primary" onClick={() => refetch()}>{__snaT("Réessayer")}</Button>}
               />
             )}
 
@@ -395,10 +398,10 @@ export function Cards() {
         wide
         footer={selectedLive ? (
           <>
-            <Button variant="secondary" onClick={() => setSelected(null)}>Fermer</Button>
+            <Button variant="secondary" onClick={() => setSelected(null)}>{__snaT("Fermer")}</Button>
             <Button variant="secondary" icon={ImageDown} loading={exporting === 'png'} onClick={exportPng}>PNG</Button>
             <Button variant="secondary" icon={FileDown} loading={exporting === 'pdf'} onClick={exportPdf}>PDF</Button>
-            <Button variant="secondary" icon={Printer} onClick={() => printCards([selectedLive], 'card')}>Imprimer</Button>
+            <Button variant="secondary" icon={Printer} onClick={() => printCards([selectedLive], 'card')}>{__snaT("Imprimer")}</Button>
             <Button variant="primary" icon={UserCheck} onClick={() => sign.mutate(selectedLive.studentId)} disabled={sign.isPending}>
               Signer la présence
             </Button>
@@ -412,11 +415,11 @@ export function Cards() {
               <InfoLine label="Matricule" value={selectedLive.matricule} />
               <InfoLine label="Code carte" value={can('badge') ? (selectedLive.cardCode ?? 'à émettre') : '•••'} />
               <InfoLine label="Classe / filière" value={selectedLive.className ?? selectedLive.programName ?? '—'} />
-              <InfoLine label="Année scolaire" value={selectedLive.schoolYear} />
+              <InfoLine label={__snaT("Année scolaire")} value={selectedLive.schoolYear} />
               <InfoLine label="Badge NFC" value={can('badge') ? (selectedLive.nfcTag ?? 'aucun') : '•••'} />
               <InfoLine label="Émise le" value={selectedLive.issuedAt ? formatDate(selectedLive.issuedAt) : '—'} />
-              <InfoLine label="Tuteur" value={can('guardian') ? (selectedLive.guardianName ?? '—') : '•••'} />
-              <InfoLine label="Contact" value={can('contact') ? (selectedLive.guardianPhone ?? '—') : '•••'} />
+              <InfoLine label={__snaT("Tuteur")} value={can('guardian') ? (selectedLive.guardianName ?? '—') : '•••'} />
+              <InfoLine label={__snaT("Contact")} value={can('contact') ? (selectedLive.guardianPhone ?? '—') : '•••'} />
             </div>
           </div>
         )}

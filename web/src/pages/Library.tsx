@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useLanguage, translate } from '../lib/language';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -31,6 +32,8 @@ function inTwoWeeks() {
 }
 
 export function Library() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user } = useAuth();
@@ -229,7 +232,7 @@ export function Library() {
       <div className="grid grid-4">
         <StatCard label={t("Ouvrages")} value={stats.total ?? 0} icon={BookOpen} loading={booksQuery.isLoading || loansQuery.isLoading} foot={<span>{stats.copies ?? 0} exemplaires</span>} />
         <StatCard label="Disponibles" value={stats.disponibles ?? 0} icon={LibraryIcon} tone="info" loading={booksQuery.isLoading} foot={<span>Prêts possibles</span>} />
-        <StatCard label="Prêts en cours" value={stats.enCours ?? 0} icon={Users} tone="violet" loading={loansQuery.isLoading} foot={<span>{stats.emprunts ?? 0} ouvrages sortis</span>} />
+        <StatCard label={__snaT("Prêts en cours")} value={stats.enCours ?? 0} icon={Users} tone="violet" loading={loansQuery.isLoading} foot={<span>{stats.emprunts ?? 0} ouvrages sortis</span>} />
         <StatCard label="Retards" value={stats.retards ?? 0} icon={AlertTriangle} tone="danger" loading={loansQuery.isLoading} foot={<span>Relances à effectuer</span>} />
       </div>
 
@@ -283,7 +286,7 @@ export function Library() {
                   <thead>
                     <tr>
                       <th>Ouvrage</th>
-                      <th className="hide-sm">Catégorie</th>
+                      <th className="hide-sm">{__snaT("Catégorie")}</th>
                       <th className="hide-sm">Rayon</th>
                       <th>Disponibilité</th>
                       <th>Emprunts</th>

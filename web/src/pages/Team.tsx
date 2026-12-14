@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -76,6 +77,8 @@ const MODULE_LABEL: Record<string, string> = {
 };
 
 export function Team() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -217,7 +220,7 @@ export function Team() {
   return (
     <>
       <PageHeader
-        title="Équipe & accès"
+        title={__snaT("Équipe & accès")}
         subtitle="Créez un accès par membre du personnel, attribuez son rôle et gardez le contrôle."
         actions={(
           <>
@@ -321,7 +324,7 @@ export function Team() {
               >
                 WhatsApp
               </Button>
-              <Button variant="ghost" onClick={() => setCredentials(null)}>Fermer</Button>
+              <Button variant="ghost" onClick={() => setCredentials(null)}>{__snaT("Fermer")}</Button>
             </div>
           </div>
         </Card>
@@ -353,7 +356,7 @@ export function Team() {
               >
                 WhatsApp
               </Button>
-              <Button variant="ghost" onClick={() => setAccessLink(null)}>Fermer</Button>
+              <Button variant="ghost" onClick={() => setAccessLink(null)}>{__snaT("Fermer")}</Button>
             </div>
           </div>
         </Card>
@@ -398,9 +401,9 @@ export function Team() {
                 <thead>
                   <tr>
                     <th>Membre</th>
-                    <th>Rôle</th>
+                    <th>{__snaT("Rôle")}</th>
                     <th>Accès</th>
-                    <th style={{ width: 150 }}>Actions</th>
+                    <th style={{ width: 150 }}>{__snaT("Actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -543,7 +546,7 @@ export function Team() {
         description="Un accès personnel, limité aux domaines de son rôle."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setAdding(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setAdding(false)}>{__snaT("Annuler")}</Button>
             <Button
               variant="primary"
               icon={UserPlus}
@@ -557,26 +560,26 @@ export function Team() {
       >
         <div className="stack">
           <div className="form-grid">
-            <Field label="Nom complet" required>
+            <Field label={__snaT("Nom complet")} required>
               <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Ex. Alice Nkodia" />
             </Field>
-            <Field label="Adresse e-mail" hint="Sert d'identifiant de connexion." required>
+            <Field label={__snaT("Adresse e-mail")} hint="Sert d'identifiant de connexion." required>
               <Input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="alice@mon-ecole.cg" />
             </Field>
-            <Field label="Rôle">
+            <Field label={__snaT("Rôle")}>
               <Select value={form.staffRole} onChange={(event) => setForm({ ...form, staffRole: event.target.value })}>
                 {roles.map((role) => (
                   <option key={role.id} value={role.id}>{role.label}</option>
                 ))}
               </Select>
             </Field>
-            <Field label="Téléphone">
+            <Field label={__snaT("Téléphone")}>
               <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 …" />
             </Field>
             <Field label="Fonction affichée" hint="Laissez vide pour utiliser le rôle.">
               <Input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder={selectedRole?.label ?? ''} />
             </Field>
-            <Field label="Mot de passe" hint="Vide = provisoire, généré et affiché une seule fois.">
+            <Field label={__snaT("Mot de passe")} hint="Vide = provisoire, généré et affiché une seule fois.">
               <Input
                 type="text"
                 value={form.password}

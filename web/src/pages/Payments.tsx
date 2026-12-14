@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -29,6 +30,8 @@ type FormState = {
 };
 
 export function Payments() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user } = useAuth();
@@ -204,7 +207,7 @@ export function Payments() {
             <Button icon={Printer} onClick={() => window.print()} title="Imprimer la liste ou l'enregistrer en PDF">
               Imprimer / PDF
             </Button>
-            <Button icon={Download} onClick={exportCsv} disabled={!items.length}>Exporter</Button>
+            <Button icon={Download} onClick={exportCsv} disabled={!items.length}>{__snaT("Exporter")}</Button>
             {isAdmin && <Button variant="primary" icon={Plus} onClick={() => openCreate()}>Enregistrer un paiement</Button>}
           </div>
         )}
@@ -214,7 +217,7 @@ export function Payments() {
       <div className="grid grid-4">
         <StatCard label={t("Total encaissé")} value={formatMoney(stats.encaisse, true)} icon={Wallet} loading={isLoading} foot={<span>{stats.transactions ?? 0} transactions</span>} />
         <StatCard label={t("30 derniers jours")} value={formatMoney(stats.recent, true)} icon={TrendingUp} tone="violet" loading={isLoading} foot={<><span className="trend up"><ArrowUpRight size={12} /></span><span>activité récente</span></>} />
-        <StatCard label={t("En attente")} value={formatMoney(stats.enAttente, true)} icon={Clock} tone="amber" loading={isLoading} foot={<span>Échéances à venir</span>} />
+        <StatCard label={t("En attente")} value={formatMoney(stats.enAttente, true)} icon={Clock} tone="amber" loading={isLoading} foot={<span>{__snaT("Échéances à venir")}</span>} />
         <StatCard label={t("En retard")} value={formatMoney(stats.retard, true)} icon={AlertCircle} tone="danger" loading={isLoading} foot={<span>Relances à effectuer</span>} />
       </div>
 
@@ -247,7 +250,7 @@ export function Payments() {
             title={hasFilters ? 'Aucun paiement ne correspond' : isAdmin ? 'Aucun paiement enregistré' : 'Aucun paiement'}
             description={hasFilters ? 'Réinitialisez les filtres pour retrouver l’ensemble des transactions.' : isAdmin ? 'Enregistrez un premier encaissement pour suivre la scolarité.' : 'Les frais réglés apparaîtront ici.'}
             action={hasFilters ? (
-              <Button onClick={() => { setSearch(''); setStatusFilter(''); setMethodFilter(''); setTypeFilter(''); }}>Réinitialiser</Button>
+              <Button onClick={() => { setSearch(''); setStatusFilter(''); setMethodFilter(''); setTypeFilter(''); }}>{__snaT("Réinitialiser")}</Button>
             ) : isAdmin ? (
               <Button variant="primary" icon={Plus} onClick={() => openCreate()}>Enregistrer un paiement</Button>
             ) : undefined}
@@ -261,10 +264,10 @@ export function Payments() {
                 <thead>
                   <tr>
                     <th>{t("Élève")}</th>
-                    <th className="hide-sm">Référence</th>
+                    <th className="hide-sm">{__snaT("Référence")}</th>
                     <th>Frais</th>
-                    <th className="hide-sm">Moyen</th>
-                    <th>Montant</th>
+                    <th className="hide-sm">{__snaT("Moyen")}</th>
+                    <th>{__snaT("Montant")}</th>
                     <th>{t("Statut")}</th>
                     <th aria-label={t("Actions")} />
                   </tr>

@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -57,6 +58,8 @@ const emptyForm = {
 };
 
 export function Schools() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user, refresh } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -121,7 +124,7 @@ export function Schools() {
   return (
     <>
       <PageHeader
-        title="Établissements"
+        title={__snaT("Établissements")}
         subtitle="Les établissements gérés par votre compte, avec leurs effectifs réels."
         actions={isAdmin && (
           <Button variant="primary" icon={Plus} onClick={() => setAdding(true)} disabled={!schools.data?.canAdd}>
@@ -132,7 +135,7 @@ export function Schools() {
 
       {items.length > 1 && (
         <div className="stats-grid" style={{ marginBottom: 16 }}>
-          <StatCard label="Établissements" value={items.length} icon={Building2} tone="primary" />
+          <StatCard label={__snaT("Établissements")} value={items.length} icon={Building2} tone="primary" />
           <StatCard label="Élèves (tous)" value={totals.students} icon={GraduationCap} tone="info" />
           <StatCard label="Classes (toutes)" value={totals.classes} icon={Users} tone="violet" />
           <StatCard label="Enseignants (tous)" value={totals.teachers} icon={Wallet} tone="info" />
@@ -146,8 +149,8 @@ export function Schools() {
           <EmptyState
             icon={Building2}
             title="Impossible de charger vos établissements"
-            description="Vérifiez votre connexion puis réessayez."
-            action={<Button onClick={() => schools.refetch()}>Réessayer</Button>}
+            description={__snaT("Vérifiez votre connexion puis réessayez.")}
+            action={<Button onClick={() => schools.refetch()}>{__snaT("Réessayer")}</Button>}
           />
         </Card>
       ) : (
@@ -243,7 +246,7 @@ export function Schools() {
         description="Un nouvel espace, rattaché à votre compte, avec son propre personnel et ses propres élèves."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setAdding(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setAdding(false)}>{__snaT("Annuler")}</Button>
             <Button variant="primary" icon={Plus} loading={create.isPending} onClick={() => create.mutate()}>
               Créer l'établissement
             </Button>
@@ -257,14 +260,14 @@ export function Schools() {
             placeholder="Ex. Complexe scolaire Les Palmiers"
           />
         </Field>
-        <Field label="Type">
+        <Field label={__snaT("Type")}>
           <Select value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value })}>
             <option value="ecole">École</option>
             <option value="universite">Université</option>
             <option value="mixte">École &amp; université</option>
           </Select>
         </Field>
-        <Field label="Pays" required>
+        <Field label={__snaT("Pays")} required>
           <Input value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} />
         </Field>
         <div className="grid-2 gap-12">
@@ -275,7 +278,7 @@ export function Schools() {
               onChange={(event) => setForm({ ...form, countryCode: event.target.value.toUpperCase() })}
             />
           </Field>
-          <Field label="Devise" hint="Ex. XAF">
+          <Field label={__snaT("Devise")} hint="Ex. XAF">
             <Input
               value={form.currency}
               maxLength={3}
@@ -283,10 +286,10 @@ export function Schools() {
             />
           </Field>
         </div>
-        <Field label="Ville">
+        <Field label={__snaT("Ville")}>
           <Input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Ex. Brazzaville" />
         </Field>
-        <Field label="Téléphone">
+        <Field label={__snaT("Téléphone")}>
           <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 …" />
         </Field>
         <Field label="E-mail de l'établissement" hint="Vide = votre adresse de compte.">

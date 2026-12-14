@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -32,6 +33,8 @@ const RISK_LABEL: Record<RiskStudent['level'], string> = {
 };
 
 export function Reports() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user } = useAuth();
   const toast = useToast();
   const isParent = user?.role === 'parent';
@@ -99,13 +102,13 @@ export function Reports() {
   if (isError) {
     return (
       <>
-        <PageHeader title="Rapports & analyses" subtitle="Les indicateurs n'ont pas pu être chargés." />
+        <PageHeader title={__snaT("Rapports & analyses")} subtitle="Les indicateurs n'ont pas pu être chargés." />
         <Card>
           <EmptyState
             icon={AlertTriangle}
             title="Analyse indisponible"
             description="Vérifiez votre connexion puis relancez l'analyse."
-            action={<Button variant="primary" icon={RefreshCw} onClick={() => refetch()}>Réessayer</Button>}
+            action={<Button variant="primary" icon={RefreshCw} onClick={() => refetch()}>{__snaT("Réessayer")}</Button>}
           />
         </Card>
       </>
@@ -115,11 +118,11 @@ export function Reports() {
   return (
     <>
       <PageHeader
-        title="Rapports & analyses"
+        title={__snaT("Rapports & analyses")}
         subtitle={`Pilotage ${data?.term ? `· ${data.term}` : ''} — 90 derniers jours${data ? ` (${data.period.from} → ${data.period.to})` : ''}`}
         actions={(
           <div className="row gap-8 wrap no-print">
-            <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>Actualiser</Button>
+            <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>{__snaT("Actualiser")}</Button>
             <Button icon={Printer} onClick={() => window.print()} title="Imprimer ou enregistrer le rapport en PDF">
               Imprimer / PDF
             </Button>
@@ -149,7 +152,7 @@ export function Reports() {
           foot={<span className="small muted">{formatNumber(kpis?.effectif ?? 0)} fiches · +{kpis?.nouveaux ?? 0} sur 30 j</span>}
         />
         <StatCard
-          label="Taux de présence" icon={UserCheck} tone="info" loading={isLoading}
+          label={__snaT("Taux de présence")} icon={UserCheck} tone="info" loading={isLoading}
           value={`${kpis?.presence ?? 0} %`}
           foot={<span className="small muted">{formatNumber(kpis?.presences ?? 0)} présences · {formatNumber(kpis?.absences ?? 0)} absences</span>}
         />
@@ -159,7 +162,7 @@ export function Reports() {
           foot={<span className="small muted">{formatMoney(kpis?.encaisse ?? 0)} encaissés · {formatMoney(kpis?.impayes ?? 0)} dus</span>}
         />
         <StatCard
-          label="Moyenne générale" icon={GraduationCap} tone="violet" loading={isLoading}
+          label={__snaT("Moyenne générale")} icon={GraduationCap} tone="violet" loading={isLoading}
           value={formatAverage(kpis?.moyenne ?? null)}
           foot={<span className="small muted">{kpis?.reussite ?? 0} % ≥ 10/20 · {formatNumber(kpis?.elevesNotes ?? 0)} élèves notés</span>}
         />
@@ -207,14 +210,14 @@ export function Reports() {
       <div className="grid grid-2 gap-16 mt-16">
         <Card>
           <div className="card-body">
-            <SectionHead title="Classes" action={<Link className="link-arrow small" to="/app/classes">Toutes les classes <ArrowRight size={13} /></Link>} />
+            <SectionHead title={__snaT("Classes")} action={<Link className="link-arrow small" to="/app/classes">{__snaT("Toutes les classes")} <ArrowRight size={13} /></Link>} />
             {isLoading ? <TableSkeleton rows={5} cols={4} /> : classes.length === 0 ? (
-              <EmptyState icon={BarChart3} title="Aucune classe" description="Créez des classes pour suivre leur performance." />
+              <EmptyState icon={BarChart3} title={__snaT("Aucune classe")} description="Créez des classes pour suivre leur performance." />
             ) : (
               <div className="table-wrap">
                 <table className="table">
                   <thead>
-                    <tr><th>Classe</th><th>Effectif</th><th>Moyenne</th><th>Présence</th><th>Recouvrement</th></tr>
+                    <tr><th>{__snaT("Classe")}</th><th>{__snaT("Effectif")}</th><th>{__snaT("Moyenne")}</th><th>Présence</th><th>Recouvrement</th></tr>
                   </thead>
                   <tbody>
                     {classes.slice(0, 8).map((klass) => (
@@ -277,7 +280,7 @@ export function Reports() {
                 onChange={setSearch}
                 placeholder="Rechercher un élève, un matricule, un tuteur…"
               />
-              <Select value={riskClass} onChange={(event) => setRiskClass(event.target.value)} aria-label="Classe">
+              <Select value={riskClass} onChange={(event) => setRiskClass(event.target.value)} aria-label={__snaT("Classe")}>
                 <option value="">Toutes les classes</option>
                 {classNames.map((name) => <option key={name} value={name}>{name}</option>)}
               </Select>
@@ -303,15 +306,15 @@ export function Reports() {
               icon={SearchX}
               title="Aucun élève ne correspond"
               description="Ajustez la recherche ou réinitialisez les filtres pour retrouver la liste complète."
-              action={<Button onClick={() => { setSearch(''); setRiskClass(''); setRiskLevel(''); }}>Réinitialiser</Button>}
+              action={<Button onClick={() => { setSearch(''); setRiskClass(''); setRiskLevel(''); }}>{__snaT("Réinitialiser")}</Button>}
             />
           ) : (
             <div className="table-wrap">
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Élève</th><th>Classe</th><th>Score</th><th>Motifs</th>
-                    <th>Impayé</th><th>Moyenne</th><th>Tuteur</th><th className="no-print" />
+                    <th>{__snaT("Élève")}</th><th>{__snaT("Classe")}</th><th>Score</th><th>Motifs</th>
+                    <th>Impayé</th><th>{__snaT("Moyenne")}</th><th>{__snaT("Tuteur")}</th><th className="no-print" />
                   </tr>
                 </thead>
                 <tbody>
@@ -370,9 +373,9 @@ export function Reports() {
                 Relancez les familles en retard depuis Paiements, notez les présences par scan et partagez les résultats d’un trimestre.
               </p>
             </div>
-            <Link className="btn btn-primary" to="/app/paiements">Paiements <ArrowRight size={14} /></Link>
-            <Link className="btn btn-secondary" to="/app/presences">Présences</Link>
-            <Link className="btn btn-secondary" to="/app/resultats">Résultats</Link>
+            <Link className="btn btn-primary" to="/app/paiements">{__snaT("Paiements")} <ArrowRight size={14} /></Link>
+            <Link className="btn btn-secondary" to="/app/presences">{__snaT("Présences")}</Link>
+            <Link className="btn btn-secondary" to="/app/resultats">{__snaT("Résultats")}</Link>
           </div>
         </Card>
       )}

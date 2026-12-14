@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { Fragment, useState } from 'react';
 import { History, Search } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -45,6 +46,8 @@ const summarize = (value: unknown) => {
 
 /** Journal d'audit de la plateforme : qui a fait quoi, quand, d'où, et quelle valeur a changé. */
 export function AuditTab() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [search, setSearch] = useState('');
   const [action, setAction] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -72,7 +75,7 @@ export function AuditTab() {
 
       <div className="row gap-10 wrap" style={{ alignItems: 'end' }}>
         <label className="field grow" style={{ minWidth: 240 }}>
-          <span className="label">Rechercher</span>
+          <span className="label">{__snaT("Rechercher")}</span>
           <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Utilisateur, action, entité…" />
         </label>
         <label className="field" style={{ minWidth: 220 }}>
@@ -100,9 +103,9 @@ export function AuditTab() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th>Action</th>
-                  <th>Auteur</th>
+                  <th>{__snaT("Date")}</th>
+                  <th>{__snaT("Action")}</th>
+                  <th>{__snaT("Auteur")}</th>
                   <th>Entité</th>
                   <th>IP</th>
                   <th />

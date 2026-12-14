@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -56,6 +57,8 @@ const emptyForm: FormState = {
 };
 
 export function Students() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user } = useAuth();
@@ -292,7 +295,7 @@ export function Students() {
         subtitle={isParent ? 'Suivez la scolarité de vos enfants.' : 'Dossiers, affectations et situation financière des élèves.'}
         actions={isParent ? undefined : (
           <>
-            <Button icon={Download} onClick={exportCsv} disabled={!filtered.length}>Exporter</Button>
+            <Button icon={Download} onClick={exportCsv} disabled={!filtered.length}>{__snaT("Exporter")}</Button>
             {isAdmin && <Button icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>Importer</Button>}
             {isAdmin && <Button icon={Users} onClick={() => setSearch('')}>Tout afficher</Button>}
             {isAdmin && <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvel élève</Button>}
@@ -302,7 +305,7 @@ export function Students() {
 
       {!isParent && <div className="grid grid-4">
         <StatCard label={isParent ? 'Enfants inscrits' : 'Élèves au total'} value={stats.total ?? 0} icon={Users} loading={isLoading} foot={<span>{stats.actifs ?? 0} actifs</span>} />
-        <StatCard label={t("Nouvelles inscriptions")} value={stats.nouveaux ?? 0} icon={UserPlus} tone="violet" loading={isLoading} foot={<span>30 derniers jours</span>} />
+        <StatCard label={t("Nouvelles inscriptions")} value={stats.nouveaux ?? 0} icon={UserPlus} tone="violet" loading={isLoading} foot={<span>{__snaT("30 derniers jours")}</span>} />
         <StatCard label={t("Solde à recouvrer")} value={formatMoney(stats.soldeDu, true)} icon={Wallet} tone="amber" loading={isLoading} foot={<span>Frais annuels restants</span>} />
         <StatCard label={t("Moyenne générale")} value={`${formatAverage(classAverage)}/20`} icon={Award} tone="info" loading={isLoading} foot={<span>{data?.term ?? 'Période en cours'}</span>} />
       </div>}
@@ -381,9 +384,9 @@ export function Students() {
                   <tr>
                     <th>{t("Élève")}</th>
                     <th>{t("Classe")}</th>
-                    <th className="hide-sm">Tuteur</th>
-                    <th>Moyenne</th>
-                    <th className="hide-sm">Scolarité</th>
+                    <th className="hide-sm">{__snaT("Tuteur")}</th>
+                    <th>{__snaT("Moyenne")}</th>
+                    <th className="hide-sm">{__snaT("Scolarité")}</th>
                     <th>{t("Statut")}</th>
                     <th aria-label={t("Actions")} />
                   </tr>
@@ -586,10 +589,10 @@ export function Students() {
           <Field label={t("E-mail du tuteur")} htmlFor="guardianEmail">
             <Input id="guardianEmail" type="email" value={form.guardianEmail} onChange={(event) => setForm({ ...form, guardianEmail: event.target.value })} placeholder="parent@exemple.cg" />
           </Field>
-          <Field label="Adresse" htmlFor="address">
+          <Field label={__snaT("Adresse")} htmlFor="address">
             <Input id="address" value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="Bacongo, Brazzaville" />
           </Field>
-          <Field label="Notes internes" htmlFor="notes" className="span-2">
+          <Field label={__snaT("Notes internes")} htmlFor="notes" className="span-2">
             <Textarea id="notes" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="Informations utiles (suivi médical, situation familiale…)" />
           </Field>
         </div>
@@ -667,6 +670,8 @@ function StudentDrawer({
   onCard: (studentId: string) => void;
   onParentAccess: (access: ParentAccess) => void;
 }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const [tab, setTab] = useState<'apercu' | 'paiements' | 'resultats' | 'famille'>('apercu');
@@ -777,15 +782,15 @@ function StudentDrawer({
                     ) : (
                       <InfoRow icon={GraduationCap} label={t("Classe")} value={`${student.className ?? 'Non affecté'}${student.mainTeacher ? ` · ${student.mainTeacher}` : ''}`} />
                     )}
-                    <InfoRow icon={Users} label="Tuteur" value={can('guardian') ? (student.guardianName ?? '—') : <Restricted compact />} />
-                    <InfoRow icon={Phone} label="Téléphone" value={can('contact') ? (student.guardianPhone ?? '—') : <Restricted compact />} />
+                    <InfoRow icon={Users} label={__snaT("Tuteur")} value={can('guardian') ? (student.guardianName ?? '—') : <Restricted compact />} />
+                    <InfoRow icon={Phone} label={__snaT("Téléphone")} value={can('contact') ? (student.guardianPhone ?? '—') : <Restricted compact />} />
                     <InfoRow icon={Mail} label="E-mail" value={can('contact') ? (student.guardianEmail ?? '—') : <Restricted compact />} />
-                    <InfoRow icon={MapPin} label="Adresse" value={can('personal') ? (student.address ?? '—') : <Restricted compact />} />
+                    <InfoRow icon={MapPin} label={__snaT("Adresse")} value={can('personal') ? (student.address ?? '—') : <Restricted compact />} />
                     <InfoRow icon={CalendarDays} label="Inscrit le" value={formatDate(student.enrolledAt)} />
                     {student.notes && (
                       <InfoRow
                         icon={FileText}
-                        label="Notes"
+                        label={__snaT("Notes")}
                         value={can('health') ? student.notes : <Restricted compact />}
                       />
                     )}

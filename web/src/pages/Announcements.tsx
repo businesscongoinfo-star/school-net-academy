@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Pencil, Trash2, Megaphone, Send, EyeOff, SearchX, AlertTriangle, Bell, Users, Copy } from 'lucide-react';
@@ -18,6 +19,8 @@ type FormState = { title: string; body: string; audience: string; status: string
 const emptyForm: FormState = { title: '', body: '', audience: 'tous', status: 'publie' };
 
 export function Announcements() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -144,16 +147,16 @@ export function Announcements() {
   return (
     <>
       <PageHeader
-        title="Annonces"
+        title={__snaT("Annonces")}
         subtitle={isAdmin ? 'Communiquez avec les parents, les enseignants et les élèves.' : 'Les communications de l’école qui vous concernent.'}
         actions={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle annonce</Button> : undefined}
       />
 
       {isAdmin && (
         <div className="grid grid-3">
-          <StatCard label="Annonces" value={stats.total ?? 0} icon={Megaphone} loading={isLoading} foot={<span>Toutes audiences</span>} />
+          <StatCard label={__snaT("Annonces")} value={stats.total ?? 0} icon={Megaphone} loading={isLoading} foot={<span>Toutes audiences</span>} />
           <StatCard label="Publiées" value={stats.publies ?? 0} icon={Send} tone="info" loading={isLoading} foot={<span>Visibles par les destinataires</span>} />
-          <StatCard label="Brouillons" value={stats.brouillons ?? 0} icon={EyeOff} tone="amber" loading={isLoading} foot={<span>À finaliser</span>} />
+          <StatCard label={__snaT("Brouillons")} value={stats.brouillons ?? 0} icon={EyeOff} tone="amber" loading={isLoading} foot={<span>À finaliser</span>} />
         </div>
       )}
 
@@ -176,7 +179,7 @@ export function Announcements() {
 
       {isLoading && <Card className="mt-16"><TableSkeleton rows={4} cols={3} /></Card>}
 
-      {isError && <Card className="mt-16"><EmptyState icon={AlertTriangle} title="Chargement impossible" action={<Button onClick={() => refetch()}>Réessayer</Button>} /></Card>}
+      {isError && <Card className="mt-16"><EmptyState icon={AlertTriangle} title={__snaT("Chargement impossible")} action={<Button onClick={() => refetch()}>{__snaT("Réessayer")}</Button>} /></Card>}
 
       {!isLoading && !isError && filtered.length === 0 && (
         <Card className="mt-16">
@@ -244,7 +247,7 @@ export function Announcements() {
         wide
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setFormOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>{__snaT("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
               {form.status === 'brouillon' ? 'Enregistrer le brouillon' : 'Publier l’annonce'}
             </Button>
@@ -257,19 +260,19 @@ export function Announcements() {
               {formError}
             </div>
           )}
-          <Field label="Titre" htmlFor="anTitle">
+          <Field label={__snaT("Titre")} htmlFor="anTitle">
             <Input id="anTitle" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="Réunion parents — Trimestre 2" />
           </Field>
           <Field label="Message" htmlFor="anBody">
             <Textarea id="anBody" rows={6} value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} placeholder="Détaillez l'information à communiquer…" />
           </Field>
           <div className="form-grid">
-            <Field label="Audience" htmlFor="anAudience">
+            <Field label={__snaT("Audience")} htmlFor="anAudience">
               <Select id="anAudience" value={form.audience} onChange={(event) => setForm({ ...form, audience: event.target.value })}>
                 {Object.entries(AUDIENCE).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
               </Select>
             </Field>
-            <Field label="Statut" htmlFor="anStatus">
+            <Field label={__snaT("Statut")} htmlFor="anStatus">
               <Select id="anStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
                 <option value="publie">Publier maintenant</option>
                 <option value="brouillon">Enregistrer en brouillon</option>

@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useLanguage, translate } from '../../lib/language';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -53,6 +54,8 @@ function greeting() {
 }
 
 export function StaffDashboard() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user } = useAuth();
@@ -100,11 +103,11 @@ export function StaffDashboard() {
         <div className="hello-stats">
           <div>
             <div className="v">{data?.kpis.activeStudents ?? 0}</div>
-            <div className="l">Élèves actifs</div>
+            <div className="l">{__snaT("Élèves actifs")}</div>
           </div>
           <div>
             <div className="v">{attendanceRate === null ? '—' : `${attendanceRate} %`}</div>
-            <div className="l">Présence du jour</div>
+            <div className="l">{__snaT("Présence du jour")}</div>
           </div>
           {data?.library && (
             <div>
@@ -219,7 +222,7 @@ export function StaffDashboard() {
               <h3>{t("Vie de l’école")}</h3>
               <p className="card-sub">Repères du jour</p>
             </div>
-            <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>Présences</Link>
+            <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Présences")}</Link>
           </div>
           <div className="card-body stack gap-12">
             <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -321,7 +324,7 @@ export function StaffDashboard() {
               <h3>{t("Annonces")}</h3>
               <p className="card-sub">Dernières communications de l’école</p>
             </div>
-            <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>Voir</Link>
+            <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir")}</Link>
           </div>
           <div className="card-body" style={{ paddingTop: 10 }}>
             {(data?.announcements ?? []).map((announcement) => (

@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -57,6 +58,8 @@ const CATEGORY_TONE: Record<string, 'info' | 'warning' | 'danger' | 'success' | 
 };
 
 export function Messages() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -162,7 +165,7 @@ export function Messages() {
           <div className="strong" style={{ fontSize: 22 }}>{inbox.data?.stats.total ?? 0}</div>
         </Card>
         <Card className="card-pad">
-          <div className="muted-xs">En cours</div>
+          <div className="muted-xs">{__snaT("En cours")}</div>
           <div className="strong" style={{ fontSize: 22 }}>{inbox.data?.stats.ouverts ?? 0}</div>
         </Card>
         <Card className="card-pad">
@@ -295,7 +298,7 @@ export function Messages() {
           : 'La famille recevra votre message par e-mail et SMS.'}
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setComposeOpen(false)}>Annuler</Button>
+            <Button variant="ghost" onClick={() => setComposeOpen(false)}>{__snaT("Annuler")}</Button>
             <Button
               variant="primary"
               icon={Send}
@@ -309,7 +312,7 @@ export function Messages() {
         )}
       >
         <div className="stack-12">
-          <Field label="Objet">
+          <Field label={__snaT("Objet")}>
             <Input value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })} placeholder="Ex. Demande d’information sur les horaires" />
           </Field>
           <Field label="Sujet">

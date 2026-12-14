@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -30,6 +31,8 @@ type SchoolProfile = {
 };
 
 export function Settings() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user, setUser, refresh } = useAuth();
   const toast = useToast();
   // La page des cartes renvoie ici avec `?section=etablissement` : la direction
@@ -93,7 +96,7 @@ export function Settings() {
 
   return (
     <>
-      <PageHeader title="Paramètres" subtitle="Profil, sécurité et informations sur la plateforme." />
+      <PageHeader title={__snaT("Paramètres")} subtitle="Profil, sécurité et informations sur la plateforme." />
 
       <div className="settings-grid">
         <Card className="card-pad">
@@ -155,16 +158,16 @@ export function Settings() {
             </div>
             <div className="card-body">
               <div className="form-grid">
-                <Field label="Nom complet" htmlFor="pName">
+                <Field label={__snaT("Nom complet")} htmlFor="pName">
                   <Input id="pName" value={profile.name} onChange={(event) => setProfile({ ...profile, name: event.target.value })} />
                 </Field>
                 <Field label="Fonction" htmlFor="pTitle">
                   <Input id="pTitle" value={profile.title} onChange={(event) => setProfile({ ...profile, title: event.target.value })} placeholder="Directrice générale" />
                 </Field>
-                <Field label="Adresse e-mail" htmlFor="pEmail">
+                <Field label={__snaT("Adresse e-mail")} htmlFor="pEmail">
                   <Input id="pEmail" type="email" value={profile.email} onChange={(event) => setProfile({ ...profile, email: event.target.value })} />
                 </Field>
-                <Field label="Téléphone" htmlFor="pPhone">
+                <Field label={__snaT("Téléphone")} htmlFor="pPhone">
                   <Input id="pPhone" value={profile.phone} onChange={(event) => setProfile({ ...profile, phone: event.target.value })} />
                 </Field>
               </div>
@@ -214,7 +217,7 @@ export function Settings() {
           <Card>
             <div className="card-head">
               <div>
-                <h3>Mot de passe</h3>
+                <h3>{__snaT("Mot de passe")}</h3>
                 <p className="card-sub">Choisissez un mot de passe d'au moins 8 caractères.</p>
               </div>
             </div>
@@ -223,7 +226,7 @@ export function Settings() {
                 <Field label="Mot de passe actuel" htmlFor="curPass" className="span-2">
                   <Input id="curPass" type="password" autoComplete="current-password" value={passwords.currentPassword} onChange={(event) => setPasswords({ ...passwords, currentPassword: event.target.value })} />
                 </Field>
-                <Field label="Nouveau mot de passe" htmlFor="newPass">
+                <Field label={__snaT("Nouveau mot de passe")} htmlFor="newPass">
                   <Input id="newPass" type="password" autoComplete="new-password" value={passwords.newPassword} onChange={(event) => setPasswords({ ...passwords, newPassword: event.target.value })} />
                 </Field>
                 <Field label="Confirmation" htmlFor="confPass">
@@ -281,7 +284,7 @@ export function Settings() {
                 réinstaller quand l’équipe met à jour la plateforme.
               </p>
               <div className="grid grid-3 mt-16">
-                <div className="tag-block"><strong>Téléphone</strong><span className="tiny muted">Android et iPhone</span></div>
+                <div className="tag-block"><strong>{__snaT("Téléphone")}</strong><span className="tiny muted">Android et iPhone</span></div>
                 <div className="tag-block"><strong>Tablette</strong><span className="tiny muted">iPad, Android</span></div>
                 <div className="tag-block"><strong>Ordinateur</strong><span className="tiny muted">Windows, macOS, Linux</span></div>
               </div>
@@ -311,7 +314,7 @@ export function Settings() {
             <Card className="card-pad">
               <div className="row gap-8" style={{ marginBottom: 10 }}>
                 <Phone size={15} style={{ color: 'var(--primary)' }} />
-                <h3 style={{ fontSize: 14.5 }}>Support</h3>
+                <h3 style={{ fontSize: 14.5 }}>{__snaT("Support")}</h3>
               </div>
               <p className="small muted">
                 Secrétariat : +242 06 512 44 18 · businesscongo.inf@gmail.com<br />
@@ -465,6 +468,8 @@ function ReportModelCard() {
  * demandes d'inscription en ligne.
  */
 function SchoolProfileCard() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const toast = useToast();
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({
@@ -517,10 +522,10 @@ function SchoolProfileCard() {
 
       <div className="card-body stack gap-16">
         <div className="form-grid">
-          <Field label="Nom de l’établissement">
+          <Field label={__snaT("Nom de l’établissement")}>
             <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
           </Field>
-          <Field label="Ville" hint="Aide les familles à trouver l’établissement le plus proche.">
+          <Field label={__snaT("Ville")} hint="Aide les familles à trouver l’établissement le plus proche.">
             <Input
               value={form.city ?? ''}
               onChange={(event) => setForm({ ...form, city: event.target.value })}
@@ -579,7 +584,7 @@ function SchoolProfileCard() {
             aucun frais n’est demandé.
           </p>
           <div className="form-grid">
-            <Field label="Montant (FCFA)" hint="0 = aucun frais de test.">
+            <Field label={__snaT("Montant (FCFA)")} hint="0 = aucun frais de test.">
               <Input
                 type="number"
                 min={0}

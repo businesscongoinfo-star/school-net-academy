@@ -1,3 +1,4 @@
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useLanguage, translate } from '../lib/language';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -25,6 +26,8 @@ const emptyForm: FormState = {
 const TODAY_LABEL = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'][new Date().getDay()];
 
 export function Timetable() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user } = useAuth();
@@ -172,7 +175,7 @@ export function Timetable() {
               {programs.map((option) => <option key={option.id} value={option.id}>{option.code} — {option.name}</option>)}
             </Select>
             {(scopeClass || scopeProgram) && (
-              <Button variant="ghost" size="sm" onClick={() => { setScopeClass(''); setScopeProgram(''); }}>Réinitialiser</Button>
+              <Button variant="ghost" size="sm" onClick={() => { setScopeClass(''); setScopeProgram(''); }}>{__snaT("Réinitialiser")}</Button>
             )}
           </div>
           <span className="small muted" style={{ marginLeft: 'auto' }}>
