@@ -87,7 +87,7 @@ export function AccessRequestsPanel() {
       <Card className="mb-16">
         <div className="card-head">
           <div>
-            <h3>Demandes d’accès</h3>
+            <h3>{__snaT("Demandes d’accès")}</h3>
             <p className="card-sub">
               Comptes qui ont clique sur « Mot de passe oublié » alors que l’e-mail n’a pas pu partir.
               Vous pouvez renvoyer un lien, poser un mot de passe temporaire ou clore la demande.

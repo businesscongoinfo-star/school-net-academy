@@ -96,7 +96,7 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
             </Select>
           </label>
           <label className="field" style={{ minWidth: 190 }}>
-            <span className="label">Afficher</span>
+            <span className="label">{__snaT("Afficher")}</span>
             <Select value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}>
               <option value="tous">Tous les modules</option>
               <option value="actifs">Actifs</option>
