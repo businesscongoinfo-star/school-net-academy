@@ -43,16 +43,21 @@ type ParentAccess = {
   message: string | null;
 };
 
+type StudentInvitation = {
+  email: string; link: string; expiresAt: string;
+  deliveryStatus?: 'envoye' | 'en_attente' | 'echec'; deliveryError?: string | null;
+};
+
 type FormState = {
   firstName: string; lastName: string; gender: 'F' | 'M'; birthDate: string; classId: string;
-  guardianName: string; guardianPhone: string; guardianEmail: string; address: string;
+  guardianName: string; guardianPhone: string; guardianEmail: string; studentEmail: string; address: string;
   status: string; notes: string; studentType: 'eleve' | 'etudiant'; programId: string; academicLevel: string;
   photo: string; photoThumb: string;
 };
 
 const emptyForm: FormState = {
   firstName: '', lastName: '', gender: 'F', birthDate: '', classId: '',
-  guardianName: '', guardianPhone: '', guardianEmail: '', address: '', status: 'actif', notes: '',
+  guardianName: '', guardianPhone: '', guardianEmail: '', studentEmail: '', address: '', status: 'actif', notes: '',
   studentType: 'eleve', programId: '', academicLevel: '', photo: '', photoThumb: '',
 };
 
@@ -79,6 +84,7 @@ export function Students() {
   const [formError, setFormError] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<Student | null>(null);
   const [parentAccess, setParentAccess] = useState<ParentAccess | null>(null);
+  const [studentInvitation, setStudentInvitation] = useState<StudentInvitation | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [cardPreview, setCardPreview] = useState<SchoolCard | null>(null);
   /** Carte envoyée à l'impression : recto puis verso, rien d'autre. */
@@ -88,6 +94,10 @@ export function Students() {
   const [importOpen, setImportOpen] = useState(false);
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
+  const studentPortalStatus = useQuery({
+    queryKey: ['student-portal-status'], queryFn: () => get<{ enabled: boolean }>('/student-portal/status'),
+    enabled: isAdmin, retry: false, staleTime: 60000,
+  });
 
   const queryKey = ['students', { search, classFilter, statusFilter, typeFilter }] as const;
   const { data, isLoading, isError, refetch } = useQuery({
@@ -160,6 +170,7 @@ export function Students() {
       guardianName: student.guardianName ?? '',
       guardianPhone: student.guardianPhone ?? '',
       guardianEmail: student.guardianEmail ?? '',
+      studentEmail: student.studentEmail ?? '',
       address: student.address ?? '',
       status: student.status,
       notes: student.notes ?? '',
@@ -186,8 +197,8 @@ export function Students() {
   const saveMutation = useMutation({
     mutationFn: (payload: FormState) => (
       editing
-        ? patch<{ student: Student; parentAccess: ParentAccess | null }>(`/students/${editing.id}`, payload)
-        : post<{ student: Student; parentAccess: ParentAccess | null }>('/students', payload)
+        ? patch<{ student: Student; parentAccess: ParentAccess | null; studentAccess: StudentInvitation | null }>(`/students/${editing.id}`, payload)
+        : post<{ student: Student; parentAccess: ParentAccess | null; studentAccess: StudentInvitation | null }>('/students', payload)
     ),
     onSuccess: async (result) => {
       queryClient.invalidateQueries({ queryKey: ['students'] });
@@ -198,6 +209,10 @@ export function Students() {
       // Le compte parent est ouvert automatiquement : ses identifiants
       // s'affichent une seule fois, prêts à être transmis à la famille.
       if (result.parentAccess?.credentials) setParentAccess(result.parentAccess);
+      if (result.studentAccess) setStudentInvitation({
+        ...result.studentAccess,
+        link: `${window.location.origin}${result.studentAccess.link}`,
+      });
       if (editing) {
         toast.success('Fiche mise à jour', `${form.firstName} ${form.lastName} a été modifié.`);
         return;
@@ -205,7 +220,7 @@ export function Students() {
       toast.success('Élève inscrit', `${form.firstName} ${form.lastName} rejoint la scolarité.`);
       // La carte scolaire est émise automatiquement : on l'affiche tout de suite,
       // sauf si l'accès parent vient déjà d'ouvrir une fenêtre.
-      if (result.parentAccess?.credentials) return;
+      if (result.parentAccess?.credentials || result.studentAccess) return;
       try {
         const { card } = await get<{ card: SchoolCard }>(`/cards/${result.student.id}`);
         setCardPreview(card);
@@ -258,6 +273,7 @@ export function Students() {
       classId: form.studentType === 'etudiant' ? '' : form.classId || '',
       programId: form.studentType === 'etudiant' ? form.programId || '' : '',
       academicLevel: form.studentType === 'etudiant' ? form.academicLevel || '' : '',
+      studentEmail: form.studentType === 'etudiant' ? form.studentEmail.trim() : '',
     };
     // La photo n'est transmise que si elle a été choisie ou retirée : une simple
     // modification de l'adresse ne doit pas effacer la photo existante.
@@ -282,6 +298,7 @@ export function Students() {
       { header: 'Tuteur', value: (s) => s.guardianName ?? '' },
       { header: 'Téléphone tuteur', value: (s) => s.guardianPhone ?? '' },
       { header: 'E-mail tuteur', value: (s) => s.guardianEmail ?? '' },
+      { header: 'E-mail étudiant', value: (s) => s.studentEmail ?? '' },
       { header: 'Payé (FCFA)', value: (s) => s.paidTotal ?? 0 },
       { header: 'Moyenne /20', value: (s) => (s.average === null || s.average === undefined ? '' : s.average) },
     ]);
@@ -571,6 +588,9 @@ export function Students() {
                   ))}
                 </Select>
               </Field>
+              {studentPortalStatus.data?.enabled && <Field label="E-mail personnel de l’étudiant" htmlFor="studentEmail" hint="Un lien d’activation unique lui sera envoyé après l’inscription.">
+                <Input id="studentEmail" type="email" maxLength={160} value={form.studentEmail} onChange={(event) => setForm({ ...form, studentEmail: event.target.value })} placeholder="etudiant@exemple.cg" />
+              </Field>}
             </>
           )}
           <Field label={t("Statut")} htmlFor="status">
@@ -611,11 +631,15 @@ export function Students() {
       {parentAccess && (
         <ParentAccessModal access={parentAccess} onClose={() => setParentAccess(null)} />
       )}
+      {studentInvitation && (
+        <StudentInvitationModal invitation={studentInvitation} onClose={() => setStudentInvitation(null)} />
+      )}
 
       <StudentDrawer
         studentId={detailId}
         onClose={() => setDetailId(null)}
         canManage={isAdmin}
+        studentPortalEnabled={Boolean(studentPortalStatus.data?.enabled)}
         onParentAccess={setParentAccess}
         onEdit={(student) => { setDetailId(null); openEdit(student); }}
         onDelete={(student) => { setDetailId(null); setToDelete(student); }}
@@ -663,9 +687,9 @@ export function Students() {
 /* -------------------------------------------------------------------------- */
 
 function StudentDrawer({
-  studentId, onClose, canManage, onEdit, onDelete, onCard, onParentAccess,
+  studentId, onClose, canManage, studentPortalEnabled, onEdit, onDelete, onCard, onParentAccess,
 }: {
-  studentId: string | null; onClose: () => void; canManage: boolean;
+  studentId: string | null; onClose: () => void; canManage: boolean; studentPortalEnabled: boolean;
   onEdit: (student: Student) => void; onDelete: (student: Student) => void;
   onCard: (studentId: string) => void;
   onParentAccess: (access: ParentAccess) => void;
@@ -797,6 +821,10 @@ function StudentDrawer({
                   </div>
                 </Card>
 
+                {canManage && studentPortalEnabled && student.studentType === 'etudiant' && <>
+                  <StudentAccountInvitation studentId={student.id} studentEmail={student.studentEmail ?? null} isActive={student.status === 'actif'} />
+                  <StudentPersonalDocuments studentId={student.id} />
+                </>}
                 <div className="stack gap-8">
                   {isParent && <div className="row gap-8 wrap">
                     <Link className="btn btn-primary" to="/app/resultats">Voir les résultats</Link>
@@ -1228,4 +1256,101 @@ function FamilyNotifications({
       </Card>
     </>
   );
+}
+
+/** Lien de secours : les invitations automatiques partent à l'inscription. */
+function StudentAccountInvitation({ studentId, studentEmail, isActive }: { studentId: string; studentEmail: string | null; isActive: boolean }) {
+  const [link, setLink] = useState('');
+  const [error, setError] = useState('');
+  const invite = useMutation({
+    mutationFn: () => post<{ link: string }>('/student-portal/invitations', { studentId }),
+    onSuccess: (result) => { setError(''); setLink(`${window.location.origin}${result.link}`); },
+    onError: (err) => { setLink(''); setError(err instanceof Error ? err.message : 'Invitation impossible.'); },
+  });
+  return <Card className="card-pad"><h3>Accès personnel étudiant</h3>
+    <p className="small muted">{!isActive ? 'Le dossier doit être actif pour émettre un lien.' : studentEmail ? `Invitation pour ${studentEmail}. Le lien expire après 72 heures et ne peut être utilisé qu’une fois.` : 'Ajoutez d’abord l’adresse personnelle dans Modifier la fiche.'}</p>
+    <Button type="button" variant="secondary" disabled={!studentEmail || !isActive} loading={invite.isPending} onClick={() => invite.mutate()}>Créer un nouveau lien d’activation</Button>
+    {error && <p role="alert">{error}</p>}
+    {link && <div className="stack gap-8 mt-8"><p className="small">Copiez et transmettez le lien en privé :</p><Input readOnly value={link} onFocus={(event) => event.currentTarget.select()} /><Button type="button" onClick={() => void navigator.clipboard?.writeText(link)}>Copier le lien</Button></div>}
+  </Card>;
+}
+
+type StudentPortalDocument = { id: string; title: string; kind: string; fileName: string; mime: string; size: number; createdAt: string };
+
+function StudentPersonalDocuments({ studentId }: { studentId: string }) {
+  const queryClient = useQueryClient();
+  const [title, setTitle] = useState('');
+  const [kind, setKind] = useState<'inscription' | 'releve' | 'attestation' | 'autre'>('autre');
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState('');
+  const docs = useQuery({
+    queryKey: ['student-portal-documents', studentId],
+    queryFn: () => get<{ documents: StudentPortalDocument[] }>(`/student-portal/students/${studentId}/documents`),
+  });
+  const upload = useMutation({
+    mutationFn: (body: { title: string; kind: string; fileName: string; data: string }) => post('/student-portal/students/' + studentId + '/documents', body),
+    onSuccess: () => {
+      setFile(null); setTitle(''); setError('');
+      queryClient.invalidateQueries({ queryKey: ['student-portal-documents', studentId] });
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : 'Envoi du document impossible.'),
+  });
+  const remove = useMutation({
+    mutationFn: (documentId: string) => del(`/student-portal/students/${studentId}/documents/${documentId}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['student-portal-documents', studentId] }),
+    onError: (err) => setError(err instanceof Error ? err.message : 'Suppression impossible.'),
+  });
+  async function submit(event: React.FormEvent) {
+    event.preventDefault(); setError('');
+    if (!title.trim() || !file) { setError('Indiquez un titre et choisissez un fichier.'); return; }
+    if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { setError('Format accepté : PDF, JPEG, PNG ou WebP.'); return; }
+    if (file.size > 2 * 1024 * 1024) { setError('Le document doit peser au plus 2 Mo.'); return; }
+    try {
+      const data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Fichier illisible.'));
+        reader.onerror = () => reject(new Error('Fichier illisible.'));
+        reader.readAsDataURL(file);
+      });
+      upload.mutate({ title: title.trim(), kind, fileName: file.name, data });
+    } catch (err) { setError(err instanceof Error ? err.message : 'Fichier illisible.'); }
+  }
+  return <Card className="card-pad"><h3>Documents personnels</h3>
+    <form className="stack gap-8" onSubmit={(event) => void submit(event)}>
+      <label htmlFor="student-document-title">Titre du document</label>
+      <Input id="student-document-title" required maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Ex. Attestation d’inscription" />
+      <label htmlFor="student-document-kind">Catégorie</label>
+      <Select id="student-document-kind" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
+        <option value="inscription">Inscription</option><option value="releve">Relevé de notes</option>
+        <option value="attestation">Attestation</option><option value="autre">Autre</option>
+      </Select>
+      <label htmlFor="student-document-file">PDF ou image · 2 Mo maximum</label>
+      <Input id="student-document-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+      <Button type="submit" variant="primary" loading={upload.isPending}>Ajouter au dossier étudiant</Button>
+    </form>
+    {error && <p role="alert">{error}</p>}
+    {docs.isLoading && <p className="small muted">Chargement des documents…</p>}
+    {docs.isError && <p className="small muted">Les documents ne sont pas disponibles pour le moment.</p>}
+    {!docs.isLoading && !docs.isError && !docs.data?.documents.length && <p className="small muted">Aucun document personnel ajouté.</p>}
+    <div className="stack gap-8 mt-8">{docs.data?.documents.map((document) => <div key={document.id} className="row gap-8" style={{ justifyContent: 'space-between' }}>
+      <a className="small" href={`/api/student-portal/documents/${encodeURIComponent(document.id)}`} target="_blank" rel="noreferrer">{document.title} · {document.fileName}</a>
+      <Button type="button" size="sm" variant="ghost" loading={remove.isPending} onClick={() => remove.mutate(document.id)}>Retirer</Button>
+    </div>)}</div>
+  </Card>;
+}
+
+function StudentInvitationModal({ invitation, onClose }: { invitation: StudentInvitation; onClose: () => void }) {
+  const deliveryMessage = invitation.deliveryStatus === 'envoye'
+    ? 'E-mail d’activation envoyé.'
+    : invitation.deliveryStatus === 'en_attente'
+      ? 'E-mail en attente dans le circuit d’envoi.'
+      : invitation.deliveryStatus === 'echec'
+        ? `Échec de livraison${invitation.deliveryError ? ` : ${invitation.deliveryError}` : '.'} Créez ensuite un nouveau lien si nécessaire.`
+        : 'Transmettez ce lien en privé à l’étudiant.';
+  return <Modal open onClose={onClose} title="Lien d’activation étudiant" description={`Invitation créée pour ${invitation.email}. Elle expire dans 72 heures.`} footer={<Button variant="primary" onClick={onClose}>Terminé</Button>}>
+    <div className="stack gap-10"><p className="small muted">{deliveryMessage} Vous pouvez aussi transmettre ce lien en privé :</p>
+      <Input readOnly value={invitation.link} onFocus={(event) => event.currentTarget.select()} />
+      <Button type="button" variant="secondary" onClick={() => void navigator.clipboard?.writeText(invitation.link)}>Copier le lien</Button>
+    </div>
+  </Modal>;
 }

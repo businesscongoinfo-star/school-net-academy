@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+const root = resolve(import.meta.dirname, '..');
+const source = readFileSync(resolve(root, 'web/src/components/import-students.tsx'), 'utf8');
+const exportSource = readFileSync(resolve(root, 'web/src/pages/Students.tsx'), 'utf8');
+const apiSource = readFileSync(resolve(root, 'server/routes/students.js'), 'utf8');
+assert.match(source, /'e-mail étudiant': 'studentEmail'/);
+assert.match(source, /'student email': 'studentEmail'/);
+assert.match(apiSource, /student_email/);
+assert.match(apiSource, /studentEmail: normalize\(raw\.studentEmail \?\? raw\.student_email/);
+assert.match(exportSource, /studentEmail\s*\?\?\s*''/);
+assert.match(exportSource, /header:\s*'E-mail étudiant'/);
+console.log('✓ Import CSV (en-têtes français/anglais et snake_case API) et export conservent l’adresse personnelle étudiante.');

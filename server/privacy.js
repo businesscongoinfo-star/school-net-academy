@@ -11,9 +11,9 @@
 
 /** Champs retirés aux enseignants : état civil, coordonnées, finances, notes internes. */
 export const TEACHER_HIDDEN_STUDENT = [
-  'guardianName', 'guardianPhone', 'guardianEmail', 'guardianUserId',
+  'guardianName', 'guardianPhone', 'guardianEmail', 'guardianUserId', 'studentEmail',
   // La fiche individuelle utilise s.* et renvoie les noms SQL snake_case.
-  'guardian_name', 'guardian_phone', 'guardian_email', 'guardian_user_id', 'birth_date',
+  'guardian_name', 'guardian_phone', 'guardian_email', 'guardian_user_id', 'student_email', 'birth_date',
   'address', 'birthDate', 'notes',
   'tuitionFee', 'programFee', 'paidTotal', 'outstanding', 'annualFee',
 ];
@@ -28,8 +28,14 @@ export const TEACHER_RESTRICTED_SCOPES = ['personal', 'contact', 'guardian', 'fi
 const isTeacher = (user) => user?.role === 'teacher';
 
 export function redactStudent(user, student) {
-  if (!student || !isTeacher(user)) return student;
+  if (!student) return student;
   const out = { ...student };
+  // L'adresse personnelle de l'étudiant n'est jamais une donnée familiale.
+  if (user?.role !== 'admin' && !isTeacher(user)) {
+    delete out.studentEmail;
+    delete out.student_email;
+  }
+  if (!isTeacher(user)) return out;
   for (const field of TEACHER_HIDDEN_STUDENT) {
     if (field in out) out[field] = null;
   }

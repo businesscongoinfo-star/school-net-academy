@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 import { get, run, now } from './db.js';
 import { pullLatest } from './persist.js';
 import { moduleForPath, staffCanAccess, staffModulesOf, staffRoleLabel } from './roles.js';
+import { studentPortalEnabled } from './flags.js';
+import { studentIdentity } from './studentPortal.js';
+import { db } from './db.js';
 
 const SESSION_COOKIE = 'sna_session';
 const SESSION_DAYS = 30;
@@ -235,6 +238,19 @@ export async function requireAuth(req, res, next) {
       error: "Votre accès a été suspendu par la direction de l'établissement. Contactez-la pour le réactiver.",
       code: 'COMPTE_SUSPENDU',
     });
+  }
+  // Un rôle non reconnu ne doit pas hériter par défaut des droits direction.
+  // Tout futur rôle étudiant nécessite une matrice d'accès explicite avant activation.
+  if (user.role === 'student') {
+    const path = (req.originalUrl || '').split('?')[0];
+    const studentEndpoint = path === '/api/auth/me'
+      || path.startsWith('/api/student-portal/')
+      || path === '/api/messages' || path.startsWith('/api/messages/');
+    if (!studentPortalEnabled() || !studentEndpoint || !studentIdentity(db, user.id)) {
+      return res.status(403).json({ error: 'Ce profil ne dispose pas de cet accès.' });
+    }
+  } else if (!['admin', 'teacher', 'parent', 'staff'].includes(user.role)) {
+    return res.status(403).json({ error: 'Ce profil ne dispose pas encore d’accès.' });
   }
   // Personnel non direction : seuls les domaines de son rôle sont ouverts.
   // Le contrôle est fait ici, une fois, pour toutes les routes authentifiées.

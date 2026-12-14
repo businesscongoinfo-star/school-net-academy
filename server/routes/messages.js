@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { all, get, run, now, uid } from '../db.js';
+import { all, db, get, run, now, uid } from '../db.js';
 import {
   parseBody, asyncHandler, notFound, forbidden, badRequest, schoolIdOf, requireSchool,
 } from '../helpers.js';
 import { recordAudit } from '../audit.js';
+import { studentIdentity } from '../studentPortal.js';
 import {
   CATEGORIES, CATEGORY_IDS, CATEGORY_LABEL, threadVisibleTo, notifyThreadMessage, unreadThreads, schoolDesk,
 } from '../messaging.js';
@@ -71,11 +72,18 @@ const messagesOf = (threadId) => all(
 router.get('/', asyncHandler(async (req, res) => {
   const schoolId = schoolIdOf(req.user);
   const isParent = req.user.role === 'parent';
+  const isStudent = req.user.role === 'student';
+  const isFamily = isParent || isStudent;
+  const student = isStudent ? studentIdentity(db, req.user.id) : null;
+  if (isStudent && !student) throw forbidden();
   const filters = [];
   const params = [];
-  if (isParent) {
-    filters.push(`t.tenant_id = ? AND ((t.student_id IS NULL AND t.created_by = ?) OR t.student_id IN (
-      SELECT s.id FROM students s WHERE s.guardian_user_id = ? AND s.school_id = ?))`);
+  if (isStudent) {
+    filters.push("t.tenant_id = ? AND t.student_id = ? AND t.created_by_role = 'student' AND t.created_by = ?");
+    params.push(student.school_id, student.id, req.user.id);
+  } else if (isParent) {
+    filters.push(`t.tenant_id = ? AND ((t.student_id IS NULL AND t.created_by = ?) OR (t.created_by_role <> 'student' AND t.student_id IN (
+      SELECT s.id FROM students s WHERE s.guardian_user_id = ? AND s.school_id = ?)))`);
     params.push(schoolId ?? '', req.user.id, req.user.id, schoolId ?? '');
   } else {
     filters.push('t.tenant_id = ?');
@@ -116,12 +124,12 @@ router.get('/', asyncHandler(async (req, res) => {
     children,
     categories: CATEGORIES,
     unread: unreadThreads(req.user),
-    mine: isParent,
-    desk: schoolId && !isParent ? [] : schoolDesk(schoolId),
+    mine: isFamily,
+    desk: isFamily && schoolId ? schoolDesk(schoolId) : [],
     stats: {
       total: items.length,
       ouverts: items.filter((item) => item.status === 'ouvert').length,
-      nonLus: items.filter((item) => (isParent ? item.parentUnread : item.staffUnread) > 0).length,
+      nonLus: items.filter((item) => (isFamily ? item.parentUnread : item.staffUnread) > 0).length,
       securite: items.filter((item) => item.category === 'securite').length,
     },
   });
@@ -141,8 +149,15 @@ router.post('/', asyncHandler(async (req, res) => {
   const schoolId = requireSchool(req.user) ?? schoolIdOf(req.user);
   if (!schoolId) throw badRequest('Aucun établissement rattaché à votre compte.');
   const isParent = req.user.role === 'parent';
+  const isStudent = req.user.role === 'student';
+  const isFamily = isParent || isStudent;
 
   let studentId = data.studentId || null;
+  if (isStudent) {
+    const student = studentIdentity(db, req.user.id);
+    if (!student || (studentId && studentId !== student.id)) throw notFound('Étudiant introuvable.');
+    studentId = student.id;
+  }
   if (isParent && studentId) {
     const owned = get(
       "SELECT id FROM students WHERE id = ? AND guardian_user_id = ? AND school_id = ?",
@@ -172,7 +187,7 @@ router.post('/', asyncHandler(async (req, res) => {
      VALUES (?, ?, ?, ?, 'ouvert', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, schoolId, data.subject.trim(), data.category, studentId, req.user.id, req.user.role,
     req.user.name ?? null, ts, body.slice(0, 160), req.user.role,
-    isParent ? 1 : 0, isParent ? 0 : 1, ts, ts,
+    isFamily ? 1 : 0, isFamily ? 0 : 1, ts, ts,
   );
   run(
     `INSERT INTO message_thread_messages (id, thread_id, tenant_id, author_id, author_name, author_role, body, created_at)
@@ -182,7 +197,8 @@ router.post('/', asyncHandler(async (req, res) => {
 
   const thread = get('SELECT * FROM message_threads WHERE id = ?', id);
   await notifyThreadMessage({
-    thread, message: { author_id: req.user.id, author_name: req.user.name, body }, from: isParent ? 'parent' : 'staff', schoolId,
+    thread, message: { author_id: req.user.id, author_name: req.user.name, body },
+    from: isStudent ? 'student' : isParent ? 'parent' : 'staff', schoolId,
   });
   recordAudit({
     req, action: 'message.ouverture', entity: 'message_thread', entityId: id,
@@ -195,7 +211,8 @@ router.post('/', asyncHandler(async (req, res) => {
 router.get('/:id', asyncHandler(async (req, res) => {
   const thread = loadThread(req.params.id, req.user);
   const isParent = req.user.role === 'parent';
-  const field = isParent ? 'parent_unread' : 'staff_unread';
+  const isFamily = isParent || req.user.role === 'student';
+  const field = isFamily ? 'parent_unread' : 'staff_unread';
   if ((thread[field] ?? 0) > 0) {
     run(`UPDATE message_threads SET ${field} = 0 WHERE id = ?`, thread.id);
   }
@@ -204,7 +221,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
     thread: threadRow(thread),
     messages,
     canReply: thread.status === 'ouvert',
-    canClose: !isParent && thread.status === 'ouvert',
+    canClose: !isFamily && thread.status === 'ouvert',
     categories: CATEGORIES,
   });
 }));
@@ -217,6 +234,8 @@ router.post('/:id/messages', asyncHandler(async (req, res) => {
   if (thread.status !== 'ouvert') throw badRequest('Cette conversation est close. Ouvrez-en une nouvelle.');
   const data = parseBody(replySchema, req.body);
   const isParent = req.user.role === 'parent';
+  const isStudent = req.user.role === 'student';
+  const isFamily = isParent || isStudent;
   const ts = now();
   const body = data.body.trim();
   run(
@@ -230,13 +249,14 @@ router.post('/:id/messages', asyncHandler(async (req, res) => {
             staff_unread = ?, parent_unread = ?, updated_at = ?
       WHERE id = ?`,
     ts, body.slice(0, 160), req.user.role,
-    isParent ? (thread.staff_unread ?? 0) + 1 : 0,
-    isParent ? 0 : (thread.parent_unread ?? 0) + 1,
+    isFamily ? (thread.staff_unread ?? 0) + 1 : 0,
+    isFamily ? 0 : (thread.parent_unread ?? 0) + 1,
     ts, thread.id,
   );
 
   await notifyThreadMessage({
-    thread, message: { author_id: req.user.id, author_name: req.user.name, body }, from: isParent ? 'parent' : 'staff',
+    thread, message: { author_id: req.user.id, author_name: req.user.name, body },
+    from: isStudent ? 'student' : isParent ? 'parent' : thread.created_by_role === 'student' ? 'studentDesk' : 'staff',
     schoolId: thread.tenant_id,
   });
   res.status(201).json({
@@ -250,7 +270,7 @@ router.post('/:id/messages', asyncHandler(async (req, res) => {
 /** POST /api/messages/:id/close — l'école clôt la conversation. */
 router.post('/:id/close', asyncHandler(async (req, res) => {
   const thread = loadThread(req.params.id, req.user);
-  if (req.user.role === 'parent') throw forbidden('Seule l’école peut clôturer la conversation.');
+  if (req.user.role === 'parent' || req.user.role === 'student') throw forbidden('Seule l’école peut clôturer la conversation.');
   if (thread.status === 'ferme') return res.json({ thread: threadRow(thread) });
   run("UPDATE message_threads SET status = 'ferme', updated_at = ? WHERE id = ?", now(), thread.id);
   recordAudit({

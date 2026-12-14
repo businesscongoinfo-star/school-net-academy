@@ -1,0 +1,74 @@
+/** Lectures personnelles et ressources du portail étudiant universitaire. */
+export function createStudentPortalTables(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS student_portal_documents (
+    id TEXT PRIMARY KEY,
+    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    school_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'autre',
+    file_name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    created_by TEXT NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_student_documents_owner ON student_portal_documents(school_id, student_id, created_at);`);
+}
+
+/** Identité active et liée de façon explicite à un dossier universitaire. */
+export function studentIdentity(db, userId) {
+  if (!userId) return null;
+  return db.prepare(`SELECT s.id, s.school_id, s.first_name, s.last_name, s.matricule,
+       s.class_id, s.program_id, COALESCE(NULLIF(trim(c.level),''), s.academic_level) AS level
+    FROM student_accounts a
+    JOIN users u ON u.id=a.user_id AND u.role='student' AND u.status='actif' AND u.tenant_id=a.school_id
+    JOIN students s ON s.id=a.student_id AND s.school_id=a.school_id AND s.student_type='etudiant' AND s.status='actif'
+    JOIN tenants t ON t.id=a.school_id AND t.kind IN ('universite','mixte')
+    LEFT JOIN classes c ON c.id=s.class_id AND c.school_id=s.school_id
+    WHERE a.user_id=?`).get(userId) ?? null;
+}
+
+export function studentPortalDocuments(db, student) {
+  if (!student?.id || !student.school_id) return [];
+  return db.prepare(`SELECT id,title,kind,file_name AS fileName,mime,size,created_at AS createdAt
+    FROM student_portal_documents WHERE student_id=? AND school_id=? ORDER BY created_at DESC LIMIT 100`)
+    .all(student.id, student.school_id).map((row) => ({ ...row }));
+}
+
+/** Vérifier l'identité à chaque requête, y compris après changement de statut. */
+export function studentPortalSnapshot(db, userId) {
+  const student = studentIdentity(db, userId);
+  if (!student) return null;
+  const courses = db.prepare(`SELECT id,title,subject,level,description FROM courses
+    WHERE school_id=? AND status='publie' AND trim(?) <> '' AND lower(trim(level))=lower(trim(?))
+    ORDER BY title`).all(student.school_id, student.level ?? '', student.level ?? '');
+  const lessons = db.prepare(`SELECT l.id,l.course_id AS courseId,l.title,l.kind,l.duration_minutes AS durationMinutes,
+      l.summary,l.resource_url AS resourceUrl
+    FROM course_lessons l JOIN courses c ON c.id=l.course_id AND c.school_id=l.school_id
+    WHERE c.school_id=? AND c.status='publie' AND l.status='publie' AND trim(?) <> ''
+      AND lower(trim(c.level))=lower(trim(?))
+    ORDER BY l.position,l.title`).all(student.school_id, student.level ?? '', student.level ?? '').map((lesson) => {
+    let safeUrl = null;
+    try { const url = new URL(lesson.resourceUrl); if (url.protocol === 'https:') safeUrl = url.href; } catch { /* aucune ressource */ }
+    return { ...lesson, resourceUrl: safeUrl };
+  });
+  const announcements = db.prepare(`SELECT id,title,body,published_at AS publishedAt FROM announcements
+    WHERE school_id=? AND status='publie' AND audience IN ('tous','eleves')
+    ORDER BY COALESCE(published_at,created_at) DESC LIMIT 100`).all(student.school_id);
+  const weekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', timeZone: 'Africa/Brazzaville' }).format(new Date());
+  const today = weekday.charAt(0).toUpperCase() + weekday.slice(1);
+  const todaySchedule = db.prepare(`SELECT s.id,s.title,s.day,s.start_time AS startTime,s.end_time AS endTime,s.kind,s.room,
+      c.name AS className,p.name AS programName
+    FROM schedules s LEFT JOIN classes c ON c.id=s.class_id AND c.school_id=s.school_id
+    LEFT JOIN programs p ON p.id=s.program_id AND p.school_id=s.school_id
+    WHERE s.school_id=? AND s.day=? AND ((? IS NOT NULL AND s.program_id=?) OR (? IS NOT NULL AND s.class_id=?))
+    ORDER BY s.start_time LIMIT 40`).all(student.school_id, today,
+    student.program_id ?? null, student.program_id ?? null, student.class_id ?? null, student.class_id ?? null);
+  return {
+    student: { id: student.id, firstName: student.first_name, lastName: student.last_name, matricule: student.matricule, level: student.level },
+    today, todaySchedule: todaySchedule.map((row) => ({ ...row })),
+    courses: courses.map((row) => ({ ...row })), lessons,
+    documents: studentPortalDocuments(db, student), announcements: announcements.map((row) => ({ ...row })),
+  };
+}

@@ -11,6 +11,8 @@ import { Landing } from './pages/Landing';
 import { Login } from './pages/Login';
 
 const Dashboard = lazy(() => import('./pages/Dashboard').then((module) => ({ default: module.Dashboard })));
+const StudentPortal = lazy(() => import('./pages/StudentPortal').then((module) => ({ default: module.StudentPortal })));
+const StudentActivation = lazy(() => import('./pages/StudentPortal').then((module) => ({ default: module.StudentActivation })));
 const Reports = lazy(() => import('./pages/Reports').then((module) => ({ default: module.Reports })));
 const Students = lazy(() => import('./pages/Students').then((module) => ({ default: module.Students })));
 const Classes = lazy(() => import('./pages/Classes').then((module) => ({ default: module.Classes })));
@@ -140,6 +142,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <Splash />;
   if (!user) return <Navigate to="/connexion" replace />;
+  if (user.role === 'student') return <Navigate to="/espace-etudiant" replace />;
   return <>{children}</>;
 }
 
@@ -187,6 +190,8 @@ export function App() {
       <Route path="/mot-de-passe-oublie" element={page(<ForgotPassword />)} />
       <Route path="/reinitialiser" element={page(<ResetPassword />)} />
       <Route path="/invitation" element={page(<Invitation />)} />
+      <Route path="/activation-etudiant" element={page(<StudentActivation />)} />
+      <Route path="/espace-etudiant" element={page(<StudentPortal />)} />
       <Route path="/desabonnement" element={page(<Unsubscribe />)} />
       <Route path="/conditions" element={page(<Terms />)} />
       <Route path="/confidentialite" element={page(<Privacy />)} />

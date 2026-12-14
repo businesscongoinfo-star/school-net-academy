@@ -1,4 +1,4 @@
-export type Role = 'admin' | 'teacher' | 'parent' | 'staff';
+export type Role = 'admin' | 'teacher' | 'parent' | 'staff' | 'student';
 
 export type PlatformRole = 'owner' | 'manager' | 'support' | 'finance' | 'marketing' | 'closer';
 
@@ -58,6 +58,7 @@ export interface Student {
   guardianName?: string | null;
   guardianPhone?: string | null;
   guardianEmail?: string | null;
+  studentEmail?: string | null;
   address?: string | null;
   status: StudentStatus;
   enrolledAt?: string | null;

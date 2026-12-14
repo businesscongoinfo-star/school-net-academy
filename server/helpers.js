@@ -69,8 +69,11 @@ export function requireSchool(user) {
 }
 
 export function parentScope(user, alias = 's') {
-  if (user.role === 'parent') return { sql: `${alias}.guardian_user_id = ?`, params: [user.id] };
-  return { sql: '1 = 1', params: [] };
+  if (user?.role === 'parent' && user.id) return { sql: `${alias}.guardian_user_id = ?`, params: [user.id] };
+  // Un nouveau rôle ne doit jamais hériter implicitement de la visibilité
+  // direction. Son périmètre doit être conçu et validé explicitement.
+  if (['admin', 'teacher', 'staff'].includes(user?.role)) return { sql: '1 = 1', params: [] };
+  return { sql: '1 = 0', params: [] };
 }
 
 export function ensureStudentAccess(user, studentId) {

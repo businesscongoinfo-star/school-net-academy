@@ -1,8 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { demoSeedAllowed } from './flags.js';
+import { demoSeedAllowed, studentPortalEnabled } from './flags.js';
 import { CANTEEN_SCHEMA } from './canteen.js';
+import { prepareStudentRole } from './studentRoleMigration.js';
+import { createStudentInvitationTables } from './studentInvitation.js';
+import { createStudentPortalTables } from './studentPortal.js';
 
 const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 const DB_FILE = process.env.DB_FILE || path.join(DATA_DIR, 'school-net.db');
@@ -23,7 +26,7 @@ export const isDirty = () => dirty;
 export const clearDirty = () => { dirty = false; };
 export function onWrite(fn) { writeHook = fn; }
 
-function markDirty() {
+export function markDirty() {
   dirty = true;
   try { writeHook?.(); } catch { /* la persistance ne doit jamais casser une écriture */ }
 }
@@ -1148,6 +1151,8 @@ export function migrate() {
   ensureColumn('students', 'student_type', "TEXT NOT NULL DEFAULT 'eleve'");
   ensureColumn('students', 'program_id', 'TEXT');
   ensureColumn('students', 'academic_level', 'TEXT');
+  // Adresse e-mail propre à l'étudiant universitaire, distincte du tuteur.
+  ensureColumn('students', 'student_email', 'TEXT');
   // Carte d'identité scolaire (QR + code-barres + badge NFC)
   ensureColumn('students', 'card_code', 'TEXT');
   ensureColumn('students', 'nfc_tag', 'TEXT');
@@ -1311,6 +1316,13 @@ export function migrate() {
   } catch { /* table absente sur une base très ancienne */ }
   // Dernière étape : catalogue de matières par défaut (idempotent).
   try { seedSubjectCatalog(); } catch { /* base très ancienne sans tenants */ }
+  // Rôle et tables étudiant activés uniquement après vérification de durabilité
+  // et opt-in explicite (en production : Render + instantané Supabase).
+  if (studentPortalEnabled()) {
+    prepareStudentRole(db);
+    createStudentInvitationTables(db);
+    createStudentPortalTables(db);
+  }
 }
 
 /**
