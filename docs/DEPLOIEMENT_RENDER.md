@@ -103,3 +103,19 @@ mineurs applicables à l'établissement. La limite locale de 12 questions par
 partagée entre plusieurs instances ou persistante après redémarrage ; prévoir
 une limitation centralisée et un budget fournisseur avant un déploiement à
 plusieurs instances ou à grande échelle.
+
+### Photos et messages vocaux du tuteur
+
+Le formulaire du tuteur peut joindre une photo ou enregistrer une note vocale
+(maximum 60 secondes dans l'interface), après consentement explicite. Une seule
+pièce jointe est envoyée par question : la photo est redimensionnée et
+réencodée en JPEG dans le navigateur ; l'enregistrement audio est transcrit par
+l'API OpenAI (`whisper-1`) avant la réponse. Une image requiert un modèle OpenAI
+compatible vision. La plateforme ne conserve pas ces fichiers dans sa base ;
+les données sont néanmoins transmises à OpenAI et leur traitement dépend des
+conditions et réglages du fournisseur. Ne pas envoyer de visage, de nom, de
+coordonnées, de notes ou de document confidentiel. Des coûts d'API image et
+transcription peuvent s'ajouter. Le microphone requiert HTTPS et l'autorisation
+explicite du navigateur ; certains appareils ou navigateurs peuvent ne pas
+prendre en charge l'enregistrement. Le test automatique utilise un fournisseur
+simulé et ne prouve pas le bon fonctionnement réel du compte OpenAI.
