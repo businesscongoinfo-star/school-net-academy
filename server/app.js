@@ -421,6 +421,13 @@ async function relayProbeFor(rawUrl, configuredUrl) {
 }
 
 app.get('/api/health', async (req, res) => {
+  // La sonde publique ne divulgue ni état interne, ni informations sur les clients.
+  const requester = userFromRequest(req);
+  if (process.env.NODE_ENV === 'production' && (!requester || requester.status !== 'actif' || !['owner', 'manager'].includes(requester.platformRole))) {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ ok: true, service: 'school-net-academy', build: (process.env.RENDER_GIT_COMMIT || process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 7) });
+  }
+
   // `?relay=1` : sonde active du relais e-mail (appel sortant), pour vérifier
   // depuis un navigateur ce que le serveur voit réellement. Jamais en cache ni
   // dans le corps mémorisé, afin de ne pas ralentir la surveillance.
@@ -578,6 +585,7 @@ app.get('/api/health', async (req, res) => {
 
 /** État des intégrations (Supabase, e-mail, persistance) — réservé à l'équipe. */
 app.get('/api/integrations/status', requireAuth, (req, res) => {
+  if (!['owner', 'manager'].includes(req.user.platformRole)) return res.status(403).json({ error: 'Diagnostic réservé à la plateforme.' });
   const isPlatformStaff = Boolean(req.user.platformRole);
   res.json({
     supabase: supabaseStatus(),
@@ -601,7 +609,8 @@ app.get('/api/integrations/status', requireAuth, (req, res) => {
  * cette instance (base lisible, empreinte de mot de passe valide, jeton
  * signable et vérifiable). Ne renvoie aucune donnée personnelle.
  */
-app.get('/api/diagnostics', (req, res) => {
+app.get('/api/diagnostics', requireAuth, (req, res) => {
+  if (!['owner', 'manager'].includes(req.user.platformRole)) return res.status(403).json({ error: 'Diagnostic réservé à la plateforme.' });
   const checks = {};
   let ok = true;
   const run = (name, fn) => {

@@ -86,10 +86,11 @@ export async function startSubscriptionCheckout({ tenant, plan, phone = null, mo
   }
   const planInfo = planById(plan) ?? PLANS[0];
   const currency = String(tenant.currency || 'XAF').toUpperCase();
-  // Monerails encaisse XAF, XOF, GNF, CDF, KES, GHS, UGX, TZS et RWF. Pour une
-  // autre devise (EUR, USD), on facture l'équivalent en XAF.
+  // Ne pas changer silencieusement la devise : cela peut proposer un moyen de
+  // paiement différent du pays de l’établissement ou masquer un prix différent.
   const supported = ['XAF', 'XOF', 'GNF', 'CDF', 'KES', 'GHS', 'UGX', 'TZS', 'RWF'];
-  const chargeCurrency = supported.includes(currency) ? currency : 'XAF';
+  if (!supported.includes(currency)) return { ok: false, error: `La devise ${currency} n’est pas encore prise en charge pour ce paiement. Contactez notre équipe pour un autre moyen de règlement.` };
+  const chargeCurrency = currency;
   const amount = Math.round(convert(planInfo.priceFcfa * Math.max(1, Number(months) || 1), chargeCurrency));
 
   const reference = `ABO-${uid('pay').slice(-10).toUpperCase()}`;

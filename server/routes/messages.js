@@ -74,10 +74,9 @@ router.get('/', asyncHandler(async (req, res) => {
   const filters = [];
   const params = [];
   if (isParent) {
-    filters.push(`(t.created_by = ? OR t.student_id IN (
-      SELECT s.id FROM students s
-       WHERE s.guardian_user_id = ? OR lower(s.guardian_email) = lower(?)))`);
-    params.push(req.user.id, req.user.id, req.user.email ?? '');
+    filters.push(`t.tenant_id = ? AND ((t.student_id IS NULL AND t.created_by = ?) OR t.student_id IN (
+      SELECT s.id FROM students s WHERE s.guardian_user_id = ? AND s.school_id = ?))`);
+    params.push(schoolId ?? '', req.user.id, req.user.id, schoolId ?? '');
   } else {
     filters.push('t.tenant_id = ?');
     params.push(schoolId ?? '');
@@ -107,9 +106,9 @@ router.get('/', asyncHandler(async (req, res) => {
       `SELECT s.id, TRIM(COALESCE(s.first_name, '') || ' ' || COALESCE(s.last_name, '')) AS name,
               c.name AS className
          FROM students s LEFT JOIN classes c ON c.id = s.class_id
-        WHERE s.guardian_user_id = ? OR lower(s.guardian_email) = lower(?)
+        WHERE s.guardian_user_id = ? AND s.school_id = ?
         ORDER BY s.last_name, s.first_name`,
-      req.user.id, req.user.email ?? '',
+      req.user.id, schoolId ?? '',
     ).map((row) => ({ id: row.id, name: row.name, className: row.className }))
     : [];
   res.json({
@@ -146,8 +145,8 @@ router.post('/', asyncHandler(async (req, res) => {
   let studentId = data.studentId || null;
   if (isParent && studentId) {
     const owned = get(
-      "SELECT id FROM students WHERE id = ? AND (guardian_user_id = ? OR lower(guardian_email) = lower(?))",
-      studentId, req.user.id, req.user.email ?? '',
+      "SELECT id FROM students WHERE id = ? AND guardian_user_id = ? AND school_id = ?",
+      studentId, req.user.id, schoolId,
     );
     if (!owned) throw notFound('Élève introuvable.');
   }
@@ -155,11 +154,13 @@ router.post('/', asyncHandler(async (req, res) => {
     // Un parent sans élève précis : le fil reste rattaché au premier enfant
     // qu'il suit, ce qui permet à l'école de répondre à la bonne famille.
     const first = get(
-      "SELECT id FROM students WHERE guardian_user_id = ? OR lower(guardian_email) = lower(?) ORDER BY last_name LIMIT 1",
-      req.user.id, req.user.email ?? '',
+      "SELECT id FROM students WHERE guardian_user_id = ? AND school_id = ? ORDER BY last_name LIMIT 1",
+      req.user.id, schoolId,
     );
     studentId = first?.id ?? null;
   }
+
+  if (!isParent && studentId && !get('SELECT id FROM students WHERE id = ? AND school_id = ?', studentId, schoolId)) throw notFound('Élève introuvable.');
 
   const id = uid('thr');
   const ts = now();

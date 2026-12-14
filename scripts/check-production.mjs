@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { totp } from '../server/totp.js';
 
 const PORT = Number(process.env.CHECK_PORT || 3399);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -87,7 +88,7 @@ class Session {
     const setCookie = res.headers.get('set-cookie');
     if (setCookie) this.cookie = setCookie.split(';')[0];
     const json = await res.json().catch(() => null);
-    return { status: res.status, json };
+    return { status: res.status, json, setCookie };
   }
   get(url) { return this.request('GET', url); }
   post(url, body) { return this.request('POST', url, body); }
@@ -97,7 +98,17 @@ let server = null;
 try {
   /* 1. Démarrage à froid sur une base neuve */
   server = startServer();
-  const health = await waitForHealth();
+  const publicHealth = await waitForHealth();
+  if (publicHealth.ok && !('boot' in publicHealth) && !('snapshot' in publicHealth)) ok('Santé publique minimale');
+  else ko('Santé publique minimale', 'diagnostics internes visibles');
+  const publicDiag = await new Session().get('/api/diagnostics');
+  if (publicDiag.status === 401) ok('Diagnostics interdits sans session');
+  else ko('Diagnostics interdits sans session', String(publicDiag.status));
+  const platform = new Session();
+  const platformLogin = await platform.post('/api/auth/login', { email: 'superadmin@verification.cg', password: 'SuperAdminVerif2026!' });
+  if (!platformLogin.setCookie?.includes('Secure')) ko('Cookie de session sécurisé', String(platformLogin.setCookie));
+  else ok('Cookie de session sécurisé');
+  const health = (await platform.get('/api/health')).json ?? {};
   const boot = health.boot ?? {};
   const counts = boot.counts ?? {};
   if (counts.students === 0 && counts.classes === 0) ok('Démarrage à froid : base vide', `${counts.students} élève(s)`);
@@ -125,6 +136,20 @@ try {
   if (me.status === 200 && me.json?.user?.email === EMAIL) ok('Session après inscription', 'GET /api/auth/me → 200');
   else ko('Session après inscription', `statut ${me.status}`);
 
+  // Le ticket intermédiaire MFA ne doit jamais valoir une session stateless.
+  const setup = await owner.post('/api/auth/mfa/setup');
+  const enable = await owner.post('/api/auth/mfa/enable', { code: totp(setup.json.secret) });
+  const step = await new Session().post('/api/auth/login', { email: EMAIL, password: PASSWORD });
+  const forged = await fetch(`${BASE}/api/auth/me`, { headers: { Cookie: `sna_session=${step.json.ticket}` } });
+  if (enable.status === 200 && step.json?.mfaRequired && forged.status === 401) ok('Ticket 2FA inutilisable comme session');
+  else ko('Ticket 2FA inutilisable comme session', `statut ${forged.status}`);
+  await owner.post('/api/auth/mfa/disable', { password: PASSWORD, code: totp(setup.json.secret) });
+
+  const forgotExisting = await new Session().post('/api/auth/forgot', { email: EMAIL });
+  const forgotUnknown = await new Session().post('/api/auth/forgot', { email: 'personne-inconnue@example.test' });
+  if (forgotExisting.status === 200 && JSON.stringify(forgotExisting.json) === JSON.stringify(forgotUnknown.json)) ok('Récupération sans divulgation de compte');
+  else ko('Récupération sans divulgation de compte', 'réponses différentes');
+
   /* 3. Déconnexion puis reconnexion (le cas signalé) */
   const logout = await owner.post('/api/auth/logout');
   if (logout.status === 200) ok('Déconnexion explicite', '200');
@@ -147,6 +172,9 @@ try {
   server = startServer();
   await waitForHealth();
 
+  const platformAgain = new Session();
+  await platformAgain.post('/api/auth/login', { email: 'superadmin@verification.cg', password: 'SuperAdminVerif2026!' });
+
   const afterRestart = await again.get('/api/auth/me');
   if (afterRestart.status === 200) ok('Session conservée après redémarrage', 'GET /api/auth/me → 200');
   else ko('Session conservée après redémarrage', `statut ${afterRestart.status}`);
@@ -155,7 +183,7 @@ try {
   if (relogin.status === 200) ok('Compte retrouvé après redémarrage', 'connexion 200');
   else ko('Compte retrouvé après redémarrage', `statut ${relogin.status} ${relogin.json?.error ?? ''}`);
 
-  const health2 = await fetch(`${BASE}/api/health`).then((r) => r.json()).catch(() => ({}));
+  const health2 = (await platformAgain.get('/api/health')).json ?? {};
   if ((health2.boot?.counts?.students ?? 0) === 0) ok('Aucune donnée fictive après redémarrage');
   else ko('Aucune donnée fictive après redémarrage', `${health2.boot?.counts?.students} élève(s)`);
 } catch (error) {

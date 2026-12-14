@@ -37,6 +37,10 @@ export const ADAPTERS = [
     note: 'Collecte directe Orange : nécessite les variables MOMO_ORANGE_* côté serveur.',
   },
   {
+    id: 'saspay', label: 'SasPay', kind: 'agregateur', available: false,
+    note: 'En préparation : encaissement et webhook non intégrés. Ne pas enregistrer de clé avant la mise en service.',
+  },
+  {
     id: 'stripe', label: 'Stripe (carte bancaire)', kind: 'carte', available: false,
     note: 'Adaptateur non branché : enregistrez la clé, il sera utilisé dès sa mise en service.',
   },
@@ -52,7 +56,7 @@ const DEFAULTS = { countries: {}, providers: [], withdrawal: { feePercent: 1.5, 
 
 /** Un adaptateur est-il en mesure d'encaisser maintenant ? */
 function adapterReady(adapter) {
-  if (!adapter) return false;
+  if (!adapter || !adapterById(adapter)?.available) return false;
   if (adapter === 'monerails') return Boolean(monerailsConfig().apiKey);
   return Boolean(process.env[`MOMO_${adapter.toUpperCase()}_BASE_URL`]);
 }
@@ -161,6 +165,11 @@ export function saveProvider(data) {
   const adapter = adapterById(data.adapter);
   if (!adapter) {
     const error = new Error(`Agrégateur inconnu : ${data.adapter}`);
+    error.status = 400;
+    throw error;
+  }
+  if (adapter.id === 'saspay' && (data.apiKey || data.webhookSecret)) {
+    const error = new Error('SasPay n’est pas encore connecté : ne renseignez pas de clé avant sa mise en service sécurisée.');
     error.status = 400;
     throw error;
   }

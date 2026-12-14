@@ -36,14 +36,10 @@ const snippet = (text = '', size = 140) => {
 export function threadVisibleTo(thread, user) {
   if (!thread) return false;
   if (user.role === 'parent') {
-    if (thread.created_by === user.id) return true;
-    const student = thread.student_id
-      ? get('SELECT guardian_user_id AS guardianUserId, guardian_email AS guardianEmail, guardian_phone AS guardianPhone FROM students WHERE id = ?', thread.student_id)
-      : null;
-    if (!student) return false;
-    if (student.guardianUserId === user.id) return true;
-    return Boolean(student.guardianEmail && user.email
-      && student.guardianEmail.toLowerCase() === String(user.email).toLowerCase());
+    const schoolId = user.schoolId ?? user.tenantId ?? null;
+    if (!schoolId || thread.tenant_id !== schoolId) return false;
+    if (!thread.student_id) return thread.created_by === user.id;
+    return Boolean(get('SELECT id FROM students WHERE id = ? AND school_id = ? AND guardian_user_id = ?', thread.student_id, schoolId, user.id));
   }
   return (thread.tenant_id ?? null) === (user.schoolId ?? user.tenantId ?? null);
 }
@@ -51,15 +47,9 @@ export function threadVisibleTo(thread, user) {
 /** Parents destinataires d'un fil (comptes rattachés à l'élève). */
 function parentUsersOf(studentId) {
   if (!studentId) return [];
-  const student = get('SELECT guardian_user_id AS guardianUserId, guardian_email AS guardianEmail FROM students WHERE id = ?', studentId);
-  if (!student) return [];
-  const ids = new Set();
-  if (student.guardianUserId) ids.add(student.guardianUserId);
-  if (student.guardianEmail) {
-    all("SELECT id FROM users WHERE role = 'parent' AND lower(email) = lower(?)", student.guardianEmail)
-      .forEach((row) => ids.add(row.id));
-  }
-  return [...ids].map((id) => get('SELECT id, name, email FROM users WHERE id = ?', id)).filter(Boolean);
+  return all(`SELECT u.id, u.name, u.email FROM students s
+    JOIN users u ON u.id = s.guardian_user_id AND u.role = 'parent' AND u.tenant_id = s.school_id
+    WHERE s.id = ?`, studentId);
 }
 
 /**
@@ -111,7 +101,7 @@ export async function notifyThreadMessage({ thread, message, from, schoolId }) {
   }
   // Fil créé par un parent sans élève rattaché (ou autre compte auteur) :
   // on répond aussi directement au compte qui a ouvert le fil (in-app, e-mail et SMS).
-  if (thread.created_by && !notifiedIds.has(thread.created_by)) {
+  if (!thread.student_id && thread.created_by && !notifiedIds.has(thread.created_by)) {
     const author = get('SELECT id, name, email, role, phone, tenant_id AS tenantId FROM users WHERE id = ?', thread.created_by);
     if (author) {
       try {
@@ -137,12 +127,14 @@ export async function notifyThreadMessage({ thread, message, from, schoolId }) {
 export function unreadThreads(user) {
   if (!user) return 0;
   if (user.role === 'parent') {
+    const schoolId = user.schoolId ?? user.tenantId ?? null;
+    if (!schoolId) return 0;
     return get(
       `SELECT COUNT(*) AS c FROM message_threads
-        WHERE status = 'ouvert' AND parent_unread > 0
-          AND (created_by = ? OR student_id IN (
-            SELECT id FROM students WHERE guardian_user_id = ? OR lower(guardian_email) = lower(?)))`,
-      user.id, user.id, user.email ?? '',
+        WHERE tenant_id = ? AND status = 'ouvert' AND parent_unread > 0
+          AND ((student_id IS NULL AND created_by = ?) OR student_id IN (
+            SELECT id FROM students WHERE guardian_user_id = ? AND school_id = ?))`,
+      schoolId, user.id, user.id, schoolId,
     )?.c ?? 0;
   }
   const schoolId = user.schoolId ?? user.tenantId ?? null;

@@ -12,7 +12,8 @@ const SESSION_DAYS = 30;
  * signe le jeton (HMAC-SHA256) avec `SESSION_SECRET`, partagé par toutes les instances.
  */
 const STATELESS = process.env.SESSION_MODE === 'stateless';
-const SECRET = process.env.SESSION_SECRET || 'school-net-academy-stateless-secret';
+const SECRET = process.env.SESSION_SECRET || (process.env.NODE_ENV === 'production' ? '' : 'school-net-academy-stateless-secret');
+if (!SECRET) throw new Error('SESSION_SECRET est requis en production pour protéger les sessions et la double authentification.');
 
 function signToken(payload) {
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -115,12 +116,12 @@ export function revokeAllSessions(userId) {
 
 /** Ticket court (5 min) entre le mot de passe accepté et la validation du 2FA. */
 export function createMfaTicket(userId) {
-  return signToken({ uid: userId, mfa: true, exp: Date.now() + 5 * 60 * 1000 });
+  return signToken({ uid: userId, mfa: true, ep: sessionEpochOf(userId), exp: Date.now() + 5 * 60 * 1000 });
 }
 
 export function readMfaTicket(ticket) {
   const payload = verifyToken(ticket);
-  if (!payload?.mfa) return null;
+  if (!payload?.mfa || Number(payload.ep ?? -1) !== sessionEpochOf(payload.uid)) return null;
   return payload;
 }
 
@@ -158,11 +159,11 @@ export function parseCookies(header = '') {
 }
 
 export function sessionCookie(token, maxAgeSeconds = SESSION_DAYS * 24 * 60 * 60) {
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
+  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`;
 }
 
 export function clearCookie() {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`;
 }
 
 export function userFromRequest(req) {
@@ -171,7 +172,7 @@ export function userFromRequest(req) {
 
   if (STATELESS) {
     const payload = verifyToken(token);
-    if (!payload) return null;
+    if (!payload || payload.mfa || payload.ep === undefined) return null;
     const user = selectUser(payload.uid);
     if (!user) return null;
     // Révocation globale : un jeton d'une époque antérieure n'est plus valable.

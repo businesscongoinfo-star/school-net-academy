@@ -46,6 +46,16 @@ try {
     const result = await request(path, { method, body, cookie });
     assert.equal(result.status, status, result.text); return result.json;
   }
+  // Une devise non intégrée ne doit pas être remplacée silencieusement par XAF.
+  const unsupported = await request('/api/platform/signup', { method: 'POST', body: {
+    schoolName: 'École test devise', kind: 'ecole', country: 'Gambie', countryCode: 'GM', currency: 'GMD',
+    adminName: 'Direction Test', email: 'unsupported.currency@example.test', password: 'demo12345', plan: 'pro', payNow: true,
+  } });
+  assert.equal(unsupported.status, 201, unsupported.text);
+  assert.equal(unsupported.json.checkoutUrl, null);
+  assert.match(unsupported.json.checkoutError, /devise/i);
+  assert.equal(calls.length, 0, 'aucune requête prestataire attendue pour une devise non prise en charge');
+  console.log('✓ Abonnement : aucune substitution silencieuse de devise.');
   const admin = await login('direction@schoolnet.academy');
   const parent = await login('parent.ondongo@schoolnet.academy');
   const children = await api(parent, 'GET', '/api/students');

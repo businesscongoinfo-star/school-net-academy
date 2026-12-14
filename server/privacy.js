@@ -11,7 +11,9 @@
 
 /** Champs retirés aux enseignants : état civil, coordonnées, finances, notes internes. */
 export const TEACHER_HIDDEN_STUDENT = [
-  'guardianName', 'guardianPhone', 'guardianEmail',
+  'guardianName', 'guardianPhone', 'guardianEmail', 'guardianUserId',
+  // La fiche individuelle utilise s.* et renvoie les noms SQL snake_case.
+  'guardian_name', 'guardian_phone', 'guardian_email', 'guardian_user_id', 'birth_date',
   'address', 'birthDate', 'notes',
   'tuitionFee', 'programFee', 'paidTotal', 'outstanding', 'annualFee',
 ];

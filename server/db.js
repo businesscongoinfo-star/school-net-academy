@@ -261,6 +261,12 @@ CREATE TABLE IF NOT EXISTS login_events (
 
 CREATE INDEX IF NOT EXISTS idx_login_events_user ON login_events(user_id, created_at);
 
+CREATE TABLE IF NOT EXISTS auth_attempt_limits (
+  key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL,
+  since INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS site_content (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
@@ -1162,6 +1168,12 @@ export function migrate() {
   ensureColumn('email_outbox', 'html', 'TEXT');
   ensureColumn('email_outbox', 'text_body', 'TEXT');
   ensureColumn('email_outbox', 'attempts', 'INTEGER DEFAULT 0');
+  // Les anciens messages restent non attribués : pas de rapprochement par adresse.
+  ensureColumn('email_outbox', 'tenant_id', 'TEXT');
+  ensureColumn('email_outbox', 'student_id', 'TEXT');
+  ensureColumn('notifications', 'student_id', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_email_student ON email_outbox(tenant_id, student_id, created_at);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_notification_student ON notifications(tenant_id, student_id, created_at);');
   ensureColumn('subscriptions', 'amount_fcfa', 'INTEGER');
   db.exec('CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);');
