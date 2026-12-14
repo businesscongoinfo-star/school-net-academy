@@ -315,6 +315,19 @@ for (const [name, path] of Object.entries(pages)) {
   }
 }
 
+// Couverture affichée avant paiement : 22 marchés uniques, sans promesse d'activation.
+try {
+  const { MonerailsCoverage, MONERAILS_COVERAGE } = await vite.ssrLoadModule('/src/components/monerails-coverage.tsx');
+  const allCountries = MONERAILS_COVERAGE.flatMap((group) => group.countries);
+  if (allCountries.length !== 22 || new Set(allCountries.map(([code]) => code)).size !== 22) throw new Error('liste incomplète ou répétée');
+  const html = renderToString(React.createElement(MonerailsCoverage, { schoolCountry: 'CG' }));
+  for (const [, name] of allCountries) if (!html.includes(name)) throw new Error(`${name} non affiché`);
+  if (!html.includes('établissement') || !html.includes('disponibilité effective')) throw new Error('conditions de disponibilité absentes');
+  const other = renderToString(React.createElement(MonerailsCoverage, { schoolCountry: 'FR' }));
+  if (!other.includes('hors de cette liste')) throw new Error('pays non couvert non signalé');
+  console.log('✓ Paiement : 22 pays Monerails et conditions de disponibilité');
+} catch (error) { failures += 1; console.error(`✗ Pays Monerails : ${error.message}`); }
+
 // Publication de partenaires : rendu réel sans doublons accessibles ni liens inventés.
 try {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

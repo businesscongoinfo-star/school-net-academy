@@ -8,6 +8,7 @@ import { useAuth } from '../lib/auth';
 import { ApiError, get, post } from '../lib/api';
 import { Badge, Button, Card, EmptyState, Field, Input, PageHeader, SkeletonLine, TableSkeleton } from '../components/ui';
 import { useToast } from '../components/toast';
+import { MonerailsCoverage } from '../components/monerails-coverage';
 import { formatCurrency } from '../lib/countries';
 import { formatDate, formatNumber } from '../lib/format';
 import type { BillingResponse, Plan } from '../lib/types';
@@ -217,6 +218,7 @@ export function Billing() {
               </div>
             </div>
           )}
+          {online && <MonerailsCoverage schoolCountry={data?.tenant?.countryCode ?? user?.tenant?.countryCode} />}
           {method === 'mobile_money' && (
             <Field label="Numéro Mobile Money (facultatif)" hint="Pré-rempli sur la page de paiement ; vous pourrez le corriger.">
               <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />

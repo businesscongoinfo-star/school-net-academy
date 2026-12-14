@@ -3844,3 +3844,8 @@ kbd {
 /* Logo global personnalisé, sans déformer l’image importée. */
 .brand-custom { display: block; width: auto; max-width: 160px; height: 42px; max-height: 42px; object-fit: contain; }
 .brand-custom-compact { width: 36px; height: 36px; }
+
+.payment-coverage { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 12px 0; min-width: 0; }
+.payment-coverage summary { cursor: pointer; font-weight: 700; font-size: 13px; }
+.payment-coverage-body { display: grid; gap: 8px; margin-top: 10px; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.payment-coverage-body p { margin: 3px 0 0; }

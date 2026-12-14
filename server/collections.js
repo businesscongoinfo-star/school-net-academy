@@ -14,11 +14,11 @@ import { collectionTarget } from './paymentNetwork.js';
 import { sendSms } from './platform.js';
 import { notifyStaff, emailTo } from './notify.js';
 
-/** Devises acceptées par Monerails ; les autres sont facturées en XAF. */
+/** Devises intégrées : ne jamais remplacer une devise sans convertir le montant. */
 const SUPPORTED = ['XAF', 'XOF', 'GNF', 'CDF', 'KES', 'GHS', 'UGX', 'TZS', 'RWF'];
 const chargeCurrencyOf = (currency) => {
   const code = String(currency ?? 'XAF').toUpperCase();
-  return SUPPORTED.includes(code) ? code : 'XAF';
+  return SUPPORTED.includes(code) ? code : null;
 };
 
 const appUrl = () => (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '');
@@ -41,6 +41,7 @@ export async function startSchoolCheckout({
 
   const amount = Math.max(1, Math.round(Number(amountMinor) || 0));
   const chargeCurrency = chargeCurrencyOf(currency);
+  if (!chargeCurrency) return { ok: false, error: `La devise ${String(currency || '').toUpperCase()} n’est pas encore prise en charge pour ce paiement en ligne. Contactez l’établissement pour un autre moyen de paiement.` };
   const ref = reference || `ENC-${uid('pay').slice(-10).toUpperCase()}`;
   try {
     const response = await fetch(`${config.baseUrl}/checkout/sessions`, {
