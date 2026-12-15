@@ -71,14 +71,59 @@ Pour qu'un parent puisse payer, les quatre conditions sont nécessaires :
 3. la plateforme a ouvert le pays de l'école et configuré **la clé API et le secret du webhook signé** Monerails ;
 4. le parent ouvre **Paiements → Payer les frais en ligne**, choisit l'enfant puis la facture, vérifie le montant et continue sur la page hébergée Monerails.
 
-Après confirmation, la facture, le reçu, l'historique famille et le portefeuille
-théorique de l'école sont mis à jour. Le portefeuille est calculé depuis les
-paiements confirmés et les retraits enregistrés. Les demandes de retrait sont
-validées et payées manuellement par la plateforme ; le transfert bancaire ou
-Mobile Money n'est pas automatique. Le solde affiché est **brut avant les frais
-que Monerails peut retenir** : seuls les frais de retrait configurés dans la
-plateforme sont calculés aujourd'hui. Le taux de frais réel du prestataire doit
-être confirmé avec Monerails avant d'afficher un solde net ou de débiter ces frais.
+Après confirmation, la facture, le reçu et l'historique famille sont mis à jour.
+Le portefeuille de l'école est un **solde local théorique**, pas une lecture du
+solde Monerails : aujourd'hui il additionne le principal des paiements confirmés
+et soustrait les retraits enregistrés. Il ne réconcilie pas encore les champs
+`fee`/`net` remontés par Monerails. Ne pas promettre qu'un retrait du montant brut
+est immédiatement finançable.
+
+## Frais réseau : limite du Checkout hébergé
+
+La documentation Monerails v1 consultée (version publiée le 30 octobre 2026)
+confirme que le Checkout hébergé ne propose pas de champ `fee_payer`, surcharge ou
+commission à ajouter au payeur. Le guide précise que le client ne paie pas de frais
+sur la page et que les frais de collecte habituels sont débités du solde Monerails.
+Le résultat de la collecte renvoie ensuite `fee` et `net` (`amount - fee`). Voir
+[Checkout](https://docs.monerails.com/guides/checkout/),
+[Collections](https://docs.monerails.com/api-reference/collections/) et
+[Tarifs](https://monerails.com/pricing).
+
+Monerails indique que ses tarifs peuvent varier selon le pays, l'opérateur et le
+volume, et que le contrat fait foi lorsqu'un tarif public n'est pas applicable.
+Pour le Congo (`CG`, `XAF`), la couverture officielle répertorie MTN MoMo et
+Airtel Money; l'API est ouverte aux paiements et aux retraits Mobile Money, pas
+aux virements bancaires. La session hébergée actuelle laisse le parent choisir
+l'opérateur après sa création : l'application ne connaît donc pas le tarif exact
+à ajouter avant de créer une session.
+
+**Ne pas ajouter une majoration estimée ni réutiliser le taux de retrait configuré
+comme s'il s'agissait du tarif Monerails.** Pour faire supporter la collecte au
+parent sans montant arbitraire, il faut obtenir le barème applicable à notre
+compte pour chaque pays/opérateur et confirmer avec Monerails que l'ajustement du
+montant facturé est autorisé. L'interface devra alors annoncer le total et la
+majoration avant de rediriger vers le Checkout, et restreindre la session à la
+méthode dont le tarif est connu. Tant que cela n'est pas confirmé, le Checkout ne
+facture que le montant de la facture et le portefeuille reste affiché comme brut.
+
+## Retraits automatiques : API disponible, intégration à faire
+
+Monerails documente `POST /v1/payouts` pour transférer un montant à un destinataire
+Mobile Money ou bancaire; le payout renvoie son propre `fee`, réservé **en plus**
+du montant envoyé, et peut rester `processing` jusqu'au webhook
+`payout.succeeded` ou `payout.failed`. Au Congo, seul le retrait vers un wallet
+Mobile Money est ouvert; un virement bancaire n'est pas pris en charge. Voir
+[Couverture](https://docs.monerails.com/coverage/),
+[API Payouts](https://docs.monerails.com/api-reference/payouts/) et
+[Webhooks](https://docs.monerails.com/webhook-events/).
+
+Le code actuel n'appelle pas cette API : les retraits sont des demandes validées
+et marquées payées par la plateforme. Avant d'activer le payout automatique, il
+faut enregistrer et valider pour chaque école le nom du bénéficiaire, le numéro et
+l'opérateur, gérer les statuts/signatures/idempotence des payouts, et réconcilier
+les frais de collecte et de payout avec le solde propre à l'école. Le taux de
+retrait existant dans les paramètres plateforme ne remplace pas le `fee` retourné
+par Monerails.
 
 ## Tester sans facture : le lien de paiement de 100 FCFA
 
