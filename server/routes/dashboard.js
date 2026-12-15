@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import { all, get } from '../db.js';
 import { asyncHandler, parentScope, recentActivity, termNow, schoolScope, schoolIdOf } from '../helpers.js';
+import { fromMinor } from '../money.js';
 
 const router = Router();
 
-const MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const DAY_NAMES = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
@@ -225,7 +225,7 @@ function parentDashboard(user) {
   const scope = parentScope(user, 's');
   const since = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
 
-  const children = all(
+  const childRows = all(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.matricule,
             s.photo_thumb AS photo, s.student_type AS studentType, s.academic_level AS academicLevel,
             s.class_id AS classId, s.program_id AS programId,
@@ -233,9 +233,11 @@ function parentDashboard(user) {
             (SELECT ROUND(SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0), 2)
                FROM grades g WHERE g.student_id = s.id AND g.term = ?) AS average,
             (SELECT COALESCE(SUM(p.amount), 0) FROM payments p
-              WHERE p.student_id = s.id AND p.status = 'paye') AS paid,
+              WHERE p.student_id = s.id AND p.status = 'paye'
+                AND COALESCE(p.invoice_id, '') = '') AS paid,
             (SELECT COALESCE(SUM(p.amount), 0) FROM payments p
-              WHERE p.student_id = s.id AND p.status IN ('en_attente', 'retard')) AS due,
+              WHERE p.student_id = s.id AND p.status IN ('en_attente', 'retard')
+                AND COALESCE(p.invoice_id, '') = '') AS due,
             (SELECT ROUND(100.0 * SUM(a.status = 'present') / NULLIF(COUNT(*), 0))
                FROM attendance a WHERE a.student_id = s.id AND a.date >= ?) AS attendanceRate
        FROM students s
@@ -245,21 +247,74 @@ function parentDashboard(user) {
     term, since, ...scope.params,
   );
 
-  const ids = children.map((child) => child.id);
+  const ids = childRows.map((child) => child.id);
   const marks = ids.map(() => '?').join(', ') || 'NULL';
+  const schoolId = schoolIdOf(user);
+  const invoiceTotals = new Map();
+  const invoiceTotalsRows = ids.length && schoolId ? all(
+    `SELECT i.student_id AS studentId, i.currency,
+            SUM(i.paid_minor) AS paidMinor,
+            SUM(MAX(0, i.net_minor - i.paid_minor)) AS dueMinor
+       FROM invoices i
+      WHERE i.school_id = ? AND i.status <> 'annulee' AND i.student_id IN (${marks})
+      GROUP BY i.student_id, i.currency`,
+    schoolId, ...ids,
+  ) : [];
+  for (const row of invoiceTotalsRows) {
+    const current = invoiceTotals.get(row.studentId) ?? { paid: 0, due: 0 };
+    current.paid += fromMinor(row.paidMinor, row.currency);
+    current.due += fromMinor(row.dueMinor, row.currency);
+    invoiceTotals.set(row.studentId, current);
+  }
+  const children = childRows.map((child) => {
+    const invoices = invoiceTotals.get(child.id) ?? { paid: 0, due: 0 };
+    return {
+      ...child,
+      paid: (Number(child.paid) || 0) + invoices.paid,
+      due: (Number(child.due) || 0) + invoices.due,
+    };
+  });
 
-  const upcomingDues = ids.length
-    ? all(
-      `SELECT p.id, p.reference, p.amount, p.due_date AS dueDate, p.status, p.type,
-              s.id AS studentId, s.first_name || ' ' || s.last_name AS studentName, c.name AS className
-         FROM payments p
-         JOIN students s ON s.id = p.student_id
-         LEFT JOIN classes c ON c.id = s.class_id
-        WHERE p.status IN ('en_attente', 'retard') AND s.id IN (${marks})
-        ORDER BY p.due_date ASC LIMIT 6`,
-      ...ids,
-    )
-    : [];
+  const legacyDues = ids.length ? all(
+    `SELECT p.id, p.reference, p.amount, p.due_date AS dueDate, p.status, p.type,
+            s.id AS studentId, s.first_name || ' ' || s.last_name AS studentName, c.name AS className
+       FROM payments p
+       JOIN students s ON s.id = p.student_id
+       LEFT JOIN classes c ON c.id = s.class_id
+      WHERE p.status IN ('en_attente', 'retard') AND COALESCE(p.invoice_id, '') = ''
+        AND s.id IN (${marks})
+      ORDER BY p.due_date ASC LIMIT 12`,
+    ...ids,
+  ) : [];
+  const invoiceDueRows = ids.length && schoolId ? all(
+    `SELECT ii.id, i.reference, ii.amount_minor - ii.paid_minor AS amountMinor,
+            i.currency, COALESCE(ii.due_date, i.due_date) AS dueDate,
+            s.id AS studentId, s.first_name || ' ' || s.last_name AS studentName,
+            c.name AS className, COALESCE(p.name, ii.label, 'Frais scolaires') AS type
+       FROM invoice_items ii
+       JOIN invoices i ON i.id = ii.invoice_id
+       JOIN students s ON s.id = i.student_id
+       LEFT JOIN classes c ON c.id = s.class_id
+       LEFT JOIN fee_plans p ON p.id = i.plan_id
+      WHERE i.school_id = ? AND i.status <> 'annulee' AND ii.amount_minor > ii.paid_minor
+        AND s.id IN (${marks})
+      ORDER BY COALESCE(ii.due_date, i.due_date) ASC LIMIT 20`,
+    schoolId, ...ids,
+  ) : [];
+  const invoiceDues = invoiceDueRows.map((row) => ({
+    id: row.id,
+    reference: row.reference,
+    amount: fromMinor(row.amountMinor, row.currency),
+    dueDate: row.dueDate,
+    status: row.dueDate && row.dueDate < new Date().toISOString().slice(0, 10) ? 'retard' : 'en_attente',
+    type: row.type,
+    studentId: row.studentId,
+    studentName: row.studentName,
+    className: row.className,
+  }));
+  const upcomingDues = [...legacyDues, ...invoiceDues]
+    .sort((a, b) => String(a.dueDate ?? '9999-12-31').localeCompare(String(b.dueDate ?? '9999-12-31')))
+    .slice(0, 6);
 
   const recentGrades = ids.length
     ? all(
@@ -554,10 +609,8 @@ router.get('/', asyncHandler(async (req, res) => {
     ...studentScope.params,
   ).slice(-6);
 
-  const revenueSeries = revenueByMonth.map((row) => {
-    const [year, month] = row.month.split('-');
-    return { month: `${MONTHS[Number(month) - 1]} ${year.slice(2)}`, total: row.total };
-  });
+  // Keep a locale-neutral key; the browser formats month names using the selected language.
+  const revenueSeries = revenueByMonth.map((row) => ({ month: row.month, total: row.total }));
 
   const studentsByLevel = all(
     `SELECT COALESCE(c.level, 'Non affecté') AS level, COUNT(*) AS total

@@ -11,6 +11,8 @@ import { Landing } from './pages/Landing';
 import { Login } from './pages/Login';
 
 const Dashboard = lazy(() => import('./pages/Dashboard').then((module) => ({ default: module.Dashboard })));
+const StudentPortal = lazy(() => import('./pages/StudentPortal').then((module) => ({ default: module.StudentPortal })));
+const StudentActivation = lazy(() => import('./pages/StudentPortal').then((module) => ({ default: module.StudentActivation })));
 const Reports = lazy(() => import('./pages/Reports').then((module) => ({ default: module.Reports })));
 const Students = lazy(() => import('./pages/Students').then((module) => ({ default: module.Students })));
 const Classes = lazy(() => import('./pages/Classes').then((module) => ({ default: module.Classes })));
@@ -47,6 +49,7 @@ const Terms = lazy(() => import('./pages/Legal').then((module) => ({ default: mo
 const Privacy = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Privacy })));
 const VerifyCard = lazy(() => import('./pages/VerifyCard').then((module) => ({ default: module.VerifyCard })));
 const Team = lazy(() => import('./pages/Team').then((module) => ({ default: module.Team })));
+const Parents = lazy(() => import('./pages/Parents').then((module) => ({ default: module.Parents })));
 const Schools = lazy(() => import('./pages/Schools').then((module) => ({ default: module.Schools })));
 const Canteen = lazy(() => import('./pages/Canteen').then((module) => ({ default: module.Canteen })));
 const Directory = lazy(() => import('./pages/Directory').then((module) => ({ default: module.Directory })));
@@ -77,6 +80,7 @@ const TITLES: Record<string, string> = {
   '/app/classes': 'Classes',
   '/app/enseignants': 'Enseignants',
   '/app/equipe': 'Équipe & accès',
+  '/app/parents': 'Parents & familles',
   '/app/etablissements': 'Établissements',
   '/app/cantine': 'Cantine',
   '/app/presences': 'Présences',
@@ -140,6 +144,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <Splash />;
   if (!user) return <Navigate to="/connexion" replace />;
+  if (user.role === 'student') return <Navigate to="/espace-etudiant" replace />;
   return <>{children}</>;
 }
 
@@ -187,6 +192,8 @@ export function App() {
       <Route path="/mot-de-passe-oublie" element={page(<ForgotPassword />)} />
       <Route path="/reinitialiser" element={page(<ResetPassword />)} />
       <Route path="/invitation" element={page(<Invitation />)} />
+      <Route path="/activation-etudiant" element={page(<StudentActivation />)} />
+      <Route path="/espace-etudiant" element={page(<StudentPortal />)} />
       <Route path="/desabonnement" element={page(<Unsubscribe />)} />
       <Route path="/conditions" element={page(<Terms />)} />
       <Route path="/confidentialite" element={page(<Privacy />)} />
@@ -207,7 +214,7 @@ export function App() {
           </PlatformGate>
         )}
       >
-        <Route index element={page(<Settings />)} />
+        <Route index element={page(<Settings platformContext />)} />
       </Route>
 
       <Route
@@ -227,6 +234,7 @@ export function App() {
         <Route path="classes" element={page(<RoleGate roles={['admin', 'teacher']}><Classes /></RoleGate>)} />
         <Route path="enseignants" element={page(<RoleGate roles={['admin', 'staff']} module="teachers"><Teachers /></RoleGate>)} />
         <Route path="equipe" element={page(<RoleGate roles={['admin']}><Team /></RoleGate>)} />
+        <Route path="parents" element={page(<RoleGate roles={['admin']}><Parents /></RoleGate>)} />
         <Route path="etablissements" element={page(<RoleGate roles={['admin']}><Schools /></RoleGate>)} />
         <Route path="cantine" element={page(<RoleGate roles={['admin', 'staff']} module="canteen"><Canteen /></RoleGate>)} />
         <Route path="inscriptions" element={page(<RoleGate roles={['admin']}><Admissions /></RoleGate>)} />

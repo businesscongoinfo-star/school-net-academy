@@ -13,9 +13,12 @@ import { restore, flush, scheduleSync, persistenceStatus, persistenceMode, write
 import { supabaseStatus, syncAuthUser } from './supabase.js';
 import { mailerStatus, senderDiagnostics, explainMailError, senderAdvice, mailDeliverySummary, probeRelay } from './mailer.js';
 import { monerailsConfig } from './momo.js';
+import { providers as paymentProviders } from './paymentNetwork.js';
 import { getSetting } from './settings.js';
 import { seed, resetDatabase, needsRepair } from './seed.js';
 import { demoSeedAllowed, purgeDemoData } from './demo.js';
+import { studentPortalEnabled } from './flags.js';
+import studentPortalRoutes from './routes/student-portal.js';
 import { requireAuth, verifyPassword, createSession, hashPassword, userFromRequest } from './auth.js';
 import { recentActivity } from './helpers.js';
 import { get as dbGet, db as rawDb } from './db.js';
@@ -25,6 +28,7 @@ import { recordRequest as recordPlatformMetric, flushMetrics, pruneMetrics } fro
 import authRoutes from './routes/auth.js';
 import dashboardRoutes from './routes/dashboard.js';
 import studentRoutes from './routes/students.js';
+import parentRoutes from './routes/parents.js';
 import classRoutes from './routes/classes.js';
 import teacherRoutes from './routes/teachers.js';
 import admissionRoutes from './routes/admissions.js';
@@ -138,6 +142,7 @@ export const ready = (async () => {
     });
   }
   await step('platformSeed', () => { ensurePlatformSeed(); return 'ok'; });
+  await step('paymentNetwork', () => { paymentProviders(); return 'Monerails seul'; });
   const prunedStaff = await step('pruneStaff', () => pruneDemoStaff());
   if (prunedStaff?.length) console.log('[boot] comptes de démonstration retirés :', prunedStaff.join(', '));
 
@@ -326,6 +331,11 @@ app.use('/api', smsGatewayRoutes);
 // document) : la limite est relevée pour ces seules routes, avant le parseur
 // général. Le reste de l'API garde 1 Mo.
 app.use('/api/public', express.json({ limit: '16mb' }));
+// Taille bornée pour les pièces personnelles PDF/images (base64, 2 Mo max).
+app.use('/api/student-portal/students', requireAuth, (req, res, next) => {
+  if (req.user?.role !== 'admin') return res.status(403).json({ error: 'Accès interdit.' });
+  next();
+}, express.json({ limit: '3mb' }));
 // Taille bornée, réservée au tuteur authentifié pour les images et l'audio.
 app.use('/api/learning/tutor/question', requireAuth, express.json({ limit: '4mb' }));
 
@@ -333,7 +343,8 @@ app.use(express.json({ limit: '1mb' }));
 
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Referrer-Policy', req.path === '/activation-etudiant' ? 'no-referrer' : 'strict-origin-when-cross-origin');
+  if (req.path === '/activation-etudiant') res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
   next();
@@ -360,6 +371,18 @@ app.use((req, res, next) => {
 });
 
 /* ----------------------------- API ----------------------------- */
+
+// Aucun rôle étudiant ne doit atteindre par accident un ancien routeur dont
+// le contrôle autorise par défaut tous les profils non parents.
+app.use('/api', (req, res, next) => {
+  const user = userFromRequest(req);
+  if (user?.role !== 'student') return next();
+  const path = req.path;
+  if (studentPortalEnabled() && (path === '/auth/me' || path === '/auth/logout' || path === '/auth/login'
+      || path === '/student-portal' || path.startsWith('/student-portal/')
+      || path === '/messages' || path.startsWith('/messages/'))) return next();
+  return res.status(403).json({ error: 'Accès non autorisé pour ce profil.' });
+});
 
 app.use(requestLogger);
 
@@ -760,9 +783,11 @@ app.post('/api/diagnostics/echo', (req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/student-portal', studentPortalRoutes);
 
 app.use('/api/dashboard', requireAuth, schoolGate, tenantGate, dashboardRoutes);
 app.use('/api/students', requireAuth, schoolGate, tenantGate, studentRoutes);
+app.use('/api/parents', requireAuth, schoolGate, tenantGate, parentRoutes);
 app.use('/api/classes', requireAuth, schoolGate, tenantGate, classRoutes);
 app.use('/api/teachers', requireAuth, schoolGate, tenantGate, teacherRoutes);
 app.use('/api/admissions', requireAuth, schoolGate, tenantGate, admissionRoutes);

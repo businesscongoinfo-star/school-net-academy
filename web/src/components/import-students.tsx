@@ -12,7 +12,7 @@ import { useToast } from './toast';
  * Colonnes reconnues (français ou anglais) : prénom, nom, sexe, naissance,
  * classe, tuteur, téléphone, e-mail, adresse, statut, type.
  */
-const REQUIRED_HINT = 'Colonnes : Prénom ; Nom ; Sexe ; Naissance ; Classe ; Tuteur ; Téléphone ; E-mail';
+const REQUIRED_HINT = 'Colonnes : Prénom ; Nom ; Sexe ; Naissance ; Classe ; Tuteur ; Téléphone ; E-mail tuteur ; E-mail étudiant (optionnel)';
 
 const ALIASES: Record<string, string> = {
   prenom: 'firstName', 'prénom': 'firstName', firstname: 'firstName', 'first name': 'firstName',
@@ -23,6 +23,7 @@ const ALIASES: Record<string, string> = {
   tuteur: 'guardianName', 'nom du tuteur': 'guardianName', parent: 'guardianName', guardian: 'guardianName',
   telephone: 'guardianPhone', 'téléphone': 'guardianPhone', tel: 'guardianPhone', phone: 'guardianPhone',
   email: 'guardianEmail', mail: 'guardianEmail', 'e-mail': 'guardianEmail',
+  'email étudiant': 'studentEmail', 'e-mail étudiant': 'studentEmail', 'student email': 'studentEmail', studentemail: 'studentEmail',
   adresse: 'address', address: 'address',
   statut: 'status', status: 'status',
   type: 'studentType', 'type d’élève': 'studentType',
@@ -129,8 +130,8 @@ export function ImportStudents({ open, onClose, onDone }: {
   };
 
   const downloadModel = () => {
-    const model = 'Prénom;Nom;Sexe;Naissance;Classe;Tuteur;Téléphone;E-mail\r\n'
-      + 'Aya;Mbemba;F;12/05/2010;6ème A;Rodrigue Mbemba;+242 06 000 00 00;rodrigue@example.com\r\n';
+    const model = 'Prénom;Nom;Sexe;Naissance;Classe;Tuteur;Téléphone;E-mail;E-mail étudiant\r\n'
+      + 'Aya;Mbemba;F;12/05/2010;6ème A;Rodrigue Mbemba;+242 06 000 00 00;rodrigue@example.com;\r\n';
     const blob = new Blob([`\uFEFF${model}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');

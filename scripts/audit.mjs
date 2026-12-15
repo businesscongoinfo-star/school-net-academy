@@ -537,14 +537,27 @@ async function main() {
     expect(payment?.id, 'identifiant manquant');
   });
 
-  await check('Paiements', 'PATCH /api/payments/:id', async () => {
+  await check('Paiements', 'PATCH /api/payments/:id — remboursement conservant le reçu', async () => {
     const json = await admin.ok('PATCH', `/api/payments/${payment.id}`, { status: 'rembourse' });
     const item = json.payment ?? json.item ?? json;
     expect(item.status === 'rembourse', 'statut non appliqué');
+    expect(item.receipt_number === payment.receipt_number, 'le reçu historique a été perdu');
   });
 
-  await check('Paiements', 'DELETE /api/payments/:id', async () => {
-    await admin.ok('DELETE', `/api/payments/${payment.id}`);
+  await check('Paiements', 'DELETE /api/payments/:id — reçu protégé après remboursement', async () => {
+    const res = await admin.del(`/api/payments/${payment.id}`);
+    expect(res.status === 409, `statut ${res.status} au lieu de 409`);
+    const current = await admin.ok('GET', '/api/payments');
+    expect(current.items.some((item) => item.id === payment.id && item.status === 'rembourse'), 'paiement remboursé absent de l’historique');
+  });
+
+  await check('Paiements', 'Suppression autorisée pour un paiement en attente sans reçu', async () => {
+    const pending = await admin.ok('POST', '/api/payments', {
+      studentId, amount: 1200, type: 'Cantine', method: 'Espèces', status: 'en_attente',
+    }, 201);
+    expect(!pending.payment.receipt_number, 'un reçu a été émis avant encaissement');
+    const res = await admin.del(`/api/payments/${pending.payment.id}`);
+    expect([200, 204].includes(res.status), `statut ${res.status}`);
   });
 
   await check('Paiements', 'Parent ne voit que les paiements de ses enfants', async () => {
@@ -2216,20 +2229,32 @@ async function main() {
     expect(listedBefore.status === 200 && listedBefore.json.items.some((item) => item.id === createdTenantId), 'école non visible avant suspension');
     expect((listedBefore.headers.get('cache-control') ?? '').includes('no-store'), 'annuaire mis en cache');
     await superClient.ok('PATCH', `/api/platform/tenants/${createdTenantId}`, { status: 'suspendu' });
-    const afterSuspend = await new Client('public-suspend').get('/api/public/schools');
-    expect(!afterSuspend.json.items.some((item) => item.id === createdTenantId), 'école suspendue visible dans l’annuaire');
-    const detailSuspend = await new Client('public-suspend').get(`/api/public/schools/${createdTenantId}`);
-    expect(detailSuspend.status === 404, `fiche suspendue accessible (${detailSuspend.status})`);
-    const admissionsSuspend = await new Client('public-suspend').post(`/api/public/schools/${createdTenantId}/admissions`, {});
-    expect(admissionsSuspend.status === 404, `inscription suspendue accessible (${admissionsSuspend.status})`);
-    const blocked = await tenantClient.get('/api/dashboard');
-    expect(blocked.status === 402, `école suspendue → ${blocked.status}`);
-    expect(blocked.json?.code === 'ABONNEMENT_REQUIS', 'code du mur d’abonnement absent');
-    // L'écran d'abonnement doit rester joignable, sinon l'école ne peut jamais payer.
-    const billing = await tenantClient.get('/api/platform/billing');
-    expect(billing.status === 200, `abonnement inaccessible (${billing.status})`);
-    expect((billing.json?.plans ?? []).length >= 2, 'offres absentes');
-    await superClient.ok('PATCH', `/api/platform/tenants/${createdTenantId}`, { status: 'actif' });
+    let blocked;
+    let billing;
+    try {
+      const afterSuspend = await new Client('public-suspend').get('/api/public/schools');
+      expect(!afterSuspend.json.items.some((item) => item.id === createdTenantId), 'école suspendue visible dans l’annuaire');
+      const detailSuspend = await new Client('public-suspend').get(`/api/public/schools/${createdTenantId}`);
+      expect(detailSuspend.status === 404, `fiche suspendue accessible (${detailSuspend.status})`);
+      // Corps valide : la route valide le formulaire avant de vérifier si
+      // l'établissement est listé; un corps vide ne teste donc que Zod (400).
+      const admissionsSuspend = await new Client('public-suspend').post(`/api/public/schools/${createdTenantId}/admissions`, {
+        studentName: 'Demande suspendue audit', level: '6ème', guardianName: 'Parent Audit',
+        guardianEmail: 'audit.suspension@example.test', consent: false,
+      });
+      expect(admissionsSuspend.status === 404, `inscription suspendue accessible (${admissionsSuspend.status})`);
+      blocked = await tenantClient.get('/api/dashboard');
+      expect(blocked.status === 402, `école suspendue → ${blocked.status}`);
+      expect(blocked.json?.code === 'ABONNEMENT_REQUIS', 'code du mur d’abonnement absent');
+      // L'écran d'abonnement doit rester joignable, sinon l'école ne peut jamais payer.
+      billing = await tenantClient.get('/api/platform/billing');
+      expect(billing.status === 200, `abonnement inaccessible (${billing.status})`);
+      expect((billing.json?.plans ?? []).length >= 2, 'offres absentes');
+    } finally {
+      // Un échec au milieu ne doit pas laisser ce tenant de test suspendu et
+      // polluer les vérifications inter-écoles qui suivent.
+      await superClient.ok('PATCH', `/api/platform/tenants/${createdTenantId}`, { status: 'actif' });
+    }
     const listedAfter = await new Client('public-suspend').get('/api/public/schools');
     expect(listedAfter.json.items.some((item) => item.id === createdTenantId), 'école non restaurée après réactivation');
     const restored = await tenantClient.get('/api/dashboard');
@@ -2638,12 +2663,10 @@ async function main() {
   await check('Module 2 — paiements avancés', 'Paramètres financiers et connecteurs', async () => {
     const json = await admin.ok('GET', '/api/finance/settings');
     expect(typeof json.settings.currency === 'string', 'devise absente');
-    expect(json.providers.length === 4, `connecteurs incomplets (${json.providers.length})`);
-    const codes = json.providers.map((provider) => provider.code).join(',');
-    expect(codes === 'mtn,airtel,orange,monerails', `opérateurs inattendus : ${codes}`);
-    const modes = json.providers.map((provider) => provider.mode);
-    expect(modes.every((mode) => mode === 'reel' || mode === 'simulation'), 'mode inconnu');
-    return `${json.settings.currency} · ${json.providers.filter((provider) => provider.configured).length}/3 opérateurs configurés`;
+    expect(json.providers.length === 1, `prestataires en ligne inattendus (${json.providers.length})`);
+    expect(json.providers[0].code === 'monerails', `prestataire inattendu : ${json.providers[0]?.code}`);
+    expect(['reel', 'simulation'].includes(json.providers[0].mode), 'mode inconnu');
+    return `${json.settings.currency} · Monerails ${json.providers[0].configured ? 'configuré' : 'en simulation'}`;
   });
 
   await check('Module 2 — paiements avancés', 'Plan de frais et lignes d’échéances', async () => {
@@ -2768,39 +2791,21 @@ async function main() {
     return `${book.count} encaissement(s) · ${book.total} · écart 0`;
   });
 
-  await check('Module 2 — paiements avancés', 'Mobile money : intention simulée puis webhook', async () => {
-    const studentsList = await admin.ok('GET', '/api/students');
-    const created = await admin.ok('POST', '/api/finance/invoices', {
-      studentId: studentsList.items[0].id, planId: auditPlanId,
-    }, 201);
-    const invoice = created.invoice;
-    const intent = await admin.ok('POST', '/api/finance/momo/intents', {
-      invoiceId: invoice.id, provider: 'mtn', msisdn: '+242065124418',
-    }, 201);
-    expect(/^MOMO-\d{4}-\d{5}$/.test(intent.intent.reference), `référence ${intent.intent.reference}`);
-    expect(intent.intent.status === 'en_attente', `statut ${intent.intent.status}`);
-    const wrong = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reference: intent.intent.reference, status: 'SUCCESSFUL', amount: 1 }),
+  await check('Module 2 — paiements avancés', 'Anciens prestataires en ligne refusés, historique consultable', async () => {
+    const direct = await admin.post('/api/finance/momo/intents', {
+      invoiceId: auditInvoiceId ?? 'legacy-audit', provider: 'mtn', msisdn: '+242065124418',
     });
-    expect(wrong.status === 409, `montant incohérent accepté (${wrong.status})`);
-    const confirmed = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reference: intent.intent.reference, status: 'SUCCESSFUL', amount: invoice.netMinor }),
+    expect(direct.status === 400, `nouvelle demande directe MTN acceptée (${direct.status})`);
+
+    const oldWebhook = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference: 'MOMO-LEGACY-AUDIT', status: 'SUCCESSFUL', amount: 1 }),
     });
-    const confirmedJson = await confirmed.json();
-    expect(confirmed.status === 200 && confirmedJson.status === 'paye', `webhook ${confirmed.status}`);
-    expect(/^REC-\d{4}-\d{6}$/.test(confirmedJson.receipt.number), 'reçu non généré par le webhook');
-    const replay = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reference: intent.intent.reference, status: 'SUCCESSFUL', amount: invoice.netMinor }),
-    });
-    const replayJson = await replay.json();
-    expect(replayJson.alreadyConfirmed === true, 'webhook rejoué non idempotent');
-    return `${intent.intent.reference} · reçu ${confirmedJson.receipt.number} · montant incohérent refusé`;
+    expect(oldWebhook.status === 404, `webhook d'un adaptateur retiré actif (${oldWebhook.status})`);
+
+    const history = await admin.ok('GET', '/api/finance/momo/intents');
+    expect(Array.isArray(history.items), 'historique des intentions absent');
+    return `demande MTN refusée · ancien webhook désactivé · ${history.items.length} intention(s) consultable(s)`;
   });
 
   await check('Module 2 — paiements avancés', 'Cloisonnement : factures invisibles entre écoles', async () => {
@@ -3267,29 +3272,17 @@ async function main() {
     return 'Congo fermé puis rouvert';
   });
 
-  await check('Paiements & retraits', 'SasPay annoncé en préparation sans activation ni clé', async () => {
+  await check('Paiements & retraits', 'Monerails est le seul prestataire en ligne', async () => {
     const list = await superClient.ok('GET', '/api/platform/payment-network');
-    const adapter = list.adapters.find(item => item.id === 'saspay');
-    expect(adapter && adapter.available === false, 'SasPay annoncé actif à tort');
-    const refusal = await superClient.post('/api/platform/payment-network/providers', { label: 'SasPay', adapter: 'saspay', apiKey: 'fake-test-key' });
-    expect(refusal.status === 400, `enregistrement anticipé de clé accepté : ${refusal.status}`);
-    return 'aucune activation ni clé avant intégration';
-  });
-
-  await check('Paiements & retraits', 'Agrégateur de secours enregistré puis retiré', async () => {
-    const created = await superClient.ok('POST', '/api/platform/payment-network/providers', {
-      label: 'Secours audit', adapter: 'orange', priority: 30, countries: ['CG'], apiKey: 'sk_audit_1234',
-    }, 201);
-    expect(created.provider?.id, 'agrégateur non créé');
-    expect(created.provider.hasKey === true, 'clé non enregistrée');
-    const list = await superClient.ok('GET', '/api/platform/payment-network');
-    expect(list.providers.some((provider) => provider.id === created.provider.id), 'agrégateur absent de la liste');
-    expect(list.providers.some((provider) => provider.adapter === 'orange' && provider.ready !== true), 'agrégateur annoncé prêt à tort');
-    const removed = await superClient.del(`/api/platform/payment-network/providers/${created.provider.id}`);
-    expect([200, 204].includes(removed.status), `suppression → ${removed.status}`);
-    const after = await superClient.ok('GET', '/api/platform/payment-network');
-    expect(!after.providers.some((provider) => provider.id === created.provider.id), 'agrégateur toujours présent');
-    return 'ajout · liste · retrait';
+    expect(list.adapters.length === 1 && list.adapters[0].id === 'monerails', 'catalogue différent de Monerails seul');
+    expect(list.providers.length === 1 && list.providers[0].adapter === 'monerails', 'prestataire de secours encore exposé');
+    for (const adapter of ['saspay', 'mtn', 'airtel', 'orange', 'stripe', 'paypal']) {
+      const refused = await superClient.post('/api/platform/payment-network/providers', {
+        label: adapter, adapter, apiKey: 'fake-test-key',
+      });
+      expect(refused.status === 404, `${adapter} peut encore être configuré (${refused.status})`);
+    }
+    return 'Monerails seul · ajout de tous les anciens prestataires indisponible';
   });
 
   await check('Paiements & retraits', 'L’école fixe ses frais d’inscription', async () => {
@@ -4062,12 +4055,15 @@ async function main() {
       apiKey: 'mr_test_audit', webhookSecret: 'whsec_audit', baseUrl: `http://127.0.0.1:${port}/v1`,
     });
 
+    await admin.ok('PUT', '/api/finance/settings', { onlineCollection: true });
     const invoices = await admin.ok('GET', '/api/finance/invoices');
     const invoice = (invoices.items ?? []).find((row) => Number(row.balanceMinor ?? row.balance_minor ?? 0) > 0);
     expect(invoice, 'aucune facture avec un solde à payer');
+    const paymentOptions = await admin.ok('GET', '/api/finance/payment-operators');
+    expect(paymentOptions.operators.length > 0, 'aucun tarif Monerails vérifié pour l’établissement de l’audit');
 
     const created = await admin.ok('POST', '/api/finance/momo/intents', {
-      invoiceId: invoice.id, provider: 'monerails', msisdn: '065065891',
+      invoiceId: invoice.id, provider: 'monerails', msisdn: '065065891', operator: paymentOptions.operators[0].code,
     }, 201);
     const intent = created.intent ?? {};
     expect(/^http:\/\/127\.0\.0\.1:/.test(intent.checkoutUrl ?? ''), 'page de paiement absente de la réponse');

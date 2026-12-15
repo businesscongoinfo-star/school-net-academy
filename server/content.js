@@ -62,6 +62,13 @@ export const DEFAULT_CONTENT = {
     hours: 'Le secrétariat répond du lundi au vendredi, de 7h30 à 16h00.',
     address: 'Brazzaville, République du Congo',
   },
+  // Coordonnées opérationnelles affichées dans les espaces connectés. Elles
+  // sont séparées du contact commercial du site public.
+  secretariat: {
+    phone: '+242 06 512 44 18',
+    email: 'businesscongo.inf@gmail.com',
+    hours: 'lundi au vendredi, 7h30 – 16h00.',
+  },
   banner: {
     enabled: false,
     text: 'Rentrée 2026 : la carte scolaire NFC est incluse dans toutes les offres.',

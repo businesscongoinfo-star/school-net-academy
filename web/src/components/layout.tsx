@@ -16,6 +16,7 @@ import { Logo } from './logo';
 import { NotificationsBell } from './notifications-bell';
 import { MobileTabBar } from './mobile-tabs';
 import { InstallAppBanner, InstallAppButton } from './install-app';
+import { OfflineStatus } from './offline-status';
 import { AiChat } from './ai-chat';
 import { useToast } from './toast';
 import { CommandPalette } from './command-palette';
@@ -26,6 +27,7 @@ import type { Theme } from '../lib/theme';
 import { useLanguage, translate } from '../lib/language';
 import { PUBLIC_COPY } from '../lib/public-languages';
 import { LanguageSelector } from './language-selector';
+import { mergeContent, useSiteContent } from '../lib/content';
 
 export interface NavItem {
   to: string;
@@ -71,6 +73,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
     title: 'Administration',
     items: [
       { to: '/app/inscriptions', label: 'Inscriptions', icon: ClipboardList, roles: ['admin'] },
+      { to: '/app/parents', label: 'Parents & familles', icon: Users, roles: ['admin'] },
       { to: '/app/equipe', label: 'Équipe & accès', icon: Users, roles: ['admin'] },
       { to: '/app/etablissements', label: 'Établissements', icon: Building2, roles: ['admin'] },
       { to: '/app/cantine', label: 'Cantine', icon: UtensilsCrossed, roles: ['admin', 'staff'], module: 'canteen' },
@@ -104,6 +107,8 @@ const ALL_ITEMS = SECTIONS.flatMap((section) => section.items);
 
 export function AppShell() {
   const { user, logout } = useAuth();
+  const siteContentQuery = useSiteContent();
+  const secretariat = mergeContent(siteContentQuery.data).secretariat;
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const toast = useToast();
@@ -198,9 +203,11 @@ export function AppShell() {
     if (!item.module) return true;
     return (user.staffModules ?? []).includes(item.module);
   };
-  // Un agent de la plateforme n'est rattaché à aucun établissement : son espace
-  // se limite à la super administration et à ses paramètres.
-  const isPlatformOnly = Boolean(user.platformRole && !user.tenantId);
+  // L'espace de paramètres plateforme reste dans sa coquille dédiée, même si le
+  // compte super-admin est aussi rattaché à un établissement.
+  const isPlatformOnly = Boolean(
+    user.platformRole && (!user.tenantId || location.pathname === '/plateforme/parametres'),
+  );
   const sections = isPlatformOnly
     ? [{ title: 'Plateforme', items: [PLATFORM_SECTION.items[0]] }]
     : user.platformRole
@@ -287,7 +294,11 @@ export function AppShell() {
               <LifeBuoy size={14} style={{ color: '#5eead4' }} />
               <strong>Besoin d'aide ?</strong>
             </div>
-            <p>Le secrétariat répond du lundi au vendredi, de 7h30 à 16h00.</p>
+            {secretariat.hours && <p>Le secrétariat répond {secretariat.hours}</p>}
+            {(secretariat.phone || secretariat.email) && <div className="sidebar-help-contacts">
+              {secretariat.phone && <a href={`tel:${secretariat.phone.replace(/[^+\d]/g, '')}`}>{secretariat.phone}</a>}
+              {secretariat.email && <a href={`mailto:${secretariat.email}`}>{secretariat.email}</a>}
+            </div>}
           </div>
           <div className="sidebar-user">
             <Avatar name={user.name} color={user.avatarColor} src={user.profilePhoto} size="sm" />
@@ -391,6 +402,7 @@ export function AppShell() {
 
         {language !== 'fr' && <div className="app-language-notice" role="status" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{PUBLIC_COPY[language].notice}</div>}
         <InstallAppBanner />
+        <OfflineStatus />
         <main className="page" id="contenu-principal" tabIndex={-1} dir={language === 'ar' ? 'rtl' : 'ltr'}>
           <Outlet />
         </main>

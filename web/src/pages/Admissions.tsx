@@ -6,7 +6,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
   Plus, Pencil, Trash2, ClipboardList, CheckCircle2, XCircle, ArrowRightLeft, SearchX,
   Phone, Mail, School, Clock, AlertTriangle, UserPlus, Eye,
-  Globe2, Paperclip, FileText, Image as ImageIcon, Wallet, CalendarClock, Download, Camera,
+  Globe2, Paperclip, FileText, Image as ImageIcon, Wallet, CalendarClock, Download, Camera, Copy, Check,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import type { Admission, AdmissionDocument, AdmissionPayment, Meta } from '../lib/types';
@@ -27,6 +27,13 @@ type FormState = {
   studentName: string; birthDate: string; gender: 'F' | 'M'; level: string;
   guardianName: string; guardianPhone: string; guardianEmail: string;
   previousSchool: string; status: string; source: string; notes: string;
+};
+
+type ParentAccess = {
+  status: 'created' | 'reset' | 'existing' | 'no-email' | 'other-role' | 'other-school';
+  email: string | null; name: string | null; loginUrl: string; message: string | null;
+  credentials: { email: string; password: string; name: string; mustChange: boolean; loginUrl: string } | null;
+  emailDelivery: { status: 'envoye' | 'en_attente' | 'echec'; provider: string | null; error: string | null } | null;
 };
 
 const emptyForm: FormState = {
@@ -53,6 +60,7 @@ export function Admissions() {
   const [toDelete, setToDelete] = useState<Admission | null>(null);
   const [toEnroll, setToEnroll] = useState<Admission | null>(null);
   const [enrollClass, setEnrollClass] = useState('');
+  const [parentAccess, setParentAccess] = useState<ParentAccess | null>(null);
   const [detail, setDetail] = useState<Admission | null>(null);
   const [decisionNote, setDecisionNote] = useState('');
   const [testForm, setTestForm] = useState({ date: '', time: '', place: '', note: '' });
@@ -188,16 +196,28 @@ export function Admissions() {
   });
 
   const enrollMutation = useMutation({
-    mutationFn: ({ id, classId }: { id: string; classId: string }) => post<{ student: { id: string; firstName: string; lastName: string } }>(`/admissions/${id}/enroll`, { classId }),
+    mutationFn: ({ id, classId }: { id: string; classId: string }) => post<{
+      student: { id: string; firstName: string; lastName: string };
+      invoice: { id: string; reference: string; balance: number; currency: string };
+      parentAccess: ParentAccess | null;
+    }>(`/admissions/${id}/enroll`, { classId }),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['admissions'] });
       queryClient.invalidateQueries({ queryKey: ['students'] });
       queryClient.invalidateQueries({ queryKey: ['classes'] });
       queryClient.invalidateQueries({ queryKey: ['meta'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      toast.success('Élève inscrit', `${result.student.firstName} ${result.student.lastName} dispose désormais d'une fiche et d'une échéance d'inscription.`);
+      queryClient.invalidateQueries({ queryKey: ['finance', 'invoices'] });
+      toast.success('Élève inscrit', `${result.student.firstName} ${result.student.lastName} dispose d’une fiche et de la facture ${result.invoice.reference}.`);
       setToEnroll(null);
       setEnrollClass('');
+      if (result.parentAccess?.credentials) {
+        setParentAccess(result.parentAccess);
+      } else if (result.parentAccess?.status === 'existing') {
+        toast.info('Accès parent existant', 'Le mot de passe n’a pas été remplacé. Si le parent ne peut pas se connecter, ouvrez Parents & familles, recherchez son compte et choisissez « Nouvel accès ».');
+      } else if (result.parentAccess?.message) {
+        toast.info('Accès parent à vérifier', result.parentAccess.message);
+      }
     },
     onError: (error: ApiError) => toast.error('Conversion impossible', error.message),
   });
@@ -509,6 +529,8 @@ export function Admissions() {
         )}
       </Modal>
 
+      {parentAccess && <ParentAccessModal access={parentAccess} onClose={() => setParentAccess(null)} />}
+
       <ConfirmDialog
         open={Boolean(toDelete)}
         onClose={() => setToDelete(null)}
@@ -696,5 +718,70 @@ export function Admissions() {
         )}
       </Drawer>
     </>
+  );
+}
+
+/** Les identifiants provisoires sont montrés une fois au secrétariat; le mot de passe n'est pas journalisé. */
+function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  const credentials = access.credentials;
+  const deliveryStatus = access.emailDelivery?.status;
+  const message = credentials
+    ? `School Net Academy — espace parent\nAdresse : ${access.loginUrl}\nIdentifiant : ${credentials.email}\nMot de passe provisoire : ${credentials.password}\nChangez ce mot de passe après la première connexion.`
+    : '';
+
+  async function copyCredentials() {
+    try {
+      await navigator.clipboard.writeText(message);
+      setCopied(true);
+      setCopyError(false);
+    } catch {
+      setCopyError(true);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Accès parent créé"
+      description={access.email ?? undefined}
+      footer={(
+        <>
+          {credentials && <Button variant="secondary" icon={copied ? Check : Copy} onClick={copyCredentials}>
+            {copied ? 'Message copié' : 'Copier les identifiants'}
+          </Button>}
+          <Button variant="primary" onClick={onClose}>Terminer</Button>
+        </>
+      )}
+    >
+      <div className="stack gap-12">
+        <div className={`callout ${deliveryStatus === 'envoye' ? 'success' : 'warning'}`} role="status">
+          <div>
+            <strong>{deliveryStatus === 'envoye'
+              ? `E-mail envoyé à ${credentials?.email ?? access.email ?? 'la famille'}.`
+              : deliveryStatus === 'en_attente'
+                ? 'E-mail mis en file d’attente.'
+                : 'E-mail non confirmé.'}</strong>
+            {deliveryStatus === 'echec' && <p>{access.emailDelivery?.error ?? 'Vérifiez le fournisseur e-mail et transmettez les identifiants par un autre canal.'}</p>}
+            {deliveryStatus !== 'envoye' && <p>Le mot de passe n’est jamais conservé dans le journal des e-mails. Transmettez les identifiants affichés ici par téléphone ou WhatsApp si besoin.</p>}
+          </div>
+        </div>
+        <p className="small muted" style={{ margin: 0 }}>
+          {access.message} Le parent se connecte sur <code>{access.loginUrl}</code>, avec l’adresse du formulaire, puis retrouve ses enfants et leurs factures.
+        </p>
+        {credentials && <>
+          <Field label="Identifiant (adresse e-mail)">
+            <Input readOnly value={credentials.email} onFocus={(event) => event.currentTarget.select()} />
+          </Field>
+          <Field label="Mot de passe provisoire">
+            <Input readOnly value={credentials.password} onFocus={(event) => event.currentTarget.select()} style={{ fontFamily: 'monospace', letterSpacing: 1 }} />
+          </Field>
+          {copyError && <p className="small muted">Copie automatique indisponible. Sélectionnez les champs pour copier les identifiants.</p>}
+          <p className="small muted" style={{ margin: 0 }}>Ces identifiants ne seront plus affichés après la fermeture de cette fenêtre. Le parent pourra changer son mot de passe dans les réglages du compte.</p>
+        </>}
+      </div>
+    </Modal>
   );
 }

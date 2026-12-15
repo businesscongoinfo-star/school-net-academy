@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+// Contrôle des coordonnées globales du secrétariat et des logos super-admin.
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+
+const reservation = createServer();
+await new Promise((resolve) => reservation.listen(0, '127.0.0.1', resolve));
+const port = reservation.address().port;
+await new Promise((resolve) => reservation.close(resolve));
+const dir = await mkdtemp(join(tmpdir(), 'sna-platform-content-'));
+const databaseFile = join(dir, 'test.db');
+const child = spawn(process.execPath, ['server/index.js'], {
+  env: {
+    ...process.env, PORT: String(port), DB_FILE: databaseFile, SEED_DEMO: '1', NODE_ENV: 'development',
+    SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', OPENAI_API_KEY: '',
+  },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+
+try {
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Démarrage trop long')), 30000);
+    child.stdout.on('data', (data) => {
+      if (String(data).includes('School Net Academy —')) { clearTimeout(timer); resolve(); }
+    });
+    child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`Serveur arrêté : ${code}`)); });
+  });
+
+  async function request(path, method = 'GET', body, cookie = '') {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method,
+      headers: { 'content-type': 'application/json', cookie },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const contentType = response.headers.get('content-type') ?? '';
+    const text = contentType.includes('application/json') ? bytes.toString('utf8') : '';
+    return {
+      status: response.status, text, data: text ? JSON.parse(text) : null,
+      contentType, bytes,
+      cookie: response.headers.getSetCookie().map((value) => value.split(';')[0]).join('; '),
+    };
+  }
+  async function api(cookie, method, path, body, expected = 200) {
+    const result = await request(path, method, body, cookie);
+    assert.equal(result.status, expected, `${method} ${path}: ${result.text}`);
+    return result.data;
+  }
+  async function login(email) {
+    const result = await request('/api/auth/login', 'POST', { email, password: 'demo1234' });
+    assert.equal(result.status, 200, result.text);
+    assert(result.cookie, `Session absente pour ${email}.`);
+    return result.cookie;
+  }
+
+  const owner = await login('superadmin@schoolnet.academy');
+  const schoolAdmin = await login('direction@schoolnet.academy');
+  const before = (await api(owner, 'GET', '/api/content')).content;
+  await api(owner, 'PUT', '/api/platform/content', {
+    secretariat: { phone: '+242 06 512 44 18', email: 'businesscongo.inf@gmail.com', hours: 'lundi au vendredi, 7h30 – 16h00.' },
+  });
+  const published = (await api(owner, 'GET', '/api/content')).content;
+  assert.equal(published.secretariat.phone, '+242 06 512 44 18');
+  assert.equal(published.secretariat.email, 'businesscongo.inf@gmail.com');
+  assert.equal(published.contact.phone, before.contact.phone, 'Le contact public a été écrasé par celui du secrétariat.');
+  await api(schoolAdmin, 'PUT', '/api/platform/content', { secretariat: { phone: '+242 06 000 00 00' } }, 403);
+  await api(owner, 'PUT', '/api/platform/content', { secretariat: { email: 'adresse-invalide' } }, 400);
+
+  const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const db = new DatabaseSync(databaseFile);
+  const tenant = db.prepare('SELECT id FROM tenants ORDER BY created_at LIMIT 1').get();
+  assert(tenant?.id, 'Aucun établissement de démonstration.');
+  db.prepare('UPDATE tenants SET logo_url = ?, updated_at = ? WHERE id = ?').run(image, new Date().toISOString(), tenant.id);
+  db.close();
+
+  const list = await api(owner, 'GET', '/api/platform/tenants');
+  const listed = list.items.find((item) => item.id === tenant.id);
+  assert(listed?.logoUrl?.startsWith(`/api/platform/tenants/${tenant.id}/logo?v=`), 'Le logo séparé ne figure pas dans la liste super-admin.');
+  const logo = await request(listed.logoUrl, 'GET', undefined, owner);
+  assert.equal(logo.status, 200, logo.text);
+  assert(logo.contentType.startsWith('image/png'), `MIME inattendu : ${logo.contentType}`);
+  assert(logo.bytes.length > 8, 'Flux d’image vide.');
+  const unauthorized = await request(listed.logoUrl);
+  assert.equal(unauthorized.status, 401, 'Le flux du logo doit rester réservé à la plateforme.');
+
+  console.log('✓ Contenu plateforme : secrétariat séparé du contact public, accès propriétaire et logo sécurisé vérifiés.');
+} finally {
+  child.kill('SIGTERM');
+  await new Promise((resolve) => child.once('exit', resolve));
+  await rm(dir, { recursive: true, force: true });
+}

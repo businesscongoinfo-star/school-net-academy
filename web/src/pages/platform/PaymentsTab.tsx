@@ -2,14 +2,14 @@ import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI }
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Banknote, Check, Globe2, Landmark, Plus, RefreshCw, Save, ShieldCheck, Trash2, Wallet, X,
+  AlertTriangle, Banknote, Check, Globe2, Landmark, RefreshCw, Save, ShieldCheck, Wallet, X,
 } from 'lucide-react';
-import { ApiError, del, get, post, put } from '../../lib/api';
+import { ApiError, get, post, put } from '../../lib/api';
 import {
-  Badge, Button, Card, EmptyState, Field, Input, SectionHead, Select, TableSkeleton,
+  Badge, Button, Card, EmptyState, Field, Input, SectionHead, StatCard, TableSkeleton,
 } from '../../components/ui';
 import { useToast } from '../../components/toast';
-import { formatMoney, formatNumber } from '../../lib/format';
+import { formatNumber } from '../../lib/format';
 
 type CountryRow = {
   code: string; name: string; currency: string; dial: string; operators: string[];
@@ -17,46 +17,32 @@ type CountryRow = {
   providers: { id: string; label: string; ready: boolean }[];
 };
 
-type Provider = {
-  id: string; label: string; adapter: string; adapterLabel: string; enabled: boolean;
-  priority: number; countries: string[]; note: string | null;
-  hasKey: boolean; keyHint: string | null; ready: boolean; available: boolean; custom: boolean;
-};
-
-type Adapter = { id: string; label: string; kind: string; available: boolean; note: string };
+type Provider = { id: string; label: string; hasKey: boolean; keyHint: string | null; hasWebhookSecret: boolean; ready: boolean };
 
 type Withdrawal = {
   id: string; reference: string; amountMinor: number; feeMinor: number; netMinor: number;
-  currency: string; method: string; destination: string; status: string;
+  currency: string; method: string; destination: string; status: string; provider: string | null;
+  operator: string | null; recipientName: string | null; failureCode: string | null;
   createdAt: string; schoolName?: string | null; note?: string | null;
 };
 
 type Network = {
   countries: CountryRow[];
   providers: Provider[];
-  adapters: Adapter[];
-  withdrawal: { feePercent: number; minMinor: number };
+  withdrawal: { minMinor: number };
 };
 
 const WITHDRAWAL_STATUS: Record<string, string> = {
   demandee: 'Demandée', validee: 'Validée', payee: 'Payée', refusee: 'Refusée',
 };
 
-/**
- * Paiements & pays — ce que la plateforme pilote :
- *  - quels pays peuvent encaisser en ligne (et avec quels opérateurs) ;
- *  - les agrégateurs : Monerails en principal, puis plusieurs de secours ;
- *  - les frais de retrait et les demandes de retrait des établissements.
- */
+/** Paiements en ligne Monerails, pays autorisés et retraits des établissements. */
 export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canWrite: boolean; canConfigure: boolean; currency?: string }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const queryClient = useQueryClient();
   const { success, error: toastError } = useToast();
-  const [form, setForm] = useState({
-    label: '', adapter: 'orange', priority: '20', countries: '', apiKey: '', webhookSecret: '', note: '',
-  });
-  const [fee, setFee] = useState({ percent: '', min: '' });
+  const [minimum, setMinimum] = useState('');
 
   const network = useQuery({
     queryKey: ['platform', 'payment-network'],
@@ -64,7 +50,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
   });
   const withdrawals = useQuery({
     queryKey: ['platform', 'withdrawals'],
-    queryFn: () => get<{ items: Withdrawal[]; policy: { feePercent: number; minMinor: number } }>('/platform/withdrawals'),
+    queryFn: () => get<{ items: Withdrawal[]; policy: { minMinor: number } }>('/platform/withdrawals'),
   });
 
   const toggleCountry = useMutation({
@@ -76,41 +62,11 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Modification impossible.'),
   });
 
-  const saveProvider = useMutation({
-    mutationFn: () => post<{ provider: Provider }>('/platform/payment-network/providers', {
-      label: form.label || undefined,
-      adapter: form.adapter,
-      priority: Number(form.priority) || 50,
-      countries: form.countries.split(',').map((code) => code.trim().toUpperCase()).filter((code) => code.length === 2),
-      apiKey: form.apiKey || null,
-      webhookSecret: form.webhookSecret || null,
-      note: form.note || null,
-    }),
-    onSuccess: (result) => {
-      success('Agrégateur enregistré', `${result.provider.label} · priorité ${result.provider.priority}.`);
-      setForm({ ...form, label: '', apiKey: '', webhookSecret: '', note: '' });
-      queryClient.invalidateQueries({ queryKey: ['platform', 'payment-network'] });
-    },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
-  });
-
-  const removeProvider = useMutation({
-    mutationFn: (id: string) => del(`/platform/payment-network/providers/${id}`),
-    onSuccess: () => {
-      success('Agrégateur retiré.');
-      queryClient.invalidateQueries({ queryKey: ['platform', 'payment-network'] });
-    },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Suppression impossible.'),
-  });
-
   const savePolicy = useMutation({
-    mutationFn: () => put('/platform/payment-network/withdrawal', {
-      ...(fee.percent ? { feePercent: Number(fee.percent) } : {}),
-      ...(fee.min ? { minMinor: Number(fee.min) } : {}),
-    }),
+    mutationFn: () => put('/platform/payment-network/withdrawal', { minMinor: Number(minimum) }),
     onSuccess: () => {
-      success('Politique de retrait enregistrée.');
-      setFee({ percent: '', min: '' });
+      success('Minimum de retrait enregistré.');
+      setMinimum('');
       queryClient.invalidateQueries({ queryKey: ['platform', 'withdrawals'] });
       queryClient.invalidateQueries({ queryKey: ['platform', 'payment-network'] });
     },
@@ -130,30 +86,87 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
   const countries = network.data?.countries ?? [];
   const open = useMemo(() => countries.filter((row) => row.enabled).length, [countries]);
   const pending = (withdrawals.data?.items ?? []).filter((item) => ['demandee', 'validee'].includes(item.status));
+  const monerails = network.data?.providers[0];
+  const minimumNumber = minimum.trim() ? Number(minimum) : null;
+  const minimumValid = minimumNumber !== null && Number.isInteger(minimumNumber)
+    && minimumNumber >= 0 && minimumNumber <= 10_000_000;
+  const minimumChanged = minimumNumber !== null && minimumNumber !== network.data?.withdrawal.minMinor;
+  const reloadAll = () => { void network.refetch(); void withdrawals.refetch(); };
 
   return (
-    <div className="stack gap-16">
-      <Card>
+    <div className="stack gap-16 platform-payments">
+      <div className="grid grid-3 payments-summary">
+        <StatCard
+          label={__snaT('Pays ouverts')}
+          value={network.data ? formatNumber(open) : '—'}
+          icon={Globe2}
+          loading={network.isLoading}
+          foot={network.data ? `${formatNumber(countries.length)} pays configurés` : 'Couverture des encaissements'}
+        />
+        <StatCard
+          label="Paiement en ligne"
+          value={network.data ? (monerails?.ready ? 'Prêt' : 'À configurer') : '—'}
+          icon={Wallet}
+          tone={monerails?.ready ? 'primary' : 'amber'}
+          loading={network.isLoading}
+          foot="Monerails · clé API et webhook signé"
+        />
+        <StatCard
+          label="Retraits à traiter"
+          value={withdrawals.data ? formatNumber(pending.length) : '—'}
+          icon={Banknote}
+          tone={pending.length ? 'amber' : 'primary'}
+          loading={withdrawals.isLoading}
+          foot={withdrawals.data ? 'Demandes en attente de décision' : 'Demandes des établissements'}
+        />
+      </div>
+
+      {(network.isError || withdrawals.isError) && (
+        <div className="payment-data-warning" role="alert">
+          <span className="payment-data-warning-icon"><AlertTriangle size={17} /></span>
+          <div className="grow">
+            <strong>Chargement partiel des données</strong>
+            <p>{network.isError && withdrawals.isError
+              ? 'Les pays, le prestataire ou les demandes de retrait ne sont pas disponibles.'
+              : network.isError
+                ? 'Les informations sur les pays et le prestataire ne sont pas disponibles.'
+                : 'Les demandes de retrait ne sont pas disponibles.'}</p>
+          </div>
+          <Button size="sm" variant="secondary" icon={RefreshCw} onClick={reloadAll}>Réessayer</Button>
+        </div>
+      )}
+
+      <Card className="payment-countries-card">
         <SectionHead
           title="Pays qui peuvent payer en ligne"
           action={<Globe2 size={16} />}
         />
-        <p className="muted-xs" style={{ marginTop: -4 }}>
-          {open} pays ouvert(s) sur {countries.length}. Fermer un pays bloque toute nouvelle session de paiement
-          (abonnement, frais d’inscription) pour les établissements de ce pays ; les encaissements déjà reçus restent
-          disponibles au retrait.
+        <p className="muted-xs payment-country-intro">
+          {network.data
+            ? <><strong>{open} pays ouvert(s) sur {countries.length}.</strong> Fermer un pays bloque toute nouvelle session de paiement
+              (abonnement, frais d’inscription) pour les établissements de ce pays ; les encaissements déjà reçus restent disponibles au retrait.</>
+            : 'Gérez les pays où les établissements peuvent accepter des paiements en ligne.'}
         </p>
         {network.isLoading ? (
           <TableSkeleton rows={6} cols={4} />
+        ) : network.isError ? (
+          <EmptyState
+            icon={AlertTriangle}
+            title="Pays indisponibles"
+            description="Impossible de récupérer la configuration des paiements."
+            action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void network.refetch(); }}>Réessayer</Button>}
+          />
+        ) : !countries.length ? (
+          <EmptyState icon={Globe2} title="Aucun pays configuré" description="La liste des pays disponibles apparaîtra ici." />
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap payment-country-table">
             <table className="table">
               <thead>
                 <tr>
                   <th>{__snaT("Pays")}</th>
                   <th>{__snaT("Devise")}</th>
                   <th>Opérateurs Mobile Money</th>
-                  <th>Agrégateurs</th>
+                  <th>Prestataire en ligne</th>
                   <th style={{ width: 130 }}>Encaissement</th>
                 </tr>
               </thead>
@@ -162,21 +175,23 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                   <tr key={row.code}>
                     <td><span className="strong">{row.name}</span> <span className="muted-xs">{row.dial}</span></td>
                     <td>{row.currency}</td>
-                    <td className="small muted">{row.operators.join(' · ')}</td>
-                    <td className="small">
+                    <td className="small muted payment-operators">{row.operators.join(' · ')}</td>
+                    <td className="small payment-provider-badges">
                       {row.providers.length
                         ? row.providers.map((provider) => (
                           <Badge key={provider.id} tone={provider.ready ? 'success' : 'neutral'}>
                             {provider.label}
                           </Badge>
                         ))
-                        : <span className="muted-xs">aucun agrégateur</span>}
+                        : <span className="muted-xs">aucun prestataire en ligne</span>}
                     </td>
                     <td>
                       <Button
                         size="sm"
                         variant={row.enabled ? 'secondary' : 'primary'}
                         icon={row.enabled ? Check : X}
+                        aria-pressed={row.enabled}
+                        aria-label={`${row.name} : paiement en ligne ${row.enabled ? 'ouvert' : 'fermé'}`}
                         disabled={!canConfigure || toggleCountry.isPending}
                         onClick={() => toggleCountry.mutate(row)}
                       >
@@ -191,139 +206,124 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
         )}
       </Card>
 
-      <div className="grid-2" style={{ alignItems: 'start' }}>
-        <Card>
-          <SectionHead title="Agrégateurs de paiement" action={<Wallet size={16} />} />
-          <p className="muted-xs" style={{ marginTop: -4 }}>
-            Les agrégateurs sont essayés dans l’ordre de priorité : le plus petit nombre l’emporte. Un agrégateur
-            « à connecter » garde ses clés, mais n’encaisse pas avant sa mise en service.
+      <div className="grid grid-2 payments-detail-grid" style={{ alignItems: 'start' }}>
+        <Card className="payment-online-card">
+          <SectionHead title="Paiement en ligne" action={<Wallet size={16} />} />
+          <p className="muted-xs payment-card-intro">
+            Monerails est l’unique prestataire de paiement en ligne pour les familles et les abonnements.
+            La clé API et le secret du webhook signé doivent tous deux être configurés avant d’accepter un paiement.
+            Les paiements manuels de chaque école restent disponibles.
           </p>
-          <div className="stack-12">
-            {(network.data?.providers ?? []).map((provider) => (
-              <div key={provider.id} className="row gap-12" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
-                <div>
-                  <div className="cell-main">
-                    {provider.label} <span className="muted-xs">priorité {provider.priority}</span>
-                  </div>
-                  <div className="muted-xs">
-                    {provider.adapterLabel}
-                    {provider.countries.length ? ` · ${provider.countries.join(', ')}` : ' · tous les pays'}
-                    {provider.hasKey ? ` · clé ${provider.keyHint}` : ' · aucune clé'}
-                  </div>
-                </div>
-                <div className="row gap-6" style={{ alignItems: 'center' }}>
-                  <Badge tone={provider.ready ? 'success' : provider.available ? 'warning' : 'neutral'}>
-                    {provider.ready ? 'Prêt' : provider.available ? 'Clé manquante' : 'À connecter'}
-                  </Badge>
-                  {provider.custom && canConfigure && (
-                    <Button size="sm" variant="ghost" icon={Trash2} onClick={() => removeProvider.mutate(provider.id)}>
-                      Retirer
-                    </Button>
-                  )}
+          {network.isLoading ? (
+            <div className="payment-provider-skeleton" aria-busy="true"><div className="skeleton" /><div className="skeleton" /></div>
+          ) : network.isError ? (
+            <div className="payment-provider-unavailable" role="status">
+              <AlertTriangle size={16} />
+              <span>État du prestataire indisponible.</span>
+              <Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => { void network.refetch(); }}>Actualiser</Button>
+            </div>
+          ) : (
+            <div className="payment-provider-summary">
+              <div className="payment-provider-copy">
+                <div className="cell-main">{monerails?.label ?? 'Monerails'}</div>
+                <div className="muted-xs">
+                  Page hébergée · {monerails?.hasKey ? `clé ${monerails.keyHint}` : 'clé API absente'} · {monerails?.hasWebhookSecret ? 'webhook signé configuré' : 'secret webhook absent'}
                 </div>
               </div>
-            ))}
-          </div>
-
-          {canConfigure && (
-            <>
-              <SectionHead title="Ajouter un agrégateur de secours" action={<Plus size={15} />} />
-              <div className="form-grid">
-                <Field label="Nom affiché">
-                  <Input value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} placeholder="Orange Money direct" />
-                </Field>
-                <Field label={__snaT("Type")}>
-                  <Select value={form.adapter} onChange={(event) => setForm({ ...form, adapter: event.target.value })}>
-                    {(network.data?.adapters ?? []).map((adapter) => (
-                      <option key={adapter.id} value={adapter.id}>
-                        {adapter.label}{adapter.available ? '' : ' (à connecter)'}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label={__snaT("Priorité")} hint="0 = essayé en premier">
-                  <Input type="number" min={0} max={99} value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })} />
-                </Field>
-                <Field label={__snaT("Pays")} hint="Codes ISO séparés par des virgules, vide = tous">
-                  <Input value={form.countries} onChange={(event) => setForm({ ...form, countries: event.target.value })} placeholder="CG, CM, GA" />
-                </Field>
-                <Field label="Clé API">
-                  <Input type="password" value={form.apiKey} onChange={(event) => setForm({ ...form, apiKey: event.target.value })} placeholder="••••" />
-                </Field>
-                <Field label="Secret webhook">
-                  <Input type="password" value={form.webhookSecret} onChange={(event) => setForm({ ...form, webhookSecret: event.target.value })} placeholder="whsec_…" />
-                </Field>
-              </div>
-              <Button variant="primary" icon={Save} loading={saveProvider.isPending} onClick={() => saveProvider.mutate()}>
-                Enregistrer l’agrégateur
-              </Button>
-            </>
+              <Badge tone={monerails?.ready ? 'success' : 'warning'}>
+                {monerails?.ready ? 'Prêt' : monerails ? 'À configurer' : 'Non configuré'}
+              </Badge>
+            </div>
           )}
         </Card>
 
-        <Card>
-          <SectionHead title="Frais de retrait" action={<Landmark size={16} />} />
-          <p className="muted-xs" style={{ marginTop: -4 }}>
-            Appliqués à chaque retrait d’un établissement. Actuellement :{' '}
-            <strong>{network.data?.withdrawal.feePercent ?? 0} %</strong>, minimum{' '}
-            {formatNumber(network.data?.withdrawal.minMinor ?? 0)} {currency}.
+        <Card className="payment-withdrawals-card">
+          <SectionHead title="Retraits Monerails" action={<Landmark size={16} />} />
+          <p className="muted-xs payment-card-intro">
+            Les frais de payout suivent le barème public par pays et opérateur, couvert à la collecte par le payeur.
+            Aucun taux manuel n’est appliqué. Minimum produit actuel : {network.data ? formatNumber(network.data.withdrawal.minMinor) : '—'} {currency}.
           </p>
-          <div className="form-grid">
-            <Field label="Frais de transfert (%)">
-              <Input type="number" min={0} max={10} step={0.1} value={fee.percent}
-                onChange={(event) => setFee({ ...fee, percent: event.target.value })}
-                placeholder={String(network.data?.withdrawal.feePercent ?? 0)} />
-            </Field>
-            <Field label="Retrait minimum">
-              <Input type="number" min={0} step={500} value={fee.min}
-                onChange={(event) => setFee({ ...fee, min: event.target.value })}
+          <div className="form-grid payment-policy-form">
+            <Field
+              label="Montant minimum de retrait"
+              hint={minimum && !minimumValid ? undefined : 'Montant entier, en unités mineures de la devise de facturation.'}
+              error={minimum && !minimumValid ? 'Saisissez un montant entier entre 0 et 10 000 000.' : undefined}
+            >
+              <Input type="number" min={0} max={10_000_000} step={500} value={minimum}
+                disabled={!canWrite || network.isLoading || network.isError}
+                aria-label="Nouveau montant minimum de retrait"
+                onChange={(event) => setMinimum(event.target.value)}
                 placeholder={String(network.data?.withdrawal.minMinor ?? 0)} />
             </Field>
           </div>
-          <Button variant="secondary" icon={Save} loading={savePolicy.isPending} disabled={!canWrite} onClick={() => savePolicy.mutate()}>
-            Mettre à jour la politique
+          <Button variant="secondary" icon={Save} loading={savePolicy.isPending}
+            disabled={!canWrite || !minimumValid || !minimumChanged || network.isLoading || network.isError}
+            onClick={() => savePolicy.mutate()}>
+            Enregistrer le minimum
           </Button>
 
-          <SectionHead title="Demandes de retrait" action={<Banknote size={16} />} />
+          <SectionHead
+            title="Demandes de retrait"
+            action={<Badge tone={canWrite ? 'primary' : 'neutral'}>{canWrite ? 'Décisions autorisées' : 'Lecture seule'}</Badge>}
+          />
           {withdrawals.isLoading ? (
             <TableSkeleton rows={3} cols={3} />
+          ) : withdrawals.isError ? (
+            <EmptyState
+              icon={AlertTriangle}
+              title="Demandes indisponibles"
+              description="Impossible de récupérer les retraits à traiter."
+              action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void withdrawals.refetch(); }}>Réessayer</Button>}
+            />
           ) : pending.length ? (
-            <div className="stack-12">
-              {pending.map((item) => (
-                <div key={item.id} className="row gap-10" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
-                  <div>
-                    <div className="cell-main">{item.schoolName ?? 'Établissement'} · {formatNumber(item.amountMinor)} {item.currency}</div>
-                    <div className="muted-xs">
-                      {item.reference} · {WITHDRAWAL_STATUS[item.status] ?? item.status} ·{' '}
-                      net {formatNumber(item.netMinor)} {item.currency} (frais {formatNumber(item.feeMinor)} {item.currency}) ·{' '}
-                      {item.method === 'mobile_money' ? 'Mobile Money' : 'Banque'} {item.destination}
+            <div className="payment-withdrawal-list">
+              {pending.map((item) => {
+                const statusLabel = item.provider === 'monerails' && item.status === 'demandee'
+                  ? 'En cours chez Monerails' : WITHDRAWAL_STATUS[item.status] ?? item.status;
+                const statusTone = item.provider === 'monerails' ? 'info' : item.status === 'demandee' ? 'warning' : 'primary';
+                return (
+                  <div key={item.id} className="payment-withdrawal-row">
+                    <div className="payment-withdrawal-main">
+                      <div className="payment-withdrawal-title">
+                        <div className="cell-main">{item.schoolName ?? 'Établissement'} · {formatNumber(item.amountMinor)} {item.currency}</div>
+                        <Badge tone={statusTone}>{statusLabel}</Badge>
+                      </div>
+                      <div className="muted-xs payment-withdrawal-details">
+                        <span className="strong">{item.reference}</span> ·{' '}
+                        {item.provider === 'monerails'
+                          ? `Bénéficiaire ${item.recipientName ?? '—'} · ${item.operator ?? 'Mobile Money'} ${item.destination} · frais réseau ${formatNumber(item.feeMinor)} ${item.currency}`
+                          : `Net ${formatNumber(item.netMinor)} ${item.currency} (frais ${formatNumber(item.feeMinor)} ${item.currency}) · ${item.method === 'mobile_money' ? 'Mobile Money' : 'Banque'} ${item.destination}`}
+                        {item.note ? ` · ${item.note}` : ''}
+                      </div>
                     </div>
-                  </div>
-                  <div className="row gap-6">
-                    {item.status === 'demandee' && (
-                      <Button size="sm" variant="secondary" icon={ShieldCheck} disabled={!canWrite}
-                        onClick={() => decide.mutate({ id: item.id, decision: 'valider' })}>
-                        Valider
-                      </Button>
+                    {item.provider !== 'monerails' && (
+                      <div className="payment-withdrawal-actions">
+                        {item.status === 'demandee' && (
+                          <Button size="sm" variant="secondary" icon={ShieldCheck} disabled={!canWrite || decide.isPending}
+                            onClick={() => decide.mutate({ id: item.id, decision: 'valider' })}>
+                            Valider
+                          </Button>
+                        )}
+                        <Button size="sm" variant="primary" icon={Check} disabled={!canWrite || decide.isPending}
+                          onClick={() => decide.mutate({ id: item.id, decision: 'payer' })}>
+                          Marquer payé
+                        </Button>
+                        <Button size="sm" variant="ghost" icon={X} disabled={!canWrite || decide.isPending}
+                          onClick={() => decide.mutate({ id: item.id, decision: 'refuser' })}>
+                          Refuser
+                        </Button>
+                      </div>
                     )}
-                    <Button size="sm" variant="primary" icon={Check} disabled={!canWrite}
-                      onClick={() => decide.mutate({ id: item.id, decision: 'payer' })}>
-                      Marquer payé
-                    </Button>
-                    <Button size="sm" variant="ghost" icon={X} disabled={!canWrite}
-                      onClick={() => decide.mutate({ id: item.id, decision: 'refuser' })}>
-                      Refuser
-                    </Button>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
-            <EmptyState icon={Banknote} title="Aucun retrait en attente" description="Les demandes des établissements apparaissent ici." />
+            <EmptyState icon={Banknote} title="Aucun retrait à traiter" description="Les demandes des établissements apparaîtront ici." />
           )}
-          <p className="muted-xs mt-8" style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
-            <RefreshCw size={13} /> Le virement lui-même reste confirmé par l’équipe : le solde de l’école est
-            réservé dès la demande, pour qu’un même encaissement ne soit jamais retiré deux fois.
+          <p className="muted-xs mt-8 payment-payout-note">
+            <RefreshCw size={13} /> Les nouveaux payouts sont envoyés immédiatement à Monerails et clôturés par son webhook signé.
+            Les anciennes demandes manuelles restent réservées jusqu’à la décision de l’équipe.
           </p>
         </Card>
       </div>

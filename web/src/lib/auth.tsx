@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { get, post, onUnauthorized, setUnauthorizedConfirmer } from './api';
+import { cacheOfflineUser, clearOfflineScope, currentOfflineScope, readOfflineUser } from './offline';
 import type { User } from './types';
 
 /** Résultat de la première étape de connexion : soit la session est ouverte,
@@ -28,9 +29,10 @@ export function AuthProvider({ children, initialUser = null }: { children: React
   const [user, setUser] = useState<User | null>(initialUser);
   const [loading, setLoading] = useState(!initialUser);
 
-  // Reprise de session au chargement. Un incident passager (instance serverless
-  // à froid, réseau mobile instable) ne doit pas afficher l'écran de connexion
-  // à un utilisateur dont la session est valide : on réessaie avant de conclure.
+  // Reprise de session : si le serveur n'est pas joignable, l'identité de la
+  // dernière session authentifiée est relue localement (sans mot de passe ni
+  // jeton). Les écritures restent isolées par utilisateur et attendent une
+  // authentification serveur valide avant synchronisation.
   useEffect(() => {
     let active = true;
     const load = async (attempt = 0) => {
@@ -40,12 +42,18 @@ export function AuthProvider({ children, initialUser = null }: { children: React
       } catch (error) {
         const status = (error as { status?: number }).status;
         const transient = status === undefined || status >= 500 || status === 429;
-        if (transient && attempt < 2) {
+        if (transient && typeof navigator !== 'undefined' && navigator.onLine !== false && attempt < 2) {
           await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
           if (active) return load(attempt + 1);
           return;
         }
-        if (active) setUser(null);
+        if (status === 401 || status === 403) {
+          await clearOfflineScope();
+          if (active) setUser(null);
+        } else {
+          const cached = await readOfflineUser(currentOfflineScope()).catch(() => null);
+          if (active) setUser(cached);
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -53,6 +61,10 @@ export function AuthProvider({ children, initialUser = null }: { children: React
     void load();
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (user) void cacheOfflineUser(user).catch(() => null);
+  }, [user]);
 
   // Un appel qui renvoie 401 est d'abord confirmé : si `/auth/me` répond encore,
   // la session est vivante (instance serverless fraîchement démarrée) et
@@ -91,6 +103,7 @@ export function AuthProvider({ children, initialUser = null }: { children: React
             sessionStorage.setItem('sna.sessionExpired', '1');
           } catch { /* stockage indisponible */ }
         }
+        void clearOfflineScope();
         return null;
       });
       queryClient.clear();
@@ -108,6 +121,7 @@ export function AuthProvider({ children, initialUser = null }: { children: React
     if (!data.user) throw new Error('Réponse de connexion inattendue.');
     queryClient.clear();
     try { localStorage.setItem('sna.lastEmail', data.user.email); } catch { /* stockage indisponible */ }
+    await cacheOfflineUser(data.user).catch(() => null);
     setUser(data.user);
     return { mfaRequired: false, user: data.user };
   }, [queryClient]);
@@ -115,6 +129,7 @@ export function AuthProvider({ children, initialUser = null }: { children: React
   const loginMfa = useCallback(async (ticket: string, code: string) => {
     const data = await post<{ user: User }>('/auth/mfa/verify', { ticket, code });
     queryClient.clear();
+    await cacheOfflineUser(data.user).catch(() => null);
     setUser(data.user);
     return data.user;
   }, [queryClient]);
@@ -123,6 +138,7 @@ export function AuthProvider({ children, initialUser = null }: { children: React
     try {
       await post('/auth/logout');
     } finally {
+      await clearOfflineScope();
       queryClient.clear();
       setUser(null);
     }

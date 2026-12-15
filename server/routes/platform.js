@@ -21,7 +21,7 @@ import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
 import { monerailsConfig, testMonerails, providersPublic, createSelfTestSession } from '../momo.js';
 import { activateSubscription, startSubscriptionCheckout } from '../subscriptions.js';
 import {
-  ADAPTERS, countriesTable, providers, setCountry, saveProvider, deleteProvider,
+  ADAPTERS, countriesTable, providers, setCountry,
   withdrawalPolicy, setWithdrawalPolicy,
 } from '../paymentNetwork.js';
 import { pendingWithdrawals, publicWithdrawal, decideWithdrawal } from '../wallet.js';
@@ -54,6 +54,21 @@ function generatedPassword() {
 
 function addDays(days) {
   return new Date(Date.now() + days * 86400000).toISOString();
+}
+
+/** URL de logo compacte pour la liste super-admin; les images en base64 sont servies à la demande. */
+function platformLogoUrl(tenant) {
+  const value = String(tenant?.logo_url ?? '').trim();
+  if (!value) return null;
+  if (/^data:image\/(?:png|jpe?g|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+    const version = encodeURIComponent(String(tenant.updated_at ?? ''));
+    return `/api/platform/tenants/${encodeURIComponent(tenant.id)}/logo${version ? `?v=${version}` : ''}`;
+  }
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' && url.hostname && !url.username && !url.password) return url.href;
+  } catch { /* logo absent ou URL non sécurisée : le tableau affiche les initiales */ }
+  return null;
 }
 
 /* ------------------------------- Catalogue ------------------------------- */
@@ -405,6 +420,7 @@ router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer'
       const usersCount = get('SELECT COUNT(*) AS c FROM users WHERE tenant_id = ?', tenant.id);
       return {
         ...tenantPublic(tenant),
+        logoUrl: platformLogoUrl(tenant),
         owner: get('SELECT name, email FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 1', tenant.id) ?? null,
         users: usersCount?.c ?? 0,
         lastSubscription: subscription
@@ -558,6 +574,22 @@ router.post('/tenants/:id/remind', requirePlatform('owner', 'manager', 'closer',
   });
 }));
 
+/** Logo d'établissement stocké en data URL : flux privé plutôt que base64 dans chaque réponse de liste. */
+router.get('/tenants/:id/logo', requirePlatform('owner', 'manager', 'support', 'finance', 'closer'), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT logo_url FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant?.logo_url) throw notFound('Logo introuvable.');
+  const match = /^data:image\/(png|jpe?g|webp|svg\+xml);base64,([A-Za-z0-9+/]+={0,2})$/.exec(String(tenant.logo_url).trim());
+  if (!match) throw notFound('Logo introuvable.');
+  const image = Buffer.from(match[2], 'base64');
+  if (!image.length || image.length > 300_000) throw notFound('Logo introuvable.');
+  const subtype = match[1] === 'jpg' ? 'jpeg' : match[1];
+  res.set({
+    'Content-Type': `image/${subtype}`,
+    'Cache-Control': 'private, max-age=300',
+    'X-Content-Type-Options': 'nosniff',
+  }).send(image);
+}));
+
 /** Fiche complète d'un établissement : contacts, activité, abonnements. */
 router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finance', 'closer'), asyncHandler(async (req, res) => {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
@@ -577,7 +609,7 @@ router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finan
       note: row.note, createdAt: row.created_at,
     }));
   res.json({
-    tenant: { ...tenantPublic(tenant), notes: tenant.notes ?? null },
+    tenant: { ...tenantPublic(tenant), logoUrl: platformLogoUrl(tenant), notes: tenant.notes ?? null },
     owner: owner ? {
       id: owner.id, name: owner.name, email: owner.email, phone: owner.phone,
       title: owner.title, lastLoginAt: owner.last_login_at,
@@ -971,9 +1003,8 @@ router.post('/billing/pay', asyncHandler(async (req, res) => {
 /* --------------------- Réseau de paiement & retraits --------------------- */
 
 /**
- * Pays ouverts à l'encaissement en ligne + agrégateurs (principal et secours).
- * C'est le tableau de bord demandé : l'administrateur active ou ferme un pays,
- * et branche plusieurs prestataires de paiement.
+ * Pays ouverts à l'encaissement en ligne avec Monerails, seul prestataire
+ * connecté. Les paiements manuels des écoles ne dépendent pas de ce réglage.
  */
 router.get('/payment-network', requirePlatform('manager', 'finance', 'support'), asyncHandler(async (req, res) => {
   res.json({
@@ -998,37 +1029,9 @@ router.put('/payment-network/country', requirePlatform('owner', 'manager'), asyn
   res.json({ country });
 }));
 
-router.post('/payment-network/providers', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
-  const data = parseBody(z.object({
-    id: z.string().max(60).nullable().optional(),
-    label: z.string().min(2, 'Nom de l’agrégateur requis.').max(80),
-    adapter: z.string().min(2).max(20),
-    enabled: z.boolean().optional(),
-    priority: z.coerce.number().int().min(0).max(99).optional(),
-    countries: z.array(z.string().length(2)).max(60).optional(),
-    apiKey: z.string().max(300).nullable().optional(),
-    webhookSecret: z.string().max(300).nullable().optional(),
-    note: z.string().max(240).nullable().optional(),
-  }), req.body);
-  const provider = saveProvider(data);
-  recordAudit({
-    req, action: 'plateforme.agregateur_paiement', entity: 'payment_provider', entityId: provider?.id ?? null,
-    after: { label: data.label, adapter: data.adapter, enabled: data.enabled !== false, priority: data.priority ?? 50 },
-  });
-  res.status(201).json({ provider });
-}));
-
-router.delete('/payment-network/providers/:id', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
-  if (req.params.id === 'monerails') throw badRequest('Monerails est l’agrégateur intégré : désactivez-le depuis Intégrations → Paiements.');
-  deleteProvider(req.params.id);
-  recordAudit({ req, action: 'plateforme.agregateur_supprime', entity: 'payment_provider', entityId: req.params.id });
-  res.status(204).end();
-}));
-
 /** Politique de retrait : pourcentage de frais et montant minimum. */
 router.put('/payment-network/withdrawal', requirePlatform('owner', 'manager', 'finance'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
-    feePercent: z.coerce.number().min(0).max(10).optional(),
     minMinor: z.coerce.number().int().min(0).max(10_000_000).optional(),
   }), req.body);
   const before = withdrawalPolicy();
@@ -1754,7 +1757,7 @@ router.get('/integration/payments', requirePlatform('owner', 'manager'), asyncHa
     lastCheck: stored.lastCheck ?? null,
     lastSelfTest: stored.lastSelfTest ?? null,
     lastSelfTestEvent: stored.lastSelfTestEvent ?? null,
-    operators: providersPublic().filter((provider) => ['monerails', 'mtn', 'orange', 'airtel'].includes(provider.code)),
+    operators: providersPublic(),
   });
 }));
 

@@ -8,7 +8,9 @@
  *
  * Aucune déclaration du navigateur n'est jamais acceptée comme un paiement.
  */
-import { run, get, now, uid } from './db.js';
+import { run, get, now, uid, db } from './db.js';
+import { fromMinor, toMinor } from './money.js';
+import { familyPaymentQuote } from './monerailsFees.js';
 import { monerailsConfig } from './momo.js';
 import { collectionTarget } from './paymentNetwork.js';
 import { sendSms } from './platform.js';
@@ -23,6 +25,17 @@ const chargeCurrencyOf = (currency) => {
 
 const appUrl = () => (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '');
 
+function validatedCheckoutUrl(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && Boolean(url.hostname) && !url.username && !url.password
+      ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Ouvre une session de paiement Monerails pour une école.
  * `kind` sert au webhook : `admission` (frais d'inscription) ou `invoice`.
@@ -30,19 +43,89 @@ const appUrl = () => (process.env.APP_URL || 'https://school-net-academy.onrende
 export async function startSchoolCheckout({
   tenant, amountMinor, currency, title, description, kind, metadata = {},
   successUrl, cancelUrl, msisdn = null, reference = null,
+  operator = null, quote = null,
 }) {
   const target = collectionTarget(tenant);
   if (!target.ok) return { ok: false, error: target.reason };
   if (target.provider.adapter !== 'monerails') {
-    return { ok: false, error: `L'agrégateur « ${target.provider.label} » n'est pas encore branché pour encaisser.` };
+    return { ok: false, error: 'Monerails est l’unique prestataire autorisé pour un paiement en ligne.' };
   }
   const config = monerailsConfig();
   if (!config.apiKey) return { ok: false, error: "Le paiement en ligne n'est pas configuré (clé Monerails absente)." };
 
-  const amount = Math.max(1, Math.round(Number(amountMinor) || 0));
   const chargeCurrency = chargeCurrencyOf(currency);
   if (!chargeCurrency) return { ok: false, error: `La devise ${String(currency || '').toUpperCase()} n’est pas encore prise en charge pour ce paiement en ligne. Contactez l’établissement pour un autre moyen de paiement.` };
+  if (kind === 'admission' && (!quote || !operator || quote.currency !== chargeCurrency || quote.operator !== String(operator).toUpperCase())) {
+    return { ok: false, error: 'Un devis Monerails valide et un opérateur Mobile Money sont requis pour ce paiement.' };
+  }
+  const amount = Math.max(1, Math.round(Number(amountMinor) || 0));
+  if (kind === 'admission' && amount !== quote.totalMinor) {
+    return { ok: false, error: 'Le montant du checkout ne correspond pas au devis affiché.' };
+  }
   const ref = reference || `ENC-${uid('pay').slice(-10).toUpperCase()}`;
+  const feeMetadata = quote ? {
+    feeModel: 'monerails-public-v1', principalMinor: quote.principalMinor,
+    totalMinor: quote.totalMinor, currency: quote.currency,
+    operator: quote.operator, operatorLabel: quote.operatorLabel,
+    country: quote.country, collectionBps: quote.collectionBps, payoutBps: quote.payoutBps,
+    collectionFeeMinor: quote.collectionFeeMinor, payoutFeeMinor: quote.payoutFeeMinor,
+    surchargeMinor: quote.surchargeMinor, scheduleVersion: quote.scheduleVersion,
+    feeSource: quote.source, netAfterCollectionMinor: quote.netAfterCollectionMinor,
+    roundingReserveMinor: quote.roundingReserveMinor,
+  } : {};
+  let intent = get('SELECT * FROM payment_intents WHERE reference = ? AND school_id = ? AND provider = ?', ref, tenant.id, 'monerails');
+  let intentPayload = {};
+  if (intent) {
+    try { intentPayload = JSON.parse(intent.payload || '{}'); } catch { /* ancienne intention */ }
+    if (intent.invoice_id || intentPayload.kind !== kind || Number(intent.amount_minor) !== amount
+        || String(intent.currency).toUpperCase() !== chargeCurrency
+        || (kind === 'admission' && (intentPayload.admissionId !== metadata.admissionId
+          || String(intentPayload.operator ?? '').toUpperCase() !== String(operator).toUpperCase()
+          || Number(intentPayload.principalMinor) !== Number(quote?.principalMinor)))) {
+      return { ok: false, error: 'La référence de paiement existe avec un montant ou un type différent.' };
+    }
+    if (intent.status === 'paye') return {
+      ok: true, alreadyPaid: true, reference: ref, url: intentPayload.checkoutUrl ?? null,
+      amount, currency: chargeCurrency, quote, provider: 'monerails',
+    };
+    if (intent.status !== 'en_attente') return {
+      ok: false, definitive: true, reference: ref, error: 'Cette tentative Monerails est déjà terminée. Créez une nouvelle tentative.',
+    };
+    if (intent.external_ref && typeof intentPayload.checkoutUrl === 'string') return {
+      ok: true, reference: ref, url: intentPayload.checkoutUrl, amount, currency: chargeCurrency,
+      quote, mode: config.apiKey.startsWith('mr_live_') ? 'live' : 'test', provider: 'monerails',
+    };
+  } else {
+    const ts = now();
+    const pendingPayload = { ...metadata, kind, ...feeMetadata, status: 'creating', checkoutUrl: null };
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      intent = get('SELECT * FROM payment_intents WHERE reference = ? AND school_id = ? AND provider = ?', ref, tenant.id, 'monerails');
+      if (!intent) {
+        run(
+          `INSERT INTO payment_intents (id, reference, school_id, invoice_id, student_id, provider, msisdn,
+             amount_minor, currency, status, external_ref, payload, created_at, updated_at, confirmed_at)
+           VALUES (?, ?, ?, NULL, NULL, 'monerails', ?, ?, ?, 'en_attente', NULL, ?, ?, ?, NULL)`,
+          uid('pmi'), ref, tenant.id, msisdn, amount, chargeCurrency,
+          JSON.stringify(pendingPayload), ts, ts,
+        );
+        intent = get('SELECT * FROM payment_intents WHERE reference = ? AND school_id = ? AND provider = ?', ref, tenant.id, 'monerails');
+      }
+      db.exec('COMMIT');
+      intentPayload = pendingPayload;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  const pendingPayload = { ...intentPayload, ...metadata, kind, ...feeMetadata, status: 'creating', checkoutUrl: null };
+  const updatePending = (changes, status = 'en_attente') => {
+    const next = { ...pendingPayload, ...changes };
+    run('UPDATE payment_intents SET status = ?, payload = ?, updated_at = ? WHERE id = ? AND status = \'en_attente\'',
+      status, JSON.stringify(next).slice(0, 4000), now(), intent.id);
+    return next;
+  };
   try {
     const response = await fetch(`${config.baseUrl}/checkout/sessions`, {
       method: 'POST',
@@ -54,12 +137,14 @@ export async function startSchoolCheckout({
       body: JSON.stringify({
         amount,
         currency: chargeCurrency,
+        countries: tenant?.country_code ? [String(tenant.country_code).toUpperCase()] : undefined,
         title: String(title).slice(0, 80),
         description: String(description ?? '').slice(0, 200) || undefined,
         success_url: successUrl,
         cancel_url: cancelUrl,
         client_reference: ref,
-        metadata: { ...metadata, kind },
+        ...(operator ? { operators: [String(operator).toUpperCase()] } : {}),
+        metadata: { ...metadata, kind, ...feeMetadata },
       }),
       signal: AbortSignal.timeout(20_000),
     });
@@ -67,22 +152,36 @@ export async function startSchoolCheckout({
     if (!response.ok) {
       const code = payload?.error?.code ?? `http_${response.status}`;
       const text = payload?.error?.message ?? JSON.stringify(payload).slice(0, 160);
-      return { ok: false, error: `Monerails : ${code} — ${text}`.slice(0, 240) };
+      const error = `Monerails : ${code} — ${text}`.slice(0, 240);
+      if (response.status >= 500 || response.status === 408 || response.status === 429) {
+        updatePending({ lastError: error, status: `http_${response.status}` });
+        return { ok: false, uncertain: true, reference: ref, error };
+      }
+      updatePending({ lastError: error, status: `http_${response.status}` }, 'echec');
+      return { ok: false, definitive: true, reference: ref, error };
+    }
+    const session = payload?.data?.object ?? payload?.data ?? payload;
+    const rawExternalRef = session?.id ?? session?.session_id ?? null;
+    const externalRef = typeof rawExternalRef === 'string' ? rawExternalRef.trim() : null;
+    const checkoutUrl = session?.url ?? session?.checkout_url ?? session?.checkoutUrl ?? null;
+    const safeCheckoutUrl = validatedCheckoutUrl(checkoutUrl);
+    if (!externalRef || externalRef.length > 200 || !safeCheckoutUrl) {
+      const error = 'Monerails n’a pas renvoyé un identifiant et un lien Checkout vérifiables.';
+      updatePending({ lastError: error, status: session?.status ?? 'unknown' });
+      return { ok: false, uncertain: true, reference: ref, error };
     }
     const ts = now();
-    run(
-      `INSERT INTO payment_intents (id, reference, school_id, invoice_id, student_id, provider, msisdn,
-         amount_minor, currency, status, external_ref, payload, created_at, updated_at, confirmed_at)
-       VALUES (?, ?, ?, NULL, NULL, 'monerails', ?, ?, ?, 'en_attente', ?, ?, ?, ?, NULL)`,
-      uid('pmi'), ref, tenant.id, msisdn, amount, chargeCurrency,
-      payload?.id ?? null, JSON.stringify({ ...metadata, kind }), ts, ts,
-    );
+    const completedPayload = { ...pendingPayload, status: session?.status ?? 'open', checkoutUrl: safeCheckoutUrl };
+    run('UPDATE payment_intents SET external_ref = ?, payload = ?, updated_at = ? WHERE id = ? AND status = \'en_attente\'',
+      externalRef, JSON.stringify(completedPayload).slice(0, 4000), ts, intent.id);
     return {
-      ok: true, reference: ref, url: payload?.url ?? null, amount, currency: chargeCurrency,
+      ok: true, reference: ref, url: safeCheckoutUrl, amount, currency: chargeCurrency, quote,
       mode: config.apiKey.startsWith('mr_live_') ? 'live' : 'test', provider: 'monerails',
     };
   } catch (error) {
-    return { ok: false, error: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 180)}` };
+    const message = `Monerails injoignable : ${String(error?.message ?? error).slice(0, 180)}`;
+    updatePending({ lastError: message, status: 'transport_indetermine' });
+    return { ok: false, uncertain: true, reference: ref, error: message };
   }
 }
 
@@ -90,22 +189,33 @@ export async function startSchoolCheckout({
  * Frais d'inscription en ligne : ouvre le paiement pour un dossier.
  * La famille est renvoyée sur son dossier avec le résultat.
  */
-export async function startAdmissionCheckout({ tenant, admission, amountMinor }) {
-  const fee = Math.round(Number(amountMinor ?? admission.test_fee ?? 0));
-  if (fee <= 0) return { ok: false, error: "Cet établissement ne demande pas de frais d'inscription." };
+export async function startAdmissionCheckout({ tenant, admission, amountMinor, operator, reference = null, quote: savedQuote = null }) {
+  const currency = String(tenant?.currency ?? 'XAF').toUpperCase();
+  const principalMinor = Math.round(Number(amountMinor ?? toMinor(admission.test_fee ?? 0, currency)));
+  if (principalMinor <= 0) return { ok: false, error: "Cet établissement ne demande pas de frais d'inscription." };
+  const computedQuote = familyPaymentQuote({
+    principalMinor, country: tenant?.country_code, currency, operator,
+  });
+  const quote = savedQuote && savedQuote.principalMinor === principalMinor
+    && savedQuote.currency === currency && savedQuote.operator === String(operator).toUpperCase()
+    ? savedQuote : computedQuote;
+  if (!quote) return { ok: false, error: `Aucun tarif Monerails vérifié pour ${tenant?.country_code ?? 'ce pays'} / ${operator ?? 'cet opérateur'}. Le paiement en ligne est bloqué.` };
   const base = appUrl();
   const token = admission.public_token;
   return startSchoolCheckout({
     tenant,
-    amountMinor: fee,
-    currency: tenant.currency,
+    amountMinor: quote.totalMinor,
+    currency,
     title: `Frais d'inscription — ${tenant.name}`,
-    description: `${admission.student_name} · dossier ${admission.reference}`,
+    description: `${admission.student_name} · principal ${quote.principalMinor} + frais réseau ${quote.surchargeMinor} ${currency}`,
     kind: 'admission',
     metadata: { admissionId: admission.id, admissionReference: admission.reference },
     successUrl: `${base}/dossier/${token}?paiement=succes`,
     cancelUrl: `${base}/dossier/${token}?paiement=annule`,
     msisdn: admission.guardian_phone ?? null,
+    reference,
+    operator: quote.operator,
+    quote,
   });
 }
 
@@ -113,27 +223,69 @@ export async function startAdmissionCheckout({ tenant, admission, amountMinor })
  * Confirme un encaissement d'école (après webhook ou vérification).
  * Idempotent : un dossier déjà payé n'est jamais recrédité.
  */
-export function confirmSchoolCollection(intent) {
-  let payload = {};
-  try { payload = JSON.parse(intent.payload || '{}'); } catch { /* format ancien */ }
-  if (intent.status === 'paye') return { ok: true, alreadyConfirmed: true };
-
+export function confirmSchoolCollection(intent, providerObject = null) {
+  let admission;
+  let tenant;
+  let principalMinor = 0;
+  let currency = String(intent.currency ?? 'XAF').toUpperCase();
+  let confirmation;
   const ts = now();
-  if (payload.kind === 'admission') {
-    const admission = get('SELECT * FROM admissions WHERE id = ?', payload.admissionId);
-    if (!admission) return { ok: false, error: 'Dossier d’inscription introuvable.' };
-    run(
-      `UPDATE admission_payments SET status = 'paye', confirmed_at = ?
-        WHERE admission_id = ? AND reference = ?`,
-      ts, admission.id, intent.reference,
-    );
-    if (!get("SELECT 1 AS x FROM admission_payments WHERE admission_id = ? AND status = 'paye'", admission.id)) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const current = get('SELECT * FROM payment_intents WHERE id = ?', intent.id);
+    if (!current) { db.exec('ROLLBACK'); return { ok: false, error: 'Paiement introuvable.' }; }
+    if (current.status === 'paye') { db.exec('COMMIT'); return { ok: true, alreadyConfirmed: true }; }
+    let payload = {};
+    try { payload = JSON.parse(current.payload || '{}'); } catch { /* format ancien */ }
+    if (payload.kind !== 'admission') {
+      db.exec('ROLLBACK');
+      return { ok: false, error: `Type d'encaissement non géré : ${payload.kind ?? 'inconnu'}` };
+    }
+    admission = get('SELECT * FROM admissions WHERE id = ?', payload.admissionId);
+    if (!admission) { db.exec('ROLLBACK'); return { ok: false, error: 'Dossier d’inscription introuvable.' }; }
+    principalMinor = Number.isSafeInteger(Number(payload.principalMinor)) && Number(payload.principalMinor) > 0
+      ? Number(payload.principalMinor) : Number(current.amount_minor) || 0;
+    currency = String(current.currency ?? 'XAF').toUpperCase();
+    const providerFee = Number(providerObject?.payment?.fee ?? providerObject?.fee);
+    const feeKnown = Number.isSafeInteger(providerFee) && providerFee >= 0;
+    const reportedNet = Number(providerObject?.net ?? providerObject?.payment?.net);
+    const collectionNetMinor = Number.isSafeInteger(reportedNet) && reportedNet >= 0
+      ? reportedNet : feeKnown ? Math.max(0, Number(current.amount_minor) - providerFee) : null;
+    const expectedPayoutFeeMinor = Number(payload.payoutFeeMinor) || 0;
+    confirmation = {
+      ...payload,
+      providerFee: {
+        collectionFeeMinor: feeKnown ? providerFee : null,
+        collectionNetMinor,
+        feeConfirmed: feeKnown,
+        payoutFeeCoverageShortfallMinor: collectionNetMinor === null ? null
+          : Math.max(0, principalMinor + expectedPayoutFeeMinor - collectionNetMinor),
+        payoutFeeReserveMinor: expectedPayoutFeeMinor,
+        confirmedAt: ts,
+      },
+      providerObject: providerObject ? {
+        id: providerObject.id ?? null, status: providerObject.status ?? null,
+        amount: providerObject.amount ?? null, currency: providerObject.currency ?? null,
+        payment: providerObject.payment ? {
+          collection: providerObject.payment.collection ?? null,
+          fee: providerObject.payment.fee ?? null, amount: providerObject.payment.amount ?? null,
+          net: providerObject.payment.net ?? null,
+        } : null,
+        fee: providerObject.fee ?? null, net: providerObject.net ?? null,
+      } : null,
+    };
+    const schoolAmount = fromMinor(principalMinor, currency);
+    const payment = get('SELECT id FROM admission_payments WHERE admission_id = ? AND reference = ?', admission.id, current.reference);
+    if (payment) {
+      run("UPDATE admission_payments SET amount = ?, currency = ?, status = 'paye', confirmed_at = ? WHERE id = ?",
+        schoolAmount, currency, ts, payment.id);
+    } else {
       run(
         `INSERT INTO admission_payments (id, admission_id, school_id, reference, amount, currency, method,
            provider, phone, status, created_at, confirmed_at)
          VALUES (?, ?, ?, ?, ?, ?, 'Mobile Money', 'monerails', ?, 'paye', ?, ?)`,
-        uid('adp'), admission.id, admission.school_id, intent.reference, intent.amount_minor,
-        intent.currency, intent.msisdn ?? null, ts, ts,
+        uid('adp'), admission.id, admission.school_id, current.reference, schoolAmount,
+        currency, current.msisdn ?? admission.guardian_phone ?? null, ts, ts,
       );
     }
     run(
@@ -141,44 +293,74 @@ export function confirmSchoolCollection(intent) {
          test_fee_paid_at = ?, updated_at = ? WHERE id = ?`,
       ts, ts, admission.id,
     );
-    run("UPDATE payment_intents SET status = 'paye', confirmed_at = ?, updated_at = ? WHERE id = ?",
-      ts, ts, intent.id);
-
-    // L'école voit le règlement apparaître dans son espace ; la famille reçoit
-    // un e-mail de confirmation (et un SMS si la passerelle est active).
-    const tenant = get('SELECT id, name, email, phone FROM tenants WHERE id = ?', admission.school_id);
-    notifyStaff({
-      schoolId: admission.school_id,
-      roles: ['admin'],
-      kind: 'paiement',
-      title: 'Frais d’inscription payés en ligne',
-      body: `${admission.student_name} (dossier ${admission.reference}) : ${intent.amount_minor} ${intent.currency} encaissés.`,
-      link: '/app/inscriptions',
-    }).catch(() => null);
-    if (admission.guardian_phone) {
-      sendSms({
-        tenantId: admission.school_id,
-        to: admission.guardian_phone,
-        body: `SchoolNet : frais d'inscription de ${admission.student_name} bien recus (${intent.amount_minor} ${intent.currency}).`,
-      }).catch(() => null);
-    }
-    void tenant;
-    if (admission.guardian_email) {
-      emailTo({
-        to: admission.guardian_email,
-        name: admission.guardian_name,
-        title: `Frais d'inscription réglés — ${tenant?.name ?? ''}`,
-        body: `Paiement reçu pour ${admission.student_name} (dossier ${admission.reference}). `
-          + `Montant : ${intent.amount_minor} ${intent.currency}.`,
-        ctaPath: `/dossier/${admission.public_token}`,
-        ctaLabel: 'Voir mon dossier',
-      }).catch(() => null);
-    }
-    return { ok: true, kind: 'admission', admission, tenant };
+    run("UPDATE payment_intents SET status = 'paye', confirmed_at = ?, updated_at = ?, payload = ? WHERE id = ?",
+      ts, ts, JSON.stringify(confirmation).slice(0, 4000), current.id);
+    tenant = get('SELECT id, name, email, phone FROM tenants WHERE id = ?', admission.school_id);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
 
-  // Autres encaissements d'école : la facture est réglée par le circuit normal.
-  return { ok: false, error: `Type d'encaissement non géré : ${payload.kind ?? 'inconnu'}` };
+  const schoolAmount = fromMinor(principalMinor, currency);
+  notifyStaff({
+    schoolId: admission.school_id,
+    roles: ['admin'],
+    kind: 'paiement',
+    title: 'Frais d’inscription payés en ligne',
+    body: `${admission.student_name} (dossier ${admission.reference}) : ${schoolAmount} ${currency} de frais scolaires confirmés.`,
+    link: '/app/inscriptions',
+  }).catch(() => null);
+  if (admission.guardian_phone) {
+    sendSms({
+      tenantId: admission.school_id,
+      to: admission.guardian_phone,
+      body: `SchoolNet : frais d'inscription de ${admission.student_name} bien recus (${schoolAmount} ${currency}).`,
+    }).catch(() => null);
+  }
+  if (admission.guardian_email) {
+    emailTo({
+      to: admission.guardian_email,
+      name: admission.guardian_name,
+      title: `Frais d'inscription réglés — ${tenant?.name ?? ''}`,
+      body: `Paiement reçu pour ${admission.student_name} (dossier ${admission.reference}). `
+        + `Principal scolaire : ${schoolAmount} ${currency}. Les frais Monerails sont distincts.`,
+      ctaPath: `/dossier/${admission.public_token}`,
+      ctaLabel: 'Voir mon dossier',
+    }).catch(() => null);
+  }
+  return { ok: true, kind: 'admission', admission, tenant, principalMinor,
+    providerFee: confirmation.providerFee };
+}
+
+/** Échec confirmé par Monerails : libère le dossier pour une nouvelle tentative. */
+export function failSchoolCollection(intent, providerObject = null) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const current = get('SELECT * FROM payment_intents WHERE id = ?', intent.id);
+    if (!current || current.status === 'paye') { db.exec('COMMIT'); return { ok: false, alreadyPaid: Boolean(current) }; }
+    let payload = {};
+    try { payload = JSON.parse(current.payload || '{}'); } catch { /* format ancien */ }
+    if (payload.kind !== 'admission') { db.exec('ROLLBACK'); return { ok: false }; }
+    const ts = now();
+    payload.failure = {
+      code: providerObject?.failure_code ?? providerObject?.status ?? 'failed',
+      message: providerObject?.failure_message ?? null, at: ts,
+    };
+    run("UPDATE payment_intents SET status = 'echec', payload = ?, updated_at = ? WHERE id = ?",
+      JSON.stringify(payload).slice(0, 4000), ts, current.id);
+    run("UPDATE admission_payments SET status = 'echec' WHERE reference = ? AND admission_id = ? AND status = 'en_attente'",
+      current.reference, payload.admissionId);
+    const pending = get("SELECT 1 AS x FROM admission_payments WHERE admission_id = ? AND status = 'en_attente' LIMIT 1", payload.admissionId);
+    const paid = get("SELECT 1 AS x FROM admission_payments WHERE admission_id = ? AND status = 'paye' LIMIT 1", payload.admissionId);
+    if (!pending && !paid) run("UPDATE admissions SET test_fee_status = 'a_payer', test_fee_method = NULL, updated_at = ? WHERE id = ?",
+      ts, payload.admissionId);
+    db.exec('COMMIT');
+    return { ok: true, status: 'echec' };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 export const schoolChargeCurrency = chargeCurrencyOf;
@@ -204,14 +386,34 @@ export async function reconcileSchoolCollection(reference) {
   } catch (error) {
     return { ok: false, state: 'indetermine', error: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 120)}` };
   }
-  const status = String(payload?.status ?? payload?.payment_status ?? '').toLowerCase();
+  const session = payload?.data?.object ?? payload?.data ?? payload;
+  const status = String(session?.status ?? session?.payment_status ?? '').toLowerCase();
   if (['complete', 'completed', 'succeeded', 'paid', 'successful'].includes(status)) {
-    const result = confirmSchoolCollection(intent);
+    let intentPayload = {};
+    try { intentPayload = JSON.parse(intent.payload || '{}'); } catch { /* ancienne intention */ }
+    const rawAmount = session?.amount ?? session?.payment?.amount;
+    const received = Number(rawAmount);
+    const receivedCurrency = session?.currency ?? session?.payment?.currency;
+    if (intentPayload.kind === 'admission'
+        && (!Number.isSafeInteger(received) || received <= 0 || received !== Number(intent.amount_minor))) {
+      return { ok: false, state: 'incoherent', error: 'Le montant Monerails est absent ou ne correspond pas au total du devis.' };
+    }
+    if (intentPayload.kind === 'admission'
+        && (!receivedCurrency || String(receivedCurrency).toUpperCase() !== String(intent.currency).toUpperCase())) {
+      return { ok: false, state: 'incoherent', error: 'La devise Monerails est absente ou ne correspond pas au devis.' };
+    }
+    if (Number.isSafeInteger(received) && received > 0 && received !== Number(intent.amount_minor)) {
+      return { ok: false, state: 'incoherent', error: 'Le montant Monerails ne correspond pas au total du devis.' };
+    }
+    if (receivedCurrency && String(receivedCurrency).toUpperCase() !== String(intent.currency).toUpperCase()) {
+      return { ok: false, state: 'incoherent', error: 'La devise Monerails ne correspond pas au devis.' };
+    }
+    const result = confirmSchoolCollection(intent, session);
     return { ok: result.ok, state: 'paye', result };
   }
   if (['expired', 'failed', 'canceled', 'cancelled'].includes(status)) {
-    run("UPDATE payment_intents SET status = 'echec', updated_at = ? WHERE id = ?", now(), intent.id);
-    return { ok: false, state: 'echec' };
+    const result = failSchoolCollection(intent, session);
+    return { ok: false, state: 'echec', result };
   }
   return { ok: false, state: 'en_attente' };
 }

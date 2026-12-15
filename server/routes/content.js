@@ -99,6 +99,12 @@ const contactSchema = z.object({
   title: text(120), text: text(600), email: text(160), phone: text(40), hours: text(200), address: text(160),
 }).partial();
 
+const secretariatSchema = z.object({
+  phone: z.string().trim().max(40),
+  email: z.string().trim().email('Adresse e-mail invalide.').max(160).or(z.literal('')),
+  hours: text(200),
+}).partial();
+
 const bannerSchema = z.object({
   enabled: z.boolean(), text: text(200), link: text(200), linkLabel: text(40),
 }).partial();
@@ -119,7 +125,7 @@ const partnersSchema = z.array(z.object({
 const SECTION_SCHEMAS = {
   branding: z.object({ logoUrl: z.union([z.literal(''), assetUrl]) }),
   social: z.object({ facebook: httpsUrl, instagram: httpsUrl, linkedin: httpsUrl, youtube: httpsUrl, tiktok: httpsUrl, x: httpsUrl }).strict(),
-  hero: heroSchema, stats: statsSchema, partners: partnersSchema, illustrations: illustrationsSchema, pricing: pricingSchema, contact: contactSchema, banner: bannerSchema,
+  hero: heroSchema, stats: statsSchema, partners: partnersSchema, illustrations: illustrationsSchema, pricing: pricingSchema, contact: contactSchema, secretariat: secretariatSchema, banner: bannerSchema,
 };
 
 /** Met à jour une ou plusieurs sections : { hero: {...}, pricing: {...} }. */
@@ -132,6 +138,7 @@ adminRouter.put('/', requireAuth, requireWriter, asyncHandler(async (req, res) =
 
   if (sections.includes('social') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur peut modifier les réseaux sociaux.');
   if (sections.includes('branding') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier le logo.');
+  if (sections.includes('secretariat') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier les coordonnées du secrétariat.');
   const current = readContent().content;
   const saved = [];
   sections.forEach((section) => {
@@ -156,9 +163,10 @@ adminRouter.put('/', requireAuth, requireWriter, asyncHandler(async (req, res) =
 
 /** Réinitialise une section aux textes d'origine. */
 adminRouter.post('/reset', requireAuth, requireWriter, asyncHandler(async (req, res) => {
-  const { section } = parseBody(z.object({ section: z.enum(['branding', 'hero', 'stats', 'partners', 'illustrations', 'pricing', 'contact', 'banner', 'social']) }), req.body);
+  const { section } = parseBody(z.object({ section: z.enum(['branding', 'hero', 'stats', 'partners', 'illustrations', 'pricing', 'contact', 'secretariat', 'banner', 'social']) }), req.body);
   if (section === 'social' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur peut modifier les réseaux sociaux.');
   if (section === 'branding' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier le logo.');
+  if (section === 'secretariat' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier les coordonnées du secrétariat.');
   resetSection(section);
   recordAudit({ req, action: 'site.contenu_reinitialise', entity: 'site_content', entityId: section });
   const { content, updatedAt } = readContent();

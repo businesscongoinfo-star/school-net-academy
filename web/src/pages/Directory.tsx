@@ -1,5 +1,5 @@
 import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
@@ -8,6 +8,8 @@ import {
   Search, School, Send, ShieldCheck, Smartphone, Users, Wallet, X, Menu,
 } from 'lucide-react';
 import { ApiError, get, post, qs } from '../lib/api';
+import { isOfflineQueued, publicAdmissionScope, publicDossierScope } from '../lib/offline';
+import { OfflineStatus } from '../components/offline-status';
 import { Logo } from '../components/logo';
 import { MonerailsCoverage } from '../components/monerails-coverage';
 import { Button, Field, Input, Select, Textarea } from '../components/ui';
@@ -54,7 +56,7 @@ function hasCounts(school: { counts: { students: number; classes: number; teache
   return students + classes + teachers > 0;
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell({ children, offlineScope }: { children: React.ReactNode; offlineScope?: string | null }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -78,6 +80,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <Link className="lp-mobile-cta" to="/inscription" onClick={() => setMenuOpen(false)}>Inscrire mon établissement <ArrowRight size={16} /></Link>
         </nav>}
       </header>
+      <OfflineStatus scopeKey={offlineScope} publicMode />
       {children}
       <footer className="pub-foot">
         <span>© {new Date().getFullYear()} School Net Academy</span>
@@ -269,7 +272,10 @@ type Dossier = {
   testFee: number;
   testFeeStatus: string;
   testFeeMethod: string | null;
-  onlinePayment?: { available: boolean; provider?: string; currency?: string; reason?: string };
+  onlinePayment?: {
+    available: boolean; provider?: string; currency?: string; reason?: string;
+    operators?: { code: string; label: string; collectionBps: number; payoutBps: number; source: string }[];
+  };
   testDate: string | null;
   testTime: string | null;
   testPlace: string | null;
@@ -320,22 +326,40 @@ function FeePanel({
   token, amount, currency, status, note, online, onPaid,
 }: {
   token: string; amount: number; currency: string; status: string; note?: string | null;
-  online?: { available: boolean; provider?: string; reason?: string } | null;
+  online?: {
+    available: boolean; provider?: string; reason?: string;
+    operators?: { code: string; label: string; collectionBps: number; payoutBps: number; source: string }[];
+  } | null;
   onPaid?: () => void;
 }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const operators = online?.operators ?? [];
   const [provider, setProvider] = useState<'mtn' | 'airtel' | 'orange'>('mtn');
+  const [operator, setOperator] = useState('');
   const [phone, setPhone] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (operators.length && !operators.some((item) => item.code === operator)) setOperator(operators[0].code);
+  }, [operators, operator]);
+  const quote = useQuery({
+    queryKey: ['admission-payment-quote', token, operator],
+    queryFn: () => get<{ quote: { principalMinor: number; totalMinor: number; surchargeMinor: number;
+      collectionFeeMinor: number; payoutFeeMinor: number; operatorLabel: string } }>(
+      `/public/admissions/${encodeURIComponent(token)}/payment-quote?operator=${encodeURIComponent(operator)}`,
+    ).then((result) => result.quote),
+    enabled: Boolean(online?.available && operator),
+    staleTime: 30_000,
+  });
 
   const pay = useMutation({
     mutationFn: (method: 'momo' | 'sur_place' | 'en_ligne') => post<{
       message: string; status: string; checkoutUrl?: string | null;
     }>(
       `/public/admissions/${token}/pay`,
-      method === 'momo' ? { method, provider, phone: phone || null } : { method },
+      method === 'momo' ? { method, provider, phone: phone || null }
+        : method === 'en_ligne' ? { method, operator, phone: phone || null } : { method },
     ),
     onSuccess: (result) => {
       // Paiement réel : la page Monerails prend le relais (Mobile Money ou carte).
@@ -362,23 +386,46 @@ function FeePanel({
       {note && <p className="small muted" style={{ margin: '2px 0 0' }}>{note}</p>}
       {status !== 'paye' && status !== 'exonere' && (
         <>
-          {online?.available && <MonerailsCoverage />}
-          <div className="pub-fee-grid">
-            <Field label={__snaT("Opérateur")}>
-              <Select value={provider} onChange={(event) => setProvider(event.target.value as 'mtn' | 'airtel' | 'orange')}>
-                <option value="mtn">MTN Mobile Money</option>
-                <option value="airtel">Airtel Money</option>
-                <option value="orange">Orange Money</option>
-              </Select>
-            </Field>
-            <Field label="Numéro de paiement">
-              <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
-            </Field>
-          </div>
+          {online?.available ? (
+            <>
+              <MonerailsCoverage />
+              <Field label="Opérateur Mobile Money">
+                <Select value={operator} disabled={!operators.length} onChange={(event) => setOperator(event.target.value)}>
+                  {operators.map((item) => <option key={item.code} value={item.code}>{item.label} · collecte {item.collectionBps / 100} %</option>)}
+                </Select>
+              </Field>
+              {quote.isLoading && <p className="tiny muted">Calcul du devis Monerails…</p>}
+              {quote.isError && <p className="form-alert">Aucun tarif public vérifié. Le paiement en ligne est bloqué.</p>}
+              {quote.data && <div className="callout info">
+                <strong>Devis avant paiement</strong>
+                <p>Frais scolaires : {formatNumber(quote.data.principalMinor)} {currency}</p>
+                <p>Collecte + retrait Monerails : {formatNumber(quote.data.surchargeMinor)} {currency}</p>
+                <p className="strong">Total à payer : {formatNumber(quote.data.totalMinor)} {currency}</p>
+                <p className="tiny muted">{quote.data.operatorLabel} · collecte {formatNumber(quote.data.collectionFeeMinor)} · réserve retrait {formatNumber(quote.data.payoutFeeMinor)} {currency}. Le montant réel sera confirmé par Monerails.</p>
+              </div>}
+            </>
+          ) : (
+            <>
+              <p className="tiny muted">Paiement Mobile Money déclaré à l’établissement ; il devra être confirmé par son équipe.</p>
+              <div className="pub-fee-grid">
+                <Field label="Réseau Mobile Money">
+                  <Select value={provider} onChange={(event) => setProvider(event.target.value as 'mtn' | 'airtel' | 'orange')}>
+                    <option value="mtn">MTN</option>
+                    <option value="airtel">Airtel</option>
+                    <option value="orange">Orange</option>
+                  </Select>
+                </Field>
+                <Field label="Numéro de paiement">
+                  <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
+                </Field>
+              </div>
+            </>
+          )}
           <div className="row gap-8 wrap">
             {online?.available ? (
-              <Button variant="primary" icon={CreditCard} loading={pay.isPending} onClick={() => pay.mutate('en_ligne')}>
-                Payer en ligne ({amount.toLocaleString('fr-FR')} {currency})
+              <Button variant="primary" icon={CreditCard} loading={pay.isPending}
+                disabled={!quote.data || pay.isPending} onClick={() => pay.mutate('en_ligne')}>
+                Payer en ligne ({formatNumber(quote.data?.totalMinor ?? 0)} {currency})
               </Button>
             ) : (
               <Button variant="primary" icon={Wallet} loading={pay.isPending} onClick={() => pay.mutate('momo')}>
@@ -405,6 +452,8 @@ const emptyForm = {
 type Created = {
   reference: string;
   token: string | null;
+  offlineQueued?: boolean;
+  offlineId?: string;
   message: string;
   duplicate?: boolean;
   testFee?: number;
@@ -450,9 +499,29 @@ export function SchoolProfile() {
         documents: docs.map((doc) => ({ kind: doc.kind, label: doc.label, fileName: doc.fileName, data: doc.data })),
       },
     ),
-    onSuccess: (result) => { setDone(result); setError(null); setUploadError(null); },
-    onError: (err) => setError(err instanceof ApiError ? err.message : 'Envoi impossible. Réessayez dans un instant.'),
+    onSuccess: (result) => {
+      if (isOfflineQueued(result)) {
+        setDone({
+          reference: result.localReference, token: null, offlineQueued: true, offlineId: result.offlineId,
+          message: result.message, testFee: Number(data?.school?.testFee ?? 0), testFeeStatus: 'a_payer',
+          documents: docs.map((doc) => ({ label: doc.label })),
+        });
+      } else setDone(result);
+      setError(null);
+      setUploadError(null);
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : 'Envoi impossible. Réessayez dans un instant.'),
   });
+
+  useEffect(() => {
+    const onSynced = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; path?: string; payload?: Created }>).detail;
+      if (detail?.id !== done?.offlineId || !detail.payload?.reference) return;
+      setDone(detail.payload);
+    };
+    window.addEventListener('sna:offline-synced', onSynced);
+    return () => window.removeEventListener('sna:offline-synced', onSynced);
+  }, [done?.offlineId]);
 
   const school = isError ? undefined : data?.school;
 
@@ -516,6 +585,10 @@ export function SchoolProfile() {
 
   const submitForm = (event: React.FormEvent) => {
     event.preventDefault();
+    if (!form.guardianEmail.trim()) {
+      setError('Indiquez l’adresse e-mail du parent : elle est nécessaire pour recevoir la décision et accéder à l’espace famille.');
+      return;
+    }
     if (!consent) {
       setError('Merci d’accepter la transmission de la demande à l’établissement.');
       return;
@@ -525,7 +598,7 @@ export function SchoolProfile() {
 
   if (isLoading) {
     return (
-      <Shell>
+      <Shell offlineScope={publicAdmissionScope(id)}>
         <div className="pub-body"><div className="pub-card skeleton" style={{ height: 180 }} /></div>
       </Shell>
     );
@@ -533,7 +606,7 @@ export function SchoolProfile() {
 
   if (!school) {
     return (
-      <Shell>
+      <Shell offlineScope={publicAdmissionScope(id)}>
         <div className="pub-body">
           <div className="pub-empty">
             <Building2 size={22} />
@@ -550,7 +623,7 @@ export function SchoolProfile() {
   const fee = Number(school.testFee ?? 0);
 
   return (
-    <Shell>
+    <Shell offlineScope={publicAdmissionScope(id)}>
       <div className="pub-body">
         <button type="button" className="link-btn" onClick={() => navigate('/ecoles')} style={{ marginBottom: 14 }}>
           <ArrowLeft size={14} /> Tous les établissements
@@ -589,12 +662,16 @@ export function SchoolProfile() {
         {done ? (
           <div className="pub-done">
             <CheckCircle2 size={26} />
-            <h2>{done.duplicate ? 'Demande déjà transmise' : 'Demande transmise !'}</h2>
-            <p>{__snaT("Référence")} <strong>{done.reference}</strong> — {done.message}</p>
+            <h2>{done.offlineQueued
+              ? 'Demande enregistrée sur cet appareil'
+              : done.duplicate ? 'Demande déjà transmise' : 'Demande transmise !'}</h2>
+            <p>{done.offlineQueued ? 'Référence locale' : __snaT('Référence')} <strong>{done.reference}</strong> — {done.message}</p>
             <p className="small muted">
-              {done.duplicate
-                ? 'Aucune nouvelle demande n’a été créée : le dossier est déjà en cours d’examen.'
-                : `L’établissement examine le dossier. La réponse vous sera envoyée${form.guardianEmail ? ` à ${form.guardianEmail}` : ' par téléphone'}.`}
+              {done.offlineQueued
+                ? 'Attention : l’établissement n’a pas encore reçu ce dossier. Gardez cet appareil et ne videz pas les données du navigateur; le formulaire, la photo et les pièces jointes seront envoyés automatiquement au retour du réseau.'
+                : done.duplicate
+                  ? 'Aucune nouvelle demande n’a été créée : le dossier est déjà en cours d’examen.'
+                  : `L’établissement examine le dossier. La réponse et, si l’inscription est finalisée, vos accès parent seront envoyés à ${form.guardianEmail}.`}
             </p>
             {(done.documents?.length ?? 0) > 0 && (
               <p className="small muted">
@@ -647,7 +724,7 @@ export function SchoolProfile() {
             <form className="pub-form" onSubmit={submitForm}>
               <h2>Demande d’inscription</h2>
               <p className="small muted" style={{ marginTop: -6, marginBottom: 6 }}>
-                L’établissement reçoit la demande, la photo et les pièces jointes immédiatement.
+                L’établissement reçoit la demande, la photo et les pièces jointes dès que la connexion le permet.
               </p>
 
               <div className="pub-photo-row">
@@ -729,9 +806,11 @@ export function SchoolProfile() {
                     placeholder="+242 06 000 00 00"
                   />
                 </Field>
-                <Field label="E-mail" hint="La décision de l’établissement arrive ici.">
+                <Field label="E-mail du parent / tuteur" required hint="Obligatoire : la décision et les accès parent provisoires seront envoyés ici si l’inscription est finalisée.">
                   <Input
                     type="email"
+                    required
+                    maxLength={160}
                     value={form.guardianEmail}
                     onChange={(event) => setForm({ ...form, guardianEmail: event.target.value })}
                     placeholder="vous@exemple.com"
@@ -865,6 +944,9 @@ export function AdmissionTracking() {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { token = '' } = useParams();
+  const dossierOfflineScope = publicDossierScope(token);
+  const paymentReturnHandled = useRef(false);
+  const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploaded, setUploaded] = useState<string | null>(null);
 
@@ -879,13 +961,57 @@ export function AdmissionTracking() {
     mutationFn: (documents: { kind: string; label: string; fileName: string; data: string }[]) => (
       post(`/public/admissions/${token}/documents`, { documents })
     ),
-    onSuccess: () => { setUploaded('Document(s) ajouté(s) au dossier.'); setUploadError(null); void refetch(); },
+    onSuccess: (result) => {
+      setUploaded(isOfflineQueued(result)
+        ? `${result.localReference} — document(s) conservé(s) sur cet appareil; l’établissement ne les a pas encore reçus.`
+        : 'Document(s) ajouté(s) au dossier.');
+      setUploadError(null);
+      void refetch();
+    },
     onError: (err) => { setUploaded(null); setUploadError(err instanceof ApiError ? err.message : 'Envoi impossible.'); },
   });
 
   useEffect(() => {
     document.title = 'Suivi de mon dossier · School Net Academy';
   }, []);
+
+  useEffect(() => {
+    const onSynced = (event: Event) => {
+      const detail = (event as CustomEvent<{ scopeKey?: string; path?: string }>).detail;
+      if (detail?.scopeKey !== dossierOfflineScope || detail.path !== `/public/admissions/${token}/documents`) return;
+      setUploaded('Document(s) transmis à l’établissement.');
+      setUploadError(null);
+      void refetch();
+    };
+    window.addEventListener('sna:offline-synced', onSynced);
+    return () => window.removeEventListener('sna:offline-synced', onSynced);
+  }, [dossierOfflineScope, refetch, token]);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const result = url.searchParams.get('paiement');
+    if (!token || !result || paymentReturnHandled.current) return;
+    paymentReturnHandled.current = true;
+    url.searchParams.delete('paiement');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    if (result === 'annule') {
+      setPaymentNotice('Paiement annulé. Aucun règlement n’est confirmé; vous pouvez reprendre le paiement depuis ce dossier.');
+      return;
+    }
+    if (result !== 'succes') return;
+    void post<{ check: string }>(`/public/admissions/${encodeURIComponent(token)}/confirm`, {})
+      .then(({ check }) => {
+        setPaymentNotice(check === 'paye'
+          ? 'Paiement confirmé par Monerails.'
+          : check === 'incoherent'
+            ? 'Le montant ou la devise confirmés par Monerails ne correspondent pas au devis. Contactez l’établissement avant de payer à nouveau.'
+            : check === 'echec'
+              ? 'Monerails a indiqué un échec. Vous pouvez relancer une nouvelle tentative.'
+              : 'Monerails n’a pas encore confirmé le paiement. Le dossier reste en attente; vérifiez à nouveau avant de payer par un autre moyen.');
+        void refetch();
+      })
+      .catch(() => setPaymentNotice('Vérification Monerails indisponible pour le moment. Votre dossier reste en attente; réessayez lorsque la connexion revient.'));
+  }, [paymentReturnHandled, refetch, token]);
 
   async function onPick(fileList: FileList | null) {
     if (!fileList?.length) return;
@@ -905,12 +1031,12 @@ export function AdmissionTracking() {
   const dossier = data?.dossier;
 
   if (isLoading) {
-    return <Shell><div className="pub-body"><div className="pub-card skeleton" style={{ height: 200 }} /></div></Shell>;
+    return <Shell offlineScope={dossierOfflineScope}><div className="pub-body"><div className="pub-card skeleton" style={{ height: 200 }} /></div></Shell>;
   }
 
   if (!dossier) {
     return (
-      <Shell>
+      <Shell offlineScope={dossierOfflineScope}>
         <div className="pub-body">
           <div className="pub-empty">
             <ClipboardList size={22} />
@@ -931,7 +1057,7 @@ export function AdmissionTracking() {
           : 'En attente de traitement';
 
   return (
-    <Shell>
+    <Shell offlineScope={dossierOfflineScope}>
       <div className="pub-body">
         <div className="pub-dossier">
           <div className="pub-dossier-head">

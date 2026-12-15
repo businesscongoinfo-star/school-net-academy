@@ -8,7 +8,8 @@
  * Les envois sont « best-effort » : une panne du fournisseur d'e-mail ne doit
  * jamais empêcher la famille d'écrire à l'école.
  */
-import { all, get } from './db.js';
+import { all, db, get } from './db.js';
+import { studentIdentity } from './studentPortal.js';
 import { notify, sendSms } from './platform.js';
 import { emailTo, notifyStaff, phoneForUser, staffOf } from './notify.js';
 import { channelEnabled } from './settings.js';
@@ -37,11 +38,19 @@ export function threadVisibleTo(thread, user) {
   if (!thread) return false;
   if (user.role === 'parent') {
     const schoolId = user.schoolId ?? user.tenantId ?? null;
-    if (!schoolId || thread.tenant_id !== schoolId) return false;
+    if (!schoolId || thread.tenant_id !== schoolId || thread.created_by_role === 'student') return false;
     if (!thread.student_id) return thread.created_by === user.id;
     return Boolean(get('SELECT id FROM students WHERE id = ? AND school_id = ? AND guardian_user_id = ?', thread.student_id, schoolId, user.id));
   }
-  return (thread.tenant_id ?? null) === (user.schoolId ?? user.tenantId ?? null);
+  if (user.role === 'student') {
+    const student = studentIdentity(db, user.id);
+    // Seuls les fils créés par cet étudiant sont visibles dans son portail.
+    // Un fil familial rattaché à sa fiche ne devient pas un message privé étudiant.
+    return Boolean(student && thread.tenant_id === student.school_id && thread.student_id === student.id
+      && thread.created_by_role === 'student' && thread.created_by === user.id);
+  }
+  if (!['admin', 'teacher', 'staff'].includes(user.role)) return false;
+  return Boolean(user.schoolId ?? user.tenantId) && (thread.tenant_id ?? null) === (user.schoolId ?? user.tenantId ?? null);
 }
 
 /** Parents destinataires d'un fil (comptes rattachés à l'élève). */
@@ -58,15 +67,15 @@ function parentUsersOf(studentId) {
  */
 export async function notifyThreadMessage({ thread, message, from, schoolId }) {
   const tenantId = thread.tenant_id ?? schoolId ?? null;
-  const title = from === 'parent'
-    ? `Message d’un parent · ${thread.subject}`
-    : `Réponse de l’école · ${thread.subject}`;
+  const title = from === 'student'
+    ? `Message d’un étudiant · ${thread.subject}`
+    : from === 'parent' ? `Message d’un parent · ${thread.subject}` : `Réponse de l’école · ${thread.subject}`;
   const body = `${message.author_name ?? 'École'} : ${snippet(message.body, 220)}`;
   const sms = from === 'parent'
     ? null
     : `School Net : l'école a répondu à votre message « ${snippet(thread.subject, 40)} ». Consultez votre espace.`;
 
-  if (from === 'parent') {
+  if (from === 'parent' || from === 'student') {
     // L'école (direction, enseignants et personnel) doit voir le message tout de suite.
     await notifyStaff({
       schoolId: tenantId, title, body, kind: 'message', link: '/app/messages',
@@ -77,6 +86,23 @@ export async function notifyThreadMessage({ thread, message, from, schoolId }) {
   }
 
   const emailAllowed = channelEnabled('message', 'email');
+  if (from === 'studentDesk') {
+    const account = thread.student_id ? get(`SELECT u.id,u.name,u.email FROM student_accounts a
+      JOIN users u ON u.id=a.user_id AND u.role='student' AND u.status='actif'
+      WHERE a.student_id=? AND a.school_id=?`, thread.student_id, tenantId) : null;
+    const identity = account ? studentIdentity(db, account.id) : null;
+    const student = identity?.id === thread.student_id ? account : null;
+    if (student) {
+      try { notify({ userId: student.id, tenantId, kind: 'message', title, body, link: '/espace-etudiant?section=messages' }); }
+      catch { /* la messagerie reste disponible même si les notifications échouent */ }
+      if (emailAllowed) await emailTo({
+        to: student.email, name: student.name, title, body, kind: 'message',
+        ctaPath: '/espace-etudiant?section=messages', ctaLabel: 'Lire la réponse',
+        footnote: 'Vous recevez ce message dans le cadre de vos échanges avec votre établissement.',
+      }).catch(() => null);
+    }
+    return student ? 1 : 0;
+  }
   const smsAllowed = channelEnabled('message', 'sms');
   const parents = parentUsersOf(thread.student_id);
   const notifiedIds = new Set();
@@ -126,6 +152,12 @@ export async function notifyThreadMessage({ thread, message, from, schoolId }) {
 /** Nombre de fils non lus pour l'utilisateur courant (badge du menu). */
 export function unreadThreads(user) {
   if (!user) return 0;
+  if (user.role === 'student') {
+    const student = studentIdentity(db, user.id);
+    if (!student) return 0;
+    return get("SELECT COUNT(*) AS c FROM message_threads WHERE tenant_id=? AND student_id=? AND created_by_role='student' AND created_by=? AND status='ouvert' AND parent_unread>0",
+      student.school_id, student.id, user.id)?.c ?? 0;
+  }
   if (user.role === 'parent') {
     const schoolId = user.schoolId ?? user.tenantId ?? null;
     if (!schoolId) return 0;

@@ -101,8 +101,8 @@ export function SettingsTab({
               <input id="sOnline" type="checkbox" checked={form.onlineCollection}
                 onChange={(event) => setForm({ ...form, onlineCollection: event.target.checked })} />
               <span>
-                <strong>Encaisser les paiements en ligne</strong> — les familles règlent les frais d’inscription
-                (Mobile Money ou carte) directement sur votre compte.
+                <strong>Encaisser les paiements en ligne via Monerails</strong> — les familles règlent les frais
+                d’inscription par Mobile Money ou carte sur la page sécurisée du prestataire.
               </span>
             </label>
 
@@ -159,31 +159,27 @@ export function SettingsTab({
             Enregistrer les frais
           </Button>
 
-          <SectionHead title="Connecteurs Mobile Money" action={<Smartphone size={16} />} />
+          <SectionHead title="Paiement en ligne" action={<Smartphone size={16} />} />
           <div className="stack-12">
             {providers.map((provider) => (
               <div key={provider.code} className="row gap-12" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
                 <div>
                   <div className="cell-main">{provider.label}</div>
                   <div className="muted-xs">
-                    {provider.configured ? 'Clés opérateur configurées côté serveur' : 'Aucune clé : mode simulation'}
+                    {provider.configured
+                      ? 'Clé Monerails configurée dans Plateforme → Intégrations → Paiements'
+                      : 'Configurez Monerails dans Plateforme → Intégrations → Paiements'}
                   </div>
                 </div>
-                <Badge tone={provider.configured ? 'success' : 'warning'}>{provider.mode === 'reel' ? 'Réel' : 'Simulation'}</Badge>
+                <Badge tone={provider.configured ? 'success' : 'warning'}>
+                  {provider.mode === 'reel' ? 'Réel' : 'Non configuré'}
+                </Badge>
               </div>
             ))}
           </div>
-
-          <SectionHead title="Configuration côté serveur" />
-          <ul className="muted-xs" style={{ paddingLeft: 18, lineHeight: 1.8 }}>
-            <li><code>MOMO_MTN_BASE_URL</code>, <code>MOMO_MTN_API_USER</code>, <code>MOMO_MTN_API_KEY</code>, <code>MOMO_MTN_SUBSCRIPTION_KEY</code></li>
-            <li><code>MOMO_AIRTEL_BASE_URL</code>, <code>MOMO_AIRTEL_CLIENT_ID</code>, <code>MOMO_AIRTEL_CLIENT_SECRET</code></li>
-            <li><code>MOMO_ORANGE_BASE_URL</code>, <code>MOMO_ORANGE_CLIENT_ID</code>, <code>MOMO_ORANGE_CLIENT_SECRET</code></li>
-            <li><code>MOMO_WEBHOOK_SECRET</code> — signature HMAC-SHA256 des webhooks</li>
-          </ul>
-          <p className="muted-xs mt-8" style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
-            <KeyRound size={14} /> Aucun secret n’est stocké en base ni affiché : le serveur lit uniquement
-            l’environnement. Sans clé, les demandes restent en simulation et ne déplacent pas d’argent.
+          <p className="muted-xs" style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+            <KeyRound size={14} /> Monerails est l’unique prestataire de paiement en ligne. Les encaissements
+            manuels de l’école — espèces, Mobile Money déclaré, virement ou chèque — restent disponibles.
           </p>
 
           <SectionHead title="Sécurité" />

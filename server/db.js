@@ -1,8 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { demoSeedAllowed } from './flags.js';
+import { demoSeedAllowed, studentPortalEnabled } from './flags.js';
 import { CANTEEN_SCHEMA } from './canteen.js';
+import { prepareStudentRole } from './studentRoleMigration.js';
+import { createStudentInvitationTables } from './studentInvitation.js';
+import { createStudentPortalTables } from './studentPortal.js';
 
 const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 const DB_FILE = process.env.DB_FILE || path.join(DATA_DIR, 'school-net.db');
@@ -23,7 +26,7 @@ export const isDirty = () => dirty;
 export const clearDirty = () => { dirty = false; };
 export function onWrite(fn) { writeHook = fn; }
 
-function markDirty() {
+export function markDirty() {
   dirty = true;
   try { writeHook?.(); } catch { /* la persistance ne doit jamais casser une écriture */ }
 }
@@ -845,6 +848,12 @@ CREATE TABLE IF NOT EXISTS withdrawals (
   currency TEXT NOT NULL DEFAULT 'XAF',
   method TEXT NOT NULL DEFAULT 'mobile_money',
   destination TEXT,
+  provider TEXT,
+  external_ref TEXT,
+  operator TEXT,
+  country TEXT,
+  recipient_name TEXT,
+  failure_code TEXT,
   status TEXT NOT NULL DEFAULT 'demandee',
   note TEXT,
   requested_by TEXT,
@@ -1037,6 +1046,23 @@ CREATE TABLE IF NOT EXISTS access_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_access_requests_status ON access_requests(status, created_at);
 `;
+
+/** Clés d'idempotence serveur pour les saisies rejouées depuis l'outbox PWA. */
+const CLIENT_MUTATIONS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS client_mutations (
+  school_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  mutation_id TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  entity_id TEXT,
+  response_json TEXT,
+  status TEXT NOT NULL DEFAULT 'complete',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (school_id, actor_id, mutation_id)
+);
+CREATE INDEX IF NOT EXISTS idx_client_mutations_created ON client_mutations(created_at);
+`;
 /**
  * Les bases créées avant l'arrivée du personnel ont une contrainte CHECK qui
  * n'autorise que `admin`, `teacher` et `parent`. SQLite ne sait pas modifier une
@@ -1148,6 +1174,8 @@ export function migrate() {
   ensureColumn('students', 'student_type', "TEXT NOT NULL DEFAULT 'eleve'");
   ensureColumn('students', 'program_id', 'TEXT');
   ensureColumn('students', 'academic_level', 'TEXT');
+  // Adresse e-mail propre à l'étudiant universitaire, distincte du tuteur.
+  ensureColumn('students', 'student_email', 'TEXT');
   // Carte d'identité scolaire (QR + code-barres + badge NFC)
   ensureColumn('students', 'card_code', 'TEXT');
   ensureColumn('students', 'nfc_tag', 'TEXT');
@@ -1231,6 +1259,14 @@ export function migrate() {
   db.exec(MESSAGING_SCHEMA);
   // ── Dossiers d'inscription en ligne : pièces jointes, frais, convocation ──
   db.exec(ADMISSION_SCHEMA);
+  db.exec(CLIENT_MUTATIONS_SCHEMA);
+  ensureColumn('withdrawals', 'provider', 'TEXT');
+  ensureColumn('withdrawals', 'external_ref', 'TEXT');
+  ensureColumn('withdrawals', 'operator', 'TEXT');
+  ensureColumn('withdrawals', 'country', 'TEXT');
+  ensureColumn('withdrawals', 'recipient_name', 'TEXT');
+  ensureColumn('withdrawals', 'failure_code', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_withdrawals_external ON withdrawals(provider, external_ref);');
   ensureColumn('admissions', 'photo_url', 'TEXT');
   ensureColumn('admissions', 'photo_thumb', 'TEXT');
   ensureColumn('admissions', 'public_token', 'TEXT');
@@ -1311,6 +1347,13 @@ export function migrate() {
   } catch { /* table absente sur une base très ancienne */ }
   // Dernière étape : catalogue de matières par défaut (idempotent).
   try { seedSubjectCatalog(); } catch { /* base très ancienne sans tenants */ }
+  // Rôle et tables étudiant activés uniquement après vérification de durabilité
+  // et opt-in explicite (en production : Render + instantané Supabase).
+  if (studentPortalEnabled()) {
+    prepareStudentRole(db);
+    createStudentInvitationTables(db);
+    createStudentPortalTables(db);
+  }
 }
 
 /**

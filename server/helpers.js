@@ -69,8 +69,11 @@ export function requireSchool(user) {
 }
 
 export function parentScope(user, alias = 's') {
-  if (user.role === 'parent') return { sql: `${alias}.guardian_user_id = ?`, params: [user.id] };
-  return { sql: '1 = 1', params: [] };
+  if (user?.role === 'parent' && user.id) return { sql: `${alias}.guardian_user_id = ?`, params: [user.id] };
+  // Un nouveau rôle ne doit jamais hériter implicitement de la visibilité
+  // direction. Son périmètre doit être conçu et validé explicitement.
+  if (['admin', 'teacher', 'staff'].includes(user?.role)) return { sql: '1 = 1', params: [] };
+  return { sql: '1 = 0', params: [] };
 }
 
 export function ensureStudentAccess(user, studentId) {
@@ -104,7 +107,7 @@ export function recentActivity(limit = 8, user = null) {
     parts.push(`SELECT 'payment' AS kind, p.id, p.created_at, p.created_at AS occurred_at,
             s.first_name || ' ' || s.last_name AS subject,
             'Paiement de ' || printf('%,d', p.amount) || ' FCFA — ' || p.type AS detail,
-            p.status AS status
+            p.status AS status, p.amount AS amount, p.type AS detail_type, NULL AS detail_level
        FROM payments p JOIN students s ON s.id = p.student_id
       WHERE s.guardian_user_id = ? AND ${sc.sql}`);
     params.push(user.id, ...sc.params);
@@ -113,21 +116,23 @@ export function recentActivity(limit = 8, user = null) {
     parts.push(`SELECT 'payment' AS kind, p.id, p.created_at, p.created_at AS occurred_at,
             s.first_name || ' ' || s.last_name AS subject,
             'Paiement de ' || printf('%,d', p.amount) || ' FCFA — ' || p.type AS detail,
-            p.status AS status
+            p.status AS status, p.amount AS amount, p.type AS detail_type, NULL AS detail_level
        FROM payments p JOIN students s ON s.id = p.student_id
       WHERE ${pay.sql}`);
     params.push(...pay.params);
 
     const adm = schoolScope(user, 'a');
     parts.push(`SELECT 'admission', a.id, a.created_at, a.submitted_at,
-            a.student_name, 'Demande d''inscription en ' || a.level, a.status
+            a.student_name, 'Demande d''inscription en ' || a.level, a.status,
+            NULL AS amount, NULL AS detail_type, a.level AS detail_level
        FROM admissions a
       WHERE ${adm.sql}`);
     params.push(...adm.params);
 
     const stu = schoolScope(user, 's');
     parts.push(`SELECT 'student', s.id, s.created_at, s.enrolled_at,
-            s.first_name || ' ' || s.last_name, 'Nouvelle inscription élève', s.status
+            s.first_name || ' ' || s.last_name, 'Nouvelle inscription élève', s.status,
+            NULL AS amount, NULL AS detail_type, NULL AS detail_level
        FROM students s
       WHERE ${stu.sql}`);
     params.push(...stu.params);
@@ -135,7 +140,8 @@ export function recentActivity(limit = 8, user = null) {
 
   const crs = schoolScope(user, 'c');
   parts.push(`SELECT 'course', c.id, c.created_at, c.updated_at,
-            c.title, 'Cours ' || CASE c.status WHEN 'publie' THEN 'publié' ELSE c.status END, c.status
+            c.title, 'Cours ' || CASE c.status WHEN 'publie' THEN 'publié' ELSE c.status END, c.status,
+            NULL AS amount, NULL AS detail_type, NULL AS detail_level
        FROM courses c
       WHERE ${crs.sql}`);
   params.push(...crs.params);

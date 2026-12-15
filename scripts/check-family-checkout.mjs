@@ -6,14 +6,116 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHmac } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
+import { familyPaymentQuote, feeOperatorsFor, maxPayoutAmountFromBalance } from '../server/monerailsFees.js';
 
-let calls = [];
+const mtnQuote = familyPaymentQuote({ principalMinor: 4000, country: 'CG', currency: 'XAF', operator: 'MTN' });
+assert.equal(mtnQuote.totalMinor, 4315);
+assert.equal(familyPaymentQuote({ principalMinor: 4000, country: 'CG', currency: 'XAF', operator: 'AIRTEL' }).totalMinor, 4360);
+assert.equal(feeOperatorsFor('CM', 'XAF').length, 0, 'aucun taux inventé pour le Cameroun');
+assert.equal(maxPayoutAmountFromBalance({ balanceMinor: 4120, country: 'CG', currency: 'XAF', operator: 'MTN' }), 4000);
+assert.equal(feeOperatorsFor('TD', 'XAF').find((item) => item.code === 'MOOV').collectionBps, 500);
+console.log('✓ Barèmes publics : variables par pays/opérateur, arrondis prudents, pays sans tarif bloqué.');
+
+const collectionCalls = [];
+const mailCalls = [];
+const checkoutSessions = new Map();
+const payoutCalls = [];
+const payouts = new Map();
+let webhookEventNumber = 0;
+let sessionStatus = 'open';
+let payoutStatus = 'processing';
+let loseNextCheckoutResponse = false;
+let invalidNextCheckoutUrl = false;
+let failingMailRecipient = null;
+let createdCheckoutSessions = 0;
 const mock = createServer(async (req, res) => {
+  res.setHeader('content-type', 'application/json');
+  if (req.method === 'GET' && req.url.startsWith('/checkout/sessions/')) {
+    const id = decodeURIComponent(req.url.slice('/checkout/sessions/'.length));
+    if (id === 'mock-session') {
+      res.writeHead(200);
+      res.end(JSON.stringify({ id, status: sessionStatus, amount: 4315, currency: 'XAF',
+        payment: sessionStatus === 'complete' ? { collection: 'collection-1', amount: 4315, fee: 195 } : null }));
+      return;
+    }
+    const session = checkoutSessions.get(id);
+    if (!session) { res.writeHead(404); res.end(JSON.stringify({ error: { code: 'resource_missing' } })); return; }
+    res.writeHead(200);
+    res.end(JSON.stringify({ id: session.id, status: session.status, amount: session.amount,
+      currency: session.currency, payment: session.status === 'complete'
+        ? { collection: `collection-${id}`, amount: session.amount, fee: 195 } : null }));
+    return;
+  }
+  if (req.method === 'GET' && req.url.startsWith('/payouts/')) {
+    const payout = payouts.get(decodeURIComponent(req.url.slice('/payouts/'.length)));
+    res.writeHead(payout ? 200 : 404);
+    res.end(JSON.stringify(payout ?? { error: { code: 'resource_missing', message: 'Not found' } }));
+    return;
+  }
+  if (req.method === 'GET' && req.url.startsWith('/payouts?')) {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const found = [...payouts.values()].filter((item) => item.client_reference === url.searchParams.get('client_reference'));
+    res.writeHead(200);
+    res.end(JSON.stringify({ object: 'list', data: found, has_more: false }));
+    return;
+  }
   let raw = ''; for await (const chunk of req) raw += chunk;
-  calls.push(JSON.parse(raw));
-  res.writeHead(200, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ id: 'mock-session', url: 'https://example.com/checkout' }));
+  const body = JSON.parse(raw || '{}');
+  if (req.method === 'POST' && req.url === '/mail') {
+    mailCalls.push(body);
+    if (body.to === failingMailRecipient) {
+      res.writeHead(503);
+      res.end(JSON.stringify({ ok: false, error: 'Relais temporairement indisponible.' }));
+      return;
+    }
+    res.writeHead(200);
+    res.end(JSON.stringify({ ok: true, id: `mail-${mailCalls.length}` }));
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/payouts') {
+    payoutCalls.push({ body, idempotencyKey: req.headers['idempotency-key'] });
+    const payout = { id: `payout-${payoutCalls.length}`, object: 'payout', status: payoutStatus,
+      amount: body.amount, fee: 120, currency: body.currency, recipient: body.recipient,
+      client_reference: body.client_reference, failure_code: null, failure_message: null };
+    payouts.set(payout.id, payout);
+    if (payoutCalls.length === 1) {
+      // Simule la réponse perdue après acceptation: la référence idempotente
+      // permet de retrouver le payout sans en créer un second.
+      res.destroy();
+      return;
+    }
+    res.writeHead(201);
+    res.end(JSON.stringify(payout));
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/checkout/sessions') {
+    const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
+    collectionCalls.push({ body, idempotencyKey });
+    let session = [...checkoutSessions.values()].find((item) => item.idempotencyKey === idempotencyKey);
+    if (!session) {
+      createdCheckoutSessions += 1;
+      const id = createdCheckoutSessions === 1 ? 'mock-session' : `mock-session-${createdCheckoutSessions}`;
+      session = { id, status: 'open', amount: body.amount, currency: body.currency,
+        client_reference: body.client_reference, url: `https://example.com/checkout/${id}`, idempotencyKey };
+      checkoutSessions.set(id, session);
+    }
+    if (loseNextCheckoutResponse) {
+      loseNextCheckoutResponse = false;
+      res.destroy();
+      return;
+    }
+    const checkoutUrl = invalidNextCheckoutUrl ? 'http://example.com/insecure-checkout' : session.url;
+    invalidNextCheckoutUrl = false;
+    res.writeHead(201);
+    // Accepte aussi le nom snake_case couramment renvoyé pour une URL hébergée.
+    res.end(JSON.stringify({ id: session.id, checkout_url: checkoutUrl, status: session.status,
+      amount: session.amount, currency: session.currency }));
+    return;
+  }
+  res.writeHead(404);
+  res.end(JSON.stringify({ error: { code: 'not_found' } }));
 });
 await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
 const reservation = createServer();
@@ -24,8 +126,12 @@ const dir = await mkdtemp(join(tmpdir(), 'sna-family-checkout-'));
 const secret = 'whsec_integration_test_only';
 const child = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port),
   DB_FILE: join(dir, 'test.db'), SEED_DEMO: '1', NODE_ENV: 'development',
-  MONERAILS_API_KEY: 'mr_test_mock', MONERAILS_WEBHOOK_SECRET: secret,
-  MONERAILS_BASE_URL: `http://127.0.0.1:${mock.address().port}`, SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  MONERAILS_API_KEY: 'mr_test_mock', MONERAILS_WEBHOOK_SECRET: '',
+  MONERAILS_BASE_URL: `http://127.0.0.1:${mock.address().port}`,
+  MAIL_RELAY_URL: `http://127.0.0.1:${mock.address().port}/mail`, MAIL_RELAY_SECRET: 'mail-test-secret',
+  APP_URL: 'https://school-net-academy.test',
+  SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '',
+  SUPERADMIN_EMAIL: 'superadmin@schoolnet.academy', SUPERADMIN_PASSWORD: 'demo1234' }, stdio: ['ignore', 'pipe', 'pipe'] });
 try {
   await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('Démarrage serveur trop long')), 30000);
@@ -38,8 +144,8 @@ try {
     const text = await response.text(); let json; try { json = JSON.parse(text); } catch { json = {}; }
     return { status: response.status, json, cookie: response.headers.getSetCookie().map((c) => c.split(';')[0]).join('; '), text };
   }
-  async function login(email) {
-    const result = await request('/api/auth/login', { method: 'POST', body: { email, password: 'demo1234' } });
+  async function login(email, password = 'demo1234') {
+    const result = await request('/api/auth/login', { method: 'POST', body: { email, password } });
     assert.equal(result.status, 200, result.text); return result.cookie;
   }
   async function api(cookie, method, path, body, status = 200) {
@@ -54,12 +160,40 @@ try {
   assert.equal(unsupported.status, 201, unsupported.text);
   assert.equal(unsupported.json.checkoutUrl, null);
   assert.match(unsupported.json.checkoutError, /devise/i);
-  assert.equal(calls.length, 0, 'aucune requête prestataire attendue pour une devise non prise en charge');
+  assert.equal(collectionCalls.length, 0, 'aucune requête prestataire attendue pour une devise non prise en charge');
   console.log('✓ Abonnement : aucune substitution silencieuse de devise.');
   const admin = await login('direction@schoolnet.academy');
   const parent = await login('parent.ondongo@schoolnet.academy');
+  const superAdmin = await login('superadmin@schoolnet.academy');
   const children = await api(parent, 'GET', '/api/students');
   const students = await api(admin, 'GET', '/api/students');
+  assert(students.items.length >= 2, 'au moins deux élèves de démonstration requis');
+  const markKey = 'attendance-mark-offline-check-001';
+  const markDate = '2099-01-11';
+  const markBody = { studentId: students.items[0].id, date: markDate, session: 'Journée',
+    status: 'present', note: 'saisie locale', clientMutationId: markKey };
+  const marked = await api(admin, 'POST', '/api/attendance/mark', markBody);
+  const markReplay = await api(admin, 'POST', '/api/attendance/mark', { ...markBody, status: 'absent', note: 'rejeu modifié' });
+  assert.deepEqual(markReplay, marked, 'une reprise restitue la réponse initiale sans réappliquer le pointage');
+  const markRows = await api(admin, 'GET', `/api/attendance?${new URLSearchParams({ date: markDate, session: 'Journée' })}`);
+  assert.equal(markRows.items.filter((item) => item.studentId === markBody.studentId).length, 1);
+  assert.equal(markRows.items[0].status, 'present');
+  const wrongOperation = await request('/api/attendance/bulk', { method: 'POST', cookie: admin,
+    body: { date: markDate, session: 'Journée', status: 'present', studentIds: [students.items[0].id], clientMutationId: markKey } });
+  assert.equal(wrongOperation.status, 409, 'une clé ne peut pas servir à deux opérations');
+
+  const bulkKey = 'attendance-bulk-offline-check-001';
+  const bulkDate = '2099-01-12';
+  const bulkBody = { date: bulkDate, session: 'Journée', status: 'present',
+    studentIds: [students.items[0].id, students.items[1].id], clientMutationId: bulkKey };
+  const bulkResult = await api(admin, 'POST', '/api/attendance/bulk', bulkBody);
+  const bulkReplay = await api(admin, 'POST', '/api/attendance/bulk', { ...bulkBody, status: 'absent', studentIds: [...bulkBody.studentIds].reverse() });
+  assert.deepEqual(bulkReplay, bulkResult, 'le pointage collectif rejoué renvoie la réponse mémorisée');
+  const bulkRows = await api(admin, 'GET', `/api/attendance?${new URLSearchParams({ date: bulkDate, session: 'Journée' })}`);
+  assert.equal(bulkRows.items.length, 2);
+  assert(bulkRows.items.every((item) => item.status === 'present'));
+  console.log('✓ Pointages simples et collectifs : clé stable, réponse mémorisée et absence de doublons.');
+
   const other = students.items.find((s) => !children.items.some((c) => c.id === s.id));
   assert(other);
   const plan = await api(admin, 'POST', '/api/finance/fee-plans', { name: 'Test frais', year: '2026-2027', installments: 1,
@@ -69,30 +203,439 @@ try {
   const foreign = await create(other.id);
   await api(admin, 'PUT', '/api/finance/settings', { onlineCollection: true });
   const url = `/api/finance/invoices/${invoice.id}/checkout`;
-  await api(parent, 'POST', `/api/finance/invoices/${foreign.id}/checkout`, { msisdn: '+242060000000', amountMinor: 1000 }, 404);
-  await api(parent, 'POST', url, { msisdn: '+242060000000', amountMinor: 10001 }, 400);
-  const [first, duplicate] = await Promise.all([request(url, { method: 'POST', cookie: parent, body: { msisdn: '+242060000000', amountMinor: 4000 } }), request(url, { method: 'POST', cookie: parent, body: { msisdn: '+242060000000', amountMinor: 4000 } })]);
+  const operatorOptions = await api(parent, 'GET', '/api/finance/payment-operators');
+  assert.deepEqual(operatorOptions.operators.map((item) => item.code), ['MTN', 'AIRTEL']);
+  const quote = await api(parent, 'GET', `/api/finance/family/payment-quote?${new URLSearchParams({ invoiceId: invoice.id, amountMinor: '4000', operator: 'MTN' })}`);
+  assert.equal(quote.quote.totalMinor, 4315);
+  await api(parent, 'POST', `/api/finance/invoices/${foreign.id}/checkout`, { amountMinor: 1000, operator: 'MTN' }, 404);
+  await api(parent, 'POST', url, { amountMinor: 10001, operator: 'MTN' }, 400);
+  const missingWebhook = await request(url, { method: 'POST', cookie: parent, body: { amountMinor: 4000, operator: 'MTN' } });
+  assert.equal(missingWebhook.status, 400);
+  assert.match(missingWebhook.json.error, /webhook/i);
+  assert.equal(collectionCalls.length, 0, 'aucune session créée avant configuration du webhook signé');
+  await api(superAdmin, 'PUT', '/api/platform/integration/payments', { apiKey: 'mr_test_mock', webhookSecret: secret });
+  const [first, duplicate] = await Promise.all([request(url, { method: 'POST', cookie: parent, body: { amountMinor: 4000, operator: 'MTN' } }), request(url, { method: 'POST', cookie: parent, body: { amountMinor: 4000, operator: 'MTN' } })]);
   assert.deepEqual([first.status, duplicate.status].sort(), [201, 409]);
   const result = first.status === 201 ? first.json : duplicate.json;
-  assert.equal(calls.length, 1); assert.equal(calls[0].amount, 4000); assert.equal(calls[0].countries[0], 'CG');
+  assert.equal(collectionCalls.length, 1);
+  assert.equal(collectionCalls[0].body.amount, 4315);
+  assert.equal(collectionCalls[0].body.countries[0], 'CG');
+  assert.deepEqual(collectionCalls[0].body.operators, ['MTN']);
+  assert.equal(result.intent.quote.principalMinor, 4000);
+  assert.equal(result.intent.quote.collectionFeeMinor, 195);
+  assert.equal(result.intent.quote.payoutFeeMinor, 120);
+  assert.equal(result.intent.quote.totalMinor, 4315);
+  assert.match(result.intent.checkoutUrl, /^https:\/\/example\.com\/checkout\/mock-session$/);
   const reference = result.intent.reference;
-  async function webhook(amount, currency = 'XAF') {
-    const body = JSON.stringify({ type: 'checkout.session.completed', data: { object: { client_reference: reference, status: 'complete', amount, currency } } });
+  async function signedWebhook(type, object) {
+    const body = JSON.stringify({ id: `evt-${Date.now()}-${++webhookEventNumber}`, object: 'event', type,
+      created_at: new Date().toISOString(), data: { object } });
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
     return request('/api/webhooks/monerails', { method: 'POST', body, headers: { 'monerail-signature': `t=${timestamp},v1=${signature}` } });
   }
+  const webhook = (amount, currency = 'XAF') => signedWebhook('checkout.session.completed', {
+    client_reference: reference, status: 'complete', amount, currency,
+    payment: { collection: 'collection-1', amount, fee: 195 },
+  });
+  const pending = await api(parent, 'POST', `/api/finance/family/payment-intents/${reference}/confirm`, {});
+  assert.equal(pending.state, 'en_attente', 'une session non payée reste en attente');
   assert.equal((await webhook(5000)).status, 400);
-  assert.equal((await webhook(4000, 'XOF')).status, 400);
-  assert.equal((await webhook(4000)).status, 200);
-  assert.equal((await webhook(4000)).status, 200);
+  assert.equal((await webhook(4315, 'XOF')).status, 400);
+  sessionStatus = 'complete';
+  const confirmed = await api(parent, 'POST', `/api/finance/family/payment-intents/${reference}/confirm`, {});
+  assert.equal(confirmed.state, 'paye', 'le retour famille vérifie Monerails côté serveur');
+  assert.equal((await webhook(4315)).status, 200);
+  assert.equal((await webhook(4315)).status, 200);
   const detail = await api(admin, 'GET', `/api/finance/invoices/${invoice.id}`);
   assert.equal(detail.invoice.paidMinor, 4000); assert.equal(detail.payments.length, 1);
   const history = await api(parent, 'GET', '/api/finance/family/payment-intents');
   assert(history.items.some((item) => item.reference === reference && item.status === 'paye'));
   const wallet = await api(admin, 'GET', '/api/finance/wallet');
   assert(wallet.wallet.movements.some((item) => item.reference === reference && item.invoiceReference === invoice.reference));
-  console.log('✓ Paiement familial partiel : cloisonnement, doublon, webhook signé, reçu et portefeuille (prestataire simulé).');
+  assert.equal(wallet.wallet.providerNetMinor, 4120, 'net Monerails rapproché après collecte');
+  assert.equal(wallet.wallet.availableMinor, 4000, 'retrait limité au principal couvert par la réserve payout');
+
+  await api(superAdmin, 'PUT', '/api/platform/payment-network/withdrawal', { minMinor: 1000 });
+  const payoutOne = await api(admin, 'POST', '/api/finance/withdrawals', {
+    amountMinor: 4000, method: 'mobile_money', recipientName: 'Direction Test',
+    operator: 'MTN', destination: '+242061234567',
+  }, 201);
+  assert.equal(payoutOne.withdrawal.status, 'demandee');
+  assert.equal(payoutOne.withdrawal.feeMinor, 120);
+  assert.equal(payoutOne.withdrawal.netMinor, 4000);
+  assert.equal(payoutOne.withdrawal.externalRef, null, 'réponse de création volontairement perdue');
+  assert.equal(payoutCalls.length, 1);
+  assert.equal(payoutCalls[0].body.amount, 4000);
+  assert.equal(payoutCalls[0].body.recipient.name, 'Direction Test');
+  assert.equal(payoutCalls[0].body.recipient.operator, 'MTN');
+  assert.equal(payoutCalls[0].body.recipient.phone, '24261234567');
+  assert.equal(payoutCalls[0].body.recipient.country, 'CG');
+  assert.equal(payoutCalls[0].idempotencyKey, payoutOne.withdrawal.reference);
+  const pendingWallet = await api(admin, 'GET', '/api/finance/wallet');
+  assert.equal(pendingWallet.wallet.availableMinor, 0, 'un payout en cours réserve le principal et son frais');
+
+  const refreshedPayout = await api(admin, 'POST', `/api/finance/withdrawals/${payoutOne.withdrawal.id}/refresh`, {});
+  assert.equal(refreshedPayout.withdrawal.status, 'demandee', 'la vérification API laisse le payout en cours');
+  assert.equal(refreshedPayout.withdrawal.externalRef, 'payout-1', 'recherche API par référence après réponse perdue');
+  const failedPayoutEvent = await signedWebhook('payout.failed', {
+    id: 'payout-1', object: 'payout', status: 'failed', amount: 4000, fee: 120, currency: 'XAF',
+    client_reference: payoutOne.withdrawal.reference, failure_code: 'provider_declined',
+    failure_message: 'Numéro bénéficiaire refusé',
+  });
+  assert.equal(failedPayoutEvent.status, 200, failedPayoutEvent.text);
+  const releasedWallet = await api(admin, 'GET', '/api/finance/wallet');
+  assert.equal(releasedWallet.wallet.withdrawals.find((item) => item.reference === payoutOne.withdrawal.reference).status, 'refusee');
+  assert.equal(releasedWallet.wallet.availableMinor, 4000, 'un payout échoué libère le solde réservé');
+
+  const payoutTwo = await api(admin, 'POST', '/api/finance/withdrawals', {
+    amountMinor: 4000, method: 'mobile_money', recipientName: 'Direction Test',
+    operator: 'AIRTEL', destination: '+242061234567',
+  }, 201);
+  assert.equal(payoutTwo.withdrawal.status, 'demandee');
+  payoutStatus = 'processing';
+  const succeededPayoutEvent = await signedWebhook('payout.succeeded', {
+    id: 'payout-2', object: 'payout', status: 'succeeded', amount: 4000, fee: 120, currency: 'XAF',
+    client_reference: payoutTwo.withdrawal.reference,
+  });
+  assert.equal(succeededPayoutEvent.status, 200, succeededPayoutEvent.text);
+  const paidWallet = await api(admin, 'GET', '/api/finance/wallet');
+  assert.equal(paidWallet.wallet.withdrawals.find((item) => item.reference === payoutTwo.withdrawal.reference).status, 'payee');
+  assert.equal(paidWallet.wallet.availableMinor, 0, 'un payout réussi consomme le principal et les frais réseau');
+  assert.equal(payoutCalls.length, 2);
+
+  const schoolProfile = await api(admin, 'GET', '/api/school/profile');
+  await api(admin, 'PATCH', '/api/school/profile', { publicListing: true, admissionsOpen: true, testFee: 4000,
+    testFeeNote: 'Frais de test simulés', testFeeRequired: true });
+  await api(admin, 'PUT', '/api/finance/admission-fee', { amountMinor: 4000, note: 'Frais de test simulés', required: true });
+  const unique = String(Date.now());
+  const photoData = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+  const pdfData = `data:application/pdf;base64,${'A'.repeat(48)}`;
+  const admissionBody = {
+    studentName: `Test Hors Ligne ${unique}`, birthDate: '2018-03-14', gender: 'F', level: 'CP1',
+    guardianName: 'Parent Test', guardianPhone: `+2420612${unique.slice(-6)}`,
+    guardianEmail: `admission.${unique}@example.test`, previousSchool: 'École précédente',
+    notes: 'Parcours public rejouable', consent: true, photo: photoData, photoThumb: photoData,
+    documents: [{ kind: 'bulletin', label: 'Bulletin initial', fileName: 'bulletin.pdf', data: pdfData }],
+    clientMutationId: 'public-admission-offline-check-001',
+  };
+  const admissionPath = `/api/public/schools/${schoolProfile.school.id}/admissions`;
+  const missingEmail = await request(admissionPath, { method: 'POST', body: {
+    ...admissionBody, guardianEmail: null, clientMutationId: 'public-admission-no-email-001',
+  } });
+  assert.equal(missingEmail.status, 400, 'une candidature publique doit fournir l’adresse e-mail du parent');
+  assert.match(missingEmail.json.error, /adresse e-mail valide/i);
+  const createdAdmission = await request(admissionPath, { method: 'POST', body: admissionBody });
+  assert.equal(createdAdmission.status, 201, createdAdmission.text);
+  const replayedAdmission = await request(admissionPath, { method: 'POST', body: { ...admissionBody, notes: 'contenu modifié au rejeu' } });
+  assert.equal(replayedAdmission.status, 200, replayedAdmission.text);
+  assert.deepEqual(replayedAdmission.json, createdAdmission.json, 'la reprise publique restitue la demande et son token');
+  const admissionToken = createdAdmission.json.token;
+  assert(admissionToken);
+  const dossierBeforeDocs = await request(`/api/public/admissions/${admissionToken}`);
+  assert.equal(dossierBeforeDocs.status, 200, dossierBeforeDocs.text);
+  assert.equal(dossierBeforeDocs.json.dossier.photoThumb, photoData);
+  assert.equal(dossierBeforeDocs.json.dossier.documents.length, 1);
+
+  const docsPath = `/api/public/admissions/${admissionToken}/documents`;
+  const extraDocument = { kind: 'acte', label: 'Acte de naissance', fileName: 'acte.pdf', data: pdfData };
+  const addedDocument = await request(docsPath, { method: 'POST', body: {
+    documents: [extraDocument], clientMutationId: 'public-admission-docs-offline-check-001',
+  } });
+  assert.equal(addedDocument.status, 201, addedDocument.text);
+  const replayedDocument = await request(docsPath, { method: 'POST', body: {
+    documents: [{ ...extraDocument, fileName: 'autre.pdf' }], clientMutationId: 'public-admission-docs-offline-check-001',
+  } });
+  assert.equal(replayedDocument.status, 200, replayedDocument.text);
+  assert.deepEqual(replayedDocument.json, addedDocument.json, 'une pièce jointe rejouée n’est pas dupliquée');
+  assert.equal(replayedDocument.json.dossier.documents.length, 2);
+
+  const admissionPayPath = `/api/public/admissions/${admissionToken}/pay`;
+  const payBody = { method: 'en_ligne', operator: 'MTN' };
+  loseNextCheckoutResponse = true;
+  const uncertainCheckout = await request(admissionPayPath, { method: 'POST', body: payBody });
+  assert.equal(uncertainCheckout.status, 202, uncertainCheckout.text);
+  assert.equal(uncertainCheckout.json.uncertain, true);
+  assert.equal(uncertainCheckout.json.checkoutUrl, null, 'aucun lien incertain n’est exposé');
+  const recoveredCheckout = await request(admissionPayPath, { method: 'POST', body: payBody });
+  assert.equal(recoveredCheckout.status, 200, recoveredCheckout.text);
+  assert.equal(recoveredCheckout.json.reference, uncertainCheckout.json.reference, 'reprise sur la même référence Monerails');
+  assert.match(recoveredCheckout.json.checkoutUrl, /^https:\/\//);
+  assert.equal(createdCheckoutSessions, 2, 'un rejeu après réponse perdue ne crée pas une deuxième session');
+  const admissionCheckoutCall = collectionCalls[1];
+  assert.equal(admissionCheckoutCall.body.amount, 4315);
+  assert.equal(admissionCheckoutCall.body.currency, 'XAF');
+  assert.equal(admissionCheckoutCall.body.countries[0], 'CG');
+  assert.deepEqual(admissionCheckoutCall.body.operators, ['MTN']);
+  assert.equal(admissionCheckoutCall.body.client_reference, recoveredCheckout.json.reference);
+  assert.equal(new URL(admissionCheckoutCall.body.success_url).searchParams.get('paiement'), 'succes');
+  assert.equal(new URL(admissionCheckoutCall.body.cancel_url).searchParams.get('paiement'), 'annule');
+  assert.equal(admissionCheckoutCall.idempotencyKey, recoveredCheckout.json.reference);
+
+  const admissionSession = checkoutSessions.get('mock-session-2');
+  admissionSession.status = 'complete';
+  admissionSession.amount = 5000;
+  const incoherentSession = await request(`/api/public/admissions/${admissionToken}/confirm`, { method: 'POST', body: {} });
+  assert.equal(incoherentSession.status, 200, incoherentSession.text);
+  assert.equal(incoherentSession.json.check, 'incoherent', 'un montant de session différent ne confirme pas le dossier');
+  assert.equal(incoherentSession.json.dossier.testFeeStatus, 'en_attente');
+  const wrongAdmissionWebhook = await signedWebhook('checkout.session.completed', {
+    client_reference: recoveredCheckout.json.reference, status: 'complete', amount: 5000, currency: 'XAF',
+    payment: { amount: 5000, fee: 195 },
+  });
+  assert.equal(wrongAdmissionWebhook.status, 400, 'webhook admission : montant exact obligatoire');
+  const correctAdmissionWebhook = await signedWebhook('checkout.session.completed', {
+    client_reference: recoveredCheckout.json.reference, status: 'complete', amount: 4315, currency: 'XAF',
+    payment: { amount: 4315, fee: 195 },
+  });
+  assert.equal(correctAdmissionWebhook.status, 200, correctAdmissionWebhook.text);
+  const paidAdmission = await request(`/api/public/admissions/${admissionToken}`);
+  assert.equal(paidAdmission.json.dossier.testFeeStatus, 'paye');
+  const admissionPaymentReturn = await request(`/api/public/admissions/${admissionToken}/confirm`, { method: 'POST', body: {} });
+  assert.equal(admissionPaymentReturn.status, 200, admissionPaymentReturn.text);
+  assert.equal(admissionPaymentReturn.json.check, 'paye', 'le retour reste positif même si le webhook est arrivé en premier');
+
+  const secondAdmissionBody = {
+    studentName: `Test Checkout URL ${unique}`, level: 'CP2', guardianName: 'Parent Test Deux',
+    guardianPhone: `+2420613${unique.slice(-6)}`, guardianEmail: `admission.url.${unique}@example.test`, consent: true,
+    clientMutationId: 'public-admission-url-check-001',
+  };
+  const secondAdmission = await request(admissionPath, { method: 'POST', body: secondAdmissionBody });
+  assert.equal(secondAdmission.status, 201, secondAdmission.text);
+  invalidNextCheckoutUrl = true;
+  const rejectedUrl = await request(`/api/public/admissions/${secondAdmission.json.token}/pay`, { method: 'POST', body: payBody });
+  assert.equal(rejectedUrl.status, 202, rejectedUrl.text);
+  assert.equal(rejectedUrl.json.checkoutUrl, null, 'un lien HTTP ne doit jamais être transmis à la famille');
+  const validatedUrl = await request(`/api/public/admissions/${secondAdmission.json.token}/pay`, { method: 'POST', body: payBody });
+  assert.equal(validatedUrl.status, 200, validatedUrl.text);
+  assert.match(validatedUrl.json.checkoutUrl, /^https:\/\//);
+  assert.equal(validatedUrl.json.reference, rejectedUrl.json.reference);
+  assert.equal(createdCheckoutSessions, 3, 'la réponse invalide est reprise avec la même référence idempotente');
+
+  // Parcours complet famille : email requis, admission acceptée, compte parent,
+  // facture disponible, connexion et rattachement d'un deuxième enfant.
+  const familyEmail = `family.${unique}@example.test`;
+  const firstName = `Enfant A ${unique}`;
+  const familyClass = await api(admin, 'POST', '/api/classes', {
+    name: `Famille ${unique}`, level: 'CP1', capacity: 20, tuitionFee: 0,
+  }, 201);
+  const firstApplication = await request(admissionPath, { method: 'POST', body: {
+    studentName: firstName, level: 'CP1', guardianName: 'Parent Parcours',
+    guardianEmail: familyEmail, guardianPhone: '+242061234567', consent: true,
+    clientMutationId: 'family-enrollment-first-001',
+  } });
+  assert.equal(firstApplication.status, 201, firstApplication.text);
+  const findApplication = async (studentName) => {
+    const result = await api(admin, 'GET', `/api/admissions?search=${encodeURIComponent(studentName)}`);
+    return result.items.find((item) => item.studentName === studentName);
+  };
+  const firstAdmission = await findApplication(firstName);
+  assert(firstAdmission, 'le dossier public doit être visible par l’établissement');
+  const prematureEnrollment = await request(`/api/admissions/${firstAdmission.id}/enroll`, {
+    method: 'POST', cookie: admin, body: { classId: familyClass.class.id },
+  });
+  assert.equal(prematureEnrollment.status, 400, 'un dossier doit être accepté avant sa conversion');
+  await api(admin, 'PATCH', `/api/admissions/${firstAdmission.id}`, { status: 'acceptee' });
+  const firstEnrollment = await api(admin, 'POST', `/api/admissions/${firstAdmission.id}/enroll`, {
+    classId: familyClass.class.id,
+  }, 201);
+  assert.equal(firstEnrollment.parentAccess.status, 'created');
+  assert.equal(firstEnrollment.parentAccess.credentials.email, familyEmail);
+  assert.equal(firstEnrollment.parentAccess.emailDelivery.status, 'envoye');
+  assert.equal(firstEnrollment.parentAccess.loginUrl, 'https://school-net-academy.test/connexion');
+  assert.equal(firstEnrollment.invoice.itemLabel, "Frais d'inscription");
+  assert.equal(firstEnrollment.invoice.balance, 25000);
+  const duplicateEnrollment = await request(`/api/admissions/${firstAdmission.id}/enroll`, {
+    method: 'POST', cookie: admin, body: { classId: familyClass.class.id },
+  });
+  assert.equal(duplicateEnrollment.status, 409, 'une reprise de conversion ne doit pas créer une nouvelle facture');
+  const conversionDb = new DatabaseSync(join(dir, 'test.db'));
+  const legacyPaymentCount = conversionDb.prepare('SELECT COUNT(*) AS count FROM payments WHERE student_id = ?').get(firstEnrollment.student.id).count;
+  conversionDb.close();
+  assert.equal(legacyPaymentCount, 0, 'les frais d’inscription ne doivent pas être recréés comme paiement legacy');
+
+  const accessEmails = () => mailCalls.filter((mail) => mail.to === familyEmail && mail.subject.startsWith('Votre accès School Net Academy'));
+  assert.equal(accessEmails().length, 1, 'un seul mot de passe provisoire envoyé pour le compte parent');
+  const welcome = accessEmails()[0];
+  assert(welcome.html.includes('https://school-net-academy.test/connexion'), 'l’e-mail doit pointer sur l’URL de connexion');
+  const provisionalPassword = welcome.text.match(/sna-[0-9a-f]{8}/i)?.[0];
+  assert(provisionalPassword, 'le courriel contient le mot de passe provisoire');
+  const mailDb = new DatabaseSync(join(dir, 'test.db'));
+  const credentialLog = mailDb.prepare("SELECT html, text_body FROM email_outbox WHERE kind = 'acces-parent' AND lower(to_email) = lower(?) ORDER BY created_at DESC LIMIT 1").get(familyEmail);
+  assert(credentialLog, 'le statut du courriel parent doit être journalisé');
+  assert.equal(credentialLog.html, null, 'le mot de passe ne doit pas être stocké dans le journal e-mail');
+  assert.equal(credentialLog.text_body, null, 'le mot de passe ne doit pas être stocké dans le texte du journal');
+  mailDb.close();
+
+  const secondName = `Enfant B ${unique}`;
+  const siblingApplication = await request(admissionPath, { method: 'POST', body: {
+    studentName: secondName, level: 'CE1', guardianName: 'Parent Parcours',
+    guardianEmail: familyEmail, guardianPhone: '+242061234567', consent: true,
+    clientMutationId: 'family-enrollment-sibling-001',
+  } });
+  assert.equal(siblingApplication.status, 201, siblingApplication.text);
+  const siblingAdmission = await findApplication(secondName);
+  assert(siblingAdmission);
+  await api(admin, 'PATCH', `/api/admissions/${siblingAdmission.id}`, { status: 'acceptee' });
+  const secondEnrollment = await api(admin, 'POST', `/api/admissions/${siblingAdmission.id}/enroll`, {
+    classId: familyClass.class.id,
+  }, 201);
+  assert.equal(secondEnrollment.parentAccess.status, 'existing');
+  assert.equal(secondEnrollment.parentAccess.credentials, null, 'un compte parent existant ne reçoit pas un nouveau mot de passe');
+  assert.equal(accessEmails().length, 1, 'le mot de passe existant n’est pas réinitialisé pour un frère ou une sœur');
+
+  // Une autre école réelle, créée via l'API, a son propre parent et son élève.
+  // La direction courante ne doit ni les lister ni pouvoir rattacher cet élève.
+  const isolationAdminEmail = `isolation.admin.${unique}@example.test`;
+  const isolationParentEmail = `isolation.parent.${unique}@example.test`;
+  const isolationSignup = await request('/api/platform/signup', { method: 'POST', body: {
+    schoolName: `École isolée ${unique}`, kind: 'ecole', country: 'Congo', countryCode: 'CG', currency: 'XAF',
+    adminName: 'Direction autre école', email: isolationAdminEmail, password: 'isolation12345', plan: 'pro', payNow: false,
+  } });
+  assert.equal(isolationSignup.status, 201, isolationSignup.text);
+  const isolationAdmin = await login(isolationAdminEmail, 'isolation12345');
+  const isolationStudent = await api(isolationAdmin, 'POST', '/api/students', {
+    firstName: 'Élève', lastName: 'Autre école', gender: 'F', guardianName: 'Parent autre école',
+    guardianPhone: '+242060001122', guardianEmail: isolationParentEmail,
+  }, 201);
+  const isolationStudentId = isolationStudent.student.id;
+  const isolationParentId = (await api(isolationAdmin, 'GET', '/api/parents')).items
+    .find((item) => item.email === isolationParentEmail)?.id;
+  assert(isolationParentId, 'le compte parent de l’autre école doit être créé avec l’élève');
+
+  // Espace dédié direction : retrouver le parent existant et ses deux enfants,
+  // rattacher sans écraser son mot de passe, puis lui remettre un accès connu.
+  const parentsForSchool = await api(admin, 'GET', '/api/parents');
+  assert(!parentsForSchool.items.some((item) => item.id === isolationParentId), 'la liste des parents est cloisonnée par établissement');
+  const managedFamily = parentsForSchool.items.find((item) => item.email === familyEmail);
+  assert(managedFamily, 'la direction retrouve le compte parent de son établissement');
+  assert.deepEqual(new Set(managedFamily.children.map((child) => child.id)), new Set([firstEnrollment.student.id, secondEnrollment.student.id]));
+  assert.equal(parentsForSchool.summary.children, parentsForSchool.items.reduce((sum, item) => sum + item.children.length, 0));
+  const parentDeniedManagement = await request('/api/parents', { cookie: await login(familyEmail, provisionalPassword) });
+  assert.equal(parentDeniedManagement.status, 403, 'un parent ne peut pas ouvrir l’espace de gestion réservé à la direction');
+  const existingParentLink = await api(admin, 'POST', '/api/parents', {
+    name: 'Parent Parcours', email: familyEmail, phone: '+242061234567',
+    studentIds: [firstEnrollment.student.id, secondEnrollment.student.id],
+  }, 200);
+  assert.equal(existingParentLink.created, false);
+  assert.equal(existingParentLink.parentAccess.credentials, null, 'le rattachement d’un compte existant conserve son mot de passe');
+  const rotatedParentAccess = await api(admin, 'POST', `/api/parents/${managedFamily.id}/reset-password`);
+  assert.equal(rotatedParentAccess.parentAccess.emailDelivery.status, 'envoye');
+  assert(rotatedParentAccess.parentAccess.credentials.password);
+  assert.notEqual(rotatedParentAccess.parentAccess.credentials.password, provisionalPassword);
+  const staleParentLogin = await request('/api/auth/login', { method: 'POST', body: { email: familyEmail, password: provisionalPassword } });
+  assert.equal(staleParentLogin.status, 401, 'la réinitialisation invalide l’ancien mot de passe');
+  const usableParentPassword = rotatedParentAccess.parentAccess.credentials.password;
+  assert.equal(accessEmails().length, 2, 'un nouvel accès n’est envoyé que sur demande de la direction');
+  const managedChildrenAfterReset = await api(await login(familyEmail, usableParentPassword), 'GET', '/api/students');
+  assert.deepEqual(new Set(managedChildrenAfterReset.items.map((student) => student.id)), new Set([firstEnrollment.student.id, secondEnrollment.student.id]));
+
+  // Création manuelle depuis l’espace Parents : sélection explicite de deux
+  // élèves sans adresse parent, remise des accès, connexion, suspension et reprise.
+  const unassignedA = await api(admin, 'POST', '/api/students', {
+    firstName: `Orphelin A ${unique}`, lastName: 'Famille', gender: 'F', classId: familyClass.class.id,
+    guardianName: 'Parent Manuel', guardianPhone: '+242069876543', guardianEmail: null,
+  }, 201);
+  const unassignedB = await api(admin, 'POST', '/api/students', {
+    firstName: `Orphelin B ${unique}`, lastName: 'Famille', gender: 'M', classId: familyClass.class.id,
+    guardianName: 'Parent Manuel', guardianPhone: '+242069876543', guardianEmail: null,
+  }, 201);
+  assert.equal(unassignedA.parentAccess.status, 'no-email');
+  const manualParentEmail = `manual.parent.${unique}@example.test`;
+  const createdManualParent = await api(admin, 'POST', '/api/parents', {
+    name: 'Parent Manuel', email: manualParentEmail, phone: '+242069876543',
+    studentIds: [unassignedA.student.id, unassignedB.student.id],
+  }, 201);
+  assert.equal(createdManualParent.created, true);
+  assert.equal(createdManualParent.linkedChildren, 2);
+  assert.equal(createdManualParent.parentAccess.emailDelivery.status, 'envoye');
+  const manualPassword = createdManualParent.parentAccess.credentials.password;
+  const manualParent = await login(manualParentEmail, manualPassword);
+  const manualChildren = await api(manualParent, 'GET', '/api/students');
+  assert.deepEqual(new Set(manualChildren.items.map((student) => student.id)), new Set([unassignedA.student.id, unassignedB.student.id]),
+    'le nouveau parent ne voit que les enfants choisis et associés');
+  const refreshedParents = await api(admin, 'GET', '/api/parents');
+  const manualParentRow = refreshedParents.items.find((item) => item.email === manualParentEmail);
+  assert(manualParentRow);
+  assert.equal(manualParentRow.children.length, 2);
+  const invalidChildLink = await request(`/api/parents/${manualParentRow.id}/children`, {
+    method: 'POST', cookie: admin, body: { studentIds: [isolationStudentId] },
+  });
+  assert.equal(invalidChildLink.status, 400, 'un élève d’un autre établissement ne peut pas être rattaché');
+  const suspended = await api(admin, 'PATCH', `/api/parents/${manualParentRow.id}`, { status: 'suspendu' });
+  assert.equal(suspended.parent.status, 'suspendu');
+  const suspendedSession = await request('/api/students', { cookie: manualParent });
+  assert([401, 403].includes(suspendedSession.status), 'la suspension coupe immédiatement une session parent déjà ouverte');
+  const suspendedLogin = await request('/api/auth/login', { method: 'POST', body: { email: manualParentEmail, password: manualPassword } });
+  assert.equal(suspendedLogin.status, 403, 'un parent suspendu ne peut plus ouvrir de session');
+  const reactivated = await api(admin, 'PATCH', `/api/parents/${manualParentRow.id}`, { status: 'actif' });
+  assert.equal(reactivated.parent.status, 'actif');
+  const reactivatedParent = await login(manualParentEmail, manualPassword);
+  assert.equal((await api(reactivatedParent, 'GET', '/api/students')).items.length, 2);
+
+  const failedEmail = `delivery.fail.${unique}@example.test`;
+  failingMailRecipient = failedEmail;
+  const failedName = `Enfant Email KO ${unique}`;
+  const failedApplication = await request(admissionPath, { method: 'POST', body: {
+    studentName: failedName, level: 'CP1', guardianName: 'Parent Envoi',
+    guardianEmail: failedEmail, guardianPhone: '+242061234567', consent: true,
+    clientMutationId: 'family-enrollment-email-failure-001',
+  } });
+  assert.equal(failedApplication.status, 201, failedApplication.text);
+  const failedAdmission = await findApplication(failedName);
+  assert(failedAdmission);
+  await api(admin, 'PATCH', `/api/admissions/${failedAdmission.id}`, { status: 'acceptee' });
+  const failedDeliveryEnrollment = await api(admin, 'POST', `/api/admissions/${failedAdmission.id}/enroll`, {
+    classId: familyClass.class.id,
+  }, 201);
+  assert.equal(failedDeliveryEnrollment.parentAccess.emailDelivery.status, 'echec', 'un relais en erreur ne doit pas être annoncé comme envoyé');
+  assert.match(failedDeliveryEnrollment.parentAccess.emailDelivery.error, /Relais 503/);
+  assert(failedDeliveryEnrollment.parentAccess.credentials?.password, 'les identifiants restent visibles à la direction si le courriel échoue');
+  const failedMailDb = new DatabaseSync(join(dir, 'test.db'));
+  const failedCredentialLog = failedMailDb.prepare("SELECT status, html, text_body FROM email_outbox WHERE kind = 'acces-parent' AND lower(to_email) = lower(?) ORDER BY created_at DESC LIMIT 1").get(failedEmail);
+  assert.equal(failedCredentialLog.status, 'echec');
+  assert.equal(failedCredentialLog.html, null);
+  assert.equal(failedCredentialLog.text_body, null);
+  failedMailDb.close();
+  failingMailRecipient = null;
+
+  const family = await login(familyEmail, usableParentPassword);
+  const familyChildren = await api(family, 'GET', '/api/students');
+  assert.deepEqual(new Set(familyChildren.items.map((student) => student.id)), new Set([firstEnrollment.student.id, secondEnrollment.student.id]));
+  const familyInvoices = await api(family, 'GET', '/api/finance/invoices');
+  const firstFamilyInvoice = familyInvoices.items.find((invoice) => invoice.id === firstEnrollment.invoice.id);
+  assert(firstFamilyInvoice, 'la facture d’inscription est visible par le compte parent');
+  assert.equal(familyInvoices.items.filter((invoice) => invoice.studentId === firstEnrollment.student.id).length, 1,
+    'la reprise de conversion ne doit pas doubler les factures de ce nouvel élève');
+  assert.equal(firstFamilyInvoice.itemLabel, "Frais d'inscription");
+  assert(!familyInvoices.items.some((invoice) => invoice.studentId === foreign.id), 'le parent ne voit pas la facture d’un autre élève');
+  const familyDashboard = await api(family, 'GET', '/api/dashboard');
+  assert.equal(familyDashboard.kpis.children, 2);
+  assert.equal(familyDashboard.kpis.pending, 50000, 'les factures récentes entrent dans le suivi familial');
+  assert.equal(familyDashboard.kpis.paid, 0, 'les paiements legacy d’autres familles ne sont pas mélangés');
+  const enrollmentQuote = await api(family, 'GET', `/api/finance/family/payment-quote?${new URLSearchParams({
+    invoiceId: firstFamilyInvoice.id, amountMinor: String(firstFamilyInvoice.balanceMinor), operator: 'MTN',
+  })}`);
+  assert(enrollmentQuote.quote.totalMinor > firstFamilyInvoice.balanceMinor);
+  const enrollmentCheckout = await api(family, 'POST', `/api/finance/invoices/${firstFamilyInvoice.id}/checkout`, {
+    amountMinor: firstFamilyInvoice.balanceMinor, operator: 'MTN',
+  }, 201);
+  assert.match(enrollmentCheckout.intent.checkoutUrl, /^https:\/\//);
+  const hostedSessionId = decodeURIComponent(new URL(enrollmentCheckout.intent.checkoutUrl).pathname.split('/').pop());
+  checkoutSessions.get(hostedSessionId).status = 'complete';
+  const confirmedEnrollmentPayment = await api(family, 'POST',
+    `/api/finance/family/payment-intents/${enrollmentCheckout.intent.reference}/confirm`, {});
+  assert.equal(confirmedEnrollmentPayment.state, 'paye');
+  const refreshedFamilyDashboard = await api(family, 'GET', '/api/dashboard');
+  assert.equal(refreshedFamilyDashboard.kpis.pending, 25000, 'le solde familial baisse après confirmation Monerails');
+  assert.equal(refreshedFamilyDashboard.kpis.paid, 25000, 'un paiement rattaché à une facture est compté une seule fois');
+  assert.equal(refreshedFamilyDashboard.children.find((child) => child.id === firstEnrollment.student.id).paid, 25000);
+
+  console.log('✓ Admissions publiques : photo et pièces jointes persistées, reprises sans doublon, Checkout Monerails récupéré après réponse perdue et rapprochement strict.');
+  console.log('✓ Parcours parent : connexion, gestion des familles, enfants cloisonnés, remise/réinitialisation des identifiants, suspension et réactivation.');
+  console.log('✓ Admissions et facturation parent : e-mail requis, identifiants protégés, frères/sœurs rattachés et facture payée après vérification Monerails.')
+  console.log('✓ Checkout familial : tarifs officiels, opérateur fixé et frais affichés avant paiement.');
+  console.log('✓ Portefeuille : payout Monerails idempotent, webhook signé, échec libéré et succès rapproché (prestataire simulé).');
 } finally {
   child.kill('SIGTERM'); await new Promise((resolve) => child.once('exit', resolve));
   await new Promise((resolve) => mock.close(resolve)); await rm(dir, { recursive: true, force: true });

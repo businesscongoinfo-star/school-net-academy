@@ -176,7 +176,7 @@ const TAB_META: Record<TabId, {
   },
   payments: {
     label: 'Paiements & pays', title: 'Paiements, pays et retraits', group: 'revenus', icon: Wallet,
-    subtitle: 'Ouvrez l’encaissement en ligne pays par pays, branchez plusieurs agrégateurs et validez les retraits.',
+    subtitle: 'Paiements en ligne via Monerails, pays autorisés et gestion des retraits.',
   },
 };
 
@@ -481,7 +481,7 @@ export function Platform() {
         {activeTab === 'payments' && (
           <PaymentsTab canConfigure={['owner', 'manager'].includes(role)} canWrite={['owner', 'manager', 'finance'].includes(role)} />
         )}
-        {activeTab === 'content' && <ContentTab canManageBrand={role === 'owner'} canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
+        {activeTab === 'content' && <ContentTab canManageBrand={role === 'owner'} canManageSecretariat={role === 'owner'} canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
         </main>
       </div>
     </div>
@@ -832,6 +832,7 @@ function TenantDrawer({
     <>
       <Drawer open={Boolean(tenantId)} onClose={onClose} label={__snaT("Fiche établissement")}>
         <div className="drawer-head">
+          {tenant && <TenantLogo name={tenant.name} src={tenant.logoUrl} size={56} />}
           <div className="grow">
             <div className="tiny muted">{__snaT("Établissement")}</div>
             <h2>{tenant?.name ?? 'Chargement…'}</h2>
@@ -1154,6 +1155,18 @@ function RoleWorkspace({ role, onNavigate }: { role: string; onNavigate: (tab: T
   </div>;
 }
 
+function TenantLogo({ name, src, size = 42 }: { name: string; src?: string | null; size?: number }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  return (
+    <span className="plat-tenant-logo" style={{ width: size, height: size }} aria-hidden="true">
+      {src && !failed ? (
+        <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
+      ) : <span>{initialsOf(name)}</span>}
+    </span>
+  );
+}
+
 function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: boolean; onChanged: () => void }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
@@ -1281,10 +1294,15 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                   return (
                     <tr key={tenant.id}>
                       <td>
-                        <button type="button" className="cell-link" onClick={() => setDetailId(tenant.id)}>
-                          {tenant.name}
-                        </button>
-                        <div className="tiny muted">{tenant.owner?.email ?? tenant.email}</div>
+                        <div className="plat-tenant-cell">
+                          <TenantLogo name={tenant.name} src={tenant.logoUrl} />
+                          <div className="plat-tenant-name">
+                            <button type="button" className="cell-link" onClick={() => setDetailId(tenant.id)}>
+                              {tenant.name}
+                            </button>
+                            <div className="tiny muted">{tenant.owner?.email ?? tenant.email}</div>
+                          </div>
+                        </div>
                       </td>
                       <td>
                         <div>{tenant.country}</div>
@@ -1882,7 +1900,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
   const [uploading, setUploading] = useState(false);
   const [copiedFrom, setCopiedFrom] = useState<string | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['platform', 'newsletter'],
     queryFn: () => get<{
       subscribers: NewsletterSubscriber[]; campaigns: NewsletterCampaign[];
@@ -1965,84 +1983,211 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
   const subscribers = data?.subscribers ?? [];
   const stats = data?.stats ?? { actifs: 0, desinscrits: 0, total: 0 };
 
+  const sentCount = campaigns.filter((campaign) => campaign.status === 'envoyee').length;
+  const draftCount = campaigns.filter((campaign) => campaign.status !== 'envoyee').length;
+
   return (
-    <div className="stack gap-16">
-      <div className="grid grid-4">
-        <StatCard label={__snaT("Abonnés actifs")} value={formatNumber(stats.actifs)} icon={Mail} tone="primary" />
-        <StatCard label="Désinscrits" value={formatNumber(stats.desinscrits)} icon={XCircle} />
-        <StatCard label={__snaT("Campagnes envoyées")} value={formatNumber(campaigns.filter((c) => c.status === 'envoyee').length)} icon={Send} />
-        <StatCard label={__snaT("Brouillons")} value={formatNumber(campaigns.filter((c) => c.status !== 'envoyee').length)} icon={Pencil} />
+    <div className="stack gap-16 newsletter-page">
+      <div className="newsletter-intro">
+        <span className="newsletter-intro-icon"><Megaphone size={19} /></span>
+        <div className="newsletter-intro-copy">
+          <span className="newsletter-eyebrow">RELATION AVEC LES ÉCOLES</span>
+          <p>Créez des campagnes ciblées, suivez les envois et consultez les inscriptions à la newsletter.</p>
+        </div>
+        <div className="newsletter-intro-meta">
+          <Badge tone={isLoading ? 'neutral' : isError ? 'warning' : 'primary'} dot>
+            {isLoading ? 'Chargement' : isError ? 'Données à vérifier' : 'Audience disponible'}
+          </Badge>
+          {data && <span>{formatNumber(stats.actifs)} abonnés actifs</span>}
+        </div>
       </div>
 
-      <div className="grid grid-2" style={{ alignItems: 'start' }}>
-        <Card className="card-pad">
-          <h3 className="card-title">{copiedFrom ? "Modifier une copie" : "Nouvelle campagne"}</h3>
-          <p className="card-sub">{copiedFrom ? `Copie de « ${copiedFrom} ». L’original reste inchangé ; enregistrez ou envoyez cette nouvelle campagne.` : "Rédigez votre message, choisissez l’audience et envoyez."}</p>
-          <div className="stack gap-14" style={{ marginTop: 12 }}>
-            <Field label={__snaT("Objet")}>
-              <Input value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="Ex. Rentrée : découvrez les cartes scolaires NFC" />
-            </Field>
-            <Field label="Message" hint="Le prénom de l'établissement peut être inséré avec {{ecole}}.">
-              <Textarea rows={7} value={body} onChange={(event) => setBody(event.target.value)} placeholder={"Bonjour,\n\nCette rentrée, ..."} />
-            </Field>
-            <label className="small strong">Photo de la newsletter (facultative)
-              <input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploading || create.isPending} style={{ display: 'block', marginTop: 8, maxWidth: '100%' }} onChange={(event) => { void chooseImage(event.target.files?.[0]); event.target.value = ''; }} />
-            </label>
-            {uploading && <p className="small muted" role="status">Préparation de la photo…</p>}
-            {imageUrl && <div className="stack gap-8"><img src={imageUrl} alt="Aperçu de la photo de la newsletter" style={{ width: '100%', maxWidth: 320, borderRadius: 10 }} /><div><Button size="sm" variant="secondary" icon={Trash2} onClick={() => setImageUrl('')} disabled={uploading}>Retirer la photo</Button></div></div>}
-            <p className="small muted">Utilisez une photo autorisée. Certains lecteurs de courriel peuvent bloquer les images jusqu’à leur autorisation.</p>
-            <Field label={__snaT("Audience")}>
-              <Select value={audience} onChange={(event) => setAudience(event.target.value)}>
-                {AUDIENCES.map((item) => <option key={item.id} value={item.id}>{__snaT(item.label)}</option>)}
-              </Select>
-            </Field>
-            <div className="row gap-8 newsletter-actions">
-              <Button
-                variant="secondary"
-                icon={Pencil}
-                loading={create.isPending}
-                disabled={uploading || subject.trim().length < 3 || body.trim().length < 10}
-                onClick={() => create.mutate(false)}
+      {isError && (
+        <div className="newsletter-data-warning" role="alert">
+          <AlertTriangle size={17} />
+          <div className="grow">
+            <strong>{data ? 'Actualisation impossible' : 'Newsletter indisponible'}</strong>
+            <span>{data ? 'Les données précédentes restent affichées.' : 'Impossible de charger les campagnes et les abonnés.'}</span>
+          </div>
+          <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>Réessayer</Button>
+        </div>
+      )}
+
+      <div className="grid grid-4 newsletter-stats">
+        <StatCard
+          label={__snaT("Abonnés actifs")}
+          value={data ? formatNumber(stats.actifs) : '—'}
+          icon={Mail}
+          tone="primary"
+          loading={isLoading}
+          foot={data ? `${formatNumber(stats.total)} contacts au total` : 'Base newsletter'}
+        />
+        <StatCard
+          label="Désinscrits"
+          value={data ? formatNumber(stats.desinscrits) : '—'}
+          icon={XCircle}
+          tone="amber"
+          loading={isLoading}
+          foot="Ne reçoivent plus de campagnes"
+        />
+        <StatCard
+          label={__snaT("Campagnes envoyées")}
+          value={data ? formatNumber(sentCount) : '—'}
+          icon={Send}
+          tone="info"
+          loading={isLoading}
+          foot="Parmi les 50 dernières campagnes"
+        />
+        <StatCard
+          label={__snaT("Brouillons")}
+          value={data ? formatNumber(draftCount) : '—'}
+          icon={Pencil}
+          tone="violet"
+          loading={isLoading}
+          foot="À finaliser ou envoyer"
+        />
+      </div>
+
+      <div className="grid grid-2 newsletter-workspace" style={{ alignItems: 'start' }}>
+        <Card className="newsletter-compose-card">
+          <div className="card-head newsletter-compose-head">
+            <div>
+              <h3>{copiedFrom ? 'Modifier une copie' : 'Nouvelle campagne'}</h3>
+              <p className="card-sub">
+                {copiedFrom
+                  ? `Copie de « ${copiedFrom} ». L’original reste inchangé ; enregistrez ou envoyez cette nouvelle campagne.`
+                  : 'Rédigez votre message, choisissez une audience et prévisualisez-le avant envoi.'}
+              </p>
+            </div>
+            {copiedFrom && <Badge tone="violet">Copie en préparation</Badge>}
+          </div>
+          <div className="card-body">
+            <div className="stack gap-14 newsletter-compose-fields">
+              <Field label={__snaT("Objet")} htmlFor="newsletter-subject" required>
+                <Input
+                  id="newsletter-subject"
+                  value={subject}
+                  maxLength={140}
+                  required
+                  onChange={(event) => setSubject(event.target.value)}
+                  placeholder="Ex. Rentrée : découvrez les cartes scolaires NFC"
+                />
+                <span className="newsletter-character-count">{subject.length}/140 caractères</span>
+              </Field>
+              <Field label="Message" htmlFor="newsletter-body" required hint="Le prénom de l’établissement peut être inséré avec {{ecole}}.">
+                <Textarea
+                  id="newsletter-body"
+                  rows={7}
+                  maxLength={6000}
+                  required
+                  value={body}
+                  onChange={(event) => setBody(event.target.value)}
+                  placeholder={"Bonjour,\n\nCette rentrée, ..."}
+                />
+                <span className="newsletter-character-count">{formatNumber(body.length)}/6 000 caractères</span>
+              </Field>
+              <Field
+                label="Photo de la newsletter (facultative)"
+                htmlFor="newsletter-image"
+                hint="JPG, PNG ou WebP. Certains lecteurs de courriel bloquent les images par défaut."
               >
-                Enregistrer en brouillon
-              </Button>
-              <Button
-                variant="primary"
-                icon={Send}
-                loading={create.isPending}
-                disabled={uploading || subject.trim().length < 3 || body.trim().length < 10}
-                onClick={() => { if (window.confirm("Envoyer cette campagne à l’audience sélectionnée ? Les destinataires pourront recevoir à nouveau ce message.")) create.mutate(true); }}
-              >
-                Envoyer maintenant
-              </Button>
+                <input
+                  id="newsletter-image"
+                  className="newsletter-file-input"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  disabled={uploading || create.isPending}
+                  onChange={(event) => { void chooseImage(event.target.files?.[0]); event.target.value = ''; }}
+                />
+              </Field>
+              {uploading && <p className="small muted" role="status">Préparation de la photo…</p>}
+              {imageUrl && (
+                <div className="newsletter-image-preview">
+                  <img src={imageUrl} alt="Aperçu de la photo de la newsletter" />
+                  <Button size="sm" variant="secondary" icon={Trash2} onClick={() => setImageUrl('')} disabled={uploading}>
+                    Retirer la photo
+                  </Button>
+                </div>
+              )}
+              <Field label={__snaT("Audience")} htmlFor="newsletter-audience" required>
+                <Select id="newsletter-audience" value={audience} onChange={(event) => setAudience(event.target.value)}>
+                  {AUDIENCES.map((item) => <option key={item.id} value={item.id}>{__snaT(item.label)}</option>)}
+                </Select>
+              </Field>
+
+              <details className="newsletter-live-preview">
+                <summary><MailCheck size={15} /> Aperçu du message</summary>
+                <div className="newsletter-preview-paper">
+                  <div className="newsletter-preview-brand">School Net Academy <span>Newsletter</span></div>
+                  {imageUrl && <img src={imageUrl} alt="Illustration de la campagne" />}
+                  <h4>{subject || 'Objet de votre message'}</h4>
+                  <p>{body || 'Le contenu de votre message apparaîtra ici.'}</p>
+                </div>
+              </details>
+
+              <div className="row gap-8 newsletter-actions">
+                <Button
+                  variant="secondary"
+                  icon={Pencil}
+                  loading={create.isPending}
+                  disabled={uploading || subject.trim().length < 3 || body.trim().length < 10}
+                  onClick={() => create.mutate(false)}
+                >
+                  Enregistrer en brouillon
+                </Button>
+                <Button
+                  variant="primary"
+                  icon={Send}
+                  loading={create.isPending}
+                  disabled={uploading || subject.trim().length < 3 || body.trim().length < 10}
+                  onClick={() => { if (window.confirm("Envoyer cette campagne à l’audience sélectionnée ? Les destinataires pourront recevoir à nouveau ce message.")) create.mutate(true); }}
+                >
+                  Envoyer maintenant
+                </Button>
+              </div>
             </div>
           </div>
         </Card>
 
-        <Card>
+        <Card className="newsletter-campaigns-card">
           <div className="card-head">
-            <h3>Campagnes</h3>
-            <Badge tone="neutral">{campaigns.length}</Badge>
+            <div>
+              <h3>Campagnes récentes</h3>
+              <p className="card-sub">Les 50 dernières campagnes, avec brouillons et relances.</p>
+            </div>
+            <Badge tone="neutral">{isLoading ? '… / 50' : `${formatNumber(campaigns.length)} / 50`}</Badge>
           </div>
           {isLoading ? (
             <div className="card-body"><TableSkeleton rows={4} cols={3} /></div>
+          ) : isError && !data ? (
+            <div className="card-body">
+              <EmptyState title="Liste indisponible" description="Réessayez pour charger les campagnes." icon={AlertTriangle} action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>Réessayer</Button>} />
+            </div>
           ) : !campaigns.length ? (
             <div className="card-body"><EmptyState title="Aucune campagne" description="Créez votre première newsletter pour animer votre base." icon={Megaphone} /></div>
           ) : (
-            <div className="card-body stack gap-10">
+            <div className="card-body newsletter-campaign-list">
               {campaigns.map((campaign) => (
-                <div key={campaign.id} className="campaign-row">
-                  <div className="grow">
-                    <strong>{campaign.subject}</strong>
-                    {campaign.imageUrl && <div><img src={campaign.imageUrl} alt="Photo de la campagne" loading="lazy" style={{ width: 96, maxWidth: '100%', borderRadius: 8, marginTop: 6 }} /></div>}
-                    <div className="tiny muted">
-                      {campaign.status === 'envoyee'
-                        ? `Envoyée ${relativeTime(campaign.sentAt)} · ${campaign.recipients} destinataires`
-                        : 'Brouillon'}
-                      {' · '}{AUDIENCES.find((a) => a.id === campaign.audience)?.label ?? campaign.audience}
+                <article key={campaign.id} className="newsletter-campaign-row">
+                  <div className="newsletter-campaign-content">
+                    <div className="newsletter-campaign-heading">
+                      <h4>{campaign.subject}</h4>
+                      <Badge tone={campaign.status === 'envoyee' ? 'success' : 'neutral'}>
+                        {campaign.status === 'envoyee' ? 'Envoyée' : 'Brouillon'}
+                      </Badge>
+                    </div>
+                    <p className="newsletter-campaign-excerpt">
+                      {campaign.body.length > 180 ? `${campaign.body.slice(0, 180)}…` : campaign.body}
+                    </p>
+                    {campaign.imageUrl && <img className="newsletter-campaign-image" src={campaign.imageUrl} alt="Photo de la campagne" loading="lazy" />}
+                    <div className="newsletter-campaign-meta">
+                      <span>{campaign.status === 'envoyee'
+                        ? `${relativeTime(campaign.sentAt)} · ${formatNumber(campaign.recipients)} destinataires`
+                        : 'En attente d’envoi'}</span>
+                      <span>{__snaT(AUDIENCES.find((item) => item.id === campaign.audience)?.label ?? campaign.audience)}</span>
                     </div>
                   </div>
-                  <div className="row gap-8 newsletter-actions">
+                  <div className="row gap-8 newsletter-actions newsletter-campaign-actions">
                     <Button size="sm" variant="secondary" icon={Pencil} disabled={uploading || create.isPending} onClick={() => editCopy(campaign)}>
                       Modifier une copie
                     </Button>
@@ -2056,22 +2201,33 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                       }}>Envoyer</Button>
                     )}
                   </div>
-                </div>
+                </article>
               ))}
             </div>
           )}
         </Card>
       </div>
 
-      <Card>
+      <Card className="newsletter-subscribers-card">
         <div className="card-head">
-          <h3>Abonnés</h3>
-          <Badge tone="neutral">{subscribers.length}</Badge>
+          <div>
+            <h3>Abonnés</h3>
+            <p className="card-sub">
+              {isLoading ? 'Chargement des inscriptions…' : `${formatNumber(subscribers.length)} inscription(s) récente(s) affichée(s) (200 maximum).`}
+            </p>
+          </div>
+          <Badge tone="neutral">{data ? formatNumber(stats.total) : '—'} au total</Badge>
         </div>
-        {!subscribers.length ? (
+        {isLoading ? (
+          <div className="card-body"><TableSkeleton rows={5} cols={5} /></div>
+        ) : isError && !data ? (
+          <div className="card-body">
+            <EmptyState title="Liste indisponible" description="Réessayez pour charger les abonnés." icon={AlertTriangle} action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>Réessayer</Button>} />
+          </div>
+        ) : !subscribers.length ? (
           <div className="card-body"><EmptyState title="Pas encore d'abonné" description="Le formulaire du site alimente cette liste automatiquement." icon={Mail} /></div>
         ) : (
-          <div className="table-wrap" style={{ maxHeight: 420, overflowY: 'auto' }}>
+          <div className="table-wrap newsletter-subscriber-table">
             <table className="table">
               <thead>
                 <tr><th>E-mail</th><th>{__snaT("Nom")}</th><th>{__snaT("Pays")}</th><th>Source</th><th>{__snaT("Statut")}</th><th>Inscrit le</th></tr>

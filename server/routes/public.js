@@ -13,8 +13,14 @@
  */
 import { Router } from 'express';
 import { z } from 'zod';
-import { all, get, run, now, uid } from '../db.js';
+import { all, get, run, now, uid, db } from '../db.js';
+import { toMinor, fromMinor } from '../money.js';
+import {
+  findClientMutation, clientMutationId as normalizeClientMutationId,
+  saveClientMutation, savedMutationResponse,
+} from '../clientMutations.js';
 import { collectionTarget } from '../paymentNetwork.js';
+import { feeOperatorsFor, familyPaymentQuote } from '../monerailsFees.js';
 import { parseBody, asyncHandler, badRequest, notFound, conflict, makeReference } from '../helpers.js';
 import { accessState } from '../platform.js';
 import { notifyStaff } from '../notify.js';
@@ -184,6 +190,7 @@ const requestSchema = z.object({
     fileName: z.string().max(160).nullable().optional(),
     data: z.string().min(32),
   })).max(5).optional(),
+  clientMutationId: z.string().trim().min(8).max(100).optional(),
 });
 
 /**
@@ -280,83 +287,51 @@ router.post('/subscription/:reference/confirm', asyncHandler(async (req, res) =>
   res.json({ ...state, check: outcome.state, detail: outcome.error ?? null });
 }));
 
-router.post('/schools/:id/admissions', asyncHandler(async (req, res) => {
-  const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || 'inconnu';
-  if (!rateLimit(`${ip}:${req.params.id}`)) {
-    throw badRequest("Trop de demandes envoyées depuis cette connexion. Réessayez dans une heure.");
-  }
-
-  const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
-  if (!isListed(tenant)) throw notFound("Cet établissement n'est pas disponible dans l'annuaire.");
-  if (Number(tenant.admissions_open ?? 1) === 0) {
-    throw badRequest(`${tenant.name} ne prend pas de demande en ligne pour le moment.`);
-  }
-
-  const data = parseBody(requestSchema, req.body);
-  if (data.consent !== true) {
-    throw badRequest("Merci d'accepter la transmission de votre demande à l'établissement.");
-  }
-  if (!data.guardianEmail && !data.guardianPhone) {
-    throw badRequest('Indiquez au moins un e-mail ou un téléphone pour recevoir la décision.');
-  }
-
-  const photo = cleanImage(data.photo, 'La photo de l’enfant');
-  const photoThumb = cleanImage(data.photoThumb, 'La vignette de la photo');
-  const documents = cleanDocuments(data.documents ?? []);
-  const testFee = Number(tenant.test_fee ?? 0);
-  const testFeeStatus = testFee > 0 ? 'a_payer' : 'non_requis';
-
-  // Même famille, même enfant, dossier encore ouvert : on ne crée pas de doublon.
-  const existing = get(
+function publicAdmissionDuplicate(tenant, data) {
+  const email = String(data.guardianEmail ?? '').trim().toLowerCase();
+  const phone = String(data.guardianPhone ?? '').trim();
+  return get(
     `SELECT id, reference FROM admissions
-      WHERE school_id = ? AND lower(student_name) = lower(?)
+      WHERE school_id = ? AND lower(trim(student_name)) = lower(trim(?))
         AND status IN ('en_attente', 'en_revue')
-        AND COALESCE(lower(guardian_email), '') IN (?, ?)
+        AND ((? <> '' AND lower(trim(COALESCE(guardian_email, ''))) = ?)
+          OR (? <> '' AND trim(COALESCE(guardian_phone, '')) = ?))
       ORDER BY submitted_at DESC LIMIT 1`,
-    tenant.id, data.studentName, String(data.guardianEmail ?? '').toLowerCase(), '',
+    tenant.id, data.studentName, email, email, phone, phone,
   );
-  if (existing) {
-    const previous = get('SELECT public_token, test_fee, test_fee_status FROM admissions WHERE id = ?', existing.id);
-    res.json({
-      ok: true,
-      duplicate: true,
-      reference: existing.reference,
-      token: previous?.public_token ?? null,
-      testFee: Number(previous?.test_fee ?? 0),
-      testFeeStatus: previous?.test_fee_status ?? 'non_requis',
-      message: 'Votre demande est déjà transmise à l’établissement. Il vous répondra rapidement.',
-      school: { name: tenant.name, phone: tenant.phone ?? null, email: tenant.email ?? null },
-    });
-    return;
-  }
+}
 
-  const id = uid('adm');
-  const ts = now();
-  const reference = makeReference('INS', 'admissions');
-  const token = uid('suivi') + uid('');
-  run(
-    `INSERT INTO admissions (id, reference, student_name, birth_date, gender, level, guardian_name,
-       guardian_phone, guardian_email, previous_school, status, source, submitted_at, decision_at, notes,
-       school_id, created_at, updated_at, photo_url, photo_thumb, public_token,
-       test_fee, test_fee_status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'en_attente', 'Annuaire public', ?, NULL, ?, ?, ?, ?,
-       ?, ?, ?, ?, ?)`,
-    id, reference, data.studentName, data.birthDate ?? null, data.gender, data.level, data.guardianName,
-    data.guardianPhone ?? null, data.guardianEmail ?? null, data.previousSchool ?? null,
-    ts, data.notes ?? null, tenant.id, ts, ts,
-    photo, photoThumb, token, testFee, testFeeStatus,
+function publicAdmissionResponse(tenant, admission, documents = [], duplicate = false) {
+  return {
+    ok: true,
+    ...(duplicate ? { duplicate: true } : {}),
+    reference: admission.reference,
+    token: admission.public_token ?? admission.token ?? null,
+    testFee: Number(admission.test_fee ?? 0),
+    testFeeStatus: admission.test_fee_status ?? 'non_requis',
+    testFeeNote: tenant.test_fee_note ?? null,
+    documents: documents.map((doc) => ({ kind: doc.kind, label: doc.label, fileName: doc.fileName })),
+    message: duplicate
+      ? 'Votre demande est déjà transmise à l’établissement. Il vous répondra rapidement.'
+      : 'Demande transmise. L’établissement vous répond après examen du dossier.',
+    school: { name: tenant.name, phone: tenant.phone ?? null, email: tenant.email ?? null },
+  };
+}
+
+function replayPublicAdmission(record, tenant, res) {
+  if (record.operation !== 'public.admission.create') throw conflict('Cette clé de reprise a déjà servi à une autre opération.');
+  const saved = savedMutationResponse(record);
+  if (saved) return res.status(200).json(saved);
+  const admission = record.entityId ? get('SELECT * FROM admissions WHERE id = ?', record.entityId) : null;
+  if (!admission) throw conflict('La reprise de ce dossier nécessite une vérification manuelle.');
+  const documents = all(
+    'SELECT kind, label, file_name AS fileName FROM admission_documents WHERE admission_id = ? ORDER BY created_at',
+    admission.id,
   );
+  return res.status(200).json(publicAdmissionResponse(tenant, admission, documents, false));
+}
 
-  // Pièces jointes (photo, bulletins, acte de naissance…).
-  for (const doc of documents) {
-    run(
-      `INSERT INTO admission_documents (id, admission_id, school_id, kind, label, file_name, mime, size, data, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      uid('doc'), id, tenant.id, doc.kind, doc.label, doc.fileName, doc.mime, doc.size, doc.data, ts,
-    );
-  }
-
-  // La direction est prévenue immédiatement (notification + e-mail).
+function notifyNewPublicAdmission({ tenant, data, documents, reference, token, testFee }) {
   const pieces = documents.length ? ` · ${documents.length} pièce(s) jointe(s)` : '';
   const feeLine = testFee > 0 ? ` · frais de test ${testFee} ${tenant.currency ?? 'FCFA'} à régler` : '';
   void notifyStaff({
@@ -369,7 +344,6 @@ router.post('/schools/:id/admissions', asyncHandler(async (req, res) => {
     ctaLabel: 'Examiner la demande',
   }).catch(() => null);
 
-  // Accusé de réception à la famille : elle sait tout de suite que le dossier existe.
   if (data.guardianEmail) {
     void sendMail({
       to: data.guardianEmail,
@@ -398,18 +372,114 @@ router.post('/schools/:id/admissions', asyncHandler(async (req, res) => {
       }),
     }).catch(() => null);
   }
+}
 
-  res.status(201).json({
-    ok: true,
-    reference,
-    token,
-    testFee,
-    testFeeStatus,
-    testFeeNote: tenant.test_fee_note ?? null,
-    documents: documents.map((doc) => ({ kind: doc.kind, label: doc.label, fileName: doc.fileName })),
-    message: 'Demande transmise. L’établissement vous répond après examen du dossier.',
-    school: { name: tenant.name, phone: tenant.phone ?? null, email: tenant.email ?? null },
-  });
+router.post('/schools/:id/admissions', asyncHandler(async (req, res) => {
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant) throw notFound("Cet établissement n'est pas disponible dans l'annuaire.");
+  const data = parseBody(requestSchema, req.body);
+  const mutationId = normalizeClientMutationId(data.clientMutationId);
+  if (data.clientMutationId && !mutationId) throw badRequest('Clé de reprise invalide.');
+
+  // Une reprise avec la même clé renvoie le résultat d'origine avant les
+  // contrôles d'ouverture ou de limitation : elle ne recrée ni dossier ni mail.
+  if (mutationId) {
+    const prior = findClientMutation({ schoolId: tenant.id, actorId: 'public', mutationId });
+    if (prior) return replayPublicAdmission(prior, tenant, res);
+  }
+  if (!isListed(tenant)) throw notFound("Cet établissement n'est pas disponible dans l'annuaire.");
+  if (Number(tenant.admissions_open ?? 1) === 0) {
+    throw badRequest(`${tenant.name} ne prend pas de demande en ligne pour le moment.`);
+  }
+  const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || 'inconnu';
+  if (!rateLimit(`${ip}:${req.params.id}`)) {
+    throw badRequest("Trop de demandes envoyées depuis cette connexion. Réessayez dans une heure.");
+  }
+  if (data.consent !== true) {
+    throw badRequest("Merci d'accepter la transmission de votre demande à l'établissement.");
+  }
+  if (!data.guardianEmail) {
+    throw badRequest('Indiquez une adresse e-mail valide : elle servira à vous répondre et à ouvrir l’espace parent après l’inscription.');
+  }
+
+  const photo = cleanImage(data.photo, 'La photo de l’enfant');
+  const photoThumb = cleanImage(data.photoThumb, 'La vignette de la photo');
+  const documents = cleanDocuments(data.documents ?? []);
+  const testFee = Number(tenant.test_fee ?? 0);
+  const testFeeStatus = testFee > 0 ? 'a_payer' : 'non_requis';
+  let responseBody;
+  let duplicate = false;
+  let admissionId = null;
+  let reference = null;
+  let token = null;
+  const timestamp = now();
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (mutationId) {
+      const prior = findClientMutation({ schoolId: tenant.id, actorId: 'public', mutationId });
+      if (prior) {
+        db.exec('ROLLBACK');
+        return replayPublicAdmission(prior, tenant, res);
+      }
+    }
+    const existing = publicAdmissionDuplicate(tenant, data);
+    if (existing) {
+      const previous = get('SELECT * FROM admissions WHERE id = ?', existing.id);
+      const previousDocuments = all(
+        'SELECT kind, label, file_name AS fileName FROM admission_documents WHERE admission_id = ? ORDER BY created_at',
+        existing.id,
+      );
+      responseBody = publicAdmissionResponse(tenant, previous, previousDocuments, true);
+      duplicate = true;
+      admissionId = existing.id;
+      reference = existing.reference;
+      if (mutationId) saveClientMutation({
+        schoolId: tenant.id, actorId: 'public', mutationId,
+        operation: 'public.admission.create', entityId: admissionId, response: responseBody,
+      });
+      db.exec('COMMIT');
+    } else {
+      admissionId = uid('adm');
+      reference = makeReference('INS', 'admissions');
+      token = uid('suivi') + uid('');
+      run(
+        `INSERT INTO admissions (id, reference, student_name, birth_date, gender, level, guardian_name,
+           guardian_phone, guardian_email, previous_school, status, source, submitted_at, decision_at, notes,
+           school_id, created_at, updated_at, photo_url, photo_thumb, public_token,
+           test_fee, test_fee_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'en_attente', 'Annuaire public', ?, NULL, ?, ?, ?, ?,
+           ?, ?, ?, ?, ?)`,
+        admissionId, reference, data.studentName, data.birthDate ?? null, data.gender, data.level, data.guardianName,
+        data.guardianPhone ?? null, data.guardianEmail ?? null, data.previousSchool ?? null,
+        timestamp, data.notes ?? null, tenant.id, timestamp, timestamp,
+        photo, photoThumb, token, testFee, testFeeStatus,
+      );
+      for (const doc of documents) {
+        run(
+          `INSERT INTO admission_documents (id, admission_id, school_id, kind, label, file_name, mime, size, data, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          uid('doc'), admissionId, tenant.id, doc.kind, doc.label, doc.fileName, doc.mime, doc.size, doc.data, timestamp,
+        );
+      }
+      responseBody = publicAdmissionResponse(tenant, {
+        id: admissionId, reference, public_token: token,
+        test_fee: testFee, test_fee_status: testFeeStatus,
+      }, documents, false);
+      if (mutationId) saveClientMutation({
+        schoolId: tenant.id, actorId: 'public', mutationId,
+        operation: 'public.admission.create', entityId: admissionId, response: responseBody,
+      });
+      db.exec('COMMIT');
+    }
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+
+  if (duplicate) return res.status(200).json(responseBody);
+  notifyNewPublicAdmission({ tenant, data, documents, reference, token, testFee });
+  return res.status(201).json(responseBody);
 }));
 
 /* --------------------- Suivi du dossier par la famille -------------------- */
@@ -428,9 +498,8 @@ function dossierByToken(token) {
 }
 
 /**
- * Le dossier peut-il être réglé en ligne ? Dépend de trois choses : l'école a
- * activé l'encaissement en ligne, son pays est ouvert côté plateforme, et un
- * agrégateur est prêt pour ce pays.
+ * Le dossier peut-il être réglé en ligne ? L'école doit l'avoir activé,
+ * le pays doit être ouvert côté plateforme et Monerails doit être configuré.
  */
 function onlinePaymentOf(admission) {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', admission.school_id);
@@ -438,9 +507,40 @@ function onlinePaymentOf(admission) {
   const enabled = Number(settings?.online_collection ?? 0) === 1 && Boolean(tenant);
   if (!enabled) return { available: false, reason: "L'établissement n'a pas activé le paiement en ligne." };
   const target = collectionTarget(tenant);
-  return target.ok
-    ? { available: true, provider: target.provider.label, currency: String(tenant.currency ?? 'XAF').toUpperCase() }
-    : { available: false, reason: target.reason };
+  if (!target.ok) return { available: false, reason: target.reason };
+  const currency = String(tenant.currency ?? 'XAF').toUpperCase();
+  const operators = feeOperatorsFor(tenant.country_code, currency);
+  if (!operators.length) return {
+    available: false,
+    reason: `Aucun tarif public Monerails vérifié pour ${tenant.country_code ?? 'ce pays'} / ${currency}.`,
+  };
+  return { available: true, provider: target.provider.label, currency, operators };
+}
+
+function storedAdmissionQuote(intent) {
+  let payload = {};
+  try { payload = JSON.parse(intent?.payload ?? '{}'); } catch { /* ancienne intention */ }
+  if (payload.feeModel !== 'monerails-public-v1') return { payload, quote: null };
+  const quote = {
+    principalMinor: Number(payload.principalMinor), totalMinor: Number(payload.totalMinor),
+    currency: String(payload.currency ?? intent.currency ?? '').toUpperCase(),
+    operator: String(payload.operator ?? '').toUpperCase(), operatorLabel: String(payload.operatorLabel ?? ''),
+    country: String(payload.country ?? '').toUpperCase(), collectionBps: Number(payload.collectionBps),
+    payoutBps: Number(payload.payoutBps), collectionFeeMinor: Number(payload.collectionFeeMinor),
+    payoutFeeMinor: Number(payload.payoutFeeMinor), surchargeMinor: Number(payload.surchargeMinor),
+    scheduleVersion: String(payload.scheduleVersion ?? ''), source: String(payload.feeSource ?? ''),
+    netAfterCollectionMinor: Number(payload.netAfterCollectionMinor),
+    roundingReserveMinor: Number(payload.roundingReserveMinor),
+  };
+  const integers = [quote.principalMinor, quote.totalMinor, quote.collectionBps, quote.payoutBps,
+    quote.collectionFeeMinor, quote.payoutFeeMinor, quote.surchargeMinor,
+    quote.netAfterCollectionMinor, quote.roundingReserveMinor];
+  if (integers.some((value) => !Number.isSafeInteger(value)) || quote.principalMinor <= 0
+      || quote.totalMinor <= 0 || quote.totalMinor !== Number(intent.amount_minor)
+      || quote.currency !== String(intent.currency).toUpperCase() || !quote.operator || !quote.source) {
+    return { payload, quote: null };
+  }
+  return { payload, quote };
 }
 
 function dossierPublic(admission) {
@@ -490,6 +590,15 @@ router.get('/admissions/:token', asyncHandler(async (req, res) => {
 }));
 
 /** La famille ajoute une photo ou des documents après l'envoi de la demande. */
+function replayAdmissionDocuments(record, admission, res) {
+  if (record.operation !== 'public.admission.documents' || record.entityId !== admission.id) {
+    throw conflict('Cette clé de reprise a déjà servi à une autre opération.');
+  }
+  const saved = savedMutationResponse(record);
+  if (!saved) throw conflict('La reprise des pièces jointes nécessite une vérification manuelle.');
+  return res.status(200).json(saved);
+}
+
 router.post('/admissions/:token/documents', asyncHandler(async (req, res) => {
   const admission = dossierByToken(req.params.token);
   const data = parseBody(z.object({
@@ -499,21 +608,51 @@ router.post('/admissions/:token/documents', asyncHandler(async (req, res) => {
       fileName: z.string().max(160).nullable().optional(),
       data: z.string().min(32),
     })).min(1).max(5),
+    clientMutationId: z.string().trim().min(8).max(100).optional(),
   }), req.body);
-
-  const existing = get('SELECT COUNT(*) AS c FROM admission_documents WHERE admission_id = ?', admission.id).c;
-  if (existing >= 8) throw badRequest('Ce dossier contient déjà le maximum de pièces jointes (8).');
+  const mutationId = normalizeClientMutationId(data.clientMutationId);
+  if (data.clientMutationId && !mutationId) throw badRequest('Clé de reprise invalide.');
+  if (mutationId) {
+    const prior = findClientMutation({ schoolId: admission.school_id, actorId: 'public', mutationId });
+    if (prior) return replayAdmissionDocuments(prior, admission, res);
+  }
 
   const documents = cleanDocuments(data.documents);
   const ts = now();
-  for (const doc of documents) {
-    run(
-      `INSERT INTO admission_documents (id, admission_id, school_id, kind, label, file_name, mime, size, data, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      uid('doc'), admission.id, admission.school_id, doc.kind, doc.label, doc.fileName, doc.mime, doc.size, doc.data, ts,
-    );
+  let responseBody;
+  let replayRecord = null;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const prior = mutationId
+      ? findClientMutation({ schoolId: admission.school_id, actorId: 'public', mutationId })
+      : null;
+    if (prior) {
+      db.exec('COMMIT');
+      replayRecord = prior;
+    } else {
+      const existing = Number(get('SELECT COUNT(*) AS c FROM admission_documents WHERE admission_id = ?', admission.id)?.c ?? 0);
+      if (existing + documents.length > 8) throw badRequest('Ce dossier ne peut pas dépasser 8 pièces jointes.');
+      for (const doc of documents) {
+        run(
+          `INSERT INTO admission_documents (id, admission_id, school_id, kind, label, file_name, mime, size, data, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          uid('doc'), admission.id, admission.school_id, doc.kind, doc.label, doc.fileName, doc.mime, doc.size, doc.data, ts,
+        );
+      }
+      run('UPDATE admissions SET updated_at = ? WHERE id = ?', ts, admission.id);
+      responseBody = { ok: true, dossier: dossierPublic(dossierByToken(req.params.token)) };
+      if (mutationId) saveClientMutation({
+        schoolId: admission.school_id, actorId: 'public', mutationId,
+        operation: 'public.admission.documents', entityId: admission.id, response: responseBody,
+      });
+      db.exec('COMMIT');
+    }
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
-  run('UPDATE admissions SET updated_at = ? WHERE id = ?', ts, admission.id);
+  if (replayRecord) return replayAdmissionDocuments(replayRecord, admission, res);
+
   void notifyStaff({
     schoolId: admission.school_id,
     roles: ['admin'],
@@ -522,8 +661,20 @@ router.post('/admissions/:token/documents', asyncHandler(async (req, res) => {
     body: `${admission.student_name} (réf. ${admission.reference}) : ${documents.length} nouveau(x) document(s).`,
     link: '/app/inscriptions',
   }).catch(() => null);
+  res.status(201).json(responseBody);
+}));
 
-  res.status(201).json({ ok: true, dossier: dossierPublic(dossierByToken(req.params.token)) });
+/** Devis public des frais fixes d'inscription avant toute redirection Checkout. */
+router.get('/admissions/:token/payment-quote', asyncHandler(async (req, res) => {
+  const admission = dossierByToken(req.params.token);
+  if (!['a_payer', 'en_attente'].includes(admission.test_fee_status)) throw conflict('Ces frais ne sont pas à régler.');
+  const operator = String(req.query.operator ?? '').toUpperCase();
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', admission.school_id);
+  const currency = String(tenant?.currency ?? admission.school_currency ?? 'XAF').toUpperCase();
+  const principalMinor = toMinor(admission.test_fee ?? 0, currency);
+  const quote = familyPaymentQuote({ principalMinor, country: tenant?.country_code, currency, operator });
+  if (!quote) throw badRequest(`Aucun devis public Monerails vérifié pour ${tenant?.country_code ?? 'ce pays'} / ${operator || 'cet opérateur'}.`);
+  res.json({ quote });
 }));
 
 /**
@@ -532,12 +683,20 @@ router.post('/admissions/:token/documents', asyncHandler(async (req, res) => {
  */
 router.post('/admissions/:token/confirm', asyncHandler(async (req, res) => {
   const admission = dossierByToken(req.params.token);
-  const pending = all(
-    `SELECT reference FROM admission_payments WHERE admission_id = ? AND provider = 'monerails'
-       AND status = 'en_attente' ORDER BY created_at DESC LIMIT 1`, admission.id,
+  const latestPayment = all(
+    `SELECT reference, status FROM admission_payments WHERE admission_id = ? AND provider = 'monerails'
+       ORDER BY created_at DESC LIMIT 1`, admission.id,
   )[0];
-  const { reconcileSchoolCollection } = await import('../collections.js');
-  const outcome = pending ? await reconcileSchoolCollection(pending.reference) : { ok: false, state: 'inconnu' };
+  let outcome = { ok: false, state: 'inconnu' };
+  if (latestPayment?.status === 'paye') {
+    // Le webhook peut avoir confirmé le paiement avant le retour du navigateur.
+    outcome = { ok: true, state: 'paye', alreadyConfirmed: true };
+  } else if (latestPayment?.status === 'echec') {
+    outcome = { ok: false, state: 'echec' };
+  } else if (latestPayment?.status === 'en_attente') {
+    const { reconcileSchoolCollection } = await import('../collections.js');
+    outcome = await reconcileSchoolCollection(latestPayment.reference);
+  }
   res.json({ ok: outcome.ok, check: outcome.state, dossier: dossierPublic(dossierByToken(req.params.token)) });
 }));
 
@@ -558,6 +717,7 @@ router.post('/admissions/:token/pay', asyncHandler(async (req, res) => {
     // `en_ligne` : page Monerails (Mobile Money ou carte), confirmée par webhook.
     method: z.enum(['momo', 'sur_place', 'en_ligne']).default('momo'),
     provider: z.enum(['mtn', 'airtel', 'orange']).nullable().optional(),
+    operator: z.string().trim().min(2).max(32).optional(),
     phone: z.string().trim().max(40).nullable().optional(),
   }), req.body);
 
@@ -578,28 +738,146 @@ router.post('/admissions/:token/pay', asyncHandler(async (req, res) => {
     if (Number(settings?.online_collection ?? 0) !== 1) {
       throw badRequest("Cet établissement n'a pas activé le paiement en ligne. Choisissez « sur place » ou « Mobile Money ».");
     }
+    if (!data.operator) throw badRequest('Choisissez un opérateur et vérifiez le devis avant de payer en ligne.');
     const tenant = get('SELECT * FROM tenants WHERE id = ?', admission.school_id);
+    if (!tenant) throw notFound('Établissement introuvable.');
+    const currency = String(tenant.currency ?? 'XAF').toUpperCase();
+    const principalMinor = toMinor(amount, currency);
+    const requestedQuote = familyPaymentQuote({ principalMinor, country: tenant.country_code, currency, operator: data.operator });
+    if (!requestedQuote) throw badRequest(`Aucun tarif Monerails vérifié pour ${tenant.country_code ?? 'ce pays'} / ${data.operator}.`);
+
+    let payment;
+    const timestamp = now();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const currentAdmission = get('SELECT test_fee_status FROM admissions WHERE id = ?', admission.id);
+      if (!currentAdmission) throw notFound('Dossier d’inscription introuvable.');
+      if (currentAdmission.test_fee_status === 'paye') throw conflict('Les frais d’inscription sont déjà réglés.');
+      if (!['a_payer', 'en_attente'].includes(currentAdmission.test_fee_status)) {
+        throw badRequest('Les frais d’inscription ne sont pas attendus pour ce dossier.');
+      }
+      const otherPending = get(
+        "SELECT reference, method FROM admission_payments WHERE admission_id = ? AND status = 'en_attente' AND COALESCE(provider, '') <> 'monerails' ORDER BY created_at DESC LIMIT 1",
+        admission.id,
+      );
+      if (otherPending) throw conflict(`Un autre paiement (${otherPending.reference}) est déjà en attente. Vérifiez-le avant de choisir un autre moyen.`);
+      payment = get(
+        "SELECT * FROM admission_payments WHERE admission_id = ? AND provider = 'monerails' AND status = 'en_attente' ORDER BY created_at DESC LIMIT 1",
+        admission.id,
+      );
+      if (!payment) {
+        const reference = `ADM-${uid('pay').slice(-10).toUpperCase()}`;
+        run(
+          `INSERT INTO admission_payments (id, admission_id, school_id, reference, amount, currency, method,
+             provider, phone, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'Mobile Money', 'monerails', ?, 'en_attente', ?)`,
+          uid('adp'), admission.id, admission.school_id, reference,
+          fromMinor(requestedQuote.principalMinor, currency), currency,
+          data.phone ?? admission.guardian_phone ?? null, timestamp,
+        );
+        payment = get('SELECT * FROM admission_payments WHERE reference = ? AND admission_id = ?', reference, admission.id);
+      }
+      run(
+        "UPDATE admissions SET test_fee_status = 'en_attente', test_fee_method = 'Mobile Money (en ligne)', updated_at = ? WHERE id = ?",
+        timestamp, admission.id,
+      );
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+
+    const intent = get(
+      "SELECT * FROM payment_intents WHERE reference = ? AND school_id = ? AND provider = 'monerails'",
+      payment.reference, admission.school_id,
+    );
+    const stored = storedAdmissionQuote(intent);
+    if (intent && stored.payload.admissionId && stored.payload.admissionId !== admission.id) {
+      throw conflict('La référence de paiement ne correspond pas à ce dossier. Contactez l’établissement.');
+    }
+    if (stored.payload.operator && String(stored.payload.operator).toUpperCase() !== String(data.operator).toUpperCase()) {
+      throw conflict(`Un paiement est déjà en attente avec ${stored.payload.operator}. Reprenez ce paiement avant d’en choisir un autre opérateur.`);
+    }
+    if (intent && intent.status === 'echec') {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        run("UPDATE admission_payments SET status = 'echec' WHERE id = ? AND status = 'en_attente'", payment.id);
+        const stillPending = get("SELECT 1 AS x FROM admission_payments WHERE admission_id = ? AND status = 'en_attente' LIMIT 1", admission.id);
+        const alreadyPaid = get("SELECT 1 AS x FROM admission_payments WHERE admission_id = ? AND status = 'paye' LIMIT 1", admission.id);
+        if (!stillPending && !alreadyPaid) run(
+          "UPDATE admissions SET test_fee_status = 'a_payer', test_fee_method = NULL, updated_at = ? WHERE id = ?",
+          now(), admission.id,
+        );
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+      throw conflict('Cette tentative Monerails a échoué. Actualisez le dossier puis relancez un nouveau paiement.');
+    }
+
+    const effectiveQuote = stored.quote ?? requestedQuote;
+    const effectiveOperator = effectiveQuote.operator ?? data.operator;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      run(
+        "UPDATE admission_payments SET amount = ?, currency = ?, phone = COALESCE(?, phone) WHERE id = ? AND status = 'en_attente'",
+        fromMinor(effectiveQuote.principalMinor, currency), currency,
+        data.phone ?? admission.guardian_phone ?? null, payment.id,
+      );
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
     const { startAdmissionCheckout } = await import('../collections.js');
-    const checkout = await startAdmissionCheckout({ tenant, admission, amountMinor: amount });
-    if (!checkout.ok) throw badRequest(checkout.error);
-    run(
-      `INSERT INTO admission_payments (id, admission_id, school_id, reference, amount, currency, method, provider, phone, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'Mobile Money', 'monerails', ?, 'en_attente', ?)`,
-      uid('adp'), admission.id, admission.school_id, checkout.reference, amount,
-      admission.school_currency ?? 'XAF', data.phone ?? admission.guardian_phone ?? null, now(),
-    );
-    run(
-      'UPDATE admissions SET test_fee_status = ?, test_fee_method = ?, updated_at = ? WHERE id = ?',
-      'en_attente', 'Mobile Money (en ligne)', now(), admission.id,
-    );
-    res.status(201).json({
+    const checkout = await startAdmissionCheckout({
+      tenant, admission, amountMinor: effectiveQuote.principalMinor,
+      operator: effectiveOperator, reference: payment.reference, quote: effectiveQuote,
+    });
+    if (!checkout.ok) {
+      if (checkout.uncertain) {
+        return res.status(202).json({
+          ok: true, status: 'en_attente', uncertain: true, reference: payment.reference,
+          amountMinor: effectiveQuote.principalMinor, totalMinor: effectiveQuote.totalMinor,
+          surchargeMinor: effectiveQuote.surchargeMinor, amount: fromMinor(effectiveQuote.principalMinor, currency),
+          currency, operator: effectiveOperator, checkoutUrl: null, quote: effectiveQuote,
+          message: 'La réponse Monerails est incertaine. Aucun nouveau paiement ne sera créé; réessayez ou vérifiez ce dossier.',
+        });
+      }
+      if (checkout.definitive || !intent) {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          run("UPDATE admission_payments SET status = 'echec' WHERE id = ? AND status = 'en_attente'", payment.id);
+          const stillPending = get("SELECT 1 AS x FROM admission_payments WHERE admission_id = ? AND status = 'en_attente' LIMIT 1", admission.id);
+          const alreadyPaid = get("SELECT 1 AS x FROM admission_payments WHERE admission_id = ? AND status = 'paye' LIMIT 1", admission.id);
+          if (!stillPending && !alreadyPaid) run(
+            "UPDATE admissions SET test_fee_status = 'a_payer', test_fee_method = NULL, updated_at = ? WHERE id = ?",
+            now(), admission.id,
+          );
+          db.exec('COMMIT');
+        } catch (error) {
+          db.exec('ROLLBACK');
+          throw error;
+        }
+      }
+      throw badRequest(checkout.error);
+    }
+    res.status(intent ? 200 : 201).json({
       ok: true,
-      status: 'en_attente',
-      reference: checkout.reference,
-      amount,
-      currency: checkout.currency,
+      status: checkout.alreadyPaid ? 'paye' : 'en_attente',
+      reference: payment.reference,
+      amountMinor: effectiveQuote.principalMinor,
+      totalMinor: effectiveQuote.totalMinor,
+      surchargeMinor: effectiveQuote.surchargeMinor,
+      amount: fromMinor(effectiveQuote.principalMinor, currency),
+      currency,
+      operator: effectiveOperator,
       checkoutUrl: checkout.url,
-      message: "Page de paiement ouverte : réglez par Mobile Money ou carte, l'établissement est crédité dès confirmation.",
+      quote: effectiveQuote,
+      message: checkout.alreadyPaid
+        ? 'Ce paiement est déjà confirmé.'
+        : "Le total affiché inclut le principal scolaire et les frais Monerails estimés. Le paiement sera confirmé par webhook signé.",
     });
     return;
   }

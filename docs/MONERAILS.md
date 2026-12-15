@@ -2,7 +2,9 @@
 
 Monerails (monerails.com) regroupe **MTN MoMo, Orange Money, Airtel Money, Wave,
 M-Pesa…** dans 22 pays africains, plus le paiement par carte, derrière **une seule
-API**. L'école n'a aucun contrat à signer avec chaque opérateur.
+API**. C'est l'unique prestataire utilisé pour les paiements en ligne ; les
+paiements manuels de l'école (espèces, Mobile Money déclaré, banque, chèque) restent
+indépendants. L'école n'a aucun contrat à signer avec chaque opérateur.
 
 ## Ce que voit la famille
 
@@ -35,9 +37,9 @@ navigateur de téléphone, en français.
    - **Enregistrer les clés**, puis **Vérifier la connexion** (lecture du solde :
      aucun paiement n'est créé).
 
-C'est tout : dans **Espace école → Finances → Factures**, le bouton
-« Envoyer une demande Mobile Money » propose désormais **Monerails** en premier,
-et ouvre la page de paiement dans un nouvel onglet.
+C'est tout : dans **Espace école → Finances → Factures**, toute nouvelle
+session de paiement en ligne passe par Monerails et ouvre sa page sécurisée.
+Aucun adaptateur direct MTN/Airtel/Orange ni prestataire de secours n'est proposé.
 
 ## Comment la facture se solde
 
@@ -53,9 +55,75 @@ L'application ne croit jamais un navigateur. Elle attend le **webhook** :
 Ensuite : reçu généré, facture passée à « payée », encaissement inscrit en caisse,
 e-mail **et** SMS envoyés aux parents.
 
-Si le webhook n'arrive pas (réseau coupé côté opérateur), l'intention reste
-« en attente » : elle apparaît dans **Finances → Relances & Mobile Money** et peut
-être rapprochée à la main.
+Si le webhook tarde, la page de retour famille interroge Monerails côté serveur
+(`GET /v1/checkout/sessions/:id`). Le parent peut aussi toucher **Vérifier** dans
+l'historique des paiements. Le serveur ne crédite la facture qu'après réponse
+Monerails confirmant l'état payé et, quand ces champs sont fournis, le montant et
+la devise. Si Monerails est injoignable ou si la session reste ouverte, l'intention
+reste « en attente » : ne payez pas une seconde fois.
+
+## Parcours du minerval depuis l'espace parent
+
+Pour qu'un parent puisse payer, les quatre conditions sont nécessaires :
+
+1. l'école a créé une **facture** pour l'élève et le compte parent est rattaché à cet élève ;
+2. l'école a activé **Finances → Paramètres → Encaissement en ligne** ;
+3. la plateforme a ouvert le pays de l'école et configuré **la clé API et le secret du webhook signé** Monerails ;
+4. le parent ouvre **Paiements → Payer les frais en ligne**, choisit l'enfant puis la facture, vérifie le montant et continue sur la page hébergée Monerails.
+
+Après confirmation, la facture, le reçu et l'historique famille sont mis à jour.
+Le portefeuille de l'école est un **solde local théorique**, pas une lecture du
+solde Monerails : aujourd'hui il additionne le principal des paiements confirmés
+et soustrait les retraits enregistrés. Il ne réconcilie pas encore les champs
+`fee`/`net` remontés par Monerails. Ne pas promettre qu'un retrait du montant brut
+est immédiatement finançable.
+
+## Frais réseau : limite du Checkout hébergé
+
+La documentation Monerails v1 consultée (version publiée le 30 octobre 2026)
+confirme que le Checkout hébergé ne propose pas de champ `fee_payer`, surcharge ou
+commission à ajouter au payeur. Le guide précise que le client ne paie pas de frais
+sur la page et que les frais de collecte habituels sont débités du solde Monerails.
+Le résultat de la collecte renvoie ensuite `fee` et `net` (`amount - fee`). Voir
+[Checkout](https://docs.monerails.com/guides/checkout/),
+[Collections](https://docs.monerails.com/api-reference/collections/) et
+[Tarifs](https://monerails.com/pricing).
+
+Monerails indique que ses tarifs peuvent varier selon le pays, l'opérateur et le
+volume, et que le contrat fait foi lorsqu'un tarif public n'est pas applicable.
+Pour le Congo (`CG`, `XAF`), la couverture officielle répertorie MTN MoMo et
+Airtel Money; l'API est ouverte aux paiements et aux retraits Mobile Money, pas
+aux virements bancaires. La session hébergée actuelle laisse le parent choisir
+l'opérateur après sa création : l'application ne connaît donc pas le tarif exact
+à ajouter avant de créer une session.
+
+**Ne pas ajouter une majoration estimée ni réutiliser le taux de retrait configuré
+comme s'il s'agissait du tarif Monerails.** Pour faire supporter la collecte au
+parent sans montant arbitraire, il faut obtenir le barème applicable à notre
+compte pour chaque pays/opérateur et confirmer avec Monerails que l'ajustement du
+montant facturé est autorisé. L'interface devra alors annoncer le total et la
+majoration avant de rediriger vers le Checkout, et restreindre la session à la
+méthode dont le tarif est connu. Tant que cela n'est pas confirmé, le Checkout ne
+facture que le montant de la facture et le portefeuille reste affiché comme brut.
+
+## Retraits automatiques : API disponible, intégration à faire
+
+Monerails documente `POST /v1/payouts` pour transférer un montant à un destinataire
+Mobile Money ou bancaire; le payout renvoie son propre `fee`, réservé **en plus**
+du montant envoyé, et peut rester `processing` jusqu'au webhook
+`payout.succeeded` ou `payout.failed`. Au Congo, seul le retrait vers un wallet
+Mobile Money est ouvert; un virement bancaire n'est pas pris en charge. Voir
+[Couverture](https://docs.monerails.com/coverage/),
+[API Payouts](https://docs.monerails.com/api-reference/payouts/) et
+[Webhooks](https://docs.monerails.com/webhook-events/).
+
+Le code actuel n'appelle pas cette API : les retraits sont des demandes validées
+et marquées payées par la plateforme. Avant d'activer le payout automatique, il
+faut enregistrer et valider pour chaque école le nom du bénéficiaire, le numéro et
+l'opérateur, gérer les statuts/signatures/idempotence des payouts, et réconcilier
+les frais de collecte et de payout avec le solde propre à l'école. Le taux de
+retrait existant dans les paramètres plateforme ne remplace pas le `fee` retourné
+par Monerails.
 
 ## Tester sans facture : le lien de paiement de 100 FCFA
 
@@ -93,12 +161,16 @@ d'encaisser le premier franc.
 Variables d'environnement équivalentes : `MONERAILS_API_KEY`,
 `MONERAILS_WEBHOOK_SECRET`, `MONERAILS_BASE_URL`.
 
-## Alternative sans prestataire
+## Paiements manuels et historique
 
-Le module garde les connecteurs directs MTN / Airtel / Orange (variables
-`MOMO_*`) : utiles si une école obtient un accès opérateur direct. Les deux voies
-cohabitent ; Monerails est simplement plus rapide à mettre en place et couvre
-plus de pays.
+Les méthodes manuelles enregistrées par l'école restent inchangées (espèces,
+Mobile Money déclaré, virement, chèque, carte encaissée sur place, etc.). La
+suppression des adaptateurs SasPay, MTN/Airtel/Orange directs, Stripe et PayPal
+ne supprime aucune facture, intention, transaction, écriture comptable ou reçu
+historique. Les intentions MTN/Airtel/Orange directes restent consultables ;
+leurs anciens webhooks sont désactivés et ces intentions ne peuvent plus être
+confirmées par la simulation Monerails. Tout règlement ancien à rapprocher se
+traite manuellement dans les paiements de l'école.
 
 ## Parcours d'abonnement public (client → paiement → activation)
 
