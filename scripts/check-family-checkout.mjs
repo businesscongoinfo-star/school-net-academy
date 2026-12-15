@@ -9,11 +9,19 @@ import { createHmac } from 'node:crypto';
 import assert from 'node:assert/strict';
 
 let calls = [];
+let sessionStatus = 'open';
 const mock = createServer(async (req, res) => {
+  res.setHeader('content-type', 'application/json');
+  if (req.method === 'GET' && req.url === '/checkout/sessions/mock-session') {
+    res.writeHead(200);
+    res.end(JSON.stringify({ id: 'mock-session', status: sessionStatus, amount: 4000, currency: 'XAF' }));
+    return;
+  }
   let raw = ''; for await (const chunk of req) raw += chunk;
   calls.push(JSON.parse(raw));
-  res.writeHead(200, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ id: 'mock-session', url: 'https://example.com/checkout' }));
+  res.writeHead(200);
+  // Accepte aussi le nom snake_case couramment renvoyé pour une URL hébergée.
+  res.end(JSON.stringify({ id: 'mock-session', checkout_url: 'https://example.com/checkout' }));
 });
 await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
 const reservation = createServer();
@@ -24,8 +32,9 @@ const dir = await mkdtemp(join(tmpdir(), 'sna-family-checkout-'));
 const secret = 'whsec_integration_test_only';
 const child = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port),
   DB_FILE: join(dir, 'test.db'), SEED_DEMO: '1', NODE_ENV: 'development',
-  MONERAILS_API_KEY: 'mr_test_mock', MONERAILS_WEBHOOK_SECRET: secret,
-  MONERAILS_BASE_URL: `http://127.0.0.1:${mock.address().port}`, SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  MONERAILS_API_KEY: 'mr_test_mock', MONERAILS_WEBHOOK_SECRET: '',
+  MONERAILS_BASE_URL: `http://127.0.0.1:${mock.address().port}`, SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '',
+  SUPERADMIN_EMAIL: 'superadmin@schoolnet.academy', SUPERADMIN_PASSWORD: 'demo1234' }, stdio: ['ignore', 'pipe', 'pipe'] });
 try {
   await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('Démarrage serveur trop long')), 30000);
@@ -58,6 +67,7 @@ try {
   console.log('✓ Abonnement : aucune substitution silencieuse de devise.');
   const admin = await login('direction@schoolnet.academy');
   const parent = await login('parent.ondongo@schoolnet.academy');
+  const superAdmin = await login('superadmin@schoolnet.academy');
   const children = await api(parent, 'GET', '/api/students');
   const students = await api(admin, 'GET', '/api/students');
   const other = students.items.find((s) => !children.items.some((c) => c.id === s.id));
@@ -69,12 +79,18 @@ try {
   const foreign = await create(other.id);
   await api(admin, 'PUT', '/api/finance/settings', { onlineCollection: true });
   const url = `/api/finance/invoices/${invoice.id}/checkout`;
-  await api(parent, 'POST', `/api/finance/invoices/${foreign.id}/checkout`, { msisdn: '+242060000000', amountMinor: 1000 }, 404);
-  await api(parent, 'POST', url, { msisdn: '+242060000000', amountMinor: 10001 }, 400);
-  const [first, duplicate] = await Promise.all([request(url, { method: 'POST', cookie: parent, body: { msisdn: '+242060000000', amountMinor: 4000 } }), request(url, { method: 'POST', cookie: parent, body: { msisdn: '+242060000000', amountMinor: 4000 } })]);
+  await api(parent, 'POST', `/api/finance/invoices/${foreign.id}/checkout`, { amountMinor: 1000 }, 404);
+  await api(parent, 'POST', url, { amountMinor: 10001 }, 400);
+  const missingWebhook = await request(url, { method: 'POST', cookie: parent, body: { amountMinor: 4000 } });
+  assert.equal(missingWebhook.status, 400);
+  assert.match(missingWebhook.json.error, /webhook/i);
+  assert.equal(calls.length, 0, 'aucune session créée avant configuration du webhook signé');
+  await api(superAdmin, 'PUT', '/api/platform/integration/payments', { apiKey: 'mr_test_mock', webhookSecret: secret });
+  const [first, duplicate] = await Promise.all([request(url, { method: 'POST', cookie: parent, body: { amountMinor: 4000 } }), request(url, { method: 'POST', cookie: parent, body: { amountMinor: 4000 } })]);
   assert.deepEqual([first.status, duplicate.status].sort(), [201, 409]);
   const result = first.status === 201 ? first.json : duplicate.json;
   assert.equal(calls.length, 1); assert.equal(calls[0].amount, 4000); assert.equal(calls[0].countries[0], 'CG');
+  assert.equal(result.intent.checkoutUrl, 'https://example.com/checkout');
   const reference = result.intent.reference;
   async function webhook(amount, currency = 'XAF') {
     const body = JSON.stringify({ type: 'checkout.session.completed', data: { object: { client_reference: reference, status: 'complete', amount, currency } } });
@@ -82,8 +98,13 @@ try {
     const signature = createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
     return request('/api/webhooks/monerails', { method: 'POST', body, headers: { 'monerail-signature': `t=${timestamp},v1=${signature}` } });
   }
+  const pending = await api(parent, 'POST', `/api/finance/family/payment-intents/${reference}/confirm`, {});
+  assert.equal(pending.state, 'en_attente', 'une session non payée reste en attente');
   assert.equal((await webhook(5000)).status, 400);
   assert.equal((await webhook(4000, 'XOF')).status, 400);
+  sessionStatus = 'complete';
+  const confirmed = await api(parent, 'POST', `/api/finance/family/payment-intents/${reference}/confirm`, {});
+  assert.equal(confirmed.state, 'paye', 'le retour famille vérifie Monerails côté serveur');
   assert.equal((await webhook(4000)).status, 200);
   assert.equal((await webhook(4000)).status, 200);
   const detail = await api(admin, 'GET', `/api/finance/invoices/${invoice.id}`);

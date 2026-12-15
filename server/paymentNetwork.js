@@ -57,7 +57,8 @@ export function providers() {
     hasKey: Boolean(monerails.apiKey),
     keyHint: monerails.apiKey ? `••••${monerails.apiKey.slice(-4)}` : null,
     hasWebhookSecret: Boolean(monerails.webhookSecret),
-    ready: Boolean(monerails.apiKey),
+    // Une clé seule peut débiter sans que l'école reçoive la confirmation.
+    ready: Boolean(monerails.apiKey && monerails.webhookSecret),
     available: true,
     custom: false,
   }];
@@ -147,7 +148,11 @@ export function collectionTarget(tenant) {
   }
   const provider = providers()[0];
   if (!provider.ready) {
-    return { ok: false, reason: "Monerails n'est pas configuré : l'équipe doit enregistrer une clé dans Intégrations → Paiements." };
+    const missing = [
+      !provider.hasKey ? 'la clé API' : null,
+      !provider.hasWebhookSecret ? 'le secret du webhook signé' : null,
+    ].filter(Boolean).join(' et ');
+    return { ok: false, reason: `Paiement en ligne indisponible : configurez ${missing} Monerails dans Plateforme → Intégrations → Paiements.` };
   }
   return { ok: true, provider, country };
 }

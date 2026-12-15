@@ -55,9 +55,30 @@ L'application ne croit jamais un navigateur. Elle attend le **webhook** :
 Ensuite : reçu généré, facture passée à « payée », encaissement inscrit en caisse,
 e-mail **et** SMS envoyés aux parents.
 
-Si le webhook n'arrive pas (réseau coupé côté opérateur), l'intention reste
-« en attente » : elle apparaît dans **Finances → Relances & Mobile Money** et peut
-être rapprochée à la main.
+Si le webhook tarde, la page de retour famille interroge Monerails côté serveur
+(`GET /v1/checkout/sessions/:id`). Le parent peut aussi toucher **Vérifier** dans
+l'historique des paiements. Le serveur ne crédite la facture qu'après réponse
+Monerails confirmant l'état payé et, quand ces champs sont fournis, le montant et
+la devise. Si Monerails est injoignable ou si la session reste ouverte, l'intention
+reste « en attente » : ne payez pas une seconde fois.
+
+## Parcours du minerval depuis l'espace parent
+
+Pour qu'un parent puisse payer, les quatre conditions sont nécessaires :
+
+1. l'école a créé une **facture** pour l'élève et le compte parent est rattaché à cet élève ;
+2. l'école a activé **Finances → Paramètres → Encaissement en ligne** ;
+3. la plateforme a ouvert le pays de l'école et configuré **la clé API et le secret du webhook signé** Monerails ;
+4. le parent ouvre **Paiements → Payer les frais en ligne**, choisit l'enfant puis la facture, vérifie le montant et continue sur la page hébergée Monerails.
+
+Après confirmation, la facture, le reçu, l'historique famille et le portefeuille
+théorique de l'école sont mis à jour. Le portefeuille est calculé depuis les
+paiements confirmés et les retraits enregistrés. Les demandes de retrait sont
+validées et payées manuellement par la plateforme ; le transfert bancaire ou
+Mobile Money n'est pas automatique. Le solde affiché est **brut avant les frais
+que Monerails peut retenir** : seuls les frais de retrait configurés dans la
+plateforme sont calculés aujourd'hui. Le taux de frais réel du prestataire doit
+être confirmé avec Monerails avant d'afficher un solde net ou de débiter ces frais.
 
 ## Tester sans facture : le lien de paiement de 100 FCFA
 

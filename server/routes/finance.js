@@ -15,7 +15,7 @@ import {
   nextReceiptNumber, stageForDate, DUNNING_STAGES,
 } from '../finance.js';
 import {
-  providersPublic, providerPublic, requestPayment, storeIntent, intentById, intentReference,
+  providersPublic, providerPublic, requestPayment, storeIntent, intentById, intentReference, monerailsConfig,
 } from '../momo.js';
 import { walletOf, requestWithdrawal, publicWithdrawal } from '../wallet.js';
 import { withdrawalPolicy, collectionTarget } from '../paymentNetwork.js';
@@ -988,10 +988,82 @@ router.get('/family/payment-intents', asyncHandler(async (req, res) => {
     planName: row.plan_name })) });
 }));
 
+// Vérification serveur à serveur si le webhook est en retard. Le parent ne peut
+// demander la vérification que pour une intention de l'un de ses enfants.
+router.post('/family/payment-intents/:reference/confirm', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'parent') throw forbidden();
+  const schoolId = schoolOf(req);
+  const scope = parentScope(req.user, 's');
+  const intent = get(`SELECT i.* FROM payment_intents i JOIN students s ON s.id = i.student_id
+    WHERE i.reference = ? AND i.school_id = ? AND ${scope.sql}`,
+  req.params.reference, schoolId, ...scope.params);
+  if (!intent || !intent.invoice_id) throw notFound('Paiement introuvable.');
+  if (intent.provider !== 'monerails') throw conflict('Cette intention utilise un prestataire retiré.');
+  if (intent.status === 'paye') return res.json({ ok: true, state: 'paye', alreadyConfirmed: true });
+  if (intent.status !== 'en_attente') return res.json({ ok: false, state: intent.status });
+
+  const config = monerailsConfig();
+  if (!config.apiKey) throw badRequest('La clé API Monerails est absente. Contactez l’établissement.');
+  if (!intent.external_ref) throw conflict('La session Monerails est introuvable. Contactez l’établissement avant de réessayer.');
+
+  let response;
+  let payload;
+  try {
+    response = await fetch(`${config.baseUrl}/checkout/sessions/${encodeURIComponent(intent.external_ref)}`, {
+      headers: { Authorization: `Bearer ${config.apiKey}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(15_000),
+    });
+    payload = await response.json().catch(() => null);
+  } catch (error) {
+    throw Object.assign(new Error(`Vérification Monerails impossible : ${String(error?.message ?? error).slice(0, 140)}`), { status: 502 });
+  }
+  if (!response.ok || !payload) {
+    throw Object.assign(new Error(`Monerails n’a pas pu vérifier ce paiement (HTTP ${response.status}).`), { status: 502 });
+  }
+
+  const session = payload?.data?.object ?? payload?.data ?? payload;
+  const status = String(session?.status ?? session?.payment_status ?? '').toLowerCase();
+  const paid = ['complete', 'completed', 'succeeded', 'paid', 'successful'].includes(status);
+  const failed = ['failed', 'expired', 'canceled', 'cancelled'].includes(status);
+  if (failed) {
+    let details = {};
+    try { details = JSON.parse(intent.payload || '{}'); } catch { /* format ancien */ }
+    details.failure = { code: session?.failure_code ?? status, message: session?.failure_message ?? null, at: now() };
+    run("UPDATE payment_intents SET status = 'echec', payload = ?, updated_at = ? WHERE id = ? AND status = 'en_attente'",
+      JSON.stringify(details), now(), intent.id);
+    const updated = intentById(intent.id);
+    if (updated?.status === 'paye') return res.json({ ok: true, state: 'paye', alreadyConfirmed: true });
+    recordAudit({ req, action: 'paiement.parent_verification', entity: 'payment_intent', entityId: intent.id,
+      after: { reference: intent.reference, state: 'echec' } });
+    return res.json({ ok: false, state: 'echec' });
+  }
+  if (!paid) {
+    recordAudit({ req, action: 'paiement.parent_verification', entity: 'payment_intent', entityId: intent.id,
+      after: { reference: intent.reference, state: 'en_attente' } });
+    return res.json({ ok: true, state: 'en_attente' });
+  }
+
+  const amount = Number(session?.amount ?? session?.net ?? session?.amount_minor ?? 0);
+  if (Number.isFinite(amount) && amount > 0 && amount !== Number(intent.amount_minor)) {
+    recordAudit({ req, action: 'paiement.monerails_montant_invalide', entity: 'payment_intent', entityId: intent.id,
+      after: { attenduMinor: Number(intent.amount_minor), recu: amount, source: 'verification_serveur' } });
+    throw conflict('Le montant confirmé ne correspond pas à la facture. Contactez l’établissement.');
+  }
+  if (session?.currency && String(session.currency).toUpperCase() !== String(intent.currency).toUpperCase()) {
+    throw conflict('La devise confirmée ne correspond pas à la facture. Contactez l’établissement.');
+  }
+  const result = await confirmIntent(intent, req, session);
+  res.json({ ok: true, state: 'paye', ...result });
+}));
+
 // Paiement d'une facture par son parent : jamais de simulation présentée comme un paiement réel.
 router.post('/invoices/:id/checkout', asyncHandler(async (req, res) => {
   if (req.user.role !== 'parent') throw forbidden();
-  const data = parseBody(z.object({ msisdn: z.string().trim().min(6).max(30), amountMinor: z.number().int().min(1).max(1_000_000_000) }), req.body);
+  // Monerails héberge la page de règlement et y demande lui-même le moyen de paiement.
+  const data = parseBody(z.object({
+    msisdn: z.string().trim().min(6).max(30).nullable().optional(),
+    amountMinor: z.number().int().min(1).max(1_000_000_000),
+  }), req.body);
   const schoolId = schoolOf(req);
   const guard = parentScope(req.user, 's');
   const invoice = get(`SELECT i.* FROM invoices i JOIN students s ON s.id = i.student_id
@@ -1006,7 +1078,9 @@ router.post('/invoices/:id/checkout', asyncHandler(async (req, res) => {
   const target = collectionTarget(tenant);
   if (!target.ok) throw badRequest(target.reason);
   const provider = target.provider.adapter;
-  if (!providerPublic(provider)?.configured) throw badRequest('Le prestataire de paiement n’est pas complètement configuré.');
+  const providerConfig = providerPublic(provider);
+  if (!providerConfig?.configured) throw badRequest('La clé API Monerails n’est pas configurée.');
+  if (!providerConfig.webhook) throw badRequest('Le secret du webhook Monerails n’est pas configuré : aucun paiement ne pourra être confirmé.');
   // Réserver l'intention avant tout appel réseau : le webhook peut arriver
   // immédiatement et deux clics ne doivent pas créer deux demandes simultanées.
   let id;
@@ -1021,14 +1095,14 @@ router.post('/invoices/:id/checkout', asyncHandler(async (req, res) => {
     if (pending) throw conflict('Un paiement est déjà en attente pour cette facture. Contactez votre établissement avant de réessayer.');
     reference = intentReference();
     id = storeIntent({ schoolId, invoiceId: invoice.id, studentId: invoice.student_id,
-      provider, msisdn: data.msisdn, amountMinor: data.amountMinor, currency: invoice.currency, reference,
+      provider, msisdn: data.msisdn ?? null, amountMinor: data.amountMinor, currency: invoice.currency, reference,
       status: 'en_attente', externalRef: null, payload: { mode: 'reel', message: 'Initialisation du paiement' } });
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
   }
-  const result = await requestPayment({ provider, msisdn: data.msisdn, amountMinor: data.amountMinor,
+  const result = await requestPayment({ provider, amountMinor: data.amountMinor,
     currency: invoice.currency, reference, country: target.country,
     description: `Frais scolaires ${invoice.reference}` });
   if (result.status === 'echec' || result.mode !== 'reel') {
@@ -1063,6 +1137,10 @@ router.post('/momo/intents', asyncHandler(async (req, res) => {
   if (balance <= 0) throw conflict('Cette facture est déjà soldée.');
   const amountMinor = data.amountMinor ?? balance;
   if (amountMinor > balance) throw badRequest('Le montant dépasse le solde de la facture.');
+  const providerConfig = providerPublic(data.provider);
+  if (providerConfig?.configured && !providerConfig.webhook) {
+    throw badRequest('Le secret du webhook Monerails doit être configuré avant de créer une session réelle.');
+  }
 
   const reference = intentReference();
   const result = await requestPayment({

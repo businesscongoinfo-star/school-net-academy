@@ -17,7 +17,7 @@ type CountryRow = {
   providers: { id: string; label: string; ready: boolean }[];
 };
 
-type Provider = { id: string; label: string; hasKey: boolean; keyHint: string | null; ready: boolean };
+type Provider = { id: string; label: string; hasKey: boolean; keyHint: string | null; hasWebhookSecret: boolean; ready: boolean };
 
 type Withdrawal = {
   id: string; reference: string; amountMinor: number; feeMinor: number; netMinor: number;
@@ -155,14 +155,14 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
           <SectionHead title="Paiement en ligne" action={<Wallet size={16} />} />
           <p className="muted-xs" style={{ marginTop: -4 }}>
             Monerails est l’unique prestataire de paiement en ligne pour les familles et les abonnements.
-            Configurez sa clé API et son webhook dans Plateforme → Intégrations → Paiements.
+            La clé API et le secret du webhook signé doivent tous deux être configurés avant d’accepter un paiement.
             Les paiements manuels de chaque école restent disponibles.
           </p>
           <div className="row gap-12" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
               <div className="cell-main">{monerails?.label ?? 'Monerails'}</div>
               <div className="muted-xs">
-                Page de paiement hébergée · {monerails?.hasKey ? `clé ${monerails.keyHint}` : 'clé API non configurée'}
+                Page hébergée · {monerails?.hasKey ? `clé ${monerails.keyHint}` : 'clé API absente'} · {monerails?.hasWebhookSecret ? 'webhook signé configuré' : 'secret webhook absent'}
               </div>
             </div>
             <Badge tone={monerails?.ready ? 'success' : 'warning'}>

@@ -149,11 +149,12 @@ export async function createSelfTestSession({ amount = 100, currency = 'XAF' } =
       const text = payload?.error?.message ?? JSON.stringify(payload).slice(0, 160);
       return { ok: false, error: `Monerails : ${code} — ${text}`.slice(0, 240) };
     }
+    const session = payload?.data?.object ?? payload?.data ?? payload;
     return {
       ok: true,
       reference,
-      url: payload?.url ?? null,
-      sessionId: payload?.id ?? null,
+      url: session?.url ?? session?.checkout_url ?? session?.checkoutUrl ?? null,
+      sessionId: session?.id ?? session?.session_id ?? null,
       mode: settings.apiKey.startsWith('mr_live_') ? 'live' : 'test',
       amount: Math.max(1, Math.round(Number(amount) || 100)),
       currency,
@@ -253,11 +254,12 @@ export async function requestPayment({ provider, amountMinor, currency, referenc
         message: `Monerails : ${code} — ${text}`.slice(0, 220),
       };
     }
+    const session = payload?.data?.object ?? payload?.data ?? payload;
     return {
       status: 'en_attente',
       mode: 'reel',
-      externalRef: payload?.id ?? null,
-      checkoutUrl: payload?.url ?? null,
+      externalRef: session?.id ?? session?.session_id ?? null,
+      checkoutUrl: session?.url ?? session?.checkout_url ?? session?.checkoutUrl ?? null,
       message: 'Page de paiement Monerails prête : le parent règle sur son téléphone.',
     };
   } catch (error) {
