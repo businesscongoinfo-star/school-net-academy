@@ -11,6 +11,7 @@ import {
 import { redactStudent } from '../privacy.js';
 import { studentPortalEnabled } from '../flags.js';
 import { issueStudentInvitation } from '../studentInvitation.js';
+import { findClientMutation, clientMutationId as normalizeClientMutationId, saveClientMutation } from '../clientMutations.js';
 import { renderEmail, sendMail } from '../mailer.js';
 
 const router = Router();
@@ -81,6 +82,7 @@ const studentSchema = z.object({
   // Photo : data URL JPEG/PNG produite par le navigateur (≤ 400 ko) ou URL externe.
   photo: z.string().max(400_000).nullable().optional(),
   photoThumb: z.string().max(80_000).nullable().optional(),
+  clientMutationId: z.string().trim().min(8).max(100).optional(),
 });
 
 // Les champs par défaut de l'inscription ne doivent jamais être appliqués à
@@ -607,16 +609,40 @@ async function notifyStudentChanges(before, patch, after, req) {
 
 const first = (name = '') => String(name).trim().split(/\s+/)[0] || '';
 
+async function replayStudentMutation(record, req, res) {
+  if (record.operation !== 'students.create') throw conflict('Cette clé de reprise a déjà servi à une autre opération.');
+  const student = record.entityId ? get('SELECT * FROM students WHERE id = ?', record.entityId) : null;
+  if (!student) throw conflict('La reprise de cette inscription nécessite une vérification manuelle.');
+  let access = null;
+  let studentAccess = null;
+  if (student.student_type === 'etudiant') {
+    if (student.status === 'actif') {
+      studentAccess = await inviteUniversityStudent(student.id, schoolIdOf(req.user), student.student_email);
+    }
+  } else {
+    access = ensureParentAccess(student.id, { actorId: req.user.id });
+  }
+  return res.status(200).json({
+    student, parentAccess: parentAccessSummary(access), studentAccess, replayed: true,
+  });
+}
+
 router.post('/', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const data = parseBody(studentSchema, req.body);
   data.photo = cleanPhoto(data.photo);
   data.photoThumb = cleanPhoto(data.photoThumb);
-  const schoolKind = get('SELECT kind FROM tenants WHERE id = ?', schoolIdOf(req.user))?.kind;
+  const mutationId = normalizeClientMutationId(data.clientMutationId);
+  if (data.clientMutationId && !mutationId) throw badRequest('Clé de reprise invalide.');
+  const schoolId = schoolIdOf(req.user);
+  if (mutationId) {
+    const prior = findClientMutation({ schoolId, actorId: req.user.id, mutationId });
+    if (prior) return replayStudentMutation(prior, req, res);
+  }
+  const schoolKind = get('SELECT kind FROM tenants WHERE id = ?', schoolId)?.kind;
   if (data.studentType === 'etudiant' && !['universite', 'mixte'].includes(schoolKind)) {
     throw badRequest('Les comptes étudiants autonomes sont réservés aux universités.');
   }
-  const school = schoolScope(req.user);
   const clsScope = schoolScope(req.user, 'c');
   if (data.classId && !get(`SELECT id FROM classes c WHERE c.id = ? AND ${clsScope.sql}`, data.classId, ...clsScope.params)) {
     throw badRequest('La classe sélectionnée est introuvable.');
@@ -628,26 +654,49 @@ router.post('/', asyncHandler(async (req, res) => {
       throw conflict('Cette adresse est déjà utilisée ou réservée par un autre compte.');
     }
   }
-  const id = uid('stu');
-  const ts = now();
-  run(
-    `INSERT INTO students (id, matricule, first_name, last_name, gender, birth_date, class_id,
-       guardian_name, guardian_phone, guardian_email, student_email, address, status, student_type, program_id,
-       academic_level, enrolled_at, notes, photo_url, photo_thumb, created_at, updated_at, school_id, tenant_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id, data.matricule?.trim() || nextMatricule(req.user), ...toRow(data, new Date().toISOString().slice(0, 10), ts),
-    schoolIdOf(req.user), req.user.tenantId ?? null,
-  );
-  // Chaque nouvel élève reçoit immédiatement sa carte (QR + code-barres + badge NFC).
-  issueCard(id);
+
+  let id;
   let access = null;
+  const ts = now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // Recheck while holding the SQLite write lock so simultaneous retries of
+    // one client mutation cannot create two student rows.
+    if (mutationId) {
+      const prior = findClientMutation({ schoolId, actorId: req.user.id, mutationId });
+      if (prior) {
+        db.exec('ROLLBACK');
+        return replayStudentMutation(prior, req, res);
+      }
+    }
+    id = uid('stu');
+    run(
+      `INSERT INTO students (id, matricule, first_name, last_name, gender, birth_date, class_id,
+         guardian_name, guardian_phone, guardian_email, student_email, address, status, student_type, program_id,
+         academic_level, enrolled_at, notes, photo_url, photo_thumb, created_at, updated_at, school_id, tenant_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, data.matricule?.trim() || nextMatricule(req.user), ...toRow(data, new Date().toISOString().slice(0, 10), ts),
+      schoolId, req.user.tenantId ?? null,
+    );
+    // Les effets en base (carte et accès parent) partagent la transaction avec
+    // la clé d'idempotence; une reprise ne répète pas leurs créations.
+    issueCard(id);
+    if (data.studentType !== 'etudiant') access = ensureParentAccess(id, { actorId: req.user.id });
+    if (mutationId) saveClientMutation({
+      schoolId, actorId: req.user.id, mutationId, operation: 'students.create', entityId: id,
+    });
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+
   let studentAccess = null;
+  let emailDelivery = null;
   if (data.studentType === 'etudiant') {
-    if (data.status === 'actif') studentAccess = await inviteUniversityStudent(id, schoolIdOf(req.user), data.studentEmail);
+    if (data.status === 'actif') studentAccess = await inviteUniversityStudent(id, schoolId, data.studentEmail);
   } else {
-    // Pour les écoles et lycées, le compte parent reste automatiquement créé.
-    access = ensureParentAccess(id, { actorId: req.user.id });
-    if (access?.credentials) await emailParentCredentials(access, `${data.firstName} ${data.lastName}`).catch(() => null);
+    if (access?.credentials) emailDelivery = await emailParentCredentials(access, `${data.firstName} ${data.lastName}`);
     notifyGuardian(id, {
       kind: 'inscription',
       title: `Nouvelle inscription : ${data.firstName} ${data.lastName}`,
@@ -656,7 +705,7 @@ router.post('/', asyncHandler(async (req, res) => {
     }).catch(() => undefined);
   }
   const created = get('SELECT * FROM students WHERE id = ?', id);
-  res.status(201).json({ student: created, parentAccess: parentAccessSummary(access), studentAccess });
+  res.status(201).json({ student: created, parentAccess: parentAccessSummary(access, emailDelivery), studentAccess });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
@@ -726,15 +775,16 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
   let access = null;
   let studentAccess = null;
+  let emailDelivery = null;
   if (updated.student_type === 'etudiant') {
     if (updated.status === 'actif' && updated.student_email) {
       studentAccess = await inviteUniversityStudent(req.params.id, schoolIdOf(req.user), updated.student_email);
     }
   } else if (emailChanged || (!existing.guardian_user_id && updated.guardian_email)) {
     access = ensureParentAccess(req.params.id, { actorId: req.user.id });
-    if (access?.credentials) await emailParentCredentials(access, `${updated.first_name} ${updated.last_name}`).catch(() => null);
+    if (access?.credentials) emailDelivery = await emailParentCredentials(access, `${updated.first_name} ${updated.last_name}`);
   }
-  res.json({ student: updated, parentAccess: parentAccessSummary(access), studentAccess });
+  res.json({ student: updated, parentAccess: parentAccessSummary(access, emailDelivery), studentAccess });
 }));
 
 /**
@@ -764,10 +814,10 @@ router.post('/:id/parent-access', asyncHandler(async (req, res) => {
   if (access.status === 'no-email') {
     throw badRequest("Renseignez d'abord l'e-mail du tuteur sur la fiche de l'élève.");
   }
-  if (access.credentials) {
-    await emailParentCredentials(access, `${student.firstName} ${student.lastName}`).catch(() => null);
-  }
-  res.json({ parentAccess: parentAccessSummary(access), studentId: req.params.id });
+  const emailDelivery = access.credentials
+    ? await emailParentCredentials(access, `${student.firstName} ${student.lastName}`)
+    : null;
+  res.json({ parentAccess: parentAccessSummary(access, emailDelivery), studentId: req.params.id });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {

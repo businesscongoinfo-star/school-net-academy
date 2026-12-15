@@ -1,4 +1,3 @@
-import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useLanguage, translate } from '../../lib/language';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -42,18 +41,18 @@ function greeting() {
 }
 
 export function TeacherDashboard() {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
-  const t = (value: string) => translate(language, value);
+  const t = (value: string, values?: Readonly<Record<string, string | number>>) => translate(language, value, values);
   const { user } = useAuth();
   const { data, isLoading, isFetching, refetch, isError } = useQuery({
     queryKey: ['dashboard', 'teacher'],
     queryFn: () => get<TeacherDashboardData>('/dashboard'),
   });
 
-  const today = new Intl.DateTimeFormat(language === 'fr' ? 'fr-FR' : language === 'en' ? 'en' : language === 'sw' ? 'sw' : language === 'pt' ? 'pt' : 'ar', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
-    .format(new Date());
+  const dateLocale = language === 'fr' ? 'fr-FR' : language;
+  const todayDate = new Date();
+  const today = new Intl.DateTimeFormat(dateLocale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(todayDate);
+  const todayWeekday = new Intl.DateTimeFormat(dateLocale, { weekday: 'long' }).format(todayDate);
   const kpis = data?.kpis;
   const rate = kpis?.attendanceRate ?? null;
 
@@ -61,7 +60,7 @@ export function TeacherDashboard() {
     <>
       <PageHeader
         title={t("Tableau de bord")}
-        subtitle={`${today.charAt(0).toUpperCase()}${today.slice(1)} · ${data?.term ?? 'Trimestre en cours'}`}
+        subtitle={`${today.charAt(0).toUpperCase()}${today.slice(1)} · ${t(data?.term ?? 'Trimestre en cours')}`}
         actions={(
           <div className="row gap-8 wrap">
             <Link to="/app/presences"><Button variant="primary" icon={UserCheck}>{t("Faire l’appel")}</Button></Link>
@@ -87,12 +86,9 @@ export function TeacherDashboard() {
           <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
             <span className="empty-icon" style={{ margin: 0 }}><Info size={18} /></span>
             <div className="grow">
-              <strong>{__snaT("Votre fiche enseignant n’est pas encore reliée à ce compte")}</strong>
+              <strong>{t("Votre fiche enseignant n’est pas encore reliée à ce compte")}</strong>
               <p className="small" style={{ marginTop: 4 }}>
-                Vos classes, séances et notes existent peut-être dans l’établissement, mais sous une autre
-                adresse e-mail. Demandez à la direction d’enregistrer la même adresse
-                ({user?.email}) sur votre fiche enseignant : votre tableau de bord se remplira
-                automatiquement au prochain démarrage.
+                {t('Vos classes, séances et notes sont peut-être déjà enregistrées dans l’établissement avec une autre adresse e-mail. Demandez à la direction d’utiliser l’adresse {email} sur votre fiche enseignant. Votre tableau de bord se mettra à jour automatiquement.', { email: user?.email ?? '' })}
               </p>
             </div>
           </div>
@@ -103,25 +99,25 @@ export function TeacherDashboard() {
         <h2>{t(greeting())}, {user?.name.split(' ')[0]} 👋</h2>
         <p>
           {data?.teacher
-            ? `${data.teacher.subject} · ${data.teacher.name} — vos classes, vos séances et les notes du trimestre en un coup d’œil.`
-            : 'Voici l’essentiel de votre journée d’enseignement.'}
+            ? t('Votre enseignement : {subject} · {name}. Retrouvez vos classes, vos séances et les notes du trimestre en un coup d’œil.', { subject: t(data.teacher.subject), name: data.teacher.name })
+            : t('Voici l’essentiel de votre journée d’enseignement.')}
         </p>
         <div className="hello-stats">
           <div>
             <div className="v">{kpis?.students ?? 0}</div>
-            <div className="l">{__snaT("Élèves dans mes classes")}</div>
+            <div className="l">{t("Élèves dans mes classes")}</div>
           </div>
           <div>
             <div className="v">{kpis?.classes ?? 0}</div>
-            <div className="l">{__snaT("Classes suivies")}</div>
+            <div className="l">{t("Classes suivies")}</div>
           </div>
           <div>
             <div className="v">{formatAverage(kpis?.average ?? null)}<span style={{ fontSize: 12, color: '#8dc2b8' }}>/20</span></div>
-            <div className="l">{__snaT("Moyenne de mes classes")}</div>
+            <div className="l">{t("Moyenne de mes classes")}</div>
           </div>
           <div>
             <div className="v">{kpis?.sessionsToday ?? 0}</div>
-            <div className="l">{__snaT("Séances aujourd’hui")}</div>
+            <div className="l">{t("Séances aujourd’hui")}</div>
           </div>
         </div>
       </section>
@@ -130,27 +126,27 @@ export function TeacherDashboard() {
         <StatCard
           label={t("Élèves suivis")} icon={Users} loading={isLoading}
           value={String(kpis?.students ?? 0)}
-          foot={<span>{kpis?.classes ?? 0} classe(s)</span>}
+          foot={<span>{t('Classes suivies : {count}', { count: kpis?.classes ?? 0 })}</span>}
         />
         <StatCard
           label={t("Notes saisies")} icon={Award} tone="violet" loading={isLoading}
           value={String(kpis?.gradesEntered ?? 0)}
-          foot={<span>{data?.term ?? 'Trimestre'}</span>}
+          foot={<span>{t(data?.term ?? 'Trimestre')}</span>}
         />
         <StatCard
           label={t("Présence du jour")} icon={UserCheck} tone="info" loading={isLoading}
           value={rate === null ? '—' : `${rate}%`}
-          foot={<span>{data?.today.attendance.total ?? 0} pointage(s) dans mes classes</span>}
+          foot={<span>{t('Pointages dans mes classes : {count}', { count: data?.today.attendance.total ?? 0 })}</span>}
         />
         <StatCard
           label={t("Moyenne")} icon={GraduationCap} tone="amber" loading={isLoading}
           value={`${formatAverage(kpis?.average ?? null)}/20`}
-          foot={<Badge tone={appreciationOf(kpis?.average ?? null).tone}>{appreciationOf(kpis?.average ?? null).label}</Badge>}
+          foot={<Badge tone={appreciationOf(kpis?.average ?? null).tone}>{t(appreciationOf(kpis?.average ?? null).label)}</Badge>}
         />
       </div>
 
       <Card className="card-pad mt-16">
-        <SectionHead title={t("Raccourcis")} action={<span className="small muted">{SHORTCUTS.length} actions fréquentes</span>} />
+        <SectionHead title={t("Raccourcis")} action={<span className="small muted">{t('Actions fréquentes : {count}', { count: SHORTCUTS.length })}</span>} />
         <div className="dash-shortcuts">
           {SHORTCUTS.map((shortcut) => (
             <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
@@ -174,17 +170,17 @@ export function TeacherDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Séances du jour")}</h3>
-              <p className="card-sub">{data?.today.day ?? ''} · emploi du temps personnel</p>
+              <p className="card-sub">{todayWeekday.charAt(0).toUpperCase() + todayWeekday.slice(1)} · {t('emploi du temps personnel')}</p>
             </div>
-            <Link to="/app/emploi-du-temps" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Planning")}</Link>
+            <Link to="/app/emploi-du-temps" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Planning")}</Link>
           </div>
           <div className="card-body">
             {isLoading && <TableSkeleton rows={3} cols={3} />}
             {!isLoading && !(data?.today.schedule ?? []).length && (
               <EmptyState
                 icon={CalendarClock}
-                title={__snaT("Aucune séance aujourd’hui")}
-                description={__snaT("Votre emploi du temps reprend au prochain jour de cours.")}
+                title={t("Aucune séance aujourd’hui")}
+                description={t("Votre emploi du temps reprend au prochain jour de cours.")}
               />
             )}
             {(data?.today.schedule ?? []).map((session) => (
@@ -199,7 +195,7 @@ export function TeacherDashboard() {
                     {session.room ? ` · ${session.room}` : ''}
                   </div>
                 </div>
-                <Badge tone="neutral">{session.kind}</Badge>
+                <Badge tone="neutral">{t(session.kind)}</Badge>
               </div>
             ))}
           </div>
@@ -209,17 +205,17 @@ export function TeacherDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Mes classes")}</h3>
-              <p className="card-sub">{__snaT("Effectif et moyenne du trimestre")}</p>
+              <p className="card-sub">{t("Effectif et moyenne du trimestre")}</p>
             </div>
-            <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Classes")}</Link>
+            <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Classes")}</Link>
           </div>
           <div className="card-body stack gap-12">
             {isLoading && <TableSkeleton rows={3} cols={3} />}
             {!isLoading && !(data?.myClasses ?? []).length && (
               <EmptyState
                 icon={School}
-                title={__snaT("Aucune classe rattachée")}
-                description={__snaT("La direction peut vous confier une classe depuis l’écran Classes.")}
+                title={t("Aucune classe rattachée")}
+                description={t("La direction peut vous confier une classe depuis l’écran Classes.")}
               />
             )}
             {(data?.myClasses ?? []).map((cls) => (
@@ -229,11 +225,11 @@ export function TeacherDashboard() {
                 </span>
                 <div className="grow" style={{ minWidth: 0 }}>
                   <div className="strong" style={{ fontSize: 13 }}>{cls.name}</div>
-                  <div className="tiny muted">{cls.level}{cls.room ? ` · salle ${cls.room}` : ''} · {cls.students} élève(s)</div>
+                  <div className="tiny muted">{t(cls.level)}{cls.room ? ` · ${t('Salle {room}', { room: cls.room })}` : ''} · {t('Élèves : {count}', { count: cls.students })}</div>
                 </div>
                 <div className="right">
                   <div className="strong nowrap">{cls.average === null ? '—' : `${formatAverage(cls.average)}/20`}</div>
-                  <div className="tiny muted">moyenne</div>
+                  <div className="tiny muted">{t('Moyenne')}</div>
                 </div>
               </div>
             ))}
@@ -246,13 +242,13 @@ export function TeacherDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Absences et retards du jour")}</h3>
-              <p className="card-sub">{__snaT("À suivre avant la fin de la journée")}</p>
+              <p className="card-sub">{t("À suivre avant la fin de la journée")}</p>
             </div>
-            <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Pointer")}</Link>
+            <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Pointer")}</Link>
           </div>
           <div className="card-body">
             {!isLoading && !(data?.absents ?? []).length && (
-              <EmptyState icon={UserCheck} title={__snaT("Personne à signaler")} description={__snaT("Aucune absence ni retard enregistré aujourd’hui dans vos classes.")} />
+              <EmptyState icon={UserCheck} title={t("Personne à signaler")} description={t("Aucune absence ni retard enregistré aujourd’hui dans vos classes.")} />
             )}
             {(data?.absents ?? []).map((row, index) => (
               <div className="list-row" key={`${row.lastName}-${index}`}>
@@ -262,14 +258,14 @@ export function TeacherDashboard() {
                   <div className="tiny muted">{row.className ?? '—'}{row.session ? ` · ${row.session}` : ''}</div>
                 </div>
                 <Badge tone={row.status === 'absent' ? 'danger' : 'warning'}>
-                  {row.status === 'absent' ? 'Absent' : 'Retard'}
+                  {t(row.status === 'absent' ? 'Absent' : 'Retard')}
                 </Badge>
               </div>
             ))}
             {rate !== null && (
               <div className="mt-16">
                 <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-                  <span className="small muted">{__snaT("Taux de présence du jour")}</span>
+                  <span className="small muted">{t("Taux de présence du jour")}</span>
                   <span className="strong">{rate}%</span>
                 </div>
                 <ProgressBar value={rate} tone="primary" />
@@ -282,9 +278,9 @@ export function TeacherDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Annonces de l’école")}</h3>
-              <p className="card-sub">{__snaT("Communications qui vous concernent")}</p>
+              <p className="card-sub">{t("Communications qui vous concernent")}</p>
             </div>
-            <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir")}</Link>
+            <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Voir")}</Link>
           </div>
           <div className="card-body" style={{ paddingTop: 10 }}>
             {isLoading && <TableSkeleton rows={2} cols={2} />}
@@ -298,12 +294,12 @@ export function TeacherDashboard() {
                   {announcement.body}
                 </div>
                 <div className="tiny muted mt-4">
-                  {AUDIENCE[announcement.audience ?? '']?.label ?? 'Tous'} · {relativeTime(announcement.publishedAt ?? null)}
+                  {t(AUDIENCE[announcement.audience ?? '']?.label ?? 'Tous')} · {relativeTime(announcement.publishedAt ?? null)}
                 </div>
               </div>
             ))}
             {!isLoading && !(data?.announcements ?? []).length && (
-              <EmptyState icon={Megaphone} title={t("Aucune annonce")} description={__snaT("Les communications de la direction apparaîtront ici.")} />
+              <EmptyState icon={Megaphone} title={t("Aucune annonce")} description={t("Les communications de la direction apparaîtront ici.")} />
             )}
             <div className="mt-16">
               <Link to="/app/cours"><Button size="sm" variant="secondary" icon={ClipboardList}>{t("Mes cours en ligne")}</Button></Link>
@@ -317,14 +313,14 @@ export function TeacherDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Mes cours en ligne")}</h3>
-              <p className="card-sub">{__snaT("Ressources et supports de cours")}</p>
+              <p className="card-sub">{t("Ressources et supports de cours")}</p>
             </div>
-            <Link to="/app/cours" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir les cours")}</Link>
+            <Link to="/app/cours" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Voir les cours")}</Link>
           </div>
           <div className="card-body">
             {isLoading && <TableSkeleton rows={3} cols={2} />}
             {!isLoading && !(data?.myCourses ?? []).length && (
-              <EmptyState icon={BookOpen} title={t("Aucun cours en ligne")} description={__snaT("Publiez des leçons et devoirs pour vos classes.")} />
+              <EmptyState icon={BookOpen} title={t("Aucun cours en ligne")} description={t("Publiez des leçons et devoirs pour vos classes.")} />
             )}
             {(data?.myCourses ?? []).map((course) => (
               <div className="list-row" key={course.id}>
@@ -332,11 +328,11 @@ export function TeacherDashboard() {
                 <div className="grow" style={{ minWidth: 0 }}>
                   <div className="strong truncate" style={{ fontSize: 13 }}>{course.title}</div>
                   <div className="tiny muted">
-                    {course.subject} · {course.level} · {course.lessonsCount} leçon(s) · {course.enrolledCount} inscrit(s)
+                    {t(course.subject)} · {t(course.level)} · {t('{lessons} leçons · {students} inscrits', { lessons: course.lessonsCount, students: course.enrolledCount })}
                   </div>
                 </div>
                 <Badge tone={course.status === 'publie' ? 'success' : 'neutral'}>
-                  {course.status === 'publie' ? 'Publié' : 'Brouillon'}
+                  {t(course.status === 'publie' ? 'Publié' : 'Brouillon')}
                 </Badge>
               </div>
             ))}
@@ -347,14 +343,14 @@ export function TeacherDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Dernières notes saisies")}</h3>
-              <p className="card-sub">{data?.term ?? 'Trimestre en cours'}</p>
+              <p className="card-sub">{t(data?.term ?? 'Trimestre en cours')}</p>
             </div>
-            <Link to="/app/resultats" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Notes & bulletins")}</Link>
+            <Link to="/app/resultats" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Notes & bulletins")}</Link>
           </div>
           <div className="card-body">
             {isLoading && <TableSkeleton rows={3} cols={3} />}
             {!isLoading && !(data?.recentGrades ?? []).length && (
-              <EmptyState icon={Award} title={__snaT("Aucune note récente")} description={__snaT("Vos dernières évaluations saisies apparaîtront ici.")} />
+              <EmptyState icon={Award} title={t("Aucune note récente")} description={t("Vos dernières évaluations saisies apparaîtront ici.")} />
             )}
             {(data?.recentGrades ?? []).map((grade) => (
               <div className="list-row" key={grade.id}>
@@ -368,7 +364,7 @@ export function TeacherDashboard() {
                 </div>
                 <div className="right">
                   <div className="strong nowrap">{formatAverage(grade.score)}/20</div>
-                  <div className="tiny muted">coef. {grade.coefficient}</div>
+                  <div className="tiny muted">{t('Coefficient : {coefficient}', { coefficient: grade.coefficient })}</div>
                 </div>
               </div>
             ))}
@@ -377,7 +373,7 @@ export function TeacherDashboard() {
       </div>
 
       <div className="tiny muted mt-16">
-        Connecté en tant qu’enseignant · {user?.email}
+        {t('Connecté en tant que {role}', { role: t('Enseignant') })} · {user?.email}
         {data?.school ? ` · ${data.school.name}` : ''}
         {' · '}
         {formatDate(new Date().toISOString(), true)}

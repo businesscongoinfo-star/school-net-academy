@@ -49,6 +49,7 @@ const Terms = lazy(() => import('./pages/Legal').then((module) => ({ default: mo
 const Privacy = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Privacy })));
 const VerifyCard = lazy(() => import('./pages/VerifyCard').then((module) => ({ default: module.VerifyCard })));
 const Team = lazy(() => import('./pages/Team').then((module) => ({ default: module.Team })));
+const Parents = lazy(() => import('./pages/Parents').then((module) => ({ default: module.Parents })));
 const Schools = lazy(() => import('./pages/Schools').then((module) => ({ default: module.Schools })));
 const Canteen = lazy(() => import('./pages/Canteen').then((module) => ({ default: module.Canteen })));
 const Directory = lazy(() => import('./pages/Directory').then((module) => ({ default: module.Directory })));
@@ -79,6 +80,7 @@ const TITLES: Record<string, string> = {
   '/app/classes': 'Classes',
   '/app/enseignants': 'Enseignants',
   '/app/equipe': 'Équipe & accès',
+  '/app/parents': 'Parents & familles',
   '/app/etablissements': 'Établissements',
   '/app/cantine': 'Cantine',
   '/app/presences': 'Présences',
@@ -212,7 +214,7 @@ export function App() {
           </PlatformGate>
         )}
       >
-        <Route index element={page(<Settings />)} />
+        <Route index element={page(<Settings platformContext />)} />
       </Route>
 
       <Route
@@ -232,6 +234,7 @@ export function App() {
         <Route path="classes" element={page(<RoleGate roles={['admin', 'teacher']}><Classes /></RoleGate>)} />
         <Route path="enseignants" element={page(<RoleGate roles={['admin', 'staff']} module="teachers"><Teachers /></RoleGate>)} />
         <Route path="equipe" element={page(<RoleGate roles={['admin']}><Team /></RoleGate>)} />
+        <Route path="parents" element={page(<RoleGate roles={['admin']}><Parents /></RoleGate>)} />
         <Route path="etablissements" element={page(<RoleGate roles={['admin']}><Schools /></RoleGate>)} />
         <Route path="cantine" element={page(<RoleGate roles={['admin', 'staff']} module="canteen"><Canteen /></RoleGate>)} />
         <Route path="inscriptions" element={page(<RoleGate roles={['admin']}><Admissions /></RoleGate>)} />

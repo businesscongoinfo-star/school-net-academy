@@ -1,3 +1,8 @@
+import {
+  cacheApiValue, enqueueOfflineMutation, isOfflineQueueablePath,
+  newClientMutationId, offlineScopeForPath, overlayOfflineRecords, readCachedApiValue,
+} from './offline';
+
 export class ApiError extends Error {
   status: number;
   details?: unknown;
@@ -96,19 +101,58 @@ function reportFailure(method: string, path: string, status: number, detail: str
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
   const { method = 'GET', body, signal } = options;
-
-  const res = await fetch(`/api${path}`, {
-    method,
-    signal,
-    credentials: 'same-origin',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const scopeKey = offlineScopeForPath(path);
+  const cachePath = path;
+  const queueable = method === 'POST' && isOfflineQueueablePath(path);
+  const originalBody = body && typeof body === 'object' && !Array.isArray(body)
+    ? body as Record<string, unknown> : null;
+  const mutationId = queueable
+    ? String(originalBody?.clientMutationId ?? newClientMutationId()) : null;
+  const requestBody = queueable && originalBody
+    ? { ...originalBody, clientMutationId: mutationId } : body;
+  const hasLocalAttendanceDependency = Boolean(originalBody && (
+    (path.startsWith('/attendance/mark') && String(originalBody.studentId ?? '').startsWith('offline:'))
+    || (path.startsWith('/attendance/bulk') && Array.isArray(originalBody.studentIds)
+      && originalBody.studentIds.some((studentId) => String(studentId).startsWith('offline:')))
+  ));
+  if (queueable && scopeKey && originalBody && (hasLocalAttendanceDependency
+    || (typeof navigator !== 'undefined' && navigator.onLine === false))) {
+    return await enqueueOfflineMutation({ path, body: requestBody as Record<string, unknown>, scopeKey, mutationId: mutationId! }) as T;
+  }
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      signal,
+      credentials: 'same-origin',
+      headers: requestBody ? { 'Content-Type': 'application/json' } : undefined,
+      body: requestBody ? JSON.stringify(requestBody) : undefined,
+    });
+  } catch (error) {
+    if (queueable && scopeKey && requestBody && typeof requestBody === 'object') {
+      return await enqueueOfflineMutation({
+        path, body: requestBody as Record<string, unknown>, scopeKey, mutationId: mutationId!,
+      }) as T;
+    }
+    if (method === 'GET' && scopeKey) {
+      try {
+        const cached = await readCachedApiValue<T>(cachePath, scopeKey);
+        if (cached !== null) return await overlayOfflineRecords(cachePath, scopeKey, cached);
+      } catch { /* cache non disponible : laisser l'erreur réseau remonter */ }
+    }
+    throw error;
+  }
 
   const isJson = res.headers.get('content-type')?.includes('application/json');
   const payload = isJson ? await res.json().catch(() => null) : null;
 
   if (!res.ok) {
+    if (queueable && [408, 502, 503, 504].includes(res.status) && scopeKey && requestBody && typeof requestBody === 'object') {
+      const queued = await enqueueOfflineMutation({
+        path, body: requestBody as Record<string, unknown>, scopeKey, mutationId: mutationId!,
+      });
+      return queued as T;
+    }
     if (res.status === 401) {
       const alive = await sessionAlive(path);
       if (!alive) listeners.forEach((l) => l(401));
@@ -131,6 +175,10 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
       (payload as { details?: unknown } | null)?.details,
       (payload as { code?: string | null } | null)?.code ?? null,
     );
+  }
+  if (method === 'GET' && scopeKey) {
+    try { await cacheApiValue(cachePath, scopeKey, payload); } catch { /* cache best effort */ }
+    try { return await overlayOfflineRecords(cachePath, scopeKey, payload as T); } catch { /* sortie réseau intacte */ }
   }
   return payload as T;
 }

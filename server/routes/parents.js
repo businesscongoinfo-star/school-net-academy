@@ -1,0 +1,360 @@
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import { all, db, get, now, run, uid } from '../db.js';
+import { hashPassword, revokeAllSessions } from '../auth.js';
+import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, schoolIdOf } from '../helpers.js';
+import {
+  emailParentCredentials, loginUrl, parentAccessSummary, temporaryParentPassword,
+} from '../parentAccess.js';
+
+const router = Router();
+const AVATAR_COLORS = ['#0f766e', '#1d4ed8', '#b45309', '#7e22ce', '#be123c', '#0369a1', '#4d7c0f'];
+
+router.use((_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+
+router.use((req, _res, next) => {
+  if (req.user?.role !== 'admin') throw forbidden('Seule la direction peut gérer les comptes parents.');
+  if (!schoolIdOf(req.user)) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+  next();
+});
+
+function schoolId(req) {
+  return schoolIdOf(req.user);
+}
+
+function childrenOf(parentId, tenantId) {
+  return all(
+    `SELECT s.id, s.matricule, s.first_name AS firstName, s.last_name AS lastName,
+            s.guardian_name AS guardianName, s.guardian_email AS guardianEmail,
+            s.guardian_phone AS guardianPhone, s.status, c.name AS className, c.level
+       FROM students s LEFT JOIN classes c ON c.id = s.class_id
+      WHERE s.school_id = ? AND s.guardian_user_id = ? AND s.student_type = 'eleve'
+      ORDER BY s.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE`,
+    tenantId, parentId,
+  );
+}
+
+function parentRecord(parentId, tenantId) {
+  const row = get(
+    `SELECT u.id, u.name, u.email, u.phone, u.status, u.last_login_at AS lastLoginAt,
+            u.created_at AS createdAt,
+            (SELECT e.status FROM email_outbox e
+              WHERE e.kind = 'acces-parent' AND e.tenant_id = u.tenant_id
+                AND lower(e.to_email) = lower(u.email)
+              ORDER BY e.created_at DESC LIMIT 1) AS emailDeliveryStatus,
+            (SELECT e.provider FROM email_outbox e
+              WHERE e.kind = 'acces-parent' AND e.tenant_id = u.tenant_id
+                AND lower(e.to_email) = lower(u.email)
+              ORDER BY e.created_at DESC LIMIT 1) AS emailDeliveryProvider,
+            (SELECT e.error FROM email_outbox e
+              WHERE e.kind = 'acces-parent' AND e.tenant_id = u.tenant_id
+                AND lower(e.to_email) = lower(u.email)
+              ORDER BY e.created_at DESC LIMIT 1) AS emailDeliveryError
+       FROM users u WHERE u.id = ? AND u.tenant_id = ? AND u.role = 'parent'`,
+    parentId, tenantId,
+  );
+  if (!row) return null;
+  const children = childrenOf(parentId, tenantId);
+  return {
+    ...row,
+    status: row.status === 'suspendu' ? 'suspendu' : 'actif',
+    children,
+    childCount: children.length,
+    emailDelivery: row.emailDeliveryStatus ? {
+      status: row.emailDeliveryStatus,
+      provider: row.emailDeliveryProvider ?? null,
+      error: row.emailDeliveryError ?? null,
+    } : null,
+  };
+}
+
+function contactsWithoutAccount(tenantId) {
+  const rows = all(
+    `SELECT lower(trim(s.guardian_email)) AS email,
+            COALESCE(MAX(NULLIF(trim(s.guardian_name), '')), lower(trim(s.guardian_email))) AS name,
+            MAX(NULLIF(trim(s.guardian_phone), '')) AS phone,
+            COUNT(*) AS childCount,
+            MAX(CASE WHEN u.id IS NOT NULL
+                  AND (u.role <> 'parent' OR COALESCE(u.tenant_id, '') <> ?)
+                THEN 1 ELSE 0 END) AS accountConflict
+       FROM students s
+       LEFT JOIN users u ON lower(u.email) = lower(trim(s.guardian_email))
+      WHERE s.school_id = ? AND s.student_type = 'eleve'
+        AND s.guardian_email IS NOT NULL AND trim(s.guardian_email) <> ''
+      GROUP BY lower(trim(s.guardian_email))
+     HAVING SUM(CASE WHEN u.role = 'parent' AND u.tenant_id = ? THEN 1 ELSE 0 END) = 0
+      ORDER BY name COLLATE NOCASE`,
+    tenantId, tenantId, tenantId,
+  );
+  if (!rows.length) return [];
+  const emails = rows.map((row) => row.email);
+  const children = all(
+    `SELECT s.id, lower(trim(s.guardian_email)) AS email,
+            s.matricule, s.first_name AS firstName, s.last_name AS lastName,
+            s.guardian_name AS guardianName, s.guardian_phone AS guardianPhone,
+            s.status, c.name AS className, c.level
+       FROM students s LEFT JOIN classes c ON c.id = s.class_id
+      WHERE s.school_id = ? AND s.student_type = 'eleve'
+        AND lower(trim(s.guardian_email)) IN (${emails.map(() => '?').join(', ')})
+      ORDER BY s.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE`,
+    tenantId, ...emails,
+  );
+  const byEmail = new Map();
+  for (const child of children) {
+    const list = byEmail.get(child.email) ?? [];
+    list.push(child);
+    byEmail.set(child.email, list);
+  }
+  return rows.map((row) => ({
+    ...row,
+    accountConflict: Number(row.accountConflict) > 0,
+    children: byEmail.get(row.email) ?? [],
+  }));
+}
+
+function assertSelectedChildren(tenantId, studentIds) {
+  const rows = [];
+  for (const studentId of studentIds) {
+    const student = get(
+      `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName,
+              s.guardian_name AS guardianName, s.guardian_email AS guardianEmail,
+              s.guardian_phone AS guardianPhone, s.guardian_user_id AS guardianUserId,
+              s.student_type AS studentType
+         FROM students s WHERE s.id = ? AND s.school_id = ?`,
+      studentId, tenantId,
+    );
+    if (!student) throw badRequest('Un ou plusieurs enfants ne sont pas inscrits dans votre établissement.');
+    if (student.studentType !== 'eleve') throw badRequest('Seuls les élèves de l’établissement peuvent être rattachés à un compte parent.');
+    rows.push(student);
+  }
+  return rows;
+}
+
+function linkChildren({ tenantId, parent, studentIds, name, phone, transferExisting = false }) {
+  const students = assertSelectedChildren(tenantId, studentIds);
+  for (const student of students) {
+    const currentEmail = String(student.guardianEmail ?? '').trim().toLowerCase();
+    const hasDifferentContact = (student.guardianUserId && student.guardianUserId !== parent.id)
+      || (currentEmail && currentEmail !== parent.email);
+    if (hasDifferentContact && !transferExisting) {
+      throw conflict(`L’élève ${student.firstName} ${student.lastName} est déjà rattaché à un autre tuteur. Confirmez explicitement le transfert si nécessaire.`);
+    }
+  }
+
+  const displayName = parent.name || name;
+  const contactPhone = phone?.trim() || parent.phone || null;
+  for (const student of students) {
+    run(
+      `UPDATE students SET guardian_user_id = ?, guardian_name = ?, guardian_email = ?,
+         guardian_phone = COALESCE(?, guardian_phone), updated_at = ? WHERE id = ? AND school_id = ?`,
+      parent.id, displayName, parent.email, contactPhone, now(), student.id, tenantId,
+    );
+  }
+  return students;
+}
+
+router.get('/', asyncHandler(async (req, res) => {
+  const tenantId = schoolId(req);
+  const tenant = get('SELECT id, name FROM tenants WHERE id = ?', tenantId);
+  const rows = all(
+    `SELECT u.id, u.name, u.email, u.phone, u.status, u.last_login_at AS lastLoginAt,
+            u.created_at AS createdAt
+       FROM users u WHERE u.tenant_id = ? AND u.role = 'parent'
+      ORDER BY CASE WHEN u.status = 'suspendu' THEN 1 ELSE 0 END, u.name COLLATE NOCASE`,
+    tenantId,
+  );
+  const items = rows.map((row) => parentRecord(row.id, tenantId));
+  const contacts = contactsWithoutAccount(tenantId);
+  res.json({
+    school: tenant ? { id: tenant.id, name: tenant.name } : null,
+    items,
+    contacts,
+    summary: {
+      total: items.length,
+      active: items.filter((item) => item.status === 'actif').length,
+      suspended: items.filter((item) => item.status === 'suspendu').length,
+      children: items.reduce((sum, item) => sum + item.childCount, 0),
+      withoutAccount: contacts.length,
+    },
+    loginUrl: loginUrl(),
+  });
+}));
+
+const parentCreateSchema = z.object({
+  name: z.string().trim().min(2, 'Nom du parent requis.').max(120),
+  email: z.string().trim().email('Adresse e-mail invalide.').max(160),
+  phone: z.string().trim().max(40).nullable().optional(),
+  studentIds: z.array(z.string().trim().min(1)).min(1, 'Choisissez au moins un élève.').max(100),
+  transferExisting: z.boolean().default(false),
+});
+
+router.post('/', asyncHandler(async (req, res) => {
+  const tenantId = schoolId(req);
+  const data = parseBody(parentCreateSchema, req.body);
+  const studentIds = [...new Set(data.studentIds)];
+  if (studentIds.length !== data.studentIds.length) throw badRequest('Un élève ne peut être sélectionné qu’une fois.');
+  const email = data.email.toLowerCase();
+  const ts = now();
+  const password = temporaryParentPassword();
+  let parent;
+  let created = false;
+  let selectedStudents = [];
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const existing = get('SELECT * FROM users WHERE lower(email) = ?', email);
+    if (existing && existing.role !== 'parent') {
+      throw conflict('Cette adresse appartient déjà à un autre profil. Utilisez l’adresse personnelle du parent.');
+    }
+    if (existing && String(existing.tenant_id ?? '') !== String(tenantId)) {
+      throw conflict('Cette adresse parent est déjà rattachée à un autre établissement. Contactez la direction concernée.');
+    }
+    if (existing) {
+      parent = { id: existing.id, name: existing.name, email: existing.email, phone: existing.phone, status: existing.status };
+    } else {
+      const id = uid('usr');
+      run(
+        `INSERT INTO users (id, email, password_hash, name, role, phone, avatar_color,
+                            tenant_id, created_at, updated_at, status, created_by)
+         VALUES (?, ?, ?, ?, 'parent', ?, ?, ?, ?, ?, 'actif', ?)`,
+        id, email, hashPassword(password), data.name, data.phone ?? null,
+        AVATAR_COLORS[crypto.randomInt(AVATAR_COLORS.length)], tenantId, ts, ts, req.user.id,
+      );
+      parent = { id, name: data.name, email, phone: data.phone ?? null, status: 'actif' };
+      created = true;
+    }
+
+    selectedStudents = linkChildren({
+      tenantId, parent, studentIds, name: data.name, phone: data.phone,
+      transferExisting: data.transferExisting,
+    });
+    if (existing && data.phone && !existing.phone) {
+      run('UPDATE users SET phone = ?, updated_at = ? WHERE id = ?', data.phone, now(), parent.id);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+
+  let parentAccess = null;
+  if (created) {
+    const tenant = get('SELECT name FROM tenants WHERE id = ?', tenantId);
+    const access = {
+      status: 'created',
+      user: { ...parent, role: 'parent' },
+      student: {
+        id: selectedStudents[0].id, schoolId: tenantId, schoolName: tenant?.name ?? null,
+        guardianEmail: email, guardianName: data.name,
+      },
+      credentials: { email, password, name: data.name, mustChange: true, loginUrl: loginUrl() },
+    };
+    const childrenLabel = selectedStudents.map((student) => `${student.firstName} ${student.lastName}`).join(', ');
+    const emailDelivery = await emailParentCredentials(access, childrenLabel);
+    parentAccess = parentAccessSummary(access, emailDelivery);
+  } else {
+    const access = {
+      status: 'existing', user: { ...parent, role: 'parent' },
+      student: { schoolId: tenantId, guardianEmail: email, guardianName: parent.name },
+      credentials: null,
+    };
+    parentAccess = parentAccessSummary(access);
+  }
+
+  res.status(created ? 201 : 200).json({
+    parent: parentRecord(parent.id, tenantId),
+    parentAccess,
+    created,
+    linkedChildren: selectedStudents.length,
+  });
+}));
+
+const patchParentSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  phone: z.string().trim().max(40).nullable().optional(),
+  status: z.enum(['actif', 'suspendu']).optional(),
+});
+
+router.patch('/:id', asyncHandler(async (req, res) => {
+  const tenantId = schoolId(req);
+  const parent = get("SELECT * FROM users WHERE id = ? AND tenant_id = ? AND role = 'parent'", req.params.id, tenantId);
+  if (!parent) throw notFound('Compte parent introuvable dans votre établissement.');
+  const data = parseBody(patchParentSchema, req.body);
+  const fields = [];
+  const params = [];
+  if (data.name !== undefined) { fields.push('name = ?'); params.push(data.name); }
+  if (data.phone !== undefined) { fields.push('phone = ?'); params.push(data.phone || null); }
+  if (data.status !== undefined) { fields.push('status = ?'); params.push(data.status); }
+  if (!fields.length) throw badRequest('Aucune modification fournie.');
+  fields.push('updated_at = ?');
+  params.push(now(), parent.id);
+  run(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, ...params);
+  if (data.name !== undefined || data.phone !== undefined) {
+    run(
+      `UPDATE students SET guardian_name = ?, guardian_phone = ?, updated_at = ?
+        WHERE school_id = ? AND guardian_user_id = ? AND student_type = 'eleve'`,
+      data.name ?? parent.name, data.phone === undefined ? parent.phone : data.phone || null,
+      now(), tenantId, parent.id,
+    );
+  }
+  if (data.status === 'suspendu') revokeAllSessions(parent.id);
+  res.json({ parent: parentRecord(parent.id, tenantId) });
+}));
+
+const childrenSchema = z.object({
+  studentIds: z.array(z.string().trim().min(1)).min(1, 'Choisissez au moins un élève.').max(100),
+  transferExisting: z.boolean().default(false),
+});
+
+router.post('/:id/children', asyncHandler(async (req, res) => {
+  const tenantId = schoolId(req);
+  const parentRow = get("SELECT * FROM users WHERE id = ? AND tenant_id = ? AND role = 'parent'", req.params.id, tenantId);
+  if (!parentRow) throw notFound('Compte parent introuvable dans votre établissement.');
+  const data = parseBody(childrenSchema, req.body);
+  const studentIds = [...new Set(data.studentIds)];
+  if (studentIds.length !== data.studentIds.length) throw badRequest('Un élève ne peut être sélectionné qu’une fois.');
+  db.exec('BEGIN IMMEDIATE');
+  let linked;
+  try {
+    linked = linkChildren({
+      tenantId, parent: { id: parentRow.id, name: parentRow.name, email: parentRow.email, phone: parentRow.phone },
+      studentIds, name: parentRow.name, phone: parentRow.phone, transferExisting: data.transferExisting,
+    });
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  res.json({ parent: parentRecord(parentRow.id, tenantId), linkedChildren: linked.length });
+}));
+
+router.post('/:id/reset-password', asyncHandler(async (req, res) => {
+  const tenantId = schoolId(req);
+  const parent = get("SELECT * FROM users WHERE id = ? AND tenant_id = ? AND role = 'parent'", req.params.id, tenantId);
+  if (!parent) throw notFound('Compte parent introuvable dans votre établissement.');
+  if (parent.status === 'suspendu') throw badRequest('Réactivez le compte parent avant de générer un nouvel accès.');
+  const password = temporaryParentPassword();
+  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(password), now(), parent.id);
+  revokeAllSessions(parent.id);
+  const tenant = get('SELECT name FROM tenants WHERE id = ?', tenantId);
+  const student = get(
+    `SELECT id, first_name AS firstName, last_name AS lastName FROM students
+      WHERE school_id = ? AND guardian_user_id = ? AND student_type = 'eleve'
+      ORDER BY last_name, first_name LIMIT 1`,
+    tenantId, parent.id,
+  );
+  const access = {
+    status: 'reset',
+    user: { id: parent.id, email: parent.email, name: parent.name, role: 'parent' },
+    student: { id: student?.id ?? null, schoolId: tenantId, schoolName: tenant?.name ?? null },
+    credentials: { email: parent.email, password, name: parent.name, mustChange: true, loginUrl: loginUrl() },
+  };
+  const emailDelivery = await emailParentCredentials(access, student ? `${student.firstName} ${student.lastName}` : 'votre espace parent');
+  res.json({ parent: parentRecord(parent.id, tenantId), parentAccess: parentAccessSummary(access, emailDelivery) });
+}));
+
+export default router;

@@ -93,7 +93,7 @@ export const MODULES = [
   {
     code: 'hors_ligne',
     label: 'Mobile & hors ligne',
-    description: 'PWA installable, saisie hors ligne des présences et des notes, synchronisation.',
+    description: 'PWA installable, saisie hors ligne des élèves, des présences et des dossiers publics, synchronisation à la reconnexion.',
     plans: ['pro', 'universite'],
   },
 ];

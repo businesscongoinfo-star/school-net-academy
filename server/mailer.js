@@ -711,6 +711,7 @@ async function sendWithSmtp(config, message) {
 }
 
 let pruned = false;
+let parentCredentialsPruned = false;
 
 const isTransient = (error) => {
   const text = String(error?.message ?? error);
@@ -820,8 +821,8 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
   // Leur échec se corrige en émettant un nouveau lien, qui révoque l'ancien.
   const storedHtml = sensitive ? null : (html ? String(html).slice(0, 60_000) : null);
   const storedBody = sensitive ? null : body;
-  // Les autres contenus restent disponibles pour les relances ordinaires, bornés
-  // pour que le journal ne fasse pas grossir la copie de sauvegarde. Purge après 30 jours.
+  // Les contenus ordinaires restent disponibles pour les relances, bornés pour
+  // que le journal ne fasse pas grossir la sauvegarde. Purge après 30 jours.
   if (!pruned) {
     pruned = true;
     try {
@@ -829,6 +830,15 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
             AND created_at < ? AND id IN (SELECT id FROM email_outbox WHERE html IS NOT NULL AND created_at < ? LIMIT 300)`,
       new Date(Date.now() - 30 * 86_400_000).toISOString(), new Date(Date.now() - 30 * 86_400_000).toISOString());
     } catch { /* purge non bloquante */ }
+  }
+  // Les anciennes versions conservaient parfois le mot de passe provisoire des
+  // parents dans l'historique. Effacer ce contenu lors du premier envoi, puis
+  // ne garder que le statut d'acheminement et l'adresse du destinataire.
+  if (!parentCredentialsPruned) {
+    parentCredentialsPruned = true;
+    try {
+      run("UPDATE email_outbox SET html = NULL, text_body = NULL WHERE kind = 'acces-parent' AND (html IS NOT NULL OR text_body IS NOT NULL)");
+    } catch { /* purge de sécurité non bloquante */ }
   }
 
   run(
@@ -840,7 +850,7 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
   if (!ready) {
     const status = sensitive ? 'echec' : 'en_attente';
     const error = sensitive
-      ? 'Aucun fournisseur e-mail configuré. Créez un nouveau lien depuis la fiche : le jeton de sécurité n’est pas conservé.'
+      ? 'Aucun fournisseur e-mail configuré. Le contenu sensible n’a pas été conservé : transmettez les identifiants par un autre canal ou générez-en de nouveaux après configuration.'
       : 'Aucun fournisseur e-mail configuré.';
     run('UPDATE email_outbox SET status = ?, error = ? WHERE id = ?', status, error, id);
     return { status, provider: null, error };
@@ -873,8 +883,10 @@ export async function resendEmail(row) {
   if (!row.html) {
     const error = row.kind === 'acces-etudiant'
       ? 'Lien de sécurité non conservé. Créez un nouveau lien depuis la fiche de l’étudiant.'
-      : 'Contenu non conservé (message antérieur à la mise à jour) : renvoyez l’action d’origine.';
-    const status = row.kind === 'acces-etudiant' ? 'echec' : 'en_attente';
+      : row.kind === 'acces-parent'
+        ? 'Mot de passe provisoire non conservé pour protéger le compte. Générez un nouveau mot de passe depuis la fiche de l’élève.'
+        : 'Contenu non conservé (message antérieur à la mise à jour) : renvoyez l’action d’origine.';
+    const status = ['acces-etudiant', 'acces-parent'].includes(row.kind) ? 'echec' : 'en_attente';
     run('UPDATE email_outbox SET status = ?, error = ? WHERE id = ?', status, error, row.id);
     return { status, error };
   }

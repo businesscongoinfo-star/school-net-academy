@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  UserRound, ShieldCheck, Info, Save, KeyRound, Mail, Phone, BadgeCheck, GraduationCap,
+  ArrowLeft, UserRound, ShieldCheck, Info, Save, KeyRound, Mail, Phone, BadgeCheck, GraduationCap,
   School, ExternalLink, MapPin, Bell, Download, Award, Database, HardDriveDownload, Loader2,
   CheckCircle2, RefreshCw,
 } from 'lucide-react';
@@ -18,8 +18,18 @@ import { SchoolBrandingCard } from '../components/school-branding';
 import { InstallAppCard } from '../components/install-app';
 import { useToast } from '../components/toast';
 import { compressImage } from '../lib/image';
+import { mergeContent, useSiteContent } from '../lib/content';
 
 type Section = 'profil' | 'etablissement' | 'bulletin' | 'notifications' | 'donnees' | 'securite' | 'application' | 'apropos';
+const SETTINGS_SECTIONS: Section[] = ['profil', 'etablissement', 'bulletin', 'notifications', 'donnees', 'securite', 'application', 'apropos'];
+const SCHOOL_ADMIN_SECTIONS: Section[] = ['etablissement', 'bulletin', 'notifications', 'donnees'];
+const PLATFORM_SETTINGS_ROLE: Record<string, string> = {
+  owner: 'Propriétaire plateforme', manager: 'Gestionnaire plateforme', support: 'Support plateforme',
+  finance: 'Finance plateforme', marketing: 'Marketing plateforme', closer: 'Équipe commerciale plateforme',
+};
+function isSettingsSection(value: string | null): value is Section {
+  return Boolean(value && SETTINGS_SECTIONS.includes(value as Section));
+}
 
 type SchoolProfile = {
   id: string; name: string; kind: string; city: string | null; country: string;
@@ -30,16 +40,31 @@ type SchoolProfile = {
   cardSignerName: string | null; cardSignerTitle: string | null;
 };
 
-export function Settings() {
+export function Settings({ platformContext = false }: { platformContext?: boolean }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { user, setUser, refresh } = useAuth();
   const toast = useToast();
+  const site = useSiteContent();
+  const siteContent = mergeContent(site.data);
   // La page des cartes renvoie ici avec `?section=etablissement` : la direction
   // tombe directement sur le dépôt du logo et de la signature.
   const [searchParams] = useSearchParams();
-  const requested = searchParams.get('section') as Section | null;
-  const [section, setSection] = useState<Section>(requested ?? 'profil');
+  const requested = searchParams.get('section');
+  // Le contexte de route prévaut sur le rattachement éventuel du compte à une école :
+  // /plateforme/parametres ne doit jamais exposer les réglages d'un établissement.
+  const isPlatformOnly = platformContext || Boolean(user?.platformRole && !user?.tenantId);
+  const isSchoolAdmin = user?.role === 'admin' && !isPlatformOnly && Boolean(user?.tenantId || user?.tenant?.id);
+  const [section, setSection] = useState<Section>(() => (
+    isSettingsSection(requested) && (!SCHOOL_ADMIN_SECTIONS.includes(requested) || isSchoolAdmin) ? requested : 'profil'
+  ));
+  useEffect(() => {
+    if (isSettingsSection(requested) && (!SCHOOL_ADMIN_SECTIONS.includes(requested) || isSchoolAdmin)) {
+      setSection(requested);
+    } else if (SCHOOL_ADMIN_SECTIONS.includes(section) && !isSchoolAdmin) {
+      setSection('profil');
+    }
+  }, [requested, section, isSchoolAdmin]);
 
   const [profile, setProfile] = useState({
     name: user?.name ?? '',
@@ -95,11 +120,27 @@ export function Settings() {
   if (!user) return null;
 
   return (
-    <>
-      <PageHeader title={__snaT("Paramètres")} subtitle="Profil, sécurité et informations sur la plateforme." />
+    <div className={`settings-page${platformContext ? ' platform-settings-page' : ''}`}>
+      <PageHeader
+        title={platformContext ? 'Paramètres de la plateforme' : __snaT("Paramètres")}
+        subtitle={platformContext
+          ? 'Gérez votre profil et la sécurité de votre compte de super-administration.'
+          : 'Profil, sécurité et informations sur la plateforme.'}
+        actions={platformContext ? (
+          <Link className="btn btn-secondary platform-settings-back" to="/plateforme">
+            <ArrowLeft size={15} /> Retour à la plateforme
+          </Link>
+        ) : undefined}
+      />
 
       <div className="settings-grid">
-        <Card className="card-pad">
+        <Card className={`card-pad settings-profile-card${platformContext ? ' platform-profile-card' : ''}`}>
+          {platformContext && (
+            <div className="platform-settings-context">
+              <span className="platform-settings-context-icon"><ShieldCheck size={16} /></span>
+              <div><strong>Compte plateforme</strong><span>Préférences personnelles et sécurité</span></div>
+            </div>
+          )}
           <div className="stack" style={{ alignItems: 'center', textAlign: 'center', paddingBottom: 16 }}>
             <Avatar name={user.name} color={user.avatarColor} src={user.profilePhoto} size="lg" />
             <label className="small strong" style={{ marginTop: 8 }}>Changer ma photo
@@ -107,29 +148,33 @@ export function Settings() {
             </label>
             {user.profilePhoto && <Button size="sm" variant="ghost" disabled={photoBusy} onClick={() => void updatePhoto(undefined, true)}>Retirer ma photo</Button>}
             <div className="strong mt-8">{user.name}</div>
-            <Badge tone="primary">{ROLE_LABEL[user.role]}</Badge>
+            <Badge tone="primary">
+              {platformContext
+                ? PLATFORM_SETTINGS_ROLE[user.platformRole ?? ''] ?? 'Équipe plateforme'
+                : ROLE_LABEL[user.role]}
+            </Badge>
             <div className="tiny muted">{user.email}</div>
           </div>
           <div className="settings-nav">
             <button className={section === 'profil' ? 'active' : ''} onClick={() => setSection('profil')}>
               <UserRound size={15} /> Mon profil
             </button>
-            {user.role === 'admin' && (
+            {isSchoolAdmin && (
               <button className={section === 'etablissement' ? 'active' : ''} onClick={() => setSection('etablissement')}>
                 <School size={15} /> Établissement
               </button>
             )}
-            {user.role === 'admin' && (
+            {isSchoolAdmin && (
               <button className={section === 'bulletin' ? 'active' : ''} onClick={() => setSection('bulletin')}>
                 <Award size={15} /> Bulletin
               </button>
             )}
-            {user.role === 'admin' && (
+            {isSchoolAdmin && (
               <button className={section === 'notifications' ? 'active' : ''} onClick={() => setSection('notifications')}>
                 <Bell size={15} /> Notifications
               </button>
             )}
-            {user.role === 'admin' && (
+            {isSchoolAdmin && (
               <button className={section === 'donnees' ? 'active' : ''} onClick={() => setSection('donnees')}>
                 <Database size={15} /> Données &amp; sauvegardes
               </button>
@@ -146,7 +191,7 @@ export function Settings() {
           </div>
         </Card>
 
-        {section === 'donnees' && user.role === 'admin' && <DataPanel />}
+        {section === 'donnees' && isSchoolAdmin && <DataPanel />}
 
         {section === 'profil' && (
           <Card>
@@ -205,7 +250,7 @@ export function Settings() {
           </Card>
         )}
 
-        {section === 'etablissement' && (
+        {section === 'etablissement' && isSchoolAdmin && (
           <div className="stack gap-16">
             <SchoolProfileCard />
             <SchoolBrandingCard />
@@ -268,9 +313,9 @@ export function Settings() {
           </div>
         )}
 
-        {section === 'bulletin' && user.role === 'admin' && <ReportModelCard />}
+        {section === 'bulletin' && isSchoolAdmin && <ReportModelCard />}
 
-        {section === 'notifications' && user.role === 'admin' && <NotificationsPanel />}
+        {section === 'notifications' && isSchoolAdmin && <NotificationsPanel />}
 
         {section === 'application' && (
           <div className="stack gap-16">
@@ -316,15 +361,17 @@ export function Settings() {
                 <Phone size={15} style={{ color: 'var(--primary)' }} />
                 <h3 style={{ fontSize: 14.5 }}>{__snaT("Support")}</h3>
               </div>
-              <p className="small muted">
-                Secrétariat : +242 06 512 44 18 · businesscongo.inf@gmail.com<br />
-                Horaires : lundi au vendredi, 7h30 – 16h00.
-              </p>
+              <div className="small muted" style={{ lineHeight: 1.8 }}>
+                {siteContent.secretariat.phone && <div>Secrétariat : <a href={`tel:${siteContent.secretariat.phone.replace(/[^+\d]/g, '')}`}>{siteContent.secretariat.phone}</a></div>}
+                {siteContent.secretariat.email && <div>E-mail : <a href={`mailto:${siteContent.secretariat.email}`}>{siteContent.secretariat.email}</a></div>}
+                {siteContent.secretariat.hours && <div>Horaires : {siteContent.secretariat.hours}</div>}
+                {site.isError && <div role="status">Coordonnées par défaut affichées. Réessayez plus tard pour vérifier leur mise à jour.</div>}
+              </div>
             </Card>
           </div>
         )}
       </div>
-    </>
+    </div>
   );
 }
 

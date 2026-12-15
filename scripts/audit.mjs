@@ -537,14 +537,27 @@ async function main() {
     expect(payment?.id, 'identifiant manquant');
   });
 
-  await check('Paiements', 'PATCH /api/payments/:id', async () => {
+  await check('Paiements', 'PATCH /api/payments/:id — remboursement conservant le reçu', async () => {
     const json = await admin.ok('PATCH', `/api/payments/${payment.id}`, { status: 'rembourse' });
     const item = json.payment ?? json.item ?? json;
     expect(item.status === 'rembourse', 'statut non appliqué');
+    expect(item.receipt_number === payment.receipt_number, 'le reçu historique a été perdu');
   });
 
-  await check('Paiements', 'DELETE /api/payments/:id', async () => {
-    await admin.ok('DELETE', `/api/payments/${payment.id}`);
+  await check('Paiements', 'DELETE /api/payments/:id — reçu protégé après remboursement', async () => {
+    const res = await admin.del(`/api/payments/${payment.id}`);
+    expect(res.status === 409, `statut ${res.status} au lieu de 409`);
+    const current = await admin.ok('GET', '/api/payments');
+    expect(current.items.some((item) => item.id === payment.id && item.status === 'rembourse'), 'paiement remboursé absent de l’historique');
+  });
+
+  await check('Paiements', 'Suppression autorisée pour un paiement en attente sans reçu', async () => {
+    const pending = await admin.ok('POST', '/api/payments', {
+      studentId, amount: 1200, type: 'Cantine', method: 'Espèces', status: 'en_attente',
+    }, 201);
+    expect(!pending.payment.receipt_number, 'un reçu a été émis avant encaissement');
+    const res = await admin.del(`/api/payments/${pending.payment.id}`);
+    expect([200, 204].includes(res.status), `statut ${res.status}`);
   });
 
   await check('Paiements', 'Parent ne voit que les paiements de ses enfants', async () => {
@@ -2216,20 +2229,32 @@ async function main() {
     expect(listedBefore.status === 200 && listedBefore.json.items.some((item) => item.id === createdTenantId), 'école non visible avant suspension');
     expect((listedBefore.headers.get('cache-control') ?? '').includes('no-store'), 'annuaire mis en cache');
     await superClient.ok('PATCH', `/api/platform/tenants/${createdTenantId}`, { status: 'suspendu' });
-    const afterSuspend = await new Client('public-suspend').get('/api/public/schools');
-    expect(!afterSuspend.json.items.some((item) => item.id === createdTenantId), 'école suspendue visible dans l’annuaire');
-    const detailSuspend = await new Client('public-suspend').get(`/api/public/schools/${createdTenantId}`);
-    expect(detailSuspend.status === 404, `fiche suspendue accessible (${detailSuspend.status})`);
-    const admissionsSuspend = await new Client('public-suspend').post(`/api/public/schools/${createdTenantId}/admissions`, {});
-    expect(admissionsSuspend.status === 404, `inscription suspendue accessible (${admissionsSuspend.status})`);
-    const blocked = await tenantClient.get('/api/dashboard');
-    expect(blocked.status === 402, `école suspendue → ${blocked.status}`);
-    expect(blocked.json?.code === 'ABONNEMENT_REQUIS', 'code du mur d’abonnement absent');
-    // L'écran d'abonnement doit rester joignable, sinon l'école ne peut jamais payer.
-    const billing = await tenantClient.get('/api/platform/billing');
-    expect(billing.status === 200, `abonnement inaccessible (${billing.status})`);
-    expect((billing.json?.plans ?? []).length >= 2, 'offres absentes');
-    await superClient.ok('PATCH', `/api/platform/tenants/${createdTenantId}`, { status: 'actif' });
+    let blocked;
+    let billing;
+    try {
+      const afterSuspend = await new Client('public-suspend').get('/api/public/schools');
+      expect(!afterSuspend.json.items.some((item) => item.id === createdTenantId), 'école suspendue visible dans l’annuaire');
+      const detailSuspend = await new Client('public-suspend').get(`/api/public/schools/${createdTenantId}`);
+      expect(detailSuspend.status === 404, `fiche suspendue accessible (${detailSuspend.status})`);
+      // Corps valide : la route valide le formulaire avant de vérifier si
+      // l'établissement est listé; un corps vide ne teste donc que Zod (400).
+      const admissionsSuspend = await new Client('public-suspend').post(`/api/public/schools/${createdTenantId}/admissions`, {
+        studentName: 'Demande suspendue audit', level: '6ème', guardianName: 'Parent Audit',
+        guardianEmail: 'audit.suspension@example.test', consent: false,
+      });
+      expect(admissionsSuspend.status === 404, `inscription suspendue accessible (${admissionsSuspend.status})`);
+      blocked = await tenantClient.get('/api/dashboard');
+      expect(blocked.status === 402, `école suspendue → ${blocked.status}`);
+      expect(blocked.json?.code === 'ABONNEMENT_REQUIS', 'code du mur d’abonnement absent');
+      // L'écran d'abonnement doit rester joignable, sinon l'école ne peut jamais payer.
+      billing = await tenantClient.get('/api/platform/billing');
+      expect(billing.status === 200, `abonnement inaccessible (${billing.status})`);
+      expect((billing.json?.plans ?? []).length >= 2, 'offres absentes');
+    } finally {
+      // Un échec au milieu ne doit pas laisser ce tenant de test suspendu et
+      // polluer les vérifications inter-écoles qui suivent.
+      await superClient.ok('PATCH', `/api/platform/tenants/${createdTenantId}`, { status: 'actif' });
+    }
     const listedAfter = await new Client('public-suspend').get('/api/public/schools');
     expect(listedAfter.json.items.some((item) => item.id === createdTenantId), 'école non restaurée après réactivation');
     const restored = await tenantClient.get('/api/dashboard');
@@ -4030,12 +4055,15 @@ async function main() {
       apiKey: 'mr_test_audit', webhookSecret: 'whsec_audit', baseUrl: `http://127.0.0.1:${port}/v1`,
     });
 
+    await admin.ok('PUT', '/api/finance/settings', { onlineCollection: true });
     const invoices = await admin.ok('GET', '/api/finance/invoices');
     const invoice = (invoices.items ?? []).find((row) => Number(row.balanceMinor ?? row.balance_minor ?? 0) > 0);
     expect(invoice, 'aucune facture avec un solde à payer');
+    const paymentOptions = await admin.ok('GET', '/api/finance/payment-operators');
+    expect(paymentOptions.operators.length > 0, 'aucun tarif Monerails vérifié pour l’établissement de l’audit');
 
     const created = await admin.ok('POST', '/api/finance/momo/intents', {
-      invoiceId: invoice.id, provider: 'monerails', msisdn: '065065891',
+      invoiceId: invoice.id, provider: 'monerails', msisdn: '065065891', operator: paymentOptions.operators[0].code,
     }, 201);
     const intent = created.intent ?? {};
     expect(/^http:\/\/127\.0\.0\.1:/.test(intent.checkoutUrl ?? ''), 'page de paiement absente de la réponse');

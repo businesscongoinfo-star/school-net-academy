@@ -26,13 +26,13 @@ export type InvoiceItem = {
 
 export type InvoicePayment = {
   id: string; reference: string; amountMinor: number; amount: number;
-  method: string; paidAt: string | null; createdAt: string;
+  method: string; status?: 'paye' | 'rembourse' | string; paidAt: string | null; createdAt: string;
 };
 
 export type Invoice = {
   id: string; reference: string; studentId: string; studentName: string | null;
   matricule: string | null; className: string | null; planId: string | null;
-  planName: string | null; year: string | null; currency: string;
+  planName: string | null; itemLabel?: string | null; year: string | null; currency: string;
   discountId: string | null; discountName: string | null;
   grossMinor: number; discountMinor: number; netMinor: number; paidMinor: number;
   balanceMinor: number; gross: number; discount: number; net: number; paid: number;
@@ -61,14 +61,18 @@ export type AdmissionFee = {
 export type Withdrawal = {
   id: string; reference: string; amountMinor: number; feeMinor: number; netMinor: number;
   currency: string; method: 'mobile_money' | 'bank'; destination: string;
+  provider: string | null; externalRef: string | null; operator: string | null;
+  country: string | null; recipientName: string | null; failureCode: string | null;
   status: 'demandee' | 'validee' | 'payee' | 'refusee';
   note: string | null; createdAt: string; processedAt: string | null;
 };
 
 export type Wallet = {
   schoolId: string; schoolName: string | null; currency: string;
-  creditsMinor: number; reservedMinor: number; availableMinor: number;
-  policy: { feePercent: number; minMinor: number };
+  creditsMinor: number; providerNetMinor: number; providerFundsAvailableMinor: number;
+  unreconciledMinor: number; reservedMinor: number; availableMinor: number;
+  payoutOperator: string | null; payoutFeeBps: number | null; payoutFeeSource: string | null;
+  policy: { minMinor: number };
   withdrawals: Withdrawal[];
   movements: { id: string; kind: 'encaissement' | 'retrait'; label: string; reference: string; amountMinor: number; currency: string; at: string; studentName?: string | null; invoiceReference?: string | null; planName?: string | null; provider?: string | null }[];
   onlineCollection: boolean;
@@ -78,7 +82,7 @@ export type MomoProvider = { code: 'monerails'; label: string; configured: boole
 
 export type MomoIntent = {
   id: string; reference: string; provider: string; msisdn: string | null;
-  amountMinor: number; amount: number; currency: string;
+  amountMinor: number; principalMinor?: number; operator?: string | null; amount: number; currency: string;
   status: 'en_attente' | 'paye' | 'echec'; externalRef: string | null;
   invoiceId: string | null; studentName: string | null; createdAt: string; confirmedAt: string | null;
 };

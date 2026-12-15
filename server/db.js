@@ -848,6 +848,12 @@ CREATE TABLE IF NOT EXISTS withdrawals (
   currency TEXT NOT NULL DEFAULT 'XAF',
   method TEXT NOT NULL DEFAULT 'mobile_money',
   destination TEXT,
+  provider TEXT,
+  external_ref TEXT,
+  operator TEXT,
+  country TEXT,
+  recipient_name TEXT,
+  failure_code TEXT,
   status TEXT NOT NULL DEFAULT 'demandee',
   note TEXT,
   requested_by TEXT,
@@ -1039,6 +1045,23 @@ CREATE TABLE IF NOT EXISTS access_requests (
   note TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_access_requests_status ON access_requests(status, created_at);
+`;
+
+/** Clés d'idempotence serveur pour les saisies rejouées depuis l'outbox PWA. */
+const CLIENT_MUTATIONS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS client_mutations (
+  school_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  mutation_id TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  entity_id TEXT,
+  response_json TEXT,
+  status TEXT NOT NULL DEFAULT 'complete',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (school_id, actor_id, mutation_id)
+);
+CREATE INDEX IF NOT EXISTS idx_client_mutations_created ON client_mutations(created_at);
 `;
 /**
  * Les bases créées avant l'arrivée du personnel ont une contrainte CHECK qui
@@ -1236,6 +1259,14 @@ export function migrate() {
   db.exec(MESSAGING_SCHEMA);
   // ── Dossiers d'inscription en ligne : pièces jointes, frais, convocation ──
   db.exec(ADMISSION_SCHEMA);
+  db.exec(CLIENT_MUTATIONS_SCHEMA);
+  ensureColumn('withdrawals', 'provider', 'TEXT');
+  ensureColumn('withdrawals', 'external_ref', 'TEXT');
+  ensureColumn('withdrawals', 'operator', 'TEXT');
+  ensureColumn('withdrawals', 'country', 'TEXT');
+  ensureColumn('withdrawals', 'recipient_name', 'TEXT');
+  ensureColumn('withdrawals', 'failure_code', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_withdrawals_external ON withdrawals(provider, external_ref);');
   ensureColumn('admissions', 'photo_url', 'TEXT');
   ensureColumn('admissions', 'photo_thumb', 'TEXT');
   ensureColumn('admissions', 'public_token', 'TEXT');

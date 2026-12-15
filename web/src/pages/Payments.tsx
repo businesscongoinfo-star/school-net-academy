@@ -51,6 +51,7 @@ export function Payments() {
   const [form, setForm] = useState<FormState>(blankForm());
   const [formError, setFormError] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<Payment | null>(null);
+  const [toRefund, setToRefund] = useState<Payment | null>(null);
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
 
@@ -111,9 +112,17 @@ export function Payments() {
   }
 
   const saveMutation = useMutation({
-    mutationFn: (payload: FormState) => (
-      editing ? patch(`/payments/${editing.id}`, payload) : post('/payments', payload)
-    ),
+    mutationFn: (payload: FormState) => {
+      const normalized = {
+        ...payload,
+        amount: Number(payload.amount),
+        paidAt: payload.paidAt || null,
+        dueDate: payload.dueDate || null,
+        term: payload.term.trim() || null,
+        note: payload.note.trim() || null,
+      };
+      return editing ? patch(`/payments/${editing.id}`, normalized) : post('/payments', normalized);
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['payments'] });
       queryClient.invalidateQueries({ queryKey: ['students'] });
@@ -132,7 +141,7 @@ export function Payments() {
       queryClient.setQueriesData<{ items: Payment[] }>({ queryKey: ['payments'] }, (old) => old ? {
         ...old,
         items: old.items.map((payment) => payment.id === id
-          ? { ...payment, status: status as Payment['status'], paidAt: status === 'paye' ? new Date().toISOString() : null }
+          ? { ...payment, status: status as Payment['status'], paidAt: status === 'paye' ? new Date().toISOString() : status === 'rembourse' ? payment.paidAt : null }
           : payment),
       } : old);
       return { snapshot };
@@ -141,11 +150,16 @@ export function Payments() {
       context?.snapshot.forEach(([key, value]) => queryClient.setQueryData(key, value));
       toast.error('Mise à jour impossible', error.message);
     },
-    onSuccess: (_data, vars) => toast.success('Statut enregistré', `Paiement marqué « ${labelOf(PAYMENT_STATUS, vars.status)} ».`),
+    onSuccess: (_data, vars) => {
+      setToRefund(null);
+      toast.success(vars.status === 'rembourse' ? 'Remboursement enregistré' : 'Statut enregistré',
+        `Paiement marqué « ${labelOf(PAYMENT_STATUS, vars.status)} ».`);
+    },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['payments'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['finance'] });
     },
   });
 
@@ -173,7 +187,15 @@ export function Payments() {
 
   function submit() {
     if (!form.studentId) { setFormError('Sélectionnez un élève.'); return; }
-    if (!form.amount || Number(form.amount) <= 0) { setFormError('Saisissez un montant valide.'); return; }
+    const amount = Number(form.amount);
+    if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount < 1 || amount > 100_000_000) {
+      setFormError('Saisissez un montant entier entre 1 et 100 000 000 FCFA.');
+      return;
+    }
+    if (form.status === 'rembourse') {
+      setFormError('Utilisez l’action « Rembourser » après l’encaissement.');
+      return;
+    }
     saveMutation.mutate(form);
   }
 
@@ -275,6 +297,7 @@ export function Payments() {
                 <tbody>
                   {visible.map((payment) => {
                     const pending = payment.status === 'en_attente' || payment.status === 'retard';
+                    const protectedPayment = Boolean(payment.invoiceId || payment.receiptNumber);
                     return (
                       <tr key={payment.id}>
                         <td>
@@ -292,7 +315,7 @@ export function Payments() {
                         </td>
                         <td className="hide-sm">
                           <div className="small">{payment.reference}</div>
-                          <div className="cell-sub">{payment.term ?? '—'}</div>
+                          <div className="cell-sub">{payment.receiptNumber ? `Reçu ${payment.receiptNumber}` : payment.term ?? '—'}</div>
                         </td>
                         <td>
                           <div className="small strong" style={{ fontWeight: 500 }}>{payment.type}</div>
@@ -305,7 +328,7 @@ export function Payments() {
                         <td><Badge tone={toneOf(PAYMENT_STATUS, payment.status)} dot>{labelOf(PAYMENT_STATUS, payment.status)}</Badge></td>
                         <td>
                           <div className="actions">
-                            {isAdmin && pending && (
+                            {isAdmin && pending && !protectedPayment && (
                               <IconButton
                                 icon={CheckCircle2}
                                 label="Marquer comme payé"
@@ -315,12 +338,16 @@ export function Payments() {
                             {isAdmin && payment.status === 'paye' && (
                               <IconButton
                                 icon={Banknote}
-                                label="Repasser en attente"
-                                onClick={() => statusMutation.mutate({ id: payment.id, status: 'en_attente' })}
+                                label="Marquer comme remboursé"
+                                onClick={() => setToRefund(payment)}
                               />
                             )}
-                            {isAdmin && <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(payment)} />}
-                            {isAdmin && <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(payment)} />}
+                            {isAdmin && !protectedPayment && payment.status !== 'rembourse' && (
+                              <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(payment)} />
+                            )}
+                            {isAdmin && !protectedPayment && payment.status !== 'rembourse' && (
+                              <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(payment)} />
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -364,7 +391,7 @@ export function Payments() {
             </Select>
           </Field>
           <Field label={t("Montant (FCFA)")} htmlFor="pAmount">
-            <Input id="pAmount" type="number" min={0} step={500} value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} placeholder="150000" />
+            <Input id="pAmount" type="number" min={1} max={100000000} step={1} value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} placeholder="150000" />
           </Field>
           <Field label={t("Type de frais")} htmlFor="pType">
             <Select id="pType" value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value })}>
@@ -378,7 +405,7 @@ export function Payments() {
           </Field>
           <Field label={t("Statut")} htmlFor="pStatus">
             <Select id="pStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-              {Object.entries(PAYMENT_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
+              {Object.entries(PAYMENT_STATUS).filter(([key]) => key !== 'rembourse').map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
             </Select>
           </Field>
           <Field label={t("Date de paiement")} htmlFor="pPaid" hint="Utilisée pour les encaissements.">
@@ -407,6 +434,16 @@ export function Payments() {
         title="Supprimer le paiement"
         description={toDelete ? `${toDelete.reference} · ${formatMoney(toDelete.amount)} sera définitivement supprimé de l'historique.` : ''}
         confirmLabel="Supprimer"
+      />
+
+      <ConfirmDialog
+        open={Boolean(toRefund)}
+        onClose={() => setToRefund(null)}
+        onConfirm={() => toRefund && statusMutation.mutate({ id: toRefund.id, status: 'rembourse' })}
+        loading={statusMutation.isPending}
+        title="Confirmer le remboursement"
+        description={toRefund ? `${formatMoney(toRefund.amount)} · ${toRefund.reference}. Le reçu restera conservé. Si le paiement est rattaché à une facture, son solde et ses échéances seront recalculés.` : ''}
+        confirmLabel="Rembourser"
       />
     </>
   );

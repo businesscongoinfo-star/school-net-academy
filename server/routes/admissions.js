@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { all, get, run, now, uid } from '../db.js';
+import { all, get, run, now, uid, db } from '../db.js';
 import {
   parseBody, asyncHandler, notFound, forbidden, badRequest, makeReference, conflict, stamp,
   schoolScope, schoolIdOf,
@@ -8,6 +8,8 @@ import {
 import { notifyApplicant, notifyStaff } from '../notify.js';
 import { nextMatricule } from './students.js';
 import { emailParentCredentials, ensureParentAccess, parentAccessSummary } from '../parentAccess.js';
+import { createInvoice, invoicePublic, settingsOf } from '../finance.js';
+import { toMinor } from '../money.js';
 
 const router = Router();
 
@@ -341,63 +343,102 @@ router.delete('/:id', asyncHandler(async (req, res) => {
 router.post('/:id/enroll', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const school = schoolScope(req.user, 'a');
-  const admission = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
-  if (!admission) throw notFound('Dossier introuvable.');
-  if (admission.status === 'inscrite') throw conflict('Ce dossier a déjà été converti en inscription.');
-
+  const classScope = schoolScope(req.user, 'c');
   const { classId } = parseBody(z.object({ classId: z.string().min(1, 'Classe requise.') }), req.body);
-  const target = get(`SELECT * FROM classes c WHERE c.id = ? AND ${schoolScope(req.user, 'c').sql}`,
-    classId, ...schoolScope(req.user, 'c').params);
-  if (!target) throw badRequest('Classe introuvable.');
-
-  const count = get("SELECT COUNT(*) AS c FROM students WHERE class_id = ? AND status = 'actif'", classId).c;
-  if (count >= target.capacity) throw conflict(`La classe ${target.name} est complète (${target.capacity} places).`);
-
-  const names = admission.student_name.trim().split(/\s+/);
-  const firstName = names[0];
-  const lastName = names.slice(1).join(' ') || names[0];
-  const studentId = uid('stu');
+  const schoolId = schoolIdOf(req.user);
+  let admission;
+  let studentId;
+  let student;
+  let invoice;
+  let access;
+  let firstName;
+  let lastName;
   const ts = now();
-  const year = new Date().getFullYear();
-  const matricule = nextMatricule(req.user);
 
-  run(
-    `INSERT INTO students (id, matricule, first_name, last_name, gender, birth_date, class_id,
-       guardian_name, guardian_phone, guardian_email, address, status, enrolled_at, notes,
-       school_id, tenant_id, created_at, updated_at, photo_url, photo_thumb)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?, ?, ?, ?, ?, ?)`,
-    studentId, matricule, firstName, lastName, admission.gender, admission.birth_date,
-    classId, admission.guardian_name, admission.guardian_phone, admission.guardian_email,
-    null, new Date().toISOString().slice(0, 10), `Converti depuis le dossier ${admission.reference}`,
-    schoolIdOf(req.user), req.user.tenantId ?? null, ts, ts,
-    admission.photo_url ?? null, admission.photo_thumb ?? null,
-  );
+  // La fiche élève, la facture et le lien parent forment une seule conversion :
+  // deux validations simultanées ne peuvent pas créer deux enfants/factures.
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    admission = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
+    if (!admission) throw notFound('Dossier introuvable.');
+    if (admission.status === 'inscrite') throw conflict('Ce dossier a déjà été converti en inscription.');
+    if (admission.status !== 'acceptee') throw badRequest('Acceptez le dossier avant de finaliser l’inscription.');
 
-  // Les pièces jointes du dossier restent rattachées à l'élève créé.
-  run('UPDATE admission_documents SET student_id = ? WHERE admission_id = ?', studentId, admission.id);
+    const target = get(`SELECT * FROM classes c WHERE c.id = ? AND ${classScope.sql}`, classId, ...classScope.params);
+    if (!target) throw badRequest('Classe introuvable.');
+    const count = get("SELECT COUNT(*) AS c FROM students WHERE class_id = ? AND status = 'actif'", classId).c;
+    if (count >= target.capacity) throw conflict(`La classe ${target.name} est complète (${target.capacity} places).`);
 
-  // frais d'inscription
-  run(
-    `INSERT INTO payments (id, reference, student_id, amount, currency, type, method, status, paid_at,
-       due_date, term, note, school_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'FCFA', 'Inscription', 'Espèces', 'en_attente', NULL, ?, 'Trimestre 1', ?, ?, ?, ?)`,
-    uid('pay'), makeReference('PAY', 'payments'), studentId, 25000,
-    new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
-    "Frais d'inscription — à encaisser", schoolIdOf(req.user), ts, ts,
-  );
+    const names = admission.student_name.trim().split(/\s+/);
+    firstName = names[0];
+    lastName = names.slice(1).join(' ') || names[0];
+    studentId = uid('stu');
+    const year = new Date().getFullYear();
+    const matricule = nextMatricule(req.user);
 
-  run("UPDATE admissions SET status = 'inscrite', decision_at = ?, updated_at = ? WHERE id = ?", ts, ts, admission.id);
+    run(
+      `INSERT INTO students (id, matricule, first_name, last_name, gender, birth_date, class_id,
+         guardian_name, guardian_phone, guardian_email, address, status, enrolled_at, notes,
+         school_id, tenant_id, created_at, updated_at, photo_url, photo_thumb)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      studentId, matricule, firstName, lastName, admission.gender, admission.birth_date,
+      classId, admission.guardian_name, admission.guardian_phone, admission.guardian_email,
+      null, new Date().toISOString().slice(0, 10), `Converti depuis le dossier ${admission.reference}`,
+      schoolId, req.user.tenantId ?? null, ts, ts,
+      admission.photo_url ?? null, admission.photo_thumb ?? null,
+    );
 
-  // L'admission convertie ouvre l'espace parent de la famille.
-  const access = ensureParentAccess(studentId, { actorId: req.user.id });
+    // Les pièces jointes du dossier restent rattachées à l'élève créé.
+    run('UPDATE admission_documents SET student_id = ? WHERE admission_id = ?', studentId, admission.id);
+
+    // Une facture de scolarité standard rend l'échéance immédiatement visible
+    // et payable depuis l'espace famille (contrairement à l'ancien paiement libre).
+    const currency = settingsOf(schoolId).currency;
+    const dueDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+    invoice = createInvoice({
+      schoolId,
+      studentId,
+      year: String(year),
+      firstDueDate: dueDate,
+      customItems: [{ label: "Frais d'inscription", amountMinor: toMinor(25_000, currency), dueDate }],
+      notes: `Frais d'inscription — à encaisser · dossier ${admission.reference}`,
+    });
+
+    run("UPDATE admissions SET status = 'inscrite', decision_at = ?, updated_at = ? WHERE id = ?", ts, ts, admission.id);
+
+    // Un parent existant garde son mot de passe; seul un nouveau compte reçoit
+    // des identifiants provisoires. Les frères/sœurs de la même école sont liés.
+    access = ensureParentAccess(studentId, { actorId: req.user.id });
+    student = get('SELECT id, matricule, first_name AS firstName, last_name AS lastName FROM students WHERE id = ?', studentId);
+    admission = get('SELECT * FROM admissions WHERE id = ?', admission.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+
+  let emailDelivery = null;
   if (access?.credentials) {
-    await emailParentCredentials(access, `${firstName} ${lastName}`).catch(() => null);
+    emailDelivery = await emailParentCredentials(access, `${firstName} ${lastName}`);
+  } else if (admission.guardian_email || admission.guardian_phone) {
+    const existingParent = access?.status === 'existing';
+    void notifyApplicant(admission, {
+      title: 'Inscription confirmée',
+      body: `L’inscription de ${firstName} ${lastName} est finalisée.`
+        + (existingParent
+          ? ` Connectez-vous à l’espace parent avec ${access.user.email} pour suivre la scolarité et régler les factures.`
+          : ' Contactez l’établissement pour vérifier les modalités de connexion à l’espace famille.'),
+      sms: `School Net : inscription confirmee pour ${firstName} ${lastName}.`,
+      ctaPath: existingParent ? '/connexion' : admission.public_token ? `/dossier/${admission.public_token}` : '/ecoles',
+      ctaLabel: existingParent ? 'Ouvrir mon espace parent' : admission.public_token ? 'Suivre mon dossier' : 'Contacter l’établissement',
+    });
   }
 
   res.status(201).json({
-    student: get('SELECT id, matricule, first_name AS firstName, last_name AS lastName FROM students WHERE id = ?', studentId),
-    admission: get('SELECT * FROM admissions WHERE id = ?', admission.id),
-    parentAccess: parentAccessSummary(access),
+    student,
+    admission,
+    invoice: invoicePublic(invoice),
+    parentAccess: parentAccessSummary(access, emailDelivery),
   });
 }));
 

@@ -2,7 +2,7 @@ import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI }
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Save, RotateCcw, Eye, Type, BarChart3, CreditCard, Mail, Megaphone, Globe2, AlertTriangle, Handshake, Plus, Trash2, ImagePlus, Share2,
+  Save, RotateCcw, Eye, Type, BarChart3, CreditCard, Mail, Phone, Megaphone, Globe2, AlertTriangle, Handshake, Plus, Trash2, ImagePlus, Share2,
 } from 'lucide-react';
 import { ApiError, get, post, put } from '../../lib/api';
 import { Badge, Button, Card, Field, Input, Textarea } from '../../components/ui';
@@ -17,7 +17,7 @@ import { prepareBrandingImage } from '../../lib/image';
  * restent disponibles via « Réinitialiser ».
  */
 
-type Section = 'branding' | 'hero' | 'stats' | 'pricing' | 'contact' | 'banner' | 'partners' | 'illustrations' | 'social';
+type Section = 'branding' | 'hero' | 'stats' | 'pricing' | 'contact' | 'secretariat' | 'banner' | 'partners' | 'illustrations' | 'social';
 
 const SECTIONS: { id: Section; label: string; icon: typeof Type }[] = [
   { id: 'branding', label: 'Logo plateforme', icon: ImagePlus },
@@ -26,13 +26,14 @@ const SECTIONS: { id: Section; label: string; icon: typeof Type }[] = [
   { id: 'partners', label: 'Partenaires & collaborateurs', icon: Handshake },
   { id: 'illustrations', label: 'Images d’accueil', icon: ImagePlus },
   { id: 'pricing', label: 'Tarifs', icon: CreditCard },
-  { id: 'contact', label: 'Contact', icon: Mail },
+  { id: 'contact', label: 'Contact public', icon: Mail },
+  { id: 'secretariat', label: 'Secrétariat', icon: Phone },
   { id: 'social', label: 'Réseaux sociaux', icon: Share2 },
   { id: 'banner', label: 'Bandeau', icon: Megaphone },
 ];
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-export function ContentTab({ canWrite, canManageBrand }: { canWrite: boolean; canManageBrand: boolean }) {
+export function ContentTab({ canWrite, canManageBrand, canManageSecretariat }: { canWrite: boolean; canManageBrand: boolean; canManageSecretariat: boolean }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
@@ -137,6 +138,8 @@ export function ContentTab({ canWrite, canManageBrand }: { canWrite: boolean; ca
     setDraft({ ...draft, hero: { ...draft.hero, [key]: value } });
   const setContact = (key: keyof SiteContent['contact'], value: string) =>
     setDraft({ ...draft, contact: { ...draft.contact, [key]: value } });
+  const setSecretariat = (key: keyof SiteContent['secretariat'], value: string) =>
+    setDraft({ ...draft, secretariat: { ...draft.secretariat, [key]: value } });
   const setPlan = (index: number, patch: Partial<SiteContent['pricing']['plans'][number]>) => {
     const plans = draft.pricing.plans.map((plan, i) => (i === index ? { ...plan, ...patch } : plan));
     setDraft({ ...draft, pricing: { ...draft.pricing, plans } });
@@ -175,7 +178,11 @@ export function ContentTab({ canWrite, canManageBrand }: { canWrite: boolean; ca
       </Card>
 
       <div className="plat-tabs" role="tablist" aria-label="Sections du site">
-        {SECTIONS.filter((entry) => !['branding', 'social'].includes(entry.id) || canManageBrand).map((entry) => (
+        {SECTIONS.filter((entry) => {
+          if (['branding', 'social'].includes(entry.id) && !canManageBrand) return false;
+          if (entry.id === 'secretariat' && !canManageSecretariat) return false;
+          return true;
+        }).map((entry) => (
           <button
             key={entry.id}
             type="button"
@@ -388,6 +395,26 @@ export function ContentTab({ canWrite, canManageBrand }: { canWrite: boolean; ca
               <Field label={__snaT("Horaires")}>
                 <Input value={draft.contact.hours} onChange={(e) => setContact('hours', e.target.value)} />
               </Field>
+            </div>
+          )}
+
+          {section === 'secretariat' && (
+            <div className="stack gap-16">
+              <p className="small muted">
+                Ces coordonnées sont réservées à l’assistance School Net Academy. Elles s’affichent dans
+                les paramètres « À propos » et dans l’aide de l’espace connecté, sans remplacer le contact commercial du site public.
+              </p>
+              <div className="form-grid">
+                <Field label="Téléphone du secrétariat" hint="Numéro d’appel international, par exemple +242 06 512 44 18.">
+                  <Input type="tel" autoComplete="tel" maxLength={40} value={draft.secretariat.phone} onChange={(e) => setSecretariat('phone', e.target.value)} />
+                </Field>
+                <Field label="E-mail du secrétariat">
+                  <Input type="email" autoComplete="email" maxLength={160} value={draft.secretariat.email} onChange={(e) => setSecretariat('email', e.target.value)} />
+                </Field>
+                <Field label="Horaires de réponse" className="span-2" hint="Ex. lundi au vendredi, 7h30 – 16h00.">
+                  <Input maxLength={200} value={draft.secretariat.hours} onChange={(e) => setSecretariat('hours', e.target.value)} />
+                </Field>
+              </div>
             </div>
           )}
 

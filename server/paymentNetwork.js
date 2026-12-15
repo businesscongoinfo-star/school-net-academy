@@ -18,7 +18,7 @@ export const ADAPTERS = [
   },
 ];
 
-const DEFAULTS = { countries: {}, providers: [], withdrawal: { feePercent: 1.5, minMinor: 5000 } };
+const DEFAULTS = { countries: {}, providers: [], withdrawal: { minMinor: 5000 } };
 
 /**
  * Normalise les réglages et supprime les anciennes configurations de
@@ -32,12 +32,16 @@ function rawNetwork() {
   const network = {
     countries: { ...(stored.countries ?? {}) },
     providers: [],
-    withdrawal: { ...DEFAULTS.withdrawal, ...(stored.withdrawal ?? {}) },
+    withdrawal: {
+      minMinor: Number.isFinite(Number(stored.withdrawal?.minMinor))
+        ? Math.max(0, Math.round(Number(stored.withdrawal.minMinor))) : DEFAULTS.withdrawal.minMinor,
+    },
   };
 
   const hasLegacyProviders = Object.prototype.hasOwnProperty.call(stored, 'providers')
     && (!Array.isArray(stored.providers) || stored.providers.length > 0);
-  if (hasLegacyProviders) setSetting('paymentNetwork', network);
+  const hasLegacyFeeRate = Object.prototype.hasOwnProperty.call(stored.withdrawal ?? {}, 'feePercent');
+  if (hasLegacyProviders || hasLegacyFeeRate) setSetting('paymentNetwork', network);
   return network;
 }
 
@@ -112,29 +116,18 @@ export function setCountry(code, enabled, note = null) {
 
 export function withdrawalPolicy() {
   const network = rawNetwork();
-  const feePercent = Number(network.withdrawal.feePercent);
   const minMinor = Number(network.withdrawal.minMinor);
-  return {
-    feePercent: Number.isFinite(feePercent) ? feePercent : DEFAULTS.withdrawal.feePercent,
-    minMinor: Number.isFinite(minMinor) ? minMinor : DEFAULTS.withdrawal.minMinor,
-  };
+  return { minMinor: Number.isFinite(minMinor) ? minMinor : DEFAULTS.withdrawal.minMinor };
 }
 
-export function setWithdrawalPolicy({ feePercent, minMinor }) {
+export function setWithdrawalPolicy({ minMinor }) {
   const network = rawNetwork();
   network.withdrawal = {
     ...withdrawalPolicy(),
-    ...(feePercent !== undefined ? { feePercent: Math.max(0, Math.min(10, Number(feePercent))) } : {}),
     ...(minMinor !== undefined ? { minMinor: Math.max(0, Math.round(Number(minMinor))) } : {}),
   };
   setSetting('paymentNetwork', network);
   return withdrawalPolicy();
-}
-
-/** Frais de transfert retenus sur un retrait. */
-export function withdrawalFee(amountMinor) {
-  const { feePercent } = withdrawalPolicy();
-  return Math.max(0, Math.round((Number(amountMinor) || 0) * feePercent / 100));
 }
 
 /**

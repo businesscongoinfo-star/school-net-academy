@@ -61,7 +61,9 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
 
   const newRequest = useMutation({
     mutationFn: () => post<{ intent: MomoIntent }>('/finance/momo/intents', {
-      invoiceId: simulate?.invoiceId, provider: 'monerails', amountMinor: simulate?.amountMinor,
+      invoiceId: simulate?.invoiceId, provider: 'monerails',
+      amountMinor: simulate?.principalMinor ?? simulate?.amountMinor,
+      operator: simulate?.operator ?? 'MTN',
     }),
     onSuccess: () => {
       toast.success('Demande relancée via Monerails');

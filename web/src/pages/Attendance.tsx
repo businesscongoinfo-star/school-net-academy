@@ -7,6 +7,7 @@ import {
   Download,
 } from 'lucide-react';
 import { get, post, qs, ApiError } from '../lib/api';
+import { isOfflineQueued } from '../lib/offline';
 import { datedFilename, downloadCsv } from '../lib/csv';
 import { formatDate } from '../lib/format';
 import type { AttendanceRecord, Meta } from '../lib/types';
@@ -110,9 +111,12 @@ export function Attendance() {
       });
       toast.error('Pointage impossible', error.message);
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      if (isOfflineQueued(result)) {
+        toast.success('Pointage enregistré localement', `${result.localReference} — envoi automatique au retour du réseau.`);
+      }
     },
   });
 
@@ -125,10 +129,15 @@ export function Attendance() {
       roster.forEach((student) => { next[student.id] = status; });
       setOverrides(next);
     },
-    onSuccess: (_result, status) => {
+    onSuccess: (result, status) => {
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      toast.success(`${roster.length} élève(s) pointés`, `Statut : ${labelOf(ATTENDANCE_STATUS, status)}`);
+      toast.success(
+        isOfflineQueued(result) ? 'Pointages enregistrés localement' : `${roster.length} élève(s) pointés`,
+        isOfflineQueued(result)
+          ? `${roster.length} pointage(s) conservé(s) sur cet appareil; synchronisation automatique au retour du réseau.`
+          : `Statut : ${labelOf(ATTENDANCE_STATUS, status)}`,
+      );
     },
     onError: (error: ApiError) => {
       setOverrides({});
@@ -288,6 +297,7 @@ export function Attendance() {
                         ? `${student.programName}${student.academicLevel ? ` · ${student.academicLevel}` : ''}`
                         : 'Non affecté')}
                     </div>
+                    {student.offlinePending && <div className="tiny" style={{ color: 'var(--amber-700)' }}>Élève local · synchronisation en attente</div>}
                   </div>
                   {status && (
                     <span className="hide-sm">

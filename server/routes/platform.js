@@ -56,6 +56,21 @@ function addDays(days) {
   return new Date(Date.now() + days * 86400000).toISOString();
 }
 
+/** URL de logo compacte pour la liste super-admin; les images en base64 sont servies à la demande. */
+function platformLogoUrl(tenant) {
+  const value = String(tenant?.logo_url ?? '').trim();
+  if (!value) return null;
+  if (/^data:image\/(?:png|jpe?g|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+    const version = encodeURIComponent(String(tenant.updated_at ?? ''));
+    return `/api/platform/tenants/${encodeURIComponent(tenant.id)}/logo${version ? `?v=${version}` : ''}`;
+  }
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' && url.hostname && !url.username && !url.password) return url.href;
+  } catch { /* logo absent ou URL non sécurisée : le tableau affiche les initiales */ }
+  return null;
+}
+
 /* ------------------------------- Catalogue ------------------------------- */
 
 router.get('/catalog', (req, res) => {
@@ -405,6 +420,7 @@ router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer'
       const usersCount = get('SELECT COUNT(*) AS c FROM users WHERE tenant_id = ?', tenant.id);
       return {
         ...tenantPublic(tenant),
+        logoUrl: platformLogoUrl(tenant),
         owner: get('SELECT name, email FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 1', tenant.id) ?? null,
         users: usersCount?.c ?? 0,
         lastSubscription: subscription
@@ -558,6 +574,22 @@ router.post('/tenants/:id/remind', requirePlatform('owner', 'manager', 'closer',
   });
 }));
 
+/** Logo d'établissement stocké en data URL : flux privé plutôt que base64 dans chaque réponse de liste. */
+router.get('/tenants/:id/logo', requirePlatform('owner', 'manager', 'support', 'finance', 'closer'), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT logo_url FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant?.logo_url) throw notFound('Logo introuvable.');
+  const match = /^data:image\/(png|jpe?g|webp|svg\+xml);base64,([A-Za-z0-9+/]+={0,2})$/.exec(String(tenant.logo_url).trim());
+  if (!match) throw notFound('Logo introuvable.');
+  const image = Buffer.from(match[2], 'base64');
+  if (!image.length || image.length > 300_000) throw notFound('Logo introuvable.');
+  const subtype = match[1] === 'jpg' ? 'jpeg' : match[1];
+  res.set({
+    'Content-Type': `image/${subtype}`,
+    'Cache-Control': 'private, max-age=300',
+    'X-Content-Type-Options': 'nosniff',
+  }).send(image);
+}));
+
 /** Fiche complète d'un établissement : contacts, activité, abonnements. */
 router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finance', 'closer'), asyncHandler(async (req, res) => {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
@@ -577,7 +609,7 @@ router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finan
       note: row.note, createdAt: row.created_at,
     }));
   res.json({
-    tenant: { ...tenantPublic(tenant), notes: tenant.notes ?? null },
+    tenant: { ...tenantPublic(tenant), logoUrl: platformLogoUrl(tenant), notes: tenant.notes ?? null },
     owner: owner ? {
       id: owner.id, name: owner.name, email: owner.email, phone: owner.phone,
       title: owner.title, lastLoginAt: owner.last_login_at,
@@ -1000,7 +1032,6 @@ router.put('/payment-network/country', requirePlatform('owner', 'manager'), asyn
 /** Politique de retrait : pourcentage de frais et montant minimum. */
 router.put('/payment-network/withdrawal', requirePlatform('owner', 'manager', 'finance'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
-    feePercent: z.coerce.number().min(0).max(10).optional(),
     minMinor: z.coerce.number().int().min(0).max(10_000_000).optional(),
   }), req.body);
   const before = withdrawalPolicy();

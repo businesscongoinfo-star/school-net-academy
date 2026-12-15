@@ -216,7 +216,7 @@ export function Landing() {
             </div>
           </div>
 
-          {currentSlide && <div className="lp-community-visual">
+          {currentSlide && <div className={`lp-community-visual${slidePaused ? ' is-motion-paused' : ''}`}>
             <img className="lp-community-image" src={currentSlide.src} alt={defaultText(currentSlide.alt, DEFAULT_CONTENT.illustrations.find((image) => image.src === currentSlide.src)?.alt)} fetchPriority="high" decoding="async" onError={(event) => { if (event.currentTarget.src.endsWith('/images/campus-community.webp')) event.currentTarget.src = '/images/campus-community.jpg'; }} />
             {slides.length > 1 && <div className="lp-community-controls" role="group" aria-label={t("Images de la communauté éducative")}>
               <button type="button" aria-label={t("Image précédente")} onClick={() => setSlideIndex((slideIndex - 1 + slides.length) % slides.length)}>‹</button>

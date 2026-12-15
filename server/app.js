@@ -28,6 +28,7 @@ import { recordRequest as recordPlatformMetric, flushMetrics, pruneMetrics } fro
 import authRoutes from './routes/auth.js';
 import dashboardRoutes from './routes/dashboard.js';
 import studentRoutes from './routes/students.js';
+import parentRoutes from './routes/parents.js';
 import classRoutes from './routes/classes.js';
 import teacherRoutes from './routes/teachers.js';
 import admissionRoutes from './routes/admissions.js';
@@ -786,6 +787,7 @@ app.use('/api/student-portal', studentPortalRoutes);
 
 app.use('/api/dashboard', requireAuth, schoolGate, tenantGate, dashboardRoutes);
 app.use('/api/students', requireAuth, schoolGate, tenantGate, studentRoutes);
+app.use('/api/parents', requireAuth, schoolGate, tenantGate, parentRoutes);
 app.use('/api/classes', requireAuth, schoolGate, tenantGate, classRoutes);
 app.use('/api/teachers', requireAuth, schoolGate, tenantGate, teacherRoutes);
 app.use('/api/admissions', requireAuth, schoolGate, tenantGate, admissionRoutes);

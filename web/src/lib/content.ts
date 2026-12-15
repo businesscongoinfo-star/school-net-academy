@@ -22,6 +22,7 @@ export type SiteContent = {
     plans: { id?: string; name: string; tagline: string; price: number; popular?: boolean; features: string[] }[];
   };
   contact: { title: string; text: string; email: string; phone: string; hours: string; address: string };
+  secretariat: { phone: string; email: string; hours: string };
   banner: { enabled: boolean; text: string; link: string; linkLabel: string };
 };
 
@@ -71,6 +72,11 @@ export const DEFAULT_CONTENT: SiteContent = {
     hours: 'Le secrétariat répond du lundi au vendredi, de 7h30 à 16h00.',
     address: 'Brazzaville, République du Congo',
   },
+  secretariat: {
+    phone: '+242 06 512 44 18',
+    email: 'businesscongo.inf@gmail.com',
+    hours: 'lundi au vendredi, 7h30 – 16h00.',
+  },
   banner: {
     enabled: false,
     text: 'Rentrée 2026 : la carte scolaire NFC est incluse dans toutes les offres.',
@@ -106,6 +112,7 @@ export function mergeContent(data?: ApiResponse | null): SiteContent {
       plans: remote.pricing?.plans?.length ? remote.pricing.plans : DEFAULT_CONTENT.pricing.plans,
     },
     contact: { ...DEFAULT_CONTENT.contact, ...(remote.contact ?? {}) },
+    secretariat: { ...DEFAULT_CONTENT.secretariat, ...(remote.secretariat ?? {}) },
     banner: { ...DEFAULT_CONTENT.banner, ...(remote.banner ?? {}) },
   };
 }

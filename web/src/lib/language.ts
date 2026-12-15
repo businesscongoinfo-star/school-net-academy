@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { readPublicLanguage, type PublicLanguage } from './public-languages';
+import { translateDashboard } from './dashboard-translations';
 
 const eventName = 'sna-language-change';
 export function setLanguage(value: PublicLanguage) {
@@ -1775,9 +1776,22 @@ const portuguese: Record<string, string> = {
   "Se déconnecter": "Terminar sessão",
   "Rechercher": "Pesquisar"
 };
-export function translate(language: PublicLanguage, source: string): string {
-  if (language === 'fr') return source;
-  if (language === 'pt') return portuguese[source] ?? source;
-  const index: 0 | 1 | 2 = language === 'en' ? 0 : language === 'sw' ? 1 : 2;
-  return strings[source]?.[index] ?? source;
+export function translate(
+  language: PublicLanguage,
+  source: string,
+  values?: Readonly<Record<string, string | number>>,
+): string {
+  let result = source;
+  if (language !== 'fr') {
+    result = translateDashboard(language, source)
+      ?? (language === 'pt'
+        ? portuguese[source] ?? source
+        : strings[source]?.[language === 'en' ? 0 : language === 'sw' ? 1 : 2] ?? source);
+  }
+  if (values) {
+    result = result.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key: string) => (
+      Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match
+    ));
+  }
+  return result;
 }

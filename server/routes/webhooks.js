@@ -7,6 +7,7 @@ import { getSetting, setSetting } from '../settings.js';
 import { notify, sendSms } from '../platform.js';
 import { emailTo } from '../notify.js';
 import { confirmIntent } from './finance.js';
+import { syncMonerailsPayout } from '../wallet.js';
 import { recordAudit } from '../audit.js';
 
 /** Webhook public de paiement Monerails, authentifié par signature HMAC. */
@@ -56,11 +57,37 @@ router.post(
 
     const type = String(event.type ?? '');
     // Seuls les événements de paiement nous intéressent ici.
-    if (!type.startsWith('checkout.session.') && !type.startsWith('collection.')) {
+    if (!type.startsWith('checkout.session.') && !type.startsWith('collection.') && !type.startsWith('payout.')) {
       return res.status(200).json({ received: true, ignored: type });
     }
 
     const object = event.data?.object ?? {};
+    if (type.startsWith('payout.')) {
+      const payout = {
+        ...object,
+        status: object.status ?? (type.endsWith('.succeeded') ? 'succeeded' : 'failed'),
+      };
+      const result = syncMonerailsPayout(payout);
+      if (!result.found) {
+        recordAudit({ req, action: 'paiement.payout_inconnu', entity: 'withdrawal',
+          after: { reference: payout.client_reference ?? null, providerRef: payout.id ?? null, type } });
+        return res.status(200).json({ received: true, ignored: 'payout_inconnu' });
+      }
+      recordAudit({
+        req, action: result.mismatch ? 'paiement.payout_incoherent' : 'paiement.payout_confirme',
+        entity: 'withdrawal', entityId: result.withdrawal?.id ?? null,
+        after: { reference: result.withdrawal?.reference, status: result.withdrawal?.status,
+          providerRef: payout.id ?? null, failureCode: payout.failure_code ?? null,
+          amountMinor: payout.amount ?? null, feeMinor: payout.fee ?? null },
+        schoolId: result.withdrawal?.schoolId ?? null, tenantId: result.withdrawal?.schoolId ?? null,
+      });
+      return res.status(200).json({ received: true, payout: {
+        reference: result.withdrawal?.reference,
+        status: result.withdrawal?.status,
+        reconciliationRequired: result.mismatch === true,
+      } });
+    }
+
     const reference = object.client_reference
       ?? object.metadata?.reference
       ?? null;
@@ -133,17 +160,61 @@ router.post(
       return res.json({ received: true });
     }
 
-    // Réponse immédiate : Monerails réessaie en cas de lenteur.
-    res.status(200).json({ received: true });
-
     /*
-     * Abonnement de la plateforme : l'intention n'a pas de facture d'élève,
-     * elle porte le tenant à activer. Le webhook active l'accès, prolonge
-     * `paid_until` et prévient la direction par e-mail et SMS.
+     * Frais d'inscription payés en ligne : valider le montant et la devise
+     * avant l'accusé de réception, puis rapprocher de façon atomique.
      */
     if (!intent.invoice_id) {
       let meta = {};
       try { meta = JSON.parse(intent.payload || '{}'); } catch { /* format ancien */ }
+      if (meta.kind === 'admission') {
+        const { confirmSchoolCollection, failSchoolCollection } = await import('../collections.js');
+        if (!paid) {
+          if (failed) {
+            const result = failSchoolCollection(intent, object);
+            recordAudit({ action: 'admission.paiement_echec', entity: 'admission',
+              entityId: meta.admissionId ?? null,
+              after: { reference: intent.reference, type, code: object.failure_code ?? object.status ?? type, ok: result.ok },
+              schoolId: intent.school_id, tenantId: intent.school_id });
+          }
+          return res.status(200).json({ received: true });
+        }
+        const rawReceived = object.amount ?? object.payment?.amount;
+        const received = Number(rawReceived);
+        if (!Number.isSafeInteger(received) || received <= 0 || received !== Number(intent.amount_minor)) {
+          recordAudit({ action: 'paiement.monerails_montant_invalide', entity: 'payment_intent', entityId: intent.id,
+            after: { attenduMinor: Number(intent.amount_minor), recu: Number.isFinite(received) ? received : null, kind: 'admission' } });
+          return res.status(400).json({ error: 'montant_incoherent' });
+        }
+        const receivedCurrency = object.currency ?? object.payment?.currency;
+        if (!receivedCurrency || String(receivedCurrency).toUpperCase() !== String(intent.currency).toUpperCase()) {
+          return res.status(400).json({ error: 'devise_incoherente' });
+        }
+        try {
+          const result = confirmSchoolCollection(intent, object);
+          if (!result.ok) return res.status(500).json({ error: 'rapprochement_impossible' });
+          recordAudit({ action: result.alreadyConfirmed ? 'admission.paiement_deja_confirme' : 'admission.paiement_en_ligne',
+            entity: 'admission', entityId: meta.admissionId ?? null,
+            after: { reference: intent.reference, principalMinor: result.principalMinor ?? null,
+              totalMinor: intent.amount_minor, devise: intent.currency, ok: result.ok,
+              providerFee: result.providerFee ?? null },
+            schoolId: intent.school_id, tenantId: intent.school_id });
+          return res.status(200).json({ received: true, ...result });
+        } catch (error) {
+          recordAudit({ action: 'paiement.rapprochement_echec', entity: 'payment_intent', entityId: intent.id,
+            after: { reference: intent.reference, erreur: String(error.message).slice(0, 200) } });
+          return res.status(500).json({ error: 'rapprochement_impossible' });
+        }
+      }
+
+      // Réponse immédiate pour les abonnements : Monerails réessaie en cas de lenteur.
+      res.status(200).json({ received: true });
+
+      /*
+       * Abonnement de la plateforme : l'intention n'a pas de facture d'élève,
+       * elle porte le tenant à activer. Le webhook active l'accès, prolonge
+       * `paid_until` et prévient la direction par e-mail et SMS.
+       */
       if (!paid) {
         /*
          * On conserve le motif de l'opérateur (`failure_code`, `failure_message`) :
@@ -161,22 +232,6 @@ router.post(
         });
         return;
       }
-      /*
-       * Frais d'inscription payés en ligne : l'argent va à l'établissement, le
-       * dossier passe en « payé » et le montant entre dans son portefeuille.
-       */
-      if (meta.kind === 'admission') {
-        const { confirmSchoolCollection } = await import('../collections.js');
-        const result = confirmSchoolCollection(intent);
-        recordAudit({
-          action: result.ok ? 'admission.paiement_en_ligne' : 'admission.paiement_invalide',
-          entity: 'admission', entityId: meta.admissionId ?? null,
-          after: { reference: intent.reference, montant: intent.amount_minor, devise: intent.currency, ok: result.ok },
-          schoolId: intent.school_id, tenantId: intent.school_id,
-        });
-        return;
-      }
-
       const { activateFromIntent } = await import('../subscriptions.js');
       const activated = activateFromIntent(intent);
       if (activated.ok && !activated.alreadyConfirmed) {

@@ -1,4 +1,3 @@
-import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
 import { useLanguage, translate } from '../../lib/language';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -54,10 +53,8 @@ function greeting() {
 }
 
 export function StaffDashboard() {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
-  const t = (value: string) => translate(language, value);
+  const t = (value: string, values?: Readonly<Record<string, string | number>>) => translate(language, value, values);
   const { user } = useAuth();
   const { data, isLoading, isFetching, refetch, isError } = useQuery({
     queryKey: ['dashboard', 'staff'],
@@ -69,7 +66,7 @@ export function StaffDashboard() {
   const available = MODULES.filter((entry) => all || modules.includes(entry.module));
   const extra = modules.filter((code) => code !== '*' && !MODULES.some((entry) => entry.module === code));
 
-  const roleLabel = data?.staffRoleLabel ?? user?.staffRoleLabel ?? 'Personnel';
+  const roleLabel = t(data?.staffRoleLabel ?? user?.staffRoleLabel ?? 'Personnel');
   const attendanceRate = data?.kpis.attendanceToday
     ? Math.round(((data.kpis.presentToday ?? 0) / data.kpis.attendanceToday) * 100)
     : null;
@@ -96,35 +93,38 @@ export function StaffDashboard() {
       <section className="hello-card">
         <h2>{t(greeting())}, {user?.name.split(' ')[0]} 👋</h2>
         <p>
-          {__snaT("Votre espace")} {roleLabel.toLowerCase()} : {available.length
-            ? `vous avez accès à ${available.length} domaine(s) — ${available.slice(0, 3).map((entry) => entry.label.toLowerCase()).join(', ')}${available.length > 3 ? '…' : ''}.`
-            : 'aucun domaine ne vous est encore ouvert. La direction peut élargir votre accès depuis Équipe & accès.'}
+          {available.length
+            ? t('Domaines accessibles ({count}) : {domains}.', {
+              count: available.length,
+              domains: `${available.slice(0, 3).map((entry) => t(entry.label).toLowerCase()).join(', ')}${available.length > 3 ? '…' : ''}`,
+            })
+            : t('Votre espace {role} : aucun domaine n’est encore accessible. Contactez la direction pour élargir vos accès depuis Équipe & accès.', { role: roleLabel })}
         </p>
         <div className="hello-stats">
           <div>
             <div className="v">{data?.kpis.activeStudents ?? 0}</div>
-            <div className="l">{__snaT("Élèves actifs")}</div>
+            <div className="l">{t("Élèves actifs")}</div>
           </div>
           <div>
             <div className="v">{attendanceRate === null ? '—' : `${attendanceRate} %`}</div>
-            <div className="l">{__snaT("Présence du jour")}</div>
+            <div className="l">{t("Présence du jour")}</div>
           </div>
           {data?.library && (
             <div>
               <div className="v">{data.library.activeLoans}</div>
-              <div className="l">Prêts en cours · {data.library.lateLoans} en retard</div>
+              <div className="l">{t('Prêts en cours : {active} · en retard : {late}', { active: data.library.activeLoans, late: data.library.lateLoans })}</div>
             </div>
           )}
           {data?.canteen && (
             <div>
               <div className="v">{data.canteen.servedToday}</div>
-              <div className="l">{__snaT("Repas servis aujourd’hui")}</div>
+              <div className="l">{t("Repas servis aujourd’hui")}</div>
             </div>
           )}
           {data?.cash && (
             <div>
               <div className="v">{formatMoney(data.cash.collectedToday, true)}</div>
-              <div className="l">{__snaT("Encaissé aujourd’hui")}</div>
+              <div className="l">{t("Encaissé aujourd’hui")}</div>
             </div>
           )}
         </div>
@@ -134,43 +134,43 @@ export function StaffDashboard() {
         <StatCard
           label={t("Élèves de l’école")} icon={Users} loading={isLoading}
           value={String(data?.kpis.activeStudents ?? 0)}
-          foot={<span>{data?.kpis.students ?? 0} inscrit(s) au total</span>}
+          foot={<span>{t('Inscrits au total : {count}', { count: data?.kpis.students ?? 0 })}</span>}
         />
         <StatCard
           label={t("Présents aujourd’hui")} icon={UserCheck} tone="info" loading={isLoading}
           value={`${data?.kpis.presentToday ?? 0}`}
-          foot={<span>{__snaT("sur")} {data?.kpis.attendanceToday ?? 0} pointage(s)</span>}
+          foot={<span>{t('Présence enregistrée : {present} sur {total} pointages', { present: data?.kpis.presentToday ?? 0, total: data?.kpis.attendanceToday ?? 0 })}</span>}
         />
         {data?.library ? (
           <StatCard
             label={t("Prêts en cours")} icon={Library} tone="violet" loading={isLoading}
             value={String(data.library.activeLoans)}
-            foot={<span>{data.library.lateLoans} en retard · {data.library.available} ouvrages disponibles</span>}
+            foot={<span>{t('En retard : {count} · {available} ouvrages disponibles', { count: data.library.lateLoans, available: data.library.available })}</span>}
           />
         ) : (
           <StatCard
             label={t("Domaines ouverts")} icon={ClipboardList} tone="violet" loading={isLoading}
             value={String(available.length)}
-            foot={<span>selon votre rôle</span>}
+            foot={<span>{t('selon votre rôle')}</span>}
           />
         )}
         {data?.cash ? (
           <StatCard
             label={t("Caisse du jour")} icon={Wallet} tone="amber" loading={isLoading}
             value={formatMoney(data.cash.collectedToday, true)}
-            foot={<span>{formatMoney(data.cash.late, true)} en retard à recouvrer</span>}
+            foot={<span>{t('En retard à recouvrer : {amount}', { amount: formatMoney(data.cash.late, true) })}</span>}
           />
         ) : data?.canteen ? (
           <StatCard
             label={t("Repas servis")} icon={UtensilsCrossed} tone="amber" loading={isLoading}
             value={String(data.canteen.servedToday)}
-            foot={<span>{data.canteen.subscribers} abonné(s) actif(s)</span>}
+            foot={<span>{t('Abonnés actifs : {count}', { count: data.canteen.subscribers })}</span>}
           />
         ) : (
           <StatCard
             label={t("Présence du jour")} icon={UserCheck} tone="amber" loading={isLoading}
             value={attendanceRate === null ? '—' : `${attendanceRate} %`}
-            foot={<span>{data?.kpis.presentToday ?? 0} présent(s)</span>}
+            foot={<span>{t('Présents : {count}', { count: data?.kpis.presentToday ?? 0 })}</span>}
           />
         )}
       </div>
@@ -179,16 +179,16 @@ export function StaffDashboard() {
         <div className="card-head">
           <div>
             <h3>{t("Mes domaines de travail")}</h3>
-            <p className="card-sub">Les écrans que votre rôle {roleLabel.toLowerCase()} vous ouvre</p>
+            <p className="card-sub">{t('Les écrans que votre rôle {role} vous ouvre', { role: roleLabel })}</p>
           </div>
-          <Badge tone="neutral" dot>{available.length} domaine(s)</Badge>
+          <Badge tone="neutral" dot>{t('Domaines ouverts : {count}', { count: available.length })}</Badge>
         </div>
         <div className="card-body">
           {!isLoading && !available.length && (
             <EmptyState
               icon={Info}
-              title={__snaT("Aucun domaine ouvert")}
-              description="Demandez à la direction d’ajuster votre rôle depuis Équipe & accès : chaque rôle ouvre un ensemble précis d’écrans."
+              title={t("Aucun domaine ouvert")}
+              description={t('Demandez à la direction d’ajuster votre rôle depuis Équipe & accès : chaque rôle ouvre un ensemble précis d’écrans.')}
             />
           )}
           <div className="dash-shortcuts">
@@ -205,7 +205,7 @@ export function StaffDashboard() {
           </div>
           {extra.length > 0 && (
             <p className="tiny muted mt-16">
-              Autres droits accordés : {extra.join(', ')}.
+              {t('Autres droits accordés : {rights}.', { rights: extra.join(', ') })}
             </p>
           )}
         </div>
@@ -220,34 +220,34 @@ export function StaffDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Vie de l’école")}</h3>
-              <p className="card-sub">{__snaT("Repères du jour")}</p>
+              <p className="card-sub">{t("Repères du jour")}</p>
             </div>
-            <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Présences")}</Link>
+            <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Présences")}</Link>
           </div>
           <div className="card-body stack gap-12">
             <div className="row" style={{ justifyContent: 'space-between' }}>
-              <span className="small muted">{__snaT("Taux de présence du jour")}</span>
+              <span className="small muted">{t("Taux de présence du jour")}</span>
               <span className="strong">{attendanceRate === null ? '—' : `${attendanceRate}%`}</span>
             </div>
             <ProgressBar value={attendanceRate ?? 0} tone="primary" />
             <div className="row gap-16 small muted">
-              <span>{data?.kpis.presentToday ?? 0} présents</span>
-              <span>{Math.max(0, (data?.kpis.attendanceToday ?? 0) - (data?.kpis.presentToday ?? 0))} absents ou en retard</span>
+              <span>{t('Présents : {count}', { count: data?.kpis.presentToday ?? 0 })}</span>
+              <span>{t('Absents ou en retard : {count}', { count: Math.max(0, (data?.kpis.attendanceToday ?? 0) - (data?.kpis.presentToday ?? 0)) })}</span>
             </div>
             <div className="dash-divider" />
             {data?.library && (
               <div className="stack gap-8">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className="small muted">{__snaT("Ouvrages disponibles")}</span>
+                  <span className="small muted">{t("Ouvrages disponibles")}</span>
                   <span className="strong">{data.library.available}</span>
                 </div>
                 {(data.library.overdueItems ?? []).length > 0 && (
                   <div className="stack gap-6 mt-4">
-                    <div className="tiny strong" style={{ color: 'var(--danger, #bf3527)' }}>{__snaT("Prêts en retard")}</div>
+                    <div className="tiny strong" style={{ color: 'var(--danger, #bf3527)' }}>{t("Prêts en retard")}</div>
                     {(data.library.overdueItems ?? []).map((item) => (
                       <div key={item.id} className="row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
                         <span className="truncate">{item.bookTitle} · {item.studentName}</span>
-                        <Badge tone="danger">Retard</Badge>
+                        <Badge tone="danger">{t('Retard')}</Badge>
                       </div>
                     ))}
                   </div>
@@ -257,12 +257,12 @@ export function StaffDashboard() {
             {data?.canteen && (
               <div className="stack gap-8">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className="small muted">{__snaT("Abonnés à la cantine")}</span>
+                  <span className="small muted">{t("Abonnés à la cantine")}</span>
                   <span className="strong">{data.canteen.subscribers}</span>
                 </div>
                 {(data.canteen.menus ?? []).length > 0 && (
                   <div className="stack gap-6 mt-4">
-                    <div className="tiny strong muted">{__snaT("Menu du jour")}</div>
+                    <div className="tiny strong muted">{t("Menu du jour")}</div>
                     {(data.canteen.menus ?? []).map((m, idx) => (
                       <div key={idx} className="row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
                         <span className="truncate">{m.meal} · {m.title}</span>
@@ -276,7 +276,7 @@ export function StaffDashboard() {
             {data?.admissions && (
               <div className="stack gap-8">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className="small muted">{__snaT("Inscriptions en attente")}</span>
+                  <span className="small muted">{t("Inscriptions en attente")}</span>
                   <Link to="/app/inscriptions" className="strong" style={{ color: 'var(--primary-700)' }}>
                     {data.admissions.pending}
                   </Link>
@@ -292,27 +292,26 @@ export function StaffDashboard() {
             {(data?.absents ?? []).length > 0 && (
               <div className="stack gap-6">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className="tiny strong muted">{__snaT("Absences & retards du jour")}</span>
-                  <Link to="/app/presences" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir l’appel")}</Link>
+                  <span className="tiny strong muted">{t("Absences & retards du jour")}</span>
+                  <Link to="/app/presences" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t("Voir l’appel")}</Link>
                 </div>
                 {(data?.absents ?? []).slice(0, 4).map((a, idx) => (
                   <div key={idx} className="row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
                     <span className="truncate">{a.firstName} {a.lastName}{a.className ? ` · ${a.className}` : ''}</span>
-                    <Badge tone={a.status === 'absent' ? 'danger' : 'warning'}>{a.status === 'absent' ? 'Absent' : 'Retard'}</Badge>
+                    <Badge tone={a.status === 'absent' ? 'danger' : 'warning'}>{t(a.status === 'absent' ? 'Absent' : 'Retard')}</Badge>
                   </div>
                 ))}
               </div>
             )}
             {data?.cash && (
               <div className="row" style={{ justifyContent: 'space-between' }}>
-                <span className="small muted">{__snaT("Impayés à relancer")}</span>
+                <span className="small muted">{t("Impayés à relancer")}</span>
                 <span className="strong">{formatMoney(data.cash.late, true)}</span>
               </div>
             )}
             {!data?.library && !data?.canteen && !data?.cash && !data?.admissions && !(data?.absents ?? []).length && (
               <p className="small muted" style={{ lineHeight: 1.7 }}>
-                Votre rôle n’ouvre pas de suivi particulier. Les élèves et les présences restent visibles
-                pour vous orienter au quotidien.
+                {t('Votre rôle n’ouvre pas de suivi particulier. Les élèves et les présences restent visibles pour vous orienter au quotidien.')}
               </p>
             )}
           </div>
@@ -322,9 +321,9 @@ export function StaffDashboard() {
           <div className="card-head">
             <div>
               <h3>{t("Annonces")}</h3>
-              <p className="card-sub">{__snaT("Dernières communications de l’école")}</p>
+              <p className="card-sub">{t("Dernières communications de l’école")}</p>
             </div>
-            <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>{__snaT("Voir")}</Link>
+            <Link to="/app/annonces" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Voir")}</Link>
           </div>
           <div className="card-body" style={{ paddingTop: 10 }}>
             {(data?.announcements ?? []).map((announcement) => (
@@ -340,7 +339,7 @@ export function StaffDashboard() {
               </div>
             ))}
             {!isLoading && !(data?.announcements ?? []).length && (
-              <EmptyState icon={Megaphone} title={t("Aucune annonce")} description={__snaT("Les communications de la direction apparaîtront ici.")} />
+              <EmptyState icon={Megaphone} title={t("Aucune annonce")} description={t("Les communications de la direction apparaîtront ici.")} />
             )}
           </div>
         </Card>
@@ -349,10 +348,10 @@ export function StaffDashboard() {
       <div className="row gap-8 wrap mt-16">
         <Avatar name={user?.name ?? 'Personnel'} size="sm" />
         <span className="tiny muted">
-          Connecté en tant que <strong>{roleLabel}</strong> · {user?.email}
+          {t('Connecté en tant que {role}', { role: roleLabel })} · {user?.email}
           {data?.school ? ` · ${data.school.name}` : ''}
           {' · '}
-          <HeartPulse size={11} style={{ verticalAlign: -1 }} /> Seuls les domaines de votre rôle sont visibles.
+          <HeartPulse size={11} style={{ verticalAlign: -1 }} /> {t('Seuls les domaines de votre rôle sont visibles.')}
         </span>
       </div>
 

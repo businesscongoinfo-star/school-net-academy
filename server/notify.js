@@ -130,13 +130,17 @@ export async function notifyTeacher(teacher, { title, body, sms = '', kind = 'en
 }
 
 /** E-mail + SMS au tuteur d'un dossier d'admission (pas encore élève). */
-export async function notifyApplicant(admission, { title, body, sms = '', kind = 'admission' }) {
+export async function notifyApplicant(admission, {
+  title, body, sms = '', kind = 'admission',
+  ctaPath = admission?.public_token ? `/dossier/${admission.public_token}` : '/ecoles',
+  ctaLabel = admission?.public_token ? 'Suivre mon dossier' : 'Voir les établissements',
+}) {
   if (!admission) return null;
   const tasks = [];
   if (admission.guardian_email) {
     tasks.push(emailTo({
       to: admission.guardian_email, name: admission.guardian_name ?? '', title, body, kind,
-      ctaPath: '/inscription', ctaLabel: 'Suivre mon dossier',
+      ctaPath, ctaLabel,
       footnote: `Dossier ${admission.reference ?? ''} · ${schoolName(admission.school_id ?? null)}.`,
     }));
   }

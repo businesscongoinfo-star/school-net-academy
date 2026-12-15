@@ -75,6 +75,8 @@ export interface Student {
   programFee?: number | null;
   photo?: string | null;
   photoThumb?: string | null;
+  offlinePending?: boolean;
+  offlineStatus?: 'pending' | 'failed' | 'blocked' | 'conflict';
 }
 
 export interface Payment {
@@ -95,6 +97,8 @@ export interface Payment {
   dueDate?: string | null;
   term?: string | null;
   note?: string | null;
+  invoiceId?: string | null;
+  receiptNumber?: string | null;
 }
 
 export interface ClassRoom {
@@ -268,7 +272,7 @@ export interface Meta {
   students: {
     id: string; name: string; matricule: string; classId: string | null; className: string | null;
     status: string; studentType?: string; programId?: string | null; programName?: string | null;
-    academicLevel?: string | null;
+    academicLevel?: string | null; offlinePending?: boolean; offlineStatus?: 'pending' | 'failed' | 'blocked' | 'conflict';
   }[];
   subjects: string[];
   levels: string[];
@@ -325,6 +329,7 @@ export interface DashboardData {
   admissions: Record<string, number>;
   recentActivity: {
     kind: string; id: string; subject: string; detail: string; status: string;
+    amount?: number | null; detail_type?: string | null; detail_level?: string | null;
     created_at: string; occurred_at: string; at?: string;
   }[];
   upcomingDues: {
@@ -569,6 +574,8 @@ export interface AttendanceRecord {
   session?: string | null;
   status: 'present' | 'absent' | 'retard' | 'excuse';
   note?: string | null;
+  offlinePending?: boolean;
+  offlineStatus?: 'pending' | 'failed' | 'blocked' | 'conflict';
 }
 
 /* ------------------------- Cartes scolaires / pointage ------------------------- */
@@ -707,6 +714,8 @@ export interface PlatformOverview {
 }
 
 export interface PlatformTenant extends TenantSummary {
+  /** URL sécurisée/servie séparément pour afficher le logo sans alourdir la liste. */
+  logoUrl?: string | null;
   owner?: { name: string; email: string } | null;
   users?: number;
   lastSubscription?: { reference: string; amount: number; plan: string; createdAt: string; periodEnd: string } | null;

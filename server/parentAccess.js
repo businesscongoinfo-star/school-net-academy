@@ -22,7 +22,7 @@ const LOGIN_PATH = '/connexion';
 const AVATAR_COLORS = ['#0f766e', '#1d4ed8', '#b45309', '#7e22ce', '#be123c', '#0369a1', '#4d7c0f'];
 
 export const loginUrl = () => {
-  const base = (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/+$/, '');
+  const base = (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || 'https://school-net-academy.vercel.app').replace(/\/+$/, '');
   return `${base}${LOGIN_PATH}`;
 };
 
@@ -140,11 +140,27 @@ export async function emailParentCredentials(access, studentName) {
     loginUrl: LOGIN_PATH,
   });
   const subject = `${message.subject} — dossier de ${studentName}`;
-  return sendMail({ to: email, kind: 'acces-parent', subject, html: message.html }).catch(() => null);
+  try {
+    const result = await sendMail({
+      to: email,
+      kind: 'acces-parent',
+      subject,
+      html: message.html,
+      tenantId: access.student?.schoolId ?? null,
+      studentId: access.student?.id ?? null,
+      // Le mot de passe provisoire ne doit jamais être gardé dans la boîte
+      // d'envoi ou une sauvegarde. En cas d'échec, l'interface remet les
+      // identifiants à l'administrateur une seule fois pour un partage manuel.
+      sensitive: true,
+    });
+    return { status: result.status, provider: result.provider ?? null, error: result.error ?? null };
+  } catch (error) {
+    return { status: 'echec', provider: null, error: String(error?.message ?? error).slice(0, 300) };
+  }
 }
 
 /** Résumé destiné à l'interface : ce qui a été fait pour cette fiche. */
-export function parentAccessSummary(access) {
+export function parentAccessSummary(access, emailDelivery = null) {
   if (!access) return null;
   return {
     status: access.status,
@@ -152,6 +168,11 @@ export function parentAccessSummary(access) {
     name: access.user?.name ?? access.student?.guardianName ?? null,
     credentials: access.credentials ?? null,
     loginUrl: loginUrl(),
+    emailDelivery: emailDelivery ? {
+      status: emailDelivery.status,
+      provider: emailDelivery.provider ?? null,
+      error: emailDelivery.error ?? null,
+    } : null,
     message: {
       created: 'Compte parent créé : transmettez ces identifiants à la famille.',
       reset: 'Nouveau mot de passe provisoire généré.',

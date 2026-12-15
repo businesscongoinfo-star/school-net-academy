@@ -10,6 +10,7 @@ import {
   Copy, Check, ShieldCheck, KeyRound,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
+import { isOfflineQueued } from '../lib/offline';
 import type { ListResponse, Meta, SchoolCard, Student, StudentDetail } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { PAYMENT_STATUS, STUDENT_STATUS, appreciationOf, labelOf, toneOf } from '../lib/labels';
@@ -40,6 +41,7 @@ type ParentAccess = {
   name: string | null;
   credentials: { email: string; password: string; name: string; mustChange: boolean; loginUrl: string } | null;
   loginUrl: string;
+  emailDelivery?: { status: 'envoye' | 'en_attente' | 'echec'; provider: string | null; error: string | null } | null;
   message: string | null;
 };
 
@@ -206,6 +208,10 @@ export function Students() {
       queryClient.invalidateQueries({ queryKey: ['meta'] });
       queryClient.invalidateQueries({ queryKey: ['cards'] });
       setFormOpen(false);
+      if (isOfflineQueued(result)) {
+        toast.success('Élève enregistré sur cet appareil', `${result.localReference} — synchronisation automatique au retour du réseau.`);
+        return;
+      }
       // Le compte parent est ouvert automatiquement : ses identifiants
       // s'affichent une seule fois, prêts à être transmis à la famille.
       if (result.parentAccess?.credentials) setParentAccess(result.parentAccess);
@@ -310,7 +316,9 @@ export function Students() {
       <PageHeader
         title={isParent ? 'Mes enfants' : 'Élèves'}
         subtitle={isParent ? 'Suivez la scolarité de vos enfants.' : 'Dossiers, affectations et situation financière des élèves.'}
-        actions={isParent ? undefined : (
+        actions={isParent ? (
+          <Link to="/ecoles" className="btn btn-primary"><UserPlus size={15} /> Inscrire un autre enfant</Link>
+        ) : (
           <>
             <Button icon={Download} onClick={exportCsv} disabled={!filtered.length}>{__snaT("Exporter")}</Button>
             {isAdmin && <Button icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>Importer</Button>}
@@ -414,13 +422,14 @@ export function Students() {
                     const progress = annualFee ? Math.min(100, Math.round((student.paidTotal / annualFee) * 100)) : 0;
                     const status = STUDENT_STATUS[student.status];
                     return (
-                      <tr key={student.id} onClick={() => setDetailId(student.id)} style={{ cursor: 'pointer' }}>
+                      <tr key={student.id} onClick={() => { if (!student.offlinePending) setDetailId(student.id); }} style={{ cursor: student.offlinePending ? 'default' : 'pointer' }}>
                         <td>
                           <div className="row-avatar">
                             <Avatar name={`${student.firstName} ${student.lastName}`} color={colorFor(student.id)} src={student.photoThumb} />
                             <div>
                               <div className="cell-main">{student.firstName} {student.lastName}</div>
                               <div className="cell-sub">{student.matricule} · {student.gender === 'F' ? 'Fille' : 'Garçon'}{ageFrom(student.birthDate) !== null ? ` · ${ageFrom(student.birthDate)} ans` : ''}</div>
+                              {student.offlinePending && <div className="tiny" style={{ color: 'var(--amber-700)' }}>Conservé localement · {student.offlineStatus ?? 'en attente'}</div>}
                             </div>
                           </div>
                         </td>
@@ -449,14 +458,16 @@ export function Students() {
                           <div className="cell-sub mt-4">{progress}% · {formatMoney(student.paidTotal, true)}</div>
                         </td>
                         <td>
-                          <Badge tone={toneOf(STUDENT_STATUS, status ? student.status : undefined)} dot>{labelOf(STUDENT_STATUS, student.status)}</Badge>
+                          {student.offlinePending
+                            ? <Badge tone="warning" dot>À synchroniser</Badge>
+                            : <Badge tone={toneOf(STUDENT_STATUS, status ? student.status : undefined)} dot>{labelOf(STUDENT_STATUS, student.status)}</Badge>}
                         </td>
                         <td>
                           <div className="actions" onClick={(event) => event.stopPropagation()}>
-                            <IconButton icon={Eye} label={t("Voir la fiche")} onClick={() => setDetailId(student.id)} />
-                            <IconButton icon={CreditCard} label={t("Carte scolaire")} onClick={() => openCard(student.id)} />
-                            {isAdmin && <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(student)} />}
-                            {isAdmin && <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(student)} />}
+                            <IconButton icon={Eye} label={t("Voir la fiche")} disabled={student.offlinePending} onClick={() => setDetailId(student.id)} />
+                            <IconButton icon={CreditCard} label={t("Carte scolaire")} disabled={student.offlinePending} onClick={() => openCard(student.id)} />
+                            {isAdmin && <IconButton icon={Pencil} label={t("Modifier")} disabled={student.offlinePending} onClick={() => openEdit(student)} />}
+                            {isAdmin && <IconButton icon={Trash2} label={t("Supprimer")} disabled={student.offlinePending} tone="danger" onClick={() => setToDelete(student)} />}
                           </div>
                         </td>
                       </tr>
@@ -970,6 +981,7 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
   const toast = useToast();
   const [copied, setCopied] = useState<string | null>(null);
   const credentials = access.credentials;
+  const deliveryStatus = access.emailDelivery?.status;
   const text = credentials
     ? `School Net Academy — espace parent\nAdresse : ${access.loginUrl}\nIdentifiant : ${credentials.email}\nMot de passe provisoire : ${credentials.password}\nChangez ce mot de passe à la première connexion.`
     : '';
@@ -1036,11 +1048,17 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
                 />
               </div>
             </div>
-            <p className="small muted">
-              Ces identifiants ne seront plus affichés. Un e-mail de bienvenue a été adressé à
-              <strong> {credentials.email}</strong> ; s’il n’arrive pas, transmettez-les par téléphone
-              ou par WhatsApp. Le parent peut changer son mot de passe à la première connexion.
-            </p>
+            <div className={`callout ${deliveryStatus === 'envoye' ? 'success' : 'warning'}`}>
+              <div className="small">
+                <strong>{deliveryStatus === 'envoye'
+                  ? `E-mail de bienvenue envoyé à ${credentials.email}.`
+                  : deliveryStatus === 'en_attente'
+                    ? `E-mail en attente pour ${credentials.email}.`
+                    : 'E-mail non confirmé : remettez les identifiants au parent par un autre canal.'}</strong>
+                {deliveryStatus === 'echec' && <p>{access.emailDelivery?.error ?? 'Vérifiez le fournisseur e-mail et transmettez les identifiants par téléphone ou WhatsApp.'}</p>}
+                <p>Ces identifiants ne seront plus affichés après fermeture. Le mot de passe n’est pas conservé dans le journal e-mail. Le parent peut le modifier dans les réglages du compte.</p>
+              </div>
+            </div>
           </>
         ) : (
           <p className="small muted">

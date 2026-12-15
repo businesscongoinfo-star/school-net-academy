@@ -35,6 +35,9 @@ export function monerailsConfig() {
   };
 }
 
+export const monerailsWebhookReady = (secret = monerailsConfig().webhookSecret) =>
+  String(secret ?? '').startsWith('whsec_');
+
 export const providerPublic = (code) => {
   const provider = PROVIDERS[code];
   if (!provider) return null;
@@ -45,7 +48,7 @@ export const providerPublic = (code) => {
     configured,
     mode: configured ? 'reel' : 'simulation',
     live: code === 'monerails' && configured ? monerailsConfig().apiKey.startsWith('mr_live_') : null,
-    webhook: code === 'monerails' ? Boolean(monerailsConfig().webhookSecret) : null,
+    webhook: code === 'monerails' ? monerailsWebhookReady() : null,
   };
 };
 
@@ -71,7 +74,7 @@ export function intentReference() {
  */
 export function verifyMonerailsSignature(rawBody, header, secret = null) {
   const key = secret ?? monerailsConfig().webhookSecret;
-  if (!key) return { ok: false, reason: 'secret de webhook Monerails non configuré' };
+  if (!monerailsWebhookReady(key)) return { ok: false, reason: 'secret webhook Monerails incomplet : le secret whsec_ complet est requis' };
   let timestamp = '';
   const signatures = [];
   for (const item of String(header ?? '').split(',')) {
@@ -89,23 +92,13 @@ export function verifyMonerailsSignature(rawBody, header, secret = null) {
   if (Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300) {
     return { ok: false, reason: 'horodatage trop ancien' };
   }
-  /*
-   * Le secret est fourni sous la forme `whsec_…`. Selon la façon dont la clé a
-   * été recopiée (avec ou sans préfixe), Monerails peut signer avec la chaîne
-   * complète. On essaie les deux écritures du **même** secret : cela ne change
-   * rien à la sécurité, et évite un échec incompréhensible (« signature
-   * invalide » alors que le secret est le bon).
-   */
-  const candidates = [key, key.replace(/^whsec_/, '')].filter((value, index, list) => value && list.indexOf(value) === index);
-  for (const candidate of candidates) {
-    const expected = crypto.createHmac('sha256', candidate).update(`${timestamp}.`).update(rawBody).digest();
-    const ok = signatures.some((signature) => {
-      const given = Buffer.from(signature, 'hex');
-      return given.length === expected.length && crypto.timingSafeEqual(given, expected);
-    });
-    if (ok) return { ok: true, reason: null };
-  }
-  return { ok: false, reason: 'signature invalide', t: timestamp, length: rawBody.length, variants: candidates.length };
+  const expected = crypto.createHmac('sha256', key).update(`${timestamp}.`).update(rawBody).digest();
+  const ok = signatures.some((signature) => {
+    const given = Buffer.from(signature, 'hex');
+    return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+  });
+  if (ok) return { ok: true, reason: null };
+  return { ok: false, reason: 'signature invalide', t: timestamp, length: rawBody.length, variants: 1 };
 }
 
 /**
@@ -206,7 +199,109 @@ export async function testMonerails() {
  * Crée une session de paiement Monerails. Sans clé, renvoie une intention de
  * simulation uniquement pour les environnements de test.
  */
-export async function requestPayment({ provider, amountMinor, currency, reference, description = '', country = null }) {
+/** Crée un payout Monerails idempotent vers le bénéficiaire renseigné par l’école. */
+export async function requestMonerailsPayout({ amountMinor, currency, country, operator, recipientName, phone, reference, description = '' }) {
+  const settings = monerailsConfig();
+  if (!settings.apiKey) return { ok: false, status: 400, code: 'api_key_missing', error: 'La clé API Monerails n’est pas configurée.' };
+  if (!settings.webhookSecret) return { ok: false, status: 400, code: 'webhook_secret_missing', error: 'Le secret du webhook signé Monerails doit être configuré avant un retrait automatique.' };
+  const amount = Math.round(Number(amountMinor));
+  if (!Number.isSafeInteger(amount) || amount <= 0) return { ok: false, status: 400, code: 'amount_invalid', error: 'Montant de retrait invalide.' };
+  try {
+    const response = await fetch(`${settings.baseUrl}/payouts`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${settings.apiKey}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': reference,
+      },
+      body: JSON.stringify({
+        amount,
+        currency: String(currency).toUpperCase(),
+        recipient: {
+          type: 'mobile_money',
+          name: String(recipientName).trim(),
+          phone: String(phone),
+          operator: String(operator).toUpperCase(),
+          country: String(country).toUpperCase(),
+        },
+        description: String(description).slice(0, 500),
+        client_reference: reference,
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const payload = await response.json().catch(() => ({}));
+    const payout = payload?.data?.object ?? payload?.data ?? payload;
+    if (!response.ok) {
+      const code = String(payload?.error?.code ?? `http_${response.status}`).slice(0, 80);
+      const message = String(payload?.error?.message ?? JSON.stringify(payload)).slice(0, 180);
+      return {
+        ok: false, status: response.status, code, uncertain: response.status >= 500,
+        error: `Monerails : ${code} — ${message}`.slice(0, 240),
+      };
+    }
+    return {
+      ok: true,
+      httpStatus: response.status,
+      mode: settings.apiKey.startsWith('mr_live_') ? 'live' : 'test',
+      payout,
+    };
+  } catch (error) {
+    return {
+      ok: false, status: 502, code: 'network_uncertain', uncertain: true,
+      error: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 160)}`,
+    };
+  }
+}
+
+/** Récupère l'état authentifié d'un payout quand le webhook est en retard. */
+export async function retrieveMonerailsPayout(payoutId) {
+  const settings = monerailsConfig();
+  if (!settings.apiKey) return { ok: false, status: 400, error: 'La clé API Monerails est absente.' };
+  const id = String(payoutId ?? '').trim();
+  if (!id) return { ok: false, status: 400, error: 'Identifiant de payout absent.' };
+  try {
+    const response = await fetch(`${settings.baseUrl}/payouts/${encodeURIComponent(id)}`, {
+      headers: { Authorization: `Bearer ${settings.apiKey}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(15_000),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const code = payload?.error?.code ?? `http_${response.status}`;
+      const message = payload?.error?.message ?? JSON.stringify(payload).slice(0, 160);
+      return { ok: false, status: response.status, error: `Monerails : ${code} — ${message}`.slice(0, 220) };
+    }
+    return { ok: true, payout: payload?.data?.object ?? payload?.data ?? payload };
+  } catch (error) {
+    return { ok: false, status: 502, error: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 160)}` };
+  }
+}
+
+/** Recherche la référence idempotente lorsque la réponse initiale a été perdue. */
+export async function findMonerailsPayoutByReference(reference) {
+  const settings = monerailsConfig();
+  if (!settings.apiKey) return { ok: false, status: 400, error: 'La clé API Monerails est absente.' };
+  const clientReference = String(reference ?? '').trim();
+  if (!clientReference) return { ok: false, status: 400, error: 'Référence du payout absente.' };
+  try {
+    const query = new URLSearchParams({ limit: '1', client_reference: clientReference });
+    const response = await fetch(`${settings.baseUrl}/payouts?${query}`, {
+      headers: { Authorization: `Bearer ${settings.apiKey}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(15_000),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const code = payload?.error?.code ?? `http_${response.status}`;
+      const message = payload?.error?.message ?? JSON.stringify(payload).slice(0, 160);
+      return { ok: false, status: response.status, error: `Monerails : ${code} — ${message}`.slice(0, 220) };
+    }
+    const list = Array.isArray(payload?.data) ? payload.data : [];
+    return { ok: true, payout: list.find((item) => item.client_reference === clientReference) ?? null };
+  } catch (error) {
+    return { ok: false, status: 502, error: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 160)}` };
+  }
+}
+
+export async function requestPayment({ provider, amountMinor, currency, reference, description = '', country = null, operator = null }) {
   const config = providerPublic(provider);
   if (!config) throw Object.assign(new Error('Prestataire de paiement inconnu.'), { status: 400 });
 
@@ -236,6 +331,7 @@ export async function requestPayment({ provider, amountMinor, currency, referenc
         title: 'Frais scolaires',
         description: description.slice(0, 200),
         countries: [country || settings.country],
+        ...(operator ? { operators: [String(operator).toUpperCase()] } : {}),
         success_url: `${appUrl}/app/paiements?paiement=reussi&ref=${encodeURIComponent(reference)}`,
         cancel_url: `${appUrl}/app/paiements?paiement=annule&ref=${encodeURIComponent(reference)}`,
         client_reference: reference,

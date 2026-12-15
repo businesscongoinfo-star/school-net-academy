@@ -122,6 +122,7 @@ export function invoicePublic(row, extra = {}) {
     className: row.class_name ?? null,
     planId: row.plan_id,
     planName: row.plan_name ?? null,
+    itemLabel: row.item_label ?? null,
     year: row.year,
     currency,
     discountId: row.discount_id,
@@ -145,7 +146,8 @@ export function invoicePublic(row, extra = {}) {
 }
 
 const INVOICE_SELECT = `SELECT i.*, s.first_name || ' ' || s.last_name AS student_name, s.matricule,
-    c.name AS class_name, p.name AS plan_name, d.name AS discount_name
+    c.name AS class_name, p.name AS plan_name, d.name AS discount_name,
+    (SELECT ii.label FROM invoice_items ii WHERE ii.invoice_id = i.id ORDER BY ii.position, ii.rowid LIMIT 1) AS item_label
   FROM invoices i
   JOIN students s ON s.id = i.student_id
   LEFT JOIN classes c ON c.id = s.class_id
