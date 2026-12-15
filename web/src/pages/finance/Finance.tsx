@@ -20,7 +20,7 @@ const TABS: { id: TabId; label: string; icon: typeof BellRing }[] = [
   { id: 'frais', label: 'Plans de frais', icon: BookOpenCheck },
   { id: 'remises', label: 'Remises & bourses', icon: Percent },
   { id: 'caisse', label: 'Caisse du jour', icon: Landmark },
-  { id: 'relances', label: 'Relances & Mobile Money', icon: BellRing },
+  { id: 'relances', label: 'Relances & paiements en ligne', icon: BellRing },
   { id: 'encaissements', label: 'Encaissements & retraits', icon: Wallet },
   { id: 'reglages', label: 'Réglages financiers', icon: Settings2 },
 ];
@@ -28,7 +28,7 @@ const TABS: { id: TabId; label: string; icon: typeof BellRing }[] = [
 /**
  * Module 2 — paiements avancés.
  * Un seul écran, six onglets : factures et échéanciers, plans de frais,
- * remises et bourses, caisse journalière, relances et mobile money, réglages.
+ * remises et bourses, caisse journalière, relances et paiements en ligne, réglages.
  */
 export function Finance() {
   const __snaLanguage = useLanguageForStaticUI();

@@ -1052,8 +1052,8 @@ router.post('/momo/intents', asyncHandler(async (req, res) => {
   requireAdmin(req);
   const data = parseBody(z.object({
     invoiceId: z.string().min(1, 'Facture requise.'),
-    provider: z.enum(['mtn', 'airtel', 'orange', 'monerails']),
-    msisdn: z.string().min(6, 'Numéro requis.').max(30),
+    provider: z.literal('monerails'),
+    msisdn: z.string().trim().min(6, 'Numéro invalide.').max(30).nullable().optional(),
     amountMinor: z.coerce.number().int().min(1).optional(),
   }), req.body);
   const schoolId = schoolOf(req);
@@ -1078,7 +1078,7 @@ router.post('/momo/intents', asyncHandler(async (req, res) => {
     invoiceId: invoice.id,
     studentId: invoice.student_id,
     provider: data.provider,
-    msisdn: data.msisdn,
+    msisdn: data.msisdn ?? null,
     amountMinor,
     currency: invoice.currency,
     reference,
@@ -1089,12 +1089,12 @@ router.post('/momo/intents', asyncHandler(async (req, res) => {
 
   recordAudit({
     req, action: 'paiement.momo_demande', entity: 'payment_intent', entityId: id,
-    after: { reference, facture: invoice.reference, operateur: data.provider, montantMinor: amountMinor, mode: result.mode },
+    after: { reference, facture: invoice.reference, prestataire: data.provider, montantMinor: amountMinor, mode: result.mode },
   });
 
   res.status(201).json({
     intent: {
-      id, reference, provider: data.provider, msisdn: data.msisdn,
+      id, reference, provider: data.provider, msisdn: data.msisdn ?? null,
       amountMinor, amount: fromMinor(amountMinor, invoice.currency), currency: invoice.currency,
       status: result.status, externalRef: result.externalRef, mode: result.mode, message: result.message,
       // Monerails : URL de la page de paiement hébergée, à ouvrir sur le téléphone.
@@ -1103,19 +1103,19 @@ router.post('/momo/intents', asyncHandler(async (req, res) => {
   });
 }));
 
-/**
- * Simulation : confirme une intention sans opérateur (démonstration, tests).
- * Refusée dès qu'un opérateur réel est configuré pour ce fournisseur.
- */
+/** Simulation locale Monerails ; une intention d'un ancien fournisseur ne peut pas être confirmée ici. */
 router.post('/momo/intents/:id/simulate', asyncHandler(async (req, res) => {
   requireAdmin(req);
   const schoolId = schoolOf(req);
   const intent = get('SELECT * FROM payment_intents WHERE id = ? AND school_id = ?', req.params.id, schoolId);
   if (!intent) throw notFound('Intention introuvable.');
   if (intent.status !== 'en_attente') throw conflict('Cette intention n’est plus en attente.');
+  if (intent.provider !== 'monerails') {
+    throw conflict('Cette ancienne intention utilise un prestataire retiré. Rapprochez le paiement manuellement.');
+  }
   const config = providerPublic(intent.provider);
-  if (config?.configured && process.env.MOMO_ALLOW_SIMULATE !== '1') {
-    throw forbidden('Opérateur configuré : la confirmation doit venir du webhook signé.');
+  if (config?.configured && process.env.MONERAILS_ALLOW_SIMULATE !== '1') {
+    throw forbidden('Monerails est configuré : la confirmation doit venir de son webhook signé.');
   }
   const result = await confirmIntent(intent, req);
   res.json(result);

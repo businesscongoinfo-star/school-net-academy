@@ -13,6 +13,7 @@ import { restore, flush, scheduleSync, persistenceStatus, persistenceMode, write
 import { supabaseStatus, syncAuthUser } from './supabase.js';
 import { mailerStatus, senderDiagnostics, explainMailError, senderAdvice, mailDeliverySummary, probeRelay } from './mailer.js';
 import { monerailsConfig } from './momo.js';
+import { providers as paymentProviders } from './paymentNetwork.js';
 import { getSetting } from './settings.js';
 import { seed, resetDatabase, needsRepair } from './seed.js';
 import { demoSeedAllowed, purgeDemoData } from './demo.js';
@@ -140,6 +141,7 @@ export const ready = (async () => {
     });
   }
   await step('platformSeed', () => { ensurePlatformSeed(); return 'ok'; });
+  await step('paymentNetwork', () => { paymentProviders(); return 'Monerails seul'; });
   const prunedStaff = await step('pruneStaff', () => pruneDemoStaff());
   if (prunedStaff?.length) console.log('[boot] comptes de démonstration retirés :', prunedStaff.join(', '));
 

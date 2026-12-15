@@ -19,7 +19,6 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [simulate, setSimulate] = useState<MomoIntent | null>(null);
-  const [msisdn, setMsisdn] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const dunning = useQuery({
@@ -62,10 +61,10 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
 
   const newRequest = useMutation({
     mutationFn: () => post<{ intent: MomoIntent }>('/finance/momo/intents', {
-      invoiceId: simulate?.invoiceId, provider: simulate?.provider, msisdn, amountMinor: simulate?.amountMinor,
+      invoiceId: simulate?.invoiceId, provider: 'monerails', amountMinor: simulate?.amountMinor,
     }),
     onSuccess: () => {
-      toast.success('Demande relancée');
+      toast.success('Demande relancée via Monerails');
       setSimulate(null);
       queryClient.invalidateQueries({ queryKey: ['finance', 'momo'] });
     },
@@ -73,7 +72,7 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
   });
 
   const providers = momo.data?.providers ?? [];
-  const simulationMode = providers.every((provider) => !provider.configured);
+  const simulationMode = !providers.some((provider) => provider.code === 'monerails' && provider.configured);
 
   return (
     <>
@@ -82,11 +81,11 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
           foot={`${formatMoney(dunning.data?.stats.montantMinor ?? 0)} en jeu`} loading={dunning.isLoading} />
         <StatCard label="Relances envoyées" value={dunning.data?.stats.envoyees ?? 0} icon={CheckCircle2} tone="info"
           foot="Stades J-7, J et J+7" loading={dunning.isLoading} />
-        <StatCard label="Demandes mobile money" value={momo.data?.stats.total ?? 0} icon={Smartphone} tone="violet"
+        <StatCard label="Demandes en ligne" value={momo.data?.stats.total ?? 0} icon={Smartphone} tone="violet"
           foot={`${momo.data?.stats.payes ?? 0} payée(s) · ${momo.data?.stats.enAttente ?? 0} en attente`} loading={momo.isLoading} />
-        <StatCard label="Mode opérateurs" value={simulationMode ? 'Simulation' : 'Réel'} icon={Terminal}
+        <StatCard label="Mode en ligne" value={simulationMode ? 'Simulation' : 'Réel'} icon={Terminal}
           tone={simulationMode ? 'amber' : 'info'}
-          foot={simulationMode ? 'Aucune clé opérateur configurée' : 'Connecteurs MTN / Airtel / Orange actifs'} />
+          foot={simulationMode ? 'Clé Monerails non configurée' : 'Monerails est configuré'} />
       </div>
 
       <Card className="mb-16">
@@ -157,7 +156,7 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
       </Card>
 
       <Card>
-        <SectionHead title="Demandes Mobile Money" action={(
+        <SectionHead title="Demandes Monerails" action={(
           <div className="row gap-8">
             {providers.map((provider) => (
               <Badge key={provider.code} tone={provider.configured ? 'success' : 'warning'}>
@@ -172,28 +171,28 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
         ) : !momo.data?.items.length ? (
           <EmptyState
             icon={Smartphone}
-            title="Aucune demande mobile money"
-            description="Depuis une facture, lancez « Mobile money » pour envoyer une demande de paiement au tuteur."
+            title="Aucune demande Monerails"
+            description="Depuis une facture, créez une demande de paiement en ligne ; le tuteur règlera sur la page Monerails."
           />
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>{__snaT("Référence")}</th><th>{__snaT("Opérateur")}</th><th>Numéro</th><th>{__snaT("Élève")}</th><th className="num">{__snaT("Montant")}</th><th>{__snaT("Statut")}</th><th>Créée</th><th /></tr></thead>
+              <thead><tr><th>{__snaT("Référence")}</th><th>Prestataire</th><th>Numéro</th><th>{__snaT("Élève")}</th><th className="num">{__snaT("Montant")}</th><th>{__snaT("Statut")}</th><th>Créée</th><th /></tr></thead>
               <tbody>
                 {momo.data.items.map((intent) => {
                   const meta = MOMO_STATUS[intent.status] ?? { label: intent.status, tone: 'warning' as const };
                   return (
                     <tr key={intent.id}>
                       <td>{intent.reference}</td>
-                      <td>{intent.provider.toUpperCase()}</td>
+                      <td>{intent.provider === 'monerails' ? 'Monerails' : `${intent.provider.toUpperCase()} (historique)`}</td>
                       <td>{intent.msisdn ?? '—'}</td>
                       <td>{intent.studentName ?? '—'}</td>
                       <td className="num">{formatMoney(intent.amount)}</td>
                       <td><Badge tone={meta.tone}>{meta.label}</Badge></td>
                       <td>{formatDateTime(intent.createdAt)}</td>
                       <td className="num">
-                        {intent.status === 'en_attente' && (
-                          <Button size="sm" variant="soft" onClick={() => { setError(null); setSimulate(intent); setMsisdn(intent.msisdn ?? ''); }}>
+                        {intent.status === 'en_attente' && intent.provider === 'monerails' && (
+                          <Button size="sm" variant="soft" onClick={() => { setError(null); setSimulate(intent); }}>
                             Confirmer (simulation)
                           </Button>
                         )}
@@ -210,8 +209,8 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
       <Modal
         open={Boolean(simulate)}
         onClose={() => setSimulate(null)}
-        title="Confirmer la demande mobile money"
-        description="En mode simulation, cette action encaisse le paiement et génère le reçu, exactement comme le webhook de l’opérateur."
+        title="Confirmer la demande Monerails"
+        description="En mode simulation, cette action enregistre le paiement et génère le reçu comme une confirmation Monerails."
         footer={(
           <>
             <Button variant="ghost" onClick={() => setSimulate(null)}>{__snaT("Fermer")}</Button>
@@ -235,19 +234,14 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
           <Field label={__snaT("Montant")} htmlFor="simAmount">
             <Input id="simAmount" value={simulate ? formatMoney(simulate.amount) : ''} readOnly />
           </Field>
-          <Field label="Numéro du payeur" htmlFor="simMsisdn" className="span-2">
-            <Input id="simMsisdn" value={msisdn} onChange={(event) => setMsisdn(event.target.value)} />
-          </Field>
           {simulationMode && (
             <p className="muted-xs span-2">
-              Mode simulation actif : aucune clé opérateur n’est configurée sur le serveur
-              (<code>MOMO_MTN_*</code>, <code>MOMO_AIRTEL_*</code>, <code>MOMO_ORANGE_*</code>, <code>MOMO_WEBHOOK_SECRET</code>).
+              Mode simulation actif : aucune clé API Monerails n’est configurée.
             </p>
           )}
           {!simulationMode && (
             <p className="muted-xs span-2">
-              Un opérateur réel est configuré : la confirmation doit venir du webhook signé, sauf si
-              <code> MOMO_ALLOW_SIMULATE=1</code>.
+              Monerails est configuré : la confirmation réelle doit venir de son webhook signé.
             </p>
           )}
           {error && (

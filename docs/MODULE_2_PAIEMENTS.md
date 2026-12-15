@@ -1,14 +1,15 @@
 # Module 2 — Paiements avancés
 
-> Écran : `/app/paiements-avances` (direction) · API : `/api/finance/*` · Webhooks : `/api/webhooks/momo/:provider`
+> Écran : `/app/paiements-avances` (direction) · API : `/api/finance/*` · Webhook en ligne : `/api/webhooks/monerails`
 > Drapeau de module : `paiements` (activable/coupable par école depuis la plateforme).
 
 Ce module transforme le simple enregistrement d'un paiement en une **chaîne financière
 complète** : plan de frais → facture et échéancier → encaissement (partiel ou total) →
 reçu numéroté → rapprochement → relances → caisse journalière → mobile money.
 
-Aucune fonctionnalité existante n'est supprimée : l'écran « Paiements » et l'API
-`/api/payments` continuent de fonctionner comme avant.
+Les méthodes de paiement manuelles et l'écran « Paiements » (`/api/payments`)
+continuent de fonctionner. Seuls les prestataires en ligne autres que Monerails
+sont retirés ; l'historique financier reste conservé.
 
 ---
 
@@ -25,9 +26,9 @@ Les colonnes historiques `payments.amount` restent alimentées (devise majeure),
 | --- | --- |
 | `server/money.js` | `toMinor`, `fromMinor`, `formatMinor`, `applyDiscount`, `splitEvenly`, `decimalsOf` |
 | `server/finance.js` | moteur : plans, factures, encaissements, reçus, relances, caisse, dette élève |
-| `server/momo.js` | connecteurs Mobile Money (MTN / Airtel / Orange) + signature des webhooks |
+| `server/momo.js` | session Monerails et vérification de sa signature webhook |
 | `server/routes/finance.js` | API `/api/finance/*` |
-| `server/routes/webhooks.js` | route publique `/api/webhooks/momo/:provider` |
+| `server/routes/webhooks.js` | webhook public Monerails `/api/webhooks/monerails` |
 
 ## 2. Tables ajoutées (toutes `IF NOT EXISTS`, cloisonnées par `school_id`)
 
@@ -69,36 +70,32 @@ Les factures suivent le format `FAC-2026-0001`, unique par école.
    rejouer le traitement ne duplique rien). Désactivable par école.
 8. **Caisse journalière** — ouverture avec fond de caisse, journal des encaissements du jour,
    répartition par moyen, clôture avec montant compté et **écart calculé**, export CSV.
-9. **Mobile Money** — `POST /api/finance/momo/intents` crée une intention et appelle
-   l'opérateur. Le webhook confirme, encaisse et génère le reçu (idempotent).
+9. **Paiement en ligne** — `POST /api/finance/momo/intents` crée une intention et ouvre
+   une session Monerails. Seul le webhook signé `/api/webhooks/monerails` confirme,
+   encaisse et génère le reçu (idempotent). Les méthodes manuelles de l'école restent
+   indépendantes.
 10. **Blocage optionnel des bulletins** — `blockReportsOnDebt` (désactivé par défaut) ajoute
     `debtMinor`, `reportBlocked` et `stats.bulletinsBloques` aux résultats.
 
-## 5. Variables d'environnement Mobile Money
+## 5. Paiement en ligne Monerails
 
-Aucun secret n'est stocké en base ni dans le code : les connecteurs lisent l'environnement.
+Monerails est l'unique prestataire de paiement en ligne. La clé API et le secret
+webhook se configurent depuis **Plateforme → Intégrations → Paiements** ; les
+variables serveur optionnelles sont `MONERAILS_API_KEY`,
+`MONERAILS_WEBHOOK_SECRET` et `MONERAILS_BASE_URL`.
 
-```
-MOMO_MTN_BASE_URL, MOMO_MTN_API_USER, MOMO_MTN_API_KEY, MOMO_MTN_SUBSCRIPTION_KEY
-MOMO_AIRTEL_BASE_URL, MOMO_AIRTEL_CLIENT_ID, MOMO_AIRTEL_CLIENT_SECRET
-MOMO_ORANGE_BASE_URL, MOMO_ORANGE_CLIENT_ID, MOMO_ORANGE_CLIENT_SECRET
-MOMO_WEBHOOK_SECRET        # signature HMAC-SHA256 des webhooks
-MOMO_ALLOW_SIMULATE=1      # autorise la confirmation manuelle même si l'opérateur est configuré
-```
+Sans clé API, l'environnement de test peut créer une intention de simulation et
+la direction peut la confirmer via `POST /api/finance/momo/intents/:id/simulate`.
+Avec une clé configurée, seule la confirmation du webhook Monerails signé est
+acceptée, sauf activation explicite de `MONERAILS_ALLOW_SIMULATE=1` pour les tests.
+La signature `Monerail-Signature` porte un HMAC-SHA256 de `<t>.<corps brut>` avec
+le secret `whsec_…`; l'horodatage est limité à cinq minutes.
 
-**Sans clés**, le connecteur fonctionne en **mode simulation** : l'intention est enregistrée,
-un identifiant `SIM-…` est renvoyé, et `POST /api/finance/momo/intents/:id/simulate` (ou le
-webhook non signé) confirme le paiement pour tester tout le parcours. Aucun argent ne circule.
-
-**Sans `MOMO_WEBHOOK_SECRET` en production**, les webhooks non signés sont **refusés**
-(401) : la confirmation se fait alors uniquement par l'endpoint réservé à la direction
-`POST /api/finance/momo/intents/:id/simulate`. Pour autoriser explicitement un webhook non
-signé (bancs d'essai), définir `MOMO_ALLOW_UNSIGNED_WEBHOOK=1`.
-
-**Avec `MOMO_WEBHOOK_SECRET`**, chaque webhook doit porter `x-signature: sha256=<hex>` calculé
-sur le corps brut ; la comparaison est faite à temps constant. La référence d'intention est
-relue en base (donc rattachée à une école), le montant reçu est comparé au montant attendu
-(409 si incohérent), et un rejeu est idempotent (`alreadyConfirmed`).
+Les adaptateurs SasPay, MTN/Airtel/Orange directs, Stripe et PayPal ont été
+retirés. Leurs anciennes intentions restent visibles dans l'historique, mais
+leurs webhooks et leur simulation ne peuvent plus les confirmer. Les paiements
+manuels (espèces, virement, chèque, Mobile Money déclaré à l'école, etc.) ainsi
+que les factures, reçus et écritures déjà enregistrés sont conservés.
 
 ## 6. Sécurité et conformité
 

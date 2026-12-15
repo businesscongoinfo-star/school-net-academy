@@ -2638,12 +2638,10 @@ async function main() {
   await check('Module 2 — paiements avancés', 'Paramètres financiers et connecteurs', async () => {
     const json = await admin.ok('GET', '/api/finance/settings');
     expect(typeof json.settings.currency === 'string', 'devise absente');
-    expect(json.providers.length === 4, `connecteurs incomplets (${json.providers.length})`);
-    const codes = json.providers.map((provider) => provider.code).join(',');
-    expect(codes === 'mtn,airtel,orange,monerails', `opérateurs inattendus : ${codes}`);
-    const modes = json.providers.map((provider) => provider.mode);
-    expect(modes.every((mode) => mode === 'reel' || mode === 'simulation'), 'mode inconnu');
-    return `${json.settings.currency} · ${json.providers.filter((provider) => provider.configured).length}/3 opérateurs configurés`;
+    expect(json.providers.length === 1, `prestataires en ligne inattendus (${json.providers.length})`);
+    expect(json.providers[0].code === 'monerails', `prestataire inattendu : ${json.providers[0]?.code}`);
+    expect(['reel', 'simulation'].includes(json.providers[0].mode), 'mode inconnu');
+    return `${json.settings.currency} · Monerails ${json.providers[0].configured ? 'configuré' : 'en simulation'}`;
   });
 
   await check('Module 2 — paiements avancés', 'Plan de frais et lignes d’échéances', async () => {
@@ -2768,39 +2766,21 @@ async function main() {
     return `${book.count} encaissement(s) · ${book.total} · écart 0`;
   });
 
-  await check('Module 2 — paiements avancés', 'Mobile money : intention simulée puis webhook', async () => {
-    const studentsList = await admin.ok('GET', '/api/students');
-    const created = await admin.ok('POST', '/api/finance/invoices', {
-      studentId: studentsList.items[0].id, planId: auditPlanId,
-    }, 201);
-    const invoice = created.invoice;
-    const intent = await admin.ok('POST', '/api/finance/momo/intents', {
-      invoiceId: invoice.id, provider: 'mtn', msisdn: '+242065124418',
-    }, 201);
-    expect(/^MOMO-\d{4}-\d{5}$/.test(intent.intent.reference), `référence ${intent.intent.reference}`);
-    expect(intent.intent.status === 'en_attente', `statut ${intent.intent.status}`);
-    const wrong = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reference: intent.intent.reference, status: 'SUCCESSFUL', amount: 1 }),
+  await check('Module 2 — paiements avancés', 'Anciens prestataires en ligne refusés, historique consultable', async () => {
+    const direct = await admin.post('/api/finance/momo/intents', {
+      invoiceId: auditInvoiceId ?? 'legacy-audit', provider: 'mtn', msisdn: '+242065124418',
     });
-    expect(wrong.status === 409, `montant incohérent accepté (${wrong.status})`);
-    const confirmed = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reference: intent.intent.reference, status: 'SUCCESSFUL', amount: invoice.netMinor }),
+    expect(direct.status === 400, `nouvelle demande directe MTN acceptée (${direct.status})`);
+
+    const oldWebhook = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference: 'MOMO-LEGACY-AUDIT', status: 'SUCCESSFUL', amount: 1 }),
     });
-    const confirmedJson = await confirmed.json();
-    expect(confirmed.status === 200 && confirmedJson.status === 'paye', `webhook ${confirmed.status}`);
-    expect(/^REC-\d{4}-\d{6}$/.test(confirmedJson.receipt.number), 'reçu non généré par le webhook');
-    const replay = await fetch(`${BASE}/api/webhooks/momo/mtn`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reference: intent.intent.reference, status: 'SUCCESSFUL', amount: invoice.netMinor }),
-    });
-    const replayJson = await replay.json();
-    expect(replayJson.alreadyConfirmed === true, 'webhook rejoué non idempotent');
-    return `${intent.intent.reference} · reçu ${confirmedJson.receipt.number} · montant incohérent refusé`;
+    expect(oldWebhook.status === 404, `webhook d'un adaptateur retiré actif (${oldWebhook.status})`);
+
+    const history = await admin.ok('GET', '/api/finance/momo/intents');
+    expect(Array.isArray(history.items), 'historique des intentions absent');
+    return `demande MTN refusée · ancien webhook désactivé · ${history.items.length} intention(s) consultable(s)`;
   });
 
   await check('Module 2 — paiements avancés', 'Cloisonnement : factures invisibles entre écoles', async () => {
@@ -3267,29 +3247,17 @@ async function main() {
     return 'Congo fermé puis rouvert';
   });
 
-  await check('Paiements & retraits', 'SasPay annoncé en préparation sans activation ni clé', async () => {
+  await check('Paiements & retraits', 'Monerails est le seul prestataire en ligne', async () => {
     const list = await superClient.ok('GET', '/api/platform/payment-network');
-    const adapter = list.adapters.find(item => item.id === 'saspay');
-    expect(adapter && adapter.available === false, 'SasPay annoncé actif à tort');
-    const refusal = await superClient.post('/api/platform/payment-network/providers', { label: 'SasPay', adapter: 'saspay', apiKey: 'fake-test-key' });
-    expect(refusal.status === 400, `enregistrement anticipé de clé accepté : ${refusal.status}`);
-    return 'aucune activation ni clé avant intégration';
-  });
-
-  await check('Paiements & retraits', 'Agrégateur de secours enregistré puis retiré', async () => {
-    const created = await superClient.ok('POST', '/api/platform/payment-network/providers', {
-      label: 'Secours audit', adapter: 'orange', priority: 30, countries: ['CG'], apiKey: 'sk_audit_1234',
-    }, 201);
-    expect(created.provider?.id, 'agrégateur non créé');
-    expect(created.provider.hasKey === true, 'clé non enregistrée');
-    const list = await superClient.ok('GET', '/api/platform/payment-network');
-    expect(list.providers.some((provider) => provider.id === created.provider.id), 'agrégateur absent de la liste');
-    expect(list.providers.some((provider) => provider.adapter === 'orange' && provider.ready !== true), 'agrégateur annoncé prêt à tort');
-    const removed = await superClient.del(`/api/platform/payment-network/providers/${created.provider.id}`);
-    expect([200, 204].includes(removed.status), `suppression → ${removed.status}`);
-    const after = await superClient.ok('GET', '/api/platform/payment-network');
-    expect(!after.providers.some((provider) => provider.id === created.provider.id), 'agrégateur toujours présent');
-    return 'ajout · liste · retrait';
+    expect(list.adapters.length === 1 && list.adapters[0].id === 'monerails', 'catalogue différent de Monerails seul');
+    expect(list.providers.length === 1 && list.providers[0].adapter === 'monerails', 'prestataire de secours encore exposé');
+    for (const adapter of ['saspay', 'mtn', 'airtel', 'orange', 'stripe', 'paypal']) {
+      const refused = await superClient.post('/api/platform/payment-network/providers', {
+        label: adapter, adapter, apiKey: 'fake-test-key',
+      });
+      expect(refused.status === 404, `${adapter} peut encore être configuré (${refused.status})`);
+    }
+    return 'Monerails seul · ajout de tous les anciens prestataires indisponible';
   });
 
   await check('Paiements & retraits', 'L’école fixe ses frais d’inscription', async () => {

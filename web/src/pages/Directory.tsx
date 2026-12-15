@@ -363,18 +363,23 @@ function FeePanel({
       {status !== 'paye' && status !== 'exonere' && (
         <>
           {online?.available && <MonerailsCoverage />}
-          <div className="pub-fee-grid">
-            <Field label={__snaT("Opérateur")}>
-              <Select value={provider} onChange={(event) => setProvider(event.target.value as 'mtn' | 'airtel' | 'orange')}>
-                <option value="mtn">MTN Mobile Money</option>
-                <option value="airtel">Airtel Money</option>
-                <option value="orange">Orange Money</option>
-              </Select>
-            </Field>
-            <Field label="Numéro de paiement">
-              <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
-            </Field>
-          </div>
+          {!online?.available && (
+            <>
+              <p className="tiny muted">Paiement Mobile Money déclaré à l’établissement ; il devra être confirmé par son équipe.</p>
+              <div className="pub-fee-grid">
+                <Field label="Réseau Mobile Money">
+                  <Select value={provider} onChange={(event) => setProvider(event.target.value as 'mtn' | 'airtel' | 'orange')}>
+                    <option value="mtn">MTN</option>
+                    <option value="airtel">Airtel</option>
+                    <option value="orange">Orange</option>
+                  </Select>
+                </Field>
+                <Field label="Numéro de paiement">
+                  <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
+                </Field>
+              </div>
+            </>
+          )}
           <div className="row gap-8 wrap">
             {online?.available ? (
               <Button variant="primary" icon={CreditCard} loading={pay.isPending} onClick={() => pay.mutate('en_ligne')}>

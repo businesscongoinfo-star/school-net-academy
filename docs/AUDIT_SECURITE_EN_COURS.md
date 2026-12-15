@@ -17,6 +17,13 @@ Ce document suit les vérifications et les limites connues. Il ne constitue pas 
 - Vérifier la réception des communications et les parcours OAuth avec les comptes et configurations appropriés. L'inscription Google complète, les passkeys et les comptes individuels élèves ne sont pas implémentés ; Facebook reste désactivé.
 - Avant déploiement, vérifier `SESSION_SECRET`, l'accès au verrou Supabase depuis le service Render, une sauvegarde récupérable et un plan de retour arrière. Les échecs d'accès au verrou bloquent volontairement la connexion.
 
-## SasPay (non connecté)
+## Paiements en ligne
 
-SasPay est seulement recensé comme fournisseur en préparation : aucune clé ne peut être enregistrée et aucun encaissement ne peut être envoyé par cet adaptateur. La documentation officielle précise que le sandbox utilise un compte distinct et `https://sandbox-api.saspay.me/api/v1` ; le préfixe de clé ne suffit pas à garantir un test sans argent réel. Une intégration complète nécessite notamment pays et devises confirmés, idempotence, validation des webhooks, réconciliation, tests sandbox et vérification des frais à la charge de l’établissement. Source : https://docs.saspay.me/sandbox.
+Monerails est le seul prestataire en ligne. Les anciens adaptateurs SasPay,
+MTN/Airtel/Orange directs, Stripe et PayPal sont retirés ; les webhooks
+fournisseurs correspondants ne sont plus traités. Au premier accès au réseau,
+leurs anciennes configurations (y compris les secrets) sont supprimées des
+réglages, mais les intentions, paiements et reçus historiques restent conservés.
+Les paiements manuels des écoles ne sont pas affectés. L'intégration Monerails
+reste soumise aux contrôles de signature, montant, devise et couverture pays
+avant toute transaction réelle.

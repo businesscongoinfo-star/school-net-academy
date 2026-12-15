@@ -176,7 +176,7 @@ const TAB_META: Record<TabId, {
   },
   payments: {
     label: 'Paiements & pays', title: 'Paiements, pays et retraits', group: 'revenus', icon: Wallet,
-    subtitle: 'Ouvrez l’encaissement en ligne pays par pays, branchez plusieurs agrégateurs et validez les retraits.',
+    subtitle: 'Paiements en ligne via Monerails, pays autorisés et gestion des retraits.',
   },
 };
 

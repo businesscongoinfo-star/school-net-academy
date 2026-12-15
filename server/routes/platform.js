@@ -21,7 +21,7 @@ import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
 import { monerailsConfig, testMonerails, providersPublic, createSelfTestSession } from '../momo.js';
 import { activateSubscription, startSubscriptionCheckout } from '../subscriptions.js';
 import {
-  ADAPTERS, countriesTable, providers, setCountry, saveProvider, deleteProvider,
+  ADAPTERS, countriesTable, providers, setCountry,
   withdrawalPolicy, setWithdrawalPolicy,
 } from '../paymentNetwork.js';
 import { pendingWithdrawals, publicWithdrawal, decideWithdrawal } from '../wallet.js';
@@ -971,9 +971,8 @@ router.post('/billing/pay', asyncHandler(async (req, res) => {
 /* --------------------- Réseau de paiement & retraits --------------------- */
 
 /**
- * Pays ouverts à l'encaissement en ligne + agrégateurs (principal et secours).
- * C'est le tableau de bord demandé : l'administrateur active ou ferme un pays,
- * et branche plusieurs prestataires de paiement.
+ * Pays ouverts à l'encaissement en ligne avec Monerails, seul prestataire
+ * connecté. Les paiements manuels des écoles ne dépendent pas de ce réglage.
  */
 router.get('/payment-network', requirePlatform('manager', 'finance', 'support'), asyncHandler(async (req, res) => {
   res.json({
@@ -996,33 +995,6 @@ router.put('/payment-network/country', requirePlatform('owner', 'manager'), asyn
     after: { enabled: data.enabled, note: data.note ?? null },
   });
   res.json({ country });
-}));
-
-router.post('/payment-network/providers', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
-  const data = parseBody(z.object({
-    id: z.string().max(60).nullable().optional(),
-    label: z.string().min(2, 'Nom de l’agrégateur requis.').max(80),
-    adapter: z.string().min(2).max(20),
-    enabled: z.boolean().optional(),
-    priority: z.coerce.number().int().min(0).max(99).optional(),
-    countries: z.array(z.string().length(2)).max(60).optional(),
-    apiKey: z.string().max(300).nullable().optional(),
-    webhookSecret: z.string().max(300).nullable().optional(),
-    note: z.string().max(240).nullable().optional(),
-  }), req.body);
-  const provider = saveProvider(data);
-  recordAudit({
-    req, action: 'plateforme.agregateur_paiement', entity: 'payment_provider', entityId: provider?.id ?? null,
-    after: { label: data.label, adapter: data.adapter, enabled: data.enabled !== false, priority: data.priority ?? 50 },
-  });
-  res.status(201).json({ provider });
-}));
-
-router.delete('/payment-network/providers/:id', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
-  if (req.params.id === 'monerails') throw badRequest('Monerails est l’agrégateur intégré : désactivez-le depuis Intégrations → Paiements.');
-  deleteProvider(req.params.id);
-  recordAudit({ req, action: 'plateforme.agregateur_supprime', entity: 'payment_provider', entityId: req.params.id });
-  res.status(204).end();
 }));
 
 /** Politique de retrait : pourcentage de frais et montant minimum. */
@@ -1754,7 +1726,7 @@ router.get('/integration/payments', requirePlatform('owner', 'manager'), asyncHa
     lastCheck: stored.lastCheck ?? null,
     lastSelfTest: stored.lastSelfTest ?? null,
     lastSelfTestEvent: stored.lastSelfTestEvent ?? null,
-    operators: providersPublic().filter((provider) => ['monerails', 'mtn', 'orange', 'airtel'].includes(provider.code)),
+    operators: providersPublic(),
   });
 }));
 

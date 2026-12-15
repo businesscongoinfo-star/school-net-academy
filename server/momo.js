@@ -3,45 +3,14 @@ import { run, get, now, uid } from './db.js';
 import { getSetting } from './settings.js';
 
 /**
- * Paiement Mobile Money — connecteurs MTN MoMo, Airtel Money et Orange Money.
+ * Paiement en ligne par Monerails uniquement.
  *
- * **Aucune clé n'est écrite dans le code** : chaque opérateur est configuré par
- * variables d'environnement (URL de base, identifiants, secret de webhook).
- * Sans configuration, le connecteur fonctionne en **mode simulation** : la
- * demande est enregistrée, un code de simulation est renvoyé, et la
- * confirmation peut être déclenchée par l'endpoint de test — ce qui permet de
- * valider tout le parcours (facture → intention → webhook → reçu) sans argent
- * réel.
- *
- * Sécurité des webhooks : signature HMAC-SHA256 du corps brut avec
- * `MOMO_WEBHOOK_SECRET`, comparée à l'en-tête `x-signature` (ou
- * `x-momo-signature`). Comparaison à temps constant.
+ * Sans clé, les tests locaux peuvent créer une intention en simulation. En
+ * production, le paiement réel passe par la page hébergée de Monerails et son
+ * webhook signé ; les autres moyens d'encaissement restent manuels et propres
+ * à chaque établissement.
  */
-
 export const PROVIDERS = {
-  mtn: {
-    code: 'mtn',
-    label: 'MTN Mobile Money',
-    env: ['MOMO_MTN_BASE_URL', 'MOMO_MTN_API_USER', 'MOMO_MTN_API_KEY', 'MOMO_MTN_SUBSCRIPTION_KEY'],
-  },
-  airtel: {
-    code: 'airtel',
-    label: 'Airtel Money',
-    env: ['MOMO_AIRTEL_BASE_URL', 'MOMO_AIRTEL_CLIENT_ID', 'MOMO_AIRTEL_CLIENT_SECRET'],
-  },
-  orange: {
-    code: 'orange',
-    label: 'Orange Money',
-    env: ['MOMO_ORANGE_BASE_URL', 'MOMO_ORANGE_CLIENT_ID', 'MOMO_ORANGE_CLIENT_SECRET'],
-  },
-  /*
-   * Monerails (monerails.com) : une seule API pour MTN, Orange, Airtel, Wave…
-   * dans 22 pays africains, plus le paiement par carte sur la page hébergée.
-   * Aucune intégration opérateur à maintenir : on crée une session de paiement
-   * et on redirige le parent vers la page Monerails, qui gère le choix de
-   * l'opérateur, le code reçu par SMS et le reçu. C'est la voie recommandée :
-   * elle fonctionne aussi sur un téléphone sans application.
-   */
   monerails: {
     code: 'monerails',
     label: 'Monerails (Mobile Money + carte)',
@@ -69,9 +38,7 @@ export function monerailsConfig() {
 export const providerPublic = (code) => {
   const provider = PROVIDERS[code];
   if (!provider) return null;
-  const configured = code === 'monerails'
-    ? Boolean(monerailsConfig().apiKey)
-    : provider.env.every((key) => Boolean(process.env[key]));
+  const configured = Boolean(monerailsConfig().apiKey);
   return {
     code: provider.code,
     label: provider.label,
@@ -84,7 +51,7 @@ export const providerPublic = (code) => {
 
 export const providersPublic = () => Object.keys(PROVIDERS).map(providerPublic);
 
-/** Référence externe lisible envoyée à l'opérateur. */
+/** Référence externe lisible transmise à Monerails et conservée dans l'historique. */
 export function intentReference() {
   const year = new Date().getFullYear();
   const row = get("SELECT COUNT(*) AS c FROM payment_intents WHERE reference LIKE ?", `MOMO-${year}-%`);
@@ -95,36 +62,6 @@ export function intentReference() {
     reference = `MOMO-${year}-${String(n).padStart(5, '0')}`;
   }
   return reference;
-}
-
-function hmac(payload, secret) {
-  return crypto.createHmac('sha256', secret).update(payload).digest('hex');
-}
-
-/**
- * Un webhook non signé n'est accepté qu'en développement ou sur demande
- * explicite (`MOMO_ALLOW_UNSIGNED_WEBHOOK=1`). En production, l'absence de
- * `MOMO_WEBHOOK_SECRET` fait donc échouer la vérification : personne ne peut
- * marquer une facture payée en forgeant un appel à la route publique.
- */
-const allowUnsigned = () => process.env.MOMO_ALLOW_UNSIGNED_WEBHOOK === '1'
-  || (!process.env.VERCEL && process.env.NODE_ENV !== 'production');
-
-/** Vérifie la signature d'un webhook opérateur (constant-time). */
-export function verifyWebhookSignature(rawBody, headers) {
-  const secret = process.env.MOMO_WEBHOOK_SECRET;
-  if (!secret) {
-    return allowUnsigned()
-      ? { ok: true, mode: 'simulation' }
-      : { ok: false, reason: 'signature obligatoire : MOMO_WEBHOOK_SECRET non configuré' };
-  }
-  const signature = String(headers['x-signature'] ?? headers['x-momo-signature'] ?? '').trim();
-  if (!signature) return { ok: false, reason: 'signature absente' };
-  const expected = hmac(rawBody, secret);
-  const given = signature.replace(/^sha256=/i, '').toLowerCase();
-  const ok = given.length === expected.length
-    && crypto.timingSafeEqual(Buffer.from(given, 'utf8'), Buffer.from(expected, 'utf8'));
-  return { ok, mode: 'signee' };
 }
 
 /**
@@ -265,127 +202,70 @@ export async function testMonerails() {
 }
 
 /**
- * Demande de paiement à l'opérateur.
- * Renvoie `{ status, externalRef, mode, message }` — jamais d'exception métier
- * bloquante : une panne d'opérateur laisse l'intention « en_attente ».
+ * Crée une session de paiement Monerails. Sans clé, renvoie une intention de
+ * simulation uniquement pour les environnements de test.
  */
-export async function requestPayment({ provider, msisdn, amountMinor, currency, reference, description = '', country = null }) {
+export async function requestPayment({ provider, amountMinor, currency, reference, description = '', country = null }) {
   const config = providerPublic(provider);
-  if (!config) throw Object.assign(new Error('Opérateur inconnu.'), { status: 400 });
-
-  if (provider === 'monerails') {
-    if (!config.configured) {
-      return {
-        status: 'en_attente',
-        mode: 'simulation',
-        externalRef: `SIM-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
-        message: 'Mode simulation : renseignez la clé API Monerails dans Console → Intégrations → Paiements en ligne.',
-      };
-    }
-    const settings = monerailsConfig();
-    const appUrl = (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '');
-    try {
-      const response = await fetch(`${settings.baseUrl}/checkout/sessions`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${settings.apiKey}`,
-          'Content-Type': 'application/json',
-          // Idempotence : un double clic ne crée pas deux paiements.
-          'Idempotency-Key': reference,
-        },
-        body: JSON.stringify({
-          amount: Math.round(Number(amountMinor)),
-          currency,
-          title: 'Frais scolaires',
-          description: description.slice(0, 200),
-          countries: [country || settings.country],
-          success_url: `${appUrl}/app/paiements?paiement=reussi&ref=${encodeURIComponent(reference)}`,
-          cancel_url: `${appUrl}/app/paiements?paiement=annule&ref=${encodeURIComponent(reference)}`,
-          client_reference: reference,
-          metadata: { reference, description: description.slice(0, 200) },
-        }),
-        signal: AbortSignal.timeout(20_000),
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const code = payload?.error?.code ?? `http_${response.status}`;
-        const text = payload?.error?.message ?? JSON.stringify(payload).slice(0, 160);
-        return {
-          status: 'echec',
-          mode: 'reel', uncertain: response.status >= 500,
-          externalRef: null,
-          message: `Monerails : ${code} — ${text}`.slice(0, 220),
-        };
-      }
-      return {
-        status: 'en_attente',
-        mode: 'reel',
-        externalRef: payload?.id ?? null,
-        checkoutUrl: payload?.url ?? null,
-        message: 'Page de paiement Monerails prête : le parent règle sur son téléphone.',
-      };
-    } catch (error) {
-      return {
-        status: 'echec',
-        mode: 'reel',
-        externalRef: null,
-        uncertain: true, message: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 160)}`,
-      };
-    }
-  }
+  if (!config) throw Object.assign(new Error('Prestataire de paiement inconnu.'), { status: 400 });
 
   if (!config.configured) {
     return {
       status: 'en_attente',
       mode: 'simulation',
       externalRef: `SIM-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
-      message: 'Mode simulation : aucune clé opérateur configurée. Confirmez via /finance/momo/intents/:id/simulate.',
+      message: 'Mode simulation : renseignez la clé API Monerails dans Console → Intégrations → Paiements en ligne.',
     };
   }
 
-  const baseUrl = process.env[`MOMO_${provider.toUpperCase()}_BASE_URL`];
+  const settings = monerailsConfig();
+  const appUrl = (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '');
   try {
-    const response = await fetch(`${baseUrl.replace(/\/$/, '')}/payments`, {
+    const response = await fetch(`${settings.baseUrl}/checkout/sessions`, {
       method: 'POST',
       headers: {
+        Authorization: `Bearer ${settings.apiKey}`,
         'Content-Type': 'application/json',
-        ...(process.env[`MOMO_${provider.toUpperCase()}_SUBSCRIPTION_KEY`]
-          ? { 'Ocp-Apim-Subscription-Key': process.env[`MOMO_${provider.toUpperCase()}_SUBSCRIPTION_KEY`] }
-          : {}),
-        ...(process.env[`MOMO_${provider.toUpperCase()}_CLIENT_SECRET`]
-          ? { Authorization: `Bearer ${process.env[`MOMO_${provider.toUpperCase()}_CLIENT_SECRET`]}` }
-          : {}),
+        // Idempotence : un double clic ne crée pas deux paiements.
+        'Idempotency-Key': reference,
       },
       body: JSON.stringify({
-        externalId: reference,
-        amount: String(amountMinor),
+        amount: Math.round(Number(amountMinor)),
         currency,
-        payer: { partyIdType: 'MSISDN', partyId: msisdn },
-        payerMessage: description.slice(0, 120),
-        payeeNote: 'School Net Academy',
+        title: 'Frais scolaires',
+        description: description.slice(0, 200),
+        countries: [country || settings.country],
+        success_url: `${appUrl}/app/paiements?paiement=reussi&ref=${encodeURIComponent(reference)}`,
+        cancel_url: `${appUrl}/app/paiements?paiement=annule&ref=${encodeURIComponent(reference)}`,
+        client_reference: reference,
+        metadata: { reference, description: description.slice(0, 200) },
       }),
+      signal: AbortSignal.timeout(20_000),
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
+      const code = payload?.error?.code ?? `http_${response.status}`;
+      const text = payload?.error?.message ?? JSON.stringify(payload).slice(0, 160);
       return {
         status: 'echec',
-        mode: 'reel',
+        mode: 'reel', uncertain: response.status >= 500,
         externalRef: null,
-        uncertain: response.status >= 500, message: `Opérateur ${provider} : HTTP ${response.status} ${JSON.stringify(payload).slice(0, 160)}`,
+        message: `Monerails : ${code} — ${text}`.slice(0, 220),
       };
     }
     return {
       status: 'en_attente',
       mode: 'reel',
-      externalRef: payload.referenceId ?? payload.transactionId ?? payload.transaction_id ?? null,
-      message: 'Demande acceptée par l’opérateur : en attente de confirmation.',
+      externalRef: payload?.id ?? null,
+      checkoutUrl: payload?.url ?? null,
+      message: 'Page de paiement Monerails prête : le parent règle sur son téléphone.',
     };
   } catch (error) {
     return {
       status: 'echec',
       mode: 'reel',
       externalRef: null,
-      uncertain: true, message: String(error?.message ?? error).slice(0, 200),
+      uncertain: true, message: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 160)}`,
     };
   }
 }

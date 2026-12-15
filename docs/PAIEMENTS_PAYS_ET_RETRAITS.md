@@ -2,15 +2,15 @@
 
 Trois niveaux, trois responsabilités distinctes.
 
-## 1. Plateforme — quels pays et quels agrégateurs
+## 1. Plateforme — quels pays peuvent payer en ligne
 
 Console : **Plateforme → Paiements & pays** (rôles `owner`, `manager`, `finance`).
 
 ### Pays
 
 Chaque pays d'encaissement Mobile Money (25 pays : XAF, XOF, GNF, CDF, GMD, UGX,
-TZS, RWF, KES, GHS, NGN…) apparaît avec sa devise, ses opérateurs et les
-agrégateurs prêts. Un bouton l'**ouvre** ou le **ferme**.
+TZS, RWF, KES, GHS, NGN…) apparaît avec sa devise, ses opérateurs et l'état de
+Monerails. Un bouton l'**ouvre** ou le **ferme**.
 
 Pays fermé ⇒ aucune nouvelle session de paiement n'est créée pour les
 établissements de ce pays (abonnement plateforme **et** frais d'inscription), avec
@@ -19,19 +19,16 @@ un message explicite. Les encaissements déjà reçus restent retirables.
 Les pays hors liste (Europe, Amérique…) ne sont pas bloqués : ils n'ont pas
 d'opérateur Mobile Money, le paiement se fait par carte.
 
-### Agrégateurs (principal + secours)
+### Prestataire de paiement en ligne
 
-| Champ | Rôle |
-| --- | --- |
-| Type | Monerails, MTN MoMo direct, Airtel Money direct, Orange Money direct, Stripe, PayPal |
-| Priorité | Ordre d'essai (0 = en premier) |
-| Pays | Liste de codes ISO ; vide = tous les pays |
-| Clé API / secret webhook | Stockés côté serveur, jamais renvoyés en clair (`••••1234`) |
+Monerails est l'unique prestataire en ligne pour les inscriptions, factures et
+abonnements. La clé API et le secret du webhook se gèrent dans *Plateforme →
+Intégrations → Paiements*. Il n'existe plus de prestataire de secours ni de
+configuration d'adaptateur MTN/Airtel/Orange direct, SasPay, Stripe ou PayPal.
 
-Monerails reste l'agrégateur intégré (clés dans *Intégrations → Paiements*) et ne
-peut pas être supprimé. Un agrégateur dont l'adaptateur n'est pas branché est
-affiché **« À connecter »** : ses clés sont conservées mais il n'encaisse pas —
-on ne fait jamais croire à un paiement qui n'existe pas.
+Les anciennes configurations de secours sont supprimées lors de la première
+lecture du réseau ; les pays ouverts et la politique de retrait sont conservés.
+Cette opération ne touche pas aux paiements ou reçus déjà enregistrés.
 
 ### Frais et demandes de retrait
 
@@ -45,7 +42,9 @@ minimum**. Elle valide ensuite les demandes : *Valider* → *Marquer payé* (ou
 
 *Paiements avancés → Réglages financiers* : case **« Encaisser les paiements en
 ligne »**. Tant qu'elle est décochée, les familles voient « sur place » ou
-« Mobile Money » (déclaration), jamais la page de paiement.
+« Mobile Money » (déclaration), jamais la page de paiement. Cela ne désactive pas les
+encaissements manuels saisis par l'école (espèces, virement, chèque, Mobile Money
+déclaré ou autre moyen enregistré).
 
 ### Fixer les frais d'inscription
 
@@ -98,6 +97,7 @@ Confirmation, dans cet ordre de robustesse :
 
 ## Vérifié par l'audit
 
-`npm run check` couvre : pays fermé/rouvert, agrégateur de secours ajouté puis
-retiré, frais d'inscription enregistrés par l'école, retrait refusé aux
-enseignants et parents, minimum de retrait appliqué.
+`npm run check` couvre : pays fermé/rouvert, Monerails seul dans le catalogue,
+refus des anciens adaptateurs, conservation de l'API d'historique, frais
+d'inscription enregistrés par l'école, retrait refusé aux enseignants et parents,
+minimum de retrait appliqué.

@@ -34,7 +34,7 @@ export async function startSchoolCheckout({
   const target = collectionTarget(tenant);
   if (!target.ok) return { ok: false, error: target.reason };
   if (target.provider.adapter !== 'monerails') {
-    return { ok: false, error: `L'agrégateur « ${target.provider.label} » n'est pas encore branché pour encaisser.` };
+    return { ok: false, error: 'Monerails est l’unique prestataire autorisé pour un paiement en ligne.' };
   }
   const config = monerailsConfig();
   if (!config.apiKey) return { ok: false, error: "Le paiement en ligne n'est pas configuré (clé Monerails absente)." };

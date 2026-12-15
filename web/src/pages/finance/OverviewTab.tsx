@@ -124,31 +124,26 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
     onError: (error: ApiError) => setPayError(error.message),
   });
 
-  const [momoForm, setMomoForm] = useState({ provider: 'mtn', msisdn: '', amount: '' });
+  const [momoForm, setMomoForm] = useState({ amount: '' });
   const [momoError, setMomoError] = useState<string | null>(null);
   const momo = useMutation({
     mutationFn: () => post<{ intent: MomoIntent & { message?: string; mode?: string; checkoutUrl?: string | null } }>('/finance/momo/intents', {
       invoiceId: openInvoice,
-      provider: momoForm.provider,
-      msisdn: momoForm.msisdn,
+      provider: 'monerails',
       amountMinor: momoForm.amount ? Number(momoForm.amount) : undefined,
     }),
     onSuccess: (result) => {
       const intent = result.intent;
-      /*
-       * Monerails : on ouvre la page de paiement hébergée dans un nouvel onglet.
-       * Le parent y choisit son opérateur (MTN, Orange, Airtel…) et valide sur
-       * son téléphone ; le paiement est confirmé par le webhook signé.
-       */
+      /* Monerails héberge le paiement ; sa confirmation revient par webhook signé. */
       if (intent.checkoutUrl) {
         window.open(intent.checkoutUrl, '_blank', 'noopener,noreferrer');
       }
       toast.success(
-        intent.mode === 'simulation' ? 'Demande simulée' : 'Demande envoyée à l’opérateur',
+        intent.mode === 'simulation' ? 'Demande simulée' : 'Demande envoyée à Monerails',
         `${intent.reference} · ${intent.message ?? ''}`,
       );
       setMomoOpen(false);
-      setMomoForm({ provider: 'mtn', msisdn: '', amount: '' });
+      setMomoForm({ amount: '' });
       queryClient.invalidateQueries({ queryKey: ['finance', 'momo'] });
       queryClient.invalidateQueries({ queryKey: ['finance', 'invoice', openInvoice] });
     },
@@ -308,7 +303,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
             <Button variant="ghost" onClick={() => setOpenInvoice(null)}>{__snaT("Fermer")}</Button>
             {isAdmin && detail.data && detail.data.invoice.balanceMinor > 0 && detail.data.invoice.status !== 'annulee' && (
               <>
-                <Button icon={Smartphone} onClick={() => { setMomoOpen(true); setMomoError(null); }}>Mobile money</Button>
+                <Button icon={Smartphone} onClick={() => { setMomoOpen(true); setMomoError(null); }}>Paiement en ligne</Button>
                 <Button variant="primary" icon={Banknote} onClick={() => { setPayOpen(true); setPayError(null); }}>{__snaT("Encaisser")}</Button>
               </>
             )}
@@ -515,8 +510,8 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
       <Modal
         open={momoOpen}
         onClose={() => setMomoOpen(false)}
-        title="Demande de paiement Mobile Money"
-        description="Le reçu est généré automatiquement à la confirmation de l’opérateur."
+        title="Demande de paiement en ligne"
+        description="Le reçu est généré automatiquement à la confirmation de Monerails."
         footer={(
           <>
             <Button variant="ghost" onClick={() => setMomoOpen(false)}>{__snaT("Annuler")}</Button>
@@ -525,7 +520,6 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
               loading={momo.isPending}
               onClick={() => {
                 setMomoError(null);
-                if (!momoForm.msisdn.trim()) return setMomoError('Saisissez le numéro Mobile Money.');
                 momo.mutate();
               }}
             >
@@ -535,18 +529,8 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
         )}
       >
         <div className="form-grid">
-          <Field label={__snaT("Opérateur")} htmlFor="momoProvider">
-            <Select id="momoProvider" value={momoForm.provider}
-              onChange={(event) => setMomoForm({ ...momoForm, provider: event.target.value })}>
-              <option value="monerails">Monerails — page de paiement (recommandé)</option>
-              <option value="mtn">MTN Mobile Money</option>
-              <option value="airtel">Airtel Money</option>
-              <option value="orange">Orange Money</option>
-            </Select>
-          </Field>
-          <Field label="Numéro du payeur" htmlFor="momoMsisdn">
-            <Input id="momoMsisdn" value={momoForm.msisdn} placeholder="+242 06 512 44 18"
-              onChange={(event) => setMomoForm({ ...momoForm, msisdn: event.target.value })} />
+          <Field label="Prestataire" className="span-2">
+            <strong>Monerails — paiement Mobile Money ou carte sur une page sécurisée</strong>
           </Field>
           <Field label={`Montant (${currency}, vide = solde)`} htmlFor="momoAmount" className="span-2">
             <Input id="momoAmount" type="number" min={0} step={500} value={momoForm.amount}
@@ -561,7 +545,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
             <CheckCircle2 size={14} />
             Avec <strong>Monerails</strong>, une page de paiement s’ouvre : le parent choisit son opérateur
             et valide sur son téléphone. Sans clé configurée, la demande reste en simulation et se confirme
-            depuis l’onglet « Relances &amp; Mobile Money ».
+            depuis l’onglet « Relances &amp; paiements en ligne ».
           </p>
         </div>
       </Modal>

@@ -74,7 +74,7 @@ export type Wallet = {
   onlineCollection: boolean;
 };
 
-export type MomoProvider = { code: 'mtn' | 'airtel' | 'orange'; label: string; configured: boolean; mode: 'reel' | 'simulation' };
+export type MomoProvider = { code: 'monerails'; label: string; configured: boolean; mode: 'reel' | 'simulation' };
 
 export type MomoIntent = {
   id: string; reference: string; provider: string; msisdn: string | null;

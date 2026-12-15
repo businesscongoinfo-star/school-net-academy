@@ -394,11 +394,11 @@ Variables d'environnement utiles : `PORT`, `DB_FILE` (chemin de la base), `SEED=
 (régénère le jeu de données de test au démarrage, jamais actif en production), `MODULES_ENFORCE=1` (application stricte
 des plans sur les modules).
 
-**Mobile Money (module 2)** — optionnel, tout fonctionne en simulation sans clés :
-`MOMO_MTN_BASE_URL`, `MOMO_MTN_API_USER`, `MOMO_MTN_API_KEY`, `MOMO_MTN_SUBSCRIPTION_KEY`,
-`MOMO_AIRTEL_BASE_URL`, `MOMO_AIRTEL_CLIENT_ID`, `MOMO_AIRTEL_CLIENT_SECRET`,
-`MOMO_ORANGE_BASE_URL`, `MOMO_ORANGE_CLIENT_ID`, `MOMO_ORANGE_CLIENT_SECRET`,
-`MOMO_WEBHOOK_SECRET` (signature HMAC-SHA256 des webhooks), `MOMO_ALLOW_SIMULATE=1`.
+**Paiements en ligne (module 2)** — Monerails est l'unique prestataire en ligne ;
+les paiements manuels de l'école restent disponibles. Les clés se configurent dans
+Plateforme → Intégrations → Paiements, ou via `MONERAILS_API_KEY`,
+`MONERAILS_WEBHOOK_SECRET` et `MONERAILS_BASE_URL`. Pour les tests uniquement,
+`MONERAILS_ALLOW_SIMULATE=1` autorise une confirmation de simulation même avec une clé.
 Détails : `docs/MODULE_2_PAIEMENTS.md`.
 
 ### Vercel — déployé en production

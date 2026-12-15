@@ -2,7 +2,9 @@
 
 Monerails (monerails.com) regroupe **MTN MoMo, Orange Money, Airtel Money, Wave,
 M-Pesa…** dans 22 pays africains, plus le paiement par carte, derrière **une seule
-API**. L'école n'a aucun contrat à signer avec chaque opérateur.
+API**. C'est l'unique prestataire utilisé pour les paiements en ligne ; les
+paiements manuels de l'école (espèces, Mobile Money déclaré, banque, chèque) restent
+indépendants. L'école n'a aucun contrat à signer avec chaque opérateur.
 
 ## Ce que voit la famille
 
@@ -35,9 +37,9 @@ navigateur de téléphone, en français.
    - **Enregistrer les clés**, puis **Vérifier la connexion** (lecture du solde :
      aucun paiement n'est créé).
 
-C'est tout : dans **Espace école → Finances → Factures**, le bouton
-« Envoyer une demande Mobile Money » propose désormais **Monerails** en premier,
-et ouvre la page de paiement dans un nouvel onglet.
+C'est tout : dans **Espace école → Finances → Factures**, toute nouvelle
+session de paiement en ligne passe par Monerails et ouvre sa page sécurisée.
+Aucun adaptateur direct MTN/Airtel/Orange ni prestataire de secours n'est proposé.
 
 ## Comment la facture se solde
 
@@ -93,12 +95,16 @@ d'encaisser le premier franc.
 Variables d'environnement équivalentes : `MONERAILS_API_KEY`,
 `MONERAILS_WEBHOOK_SECRET`, `MONERAILS_BASE_URL`.
 
-## Alternative sans prestataire
+## Paiements manuels et historique
 
-Le module garde les connecteurs directs MTN / Airtel / Orange (variables
-`MOMO_*`) : utiles si une école obtient un accès opérateur direct. Les deux voies
-cohabitent ; Monerails est simplement plus rapide à mettre en place et couvre
-plus de pays.
+Les méthodes manuelles enregistrées par l'école restent inchangées (espèces,
+Mobile Money déclaré, virement, chèque, carte encaissée sur place, etc.). La
+suppression des adaptateurs SasPay, MTN/Airtel/Orange directs, Stripe et PayPal
+ne supprime aucune facture, intention, transaction, écriture comptable ou reçu
+historique. Les intentions MTN/Airtel/Orange directes restent consultables ;
+leurs anciens webhooks sont désactivés et ces intentions ne peuvent plus être
+confirmées par la simulation Monerails. Tout règlement ancien à rapprocher se
+traite manuellement dans les paiements de l'école.
 
 ## Parcours d'abonnement public (client → paiement → activation)
 

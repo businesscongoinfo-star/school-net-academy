@@ -428,9 +428,8 @@ function dossierByToken(token) {
 }
 
 /**
- * Le dossier peut-il être réglé en ligne ? Dépend de trois choses : l'école a
- * activé l'encaissement en ligne, son pays est ouvert côté plateforme, et un
- * agrégateur est prêt pour ce pays.
+ * Le dossier peut-il être réglé en ligne ? L'école doit l'avoir activé,
+ * le pays doit être ouvert côté plateforme et Monerails doit être configuré.
  */
 function onlinePaymentOf(admission) {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', admission.school_id);

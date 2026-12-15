@@ -2,11 +2,11 @@ import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI }
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Banknote, Check, Globe2, Landmark, Plus, RefreshCw, Save, ShieldCheck, Trash2, Wallet, X,
+  Banknote, Check, Globe2, Landmark, RefreshCw, Save, ShieldCheck, Wallet, X,
 } from 'lucide-react';
-import { ApiError, del, get, post, put } from '../../lib/api';
+import { ApiError, get, post, put } from '../../lib/api';
 import {
-  Badge, Button, Card, EmptyState, Field, Input, SectionHead, Select, TableSkeleton,
+  Badge, Button, Card, EmptyState, Field, Input, SectionHead, TableSkeleton,
 } from '../../components/ui';
 import { useToast } from '../../components/toast';
 import { formatMoney, formatNumber } from '../../lib/format';
@@ -17,13 +17,7 @@ type CountryRow = {
   providers: { id: string; label: string; ready: boolean }[];
 };
 
-type Provider = {
-  id: string; label: string; adapter: string; adapterLabel: string; enabled: boolean;
-  priority: number; countries: string[]; note: string | null;
-  hasKey: boolean; keyHint: string | null; ready: boolean; available: boolean; custom: boolean;
-};
-
-type Adapter = { id: string; label: string; kind: string; available: boolean; note: string };
+type Provider = { id: string; label: string; hasKey: boolean; keyHint: string | null; ready: boolean };
 
 type Withdrawal = {
   id: string; reference: string; amountMinor: number; feeMinor: number; netMinor: number;
@@ -34,7 +28,6 @@ type Withdrawal = {
 type Network = {
   countries: CountryRow[];
   providers: Provider[];
-  adapters: Adapter[];
   withdrawal: { feePercent: number; minMinor: number };
 };
 
@@ -42,20 +35,12 @@ const WITHDRAWAL_STATUS: Record<string, string> = {
   demandee: 'Demandée', validee: 'Validée', payee: 'Payée', refusee: 'Refusée',
 };
 
-/**
- * Paiements & pays — ce que la plateforme pilote :
- *  - quels pays peuvent encaisser en ligne (et avec quels opérateurs) ;
- *  - les agrégateurs : Monerails en principal, puis plusieurs de secours ;
- *  - les frais de retrait et les demandes de retrait des établissements.
- */
+/** Paiements en ligne Monerails, pays autorisés et retraits des établissements. */
 export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canWrite: boolean; canConfigure: boolean; currency?: string }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const queryClient = useQueryClient();
   const { success, error: toastError } = useToast();
-  const [form, setForm] = useState({
-    label: '', adapter: 'orange', priority: '20', countries: '', apiKey: '', webhookSecret: '', note: '',
-  });
   const [fee, setFee] = useState({ percent: '', min: '' });
 
   const network = useQuery({
@@ -74,33 +59,6 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
       queryClient.invalidateQueries({ queryKey: ['platform', 'payment-network'] });
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Modification impossible.'),
-  });
-
-  const saveProvider = useMutation({
-    mutationFn: () => post<{ provider: Provider }>('/platform/payment-network/providers', {
-      label: form.label || undefined,
-      adapter: form.adapter,
-      priority: Number(form.priority) || 50,
-      countries: form.countries.split(',').map((code) => code.trim().toUpperCase()).filter((code) => code.length === 2),
-      apiKey: form.apiKey || null,
-      webhookSecret: form.webhookSecret || null,
-      note: form.note || null,
-    }),
-    onSuccess: (result) => {
-      success('Agrégateur enregistré', `${result.provider.label} · priorité ${result.provider.priority}.`);
-      setForm({ ...form, label: '', apiKey: '', webhookSecret: '', note: '' });
-      queryClient.invalidateQueries({ queryKey: ['platform', 'payment-network'] });
-    },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
-  });
-
-  const removeProvider = useMutation({
-    mutationFn: (id: string) => del(`/platform/payment-network/providers/${id}`),
-    onSuccess: () => {
-      success('Agrégateur retiré.');
-      queryClient.invalidateQueries({ queryKey: ['platform', 'payment-network'] });
-    },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Suppression impossible.'),
   });
 
   const savePolicy = useMutation({
@@ -130,6 +88,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
   const countries = network.data?.countries ?? [];
   const open = useMemo(() => countries.filter((row) => row.enabled).length, [countries]);
   const pending = (withdrawals.data?.items ?? []).filter((item) => ['demandee', 'validee'].includes(item.status));
+  const monerails = network.data?.providers[0];
 
   return (
     <div className="stack gap-16">
@@ -153,7 +112,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                   <th>{__snaT("Pays")}</th>
                   <th>{__snaT("Devise")}</th>
                   <th>Opérateurs Mobile Money</th>
-                  <th>Agrégateurs</th>
+                  <th>Prestataire en ligne</th>
                   <th style={{ width: 130 }}>Encaissement</th>
                 </tr>
               </thead>
@@ -170,7 +129,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                             {provider.label}
                           </Badge>
                         ))
-                        : <span className="muted-xs">aucun agrégateur</span>}
+                        : <span className="muted-xs">aucun prestataire en ligne</span>}
                     </td>
                     <td>
                       <Button
@@ -193,72 +152,23 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
 
       <div className="grid-2" style={{ alignItems: 'start' }}>
         <Card>
-          <SectionHead title="Agrégateurs de paiement" action={<Wallet size={16} />} />
+          <SectionHead title="Paiement en ligne" action={<Wallet size={16} />} />
           <p className="muted-xs" style={{ marginTop: -4 }}>
-            Les agrégateurs sont essayés dans l’ordre de priorité : le plus petit nombre l’emporte. Un agrégateur
-            « à connecter » garde ses clés, mais n’encaisse pas avant sa mise en service.
+            Monerails est l’unique prestataire de paiement en ligne pour les familles et les abonnements.
+            Configurez sa clé API et son webhook dans Plateforme → Intégrations → Paiements.
+            Les paiements manuels de chaque école restent disponibles.
           </p>
-          <div className="stack-12">
-            {(network.data?.providers ?? []).map((provider) => (
-              <div key={provider.id} className="row gap-12" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
-                <div>
-                  <div className="cell-main">
-                    {provider.label} <span className="muted-xs">priorité {provider.priority}</span>
-                  </div>
-                  <div className="muted-xs">
-                    {provider.adapterLabel}
-                    {provider.countries.length ? ` · ${provider.countries.join(', ')}` : ' · tous les pays'}
-                    {provider.hasKey ? ` · clé ${provider.keyHint}` : ' · aucune clé'}
-                  </div>
-                </div>
-                <div className="row gap-6" style={{ alignItems: 'center' }}>
-                  <Badge tone={provider.ready ? 'success' : provider.available ? 'warning' : 'neutral'}>
-                    {provider.ready ? 'Prêt' : provider.available ? 'Clé manquante' : 'À connecter'}
-                  </Badge>
-                  {provider.custom && canConfigure && (
-                    <Button size="sm" variant="ghost" icon={Trash2} onClick={() => removeProvider.mutate(provider.id)}>
-                      Retirer
-                    </Button>
-                  )}
-                </div>
+          <div className="row gap-12" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <div className="cell-main">{monerails?.label ?? 'Monerails'}</div>
+              <div className="muted-xs">
+                Page de paiement hébergée · {monerails?.hasKey ? `clé ${monerails.keyHint}` : 'clé API non configurée'}
               </div>
-            ))}
+            </div>
+            <Badge tone={monerails?.ready ? 'success' : 'warning'}>
+              {monerails?.ready ? 'Prêt' : 'À configurer'}
+            </Badge>
           </div>
-
-          {canConfigure && (
-            <>
-              <SectionHead title="Ajouter un agrégateur de secours" action={<Plus size={15} />} />
-              <div className="form-grid">
-                <Field label="Nom affiché">
-                  <Input value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} placeholder="Orange Money direct" />
-                </Field>
-                <Field label={__snaT("Type")}>
-                  <Select value={form.adapter} onChange={(event) => setForm({ ...form, adapter: event.target.value })}>
-                    {(network.data?.adapters ?? []).map((adapter) => (
-                      <option key={adapter.id} value={adapter.id}>
-                        {adapter.label}{adapter.available ? '' : ' (à connecter)'}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label={__snaT("Priorité")} hint="0 = essayé en premier">
-                  <Input type="number" min={0} max={99} value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })} />
-                </Field>
-                <Field label={__snaT("Pays")} hint="Codes ISO séparés par des virgules, vide = tous">
-                  <Input value={form.countries} onChange={(event) => setForm({ ...form, countries: event.target.value })} placeholder="CG, CM, GA" />
-                </Field>
-                <Field label="Clé API">
-                  <Input type="password" value={form.apiKey} onChange={(event) => setForm({ ...form, apiKey: event.target.value })} placeholder="••••" />
-                </Field>
-                <Field label="Secret webhook">
-                  <Input type="password" value={form.webhookSecret} onChange={(event) => setForm({ ...form, webhookSecret: event.target.value })} placeholder="whsec_…" />
-                </Field>
-              </div>
-              <Button variant="primary" icon={Save} loading={saveProvider.isPending} onClick={() => saveProvider.mutate()}>
-                Enregistrer l’agrégateur
-              </Button>
-            </>
-          )}
         </Card>
 
         <Card>
