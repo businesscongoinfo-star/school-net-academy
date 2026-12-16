@@ -33,6 +33,7 @@ let loseNextCollectionResponse = false;
 let payoutStatus = 'processing';
 let loseNextCheckoutResponse = false;
 let invalidNextCheckoutUrl = false;
+let untrustedNextCheckoutUrl = false;
 let failingMailRecipient = null;
 let createdCheckoutSessions = 0;
 let createdCollections = 0;
@@ -148,12 +149,15 @@ const mock = createServer(async (req, res) => {
   if (req.method === 'POST' && req.url === '/checkout/sessions') {
     const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
     collectionCalls.push({ body, idempotencyKey });
+    const useUntrustedCheckoutHost = untrustedNextCheckoutUrl;
     let session = [...checkoutSessions.values()].find((item) => item.idempotencyKey === idempotencyKey);
     if (!session) {
       createdCheckoutSessions += 1;
       const id = createdCheckoutSessions === 1 ? 'mock-session' : `mock-session-${createdCheckoutSessions}`;
       session = { id, status: 'open', amount: body.amount, currency: body.currency,
-        client_reference: body.client_reference, url: `https://example.com/checkout/${id}`, idempotencyKey };
+        client_reference: body.client_reference,
+        url: useUntrustedCheckoutHost ? `https://attacker.example/checkout/${id}` : `https://testmode.monerails.com/c/${id}`,
+        idempotencyKey };
       checkoutSessions.set(id, session);
     }
     if (loseNextCheckoutResponse) {
@@ -161,12 +165,13 @@ const mock = createServer(async (req, res) => {
       res.destroy();
       return;
     }
-    const checkoutUrl = invalidNextCheckoutUrl ? 'http://example.com/insecure-checkout' : session.url;
+    const checkoutUrl = invalidNextCheckoutUrl ? 'http://testmode.monerails.com/insecure-checkout' : session.url;
     invalidNextCheckoutUrl = false;
+    untrustedNextCheckoutUrl = false;
     res.writeHead(201);
-    // Accepte aussi le nom snake_case couramment renvoyé pour une URL hébergée.
+    // Le scénario renvoie les champs d’une session Checkout hébergée Monerails.
     res.end(JSON.stringify({ id: session.id, checkout_url: checkoutUrl, status: session.status,
-      amount: session.amount, currency: session.currency }));
+      amount: session.amount, currency: session.currency, client_reference: session.client_reference }));
     return;
   }
   res.writeHead(404);
@@ -798,9 +803,84 @@ try {
   assert.equal(legacyHistoryWithSafeLink.items.find((item) => item.reference === legacyCheckout.intent.reference).checkoutUrl,
     legacyCheckout.intent.checkoutUrl, 'le lien de reprise vérifié reste visible dans l’historique parent');
 
+  // Parcours familial via Checkout hébergé : aucune URL n’est fabriquée, et une
+  // réponse de création perdue est récupérée avec la même clé idempotente.
+  const hostedFamilyInvoice = await create(children.items[0].id);
+  const hostedFamilyQuote = await api(parent, 'GET', `/api/finance/family/payment-quote?${new URLSearchParams({
+    invoiceId: hostedFamilyInvoice.id, amountMinor: '3000', operator: 'MTN',
+  })}`);
+  loseNextCheckoutResponse = true;
+  const lostHostedFamilyResponse = await request(`/api/finance/invoices/${hostedFamilyInvoice.id}/checkout-session`, {
+    method: 'POST', cookie: parent, body: { amountMinor: 3000, operator: 'MTN' },
+  });
+  assert.equal(lostHostedFamilyResponse.status, 202, lostHostedFamilyResponse.text);
+  assert.equal(lostHostedFamilyResponse.json.intent.checkoutUrl, null, 'aucun lien n’est exposé avant vérification');
+  const hostedFamilyReference = lostHostedFamilyResponse.json.intent.reference;
+  const hostedFamilySessionCount = createdCheckoutSessions;
+  const resumedHostedFamilyCheckout = await api(parent, 'POST',
+    `/api/finance/family/payment-intents/${hostedFamilyReference}/confirm`, {});
+  assert.equal(resumedHostedFamilyCheckout.state, 'en_attente');
+  assert.match(resumedHostedFamilyCheckout.checkoutUrl, /^https:\/\/testmode\.monerails\.com\/c\//,
+    'la page hébergée provient de l’URL Checkout HTTPS renvoyée par Monerails');
+  assert.equal(createdCheckoutSessions, hostedFamilySessionCount,
+    'la reprise avec la même référence idempotente ne crée pas une autre session');
+  const hostedFamilyCall = collectionCalls.at(-1);
+  assert.equal(hostedFamilyCall.body.amount, hostedFamilyQuote.quote.totalMinor);
+  assert.equal(hostedFamilyCall.body.currency, 'XAF');
+  assert.deepEqual(hostedFamilyCall.body.countries, ['CG']);
+  assert.deepEqual(hostedFamilyCall.body.operators, ['MTN']);
+  assert.equal(hostedFamilyCall.body.client_reference, hostedFamilyReference);
+  assert.equal(hostedFamilyCall.idempotencyKey, hostedFamilyReference);
+  const hostedFamilyHistory = await api(parent, 'GET', '/api/finance/family/payment-intents');
+  assert.equal(hostedFamilyHistory.items.find((item) => item.reference === hostedFamilyReference).checkoutUrl,
+    resumedHostedFamilyCheckout.checkoutUrl, 'le lien vérifié reste disponible pour reprendre le paiement');
+  let hostedSession = [...checkoutSessions.values()].find((item) => item.client_reference === hostedFamilyReference);
+  assert(hostedSession);
+  const beforeHostedConfirmation = await api(admin, 'GET', `/api/finance/invoices/${hostedFamilyInvoice.id}`);
+  assert.equal(beforeHostedConfirmation.invoice.paidMinor, 0, 'le solde ne baisse pas à la création ou à la reprise de session');
+  hostedSession.status = 'complete';
+  const hostedFamilyConfirmed = await api(parent, 'POST',
+    `/api/finance/family/payment-intents/${hostedFamilyReference}/confirm`, {});
+  assert.equal(hostedFamilyConfirmed.state, 'paye', 'la session est rapprochée côté serveur avant de solder la facture');
+  const afterHostedConfirmation = await api(admin, 'GET', `/api/finance/invoices/${hostedFamilyInvoice.id}`);
+  assert.equal(afterHostedConfirmation.invoice.paidMinor, 3000);
+
+  const immediateHostedPage = await request(`/api/finance/invoices/${hostedFamilyInvoice.id}/checkout-session`, {
+    method: 'POST', cookie: parent, body: { amountMinor: 1000, operator: 'MTN' },
+  });
+  assert.equal(immediateHostedPage.status, 201, immediateHostedPage.text);
+  assert.match(immediateHostedPage.json.intent.checkoutUrl, /^https:\/\/testmode\.monerails\.com\/c\//,
+    'la réponse initiale expose l’URL HTTPS vérifiée de Checkout');
+  const immediateHostedReference = immediateHostedPage.json.intent.reference;
+  const immediateHostedSession = [...checkoutSessions.values()].find((item) => item.client_reference === immediateHostedReference);
+  assert(immediateHostedSession);
+  const beforeImmediateHostedConfirmation = await api(admin, 'GET', `/api/finance/invoices/${hostedFamilyInvoice.id}`);
+  assert.equal(beforeImmediateHostedConfirmation.invoice.paidMinor, 3000,
+    'la création de la page Checkout seule ne marque pas la facture payée');
+  immediateHostedSession.status = 'complete';
+  const immediateHostedConfirmation = await api(parent, 'POST',
+    `/api/finance/family/payment-intents/${immediateHostedReference}/confirm`, {});
+  assert.equal(immediateHostedConfirmation.state, 'paye');
+  const afterImmediateHostedConfirmation = await api(admin, 'GET', `/api/finance/invoices/${hostedFamilyInvoice.id}`);
+  assert.equal(afterImmediateHostedConfirmation.invoice.paidMinor, 4000);
+
+  untrustedNextCheckoutUrl = true;
+  const untrustedHostedPage = await request(`/api/finance/invoices/${hostedFamilyInvoice.id}/checkout-session`, {
+    method: 'POST', cookie: parent, body: { amountMinor: 1000, operator: 'MTN' },
+  });
+  assert.equal(untrustedHostedPage.status, 202, untrustedHostedPage.text);
+  assert.equal(untrustedHostedPage.json.intent.checkoutUrl, null, 'une URL HTTPS hors domaine Monerails n’est pas ouverte');
+  const rejectedHostedPage = await api(parent, 'POST',
+    `/api/finance/family/payment-intents/${untrustedHostedPage.json.intent.reference}/confirm`, {});
+  assert.equal(rejectedHostedPage.state, 'en_attente');
+  assert.equal(rejectedHostedPage.checkoutUrl, null, 'la reprise refuse aussi un hôte tiers non vérifié');
+  const afterRejectedHostedPage = await api(admin, 'GET', `/api/finance/invoices/${hostedFamilyInvoice.id}`);
+  assert.equal(afterRejectedHostedPage.invoice.paidMinor, 4000, 'aucun solde n’est modifié sans confirmation serveur cohérente');
+
+  console.log('✓ Checkout parent : URL hébergée HTTPS vérifiée, reprise idempotente et facture rapprochée côté serveur seulement après paiement.');
   console.log('✓ Admissions publiques : photo et pièces jointes persistées, reprises sans doublon, Checkout Monerails récupéré après réponse perdue et rapprochement strict.');
   console.log('✓ Parcours parent : connexion, gestion des familles, enfants cloisonnés, remise/réinitialisation des identifiants, suspension et réactivation.');
-  console.log('✓ Facturation familiale : collecte par numéro, OTP, reprise des Checkout historiques, devis indicatif et solde réduit après confirmation seulement.');
+  console.log('✓ Facturation familiale : page Checkout sécurisée, collecte OTP historique, reprise des sessions et solde réduit après confirmation serveur seulement.');
   console.log('✓ Portefeuille : payout Monerails idempotent, webhook signé, échec libéré et succès rapproché (prestataire simulé).');
 } finally {
   child.kill('SIGTERM'); await new Promise((resolve) => child.once('exit', resolve));
