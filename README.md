@@ -126,7 +126,7 @@ chacun de ces profils.
   admission reçue et décidée, création/modification d'une fiche enseignant, publication d'un
   cours — voir `docs/MODULE_NOTIFICATIONS.md`. Fournisseur e-mail : `RESEND_API_KEY`
   (+ `MAIL_FROM`) ou SMTP, **réglable depuis `/plateforme` → Intégrations** ; passerelle SMS
-  (HTTP JSON, Twilio, Africa's Talking) **réglable depuis `/plateforme` → Journal SMS**.
+  (HTTP JSON, Brevo, Twilio, Africa's Talking ou téléphone Android) **réglable depuis `/plateforme` → Journal SMS**.
   Chaque message est conservé et peut être relancé depuis l'administration
   (`/platform/emails/:id/retry`, `/platform/sms/:id/retry`, relance en lot des échecs).
   **Mise en route sans domaine** : un relais SMTP qui vérifie une simple adresse

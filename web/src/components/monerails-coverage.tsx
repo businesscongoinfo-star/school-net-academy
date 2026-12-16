@@ -14,10 +14,10 @@ export const MONERAILS_COVERAGE: { region: string; countries: [string, string][]
   ] },
 ];
 
-export function MonerailsCoverage({ schoolCountry }: { schoolCountry?: string | null }) {
+export function MonerailsCoverage({ schoolCountry, openByDefault = true }: { schoolCountry?: string | null; openByDefault?: boolean }) {
   const code = (schoolCountry ?? '').toUpperCase();
   const country = MONERAILS_COVERAGE.flatMap((group) => group.countries).find(([id]) => id === code);
-  return <details className="payment-coverage" open>
+  return <details className="payment-coverage" open={openByDefault || undefined}>
     <summary>Pays annoncés par Monerails pour le Mobile Money (22)</summary>
     <div className="payment-coverage-body">
       {MONERAILS_COVERAGE.map((group) => <div key={group.region}>

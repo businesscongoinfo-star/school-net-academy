@@ -227,6 +227,29 @@ export function normalizePhone(raw) {
 /** Construit la requête HTTP attendue par le fournisseur SMS configuré. */
 function smsRequest(config, to, body) {
   const sender = config.sender || 'SchoolNet';
+  if (config.provider === 'brevo') {
+    const defaultUrl = 'https://api.brevo.com/v3/transactionalSMS/sms';
+    const url = process.env.NODE_ENV === 'production'
+      ? defaultUrl : String(process.env.BREVO_SMS_API_URL || defaultUrl);
+    return {
+      url,
+      init: {
+        method: 'POST',
+        headers: {
+          'api-key': config.apiKey,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender,
+          recipient: String(to).replace(/^\+/, ''),
+          content: body,
+          type: 'transactional',
+          unicodeEnabled: /[^\x00-\x7F]/.test(body),
+        }),
+      },
+    };
+  }
   if (config.provider === 'twilio') {
     const sid = config.username;
     const url = config.url || `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`;

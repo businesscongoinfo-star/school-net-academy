@@ -2,9 +2,9 @@ import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI }
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { CreditCard, RefreshCw } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Clock3, CreditCard, FileText, LockKeyhole, ReceiptText, RefreshCw, ShieldCheck } from 'lucide-react';
 import { ApiError, get, post } from '../../lib/api';
-import { Badge, Button, Card, Field, Input, SectionHead, Select } from '../../components/ui';
+import { Badge, Button, Card, Field, Input, Select } from '../../components/ui';
 import type { Invoice } from './types';
 import { MonerailsCoverage } from '../../components/monerails-coverage';
 import { useAuth } from '../../lib/auth';
@@ -14,7 +14,7 @@ type CollectionAction = { type: 'customer_approval' | 'otp' | 'redirect'; messag
 type OnlinePayment = { reference: string; amount: number; principalAmount: number; surchargeAmount: number;
   operator: string | null; currency: string; status: string; provider: string; createdAt: string;
   collectionStatus: string | null; nextAction: CollectionAction | null; checkoutUrl: string | null;
-  providerMessage: string | null;
+  providerMessage: string | null; legacyAbandoned?: boolean;
   studentName: string; invoiceReference: string; planName: string | null };
 type PaymentQuote = { principalMinor: number; totalMinor: number; surchargeMinor: number;
   collectionFeeMinor: number; payoutFeeMinor: number; operator: string; operatorLabel: string; currency: string };
@@ -57,6 +57,7 @@ export function FamilyInvoices() {
   const [amount, setAmount] = useState('');
   const [otpValues, setOtpValues] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState(false);
+  const [confirmingLegacyClosure, setConfirmingLegacyClosure] = useState('');
   const [message, setMessage] = useState('');
   const queryClient = useQueryClient();
   const invoices = useQuery({ queryKey: ['family-invoices'], queryFn: () => get<{ items: Invoice[] }>('/finance/invoices') });
@@ -80,10 +81,12 @@ export function FamilyInvoices() {
   const selectedPending = selected
     ? history.data?.items.find((item) => item.invoiceReference === selected.reference && item.status === 'en_attente') ?? null
     : null;
-  const pendingActionUrl = selectedPending?.checkoutUrl
-    ?? (selectedPending?.nextAction?.type === 'redirect' ? selectedPending.nextAction.url : null);
-  const pendingCanRecoverCheckout = Boolean(selectedPending && selectedPending.collectionStatus == null
-    && !selectedPending.nextAction?.url);
+  const selectedPendingIsLegacy = Boolean(selectedPending && selectedPending.provider !== 'monerails');
+  const pendingActionUrl = selectedPending?.provider === 'monerails'
+    ? selectedPending.checkoutUrl ?? (selectedPending.nextAction?.type === 'redirect' ? selectedPending.nextAction.url : null)
+    : null;
+  const pendingCanRecoverCheckout = Boolean(selectedPending?.provider === 'monerails'
+    && selectedPending.collectionStatus == null && !selectedPending.nextAction?.url);
   const factor = 10 ** (selected?.decimals ?? 0);
   const numericAmount = Number(amount);
   const amountMinor = Math.round(numericAmount * factor);
@@ -97,6 +100,13 @@ export function FamilyInvoices() {
     })}`).then((result) => result.quote),
     staleTime: 30_000,
   });
+  const activeStep = selected ? 3 : studentId ? 2 : 1;
+  const summaryPrincipal = selectedPending ? selectedPending.principalAmount
+    : quote.data ? quote.data.principalMinor / factor : validAmount ? amountMinor / factor : null;
+  const summaryFees = selectedPending ? selectedPending.surchargeAmount
+    : quote.data ? quote.data.surchargeMinor / factor : null;
+  const summaryTotal = selectedPending ? selectedPending.amount
+    : quote.data ? quote.data.totalMinor / factor : null;
 
   const verify = useMutation({
     mutationFn: (reference: string) => post<PaymentCheck>(
@@ -182,6 +192,20 @@ export function FamilyInvoices() {
     onError: (error) => setMessage(error instanceof ApiError ? error.message : 'Code Monerails non vérifié.'),
   });
 
+  const abandonLegacyIntent = useMutation({
+    mutationFn: (reference: string) => post<{ ok: boolean; message: string }>(
+      `/finance/family/payment-intents/${encodeURIComponent(reference)}/abandon`, { confirmNoDebit: true }),
+    onSuccess: (result) => {
+      setConfirmingLegacyClosure('');
+      setConfirming(false);
+      setMessage(result.message);
+      queryClient.invalidateQueries({ queryKey: ['family-invoices'] });
+      queryClient.invalidateQueries({ queryKey: ['family-online-payments'] });
+    },
+    onError: (error) => setMessage(error instanceof ApiError
+      ? error.message : 'Impossible de clôturer cette ancienne demande pour le moment.'),
+  });
+
   useEffect(() => {
     if (!returnState || !returnReference || handledReturn.current === returnReference) return;
     handledReturn.current = returnReference;
@@ -203,6 +227,7 @@ export function FamilyInvoices() {
     setInvoiceId('');
     setAmount('');
     setConfirming(false);
+    setConfirmingLegacyClosure('');
     setMessage('');
   };
   const changeInvoice = (id: string) => {
@@ -210,114 +235,282 @@ export function FamilyInvoices() {
     setInvoiceId(id);
     setAmount(invoice ? String(invoice.balance) : '');
     setConfirming(false);
+    setConfirmingLegacyClosure('');
     setMessage('');
   };
 
-  return <Card className="mb-16">
-    <SectionHead title="Payer les frais en ligne" action={<CreditCard size={18} />} />
-    <p className="muted-xs">Sélectionnez d’abord votre enfant, puis sa facture. Le montant proposé est le solde complet; vous pouvez le réduire pour un paiement partiel. Après confirmation chez Monerails, le paiement apparaît dans l’historique et le portefeuille de l’école.</p>
-    {invoices.isLoading && <p>Chargement des factures…</p>}
-    {invoices.isError && <p>Impossible de charger les factures. <Button onClick={() => invoices.refetch()}>{__snaT("Réessayer")}</Button></p>}
-    {!invoices.isLoading && !invoices.isError && !due.length && <p className="muted-xs">Aucune facture à régler. Si vous attendez des frais de scolarité, demandez à l’école de créer la facture et d’activer l’encaissement en ligne.</p>}
-    {due.length > 0 && <div className="stack gap-12">
-      <Field label="1. Choisir l’enfant">
-        <Select value={studentId} onChange={(event) => changeStudent(event.target.value)}>
-          <option value="">Choisir un enfant</option>
-          {children.map((child) => <option value={child.id} key={child.id}>{child.name}</option>)}
-        </Select>
-      </Field>
-      {studentId && <Field label="2. Choisir la facture">
-        <Select value={invoiceId} onChange={(event) => changeInvoice(event.target.value)}>
-          <option value="">Choisir une facture</option>
-          {childInvoices.map((invoice) => <option value={invoice.id} key={invoice.id}>{invoice.planName || invoice.itemLabel || 'Frais scolaires'} · {invoice.reference} · reste {formatNumber(invoice.balance)} {invoice.currency}</option>)}
-        </Select>
-      </Field>}
-      {selected && <>
-        <MonerailsCoverage schoolCountry={user?.tenant?.countryCode} />
-        {paymentOptions.data?.onlineCollection === false && <p className="callout warning">L’établissement n’a pas activé l’encaissement en ligne. Contactez-le pour régler cette facture par un autre moyen.</p>}
-        <Field label="3. Choisir l’opérateur Mobile Money">
-          <Select value={operator} disabled={!availableOperators.length} onChange={(event) => { setOperator(event.target.value); setConfirming(false); }}>
-            {availableOperators.length
-              ? availableOperators.map((item) => <option key={item.code} value={item.code}>{item.label} · collecte {item.collectionBps / 100} %</option>)
-              : <option value="">Aucun tarif public vérifié pour le pays</option>}
-          </Select>
-        </Field>
-        <Field label={`4. Montant des frais scolaires (${selected.currency})`} hint={`Solde de cette facture : ${formatNumber(selected.balance)} ${selected.currency}. Paiement partiel possible.`}>
-          <Input type="number" min="0" step={1 / factor} max={selected.balance} value={amount} onChange={(event) => { setAmount(event.target.value); setConfirming(false); }} />
-        </Field>
-        {paymentOptions.isError && <p className="callout warning">Impossible de charger les opérateurs et les paramètres de paiement de l’établissement. Réessayez dans un instant.</p>}
-        {!paymentOptions.isLoading && !availableOperators.length && <p className="callout warning">Aucun tarif public Monerails vérifié pour {paymentOptions.data?.country || user?.tenant?.countryCode || 'ce pays'} / {paymentOptions.data?.currency || selected.currency}. Le paiement en ligne est bloqué afin de ne pas inventer un frais.</p>}
-        {validAmount && quote.isLoading && <p className="muted-xs">Calcul des frais Monerails…</p>}
-        {validAmount && quote.isError && <p className="callout warning">Impossible de calculer des frais vérifiés pour ce pays et cet opérateur. Le paiement en ligne n’est pas ouvert.</p>}
-        {quote.data && <div className="callout info">
-          <strong>Montant total demandé à Monerails</strong>
-          <p>Frais scolaires : {formatNumber(quote.data.principalMinor / factor)} {selected.currency}</p>
-          <p>Frais réseau de collecte et de retrait estimés : {formatNumber(quote.data.surchargeMinor / factor)} {selected.currency}</p>
-          <p className="strong">Total à régler : {formatNumber(quote.data.totalMinor / factor)} {selected.currency}</p>
-          <p className="muted-xs">Tarif public {quote.data.operatorLabel} · collecte estimée {formatNumber(quote.data.collectionFeeMinor / factor)} · réserve de retrait {formatNumber(quote.data.payoutFeeMinor / factor)} {selected.currency}. Les frais finaux sont confirmés par Monerails.</p>
-        </div>}
-        <p className="muted-xs">Après confirmation, Monerails ouvrira sa page de paiement sécurisée où le parent choisira ou autorisera le moyen de paiement. Le solde de la facture ne baisse qu’après rapprochement serveur de la session.</p>
-        {history.isLoading && <p className="muted-xs">Vérification des paiements déjà en attente…</p>}
-        {history.isError && <p className="callout warning">L’historique des paiements est indisponible. Réessayez-le avant de créer une nouvelle demande, afin d’éviter un double débit. <Button size="sm" onClick={() => history.refetch()}>{__snaT("Réessayer")}</Button></p>}
-        {selectedPending ? <div className="callout warning" role="status">
-          <strong>Une demande Monerails attend déjà une réponse pour cette facture.</strong>
-          <p>{selectedPending.reference} · total {formatNumber(selectedPending.amount)} {selectedPending.currency}. Ne créez pas une deuxième demande pour cette facture.</p>
-          {selectedPending.nextAction?.message && <p>{selectedPending.nextAction.message}</p>}
-          {pendingActionUrl
-            ? <a className="btn btn-secondary btn-sm" href={pendingActionUrl} target="_blank" rel="noopener noreferrer">Ouvrir la page Monerails</a>
-            : <Button variant="primary" size="sm" icon={RefreshCw}
-                loading={verify.isPending && verify.variables === selectedPending.reference}
-                disabled={verify.isPending || authorize.isPending}
-                onClick={() => verifyPendingPayment(selectedPending.reference, pendingCanRecoverCheckout)}>
-                {pendingCanRecoverCheckout ? 'Récupérer et ouvrir Monerails' : 'Vérifier chez Monerails'}
-              </Button>}
-        </div> : !confirming ? <Button variant="primary" icon={CreditCard}
-          disabled={!validAmount || !quote.data || paymentOptions.isLoading
-            || history.isLoading || history.isError || paymentOptions.data?.onlineCollection === false}
-          onClick={() => { setMessage(''); setConfirming(true); }}>Vérifier les détails</Button> : <div className="callout info" role="status">
-          <div><strong>Vérifiez avant d’envoyer la demande</strong>
-            <p>{selected.studentName} · {selected.planName || selected.itemLabel || 'Frais scolaires'} · facture {selected.reference}</p>
-            <p>Opérateur choisi : {operator} · pays de l’établissement : {paymentOptions.data?.country}</p>
-            <p>Principal : {formatNumber(numericAmount)} {selected.currency}</p>
-            <p>Total demandé par Monerails : {formatNumber((quote.data?.totalMinor ?? 0) / factor)} {selected.currency}</p>
-            <p className="small">Après confirmation, vous serez redirigé vers la page sécurisée hébergée par Monerails pour saisir votre numéro et autoriser le paiement. Le solde ne sera réduit qu’après confirmation officielle de Monerails.</p>
-            <div className="row gap-8 wrap"><Button onClick={() => setConfirming(false)} disabled={checkout.isPending}>{__snaT("Modifier")}</Button><Button variant="primary" loading={checkout.isPending}
-              disabled={checkout.isPending || !validAmount || !quote.data
-                || paymentOptions.isLoading || history.isLoading || history.isError || paymentOptions.data?.onlineCollection === false}
-              onClick={() => checkout.mutate()}>Confirmer chez Monerails</Button></div>
-          </div>
-        </div>}
-      </>}
-    </div>}
-    {message && <p role="status">{message}</p>}
-    <SectionHead title="Historique des paiements en ligne" />
-    {history.isLoading && <p className="muted-xs">Chargement…</p>}
-    {history.isError && <p>Historique indisponible. <Button onClick={() => history.refetch()}>{__snaT("Réessayer")}</Button></p>}
-    {!history.isLoading && !history.isError && !history.data?.items.length && <p className="muted-xs">Aucune demande de paiement en ligne.</p>}
-    <div className="stack gap-8">{history.data?.items.map((item) => <div className="stack gap-8" key={item.reference}>
-      <div className="row gap-10 wrap" style={{ justifyContent: 'space-between' }}>
-        <div><strong>{item.studentName} · total {formatNumber(item.amount)} {item.currency}</strong><div className="muted-xs">Principal {formatNumber(item.principalAmount)} + frais {formatNumber(item.surchargeAmount)} · {item.operator ?? 'Monerails'} · {item.planName || 'Frais scolaires'} · {item.invoiceReference} · {item.reference} · {formatDateTime(item.createdAt)}</div></div>
-        <div className="row gap-8">
-          <Badge tone={item.status === 'paye' ? 'success' : item.status === 'echec' ? 'danger' : 'warning'}>{item.status === 'paye' ? 'Confirmé' : item.status === 'echec' ? 'Échec' : item.collectionStatus === 'requires_otp' ? 'Code requis' : 'En attente'}</Badge>
-          {item.status === 'en_attente' && item.checkoutUrl && <a className="btn btn-secondary btn-sm"
-            href={item.checkoutUrl} target="_blank" rel="noopener noreferrer">Reprendre le paiement</a>}
-          {item.status === 'en_attente' && <Button size="sm" icon={RefreshCw} loading={verify.isPending && verify.variables === item.reference}
-            disabled={verify.isPending || authorize.isPending} onClick={() => verify.mutate(item.reference)}>Vérifier</Button>}
+  return <Card className="mb-16 family-payment-card">
+    <header className="family-payment-hero">
+      <div className="family-payment-hero-main">
+        <span className="family-payment-hero-mark"><CreditCard size={23} /></span>
+        <div className="family-payment-hero-copy">
+          <div className="family-payment-eyebrow"><span>Espace famille</span><i /> Paiement en ligne</div>
+          <h2>Règlement des frais scolaires</h2>
+          <p>Choisissez une facture, vérifiez le montant, puis autorisez le paiement sur la page sécurisée Monerails.</p>
         </div>
       </div>
-      {item.status === 'en_attente' && item.nextAction?.message && <p className="muted-xs">{item.nextAction.message}</p>}
-      {item.status === 'en_attente' && item.nextAction?.ussdCode && <p className="muted-xs">Si vous n’avez pas reçu la demande ou le code, composez : <strong>{item.nextAction.ussdCode}</strong>.</p>}
-      {item.status === 'en_attente' && item.nextAction?.type === 'redirect' && item.nextAction.url && <a href={item.nextAction.url} target="_blank" rel="noreferrer">Ouvrir l’étape sécurisée Monerails</a>}
-      {item.status === 'en_attente' && (item.collectionStatus === 'requires_otp' || item.nextAction?.type === 'otp') && <div className="row gap-8 wrap">
-        <Field label="Code Monerails (4 à 8 chiffres)">
-          <Input value={otpValues[item.reference] ?? ''} inputMode="numeric" autoComplete="one-time-code" maxLength={8}
-            onChange={(event) => setOtpValues((current) => ({ ...current, [item.reference]: event.target.value.replace(/\D/g, '').slice(0, 8) }))} />
-        </Field>
-        <Button variant="primary" loading={authorize.isPending && authorize.variables?.reference === item.reference}
-          disabled={authorize.isPending || !/^\d{4,8}$/.test(otpValues[item.reference] ?? '')}
-          onClick={() => authorize.mutate({ reference: item.reference, otp: otpValues[item.reference] ?? '' })}>Valider le code</Button>
+      <div className="family-payment-secure-pill">
+        <span><ShieldCheck size={18} /></span>
+        <div><strong>Checkout sécurisé</strong><small>Propulsé par Monerails</small></div>
+      </div>
+    </header>
+
+    <div className="family-payment-content">
+      {message && <div className="family-payment-feedback" role="status"><ShieldCheck size={17} /><p>{message}</p></div>}
+      {invoices.isLoading && <div className="family-payment-loading" role="status"><span className="spinner" />Chargement de vos factures…</div>}
+      {invoices.isError && <div className="family-payment-alert is-warning" role="alert">
+        <FileText size={18} /><div><strong>Vos factures sont momentanément indisponibles.</strong><span>Réessayez dans un instant.</span></div>
+        <Button size="sm" onClick={() => invoices.refetch()}>{__snaT("Réessayer")}</Button>
       </div>}
-      {item.status === 'echec' && (item.providerMessage || item.nextAction?.message) && <p className="callout danger">{item.providerMessage || item.nextAction?.message}</p>}
-    </div>)}</div>
+      {!invoices.isLoading && !invoices.isError && !due.length && <div className="family-payment-empty">
+        <span className="family-payment-empty-mark"><CheckCircle2 size={24} /></span>
+        <div><strong>Aucune facture à régler</strong><p>Vos factures en attente apparaîtront ici. Si vous attendiez des frais de scolarité, contactez l’établissement.</p></div>
+      </div>}
+
+      {due.length > 0 && <div className="family-payment-workspace">
+        <div className="family-payment-workspace-top">
+          <div className="family-payment-stepper" role="list" aria-label="Étapes du paiement">
+            {[
+              { number: 1, label: 'Enfant', done: Boolean(studentId) },
+              { number: 2, label: 'Facture', done: Boolean(selected) },
+              { number: 3, label: 'Paiement', done: false },
+            ].map((step) => {
+              const current = activeStep === step.number;
+              return <div className={`family-payment-step${current ? ' is-current' : ''}${step.done ? ' is-complete' : ''}`}
+                role="listitem" aria-current={current ? 'step' : undefined} key={step.number}>
+                <span className="family-payment-step-number">{step.done ? <CheckCircle2 size={16} /> : step.number}</span>
+                <span>{step.label}</span>
+              </div>;
+            })}
+          </div>
+          <span className="family-payment-due-count"><FileText size={14} />{due.length} facture{due.length > 1 ? 's' : ''} à régler</span>
+        </div>
+
+        <div className="family-payment-layout">
+          <div className="family-payment-main">
+            <section className="family-payment-panel">
+              <div className="family-payment-panel-heading">
+                <span className="family-payment-panel-number">01</span>
+                <div><h3>Choisissez l’enfant et sa facture</h3><p>Le solde et les détails de la facture seront affichés avant votre départ vers Monerails.</p></div>
+              </div>
+              <div className="family-payment-fields-grid">
+                <Field label="Enfant" hint="Sélectionnez l’enfant concerné.">
+                  <Select value={studentId} onChange={(event) => changeStudent(event.target.value)}>
+                    <option value="">Choisir un enfant</option>
+                    {children.map((child) => <option value={child.id} key={child.id}>{child.name}</option>)}
+                  </Select>
+                </Field>
+                <Field label="Facture" hint={studentId ? 'Choisissez la facture à régler.' : 'Choisissez d’abord un enfant.'}>
+                  <Select value={invoiceId} disabled={!studentId} onChange={(event) => changeInvoice(event.target.value)}>
+                    <option value="">{studentId ? 'Choisir une facture' : 'En attente de l’enfant'}</option>
+                    {childInvoices.map((invoice) => <option value={invoice.id} key={invoice.id}>
+                      {invoice.planName || invoice.itemLabel || 'Frais scolaires'} · {invoice.reference} · reste {formatNumber(invoice.balance)} {invoice.currency}
+                    </option>)}
+                  </Select>
+                </Field>
+              </div>
+            </section>
+
+            {selected && <section className="family-payment-panel">
+              <div className="family-payment-panel-heading">
+                <span className="family-payment-panel-number">02</span>
+                <div><h3>Définissez votre paiement</h3><p>Le montant peut être partiel. Le tarif affiché est calculé avant d’ouvrir Checkout.</p></div>
+              </div>
+              <div className="family-payment-fields-grid">
+                <Field label="Réseau Mobile Money" hint={paymentOptions.data?.country ? `Réseaux disponibles au ${paymentOptions.data.country}.` : 'Réseaux disponibles selon le pays de l’établissement.'}>
+                  <Select value={operator} disabled={!availableOperators.length}
+                    onChange={(event) => { setOperator(event.target.value); setConfirming(false); }}>
+                    {availableOperators.length
+                      ? availableOperators.map((item) => <option key={item.code} value={item.code}>{item.label} · collecte {item.collectionBps / 100} %</option>)
+                      : <option value="">{paymentOptions.isLoading ? 'Chargement des réseaux…' : 'Aucun tarif public vérifié'}</option>}
+                  </Select>
+                </Field>
+                <Field label={`Montant des frais scolaires (${selected.currency})`}
+                  hint={`Solde disponible : ${formatNumber(selected.balance)} ${selected.currency}.`}>
+                  <div className="family-payment-amount-wrap">
+                    <Input type="number" min="0" step={1 / factor} max={selected.balance} value={amount}
+                      aria-label={`Montant des frais scolaires en ${selected.currency}`}
+                      onChange={(event) => { setAmount(event.target.value); setConfirming(false); }} />
+                    <span>{selected.currency}</span>
+                  </div>
+                </Field>
+              </div>
+            </section>}
+
+            {selected && paymentOptions.isError && <div className="family-payment-alert is-warning" role="alert">
+              <ShieldCheck size={18} /><div><strong>Impossible de charger les réseaux de paiement.</strong><span>Réessayez avant de créer une demande.</span></div>
+            </div>}
+            {!paymentOptions.isLoading && !paymentOptions.isError && selected && !availableOperators.length &&
+              <div className="family-payment-alert is-warning" role="alert">
+                <ShieldCheck size={18} /><div><strong>Aucun tarif Monerails vérifié pour ce pays.</strong>
+                  <span>Le paiement est bloqué afin de ne pas inventer de frais ({paymentOptions.data?.country || user?.tenant?.countryCode || 'pays inconnu'} / {paymentOptions.data?.currency || selected.currency}).</span></div>
+              </div>}
+            {selected && paymentOptions.data?.onlineCollection === false &&
+              <div className="family-payment-alert is-warning" role="alert">
+                <LockKeyhole size={18} /><div><strong>L’encaissement en ligne n’est pas activé.</strong><span>Contactez l’établissement pour choisir un autre mode de règlement.</span></div>
+              </div>}
+            {validAmount && quote.isError && <div className="family-payment-alert is-warning" role="alert">
+              <FileText size={18} /><div><strong>Le montant des frais n’a pas pu être calculé.</strong><span>Aucun lien de paiement ne sera ouvert tant que le tarif n’est pas vérifié.</span></div>
+            </div>}
+            {selected && history.isLoading && <div className="family-payment-inline-note"><span className="spinner" />Vérification d’une demande déjà en attente…</div>}
+            {selected && history.isError && <div className="family-payment-alert is-warning" role="alert">
+              <Clock3 size={18} /><div><strong>L’historique des paiements est indisponible.</strong><span>Rechargez-le pour éviter de créer une demande en double.</span></div>
+              <Button size="sm" onClick={() => history.refetch()}>{__snaT("Réessayer")}</Button>
+            </div>}
+
+            {selectedPending && <div className={`family-payment-pending${selectedPendingIsLegacy ? ' is-legacy' : ''}`} role="status">
+              <span className="family-payment-pending-icon"><Clock3 size={19} /></span>
+              <div className="family-payment-pending-copy">
+                <strong>{selectedPendingIsLegacy ? 'Une ancienne demande bloque cette facture' : 'Un paiement est déjà en attente'}</strong>
+                <span>{selectedPending.reference} · total {formatNumber(selectedPending.amount)} {selectedPending.currency}</span>
+                {selectedPendingIsLegacy
+                  ? <span>Cette demande utilise un ancien prestataire et ne peut plus être vérifiée ici. Consultez votre compte Mobile Money avant de réessayer.</span>
+                  : selectedPending.nextAction?.message && <span>{selectedPending.nextAction.message}</span>}
+                <small>{selectedPendingIsLegacy
+                  ? 'Ne clôturez cette demande que si aucun débit ni autorisation n’est en cours.'
+                  : 'Ne créez pas une seconde demande pour cette facture.'}</small>
+              </div>
+              <div className={`family-payment-pending-action${selectedPendingIsLegacy ? ' is-legacy' : ''}`}>
+                {selectedPendingIsLegacy ? confirmingLegacyClosure === selectedPending.reference
+                  ? <div className="family-payment-legacy-confirmation" role="alert">
+                    <div><strong>Avant de recommencer, vérifiez le débit.</strong>
+                      <p>La clôture libère la facture, mais n’annule ni ne rembourse un débit déjà effectué. Confirmez seulement après avoir vérifié que l’ancienne demande n’est plus en cours.</p></div>
+                    <div className="family-payment-legacy-confirmation-actions">
+                      <Button size="sm" onClick={() => setConfirmingLegacyClosure('')} disabled={abandonLegacyIntent.isPending}>{__snaT("Retour")}</Button>
+                      <Button variant="primary" size="sm" icon={CheckCircle2}
+                        loading={abandonLegacyIntent.isPending && abandonLegacyIntent.variables === selectedPending.reference}
+                        disabled={abandonLegacyIntent.isPending || verify.isPending || authorize.isPending}
+                        onClick={() => abandonLegacyIntent.mutate(selectedPending.reference)}>Confirmer, débloquer la facture</Button>
+                    </div>
+                  </div>
+                  : <Button variant="primary" size="sm" icon={RefreshCw}
+                    disabled={abandonLegacyIntent.isPending || verify.isPending || authorize.isPending}
+                    onClick={() => setConfirmingLegacyClosure(selectedPending.reference)}>J’ai vérifié, débloquer la facture</Button>
+                  : pendingActionUrl
+                    ? <a className="btn btn-secondary btn-sm" href={pendingActionUrl} target="_blank" rel="noopener noreferrer"><ArrowRight size={15} />Ouvrir Monerails</a>
+                    : <Button variant="primary" size="sm" icon={RefreshCw}
+                        loading={verify.isPending && verify.variables === selectedPending.reference}
+                        disabled={verify.isPending || authorize.isPending}
+                        onClick={() => verifyPendingPayment(selectedPending.reference, pendingCanRecoverCheckout)}>
+                        {pendingCanRecoverCheckout ? 'Reprendre la session' : 'Vérifier le statut'}
+                      </Button>}
+              </div>
+            </div>}
+
+            {selected && !selectedPending && !confirming && <div className="family-payment-action-row">
+              <span><ShieldCheck size={16} />Vous vérifierez le total avant de quitter cette page.</span>
+              <Button variant="primary" icon={ArrowRight}
+                disabled={!validAmount || !quote.data || paymentOptions.isLoading || history.isLoading || history.isError
+                  || paymentOptions.data?.onlineCollection === false}
+                onClick={() => { setMessage(''); setConfirming(true); }}>Vérifier le récapitulatif</Button>
+            </div>}
+            {selected && !selectedPending && confirming && <div className="family-payment-confirmation" role="status">
+              <span className="family-payment-confirmation-icon"><CheckCircle2 size={21} /></span>
+              <div className="family-payment-confirmation-copy">
+                <strong>Vérifiez avant d’ouvrir Monerails</strong>
+                <span>{selected.studentName} · {selected.planName || selected.itemLabel || 'Frais scolaires'} · facture {selected.reference}</span>
+                <span>{operator} · principal {formatNumber(numericAmount)} {selected.currency}
+                  {quote.data ? ` · total ${formatNumber(quote.data.totalMinor / factor)} ${selected.currency}` : ''}</span>
+                <small>Monerails vous demandera votre numéro et votre autorisation. La facture ne sera marquée payée qu’après vérification serveur.</small>
+              </div>
+              <div className="family-payment-confirmation-actions">
+                <Button onClick={() => setConfirming(false)} disabled={checkout.isPending}>{__snaT("Modifier")}</Button>
+                <Button variant="primary" icon={ArrowRight} loading={checkout.isPending}
+                  disabled={checkout.isPending || !validAmount || !quote.data || paymentOptions.isLoading
+                    || history.isLoading || history.isError || paymentOptions.data?.onlineCollection === false}
+                  onClick={() => checkout.mutate()}>Confirmer chez Monerails</Button>
+              </div>
+            </div>}
+          </div>
+
+          <aside className="family-payment-sidebar" aria-label="Récapitulatif du paiement">
+            <div className="family-payment-summary-card">
+              <div className="family-payment-summary-heading">
+                <span className="family-payment-summary-mark"><ReceiptText size={18} /></span>
+                <div><small>RÉCAPITULATIF</small><strong>Votre règlement</strong></div>
+              </div>
+              {selected ? <>
+                <div className="family-payment-invoice-preview">
+                  <span>{selected.planName || selected.itemLabel || 'Frais scolaires'}</span>
+                  <strong>{selected.studentName}</strong>
+                  <small>Facture {selected.reference}</small>
+                </div>
+                <div className="family-payment-summary-lines">
+                  <div><span>Solde restant</span><strong>{formatNumber(selected.balance)} {selected.currency}</strong></div>
+                  <div><span>Frais scolaires</span><strong>{summaryPrincipal !== null ? `${formatNumber(summaryPrincipal)} ${selected.currency}` : '—'}</strong></div>
+                  <div><span>Frais réseau estimés</span><strong>{summaryFees !== null ? `${formatNumber(summaryFees)} ${selected.currency}` : quote.isLoading && validAmount ? 'Calcul…' : '—'}</strong></div>
+                  <div className="is-total"><span>Total chez Monerails</span>
+                    <strong>{summaryTotal !== null ? `${formatNumber(summaryTotal)} ${selected.currency}` : quote.isLoading && validAmount ? 'Calcul…' : '—'}</strong></div>
+                </div>
+                {summaryPrincipal !== null && <p className="family-payment-after-note">
+                  Si ce paiement est confirmé, le solde scolaire estimé sera {formatNumber(Math.max(0, selected.balance - summaryPrincipal))} {selected.currency}.
+                </p>}
+              </> : <div className="family-payment-summary-empty">
+                <span><FileText size={21} /></span><strong>Votre facture apparaîtra ici</strong>
+                <small>Choisissez un enfant et une facture pour voir le détail du règlement.</small>
+              </div>}
+              <div className="family-payment-trust-note">
+                <ShieldCheck size={17} /><span><strong>Aucun solde modifié avant confirmation</strong><small>Le paiement est rapproché côté serveur.</small></span>
+              </div>
+              <MonerailsCoverage schoolCountry={user?.tenant?.countryCode} openByDefault={false} />
+            </div>
+          </aside>
+        </div>
+      </div>}
+
+      <section className="family-payment-history">
+        <div className="family-payment-history-heading">
+          <div><span className="family-payment-history-eyebrow">SUIVI</span><h3>Historique des paiements en ligne</h3>
+            <p>Retrouvez vos demandes Monerails et reprenez une session en attente.</p></div>
+          <Button size="sm" icon={RefreshCw} onClick={() => history.refetch()} disabled={history.isFetching}>Actualiser</Button>
+        </div>
+        {history.isLoading && <div className="family-payment-loading is-compact"><span className="spinner" />Chargement de l’historique…</div>}
+        {history.isError && <div className="family-payment-alert is-warning" role="alert">
+          <Clock3 size={18} /><div><strong>Historique indisponible.</strong><span>Réessayez pour vérifier ou reprendre vos paiements.</span></div>
+          <Button size="sm" onClick={() => history.refetch()}>{__snaT("Réessayer")}</Button>
+        </div>}
+        {!history.isLoading && !history.isError && !history.data?.items.length && <div className="family-payment-history-empty">Aucune demande de paiement pour le moment.</div>}
+        <div className="family-payment-history-list">{history.data?.items.map((item) => <article className="family-payment-history-item" key={item.reference}>
+          <span className={`family-payment-history-status-icon ${item.status === 'paye' ? 'is-paid' : item.legacyAbandoned ? 'is-closed' : item.status === 'echec' ? 'is-failed' : 'is-pending'}`}>
+            {item.status === 'paye' || item.legacyAbandoned ? <CheckCircle2 size={18} /> : item.status === 'echec' ? <FileText size={18} /> : <Clock3 size={18} />}
+          </span>
+          <div className="family-payment-history-main">
+            <div className="family-payment-history-title-row">
+              <div><strong>{item.studentName} · {item.planName || 'Frais scolaires'}</strong>
+                <span>Facture {item.invoiceReference} · réf. {item.reference}</span></div>
+              <Badge tone={item.status === 'paye' || item.legacyAbandoned ? 'success' : item.status === 'echec' ? 'danger' : 'warning'}>
+                {item.status === 'paye' ? 'Confirmé' : item.legacyAbandoned ? 'Clôturée — non payée' : item.status === 'echec' ? 'Échec' : item.collectionStatus === 'requires_otp' ? 'Code requis' : 'En attente'}
+              </Badge>
+            </div>
+            <div className="family-payment-history-meta">
+              <span>{item.operator ?? 'Monerails'} · {formatDateTime(item.createdAt)}</span>
+              <strong>{formatNumber(item.amount)} {item.currency}</strong>
+            </div>
+            {item.status === 'en_attente' && item.nextAction?.message && <p className="family-payment-history-message">{item.nextAction.message}</p>}
+            {item.status === 'en_attente' && item.nextAction?.ussdCode && <p className="family-payment-history-message">Code USSD de secours : <strong>{item.nextAction.ussdCode}</strong></p>}
+            {item.status === 'en_attente' && item.nextAction?.type === 'redirect' && item.nextAction.url &&
+              <a className="family-payment-inline-link" href={item.nextAction.url} target="_blank" rel="noopener noreferrer">Ouvrir l’étape sécurisée Monerails <ArrowRight size={14} /></a>}
+            {item.status === 'en_attente' && (item.collectionStatus === 'requires_otp' || item.nextAction?.type === 'otp') && <div className="family-payment-otp">
+              <Field label="Code Monerails (4 à 8 chiffres)">
+                <Input value={otpValues[item.reference] ?? ''} inputMode="numeric" autoComplete="one-time-code" maxLength={8}
+                  onChange={(event) => setOtpValues((current) => ({ ...current, [item.reference]: event.target.value.replace(/\D/g, '').slice(0, 8) }))} />
+              </Field>
+              <Button variant="primary" size="sm" icon={CheckCircle2} loading={authorize.isPending && authorize.variables?.reference === item.reference}
+                disabled={authorize.isPending || !/^\d{4,8}$/.test(otpValues[item.reference] ?? '')}
+                onClick={() => authorize.mutate({ reference: item.reference, otp: otpValues[item.reference] ?? '' })}>Valider le code</Button>
+            </div>}
+            {item.legacyAbandoned && <p className="family-payment-history-message">Demande clôturée après vérification du parent : aucun paiement n’a été enregistré. Le paiement de la facture peut être recommencé.</p>}
+            {!item.legacyAbandoned && item.status === 'echec' && (item.providerMessage || item.nextAction?.message) &&
+              <p className="family-payment-history-message is-error">{item.providerMessage || item.nextAction?.message}</p>}
+          </div>
+          <div className="family-payment-history-actions">
+            {item.status === 'en_attente' && item.checkoutUrl && <a className="btn btn-secondary btn-sm"
+              href={item.checkoutUrl} target="_blank" rel="noopener noreferrer"><ArrowRight size={14} />Reprendre</a>}
+            {item.status === 'en_attente' && <Button size="sm" icon={RefreshCw} loading={verify.isPending && verify.variables === item.reference}
+              disabled={verify.isPending || authorize.isPending} onClick={() => verify.mutate(item.reference)}>Vérifier</Button>}
+          </div>
+        </article>)}</div>
+      </section>
+    </div>
   </Card>;
 }

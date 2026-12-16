@@ -2301,7 +2301,7 @@ function SmsTab({ canManage }: { canManage: boolean }) {
   const save = useMutation({
     mutationFn: () => put<{ ok: boolean; deviceToken?: string }>('/platform/integration/sms', {
       provider: form.provider,
-      url: form.provider === 'webhook' ? form.url || null : (form.url || null),
+      url: form.provider === 'brevo' ? null : form.url || null,
       username: form.username || null,
       apiKey: form.apiKey || undefined,
       sender: form.sender || 'SchoolNet',
@@ -2407,9 +2407,10 @@ function SmsTab({ canManage }: { canManage: boolean }) {
           </div>
           <div className="card-body stack gap-14">
             <div className="grid grid-2">
-              <Field label="Fournisseur" hint="Twilio et Africa's Talking sont pris en charge nativement.">
+              <Field label="Fournisseur" hint="Brevo, Twilio et Africa's Talking sont pris en charge nativement.">
                 <Select value={form.provider} onChange={(event) => setForm({ ...form, provider: event.target.value })}>
                   <option value="device">Téléphone de l’école — gratuit, sans service externe</option>
+                  <option value="brevo">Brevo — SMS transactionnel</option>
                   <option value="webhook">Passerelle HTTP (JSON)</option>
                   <option value="twilio">Twilio</option>
                   <option value="africastalking">Africa's Talking</option>
@@ -2418,7 +2419,7 @@ function SmsTab({ canManage }: { canManage: boolean }) {
               <Field label="Expéditeur affiché" hint="11 caractères alphanumériques au maximum.">
                 <Input value={form.sender} maxLength={11} onChange={(event) => setForm({ ...form, sender: event.target.value })} />
               </Field>
-              <Field
+              {form.provider !== 'brevo' && <Field
                 label={form.provider === 'webhook' ? 'URL de la passerelle' : 'URL (facultatif)'}
                 hint={form.provider === 'webhook' ? 'POST JSON { to, from, message } avec la clé en Bearer.' : 'Laissez vide pour utiliser l’adresse officielle du fournisseur.'}
               >
@@ -2427,23 +2428,24 @@ function SmsTab({ canManage }: { canManage: boolean }) {
                   placeholder={form.provider === 'twilio' ? 'https://api.twilio.com/2010-04-01/Accounts/…' : 'https://…'}
                   onChange={(event) => setForm({ ...form, url: event.target.value })}
                 />
-              </Field>
+              </Field>}
               <Field
-                label={form.provider === 'webhook' ? 'Clé API' : (form.provider === 'twilio' ? 'Account SID' : 'Nom d’utilisateur')}
-                hint={data?.hint ? `Clé enregistrée : ${data.hint}` : 'Stockée chiffrée côté serveur, jamais réaffichée.'}
+                label={form.provider === 'brevo' ? 'Clé API Brevo' : form.provider === 'webhook' ? 'Clé API' : form.provider === 'twilio' ? 'Account SID' : 'Nom d’utilisateur'}
+                hint={data?.provider === form.provider && data?.hint
+                  ? `Clé enregistrée : ${data.hint}` : 'La clé est conservée côté serveur et jamais réaffichée.'}
               >
                 <Input
-                  value={form.provider === 'webhook' ? form.apiKey : form.username}
-                  type={form.provider === 'webhook' ? 'password' : 'text'}
-                  placeholder={form.provider === 'webhook' ? '••••' : 'identifiant'}
+                  value={form.provider === 'webhook' || form.provider === 'brevo' ? form.apiKey : form.username}
+                  type={form.provider === 'webhook' || form.provider === 'brevo' ? 'password' : 'text'}
+                  placeholder={form.provider === 'webhook' || form.provider === 'brevo' ? '••••' : 'identifiant'}
                   onChange={(event) => setForm(
-                    form.provider === 'webhook'
+                    form.provider === 'webhook' || form.provider === 'brevo'
                       ? { ...form, apiKey: event.target.value }
                       : { ...form, username: event.target.value },
                   )}
                 />
               </Field>
-              {form.provider !== 'webhook' && (
+              {(form.provider === 'twilio' || form.provider === 'africastalking') && (
                 <Field label={form.provider === 'twilio' ? 'Auth Token' : 'Clé API'}>
                   <Input
                     value={form.apiKey}
@@ -2507,6 +2509,16 @@ function SmsTab({ canManage }: { canManage: boolean }) {
                 </div>
               </div>
             ) : null}
+
+            {form.provider === 'brevo' && (
+              <div className="callout info">
+                <Info size={17} />
+                <div className="grow small">
+                  <strong>Brevo envoie des SMS transactionnels (sortants)</strong>
+                  <p>Créez une clé API v3 dans Brevo, ajoutez des crédits SMS et utilisez un expéditeur autorisé. Cette passerelle envoie les alertes aux familles; elle ne reçoit pas leurs réponses par SMS.</p>
+                </div>
+              </div>
+            )}
 
             {form.provider === 'device' ? (
               <>

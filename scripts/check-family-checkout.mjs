@@ -803,6 +803,77 @@ try {
   assert.equal(legacyHistoryWithSafeLink.items.find((item) => item.reference === legacyCheckout.intent.reference).checkoutUrl,
     legacyCheckout.intent.checkoutUrl, 'le lien de reprise vérifié reste visible dans l’historique parent');
 
+  const liveMonerailsCannotBeAbandoned = await request(
+    `/api/finance/family/payment-intents/${legacyCheckout.intent.reference}/abandon`,
+    { method: 'POST', cookie: parent, body: { confirmNoDebit: true } });
+  assert.equal(liveMonerailsCannotBeAbandoned.status, 409,
+    'une session Monerails récupérable doit être vérifiée, jamais clôturée manuellement');
+  const legacyInvoiceBeforeClosure = await api(admin, 'GET', `/api/finance/invoices/${legacyCheckoutInvoice.id}`);
+  const retiredPayload = { paymentFlow: 'retired-momo', principalMinor: 1000, operator: 'MTN',
+    collectionStatus: 'requires_otp', checkoutUrl: 'https://old-provider.example/pay',
+    nextAction: { type: 'redirect', url: 'https://old-provider.example/pay', message: 'ancienne page' } };
+  const retiredIntentDb = new DatabaseSync(join(dir, 'test.db'));
+  retiredIntentDb.prepare(`UPDATE payment_intents SET provider = ?, external_ref = NULL, payload = ?,
+    status = 'en_attente', confirmed_at = NULL WHERE reference = ?`)
+    .run('momo', JSON.stringify(retiredPayload), legacyCheckout.intent.reference);
+  retiredIntentDb.close();
+  const retiredConfirm = await request(
+    `/api/finance/family/payment-intents/${legacyCheckout.intent.reference}/confirm`,
+    { method: 'POST', cookie: parent, body: {} });
+  assert.equal(retiredConfirm.status, 409, 'une intention avec ancien prestataire n’est pas vérifiée auprès du mauvais service');
+  const retiredHistory = await api(parent, 'GET', '/api/finance/family/payment-intents');
+  const retiredHistoryItem = retiredHistory.items.find((item) => item.reference === legacyCheckout.intent.reference);
+  assert.equal(retiredHistoryItem.provider, 'momo');
+  assert.equal(retiredHistoryItem.legacyAbandoned, false);
+  assert.equal(retiredHistoryItem.checkoutUrl, null, 'aucune URL d’un prestataire retiré n’est exposée');
+  assert.equal(retiredHistoryItem.nextAction, null, 'aucune ancienne action de paiement n’est proposée');
+  assert.equal(retiredHistoryItem.collectionStatus, null, 'aucun OTP Monerails n’est demandé pour un ancien prestataire');
+  const falseNoDebit = await request(
+    `/api/finance/family/payment-intents/${legacyCheckout.intent.reference}/abandon`,
+    { method: 'POST', cookie: parent, body: { confirmNoDebit: false } });
+  assert.equal(falseNoDebit.status, 400, 'la clôture exige une confirmation explicite d’absence de débit');
+  const nonParentClosure = await request(
+    `/api/finance/family/payment-intents/${legacyCheckout.intent.reference}/abandon`,
+    { method: 'POST', cookie: admin, body: { confirmNoDebit: true } });
+  assert.equal(nonParentClosure.status, 403, 'seul le parent associé à la facture peut clôturer sa demande');
+
+  const closedLegacyIntent = await api(parent, 'POST',
+    `/api/finance/family/payment-intents/${legacyCheckout.intent.reference}/abandon`, { confirmNoDebit: true });
+  assert.equal(closedLegacyIntent.state, 'echec');
+  assert.equal(closedLegacyIntent.legacyAbandoned, true);
+  assert.match(closedLegacyIntent.message, /aucun paiement n’a été enregistré/i);
+  const closedLegacyDb = new DatabaseSync(join(dir, 'test.db'));
+  const closedLegacyRow = closedLegacyDb.prepare('SELECT id, provider, status, payload FROM payment_intents WHERE reference = ?')
+    .get(legacyCheckout.intent.reference);
+  assert.equal(closedLegacyRow.provider, 'momo');
+  assert.equal(closedLegacyRow.status, 'echec');
+  assert.equal(JSON.parse(closedLegacyRow.payload).legacyAbandonment.confirmedNoDebit, true);
+  const legacyClosureAudit = closedLegacyDb.prepare(`SELECT COUNT(*) AS count FROM audit_log
+    WHERE action = 'paiement.ancienne_demande_cloturee' AND entity_id = ?`).get(closedLegacyRow.id);
+  assert.equal(legacyClosureAudit.count, 1, 'la clôture parent est auditée');
+  closedLegacyDb.close();
+  const legacyInvoiceAfterClosure = await api(admin, 'GET', `/api/finance/invoices/${legacyCheckoutInvoice.id}`);
+  assert.equal(legacyInvoiceAfterClosure.invoice.paidMinor, legacyInvoiceBeforeClosure.invoice.paidMinor,
+    'clôturer une ancienne demande ne marque jamais la facture payée');
+  const closureReplay = await api(parent, 'POST',
+    `/api/finance/family/payment-intents/${legacyCheckout.intent.reference}/abandon`, { confirmNoDebit: true });
+  assert.equal(closureReplay.legacyAbandoned, true, 'la clôture répétée est idempotente');
+
+  const resumedAfterLegacyClosure = await request(`/api/finance/invoices/${legacyCheckoutInvoice.id}/checkout-session`, {
+    method: 'POST', cookie: parent, body: { amountMinor: 1000, operator: 'MTN' },
+  });
+  assert.equal(resumedAfterLegacyClosure.status, 201, resumedAfterLegacyClosure.text);
+  assert.equal(resumedAfterLegacyClosure.json.intent.status, 'en_attente', 'la facture peut reprendre un paiement Monerails');
+  const createdSessionCountAfterLegacyResume = createdCheckoutSessions;
+  const duplicateAfterLegacyClosure = await request(`/api/finance/invoices/${legacyCheckoutInvoice.id}/checkout-session`, {
+    method: 'POST', cookie: parent, body: { amountMinor: 1000, operator: 'MTN' },
+  });
+  assert.equal(duplicateAfterLegacyClosure.status, 409, 'la nouvelle demande en attente empêche un double Checkout');
+  assert.equal(createdCheckoutSessions, createdSessionCountAfterLegacyResume);
+  const invoiceAfterNewSession = await api(admin, 'GET', `/api/finance/invoices/${legacyCheckoutInvoice.id}`);
+  assert.equal(invoiceAfterNewSession.invoice.paidMinor, legacyInvoiceBeforeClosure.invoice.paidMinor,
+    'créer la nouvelle session ne marque pas la facture payée sans confirmation serveur');
+
   // Parcours familial via Checkout hébergé : aucune URL n’est fabriquée, et une
   // réponse de création perdue est récupérée avec la même clé idempotente.
   const hostedFamilyInvoice = await create(children.items[0].id);

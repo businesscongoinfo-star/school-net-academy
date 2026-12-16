@@ -1732,10 +1732,14 @@ async function main() {
         res.end('{"ok":true}');
       });
     });
-    await new Promise((resolve) => gateway.listen(4321, '127.0.0.1', resolve));
+    await new Promise((resolve, reject) => {
+      gateway.once('error', reject);
+      gateway.listen(0, '127.0.0.1', resolve);
+    });
+    const gatewayUrl = `http://127.0.0.1:${gateway.address().port}/sms`;
     try {
       await superClient.ok('PUT', '/api/platform/integration/sms', {
-        provider: 'webhook', url: 'http://127.0.0.1:4321/sms', apiKey: 'cle-audit-0001', sender: 'SchoolNet',
+        provider: 'webhook', url: gatewayUrl, apiKey: 'cle-audit-0001', sender: 'SchoolNet',
       });
       const sent = await superClient.ok('POST', '/api/platform/integration/sms/test', { to: '061234567' });
       expect(sent.status === 'envoye', `test SMS → ${sent.status} (${sent.error ?? 'sans détail'})`);
@@ -1748,34 +1752,75 @@ async function main() {
       return `${received.length} SMS reçus par la passerelle · ${state.stats.envoyes} envoyés`;
     } finally {
       await new Promise((resolve) => gateway.close(resolve));
+      await superClient.request('PUT', '/api/platform/integration/sms', { provider: 'none', url: null, apiKey: null }).catch(() => null);
+    }
+  });
+
+  await check('Notifications & SMS', 'Brevo : SMS transactionnel via l’API avec clé masquée', async () => {
+    if (!process.env.BREVO_SMS_API_URL) return 'test d’envoi réel ignoré; le contrôle isolé utilise un faux endpoint local';
+    try {
+      const invalidSender = await superClient.request('PUT', '/api/platform/integration/sms', {
+        provider: 'brevo', apiKey: 'brevo-audit-test-key', sender: 'School Net',
+      });
+      expect(invalidSender.status === 400, `expéditeur Brevo invalide accepté (${invalidSender.status})`);
+      const saved = await superClient.ok('PUT', '/api/platform/integration/sms', {
+        provider: 'brevo', apiKey: 'brevo-audit-test-key', sender: 'SchoolNet',
+      });
+      expect(saved.sms?.configured === true, 'Brevo SMS annoncé non configuré');
+      expect(saved.sms?.provider === 'brevo', 'fournisseur Brevo non enregistré');
+      expect(saved.sms?.hint === '••••-key', 'la clé complète n’est pas correctement masquée');
+      const sent = await superClient.ok('POST', '/api/platform/integration/sms/test', { to: '061234567' });
+      expect(sent.status === 'envoye' && sent.provider === 'brevo', `envoi → ${sent.status} (${sent.error ?? 'sans détail'})`);
+      const journal = await superClient.ok('GET', '/api/platform/sms');
+      const message = (journal.items ?? []).find((item) => item.provider === 'brevo' && item.status === 'envoye');
+      expect(message, 'SMS Brevo absent du journal');
+      expect(message.to === '+242061234567', `numéro inattendu (${message.to})`);
+      return 'API v3 simulée · clé gardée côté serveur · numéro CG normalisé';
+    } finally {
+      await superClient.request('PUT', '/api/platform/integration/sms', { provider: 'none', url: null, apiKey: null }).catch(() => null);
     }
   });
 
   await check('Notifications & SMS', 'Passerelle SMS : panne puis relance du message', async () => {
-    await superClient.ok('PUT', '/api/platform/integration/sms', { url: 'http://127.0.0.1:4399/sms' });
-    const failed = await superClient.request('POST', '/api/platform/integration/sms/test', { to: '069999999' });
-    expect(failed.status === 502, `échec attendu, reçu ${failed.status}`);
-    const journal = await superClient.ok('GET', '/api/platform/sms');
-    const broken = (journal.items ?? []).find((item) => item.status === 'echec');
-    expect(broken, 'échec non journalisé');
-    expect(String(broken.error ?? '').length > 0, 'cause de l’échec absente');
-
     const http = await import('node:http');
-    const gateway = http.createServer((req, res) => {
-      req.resume();
-      req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); });
+    const unavailable = http.createServer();
+    await new Promise((resolve, reject) => {
+      unavailable.once('error', reject);
+      unavailable.listen(0, '127.0.0.1', resolve);
     });
-    await new Promise((resolve) => gateway.listen(4321, '127.0.0.1', resolve));
+    const unavailablePort = unavailable.address().port;
+    await new Promise((resolve) => unavailable.close(resolve));
+    let gateway = null;
     try {
-      await superClient.ok('PUT', '/api/platform/integration/sms', { url: 'http://127.0.0.1:4321/sms' });
+      await superClient.ok('PUT', '/api/platform/integration/sms', {
+        provider: 'webhook', url: `http://127.0.0.1:${unavailablePort}/sms`, apiKey: 'cle-audit-0002',
+      });
+      const failed = await superClient.request('POST', '/api/platform/integration/sms/test', { to: '069999999' });
+      expect(failed.status === 502, `échec attendu, reçu ${failed.status}`);
+      const journal = await superClient.ok('GET', '/api/platform/sms');
+      const broken = (journal.items ?? []).find((item) => item.status === 'echec');
+      expect(broken, 'échec non journalisé');
+      expect(String(broken.error ?? '').length > 0, 'cause de l’échec absente');
+
+      gateway = http.createServer((req, res) => {
+        req.resume();
+        req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); });
+      });
+      await new Promise((resolve, reject) => {
+        gateway.once('error', reject);
+        gateway.listen(0, '127.0.0.1', resolve);
+      });
+      await superClient.ok('PUT', '/api/platform/integration/sms', {
+        provider: 'webhook', url: `http://127.0.0.1:${gateway.address().port}/sms`, apiKey: 'cle-audit-0002',
+      });
       const retried = await superClient.ok('POST', `/api/platform/sms/${broken.id}/retry`, {});
       expect(retried.status === 'envoye', `relance → ${retried.status}`);
       const bulk = await superClient.ok('POST', '/api/platform/sms/retry-failed', {});
       expect(typeof bulk.tentatives === 'number', 'compteur de relance absent');
       return `échec « ${String(broken.error).slice(0, 40)} » puis relance réussie`;
     } finally {
-      await new Promise((resolve) => gateway.close(resolve));
-      await superClient.ok('PUT', '/api/platform/integration/sms', { provider: 'none', url: null, apiKey: null });
+      if (gateway?.listening) await new Promise((resolve) => gateway.close(resolve));
+      await superClient.request('PUT', '/api/platform/integration/sms', { provider: 'none', url: null, apiKey: null }).catch(() => null);
     }
   });
 
@@ -3338,7 +3383,9 @@ async function main() {
     const allInvoices = await admin.ok('GET', '/api/finance/invoices');
     const other = allInvoices.items.find((invoice) => !ids.has(invoice.studentId));
     if (other) {
-      const denied = await family.post(`/api/finance/invoices/${other.id}/checkout`, { msisdn: '+242060000000', amountMinor: 1000 });
+      const denied = await family.post(`/api/finance/invoices/${other.id}/checkout`, {
+        msisdn: '+242060000000', operator: 'MTN', amountMinor: 1000,
+      });
       expect(denied.status === 404, `facture d’une autre famille accessible (${denied.status})`);
     }
     const denied = await admin.post('/api/finance/invoices/inconnue/checkout', { msisdn: '+242060000000', amountMinor: 1000 });
@@ -4022,84 +4069,24 @@ async function main() {
     return '365 jours, table platform_metrics uniquement';
   });
 
-  await check('Super administration', 'Paiements Monerails : session ouverte et webhook signé encaissé', async () => {
-    /*
-     * Chaîne complète : facture → session de paiement (page hébergée) → webhook
-     * signé → facture soldée. Un faux serveur Monerails local remplace l'API le
-     * temps du contrôle : rien ne sort du réseau de test.
-     */
-    const http = await import('node:http');
-    const fake = http.createServer((request, response) => {
-      let body = '';
-      request.on('data', (chunk) => { body += chunk; });
-      request.on('end', () => {
-        if (request.url === '/v1/checkout/sessions') {
-          const payload = JSON.parse(body || '{}');
-          response.writeHead(201, { 'Content-Type': 'application/json' });
-          response.end(JSON.stringify({
-            id: 'cs_audit', object: 'checkout.session', status: 'open',
-            url: `http://127.0.0.1:${fake.address().port}/payer/cs_audit`,
-            amount: payload.amount, currency: payload.currency,
-            client_reference: payload.client_reference,
-          }));
-          return;
-        }
-        response.writeHead(200, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify({ data: [{ currency: 'XAF', amount: 125000 }] }));
-      });
-    });
-    await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
-    const port = fake.address().port;
+  await check('Facturation familiale', 'Données parent cloisonnées et devis Mobile Money vérifié', async () => {
+    const children = await parent.ok('GET', '/api/students');
+    const childIds = new Set(children.items.map((child) => child.id));
+    const invoices = await parent.ok('GET', '/api/finance/invoices');
+    expect(invoices.items.every((invoice) => childIds.has(invoice.studentId)), 'facture hors famille exposée');
+    const options = await parent.ok('GET', '/api/finance/payment-operators');
+    expect(Array.isArray(options.operators), 'liste des réseaux de paiement absente');
+    const invoice = invoices.items.find((item) => Number(item.balanceMinor ?? item.balance_minor ?? 0) > 0);
+    if (!invoice) return `${invoices.items.length} facture(s) cloisonnée(s) · aucune facture familiale impayée; le Checkout est validé par son test isolé`;
+    if (!options.operators.length) return `${invoices.items.length} facture(s) cloisonnée(s) · aucun tarif public vérifié, paiement bloqué comme prévu`;
 
-    await superClient.ok('PUT', '/api/platform/integration/payments', {
-      apiKey: 'mr_test_audit', webhookSecret: 'whsec_audit', baseUrl: `http://127.0.0.1:${port}/v1`,
-    });
-
-    await admin.ok('PUT', '/api/finance/settings', { onlineCollection: true });
-    const invoices = await admin.ok('GET', '/api/finance/invoices');
-    const invoice = (invoices.items ?? []).find((row) => Number(row.balanceMinor ?? row.balance_minor ?? 0) > 0);
-    expect(invoice, 'aucune facture avec un solde à payer');
-    const paymentOptions = await admin.ok('GET', '/api/finance/payment-operators');
-    expect(paymentOptions.operators.length > 0, 'aucun tarif Monerails vérifié pour l’établissement de l’audit');
-
-    const created = await admin.ok('POST', '/api/finance/momo/intents', {
-      invoiceId: invoice.id, provider: 'monerails', msisdn: '065065891', operator: paymentOptions.operators[0].code,
-    }, 201);
-    const intent = created.intent ?? {};
-    expect(/^http:\/\/127\.0\.0\.1:/.test(intent.checkoutUrl ?? ''), 'page de paiement absente de la réponse');
-    expect(intent.status === 'en_attente', `statut ${intent.status}`);
-
-    // Webhook rejoué depuis l'extérieur : signature obligatoire.
-    const event = JSON.stringify({
-      id: 'evt_audit', object: 'event', type: 'checkout.session.completed', livemode: false,
-      created_at: new Date().toISOString(),
-      data: { object: { id: 'cs_audit', object: 'checkout.session', status: 'complete',
-        amount: Number(intent.amountMinor), client_reference: intent.reference } },
-    });
-    const forged = await fetch(`${BASE}/api/webhooks/monerails`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'Monerail-Signature': 't=1,v1=deadbeef' }, body: event,
-    });
-    expect(forged.status === 401, `webhook non signé accepté (${forged.status})`);
-
-    const { createHmac } = await import('node:crypto');
-    const timestamp = Math.floor(Date.now() / 1000);
-    const signature = createHmac('sha256', 'whsec_audit').update(`${timestamp}.${event}`).digest('hex');
-    const accepted = await fetch(`${BASE}/api/webhooks/monerails`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Monerail-Signature': `t=${timestamp},v1=${signature}` },
-      body: event,
-    });
-    expect(accepted.status === 200, `webhook signé refusé (${accepted.status})`);
-
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const after = await admin.ok('GET', `/api/finance/invoices/${invoice.id}`);
-    const updated = after.invoice ?? after.item ?? after;
-    const paid = Number(updated.paidMinor ?? updated.paid_minor ?? 0);
-    expect(paid > Number(invoice.paidMinor ?? invoice.paid_minor ?? 0), 'facture non soldée après le webhook');
-
-    await superClient.ok('PUT', '/api/platform/integration/payments', { apiKey: '', webhookSecret: '', baseUrl: '' });
-    await new Promise((resolve) => fake.close(resolve));
-    return `session ${intent.reference} · signature exigée · facture soldée`;
+    const amountMinor = Math.min(1000, Number(invoice.balanceMinor ?? invoice.balance_minor));
+    const query = new URLSearchParams({ invoiceId: invoice.id, amountMinor: String(amountMinor), operator: options.operators[0].code });
+    const { quote } = await parent.ok('GET', `/api/finance/family/payment-quote?${query}`);
+    expect(quote.principalMinor === amountMinor, 'principal du devis incohérent');
+    expect(quote.totalMinor >= quote.principalMinor, 'total inférieur au principal');
+    expect(quote.currency === invoice.currency, 'devise du devis différente de la facture');
+    return `${invoice.reference} · total ${quote.totalMinor} ${quote.currency} · aucun paiement déclenché`;
   });
 
   await check('Super administration', 'Auto-test Monerails : lien de paiement créé et webhook reçu', async () => {
@@ -4119,40 +4106,45 @@ async function main() {
         }));
       });
     });
-    await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
+    await new Promise((resolve, reject) => {
+      fake.once('error', reject);
+      fake.listen(0, '127.0.0.1', resolve);
+    });
     const port = fake.address().port;
+    try {
+      await superClient.ok('PUT', '/api/platform/integration/payments', {
+        apiKey: 'mr_test_audit', webhookSecret: 'whsec_audit', baseUrl: `http://127.0.0.1:${port}/v1`,
+      });
+      const created = await superClient.ok('POST', '/api/platform/integration/payments/self-test', {}, 201);
+      expect(created.ok === true && created.url, 'lien de paiement non créé');
+      expect(String(created.reference).startsWith('SELFTEST-'), `référence inattendue ${created.reference}`);
 
-    await superClient.ok('PUT', '/api/platform/integration/payments', {
-      apiKey: 'mr_test_audit', webhookSecret: 'whsec_audit', baseUrl: `http://127.0.0.1:${port}/v1`,
-    });
-    const created = await superClient.ok('POST', '/api/platform/integration/payments/self-test', {}, 201);
-    expect(created.ok === true && created.url, 'lien de paiement non créé');
-    expect(String(created.reference).startsWith('SELFTEST-'), `référence inattendue ${created.reference}`);
+      const { createHmac } = await import('node:crypto');
+      const event = JSON.stringify({
+        id: 'evt_selftest', object: 'event', type: 'checkout.session.completed', livemode: false,
+        data: { object: { id: 'cs_selftest', status: 'complete', amount: 100, currency: 'XAF',
+          client_reference: created.reference } },
+      });
+      const timestamp = Math.floor(Date.now() / 1000);
+      const signature = createHmac('sha256', 'whsec_audit').update(`${timestamp}.${event}`).digest('hex');
+      const hook = await fetch(`${BASE}/api/webhooks/monerails`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Monerail-Signature': `t=${timestamp},v1=${signature}` },
+        body: event,
+      });
+      expect(hook.status === 200, `webhook refusé (${hook.status})`);
+      const hookBody = await hook.json();
+      expect(hookBody.selftest === true && hookBody.paid === true, 'webhook de test non reconnu');
 
-    const { createHmac } = await import('node:crypto');
-    const event = JSON.stringify({
-      id: 'evt_selftest', object: 'event', type: 'checkout.session.completed', livemode: false,
-      data: { object: { id: 'cs_selftest', status: 'complete', amount: 100, currency: 'XAF',
-        client_reference: created.reference } },
-    });
-    const timestamp = Math.floor(Date.now() / 1000);
-    const signature = createHmac('sha256', 'whsec_audit').update(`${timestamp}.${event}`).digest('hex');
-    const hook = await fetch(`${BASE}/api/webhooks/monerails`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Monerail-Signature': `t=${timestamp},v1=${signature}` },
-      body: event,
-    });
-    expect(hook.status === 200, `webhook refusé (${hook.status})`);
-    const hookBody = await hook.json();
-    expect(hookBody.selftest === true && hookBody.paid === true, 'webhook de test non reconnu');
+      const state = await superClient.ok('GET', '/api/platform/integration/payments');
+      expect(state.lastSelfTestEvent?.reference === created.reference, 'état du test non enregistré');
+      expect(state.lastSelfTest?.url, 'lien de paiement non mémorisé');
 
-    const state = await superClient.ok('GET', '/api/platform/integration/payments');
-    expect(state.lastSelfTestEvent?.reference === created.reference, 'état du test non enregistré');
-    expect(state.lastSelfTest?.url, 'lien de paiement non mémorisé');
-
-    await superClient.ok('PUT', '/api/platform/integration/payments', { apiKey: '', webhookSecret: '', baseUrl: '' });
-    await new Promise((resolve) => fake.close(resolve));
-    return `${created.reference} · webhook signé reçu · état visible dans la console`;
+      return `${created.reference} · webhook signé reçu · état visible dans la console`;
+    } finally {
+      await superClient.request('PUT', '/api/platform/integration/payments', { apiKey: '', webhookSecret: '', baseUrl: '' }).catch(() => null);
+      if (fake.listening) await new Promise((resolve) => fake.close(resolve));
+    }
   });
 
   await check('Familles prévenues par e-mail', 'Chaque mouvement (note) part par e-mail ET par SMS', async () => {

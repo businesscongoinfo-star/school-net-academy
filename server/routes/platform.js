@@ -1667,7 +1667,7 @@ router.post('/integration/ai/test', requirePlatform('owner', 'manager'), asyncHa
 
 router.put('/integration/sms', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
-    provider: z.enum(['webhook', 'twilio', 'africastalking', 'device', 'none']).optional(),
+    provider: z.enum(['webhook', 'brevo', 'twilio', 'africastalking', 'device', 'none']).optional(),
     url: z.string().max(300).nullable().optional(),
     apiKey: z.string().max(300).nullable().optional(),
     username: z.string().max(120).nullable().optional(),
@@ -1684,8 +1684,17 @@ router.put('/integration/sms', requirePlatform('owner', 'manager'), asyncHandler
     next.url = url;
   }
   if (data.apiKey !== undefined && !String(data.apiKey ?? '').startsWith('•••')) next.apiKey = String(data.apiKey ?? '').trim();
+  if (data.provider === 'brevo' && data.provider !== current.provider && data.apiKey === undefined) next.apiKey = '';
   if (data.username !== undefined) next.username = String(data.username ?? '').trim();
   if (data.sender !== undefined) next.sender = String(data.sender ?? '').trim() || 'SchoolNet';
+  if (next.provider === 'brevo') {
+    const sender = String(next.sender || 'SchoolNet').trim();
+    if (!/^[A-Za-z0-9]{3,11}$/.test(sender)) {
+      throw badRequest('Pour Brevo, l’expéditeur doit contenir 3 à 11 lettres ou chiffres, sans espace.');
+    }
+    next.sender = sender;
+    next.url = '';
+  }
   if (data.deviceName !== undefined) next.deviceName = String(data.deviceName ?? '').trim() || undefined;
   if (data.deviceToken !== undefined && !String(data.deviceToken ?? '').startsWith('•••')) {
     next.deviceToken = String(data.deviceToken ?? '').trim();
@@ -1841,7 +1850,7 @@ router.post('/integration/sms/test', requirePlatform('owner', 'manager'), asyncH
   if (!smsReady()) {
     return res.status(400).json({
       ok: false, configured: false,
-      error: "Aucune passerelle SMS configurée : renseignez un fournisseur, une URL et une clé API.",
+      error: "Aucune passerelle SMS configurée : renseignez le fournisseur et les identifiants requis (l’URL dépend du fournisseur).",
     });
   }
   const startedAt = Date.now();
