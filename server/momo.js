@@ -305,6 +305,18 @@ function monerailsObject(payload) {
   return payload?.data?.object ?? payload?.data ?? payload;
 }
 
+/** Lien d’une session Checkout retourné par Monerails, jamais construit par l’application. */
+export function publicMonerailsCheckoutUrl(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    const hostname = url.hostname.toLowerCase();
+    const monerailsHost = hostname === 'monerails.com' || hostname.endsWith('.monerails.com');
+    return url.protocol === 'https:' && monerailsHost && !url.username && !url.password
+      && (!url.port || url.port === '443') ? url.href : null;
+  } catch { return null; }
+}
+
 async function monerailsCollectionRequest(path, { method = 'GET', body = undefined, idempotencyKey = null } = {}) {
   const settings = monerailsConfig();
   if (!settings.apiKey) return { ok: false, status: 400, code: 'api_key_missing', error: 'La clé API Monerails est absente.' };
@@ -423,7 +435,8 @@ export async function authorizeMonerailsCollection(collectionId, otp) {
   return result.ok ? { ...result, collection: result.object } : result;
 }
 
-export async function requestPayment({ provider, amountMinor, currency, reference, description = '', country = null, operator = null }) {
+export async function requestPayment({ provider, amountMinor, currency, reference, description = '', country = null,
+  operator = null, successUrl = null, cancelUrl = null }) {
   const config = providerPublic(provider);
   if (!config) throw Object.assign(new Error('Prestataire de paiement inconnu.'), { status: 400 });
 
@@ -432,32 +445,40 @@ export async function requestPayment({ provider, amountMinor, currency, referenc
       status: 'en_attente',
       mode: 'simulation',
       externalRef: `SIM-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+      checkoutUrl: null,
+      session: null,
       message: 'Mode simulation : renseignez la clé API Monerails dans Console → Intégrations → Paiements en ligne.',
     };
   }
 
   const settings = monerailsConfig();
   const appUrl = (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '');
+  const descriptionText = String(description ?? '').slice(0, 200);
+  const amount = Math.round(Number(amountMinor));
+  const currencyCode = String(currency ?? '').toUpperCase();
+  const clientReference = String(reference ?? '').trim();
+  const hostedSuccessUrl = successUrl || `${appUrl}/app/paiements?paiement=reussi&ref=${encodeURIComponent(clientReference)}`;
+  const hostedCancelUrl = cancelUrl || `${appUrl}/app/paiements?paiement=annule&ref=${encodeURIComponent(clientReference)}`;
   try {
     const response = await fetch(`${settings.baseUrl}/checkout/sessions`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${settings.apiKey}`,
         'Content-Type': 'application/json',
-        // Idempotence : un double clic ne crée pas deux paiements.
-        'Idempotency-Key': reference,
+        // Le même identifiant réutilisé après une réponse perdue restitue la session existante.
+        'Idempotency-Key': clientReference,
       },
       body: JSON.stringify({
-        amount: Math.round(Number(amountMinor)),
-        currency,
+        amount,
+        currency: currencyCode,
         title: 'Frais scolaires',
-        description: description.slice(0, 200),
+        description: descriptionText,
         countries: [country || settings.country],
         ...(operator ? { operators: [String(operator).toUpperCase()] } : {}),
-        success_url: `${appUrl}/app/paiements?paiement=reussi&ref=${encodeURIComponent(reference)}`,
-        cancel_url: `${appUrl}/app/paiements?paiement=annule&ref=${encodeURIComponent(reference)}`,
-        client_reference: reference,
-        metadata: { reference, description: description.slice(0, 200) },
+        success_url: hostedSuccessUrl,
+        cancel_url: hostedCancelUrl,
+        client_reference: clientReference,
+        metadata: { reference: clientReference, description: descriptionText },
       }),
       signal: AbortSignal.timeout(20_000),
     });
@@ -467,24 +488,42 @@ export async function requestPayment({ provider, amountMinor, currency, referenc
       const text = payload?.error?.message ?? JSON.stringify(payload).slice(0, 160);
       return {
         status: 'echec',
-        mode: 'reel', uncertain: response.status >= 500,
-        externalRef: null,
+        mode: 'reel', uncertain: response.status >= 500 || response.status === 408 || response.status === 429,
+        externalRef: null, checkoutUrl: null, session: null,
         message: `Monerails : ${code} — ${text}`.slice(0, 220),
       };
     }
-    const session = payload?.data?.object ?? payload?.data ?? payload;
+    const session = monerailsObject(payload);
+    const sessionId = typeof (session?.id ?? session?.session_id) === 'string'
+      ? String(session.id ?? session.session_id).trim() : '';
+    const sessionAmount = Number(session?.amount);
+    const sessionCurrency = String(session?.currency ?? '').toUpperCase();
+    const sessionReference = String(session?.client_reference ?? '');
+    const sessionStatus = String(session?.status ?? '').toLowerCase();
+    const checkoutUrl = publicMonerailsCheckoutUrl(session?.url ?? session?.checkout_url ?? session?.checkoutUrl);
+    const amountMatches = Number.isSafeInteger(sessionAmount) && sessionAmount === amount;
+    const currencyMatches = sessionCurrency === currencyCode;
+    const referenceMatches = sessionReference === clientReference;
+    const knownStatus = ['open', 'complete', 'completed', 'succeeded', 'paid', 'successful', 'expired', 'canceled', 'cancelled'].includes(sessionStatus);
+    const needsHostedUrl = sessionStatus === 'open' && !checkoutUrl;
+    if (!sessionId || sessionId.length > 200 || !amountMatches || !currencyMatches || !referenceMatches || !knownStatus || needsHostedUrl) {
+      return {
+        status: 'echec', mode: 'reel', uncertain: true,
+        externalRef: sessionId || null, checkoutUrl: null, session: null,
+        message: 'Monerails a renvoyé une session incomplète ou incohérente. Vérifiez son statut avant toute nouvelle tentative.',
+      };
+    }
     return {
-      status: 'en_attente',
-      mode: 'reel',
-      externalRef: session?.id ?? session?.session_id ?? null,
-      checkoutUrl: session?.url ?? session?.checkout_url ?? session?.checkoutUrl ?? null,
-      message: 'Page de paiement Monerails prête : le parent règle sur son téléphone.',
+      status: 'en_attente', mode: 'reel', externalRef: sessionId,
+      checkoutUrl: sessionStatus === 'open' ? checkoutUrl : null,
+      session,
+      message: sessionStatus === 'open'
+        ? 'La page de paiement sécurisée Monerails est prête.'
+        : 'La session Monerails a été retrouvée. Son statut doit être rapproché côté serveur.',
     };
   } catch (error) {
     return {
-      status: 'echec',
-      mode: 'reel',
-      externalRef: null,
+      status: 'echec', mode: 'reel', externalRef: null, checkoutUrl: null, session: null,
       uncertain: true, message: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 160)}`,
     };
   }

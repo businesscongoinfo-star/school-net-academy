@@ -9,27 +9,35 @@ import type { Invoice } from './types';
 import { MonerailsCoverage } from '../../components/monerails-coverage';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, formatNumber } from '../../lib/format';
-import {
-  convertIndicativeCurrency, detectMobileMoneyCountry, isPlausibleMobileMoneyPhone,
-  type MobileMoneyPhoneCountry,
-} from '../../lib/mobile-money';
 
 type CollectionAction = { type: 'customer_approval' | 'otp' | 'redirect'; message: string | null; ussdCode: string | null; url: string | null };
 type OnlinePayment = { reference: string; amount: number; principalAmount: number; surchargeAmount: number;
   operator: string | null; currency: string; status: string; provider: string; createdAt: string;
   collectionStatus: string | null; nextAction: CollectionAction | null; checkoutUrl: string | null;
-  providerMessage: string | null; payerCountry: string | null;
+  providerMessage: string | null;
   studentName: string; invoiceReference: string; planName: string | null };
 type PaymentQuote = { principalMinor: number; totalMinor: number; surchargeMinor: number;
   collectionFeeMinor: number; payoutFeeMinor: number; operator: string; operatorLabel: string; currency: string };
 type PaymentOperator = { code: string; label: string; collectionBps: number; payoutBps: number; source: string };
-type PaymentOptions = { country: string; currency: string; onlineCollection: boolean; operators: PaymentOperator[];
-  phoneCountries: MobileMoneyPhoneCountry[]; fxBaseCurrency: string; fxRates: Record<string, number>; fxRateKind: 'indicative' | string };
+type PaymentOptions = { country: string; currency: string; onlineCollection: boolean; operators: PaymentOperator[] };
 type PaymentCheck = { ok: boolean; state: 'paye' | 'echec' | 'en_attente'; alreadyConfirmed?: boolean;
   collectionStatus?: string; nextAction?: CollectionAction | null; checkoutUrl?: string | null; message?: string };
 
-function formatIndicativeMoney(amount: number, currency: string) {
-  return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(amount)} ${currency}`;
+function secureHttpsUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+  } catch { return null; }
+}
+
+function verifiedMonerailsCheckoutUrl(value: unknown): string | null {
+  const url = secureHttpsUrl(value);
+  if (!url) return null;
+  const parsed = new URL(url);
+  const hostname = parsed.hostname.toLowerCase();
+  const monerailsHost = hostname === 'monerails.com' || hostname.endsWith('.monerails.com');
+  return monerailsHost && (!parsed.port || parsed.port === '443') ? url : null;
 }
 
 /** Seules les factures des enfants rattachés au parent sont renvoyées par l'API. */
@@ -41,10 +49,11 @@ export function FamilyInvoices() {
   const returnState = searchParams.get('paiement');
   const returnReference = searchParams.get('ref');
   const handledReturn = useRef('');
+  const pendingCheckoutWindow = useRef<Window | null>(null);
+  const openNextActionAfterVerify = useRef(false);
   const [studentId, setStudentId] = useState('');
   const [invoiceId, setInvoiceId] = useState('');
   const [operator, setOperator] = useState('');
-  const [phone, setPhone] = useState('');
   const [amount, setAmount] = useState('');
   const [otpValues, setOtpValues] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState(false);
@@ -57,11 +66,6 @@ export function FamilyInvoices() {
     queryFn: () => get<PaymentOptions>('/finance/payment-operators'),
   });
   const availableOperators = paymentOptions.data?.operators ?? [];
-  const payerCountry = detectMobileMoneyCountry(
-    phone, paymentOptions.data?.country, paymentOptions.data?.phoneCountries ?? [],
-  );
-  const validPhone = isPlausibleMobileMoneyPhone(phone) && !!payerCountry;
-  const phoneMatchesSchool = payerCountry?.code === paymentOptions.data?.country;
   useEffect(() => {
     if (availableOperators.length && !availableOperators.some((item) => item.code === operator)) {
       setOperator(availableOperators[0].code);
@@ -73,14 +77,18 @@ export function FamilyInvoices() {
   }])).values());
   const childInvoices = due.filter((invoice) => invoice.studentId === studentId);
   const selected = childInvoices.find((invoice) => invoice.id === invoiceId);
+  const selectedPending = selected
+    ? history.data?.items.find((item) => item.invoiceReference === selected.reference && item.status === 'en_attente') ?? null
+    : null;
+  const pendingActionUrl = selectedPending?.checkoutUrl
+    ?? (selectedPending?.nextAction?.type === 'redirect' ? selectedPending.nextAction.url : null);
+  const pendingCanRecoverCheckout = Boolean(selectedPending && selectedPending.collectionStatus == null
+    && !selectedPending.nextAction?.url);
   const factor = 10 ** (selected?.decimals ?? 0);
   const numericAmount = Number(amount);
   const amountMinor = Math.round(numericAmount * factor);
   const validAmount = !!selected && Number.isFinite(numericAmount) && numericAmount > 0
     && Math.abs(numericAmount * factor - amountMinor) < 0.000001 && amountMinor <= selected.balanceMinor;
-  const localEstimate = validAmount && selected && payerCountry && paymentOptions.data?.fxRates
-    ? convertIndicativeCurrency(numericAmount, selected.currency, payerCountry.currency, paymentOptions.data.fxRates)
-    : null;
   const quote = useQuery({
     queryKey: ['family-payment-quote', invoiceId, amountMinor, operator],
     enabled: Boolean(selected && validAmount && operator),
@@ -94,6 +102,18 @@ export function FamilyInvoices() {
     mutationFn: (reference: string) => post<PaymentCheck>(
       `/finance/family/payment-intents/${encodeURIComponent(reference)}/confirm`, {}),
     onSuccess: (result, reference) => {
+      const hostedUrl = verifiedMonerailsCheckoutUrl(result.checkoutUrl);
+      const redirectUrl = hostedUrl ?? (result.nextAction?.type === 'redirect'
+        ? secureHttpsUrl(result.nextAction.url) : null);
+      const popup = pendingCheckoutWindow.current;
+      if (popup) {
+        if (result.state === 'en_attente' && redirectUrl) popup.location.replace(redirectUrl);
+        else popup.close();
+        pendingCheckoutWindow.current = null;
+      } else if (openNextActionAfterVerify.current && result.state === 'en_attente' && redirectUrl) {
+        window.location.assign(redirectUrl);
+      }
+      openNextActionAfterVerify.current = false;
       setMessage(result.state === 'paye'
         ? `Paiement ${reference} confirmé. La facture et le portefeuille de l’école sont à jour.`
         : result.message || (result.state === 'echec'
@@ -102,19 +122,45 @@ export function FamilyInvoices() {
       queryClient.invalidateQueries({ queryKey: ['family-invoices'] });
       queryClient.invalidateQueries({ queryKey: ['family-online-payments'] });
     },
-    onError: (error) => setMessage(error instanceof ApiError ? error.message : 'Vérification du paiement impossible pour le moment.'),
+    onError: (error) => {
+      pendingCheckoutWindow.current?.close();
+      pendingCheckoutWindow.current = null;
+      openNextActionAfterVerify.current = false;
+      setMessage(error instanceof ApiError ? error.message : 'Vérification du paiement impossible pour le moment.');
+    },
   });
 
+  const verifyPendingPayment = (reference: string, openHostedPage = false) => {
+    if (openHostedPage) {
+      const popup = window.open('about:blank', '_blank');
+      if (popup) {
+        popup.opener = null;
+        pendingCheckoutWindow.current = popup;
+      } else {
+        openNextActionAfterVerify.current = true;
+        setMessage('Le navigateur a bloqué la fenêtre de paiement. Si une étape sécurisée est disponible, elle s’ouvrira dans cette page.');
+      }
+    }
+    verify.mutate(reference);
+  };
+
   const checkout = useMutation({
-    mutationFn: () => post<{ intent: { status: string; collectionStatus: string; message: string;
-      reference: string; nextAction: CollectionAction | null } }>(
-      `/finance/invoices/${encodeURIComponent(invoiceId)}/checkout`, { amountMinor, operator, msisdn: phone }),
+    mutationFn: () => post<{ intent: { status: string; message: string;
+      reference: string; checkoutUrl: string | null } }>(
+      `/finance/invoices/${encodeURIComponent(invoiceId)}/checkout-session`, { amountMinor, operator }),
     onSuccess: ({ intent }) => {
       queryClient.invalidateQueries({ queryKey: ['family-invoices'] });
       queryClient.invalidateQueries({ queryKey: ['family-online-payments'] });
       setConfirming(false);
-      setPhone('');
-      setMessage(`${intent.reference} : ${intent.message}`);
+      const hostedUrl = verifiedMonerailsCheckoutUrl(intent.checkoutUrl);
+      if (hostedUrl) {
+        setMessage(`${intent.reference} : ouverture de la page sécurisée Monerails…`);
+        window.location.assign(hostedUrl);
+        return;
+      }
+      setMessage(intent.checkoutUrl
+        ? `${intent.reference} : URL de paiement refusée car elle ne correspond pas à un hôte Monerails HTTPS vérifié. Aucune page n’a été ouverte.`
+        : `${intent.reference} : ${intent.message}`);
     },
     onError: (error) => {
       setConfirming(false);
@@ -155,7 +201,6 @@ export function FamilyInvoices() {
   const changeStudent = (id: string) => {
     setStudentId(id);
     setInvoiceId('');
-    setPhone('');
     setAmount('');
     setConfirming(false);
     setMessage('');
@@ -163,7 +208,6 @@ export function FamilyInvoices() {
   const changeInvoice = (id: string) => {
     const invoice = childInvoices.find((item) => item.id === id);
     setInvoiceId(id);
-    setPhone('');
     setAmount(invoice ? String(invoice.balance) : '');
     setConfirming(false);
     setMessage('');
@@ -198,21 +242,7 @@ export function FamilyInvoices() {
               : <option value="">Aucun tarif public vérifié pour le pays</option>}
           </Select>
         </Field>
-        <Field label="4. Numéro Mobile Money du payeur" hint="Saisissez-le pour chaque paiement. Format international (+indicatif pays) recommandé; le numéro n’est pas repris du profil.">
-          <Input type="tel" autoComplete="off" inputMode="tel" value={phone}
-            onChange={(event) => { setPhone(event.target.value); setConfirming(false); }} placeholder="+242 06 000 00 00" />
-        </Field>
-        {phone.trim() && payerCountry && <p className="muted-xs">Pays détecté : {payerCountry.name} (+{payerCountry.dial}) · devise locale {payerCountry.currency}.</p>}
-        {phone.trim() && !payerCountry && <p className="callout warning">Pays du numéro non reconnu. Utilisez un numéro Mobile Money d’un pays pris en charge au format international.</p>}
-        {localEstimate !== null && payerCountry && selected && <p className="callout info">
-          Estimation indicative des frais scolaires : <strong>{formatIndicativeMoney(localEstimate, payerCountry.currency)}</strong>.
-          Taux indicatif de la plateforme uniquement; la facture, le montant réellement demandé par Monerails et la comptabilité restent en {selected.currency}.
-        </p>}
-        {payerCountry && paymentOptions.data?.country && !phoneMatchesSchool && <p className="callout warning">
-          Le numéro est au {payerCountry.name} ({payerCountry.currency}), tandis que la collecte tarifée est configurée pour l’établissement au {paymentOptions.data.country} ({paymentOptions.data.currency}).
-          L’estimation affichée ne change pas la devise réellement débitée : aucune demande ne sera envoyée pour ce numéro. Utilisez un numéro du pays de l’établissement ou un autre moyen de règlement.
-        </p>}
-        <Field label={`5. Montant des frais scolaires (${selected.currency})`} hint={`Solde de cette facture : ${formatNumber(selected.balance)} ${selected.currency}. Paiement partiel possible.`}>
+        <Field label={`4. Montant des frais scolaires (${selected.currency})`} hint={`Solde de cette facture : ${formatNumber(selected.balance)} ${selected.currency}. Paiement partiel possible.`}>
           <Input type="number" min="0" step={1 / factor} max={selected.balance} value={amount} onChange={(event) => { setAmount(event.target.value); setConfirming(false); }} />
         </Field>
         {paymentOptions.isError && <p className="callout warning">Impossible de charger les opérateurs et les paramètres de paiement de l’établissement. Réessayez dans un instant.</p>}
@@ -226,21 +256,35 @@ export function FamilyInvoices() {
           <p className="strong">Total à régler : {formatNumber(quote.data.totalMinor / factor)} {selected.currency}</p>
           <p className="muted-xs">Tarif public {quote.data.operatorLabel} · collecte estimée {formatNumber(quote.data.collectionFeeMinor / factor)} · réserve de retrait {formatNumber(quote.data.payoutFeeMinor / factor)} {selected.currency}. Les frais finaux sont confirmés par Monerails.</p>
         </div>}
-        <p className="muted-xs">La demande sera envoyée à Monerails avec le numéro et l’opérateur indiqués. Confirmez le paiement sur votre téléphone (PIN ou code SMS selon l’opérateur); le solde baisse seulement après confirmation serveur.</p>
-        {!confirming ? <Button variant="primary" icon={CreditCard}
-          disabled={!validAmount || !validPhone || !phoneMatchesSchool || !quote.data || paymentOptions.isLoading
-            || paymentOptions.data?.onlineCollection === false}
-          onClick={() => { setMessage(''); setConfirming(true); }}>Vérifier le paiement</Button> : <div className="callout info" role="status">
+        <p className="muted-xs">Après confirmation, Monerails ouvrira sa page de paiement sécurisée où le parent choisira ou autorisera le moyen de paiement. Le solde de la facture ne baisse qu’après rapprochement serveur de la session.</p>
+        {history.isLoading && <p className="muted-xs">Vérification des paiements déjà en attente…</p>}
+        {history.isError && <p className="callout warning">L’historique des paiements est indisponible. Réessayez-le avant de créer une nouvelle demande, afin d’éviter un double débit. <Button size="sm" onClick={() => history.refetch()}>{__snaT("Réessayer")}</Button></p>}
+        {selectedPending ? <div className="callout warning" role="status">
+          <strong>Une demande Monerails attend déjà une réponse pour cette facture.</strong>
+          <p>{selectedPending.reference} · total {formatNumber(selectedPending.amount)} {selectedPending.currency}. Ne créez pas une deuxième demande pour cette facture.</p>
+          {selectedPending.nextAction?.message && <p>{selectedPending.nextAction.message}</p>}
+          {pendingActionUrl
+            ? <a className="btn btn-secondary btn-sm" href={pendingActionUrl} target="_blank" rel="noopener noreferrer">Ouvrir la page Monerails</a>
+            : <Button variant="primary" size="sm" icon={RefreshCw}
+                loading={verify.isPending && verify.variables === selectedPending.reference}
+                disabled={verify.isPending || authorize.isPending}
+                onClick={() => verifyPendingPayment(selectedPending.reference, pendingCanRecoverCheckout)}>
+                {pendingCanRecoverCheckout ? 'Récupérer et ouvrir Monerails' : 'Vérifier chez Monerails'}
+              </Button>}
+        </div> : !confirming ? <Button variant="primary" icon={CreditCard}
+          disabled={!validAmount || !quote.data || paymentOptions.isLoading
+            || history.isLoading || history.isError || paymentOptions.data?.onlineCollection === false}
+          onClick={() => { setMessage(''); setConfirming(true); }}>Vérifier les détails</Button> : <div className="callout info" role="status">
           <div><strong>Vérifiez avant d’envoyer la demande</strong>
             <p>{selected.studentName} · {selected.planName || selected.itemLabel || 'Frais scolaires'} · facture {selected.reference}</p>
-            <p>Numéro : {phone} · {payerCountry?.name} · {operator}</p>
+            <p>Opérateur choisi : {operator} · pays de l’établissement : {paymentOptions.data?.country}</p>
             <p>Principal : {formatNumber(numericAmount)} {selected.currency}</p>
             <p>Total demandé par Monerails : {formatNumber((quote.data?.totalMinor ?? 0) / factor)} {selected.currency}</p>
-            <p className="small">Monerails sollicitera le portefeuille lié à ce numéro. Le solde ne sera réduit qu’après confirmation officielle de la collecte par Monerails.</p>
+            <p className="small">Après confirmation, vous serez redirigé vers la page sécurisée hébergée par Monerails pour saisir votre numéro et autoriser le paiement. Le solde ne sera réduit qu’après confirmation officielle de Monerails.</p>
             <div className="row gap-8 wrap"><Button onClick={() => setConfirming(false)} disabled={checkout.isPending}>{__snaT("Modifier")}</Button><Button variant="primary" loading={checkout.isPending}
-              disabled={checkout.isPending || !validAmount || !validPhone || !phoneMatchesSchool || !quote.data
-                || paymentOptions.isLoading || paymentOptions.data?.onlineCollection === false}
-              onClick={() => checkout.mutate()}>Envoyer la demande Mobile Money</Button></div>
+              disabled={checkout.isPending || !validAmount || !quote.data
+                || paymentOptions.isLoading || history.isLoading || history.isError || paymentOptions.data?.onlineCollection === false}
+              onClick={() => checkout.mutate()}>Confirmer chez Monerails</Button></div>
           </div>
         </div>}
       </>}
