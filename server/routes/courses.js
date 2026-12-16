@@ -184,14 +184,39 @@ router.delete('/:id', asyncHandler(async (req, res) => {
 
 /* --------------------------- Programme détaillé --------------------------- */
 
+const lessonTitleSchema = z.string().min(2, 'Titre de la leçon requis.').max(140);
+const lessonKindSchema = z.enum(['chapitre', 'lecon', 'exercice', 'quiz', 'ressource', 'live']);
+const lessonDurationSchema = z.coerce.number().int().min(0).max(600);
+const lessonStatusSchema = z.enum(['publie', 'brouillon']);
+const lessonResourceUrlSchema = z.string().max(400)
+  .refine((value) => !value || Boolean(safeResourceUrl(value)), 'Utilisez un lien HTTPS valide.').nullable();
+const lessonLiveAtSchema = z.string().max(40)
+  .refine((value) => !value || (Number.isFinite(Date.parse(value)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(value)), 'Date de séance invalide.').nullable();
+const lessonSummarySchema = z.string().max(600).nullable();
+const lessonPositionSchema = z.coerce.number().int().min(0).max(500);
+
 const lessonSchema = z.object({
-  title: z.string().min(2, 'Titre de la leçon requis.').max(140),
-  kind: z.enum(['chapitre', 'lecon', 'exercice', 'quiz', 'ressource']).default('lecon'),
-  durationMinutes: z.coerce.number().int().min(0).max(600).default(60),
-  status: z.enum(['publie', 'brouillon']).default('publie'),
-  resourceUrl: z.string().max(400).refine((value) => !value || Boolean(safeResourceUrl(value)), 'Utilisez un lien HTTPS valide.').nullable().optional(),
-  summary: z.string().max(600).nullable().optional(),
-  position: z.coerce.number().int().min(0).max(500).optional(),
+  title: lessonTitleSchema,
+  kind: lessonKindSchema.default('lecon'),
+  durationMinutes: lessonDurationSchema.default(60),
+  status: lessonStatusSchema.default('publie'),
+  resourceUrl: lessonResourceUrlSchema.optional(),
+  meetingUrl: lessonResourceUrlSchema.optional(),
+  liveAt: lessonLiveAtSchema.optional(),
+  summary: lessonSummarySchema.optional(),
+  position: lessonPositionSchema.optional(),
+});
+
+const lessonUpdateSchema = z.object({
+  title: lessonTitleSchema.optional(),
+  kind: lessonKindSchema.optional(),
+  durationMinutes: lessonDurationSchema.optional(),
+  status: lessonStatusSchema.optional(),
+  resourceUrl: lessonResourceUrlSchema.optional(),
+  meetingUrl: lessonResourceUrlSchema.optional(),
+  liveAt: lessonLiveAtSchema.optional(),
+  summary: lessonSummarySchema.optional(),
+  position: lessonPositionSchema.optional(),
 });
 
 function safeResourceUrl(value) {
@@ -202,6 +227,12 @@ function safeResourceUrl(value) {
   } catch { return null; }
 }
 
+function safeLiveAt(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
 const lessonPublic = (row) => ({
   id: row.id,
   title: row.title,
@@ -209,6 +240,8 @@ const lessonPublic = (row) => ({
   durationMinutes: Number(row.duration_minutes) || 0,
   status: row.status,
   resourceUrl: safeResourceUrl(row.resource_url),
+  meetingUrl: safeResourceUrl(row.meeting_url),
+  liveAt: safeLiveAt(row.live_at),
   summary: row.summary,
   position: Number(row.position) || 0,
 });
@@ -280,16 +313,22 @@ router.post('/:id/lessons', asyncHandler(async (req, res) => {
     req.params.id, ...school.params);
   if (!course) throw notFound('Cours introuvable.');
   const data = parseBody(lessonSchema, req.body);
+  if (data.kind === 'live' && (!data.liveAt || !data.meetingUrl)) {
+    throw badRequest('Une séance en direct doit avoir une date et un lien HTTPS.');
+  }
   const max = get('SELECT COALESCE(MAX(position), 0) AS last FROM course_lessons WHERE course_id = ?', course.id);
   const position = (Number(max?.last) || 0) + 1;
   const id = uid('les');
   const ts = now();
   run(
     `INSERT INTO course_lessons (id, course_id, school_id, title, kind, duration_minutes, position,
-       status, resource_url, summary, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       status, resource_url, summary, live_at, meeting_url, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, course.id, schoolIdOf(req.user), data.title, data.kind, data.durationMinutes, position,
-    data.status, data.resourceUrl ?? null, data.summary ?? null, ts, ts,
+    data.status, data.resourceUrl ?? null, data.summary ?? null,
+    data.kind === 'live' ? safeLiveAt(data.liveAt) : null,
+    data.kind === 'live' ? safeResourceUrl(data.meetingUrl) : null,
+    ts, ts,
   );
   refreshCourseTotals(course.id);
   recordAudit({
@@ -312,7 +351,13 @@ router.patch('/:id/lessons/:lessonId', asyncHandler(async (req, res) => {
   if (!course) throw notFound('Cours introuvable.');
   const existing = get('SELECT * FROM course_lessons WHERE id = ? AND course_id = ?', req.params.lessonId, course.id);
   if (!existing) throw notFound('Leçon introuvable.');
-  const data = parseBody(lessonSchema.partial(), req.body);
+  const data = parseBody(lessonUpdateSchema, req.body);
+  const nextKind = data.kind ?? existing.kind;
+  const nextLiveAt = data.liveAt === undefined ? safeLiveAt(existing.live_at) : safeLiveAt(data.liveAt);
+  const nextMeetingUrl = data.meetingUrl === undefined ? safeResourceUrl(existing.meeting_url) : safeResourceUrl(data.meetingUrl);
+  if (nextKind === 'live' && (!nextLiveAt || !nextMeetingUrl)) {
+    throw badRequest('Une séance en direct doit avoir une date et un lien HTTPS.');
+  }
   const map = {
     title: 'title', kind: 'kind', durationMinutes: 'duration_minutes', status: 'status',
     resourceUrl: 'resource_url', summary: 'summary',
@@ -321,6 +366,12 @@ router.patch('/:id/lessons/:lessonId', asyncHandler(async (req, res) => {
   const params = [];
   for (const [key, column] of Object.entries(map)) {
     if (data[key] !== undefined) { fields.push(`${column} = ?`); params.push(data[key] ?? null); }
+  }
+  if (nextKind === 'live') {
+    if (data.liveAt !== undefined) { fields.push('live_at = ?'); params.push(nextLiveAt); }
+    if (data.meetingUrl !== undefined) { fields.push('meeting_url = ?'); params.push(nextMeetingUrl); }
+  } else if (existing.kind === 'live' || data.liveAt !== undefined || data.meetingUrl !== undefined) {
+    fields.push('live_at = NULL', 'meeting_url = NULL');
   }
   if (data.position !== undefined) { fields.push('position = ?'); params.push(Number(data.position) || 0); }
   if (!fields.length) throw badRequest('Aucune modification fournie.');

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { readPublicLanguage, type PublicLanguage } from './public-languages';
 import { translateDashboard } from './dashboard-translations';
+import { translateCourse } from './course-translations';
 
 const eventName = 'sna-language-change';
 export function setLanguage(value: PublicLanguage) {
@@ -1784,6 +1785,7 @@ export function translate(
   let result = source;
   if (language !== 'fr') {
     result = translateDashboard(language, source)
+      ?? translateCourse(language, source)
       ?? (language === 'pt'
         ? portuguese[source] ?? source
         : strings[source]?.[language === 'en' ? 0 : language === 'sw' ? 1 : 2] ?? source);

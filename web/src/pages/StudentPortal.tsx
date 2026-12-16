@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { get, post } from '../lib/api';
+import { translate, useLanguage } from '../lib/language';
+import type { PublicLanguage } from '../lib/public-languages';
 
 type Snapshot = {
   student: { firstName: string; lastName: string; matricule: string; level: string | null };
   today: string;
   todaySchedule: { id: string; title: string; day: string; startTime: string; endTime: string; kind: string; room: string | null; className: string | null; programName: string | null }[];
   courses: { id: string; title: string; subject: string; description: string | null }[];
-  lessons: { id: string; courseId: string; title: string; summary: string | null; resourceUrl: string | null }[];
+  lessons: { id: string; courseId: string; title: string; kind: string; durationMinutes: number; summary: string | null; resourceUrl: string | null; liveAt: string | null; meetingUrl: string | null }[];
   documents: { id: string; title: string; kind: string; fileName: string; mime: string; size: number; createdAt: string }[];
   announcements: { id: string; title: string; body: string; publishedAt: string | null }[];
 };
@@ -18,8 +20,23 @@ type ThreadDetail = { thread: StudentThread; messages: StudentMessage[]; canRepl
 const shell: React.CSSProperties = { maxWidth: 1040, margin: '0 auto', padding: '24px 18px 64px' };
 const panel: React.CSSProperties = { background: 'white', border: '1px solid #e4eae8', borderRadius: 16, padding: 20, marginTop: 16 };
 const navButton: React.CSSProperties = { border: '1px solid #dce6e2', borderRadius: 10, padding: '10px 14px', background: 'white', color: '#24413b', fontWeight: 600, cursor: 'pointer' };
+const LESSON_KIND_LABEL: Record<string, string> = {
+  chapitre: 'Chapitre', lecon: 'Leçon', exercice: 'Exercice', quiz: 'Quiz', ressource: 'Ressource', live: 'Cours en direct',
+};
+
+function formatLiveAt(value: string | null | undefined, language: PublicLanguage) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  const locale = language === 'fr' ? 'fr-FR' : language;
+  return new Intl.DateTimeFormat(locale, {
+    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  }).format(date);
+}
 
 export function StudentPortal() {
+  const language = useLanguage();
+  const t = (value: string, values?: Readonly<Record<string, string | number>>) => translate(language, value, values);
   const { user, loading, logout } = useAuth();
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState<Snapshot | null>(null);
@@ -81,7 +98,7 @@ export function StudentPortal() {
     try {
       const result = await post<{ thread: StudentThread }>('/messages', { subject: subject.trim(), category: 'scolarite', body: body.trim() });
       setSubject(''); setBody(''); setCompose(false); setSelected(result.thread.id); setRefresh((value) => value + 1);
-    } catch (err) { setMessageError(err instanceof Error ? err.message : 'Envoi impossible.'); }
+    } catch (err) { setMessageError(t(err instanceof Error ? err.message : 'Envoi impossible.')); }
     finally { setMessageBusy(false); }
   }
 
@@ -91,95 +108,106 @@ export function StudentPortal() {
     try {
       await post(`/messages/${selected}/messages`, { body: reply.trim() });
       setReply(''); setRefresh((value) => value + 1);
-    } catch (err) { setMessageError(err instanceof Error ? err.message : 'Envoi impossible.'); }
+    } catch (err) { setMessageError(t(err instanceof Error ? err.message : 'Envoi impossible.')); }
     finally { setMessageBusy(false); }
   }
 
-  if (loading) return <main style={shell}>Chargement de votre espace…</main>;
+  if (loading) return <main style={shell}>{t('Chargement de votre espace…')}</main>;
   if (!user) return <Navigate to="/connexion" replace />;
   if (user.role !== 'student') return <Navigate to="/app" replace />;
   const tabs = [['accueil', 'Accueil'], ['cours', 'Mes cours'], ['documents', 'Documents'], ['messages', 'Messages'], ['annonces', 'Annonces']];
-  return <main style={shell}>
+  return <main style={shell} dir={language === 'ar' ? 'rtl' : 'ltr'}>
     <header style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
-      <div><strong>School Net Academy</strong><p className="muted">Espace étudiant universitaire</p></div>
-      <button className="btn btn-secondary" onClick={() => void logout()}>Se déconnecter</button>
+      <div><strong>School Net Academy</strong><p className="muted">{t('Espace étudiant universitaire')}</p></div>
+      <button className="btn btn-secondary" onClick={() => void logout()}>{t('Se déconnecter')}</button>
     </header>
-    <nav aria-label="Navigation de l’espace étudiant" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 18 }}>
-      {tabs.map(([key, label]) => <button key={key} type="button" onClick={() => setPage(key)} style={{ ...navButton, background: section === key ? '#eaf6f1' : 'white', borderColor: section === key ? '#7ab4a1' : '#dce6e2' }}>{label}</button>)}
+    <nav aria-label={t('Navigation de l’espace étudiant')} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 18 }}>
+      {tabs.map(([key, label]) => <button key={key} type="button" onClick={() => setPage(key)} style={{ ...navButton, background: section === key ? '#eaf6f1' : 'white', borderColor: section === key ? '#7ab4a1' : '#dce6e2' }}>{t(label)}</button>)}
     </nav>
-    {error && <p role="alert">{error}</p>}
-    {!data && !error && <p>Chargement de votre espace…</p>}
+    {error && <p role="alert">{t(error)}</p>}
+    {!data && !error && <p>{t('Chargement de votre espace…')}</p>}
     {data && <>
       {section === 'accueil' && <>
         <section style={{ ...panel, background: 'linear-gradient(120deg,#eaf6f1,#f7fbf9)' }}>
-          <p className="muted">Votre tableau de bord quotidien</p><h1>Bonjour {data.student.firstName}</h1>
-          <p>Vos cours, documents, échanges et annonces universitaires sont réunis ici.</p>
-          <p><strong>{data.student.matricule}</strong> · {data.student.level || 'Niveau non renseigné'}</p>
+          <p className="muted">{t('Votre tableau de bord quotidien')}</p><h1>{t('Bonjour {name}', { name: data.student.firstName })}</h1>
+          <p>{t('Vos cours, documents, échanges et annonces universitaires sont réunis ici.')}</p>
+          <p><strong>{data.student.matricule}</strong> · {data.student.level ? t(data.student.level) : t('Niveau non renseigné')}</p>
         </section>
         <div className="grid grid-3" style={{ marginTop: 16 }}>
-          <button type="button" onClick={() => setPage('cours')} style={panel}><strong>{data.courses.length}</strong><div>Cours publiés pour votre niveau</div></button>
-          <button type="button" onClick={() => setPage('documents')} style={panel}><strong>{data.documents.length}</strong><div>Documents personnels</div></button>
-          <button type="button" onClick={() => setPage('annonces')} style={panel}><strong>{data.announcements.length}</strong><div>Annonces récentes</div></button>
+          <button type="button" onClick={() => setPage('cours')} style={panel}><strong>{data.courses.length}</strong><div>{t('Cours publiés pour votre niveau')}</div></button>
+          <button type="button" onClick={() => setPage('documents')} style={panel}><strong>{data.documents.length}</strong><div>{t('Documents personnels')}</div></button>
+          <button type="button" onClick={() => setPage('annonces')} style={panel}><strong>{data.announcements.length}</strong><div>{t('Annonces récentes')}</div></button>
         </div>
-        <section style={panel}><h2>Emploi du temps · {data.today}</h2>
+        <section style={panel}><h2>{t('Emploi du temps · {day}', { day: t(data.today) })}</h2>
           {data.todaySchedule.map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4eae8', paddingTop: 12, marginTop: 12 }}>
-            <strong>{item.startTime}–{item.endTime} · {item.title}</strong><p>{item.kind}{item.room ? ` · Salle ${item.room}` : ''}{item.programName ? ` · ${item.programName}` : ''}{item.className ? ` · ${item.className}` : ''}</p>
+            <strong>{item.startTime}–{item.endTime} · {item.title}</strong><p>{t(item.kind)}{item.room ? ` · ${t('Salle {room}', { room: item.room })}` : ''}{item.programName ? ` · ${t(item.programName)}` : ''}{item.className ? ` · ${t(item.className)}` : ''}</p>
           </article>)}
-          {!data.todaySchedule.length && <p>Aucune séance planifiée aujourd’hui.</p>}
-          <h2>Annonces récentes</h2>
+          {!data.todaySchedule.length && <p>{t('Aucune séance planifiée aujourd’hui.')}</p>}
+          <h2>{t('Annonces récentes')}</h2>
           {data.announcements.slice(0, 3).map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4eae8', paddingTop: 12, marginTop: 12 }}><h3>{item.title}</h3><p>{item.body}</p></article>)}
-          {!data.announcements.length && <p>Aucune annonce publiée pour le moment.</p>}
-          <button type="button" className="btn btn-secondary" onClick={() => setPage('messages')}>Contacter mon établissement</button>
+          {!data.announcements.length && <p>{t('Aucune annonce publiée pour le moment.')}</p>}
+          <button type="button" className="btn btn-secondary" onClick={() => setPage('messages')}>{t('Contacter mon établissement')}</button>
         </section>
       </>}
-      {section === 'cours' && <section style={panel}><h1>Mes cours et ressources</h1>
-        {!data.courses.length && <p>Aucun cours publié pour votre niveau pour le moment.</p>}
+      {section === 'cours' && <section style={panel}><h1>{t('Mes cours et ressources')}</h1>
+        {!data.courses.length && <p>{t('Aucun cours publié pour votre niveau pour le moment.')}</p>}
         {data.courses.map((course) => <article key={course.id} style={{ borderTop: '1px solid #e4eae8', padding: '16px 0' }}>
-          <h2>{course.title}</h2><p><strong>{course.subject}</strong></p>{course.description && <p>{course.description}</p>}
-          {data.lessons.filter((lesson) => lesson.courseId === course.id).map((lesson) => <div key={lesson.id} style={{ marginTop: 10 }}>
-            <h3>{lesson.title}</h3>{lesson.summary && <p>{lesson.summary}</p>}{lesson.resourceUrl && <p><a href={lesson.resourceUrl} target="_blank" rel="noopener noreferrer">Ouvrir la ressource du cours</a></p>}
-          </div>)}
+          <h2>{course.title}</h2><p><strong>{t(course.subject)}</strong></p>{course.description && <p>{course.description}</p>}
+          {data.lessons.filter((lesson) => lesson.courseId === course.id).map((lesson) => {
+            const liveDate = formatLiveAt(lesson.liveAt, language);
+            return <div key={lesson.id} style={{ marginTop: 10 }}>
+              <h3>{lesson.title}</h3>
+              <p className="tiny muted">{t(LESSON_KIND_LABEL[lesson.kind] ?? lesson.kind)} · {t('{minutes} min', { minutes: lesson.durationMinutes })}</p>
+              {lesson.summary && <p>{lesson.summary}</p>}
+              {lesson.kind === 'live' && liveDate && <p className="small"><strong>{t('Séance prévue')}:</strong> {liveDate}</p>}
+              {lesson.kind === 'live' && lesson.meetingUrl && <p><a href={lesson.meetingUrl} target="_blank" rel="noopener noreferrer">{t('Rejoindre le cours en direct')}</a></p>}
+              {lesson.kind === 'live' && lesson.meetingUrl && <p className="tiny muted">{t('Le lien de la séance ouvre un service externe. Vérifiez l’adresse avant de le rejoindre.')}</p>}
+              {lesson.resourceUrl && <p><a href={lesson.resourceUrl} target="_blank" rel="noopener noreferrer">{t('Ouvrir la ressource du cours')}</a></p>}
+            </div>;
+          })}
         </article>)}
       </section>}
-      {section === 'documents' && <section style={panel}><h1>Mes documents</h1>
-        {!data.documents.length && <p>Aucun document personnel ajouté par votre établissement.</p>}
+      {section === 'documents' && <section style={panel}><h1>{t('Mes documents')}</h1>
+        {!data.documents.length && <p>{t('Aucun document personnel ajouté par votre établissement.')}</p>}
         <div className="stack gap-10">{data.documents.map((document) => <article key={document.id} className="row gap-10" style={{ justifyContent: 'space-between', borderTop: '1px solid #e4eae8', paddingTop: 12 }}>
-          <div><strong>{document.title}</strong><p className="tiny muted">{document.fileName} · {Math.ceil(document.size / 1024)} Ko</p></div>
-          <a className="btn btn-secondary" href={`/api/student-portal/documents/${encodeURIComponent(document.id)}`}>Télécharger</a>
+          <div><strong>{document.title}</strong><p className="tiny muted">{document.fileName} · {Math.ceil(document.size / 1024)} {t('Ko')}</p></div>
+          <a className="btn btn-secondary" href={`/api/student-portal/documents/${encodeURIComponent(document.id)}`}>{t('Télécharger')}</a>
         </article>)}</div>
       </section>}
-      {section === 'messages' && <section style={panel}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}><h1>Messages de mon université</h1><button className="btn btn-primary" onClick={() => setCompose(true)}>Nouveau message</button></div>
-        {messageError && <p role="alert">{messageError}</p>}
+      {section === 'messages' && <section style={panel}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}><h1>{t('Messages de mon université')}</h1><button className="btn btn-primary" onClick={() => setCompose(true)}>{t('Nouveau message')}</button></div>
+        {messageError && <p role="alert">{t(messageError)}</p>}
         <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: 'minmax(220px, 300px) 1fr', gap: 16, marginTop: 16 }}>
           <div className="stack gap-8">{threads.map((item) => <button key={item.id} type="button" onClick={() => setSelected(item.id)} style={{ ...navButton, textAlign: 'left', background: selected === item.id ? '#eaf6f1' : 'white' }}>
-            <strong>{item.subject}</strong><div className="tiny muted">{item.status === 'ouvert' ? 'En cours' : 'Clôturé'} · {item.messageCount} message(s)</div><div className="tiny muted">{item.lastMessagePreview ?? ''}</div>
-          </button>)}{!threads.length && <p className="muted">Aucune conversation. Vous pouvez écrire à votre établissement.</p>}</div>
+            <strong>{item.subject}</strong><div className="tiny muted">{t(item.status === 'ouvert' ? 'En cours' : 'Clôturé')} · {t('{count} message(s)', { count: item.messageCount })}</div><div className="tiny muted">{item.lastMessagePreview ?? ''}</div>
+          </button>)}{!threads.length && <p className="muted">{t('Aucune conversation. Vous pouvez écrire à votre établissement.')}</p>}</div>
           <div style={{ minWidth: 0 }}>
             {thread ? <><h2>{thread.thread.subject}</h2><div className="stack gap-10" style={{ maxHeight: 420, overflow: 'auto' }}>
-              {thread.messages.map((message, index) => <article key={message.id ?? `${index}-${message.createdAt}`} style={{ ...panel, marginTop: 0, background: message.mine ? '#eaf6f1' : 'white' }}><strong>{message.mine ? 'Vous' : message.authorName || 'Établissement'}</strong><p style={{ whiteSpace: 'pre-wrap' }}>{message.body}</p></article>)}
+              {thread.messages.map((message, index) => <article key={message.id ?? `${index}-${message.createdAt}`} style={{ ...panel, marginTop: 0, background: message.mine ? '#eaf6f1' : 'white' }}><strong>{message.mine ? t('Vous') : message.authorName || t('Établissement')}</strong><p style={{ whiteSpace: 'pre-wrap' }}>{message.body}</p></article>)}
             </div>
-            {thread.canReply && <form className="stack gap-8 mt-12" onSubmit={(event) => void sendReply(event)}><label htmlFor="student-reply">Votre réponse</label><textarea id="student-reply" className="input" required maxLength={4000} rows={3} value={reply} onChange={(event) => setReply(event.target.value)} /><button className="btn btn-primary" disabled={messageBusy}>Envoyer</button></form>}</>
-              : <p className="muted">Choisissez une conversation ou démarrez un échange.</p>}
+            {thread.canReply && <form className="stack gap-8 mt-12" onSubmit={(event) => void sendReply(event)}><label htmlFor="student-reply">{t('Votre réponse')}</label><textarea id="student-reply" className="input" required maxLength={4000} rows={3} value={reply} onChange={(event) => setReply(event.target.value)} /><button className="btn btn-primary" disabled={messageBusy}>{t('Envoyer')}</button></form>}</>
+              : <p className="muted">{t('Choisissez une conversation ou démarrez un échange.')}</p>}
           </div>
         </div>
       </section>}
-      {section === 'annonces' && <section style={panel}><h1>Annonces de mon établissement</h1>
-        {!data.announcements.length && <p>Aucune annonce publiée pour le moment.</p>}
+      {section === 'annonces' && <section style={panel}><h1>{t('Annonces de mon établissement')}</h1>
+        {!data.announcements.length && <p>{t('Aucune annonce publiée pour le moment.')}</p>}
         {data.announcements.map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4eae8', paddingTop: 12, marginTop: 12 }}><h2>{item.title}</h2><p style={{ whiteSpace: 'pre-wrap' }}>{item.body}</p></article>)}
       </section>}
     </>}
     {compose && <div role="dialog" aria-modal="true" aria-labelledby="student-compose-title" style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#10231f88', display: 'grid', placeItems: 'center', padding: 16 }}>
       <form onSubmit={(event) => void createMessage(event)} style={{ ...panel, maxWidth: 540, width: '100%', margin: 0 }}>
-        <h2 id="student-compose-title">Écrire à l’établissement</h2><label htmlFor="student-subject">Objet</label>
+        <h2 id="student-compose-title">{t('Écrire à l’établissement')}</h2><label htmlFor="student-subject">{t('Objet')}</label>
         <input id="student-subject" className="input" minLength={4} maxLength={160} required value={subject} onChange={(event) => setSubject(event.target.value)} />
-        <label htmlFor="student-message-body">Message</label><textarea id="student-message-body" className="input" minLength={5} maxLength={4000} rows={5} required value={body} onChange={(event) => setBody(event.target.value)} />
-        {messageError && <p role="alert">{messageError}</p>}<div className="row gap-8 mt-12"><button type="button" className="btn btn-secondary" onClick={() => setCompose(false)}>Annuler</button><button className="btn btn-primary" disabled={messageBusy}>Envoyer</button></div>
+        <label htmlFor="student-message-body">{t('Message')}</label><textarea id="student-message-body" className="input" minLength={5} maxLength={4000} rows={5} required value={body} onChange={(event) => setBody(event.target.value)} />
+        {messageError && <p role="alert">{t(messageError)}</p>}<div className="row gap-8 mt-12"><button type="button" className="btn btn-secondary" onClick={() => setCompose(false)}>{t('Annuler')}</button><button className="btn btn-primary" disabled={messageBusy}>{t('Envoyer')}</button></div>
       </form>
     </div>}
   </main>;
 }
 
 export function StudentActivation() {
+  const language = useLanguage();
+  const t = (value: string, values?: Readonly<Record<string, string | number>>) => translate(language, value, values);
   const [params] = useSearchParams();
   const token = params.get('token') ?? '';
   const [invitation, setInvitation] = useState<{ name: string; email: string; expiresAt: string } | null>(null);
@@ -199,20 +227,20 @@ export function StudentActivation() {
   }, [token]);
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setError('');
-    if (password !== confirm) { setError('Les mots de passe ne correspondent pas.'); return; }
+    if (password !== confirm) { setError(t('Les mots de passe ne correspondent pas.')); return; }
     setPending(true);
     try { await post('/student-portal/activation', { token, password }); setDone(true); }
-    catch (err) { setError(err instanceof Error ? err.message : 'Activation impossible.'); }
+    catch (err) { setError(t(err instanceof Error ? err.message : 'Activation impossible.')); }
     finally { setPending(false); }
   }
-  return <main style={{ ...shell, maxWidth: 540 }}><section style={panel}>
-    <p>School Net Academy · espace universitaire</p><h1>Activer mon espace étudiant</h1>
-    {checking ? <p>Vérification du lien…</p> : done ? <p>Votre compte est prêt. <Link to="/connexion">Se connecter</Link></p> : !invitation ? <p>Lien invalide ou expiré. Contactez votre établissement.</p> : <>
-      <p>Bonjour {invitation.name}. Créez votre mot de passe pour {invitation.email}.</p>
+  return <main style={{ ...shell, maxWidth: 540 }} dir={language === 'ar' ? 'rtl' : 'ltr'}><section style={panel}>
+    <p>{t('School Net Academy · espace universitaire')}</p><h1>{t('Activer mon espace étudiant')}</h1>
+    {checking ? <p>{t('Vérification du lien…')}</p> : done ? <p>{t('Votre compte est prêt.')} <Link to="/connexion">{t('Se connecter')}</Link></p> : !invitation ? <p>{t('Lien invalide ou expiré. Contactez votre établissement.')}</p> : <>
+      <p>{t('Bonjour {name}. Créez votre mot de passe pour {email}.', { name: invitation.name, email: invitation.email })}</p>
       <form onSubmit={submit} className="stack gap-12">
-        <label>Mot de passe<input className="input" type="password" autoComplete="new-password" minLength={8} maxLength={120} required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-        <label>Confirmer<input className="input" type="password" autoComplete="new-password" minLength={8} maxLength={120} required value={confirm} onChange={(e) => setConfirm(e.target.value)} /></label>
-        {error && <p role="alert">{error}</p>}<button className="btn btn-primary" disabled={pending}>Activer mon compte</button>
+        <label>{t('Mot de passe')}<input className="input" type="password" autoComplete="new-password" minLength={8} maxLength={120} required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <label>{t('Confirmer')}<input className="input" type="password" autoComplete="new-password" minLength={8} maxLength={120} required value={confirm} onChange={(e) => setConfirm(e.target.value)} /></label>
+        {error && <p role="alert">{error}</p>}<button className="btn btn-primary" disabled={pending}>{t('Activer mon compte')}</button>
       </form>
     </>}
   </section></main>;

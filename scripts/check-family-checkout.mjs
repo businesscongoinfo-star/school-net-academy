@@ -19,33 +19,48 @@ assert.equal(feeOperatorsFor('TD', 'XAF').find((item) => item.code === 'MOOV').c
 console.log('✓ Barèmes publics : variables par pays/opérateur, arrondis prudents, pays sans tarif bloqué.');
 
 const collectionCalls = [];
+const directCollectionCalls = [];
+const directCollections = new Map();
+const collectionAuthorizations = [];
 const mailCalls = [];
 const checkoutSessions = new Map();
 const payoutCalls = [];
 const payouts = new Map();
 let webhookEventNumber = 0;
-let sessionStatus = 'open';
+let collectionStatus = 'pending';
+let collectionAction = { type: 'customer_approval', message: 'Confirmez la demande sur votre téléphone.', ussd_code: '*126#' };
+let loseNextCollectionResponse = false;
 let payoutStatus = 'processing';
 let loseNextCheckoutResponse = false;
 let invalidNextCheckoutUrl = false;
 let failingMailRecipient = null;
 let createdCheckoutSessions = 0;
+let createdCollections = 0;
 const mock = createServer(async (req, res) => {
   res.setHeader('content-type', 'application/json');
   if (req.method === 'GET' && req.url.startsWith('/checkout/sessions/')) {
     const id = decodeURIComponent(req.url.slice('/checkout/sessions/'.length));
-    if (id === 'mock-session') {
-      res.writeHead(200);
-      res.end(JSON.stringify({ id, status: sessionStatus, amount: 4315, currency: 'XAF',
-        payment: sessionStatus === 'complete' ? { collection: 'collection-1', amount: 4315, fee: 195 } : null }));
-      return;
-    }
     const session = checkoutSessions.get(id);
     if (!session) { res.writeHead(404); res.end(JSON.stringify({ error: { code: 'resource_missing' } })); return; }
     res.writeHead(200);
     res.end(JSON.stringify({ id: session.id, status: session.status, amount: session.amount,
-      currency: session.currency, payment: session.status === 'complete'
+      currency: session.currency, client_reference: session.client_reference, url: session.url,
+      payment: session.status === 'complete'
         ? { collection: `collection-${id}`, amount: session.amount, fee: 195 } : null }));
+    return;
+  }
+  if (req.method === 'GET' && req.url.startsWith('/collections/')) {
+    const id = decodeURIComponent(req.url.slice('/collections/'.length));
+    const collection = directCollections.get(id);
+    res.writeHead(collection ? 200 : 404);
+    res.end(JSON.stringify(collection ?? { error: { code: 'resource_missing' } }));
+    return;
+  }
+  if (req.method === 'GET' && req.url.startsWith('/collections?')) {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const found = [...directCollections.values()].filter((item) => item.client_reference === url.searchParams.get('client_reference'));
+    res.writeHead(200);
+    res.end(JSON.stringify({ object: 'list', data: found, has_more: false }));
     return;
   }
   if (req.method === 'GET' && req.url.startsWith('/payouts/')) {
@@ -63,6 +78,46 @@ const mock = createServer(async (req, res) => {
   }
   let raw = ''; for await (const chunk of req) raw += chunk;
   const body = JSON.parse(raw || '{}');
+  const authorizeMatch = req.url.match(/^\/collections\/([^/]+)\/authorize$/);
+  if (req.method === 'POST' && authorizeMatch) {
+    collectionAuthorizations.push({ id: decodeURIComponent(authorizeMatch[1]), body });
+    const collection = directCollections.get(decodeURIComponent(authorizeMatch[1]));
+    if (!collection) {
+      res.writeHead(404);
+      res.end(JSON.stringify({ error: { code: 'resource_missing' } }));
+      return;
+    }
+    collection.status = 'processing';
+    collection.next_action = null;
+    collection.updated_at = new Date().toISOString();
+    res.writeHead(200);
+    res.end(JSON.stringify(collection));
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/collections') {
+    const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
+    directCollectionCalls.push({ body, idempotencyKey });
+    let collection = [...directCollections.values()].find((item) => item.client_reference === body.client_reference);
+    if (!collection) {
+      createdCollections += 1;
+      const id = `collection-${createdCollections}`;
+      collection = { id, object: 'collection', status: collectionStatus, amount: body.amount,
+        currency: body.currency, fee: null, net: null, customer: { ...body.customer, phone: body.phone },
+        operator: body.operator, client_reference: body.client_reference, metadata: body.metadata,
+        next_action: collectionAction, failure_code: null, failure_message: null };
+      directCollections.set(id, collection);
+    }
+    collectionStatus = 'pending';
+    collectionAction = { type: 'customer_approval', message: 'Confirmez la demande sur votre téléphone.', ussd_code: '*126#' };
+    if (loseNextCollectionResponse) {
+      loseNextCollectionResponse = false;
+      res.destroy();
+      return;
+    }
+    res.writeHead(201);
+    res.end(JSON.stringify(collection));
+    return;
+  }
   if (req.method === 'POST' && req.url === '/mail') {
     mailCalls.push(body);
     if (body.to === failingMailRecipient) {
@@ -205,27 +260,50 @@ try {
   const url = `/api/finance/invoices/${invoice.id}/checkout`;
   const operatorOptions = await api(parent, 'GET', '/api/finance/payment-operators');
   assert.deepEqual(operatorOptions.operators.map((item) => item.code), ['MTN', 'AIRTEL']);
+  assert(operatorOptions.phoneCountries.some((item) => item.code === 'BF' && item.currency === 'XOF'));
+  assert.equal(operatorOptions.fxRates.XAF, 1);
+  assert.equal(operatorOptions.fxRates.XOF, 1, 'le taux XOF est uniquement indicatif');
+  assert.equal(operatorOptions.fxRateKind, 'indicative');
   const quote = await api(parent, 'GET', `/api/finance/family/payment-quote?${new URLSearchParams({ invoiceId: invoice.id, amountMinor: '4000', operator: 'MTN' })}`);
   assert.equal(quote.quote.totalMinor, 4315);
-  await api(parent, 'POST', `/api/finance/invoices/${foreign.id}/checkout`, { amountMinor: 1000, operator: 'MTN' }, 404);
-  await api(parent, 'POST', url, { amountMinor: 10001, operator: 'MTN' }, 400);
-  const missingWebhook = await request(url, { method: 'POST', cookie: parent, body: { amountMinor: 4000, operator: 'MTN' } });
+  await api(parent, 'POST', `/api/finance/invoices/${foreign.id}/checkout`, { amountMinor: 1000, operator: 'MTN', msisdn: '+242061234567' }, 404);
+  await api(parent, 'POST', url, { amountMinor: 10001, operator: 'MTN', msisdn: '+242061234567' }, 400);
+  await api(parent, 'POST', url, { amountMinor: 4000, operator: 'MTN' }, 400);
+  const missingWebhook = await request(url, { method: 'POST', cookie: parent,
+    body: { amountMinor: 4000, operator: 'MTN', msisdn: '+242061234567' } });
   assert.equal(missingWebhook.status, 400);
   assert.match(missingWebhook.json.error, /webhook/i);
-  assert.equal(collectionCalls.length, 0, 'aucune session créée avant configuration du webhook signé');
+  assert.equal(directCollectionCalls.length, 0, 'aucune collecte avant configuration du webhook signé');
+  assert.equal(collectionCalls.length, 0, 'aucune session Checkout créée pour une facture familiale');
   await api(superAdmin, 'PUT', '/api/platform/integration/payments', { apiKey: 'mr_test_mock', webhookSecret: secret });
-  const [first, duplicate] = await Promise.all([request(url, { method: 'POST', cookie: parent, body: { amountMinor: 4000, operator: 'MTN' } }), request(url, { method: 'POST', cookie: parent, body: { amountMinor: 4000, operator: 'MTN' } })]);
+  const foreignPhone = await request(url, { method: 'POST', cookie: parent,
+    body: { amountMinor: 4000, operator: 'MTN', msisdn: '+226 70 00 00 00' } });
+  assert.equal(foreignPhone.status, 400);
+  assert.match(foreignPhone.json.error, /Burkina Faso/i);
+  assert.equal(directCollectionCalls.length, 0, 'une devise/tarification non compatible ne déclenche aucune collecte');
+
+  const paymentBody = { amountMinor: 4000, operator: 'MTN', msisdn: '+242 06 123 45 67' };
+  const [first, duplicate] = await Promise.all([request(url, { method: 'POST', cookie: parent, body: paymentBody }),
+    request(url, { method: 'POST', cookie: parent, body: paymentBody })]);
   assert.deepEqual([first.status, duplicate.status].sort(), [201, 409]);
   const result = first.status === 201 ? first.json : duplicate.json;
-  assert.equal(collectionCalls.length, 1);
-  assert.equal(collectionCalls[0].body.amount, 4315);
-  assert.equal(collectionCalls[0].body.countries[0], 'CG');
-  assert.deepEqual(collectionCalls[0].body.operators, ['MTN']);
+  assert.equal(directCollectionCalls.length, 1);
+  const collectionCall = directCollectionCalls[0];
+  assert.equal(collectionCall.body.amount, 4315);
+  assert.equal(collectionCall.body.currency, 'XAF');
+  assert.equal(collectionCall.body.phone, '24261234567');
+  assert.equal(collectionCall.body.operator, 'MTN');
+  assert.equal(collectionCall.body.customer.country, 'CG');
+  assert.equal(collectionCall.body.client_reference, result.intent.reference);
+  assert.equal(collectionCall.idempotencyKey, result.intent.reference);
   assert.equal(result.intent.quote.principalMinor, 4000);
   assert.equal(result.intent.quote.collectionFeeMinor, 195);
   assert.equal(result.intent.quote.payoutFeeMinor, 120);
   assert.equal(result.intent.quote.totalMinor, 4315);
-  assert.match(result.intent.checkoutUrl, /^https:\/\/example\.com\/checkout\/mock-session$/);
+  assert.equal(result.intent.collectionStatus, 'pending');
+  assert.equal(result.intent.nextAction.type, 'customer_approval');
+  assert.equal(result.intent.nextAction.ussdCode, '*126#');
+  assert.equal(result.intent.checkoutUrl, undefined, 'les factures familiales utilisent la collection directe, pas Checkout sans numéro');
   const reference = result.intent.reference;
   async function signedWebhook(type, object) {
     const body = JSON.stringify({ id: `evt-${Date.now()}-${++webhookEventNumber}`, object: 'event', type,
@@ -234,23 +312,31 @@ try {
     const signature = createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
     return request('/api/webhooks/monerails', { method: 'POST', body, headers: { 'monerail-signature': `t=${timestamp},v1=${signature}` } });
   }
-  const webhook = (amount, currency = 'XAF') => signedWebhook('checkout.session.completed', {
-    client_reference: reference, status: 'complete', amount, currency,
-    payment: { collection: 'collection-1', amount, fee: 195 },
+  const collectionWebhook = (amount, currency = 'XAF', phone = '24261234567') => signedWebhook('collection.succeeded', {
+    id: 'collection-1', object: 'collection', status: 'succeeded', client_reference: reference,
+    amount, currency, fee: 195, net: amount - 195,
+    customer: { name: 'Parent Ondongo', phone, country: 'CG' }, operator: 'MTN',
   });
   const pending = await api(parent, 'POST', `/api/finance/family/payment-intents/${reference}/confirm`, {});
-  assert.equal(pending.state, 'en_attente', 'une session non payée reste en attente');
-  assert.equal((await webhook(5000)).status, 400);
-  assert.equal((await webhook(4315, 'XOF')).status, 400);
-  sessionStatus = 'complete';
+  assert.equal(pending.state, 'en_attente', 'une collecte non réglée reste en attente');
+  assert.equal(pending.collectionStatus, 'pending');
+  assert.equal((await collectionWebhook(5000)).status, 400, 'un montant supérieur est refusé');
+  assert.equal((await collectionWebhook(4315, 'XOF')).status, 400, 'une devise incohérente est refusée');
+  assert.equal((await collectionWebhook(4315, 'XAF', '24269999999')).status, 400, 'un numéro différent est refusé');
+  const paidCollection = directCollections.get('collection-1');
+  paidCollection.status = 'succeeded';
+  paidCollection.fee = 195;
+  paidCollection.net = 4120;
+  paidCollection.next_action = null;
   const confirmed = await api(parent, 'POST', `/api/finance/family/payment-intents/${reference}/confirm`, {});
-  assert.equal(confirmed.state, 'paye', 'le retour famille vérifie Monerails côté serveur');
-  assert.equal((await webhook(4315)).status, 200);
-  assert.equal((await webhook(4315)).status, 200);
+  assert.equal(confirmed.state, 'paye', 'la vérification API rapproche une collecte réussie');
+  assert.equal((await collectionWebhook(4315)).status, 200);
+  assert.equal((await collectionWebhook(4315)).status, 200);
   const detail = await api(admin, 'GET', `/api/finance/invoices/${invoice.id}`);
   assert.equal(detail.invoice.paidMinor, 4000); assert.equal(detail.payments.length, 1);
   const history = await api(parent, 'GET', '/api/finance/family/payment-intents');
   assert(history.items.some((item) => item.reference === reference && item.status === 'paye'));
+  assert.equal(history.items.find((item) => item.reference === reference).msisdn, undefined, 'le numéro ne fuit pas dans l’historique parent');
   const wallet = await api(admin, 'GET', '/api/finance/wallet');
   assert(wallet.wallet.movements.some((item) => item.reference === reference && item.invoiceReference === invoice.reference));
   assert.equal(wallet.wallet.providerNetMinor, 4120, 'net Monerails rapproché après collecte');
@@ -303,6 +389,56 @@ try {
   assert.equal(paidWallet.wallet.withdrawals.find((item) => item.reference === payoutTwo.withdrawal.reference).status, 'payee');
   assert.equal(paidWallet.wallet.availableMinor, 0, 'un payout réussi consomme le principal et les frais réseau');
   assert.equal(payoutCalls.length, 2);
+
+  const otpQuote = await api(parent, 'GET', `/api/finance/family/payment-quote?${new URLSearchParams({
+    invoiceId: invoice.id, amountMinor: '1000', operator: 'MTN',
+  })}`);
+  collectionStatus = 'requires_otp';
+  collectionAction = { type: 'otp', message: 'Saisissez le code reçu par SMS.', ussd_code: null };
+  const otpIntent = await api(parent, 'POST', `/api/finance/invoices/${invoice.id}/checkout`, {
+    amountMinor: 1000, operator: 'MTN', msisdn: '+242061234567',
+  }, 201);
+  assert.equal(otpIntent.intent.collectionStatus, 'requires_otp');
+  assert.equal(otpIntent.intent.nextAction.type, 'otp');
+  const invalidOtp = await request(`/api/finance/family/payment-intents/${otpIntent.intent.reference}/authorize`, {
+    method: 'POST', cookie: parent, body: { otp: '12ab' },
+  });
+  assert.equal(invalidOtp.status, 400, 'un code mal formé n’est pas transmis au prestataire');
+  const authorizedCollection = await api(parent, 'POST',
+    `/api/finance/family/payment-intents/${otpIntent.intent.reference}/authorize`, { otp: '123456' });
+  assert.equal(authorizedCollection.collectionStatus, 'processing');
+  assert.equal(collectionAuthorizations.at(-1).body.otp, '123456');
+  const otpCollection = [...directCollections.values()].find((item) => item.client_reference === otpIntent.intent.reference);
+  otpCollection.status = 'succeeded';
+  otpCollection.fee = otpQuote.quote.collectionFeeMinor;
+  otpCollection.net = otpCollection.amount - otpCollection.fee;
+  const otpConfirmed = await api(parent, 'POST',
+    `/api/finance/family/payment-intents/${otpIntent.intent.reference}/confirm`, {});
+  assert.equal(otpConfirmed.state, 'paye', 'une collecte après OTP est rapprochée par vérification serveur');
+
+  const lostQuote = await api(parent, 'GET', `/api/finance/family/payment-quote?${new URLSearchParams({
+    invoiceId: invoice.id, amountMinor: '1000', operator: 'MTN',
+  })}`);
+  loseNextCollectionResponse = true;
+  const uncertainCollection = await request(`/api/finance/invoices/${invoice.id}/checkout`, {
+    method: 'POST', cookie: parent,
+    body: { amountMinor: 1000, operator: 'MTN', msisdn: '+242061234567' },
+  });
+  assert.equal(uncertainCollection.status, 502, uncertainCollection.text);
+  const uncertainReference = directCollectionCalls.at(-1).body.client_reference;
+  const uncertainRow = [...directCollections.values()].find((item) => item.client_reference === uncertainReference);
+  assert(uncertainRow, 'la collection créée malgré une réponse perdue reste retrouvable par référence');
+  const pendingRecovered = await api(parent, 'POST',
+    `/api/finance/family/payment-intents/${uncertainReference}/confirm`, {});
+  assert.equal(pendingRecovered.state, 'en_attente', 'une collecte incertaine est retrouvée sans en créer une seconde');
+  const collectionCountAfterLoss = directCollectionCalls.length;
+  uncertainRow.status = 'succeeded';
+  uncertainRow.fee = lostQuote.quote.collectionFeeMinor;
+  uncertainRow.net = uncertainRow.amount - uncertainRow.fee;
+  const paidRecovered = await api(parent, 'POST',
+    `/api/finance/family/payment-intents/${uncertainReference}/confirm`, {});
+  assert.equal(paidRecovered.state, 'paye');
+  assert.equal(directCollectionCalls.length, collectionCountAfterLoss, 'le rétablissement ne crée pas de double débit');
 
   const schoolProfile = await api(admin, 'GET', '/api/school/profile');
   await api(admin, 'PATCH', '/api/school/profile', { publicListing: true, admissionsOpen: true, testFee: 4000,
@@ -361,7 +497,7 @@ try {
   assert.equal(recoveredCheckout.status, 200, recoveredCheckout.text);
   assert.equal(recoveredCheckout.json.reference, uncertainCheckout.json.reference, 'reprise sur la même référence Monerails');
   assert.match(recoveredCheckout.json.checkoutUrl, /^https:\/\//);
-  assert.equal(createdCheckoutSessions, 2, 'un rejeu après réponse perdue ne crée pas une deuxième session');
+  assert.equal(createdCheckoutSessions, 1, 'un rejeu après réponse perdue ne crée pas une deuxième session');
   const admissionCheckoutCall = collectionCalls[1];
   assert.equal(admissionCheckoutCall.body.amount, 4315);
   assert.equal(admissionCheckoutCall.body.currency, 'XAF');
@@ -372,7 +508,7 @@ try {
   assert.equal(new URL(admissionCheckoutCall.body.cancel_url).searchParams.get('paiement'), 'annule');
   assert.equal(admissionCheckoutCall.idempotencyKey, recoveredCheckout.json.reference);
 
-  const admissionSession = checkoutSessions.get('mock-session-2');
+  const admissionSession = checkoutSessions.get('mock-session');
   admissionSession.status = 'complete';
   admissionSession.amount = 5000;
   const incoherentSession = await request(`/api/public/admissions/${admissionToken}/confirm`, { method: 'POST', body: {} });
@@ -410,7 +546,7 @@ try {
   assert.equal(validatedUrl.status, 200, validatedUrl.text);
   assert.match(validatedUrl.json.checkoutUrl, /^https:\/\//);
   assert.equal(validatedUrl.json.reference, rejectedUrl.json.reference);
-  assert.equal(createdCheckoutSessions, 3, 'la réponse invalide est reprise avec la même référence idempotente');
+  assert.equal(createdCheckoutSessions, 2, 'la réponse invalide est reprise avec la même référence idempotente');
 
   // Parcours complet famille : email requis, admission acceptée, compte parent,
   // facture disponible, connexion et rattachement d'un deuxième enfant.
@@ -618,11 +754,16 @@ try {
   })}`);
   assert(enrollmentQuote.quote.totalMinor > firstFamilyInvoice.balanceMinor);
   const enrollmentCheckout = await api(family, 'POST', `/api/finance/invoices/${firstFamilyInvoice.id}/checkout`, {
-    amountMinor: firstFamilyInvoice.balanceMinor, operator: 'MTN',
+    amountMinor: firstFamilyInvoice.balanceMinor, operator: 'MTN', msisdn: '+242 06 123 45 67',
   }, 201);
-  assert.match(enrollmentCheckout.intent.checkoutUrl, /^https:\/\//);
-  const hostedSessionId = decodeURIComponent(new URL(enrollmentCheckout.intent.checkoutUrl).pathname.split('/').pop());
-  checkoutSessions.get(hostedSessionId).status = 'complete';
+  assert.equal(enrollmentCheckout.intent.collectionStatus, 'pending');
+  assert.equal(enrollmentCheckout.intent.checkoutUrl, undefined);
+  const enrollmentCollection = [...directCollections.values()].find((item) => item.client_reference === enrollmentCheckout.intent.reference);
+  assert(enrollmentCollection, 'une collecte Monerails a été créée pour la facture de la famille');
+  enrollmentCollection.status = 'succeeded';
+  enrollmentCollection.fee = 195;
+  enrollmentCollection.net = enrollmentCollection.amount - 195;
+  enrollmentCollection.next_action = null;
   const confirmedEnrollmentPayment = await api(family, 'POST',
     `/api/finance/family/payment-intents/${enrollmentCheckout.intent.reference}/confirm`, {});
   assert.equal(confirmedEnrollmentPayment.state, 'paye');
@@ -631,10 +772,35 @@ try {
   assert.equal(refreshedFamilyDashboard.kpis.paid, 25000, 'un paiement rattaché à une facture est compté une seule fois');
   assert.equal(refreshedFamilyDashboard.children.find((child) => child.id === firstEnrollment.student.id).paid, 25000);
 
+  const legacyCheckoutInvoice = await create(children.items[0].id);
+  const legacyCheckout = await api(admin, 'POST', '/api/finance/momo/intents', {
+    invoiceId: legacyCheckoutInvoice.id, provider: 'monerails', operator: 'MTN', amountMinor: 1000,
+    msisdn: '+242061234567',
+  }, 201);
+  assert.match(legacyCheckout.intent.checkoutUrl, /^https:\/\//);
+  const legacyDb = new DatabaseSync(join(dir, 'test.db'));
+  const legacyIntentRow = legacyDb.prepare('SELECT payload FROM payment_intents WHERE reference = ?')
+    .get(legacyCheckout.intent.reference);
+  const legacyPayload = JSON.parse(legacyIntentRow.payload);
+  legacyPayload.checkoutUrl = 'http://insecure.example/checkout';
+  legacyDb.prepare('UPDATE payment_intents SET payload = ? WHERE reference = ?')
+    .run(JSON.stringify(legacyPayload), legacyCheckout.intent.reference);
+  legacyDb.close();
+  const legacyHistoryWithoutSafeLink = await api(parent, 'GET', '/api/finance/family/payment-intents');
+  assert.equal(legacyHistoryWithoutSafeLink.items.find((item) => item.reference === legacyCheckout.intent.reference).checkoutUrl,
+    null, 'un lien de paiement HTTP n’est jamais exposé à la famille');
+  const resumedLegacyCheckout = await api(parent, 'POST',
+    `/api/finance/family/payment-intents/${legacyCheckout.intent.reference}/confirm`, {});
+  assert.equal(resumedLegacyCheckout.state, 'en_attente');
+  assert.equal(resumedLegacyCheckout.checkoutUrl, legacyCheckout.intent.checkoutUrl,
+    'la session Checkout Monerails encore ouverte peut être reprise');
+  const legacyHistoryWithSafeLink = await api(parent, 'GET', '/api/finance/family/payment-intents');
+  assert.equal(legacyHistoryWithSafeLink.items.find((item) => item.reference === legacyCheckout.intent.reference).checkoutUrl,
+    legacyCheckout.intent.checkoutUrl, 'le lien de reprise vérifié reste visible dans l’historique parent');
+
   console.log('✓ Admissions publiques : photo et pièces jointes persistées, reprises sans doublon, Checkout Monerails récupéré après réponse perdue et rapprochement strict.');
   console.log('✓ Parcours parent : connexion, gestion des familles, enfants cloisonnés, remise/réinitialisation des identifiants, suspension et réactivation.');
-  console.log('✓ Admissions et facturation parent : e-mail requis, identifiants protégés, frères/sœurs rattachés et facture payée après vérification Monerails.')
-  console.log('✓ Checkout familial : tarifs officiels, opérateur fixé et frais affichés avant paiement.');
+  console.log('✓ Facturation familiale : collecte par numéro, OTP, reprise des Checkout historiques, devis indicatif et solde réduit après confirmation seulement.');
   console.log('✓ Portefeuille : payout Monerails idempotent, webhook signé, échec libéré et succès rapproché (prestataire simulé).');
 } finally {
   child.kill('SIGTERM'); await new Promise((resolve) => child.once('exit', resolve));

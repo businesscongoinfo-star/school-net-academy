@@ -12,7 +12,7 @@ db.exec(`CREATE TABLE users(id TEXT,role TEXT,status TEXT,tenant_id TEXT);
  CREATE TABLE schedules(id TEXT,school_id TEXT,day TEXT,program_id TEXT,class_id TEXT,title TEXT,start_time TEXT,end_time TEXT,kind TEXT,room TEXT);
  CREATE TABLE student_accounts(student_id TEXT,user_id TEXT,school_id TEXT);
  CREATE TABLE courses(id TEXT,school_id TEXT,title TEXT,subject TEXT,level TEXT,description TEXT,status TEXT);
- CREATE TABLE course_lessons(id TEXT,course_id TEXT,school_id TEXT,title TEXT,kind TEXT,duration_minutes INTEGER,summary TEXT,resource_url TEXT,status TEXT,position INTEGER);
+ CREATE TABLE course_lessons(id TEXT,course_id TEXT,school_id TEXT,title TEXT,kind TEXT,duration_minutes INTEGER,summary TEXT,resource_url TEXT,status TEXT,position INTEGER,live_at TEXT,meeting_url TEXT);
  CREATE TABLE announcements(id TEXT,school_id TEXT,title TEXT,body TEXT,published_at TEXT,created_at TEXT,status TEXT,audience TEXT);
  CREATE TABLE student_portal_documents(id TEXT,student_id TEXT,school_id TEXT,title TEXT,kind TEXT,file_name TEXT,mime TEXT,size INTEGER,created_at TEXT);
  INSERT INTO tenants VALUES ('u1','universite'),('u2','universite');
@@ -21,7 +21,13 @@ db.exec(`CREATE TABLE users(id TEXT,role TEXT,status TEXT,tenant_id TEXT);
  INSERT INTO students VALUES ('sa','u1','A','A','a','L1',NULL,'p1','etudiant','actif'),('sb','u1','B','B','b','L2',NULL,'p2','etudiant','actif'),('sc','u2','C','C','c','L1',NULL,'p3','etudiant','actif');
  INSERT INTO student_accounts VALUES ('sa','a','u1'),('sb','b','u1'),('sc','c','u2');
  INSERT INTO courses VALUES ('c1','u1','C1','Math','L1','','publie'),('c2','u1','C2','Math','L2','','publie'),('draft','u1','Draft','Math','L1','','brouillon'),('other','u2','Other','Math','L1','','publie');
- INSERT INTO course_lessons VALUES ('l1','c1','u1','Lesson','lecon',20,'','https://example.test/doc','publie',1),('l2','c1','u1','Draft','lecon',20,'','https://example.test','brouillon',2),('l3','c1','u1','Unsafe','lecon',20,'','javascript:alert(1)','publie',3),('l4','other','u2','Other','lecon',20,'','https://example.test','publie',1);
+ INSERT INTO course_lessons VALUES
+ ('l1','c1','u1','Lesson','lecon',20,'','https://example.test/doc','publie',1,NULL,NULL),
+ ('l2','c1','u1','Draft','lecon',20,'','https://example.test','brouillon',2,NULL,NULL),
+ ('l3','c1','u1','Unsafe','lecon',20,'','javascript:alert(1)','publie',3,NULL,NULL),
+ ('l4','other','u2','Other','lecon',20,'','https://example.test','publie',1,NULL,NULL),
+ ('l5','c1','u1','Live','live',45,'Live summary',NULL,'publie',4,'2027-01-01T10:30:00.000Z','https://meet.google.com/test'),
+ ('l6','c1','u1','Unsafe meeting','live',45,'',NULL,'publie',5,'2027-01-01T11:30:00.000Z','javascript:alert(1)');
  INSERT INTO announcements VALUES ('all','u1','All','OK',NULL,'2026','publie','tous'),('students','u1','Students','OK',NULL,'2026','publie','eleves'),('parents','u1','Parents','secret',NULL,'2026','publie','parents'),('draft','u1','Draft','secret',NULL,'2026','brouillon','eleves'),('other','u2','Other','secret',NULL,'2026','publie','eleves');
  INSERT INTO student_portal_documents VALUES ('doc-a','sa','u1','Relevé','releve','releve.pdf','application/pdf',100,'2026-01-01'),('doc-b','sb','u1','Autre','autre','autre.pdf','application/pdf',200,'2026-01-01');`);
 db.prepare('INSERT INTO schedules VALUES(?,?,?,?,?,?,?,?,?,?)').run('schedule-a','u1',today,'p1',null,'Cours de programme','09:00','10:00','Cours','A-1');
@@ -34,8 +40,12 @@ assert.deepEqual(a.todaySchedule.map(x=>x.id),['schedule-a']);
 assert.deepEqual(studentPortalSnapshot(db,'b').todaySchedule.map(x=>x.id),['schedule-b']);
 assert.deepEqual(studentPortalSnapshot(db,'c').todaySchedule.map(x=>x.id),['schedule-c']);
 assert.deepEqual(a.courses.map(x=>x.id),['c1']);
-assert.deepEqual(a.lessons.map(x=>x.id),['l1','l3']);
+assert.deepEqual(a.lessons.map(x=>x.id),['l1','l3','l5','l6']);
 assert.equal(a.lessons[1].resourceUrl,null);
+assert.equal(a.lessons[2].kind,'live');
+assert.equal(a.lessons[2].liveAt,'2027-01-01T10:30:00.000Z');
+assert.equal(a.lessons[2].meetingUrl,'https://meet.google.com/test');
+assert.equal(a.lessons[3].meetingUrl,null);
 assert.deepEqual(a.announcements.map(x=>x.id).sort(),['all','students']);
 assert.deepEqual(a.documents.map(x=>x.id),['doc-a']);
 assert.deepEqual(studentPortalSnapshot(db,'b').documents.map(x=>x.id),['doc-b']);

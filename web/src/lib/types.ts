@@ -212,10 +212,12 @@ export interface AdmissionPayment {
 export interface CourseLesson {
   id: string;
   title: string;
-  kind: 'chapitre' | 'lecon' | 'exercice' | 'quiz' | 'ressource';
+  kind: 'chapitre' | 'lecon' | 'exercice' | 'quiz' | 'ressource' | 'live';
   durationMinutes: number;
   status: 'publie' | 'brouillon';
   resourceUrl?: string | null;
+  meetingUrl?: string | null;
+  liveAt?: string | null;
   summary?: string | null;
   position: number;
 }
