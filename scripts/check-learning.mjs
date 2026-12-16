@@ -47,13 +47,44 @@ try {
   const otherLevel = await create('Cours autre niveau', 'Niveau sans correspondance', 'publie');
   await api(admin, 'POST', `/api/courses/${visible}/lessons`, { title: 'Leçon visible', status: 'publie', summary: 'Contenu de test', resourceUrl: 'https://example.org/lesson' }, 201);
   await api(admin, 'POST', `/api/courses/${visible}/lessons`, { title: 'Leçon confidentielle', status: 'brouillon' }, 201);
+  const ignoredLiveFields = await api(admin, 'POST', `/api/courses/${draft}/lessons`, {
+    title: 'Leçon sans séance', kind: 'lecon', liveAt: '2026-11-02T14:30:00.000Z', meetingUrl: 'https://meet.example.org/session',
+  }, 201);
+  assert.equal(ignoredLiveFields.lesson.liveAt, null);
+  assert.equal(ignoredLiveFields.lesson.meetingUrl, null);
+  const liveSession = await api(admin, 'POST', `/api/courses/${visible}/lessons`, {
+    title: 'Séance en direct', kind: 'live', status: 'publie', durationMinutes: 45,
+    liveAt: '2026-11-02T14:30:00.000Z', meetingUrl: 'https://meet.example.org/session/abc',
+  }, 201);
+  assert.equal(liveSession.lesson.liveAt, '2026-11-02T14:30:00.000Z');
+  assert.equal(liveSession.lesson.meetingUrl, 'https://meet.example.org/session/abc');
+  await api(admin, 'POST', `/api/courses/${visible}/lessons`, { title: 'Séance sans horaire', kind: 'live', meetingUrl: 'https://meet.example.org/session' }, 400);
+  await api(admin, 'POST', `/api/courses/${visible}/lessons`, { title: 'Lien non sécurisé', kind: 'live', liveAt: '2026-11-02T14:30:00.000Z', meetingUrl: 'http://meet.example.org/session' }, 400);
+  await api(admin, 'POST', `/api/courses/${visible}/lessons`, { title: 'Date sans fuseau', kind: 'live', liveAt: '2026-11-02T14:30', meetingUrl: 'https://meet.example.org/session' }, 400);
   await api(admin, 'POST', `/api/courses/${visible}/lessons`, { title: 'Lien dangereux', resourceUrl: 'javascript:alert(1)' }, 400);
   const list = await api(parent, 'GET', '/api/courses');
-  assert(list.items.some((item) => item.id === visible && item.lessonsCount === 1 && item.outlineCount === 1));
+  assert(list.items.some((item) => item.id === visible && item.lessonsCount === 2 && item.outlineCount === 2));
   assert(!list.items.some((item) => item.id === draft || item.id === otherLevel));
   const detail = await api(parent, 'GET', `/api/courses/${visible}`);
-  assert.equal(detail.lessons.length, 1); assert.equal(detail.lessons[0].title, 'Leçon visible');
-  assert.equal(detail.course.lessonsCount, 1); assert.equal(detail.canManage, false);
+  assert.equal(detail.lessons.length, 2); assert.equal(detail.lessons[0].title, 'Leçon visible');
+  const visibleLiveSession = detail.lessons.find((lesson) => lesson.kind === 'live');
+  assert.ok(visibleLiveSession, 'la séance publiée apparaît dans la vue familiale');
+  assert.equal(visibleLiveSession.liveAt, '2026-11-02T14:30:00.000Z');
+  assert.equal(visibleLiveSession.meetingUrl, 'https://meet.example.org/session/abc');
+  assert.equal(detail.course.lessonsCount, 2); assert.equal(detail.canManage, false);
+  await api(admin, 'PATCH', `/api/courses/${visible}/lessons/${liveSession.lesson.id}`, { meetingUrl: null }, 400);
+  const updatedLiveSession = await api(admin, 'PATCH', `/api/courses/${visible}/lessons/${liveSession.lesson.id}`, {
+    liveAt: '2026-11-03T15:00:00.000Z', meetingUrl: 'https://meet.example.org/session/updated',
+  });
+  assert.equal(updatedLiveSession.lesson.liveAt, '2026-11-03T15:00:00.000Z');
+  assert.equal(updatedLiveSession.lesson.kind, 'live');
+  assert.equal(updatedLiveSession.lesson.durationMinutes, 45);
+  assert.equal(updatedLiveSession.lesson.status, 'publie');
+  await api(admin, 'PATCH', `/api/courses/${visible}/lessons/${liveSession.lesson.id}`, { kind: 'lecon' });
+  const regularLesson = (await api(admin, 'GET', `/api/courses/${visible}`)).lessons.find((lesson) => lesson.id === liveSession.lesson.id);
+  assert.equal(regularLesson.kind, 'lecon');
+  assert.equal(regularLesson.liveAt, null);
+  assert.equal(regularLesson.meetingUrl, null);
   await api(parent, 'GET', `/api/courses/${draft}`, undefined, 404);
   await api(parent, 'GET', `/api/courses/${otherLevel}`, undefined, 404);
   await api(parent, 'PATCH', `/api/courses/${visible}`, { title: 'Intrusion' }, 403);

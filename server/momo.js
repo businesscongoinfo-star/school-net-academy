@@ -5,10 +5,10 @@ import { getSetting } from './settings.js';
 /**
  * Paiement en ligne par Monerails uniquement.
  *
- * Sans clé, les tests locaux peuvent créer une intention en simulation. En
- * production, le paiement réel passe par la page hébergée de Monerails et son
- * webhook signé ; les autres moyens d'encaissement restent manuels et propres
- * à chaque établissement.
+ * Sans clé, les parcours de test peuvent créer une intention en simulation.
+ * Les factures familiales passent par la collecte Mobile Money serveur-à-serveur
+ * (numéro/opérateur explicites); les parcours avec redirection utilisent Checkout.
+ * Tout paiement en ligne est rapproché par webhook signé ou vérification serveur.
  */
 export const PROVIDERS = {
   monerails: {
@@ -299,6 +299,128 @@ export async function findMonerailsPayoutByReference(reference) {
   } catch (error) {
     return { ok: false, status: 502, error: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 160)}` };
   }
+}
+
+function monerailsObject(payload) {
+  return payload?.data?.object ?? payload?.data ?? payload;
+}
+
+async function monerailsCollectionRequest(path, { method = 'GET', body = undefined, idempotencyKey = null } = {}) {
+  const settings = monerailsConfig();
+  if (!settings.apiKey) return { ok: false, status: 400, code: 'api_key_missing', error: 'La clé API Monerails est absente.' };
+  try {
+    const response = await fetch(`${settings.baseUrl}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${settings.apiKey}`,
+        Accept: 'application/json',
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const providerError = payload?.error ?? {};
+      const code = String(providerError.code ?? `http_${response.status}`).slice(0, 80);
+      const message = String(providerError.message ?? JSON.stringify(payload).slice(0, 180));
+      return {
+        ok: false, status: response.status, code,
+        uncertain: response.status >= 500 || response.status === 408 || response.status === 429,
+        error: `Monerails : ${code} — ${message}`.slice(0, 240),
+      };
+    }
+    return { ok: true, status: response.status, object: monerailsObject(payload) };
+  } catch (error) {
+    return {
+      ok: false, status: 502, code: 'network_uncertain', uncertain: true,
+      error: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 160)}`,
+    };
+  }
+}
+
+/**
+ * Envoie une demande de collecte sur le numéro choisi par le parent.
+ * Contrairement à Checkout (qui ne prend pas de numéro), la collection API
+ * Monerails prend le téléphone, le pays et l'opérateur explicitement.
+ */
+export async function requestMonerailsCollection({
+  amountMinor, currency, reference, description = '', country, operator, phone, customerName,
+}) {
+  const amount = Number(amountMinor);
+  const amountCode = String(currency ?? '').toUpperCase();
+  const countryCode = String(country ?? '').toUpperCase();
+  const operatorCode = String(operator ?? '').toUpperCase();
+  const clientReference = String(reference ?? '').trim();
+  const msisdn = String(phone ?? '').replace(/\D/g, '');
+  const name = String(customerName ?? '').trim().slice(0, 80);
+  if (!Number.isSafeInteger(amount) || amount <= 0 || !clientReference || clientReference.length > 64
+      || !/^[A-Z]{3}$/.test(amountCode) || !/^[A-Z]{2}$/.test(countryCode)
+      || !/^[A-Z0-9_-]{2,32}$/.test(operatorCode) || !/^\d{8,15}$/.test(msisdn)
+      || name.length < 2) {
+    return { ok: false, status: 400, code: 'collection_parameters_invalid', error: 'Les paramètres de collecte Mobile Money sont invalides.' };
+  }
+  const response = await monerailsCollectionRequest('/collections', {
+    method: 'POST', idempotencyKey: clientReference,
+    body: {
+      amount,
+      currency: amountCode,
+      phone: msisdn,
+      operator: operatorCode,
+      customer: { name, country: countryCode },
+      description: String(description).slice(0, 500),
+      client_reference: clientReference,
+      metadata: { reference: clientReference, payment_flow: 'school_invoice' },
+    },
+  });
+  if (!response.ok) return response;
+  const collection = response.object;
+  const externalRef = typeof collection?.id === 'string' ? collection.id.trim() : '';
+  const returnedAmount = Number(collection?.amount);
+  const returnedCurrency = String(collection?.currency ?? '').toUpperCase();
+  if (!externalRef || externalRef.length > 200 || collection?.client_reference !== clientReference
+      || !Number.isSafeInteger(returnedAmount) || returnedAmount !== amount || returnedCurrency !== amountCode) {
+    return {
+      ok: false, status: 502, code: 'collection_response_mismatch', uncertain: true,
+      externalRef: externalRef || null,
+      error: 'Monerails a renvoyé une collecte incomplète ou incohérente. Vérifiez son statut avant toute nouvelle tentative.',
+    };
+  }
+  return { ok: true, status: response.status, collection };
+}
+
+/** Récupère une collecte par son identifiant, sans faire confiance au navigateur. */
+export async function retrieveMonerailsCollection(collectionId) {
+  const id = String(collectionId ?? '').trim();
+  if (!id || id.length > 200) return { ok: false, status: 400, error: 'Identifiant de collecte absent ou invalide.' };
+  const result = await monerailsCollectionRequest(`/collections/${encodeURIComponent(id)}`);
+  return result.ok ? { ...result, collection: result.object } : result;
+}
+
+/** Recherche une collecte dont la réponse de création a été perdue. */
+export async function findMonerailsCollectionByReference(reference) {
+  const clientReference = String(reference ?? '').trim();
+  if (!clientReference) return { ok: false, status: 400, error: 'Référence de collecte absente.' };
+  const query = new URLSearchParams({ limit: '10', client_reference: clientReference });
+  const result = await monerailsCollectionRequest(`/collections?${query}`);
+  if (!result.ok) return result;
+  const list = Array.isArray(result.object?.data) ? result.object.data
+    : Array.isArray(result.object) ? result.object : [];
+  return { ok: true, collection: list.find((item) => item?.client_reference === clientReference) ?? null };
+}
+
+/** Transmet un code OTP uniquement à la collecte appartenant au parent. */
+export async function authorizeMonerailsCollection(collectionId, otp) {
+  const id = String(collectionId ?? '').trim();
+  const code = String(otp ?? '').trim();
+  if (!id || id.length > 200 || !/^\d{4,8}$/.test(code)) {
+    return { ok: false, status: 400, error: 'Le code de validation doit comporter de 4 à 8 chiffres.' };
+  }
+  const result = await monerailsCollectionRequest(`/collections/${encodeURIComponent(id)}/authorize`, {
+    method: 'POST', body: { otp: code },
+  });
+  return result.ok ? { ...result, collection: result.object } : result;
 }
 
 export async function requestPayment({ provider, amountMinor, currency, reference, description = '', country = null, operator = null }) {

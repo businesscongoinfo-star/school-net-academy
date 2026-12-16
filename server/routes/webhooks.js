@@ -3,6 +3,7 @@ import express from 'express';
 const { Router, raw } = express;
 import { get } from '../db.js';
 import { intentByReference, verifyMonerailsSignature } from '../momo.js';
+import { parseMobileMoneyPhone } from '../countries.js';
 import { getSetting, setSetting } from '../settings.js';
 import { notify, sendSms } from '../platform.js';
 import { emailTo } from '../notify.js';
@@ -125,23 +126,43 @@ router.post(
       return res.status(409).json({ error: 'fournisseur_incoherent', attendu: intent.provider });
     }
 
-    const paid = type.endsWith('.completed') || object.status === 'complete'
-      || object.status === 'succeeded';
+    const paid = type.endsWith('.completed') || type.endsWith('.succeeded')
+      || object.status === 'complete' || object.status === 'succeeded';
     const failed = type.endsWith('.expired') || type.endsWith('.failed') || type.endsWith('.canceled')
-      || ['failed', 'expired', 'canceled'].includes(String(object.status));
+      || ['failed', 'expired', 'canceled', 'cancelled'].includes(String(object.status));
+    let intentDetails = {};
+    try { intentDetails = JSON.parse(intent.payload || '{}'); } catch { /* format ancien */ }
+    const directCollection = intentDetails.paymentFlow === 'collection';
 
     // Pour les factures, répondre seulement après le rapprochement atomique :
     // une erreur doit pouvoir être retentée par le prestataire.
     if (intent.invoice_id) {
       if (paid) {
         const received = Number(object.amount ?? object.net ?? 0);
-        if (Number.isFinite(received) && received > 0 && received !== Number(intent.amount_minor)) {
+        const expected = Number(intent.amount_minor) || 0;
+        if (directCollection && (object.client_reference !== intent.reference
+            || !Number.isSafeInteger(received) || received <= 0 || received !== expected)) {
           recordAudit({ action: 'paiement.monerails_montant_invalide', entity: 'payment_intent', entityId: intent.id,
-            after: { attenduMinor: Number(intent.amount_minor), recu: received } });
-          return res.status(400).json({ error: 'montant_incoherent' });
+            after: { attenduMinor: expected, recu: Number.isFinite(received) ? received : null,
+              source: 'webhook_collection', referenceExacte: object.client_reference === intent.reference } });
+          return res.status(400).json({ error: 'montant_ou_reference_incoherent' });
         }
-        if (object.currency && String(object.currency).toUpperCase() !== String(intent.currency).toUpperCase()) {
+        if ((!object.currency && directCollection)
+            || (object.currency && String(object.currency).toUpperCase() !== String(intent.currency).toUpperCase())) {
           return res.status(400).json({ error: 'devise_incoherente' });
+        }
+        if (directCollection) {
+          const returnedOperator = String(object.operator ?? '').toUpperCase();
+          if (returnedOperator && returnedOperator !== String(intentDetails.operator ?? '').toUpperCase()) {
+            return res.status(400).json({ error: 'operateur_incoherent' });
+          }
+          const returnedPhone = object.customer?.phone;
+          if (returnedPhone) {
+            const normalized = parseMobileMoneyPhone(returnedPhone, intentDetails.country);
+            if (!normalized || normalized.msisdn !== String(intent.msisdn ?? '').replace(/\D/g, '')) {
+              return res.status(400).json({ error: 'numero_incoherent' });
+            }
+          }
         }
         try {
           const result = await confirmIntent(intent, { user: { id: null, name: 'webhook:monerails', role: 'systeme' },
@@ -155,7 +176,13 @@ router.post(
       }
       if (failed) {
         const { run, now } = await import('../db.js');
-        run("UPDATE payment_intents SET status = 'echec', updated_at = ? WHERE id = ? AND status = 'en_attente'", now(), intent.id);
+        const failedDetails = directCollection ? {
+          ...intentDetails, collectionStatus: object.status ?? type.split('.').at(-1),
+          nextAction: null, providerMessage: object.failure_message ?? null,
+          failure: { code: object.failure_code ?? object.status ?? type, message: object.failure_message ?? null, at: now() },
+        } : intentDetails;
+        run("UPDATE payment_intents SET status = 'echec', payload = ?, updated_at = ? WHERE id = ? AND status = 'en_attente'",
+          JSON.stringify(failedDetails).slice(0, 4000), now(), intent.id);
       }
       return res.json({ received: true });
     }

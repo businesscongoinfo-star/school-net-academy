@@ -389,6 +389,8 @@ CREATE TABLE IF NOT EXISTS course_lessons (
   status TEXT NOT NULL DEFAULT 'publie',
   resource_url TEXT,
   summary TEXT,
+  live_at TEXT,
+  meeting_url TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -1154,6 +1156,9 @@ function ensureColumn(table, column, definition) {
 
 export function migrate() {
   db.exec(SCHEMA);
+  // Séances en direct dans les leçons (migration douce des bases existantes).
+  ensureColumn('course_lessons', 'live_at', 'TEXT');
+  ensureColumn('course_lessons', 'meeting_url', 'TEXT');
   // Bases abîmées par une ancienne migration de `users` (voir ci-dessus).
   const repaired = repairLegacyReferences();
   if (repaired) console.log(`[db] ${repaired} table(s) réparée(s) : références « users_legacy_migration » remises sur « users ».`);

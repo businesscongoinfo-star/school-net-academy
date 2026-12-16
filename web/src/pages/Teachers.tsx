@@ -339,7 +339,7 @@ export function Teachers() {
                         </div>
                       </td>
                       <td>
-                        <Badge tone="primary">{teacher.subject}</Badge>
+                        <Badge tone="primary">{t(teacher.subject)}</Badge>
                         {teacher.diploma && <div className="cell-sub mt-4">{teacher.diploma}</div>}
                       </td>
                       <td className="hide-sm">
@@ -543,7 +543,7 @@ export function Teachers() {
         wide
         title={profile.data ? `${profile.data.teacher.firstName} ${profile.data.teacher.lastName}` : 'Fiche enseignant'}
         description={profile.data
-          ? `${profile.data.teacher.employeeNumber ?? 'sans matricule'} · ${profile.data.teacher.subject}`
+          ? `${profile.data.teacher.employeeNumber ?? 'sans matricule'} · ${t(profile.data.teacher.subject)}`
           : undefined}
         footer={(
           <>

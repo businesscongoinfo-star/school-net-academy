@@ -44,14 +44,24 @@ export function studentPortalSnapshot(db, userId) {
     WHERE school_id=? AND status='publie' AND trim(?) <> '' AND lower(trim(level))=lower(trim(?))
     ORDER BY title`).all(student.school_id, student.level ?? '', student.level ?? '');
   const lessons = db.prepare(`SELECT l.id,l.course_id AS courseId,l.title,l.kind,l.duration_minutes AS durationMinutes,
-      l.summary,l.resource_url AS resourceUrl
+      l.summary,l.resource_url AS resourceUrl,l.live_at AS liveAt,l.meeting_url AS meetingUrl
     FROM course_lessons l JOIN courses c ON c.id=l.course_id AND c.school_id=l.school_id
     WHERE c.school_id=? AND c.status='publie' AND l.status='publie' AND trim(?) <> ''
       AND lower(trim(c.level))=lower(trim(?))
     ORDER BY l.position,l.title`).all(student.school_id, student.level ?? '', student.level ?? '').map((lesson) => {
-    let safeUrl = null;
-    try { const url = new URL(lesson.resourceUrl); if (url.protocol === 'https:') safeUrl = url.href; } catch { /* aucune ressource */ }
-    return { ...lesson, resourceUrl: safeUrl };
+    const safeUrl = (value) => {
+      try {
+        const url = new URL(value);
+        return url.protocol === 'https:' && url.hostname && !url.username && !url.password ? url.href : null;
+      } catch { return null; }
+    };
+    const liveDate = lesson.liveAt ? new Date(lesson.liveAt) : null;
+    return {
+      ...lesson,
+      resourceUrl: safeUrl(lesson.resourceUrl),
+      meetingUrl: safeUrl(lesson.meetingUrl),
+      liveAt: liveDate && Number.isFinite(liveDate.getTime()) ? liveDate.toISOString() : null,
+    };
   });
   const announcements = db.prepare(`SELECT id,title,body,published_at AS publishedAt FROM announcements
     WHERE school_id=? AND status='publie' AND audience IN ('tous','eleves')

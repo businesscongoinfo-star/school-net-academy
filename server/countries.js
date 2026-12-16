@@ -38,8 +38,43 @@ export const MOBILE_MONEY_COUNTRIES = [
 ];
 
 const BY_CODE = new Map(MOBILE_MONEY_COUNTRIES.map((country) => [country.code, country]));
+const BY_DIAL = [...MOBILE_MONEY_COUNTRIES].sort((a, b) => b.dial.length - a.dial.length);
 
 export const onlineCountry = (code) => BY_CODE.get(String(code ?? '').toUpperCase()) ?? null;
+
+/**
+ * Déduit le pays d'un numéro Mobile Money et le normalise en format
+ * international sans « + », comme attendu par l'API Monerails.
+ * Les numéros locaux sont interprétés dans le pays de l'établissement.
+ */
+export function parseMobileMoneyPhone(value, defaultCountryCode = null) {
+  const raw = String(value ?? '').trim();
+  if (!raw || !/^[+\d\s().-]+$/.test(raw)) return null;
+  let digits = raw.replace(/\D/g, '');
+  const hasInternationalPrefix = raw.startsWith('+') || raw.startsWith('00');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (!digits || digits.length > 18) return null;
+
+  const defaultCountry = onlineCountry(defaultCountryCode);
+  let country = null;
+  let national = digits;
+  if (hasInternationalPrefix) {
+    country = BY_DIAL.find((item) => digits.startsWith(item.dial)) ?? null;
+  } else {
+    // Les numéros E.164 sans signe « + » sont courants dans les formulaires.
+    // On les reconnaît seulement si le numéro est assez long pour ne pas
+    // confondre un numéro national et un indicatif de pays.
+    country = BY_DIAL.find((item) => digits.startsWith(item.dial)
+      && digits.length >= item.dial.length + 6) ?? defaultCountry;
+  }
+  if (!country) return null;
+  if (digits.startsWith(country.dial)) national = digits.slice(country.dial.length);
+  // Retire le préfixe national 0 lorsqu'il est fourni avec l'indicatif.
+  if (national.startsWith('0')) national = national.slice(1);
+  const normalized = `${country.dial}${national}`;
+  if (national.length < 6 || normalized.length > 15 || !/^\d+$/.test(normalized)) return null;
+  return { country, msisdn: normalized, e164: `+${normalized}` };
+}
 
 /** Le pays a-t-il des opérateurs Mobile Money (donc un encaissement mobile) ? */
 export const hasMobileMoney = (code) => Boolean(onlineCountry(code));

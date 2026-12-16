@@ -81,9 +81,14 @@ try {
     lessonsCount: 1, durationHours: 1, description: 'Cours de vérification du portail.',
   } });
   const courseId = course.json.course.id;
-  run(`INSERT INTO course_lessons(id,course_id,school_id,title,kind,duration_minutes,position,status,resource_url,summary,created_at,updated_at)
-    VALUES(?,?,?,?,?,45,1,'publie',?,?,?,?)`,
+  run(`INSERT INTO course_lessons(id,course_id,school_id,title,kind,duration_minutes,position,status,resource_url,summary,live_at,meeting_url,created_at,updated_at)
+    VALUES(?,?,?,?,?,45,1,'publie',?,?,NULL,NULL,?,?)`,
   'lesson-flow', courseId, 'tnt_demo', 'Première leçon', 'lecon', 'https://example.test/lesson.pdf', 'Ressource publiée.', now(), now());
+  const liveAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  run(`INSERT INTO course_lessons(id,course_id,school_id,title,kind,duration_minutes,position,status,resource_url,summary,live_at,meeting_url,created_at,updated_at)
+    VALUES(?,?,?,?,?,45,2,'publie',NULL,?,?,?,?,?)`,
+  'lesson-flow-live', courseId, 'tnt_demo', 'Séance en direct', 'live', 'Séance planifiée.', liveAt,
+  'https://meet.example.test/course-room', now(), now());
 
   const invitation = await call('/student-portal/invitation-info', { method: 'POST', body: { token: activationToken }, expected: 200 });
   assert.equal(invitation.json.invitation.email, 'aline.student@example.test');
@@ -97,6 +102,10 @@ try {
   assert.equal(portal.json.student.id, studentId);
   assert.ok(portal.json.courses.some((item) => item.id === courseId));
   assert.ok(portal.json.lessons.some((item) => item.id === 'lesson-flow'));
+  const scheduledLesson = portal.json.lessons.find((item) => item.id === 'lesson-flow-live');
+  assert.equal(scheduledLesson.kind, 'live');
+  assert.equal(scheduledLesson.liveAt, liveAt);
+  assert.equal(scheduledLesson.meetingUrl, 'https://meet.example.test/course-room');
   assert.ok(portal.json.announcements.some((item) => item.id === announcement.json.announcement.id));
 
   // Document privé : le fichier n'est lisible qu'au titulaire du dossier.

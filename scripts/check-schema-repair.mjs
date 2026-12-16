@@ -62,8 +62,12 @@ function corrompre(db) {
     expires_at TEXT NOT NULL
   )`);
   const sessionsSql = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'sessions'").get().sql;
+  const lessonColumnsBefore = db.prepare('PRAGMA table_info(course_lessons)').all().map((column) => column.name);
+  for (const column of ['meeting_url', 'live_at']) {
+    if (lessonColumnsBefore.includes(column)) db.exec(`ALTER TABLE course_lessons DROP COLUMN ${column}`);
+  }
   db.close();
-  return { total, sessionsSql };
+  return { total, sessionsSql, lessonColumnsBefore };
 }
 
 console.log('Schéma — réparation après migration des rôles :');
@@ -77,6 +81,9 @@ let total = 0;
   total = etat.total;
   if (etat.sessionsSql.includes('users_legacy_migration')) ok('base de test bien abîmée', 'sessions → users_legacy_migration');
   else ko('base de test non abîmée', 'fixture invalide');
+  if (['live_at', 'meeting_url'].every((column) => etat.lessonColumnsBefore.includes(column))) {
+    ok('schéma ancien simulé', 'colonnes de séance en direct retirées avant la migration');
+  } else ko('schéma de séance en direct incomplet', etat.lessonColumnsBefore.join(', '));
 }
 
 try {
@@ -99,6 +106,11 @@ try {
   const usersSql = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'users'").get().sql;
   if (usersSql.includes("'staff'")) ok('rôle staff accepté', 'migration des rôles appliquée');
   else ko('rôle staff refusé');
+
+  const lessonColumns = db.prepare('PRAGMA table_info(course_lessons)').all().map((column) => column.name);
+  if (lessonColumns.includes('live_at') && lessonColumns.includes('meeting_url')) {
+    ok('colonnes de séance en direct restaurées', 'migration douce de course_lessons');
+  } else ko('colonnes de séance en direct manquantes', lessonColumns.join(', '));
 
   const apres = db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
   if (apres === total) ok('aucun compte perdu', `${apres} compte(s)`);
