@@ -49,7 +49,7 @@ Trois règles de sobriété :
 | --- | --- | --- |
 | **In-app** | toujours actif (table `notifications`) | — |
 | **E-mail** | `RESEND_API_KEY` (+ `MAIL_FROM`) ou SMTP, ou l'écran `/plateforme` → Intégrations | messages mis en file `en_attente`, visibles dans la console |
-| **SMS** | passerelle choisie dans `/plateforme` → Journal SMS : HTTP JSON (`SMS_API_URL` + `SMS_API_KEY`), **Twilio** (Account SID + Auth Token) ou **Africa's Talking** (utilisateur + clé), expéditeur `SMS_SENDER` | journalisés `simule` dans `sms_outbox` |
+| **SMS** | passerelle choisie dans `/plateforme` → Journal SMS : **Brevo** (clé API v3 + expéditeur), HTTP JSON (`SMS_API_URL` + `SMS_API_KEY`), **Twilio** (Account SID + Auth Token), **Africa's Talking** (utilisateur + clé) ou téléphone Android | journalisés `simule` dans `sms_outbox` |
 
 ### Reprise et relance
 

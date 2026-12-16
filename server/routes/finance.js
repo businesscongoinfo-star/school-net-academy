@@ -1093,17 +1093,77 @@ router.get('/family/payment-intents', asyncHandler(async (req, res) => {
       principalAmount: fromMinor(principalMinor, row.currency),
       surchargeAmount: fromMinor(Math.max(0, Number(row.amount_minor) - principalMinor), row.currency),
       operator: payload.operator ?? null,
-      collectionStatus: payload.collectionStatus ?? null,
-      nextAction: publicCollectionAction(payload.nextAction),
+      collectionStatus: row.provider === 'monerails' ? payload.collectionStatus ?? null : null,
+      nextAction: row.provider === 'monerails' ? publicCollectionAction(payload.nextAction) : null,
       checkoutUrl: row.status === 'en_attente' && row.provider === 'monerails' && payload.paymentFlow !== 'collection'
         ? publicMonerailsCheckoutUrl(payload.checkoutUrl) : null,
       providerMessage: typeof payload.providerMessage === 'string' ? payload.providerMessage.slice(0, 240) : null,
+      legacyAbandoned: row.status === 'echec' && payload.legacyAbandonment?.confirmedNoDebit === true,
       payerCountry: payload.payerCountry ?? null,
       currency: row.currency, status: row.status, provider: row.provider, createdAt: row.created_at,
       confirmedAt: row.confirmed_at, studentName: row.student_name, invoiceReference: row.invoice_reference,
       planName: row.plan_name ?? row.item_label,
     };
   }) });
+}));
+
+// Une famille peut clôturer une ancienne demande d'un prestataire retiré si elle
+// a vérifié qu'aucun débit n'est en cours. Les sessions Monerails restent non annulables ici.
+router.post('/family/payment-intents/:reference/abandon', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'parent') throw forbidden();
+  parseBody(z.object({ confirmNoDebit: z.literal(true) }), req.body);
+  const schoolId = schoolOf(req);
+  const scope = parentScope(req.user, 's');
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const intent = get(`SELECT i.* FROM payment_intents i JOIN students s ON s.id = i.student_id
+      WHERE i.reference = ? AND i.school_id = ? AND ${scope.sql}`,
+    req.params.reference, schoolId, ...scope.params);
+    if (!intent || !intent.invoice_id) throw notFound('Paiement introuvable.');
+
+    const invoice = get('SELECT status, net_minor, paid_minor FROM invoices WHERE id = ? AND school_id = ?',
+      intent.invoice_id, schoolId);
+    if (!invoice) throw notFound('Facture introuvable.');
+    if (invoice.status === 'annulee' || Number(invoice.paid_minor) >= Number(invoice.net_minor)) {
+      throw conflict('Cette facture est déjà réglée ou annulée. Actualisez la page avant de continuer.');
+    }
+
+    let payload = {};
+    try { payload = JSON.parse(intent.payload || '{}'); } catch { /* ancienne intention */ }
+    if (intent.status === 'echec' && payload.legacyAbandonment?.confirmedNoDebit === true) {
+      db.exec('COMMIT');
+      return res.json({ ok: true, state: 'echec', legacyAbandoned: true,
+        message: 'Cette ancienne demande est déjà clôturée. Vous pouvez reprendre le paiement de la facture.' });
+    }
+    if (intent.provider === 'monerails') {
+      throw conflict('Cette session Monerails peut encore être vérifiée ou reprise; elle ne peut pas être clôturée ici.');
+    }
+    if (intent.status !== 'en_attente') throw conflict('Cette ancienne demande n’est plus en attente.');
+
+    const closedAt = now();
+    const message = 'Demande clôturée après confirmation du parent qu’aucun débit n’est en cours. Aucun paiement n’a été enregistré.';
+    const principalMinor = Number(payload.principalMinor);
+    const closedPayload = {
+      ...(Number.isSafeInteger(principalMinor) && principalMinor > 0 ? { principalMinor } : {}),
+      ...(typeof payload.operator === 'string' ? { operator: payload.operator.slice(0, 32) } : {}),
+      providerMessage: message,
+      legacyAbandonment: { confirmedNoDebit: true, at: closedAt },
+    };
+    const updated = run(`UPDATE payment_intents SET status = 'echec', payload = ?, updated_at = ?
+      WHERE id = ? AND status = 'en_attente' AND provider <> 'monerails'`,
+    JSON.stringify(closedPayload), closedAt, intent.id);
+    if (!updated.changes) throw conflict('Le statut de cette demande a changé. Actualisez la page.');
+
+    recordAudit({ req, action: 'paiement.ancienne_demande_cloturee', entity: 'payment_intent', entityId: intent.id,
+      before: { reference: intent.reference, provider: intent.provider, status: 'en_attente' },
+      after: { reference: intent.reference, provider: intent.provider, status: 'echec', confirmedNoDebit: true } });
+    db.exec('COMMIT');
+    res.json({ ok: true, state: 'echec', legacyAbandoned: true, message });
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }));
 
 // Un code OTP de Monerails n'est transmis qu'après vérification de la famille et de la collecte.

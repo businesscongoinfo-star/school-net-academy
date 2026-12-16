@@ -136,8 +136,9 @@ export function mailConfig() {
 }
 
 /**
- * Passerelle SMS. Trois fournisseurs acceptés :
+ * Passerelle SMS. Fournisseurs acceptés :
  * - `webhook`       : POST JSON `{ to, from, message }` + `Authorization: Bearer <clé>` ;
+ * - `brevo`         : API v3 SMS transactionnel, clé API et expéditeur ;
  * - `twilio`        : identifiant = Account SID, clé = Auth Token ;
  * - `africastalking`: identifiant = nom d'utilisateur, clé = API key.
  * L'interface d'administration est prioritaire sur les variables d'environnement.
@@ -145,11 +146,13 @@ export function mailConfig() {
 export function smsConfig() {
   const stored = getSetting('sms', {}) || {};
   const url = String(stored.url || process.env.SMS_API_URL || '').trim();
-  const apiKey = String(stored.apiKey || process.env.SMS_API_KEY || '').trim();
+  const configuredProvider = String(stored.provider || process.env.SMS_PROVIDER || '').trim();
+  const brevoApiKey = String(process.env.BREVO_SMS_API_KEY || '').trim();
+  const selectedProvider = configuredProvider || (brevoApiKey ? 'brevo' : '');
+  const apiKey = String(stored.apiKey || (selectedProvider === 'brevo' ? brevoApiKey : '')
+    || process.env.SMS_API_KEY || '').trim();
   const username = String(stored.username || process.env.SMS_USERNAME || '').trim();
-  const provider = String(
-    stored.provider || process.env.SMS_PROVIDER || (url && apiKey ? 'webhook' : ''),
-  ).trim();
+  const provider = selectedProvider || (url && apiKey ? 'webhook' : '');
   return {
     provider,
     url,
@@ -162,7 +165,8 @@ export function smsConfig() {
     deviceToken: String(stored.deviceToken || process.env.SMS_DEVICE_TOKEN || '').trim(),
     deviceName: String(stored.deviceName || '').trim() || 'Téléphone de l’école',
     lastSeenAt: stored.lastSeenAt || null,
-    source: stored.apiKey || stored.url || stored.deviceToken ? 'interface' : (process.env.SMS_API_KEY ? 'environnement' : null),
+    source: stored.apiKey || stored.url || stored.deviceToken ? 'interface'
+      : (process.env.BREVO_SMS_API_KEY || process.env.SMS_API_KEY ? 'environnement' : null),
   };
 }
 
@@ -171,6 +175,7 @@ export function smsReady() {
   const config = smsConfig();
   if (config.provider === 'twilio') return Boolean(config.username && config.apiKey);
   if (config.provider === 'africastalking') return Boolean(config.username && config.apiKey);
+  if (config.provider === 'brevo') return Boolean(config.apiKey && /^[A-Za-z0-9]{3,11}$/.test(config.sender));
   if (config.provider === 'webhook') return Boolean(config.url && config.apiKey);
   // Le téléphone n'a pas besoin d'URL publique : c'est lui qui vient chercher
   // les messages. Seul le jeton compte.
