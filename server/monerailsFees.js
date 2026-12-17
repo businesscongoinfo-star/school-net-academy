@@ -6,6 +6,26 @@
  */
 export const MONERAILS_FEE_SCHEDULE_VERSION = 'public-2026-11-01';
 
+// Les tarifs de l'application sont en unités majeures; l'API Checkout attend
+// des entiers en unités mineures. CDF est à 2 décimales chez Monerails même si
+// le reste de l'application conserve les montants CDF entiers.
+const MONERAILS_MINOR_FACTORS = Object.freeze({
+  XAF: 1, XOF: 1, GNF: 1, CDF: 100, KES: 100, GHS: 100,
+  UGX: 1, TZS: 1, RWF: 1,
+});
+
+export function monerailsMinorFactor(currency) {
+  return MONERAILS_MINOR_FACTORS[String(currency ?? '').toUpperCase()] ?? null;
+}
+
+export function toMonerailsMinor(amountMajor, currency) {
+  const factor = monerailsMinorFactor(currency);
+  const amount = Number(amountMajor);
+  if (!factor || !Number.isFinite(amount) || amount <= 0) return null;
+  const minor = Math.round(amount * factor);
+  return Number.isSafeInteger(minor) && minor > 0 ? minor : null;
+}
+
 const operator = (label, collectionBps, payoutBps) => Object.freeze({
   label, collectionBps, payoutBps,
 });

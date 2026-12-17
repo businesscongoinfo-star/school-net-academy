@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { SchoolCard } from '../lib/types';
 import { StudentIdCard } from './student-card';
+import { StaticText } from './static-text';
+
 
 /**
  * Planche d'impression des cartes, au **format réel** 85,6 × 54 mm.
@@ -79,11 +81,8 @@ export function CardPrintSheet({
   return createPortal(
     <div className="print-sheet" role="document">
       <section className="print-section">
-        <h1 className="print-sheet-title">{heading} — rectos</h1>
-        <p className="print-sheet-note">
-          Format réel 85,6 × 54 mm (carte bancaire) · impression à 100 %, sans ajustement ni marge ajoutée.
-          Découpez le long des traits : les deux faces se collent dos à dos.
-        </p>
+        <h1 className="print-sheet-title">{heading}{<StaticText source={" — rectos"} />}</h1>
+        <p className="print-sheet-note">{<StaticText source={"Format réel 85,6 × 54 mm (carte bancaire) · impression à 100 %, sans ajustement ni marge ajoutée. Découpez le long des traits : les deux faces se collent dos à dos."} />}</p>
         <div className="print-grid">
           {cards.map((card) => (
             <div className="print-card-slot" key={`front-${card.studentId}`}>
@@ -94,8 +93,8 @@ export function CardPrintSheet({
       </section>
 
       <section className="print-section print-section-break">
-        <h1 className="print-sheet-title">{heading} — versos</h1>
-        <p className="print-sheet-note">Versos : règles d’usage, vérification par QR code et zones de signature.</p>
+        <h1 className="print-sheet-title">{heading}{<StaticText source={" — versos"} />}</h1>
+        <p className="print-sheet-note">{<StaticText source={"Versos : règles d’usage, vérification par QR code et zones de signature."} />}</p>
         <div className="print-grid">
           {cards.map((card) => (
             <div className="print-card-slot" key={`back-${card.studentId}`}>

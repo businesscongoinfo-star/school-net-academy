@@ -21,6 +21,8 @@ import { ConfirmDialog, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { FamilyInvoices } from './finance/FamilyInvoices';
 import { Link } from 'react-router-dom';
+import { StaticText } from '../components/static-text';
+
 
 const PAGE_SIZE = 12;
 
@@ -226,9 +228,7 @@ export function Payments() {
         subtitle={isAdmin ? 'Encaissements, échéances et relances de scolarité.' : 'Historique des frais de scolarité de vos enfants.'}
         actions={(
           <div className="row gap-8 wrap no-print">
-            <Button icon={Printer} onClick={() => window.print()} title="Imprimer la liste ou l'enregistrer en PDF">
-              Imprimer / PDF
-            </Button>
+            <Button icon={Printer} onClick={() => window.print()} title="Imprimer la liste ou l'enregistrer en PDF">{<StaticText source={"Imprimer / PDF"} />}</Button>
             <Button icon={Download} onClick={exportCsv} disabled={!items.length}>{__snaT("Exporter")}</Button>
             {isAdmin && <Button variant="primary" icon={Plus} onClick={() => openCreate()}>Enregistrer un paiement</Button>}
           </div>
@@ -248,7 +248,7 @@ export function Payments() {
           <SearchInput value={search} onChange={setSearch} placeholder={t("Élève ou référence…")} />
           <div className="filter-bar" style={{ marginLeft: 'auto' }}>
             <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label={t("Statut")}>
-              <option value="">Tous les statuts</option>
+              <option value="">{<StaticText source={"Tous les statuts"} />}</option>
               {Object.entries(PAYMENT_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
             </Select>
             <Select value={methodFilter} onChange={(event) => setMethodFilter(event.target.value)} aria-label={t("Moyen de paiement")}>
@@ -384,7 +384,7 @@ export function Payments() {
           )}
           <Field label={t("Élève")} htmlFor="pStudent" className="span-2">
             <Select id="pStudent" value={form.studentId} onChange={(event) => setForm({ ...form, studentId: event.target.value })}>
-              <option value="">Sélectionner un élève…</option>
+              <option value="">{<StaticText source={"Sélectionner un élève…"} />}</option>
               {(meta.data?.students ?? []).map((student) => (
                 <option key={student.id} value={student.id}>{student.name} · {student.className ?? 'Non affecté'}</option>
               ))}
@@ -416,7 +416,7 @@ export function Payments() {
           </Field>
           <Field label={t("Trimestre")} htmlFor="pTerm">
             <Select id="pTerm" value={form.term} onChange={(event) => setForm({ ...form, term: event.target.value })}>
-              <option value="">Non précisé</option>
+              <option value="">{<StaticText source={"Non précisé"} />}</option>
               {(meta.data?.terms ?? []).map((term) => <option key={term} value={term}>{term}</option>)}
             </Select>
           </Field>

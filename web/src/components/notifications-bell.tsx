@@ -5,6 +5,9 @@ import { Bell, CheckCheck, CreditCard, Megaphone, Sparkles, UserPlus, X } from '
 import { del, get, post } from '../lib/api';
 import { relativeTime } from '../lib/format';
 import type { NotificationItem } from '../lib/types';
+import { StaticText } from './static-text';
+
+
 
 const ICONS: Record<string, typeof Bell> = {
   paiement: CreditCard,
@@ -59,7 +62,7 @@ export function NotificationsBell() {
         type="button"
         className="icon-btn"
         aria-label={`Notifications${unread ? ` (${unread} non lues)` : ''}`}
-        title="Notifications"
+        title="Notifications" data-sna-i18n-title={"Notifications"}
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
       >
@@ -68,16 +71,15 @@ export function NotificationsBell() {
       </button>
 
       {open && (
-        <div className="notif-panel" role="dialog" aria-label="Notifications">
+        <div className="notif-panel" role="dialog" aria-label="Notifications" data-sna-i18n-aria-label={"Notifications"}>
           <div className="notif-head">
-            <strong>Notifications</strong>
+            <strong>{<StaticText source={"Notifications"} />}</strong>
             <div className="row gap-6">
               {unread > 0 && (
                 <button type="button" className="link-btn" onClick={() => readAll.mutate()}>
-                  <CheckCheck size={13} /> Tout lire
-                </button>
+                  <CheckCheck size={13} />{<StaticText source={" Tout lire"} />}</button>
               )}
-              <button type="button" className="icon-btn" onClick={() => setOpen(false)} aria-label="Fermer">
+              <button type="button" className="icon-btn" onClick={() => setOpen(false)} aria-label="Fermer" data-sna-i18n-aria-label={"Fermer"}>
                 <X size={14} />
               </button>
             </div>
@@ -86,7 +88,7 @@ export function NotificationsBell() {
             {!items.length && (
               <div className="notif-empty">
                 <Bell size={18} />
-                <p className="small muted">Aucune notification pour l'instant.</p>
+                <p className="small muted">{<StaticText source={"Aucune notification pour l'instant."} />}</p>
               </div>
             )}
             {items.map((item) => {
@@ -114,7 +116,7 @@ export function NotificationsBell() {
                   <button
                     type="button"
                     className="icon-btn danger"
-                    aria-label="Supprimer la notification"
+                    aria-label="Supprimer la notification" data-sna-i18n-aria-label={"Supprimer la notification"}
                     onClick={() => remove.mutate(item.id)}
                   >
                     <X size={12} />

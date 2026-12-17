@@ -7,6 +7,8 @@ import { formatDateTime } from '../../lib/format';
 import { Badge, Button, Card, EmptyState, IconButton, TableSkeleton } from '../../components/ui';
 import { Modal } from '../../components/overlays';
 import { useToast } from '../../components/toast';
+import { StaticText } from '../../components/static-text';
+
 
 type AccessRequest = {
   id: string; userId: string; email: string; name: string | null; role: string | null;
@@ -193,9 +195,7 @@ export function AccessRequestsPanel() {
                               icon={KeyRound}
                               loading={passwordMutation.isPending && passwordMutation.variables?.id === item.id}
                               onClick={() => passwordMutation.mutate(item)}
-                            >
-                              Mot de passe
-                            </Button>
+                            >{<StaticText source={"Mot de passe"} />}</Button>
                             <IconButton icon={Mail} label="Clore la demande" onClick={() => resolveMutation.mutate(item)} />
                           </div>
                         ) : (
@@ -226,7 +226,7 @@ export function AccessRequestsPanel() {
         footer={(
           <>
             <Button variant="ghost" onClick={() => setResult(null)}>{__snaT("Fermer")}</Button>
-            <Button variant="primary" icon={Copy} onClick={() => result && copy(result.value)}>Copier</Button>
+            <Button variant="primary" icon={Copy} onClick={() => result && copy(result.value)}>{<StaticText source={"Copier"} />}</Button>
           </>
         )}
       >

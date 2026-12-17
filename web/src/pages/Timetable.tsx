@@ -12,6 +12,8 @@ import {
 } from '../components/ui';
 import { ConfirmDialog, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
+import { StaticText } from '../components/static-text';
+
 
 type FormState = {
   title: string; scope: 'classe' | 'filiere'; classId: string; programId: string;
@@ -167,7 +169,7 @@ export function Timetable() {
         <div className="table-toolbar" style={{ flexWrap: 'wrap' }}>
           <div className="filter-bar">
             <Select value={scopeClass} onChange={(event) => { setScopeClass(event.target.value); if (event.target.value) setScopeProgram(''); }} aria-label={t("Classe")}>
-              <option value="">Toutes les classes</option>
+              <option value="">{<StaticText source={"Toutes les classes"} />}</option>
               {classes.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
             </Select>
             <Select value={scopeProgram} onChange={(event) => { setScopeProgram(event.target.value); if (event.target.value) setScopeClass(''); }} aria-label={t("Filière")}>
@@ -260,9 +262,7 @@ export function Timetable() {
         footer={(
           <>
             {editing && (
-              <Button variant="danger" icon={Trash2} onClick={() => { setFormOpen(false); setToDelete(editing); }} style={{ marginRight: 'auto' }}>
-                Supprimer
-              </Button>
+              <Button variant="danger" icon={Trash2} onClick={() => { setFormOpen(false); setToDelete(editing); }} style={{ marginRight: 'auto' }}>{<StaticText source={"Supprimer"} />}</Button>
             )}
             <Button variant="ghost" onClick={() => setFormOpen(false)}>{t("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
@@ -289,14 +289,14 @@ export function Timetable() {
           {form.scope === 'classe' ? (
             <Field label={t("Classe")} htmlFor="sClass">
               <Select id="sClass" value={form.classId} onChange={(event) => setForm({ ...form, classId: event.target.value })}>
-                <option value="">Sélectionner…</option>
+                <option value="">{<StaticText source={"Sélectionner…"} />}</option>
                 {classes.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
               </Select>
             </Field>
           ) : (
             <Field label={t("Filière")} htmlFor="sProgram">
               <Select id="sProgram" value={form.programId} onChange={(event) => setForm({ ...form, programId: event.target.value })}>
-                <option value="">Sélectionner…</option>
+                <option value="">{<StaticText source={"Sélectionner…"} />}</option>
                 {programs.map((option) => <option key={option.id} value={option.id}>{option.code} — {option.name}</option>)}
               </Select>
             </Field>

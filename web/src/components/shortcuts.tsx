@@ -1,5 +1,7 @@
 import { Keyboard } from 'lucide-react';
 import { Modal } from './overlays';
+import { StaticText } from './static-text';
+
 
 /**
  * Aide-mémoire des raccourcis clavier (touche « ? »).
@@ -32,7 +34,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
     <Modal
       open={open}
       onClose={onClose}
-      title="Raccourcis clavier"
+      title="Raccourcis clavier" data-sna-i18n-title={"Raccourcis clavier"}
       description="Travaillez plus vite : la plateforme se pilote entièrement au clavier."
     >
       <div className="stack gap-18">
@@ -53,9 +55,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
             </div>
           </div>
         ))}
-        <div className="tiny muted">
-          Astuce : depuis n’importe quel écran, tapez <kbd>?</kbd> pour rouvrir cette liste.
-        </div>
+        <div className="tiny muted">{<StaticText source={"Astuce : depuis n’importe quel écran, tapez "} />}<kbd>?</kbd>{<StaticText source={" pour rouvrir cette liste."} />}</div>
       </div>
     </Modal>
   );

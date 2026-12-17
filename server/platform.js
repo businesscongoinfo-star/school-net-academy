@@ -4,6 +4,7 @@ import { HttpError } from './helpers.js';
 import { hashPassword, verifyPassword } from './auth.js';
 import { sendMail, renderEmail } from './mailer.js';
 import { smsConfig, smsReady, channelEnabled } from './settings.js';
+import { normalizeInstitutionType } from './institution-types.js';
 
 /* ------------------------------- Offres ---------------------------------- */
 
@@ -44,7 +45,7 @@ export const PLANS = [
     id: 'universite',
     name: 'Université',
     priceFcfa: 120000,
-    period: 'mois',
+    period: 'an',
     tagline: 'Campus, LMD et grandes structures',
     features: [
       'Tout Pro',
@@ -151,6 +152,7 @@ export function tenantPublic(tenant) {
     id: tenant.id,
     name: tenant.name,
     kind: tenant.kind,
+    institutionType: normalizeInstitutionType(tenant.institution_type, tenant.kind),
     country: tenant.country,
     countryCode: tenant.country_code,
     currency: tenant.currency,
@@ -224,8 +226,16 @@ export function normalizePhone(raw) {
   return `+${digits}`;
 }
 
+/** URL officielle eSMS. Le remplacement local est réservé aux tests hors production. */
+function esmsApiBaseUrl() {
+  const official = 'https://sms.esmsafrica.io/api';
+  const base = process.env.NODE_ENV === 'production'
+    ? official : String(process.env.ESMS_SMS_API_BASE_URL || official);
+  return base.replace(/\/+$/, '');
+}
+
 /** Construit la requête HTTP attendue par le fournisseur SMS configuré. */
-function smsRequest(config, to, body) {
+function smsRequest(config, to, body, idempotencyKey = '') {
   const sender = config.sender || 'SchoolNet';
   if (config.provider === 'brevo') {
     const defaultUrl = 'https://api.brevo.com/v3/transactionalSMS/sms';
@@ -247,6 +257,22 @@ function smsRequest(config, to, body) {
           type: 'transactional',
           unicodeEnabled: /[^\x00-\x7F]/.test(body),
         }),
+      },
+    };
+  }
+  if (config.provider === 'esmsafrica') {
+    const headers = {
+      Authorization: `Bearer ${config.apiKey}`,
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    };
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+    return {
+      url: `${esmsApiBaseUrl()}/messages/send`,
+      init: {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ to, text: body, sender_id: sender }),
       },
     };
   }
@@ -293,15 +319,40 @@ function smsRequest(config, to, body) {
 
 const TRANSIENT = (status) => status === 429 || status >= 500;
 
-/** Tente l'envoi auprès de la passerelle : { ok, error }. */
-async function dispatchSms(config, to, body) {
-  const request = smsRequest(config, to, body);
+/** Tente l'envoi auprès de la passerelle : { ok, error, simulated? }. */
+async function dispatchSms(config, to, body, idempotencyKey = '') {
+  const request = smsRequest(config, to, body, idempotencyKey);
   let lastError = null;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
       const response = await fetch(request.url, { ...request.init, signal: AbortSignal.timeout(15_000) });
-      if (response.ok) return { ok: true };
-      lastError = `HTTP ${response.status} ${(await response.text().catch(() => '')).slice(0, 160)}`.trim();
+      const responseText = await response.text().catch(() => '');
+      let payload = null;
+      try { payload = responseText ? JSON.parse(responseText) : null; } catch { /* réponse non JSON */ }
+
+      if (response.ok) {
+        if (config.provider !== 'esmsafrica') return { ok: true };
+        if (!payload || typeof payload !== 'object') {
+          return { ok: false, error: 'Réponse eSMS Africa illisible.' };
+        }
+        const result = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+        const providerStatus = String(result.status ?? payload.status ?? '').toLowerCase();
+        if (!['queued', 'submitted'].includes(providerStatus)) {
+          const reason = result.error?.message || result.error?.code || payload.error?.message
+            || payload.error?.code || result.message || payload.message
+            || `statut inattendu « ${providerStatus || 'absent'} »`;
+          return { ok: false, error: `eSMS Africa : ${String(reason).slice(0, 160)}` };
+        }
+        return {
+          ok: true,
+          simulated: config.mode === 'sandbox' || result.environment === 'test'
+            || result.livemode === false || payload.environment === 'test' || payload.livemode === false,
+        };
+      }
+
+      const detail = payload?.error?.message || payload?.data?.error?.message
+        || payload?.message || payload?.error?.code || responseText;
+      lastError = `HTTP ${response.status} ${String(detail).slice(0, 160)}`.trim();
       if (!TRANSIENT(response.status)) return { ok: false, error: lastError };
     } catch (error) {
       lastError = String(error?.message ?? error).slice(0, 200);
@@ -309,6 +360,82 @@ async function dispatchSms(config, to, body) {
     if (attempt === 1) await new Promise((resolve) => setTimeout(resolve, 500));
   }
   return { ok: false, error: lastError ?? 'Erreur inconnue' };
+}
+
+/**
+ * Vérifie la clé eSMS et la présence d'une route active vers le Congo (+242).
+ * GET /api/routes est une lecture seule : aucun numéro n'est fourni et aucun
+ * SMS n'est envoyé ni facturé.
+ */
+export async function verifySmsGateway() {
+  const config = smsConfig();
+  if (config.provider !== 'esmsafrica') {
+    return { ok: false, provider: config.provider || null, error: 'La vérification sans envoi est disponible pour eSMS Africa.' };
+  }
+  if (!smsReady()) {
+    return { ok: false, provider: config.provider, error: 'Renseignez une clé eSMS test ou live valide et un expéditeur alphanumérique.' };
+  }
+
+  try {
+    const response = await fetch(`${esmsApiBaseUrl()}/routes`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${config.apiKey}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const responseText = await response.text().catch(() => '');
+    let payload = null;
+    try { payload = responseText ? JSON.parse(responseText) : null; } catch { /* réponse non JSON */ }
+    if (!response.ok) {
+      const detail = payload?.error?.message || payload?.message || payload?.error?.code || responseText;
+      return {
+        ok: false,
+        provider: config.provider,
+        mode: config.mode,
+        noSmsSent: true,
+        error: `HTTP ${response.status} ${String(detail).slice(0, 160)}`.trim(),
+      };
+    }
+
+    const routePayload = payload?.data && !Array.isArray(payload.data) ? payload.data : payload;
+    const routes = Array.isArray(payload) ? payload
+      : Array.isArray(routePayload?.routes) ? routePayload.routes
+        : Array.isArray(routePayload?.items) ? routePayload.items
+          : Array.isArray(routePayload?.data) ? routePayload.data : null;
+    if (!routes) {
+      return { ok: false, provider: config.provider, mode: config.mode, noSmsSent: true, error: 'La liste des routes eSMS est illisible.' };
+    }
+    const congo = routes.find((route) => {
+      const dialCode = route?.dial_code ?? route?.dialing_code ?? route?.country_dial_code ?? route?.calling_code;
+      const countryCode = String(route?.country_code ?? route?.iso2 ?? route?.iso_code ?? '').toUpperCase();
+      const routeCode = String(route?.code ?? route?.route_code ?? '').toUpperCase();
+      const countryName = String(route?.country_name ?? route?.name ?? route?.country ?? '').toLowerCase();
+      return String(dialCode ?? '').replace(/^\+/, '') === '242'
+        || ['CG', 'COG'].includes(countryCode)
+        || ['ESMS_CG', 'ESMS_COG'].includes(routeCode)
+        || (countryName.includes('congo') && !/democratic|drc|kinshasa|république démocratique/.test(countryName));
+    });
+    return {
+      ok: true,
+      provider: config.provider,
+      mode: config.mode,
+      noSmsSent: true,
+      country: 'CG',
+      dialCode: '242',
+      routeAvailable: Boolean(congo),
+      routeCode: congo?.code ?? congo?.route_code ?? null,
+      countryName: congo?.country_name ?? congo?.name ?? 'Congo-Brazzaville',
+      currency: congo?.currency ?? null,
+      pricePerSegment: congo?.price_per_segment ?? null,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      provider: config.provider,
+      mode: config.mode,
+      noSmsSent: true,
+      error: `Connexion eSMS Africa impossible : ${String(error?.message ?? error).slice(0, 160)}`,
+    };
+  }
 }
 
 /**
@@ -347,14 +474,15 @@ export async function sendSms({ tenantId = null, to, body }) {
     return { id, status: 'en_attente', provider: 'device' };
   }
 
-  const result = await dispatchSms(config, target, body);
+  const result = await dispatchSms(config, target, body, id);
+  const status = result.ok ? (result.simulated ? 'simule' : 'envoye') : 'echec';
   run(
     `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id, tenantId, target, body, result.ok ? 'envoye' : 'echec', config.provider,
-    result.ok ? null : result.error, createdAt, result.ok ? now() : null,
+    id, tenantId, target, body, status, config.provider,
+    result.ok ? null : result.error, createdAt, status === 'envoye' ? now() : null,
   );
-  return { id, status: result.ok ? 'envoye' : 'echec', provider: config.provider, error: result.error };
+  return { id, status, provider: config.provider, error: result.error, simulated: result.simulated === true };
 }
 
 /** Relance un SMS déjà journalisé (échec ou simulation), sur la même ligne. */
@@ -374,13 +502,21 @@ export async function resendSms(row) {
     );
     return { id: row.id, status: 'en_attente', provider: 'device' };
   }
-  const result = await dispatchSms(config, normalizePhone(row.to_number) || row.to_number, row.body);
+  // Une relance explicite est une nouvelle intention d'envoi. Les reprises
+  // réseau internes à dispatchSms gardent, elles, la même clé d'idempotence.
+  const result = await dispatchSms(
+    config,
+    normalizePhone(row.to_number) || row.to_number,
+    row.body,
+    `${row.id}-retry-${Date.now()}`,
+  );
+  const status = result.ok ? (result.simulated ? 'simule' : 'envoye') : 'echec';
   run(
     "UPDATE sms_outbox SET status = ?, provider = ?, error = ?, sent_at = ? WHERE id = ?",
-    result.ok ? 'envoye' : 'echec', config.provider, result.ok ? null : result.error,
-    result.ok ? now() : null, row.id,
+    status, config.provider, result.ok ? null : result.error,
+    status === 'envoye' ? now() : null, row.id,
   );
-  return { id: row.id, status: result.ok ? 'envoye' : 'echec', error: result.error };
+  return { id: row.id, status, error: result.error, simulated: result.simulated === true };
 }
 
 /* ------------------- Passerelle SMS « téléphone de l'école » ---------------- */
@@ -494,7 +630,8 @@ export function defaultSmsText(title, body = '') {
  */
 export async function notifyGuardian(studentId, { kind, title, body, sms, link = '/app/mes-enfants', email = true }) {
   const student = get(
-    `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.guardian_phone AS guardianPhone,
+    `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.student_email AS studentEmail,
+            s.student_type AS studentType, s.guardian_phone AS guardianPhone,
             s.guardian_email AS guardianEmail, s.guardian_name AS guardianName,
             s.guardian_user_id AS guardianUserId, s.matricule AS matricule, s.class_id AS classId,
             COALESCE(s.school_id, s.tenant_id) AS tenantId,
@@ -508,57 +645,82 @@ export async function notifyGuardian(studentId, { kind, title, body, sms, link =
   );
   if (!student) return;
 
-  // Destinataires : le compte parent rattaché, le compte portant l'e-mail du
-  // tuteur, puis (repli) le premier compte parent de la MÊME école.
-  const userIds = new Set();
+  // Destinataires famille : compte parent explicitement lié ou adresse du tuteur.
+  const recipients = new Map();
   const emails = new Map(); // clé = adresse en minuscules
-  const addEmail = (value, name = null) => {
+  const addEmail = (value, name = null, recipientType = 'parent') => {
     const address = String(value ?? '').trim();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) return;
     const key = address.toLowerCase();
-    if (!emails.has(key)) emails.set(key, { address, name });
+    if (!emails.has(key)) emails.set(key, { address, name, recipientType });
+  };
+  const addParent = (user) => {
+    if (!user) return;
+    recipients.set(user.id, 'parent');
+    addEmail(user.email, user.name, 'parent');
   };
 
   if (student.guardianUserId) {
     const owner = get("SELECT id, email, name FROM users WHERE id = ? AND role = 'parent' AND tenant_id = ?", student.guardianUserId, student.tenantId);
-    if (owner) { userIds.add(owner.id); addEmail(owner.email, owner.name); }
+    addParent(owner);
   }
   if (student.guardianEmail) {
-    addEmail(student.guardianEmail, student.guardianName);
+    addEmail(student.guardianEmail, student.guardianName, 'parent');
     const linked = all(
       "SELECT id, email, name FROM users WHERE role = 'parent' AND tenant_id = ? AND lower(email) = lower(?)",
       student.tenantId, student.guardianEmail,
     );
-    linked.forEach((user) => { userIds.add(user.id); addEmail(user.email, user.name); });
+    linked.forEach(addParent);
   }
-  const recipientIds = [...userIds];
-  // Ne jamais deviner la famille à partir du seul parent de l'établissement.
+  // Les étudiants inscrits en université/institut/centre de formation peuvent
+  // recevoir leur reçu eux-mêmes; la famille garde également sa notification.
+  const notifyStudent = kind === 'paiement' && student.studentType === 'etudiant';
+  const studentAccount = notifyStudent
+    ? get(`SELECT u.id, u.email, u.name, u.phone FROM student_accounts a
+        JOIN users u ON u.id = a.user_id AND u.role = 'student' AND u.status = 'actif'
+       WHERE a.student_id = ? AND a.school_id = ?`, student.id, student.tenantId)
+    : null;
+  if (notifyStudent) {
+    if (studentAccount) recipients.set(studentAccount.id, 'student');
+    addEmail(studentAccount?.email || student.studentEmail,
+      studentAccount?.name || `${student.firstName} ${student.lastName}`, 'student');
+  }
 
-  recipientIds.forEach((userId) => {
+  // Ne jamais deviner la famille à partir du seul parent de l'établissement.
+  recipients.forEach((recipientType, userId) => {
     try {
-      notify({ userId, tenantId: student.tenantId ?? null, studentId, kind, title, body, link });
+      notify({
+        userId, tenantId: student.tenantId ?? null, studentId, kind, title, body,
+        link: recipientType === 'student' ? '/espace-etudiant' : link,
+      });
     } catch { /* la boîte in-app ne doit jamais bloquer l'action métier */ }
   });
 
   // Chaque établissement peut couper un canal pour un type d'événement
-  // (Paramètres → Notifications) : rien n'est envoyé sans son accord.
+  // (Paramètres → Notifications); les deux canaux sont actifs par défaut.
   const smsAllowed = channelEnabled(kind, 'sms');
   const emailAllowed = channelEnabled(kind, 'email');
 
-  /*
-   * SMS : la règle de l'établissement est « le parent est prévenu à chaque
-   * mouvement concernant son enfant ». Quand l'appelant ne fournit pas de texte
-   * (note, présence, changement de classe…), on en compose un à partir du titre :
-   * le SMS part quand même, au lieu de rester silencieux.
-   */
-  const phone = student.guardianPhone || guardianAccountPhone(recipientIds);
   const smsBody = String(sms ?? '').trim() || defaultSmsText(title, body);
-  if (phone && smsBody && smsAllowed) {
-    await sendSms({ tenantId: student.tenantId ?? null, to: phone, body: smsBody }).catch(() => null);
+  const phoneCandidates = [student.guardianPhone || guardianAccountPhone(
+    [...recipients].filter(([, recipientType]) => recipientType === 'parent').map(([userId]) => userId),
+  )];
+  if (notifyStudent) phoneCandidates.push(studentAccount?.phone);
+  const phones = new Map();
+  for (const candidate of phoneCandidates) {
+    const value = String(candidate ?? '').trim();
+    if (!value) continue;
+    const key = normalizePhone(value) || value;
+    if (!phones.has(key)) phones.set(key, value);
+  }
+  if (smsBody && smsAllowed) {
+    await Promise.all([...phones.values()].map((to) => sendSms({
+      tenantId: student.tenantId ?? null, to, body: smsBody,
+    }).catch(() => null)));
   }
 
-  // E-mail : canal garanti de l'information des familles.
   if (email && emailAllowed) {
+    const studentLabel = student.studentType === 'etudiant' ? 'Étudiant' : 'Élève';
     await Promise.all([...emails.values()].slice(0, 3).map((entry) => sendMail({
       to: entry.address,
       tenantId: student.tenantId ?? null, studentId,
@@ -570,11 +732,16 @@ export async function notifyGuardian(studentId, { kind, title, body, sms, link =
         intro: `Bonjour ${entry.name || student.guardianName || 'cher parent'},`,
         blocks: [
           { text: body ?? title },
-          { text: `Élève : <strong>${student.firstName} ${student.lastName}</strong>${student.className ? ` — ${student.className}` : ''}` },
+          { text: `${studentLabel} : ${student.firstName} ${student.lastName}${student.className ? ` — ${student.className}` : ''}` },
           student.tenantName ? { text: `Établissement : ${student.tenantName}` } : { text: '' },
         ].filter((block) => block.text),
-        cta: { label: 'Ouvrir mon espace parent', url: `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/connexion` },
-        footnote: 'Vous recevez cet e-mail en tant que tuteur enregistré auprès de l’établissement.',
+        cta: {
+          label: entry.recipientType === 'student' ? 'Ouvrir mon espace étudiant' : 'Ouvrir mon espace parent',
+          url: `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/connexion`,
+        },
+        footnote: entry.recipientType === 'student'
+          ? 'Vous recevez cet e-mail en tant qu’étudiant inscrit dans l’établissement.'
+          : 'Vous recevez cet e-mail en tant que tuteur enregistré auprès de l’établissement.',
       }),
     }).catch(() => null)));
   }
@@ -684,9 +851,9 @@ export function ensurePlatformSeed() {
   const existing = get('SELECT id FROM tenants LIMIT 1');
   if (!existing) {
     run(
-      `INSERT INTO tenants (id, name, kind, country, country_code, currency, email, phone, status, plan,
+      `INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, email, phone, status, plan,
         trial_ends_at, seats, notes, created_at, updated_at)
-       VALUES (?, ?, 'mixte', ?, 'CG', 'XAF', ?, ?, 'actif', 'universite', NULL, 999, ?, ?, ?)`,
+       VALUES (?, ?, 'mixte', 'groupe_mixte', ?, 'CG', 'XAF', ?, ?, 'actif', 'universite', NULL, 999, ?, ?, ?)`,
       'tnt_demo', 'School Net Academy', 'Congo-Brazzaville',
       'direction@schoolnet.academy', '+242 06 512 44 18',
       'Établissement de démonstration (abonnement Université actif)', ts, ts,
@@ -713,9 +880,9 @@ export function ensurePlatformSeed() {
   if (!get('SELECT id FROM tenants WHERE id = ?', 'tnt_expire')) {
     const ended = new Date(Date.now() - 86400000).toISOString();
     run(
-      `INSERT INTO tenants (id, name, kind, country, country_code, currency, email, phone, status, plan,
+      `INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, email, phone, status, plan,
         trial_ends_at, seats, notes, created_at, updated_at)
-       VALUES ('tnt_expire', ?, 'universite', ?, 'CD', 'CDF', ?, ?, 'essai', NULL, ?, 10, ?, ?, ?)`,
+       VALUES ('tnt_expire', ?, 'universite', 'institut', ?, 'CD', 'CDF', ?, ?, 'essai', NULL, ?, 10, ?, ?, ?)`,
       'Institut Supérieur Les Cèdres', 'RD Congo', 'contact@lescedres.cd',
       '+243 81 555 00 11', ended, 'Essai terminé (démonstration du blocage)', ts, ts,
     );

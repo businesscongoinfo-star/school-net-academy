@@ -4,6 +4,8 @@ import { useAuth } from '../lib/auth';
 import { get, post } from '../lib/api';
 import { translate, useLanguage } from '../lib/language';
 import type { PublicLanguage } from '../lib/public-languages';
+import { StaticText } from '../components/static-text';
+
 
 type Snapshot = {
   student: { firstName: string; lastName: string; matricule: string; level: string | null };
@@ -118,7 +120,7 @@ export function StudentPortal() {
   const tabs = [['accueil', 'Accueil'], ['cours', 'Mes cours'], ['documents', 'Documents'], ['messages', 'Messages'], ['annonces', 'Annonces']];
   return <main style={shell} dir={language === 'ar' ? 'rtl' : 'ltr'}>
     <header style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
-      <div><strong>School Net Academy</strong><p className="muted">{t('Espace étudiant universitaire')}</p></div>
+      <div><strong>{<StaticText source={"School Net Academy"} />}</strong><p className="muted">{t('Espace étudiant universitaire')}</p></div>
       <button className="btn btn-secondary" onClick={() => void logout()}>{t('Se déconnecter')}</button>
     </header>
     <nav aria-label={t('Navigation de l’espace étudiant')} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 18 }}>

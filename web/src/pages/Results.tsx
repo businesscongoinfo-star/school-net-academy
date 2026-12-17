@@ -21,6 +21,8 @@ import { QRCodeSVG } from 'qrcode.react';
 import JsBarcode from 'jsbarcode';
 import { useToast } from '../components/toast';
 import { useIsolatedPrint } from '../lib/print';
+import { StaticText } from '../components/static-text';
+
 
 /* --------------------------------- Types --------------------------------- */
 
@@ -447,8 +449,7 @@ export function Results() {
             </div>
           </div>
           {isAdmin && (
-            <Button variant="primary" icon={Megaphone} loading={publish.isPending} disabled={!rows.length} onClick={() => publish.mutate()}>
-              Publier {classFilter ? 'cette classe' : 'tous les résultats'}
+            <Button variant="primary" icon={Megaphone} loading={publish.isPending} disabled={!rows.length} onClick={() => publish.mutate()}>{<StaticText source={"Publier "} />}{classFilter ? 'cette classe' : 'tous les résultats'}
             </Button>
           )}
         </div>
@@ -480,7 +481,7 @@ export function Results() {
           />
           <div className="filter-bar" style={{ marginLeft: 'auto' }}>
             <Select value={classFilter} onChange={(event) => setClassFilter(event.target.value)} aria-label={t("Classe")}>
-              <option value="">Toutes les classes</option>
+              <option value="">{<StaticText source={"Toutes les classes"} />}</option>
               {(meta.data?.classes ?? []).map((cls) => <option key={cls.id} value={cls.id}>{cls.name}</option>)}
             </Select>
             <SearchInput value={search} onChange={setSearch} placeholder={t("Rechercher un élève…")} />
@@ -505,7 +506,7 @@ export function Results() {
             <table className="table">
               <thead>
                 <tr>
-                  <th style={{ width: 48 }}>Rang</th>
+                  <th style={{ width: 48 }}>{<StaticText source={"Rang"} />}</th>
                   <th>{t("Élève")}</th>
                   {subjects.map((subject) => {
                     const stat = data?.subjectStats?.[subject];
@@ -573,7 +574,7 @@ export function Results() {
                     <td><Badge tone={appreciationOf(row.average).tone}>{row.mention ?? row.appreciation}</Badge></td>
                     <td>
                       <div className="actions">
-                        <Button size="sm" variant="ghost" icon={FileText} onClick={() => setBulletin(row)}>Bulletin</Button>
+                        <Button size="sm" variant="ghost" icon={FileText} onClick={() => setBulletin(row)}>{<StaticText source={"Bulletin"} />}</Button>
                         {canEdit && <IconButton icon={Pencil} label={t("Ajouter une note")} onClick={() => openCreate(row.studentId, '')} />}
                       </div>
                     </td>
@@ -723,9 +724,7 @@ export function Results() {
                 icon={Trash2}
                 className="left"
                 onClick={() => setToDelete({ id: form.id!, label: `${form.subject} · ${studentName(form.studentId)}` })}
-              >
-                Supprimer
-              </Button>
+              >{<StaticText source={"Supprimer"} />}</Button>
             )}
             <Button variant="ghost" onClick={() => setForm(null)}>{t("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
@@ -739,7 +738,7 @@ export function Results() {
             {formError && <div className="form-alert span-2">{formError}</div>}
             <Field label={t("Élève")} htmlFor="gStudent" className="span-2">
               <Select id="gStudent" value={form.studentId} onChange={(event) => setForm({ ...form, studentId: event.target.value })}>
-                <option value="">Sélectionner un élève…</option>
+                <option value="">{<StaticText source={"Sélectionner un élève…"} />}</option>
                 {(meta.data?.students ?? []).map((student) => (
                   <option key={student.id} value={student.id}>{student.name} · {student.className ?? 'Non affecté'}</option>
                 ))}
@@ -783,8 +782,7 @@ export function Results() {
         footer={(
           <>
             {catalogue.data?.missing.length ? (
-              <Button variant="soft" icon={Layers} className="left" loading={importSubjects.isPending} onClick={() => importSubjects.mutate()}>
-                Importer {catalogue.data.missing.length} matière(s) notée(s)
+              <Button variant="soft" icon={Layers} className="left" loading={importSubjects.isPending} onClick={() => importSubjects.mutate()}>{<StaticText source={"Importer "} />}{catalogue.data.missing.length} matière(s) notée(s)
               </Button>
             ) : null}
             <Button variant="ghost" onClick={() => setCatalogueOpen(false)}>{t("Fermer")}</Button>
@@ -886,9 +884,7 @@ export function Results() {
         footer={(
           <>
             <Button variant="ghost" onClick={() => setBulletin(null)}>{t("Fermer")}</Button>
-            <Button variant="primary" icon={Printer} onClick={printBulletin} disabled={report.isLoading || !report.data}>
-              Imprimer / PDF
-            </Button>
+            <Button variant="primary" icon={Printer} onClick={printBulletin} disabled={report.isLoading || !report.data}>{<StaticText source={"Imprimer / PDF"} />}</Button>
           </>
         )}
       >
@@ -1007,7 +1003,7 @@ export function Results() {
               </tbody>
               <tfoot>
                 <tr>
-                  <td><strong>Total</strong></td>
+                  <td><strong>{<StaticText source={"Total"} />}</strong></td>
                   <td className="num">—</td>
                   <td className="num"><strong>{report.data.general.totalCoefficients}</strong></td>
                   <td className="num"><strong>{fmt(convert(report.data.general.totalPoints))}</strong></td>
@@ -1019,20 +1015,20 @@ export function Results() {
             </table>
 
             <div className="bulletin-summary">
-              <div>Moyenne générale <b>{fmt(convert(report.data.general.average))}/{scale}</b></div>
+              <div>{<StaticText source={"Moyenne générale "} />}<b>{fmt(convert(report.data.general.average))}/{scale}</b></div>
               <div>Moyenne de classe <b>{fmt(convert(report.data.general.classAverage))}/{scale}</b></div>
-              <div>Rang <b>{report.data.general.rank ?? '—'}{report.data.general.rank ? ` / ${report.data.general.classSize}` : ''}</b></div>
+              <div>{<StaticText source={"Rang "} />}<b>{report.data.general.rank ?? '—'}{report.data.general.rank ? ` / ${report.data.general.classSize}` : ''}</b></div>
               <div>Mention <b>{report.data.general.mention}</b></div>
-              <div>Décision <b>{report.data.general.decision}</b></div>
+              <div>{<StaticText source={"Décision "} />}<b>{report.data.general.decision}</b></div>
               <div>Seuil de réussite <b>{passing}/{scale}</b></div>
               {report.data.general.university && (
-                <div>Crédits <b>{report.data.general.creditsValidated}/{report.data.general.credits}</b></div>
+                <div>{<StaticText source={"Crédits "} />}<b>{report.data.general.creditsValidated}/{report.data.general.credits}</b></div>
               )}
             </div>
 
             <div className="bulletin-summary">
               <div>Absences <b>{report.data.attendance.absences}</b></div>
-              <div>Retards <b>{report.data.attendance.retards}</b></div>
+              <div>{<StaticText source={"Retards "} />}<b>{report.data.attendance.retards}</b></div>
               <div>Absences excusées <b>{report.data.attendance.excuses}</b></div>
               <div>Taux de réussite de la classe <b>{report.data.general.successRate} %</b></div>
             </div>

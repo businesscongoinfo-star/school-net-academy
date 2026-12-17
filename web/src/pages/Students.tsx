@@ -28,6 +28,8 @@ import { Restricted, ScopeNotice } from '../components/restricted';
 import { usePermissions } from '../lib/permissions';
 import { preparePhoto } from '../lib/image';
 import { ImportStudents } from '../components/import-students';
+import { StaticText } from '../components/static-text';
+
 
 const PAGE_SIZE = 12;
 
@@ -317,21 +319,21 @@ export function Students() {
         title={isParent ? 'Mes enfants' : 'Élèves'}
         subtitle={isParent ? 'Suivez la scolarité de vos enfants.' : 'Dossiers, affectations et situation financière des élèves.'}
         actions={isParent ? (
-          <Link to="/ecoles" className="btn btn-primary"><UserPlus size={15} /> Inscrire un autre enfant</Link>
+          <Link to="/ecoles" className="btn btn-primary"><UserPlus size={15} />{<StaticText source={" Inscrire un autre enfant"} />}</Link>
         ) : (
           <>
             <Button icon={Download} onClick={exportCsv} disabled={!filtered.length}>{__snaT("Exporter")}</Button>
-            {isAdmin && <Button icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>Importer</Button>}
-            {isAdmin && <Button icon={Users} onClick={() => setSearch('')}>Tout afficher</Button>}
-            {isAdmin && <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvel élève</Button>}
+            {isAdmin && <Button icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>{<StaticText source={"Importer"} />}</Button>}
+            {isAdmin && <Button icon={Users} onClick={() => setSearch('')}>{<StaticText source={"Tout afficher"} />}</Button>}
+            {isAdmin && <Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Nouvel élève"} />}</Button>}
           </>
         )}
       />
 
       {!isParent && <div className="grid grid-4">
-        <StatCard label={isParent ? 'Enfants inscrits' : 'Élèves au total'} value={stats.total ?? 0} icon={Users} loading={isLoading} foot={<span>{stats.actifs ?? 0} actifs</span>} />
+        <StatCard label={isParent ? 'Enfants inscrits' : 'Élèves au total'} value={stats.total ?? 0} icon={Users} loading={isLoading} foot={<span>{stats.actifs ?? 0}{<StaticText source={" actifs"} />}</span>} />
         <StatCard label={t("Nouvelles inscriptions")} value={stats.nouveaux ?? 0} icon={UserPlus} tone="violet" loading={isLoading} foot={<span>{__snaT("30 derniers jours")}</span>} />
-        <StatCard label={t("Solde à recouvrer")} value={formatMoney(stats.soldeDu, true)} icon={Wallet} tone="amber" loading={isLoading} foot={<span>Frais annuels restants</span>} />
+        <StatCard label={t("Solde à recouvrer")} value={formatMoney(stats.soldeDu, true)} icon={Wallet} tone="amber" loading={isLoading} foot={<span>{<StaticText source={"Frais annuels restants"} />}</span>} />
         <StatCard label={t("Moyenne générale")} value={`${formatAverage(classAverage)}/20`} icon={Award} tone="info" loading={isLoading} foot={<span>{data?.term ?? 'Période en cours'}</span>} />
       </div>}
 
@@ -339,19 +341,19 @@ export function Students() {
         <div className="table-toolbar">
           <SearchInput value={search} onChange={setSearch} placeholder={t("Nom, matricule ou tuteur…")} />
           {!isParent && <div className="filter-bar" style={{ marginLeft: 'auto' }}>
-            <Select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Filtrer par profil">
-              <option value="">Élèves & étudiants</option>
-              <option value="eleve">Élèves (école)</option>
-              <option value="etudiant">Étudiants (université)</option>
+            <Select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Filtrer par profil" data-sna-i18n-aria-label={"Filtrer par profil"}>
+              <option value="">{<StaticText source={"Élèves & étudiants"} />}</option>
+              <option value="eleve">{<StaticText source={"Élèves (école)"} />}</option>
+              <option value="etudiant">{<StaticText source={"Étudiants (université)"} />}</option>
             </Select>
-            <Select value={classFilter} onChange={(event) => setClassFilter(event.target.value)} aria-label="Filtrer par classe">
-              <option value="">Toutes les classes</option>
+            <Select value={classFilter} onChange={(event) => setClassFilter(event.target.value)} aria-label="Filtrer par classe" data-sna-i18n-aria-label={"Filtrer par classe"}>
+              <option value="">{<StaticText source={"Toutes les classes"} />}</option>
               {(meta.data?.classes ?? []).map((cls) => (
                 <option key={cls.id} value={cls.id}>{cls.name}</option>
               ))}
             </Select>
-            <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filtrer par statut">
-              <option value="">Tous les statuts</option>
+            <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filtrer par statut" data-sna-i18n-aria-label={"Filtrer par statut"}>
+              <option value="">{<StaticText source={"Tous les statuts"} />}</option>
               {Object.entries(STUDENT_STATUS).map(([key, value]) => (
                 <option key={key} value={key}>{value.label}</option>
               ))}
@@ -376,10 +378,10 @@ export function Students() {
             title={hasFilters ? 'Aucun élève ne correspond' : isParent ? 'Aucun enfant rattaché' : 'Aucun élève inscrit'}
             description={hasFilters ? 'Essayez un autre nom, une autre classe ou réinitialisez les filtres.' : isParent ? 'Contactez le secrétariat pour associer votre compte à une fiche élève.' : 'Commencez par inscrire un premier élève pour alimenter la scolarité.'}
             action={hasFilters ? (
-              <Button onClick={() => { setSearch(''); setClassFilter(''); setStatusFilter(''); setTypeFilter(''); }}>Réinitialiser les filtres</Button>
+              <Button onClick={() => { setSearch(''); setClassFilter(''); setStatusFilter(''); setTypeFilter(''); }}>{<StaticText source={"Réinitialiser les filtres"} />}</Button>
             ) : isAdmin ? (
-              <Button variant="primary" icon={Plus} onClick={openCreate}>Inscrire un élève</Button>
-            ) : isParent ? <Link className="btn btn-primary" to="/app/messages">Contacter l’école</Link> : undefined}
+              <Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Inscrire un élève"} />}</Button>
+            ) : isParent ? <Link className="btn btn-primary" to="/app/messages">{<StaticText source={"Contacter l’école"} />}</Link> : undefined}
           />
         )}
 
@@ -396,7 +398,7 @@ export function Students() {
                   <Badge tone={toneOf(STUDENT_STATUS, student.status)}>{labelOf(STUDENT_STATUS, student.status)}</Badge>
                 </div>
                 <div className="row gap-8 wrap mt-16" style={{ alignItems: 'center' }}>
-                  <span className="small muted">Moyenne · {data?.term ?? 'période en cours'}</span>
+                  <span className="small muted">{<StaticText source={"Moyenne · "} />}{data?.term ?? 'période en cours'}</span>
                   <ScorePill value={student.average ?? null} />
                 </div>
                 <div className="row gap-8 wrap mt-16">
@@ -429,7 +431,7 @@ export function Students() {
                             <div>
                               <div className="cell-main">{student.firstName} {student.lastName}</div>
                               <div className="cell-sub">{student.matricule} · {student.gender === 'F' ? 'Fille' : 'Garçon'}{ageFrom(student.birthDate) !== null ? ` · ${ageFrom(student.birthDate)} ans` : ''}</div>
-                              {student.offlinePending && <div className="tiny" style={{ color: 'var(--amber-700)' }}>Conservé localement · {student.offlineStatus ?? 'en attente'}</div>}
+                              {student.offlinePending && <div className="tiny" style={{ color: 'var(--amber-700)' }}>{<StaticText source={"Conservé localement · "} />}{student.offlineStatus ?? 'en attente'}</div>}
                             </div>
                           </div>
                         </td>
@@ -437,7 +439,7 @@ export function Students() {
                           {student.studentType === 'etudiant' ? (
                             <>
                               <div className="cell-main" style={{ fontWeight: 500 }}>{student.programName ?? 'Filière non définie'}</div>
-                              <div className="cell-sub">{student.academicLevel ?? 'Niveau ?'} · Université</div>
+                              <div className="cell-sub">{student.academicLevel ?? 'Niveau ?'}{<StaticText source={" · Université"} />}</div>
                             </>
                           ) : (
                             <>
@@ -459,7 +461,7 @@ export function Students() {
                         </td>
                         <td>
                           {student.offlinePending
-                            ? <Badge tone="warning" dot>À synchroniser</Badge>
+                            ? <Badge tone="warning" dot>{<StaticText source={"À synchroniser"} />}</Badge>
                             : <Badge tone={toneOf(STUDENT_STATUS, status ? student.status : undefined)} dot>{labelOf(STUDENT_STATUS, student.status)}</Badge>}
                         </td>
                         <td>
@@ -499,15 +501,12 @@ export function Students() {
         <div className="photo-field">
           <div className={form.photo || form.photoThumb ? 'photo-preview filled' : 'photo-preview'}>
             {form.photo || form.photoThumb
-              ? <img src={form.photo || form.photoThumb} alt="Photo d'identité" />
+              ? <img src={form.photo || form.photoThumb} alt="Photo d'identité" data-sna-i18n-alt={"Photo d'identité"} />
               : <UserRound size={26} />}
           </div>
           <div className="grow" style={{ minWidth: 0 }}>
-            <div className="strong">Photo d’identité</div>
-            <p className="tiny muted" style={{ margin: '2px 0 8px' }}>
-              Facultatif. JPG, PNG ou WebP : l’image est recadrée et compressée automatiquement,
-              puis imprimée sur la carte scolaire et affichée dans les listes de présence.
-            </p>
+            <div className="strong">{<StaticText source={"Photo d’identité"} />}</div>
+            <p className="tiny muted" style={{ margin: '2px 0 8px' }}>{<StaticText source={"Facultatif. JPG, PNG ou WebP : l’image est recadrée et compressée automatiquement, puis imprimée sur la carte scolaire et affichée dans les listes de présence."} />}</p>
             <div className="row gap-8 wrap">
               <label className={`btn btn-secondary btn-sm${photoBusy ? ' is-busy' : ''}`} style={{ cursor: 'pointer' }}>
                 {photoBusy ? <Loader2 size={14} className="spin" /> : <Camera size={14} />}
@@ -530,13 +529,10 @@ export function Students() {
                     setForm({ ...form, photo: '', photoThumb: '' });
                     setPhotoDirty(true);
                   }}
-                >
-                  Retirer
-                </Button>
+                >{<StaticText source={"Retirer"} />}</Button>
               )}
               <span className="tiny muted row gap-6" style={{ alignItems: 'center' }}>
-                <ImagePlus size={13} /> 480 px max · environ 30 ko
-              </span>
+                <ImagePlus size={13} />{<StaticText source={" 480 px max · environ 30 ko"} />}</span>
             </div>
           </div>
         </div>
@@ -555,8 +551,8 @@ export function Students() {
           </Field>
           <Field label={t("Sexe")} htmlFor="gender">
             <Select id="gender" value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value as 'F' | 'M' })}>
-              <option value="F">Fille</option>
-              <option value="M">Garçon</option>
+              <option value="F">{<StaticText source={"Fille"} />}</option>
+              <option value="M">{<StaticText source={"Garçon"} />}</option>
             </Select>
           </Field>
           <Field label={t("Date de naissance")} htmlFor="birthDate">
@@ -568,14 +564,14 @@ export function Students() {
               value={form.studentType}
               onChange={(event) => setForm({ ...form, studentType: event.target.value as 'eleve' | 'etudiant' })}
             >
-              <option value="eleve">Élève — école</option>
-              <option value="etudiant">Étudiant — université</option>
+              <option value="eleve">{<StaticText source={"Élève — école"} />}</option>
+              <option value="etudiant">{<StaticText source={"Étudiant — université"} />}</option>
             </Select>
           </Field>
           {form.studentType === 'eleve' ? (
             <Field label={t("Classe")} htmlFor="classId" hint="La classe détermine les frais annuels.">
               <Select id="classId" value={form.classId} onChange={(event) => setForm({ ...form, classId: event.target.value })}>
-                <option value="">Non affecté</option>
+                <option value="">{<StaticText source={"Non affecté"} />}</option>
                 {(meta.data?.classes ?? []).map((cls) => (
                   <option key={cls.id} value={cls.id}>{cls.name} · {cls.studentCount}/{cls.capacity}</option>
                 ))}
@@ -585,7 +581,7 @@ export function Students() {
             <>
               <Field label={t("Filière")} htmlFor="programId" hint="Les frais suivent la filière.">
                 <Select id="programId" value={form.programId} onChange={(event) => setForm({ ...form, programId: event.target.value })}>
-                  <option value="">Non affecté</option>
+                  <option value="">{<StaticText source={"Non affecté"} />}</option>
                   {(meta.data?.programs ?? []).map((program) => (
                     <option key={program.id} value={program.id}>{program.code} — {program.name}</option>
                   ))}
@@ -593,13 +589,13 @@ export function Students() {
               </Field>
               <Field label={t("Niveau")} htmlFor="academicLevel">
                 <Select id="academicLevel" value={form.academicLevel} onChange={(event) => setForm({ ...form, academicLevel: event.target.value })}>
-                  <option value="">Non défini</option>
+                  <option value="">{<StaticText source={"Non défini"} />}</option>
                   {(meta.data?.academicLevels ?? ['L1', 'L2', 'L3', 'M1', 'M2']).map((level) => (
                     <option key={level} value={level}>{level}</option>
                   ))}
                 </Select>
               </Field>
-              {studentPortalStatus.data?.enabled && <Field label="E-mail personnel de l’étudiant" htmlFor="studentEmail" hint="Un lien d’activation unique lui sera envoyé après l’inscription.">
+              {studentPortalStatus.data?.enabled && <Field label={<StaticText source={"E-mail personnel de l’étudiant"} />} htmlFor="studentEmail" hint="Un lien d’activation unique lui sera envoyé après l’inscription.">
                 <Input id="studentEmail" type="email" maxLength={160} value={form.studentEmail} onChange={(event) => setForm({ ...form, studentEmail: event.target.value })} placeholder="etudiant@exemple.cg" />
               </Field>}
             </>
@@ -624,7 +620,7 @@ export function Students() {
             <Input id="address" value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="Bacongo, Brazzaville" />
           </Field>
           <Field label={__snaT("Notes internes")} htmlFor="notes" className="span-2">
-            <Textarea id="notes" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="Informations utiles (suivi médical, situation familiale…)" />
+            <Textarea id="notes" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="Informations utiles (suivi médical, situation familiale…)" data-sna-i18n-placeholder={"Informations utiles (suivi médical, situation familiale…)"} />
           </Field>
         </div>
       </Modal>
@@ -634,7 +630,7 @@ export function Students() {
         onClose={() => setToDelete(null)}
         onConfirm={() => toDelete && deleteMutation.mutate(toDelete.id)}
         loading={deleteMutation.isPending}
-        title="Supprimer la fiche élève"
+        title="Supprimer la fiche élève" data-sna-i18n-title={"Supprimer la fiche élève"}
         description={toDelete ? `${toDelete.firstName} ${toDelete.lastName} et son historique seront définitivement supprimés.` : ''}
         confirmLabel="Supprimer définitivement"
       />
@@ -660,16 +656,14 @@ export function Students() {
       <Modal
         open={Boolean(cardPreview)}
         onClose={() => setCardPreview(null)}
-        title="Carte scolaire créée"
+        title="Carte scolaire créée" data-sna-i18n-title={"Carte scolaire créée"}
         description={cardPreview ? `${cardPreview.firstName} ${cardPreview.lastName} · ${cardPreview.matricule}` : undefined}
         wide
         footer={(
           <>
-            <Link to="/app/cartes" className="btn btn-ghost">Gérer les cartes</Link>
-            <Button variant="secondary" icon={Printer} onClick={() => setPrintingCard(cardPreview)}>
-              Imprimer
-            </Button>
-            <Button variant="primary" onClick={() => setCardPreview(null)}>Terminé</Button>
+            <Link to="/app/cartes" className="btn btn-ghost">{<StaticText source={"Gérer les cartes"} />}</Link>
+            <Button variant="secondary" icon={Printer} onClick={() => setPrintingCard(cardPreview)}>{<StaticText source={"Imprimer"} />}</Button>
+            <Button variant="primary" onClick={() => setCardPreview(null)}>{<StaticText source={"Terminé"} />}</Button>
           </>
         )}
       >
@@ -728,7 +722,7 @@ function StudentDrawer({
   return (
     <Drawer open={Boolean(studentId)} onClose={onClose} label="Fiche élève">
       {isError ? (
-        <div className="drawer-body"><EmptyState icon={AlertTriangle} title="Fiche indisponible" description="Impossible de charger cette fiche. Vérifiez votre connexion puis réessayez." action={<Button onClick={() => refetch()}>{t("Réessayer")}</Button>} /></div>
+        <div className="drawer-body"><EmptyState icon={AlertTriangle} title={<StaticText source={"Fiche indisponible"} />} data-sna-i18n-title={"Fiche indisponible"} description="Impossible de charger cette fiche. Vérifiez votre connexion puis réessayez." action={<Button onClick={() => refetch()}>{t("Réessayer")}</Button>} /></div>
       ) : isLoading || !student ? (
         <>
           <div className="drawer-head">
@@ -776,9 +770,7 @@ function StudentDrawer({
                   ...(!isTeacher ? [{ value: 'famille' as const, label: 'Famille' }] : []),
                 ]}
               />
-              {!isParent && <Button size="sm" variant="secondary" icon={CreditCard} onClick={() => onCard(studentId!)}>
-                Carte scolaire
-              </Button>}
+              {!isParent && <Button size="sm" variant="secondary" icon={CreditCard} onClick={() => onCard(studentId!)}>{<StaticText source={"Carte scolaire"} />}</Button>}
             </div>
 
             {tab === 'apercu' && (
@@ -786,24 +778,23 @@ function StudentDrawer({
                 {can('finance') && !isParent && (
                 <Card className="card-pad">
                   <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
-                    <span className="label">Scolarité annuelle</span>
-                    <span className="small strong">{progress}% réglé</span>
+                    <span className="label">{<StaticText source={"Scolarité annuelle"} />}</span>
+                    <span className="small strong">{progress}{<StaticText source={"% réglé"} />}</span>
                   </div>
                   <ProgressBar value={progress} tone={progress >= 66 ? 'primary' : progress >= 33 ? 'amber' : 'danger'} />
                   <div className="row mt-8" style={{ justifyContent: 'space-between' }}>
-                    <span className="tiny muted">{formatMoney(student.paidTotal)} réglés</span>
-                    <span className="tiny muted">Total : {formatMoney(annualFee)}</span>
+                    <span className="tiny muted">{formatMoney(student.paidTotal)}{<StaticText source={" réglés"} />}</span>
+                    <span className="tiny muted">{<StaticText source={"Total : "} />}{formatMoney(annualFee)}</span>
                   </div>
                   {student.outstanding > 0 && (
-                    <div className="mt-8" style={{ background: 'var(--amber-soft)', color: '#96590a', padding: '8px 10px', borderRadius: 8, fontSize: 12 }}>
-                      Reste à régler : <strong>{formatMoney(student.outstanding)}</strong>
+                    <div className="mt-8" style={{ background: 'var(--amber-soft)', color: '#96590a', padding: '8px 10px', borderRadius: 8, fontSize: 12 }}>{<StaticText source={"Reste à régler : "} />}<strong>{formatMoney(student.outstanding)}</strong>
                     </div>
                   )}
                 </Card>
                 )}
 
                 <Card className="card-pad">
-                  <div className="label" style={{ marginBottom: 12 }}>Informations</div>
+                  <div className="label" style={{ marginBottom: 12 }}>{<StaticText source={"Informations"} />}</div>
                   <div className="stack gap-12">
                     <InfoRow
                       icon={CalendarDays}
@@ -838,9 +829,9 @@ function StudentDrawer({
                 </>}
                 <div className="stack gap-8">
                   {isParent && <div className="row gap-8 wrap">
-                    <Link className="btn btn-primary" to="/app/resultats">Voir les résultats</Link>
-                    <Link className="btn btn-secondary" to="/app/paiements">Voir les paiements</Link>
-                    <Link className="btn btn-secondary" to="/app/messages">Écrire à l’école</Link>
+                    <Link className="btn btn-primary" to="/app/resultats">{<StaticText source={"Voir les résultats"} />}</Link>
+                    <Link className="btn btn-secondary" to="/app/paiements">{<StaticText source={"Voir les paiements"} />}</Link>
+                    <Link className="btn btn-secondary" to="/app/messages">{<StaticText source={"Écrire à l’école"} />}</Link>
                   </div>}
                   {canManage && (
                     <Button
@@ -848,13 +839,11 @@ function StudentDrawer({
                       icon={Wallet}
                       block
                       onClick={() => navigate(`/app/paiements?new=1&studentId=${student.id}`)}
-                    >
-                      Encaisser un paiement
-                    </Button>
+                    >{<StaticText source={"Encaisser un paiement"} />}</Button>
                   )}
                   <div className="row gap-8">
                     {canManage && (
-                      <Button icon={Pencil} onClick={() => onEdit(student)} className="grow">Modifier la fiche</Button>
+                      <Button icon={Pencil} onClick={() => onEdit(student)} className="grow">{<StaticText source={"Modifier la fiche"} />}</Button>
                     )}
                     {canManage && (
                       <Button variant="soft-danger" icon={Trash2} onClick={() => onDelete(student)}>{t("Supprimer")}</Button>
@@ -867,7 +856,7 @@ function StudentDrawer({
             {tab === 'paiements' && (
               <Card>
                 <div className="card-head">
-                  <h3>Historique des paiements</h3>
+                  <h3>{<StaticText source={"Historique des paiements"} />}</h3>
                   <Badge tone="neutral">{data?.payments.length ?? 0}</Badge>
                 </div>
                 {data?.payments.length ? (
@@ -889,7 +878,7 @@ function StudentDrawer({
                     ))}
                   </div>
                 ) : (
-                  <EmptyState icon={Wallet} title="Aucun paiement" description="Les encaissements apparaîtront ici." />
+                  <EmptyState icon={Wallet} title={<StaticText source={"Aucun paiement"} />} data-sna-i18n-title={"Aucun paiement"} description="Les encaissements apparaîtront ici." />
                 )}
               </Card>
             )}
@@ -902,7 +891,7 @@ function StudentDrawer({
                       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
                         <div>
                           <div className="label">{term.term}</div>
-                          <div className="tiny muted">{term.subjects.length} matières évaluées</div>
+                          <div className="tiny muted">{term.subjects.length}{<StaticText source={" matières évaluées"} />}</div>
                         </div>
                         <div className="row gap-8">
                           <ScorePill value={term.average} />
@@ -924,12 +913,10 @@ function StudentDrawer({
                   ))
                 ) : (
                   <Card>
-                    <EmptyState icon={Award} title="Aucune note" description="Les résultats du trimestre s'afficheront dès la première évaluation." />
+                    <EmptyState icon={Award} title={<StaticText source={"Aucune note"} />} data-sna-i18n-title={"Aucune note"} description="Les résultats du trimestre s'afficheront dès la première évaluation." />
                   </Card>
                 )}
-                <div className="tiny muted">
-                  Les moyennes sont pondérées par les coefficients de chaque matière.
-                </div>
+                <div className="tiny muted">{<StaticText source={"Les moyennes sont pondérées par les coefficients de chaque matière."} />}</div>
               </>
             )}
 
@@ -942,15 +929,11 @@ function StudentDrawer({
             )}
 
             {tab === 'apercu' && isTeacher && (
-              <ScopeNotice>
-                Fiche pédagogique : les coordonnées de la famille, l’état civil détaillé et la scolarité
-                sont réservés à la direction. Adressez-vous à l’administration pour toute information complémentaire.
-              </ScopeNotice>
+              <ScopeNotice>{<StaticText source={"Fiche pédagogique : les coordonnées de la famille, l’état civil détaillé et la scolarité sont réservés à la direction. Adressez-vous à l’administration pour toute information complémentaire."} />}</ScopeNotice>
             )}
 
             {tab === 'apercu' && (
-              <div className="tiny muted row gap-6">
-                Fiche mise à jour {relativeTime(student.enrolledAt)} <ArrowRight size={12} />
+              <div className="tiny muted row gap-6">{<StaticText source={"Fiche mise à jour "} />}{relativeTime(student.enrolledAt)} <ArrowRight size={12} />
               </div>
             )}
           </div>
@@ -1009,7 +992,7 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
               {copied === 'message' ? 'Message copié' : 'Copier le message'}
             </Button>
           )}
-          <Button variant="primary" onClick={onClose}>Terminer</Button>
+          <Button variant="primary" onClick={onClose}>{<StaticText source={"Terminer"} />}</Button>
         </>
       )}
     >
@@ -1018,16 +1001,13 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
           <ShieldCheck size={17} />
           <div className="small">
             <strong>{access.message}</strong>
-            <p>
-              La famille se connecte sur <code>{access.loginUrl}</code> et retrouve l’élève dans
-              « Mes enfants » : scolarité, paiements, notes et absences.
-            </p>
+            <p>{<StaticText source={"La famille se connecte sur "} />}<code>{access.loginUrl}</code>{<StaticText source={" et retrouve l’élève dans « Mes enfants » : scolarité, paiements, notes et absences."} />}</p>
           </div>
         </div>
         {credentials ? (
           <>
             <div className="stack gap-6">
-              <span className="label">Identifiant (e-mail)</span>
+              <span className="label">{<StaticText source={"Identifiant (e-mail)"} />}</span>
               <div className="row gap-8">
                 <Input readOnly value={credentials.email} onFocus={(event) => event.currentTarget.select()} />
                 <IconButton
@@ -1038,7 +1018,7 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
               </div>
             </div>
             <div className="stack gap-6">
-              <span className="label">Mot de passe provisoire</span>
+              <span className="label">{<StaticText source={"Mot de passe provisoire"} />}</span>
               <div className="row gap-8">
                 <Input readOnly value={credentials.password} onFocus={(event) => event.currentTarget.select()} style={{ fontFamily: 'monospace', letterSpacing: 1 }} />
                 <IconButton
@@ -1056,15 +1036,12 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
                     ? `E-mail en attente pour ${credentials.email}.`
                     : 'E-mail non confirmé : remettez les identifiants au parent par un autre canal.'}</strong>
                 {deliveryStatus === 'echec' && <p>{access.emailDelivery?.error ?? 'Vérifiez le fournisseur e-mail et transmettez les identifiants par téléphone ou WhatsApp.'}</p>}
-                <p>Ces identifiants ne seront plus affichés après fermeture. Le mot de passe n’est pas conservé dans le journal e-mail. Le parent peut le modifier dans les réglages du compte.</p>
+                <p>{<StaticText source={"Ces identifiants ne seront plus affichés après fermeture. Le mot de passe n’est pas conservé dans le journal e-mail. Le parent peut le modifier dans les réglages du compte."} />}</p>
               </div>
             </div>
           </>
         ) : (
-          <p className="small muted">
-            Aucun nouvel identifiant n’a été généré : la famille possède déjà un compte et son mot de
-            passe reste inchangé. Utilisez « Nouveau mot de passe » pour le régénérer.
-          </p>
+          <p className="small muted">{<StaticText source={"Aucun nouvel identifiant n’a été généré : la famille possède déjà un compte et son mot de passe reste inchangé. Utilisez « Nouveau mot de passe » pour le régénérer."} />}</p>
         )}
       </div>
     </Modal>
@@ -1100,7 +1077,7 @@ function ParentAccessPanel({
   return (
     <Card>
       <div className="card-head">
-        <h3>Accès parent</h3>
+        <h3>{<StaticText source={"Accès parent"} />}</h3>
         <Badge tone={hasAccount ? 'success' : guardianEmail ? 'warning' : 'neutral'}>
           {hasAccount ? 'Compte actif' : guardianEmail ? 'À ouvrir' : 'E-mail manquant'}
         </Badge>
@@ -1122,9 +1099,7 @@ function ParentAccessPanel({
                 icon={KeyRound}
                 loading={open.isPending && reset}
                 onClick={() => { setReset(true); open.mutate(true); }}
-              >
-                Nouveau mot de passe
-              </Button>
+              >{<StaticText source={"Nouveau mot de passe"} />}</Button>
             ) : (
               <Button
                 size="sm"
@@ -1132,9 +1107,7 @@ function ParentAccessPanel({
                 icon={UserPlus}
                 loading={open.isPending && !reset}
                 onClick={() => { setReset(false); open.mutate(false); }}
-              >
-                Ouvrir l’accès parent
-              </Button>
+              >{<StaticText source={"Ouvrir l’accès parent"} />}</Button>
             )}
           </div>
         )}
@@ -1175,7 +1148,7 @@ function FamilyNotifications({
   });
 
   if (isLoading) {
-    return <Card className="card-pad"><div className="row gap-8 small muted"><Loader2 size={14} className="spin" /> Chargement…</div></Card>;
+    return <Card className="card-pad"><div className="row gap-8 small muted"><Loader2 size={14} className="spin" />{<StaticText source={" Chargement…"} />}</div></Card>;
   }
   if (!data) return null;
 
@@ -1192,7 +1165,7 @@ function FamilyNotifications({
         <div className="row gap-10" style={{ alignItems: 'flex-start' }}>
           <span className="stat-icon" style={{ flex: 'none' }}><Mail size={16} /></span>
           <div className="grow">
-            <div className="small strong">Destinataires de la famille</div>
+            <div className="small strong">{<StaticText source={"Destinataires de la famille"} />}</div>
             <div className="tiny muted mt-4" style={{ overflowWrap: 'anywhere' }}>
               {data.guardian.emails.length ? data.guardian.emails.join(', ') : 'Aucune adresse e-mail enregistrée'}
               {data.guardian.phone ? ` · ${data.guardian.phone}` : ''}
@@ -1203,22 +1176,20 @@ function FamilyNotifications({
           </Badge>
         </div>
         <div className="row gap-8 mt-16 wrap">
-          <Badge tone="success">{data.stats.envoyes} envoyé(s)</Badge>
-          <Badge tone="warning">{data.stats.enAttente} en attente</Badge>
-          {data.stats.echecs > 0 && <Badge tone="danger">{data.stats.echecs} échec(s)</Badge>}
+          <Badge tone="success">{data.stats.envoyes}{<StaticText source={" envoyé(s)"} />}</Badge>
+          <Badge tone="warning">{data.stats.enAttente}{<StaticText source={" en attente"} />}</Badge>
+          {data.stats.echecs > 0 && <Badge tone="danger">{data.stats.echecs}{<StaticText source={" échec(s)"} />}</Badge>}
         </div>
         {!data.guardian.emails.length && (
-          <div className="tiny mt-12" style={{ background: 'var(--amber-soft)', color: '#96590a', padding: '8px 10px', borderRadius: 8 }}>
-            Renseignez l’adresse e-mail du tuteur dans la fiche pour que la famille soit prévenue par e-mail.
-          </div>
+          <div className="tiny mt-12" style={{ background: 'var(--amber-soft)', color: '#96590a', padding: '8px 10px', borderRadius: 8 }}>{<StaticText source={"Renseignez l’adresse e-mail du tuteur dans la fiche pour que la famille soit prévenue par e-mail."} />}</div>
         )}
       </Card>
 
       <Card>
         <div className="card-head">
           <div>
-            <h3>E-mails envoyés au tuteur</h3>
-            <p className="card-sub">Chaque mouvement de l’élève (inscription, présence, note, carte, paiement, bibliothèque…) en génère un.</p>
+            <h3>{<StaticText source={"E-mails envoyés au tuteur"} />}</h3>
+            <p className="card-sub">{<StaticText source={"Chaque mouvement de l’élève (inscription, présence, note, carte, paiement, bibliothèque…) en génère un."} />}</p>
           </div>
         </div>
         <div className="card-body">
@@ -1241,7 +1212,7 @@ function FamilyNotifications({
               })}
             </div>
           ) : (
-            <EmptyState icon={Mail} title="Aucun e-mail envoyé" description="Seuls les messages attribués à cet élève apparaissent ici ; les anciens messages non attribués restent masqués." />
+            <EmptyState icon={Mail} title={<StaticText source={"Aucun e-mail envoyé"} />} data-sna-i18n-title={"Aucun e-mail envoyé"} description="Seuls les messages attribués à cet élève apparaissent ici ; les anciens messages non attribués restent masqués." />
           )}
         </div>
       </Card>
@@ -1249,8 +1220,8 @@ function FamilyNotifications({
       <Card>
         <div className="card-head">
           <div>
-            <h3>Notifications de l’espace parent</h3>
-            <p className="card-sub">Les mêmes informations, dans l’application.</p>
+            <h3>{<StaticText source={"Notifications de l’espace parent"} />}</h3>
+            <p className="card-sub">{<StaticText source={"Les mêmes informations, dans l’application."} />}</p>
           </div>
         </div>
         <div className="card-body">
@@ -1268,7 +1239,7 @@ function FamilyNotifications({
               ))}
             </div>
           ) : (
-            <div className="tiny muted">Aucune notification in-app pour cette famille.</div>
+            <div className="tiny muted">{<StaticText source={"Aucune notification in-app pour cette famille."} />}</div>
           )}
         </div>
       </Card>
@@ -1285,11 +1256,11 @@ function StudentAccountInvitation({ studentId, studentEmail, isActive }: { stude
     onSuccess: (result) => { setError(''); setLink(`${window.location.origin}${result.link}`); },
     onError: (err) => { setLink(''); setError(err instanceof Error ? err.message : 'Invitation impossible.'); },
   });
-  return <Card className="card-pad"><h3>Accès personnel étudiant</h3>
+  return <Card className="card-pad"><h3>{<StaticText source={"Accès personnel étudiant"} />}</h3>
     <p className="small muted">{!isActive ? 'Le dossier doit être actif pour émettre un lien.' : studentEmail ? `Invitation pour ${studentEmail}. Le lien expire après 72 heures et ne peut être utilisé qu’une fois.` : 'Ajoutez d’abord l’adresse personnelle dans Modifier la fiche.'}</p>
-    <Button type="button" variant="secondary" disabled={!studentEmail || !isActive} loading={invite.isPending} onClick={() => invite.mutate()}>Créer un nouveau lien d’activation</Button>
+    <Button type="button" variant="secondary" disabled={!studentEmail || !isActive} loading={invite.isPending} onClick={() => invite.mutate()}>{<StaticText source={"Créer un nouveau lien d’activation"} />}</Button>
     {error && <p role="alert">{error}</p>}
-    {link && <div className="stack gap-8 mt-8"><p className="small">Copiez et transmettez le lien en privé :</p><Input readOnly value={link} onFocus={(event) => event.currentTarget.select()} /><Button type="button" onClick={() => void navigator.clipboard?.writeText(link)}>Copier le lien</Button></div>}
+    {link && <div className="stack gap-8 mt-8"><p className="small">{<StaticText source={"Copiez et transmettez le lien en privé :"} />}</p><Input readOnly value={link} onFocus={(event) => event.currentTarget.select()} /><Button type="button" onClick={() => void navigator.clipboard?.writeText(link)}>{<StaticText source={"Copier le lien"} />}</Button></div>}
   </Card>;
 }
 
@@ -1333,26 +1304,26 @@ function StudentPersonalDocuments({ studentId }: { studentId: string }) {
       upload.mutate({ title: title.trim(), kind, fileName: file.name, data });
     } catch (err) { setError(err instanceof Error ? err.message : 'Fichier illisible.'); }
   }
-  return <Card className="card-pad"><h3>Documents personnels</h3>
+  return <Card className="card-pad"><h3>{<StaticText source={"Documents personnels"} />}</h3>
     <form className="stack gap-8" onSubmit={(event) => void submit(event)}>
-      <label htmlFor="student-document-title">Titre du document</label>
-      <Input id="student-document-title" required maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Ex. Attestation d’inscription" />
-      <label htmlFor="student-document-kind">Catégorie</label>
+      <label htmlFor="student-document-title">{<StaticText source={"Titre du document"} />}</label>
+      <Input id="student-document-title" required maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Ex. Attestation d’inscription" data-sna-i18n-placeholder={"Ex. Attestation d’inscription"} />
+      <label htmlFor="student-document-kind">{<StaticText source={"Catégorie"} />}</label>
       <Select id="student-document-kind" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
-        <option value="inscription">Inscription</option><option value="releve">Relevé de notes</option>
-        <option value="attestation">Attestation</option><option value="autre">Autre</option>
+        <option value="inscription">{<StaticText source={"Inscription"} />}</option><option value="releve">{<StaticText source={"Relevé de notes"} />}</option>
+        <option value="attestation">{<StaticText source={"Attestation"} />}</option><option value="autre">{<StaticText source={"Autre"} />}</option>
       </Select>
-      <label htmlFor="student-document-file">PDF ou image · 2 Mo maximum</label>
+      <label htmlFor="student-document-file">{<StaticText source={"PDF ou image · 2 Mo maximum"} />}</label>
       <Input id="student-document-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-      <Button type="submit" variant="primary" loading={upload.isPending}>Ajouter au dossier étudiant</Button>
+      <Button type="submit" variant="primary" loading={upload.isPending}>{<StaticText source={"Ajouter au dossier étudiant"} />}</Button>
     </form>
     {error && <p role="alert">{error}</p>}
-    {docs.isLoading && <p className="small muted">Chargement des documents…</p>}
-    {docs.isError && <p className="small muted">Les documents ne sont pas disponibles pour le moment.</p>}
-    {!docs.isLoading && !docs.isError && !docs.data?.documents.length && <p className="small muted">Aucun document personnel ajouté.</p>}
+    {docs.isLoading && <p className="small muted">{<StaticText source={"Chargement des documents…"} />}</p>}
+    {docs.isError && <p className="small muted">{<StaticText source={"Les documents ne sont pas disponibles pour le moment."} />}</p>}
+    {!docs.isLoading && !docs.isError && !docs.data?.documents.length && <p className="small muted">{<StaticText source={"Aucun document personnel ajouté."} />}</p>}
     <div className="stack gap-8 mt-8">{docs.data?.documents.map((document) => <div key={document.id} className="row gap-8" style={{ justifyContent: 'space-between' }}>
       <a className="small" href={`/api/student-portal/documents/${encodeURIComponent(document.id)}`} target="_blank" rel="noreferrer">{document.title} · {document.fileName}</a>
-      <Button type="button" size="sm" variant="ghost" loading={remove.isPending} onClick={() => remove.mutate(document.id)}>Retirer</Button>
+      <Button type="button" size="sm" variant="ghost" loading={remove.isPending} onClick={() => remove.mutate(document.id)}>{<StaticText source={"Retirer"} />}</Button>
     </div>)}</div>
   </Card>;
 }
@@ -1365,10 +1336,10 @@ function StudentInvitationModal({ invitation, onClose }: { invitation: StudentIn
       : invitation.deliveryStatus === 'echec'
         ? `Échec de livraison${invitation.deliveryError ? ` : ${invitation.deliveryError}` : '.'} Créez ensuite un nouveau lien si nécessaire.`
         : 'Transmettez ce lien en privé à l’étudiant.';
-  return <Modal open onClose={onClose} title="Lien d’activation étudiant" description={`Invitation créée pour ${invitation.email}. Elle expire dans 72 heures.`} footer={<Button variant="primary" onClick={onClose}>Terminé</Button>}>
-    <div className="stack gap-10"><p className="small muted">{deliveryMessage} Vous pouvez aussi transmettre ce lien en privé :</p>
+  return <Modal open onClose={onClose} title="Lien d’activation étudiant" data-sna-i18n-title={"Lien d’activation étudiant"} description={`Invitation créée pour ${invitation.email}. Elle expire dans 72 heures.`} footer={<Button variant="primary" onClick={onClose}>{<StaticText source={"Terminé"} />}</Button>}>
+    <div className="stack gap-10"><p className="small muted">{deliveryMessage}{<StaticText source={" Vous pouvez aussi transmettre ce lien en privé :"} />}</p>
       <Input readOnly value={invitation.link} onFocus={(event) => event.currentTarget.select()} />
-      <Button type="button" variant="secondary" onClick={() => void navigator.clipboard?.writeText(invitation.link)}>Copier le lien</Button>
+      <Button type="button" variant="secondary" onClick={() => void navigator.clipboard?.writeText(invitation.link)}>{<StaticText source={"Copier le lien"} />}</Button>
     </div>
   </Modal>;
 }

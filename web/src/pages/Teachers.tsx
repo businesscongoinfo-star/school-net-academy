@@ -19,6 +19,8 @@ import {
 } from '../components/ui';
 import { ConfirmDialog, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
+import { StaticText } from '../components/static-text';
+
 
 const PAGE_SIZE = 10;
 
@@ -283,8 +285,8 @@ export function Teachers() {
               ))}
             </Select>
             <Select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }}
-              aria-label="Filtrer par statut">
-              <option value="">Tous les statuts</option>
+              aria-label="Filtrer par statut" data-sna-i18n-aria-label={"Filtrer par statut"}>
+              <option value="">{<StaticText source={"Tous les statuts"} />}</option>
               {Object.entries(TEACHER_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
             </Select>
           </div>
@@ -428,7 +430,7 @@ export function Teachers() {
           </Field>
           <Field label={t("Sexe")} htmlFor="tGender">
             <Select id="tGender" value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value })}>
-              <option value="">Non précisé</option>
+              <option value="">{<StaticText source={"Non précisé"} />}</option>
               <option value="M">Masculin</option>
               <option value="F">Féminin</option>
             </Select>
@@ -450,11 +452,11 @@ export function Teachers() {
           </Field>
           <Field label={t("Pièce d'identité")} htmlFor="tIdType">
             <Select id="tIdType" value={form.idType} onChange={(event) => setForm({ ...form, idType: event.target.value })}>
-              <option value="">Aucune</option>
+              <option value="">{<StaticText source={"Aucune"} />}</option>
               <option value="CNI">Carte nationale d'identité</option>
               <option value="passeport">Passeport</option>
               <option value="permis">Permis de conduire</option>
-              <option value="autre">Autre</option>
+              <option value="autre">{<StaticText source={"Autre"} />}</option>
             </Select>
           </Field>
           <Field label={t("Numéro de la pièce")} htmlFor="tIdNumber">
@@ -478,7 +480,7 @@ export function Teachers() {
 
           <div className="span-2"><div className="section-head"><h2>Poste &amp; compétences</h2></div></div>
           <Field label={t("Matière principale")} htmlFor="tSubject">
-            <Input id="tSubject" value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })} placeholder="Mathématiques" />
+            <Input id="tSubject" value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })} placeholder="Mathématiques" data-sna-i18n-placeholder={"Mathématiques"} />
           </Field>
           <Field label={t("Spécialité / mention")} htmlFor="tSpecialty">
             <Input id="tSpecialty" value={form.specialty} onChange={(event) => setForm({ ...form, specialty: event.target.value })} placeholder="Analyse, algèbre…" />
@@ -491,7 +493,7 @@ export function Teachers() {
           </Field>
           <Field label={t("Type de contrat")} htmlFor="tContract">
             <Select id="tContract" value={form.contractType} onChange={(event) => setForm({ ...form, contractType: event.target.value })}>
-              <option value="">Non précisé</option>
+              <option value="">{<StaticText source={"Non précisé"} />}</option>
               {CONTRACTS.map((contract) => <option key={contract.value} value={contract.value}>{contract.label}</option>)}
             </Select>
           </Field>
@@ -549,9 +551,7 @@ export function Teachers() {
           <>
             <Button variant="ghost" onClick={() => setProfileOf(null)}>{t("Fermer")}</Button>
             {isAdmin && profile.data && (
-              <Button variant="primary" icon={Pencil} onClick={() => { const teacher = profile.data!.teacher; setProfileOf(null); openEdit(teacher); }}>
-                Modifier la fiche
-              </Button>
+              <Button variant="primary" icon={Pencil} onClick={() => { const teacher = profile.data!.teacher; setProfileOf(null); openEdit(teacher); }}>{<StaticText source={"Modifier la fiche"} />}</Button>
             )}
           </>
         )}

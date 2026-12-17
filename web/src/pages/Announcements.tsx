@@ -14,6 +14,8 @@ import {
 import { ConfirmDialog, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { useAuth } from '../lib/auth';
+import { StaticText } from '../components/static-text';
+
 
 type FormState = { title: string; body: string; audience: string; status: string };
 const emptyForm: FormState = { title: '', body: '', audience: 'tous', status: 'publie' };
@@ -263,7 +265,7 @@ export function Announcements() {
           <Field label={__snaT("Titre")} htmlFor="anTitle">
             <Input id="anTitle" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="Réunion parents — Trimestre 2" />
           </Field>
-          <Field label="Message" htmlFor="anBody">
+          <Field label={<StaticText source={"Message"} />} htmlFor="anBody">
             <Textarea id="anBody" rows={6} value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} placeholder="Détaillez l'information à communiquer…" />
           </Field>
           <div className="form-grid">

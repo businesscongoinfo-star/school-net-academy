@@ -427,7 +427,14 @@ export function addDaysIso(date, days) {
 
 export function addMonthsIso(date, months) {
   const base = new Date(`${String(date).slice(0, 10)}T00:00:00Z`);
-  base.setUTCMonth(base.getUTCMonth() + (Number(months) || 0));
+  if (!Number.isFinite(base.getTime())) throw new RangeError('Date invalide pour une échéance mensuelle.');
+  const offset = Number(months) || 0;
+  if (!Number.isFinite(offset)) throw new RangeError('Décalage mensuel invalide.');
+  const day = base.getUTCDate();
+  base.setUTCDate(1);
+  base.setUTCMonth(base.getUTCMonth() + Math.trunc(offset));
+  const lastDay = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + 1, 0)).getUTCDate();
+  base.setUTCDate(Math.min(day, lastDay));
   return base.toISOString().slice(0, 10);
 }
 

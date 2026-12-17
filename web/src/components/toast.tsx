@@ -38,7 +38,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
-      <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
+      <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications" data-sna-i18n-aria-label={"Notifications"}>
         {toasts.map((toast) => {
           const Icon = toast.variant === 'success' ? CheckCircle2 : toast.variant === 'error' ? AlertTriangle : Info;
           return (
@@ -48,7 +48,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 <strong>{toast.title}</strong>
                 {toast.description && <p>{toast.description}</p>}
               </div>
-              <button className="close" onClick={() => dismiss(toast.id)} aria-label="Fermer la notification">
+              <button className="close" onClick={() => dismiss(toast.id)} aria-label="Fermer la notification" data-sna-i18n-aria-label={"Fermer la notification"}>
                 <X size={14} />
               </button>
             </div>

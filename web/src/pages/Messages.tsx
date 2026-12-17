@@ -14,6 +14,8 @@ import { Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { formatDateTime } from '../lib/format';
 import { clsx } from 'clsx';
+import { StaticText } from '../components/static-text';
+
 
 /**
  * Messagerie de l'école.
@@ -184,7 +186,7 @@ export function Messages() {
           </div>
           <div className="card-body" style={{ paddingTop: 0 }}>
             <Select value={filter} onChange={(event) => setFilter(event.target.value)} aria-label="Filtrer">
-              <option value="ouvert">En cours</option>
+              <option value="ouvert">{<StaticText source={"En cours"} />}</option>
               <option value="ferme">Clôturées</option>
               <option value="">Toutes</option>
             </Select>
@@ -272,9 +274,7 @@ export function Messages() {
                       loading={send.isPending}
                       disabled={reply.trim().length < 1}
                       onClick={() => send.mutate()}
-                    >
-                      Envoyer
-                    </Button>
+                    >{<StaticText source={"Envoyer"} />}</Button>
                   </div>
                 </div>
               ) : (
@@ -305,9 +305,7 @@ export function Messages() {
               loading={create.isPending}
               disabled={form.subject.trim().length < 4 || form.body.trim().length < 5}
               onClick={() => create.mutate()}
-            >
-              Envoyer
-            </Button>
+            >{<StaticText source={"Envoyer"} />}</Button>
           </>
         )}
       >
@@ -334,7 +332,7 @@ export function Messages() {
               </Select>
             </Field>
           )}
-          <Field label="Message">
+          <Field label={<StaticText source={"Message"} />}>
             <Textarea rows={5} value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} placeholder="Décrivez votre demande…" />
           </Field>
           {form.category === 'securite' && (

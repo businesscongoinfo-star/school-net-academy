@@ -6,6 +6,8 @@ import type { ImportResult } from '../lib/types';
 import { Badge, Button, Field } from './ui';
 import { Modal } from './overlays';
 import { useToast } from './toast';
+import { StaticText } from './static-text';
+
 
 /**
  * Import d'élèves depuis un fichier CSV (ou copié-collé depuis Excel).
@@ -145,22 +147,21 @@ export function ImportStudents({ open, onClose, onDone }: {
     <Modal
       open={open}
       onClose={close}
-      title="Importer des élèves"
+      title="Importer des élèves" data-sna-i18n-title={"Importer des élèves"}
       description="Depuis un fichier CSV ou un copier-coller Excel — les cartes scolaires sont créées automatiquement."
       wide
       footer={(
         <div className="row gap-8" style={{ justifyContent: 'space-between', width: '100%' }}>
-          <Button icon={Download} onClick={downloadModel}>Modèle CSV</Button>
+          <Button icon={Download} onClick={downloadModel}>{<StaticText source={"Modèle CSV"} />}</Button>
           <div className="row gap-8">
-            <Button onClick={close}>Annuler</Button>
+            <Button onClick={close}>{<StaticText source={"Annuler"} />}</Button>
             <Button
               variant="primary"
               icon={Upload}
               disabled={!rows.length || importMutation.isPending}
               loading={importMutation.isPending}
               onClick={() => importMutation.mutate()}
-            >
-              Importer {preview ? `${preview.ready} élève(s)` : ''}
+            >{<StaticText source={"Importer "} />}{preview ? `${preview.ready} élève(s)` : ''}
             </Button>
           </div>
         </div>
@@ -190,7 +191,7 @@ export function ImportStudents({ open, onClose, onDone }: {
           />
         </div>
 
-        <Field label="Ou collez vos lignes ici" hint={`${rows.length} ligne(s) détectée(s). Séparateur « ; » ou « , ».`}>
+        <Field label={<StaticText source={"Ou collez vos lignes ici"} />} hint={`${rows.length} ligne(s) détectée(s). Séparateur « ; » ou « , ».`}>
           <textarea
             className="textarea"
             rows={6}
@@ -212,13 +213,11 @@ export function ImportStudents({ open, onClose, onDone }: {
             loading={previewMutation.isPending}
             disabled={!rows.length}
             onClick={() => previewMutation.mutate()}
-          >
-            Vérifier avant import
-          </Button>
+          >{<StaticText source={"Vérifier avant import"} />}</Button>
           {preview && (
             <>
-              <Badge tone="success">{preview.ready} prête(s)</Badge>
-              {preview.skipped.length > 0 && <Badge tone="warning">{preview.skipped.length} ignorée(s)</Badge>}
+              <Badge tone="success">{preview.ready}{<StaticText source={" prête(s)"} />}</Badge>
+              {preview.skipped.length > 0 && <Badge tone="warning">{preview.skipped.length}{<StaticText source={" ignorée(s)"} />}</Badge>}
             </>
           )}
         </div>
@@ -227,7 +226,7 @@ export function ImportStudents({ open, onClose, onDone }: {
           <div className="table-wrap">
             <table className="table">
               <thead>
-                <tr><th>#</th><th>Élève</th><th>Classe</th><th>Téléphone</th><th>Statut</th></tr>
+                <tr><th>#</th><th>{<StaticText source={"Élève"} />}</th><th>{<StaticText source={"Classe"} />}</th><th>{<StaticText source={"Téléphone"} />}</th><th>{<StaticText source={"Statut"} />}</th></tr>
               </thead>
               <tbody>
                 {preview.preview.map((row) => (
@@ -246,10 +245,9 @@ export function ImportStudents({ open, onClose, onDone }: {
 
         {preview && preview.skipped.length > 0 && (
           <div className="stack gap-6">
-            <div className="small strong">Lignes ignorées</div>
+            <div className="small strong">{<StaticText source={"Lignes ignorées"} />}</div>
             {preview.skipped.slice(0, 6).map((row) => (
-              <div key={`${row.line}-${row.reason}`} className="small muted">
-                Ligne {row.line} · {row.name || 'sans nom'} — {row.reason}
+              <div key={`${row.line}-${row.reason}`} className="small muted">{<StaticText source={"Ligne "} />}{row.line} · {row.name || 'sans nom'} — {row.reason}
               </div>
             ))}
           </div>

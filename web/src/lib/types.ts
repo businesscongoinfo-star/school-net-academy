@@ -6,6 +6,7 @@ export interface TenantSummary {
   id: string;
   name: string;
   kind: 'ecole' | 'universite' | 'mixte' | string;
+  institutionType?: string;
   country: string;
   countryCode: string;
   currency: string;
@@ -301,10 +302,17 @@ export interface ListResponse<T> {
   stats?: Record<string, number>;
 }
 
+export interface DashboardSchool {
+  id: string;
+  name: string;
+  kind?: string;
+  institutionType?: string;
+}
+
 export interface DashboardData {
   role: Role;
   /** Établissement du compte — `null` si le rattachement manque. */
-  school: { id: string; name: string } | null;
+  school: DashboardSchool | null;
   term: string;
   comms?: { unreadMessages: number; securityMessages: number; openSupportTickets: number };
   kpis: {
@@ -359,8 +367,10 @@ export interface DashboardAnnouncement {
 export interface TeacherDashboardData {
   role: 'teacher';
   teacherDashboard: true;
-  school: { id: string; name: string } | null;
+  school: DashboardSchool | null;
   teacher: { id: string; name: string; subject: string } | null;
+  myPrograms?: { id: string; name: string; degree: string; studentCount: number; unitCount: number }[];
+  myUnits?: { id: string; code: string; title: string; semester: number; credits: number; hours: number; programId: string; programName: string; degree: string }[];
   term: string;
   kpis: {
     students: number; classes: number; courses: number; coursesTotal: number;
@@ -374,8 +384,8 @@ export interface TeacherDashboardData {
   };
   myClasses: { id: string; name: string; level: string; room?: string | null; students: number; average: number | null }[];
   myCourses?: { id: string; title: string; subject: string; level: string; status: string; lessonsCount: number; enrolledCount: number }[];
-  recentGrades?: { id: string; subject: string; score: number; coefficient: number; term: string; evaluatedAt?: string | null; studentName: string; className?: string | null }[];
-  absents: { firstName: string; lastName: string; className?: string | null; status: string; session?: string | null }[];
+  recentGrades?: { id: string; subject: string; score: number; coefficient: number; term: string; evaluatedAt?: string | null; studentName: string; className?: string | null; programName?: string | null }[];
+  absents: { firstName: string; lastName: string; className?: string | null; programName?: string | null; status: string; session?: string | null }[];
   announcements: DashboardAnnouncement[];
 }
 
@@ -390,7 +400,7 @@ export interface ParentChild {
 export interface ParentDashboardData {
   role: 'parent';
   parentDashboard: true;
-  school: { id: string; name: string } | null;
+  school: DashboardSchool | null;
   term: string;
   kpis: { students: number; children: number; average: number | null; paid: number; pending: number; late: number; collected: number };
   children: ParentChild[];
@@ -412,7 +422,7 @@ export interface ParentDashboardData {
 export interface StaffDashboardData {
   staffDashboard: true;
   role: 'staff';
-  school: { id: string; name: string } | null;
+  school: DashboardSchool | null;
   staffRole: string | null;
   staffRoleLabel: string | null;
   staffModules: string[];

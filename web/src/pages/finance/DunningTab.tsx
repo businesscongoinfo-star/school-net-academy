@@ -12,6 +12,8 @@ import { useToast } from '../../components/toast';
 import {
   MOMO_STATUS, type DunningSent, type DunningUpcoming, type FinanceSettings, type MomoIntent, type MomoProvider,
 } from './types';
+import { StaticText } from '../../components/static-text';
+
 
 export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
   const __snaLanguage = useLanguageForStaticUI();
@@ -138,7 +140,7 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
             <SectionHead title="Historique des relances" />
             <div className="table-wrap">
               <table className="table">
-                <thead><tr><th>Facture</th><th>{__snaT("Élève")}</th><th>Stade</th><th>Canal</th><th>Message</th><th>Envoyée</th></tr></thead>
+                <thead><tr><th>Facture</th><th>{__snaT("Élève")}</th><th>Stade</th><th>Canal</th><th>{<StaticText source={"Message"} />}</th><th>Envoyée</th></tr></thead>
                 <tbody>
                   {dunning.data.sent.slice(0, 20).map((row) => (
                     <tr key={row.id}>

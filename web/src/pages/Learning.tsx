@@ -6,6 +6,8 @@ import { translate, useLanguage } from '../lib/language';
 import type { Course, CourseLesson } from '../lib/types';
 import { Badge, Button, Card, EmptyState, PageHeader, TableSkeleton } from '../components/ui';
 import { LearningTutor } from '../components/learning-tutor';
+import { StaticText } from '../components/static-text';
+
 
 const COPY = {
   fr: { title: 'Apprendre à la maison', subtitle: 'Cours et activités publiés par votre établissement pour le niveau de vos enfants.', back: 'Retour aux cours', loading: 'Chargement des cours…', error: 'Impossible de charger les cours.', retry: 'Réessayer', empty: 'Aucun cours publié pour le moment', emptyHint: 'Les cours publiés pour le niveau de vos enfants apparaîtront ici.', noLessons: 'Aucune activité publiée pour ce cours.', open: 'Ouvrir le cours', resource: 'Ouvrir la ressource', lessons: 'activité(s)', by: 'Par', note: 'Cette vue utilise le compte parent : les élèves n’ont pas encore de compte individuel ici.', external: 'Les liens de ressources et de séances en direct ouvrent des sites externes. Vérifiez leur fiabilité avant de partager des données personnelles.', exercise: 'Exercice', quiz: 'Quiz', lecon: 'Leçon', chapitre: 'Chapitre', ressource: 'Ressource', live: 'Cours en direct', scheduled: 'Séance prévue', joinLive: 'Rejoindre la visioconférence' },
@@ -56,7 +58,7 @@ export function Learning() {
             return <li key={lesson.id}>
               <div className="learning-lesson-number" aria-hidden="true">{index + 1}</div>
               <div className="grow"><div className="learning-lesson-title">{lesson.title}</div>
-                <div className="small muted">{label(lesson.kind)} · {lesson.durationMinutes} min</div>
+                <div className="small muted">{label(lesson.kind)} · {lesson.durationMinutes}{<StaticText source={" min"} />}</div>
                 {lesson.kind === 'live' && <div className="row gap-8 wrap mt-4">
                   <Badge tone="danger">{copy.live}</Badge>
                   {liveDate && <Badge tone="info">{copy.scheduled}: {liveDate}</Badge>}

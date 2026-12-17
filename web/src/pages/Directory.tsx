@@ -15,6 +15,9 @@ import { MonerailsCoverage } from '../components/monerails-coverage';
 import { Button, Field, Input, Select, Textarea } from '../components/ui';
 import { formatNumber } from '../lib/format';
 import { preparePhoto } from '../lib/image';
+import { StaticText } from '../components/static-text';
+import { INSTITUTION_TYPE_OPTIONS, institutionTypeLabel } from '../lib/institution-types';
+
 
 /**
  * Vitrine publique : annuaire des établissements et demande d'inscription.
@@ -30,6 +33,7 @@ type PublicSchool = {
   name: string;
   kind: string;
   kindLabel: string;
+  institutionType?: string;
   city: string | null;
   country: string;
   countryCode: string;
@@ -47,6 +51,7 @@ type DirectoryPayload = {
   total: number;
   countries: string[];
   kinds: { id: string; label: string }[];
+  institutionTypes?: { id: string; label: string }[];
   open: number;
 };
 
@@ -66,28 +71,28 @@ function Shell({ children, offlineScope }: { children: React.ReactNode; offlineS
         <Link to="/" className="row gap-10"><Logo /></Link>
         <nav className="pub-links">
           <Link to="/">{__snaT("Accueil")}</Link>
-          <Link to="/ecoles" className="active">Écoles &amp; universités</Link>
+          <Link to="/ecoles" className="active">{<StaticText source={"Écoles & universités"} />}</Link>
         </nav>
         <div className="pub-nav-actions">
           <Link to="/connexion" className="btn btn-ghost">{__snaT("Se connecter")}</Link>
-          <Link to="/inscription" className="btn btn-primary">Inscrire mon établissement</Link>
+          <Link to="/inscription" className="btn btn-primary">{<StaticText source={"Inscrire mon établissement"} />}</Link>
         </div>
         <button className="pub-menu-toggle lp-menu-toggle" type="button" aria-expanded={menuOpen} aria-controls="pub-mobile-menu" aria-label={menuOpen ? 'Fermer le menu' : 'Ouvrir le menu'} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button>
-        {menuOpen && <nav id="pub-mobile-menu" className="lp-mobile-menu" aria-label="Navigation mobile" onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
+        {menuOpen && <nav id="pub-mobile-menu" className="lp-mobile-menu" aria-label="Navigation mobile" data-sna-i18n-aria-label={"Navigation mobile"} onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
           <Link to="/" onClick={() => setMenuOpen(false)}>{__snaT("Accueil")}</Link>
-          <Link to="/ecoles" onClick={() => setMenuOpen(false)}>Écoles & universités</Link>
+          <Link to="/ecoles" onClick={() => setMenuOpen(false)}>{<StaticText source={"Écoles & universités"} />}</Link>
           <Link to="/connexion" onClick={() => setMenuOpen(false)}>{__snaT("Se connecter")}</Link>
-          <Link className="lp-mobile-cta" to="/inscription" onClick={() => setMenuOpen(false)}>Inscrire mon établissement <ArrowRight size={16} /></Link>
+          <Link className="lp-mobile-cta" to="/inscription" onClick={() => setMenuOpen(false)}>{<StaticText source={"Inscrire mon établissement "} />}<ArrowRight size={16} /></Link>
         </nav>}
       </header>
       <OfflineStatus scopeKey={offlineScope} publicMode />
       {children}
       <footer className="pub-foot">
-        <span>© {new Date().getFullYear()} School Net Academy</span>
+        <span>© {new Date().getFullYear()}{<StaticText source={" School Net Academy"} />}</span>
         <span className="row gap-14">
-          <Link to="/conditions">Conditions</Link>
-          <Link to="/confidentialite">Confidentialité</Link>
-          <Link to="/connexion">Connexion</Link>
+          <Link to="/conditions">{<StaticText source={"Conditions"} />}</Link>
+          <Link to="/confidentialite">{<StaticText source={"Confidentialité"} />}</Link>
+          <Link to="/connexion">{<StaticText source={"Connexion"} />}</Link>
         </span>
       </footer>
     </div>
@@ -103,6 +108,7 @@ export function Directory() {
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('');
+  const [institutionType, setInstitutionType] = useState('');
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['public', 'schools'],
@@ -115,40 +121,38 @@ export function Directory() {
     const term = search.trim().toLowerCase();
     return (isError ? [] : (data?.items ?? []))
       .filter((school) => (kind ? school.kind === kind : true))
+      .filter((school) => (institutionType ? school.institutionType === institutionType : true))
       .filter((school) => {
         if (!term) return true;
-        return `${school.name} ${school.city ?? ''} ${school.country}`.toLowerCase().includes(term);
+        return `${school.name} ${school.city ?? ''} ${school.country} ${institutionTypeLabel(school.institutionType)}`
+          .toLowerCase().includes(term);
       });
-  }, [data, search, kind, isError]);
+  }, [data, search, kind, institutionType, isError]);
 
   return (
     <Shell>
       <section className="pub-hero">
-        <span className="pub-eyebrow"><ShieldCheck size={13} /> Inscription en ligne, décision de l’établissement</span>
-        <h1>L’école ou l’université de votre enfant, en quelques clics.</h1>
-        <p className="pub-lead">
-          Choisissez un établissement, déposez la demande d’inscription de votre enfant et suivez la
-          décision : chaque école examine les dossiers et vous répond par e-mail ou téléphone.
-        </p>
+        <span className="pub-eyebrow"><ShieldCheck size={13} />{<StaticText source={" Inscription en ligne, décision de l’établissement"} />}</span>
+        <h1>{<StaticText source={"L’école ou l’université de votre enfant, en quelques clics."} />}</h1>
+        <p className="pub-lead">{<StaticText source={"Choisissez un établissement, déposez la demande d’inscription de votre enfant et suivez la décision : chaque école examine les dossiers et vous répond par e-mail ou téléphone."} />}</p>
 
         <div className="pub-search">
           <Search size={17} />
           <Input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Nom de l’établissement, ville, pays…"
-            aria-label="Rechercher un établissement"
+            placeholder="Nom de l’établissement, ville, pays…" data-sna-i18n-placeholder={"Nom de l’établissement, ville, pays…"}
+            aria-label="Rechercher un établissement" data-sna-i18n-aria-label={"Rechercher un établissement"}
           />
           {search && (
-            <button type="button" className="input-reveal" onClick={() => setSearch('')} aria-label="Effacer la recherche">
+            <button type="button" className="input-reveal" onClick={() => setSearch('')} aria-label="Effacer la recherche" data-sna-i18n-aria-label={"Effacer la recherche"}>
               <X size={16} />
             </button>
           )}
         </div>
 
         <div className="pub-chips">
-          <button type="button" className={kind === '' ? 'chip active' : 'chip'} onClick={() => setKind('')}>
-            Tout{data ? ` (${data.total})` : ''}
+          <button type="button" className={kind === '' ? 'chip active' : 'chip'} onClick={() => setKind('')}>{<StaticText source={"Tout"} />}{data ? ` (${data.total})` : ''}
           </button>
           {(data?.kinds ?? []).map((option) => (
             <button
@@ -161,6 +165,14 @@ export function Directory() {
             </button>
           ))}
         </div>
+        <Field htmlFor="public-institution-type" label={__snaT("Type précis d’établissement")}>
+          <Select id="public-institution-type" value={institutionType} onChange={(event) => setInstitutionType(event.target.value)}>
+            <option value="">{__snaT("Tous les types")}</option>
+            {(data?.institutionTypes ?? INSTITUTION_TYPE_OPTIONS).map((option) => (
+              <option key={option.id} value={option.id}>{__snaT(option.label)}</option>
+            ))}
+          </Select>
+        </Field>
       </section>
 
       <section className="pub-body">
@@ -173,7 +185,7 @@ export function Directory() {
                 : `${items.length} établissement${items.length > 1 ? 's' : ''} disponible${items.length > 1 ? 's' : ''}`}
           </h2>
           {!isLoading && !isError && (
-            <span className="tiny muted">{data?.open ?? 0} ouvert(s) aux demandes d’inscription</span>
+            <span className="tiny muted">{data?.open ?? 0}{<StaticText source={" ouvert(s) aux demandes d’inscription"} />}</span>
           )}
         </div>
 
@@ -181,7 +193,7 @@ export function Directory() {
 
         {isError && (
           <div className="form-alert pub-retry">
-            <span>L’annuaire n’a pas pu être chargé. Vérifiez votre connexion puis réessayez.</span>
+            <span>{<StaticText source={"L’annuaire n’a pas pu être chargé. Vérifiez votre connexion puis réessayez."} />}</span>
             <Button variant="secondary" onClick={() => refetch()}>{__snaT("Réessayer")}</Button>
           </div>
         )}
@@ -189,9 +201,9 @@ export function Directory() {
         {!isLoading && !isError && !items.length && (
           <div className="pub-empty">
             <Building2 size={22} />
-            <strong>Aucun établissement ne correspond à cette recherche.</strong>
-            <p className="small muted">Essayez un autre nom, une autre ville, ou créez l’espace de votre établissement.</p>
-            <Link to="/inscription" className="btn btn-primary">Inscrire mon établissement <ArrowRight size={15} /></Link>
+            <strong>{<StaticText source={"Aucun établissement ne correspond à cette recherche."} />}</strong>
+            <p className="small muted">{<StaticText source={"Essayez un autre nom, une autre ville, ou créez l’espace de votre établissement."} />}</p>
+            <Link to="/inscription" className="btn btn-primary">{<StaticText source={"Inscrire mon établissement "} />}<ArrowRight size={15} /></Link>
           </div>
         )}
 
@@ -202,6 +214,7 @@ export function Directory() {
               <article key={school.id} className="pub-card">
                 <div className="pub-card-top">
                   <span className={`pub-badge ${school.kind}`}><Icon size={15} /> {school.kindLabel}</span>
+                  <span className="tiny muted">{translateStaticUI(__snaLanguage, institutionTypeLabel(school.institutionType))}</span>
                   <span className={school.admissionsOpen ? 'pub-status open' : 'pub-status closed'}>
                     {school.admissionsOpen ? 'Inscriptions ouvertes' : 'Inscriptions fermées'}
                   </span>
@@ -216,12 +229,12 @@ export function Directory() {
                 </p>
                 {hasCounts(school) ? (
                   <div className="pub-stats">
-                    <span><Users size={14} /> {formatNumber(school.counts.students)} élèves</span>
-                    <span><BookOpen size={14} /> {formatNumber(school.counts.classes)} classes</span>
-                    <span>{formatNumber(school.counts.teachers)} enseignants</span>
+                    <span><Users size={14} /> {formatNumber(school.counts.students)}{<StaticText source={" élèves"} />}</span>
+                    <span><BookOpen size={14} /> {formatNumber(school.counts.classes)}{<StaticText source={" classes"} />}</span>
+                    <span>{formatNumber(school.counts.teachers)}{<StaticText source={" enseignants"} />}</span>
                   </div>
                 ) : (
-                  <p className="pub-stats-empty">Effectifs non encore publiés par l’établissement.</p>
+                  <p className="pub-stats-empty">{<StaticText source={"Effectifs non encore publiés par l’établissement."} />}</p>
                 )}
                 <div className="pub-card-actions">
                   <Link to={`/ecoles/${school.id}`} className={school.admissionsOpen ? 'btn btn-primary' : 'btn btn-secondary'}>
@@ -236,11 +249,8 @@ export function Directory() {
         <div className="pub-note">
           <ShieldCheck size={16} />
           <div>
-            <strong>Vos données restent entre vous et l’établissement.</strong>
-            <p className="small">
-              La demande est transmise uniquement à l’école choisie ; aucune autre structure ne la voit.
-              L’établissement peut la refuser, vous en êtes informé(e) par e-mail.
-            </p>
+            <strong>{<StaticText source={"Vos données restent entre vous et l’établissement."} />}</strong>
+            <p className="small">{<StaticText source={"La demande est transmise uniquement à l’école choisie ; aucune autre structure ne la voit. L’établissement peut la refuser, vous en êtes informé(e) par e-mail."} />}</p>
           </div>
         </div>
       </section>
@@ -389,33 +399,33 @@ function FeePanel({
           {online?.available ? (
             <>
               <MonerailsCoverage />
-              <Field label="Opérateur Mobile Money">
+              <Field label={<StaticText source={"Opérateur Mobile Money"} />}>
                 <Select value={operator} disabled={!operators.length} onChange={(event) => setOperator(event.target.value)}>
-                  {operators.map((item) => <option key={item.code} value={item.code}>{item.label} · collecte {item.collectionBps / 100} %</option>)}
+                  {operators.map((item) => <option key={item.code} value={item.code}>{item.label}{<StaticText source={" · collecte "} />}{item.collectionBps / 100} %</option>)}
                 </Select>
               </Field>
-              {quote.isLoading && <p className="tiny muted">Calcul du devis Monerails…</p>}
-              {quote.isError && <p className="form-alert">Aucun tarif public vérifié. Le paiement en ligne est bloqué.</p>}
+              {quote.isLoading && <p className="tiny muted">{<StaticText source={"Calcul du devis Monerails…"} />}</p>}
+              {quote.isError && <p className="form-alert">{<StaticText source={"Aucun tarif public vérifié. Le paiement en ligne est bloqué."} />}</p>}
               {quote.data && <div className="callout info">
-                <strong>Devis avant paiement</strong>
-                <p>Frais scolaires : {formatNumber(quote.data.principalMinor)} {currency}</p>
-                <p>Collecte + retrait Monerails : {formatNumber(quote.data.surchargeMinor)} {currency}</p>
-                <p className="strong">Total à payer : {formatNumber(quote.data.totalMinor)} {currency}</p>
-                <p className="tiny muted">{quote.data.operatorLabel} · collecte {formatNumber(quote.data.collectionFeeMinor)} · réserve retrait {formatNumber(quote.data.payoutFeeMinor)} {currency}. Le montant réel sera confirmé par Monerails.</p>
+                <strong>{<StaticText source={"Devis avant paiement"} />}</strong>
+                <p>{<StaticText source={"Frais scolaires : "} />}{formatNumber(quote.data.principalMinor)} {currency}</p>
+                <p>{<StaticText source={"Collecte + retrait Monerails : "} />}{formatNumber(quote.data.surchargeMinor)} {currency}</p>
+                <p className="strong">{<StaticText source={"Total à payer : "} />}{formatNumber(quote.data.totalMinor)} {currency}</p>
+                <p className="tiny muted">{quote.data.operatorLabel}{<StaticText source={" · collecte "} />}{formatNumber(quote.data.collectionFeeMinor)}{<StaticText source={" · réserve retrait "} />}{formatNumber(quote.data.payoutFeeMinor)} {currency}{<StaticText source={". Le montant réel sera confirmé par Monerails."} />}</p>
               </div>}
             </>
           ) : (
             <>
-              <p className="tiny muted">Paiement Mobile Money déclaré à l’établissement ; il devra être confirmé par son équipe.</p>
+              <p className="tiny muted">{<StaticText source={"Paiement Mobile Money déclaré à l’établissement ; il devra être confirmé par son équipe."} />}</p>
               <div className="pub-fee-grid">
-                <Field label="Réseau Mobile Money">
+                <Field label={<StaticText source={"Réseau Mobile Money"} />}>
                   <Select value={provider} onChange={(event) => setProvider(event.target.value as 'mtn' | 'airtel' | 'orange')}>
-                    <option value="mtn">MTN</option>
-                    <option value="airtel">Airtel</option>
-                    <option value="orange">Orange</option>
+                    <option value="mtn">{<StaticText source={"MTN"} />}</option>
+                    <option value="airtel">{<StaticText source={"Airtel"} />}</option>
+                    <option value="orange">{<StaticText source={"Orange"} />}</option>
                   </Select>
                 </Field>
-                <Field label="Numéro de paiement">
+                <Field label={<StaticText source={"Numéro de paiement"} />}>
                   <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
                 </Field>
               </div>
@@ -424,17 +434,12 @@ function FeePanel({
           <div className="row gap-8 wrap">
             {online?.available ? (
               <Button variant="primary" icon={CreditCard} loading={pay.isPending}
-                disabled={!quote.data || pay.isPending} onClick={() => pay.mutate('en_ligne')}>
-                Payer en ligne ({formatNumber(quote.data?.totalMinor ?? 0)} {currency})
+                disabled={!quote.data || pay.isPending} onClick={() => pay.mutate('en_ligne')}>{<StaticText source={"Payer en ligne ("} />}{formatNumber(quote.data?.totalMinor ?? 0)} {currency})
               </Button>
             ) : (
-              <Button variant="primary" icon={Wallet} loading={pay.isPending} onClick={() => pay.mutate('momo')}>
-                Payer par Mobile Money
-              </Button>
+              <Button variant="primary" icon={Wallet} loading={pay.isPending} onClick={() => pay.mutate('momo')}>{<StaticText source={"Payer par Mobile Money"} />}</Button>
             )}
-            <Button variant="secondary" loading={pay.isPending} onClick={() => pay.mutate('sur_place')}>
-              Je réglerai sur place
-            </Button>
+            <Button variant="secondary" loading={pay.isPending} onClick={() => pay.mutate('sur_place')}>{<StaticText source={"Je réglerai sur place"} />}</Button>
           </div>
         </>
       )}
@@ -610,9 +615,9 @@ export function SchoolProfile() {
         <div className="pub-body">
           <div className="pub-empty">
             <Building2 size={22} />
-            <strong>Cet établissement n’est pas disponible.</strong>
-            <p className="small muted">Il a peut-être été retiré de l’annuaire.</p>
-            <Link to="/ecoles" className="btn btn-secondary"><ArrowLeft size={15} /> Revenir à l’annuaire</Link>
+            <strong>{<StaticText source={"Cet établissement n’est pas disponible."} />}</strong>
+            <p className="small muted">{<StaticText source={"Il a peut-être été retiré de l’annuaire."} />}</p>
+            <Link to="/ecoles" className="btn btn-secondary"><ArrowLeft size={15} />{<StaticText source={" Revenir à l’annuaire"} />}</Link>
           </div>
         </div>
       </Shell>
@@ -626,12 +631,12 @@ export function SchoolProfile() {
     <Shell offlineScope={publicAdmissionScope(id)}>
       <div className="pub-body">
         <button type="button" className="link-btn" onClick={() => navigate('/ecoles')} style={{ marginBottom: 14 }}>
-          <ArrowLeft size={14} /> Tous les établissements
-        </button>
+          <ArrowLeft size={14} />{<StaticText source={" Tous les établissements"} />}</button>
 
         <div className="pub-profile">
           <div className="grow">
             <span className={`pub-badge ${school.kind}`}><Icon size={15} /> {school.kindLabel}</span>
+            <p className="tiny muted" style={{ marginTop: 6 }}>{translateStaticUI(__snaLanguage, institutionTypeLabel(school.institutionType))}</p>
             <h1>{school.name}</h1>
             <p className="pub-place"><MapPin size={14} /> {[school.city, school.country].filter(Boolean).join(' · ')}</p>
             <p className="pub-text" style={{ marginTop: 10 }}>
@@ -639,22 +644,22 @@ export function SchoolProfile() {
             </p>
             {hasCounts(school) && (
               <div className="pub-stats">
-                <span><Users size={14} /> {formatNumber(school.counts.students)} élèves</span>
-                <span><BookOpen size={14} /> {formatNumber(school.counts.classes)} classes</span>
-                <span>{formatNumber(school.counts.teachers)} enseignants</span>
+                <span><Users size={14} /> {formatNumber(school.counts.students)}{<StaticText source={" élèves"} />}</span>
+                <span><BookOpen size={14} /> {formatNumber(school.counts.classes)}{<StaticText source={" classes"} />}</span>
+                <span>{formatNumber(school.counts.teachers)}{<StaticText source={" enseignants"} />}</span>
               </div>
             )}
           </div>
           <aside className="pub-contact">
-            <strong>Contacter l’établissement</strong>
+            <strong>{<StaticText source={"Contacter l’établissement"} />}</strong>
             {data?.contact.phone && <a href={`tel:${data.contact.phone}`}><Smartphone size={14} /> {data.contact.phone}</a>}
             {data?.contact.email && <a href={`mailto:${data.contact.email}`}><Mail size={14} /> {data.contact.email}</a>}
-            {!data?.contact.phone && !data?.contact.email && <span className="tiny muted">Coordonnées non publiées.</span>}
+            {!data?.contact.phone && !data?.contact.email && <span className="tiny muted">{<StaticText source={"Coordonnées non publiées."} />}</span>}
             <span className={school.admissionsOpen ? 'pub-status open' : 'pub-status closed'}>
               {school.admissionsOpen ? 'Demandes en ligne ouvertes' : 'Demandes en ligne fermées'}
             </span>
             {fee > 0 && (
-              <span className="pub-fee-tag"><Wallet size={13} /> Frais de test {fee.toLocaleString('fr-FR')} {school.currency}</span>
+              <span className="pub-fee-tag"><Wallet size={13} />{<StaticText source={" Frais de test "} />}{fee.toLocaleString('fr-FR')} {school.currency}</span>
             )}
           </aside>
         </div>
@@ -675,7 +680,7 @@ export function SchoolProfile() {
             </p>
             {(done.documents?.length ?? 0) > 0 && (
               <p className="small muted">
-                {done.documents!.length} pièce(s) jointe(s) : {done.documents!.map((doc) => doc.label).join(' · ')}
+                {done.documents!.length}{<StaticText source={" pièce(s) jointe(s) : "} />}{done.documents!.map((doc) => doc.label).join(' · ')}
               </p>
             )}
             {done.token && Number(done.testFee ?? 0) > 0 && (
@@ -690,10 +695,9 @@ export function SchoolProfile() {
             <div className="row gap-10 wrap" style={{ justifyContent: 'center', marginTop: 6 }}>
               {done.token && (
                 <Link to={`/dossier/${done.token}`} className="btn btn-secondary">
-                  <ClipboardList size={15} /> Suivre mon dossier
-                </Link>
+                  <ClipboardList size={15} />{<StaticText source={" Suivre mon dossier"} />}</Link>
               )}
-              <Link to="/ecoles" className="btn btn-secondary">Voir d’autres établissements</Link>
+              <Link to="/ecoles" className="btn btn-secondary">{<StaticText source={"Voir d’autres établissements"} />}</Link>
               <button
                 type="button"
                 className="btn btn-primary"
@@ -701,9 +705,7 @@ export function SchoolProfile() {
                   setDone(null); setForm({ ...emptyForm }); setConsent(false);
                   setPhoto(null); setDocs([]); setUploadError(null);
                 }}
-              >
-                Inscrire un autre enfant
-              </button>
+              >{<StaticText source={"Inscrire un autre enfant"} />}</button>
             </div>
           </div>
         ) : (
@@ -712,20 +714,15 @@ export function SchoolProfile() {
               <div className="callout warning" style={{ marginBottom: 16 }}>
                 <ShieldCheck size={17} />
                 <div>
-                  <strong>Les demandes en ligne sont fermées</strong>
-                  <p className="small">
-                    Cet établissement ne reçoit pas de demande par ce formulaire en ce moment.
-                    Contactez-le directement pour connaître la procédure.
-                  </p>
+                  <strong>{<StaticText source={"Les demandes en ligne sont fermées"} />}</strong>
+                  <p className="small">{<StaticText source={"Cet établissement ne reçoit pas de demande par ce formulaire en ce moment. Contactez-le directement pour connaître la procédure."} />}</p>
                 </div>
               </div>
             )}
 
             <form className="pub-form" onSubmit={submitForm}>
-              <h2>Demande d’inscription</h2>
-              <p className="small muted" style={{ marginTop: -6, marginBottom: 6 }}>
-                L’établissement reçoit la demande, la photo et les pièces jointes dès que la connexion le permet.
-              </p>
+              <h2>{<StaticText source={"Demande d’inscription"} />}</h2>
+              <p className="small muted" style={{ marginTop: -6, marginBottom: 6 }}>{<StaticText source={"L’établissement reçoit la demande, la photo et les pièces jointes dès que la connexion le permet."} />}</p>
 
               <div className="pub-photo-row">
                 <label className="pub-photo-pick">
@@ -736,30 +733,26 @@ export function SchoolProfile() {
                     onChange={(event) => onPhotoPicked(event.target.files?.[0])}
                   />
                   {photo
-                    ? <img src={photo.photoThumb} alt="Photo de l’enfant" />
-                    : <span><Camera size={20} /><br />Photo de l’enfant</span>}
+                    ? <img src={photo.photoThumb} alt="Photo de l’enfant" data-sna-i18n-alt={"Photo de l’enfant"} />
+                    : <span><Camera size={20} /><br />{<StaticText source={"Photo de l’enfant"} />}</span>}
                 </label>
                 <div className="grow">
-                  <strong className="small">Photo d’identité de l’enfant</strong>
-                  <p className="tiny muted" style={{ margin: '4px 0 0' }}>
-                    Facultative mais recommandée : elle apparaît sur le dossier et sur la carte scolaire
-                    après l’inscription. Prenez la photo avec votre téléphone.
-                  </p>
+                  <strong className="small">{<StaticText source={"Photo d’identité de l’enfant"} />}</strong>
+                  <p className="tiny muted" style={{ margin: '4px 0 0' }}>{<StaticText source={"Facultative mais recommandée : elle apparaît sur le dossier et sur la carte scolaire après l’inscription. Prenez la photo avec votre téléphone."} />}</p>
                   {photo && (
                     <button type="button" className="link-btn tiny" onClick={() => setPhoto(null)}>
-                      <X size={12} /> Retirer la photo
-                    </button>
+                      <X size={12} />{<StaticText source={" Retirer la photo"} />}</button>
                   )}
                 </div>
               </div>
 
               <div className="grid grid-2" style={{ gap: 14 }}>
-                <Field label="Nom complet de l’enfant" hint="Tel qu’il figurera sur le bulletin.">
+                <Field label={<StaticText source={"Nom complet de l’enfant"} />} hint="Tel qu’il figurera sur le bulletin.">
                   <Input
                     required
                     value={form.studentName}
                     onChange={(event) => setForm({ ...form, studentName: event.target.value })}
-                    placeholder="Ex. Jean Mabiala"
+                    placeholder="Ex. Jean Mabiala" data-sna-i18n-placeholder={"Ex. Jean Mabiala"}
                   />
                 </Field>
                 <Field label={__snaT("Date de naissance")}>
@@ -771,32 +764,32 @@ export function SchoolProfile() {
                 </Field>
                 <Field label={__snaT("Sexe")}>
                   <Select value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value })}>
-                    <option value="F">Fille</option>
-                    <option value="M">Garçon</option>
+                    <option value="F">{<StaticText source={"Fille"} />}</option>
+                    <option value="M">{<StaticText source={"Garçon"} />}</option>
                   </Select>
                 </Field>
                 <Field label={__snaT("Niveau souhaité")}>
                   {data?.levels.length ? (
                     <Select value={form.level} onChange={(event) => setForm({ ...form, level: event.target.value })} required>
-                      <option value="">Choisir un niveau…</option>
+                      <option value="">{<StaticText source={"Choisir un niveau…"} />}</option>
                       {data.levels.map((level) => <option key={level} value={level}>{level}</option>)}
-                      <option value="Autre">Autre / à préciser</option>
+                      <option value="Autre">{<StaticText source={"Autre / à préciser"} />}</option>
                     </Select>
                   ) : (
                     <Input
                       required
                       value={form.level}
                       onChange={(event) => setForm({ ...form, level: event.target.value })}
-                      placeholder="Ex. 6ème, 1ère année, Licence 1"
+                      placeholder="Ex. 6ème, 1ère année, Licence 1" data-sna-i18n-placeholder={"Ex. 6ème, 1ère année, Licence 1"}
                     />
                   )}
                 </Field>
-                <Field label="Votre nom (parent ou tuteur)">
+                <Field label={<StaticText source={"Votre nom (parent ou tuteur)"} />}>
                   <Input
                     required
                     value={form.guardianName}
                     onChange={(event) => setForm({ ...form, guardianName: event.target.value })}
-                    placeholder="Ex. Clarisse Mabiala"
+                    placeholder="Ex. Clarisse Mabiala" data-sna-i18n-placeholder={"Ex. Clarisse Mabiala"}
                   />
                 </Field>
                 <Field label={__snaT("Téléphone")}>
@@ -806,7 +799,7 @@ export function SchoolProfile() {
                     placeholder="+242 06 000 00 00"
                   />
                 </Field>
-                <Field label="E-mail du parent / tuteur" required hint="Obligatoire : la décision et les accès parent provisoires seront envoyés ici si l’inscription est finalisée.">
+                <Field label={<StaticText source={"E-mail du parent / tuteur"} />} required hint="Obligatoire : la décision et les accès parent provisoires seront envoyés ici si l’inscription est finalisée.">
                   <Input
                     type="email"
                     required
@@ -816,11 +809,11 @@ export function SchoolProfile() {
                     placeholder="vous@exemple.com"
                   />
                 </Field>
-                <Field label="École précédente (facultatif)">
+                <Field label={<StaticText source={"École précédente (facultatif)"} />}>
                   <Input
                     value={form.previousSchool}
                     onChange={(event) => setForm({ ...form, previousSchool: event.target.value })}
-                    placeholder="Ex. École Saint-Joseph"
+                    placeholder="Ex. École Saint-Joseph" data-sna-i18n-placeholder={"Ex. École Saint-Joseph"}
                   />
                 </Field>
               </div>
@@ -828,13 +821,10 @@ export function SchoolProfile() {
               {/* Pièces jointes : bulletins, acte de naissance, dossier complet… */}
               <div className="pub-docs">
                 <div className="pub-docs-head">
-                  <strong><Paperclip size={15} /> Documents de l’enfant</strong>
-                  <span className="tiny muted">PDF ou photo · 1 Mo par document · {MAX_DOCS} documents maximum</span>
+                  <strong><Paperclip size={15} />{<StaticText source={" Documents de l’enfant"} />}</strong>
+                  <span className="tiny muted">{<StaticText source={"PDF ou photo · 1 Mo par document · "} />}{MAX_DOCS}{<StaticText source={" documents maximum"} />}</span>
                 </div>
-                <p className="tiny muted" style={{ margin: 0 }}>
-                  Joignez les bulletins des années précédentes, l’acte de naissance, le certificat de
-                  scolarité : l’établissement prépare le dossier avant votre passage.
-                </p>
+                <p className="tiny muted" style={{ margin: 0 }}>{<StaticText source={"Joignez les bulletins des années précédentes, l’acte de naissance, le certificat de scolarité : l’établissement prépare le dossier avant votre passage."} />}</p>
 
                 {docs.length > 0 && (
                   <ul className="pub-docs-list">
@@ -857,7 +847,7 @@ export function SchoolProfile() {
                         <button
                           type="button"
                           className="icon-btn"
-                          aria-label="Retirer ce document"
+                          aria-label="Retirer ce document" data-sna-i18n-aria-label={"Retirer ce document"}
                           onClick={() => setDocs((current) => current.filter((item) => item.key !== doc.key))}
                         >
                           <X size={15} />
@@ -874,8 +864,7 @@ export function SchoolProfile() {
                     multiple
                     onChange={(event) => { void onDocsPicked(event.target.files); event.currentTarget.value = ''; }}
                   />
-                  <Paperclip size={15} /> Ajouter un document
-                </label>
+                  <Paperclip size={15} />{<StaticText source={" Ajouter un document"} />}</label>
                 {uploadError && <p className="form-alert"><ShieldCheck size={14} /> <span>{uploadError}</span></p>}
               </div>
 
@@ -883,7 +872,7 @@ export function SchoolProfile() {
                 <div className="pub-fee-note">
                   <Wallet size={16} />
                   <div>
-                    <strong>Frais de test : {fee.toLocaleString('fr-FR')} {school.currency}</strong>
+                    <strong>{<StaticText source={"Frais de test : "} />}{fee.toLocaleString('fr-FR')} {school.currency}</strong>
                     <p className="small muted" style={{ margin: '2px 0 0' }}>
                       {school.testFeeNote ?? 'À régler après l’envoi de la demande : Mobile Money ou sur place.'}
                     </p>
@@ -891,29 +880,24 @@ export function SchoolProfile() {
                 </div>
               )}
 
-              <Field label="Message à l’établissement (facultatif)">
+              <Field label={<StaticText source={"Message à l’établissement (facultatif)"} />}>
                 <Textarea
                   rows={3}
                   value={form.notes}
                   onChange={(event) => setForm({ ...form, notes: event.target.value })}
-                  placeholder="Frais de scolarité, transport, besoin particulier…"
+                  placeholder="Frais de scolarité, transport, besoin particulier…" data-sna-i18n-placeholder={"Frais de scolarité, transport, besoin particulier…"}
                 />
               </Field>
 
               <label className="checkbox">
                 <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-                <span>
-                  J’accepte que ces informations, la photo et les documents soient transmis à
-                  <strong> {school.name}</strong> pour l’examen de la demande d’inscription.
-                </span>
+                <span>{<StaticText source={"J’accepte que ces informations, la photo et les documents soient transmis à"} />}<strong> {school.name}</strong>{<StaticText source={" pour l’examen de la demande d’inscription."} />}</span>
               </label>
 
               {error && <p className="form-alert"><ShieldCheck size={15} /> <span>{error}</span></p>}
 
               <div className="row gap-10 wrap" style={{ marginTop: 4 }}>
-                <Button type="submit" variant="primary" icon={Send} loading={submit.isPending} disabled={!school.admissionsOpen}>
-                  Envoyer la demande
-                </Button>
+                <Button type="submit" variant="primary" icon={Send} loading={submit.isPending} disabled={!school.admissionsOpen}>{<StaticText source={"Envoyer la demande"} />}</Button>
                 <Link to="/ecoles" className="btn btn-ghost">{__snaT("Annuler")}</Link>
               </div>
             </form>
@@ -1040,9 +1024,9 @@ export function AdmissionTracking() {
         <div className="pub-body">
           <div className="pub-empty">
             <ClipboardList size={22} />
-            <strong>Dossier introuvable</strong>
-            <p className="small muted">Vérifiez le lien reçu par e-mail après l’envoi de la demande.</p>
-            <Link to="/ecoles" className="btn btn-secondary"><ArrowLeft size={15} /> Revenir à l’annuaire</Link>
+            <strong>{<StaticText source={"Dossier introuvable"} />}</strong>
+            <p className="small muted">{<StaticText source={"Vérifiez le lien reçu par e-mail après l’envoi de la demande."} />}</p>
+            <Link to="/ecoles" className="btn btn-secondary"><ArrowLeft size={15} />{<StaticText source={" Revenir à l’annuaire"} />}</Link>
           </div>
         </div>
       </Shell>
@@ -1065,7 +1049,7 @@ export function AdmissionTracking() {
               ? <img src={dossier.photoThumb} alt="" className="pub-dossier-photo" />
               : <span className="pub-dossier-photo placeholder"><Users size={20} /></span>}
             <div className="grow">
-              <span className="pub-eyebrow"><ClipboardList size={13} /> Dossier {dossier.reference}</span>
+              <span className="pub-eyebrow"><ClipboardList size={13} />{<StaticText source={" Dossier "} />}{dossier.reference}</span>
               <h1 style={{ fontSize: 24, margin: '6px 0 2px' }}>{dossier.studentName}</h1>
               <p className="small muted" style={{ margin: 0 }}>
                 {dossier.level} · {dossier.school.name}
@@ -1088,7 +1072,7 @@ export function AdmissionTracking() {
             <div className="callout note" style={{ marginBottom: 14 }}>
               <CalendarDays size={17} />
               <div>
-                <strong>Convocation au test</strong>
+                <strong>{<StaticText source={"Convocation au test"} />}</strong>
                 <p className="small" style={{ margin: '2px 0 0' }}>
                   {dossier.testDate}{dossier.testTime ? ` à ${dossier.testTime}` : ''}
                   {dossier.testPlace ? ` — ${dossier.testPlace}` : ''}
@@ -1102,7 +1086,7 @@ export function AdmissionTracking() {
             <div className="callout warning" style={{ marginBottom: 14 }}>
               <ShieldCheck size={17} />
               <div>
-                <strong>Décision de l’établissement</strong>
+                <strong>{<StaticText source={"Décision de l’établissement"} />}</strong>
                 <p className="small" style={{ margin: '2px 0 0' }}>
                   {dossier.decisionNote ?? 'Le dossier n’a pas été retenu cette fois-ci.'}
                 </p>
@@ -1123,7 +1107,7 @@ export function AdmissionTracking() {
           <div className="pub-docs" style={{ marginTop: 14 }}>
             <div className="pub-docs-head">
               <strong><Paperclip size={15} /> {__snaT("Pièces jointes")}</strong>
-              <span className="tiny muted">{dossier.documents.length} document(s)</span>
+              <span className="tiny muted">{dossier.documents.length}{<StaticText source={" document(s)"} />}</span>
             </div>
             {dossier.documents.length ? (
               <ul className="pub-docs-list">
@@ -1138,7 +1122,7 @@ export function AdmissionTracking() {
                 ))}
               </ul>
             ) : (
-              <p className="small muted" style={{ margin: 0 }}>Aucune pièce jointe pour l’instant.</p>
+              <p className="small muted" style={{ margin: 0 }}>{<StaticText source={"Aucune pièce jointe pour l’instant."} />}</p>
             )}
             <label className="btn btn-secondary pub-docs-add">
               <input
@@ -1156,10 +1140,8 @@ export function AdmissionTracking() {
           <div className="pub-note" style={{ marginTop: 16 }}>
             <ShieldCheck size={16} />
             <div>
-              <strong>L’établissement reste décisionnaire.</strong>
-              <p className="small">
-                Ce lien est personnel : conservez-le pour suivre le dossier. Les informations et les
-                documents ne sont visibles que par {dossier.school.name}.
+              <strong>{<StaticText source={"L’établissement reste décisionnaire."} />}</strong>
+              <p className="small">{<StaticText source={"Ce lien est personnel : conservez-le pour suivre le dossier. Les informations et les documents ne sont visibles que par "} />}{dossier.school.name}.
               </p>
             </div>
           </div>

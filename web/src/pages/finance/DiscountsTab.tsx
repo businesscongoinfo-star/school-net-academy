@@ -10,6 +10,8 @@ import {
 import { Modal } from '../../components/overlays';
 import { useToast } from '../../components/toast';
 import type { Discount } from './types';
+import { StaticText } from '../../components/static-text';
+
 
 type FormState = {
   name: string; kind: 'pourcentage' | 'montant'; value: string; scholarship: boolean;
@@ -172,7 +174,7 @@ export function DiscountsTab({ currency }: { currency: string }) {
           <Field label={__snaT("Statut")} htmlFor="dStatus">
             <Select id="dStatus" value={form.status}
               onChange={(event) => setForm({ ...form, status: event.target.value as 'actif' | 'archive' })}>
-              <option value="actif">Active</option>
+              <option value="actif">{<StaticText source={"Active"} />}</option>
               <option value="archive">Archivée</option>
             </Select>
           </Field>

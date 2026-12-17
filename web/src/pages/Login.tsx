@@ -9,6 +9,8 @@ import { Avatar } from '../components/ui';
 import { useLanguage, translate } from '../lib/language';
 import { PUBLIC_COPY } from '../lib/public-languages';
 import { LanguageSelector } from '../components/language-selector';
+import { StaticText } from '../components/static-text';
+
 
 /**
  * Comptes de test : ils n'apparaissent **jamais** en production, uniquement
@@ -122,7 +124,7 @@ export function Login() {
           <span className="auth-story-tag"><Sparkles size={14} /> {t('L’éducation, ensemble')}</span>
           <h1 dir={language === 'ar' ? 'rtl' : 'ltr'}>{t('Chaque parcours mérite de belles réussites')}<span>.</span></h1>
           <p className="lead" dir={language === 'ar' ? 'rtl' : 'ltr'}>{t('Un espace pour réunir les écoles, les élèves et les familles, à chaque étape de la scolarité.')}</p>
-          <div className="auth-illustration" role="img" aria-label="Photographies d’élèves apprenant ensemble">
+          <div className="auth-illustration" role="img" aria-label="Photographies d’élèves apprenant ensemble" data-sna-i18n-aria-label={"Photographies d’élèves apprenant ensemble"}>
             <img src="/images/login-photo-classe.webp" alt="" />
             <img className="auth-illustration-next" src="/images/login-photo-etude.webp" alt="" />
           </div>
@@ -141,7 +143,7 @@ export function Login() {
           <h2 lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{mfa ? t('Vérification en deux étapes') : t('Connexion à votre espace')}</h2>
           <p className="sub">
             {mfa
-              ? <>Saisissez le code à 6 chiffres de votre application d'authentification pour <strong>{mfa.email}</strong>.</>
+              ? <>{<StaticText source={"Saisissez le code à 6 chiffres de votre application d'authentification pour "} />}<strong>{mfa.email}</strong>.</>
               : t('Heureux de vous retrouver ! Connectez-vous pour continuer.')}
           </p>
 
@@ -181,10 +183,7 @@ export function Login() {
               >
                 {t('Revenir à la connexion')}
               </button>
-              <p className="tiny muted" style={{ lineHeight: 1.6 }}>
-                Vous avez perdu votre téléphone ? Utilisez l'un de vos <strong>codes de secours</strong> à la place
-                du code à 6 chiffres. Chaque code ne sert qu'une fois.
-              </p>
+              <p className="tiny muted" style={{ lineHeight: 1.6 }}>{<StaticText source={"Vous avez perdu votre téléphone ? Utilisez l'un de vos "} />}<strong>{<StaticText source={"codes de secours"} />}</strong>{<StaticText source={" à la place du code à 6 chiffres. Chaque code ne sert qu'une fois."} />}</p>
             </form>
           )}
 
@@ -263,7 +262,7 @@ export function Login() {
           {SHOW_DEMO_ACCOUNTS && <div className="demo-box">
             <div className="row gap-6">
               <ShieldCheck size={13} style={{ color: 'var(--primary)' }} />
-              <span className="title">Comptes de test (développement)</span>
+              <span className="title">{<StaticText source={"Comptes de test (développement)"} />}</span>
             </div>
             {DEMO_ACCOUNTS.map((account) => (
               <button
@@ -284,8 +283,7 @@ export function Login() {
                 {pending === account.role ? <span className="spinner" style={{ color: 'var(--primary)' }} /> : <ArrowRight size={14} style={{ color: 'var(--ink-300)' }} />}
               </button>
             ))}
-            <div className="tiny muted mt-8" style={{ paddingLeft: 8 }}>
-              Mot de passe commun : <strong>{TEST_PASSWORD}</strong>
+            <div className="tiny muted mt-8" style={{ paddingLeft: 8 }}>{<StaticText source={"Mot de passe commun : "} />}<strong>{TEST_PASSWORD}</strong>
             </div>
           </div>}
           </>)}
@@ -302,14 +300,10 @@ export function Login() {
 
           <p className="tiny muted" style={{ marginTop: 14, lineHeight: 1.6 }}>
             {t('Vous cherchez un établissement pour votre enfant ?')}{' '}
-            <Link className="link-inline" to="/ecoles">{t('Voir les écoles et universités')}</Link> et déposez
-            une demande d’inscription en ligne.
-          </p>
+            <Link className="link-inline" to="/ecoles">{t('Voir les écoles et universités')}</Link>{<StaticText source={" et déposez une demande d’inscription en ligne."} />}</p>
 
-          <p className="tiny muted" style={{ marginTop: 18, lineHeight: 1.6 }}>
-            En vous connectant, vous acceptez les <Link className="link-inline" to="/conditions">conditions d'utilisation</Link> et la{' '}
-            <Link className="link-inline" to="/confidentialite">politique de confidentialité</Link> de School Net Academy.
-          </p>
+          <p className="tiny muted" style={{ marginTop: 18, lineHeight: 1.6 }}>{<StaticText source={"En vous connectant, vous acceptez les "} />}<Link className="link-inline" to="/conditions">{<StaticText source={"conditions d'utilisation"} />}</Link>{<StaticText source={" et la"} />}{' '}
+            <Link className="link-inline" to="/confidentialite">{<StaticText source={"politique de confidentialité"} />}</Link>{<StaticText source={" de School Net Academy."} />}</p>
         </div>
       </div>
     </div>

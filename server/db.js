@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS tenants (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'ecole',
+  institution_type TEXT NOT NULL DEFAULT 'ecole',
   country TEXT NOT NULL,
   country_code TEXT NOT NULL,
   currency TEXT NOT NULL,
@@ -1204,7 +1205,23 @@ export function migrate() {
   ensureColumn('users', 'mfa_enabled_at', 'TEXT');
   ensureColumn('users', 'session_epoch', 'INTEGER DEFAULT 0');
   ensureColumn('students', 'tenant_id', 'TEXT');
+  const tenantColumnsBeforePlatformSchema = db.prepare('PRAGMA table_info(tenants)').all().map((column) => column.name);
   db.exec(PLATFORM_SCHEMA);
+  ensureColumn('tenants', 'institution_type', "TEXT NOT NULL DEFAULT 'ecole'");
+  // Les établissements historiques reçoivent une catégorie descriptive équivalente
+  // à leur fonctionnement technique, sans modifier `kind`.
+  if (!tenantColumnsBeforePlatformSchema.includes('institution_type')) {
+    run(`UPDATE tenants SET institution_type = CASE kind
+      WHEN 'universite' THEN 'universite'
+      WHEN 'mixte' THEN 'groupe_mixte'
+      ELSE 'ecole' END`);
+  } else {
+    run(`UPDATE tenants SET institution_type = CASE kind
+      WHEN 'universite' THEN 'universite'
+      WHEN 'mixte' THEN 'groupe_mixte'
+      ELSE 'ecole' END
+      WHERE institution_type IS NULL OR TRIM(institution_type) = ''`);
+  }
   ensureColumn('newsletter_campaigns', 'image_url', 'TEXT');
   ensureColumn('tenants', 'owner_id', 'TEXT');
   // Fin de la période payée (abonnement manuel ou encaissé en ligne)
@@ -1439,9 +1456,9 @@ export function backfillSchools() {
   if (!demoTenant && allowDemoTenant) {
     const ts = new Date().toISOString();
     run(
-      `INSERT INTO tenants (id, name, kind, country, country_code, currency, email, phone, status, plan,
+      `INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, email, phone, status, plan,
          trial_ends_at, seats, notes, created_at, updated_at)
-       VALUES (?, 'School Net Academy', 'mixte', 'Congo', 'CG', 'XAF', NULL, NULL, 'actif', 'pro',
+       VALUES (?, 'School Net Academy', 'mixte', 'groupe_mixte', 'Congo', 'CG', 'XAF', NULL, NULL, 'actif', 'pro',
          NULL, 500, 'Établissement principal', ?, ?)`,
       DEFAULT_SCHOOL_ID, ts, ts,
     );

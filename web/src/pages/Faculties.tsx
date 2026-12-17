@@ -14,6 +14,8 @@ import {
 } from '../components/ui';
 import { ConfirmDialog, Drawer, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
+import { StaticText } from '../components/static-text';
+
 
 type FormState = {
   name: string; code: string; dean: string; building: string; phone: string; email: string; description: string;
@@ -208,7 +210,7 @@ export function Faculties() {
           <Field label={__snaT("Téléphone")} htmlFor="fPhone">
             <Input id="fPhone" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
-          <Field label="E-mail" htmlFor="fEmail" className="span-2">
+          <Field label={<StaticText source={"E-mail"} />} htmlFor="fEmail" className="span-2">
             <Input id="fEmail" type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="secretariat.fst@schoolnet.academy" />
           </Field>
           <Field label={__snaT("Description")} htmlFor="fDesc" className="span-2">

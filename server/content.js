@@ -40,15 +40,15 @@ export const DEFAULT_CONTENT = {
     note: 'Moyens de paiement et frais selon le pays et le prestataire.',
     plans: [
       {
-        id: 'essentiel', name: 'Essentiel', tagline: 'Petite école', price: 15000, popular: false,
+        id: 'essentiel', name: 'Essentiel', tagline: 'Petite école', price: 15000, period: 'mois', popular: false,
         features: ['Élèves, classes, présences', 'Paiements & reçus', 'Cartes scolaires QR + NFC', '3 comptes utilisateurs'],
       },
       {
-        id: 'pro', name: 'Pro', tagline: 'École & université', price: 45000, popular: true,
+        id: 'pro', name: 'Pro', tagline: 'École & université', price: 45000, period: 'mois', popular: true,
         features: ['Tout Essentiel', 'Facultés, filières, UE & crédits', 'Emploi du temps & bibliothèque', 'SMS aux parents & notifications', '10 comptes utilisateurs'],
       },
       {
-        id: 'universite', name: 'Université', tagline: 'Campus & LMD', price: 120000, popular: false,
+        id: 'universite', name: 'Université', tagline: 'Campus & LMD', price: 120000, period: 'an', popular: false,
         features: ['Tout Pro', 'Multi-campus illimité', 'Pointage NFC multi-portails', 'Support prioritaire', 'Utilisateurs illimités'],
       },
     ],

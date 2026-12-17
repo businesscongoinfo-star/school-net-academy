@@ -14,6 +14,9 @@ import {
   Avatar, Badge, Button, Card, EmptyState, PageHeader, SectionHead, StatCard, TableSkeleton,
 } from '../../components/ui';
 import { MessagesCard, PublicationsCard } from '../../components/school-comms';
+import {
+  institutionDashboardMode, institutionNavigationLabel, institutionRouteVisible,
+} from '../../lib/institution-types';
 
 /**
  * Tableau de bord du parent.
@@ -44,6 +47,16 @@ export function ParentDashboard() {
   const language = useLanguage();
   const t = (value: string, values?: Readonly<Record<string, string | number>>) => translate(language, value, values);
   const { user } = useAuth();
+  const institutionMode = institutionDashboardMode(user?.tenant?.institutionType, user?.tenant?.kind);
+  const isEarlyChildhood = institutionMode === 'early_childhood';
+  const isUniversity = institutionMode === 'university' || institutionMode === 'institute';
+  const isTraining = institutionMode === 'training';
+  const isMixed = institutionMode === 'mixed';
+  const learnerLabel = isEarlyChildhood ? 'Enfants' : isUniversity ? 'Étudiants' : isTraining ? 'Apprenants' : isMixed ? 'Enfants & étudiants' : 'Enfants';
+  const feeLabel = isEarlyChildhood ? 'Frais & repas' : isUniversity ? 'Frais académiques' : isTraining ? 'Frais de formation' : 'Frais de scolarité';
+  const shortcuts = SHORTCUTS
+    .filter((shortcut) => institutionRouteVisible(institutionMode, shortcut.to))
+    .map((shortcut) => ({ ...shortcut, label: institutionNavigationLabel(institutionMode, shortcut.label) }));
   const { data, isLoading, isFetching, refetch, isError } = useQuery({
     queryKey: ['dashboard', 'parent'],
     queryFn: () => get<ParentDashboardData>('/dashboard'),
@@ -55,6 +68,16 @@ export function ParentDashboard() {
   const todayWeekday = new Intl.DateTimeFormat(dateLocale, { weekday: 'long' }).format(todayDate);
   const kpis = data?.kpis;
   const children = data?.children ?? [];
+  const attendanceValues = children.map((child) => child.attendanceRate).filter((rate): rate is number => rate !== null);
+  const attendanceAverage = attendanceValues.length
+    ? Math.round(attendanceValues.reduce((sum, rate) => sum + rate, 0) / attendanceValues.length)
+    : null;
+  const dashboardTitle = institutionMode === 'school' || institutionMode === 'mixed'
+    ? t('Tableau de bord')
+    : t('Tableau de bord — {type}', { type: institutionNavigationLabel(institutionMode,
+      institutionMode === 'early_childhood' ? 'Accueil & enfants'
+        : isUniversity ? (institutionMode === 'university' ? 'Université' : 'Institut')
+          : 'Formation') });
   const nextDue = (data?.upcomingDues ?? [])
     .filter((due) => due.dueDate)
     .sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)))[0];
@@ -62,7 +85,7 @@ export function ParentDashboard() {
   // Ne jamais présenter des zéros ou un état « à jour » lorsque l'API
   // n'a pas encore répondu ou que son chargement a échoué.
   if (!data && (isLoading || isError)) return <>
-    <PageHeader title={t("Tableau de bord")} subtitle={t("Suivi de votre famille")} />
+    <PageHeader title={dashboardTitle} subtitle={t("Suivi de votre famille")} />
     <Card className="card-pad">{isError ? <EmptyState icon={AlertTriangle}
       title={t("Les données n’ont pas pu être chargées")} description={t("Vérifiez votre connexion puis réessayez.")}
       action={<Button variant="primary" onClick={() => refetch()}>{t("Réessayer")}</Button>} />
@@ -72,7 +95,7 @@ export function ParentDashboard() {
   return (
     <>
       <PageHeader
-        title={t("Tableau de bord")}
+        title={dashboardTitle}
         subtitle={`${today.charAt(0).toUpperCase()}${today.slice(1)} · ${t(data?.term ?? 'Trimestre en cours')}`}
         actions={<div className="row gap-8 wrap">
           <Link to="/ecoles" className="btn btn-secondary"><UserPlus size={15} /> {t('Inscrire un autre enfant')}</Link>
@@ -93,22 +116,32 @@ export function ParentDashboard() {
 
       <section className="hello-card">
         <h2>{t(greeting())}, {user?.name.split(' ')[0]} 👋</h2>
-        <p>{t("La scolarité de vos enfants en un coup d’œil : résultats, présences et paiements.")}</p>
+        <p>{t(isEarlyChildhood
+          ? 'Suivez l’accueil, les présences, les repas et les informations transmises pour vos enfants.'
+          : isUniversity
+            ? 'Suivez les études supérieures, les résultats, les échéances et les informations de vos étudiants.'
+            : isTraining
+              ? 'Suivez la formation, les évaluations, les échéances et les informations de vos apprenants.'
+              : 'La scolarité de vos enfants en un coup d’œil : résultats, présences et paiements.')}</p>
         <div className="hello-stats">
           <div>
             <div className="v">{kpis?.children ?? 0}</div>
-            <div className="l">{t("Enfants inscrits")}</div>
+            <div className="l">{t(learnerLabel)} {t('inscrits')}</div>
           </div>
-          <div>
+          {!isEarlyChildhood && <div>
             <div className="v">
               {formatAverage(kpis?.average ?? null)}
               <span style={{ fontSize: 12, color: '#8dc2b8' }}>/20</span>
             </div>
-            <div className="l">{t("Moyenne générale")}</div>
-          </div>
+            <div className="l">{t(isUniversity ? 'Moyenne académique' : 'Moyenne générale')}</div>
+          </div>}
+          {isEarlyChildhood && <div>
+            <div className="v">{attendanceAverage === null ? '—' : `${attendanceAverage}%`}</div>
+            <div className="l">{t('Assiduité récente')}</div>
+          </div>}
           <div>
             <div className="v">{formatMoney(kpis?.pending ?? 0, true)}</div>
-            <div className="l">{t("Reste à régler")}</div>
+            <div className="l">{t('Reste à régler · {type}', { type: feeLabel })}</div>
           </div>
           {nextDue && (
             <div>
@@ -120,13 +153,19 @@ export function ParentDashboard() {
       </section>
 
       <div className="grid grid-4 mt-16">
-        <StatCard label={t("Mes enfants")} icon={Users} loading={isLoading} value={String(kpis?.children ?? 0)}
-          foot={<span>{t("Inscrits cette année")}</span>} />
-        <StatCard label={t("Moyenne")} icon={Award} tone="violet" loading={isLoading}
-          value={`${formatAverage(kpis?.average ?? null)}/20`}
-          foot={<Badge tone={appreciationOf(kpis?.average ?? null).tone}>{t(appreciationOf(kpis?.average ?? null).label)}</Badge>} />
+        <StatCard label={t('Mes {learners}', { learners: learnerLabel.toLowerCase() })} icon={Users} loading={isLoading} value={String(kpis?.children ?? 0)}
+          foot={<span>{t('Inscrits cette année')}</span>} />
+        {isEarlyChildhood ? (
+          <StatCard label={t('Assiduité récente')} icon={UserCheck} tone="violet" loading={isLoading}
+            value={attendanceAverage === null ? '—' : `${attendanceAverage}%`}
+            foot={<span>{t('Moyenne des présences enregistrées')}</span>} />
+        ) : (
+          <StatCard label={t(isUniversity ? 'Moyenne académique' : 'Moyenne')} icon={Award} tone="violet" loading={isLoading}
+            value={`${formatAverage(kpis?.average ?? null)}/20`}
+            foot={<Badge tone={appreciationOf(kpis?.average ?? null).tone}>{t(appreciationOf(kpis?.average ?? null).label)}</Badge>} />
+        )}
         <StatCard label={t("Déjà réglé")} icon={Wallet} tone="info" loading={isLoading}
-          value={formatMoney(kpis?.paid ?? 0, true)} foot={<span>{t("Frais de scolarité")}</span>} />
+          value={formatMoney(kpis?.paid ?? 0, true)} foot={<span>{t(feeLabel)}</span>} />
         <StatCard label={t("Reste à régler")} icon={CalendarClock} tone="danger" loading={isLoading}
           value={formatMoney(kpis?.pending ?? 0, true)}
           foot={<span>{nextDue ? t('Échéance · {date}', { date: formatDate(nextDue.dueDate) }) : t('Aucune échéance')}</span>} />
@@ -157,8 +196,8 @@ export function ParentDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>{t("Mes enfants")}</h3>
-              <p className="card-sub">{t("Situation scolaire et financière")}</p>
+              <h3>{t('Mes {learners}', { learners: learnerLabel.toLowerCase() })}</h3>
+              <p className="card-sub">{t(isEarlyChildhood ? 'Présence, accueil et frais' : isTraining ? 'Progression et frais de formation' : isUniversity ? 'Progression académique et frais' : 'Situation scolaire et financière')}</p>
             </div>
             <Link to="/app/mes-enfants" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Voir les fiches")}</Link>
           </div>
@@ -187,17 +226,19 @@ export function ParentDashboard() {
                     <div className="row gap-8 wrap mt-6">
                       {total > 0 && <span className="tiny muted">{t('{rate}% des paiements enregistrés réglés', { rate: progress })}</span>}
                       <Link to={`/app/mes-enfants?enfant=${encodeURIComponent(child.id)}`} className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t('Voir sa fiche')}</Link>
-                      <Link to="/app/resultats" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t('Notes')}</Link>
-                      <Link to="/app/paiements" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t('Paiements')}</Link>
+                      {!isEarlyChildhood && <Link to="/app/resultats" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t(institutionNavigationLabel(institutionMode, 'Notes'))}</Link>}
+                      <Link to="/app/paiements" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t(institutionNavigationLabel(institutionMode, 'Paiements'))}</Link>
                       <Link to="/app/messages" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t("Écrire à l’école")}</Link>
                     </div>
                   </div>
                   <div className="right">
-                    <div className="strong">
+                    {!isEarlyChildhood && <div className="strong">
                       {child.average !== null && child.average !== undefined ? `${formatAverage(child.average)}/20` : '—'}
-                    </div>
+                    </div>}
                     <div className="tiny muted">
-                      {child.due > 0 ? t('{amount} à régler', { amount: formatMoney(child.due, true) }) : t('Aucun paiement en attente enregistré')}
+                      {isEarlyChildhood && child.attendanceRate !== null
+                        ? t('Présence : {rate}%', { rate: child.attendanceRate })
+                        : child.due > 0 ? t('{amount} à régler', { amount: formatMoney(child.due, true) }) : t('Aucun paiement en attente enregistré')}
                     </div>
                   </div>
                 </div>
@@ -208,10 +249,10 @@ export function ParentDashboard() {
       </div>
 
       <div className="dash-cols mt-16">
-        <Card>
+        {!isEarlyChildhood && <Card>
           <div className="card-head">
             <div>
-              <h3>{t("Dernières notes")}</h3>
+              <h3>{t(isUniversity ? 'Derniers résultats académiques' : isTraining ? 'Dernières évaluations' : 'Dernières notes')}</h3>
               <p className="card-sub">{t(data?.term ?? 'Trimestre en cours')}</p>
             </div>
             <Link to="/app/resultats" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Résultats")}</Link>
@@ -239,7 +280,7 @@ export function ParentDashboard() {
               </div>
             ))}
           </div>
-        </Card>
+        </Card>}
 
         <div className="stack gap-16">
           <Card>

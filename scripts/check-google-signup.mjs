@@ -48,7 +48,7 @@ async function oauth(code) {
   const callback = await call(`/api/auth/oauth/google/callback?code=${code}&state=${state}`, { headers: { Cookie: cookie } });
   return callback;
 }
-const signupData = { schoolName: 'École test Google', kind: 'ecole', country: 'Congo', countryCode: 'CG', currency: 'XAF', adminName: 'Compte Test', email: 'intrus@example.com', password: 'MotDePasseTest2026!', googleSignup: true, accepted: true, plan: 'pro' };
+const signupData = { schoolName: 'École test Google', kind: 'ecole', institutionType: 'garderie', country: 'Congo', countryCode: 'CG', currency: 'XAF', adminName: 'Compte Test', email: 'intrus@example.com', password: 'MotDePasseTest2026!', googleSignup: true, accepted: true, plan: 'pro' };
 async function signup(cookie, data = signupData) { return call('/api/platform/signup', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(data) }); }
 try {
   assert.equal((await signup('')).status, 400, 'inscription sans preuve');
@@ -69,6 +69,13 @@ try {
   assert.equal(created.status, 201, await created.clone().text());
   const result = await created.json();
   assert.equal(result.user.email, 'google-signup-test@example.com', 'adresse issue de Google, pas du formulaire');
+  assert.equal(result.user.tenant.kind, 'ecole', '`kind` conserve sa valeur technique');
+  assert.equal(result.user.tenant.institutionType, 'garderie', 'la catégorie descriptive est enregistrée séparément');
+  const directoryResponse = await call('/api/public/schools?institutionType=garderie');
+  assert.equal(directoryResponse.status, 200);
+  const directory = await directoryResponse.json();
+  assert(directory.items.some((school) => school.id === result.user.tenant.id && school.institutionType === 'garderie'),
+    'la catégorie descriptive est publiée dans l’annuaire et son filtre');
   const session = firstCookie(created, 'sna_session');
   assert.ok(session);
   assert.equal((await call('/api/auth/me', { headers: { Cookie: session } })).status, 200);

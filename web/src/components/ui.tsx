@@ -35,12 +35,14 @@ export function Button({
 type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { icon: LucideIcon; label: string; size?: number; tone?: 'default' | 'danger' };
 
 export function IconButton({ icon: Icon, label, size = 16, tone = 'default', className, ...rest }: IconButtonProps) {
+  const language = useLanguage();
+  const translatedLabel = translate(language, label);
   return (
     <button
       type="button"
       className={clsx('icon-btn', tone === 'danger' && 'danger', className)}
-      aria-label={label}
-      title={label}
+      aria-label={translatedLabel}
+      title={translatedLabel}
       style={tone === 'danger' ? { color: 'var(--danger)' } : undefined}
       {...rest}
     >
@@ -66,7 +68,7 @@ export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLText
 export function Field({
   label, hint, error, htmlFor, className, required, children,
 }: {
-  label?: string; hint?: string; error?: string; htmlFor?: string; className?: string;
+  label?: ReactNode; hint?: ReactNode; error?: ReactNode; htmlFor?: string; className?: string;
   required?: boolean; children: ReactNode;
 }) {
   return (
@@ -90,7 +92,7 @@ export function SearchInput({
   className?: string; autoFocus?: boolean;
 }) {
   const language = useLanguage();
-  const displayPlaceholder = placeholder ?? translate(language, 'Rechercher…');
+  const displayPlaceholder = translate(language, placeholder ?? 'Rechercher…');
   return (
     <div className={clsx('search', className)}>
       <Search size={15} />
@@ -136,7 +138,7 @@ export function Card({ className, style, children }: { className?: string; style
   return <div className={clsx('card', className)} style={style}>{children}</div>;
 }
 
-export function SectionHead({ title, action }: { title: string; action?: ReactNode }) {
+export function SectionHead({ title, action }: { title: ReactNode; action?: ReactNode }) {
   return (
     <div className="section-head">
       <h2>{title}</h2>
@@ -147,7 +149,7 @@ export function SectionHead({ title, action }: { title: string; action?: ReactNo
 
 export function StatCard({
   label, value, icon: Icon, tone = 'primary', foot, loading,
-}: { label: string; value: ReactNode; icon?: LucideIcon; tone?: 'primary' | 'amber' | 'info' | 'violet' | 'danger'; foot?: ReactNode; loading?: boolean }) {
+}: { label: ReactNode; value: ReactNode; icon?: LucideIcon; tone?: 'primary' | 'amber' | 'info' | 'violet' | 'danger'; foot?: ReactNode; loading?: boolean }) {
   return (
     <div className="stat-card">
       <div className="row gap-12" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
@@ -190,7 +192,7 @@ export function Avatar({ name, color, size = 'md', src }: {
 
 export function EmptyState({
   icon: Icon, title, description, action,
-}: { icon: LucideIcon; title: string; description?: string; action?: ReactNode }) {
+}: { icon: LucideIcon; title: ReactNode; description?: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty">
       <span className="empty-icon"><Icon size={22} /></span>
@@ -323,7 +325,7 @@ export function Pagination({
 
 /* -------------------------------- Page head ------------------------------ */
 
-export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
+export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="page-head">
       <div>

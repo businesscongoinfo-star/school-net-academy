@@ -15,6 +15,8 @@ import {
 import { Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { useAuth } from '../lib/auth';
+import { StaticText } from '../components/static-text';
+
 
 /**
  * Cantine de l'école : menu du jour, abonnements des élèves et pointage des
@@ -171,7 +173,7 @@ export function Canteen() {
             <Field label="" className="m-0">
               <Input type="date" value={day} onChange={(event) => setDay(event.target.value)} />
             </Field>
-            <Button icon={Plus} onClick={() => { setMenuOpen(true); setError(null); }}>Menu du jour</Button>
+            <Button icon={Plus} onClick={() => { setMenuOpen(true); setError(null); }}>{<StaticText source={"Menu du jour"} />}</Button>
             <Button icon={UserPlus} variant="primary" onClick={() => { setSubOpen(true); setError(null); }}>
               Abonner un élève
             </Button>
@@ -203,9 +205,7 @@ export function Canteen() {
                   Activer la cantine
                 </Button>
               )}
-              <Button variant="ghost" icon={RefreshCw} onClick={() => refetch()} loading={isFetching}>
-                Réessayer
-              </Button>
+              <Button variant="ghost" icon={RefreshCw} onClick={() => refetch()} loading={isFetching}>{<StaticText source={"Réessayer"} />}</Button>
             </div>
           </div>
         </Card>
@@ -227,9 +227,7 @@ export function Canteen() {
               <h3>Menu du {formatDate(day)}</h3>
               <p className="card-sub">Un menu par service ; il sert de tarif pour le pointage.</p>
             </div>
-            <Button size="sm" variant="ghost" icon={CalendarDays} onClick={() => refetch()} loading={isFetching}>
-              Actualiser
-            </Button>
+            <Button size="sm" variant="ghost" icon={CalendarDays} onClick={() => refetch()} loading={isFetching}>{<StaticText source={"Actualiser"} />}</Button>
           </div>
           {isLoading ? (
             <div className="card-body"><TableSkeleton rows={3} cols={3} /></div>
@@ -268,9 +266,7 @@ export function Canteen() {
                       });
                       setMenuOpen(true);
                     }}
-                  >
-                    Modifier
-                  </Button>
+                  >{<StaticText source={"Modifier"} />}</Button>
                 </div>
               ))}
             </div>
@@ -364,9 +360,7 @@ export function Canteen() {
                           icon={CheckCircle2}
                           disabled={row.served}
                           onClick={() => serve.mutate(row.studentId)}
-                        >
-                          Pointer
-                        </Button>
+                        >{<StaticText source={"Pointer"} />}</Button>
                         <Button
                           size="sm"
                           variant="ghost"
@@ -394,7 +388,7 @@ export function Canteen() {
       <Modal
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
-        title="Menu du jour"
+        title="Menu du jour" data-sna-i18n-title={"Menu du jour"}
         description="Un seul menu par date et par service : réenregistrer met à jour celui qui existe."
         footer={(
           <>

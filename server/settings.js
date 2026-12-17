@@ -139,6 +139,7 @@ export function mailConfig() {
  * Passerelle SMS. Fournisseurs acceptés :
  * - `webhook`       : POST JSON `{ to, from, message }` + `Authorization: Bearer <clé>` ;
  * - `brevo`         : API v3 SMS transactionnel, clé API et expéditeur ;
+ * - `esmsafrica`    : API HTTP eSMS Africa, clé live ou sandbox ;
  * - `twilio`        : identifiant = Account SID, clé = Auth Token ;
  * - `africastalking`: identifiant = nom d'utilisateur, clé = API key.
  * L'interface d'administration est prioritaire sur les variables d'environnement.
@@ -148,16 +149,23 @@ export function smsConfig() {
   const url = String(stored.url || process.env.SMS_API_URL || '').trim();
   const configuredProvider = String(stored.provider || process.env.SMS_PROVIDER || '').trim();
   const brevoApiKey = String(process.env.BREVO_SMS_API_KEY || '').trim();
-  const selectedProvider = configuredProvider || (brevoApiKey ? 'brevo' : '');
-  const apiKey = String(stored.apiKey || (selectedProvider === 'brevo' ? brevoApiKey : '')
-    || process.env.SMS_API_KEY || '').trim();
+  const esmsApiKey = String(process.env.ESMS_SMS_API_KEY || process.env.ESMS_API_KEY || '').trim();
+  const selectedProvider = configuredProvider
+    || (brevoApiKey ? 'brevo' : esmsApiKey ? 'esmsafrica' : '');
+  const providerApiKey = selectedProvider === 'brevo' ? brevoApiKey
+    : selectedProvider === 'esmsafrica' ? esmsApiKey : '';
+  const apiKey = String(stored.apiKey || providerApiKey || process.env.SMS_API_KEY || '').trim();
   const username = String(stored.username || process.env.SMS_USERNAME || '').trim();
   const provider = selectedProvider || (url && apiKey ? 'webhook' : '');
+  const mode = provider === 'esmsafrica'
+    ? (apiKey.startsWith('esms_test_') ? 'sandbox' : apiKey.startsWith('esms_live_') ? 'live' : null)
+    : null;
   return {
     provider,
     url,
     apiKey,
     username,
+    mode,
     sender: stored.sender || process.env.SMS_SENDER || 'SchoolNet',
     // Passerelle « téléphone de l'école » : aucun service tiers, aucun coût.
     // Le téléphone Android (carte SIM de l'école) interroge l'application et
@@ -166,7 +174,8 @@ export function smsConfig() {
     deviceName: String(stored.deviceName || '').trim() || 'Téléphone de l’école',
     lastSeenAt: stored.lastSeenAt || null,
     source: stored.apiKey || stored.url || stored.deviceToken ? 'interface'
-      : (process.env.BREVO_SMS_API_KEY || process.env.SMS_API_KEY ? 'environnement' : null),
+      : (process.env.BREVO_SMS_API_KEY || process.env.ESMS_SMS_API_KEY || process.env.ESMS_API_KEY
+        || process.env.SMS_API_KEY ? 'environnement' : null),
   };
 }
 
@@ -176,6 +185,10 @@ export function smsReady() {
   if (config.provider === 'twilio') return Boolean(config.username && config.apiKey);
   if (config.provider === 'africastalking') return Boolean(config.username && config.apiKey);
   if (config.provider === 'brevo') return Boolean(config.apiKey && /^[A-Za-z0-9]{3,11}$/.test(config.sender));
+  if (config.provider === 'esmsafrica') {
+    return Boolean(/^(?:esms_test_|esms_live_).+/.test(config.apiKey)
+      && /^[A-Za-z0-9]{1,11}$/.test(config.sender));
+  }
   if (config.provider === 'webhook') return Boolean(config.url && config.apiKey);
   // Le téléphone n'a pas besoin d'URL publique : c'est lui qui vient chercher
   // les messages. Seul le jeton compte.

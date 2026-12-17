@@ -20,6 +20,7 @@ L'interface est en français et reprend l'identité du site public **School Net 
 | **Portabilité des données** | API | `GET /api/export/students.csv` et `GET /api/export/backup.json` (sauvegarde complète, réservée à l'administration) |
 | **Mode sombre** | Barre supérieure / menu | Clair → sombre → automatique, mémorisé par navigateur |
 | **Application installable (PWA)** | `/manifest.webmanifest`, `/sw.js` | Installation sur mobile/ordinateur, coquille hors-ligne, raccourcis Présences et Rapports |
+| **Préparation Google Play (Android/TWA)** | [`docs/GOOGLE_PLAY.md`](docs/GOOGLE_PLAY.md) | PWA et contrôle local prêts; origine, identifiant Android, signature, Digital Asset Links et publication restent à finaliser |
 
 ## Carte scolaire et cloisonnement des données
 
@@ -126,7 +127,8 @@ chacun de ces profils.
   admission reçue et décidée, création/modification d'une fiche enseignant, publication d'un
   cours — voir `docs/MODULE_NOTIFICATIONS.md`. Fournisseur e-mail : `RESEND_API_KEY`
   (+ `MAIL_FROM`) ou SMTP, **réglable depuis `/plateforme` → Intégrations** ; passerelle SMS
-  (HTTP JSON, Brevo, Twilio, Africa's Talking ou téléphone Android) **réglable depuis `/plateforme` → Journal SMS**.
+  (HTTP JSON, Brevo, **eSMS Africa**, Twilio, Africa's Talking ou téléphone Android) **réglable depuis `/plateforme` → Journal SMS**.
+  eSMS Africa accepte une clé sandbox `esms_test_…` (simulation sans livraison) ou live `esms_live_…` ; l’écran peut vérifier la clé et la route +242 par lecture seule, sans envoyer de SMS. `+242` est le Congo-Brazzaville, `+243` la RDC. La disponibilité réelle de la route et l’approbation de l’expéditeur dépendent du compte eSMS.
   Chaque message est conservé et peut être relancé depuis l'administration
   (`/platform/emails/:id/retry`, `/platform/sms/:id/retry`, relance en lot des échecs).
   **Mise en route sans domaine** : un relais SMTP qui vérifie une simple adresse

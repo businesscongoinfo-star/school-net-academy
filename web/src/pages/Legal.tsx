@@ -4,6 +4,8 @@ import { ArrowLeft, CheckCircle2, MailX } from 'lucide-react';
 import { ApiError, post } from '../lib/api';
 import { Logo } from '../components/logo';
 import { Button, Field, Input } from '../components/ui';
+import { StaticText } from '../components/static-text';
+
 
 /** Page publique de désabonnement (lien présent dans chaque campagne). */
 export function Unsubscribe() {
@@ -40,8 +42,7 @@ export function Unsubscribe() {
       <main className="auth-form-side">
         <div className="auth-form">
           <Link to="/" className="row gap-6 small muted" style={{ marginBottom: 18 }}>
-            <ArrowLeft size={14} /> Retour au site
-          </Link>
+            <ArrowLeft size={14} />{<StaticText source={" Retour au site"} />}</Link>
           <h2>Se désabonner de la lettre</h2>
           <p className="sub">Plus de newsletters, plus d'annonces produit : votre choix est immédiat.</p>
 
@@ -87,7 +88,7 @@ function LegalLayout({ title, updated, children }: { title: string; updated: str
         <div className="legal-intro"><span className="legal-label">INFORMATIONS LÉGALES</span><h1>{title}</h1><p>Dernière mise à jour : {updated}</p></div>
         <article className="legal-content">{children}</article>
         <aside className="legal-contact"><strong>Une question ?</strong><p>Notre équipe est à votre écoute pour toute demande relative à ces informations.</p><a href="mailto:businesscongo.inf@gmail.com">businesscongo.inf@gmail.com</a></aside>
-        <nav className="legal-nav" aria-label="Autres informations légales"><Link to="/conditions">Conditions d’utilisation</Link><Link to="/confidentialite">Politique de confidentialité</Link></nav>
+        <nav className="legal-nav" aria-label="Autres informations légales"><Link to="/conditions">{<StaticText source={"Conditions d’utilisation"} />}</Link><Link to="/confidentialite">Politique de confidentialité</Link></nav>
       </main>
     </div>
   );

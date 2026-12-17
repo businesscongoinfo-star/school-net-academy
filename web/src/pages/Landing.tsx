@@ -16,6 +16,8 @@ import { PUBLIC_COPY } from '../lib/public-languages';
 import { translatePublicCms } from '../lib/public-cms-translations';
 import { useLanguage, translate } from '../lib/language';
 import { LanguageSelector } from '../components/language-selector';
+import { StaticText } from '../components/static-text';
+
 
 const NAV = [
   { label: 'Accueil', href: '#accueil' },
@@ -454,7 +456,7 @@ export function Landing() {
                 <div className="lp-school-card-top">
                   <span className="brand-mark sm"><GraduationCap size={13} /></span>
                   <div>
-                    <strong>School Net Academy</strong>
+                    <strong>{<StaticText source={"School Net Academy"} />}</strong>
                     <span>{t("Élève · 6ème A")}</span>
                   </div>
                   <span className="lp-card-chip" />
@@ -649,7 +651,7 @@ export function Landing() {
                 <span className="lp-price-tag">{defaultText(plan.tagline, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.tagline)}</span>
                 <div className="lp-price-amount">
                   {formatMoney(plan.price)}
-                  <span>{t("/mois")}</span>
+                  <span>{t((plan.period ?? (plan.id === 'universite' ? 'an' : 'mois')) === 'an' ? '/an' : '/mois')}</span>
                 </div>
                 <ul>
                   {plan.features.map((feature, featureIndex) => <li key={feature}><Check size={13} /> {defaultText(feature, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.features[featureIndex])}</li>)}
@@ -708,7 +710,7 @@ export function Landing() {
       <footer className="lp-footer" dir={direction}>
         <div className="row gap-10">
           <span className="brand-mark" style={{ width: 30, height: 30, borderRadius: 9 }}><GraduationCap size={16} /></span>
-          <span className="strong" style={{ fontSize: 13 }}>School Net Academy</span>
+          <span className="strong" style={{ fontSize: 13 }}>{<StaticText source={"School Net Academy"} />}</span>
           <span className="copy">· {t("Brazzaville, République du Congo")}</span>
         </div>
         <div className="links">

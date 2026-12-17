@@ -61,6 +61,14 @@ function corrompre(db) {
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
   )`);
+  const ts = new Date().toISOString();
+  const insertTenant = db.prepare(`INSERT INTO tenants
+    (id, name, kind, country, country_code, currency, created_at, updated_at)
+    VALUES (?, ?, ?, 'Congo', 'CG', 'XAF', ?, ?)`);
+  insertTenant.run('legacy-type-ecole', 'Ancienne école', 'ecole', ts, ts);
+  insertTenant.run('legacy-type-universite', 'Ancienne université', 'universite', ts, ts);
+  insertTenant.run('legacy-type-mixte', 'Ancien groupe mixte', 'mixte', ts, ts);
+  db.exec('ALTER TABLE tenants DROP COLUMN institution_type');
   const sessionsSql = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'sessions'").get().sql;
   const lessonColumnsBefore = db.prepare('PRAGMA table_info(course_lessons)').all().map((column) => column.name);
   for (const column of ['meeting_url', 'live_at']) {
@@ -115,6 +123,25 @@ try {
   const apres = db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
   if (apres === total) ok('aucun compte perdu', `${apres} compte(s)`);
   else ko('comptes perdus', `${apres} au lieu de ${total}`);
+
+  const institutionTypeColumn = db.prepare('PRAGMA table_info(tenants)').all()
+    .some((column) => column.name === 'institution_type');
+  if (!institutionTypeColumn) ko('type descriptif ajouté', 'colonne institution_type absente');
+  else {
+    const migratedTypes = db.prepare(`SELECT id, kind, institution_type FROM tenants
+      WHERE id LIKE 'legacy-type-%' ORDER BY id`).all();
+    const expectedTypes = new Map([
+      ['legacy-type-ecole', ['ecole', 'ecole']],
+      ['legacy-type-universite', ['universite', 'universite']],
+      ['legacy-type-mixte', ['mixte', 'groupe_mixte']],
+    ]);
+    const correct = migratedTypes.length === expectedTypes.size && migratedTypes.every((row) => {
+      const expected = expectedTypes.get(row.id);
+      return expected && row.kind === expected[0] && row.institution_type === expected[1];
+    });
+    if (correct) ok('type descriptif migré sans modifier kind', 'école, université et groupe mixte conservés');
+    else ko('migration du type descriptif', JSON.stringify(migratedTypes));
+  }
 
   db.exec('PRAGMA foreign_keys = ON');
   // Base neuve : on crée un compte minimal pour tester l'ouverture de session.

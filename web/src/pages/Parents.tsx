@@ -9,6 +9,8 @@ import { relativeTime } from '../lib/format';
 import { Avatar, Badge, Button, Card, EmptyState, Field, Input, PageHeader, StatCard, TableSkeleton } from '../components/ui';
 import { Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
+import { StaticText } from '../components/static-text';
+
 
 type Child = {
   id: string;
@@ -289,9 +291,7 @@ export function Parents() {
         subtitle={data?.school?.name ? `Comptes parent de ${data.school.name} : coordonnées, enfants associés et accès.` : 'Consultez les familles, rattachez leurs enfants et contrôlez leurs accès.'}
         actions={(
           <>
-            <Button icon={RefreshCw} variant="ghost" onClick={() => { parentsQuery.refetch(); studentsQuery.refetch(); }} loading={parentsQuery.isFetching || studentsQuery.isFetching}>
-              Actualiser
-            </Button>
+            <Button icon={RefreshCw} variant="ghost" onClick={() => { parentsQuery.refetch(); studentsQuery.refetch(); }} loading={parentsQuery.isFetching || studentsQuery.isFetching}>{<StaticText source={"Actualiser"} />}</Button>
             <Button icon={UserPlus} variant="primary" onClick={() => openCreate()}>
               Ajouter un parent
             </Button>
@@ -339,7 +339,7 @@ export function Parents() {
       {parentsQuery.isError ? (
         <Card className="card-pad">
           <EmptyState icon={AlertTriangle} title="Liste des parents indisponible" description={currentParentError}
-            action={<Button variant="secondary" icon={RefreshCw} onClick={() => parentsQuery.refetch()}>Réessayer</Button>} />
+            action={<Button variant="secondary" icon={RefreshCw} onClick={() => parentsQuery.refetch()}>{<StaticText source={"Réessayer"} />}</Button>} />
         </Card>
       ) : (
         <>
@@ -359,7 +359,7 @@ export function Parents() {
             ) : (
               <div className="table-wrap">
                 <table className="table">
-                  <thead><tr><th>Parent / tuteur</th><th>Enfants repérés</th><th>État du compte</th><th style={{ width: 170 }}>Action</th></tr></thead>
+                  <thead><tr><th>Parent / tuteur</th><th>Enfants repérés</th><th>État du compte</th><th style={{ width: 170 }}>{<StaticText source={"Action"} />}</th></tr></thead>
                   <tbody>
                     {contacts.map((contact) => (
                       <tr key={contact.email}>
@@ -405,7 +405,7 @@ export function Parents() {
             ) : (
               <div className="table-wrap">
                 <table className="table">
-                  <thead><tr><th>Parent</th><th>Enfants rattachés</th><th>Connexion / e-mail</th><th>Statut</th><th style={{ minWidth: 250 }}>Actions</th></tr></thead>
+                  <thead><tr><th>{<StaticText source={"Parent"} />}</th><th>Enfants rattachés</th><th>Connexion / e-mail</th><th>{<StaticText source={"Statut"} />}</th><th style={{ minWidth: 250 }}>{<StaticText source={"Actions"} />}</th></tr></thead>
                   <tbody>
                     {parents.map((parent) => (
                       <tr key={parent.id}>
@@ -418,15 +418,14 @@ export function Parents() {
                         <td>
                           {parent.children.length ? <div className="stack gap-4">{parent.children.map((child) => (
                             <span key={child.id} className="small"><strong>{childLabel(child)}</strong><span className="tiny muted"> · {child.className ?? child.matricule}</span></span>
-                          ))}</div> : <span className="tiny muted">Aucun enfant rattaché</span>}
+                          ))}</div> : <span className="tiny muted">{<StaticText source={"Aucun enfant rattaché"} />}</span>}
                         </td>
                         <td>
                           <div className="small">{parent.lastLoginAt ? `Dernière connexion ${relativeTime(parent.lastLoginAt)}` : 'Jamais connecté'}</div>
-                          {parent.emailDelivery && <div className="tiny muted" title={parent.emailDelivery.error ?? undefined}>
-                            E-mail : {parent.emailDelivery.status === 'envoye' ? 'envoyé' : parent.emailDelivery.status === 'en_attente' ? 'en attente' : parent.emailDelivery.status}
+                          {parent.emailDelivery && <div className="tiny muted" title={parent.emailDelivery.error ?? undefined}>{<StaticText source={"E-mail : "} />}{parent.emailDelivery.status === 'envoye' ? 'envoyé' : parent.emailDelivery.status === 'en_attente' ? 'en attente' : parent.emailDelivery.status}
                           </div>}
                         </td>
-                        <td>{parent.status === 'actif' ? <Badge tone="success">Actif</Badge> : <Badge tone="danger">Suspendu</Badge>}</td>
+                        <td>{parent.status === 'actif' ? <Badge tone="success">{<StaticText source={"Actif"} />}</Badge> : <Badge tone="danger">{<StaticText source={"Suspendu"} />}</Badge>}</td>
                         <td>
                           <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
                             <Button size="sm" variant="ghost" icon={Link2} onClick={() => openLink(parent)}>Associer des enfants</Button>
@@ -470,7 +469,7 @@ export function Parents() {
         wide
         footer={(
           <>
-            <Button variant="ghost" onClick={closeForm} disabled={modalLoading}>Annuler</Button>
+            <Button variant="ghost" onClick={closeForm} disabled={modalLoading}>{<StaticText source={"Annuler"} />}</Button>
             <Button variant="primary" icon={linkingParent ? Link2 : UserPlus} loading={modalLoading}
               disabled={studentsQuery.isLoading || studentsQuery.isError || form.studentIds.length === 0 || (!linkingParent && (!form.name.trim() || !selectedContactIsValid))}
               onClick={() => { setFormError(null); if (linkingParent) linkChildren.mutate(); else createParent.mutate(); }}>
@@ -485,10 +484,10 @@ export function Parents() {
               <Field label="Nom complet du parent" required>
                 <Input autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Ex. Alice Nkodia" />
               </Field>
-              <Field label="Adresse e-mail" hint="Cette adresse servira d’identifiant de connexion." required>
+              <Field label={<StaticText source={"Adresse e-mail"} />} hint="Cette adresse servira d’identifiant de connexion." required>
                 <Input type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="parent@exemple.cg" />
               </Field>
-              <Field label="Téléphone" hint="Utilisé pour transmettre les accès par WhatsApp, si besoin.">
+              <Field label={<StaticText source={"Téléphone"} />} hint="Utilisé pour transmettre les accès par WhatsApp, si besoin.">
                 <Input type="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 …" />
               </Field>
             </div>
@@ -533,14 +532,14 @@ export function Parents() {
         description="Les coordonnées principales seront également mises à jour sur les fiches des enfants associés."
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setEditingParent(null)}>Annuler</Button>
-            <Button variant="primary" icon={Check} loading={updateParent.isPending} onClick={() => updateParent.mutate()}>Enregistrer</Button>
+            <Button variant="ghost" onClick={() => setEditingParent(null)}>{<StaticText source={"Annuler"} />}</Button>
+            <Button variant="primary" icon={Check} loading={updateParent.isPending} onClick={() => updateParent.mutate()}>{<StaticText source={"Enregistrer"} />}</Button>
           </>
         )}
       >
         <div className="stack">
-          <Field label="Nom complet" required><Input value={editContact.name} onChange={(event) => setEditContact({ ...editContact, name: event.target.value })} /></Field>
-          <Field label="Téléphone"><Input type="tel" value={editContact.phone} onChange={(event) => setEditContact({ ...editContact, phone: event.target.value })} /></Field>
+          <Field label={<StaticText source={"Nom complet"} />} required><Input value={editContact.name} onChange={(event) => setEditContact({ ...editContact, name: event.target.value })} /></Field>
+          <Field label={<StaticText source={"Téléphone"} />}><Input type="tel" value={editContact.phone} onChange={(event) => setEditContact({ ...editContact, phone: event.target.value })} /></Field>
         </div>
       </Modal>
     </>

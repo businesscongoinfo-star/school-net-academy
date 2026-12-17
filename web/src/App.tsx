@@ -4,11 +4,14 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './lib/auth';
 import { useLanguage, translate } from './lib/language';
 import { AppShell } from './components/layout';
+import { StaticI18nAttributes } from './components/static-i18n-attributes';
 import { ErrorBoundary } from './components/error-boundary';
 import { Logo } from './components/logo';
 import { PageSkeleton } from './components/ui';
 import { Landing } from './pages/Landing';
 import { Login } from './pages/Login';
+import { StaticText } from './components/static-text';
+
 
 const Dashboard = lazy(() => import('./pages/Dashboard').then((module) => ({ default: module.Dashboard })));
 const StudentPortal = lazy(() => import('./pages/StudentPortal').then((module) => ({ default: module.StudentPortal })));
@@ -64,7 +67,7 @@ function Splash() {
           <Logo />
         </div>
         <span className="spinner" style={{ color: 'var(--primary)', width: 22, height: 22 }} />
-        <span className="small muted">Chargement de votre espace…</span>
+        <span className="small muted">{<StaticText source={"Chargement de votre espace…"} />}</span>
       </div>
     </div>
   );
@@ -182,6 +185,7 @@ export function App() {
   useLanguage();
   return (
     <ErrorBoundary>
+      <StaticI18nAttributes />
       <RouteTitle />
       <Routes>
       <Route path="/" element={<Landing />} />

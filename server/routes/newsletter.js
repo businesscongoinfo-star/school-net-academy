@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { get, run, now, uid } from '../db.js';
 import { parseBody, asyncHandler } from '../helpers.js';
-import { sendMail, renderEmail } from '../mailer.js';
+import { sendMail, renderEmail, escapeHtml } from '../mailer.js';
 import { logEvent } from '../supabase.js';
 
 const router = Router();
@@ -49,7 +49,7 @@ router.post('/subscribe', asyncHandler(async (req, res) => {
         { text: 'Vous pouvez vous désabonner à tout moment en un clic.' },
       ],
       cta: { label: 'Découvrir la plateforme', url: `${origin.replace(/\/$/, '')}/inscription` },
-      footnote: `<a href="${unsubscribeUrl}" style="color:#0f766e">Se désabonner</a>`,
+      footnoteHtml: `<a href="${escapeHtml(unsubscribeUrl)}" style="color:#0f766e">Se désabonner</a>`,
     }),
   }).catch(() => ({ status: 'echec' }));
 

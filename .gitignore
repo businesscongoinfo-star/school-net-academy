@@ -6,3 +6,13 @@ data/
 *.db-shm
 .env
 .DS_Store
+
+# Android TWA : ne jamais versionner les clés privées ni les artefacts de build.
+/android/android-keystore
+/android/**/*.keystore
+/android/**/*.jks
+/android/local.properties
+/android/.gradle/
+/android/**/build/
+/android/*.apk
+/android/*.aab

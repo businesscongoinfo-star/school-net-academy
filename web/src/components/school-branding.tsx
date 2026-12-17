@@ -6,6 +6,8 @@ import { useAuth } from '../lib/auth';
 import { prepareBrandingImage } from '../lib/image';
 import { Button, Card, Field, Input } from '../components/ui';
 import { useToast } from '../components/toast';
+import { StaticText } from './static-text';
+
 
 /**
  * Identité de l'établissement sur ses documents.
@@ -127,22 +129,15 @@ export function SchoolBrandingCard() {
     <Card>
       <div className="card-head">
         <div>
-          <h3>Logo, signature et cachet</h3>
-          <p className="card-sub">
-            Ces éléments composent les documents officiels de <strong>{form.name}</strong> : cartes
-            scolaires (recto et verso), page de vérification et fichiers PDF/PNG exportés.
-            Le nom de l’école et celui de la plateforme School Net Academy y figurent ensemble.
-          </p>
+          <h3>{<StaticText source={"Logo, signature et cachet"} />}</h3>
+          <p className="card-sub">{<StaticText source={"Ces éléments composent les documents officiels de "} />}<strong>{form.name}</strong>{<StaticText source={" : cartes scolaires (recto et verso), page de vérification et fichiers PDF/PNG exportés. Le nom de l’école et celui de la plateforme School Net Academy y figurent ensemble."} />}</p>
         </div>
         <BadgeCheck size={20} aria-hidden />
       </div>
 
       <div className="card-body">
         {!isAdmin && (
-          <p className="small muted" style={{ marginBottom: 14 }}>
-            Seule la direction peut modifier ces éléments. Vous pouvez les consulter : ils sont
-            déjà appliqués aux cartes de l’établissement.
-          </p>
+          <p className="small muted" style={{ marginBottom: 14 }}>{<StaticText source={"Seule la direction peut modifier ces éléments. Vous pouvez les consulter : ils sont déjà appliqués aux cartes de l’établissement."} />}</p>
         )}
 
         <div className="branding-grid">
@@ -160,7 +155,7 @@ export function SchoolBrandingCard() {
                   ) : value ? (
                     <img src={value} alt={slot.label} />
                   ) : (
-                    <span className="branding-empty"><Icon size={18} aria-hidden /> Aucune image</span>
+                    <span className="branding-empty"><Icon size={18} aria-hidden />{<StaticText source={" Aucune image"} />}</span>
                   )}
                 </div>
 
@@ -194,9 +189,7 @@ export function SchoolBrandingCard() {
                       size="sm"
                       icon={X}
                       onClick={() => setForm({ ...form, [slot.key]: null })}
-                    >
-                      Retirer
-                    </Button>
+                    >{<StaticText source={"Retirer"} />}</Button>
                   )}
                 </div>
               </div>
@@ -205,21 +198,21 @@ export function SchoolBrandingCard() {
         </div>
 
         <div className="form-grid mt-16">
-          <Field label="Nom du signataire" htmlFor="signerName">
+          <Field label={<StaticText source={"Nom du signataire"} />} htmlFor="signerName">
             <Input
               id="signerName"
               value={form.cardSignerName ?? ''}
               disabled={!isAdmin}
-              placeholder="Ex. Chancelle Mabiala"
+              placeholder="Ex. Chancelle Mabiala" data-sna-i18n-placeholder={"Ex. Chancelle Mabiala"}
               onChange={(event) => setForm({ ...form, cardSignerName: event.target.value })}
             />
           </Field>
-          <Field label="Fonction du signataire" htmlFor="signerTitle">
+          <Field label={<StaticText source={"Fonction du signataire"} />} htmlFor="signerTitle">
             <Input
               id="signerTitle"
               value={form.cardSignerTitle ?? ''}
               disabled={!isAdmin}
-              placeholder="Ex. Directrice générale"
+              placeholder="Ex. Directrice générale" data-sna-i18n-placeholder={"Ex. Directrice générale"}
               onChange={(event) => setForm({ ...form, cardSignerTitle: event.target.value })}
             />
           </Field>
@@ -238,10 +231,7 @@ export function SchoolBrandingCard() {
             ))}
           </div>
         )}
-        <p className="tiny muted" style={{ marginTop: 8 }}>
-          Laissé vide, le signataire est la direction de l’établissement : c’est ce rôle qui engage
-          l’école sur un document officiel.
-        </p>
+        <p className="tiny muted" style={{ marginTop: 8 }}>{<StaticText source={"Laissé vide, le signataire est la direction de l’établissement : c’est ce rôle qui engage l’école sur un document officiel."} />}</p>
 
         {isAdmin && (
           <div className="row gap-8 mt-16">

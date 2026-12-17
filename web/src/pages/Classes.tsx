@@ -17,6 +17,8 @@ import {
 } from '../components/ui';
 import { ConfirmDialog, Drawer, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
+import { StaticText } from '../components/static-text';
+
 
 type FormState = {
   name: string; level: string; room: string; teacherId: string;
@@ -123,14 +125,14 @@ export function Classes() {
       <div className="grid grid-4">
         <StatCard label={t("Classes ouvertes")} value={data?.stats.total ?? 0} icon={School} loading={isLoading} foot={<span>{data?.stats.students ?? 0} élèves affectés</span>} />
         <StatCard label={t("Places disponibles")} value={data?.stats.places ?? 0} icon={DoorOpen} tone="info" loading={isLoading} foot={<span>Capacité restante</span>} />
-        <StatCard label="Recouvrement" value={formatMoney(data?.stats.collected, true)} icon={Wallet} tone="amber" loading={isLoading} foot={<span>Tous paiements confondus</span>} />
+        <StatCard label={<StaticText source={"Recouvrement"} />} value={formatMoney(data?.stats.collected, true)} icon={Wallet} tone="amber" loading={isLoading} foot={<span>Tous paiements confondus</span>} />
         <StatCard label={t("Niveaux")} value={new Set(items.map((cls) => cls.level)).size} icon={GraduationCap} tone="violet" loading={isLoading} foot={<span>De la 6ème à la Terminale</span>} />
       </div>
 
       <div className="row gap-10 wrap mt-16">
         <SearchInput value={search} onChange={setSearch} placeholder="Rechercher une classe ou un enseignant…" />
         <Select value={levelFilter} onChange={(event) => setLevelFilter(event.target.value)} style={{ width: 'auto', minWidth: 150 }} aria-label="Filtrer par niveau">
-          <option value="">Tous les niveaux</option>
+          <option value="">{<StaticText source={"Tous les niveaux"} />}</option>
           {(meta.data?.levels ?? []).map((level) => <option key={level} value={level}>{level}</option>)}
         </Select>
         {(search || levelFilter) && (
@@ -184,14 +186,14 @@ export function Classes() {
                 <Avatar name={cls.teacherName ?? 'Non assigné'} size="sm" color={cls.teacherName ? colorFor(cls.teacherName) : '#a6b5b1'} />
                 <div className="grow" style={{ minWidth: 0 }}>
                   <div className="small strong truncate">{cls.teacherName ?? 'Titulaire à désigner'}</div>
-                  <div className="tiny muted">Enseignant titulaire</div>
+                  <div className="tiny muted">{<StaticText source={"Enseignant titulaire"} />}</div>
                 </div>
                 <ScorePill value={cls.average ?? null} />
               </div>
 
               <div>
                 <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-                  <span className="tiny muted">{cls.studentCount} / {cls.capacity} élèves</span>
+                  <span className="tiny muted">{cls.studentCount} / {cls.capacity}{<StaticText source={" élèves"} />}</span>
                   <span className="tiny strong">{fill}%</span>
                 </div>
                 <ProgressBar value={fill} tone={fill >= 90 ? 'amber' : 'primary'} />
@@ -199,10 +201,10 @@ export function Classes() {
 
               <div className="row" style={{ justifyContent: 'space-between' }}>
                 <div>
-                  <div className="tiny muted">Frais annuels</div>
+                  <div className="tiny muted">{<StaticText source={"Frais annuels"} />}</div>
                   <div className="small strong">{formatMoney(cls.tuitionFee)}</div>
                 </div>
-                <Button size="sm" variant="ghost" icon={ArrowRight} onClick={() => setDetail(cls)}>Effectif</Button>
+                <Button size="sm" variant="ghost" icon={ArrowRight} onClick={() => setDetail(cls)}>{<StaticText source={"Effectif"} />}</Button>
               </div>
             </Card>
           );
@@ -240,11 +242,11 @@ export function Classes() {
             </Select>
           </Field>
           <Field label={t("Salle")} htmlFor="classRoom">
-            <Input id="classRoom" value={form.room} onChange={(event) => setForm({ ...form, room: event.target.value })} placeholder="Salle 101" />
+            <Input id="classRoom" value={form.room} onChange={(event) => setForm({ ...form, room: event.target.value })} placeholder="Salle 101" data-sna-i18n-placeholder={"Salle 101"} />
           </Field>
           <Field label={t("Enseignant titulaire")} htmlFor="classTeacher">
             <Select id="classTeacher" value={form.teacherId} onChange={(event) => setForm({ ...form, teacherId: event.target.value })}>
-              <option value="">Non assigné</option>
+              <option value="">{<StaticText source={"Non assigné"} />}</option>
               {(meta.data?.teachers ?? []).map((teacher) => (
                 <option key={teacher.id} value={teacher.id}>{teacher.name} · {teacher.subject}</option>
               ))}

@@ -6,6 +6,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { addMonthsIso } from '../server/finance.js';
+
+assert.equal(addMonthsIso('2024-01-31', 1), '2024-02-29');
+assert.equal(addMonthsIso('2023-01-31', 1), '2023-02-28');
+assert.equal(addMonthsIso('2024-01-31', 2), '2024-03-31');
+assert.equal(addMonthsIso('2024-03-31', -1), '2024-02-29');
+assert.throws(() => addMonthsIso('not-a-date', 1), RangeError);
+console.log('✓ Échéances mensuelles : fin de mois bornée, années bissextiles et dates invalides contrôlées.');
 
 const reservation = createServer();
 await new Promise((resolve) => reservation.listen(0, '127.0.0.1', resolve));

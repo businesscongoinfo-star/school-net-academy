@@ -57,8 +57,11 @@ const isolatedEnv = {
   SMS_PROVIDER: 'none',
   SMS_API_KEY: '',
   BREVO_SMS_API_KEY: '',
+  ESMS_SMS_API_KEY: '',
+  ESMS_API_KEY: '',
   SMS_API_URL: '',
   BREVO_SMS_API_URL: '',
+  ESMS_SMS_API_BASE_URL: '',
   SMS_USERNAME: '',
   SMS_DEVICE_TOKEN: '',
   GOOGLE_CLIENT_ID: '',
@@ -116,7 +119,10 @@ function runAudit(child) {
 let server = null;
 let audit = null;
 let brevoMock = null;
+let esmsMock = null;
 let serverSpawnError = null;
+const esmsTestKey = 'esms_test_mock_key_1234';
+const esmsMockEvents = [];
 
 try {
   brevoMock = createServer(async (req, res) => {
@@ -138,6 +144,63 @@ try {
     brevoMock.listen(0, '127.0.0.1', resolveListen);
   });
   isolatedEnv.BREVO_SMS_API_URL = `http://127.0.0.1:${brevoMock.address().port}/v3/transactionalSMS/sms`;
+
+  esmsMock = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    let body = {};
+    try { body = JSON.parse(raw || '{}'); } catch { /* réponse invalide */ }
+    if (req.method === 'GET' && req.url === '/__audit/state') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ events: esmsMockEvents }));
+      return;
+    }
+
+    const authorized = req.headers.authorization === `Bearer ${esmsTestKey}`;
+    if (req.method === 'GET' && req.url === '/api/routes') {
+      esmsMockEvents.push({ method: req.method, path: req.url });
+      const routes = {
+        routes: [{
+          code: 'ESMS_CG', country_code: 'CG', dial_code: '+242',
+          country_name: 'Congo-Brazzaville', currency: 'XAF', price_per_segment: 30,
+        }],
+      };
+      res.writeHead(authorized ? 200 : 401, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(authorized ? routes : { error: { message: 'Unauthorized mock request.' } }));
+      return;
+    }
+
+    if (req.method === 'POST' && req.url === '/api/messages/send') {
+      const valid = authorized
+        && String(req.headers['content-type']).includes('application/json')
+        && ['+242061234567', '+243812345678'].includes(body.to)
+        && typeof body.text === 'string' && body.text.length > 10
+        && body.sender_id === 'SchoolNet'
+        && typeof req.headers['idempotency-key'] === 'string'
+        && req.headers['idempotency-key'].length > 0;
+      esmsMockEvents.push({
+        method: req.method,
+        path: req.url,
+        to: body.to,
+        text: body.text,
+        sender_id: body.sender_id,
+        idempotencyKey: req.headers['idempotency-key'] ?? null,
+      });
+      res.writeHead(valid ? 200 : 400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(valid
+        ? { id: `test_mock_${esmsMockEvents.length}`, status: 'queued', environment: 'test', livemode: false, balance_after: null }
+        : { error: { message: 'Requête eSMS Africa invalide dans le test isolé.' } }));
+      return;
+    }
+
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'Endpoint mock inconnu.' } }));
+  });
+  await new Promise((resolveListen, reject) => {
+    esmsMock.once('error', reject);
+    esmsMock.listen(0, '127.0.0.1', resolveListen);
+  });
+  isolatedEnv.ESMS_SMS_API_BASE_URL = `http://127.0.0.1:${esmsMock.address().port}/api`;
 
   server = spawn(process.execPath, ['server/index.js'], {
     cwd: root,
@@ -164,5 +227,6 @@ try {
   await stop(audit);
   await stop(server);
   if (brevoMock?.listening) await new Promise((resolveClose) => brevoMock.close(resolveClose));
+  if (esmsMock?.listening) await new Promise((resolveClose) => esmsMock.close(resolveClose));
   await rm(tempDir, { recursive: true, force: true });
 }

@@ -9,6 +9,8 @@ import type { Invoice } from './types';
 import { MonerailsCoverage } from '../../components/monerails-coverage';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, formatNumber } from '../../lib/format';
+import { StaticText } from '../../components/static-text';
+
 
 type CollectionAction = { type: 'customer_approval' | 'otp' | 'redirect'; message: string | null; ussdCode: string | null; url: string | null };
 type OnlinePayment = { reference: string; amount: number; principalAmount: number; surchargeAmount: number;
@@ -283,7 +285,7 @@ export function FamilyInvoices() {
               </div>;
             })}
           </div>
-          <span className="family-payment-due-count"><FileText size={14} />{due.length} facture{due.length > 1 ? 's' : ''} à régler</span>
+          <span className="family-payment-due-count"><FileText size={14} />{due.length} facture{due.length > 1 ? 's' : ''}{<StaticText source={" à régler"} />}</span>
         </div>
 
         <div className="family-payment-layout">
@@ -317,11 +319,11 @@ export function FamilyInvoices() {
                 <div><h3>Définissez votre paiement</h3><p>Le montant peut être partiel. Le tarif affiché est calculé avant d’ouvrir Checkout.</p></div>
               </div>
               <div className="family-payment-fields-grid">
-                <Field label="Réseau Mobile Money" hint={paymentOptions.data?.country ? `Réseaux disponibles au ${paymentOptions.data.country}.` : 'Réseaux disponibles selon le pays de l’établissement.'}>
+                <Field label={<StaticText source={"Réseau Mobile Money"} />} hint={paymentOptions.data?.country ? `Réseaux disponibles au ${paymentOptions.data.country}.` : 'Réseaux disponibles selon le pays de l’établissement.'}>
                   <Select value={operator} disabled={!availableOperators.length}
                     onChange={(event) => { setOperator(event.target.value); setConfirming(false); }}>
                     {availableOperators.length
-                      ? availableOperators.map((item) => <option key={item.code} value={item.code}>{item.label} · collecte {item.collectionBps / 100} %</option>)
+                      ? availableOperators.map((item) => <option key={item.code} value={item.code}>{item.label}{<StaticText source={" · collecte "} />}{item.collectionBps / 100} %</option>)
                       : <option value="">{paymentOptions.isLoading ? 'Chargement des réseaux…' : 'Aucun tarif public vérifié'}</option>}
                   </Select>
                 </Field>
@@ -436,7 +438,7 @@ export function FamilyInvoices() {
                   <small>Facture {selected.reference}</small>
                 </div>
                 <div className="family-payment-summary-lines">
-                  <div><span>Solde restant</span><strong>{formatNumber(selected.balance)} {selected.currency}</strong></div>
+                  <div><span>{<StaticText source={"Solde restant"} />}</span><strong>{formatNumber(selected.balance)} {selected.currency}</strong></div>
                   <div><span>Frais scolaires</span><strong>{summaryPrincipal !== null ? `${formatNumber(summaryPrincipal)} ${selected.currency}` : '—'}</strong></div>
                   <div><span>Frais réseau estimés</span><strong>{summaryFees !== null ? `${formatNumber(summaryFees)} ${selected.currency}` : quote.isLoading && validAmount ? 'Calcul…' : '—'}</strong></div>
                   <div className="is-total"><span>Total chez Monerails</span>
@@ -462,7 +464,7 @@ export function FamilyInvoices() {
         <div className="family-payment-history-heading">
           <div><span className="family-payment-history-eyebrow">SUIVI</span><h3>Historique des paiements en ligne</h3>
             <p>Retrouvez vos demandes Monerails et reprenez une session en attente.</p></div>
-          <Button size="sm" icon={RefreshCw} onClick={() => history.refetch()} disabled={history.isFetching}>Actualiser</Button>
+          <Button size="sm" icon={RefreshCw} onClick={() => history.refetch()} disabled={history.isFetching}>{<StaticText source={"Actualiser"} />}</Button>
         </div>
         {history.isLoading && <div className="family-payment-loading is-compact"><span className="spinner" />Chargement de l’historique…</div>}
         {history.isError && <div className="family-payment-alert is-warning" role="alert">
@@ -505,7 +507,7 @@ export function FamilyInvoices() {
           </div>
           <div className="family-payment-history-actions">
             {item.status === 'en_attente' && item.checkoutUrl && <a className="btn btn-secondary btn-sm"
-              href={item.checkoutUrl} target="_blank" rel="noopener noreferrer"><ArrowRight size={14} />Reprendre</a>}
+              href={item.checkoutUrl} target="_blank" rel="noopener noreferrer"><ArrowRight size={14} />{<StaticText source={"Reprendre"} />}</a>}
             {item.status === 'en_attente' && <Button size="sm" icon={RefreshCw} loading={verify.isPending && verify.variables === item.reference}
               disabled={verify.isPending || authorize.isPending} onClick={() => verify.mutate(item.reference)}>Vérifier</Button>}
           </div>

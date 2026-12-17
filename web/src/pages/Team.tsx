@@ -13,6 +13,8 @@ import {
 import { Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { useAuth } from '../lib/auth';
+import { StaticText } from '../components/static-text';
+
 
 /**
  * Équipe de l'établissement.
@@ -224,9 +226,7 @@ export function Team() {
         subtitle="Créez un accès par membre du personnel, attribuez son rôle et gardez le contrôle."
         actions={(
           <>
-            <Button icon={RefreshCw} variant="ghost" onClick={() => refetch()} loading={isFetching}>
-              Actualiser
-            </Button>
+            <Button icon={RefreshCw} variant="ghost" onClick={() => refetch()} loading={isFetching}>{<StaticText source={"Actualiser"} />}</Button>
             {isAdmin && (
               <Button
                 icon={UserPlus}
@@ -260,9 +260,7 @@ export function Team() {
                       : 'Vos données ne sont pas en cause ; réessayez dans un instant.'}
               </p>
             </div>
-            <Button variant="ghost" icon={RefreshCw} onClick={() => refetch()} loading={isFetching}>
-              Réessayer
-            </Button>
+            <Button variant="ghost" icon={RefreshCw} onClick={() => refetch()} loading={isFetching}>{<StaticText source={"Réessayer"} />}</Button>
           </div>
         </Card>
       )}
@@ -447,8 +445,8 @@ export function Team() {
                       </td>
                       <td>
                         {member.status === 'actif'
-                          ? <Badge tone="success">Actif</Badge>
-                          : <Badge tone="danger">Suspendu</Badge>}
+                          ? <Badge tone="success">{<StaticText source={"Actif"} />}</Badge>
+                          : <Badge tone="danger">{<StaticText source={"Suspendu"} />}</Badge>}
                         <div className="tiny muted" style={{ marginTop: 4 }}>
                           {member.lastLoginAt ? `Dernière connexion ${relativeTime(member.lastLoginAt)}` : 'Jamais connecté'}
                         </div>
@@ -462,9 +460,7 @@ export function Team() {
                               icon={KeyRound}
                               onClick={() => resetPassword.mutate(member.id)}
                               loading={resetPassword.isPending && resetPassword.variables === member.id}
-                            >
-                              Mot de passe
-                            </Button>
+                            >{<StaticText source={"Mot de passe"} />}</Button>
                             {member.status === 'actif' && (
                               <Button
                                 size="sm"

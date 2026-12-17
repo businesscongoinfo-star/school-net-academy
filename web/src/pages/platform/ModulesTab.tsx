@@ -13,6 +13,8 @@ import { formatNumber, relativeTime } from '../../lib/format';
 import type {
   ModuleCatalog, PlatformModule, TenantModulesResponse, TenantSummary,
 } from '../../lib/types';
+import { StaticText } from '../../components/static-text';
+
 
 /**
  * Activation des modules par établissement (module 11 — super administration).
@@ -142,7 +144,7 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
                 <div className="row gap-8 wrap" style={{ alignItems: 'center' }}>
                   <strong>{module.label}</strong>
                   {module.enabled ? (
-                    <Badge tone="success" dot>Actif</Badge>
+                    <Badge tone="success" dot>{<StaticText source={"Actif"} />}</Badge>
                   ) : (
                     <Badge tone="danger" dot>Coupé</Badge>
                   )}
