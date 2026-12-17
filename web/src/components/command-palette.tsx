@@ -4,6 +4,11 @@ import { ArrowRight, CornerDownLeft, CreditCard, GraduationCap, Layers, LayoutDa
 import { get } from '../lib/api';
 import type { SearchItem, SearchResult } from '../lib/types';
 import { useAuth } from '../lib/auth';
+import { StaticText } from './static-text';
+import {
+  institutionDashboardMode, institutionNavigationLabel, institutionRouteVisible,
+} from '../lib/institution-types';
+
 
 /**
  * Palette de commandes globale (⌘K / Ctrl+K).
@@ -34,7 +39,10 @@ const PAGES: { title: string; subtitle: string; href: string; icon: typeof Users
   { title: 'Paiements', subtitle: 'Encaissements et relances', href: '/app/paiements', icon: Wallet, roles: ['admin', 'parent'] },
   { title: 'Paiements avancés', subtitle: 'Plans de frais, échéanciers, caisse, mobile money', href: '/app/paiements-avances', icon: ReceiptText, roles: ['admin'] },
   { title: 'Résultats', subtitle: 'Notes et bulletins', href: '/app/resultats', icon: GraduationCap, roles: ['admin', 'teacher', 'parent'] },
-  { title: 'Filières', subtitle: 'Programmes universitaires', href: '/app/filieres', icon: Layers, roles: ['admin', 'teacher'] },
+  { title: 'Filières', subtitle: 'Programmes, diplômes et parcours', href: '/app/filieres', icon: Layers, roles: ['admin', 'teacher'] },
+  { title: 'Facultés', subtitle: 'Départements et organisation académique', href: '/app/facultes', icon: Building2, roles: ['admin', 'teacher'] },
+  { title: 'Unités', subtitle: 'Cours, modules et crédits', href: '/app/unites', icon: Layers, roles: ['admin', 'teacher'] },
+  { title: 'Emploi du temps', subtitle: 'Sessions, cours et salles', href: '/app/emploi-du-temps', icon: School, roles: ['admin', 'teacher'] },
   { title: 'Bibliothèque', subtitle: 'Ouvrages et emprunts', href: '/app/bibliotheque', icon: Layers, roles: ['admin'] },
   { title: 'Annonces', subtitle: 'Communication', href: '/app/annonces', icon: Megaphone, roles: ['admin', 'teacher', 'parent'] },
   { title: 'Équipe & accès', subtitle: 'Créer les accès, attribuer les rôles', href: '/app/equipe', icon: Users, roles: ['admin'] },
@@ -53,12 +61,15 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState(0);
   const role = user?.role ?? 'admin';
+  const institutionMode = institutionDashboardMode(user?.tenant?.institutionType, user?.tenant?.kind);
 
   const pages = useMemo(
     () => PAGES
       .filter((page) => page.roles.includes(role))
-      .filter((page) => role !== 'staff' || !page.module || (user?.staffModules ?? []).includes(page.module)),
-    [role],
+      .filter((page) => institutionRouteVisible(institutionMode, page.href))
+      .filter((page) => role !== 'staff' || !page.module || (user?.staffModules ?? []).includes(page.module))
+      .map((page) => ({ ...page, title: institutionNavigationLabel(institutionMode, page.title) })),
+    [institutionMode, role, user?.staffModules],
   );
 
   useEffect(() => {
@@ -141,7 +152,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   let lastGroup = '';
 
   return (
-    <div className="palette-backdrop" role="dialog" aria-modal="true" aria-label="Recherche globale" onMouseDown={onClose}>
+    <div className="palette-backdrop" role="dialog" aria-modal="true" aria-label="Recherche globale" data-sna-i18n-aria-label={"Recherche globale"} onMouseDown={onClose}>
       <div className="palette" onMouseDown={(event) => event.stopPropagation()}>
         <div className="palette-head">
           <Search size={17} />
@@ -150,11 +161,11 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Rechercher un élève, une classe, un paiement…"
-            aria-label="Rechercher"
+            placeholder="Rechercher un élève, une classe, un paiement…" data-sna-i18n-placeholder={"Rechercher un élève, une classe, un paiement…"}
+            aria-label="Rechercher" data-sna-i18n-aria-label={"Rechercher"}
           />
           {loading && <Loader2 size={16} className="spin" />}
-          <button type="button" className="palette-esc" onClick={onClose} aria-label="Fermer">
+          <button type="button" className="palette-esc" onClick={onClose} aria-label="Fermer" data-sna-i18n-aria-label={"Fermer"}>
             <X size={14} />
           </button>
         </div>
@@ -200,10 +211,10 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         </div>
 
         <div className="palette-foot">
-          <span><kbd>↑</kbd> <kbd>↓</kbd> naviguer</span>
-          <span><kbd>↵</kbd> ouvrir</span>
-          <span><kbd>esc</kbd> fermer</span>
-          {result ? <span className="grow right small muted">{result.total} résultat(s)</span> : null}
+          <span><kbd>↑</kbd> <kbd>↓</kbd>{<StaticText source={" naviguer"} />}</span>
+          <span><kbd>↵</kbd>{<StaticText source={" ouvrir"} />}</span>
+          <span><kbd>{<StaticText source={"esc"} />}</kbd>{<StaticText source={" fermer"} />}</span>
+          {result ? <span className="grow right small muted">{result.total}{<StaticText source={" résultat(s)"} />}</span> : null}
         </div>
       </div>
     </div>

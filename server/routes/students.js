@@ -13,6 +13,7 @@ import { studentPortalEnabled } from '../flags.js';
 import { issueStudentInvitation } from '../studentInvitation.js';
 import { findClientMutation, clientMutationId as normalizeClientMutationId, saveClientMutation } from '../clientMutations.js';
 import { renderEmail, sendMail } from '../mailer.js';
+import { supportsStudentProfiles } from '../institution-types.js';
 
 const router = Router();
 router.use((_req, res, next) => {
@@ -379,10 +380,10 @@ router.post('/import', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const { rows, dryRun = false, notify = true } = parseBody(importSchema, req.body);
 
-  const requestedUniversity = rows.some((raw) => String(raw.studentType ?? raw.type ?? '').trim().toLowerCase() === 'etudiant');
-  const tenantKind = get('SELECT kind FROM tenants WHERE id = ?', schoolIdOf(req.user))?.kind;
-  if (requestedUniversity && !['universite', 'mixte'].includes(tenantKind)) {
-    throw badRequest('Les comptes étudiants autonomes sont réservés aux universités.');
+  const requestedStudentProfile = rows.some((raw) => String(raw.studentType ?? raw.type ?? '').trim().toLowerCase() === 'etudiant');
+  const tenant = get('SELECT kind, institution_type FROM tenants WHERE id = ?', schoolIdOf(req.user));
+  if (requestedStudentProfile && !supportsStudentProfiles(tenant)) {
+    throw badRequest('Les profils étudiants et apprenants autonomes sont réservés aux universités, instituts, centres de formation et groupes mixtes.');
   }
   const prepared = [];
   const skipped = [];
@@ -639,9 +640,9 @@ router.post('/', asyncHandler(async (req, res) => {
     const prior = findClientMutation({ schoolId, actorId: req.user.id, mutationId });
     if (prior) return replayStudentMutation(prior, req, res);
   }
-  const schoolKind = get('SELECT kind FROM tenants WHERE id = ?', schoolId)?.kind;
-  if (data.studentType === 'etudiant' && !['universite', 'mixte'].includes(schoolKind)) {
-    throw badRequest('Les comptes étudiants autonomes sont réservés aux universités.');
+  const tenant = get('SELECT kind, institution_type FROM tenants WHERE id = ?', schoolId);
+  if (data.studentType === 'etudiant' && !supportsStudentProfiles(tenant)) {
+    throw badRequest('Les profils étudiants et apprenants autonomes sont réservés aux universités, instituts, centres de formation et groupes mixtes.');
   }
   const clsScope = schoolScope(req.user, 'c');
   if (data.classId && !get(`SELECT id FROM classes c WHERE c.id = ? AND ${clsScope.sql}`, data.classId, ...clsScope.params)) {
@@ -718,8 +719,10 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   if (data.photoThumb !== undefined) data.photoThumb = cleanPhoto(data.photoThumb);
   const nextStudentType = data.studentType ?? existing.student_type;
   if (nextStudentType === 'etudiant') {
-    const kind = get('SELECT kind FROM tenants WHERE id = ?', schoolIdOf(req.user))?.kind;
-    if (!['universite', 'mixte'].includes(kind)) throw badRequest('Les comptes étudiants autonomes sont réservés aux universités.');
+    const tenant = get('SELECT kind, institution_type FROM tenants WHERE id = ?', schoolIdOf(req.user));
+    if (!supportsStudentProfiles(tenant)) {
+      throw badRequest('Les profils étudiants et apprenants autonomes sont réservés aux universités, instituts, centres de formation et groupes mixtes.');
+    }
   }
   const linkedStudentAccount = hasStudentPortalTable('student_accounts')
     ? get('SELECT u.email FROM student_accounts a JOIN users u ON u.id=a.user_id WHERE a.student_id=?', req.params.id)

@@ -7,6 +7,8 @@ import {
   type OfflineMutation,
 } from '../lib/offline';
 import { useAuth } from '../lib/auth';
+import { StaticText } from './static-text';
+
 
 type Props = { scopeKey?: string | null; publicMode?: boolean };
 
@@ -154,8 +156,7 @@ export function OfflineStatus({ scopeKey: explicitScope, publicMode = false }: P
         <div className="offline-sync-actions">
           {online && records.some((record) => record.status === 'pending' || record.status === 'blocked') && (
             <button type="button" className="offline-sync-button" onClick={() => void sync()} disabled={syncing}>
-              <RefreshCw size={14} className={syncing ? 'offline-spin' : ''} /> Synchroniser
-            </button>
+              <RefreshCw size={14} className={syncing ? 'offline-spin' : ''} />{<StaticText source={" Synchroniser"} />}</button>
           )}
           {records.length > 0 && (
             <button type="button" className="offline-sync-toggle" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>
@@ -165,7 +166,7 @@ export function OfflineStatus({ scopeKey: explicitScope, publicMode = false }: P
         </div>
       </div>
       {otherAccountCount > 0 && !publicMode && (
-        <p className="offline-sync-other"><AlertTriangle size={14} /> {otherAccountCount} opération(s) hors ligne appartiennent à un autre compte sur cet appareil; reconnectez-vous à ce compte pour les synchroniser.</p>
+        <p className="offline-sync-other"><AlertTriangle size={14} /> {otherAccountCount}{<StaticText source={" opération(s) hors ligne appartiennent à un autre compte sur cet appareil; reconnectez-vous à ce compte pour les synchroniser."} />}</p>
       )}
       {actionError && <p className="offline-sync-error">{actionError}</p>}
       {expanded && records.length > 0 && (
@@ -179,14 +180,12 @@ export function OfflineStatus({ scopeKey: explicitScope, publicMode = false }: P
               </div>
               <div className="offline-sync-record-actions">
                 {(record.status === 'blocked' || record.status === 'pending') && online && (
-                  <button type="button" className="offline-sync-mini" onClick={() => void retry(record)} title="Réessayer">
-                    <RotateCcw size={14} /> Réessayer
-                  </button>
+                  <button type="button" className="offline-sync-mini" onClick={() => void retry(record)} title="Réessayer" data-sna-i18n-title={"Réessayer"}>
+                    <RotateCcw size={14} />{<StaticText source={" Réessayer"} />}</button>
                 )}
                 {(record.status === 'failed' || record.status === 'conflict') && (
-                  <button type="button" className="offline-sync-mini danger" onClick={() => void discard(record)} title="Supprimer cette saisie locale">
-                    <Trash2 size={14} /> Supprimer
-                  </button>
+                  <button type="button" className="offline-sync-mini danger" onClick={() => void discard(record)} title="Supprimer cette saisie locale" data-sna-i18n-title={"Supprimer cette saisie locale"}>
+                    <Trash2 size={14} />{<StaticText source={" Supprimer"} />}</button>
                 )}
               </div>
             </article>

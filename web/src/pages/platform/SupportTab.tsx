@@ -10,6 +10,8 @@ import { Modal } from '../../components/overlays';
 import { useToast } from '../../components/toast';
 import { formatDateTime, formatNumber, relativeTime } from '../../lib/format';
 import type { SupportTicket, SupportTicketsResponse, TenantSummary } from '../../lib/types';
+import { StaticText } from '../../components/static-text';
+
 
 const STATUS_LABEL: Record<string, string> = {
   ouvert: 'Ouvert', en_cours: 'En cours', en_attente: 'En attente', resolu: 'Résolu', ferme: 'Fermé',
@@ -116,7 +118,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
         <label className="field" style={{ minWidth: 180 }}>
           <span className="label">{__snaT("Statut")}</span>
           <Select value={status} onChange={(event) => setStatus(event.target.value)}>
-            <option value="">Tous les statuts</option>
+            <option value="">{<StaticText source={"Tous les statuts"} />}</option>
             {Object.entries(STATUS_LABEL).map(([value, label]) => (
               <option key={value} value={value}>{label}</option>
             ))}
@@ -165,9 +167,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
                     <td><Badge tone={STATUS_TONE[ticket.status]} dot>{STATUS_LABEL[ticket.status]}</Badge></td>
                     <td className="tiny muted">{ticket.lastMessageAt ? relativeTime(ticket.lastMessageAt) : relativeTime(ticket.updatedAt)}</td>
                     <td>
-                      <Button size="sm" variant="ghost" onClick={() => { setOpenId(ticket.id); setReply(''); }}>
-                        Ouvrir
-                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => { setOpenId(ticket.id); setReply(''); }}>{<StaticText source={"Ouvrir"} />}</Button>
                     </td>
                   </tr>
                 ))}
@@ -215,7 +215,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
                 <option value="facturation">Facturation</option>
                 <option value="formation">Formation</option>
                 <option value="donnees">Données</option>
-                <option value="autre">Autre</option>
+                <option value="autre">{<StaticText source={"Autre"} />}</option>
               </Select>
             </Field>
             <Field label={__snaT("Priorité")}>
@@ -296,7 +296,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
                 <p className="small muted">Aucun message pour le moment.</p>
               )}
             </div>
-            <Field label="Répondre">
+            <Field label={<StaticText source={"Répondre"} />}>
               <Textarea
                 rows={3}
                 value={reply}
@@ -310,9 +310,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
                 loading={sendMessage.isPending}
                 disabled={!canWrite || reply.trim().length === 0}
                 onClick={() => sendMessage.mutate()}
-              >
-                Envoyer
-              </Button>
+              >{<StaticText source={"Envoyer"} />}</Button>
             </div>
           </div>
         )}

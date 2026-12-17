@@ -8,6 +8,8 @@ import { Badge, Button, Card, EmptyState, Field, Input, Select, SectionHead, Sta
 import { useToast } from '../../components/toast';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import type { Wallet, Withdrawal } from './types';
+import { StaticText } from '../../components/static-text';
+
 
 const STATUS: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
   demandee: { label: 'Demandé', tone: 'warning' },
@@ -100,7 +102,7 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
       <div className="grid grid-3">
         <StatCard label={__snaT("Encaissé en ligne")} value={`${money(data.creditsMinor)} ${currency}`} icon={WalletIcon} />
         <StatCard label="Payouts réservés" value={`${money(data.reservedMinor)} ${currency}`} icon={ArrowDownToLine} />
-        <StatCard label="Solde retirable estimé" value={`${money(data.availableMinor)} ${currency}`} icon={Banknote} />
+        <StatCard label={<StaticText source={"Solde retirable estimé"} />} value={`${money(data.availableMinor)} ${currency}`} icon={Banknote} />
       </div>
 
       {!onlineCollection && (

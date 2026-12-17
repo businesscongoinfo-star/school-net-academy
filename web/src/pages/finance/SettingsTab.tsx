@@ -6,6 +6,8 @@ import { formatMoney } from '../../lib/format';
 import { Badge, Button, Card, Field, Input, SectionHead, Select } from '../../components/ui';
 import { useToast } from '../../components/toast';
 import type { FinanceSettings, MomoProvider } from './types';
+import { StaticText } from '../../components/static-text';
+
 
 const CURRENCIES = ['XAF', 'XOF', 'EUR', 'USD', 'CDF', 'GNF', 'MAD'];
 
@@ -182,7 +184,7 @@ export function SettingsTab({
             manuels de l’école — espèces, Mobile Money déclaré, virement ou chèque — restent disponibles.
           </p>
 
-          <SectionHead title="Sécurité" />
+          <SectionHead title={<StaticText source={"Sécurité"} />} data-sna-i18n-title={"Sécurité"} />
           <p className="muted-xs" style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
             <ShieldCheck size={14} />
             Webhooks publics vérifiés par signature, montant contrôlé, référence d’intention relue en base et

@@ -5,6 +5,8 @@ import { AlertTriangle, ArrowLeft, CheckCircle2, KeyRound, School, UserRound } f
 import { ApiError, get, post } from '../lib/api';
 import { Logo } from '../components/logo';
 import { Button, Field, Input } from '../components/ui';
+import { StaticText } from '../components/static-text';
+
 
 /**
  * Lien d'accès remis par la direction (WhatsApp, SMS, e-mail).
@@ -43,8 +45,7 @@ function AuthFrame({ title, subtitle, children }: { title: string; subtitle: str
       <main className="auth-form-side">
         <div className="auth-form">
           <Link to="/connexion" className="row gap-6 small muted" style={{ marginBottom: 18 }}>
-            <ArrowLeft size={14} /> Retour à la connexion
-          </Link>
+            <ArrowLeft size={14} />{<StaticText source={" Retour à la connexion"} />}</Link>
           <h2>{title}</h2>
           <p className="sub">{subtitle}</p>
           <div style={{ marginTop: 22 }}>{children}</div>

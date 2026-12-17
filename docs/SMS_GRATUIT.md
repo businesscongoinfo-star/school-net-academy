@@ -19,6 +19,7 @@ davantage qu'un expéditeur inconnu.
 | Fournisseur | Problème |
 | --- | --- |
 | Twilio, Africa's Talking | Payant, carte bancaire, expéditeur à faire valider |
+| eSMS Africa | Fournisseur payant avec sandbox `esms_test_…`; la route Congo-Brazzaville (+242), les tarifs du compte et l'approbation d'expéditeur sont à vérifier avant la production |
 | Agrégateur local | Contrat commercial, souvent plusieurs semaines |
 | SMTP / Gmail | Ne transporte pas de SMS |
 
@@ -85,9 +86,6 @@ Réponse attendue : `{"ok":true,"service":"School Net Academy — passerelle SMS
 
 ## Quand un vrai fournisseur devient rentable
 
-Au-delà de quelques centaines de SMS par jour, ou si l'école ne peut pas garder un
-téléphone dédié allumé, passez à **Passerelle HTTP (JSON)** dans le même écran :
-l'application envoie déjà `POST { to, from, message }` avec la clé en
-`Authorization: Bearer` — aucun changement de code, seulement l'URL et la clé.
+Si un téléphone dédié ne convient pas, choisissez un fournisseur payant dans le même écran. Pour eSMS Africa, sélectionnez le fournisseur, entrez une clé `esms_test_…` pour la sandbox ou `esms_live_…` pour la production, puis vérifiez la connexion et la route +242 sans envoyer de SMS. Confirmez la couverture, le prix en vigueur et l'approbation de l'expéditeur dans votre compte avant les envois live. **Passerelle HTTP (JSON)** reste disponible pour un agrégateur externe : l'application envoie `POST { to, from, message }` avec `Authorization: Bearer`.
 
 Variable d'environnement équivalente : `SMS_DEVICE_TOKEN`.

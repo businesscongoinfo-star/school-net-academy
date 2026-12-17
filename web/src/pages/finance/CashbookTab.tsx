@@ -10,6 +10,8 @@ import {
 import { Modal } from '../../components/overlays';
 import { useToast } from '../../components/toast';
 import type { Cashbook } from './types';
+import { StaticText } from '../../components/static-text';
+
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -69,7 +71,7 @@ export function CashbookTab({ currency }: { currency: string }) {
       <div className="stat-grid mb-16">
         <StatCard label="Encaissé ce jour" value={formatMoney(book?.total ?? 0)} icon={Landmark} tone="primary"
           foot={`${book?.count ?? 0} opération(s)`} loading={cashbook.isLoading} />
-        <StatCard label="Espèces" value={formatMoney(book?.methods.find((item) => item.method === 'Espèces')?.total ?? 0)}
+        <StatCard label={<StaticText source={"Espèces"} />} value={formatMoney(book?.methods.find((item) => item.method === 'Espèces')?.total ?? 0)}
           tone="amber" foot="Moyen le plus exposé : comptez-le en priorité" loading={cashbook.isLoading} />
         <StatCard label="Session de caisse" value={session ? (session.status === 'ouverte' ? 'Ouverte' : 'Clôturée') : 'Non ouverte'}
           tone={session?.status === 'ouverte' ? 'info' : 'violet'}

@@ -11,6 +11,9 @@ import {
 import { Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { useAuth } from '../lib/auth';
+import { StaticText } from '../components/static-text';
+import { INSTITUTION_TYPE_OPTIONS, institutionTypeLabel } from '../lib/institution-types';
+
 
 /**
  * Établissements du compte.
@@ -21,7 +24,7 @@ import { useAuth } from '../lib/auth';
  * Changer d'établissement ne déplace rien : on change de point de vue.
  */
 type School = {
-  id: string; name: string; kind: string;
+  id: string; name: string; kind: string; institutionType?: string;
   country: string; countryCode: string; currency: string;
   email: string | null; phone: string | null; city: string | null;
   status: string; plan: string | null; trialEndsAt: string | null; createdAt: string;
@@ -53,7 +56,7 @@ const ACCESS_LABEL: Record<string, string> = {
 };
 
 const emptyForm = {
-  name: '', kind: 'ecole', country: 'Congo', countryCode: 'CG', currency: 'XAF',
+  name: '', kind: 'ecole', institutionType: 'ecole', country: 'Congo', countryCode: 'CG', currency: 'XAF',
   city: '', phone: '', email: '',
 };
 
@@ -169,7 +172,7 @@ export function Schools() {
                         : <Badge tone="danger">{ACCESS_LABEL[school.access.status] ?? school.access.status}</Badge>}
                     </div>
                     <p className="small muted" style={{ marginTop: 4 }}>
-                      {KIND_LABEL[school.kind] ?? school.kind}
+                      {__snaT(institutionTypeLabel(school.institutionType))} · {KIND_LABEL[school.kind] ?? school.kind}
                       {school.city ? ` · ${school.city}` : ''} · {school.country}
                       {' · '}
                       {school.counts.students} élève(s), {school.counts.classes} classe(s), {school.counts.teachers} enseignant(s)
@@ -191,9 +194,7 @@ export function Schools() {
                       icon={ArrowRightLeft}
                       loading={open.isPending && pendingId === school.id}
                       onClick={() => open.mutate(school.id)}
-                    >
-                      Ouvrir
-                    </Button>
+                    >{<StaticText source={"Ouvrir"} />}</Button>
                   )}
                   {school.active && <Button variant="ghost" icon={CheckCircle2} disabled>Vous y travaillez</Button>}
                   {isAdmin && !school.active && school.owned
@@ -207,9 +208,7 @@ export function Schools() {
                           remove.mutate(school.id);
                         }
                       }}
-                    >
-                      Retirer
-                    </Button>
+                    >{<StaticText source={"Retirer"} />}</Button>
                   )}
                 </div>
               </div>
@@ -260,11 +259,21 @@ export function Schools() {
             placeholder="Ex. Complexe scolaire Les Palmiers"
           />
         </Field>
-        <Field label={__snaT("Type")}>
+        <Field label={__snaT("Périmètre pédagogique")}>
           <Select value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value })}>
             <option value="ecole">École</option>
-            <option value="universite">Université</option>
-            <option value="mixte">École &amp; université</option>
+            <option value="universite">{<StaticText source={"Université"} />}</option>
+            <option value="mixte">{<StaticText source={"École & université"} />}</option>
+          </Select>
+        </Field>
+        <Field
+          label={__snaT("Type précis d’établissement")}
+          hint={__snaT("Catégorie descriptive affichée dans l’annuaire public.")}
+        >
+          <Select value={form.institutionType} onChange={(event) => setForm({ ...form, institutionType: event.target.value })}>
+            {INSTITUTION_TYPE_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>{__snaT(option.label)}</option>
+            ))}
           </Select>
         </Field>
         <Field label={__snaT("Pays")} required>
@@ -287,7 +296,7 @@ export function Schools() {
           </Field>
         </div>
         <Field label={__snaT("Ville")}>
-          <Input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Ex. Brazzaville" />
+          <Input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Ex. Brazzaville" data-sna-i18n-placeholder={"Ex. Brazzaville"} />
         </Field>
         <Field label={__snaT("Téléphone")}>
           <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 …" />

@@ -22,6 +22,8 @@ import { useDebounced } from '../lib/use-debounced';
 import { usePermissions } from '../lib/permissions';
 import { ScanPanel } from '../components/scan-panel';
 import { useToast } from '../components/toast';
+import { StaticText } from '../components/static-text';
+
 
 export function Cards() {
   const __snaLanguage = useLanguageForStaticUI();
@@ -236,7 +238,7 @@ export function Cards() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>Élèves & étudiants</h3>
+              <h3>{<StaticText source={"Élèves & étudiants"} />}</h3>
               <p className="card-sub">{filtered.length} carte(s) affichée(s)</p>
             </div>
             <Badge tone="neutral" dot>{data?.date ? formatDate(data.date) : '—'}</Badge>
@@ -245,7 +247,7 @@ export function Cards() {
             <div className="filters-row">
               <SearchInput value={search} onChange={setSearch} placeholder="Nom, matricule ou code carte…" />
               <Select value={classId} onChange={(event) => setClassId(event.target.value)} aria-label={__snaT("Classe")}>
-                <option value="">Toutes les classes</option>
+                <option value="">{<StaticText source={"Toutes les classes"} />}</option>
                 {(meta.data?.classes ?? []).map((cls) => (
                   <option key={cls.id} value={cls.id}>{cls.name}</option>
                 ))}
@@ -333,9 +335,7 @@ export function Cards() {
                     Signer la présence
                   </Button>
                   <div className="grid grid-2" style={{ gap: 8 }}>
-                    <Button variant="secondary" icon={Printer} onClick={() => printCards([selectedLive], 'card')}>
-                      Imprimer
-                    </Button>
+                    <Button variant="secondary" icon={Printer} onClick={() => printCards([selectedLive], 'card')}>{<StaticText source={"Imprimer"} />}</Button>
                     <Button
                       variant="secondary" icon={FileDown}
                       loading={exporting === 'pdf'} onClick={exportPdf}

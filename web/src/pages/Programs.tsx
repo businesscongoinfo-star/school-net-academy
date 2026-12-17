@@ -15,6 +15,8 @@ import {
 } from '../components/ui';
 import { ConfirmDialog, Drawer, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
+import { StaticText } from '../components/static-text';
+
 
 type FormState = {
   name: string; code: string; facultyId: string; degree: string; durationYears: string;
@@ -154,9 +156,7 @@ export function Programs() {
               {degrees.map((option) => <option key={option} value={option}>{option}</option>)}
             </Select>
             {(search || degree || facultyId) && (
-              <Button variant="ghost" size="sm" onClick={() => { setSearch(''); setDegree(''); setFacultyId(''); }}>
-                Réinitialiser
-              </Button>
+              <Button variant="ghost" size="sm" onClick={() => { setSearch(''); setDegree(''); setFacultyId(''); }}>{<StaticText source={"Réinitialiser"} />}</Button>
             )}
           </div>
         </div>
@@ -254,14 +254,14 @@ export function Programs() {
             </div>
           )}
           <Field label={__snaT("Intitulé")} htmlFor="pName" className="span-2">
-            <Input id="pName" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Informatique" />
+            <Input id="pName" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Informatique" data-sna-i18n-placeholder={"Informatique"} />
           </Field>
           <Field label="Sigle" htmlFor="pCode">
             <Input id="pCode" value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} placeholder="INF" />
           </Field>
           <Field label={__snaT("Faculté")} htmlFor="pFaculty">
             <Select id="pFaculty" value={form.facultyId} onChange={(event) => setForm({ ...form, facultyId: event.target.value })}>
-              <option value="">Sélectionner…</option>
+              <option value="">{<StaticText source={"Sélectionner…"} />}</option>
               {facultyOptions.map((faculty) => (
                 <option key={faculty.id} value={faculty.id}>{faculty.code} — {faculty.name}</option>
               ))}
@@ -276,7 +276,7 @@ export function Programs() {
             <Select id="pStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
               <option value="ouverte">Ouverte</option>
               <option value="fermee">Fermée</option>
-              <option value="brouillon">Brouillon</option>
+              <option value="brouillon">{<StaticText source={"Brouillon"} />}</option>
             </Select>
           </Field>
           <Field label="Durée (années)" htmlFor="pYears">

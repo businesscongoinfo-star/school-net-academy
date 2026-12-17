@@ -18,6 +18,8 @@ import {
 } from '../components/ui';
 import { useToast } from '../components/toast';
 import { ScanPanel } from '../components/scan-panel';
+import { StaticText } from '../components/static-text';
+
 
 type Status = 'present' | 'absent' | 'retard' | 'excuse';
 
@@ -221,8 +223,8 @@ export function Attendance() {
               }}
               style={{ width: 150 }}
             >
-              <option value="classe">Classe</option>
-              <option value="filiere">Filière</option>
+              <option value="classe">{<StaticText source={"Classe"} />}</option>
+              <option value="filiere">{<StaticText source={"Filière"} />}</option>
             </Select>
           </Field>
           {scope === 'classe' ? (

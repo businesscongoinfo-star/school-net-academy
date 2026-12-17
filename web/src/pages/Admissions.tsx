@@ -18,6 +18,8 @@ import {
 } from '../components/ui';
 import { ConfirmDialog, Drawer, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
+import { StaticText } from '../components/static-text';
+
 
 const PAGE_SIZE = 10;
 const TABS = ['tous', 'en_attente', 'en_revue', 'acceptee', 'refusee', 'inscrite'] as const;
@@ -281,7 +283,7 @@ export function Admissions() {
       <PageHeader
         title={__snaT("Inscriptions")}
         subtitle="Suivez les demandes d'admission et convertissez les dossiers acceptés."
-        actions={<Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle demande</Button>}
+        actions={<Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Nouvelle demande"} />}</Button>}
       />
 
       {onlinePending > 0 && (
@@ -454,8 +456,8 @@ export function Admissions() {
           </Field>
           <Field label={t("Sexe")} htmlFor="aGender">
             <Select id="aGender" value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value as 'F' | 'M' })}>
-              <option value="F">Fille</option>
-              <option value="M">Garçon</option>
+              <option value="F">{<StaticText source={"Fille"} />}</option>
+              <option value="M">{<StaticText source={"Garçon"} />}</option>
             </Select>
           </Field>
           <Field label="Nom du parent / tuteur" htmlFor="aGuardian">
@@ -464,7 +466,7 @@ export function Admissions() {
           <Field label={t("Téléphone")} htmlFor="aPhone">
             <Input id="aPhone" value={form.guardianPhone} onChange={(event) => setForm({ ...form, guardianPhone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
-          <Field label="E-mail" htmlFor="aEmail">
+          <Field label={<StaticText source={"E-mail"} />} htmlFor="aEmail">
             <Input id="aEmail" type="email" value={form.guardianEmail} onChange={(event) => setForm({ ...form, guardianEmail: event.target.value })} />
           </Field>
           <Field label="École précédente" htmlFor="aSchool">
@@ -560,7 +562,7 @@ export function Admissions() {
                 <div className="label" style={{ marginBottom: 10 }}>{__snaT("Candidat")}</div>
                 <div className="stack gap-10 small">
                   <div className="row"><span className="muted" style={{ width: 110 }}>{__snaT("Niveau")}</span><strong>{detail.level}</strong></div>
-                  <div className="row"><span className="muted" style={{ width: 110 }}>Naissance</span><span>{formatDate(detail.birthDate)}</span></div>
+                  <div className="row"><span className="muted" style={{ width: 110 }}>{<StaticText source={"Naissance"} />}</span><span>{formatDate(detail.birthDate)}</span></div>
                   <div className="row"><span className="muted" style={{ width: 110 }}>{__snaT("Sexe")}</span><span>{detail.gender === 'F' ? 'Fille' : 'Garçon'}</span></div>
                   <div className="row"><span className="muted" style={{ width: 110 }}>École précédente</span><span>{detail.previousSchool ?? '—'}</span></div>
                   <div className="row"><span className="muted" style={{ width: 110 }}>Source</span><span>{detail.source ?? '—'}</span></div>
@@ -578,9 +580,9 @@ export function Admissions() {
               <Card className="card-pad">
                 <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
                   <div className="label">{__snaT("Pièces jointes")}</div>
-                  <span className="tiny muted">{dossier.data?.documents.length ?? detail.documentCount ?? 0} document(s)</span>
+                  <span className="tiny muted">{dossier.data?.documents.length ?? detail.documentCount ?? 0}{<StaticText source={" document(s)"} />}</span>
                 </div>
-                {dossier.isLoading && <div className="small muted">Chargement…</div>}
+                {dossier.isLoading && <div className="small muted">{<StaticText source={"Chargement…"} />}</div>}
                 {!dossier.isLoading && (dossier.data?.documents.length ?? 0) === 0 && (
                   <p className="small muted" style={{ margin: 0 }}>
                     Aucune pièce jointe. La famille peut en ajouter depuis son lien de suivi.
@@ -598,7 +600,7 @@ export function Admissions() {
                       {doc.mime === 'application/pdf' ? <FileText size={16} /> : <ImageIcon size={16} />}
                       <div className="grow">
                         <div className="small"><strong>{doc.label}</strong></div>
-                        <div className="tiny muted">{doc.fileName} · {Math.max(1, Math.round(doc.size / 1024))} Ko</div>
+                        <div className="tiny muted">{doc.fileName} · {Math.max(1, Math.round(doc.size / 1024))}{<StaticText source={" Ko"} />}</div>
                       </div>
                       <Download size={14} />
                     </a>
@@ -610,7 +612,7 @@ export function Admissions() {
               {Number(detail.testFee ?? 0) > 0 && (
                 <Card className="card-pad">
                   <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-                    <div className="label">Frais de test</div>
+                    <div className="label">{<StaticText source={"Frais de test"} />}</div>
                     <Badge tone={detail.testFeeStatus === 'paye' ? 'success' : 'warning'} dot>
                       {detail.testFeeStatus === 'paye' ? 'Réglés'
                         : detail.testFeeStatus === 'en_attente' ? 'Mobile Money en attente'
@@ -618,7 +620,7 @@ export function Admissions() {
                     </Badge>
                   </div>
                   <p className="small" style={{ margin: '0 0 8px' }}>
-                    <strong>{Number(detail.testFee).toLocaleString('fr-FR')} FCFA</strong>
+                    <strong>{Number(detail.testFee).toLocaleString('fr-FR')}{<StaticText source={" FCFA"} />}</strong>
                     {dossier.data?.payments.length ? ` · ${dossier.data.payments.length} demande(s) de paiement` : ''}
                   </p>
                   {detail.testFeeStatus !== 'paye' && detail.testFeeStatus !== 'exonere' && (
@@ -640,7 +642,7 @@ export function Admissions() {
               {/* Convocation au test */}
               {['en_attente', 'en_revue', 'acceptee'].includes(detail.status) && (
                 <Card className="card-pad">
-                  <div className="label" style={{ marginBottom: 8 }}>Convocation au test</div>
+                  <div className="label" style={{ marginBottom: 8 }}>{<StaticText source={"Convocation au test"} />}</div>
                   {detail.testDate ? (
                     <p className="small" style={{ margin: '0 0 8px' }}>
                       <CalendarClock size={13} /> {formatDate(detail.testDate)}
@@ -700,9 +702,7 @@ export function Admissions() {
                       <Button variant="primary" icon={CheckCircle2} className="grow" loading={decide.isPending} onClick={() => decide.mutate({ id: detail.id, status: 'acceptee' })}>
                         Accepter le dossier
                       </Button>
-                      <Button variant="soft-danger" icon={XCircle} loading={decide.isPending} onClick={() => decide.mutate({ id: detail.id, status: 'refusee' })}>
-                        Refuser
-                      </Button>
+                      <Button variant="soft-danger" icon={XCircle} loading={decide.isPending} onClick={() => decide.mutate({ id: detail.id, status: 'refusee' })}>{<StaticText source={"Refuser"} />}</Button>
                     </div>
                   </>
                 )}
@@ -752,7 +752,7 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
           {credentials && <Button variant="secondary" icon={copied ? Check : Copy} onClick={copyCredentials}>
             {copied ? 'Message copié' : 'Copier les identifiants'}
           </Button>}
-          <Button variant="primary" onClick={onClose}>Terminer</Button>
+          <Button variant="primary" onClick={onClose}>{<StaticText source={"Terminer"} />}</Button>
         </>
       )}
     >
@@ -775,7 +775,7 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
           <Field label="Identifiant (adresse e-mail)">
             <Input readOnly value={credentials.email} onFocus={(event) => event.currentTarget.select()} />
           </Field>
-          <Field label="Mot de passe provisoire">
+          <Field label={<StaticText source={"Mot de passe provisoire"} />}>
             <Input readOnly value={credentials.password} onFocus={(event) => event.currentTarget.select()} style={{ fontFamily: 'monospace', letterSpacing: 1 }} />
           </Field>
           {copyError && <p className="small muted">Copie automatique indisponible. Sélectionnez les champs pour copier les identifiants.</p>}

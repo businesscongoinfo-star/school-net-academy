@@ -12,6 +12,8 @@ import {
 } from '../components/ui';
 import { ConfirmDialog, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
+import { StaticText } from '../components/static-text';
+
 
 type FormState = {
   programId: string; code: string; title: string; semester: string; credits: string;
@@ -117,7 +119,7 @@ export function Units() {
       />
 
       <div className="grid grid-4">
-        <StatCard label="Unités" value={stats.total ?? 0} icon={BookOpen} loading={isLoading} foot={<span>{stats.programs ?? 0} filière(s)</span>} />
+        <StatCard label={<StaticText source={"Unités"} />} value={stats.total ?? 0} icon={BookOpen} loading={isLoading} foot={<span>{stats.programs ?? 0} filière(s)</span>} />
         <StatCard label={__snaT("Crédits")} value={stats.credits ?? 0} icon={Layers} tone="violet" loading={isLoading} foot={<span>Système LMD</span>} />
         <StatCard label="Volume horaire" value={`${stats.hours ?? 0} h`} icon={Clock} tone="info" loading={isLoading} foot={<span>Cumul des UE</span>} />
         <StatCard label={__snaT("Enseignants")} value={new Set(items.map((unit) => unit.teacherId).filter(Boolean)).size} icon={BookOpen} tone="amber" loading={isLoading} foot={<span>Affectés aux UE</span>} />
@@ -135,7 +137,7 @@ export function Units() {
             </Select>
             <Select value={semester} onChange={(event) => setSemester(event.target.value)} aria-label={__snaT("Semestre")}>
               <option value="">Tous les semestres</option>
-              {[1, 2, 3, 4, 5, 6].map((value) => <option key={value} value={value}>Semestre {value}</option>)}
+              {[1, 2, 3, 4, 5, 6].map((value) => <option key={value} value={value}>{<StaticText source={"Semestre "} />}{value}</option>)}
             </Select>
           </div>
         </div>
@@ -234,7 +236,7 @@ export function Units() {
           </Field>
           <Field label={__snaT("Filière")} htmlFor="uProgram">
             <Select id="uProgram" value={form.programId} onChange={(event) => setForm({ ...form, programId: event.target.value })}>
-              <option value="">Sélectionner…</option>
+              <option value="">{<StaticText source={"Sélectionner…"} />}</option>
               {programs.map((program) => (
                 <option key={program.id} value={program.id}>{program.code} — {program.name}</option>
               ))}
@@ -242,7 +244,7 @@ export function Units() {
           </Field>
           <Field label={__snaT("Semestre")} htmlFor="uSemester">
             <Select id="uSemester" value={form.semester} onChange={(event) => setForm({ ...form, semester: event.target.value })}>
-              {[1, 2, 3, 4, 5, 6, 7, 8].map((value) => <option key={value} value={value}>Semestre {value}</option>)}
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((value) => <option key={value} value={value}>{<StaticText source={"Semestre "} />}{value}</option>)}
             </Select>
           </Field>
           <Field label={__snaT("Crédits")} htmlFor="uCredits">
@@ -261,8 +263,8 @@ export function Units() {
           </Field>
           <Field label={__snaT("Statut")} htmlFor="uStatus">
             <Select id="uStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-              <option value="actif">Actif</option>
-              <option value="archive">Archivé</option>
+              <option value="actif">{<StaticText source={"Actif"} />}</option>
+              <option value="archive">{<StaticText source={"Archivé"} />}</option>
             </Select>
           </Field>
           <Field label={__snaT("Description")} htmlFor="uDesc" className="span-2">

@@ -49,7 +49,15 @@ Trois règles de sobriété :
 | --- | --- | --- |
 | **In-app** | toujours actif (table `notifications`) | — |
 | **E-mail** | `RESEND_API_KEY` (+ `MAIL_FROM`) ou SMTP, ou l'écran `/plateforme` → Intégrations | messages mis en file `en_attente`, visibles dans la console |
-| **SMS** | passerelle choisie dans `/plateforme` → Journal SMS : **Brevo** (clé API v3 + expéditeur), HTTP JSON (`SMS_API_URL` + `SMS_API_KEY`), **Twilio** (Account SID + Auth Token), **Africa's Talking** (utilisateur + clé) ou téléphone Android | journalisés `simule` dans `sms_outbox` |
+| **SMS** | passerelle choisie dans `/plateforme` → Journal SMS : **Brevo** (clé API v3 + expéditeur), **eSMS Africa** (clé API sandbox/live + expéditeur), HTTP JSON (`SMS_API_URL` + `SMS_API_KEY`), **Twilio** (Account SID + Auth Token), **Africa's Talking** (utilisateur + clé) ou téléphone Android | journalisés `simule` dans `sms_outbox` |
+
+### eSMS Africa
+
+- Configuration dans `/plateforme` → Journal SMS : sélectionner **eSMS Africa**, saisir une clé `esms_test_…` ou `esms_live_…`, puis l'identifiant d'expéditeur alphanumérique approuvé par le fournisseur. La clé est conservée côté serveur et seule son empreinte est renvoyée à l'interface.
+- Envoi : `POST https://sms.esmsafrica.io/api/messages/send` avec `Authorization: Bearer …` et `{ to, text, sender_id }`. Une clé de test est traitée comme **simulée** dans le journal; elle ne livre pas le SMS.
+- **Vérifier connexion et route +242 (sans envoi)** effectue seulement un `GET /api/routes` authentifié. Cela ne contacte aucun numéro ni ne débite de crédit. Le statut retourné par le compte eSMS prévaut sur les annonces générales de couverture; l'expéditeur doit aussi être autorisé pour la destination.
+- Les numéros sont envoyés au format E.164 : `+242…` pour le Congo-Brazzaville et `+243…` pour la République démocratique du Congo. Le préfixe local congolais de 9 chiffres reste normalisé en `+242` par défaut; un numéro `+243` déjà international est conservé.
+- Les paramètres serveur peuvent aussi utiliser `SMS_PROVIDER=esmsafrica` et `ESMS_SMS_API_KEY` (ou `ESMS_API_KEY`). N'enregistrez jamais une clé dans les journaux, le code client ou les commits.
 
 ### Reprise et relance
 

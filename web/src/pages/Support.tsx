@@ -22,6 +22,8 @@ import {
 import { Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 import type { Tone } from '../components/tone';
+import { StaticText } from '../components/static-text';
+
 
 type TicketStatus = 'ouvert' | 'en_cours' | 'en_attente' | 'resolu' | 'ferme';
 
@@ -211,7 +213,7 @@ export function Support() {
                       <div className="row gap-6 wrap" style={{ alignItems: 'center' }}>
                         <strong>{item.subject}</strong>
                         {!isParent && item.requesterRole === 'parent' && (
-                          <Badge tone="warning">Parent</Badge>
+                          <Badge tone="warning">{<StaticText source={"Parent"} />}</Badge>
                         )}
                       </div>
                       <div className="tiny muted">
@@ -290,9 +292,7 @@ export function Support() {
                         loading={send.isPending}
                         disabled={!reply.trim()}
                         onClick={() => send.mutate()}
-                      >
-                        Répondre
-                      </Button>
+                      >{<StaticText source={"Répondre"} />}</Button>
                     </div>
                   </div>
                 )}
@@ -319,9 +319,7 @@ export function Support() {
               loading={create.isPending}
               disabled={form.subject.trim().length < 4 || form.message.trim().length < 5}
               onClick={() => create.mutate()}
-            >
-              Envoyer la demande
-            </Button>
+            >{<StaticText source={"Envoyer la demande"} />}</Button>
           </div>
         )}
       >

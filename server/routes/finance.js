@@ -1763,9 +1763,11 @@ router.post('/momo/intents/:id/simulate', asyncHandler(async (req, res) => {
 /** Confirmation commune (webhook ou simulation) : encaisse et génère le reçu. */
 export async function confirmIntent(intent, req = null, payload = null) {
   let result;
+  let current;
+  let principalMinor;
   db.exec('BEGIN IMMEDIATE');
   try {
-    const current = get('SELECT * FROM payment_intents WHERE id = ?', intent.id);
+    current = get('SELECT * FROM payment_intents WHERE id = ?', intent.id);
     if (!current) throw notFound('Intention introuvable.');
     if (!current.invoice_id) throw conflict('Intention sans facture : rapprochement impossible.');
     let storedPayload = {};
@@ -1796,7 +1798,7 @@ export async function confirmIntent(intent, req = null, payload = null) {
       db.exec('COMMIT');
       return { ok: true, alreadyConfirmed: true, intentId: current.id };
     }
-    const principalMinor = Number.isSafeInteger(Number(storedPayload.principalMinor))
+    principalMinor = Number.isSafeInteger(Number(storedPayload.principalMinor))
       && Number(storedPayload.principalMinor) > 0
       ? Number(storedPayload.principalMinor)
       : Number(current.amount_minor) || 0;
@@ -1841,7 +1843,18 @@ export async function confirmIntent(intent, req = null, payload = null) {
       after: { statut: 'paye', recu: result.receipt.number, montantMinor: intent.amount_minor },
     });
   }
-  return { ok: true, intentId: intent.id, receipt: result.receipt, invoice: invoicePublic(result.invoice) };
+
+  const confirmedInvoice = invoicePublic(result.invoice);
+  const feeLabel = confirmedInvoice.itemLabel || confirmedInvoice.planName || "les frais de l'établissement";
+  await notifyGuardian(confirmedInvoice.studentId, {
+    kind: 'paiement',
+    title: `Paiement reçu — ${result.receipt.number}`,
+    body: `${formatMinor(principalMinor, current.currency)} reçus pour ${feeLabel} (facture ${confirmedInvoice.reference}). Solde restant : ${formatMinor(confirmedInvoice.balanceMinor, current.currency)}.`,
+    sms: `School Net Academy : paiement de ${formatMinor(principalMinor, current.currency)} reçu (${feeLabel}). Reçu ${result.receipt.number}.`,
+    link: '/app/paiements',
+  }).catch(() => null);
+
+  return { ok: true, intentId: intent.id, receipt: result.receipt, invoice: confirmedInvoice };
 }
 
 export const confirmIntentById = (id) => get('SELECT * FROM payment_intents WHERE id = ?', id);

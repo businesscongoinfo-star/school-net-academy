@@ -16,18 +16,20 @@ const BRAND = {
   contact: process.env.MAIL_REPLY_TO || 'businesscongo.inf@gmail.com',
 };
 
-const escapeHtml = (value = '') => String(value)
+export const escapeHtml = (value = '') => String(value)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** Gabarit HTML commun (compatible clients mail : tables + styles en ligne). */
-export function renderEmail({ title, preheader = '', intro, blocks = [], cta, footnote }) {
+export function renderEmail({ title, preheader = '', intro, blocks = [], cta, footnote, footnoteHtml }) {
   const blocksHtml = blocks.map((block) => {
     if (block.list) {
       return `<ul style="margin:0 0 18px;padding-left:20px;color:#334155;font-size:15px;line-height:1.7">${
-        block.list.map((item) => `<li style="margin-bottom:6px">${item}</li>`).join('')}</ul>`;
+        block.list.map((item) => `<li style="margin-bottom:6px">${escapeHtml(item)}</li>`).join('')}</ul>`;
     }
+    // `html` est réservé au contenu HTML explicitement construit et échappé par l'appelant.
     return `<p style="margin:0 0 16px;color:#334155;font-size:15px;line-height:1.7">${block.html ?? escapeHtml(block.text ?? '')}</p>`;
   }).join('');
+  const renderedFootnote = footnoteHtml ?? (footnote ? escapeHtml(footnote) : '');
 
   const ctaHtml = cta?.url
     ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 22px">
@@ -50,10 +52,10 @@ export function renderEmail({ title, preheader = '', intro, blocks = [], cta, fo
         </td></tr>
         <tr><td style="padding:28px">
           <h1 style="margin:0 0 14px;color:#0f172a;font-size:22px;line-height:1.3">${escapeHtml(title)}</h1>
-          ${intro ? `<p style="margin:0 0 18px;color:#334155;font-size:15px;line-height:1.7">${intro}</p>` : ''}
+          ${intro ? `<p style="margin:0 0 18px;color:#334155;font-size:15px;line-height:1.7">${escapeHtml(intro)}</p>` : ''}
           ${blocksHtml}
           ${ctaHtml}
-          ${footnote ? `<p style="margin:0;padding-top:16px;border-top:1px solid #e2e8f0;color:#64748b;font-size:12px;line-height:1.6">${footnote}</p>` : ''}
+          ${renderedFootnote ? `<p style="margin:0;padding-top:16px;border-top:1px solid #e2e8f0;color:#64748b;font-size:12px;line-height:1.6">${renderedFootnote}</p>` : ''}
         </td></tr>
         <tr><td style="background:#f8fafc;padding:16px 28px;border-top:1px solid #e2e8f0">
           <p style="margin:0;color:#64748b;font-size:12px;line-height:1.6">
@@ -962,10 +964,10 @@ const absolute = (path = '/') => `${BRAND.site.replace(/\/$/, '')}${path.startsW
 export function welcomeEmail({ name, tenantName, email, temporaryPassword, loginUrl = '/connexion' }) {
   const blocks = [
     { text: `Bonjour ${name},` },
-    { text: `Votre espace <strong>${escapeHtml(tenantName)}</strong> est prêt sur School Net Academy.` },
+    { text: `Votre espace ${tenantName} est prêt sur School Net Academy.` },
   ];
-  if (email) blocks.push({ text: `Identifiant : <strong>${escapeHtml(email)}</strong>` });
-  if (temporaryPassword) blocks.push({ text: `Mot de passe provisoire : <strong>${escapeHtml(temporaryPassword)}</strong>` });
+  if (email) blocks.push({ text: `Identifiant : ${email}` });
+  if (temporaryPassword) blocks.push({ text: `Mot de passe provisoire : ${temporaryPassword}` });
   blocks.push({ text: 'Pensez à modifier ce mot de passe dès votre première connexion.' });
   return {
     subject: `Votre accès School Net Academy — ${tenantName}`,
@@ -986,8 +988,8 @@ export function resetEmail({ name, link, minutes = 30 }) {
     html: renderEmail({
       title: 'Réinitialiser votre mot de passe',
       preheader: 'Lien valable 30 minutes, à usage unique.',
-      intro: `Bonjour ${escapeHtml(name || '')}, nous avons reçu une demande de réinitialisation du mot de passe associé à votre compte.`,
-      blocks: [{ text: `Ce lien est valable <strong>${minutes} minutes</strong> et ne peut être utilisé qu’une seule fois.` }],
+      intro: `Bonjour ${name || ''}, nous avons reçu une demande de réinitialisation du mot de passe associé à votre compte.`,
+      blocks: [{ text: `Ce lien est valable ${minutes} minutes et ne peut être utilisé qu’une seule fois.` }],
       cta: { label: 'Choisir un nouveau mot de passe', url: link, fallbackUrl: link },
       footnote: 'Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail : votre mot de passe reste inchangé.',
     }),
@@ -999,7 +1001,7 @@ export function passwordChangedEmail({ name }) {
     subject: 'Votre mot de passe a été modifié — School Net Academy',
     html: renderEmail({
       title: 'Mot de passe modifié',
-      intro: `Bonjour ${escapeHtml(name || '')}, le mot de passe de votre compte vient d’être modifié.`,
+      intro: `Bonjour ${name || ''}, le mot de passe de votre compte vient d’être modifié.`,
       blocks: [{ text: 'Si vous n’êtes pas à l’origine de ce changement, réinitialisez immédiatement votre mot de passe et contactez notre équipe.' }],
       cta: { label: 'Sécuriser mon compte', url: absolute('/mot-de-passe-oublie') },
     }),
@@ -1011,10 +1013,10 @@ export function paymentReceiptEmail({ guardianName, studentName, amount, referen
     subject: `Paiement reçu — ${tenantName}`,
     html: renderEmail({
       title: 'Paiement enregistré',
-      intro: `Bonjour ${escapeHtml(guardianName || '')}, nous confirmons la réception d’un paiement pour <strong>${escapeHtml(studentName)}</strong>.`,
+      intro: `Bonjour ${guardianName || ''}, nous confirmons la réception d’un paiement pour ${studentName}.`,
       blocks: [
-        { text: `Montant : <strong>${escapeHtml(amount)}</strong>` },
-        { text: `Référence : ${escapeHtml(reference || '—')}` },
+        { text: `Montant : ${amount}` },
+        { text: `Référence : ${reference || '—'}` },
         { text: 'Le reçu est disponible à tout moment dans votre espace parent.' },
       ],
       cta: { label: 'Voir mes paiements', url: absolute('/connexion') },
@@ -1038,7 +1040,7 @@ export function newsletterEmail({ subject, body, imageUrl, unsubscribeUrl }) {
         { html: paragraphs },
       ],
       cta: { label: 'Découvrir School Net Academy', url: absolute('/') },
-      footnote: unsubscribeUrl
+      footnoteHtml: unsubscribeUrl
         ? `Vous recevez cette lettre car vous êtes abonné. <a href="${escapeHtml(unsubscribeUrl)}" style="color:${BRAND.color}">Se désinscrire</a>.`
         : null,
     }),

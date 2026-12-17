@@ -40,6 +40,9 @@ import type {
   NewsletterCampaign, NewsletterSubscriber, PlatformOverview, PlatformStaff, PlatformTenant,
   PlatformRole, SmsMessage, SubscriptionInvoice, TenantSummary,
 } from '../lib/types';
+import { INSTITUTION_TYPE_OPTIONS, institutionTypeLabel } from '../lib/institution-types';
+import { StaticText } from '../components/static-text';
+
 
 type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'support' | 'audit'
   | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments';
@@ -381,7 +384,7 @@ export function Platform() {
         <div className="plat-side-head">
           <span className="plat-side-logo"><Logo compact /></span>
           <div>
-            <strong>School Net Academy</strong>
+            <strong>{<StaticText source={"School Net Academy"} />}</strong>
             <span>{__snaT("Super administration")}</span>
           </div>
         </div>
@@ -391,7 +394,7 @@ export function Platform() {
 
       {menuOpen && (
         <div id="platform-mobile-menu" className="plat-drawer" role="dialog" aria-modal="true" aria-label="Menu de la plateforme">
-          <button type="button" className="plat-drawer-backdrop" aria-label="Fermer le menu" onClick={() => setMenuOpen(false)} />
+          <button type="button" className="plat-drawer-backdrop" aria-label="Fermer le menu" data-sna-i18n-aria-label={"Fermer le menu"} onClick={() => setMenuOpen(false)} />
           <div className="plat-drawer-panel">
             <div className="plat-side-head">
               <span className="plat-side-logo"><Crown size={18} /></span>
@@ -411,7 +414,7 @@ export function Platform() {
 
       <main className="plat-main" dir={language === 'ar' ? 'rtl' : 'ltr'}>
         <header className="plat-topbar">
-          <button type="button" className="plat-mobile-btn" onClick={() => setMenuOpen(true)} aria-label="Ouvrir le menu" aria-expanded={menuOpen} aria-controls="platform-mobile-menu">
+          <button type="button" className="plat-mobile-btn" onClick={() => setMenuOpen(true)} aria-label="Ouvrir le menu" data-sna-i18n-aria-label={"Ouvrir le menu"} aria-expanded={menuOpen} aria-controls="platform-mobile-menu">
             <Menu size={16} />
           </button>
           <div className="plat-topbar-title">
@@ -426,9 +429,7 @@ export function Platform() {
               <CalendarDays size={14} />
               <span>{new Date().toLocaleDateString(language === 'fr' ? 'fr-FR' : language, { weekday: 'long', day: 'numeric', month: 'long' })}</span>
             </div>
-            <Button variant="secondary" icon={RefreshCw} onClick={() => invalidate()} loading={overview.isFetching}>
-              Actualiser
-            </Button>
+            <Button variant="secondary" icon={RefreshCw} onClick={() => invalidate()} loading={overview.isFetching}>{<StaticText source={"Actualiser"} />}</Button>
           </div>
         </header>
 
@@ -476,7 +477,12 @@ export function Platform() {
             notify={(message, kind) => (kind === 'error' ? toastError(message) : success(message))}
           />
         )}
-        {activeTab === 'sms' && <SmsTab canManage={['owner', 'manager'].includes(role)} />}
+        {activeTab === 'sms' && (
+          <SmsTab
+            canManage={['owner', 'manager'].includes(role)}
+            canRetry={['owner', 'manager', 'support'].includes(role)}
+          />
+        )}
         {activeTab === 'integrations' && <IntegrationsTab />}
         {activeTab === 'payments' && (
           <PaymentsTab canConfigure={['owner', 'manager'].includes(role)} canWrite={['owner', 'manager', 'finance'].includes(role)} />
@@ -569,7 +575,7 @@ function OverviewTab({
         return (
           <Card className="plat-todo">
             <div className="card-head">
-              <h3>À traiter aujourd’hui</h3>
+              <h3>{<StaticText source={"À traiter aujourd’hui"} />}</h3>
               <Badge tone="warning">{alerts.length} alerte{alerts.length > 1 ? 's' : ''}</Badge>
             </div>
             <div className="card-body stack gap-8">
@@ -651,7 +657,7 @@ function OverviewTab({
                 <div key={tenant.id} className="trial-row">
                   <div className="grow">
                     <strong>{tenant.name}</strong>
-                    <div className="tiny muted">{tenant.country} · {tenant.kind} · {tenant.currency}</div>
+                    <div className="tiny muted">{__snaT(institutionTypeLabel(tenant.institutionType))} · {tenant.country} · {tenant.kind} · {tenant.currency}</div>
                     <div className="plat-bar trial" aria-hidden="true">
                       <span
                         className={days <= 2 ? 'danger' : days <= 4 ? 'warning' : ''}
@@ -764,6 +770,7 @@ function TenantDrawer({
   const [temporary, setTemporary] = useState<{ email: string; password: string } | null>(null);
   const [confirm, setConfirm] = useState<'suspend' | 'reset' | null>(null);
   const [manual, setManual] = useState({ plan: 'pro', months: '1', method: 'especes', amount: '', note: '' });
+  const manualTermMonths = manual.plan === 'universite' ? 12 : Number(manual.months) || 1;
   const [form, setForm] = useState({ name: '', email: '', phone: '', city: '' });
 
   const detail = useQuery({
@@ -794,7 +801,7 @@ function TenantDrawer({
   const activate = useMutation({
     mutationFn: () => post<{ tenant: PlatformTenant }>(`/platform/tenants/${tenantId}/activate-manual`, {
       plan: manual.plan,
-      months: Number(manual.months) || 1,
+      months: manualTermMonths,
       method: manual.method,
       amount: manual.amount ? Number(manual.amount) : null,
       note: manual.note || null,
@@ -856,6 +863,7 @@ function TenantDrawer({
             </div>
 
             <div className="plat-kv">
+              <div><span>{__snaT("Type précis d’établissement")}</span><strong>{__snaT(institutionTypeLabel(tenant.institutionType))}</strong></div>
               <div><span>Accès</span><strong>{access?.blocked ? 'Coupé' : 'Ouvert'}</strong></div>
               <div>
                 <span>{tenant.status === 'essai' ? 'Essai' : 'Période payée'}</span>
@@ -893,9 +901,7 @@ function TenantDrawer({
                 <Button variant="primary" icon={CalendarPlus} onClick={() => setManualOpen(true)} disabled={!canManage}>
                   Abonnement manuel
                 </Button>
-                <Button variant="secondary" icon={Send} loading={remind.isPending} onClick={() => remind.mutate()} disabled={!['owner', 'manager', 'support', 'closer'].includes(role)}>
-                  Relancer
-                </Button>
+                <Button variant="secondary" icon={Send} loading={remind.isPending} onClick={() => remind.mutate()} disabled={!['owner', 'manager', 'support', 'closer'].includes(role)}>{<StaticText source={"Relancer"} />}</Button>
                 <Button variant="secondary" icon={KeyRound} onClick={() => setConfirm('reset')} disabled={!['owner', 'manager', 'support'].includes(role)}>
                   Réinitialiser l’accès
                 </Button>
@@ -924,9 +930,7 @@ function TenantDrawer({
                     <br />Transmettez-le à la direction ; il est à changer dès la première connexion.
                   </p>
                 </div>
-                <Button size="sm" variant="secondary" icon={Copy} onClick={() => { void navigator.clipboard?.writeText(temporary.password); notify('Mot de passe copié.', 'success'); }}>
-                  Copier
-                </Button>
+                <Button size="sm" variant="secondary" icon={Copy} onClick={() => { void navigator.clipboard?.writeText(temporary.password); notify('Mot de passe copié.', 'success'); }}>{<StaticText source={"Copier"} />}</Button>
               </div>
             )}
 
@@ -935,7 +939,7 @@ function TenantDrawer({
               {detail.data?.owner ? (
                 <div className="plat-kv">
                   <div><span>{__snaT("Nom")}</span><strong>{detail.data.owner.name}</strong></div>
-                  <div><span>E-mail</span><strong>{detail.data.owner.email}</strong></div>
+                  <div><span>{<StaticText source={"E-mail"} />}</span><strong>{detail.data.owner.email}</strong></div>
                   <div><span>{__snaT("Téléphone")}</span><strong>{detail.data.owner.phone ?? tenant.phone ?? '—'}</strong></div>
                   <div><span>Dernière connexion</span><strong>{detail.data.owner.lastLoginAt ? relativeTime(detail.data.owner.lastLoginAt) : 'jamais'}</strong></div>
                 </div>
@@ -1016,7 +1020,7 @@ function TenantDrawer({
           <>
             <Button variant="ghost" onClick={() => setManualOpen(false)}>{__snaT("Annuler")}</Button>
             <Button variant="primary" icon={CalendarPlus} loading={activate.isPending} onClick={() => activate.mutate()}>
-              Activer pour {manual.months} mois
+              Activer pour {manualTermMonths} mois
             </Button>
           </>
         )}
@@ -1024,23 +1028,32 @@ function TenantDrawer({
         <div className="stack gap-14">
           <div className="grid grid-2">
             <Field label={__snaT("Offre")}>
-              <Select value={manual.plan} onChange={(event) => setManual({ ...manual, plan: event.target.value })}>
-                <option value="essentiel">Essentiel</option>
+              <Select value={manual.plan} onChange={(event) => setManual((current) => ({
+                ...current,
+                plan: event.target.value,
+                months: event.target.value === 'universite' ? '12'
+                  : current.plan === 'universite' ? '1' : current.months,
+              }))}>
+                <option value="essentiel">{<StaticText source={"Essentiel"} />}</option>
                 <option value="pro">Pro</option>
-                <option value="universite">Université</option>
+                <option value="universite">{<StaticText source={"Université"} />}</option>
               </Select>
             </Field>
-            <Field label="Durée (mois)" hint="S’ajoute à la période en cours si elle n’est pas terminée.">
-              <Select value={manual.months} onChange={(event) => setManual({ ...manual, months: event.target.value })}>
+            <Field label="Durée (mois)" hint={manual.plan === 'universite'
+              ? __snaT('Offre Université : engagement annuel fixe de 12 mois.')
+              : __snaT('S’ajoute à la période en cours si elle n’est pas terminée.')}>
+              <Select value={manual.plan === 'universite' ? '12' : manual.months}
+                disabled={manual.plan === 'universite'}
+                onChange={(event) => setManual({ ...manual, months: event.target.value })}>
                 {['1', '2', '3', '6', '12'].map((month) => <option key={month} value={month}>{month} mois</option>)}
               </Select>
             </Field>
             <Field label={__snaT("Moyen")} hint="« Offert » enregistre un montant nul (geste commercial).">
               <Select value={manual.method} onChange={(event) => setManual({ ...manual, method: event.target.value })}>
-                <option value="especes">Espèces</option>
-                <option value="virement">Virement</option>
-                <option value="mobile_money">Mobile Money</option>
-                <option value="carte">Carte bancaire</option>
+                <option value="especes">{<StaticText source={"Espèces"} />}</option>
+                <option value="virement">{<StaticText source={"Virement"} />}</option>
+                <option value="mobile_money">{<StaticText source={"Mobile Money"} />}</option>
+                <option value="carte">{<StaticText source={"Carte bancaire"} />}</option>
                 <option value="offert">Offert</option>
               </Select>
             </Field>
@@ -1087,9 +1100,7 @@ function TenantDrawer({
                 });
                 setEditOpen(false);
               }}
-            >
-              Enregistrer
-            </Button>
+            >{<StaticText source={"Enregistrer"} />}</Button>
           </>
         )}
       >
@@ -1105,7 +1116,7 @@ function TenantDrawer({
               <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
             </Field>
             <Field label={__snaT("Ville")} hint="Affichée dans l’annuaire public.">
-              <Input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Ex. Brazzaville" />
+              <Input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Ex. Brazzaville" data-sna-i18n-placeholder={"Ex. Brazzaville"} />
             </Field>
           </div>
 
@@ -1216,11 +1227,11 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
             style={{ maxWidth: 340 }}
           />
           <Select value={status} onChange={(event) => setStatus(event.target.value)} style={{ maxWidth: 190 }}>
-            <option value="">Tous les statuts</option>
+            <option value="">{<StaticText source={"Tous les statuts"} />}</option>
             <option value="essai">Essai</option>
-            <option value="actif">Actif</option>
+            <option value="actif">{<StaticText source={"Actif"} />}</option>
             <option value="expire">Expiré</option>
-            <option value="suspendu">Suspendu</option>
+            <option value="suspendu">{<StaticText source={"Suspendu"} />}</option>
           </Select>
           <div className="grow" />
           <Badge tone="neutral">{items.length} établissement{items.length > 1 ? 's' : ''}</Badge>
@@ -1242,9 +1253,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                 { header: 'Créé le', value: (tenant: PlatformTenant) => (tenant.createdAt ? String(tenant.createdAt).slice(0, 10) : '') },
               ],
             )}
-          >
-            Exporter
-          </Button>
+          >{<StaticText source={"Exporter"} />}</Button>
           <Button variant="primary" icon={Plus} disabled={!['owner', 'manager', 'closer'].includes(role)} onClick={() => setCreating(true)}>
             Nouvel établissement
           </Button>
@@ -1331,15 +1340,9 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                                 toastError(err instanceof ApiError ? err.message : 'Accès impossible.');
                               }
                             }}
-                          >
-                            Ouvrir
-                          </Button>
-                          <Button size="sm" variant="ghost" icon={Send} loading={remind.isPending && remind.variables?.id === tenant.id} onClick={() => remind.mutate(tenant)}>
-                            Relancer
-                          </Button>
-                          <Button size="sm" variant="soft" icon={Settings2} onClick={() => setDetailId(tenant.id)}>
-                            Gérer
-                          </Button>
+                          >{<StaticText source={"Ouvrir"} />}</Button>
+                          <Button size="sm" variant="ghost" icon={Send} loading={remind.isPending && remind.variables?.id === tenant.id} onClick={() => remind.mutate(tenant)}>{<StaticText source={"Relancer"} />}</Button>
+                          <Button size="sm" variant="soft" icon={Settings2} onClick={() => setDetailId(tenant.id)}>{<StaticText source={"Gérer"} />}</Button>
                         </div>
                       </td>
                     </tr>
@@ -1380,8 +1383,8 @@ function CreateTenantModal({
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [form, setForm] = useState({
-    name: '', kind: 'ecole' as 'ecole' | 'universite' | 'mixte', country: 'Congo-Brazzaville',
-    countryCode: 'CG', currency: 'XAF', ownerName: '', email: '', phone: '', plan: 'pro',
+    name: '', kind: 'ecole' as 'ecole' | 'universite' | 'mixte', institutionType: 'ecole',
+    country: 'Congo-Brazzaville', countryCode: 'CG', currency: 'XAF', ownerName: '', email: '', phone: '', plan: 'pro',
   });
   const [result, setResult] = useState<{ temporaryPassword: string; email: string; emailStatus: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -1433,7 +1436,7 @@ function CreateTenantModal({
               </div>
               <div className="row gap-8" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
-                  <div className="tiny muted">Mot de passe provisoire</div>
+                  <div className="tiny muted">{<StaticText source={"Mot de passe provisoire"} />}</div>
                   <code style={{ fontSize: 16, fontWeight: 700 }}>{result.temporaryPassword}</code>
                 </div>
                 <Button
@@ -1464,10 +1467,10 @@ Mot de passe : ${result.temporaryPassword}`);
             <Input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Complexe scolaire Les Étoiles" />
           </Field>
           <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-            <Field label={__snaT("Type")}>
+            <Field label={__snaT("Périmètre pédagogique")}>
               <Select value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value as typeof form.kind })}>
                 <option value="ecole">École</option>
-                <option value="universite">Université</option>
+                <option value="universite">{<StaticText source={"Université"} />}</option>
                 <option value="mixte">École + université</option>
               </Select>
             </Field>
@@ -1490,6 +1493,16 @@ Mot de passe : ${result.temporaryPassword}`);
               </Select>
             </Field>
           </div>
+          <Field
+            label={__snaT("Type précis d’établissement")}
+            hint={__snaT("Catégorie descriptive affichée dans l’annuaire public.")}
+          >
+            <Select value={form.institutionType} onChange={(event) => setForm({ ...form, institutionType: event.target.value })}>
+              {INSTITUTION_TYPE_OPTIONS.map((option) => (
+                <option key={option.id} value={option.id}>{__snaT(option.label)}</option>
+              ))}
+            </Select>
+          </Field>
           <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <Field label={__snaT("Responsable")}>
               <Input required value={form.ownerName} onChange={(event) => setForm({ ...form, ownerName: event.target.value })} placeholder="Nom & prénom" />
@@ -1504,9 +1517,9 @@ Mot de passe : ${result.temporaryPassword}`);
             </Field>
             <Field label={__snaT("Offre")} hint={`Devise : ${currentCountry?.currency ?? form.currency}`}>
               <Select value={form.plan} onChange={(event) => setForm({ ...form, plan: event.target.value })}>
-                <option value="essentiel">Essentiel</option>
+                <option value="essentiel">{<StaticText source={"Essentiel"} />}</option>
                 <option value="pro">Pro</option>
-                <option value="universite">Université</option>
+                <option value="universite">{<StaticText source={"Université"} />}</option>
               </Select>
             </Field>
           </div>
@@ -1585,6 +1598,9 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', platformRole: 'support' as PlatformRole, phone: '' });
   const [tempPassword, setTempPassword] = useState<string | null>(null);
+  const [staffSearch, setStaffSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
 
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'staff'],
@@ -1633,6 +1649,15 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
   });
 
   const items = data?.items ?? [];
+  const normalizedSearch = staffSearch.trim().toLowerCase();
+  const visibleItems = items.filter((member) => {
+    const matchesSearch = !normalizedSearch
+      || member.name.toLowerCase().includes(normalizedSearch)
+      || member.email.toLowerCase().includes(normalizedSearch);
+    const matchesRole = !roleFilter || member.platformRole === roleFilter;
+    const matchesStatus = !statusFilter || member.status === statusFilter;
+    return matchesSearch && matchesRole && matchesStatus;
+  });
 
   return (
     <div className="stack gap-16">
@@ -1666,10 +1691,48 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
             </Button>
           </div>
         </div>
+        <div className="card-body stack gap-10">
+          <div className="grid grid-3">
+            <Field label="Rechercher un agent">
+              <Input
+                value={staffSearch}
+                onChange={(event) => setStaffSearch(event.target.value)}
+                placeholder="Nom ou adresse e-mail"
+              />
+            </Field>
+            <Field label="Filtrer par rôle">
+              <Select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)}>
+                <option value="">Tous les rôles</option>
+                {(Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).map((role) => (
+                  <option key={role} value={role}>{__snaT(PLATFORM_ROLE_LABEL[role])}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field label={<StaticText source={"Filtrer par statut"} />}>
+              <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+                <option value="">{<StaticText source={"Tous les statuts"} />}</option>
+                <option value="actif">Actifs</option>
+                <option value="suspendu">Suspendus</option>
+              </Select>
+            </Field>
+          </div>
+          <div className="row gap-8 wrap small muted">
+            <span>{visibleItems.length} agent(s) affiché(s) sur {items.length}.</span>
+            {(staffSearch || roleFilter || statusFilter) && (
+              <Button size="sm" variant="ghost" onClick={() => {
+                setStaffSearch(''); setRoleFilter(''); setStatusFilter('');
+              }}>
+                Effacer les filtres
+              </Button>
+            )}
+          </div>
+        </div>
         {isLoading ? (
           <div className="card-body"><TableSkeleton rows={4} cols={4} /></div>
         ) : !items.length ? (
           <div className="card-body"><EmptyState title="Aucun agent" description="Ajoutez les personnes qui accompagnent les établissements." icon={Users} /></div>
+        ) : !visibleItems.length ? (
+          <div className="card-body"><EmptyState title="Aucun agent correspondant" description="Modifiez ou effacez les filtres pour afficher d'autres agents." icon={Search} /></div>
         ) : (
           <div className="table-wrap">
             <table className="table">
@@ -1684,7 +1747,7 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
                 </tr>
               </thead>
               <tbody>
-                {items.map((member) => (
+                {visibleItems.map((member) => (
                   <tr key={member.id}>
                     <td>
                       <div className="strong">{member.name}</div>
@@ -1850,7 +1913,7 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
                     </td>
                     <td className="small">{formatDate(row.periodStart)} → {formatDate(row.periodEnd)}</td>
                     <td className="right">
-                      <Button size="sm" variant="ghost" icon={Mail} onClick={() => setInvoice(row)}>Reçu</Button>
+                      <Button size="sm" variant="ghost" icon={Mail} onClick={() => setInvoice(row)}>{<StaticText source={"Reçu"} />}</Button>
                     </td>
                   </tr>
                 ))}
@@ -1870,7 +1933,7 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
       >
         {invoice && (
           <div className="receipt">
-            <div className="row gap-8"><ShieldCheck size={16} /> <strong>School Net Academy</strong></div>
+            <div className="row gap-8"><ShieldCheck size={16} /> <strong>{<StaticText source={"School Net Academy"} />}</strong></div>
             <p className="small muted">Brazzaville, République du Congo · service@schoolnet.academy</p>
             <div className="sep" />
             <div className="receipt-line"><span>Client</span><strong>{invoice.tenantName}</strong></div>
@@ -2009,7 +2072,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
             <strong>{data ? 'Actualisation impossible' : 'Newsletter indisponible'}</strong>
             <span>{data ? 'Les données précédentes restent affichées.' : 'Impossible de charger les campagnes et les abonnés.'}</span>
           </div>
-          <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>Réessayer</Button>
+          <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>{<StaticText source={"Réessayer"} />}</Button>
         </div>
       )}
 
@@ -2074,7 +2137,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                 />
                 <span className="newsletter-character-count">{subject.length}/140 caractères</span>
               </Field>
-              <Field label="Message" htmlFor="newsletter-body" required hint="Le prénom de l’établissement peut être inséré avec {{ecole}}.">
+              <Field label={<StaticText source={"Message"} />} htmlFor="newsletter-body" required hint="Le prénom de l’établissement peut être inséré avec {{ecole}}.">
                 <Textarea
                   id="newsletter-body"
                   rows={7}
@@ -2104,9 +2167,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
               {imageUrl && (
                 <div className="newsletter-image-preview">
                   <img src={imageUrl} alt="Aperçu de la photo de la newsletter" />
-                  <Button size="sm" variant="secondary" icon={Trash2} onClick={() => setImageUrl('')} disabled={uploading}>
-                    Retirer la photo
-                  </Button>
+                  <Button size="sm" variant="secondary" icon={Trash2} onClick={() => setImageUrl('')} disabled={uploading}>{<StaticText source={"Retirer la photo"} />}</Button>
                 </div>
               )}
               <Field label={__snaT("Audience")} htmlFor="newsletter-audience" required>
@@ -2118,7 +2179,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
               <details className="newsletter-live-preview">
                 <summary><MailCheck size={15} /> Aperçu du message</summary>
                 <div className="newsletter-preview-paper">
-                  <div className="newsletter-preview-brand">School Net Academy <span>Newsletter</span></div>
+                  <div className="newsletter-preview-brand">{<StaticText source={"School Net Academy "} />}<span>{<StaticText source={"Newsletter"} />}</span></div>
                   {imageUrl && <img src={imageUrl} alt="Illustration de la campagne" />}
                   <h4>{subject || 'Objet de votre message'}</h4>
                   <p>{body || 'Le contenu de votre message apparaîtra ici.'}</p>
@@ -2161,7 +2222,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
             <div className="card-body"><TableSkeleton rows={4} cols={3} /></div>
           ) : isError && !data ? (
             <div className="card-body">
-              <EmptyState title="Liste indisponible" description="Réessayez pour charger les campagnes." icon={AlertTriangle} action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>Réessayer</Button>} />
+              <EmptyState title="Liste indisponible" description="Réessayez pour charger les campagnes." icon={AlertTriangle} action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>{<StaticText source={"Réessayer"} />}</Button>} />
             </div>
           ) : !campaigns.length ? (
             <div className="card-body"><EmptyState title="Aucune campagne" description="Créez votre première newsletter pour animer votre base." icon={Megaphone} /></div>
@@ -2194,11 +2255,11 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                     {campaign.status === 'envoyee' ? (
                       <Button size="sm" variant="soft" icon={RefreshCw} loading={relaunch.isPending} disabled={relaunch.isPending || send.isPending} onClick={() => {
                         if (window.confirm(`Relancer « ${campaign.subject} » ? Une nouvelle copie sera envoyée à l’audience actuelle, y compris aux personnes qui l’ont déjà reçue.`)) relaunch.mutate(campaign);
-                      }}>Relancer</Button>
+                      }}>{<StaticText source={"Relancer"} />}</Button>
                     ) : (
                       <Button size="sm" variant="soft" icon={Send} loading={send.isPending} disabled={send.isPending || relaunch.isPending} onClick={() => {
                         if (window.confirm(`Envoyer « ${campaign.subject} » à l’audience actuelle ?`)) send.mutate(campaign.id);
-                      }}>Envoyer</Button>
+                      }}>{<StaticText source={"Envoyer"} />}</Button>
                     )}
                   </div>
                 </article>
@@ -2216,13 +2277,13 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
               {isLoading ? 'Chargement des inscriptions…' : `${formatNumber(subscribers.length)} inscription(s) récente(s) affichée(s) (200 maximum).`}
             </p>
           </div>
-          <Badge tone="neutral">{data ? formatNumber(stats.total) : '—'} au total</Badge>
+          <Badge tone="neutral">{data ? formatNumber(stats.total) : '—'}{<StaticText source={" au total"} />}</Badge>
         </div>
         {isLoading ? (
           <div className="card-body"><TableSkeleton rows={5} cols={5} /></div>
         ) : isError && !data ? (
           <div className="card-body">
-            <EmptyState title="Liste indisponible" description="Réessayez pour charger les abonnés." icon={AlertTriangle} action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>Réessayer</Button>} />
+            <EmptyState title="Liste indisponible" description="Réessayez pour charger les abonnés." icon={AlertTriangle} action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>{<StaticText source={"Réessayer"} />}</Button>} />
           </div>
         ) : !subscribers.length ? (
           <div className="card-body"><EmptyState title="Pas encore d'abonné" description="Le formulaire du site alimente cette liste automatiquement." icon={Mail} /></div>
@@ -2230,7 +2291,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
           <div className="table-wrap newsletter-subscriber-table">
             <table className="table">
               <thead>
-                <tr><th>E-mail</th><th>{__snaT("Nom")}</th><th>{__snaT("Pays")}</th><th>Source</th><th>{__snaT("Statut")}</th><th>Inscrit le</th></tr>
+                <tr><th>{<StaticText source={"E-mail"} />}</th><th>{__snaT("Nom")}</th><th>{__snaT("Pays")}</th><th>Source</th><th>{__snaT("Statut")}</th><th>{<StaticText source={"Inscrit le"} />}</th></tr>
               </thead>
               <tbody>
                 {subscribers.map((subscriber) => (
@@ -2256,7 +2317,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
 
 /* ---------------------------------- SMS ---------------------------------- */
 
-function SmsTab({ canManage }: { canManage: boolean }) {
+function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
@@ -2266,7 +2327,7 @@ function SmsTab({ canManage }: { canManage: boolean }) {
     queryFn: () => get<{
       items: SmsMessage[];
       stats: { total: number; envoyes: number; simules: number; echecs: number };
-      configured: boolean; provider: string | null; sender: string; hint: string | null; source: string | null;
+      configured: boolean; provider: string | null; sender: string; mode: 'sandbox' | 'live' | null; hint: string | null; source: string | null;
       device?: {
         provider: boolean; name: string; tokenHint: string | null; lastSeenAt: string | null;
         waiting: number; sending: number; sent: number; failed: number;
@@ -2283,6 +2344,11 @@ function SmsTab({ canManage }: { canManage: boolean }) {
   // Jeton d'appairage du téléphone : affiché une seule fois, à recopier.
   const [deviceToken, setDeviceToken] = useState('');
   const [tokenCopied, setTokenCopied] = useState(false);
+  const [esmsCheck, setEsmsCheck] = useState<{
+    ok: boolean; mode?: string | null; country?: string; dialCode?: string; routeAvailable?: boolean;
+    routeCode?: string | null; countryName?: string; currency?: string | null;
+    pricePerSegment?: number | null; noSmsSent?: boolean; error?: string;
+  } | null>(null);
 
   if (data && !initialised) {
     const provider = data.provider || 'webhook';
@@ -2301,7 +2367,7 @@ function SmsTab({ canManage }: { canManage: boolean }) {
   const save = useMutation({
     mutationFn: () => put<{ ok: boolean; deviceToken?: string }>('/platform/integration/sms', {
       provider: form.provider,
-      url: form.provider === 'brevo' ? null : form.url || null,
+      url: form.provider === 'brevo' || form.provider === 'esmsafrica' ? null : form.url || null,
       username: form.username || null,
       apiKey: form.apiKey || undefined,
       sender: form.sender || 'SchoolNet',
@@ -2319,16 +2385,37 @@ function SmsTab({ canManage }: { canManage: boolean }) {
   });
 
   const test = useMutation({
-    mutationFn: () => post<{ ok: boolean; status: string; latencyMs: number; queued?: boolean; message?: string; error?: string | null }>(
-      '/platform/integration/sms/test', { to: testTo },
-    ),
+    mutationFn: () => post<{
+      ok: boolean; status: string; latencyMs: number; queued?: boolean; simulated?: boolean;
+      message?: string; error?: string | null;
+    }>('/platform/integration/sms/test', { to: testTo }),
     onSuccess: (result) => {
-      if (result.queued) success(result.message ?? 'SMS en file : il part au prochain passage du téléphone.');
+      if (result.simulated) success(result.message ?? 'SMS simulé : aucun SMS réel envoyé.');
+      else if (result.queued) success(result.message ?? 'SMS en file : il part au prochain passage du téléphone.');
       else if (result.ok) success(`SMS de test remis à la passerelle (${result.latencyMs} ms).`);
       else toastError(result.error ?? "Envoi impossible : vérifiez la passerelle.");
       invalidate();
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test impossible.'),
+  });
+
+  const verifyEsms = useMutation({
+    mutationFn: () => post<{
+      ok: boolean; mode?: string | null; country?: string; dialCode?: string;
+      routeAvailable?: boolean; routeCode?: string | null; countryName?: string;
+      currency?: string | null; pricePerSegment?: number | null; noSmsSent?: boolean; error?: string;
+    }>('/platform/integration/sms/verify', {}),
+    onSuccess: (result) => {
+      setEsmsCheck(result);
+      if (!result.ok) toastError(result.error ?? 'Vérification eSMS impossible.');
+      else if (result.routeAvailable) success('Clé eSMS valide et route +242 active. Aucun SMS envoyé.');
+      else toastError('Clé valide, mais la route +242 n’est pas active dans ce compte eSMS. Aucun SMS envoyé.');
+    },
+    onError: (err) => {
+      const message = err instanceof ApiError ? err.message : 'Vérification eSMS impossible.';
+      setEsmsCheck({ ok: false, noSmsSent: true, error: message });
+      toastError(message);
+    },
   });
 
   const rotateToken = useMutation({
@@ -2345,7 +2432,8 @@ function SmsTab({ canManage }: { canManage: boolean }) {
   const retryOne = useMutation({
     mutationFn: (id: string) => post<{ ok: boolean; status: string }>(`/platform/sms/${id}/retry`, {}),
     onSuccess: (result) => {
-      if (result.ok) success('SMS renvoyé à la passerelle.');
+      if (result.status === 'simule') success('Simulation relancée : aucun SMS réel n’a été envoyé.');
+      else if (result.ok) success('SMS renvoyé à la passerelle.');
       else toastError('Nouvel échec : la passerelle n’a pas accepté le message.');
       invalidate();
     },
@@ -2364,6 +2452,7 @@ function SmsTab({ canManage }: { canManage: boolean }) {
 
   const items = data?.items ?? [];
   const failures = items.filter((message) => message.status === 'echec');
+  const esmsSandbox = data?.provider === 'esmsafrica' && data.mode === 'sandbox';
 
   return (
     <div className="stack gap-16">
@@ -2374,17 +2463,21 @@ function SmsTab({ canManage }: { canManage: boolean }) {
         <StatCard label="Échecs" value={formatNumber(data?.stats.echecs ?? 0)} icon={AlertTriangle} tone={data?.stats.echecs ? 'danger' : undefined} />
       </div>
 
-      <div className={`callout ${data?.configured ? '' : 'warning'}`}>
+      <div className={`callout ${esmsSandbox ? 'info' : data?.configured ? '' : 'warning'}`}>
         <MessageSquare size={16} />
         <div className="grow">
-          <strong>{data?.configured ? `Passerelle SMS connectée — ${data.provider}` : 'Mode simulation'}</strong>
+          <strong>{data?.configured
+            ? esmsSandbox ? 'eSMS Africa connecté — sandbox sans livraison' : `Passerelle SMS connectée — ${data.provider}`
+            : 'Mode simulation'}</strong>
           <p className="small">
             {data?.configured
-              ? `Les alertes parents partent réellement par SMS (expéditeur « ${data.sender} »). Clé ${data.hint ?? '—'}.`
+              ? esmsSandbox
+                ? `La clé eSMS de test simule les messages : aucun SMS réel n’est livré. Expéditeur configuré « ${data.sender} ».`
+                : `Les alertes parents partent réellement par SMS (expéditeur « ${data.sender} »). Clé ${data.hint ?? '—'}.`
               : "Sans passerelle, chaque SMS est journalisé ici sans être envoyé. Renseignez un fournisseur ci-dessous pour activer les envois réels."}
           </p>
         </div>
-        {failures.length > 0 && (
+        {canRetry && failures.length > 0 && (
           <Button
             size="sm"
             variant="secondary"
@@ -2401,15 +2494,25 @@ function SmsTab({ canManage }: { canManage: boolean }) {
         <Card>
           <div className="card-head">
             <h3>Passerelle SMS</h3>
-            <Badge tone={data?.configured ? 'success' : 'warning'} dot>
-              {data?.configured ? 'Connectée' : 'Non configurée'}
+            <Badge tone={esmsSandbox ? 'info' : data?.configured ? 'success' : 'warning'} dot>
+              {esmsSandbox ? 'Sandbox' : data?.configured ? 'Connectée' : 'Non configurée'}
             </Badge>
           </div>
           <div className="card-body stack gap-14">
             <div className="grid grid-2">
-              <Field label="Fournisseur" hint="Brevo, Twilio et Africa's Talking sont pris en charge nativement.">
-                <Select value={form.provider} onChange={(event) => setForm({ ...form, provider: event.target.value })}>
+              <Field label="Fournisseur" hint="Brevo, eSMS Africa, Twilio et Africa's Talking sont pris en charge nativement.">
+                <Select value={form.provider} onChange={(event) => {
+                  setForm((current) => ({
+                    ...current,
+                    provider: event.target.value,
+                    apiKey: '',
+                    username: '',
+                    url: '',
+                  }));
+                  setEsmsCheck(null);
+                }}>
                   <option value="device">Téléphone de l’école — gratuit, sans service externe</option>
+                  <option value="esmsafrica">eSMS Africa — routes africaines, +242 à vérifier</option>
                   <option value="brevo">Brevo — SMS transactionnel</option>
                   <option value="webhook">Passerelle HTTP (JSON)</option>
                   <option value="twilio">Twilio</option>
@@ -2419,7 +2522,7 @@ function SmsTab({ canManage }: { canManage: boolean }) {
               <Field label="Expéditeur affiché" hint="11 caractères alphanumériques au maximum.">
                 <Input value={form.sender} maxLength={11} onChange={(event) => setForm({ ...form, sender: event.target.value })} />
               </Field>
-              {form.provider !== 'brevo' && <Field
+              {form.provider !== 'brevo' && form.provider !== 'esmsafrica' && <Field
                 label={form.provider === 'webhook' ? 'URL de la passerelle' : 'URL (facultatif)'}
                 hint={form.provider === 'webhook' ? 'POST JSON { to, from, message } avec la clé en Bearer.' : 'Laissez vide pour utiliser l’adresse officielle du fournisseur.'}
               >
@@ -2430,16 +2533,22 @@ function SmsTab({ canManage }: { canManage: boolean }) {
                 />
               </Field>}
               <Field
-                label={form.provider === 'brevo' ? 'Clé API Brevo' : form.provider === 'webhook' ? 'Clé API' : form.provider === 'twilio' ? 'Account SID' : 'Nom d’utilisateur'}
+                label={form.provider === 'brevo' ? 'Clé API Brevo'
+                  : form.provider === 'esmsafrica' ? 'Clé API eSMS Africa'
+                    : form.provider === 'webhook' ? 'Clé API'
+                      : form.provider === 'twilio' ? 'Account SID' : 'Nom d’utilisateur'}
                 hint={data?.provider === form.provider && data?.hint
-                  ? `Clé enregistrée : ${data.hint}` : 'La clé est conservée côté serveur et jamais réaffichée.'}
+                  ? `Clé enregistrée : ${data.hint}`
+                  : form.provider === 'esmsafrica'
+                    ? 'Collez une clé esms_test_ (sandbox) ou esms_live_ (production). Elle reste côté serveur.'
+                    : 'La clé est conservée côté serveur et jamais réaffichée.'}
               >
                 <Input
-                  value={form.provider === 'webhook' || form.provider === 'brevo' ? form.apiKey : form.username}
-                  type={form.provider === 'webhook' || form.provider === 'brevo' ? 'password' : 'text'}
-                  placeholder={form.provider === 'webhook' || form.provider === 'brevo' ? '••••' : 'identifiant'}
+                  value={form.provider === 'webhook' || form.provider === 'brevo' || form.provider === 'esmsafrica' ? form.apiKey : form.username}
+                  type={form.provider === 'webhook' || form.provider === 'brevo' || form.provider === 'esmsafrica' ? 'password' : 'text'}
+                  placeholder={form.provider === 'webhook' || form.provider === 'brevo' || form.provider === 'esmsafrica' ? '••••' : 'identifiant'}
                   onChange={(event) => setForm(
-                    form.provider === 'webhook' || form.provider === 'brevo'
+                    form.provider === 'webhook' || form.provider === 'brevo' || form.provider === 'esmsafrica'
                       ? { ...form, apiKey: event.target.value }
                       : { ...form, username: event.target.value },
                   )}
@@ -2481,7 +2590,7 @@ function SmsTab({ canManage }: { canManage: boolean }) {
                     <span>·</span>
                     <span>{data?.device?.sending ?? 0} en cours</span>
                     <span>·</span>
-                    <span>{data?.device?.sent ?? 0} envoyé(s)</span>
+                    <span>{data?.device?.sent ?? 0}{<StaticText source={" envoyé(s)"} />}</span>
                   </p>
                   <div className="row gap-8 wrap" style={{ alignItems: 'center', marginTop: 6 }}>
                     <Button size="sm" variant="secondary" icon={RefreshCw} loading={rotateToken.isPending} onClick={() => rotateToken.mutate()}>
@@ -2516,6 +2625,56 @@ function SmsTab({ canManage }: { canManage: boolean }) {
                 <div className="grow small">
                   <strong>Brevo envoie des SMS transactionnels (sortants)</strong>
                   <p>Créez une clé API v3 dans Brevo, ajoutez des crédits SMS et utilisez un expéditeur autorisé. Cette passerelle envoie les alertes aux familles; elle ne reçoit pas leurs réponses par SMS.</p>
+                </div>
+              </div>
+            )}
+
+            {form.provider === 'esmsafrica' && (
+              <div className="stack gap-10">
+                <div className="callout info">
+                  <Info size={17} />
+                  <div className="grow small">
+                    <strong>eSMS Africa pour les destinations internationales</strong>
+                    <p>
+                      La clé <code>esms_test_…</code> est une sandbox, sans livraison ni débit; la clé
+                      <code> esms_live_…</code> peut envoyer et facturer. L’expéditeur alphanumérique
+                      doit être approuvé pour chaque destination. Les numéros +242 désignent le
+                      Congo-Brazzaville; +243 désigne la RDC.
+                    </p>
+                    <p>Enregistrez d’abord une clé de test, puis vérifiez la connexion et l’état de la route +242 ci-dessous.</p>
+                  </div>
+                </div>
+                {data?.provider === 'esmsafrica' && data.mode && (
+                  <div className={`callout ${data.mode === 'sandbox' ? 'info' : 'warning'}`}>
+                    <Info size={17} />
+                    <div className="grow small">
+                      <strong>{data.mode === 'sandbox' ? 'Mode sandbox — aucun SMS livré' : 'Mode live — envois réels et facturables'}</strong>
+                      <p>{data.mode === 'sandbox'
+                        ? 'La clé enregistrée est une clé de test. L’API simule les envois sans joindre le destinataire.'
+                        : 'La clé enregistrée est une clé de production. Le bouton de test enverra un véritable SMS et pourra débiter votre solde.'}</p>
+                    </div>
+                  </div>
+                )}
+                <div className={`callout ${esmsCheck?.ok && esmsCheck.routeAvailable ? 'success' : esmsCheck && !esmsCheck.ok ? 'warning' : 'info'}`}>
+                  <Info size={17} />
+                  <div className="grow small">
+                    <strong>{esmsCheck
+                      ? esmsCheck.ok
+                        ? esmsCheck.routeAvailable ? 'Vérification réussie — route +242 active' : 'Clé valide — route +242 non active'
+                        : 'Vérification eSMS Africa échouée'
+                      : 'Vérifier sans envoyer de SMS'}</strong>
+                    <p>
+                      {esmsCheck
+                        ? esmsCheck.error ?? (esmsCheck.routeAvailable
+                          ? `${esmsCheck.countryName ?? 'Congo-Brazzaville'} (+${esmsCheck.dialCode})${esmsCheck.routeCode ? ` · route ${esmsCheck.routeCode}` : ''}${esmsCheck.pricePerSegment !== null && esmsCheck.pricePerSegment !== undefined ? ` · ${esmsCheck.pricePerSegment} ${esmsCheck.currency ?? ''} par segment` : ''}. Aucun SMS envoyé.`
+                          : `eSMS a accepté la clé, mais ne présente pas de route active vers le Congo-Brazzaville (+242). Aucun SMS envoyé.`)
+                        : 'Cette vérification lit les routes du compte eSMS avec une requête GET. Elle ne contacte aucun numéro et ne facture pas de SMS.'}
+                    </p>
+                    <Button size="sm" variant="secondary" icon={RefreshCw} loading={verifyEsms.isPending}
+                      onClick={() => verifyEsms.mutate()}>
+                      Vérifier connexion et route +242 (sans envoi)
+                    </Button>
+                  </div>
                 </div>
               </div>
             )}
@@ -2559,7 +2718,7 @@ function SmsTab({ canManage }: { canManage: boolean }) {
                 Enregistrer la passerelle
               </Button>
               <Input
-                placeholder="Numéro de test (+242…)"
+                placeholder="Numéro de test (+242 Congo / +243 RDC)"
                 value={testTo}
                 onChange={(event) => setTestTo(event.target.value)}
                 style={{ maxWidth: 220 }}
@@ -2571,7 +2730,7 @@ function SmsTab({ canManage }: { canManage: boolean }) {
                 disabled={!testTo.trim()}
                 onClick={() => test.mutate()}
               >
-                Envoyer un SMS de test
+                {esmsSandbox ? 'Simuler un envoi eSMS' : data?.configured ? 'Envoyer un vrai SMS de contrôle' : 'Envoyer un SMS de test'}
               </Button>
             </div>
           </div>
@@ -2591,7 +2750,7 @@ function SmsTab({ canManage }: { canManage: boolean }) {
           <div className="table-wrap">
             <table className="table">
               <thead>
-                <tr><th>Destinataire</th><th>Message</th><th>{__snaT("Statut")}</th><th>{__snaT("Date")}</th><th className="right">{__snaT("Action")}</th></tr>
+                <tr><th>Destinataire</th><th>{<StaticText source={"Message"} />}</th><th>{__snaT("Statut")}</th><th>{__snaT("Date")}</th><th className="right">{__snaT("Action")}</th></tr>
               </thead>
               <tbody>
                 {items.map((message) => (
@@ -2608,16 +2767,14 @@ function SmsTab({ canManage }: { canManage: boolean }) {
                     </td>
                     <td className="small nowrap">{formatDateTime(message.createdAt)}</td>
                     <td className="right">
-                      {message.status !== 'envoye' && canManage && (
+                      {message.status !== 'envoye' && canRetry && (
                         <Button
                           size="sm"
                           variant="ghost"
                           icon={RefreshCw}
                           loading={retryOne.isPending && retryOne.variables === message.id}
                           onClick={() => retryOne.mutate(message.id)}
-                        >
-                          Relancer
-                        </Button>
+                        >{<StaticText source={"Relancer"} />}</Button>
                       )}
                     </td>
                   </tr>
@@ -3024,9 +3181,7 @@ function PaymentsIntegrationCard() {
                         success('Lien copié : ouvrez-le sur le téléphone du parent.');
                       } catch { toastError('Copie impossible.'); }
                     }}
-                  >
-                    Copier le lien
-                  </Button>
+                  >{<StaticText source={"Copier le lien"} />}</Button>
                   <span className="tiny muted">
                     Utile sur téléphone : ce lien fonctionne dans n’importe quel navigateur, sans session.
                   </span>
@@ -3356,7 +3511,7 @@ function IntegrationsTab() {
           <div className="row gap-10">
             <span className={`status-dot ${data?.sms?.configured ? 'on' : 'off'}`} />
             <div className="grow">
-              <div className="strong">SMS</div>
+              <div className="strong">{<StaticText source={"SMS"} />}</div>
               <div className="tiny muted">
                 {data?.sms?.configured ? `Passerelle ${data.sms.provider}` : 'Mode simulation'}
               </div>
@@ -3416,7 +3571,7 @@ function IntegrationsTab() {
                 <option value="brevo">Brevo (clé API, sans domaine)</option>
                 <option value="resend">Resend (clé API)</option>
                 <option value="smtp">SMTP (Gmail, Brevo, Mailjet…)</option>
-                <option value="none">Désactivé</option>
+                <option value="none">{<StaticText source={"Désactivé"} />}</option>
               </Select>
             </Field>
             <Field label="Adresse d'expédition">
@@ -3808,9 +3963,7 @@ function IntegrationsTab() {
                           icon={RefreshCw}
                           loading={retryEmail.isPending && retryEmail.variables === email.id}
                           onClick={() => retryEmail.mutate(email.id)}
-                        >
-                          Relancer
-                        </Button>
+                        >{<StaticText source={"Relancer"} />}</Button>
                       )}
                     </td>
                   </tr>

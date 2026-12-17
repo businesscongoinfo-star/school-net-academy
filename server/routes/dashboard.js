@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { all, get } from '../db.js';
 import { asyncHandler, parentScope, recentActivity, termNow, schoolScope, schoolIdOf } from '../helpers.js';
 import { fromMinor } from '../money.js';
+import { supportsStudentProfiles } from '../institution-types.js';
 
 const router = Router();
 
@@ -54,65 +55,104 @@ function teacherRecordOf(user) {
 
 /** École du compte (nom affiché en en-tête du tableau de bord). */
 function schoolOf(user) {
-  return user.tenantId ? get('SELECT id, name FROM tenants WHERE id = ?', user.tenantId) ?? null : null;
+  return user.tenantId
+    ? get('SELECT id, name, kind, institution_type AS institutionType FROM tenants WHERE id = ?', user.tenantId) ?? null
+    : null;
 }
 
 /** Classes d'un enseignant : celles dont il est titulaire ou où il a une séance. */
-function teacherClasses(user, teacherId, term) {
+function teacherClasses(user, teacherId, term, includeAverages = true) {
   const scope = schoolScope(user, 'c');
+  const averageColumn = includeAverages
+    ? `(SELECT ROUND(SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0), 2)
+         FROM grades g JOIN students s2 ON s2.id = g.student_id
+        WHERE s2.class_id = c.id AND g.term = ?) AS average`
+    : 'NULL AS average';
+  const params = includeAverages ? [term, ...scope.params, teacherId, teacherId] : [...scope.params, teacherId, teacherId];
   return all(
     `SELECT c.id, c.name, c.level, c.room,
             (SELECT COUNT(*) FROM students s WHERE s.class_id = c.id AND s.status = 'actif') AS students,
-            (SELECT ROUND(SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0), 2)
-               FROM grades g JOIN students s2 ON s2.id = g.student_id
-              WHERE s2.class_id = c.id AND g.term = ?) AS average
+            ${averageColumn}
        FROM classes c
       WHERE ${scope.sql}
         AND (c.teacher_id = ?
              OR EXISTS (SELECT 1 FROM schedules sc WHERE sc.class_id = c.id AND sc.teacher_id = ?))
       ORDER BY c.name COLLATE NOCASE`,
-    term, ...scope.params, teacherId, teacherId,
+    ...params,
   );
 }
 
 function teacherDashboard(user) {
   const term = termNow();
   const me = teacherRecordOf(user);
-  const classes = me ? teacherClasses(user, me.id, term) : [];
+  const school = schoolOf(user);
+  const earlyChildhood = ['creche', 'garderie'].includes(String(school?.institutionType ?? '').trim());
+  const classes = me ? teacherClasses(user, me.id, term, !earlyChildhood) : [];
   const classIds = classes.map((row) => row.id);
-  const marks = classIds.map(() => '?').join(', ');
+  const classMarks = classIds.map(() => '?').join(', ');
+  const supportsAcademicPrograms = supportsStudentProfiles(school);
+  const programScope = schoolScope(user, 'p');
+  const unitScope = schoolScope(user, 'u');
+  const programs = me && supportsAcademicPrograms
+    ? all(`SELECT p.id, p.name, p.degree,
+              (SELECT COUNT(DISTINCT s.id) FROM students s
+                WHERE s.program_id=p.id AND s.school_id=p.school_id AND s.status='actif') AS studentCount,
+              (SELECT COUNT(*) FROM course_units u
+                WHERE u.program_id=p.id AND u.teacher_id=?) AS unitCount
+         FROM programs p
+        WHERE ${programScope.sql}
+          AND (EXISTS (SELECT 1 FROM course_units u WHERE u.program_id=p.id AND u.teacher_id=?)
+            OR EXISTS (SELECT 1 FROM schedules sc WHERE sc.program_id=p.id AND sc.teacher_id=?))
+        ORDER BY p.name COLLATE NOCASE LIMIT 30`,
+    me.id, ...programScope.params, me.id, me.id)
+    : [];
+  const programIds = programs.map((program) => program.id);
+  const programMarks = programIds.map(() => '?').join(', ');
+  const learnerFilters = [];
+  const learnerParams = [];
+  if (classIds.length) {
+    learnerFilters.push(`s.class_id IN (${classMarks})`);
+    learnerParams.push(...classIds);
+  }
+  if (programIds.length) {
+    learnerFilters.push(`s.program_id IN (${programMarks})`);
+    learnerParams.push(...programIds);
+  }
+  const learnerWhere = learnerFilters.length ? `(${learnerFilters.join(' OR ')})` : null;
   const scopeS = schoolScope(user, 's');
 
-  const students = classIds.length
-    ? get(`SELECT COUNT(*) AS c FROM students s WHERE s.status = 'actif' AND s.class_id IN (${marks})`, ...classIds).c
+  const students = learnerWhere
+    ? get(`SELECT COUNT(DISTINCT s.id) AS c FROM students s
+            WHERE s.status='actif' AND ${scopeS.sql} AND ${learnerWhere}`,
+    ...scopeS.params, ...learnerParams).c
     : 0;
 
-  const attendance = classIds.length
+  const attendance = learnerWhere
     ? get(
       `SELECT COUNT(*) AS total,
               SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present,
               SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END) AS absent,
               SUM(CASE WHEN a.status = 'retard' THEN 1 ELSE 0 END) AS late
          FROM attendance a JOIN students s ON s.id = a.student_id
-        WHERE a.date = ? AND s.class_id IN (${marks})`,
-      todayISO(), ...classIds,
+        WHERE a.date = ? AND ${scopeS.sql} AND ${learnerWhere}`,
+      todayISO(), ...scopeS.params, ...learnerParams,
     )
     : { total: 0, present: 0, absent: 0, late: 0 };
 
-  const average = classIds.length
+  const average = learnerWhere && !earlyChildhood
     ? get(
       `SELECT ROUND(SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0), 2) AS avg
          FROM grades g JOIN students s ON s.id = g.student_id
-        WHERE g.term = ? AND s.class_id IN (${marks})`,
-      term, ...classIds,
+        WHERE g.term = ? AND ${scopeS.sql} AND ${learnerWhere}`,
+      term, ...scopeS.params, ...learnerParams,
     )?.avg ?? null
     : null;
 
-  const gradesEntered = classIds.length
+  const gradesEntered = learnerWhere && !earlyChildhood
     ? get(
       `SELECT COUNT(*) AS c FROM grades g JOIN students s ON s.id = g.student_id
-        WHERE g.term = ? AND s.class_id IN (${marks})`,
-      term, ...classIds,
+        WHERE g.term = ? AND ${scopeS.sql} AND ${learnerWhere}`,
+      term, ...scopeS.params, ...learnerParams,
     ).c
     : 0;
 
@@ -137,15 +177,18 @@ function teacherDashboard(user) {
     : [];
 
   // Absences du jour dans ses classes : le motif d'une relance au titulaire.
-  const absents = classIds.length
+  const absents = learnerWhere
     ? all(
-      `SELECT s.first_name AS firstName, s.last_name AS lastName, c.name AS className, a.status, a.session
+      `SELECT s.first_name AS firstName, s.last_name AS lastName, c.name AS className,
+              p.name AS programName, a.status, a.session
          FROM attendance a
          JOIN students s ON s.id = a.student_id
          LEFT JOIN classes c ON c.id = s.class_id
-        WHERE a.date = ? AND a.status IN ('absent', 'retard') AND s.class_id IN (${marks})
+         LEFT JOIN programs p ON p.id = s.program_id
+        WHERE a.date = ? AND a.status IN ('absent', 'retard')
+          AND ${scopeS.sql} AND ${learnerWhere}
         ORDER BY a.status, s.last_name LIMIT 8`,
-      todayISO(), ...classIds,
+      todayISO(), ...scopeS.params, ...learnerParams,
     )
     : [];
 
@@ -168,23 +211,34 @@ function teacherDashboard(user) {
     )
     : [];
 
-  const recentGrades = classIds.length
+  const myUnits = me && supportsAcademicPrograms
+    ? all(`SELECT u.id, u.code, u.title, u.semester, u.credits, u.hours,
+                  p.id AS programId, p.name AS programName, p.degree
+             FROM course_units u JOIN programs p ON p.id=u.program_id
+            WHERE u.teacher_id=? AND ${unitScope.sql} AND ${programScope.sql}
+            ORDER BY p.name, u.semester, u.code LIMIT 20`,
+    me.id, ...unitScope.params, ...programScope.params)
+    : [];
+
+  const recentGrades = learnerWhere && !earlyChildhood
     ? all(
       `SELECT g.id, g.subject, g.score, g.coefficient, g.term, g.evaluated_at AS evaluatedAt,
-              s.first_name || ' ' || s.last_name AS studentName, c.name AS className
+              s.first_name || ' ' || s.last_name AS studentName,
+              c.name AS className, p.name AS programName
          FROM grades g
          JOIN students s ON s.id = g.student_id
          LEFT JOIN classes c ON c.id = s.class_id
-        WHERE s.class_id IN (${marks})
+         LEFT JOIN programs p ON p.id = s.program_id
+        WHERE ${scopeS.sql} AND ${learnerWhere}
         ORDER BY COALESCE(g.evaluated_at, g.created_at) DESC LIMIT 5`,
-      ...classIds,
+      ...scopeS.params, ...learnerParams,
     )
     : [];
 
   return {
     role: 'teacher',
     teacherDashboard: true,
-    school: schoolOf(user),
+    school,
     teacher: me ? { id: me.id, name: `${me.firstName} ${me.lastName}`, subject: me.subject } : null,
     term,
     kpis: {
@@ -213,6 +267,8 @@ function teacherDashboard(user) {
       },
     },
     myClasses: classes,
+    myPrograms: programs,
+    myUnits,
     myCourses,
     recentGrades,
     absents,
@@ -772,7 +828,7 @@ router.get('/', asyncHandler(async (req, res) => {
     // Établissement du compte : si le rattachement manquait, tous les compteurs
     // seraient à zéro. L'écran peut ainsi l'expliquer au lieu de laisser croire
     // à une perte de données.
-    school: user.tenantId ? get('SELECT id, name FROM tenants WHERE id = ?', user.tenantId) ?? null : null,
+    school: schoolOf(user),
     term,
     comms,
     kpis: {

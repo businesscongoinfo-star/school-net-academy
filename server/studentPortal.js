@@ -1,3 +1,5 @@
+import { STUDENT_PROFILE_TENANT_SQL } from './institution-types.js';
+
 /** Lectures personnelles et ressources du portail étudiant universitaire. */
 export function createStudentPortalTables(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS student_portal_documents (
@@ -24,7 +26,7 @@ export function studentIdentity(db, userId) {
     FROM student_accounts a
     JOIN users u ON u.id=a.user_id AND u.role='student' AND u.status='actif' AND u.tenant_id=a.school_id
     JOIN students s ON s.id=a.student_id AND s.school_id=a.school_id AND s.student_type='etudiant' AND s.status='actif'
-    JOIN tenants t ON t.id=a.school_id AND t.kind IN ('universite','mixte')
+    JOIN tenants t ON t.id=a.school_id AND ${STUDENT_PROFILE_TENANT_SQL}
     LEFT JOIN classes c ON c.id=s.class_id AND c.school_id=s.school_id
     WHERE a.user_id=?`).get(userId) ?? null;
 }

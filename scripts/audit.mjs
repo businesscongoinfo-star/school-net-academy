@@ -1781,6 +1781,93 @@ async function main() {
     }
   });
 
+  await check('Notifications & SMS', 'eSMS Africa : sandbox + route +242 via faux endpoint (sans SMS réel)', async () => {
+    const mockBase = String(process.env.ESMS_SMS_API_BASE_URL || '');
+    if (!/^http:\/\/127\.0\.0\.1:\d+\/api\/?$/.test(mockBase)) {
+      return 'test ignoré : audit direct, seul check-audit fournit un faux endpoint local';
+    }
+    const apiKey = 'esms_test_mock_key_1234';
+    try {
+      const invalidSender = await superClient.request('PUT', '/api/platform/integration/sms', {
+        provider: 'esmsafrica', apiKey, sender: 'School Net',
+      });
+      expect(invalidSender.status === 400, `expéditeur eSMS invalide accepté (${invalidSender.status})`);
+
+      const saved = await superClient.ok('PUT', '/api/platform/integration/sms', {
+        provider: 'esmsafrica', apiKey, sender: 'SchoolNet',
+      });
+      expect(saved.sms?.configured === true, 'eSMS sandbox non reconnue comme configurée');
+      expect(saved.sms?.provider === 'esmsafrica' && saved.sms?.mode === 'sandbox', 'mode eSMS sandbox absent');
+      expect(saved.sms?.hint === '••••1234', 'clé eSMS complète ou mal masquée');
+      const state = await superClient.ok('GET', '/api/platform/sms');
+      expect(state.mode === 'sandbox' && state.provider === 'esmsafrica', 'mode sandbox absent du Journal SMS');
+      expect(!JSON.stringify([saved, state]).includes(apiKey), 'clé eSMS renvoyée à l’interface');
+
+      const verified = await superClient.ok('POST', '/api/platform/integration/sms/verify', {});
+      expect(verified.ok && verified.noSmsSent === true, 'vérification eSMS non marquée sans envoi');
+      expect(verified.routeAvailable === true && verified.country === 'CG' && verified.dialCode === '242', 'route Congo-Brazzaville (+242) non reconnue');
+      expect(verified.routeCode === 'ESMS_CG', `code de route inattendu (${verified.routeCode})`);
+
+      const congo = await superClient.ok('POST', '/api/platform/integration/sms/test', { to: '061234567' });
+      expect(congo.ok && congo.simulated && congo.status === 'simule', `sandbox +242 → ${congo.status} (${congo.error ?? 'sans détail'})`);
+      const drc = await superClient.ok('POST', '/api/platform/integration/sms/test', { to: '+243 812345678' });
+      expect(drc.ok && drc.simulated && drc.status === 'simule', `sandbox +243 → ${drc.status} (${drc.error ?? 'sans détail'})`);
+      const journal = await superClient.ok('GET', '/api/platform/sms');
+      const messages = (journal.items ?? []).filter((item) => item.provider === 'esmsafrica' && item.status === 'simule');
+      expect(messages.some((item) => item.to === '+242061234567'), 'numéro +242 absent du journal');
+      expect(messages.some((item) => item.to === '+243812345678'), 'numéro +243 absent du journal');
+      const sample = messages.find((item) => item.to === '+242061234567');
+      expect(sample, 'aucun message sandbox pour tester les rôles SMS');
+
+      const supportEmail = `audit.sms.support.${Date.now()}@schoolnet.academy`;
+      const supportMember = await superClient.ok('POST', '/api/platform/staff', {
+        name: 'Audit support SMS', email: supportEmail, platformRole: 'support',
+      }, 201);
+      try {
+        const support = new Client('sms-support');
+        const session = await support.post('/api/auth/login', { email: supportEmail, password: supportMember.temporaryPassword });
+        expect(session.status === 200, `connexion support SMS → ${session.status}`);
+        support.cookie = session.headers.get('set-cookie').split(';')[0];
+        expect((await support.get('/api/platform/sms')).status === 200, 'support ne peut pas lire le journal SMS');
+        const retry = await support.ok('POST', `/api/platform/sms/${sample.id}/retry`, {});
+        expect(retry.status === 'simule', `support relance → ${retry.status}`);
+      } finally {
+        await superClient.ok('DELETE', `/api/platform/staff/${supportMember.member.id}`);
+      }
+
+      const financeEmail = `audit.sms.finance.${Date.now()}@schoolnet.academy`;
+      const financeMember = await superClient.ok('POST', '/api/platform/staff', {
+        name: 'Audit finance SMS', email: financeEmail, platformRole: 'finance',
+      }, 201);
+      try {
+        const finance = new Client('sms-finance');
+        const session = await finance.post('/api/auth/login', { email: financeEmail, password: financeMember.temporaryPassword });
+        expect(session.status === 200, `connexion finance SMS → ${session.status}`);
+        finance.cookie = session.headers.get('set-cookie').split(';')[0];
+        expect((await finance.get('/api/platform/sms')).status === 200, 'finance ne peut pas lire le journal SMS');
+        expect((await finance.post(`/api/platform/sms/${sample.id}/retry`, {})).status === 403, 'finance peut relancer un SMS');
+        expect((await finance.post('/api/platform/sms/retry-failed', {})).status === 403, 'finance peut relancer les SMS en lot');
+      } finally {
+        await superClient.ok('DELETE', `/api/platform/staff/${financeMember.member.id}`);
+      }
+
+      const mockStateResponse = await fetch(new URL('/__audit/state', mockBase));
+      expect(mockStateResponse.ok, 'état du faux endpoint inaccessible');
+      const mockState = await mockStateResponse.json();
+      const routeReads = (mockState.events ?? []).filter((event) => event.method === 'GET' && event.path === '/api/routes');
+      const sends = (mockState.events ?? []).filter((event) => event.method === 'POST' && event.path === '/api/messages/send');
+      expect(routeReads.length === 1, `vérification route inattendue (${routeReads.length})`);
+      expect(sends.length === 3, `nombre de requêtes sandbox inattendu (${sends.length})`);
+      expect(sends.slice(0, 2).map((event) => event.to).join(',') === '+242061234567,+243812345678', 'distinction +242 / +243 incorrecte');
+      expect(sends[2].to === '+242061234567', 'relance support inattendue');
+      expect(sends.every((event) => event.sender_id === 'SchoolNet' && event.idempotencyKey), 'expéditeur ou clé d’idempotence absents');
+      expect(new Set(sends.map((event) => event.idempotencyKey)).size === sends.length, 'clés d’idempotence réutilisées entre SMS');
+      return '3 requêtes sandbox sur faux endpoint · +242/+243 distincts · support autorisé, finance en lecture seule';
+    } finally {
+      await superClient.request('PUT', '/api/platform/integration/sms', { provider: 'none', url: null, apiKey: null }).catch(() => null);
+    }
+  });
+
   await check('Notifications & SMS', 'Passerelle SMS : panne puis relance du message', async () => {
     const http = await import('node:http');
     const unavailable = http.createServer();

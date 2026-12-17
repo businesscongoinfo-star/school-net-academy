@@ -18,6 +18,8 @@ import {
 } from '../components/ui';
 import { ConfirmDialog, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
+import { StaticText } from '../components/static-text';
+
 
 type Tab = 'ouvrages' | 'prets';
 
@@ -214,9 +216,7 @@ export function Library() {
               icon={Download}
               onClick={exportCsv}
               disabled={tab === 'ouvrages' ? !books.length : !loans.length}
-            >
-              Exporter
-            </Button>
+            >{<StaticText source={"Exporter"} />}</Button>
             {tab === 'ouvrages' && isAdmin && (
               <Button variant="secondary" icon={Plus} onClick={openCreateBook}>Ajouter un ouvrage</Button>
             )}
@@ -233,7 +233,7 @@ export function Library() {
         <StatCard label={t("Ouvrages")} value={stats.total ?? 0} icon={BookOpen} loading={booksQuery.isLoading || loansQuery.isLoading} foot={<span>{stats.copies ?? 0} exemplaires</span>} />
         <StatCard label="Disponibles" value={stats.disponibles ?? 0} icon={LibraryIcon} tone="info" loading={booksQuery.isLoading} foot={<span>Prêts possibles</span>} />
         <StatCard label={__snaT("Prêts en cours")} value={stats.enCours ?? 0} icon={Users} tone="violet" loading={loansQuery.isLoading} foot={<span>{stats.emprunts ?? 0} ouvrages sortis</span>} />
-        <StatCard label="Retards" value={stats.retards ?? 0} icon={AlertTriangle} tone="danger" loading={loansQuery.isLoading} foot={<span>Relances à effectuer</span>} />
+        <StatCard label={<StaticText source={"Retards"} />} value={stats.retards ?? 0} icon={AlertTriangle} tone="danger" loading={loansQuery.isLoading} foot={<span>Relances à effectuer</span>} />
       </div>
 
       <Card className="mt-16">
@@ -258,7 +258,7 @@ export function Library() {
                   {(booksQuery.data?.categories ?? []).map((option) => <option key={option} value={option}>{option}</option>)}
                 </Select>
                 <Select value={availability} onChange={(event) => setAvailability(event.target.value)} aria-label="Disponibilité">
-                  <option value="">Tous</option>
+                  <option value="">{<StaticText source={"Tous"} />}</option>
                   <option value="disponible">Disponibles</option>
                   <option value="epuise">Épuisés</option>
                 </Select>
@@ -422,9 +422,7 @@ export function Library() {
                                 icon={RotateCcw}
                                 loading={returnLoan.isPending && returnLoan.variables === loan.id}
                                 onClick={() => returnLoan.mutate(loan.id)}
-                              >
-                                Retour
-                              </Button>
+                              >{<StaticText source={"Retour"} />}</Button>
                             )}
                           </div>
                         </td>
@@ -435,7 +433,7 @@ export function Library() {
               </div>
             )}
             <div className="table-foot">
-              <span>{loans.length} prêt(s) · {stats.retards ?? 0} en retard</span>
+              <span>{loans.length} prêt(s) · {stats.retards ?? 0}{<StaticText source={" en retard"} />}</span>
             </div>
           </>
         )}

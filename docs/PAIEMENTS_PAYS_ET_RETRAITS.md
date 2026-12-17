@@ -32,9 +32,16 @@ Cette opération ne touche pas aux paiements ou reçus déjà enregistrés.
 
 ### Frais et demandes de retrait
 
-La plateforme fixe les **frais de transfert** (% du retrait) et le **retrait
-minimum**. Elle valide ensuite les demandes : *Valider* → *Marquer payé* (ou
-*Refuser*, ce qui libère le montant).
+La plateforme fixe le **montant minimum**. Le pourcentage de payout vient du
+barème public Monerails par pays et opérateur; aucun taux n'est inventé pour un
+marché sans barème vérifié.
+
+Les nouveaux retraits Mobile Money sont soumis immédiatement à Monerails par
+l'API après réservation des fonds. Ils ne passent pas par une validation manuelle
+de l'équipe : les statuts finaux proviennent du webhook signé ou d'une
+vérification serveur à serveur. Les décisions *Valider / Marquer payé / Refuser*
+ne concernent que les anciennes demandes hors Monerails. Les virements bancaires
+ne sont pas proposés par le payout automatique.
 
 ## 2. École — encaisser en ligne et retirer
 
@@ -58,15 +65,25 @@ celui que la famille règle sur son dossier.
 ligne »** sur le tableau de bord de la direction :
 
 - **encaissé en ligne** (frais d'inscription, factures réglées en ligne) ;
-- **retraits engagés** ; **solde disponible** = encaissé − retraits non refusés ;
-- demande de retrait (Mobile Money ou banque), frais affichés avant validation :
-  net = montant − frais ; le montant est **réservé immédiatement** pour qu'un même
-  encaissement ne soit jamais retiré deux fois ;
-- historique des mouvements et statut de chaque retrait (demandé, validé, payé,
-  refusé).
+- **retraits engagés** et **solde retirable estimé**, limité par le principal
+  non réservé et par le solde prestataire net réellement rapproché (moins les
+  montants et frais des payouts réservés) ;
+- demande de retrait **Mobile Money** uniquement, avec opérateur, bénéficiaire et
+  numéro international; le montant saisi est celui que l'école veut recevoir et le
+  frais Monerails est débité en plus du solde prestataire ;
+- estimation des frais affichée avant l'envoi, calculée avec le barème public du
+  pays et de l'opérateur; le montant et le frais sont **réservés immédiatement**
+  pour éviter de retirer deux fois les mêmes fonds ;
+- l'école règle seulement si le solde prestataire couvre le montant et le frais.
+  Le solde retirable est une estimation prudente fondée sur les encaissements
+  Monerails rapprochés et les réservations en cours ;
+- suivi du statut Monerails (*en cours*, *payé*, *refusé*) et vérification manuelle
+  côté serveur si le webhook tarde. Une réponse incertaine ne doit pas être
+  renvoyée comme une nouvelle demande : conserver la référence existante.
 
 Les demandes de retrait sont réservées à la **direction** (`admin`) : un
-enseignant ou un parent reçoit `403`.
+enseignant ou un parent reçoit `403`. Les virements bancaires et les retraits
+sans tarif Monerails vérifié ne sont pas proposés par ce parcours automatique.
 
 ## 3. Familles — payer l'inscription en ligne
 
@@ -91,8 +108,8 @@ Confirmation, dans cet ordre de robustesse :
   retraits, donc il ne peut pas dériver.
 - Chaque action sensible est journalisée : `plateforme.pays_paiement`,
   `plateforme.agregateur_paiement`, `plateforme.frais_retrait`,
-  `plateforme.retrait_valider|payer|refuser`, `finance.frais_inscription`,
-  `finance.demande_retrait`, `admission.paiement_en_ligne`.
+  `plateforme.retrait_valider|payer|refuser` (demandes historiques),
+  `finance.frais_inscription`, `finance.demande_retrait`, `admission.paiement_en_ligne`.
 - Les montants restent en entiers (plus petite unité de la devise).
 
 ## Vérifié par l'audit
@@ -100,4 +117,5 @@ Confirmation, dans cet ordre de robustesse :
 `npm run check` couvre : pays fermé/rouvert, Monerails seul dans le catalogue,
 refus des anciens adaptateurs, conservation de l'API d'historique, frais
 d'inscription enregistrés par l'école, retrait refusé aux enseignants et parents,
-minimum de retrait appliqué.
+minimum de retrait, payout idempotent, rapprochement par webhook signé et
+libération des fonds en cas d'échec.

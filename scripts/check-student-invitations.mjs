@@ -4,11 +4,11 @@ import { createStudentInvitationTables, issueStudentInvitation, acceptStudentInv
 
 const db = new DatabaseSync(':memory:');
 db.exec(`PRAGMA foreign_keys=ON;
- CREATE TABLE tenants(id TEXT PRIMARY KEY,kind TEXT NOT NULL);
+ CREATE TABLE tenants(id TEXT PRIMARY KEY,kind TEXT NOT NULL,institution_type TEXT);
  CREATE TABLE students(id TEXT PRIMARY KEY,school_id TEXT REFERENCES tenants(id),first_name TEXT,last_name TEXT,student_type TEXT,status TEXT,student_email TEXT);
  CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password_hash TEXT,name TEXT,role TEXT,tenant_id TEXT,home_tenant_id TEXT,status TEXT,created_at TEXT,updated_at TEXT);
- INSERT INTO tenants VALUES ('u1','universite'),('u2','universite'),('s1','ecole');
- INSERT INTO students VALUES ('a','u1','Aline','A','etudiant','actif','a@example.test'),('b','u1','Bruno','B','etudiant','actif','race@example.test'),('c','u2','Chantal','C','etudiant','actif','c@example.test'),('d','s1','Denis','D','eleve','actif','d@example.test'),('e','u1','Eva','E','etudiant','suspendu','e@example.test'),('f','u1','Fanta','F','etudiant','actif','expired@example.test'),('g','u2','Gabin','G','etudiant','actif','expired@example.test');
+ INSERT INTO tenants VALUES ('u1','universite',NULL),('u2','universite',NULL),('s1','ecole','ecole'),('i1','ecole','institut'),('t1','ecole','centre_formation');
+ INSERT INTO students VALUES ('a','u1','Aline','A','etudiant','actif','a@example.test'),('b','u1','Bruno','B','etudiant','actif','race@example.test'),('c','u2','Chantal','C','etudiant','actif','c@example.test'),('d','s1','Denis','D','eleve','actif','d@example.test'),('e','u1','Eva','E','etudiant','suspendu','e@example.test'),('f','u1','Fanta','F','etudiant','actif','expired@example.test'),('g','u2','Gabin','G','etudiant','actif','expired@example.test'),('h','i1','Hawa','Institut','etudiant','actif','h@example.test'),('i','t1','Idriss','Formation','etudiant','actif','i@example.test');
  INSERT INTO users VALUES ('parent','parent@example.test','unchanged','Parent','parent','u1','u1','actif','x','x');`);
 createStudentInvitationTables(db);
 createStudentInvitationTables(db);
@@ -17,6 +17,12 @@ const accept = (token, userId, time = 2000) => acceptStudentInvitation(db, { tok
 assert.throws(() => issue('a', 'u2', 'a@example.test'), /introuvable/);
 assert.throws(() => issue('d', 's1', 'd@example.test'), /introuvable/);
 assert.throws(() => issue('e', 'u1', 'e@example.test'), /introuvable/);
+const instituteInvite = issue('h', 'i1', 'h@example.test');
+assert.deepEqual(accept(instituteInvite.token, 'h-user'), { userId: 'h-user', studentId: 'h', schoolId: 'i1' },
+  'le type descriptif institut ouvre les invitations même si kind reste ecole');
+const trainingInvite = issue('i', 't1', 'i@example.test');
+assert.deepEqual(accept(trainingInvite.token, 'i-user'), { userId: 'i-user', studentId: 'i', schoolId: 't1' },
+  'le type descriptif centre_formation ouvre les invitations même si kind reste ecole');
 db.exec("UPDATE students SET student_email='parent@example.test' WHERE id='a'");
 assert.throws(() => issue('a', 'u1', ' PARENT@example.test '), /déjà utilisée/);
 db.exec("UPDATE students SET student_email='a@example.test' WHERE id='a'");

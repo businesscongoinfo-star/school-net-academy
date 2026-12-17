@@ -7,7 +7,7 @@ import { parseBody, asyncHandler, badRequest, notFound, forbidden } from '../hel
 import { hashPassword, createSession, sessionCookie, revokeAllSessions } from '../auth.js';
 import {
   PLANS, planById, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
-  PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, resendSms, notifyGuardian,
+  PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, resendSms, verifySmsGateway, notifyGuardian,
   smsGatewayState, FX_RATES, SUPPORTED_CURRENCIES, convert, formatMoney,
 } from '../platform.js';
 import {
@@ -19,7 +19,7 @@ import {
 import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint, aiConfig, aiReady } from '../settings.js';
 import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
 import { monerailsConfig, testMonerails, providersPublic, createSelfTestSession } from '../momo.js';
-import { activateSubscription, startSubscriptionCheckout } from '../subscriptions.js';
+import { activateSubscription, addCalendarMonths, startSubscriptionCheckout } from '../subscriptions.js';
 import {
   ADAPTERS, countriesTable, providers, setCountry,
   withdrawalPolicy, setWithdrawalPolicy,
@@ -33,6 +33,7 @@ import { metricsSnapshot, healthProbe } from '../metrics.js';
 import {
   MODULES, MODULE_CODES, modulesForTenant, setModuleOverride, moduleByCode,
 } from '../modules.js';
+import { INSTITUTION_TYPE_IDS, normalizeInstitutionType } from '../institution-types.js';
 
 const router = Router();
 
@@ -95,6 +96,7 @@ router.get('/catalog', (req, res) => {
 const signupSchema = z.object({
   schoolName: z.string().min(3, "Nom de l'établissement requis.").max(120),
   kind: z.enum(['ecole', 'universite', 'mixte']).default('ecole'),
+  institutionType: z.enum(INSTITUTION_TYPE_IDS).optional(),
   country: z.string().min(2, 'Pays requis.').max(80),
   countryCode: z.string().min(2).max(3),
   currency: z.string().min(3).max(3),
@@ -125,11 +127,11 @@ router.post('/signup', asyncHandler(async (req, res) => {
   const ts = now();
   const plan = planById(data.plan ?? 'pro');
   run(
-    `INSERT INTO tenants (id, name, kind, country, country_code, currency, email, phone, status, plan,
+    `INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, email, phone, status, plan,
        trial_ends_at, seats, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'essai', ?, ?, ?, ?, ?, ?)`,
-    tenantId, data.schoolName.trim(), data.kind, data.country, data.countryCode.toUpperCase(),
-    data.currency.toUpperCase(), email, data.phone ?? null, plan?.id ?? 'pro',
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'essai', ?, ?, ?, ?, ?, ?)`,
+    tenantId, data.schoolName.trim(), data.kind, normalizeInstitutionType(data.institutionType, data.kind),
+    data.country, data.countryCode.toUpperCase(), data.currency.toUpperCase(), email, data.phone ?? null, plan?.id ?? 'pro',
     trialEndsAt(plan?.trialDays ?? TRIAL_DAYS), plan?.seats ?? 10,
     `Essai gratuit de ${TRIAL_DAYS} jours — ${data.country}`, ts, ts,
   );
@@ -231,6 +233,7 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
   const data = parseBody(z.object({
     name: z.string().min(3, "Nom de l'établissement requis.").max(120),
     kind: z.enum(['ecole', 'universite', 'mixte']).default('ecole'),
+    institutionType: z.enum(INSTITUTION_TYPE_IDS).optional(),
     country: z.string().min(2).max(80),
     countryCode: z.string().min(2).max(3),
     currency: z.string().min(3).max(3),
@@ -253,11 +256,11 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
   const password = generatedPassword();
 
   run(
-    `INSERT INTO tenants (id, name, kind, country, country_code, currency, email, phone, status, plan,
+    `INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, email, phone, status, plan,
        trial_ends_at, seats, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'essai', ?, ?, ?, ?, ?, ?)`,
-    tenantId, data.name.trim(), data.kind, data.country, data.countryCode.toUpperCase(),
-    data.currency.toUpperCase(), email, data.phone ?? null, plan?.id ?? 'pro',
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'essai', ?, ?, ?, ?, ?, ?)`,
+    tenantId, data.name.trim(), data.kind, normalizeInstitutionType(data.institutionType, data.kind),
+    data.country, data.countryCode.toUpperCase(), data.currency.toUpperCase(), email, data.phone ?? null, plan?.id ?? 'pro',
     trialEndsAt(TRIAL_DAYS), plan?.seats ?? 10,
     `Créé par ${req.user.name} — essai gratuit de ${TRIAL_DAYS} jours`, ts, ts,
   );
@@ -303,7 +306,7 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
     entity: 'tenant',
     entityId: tenantId,
     after: {
-      nom: tenant.name, type: tenant.kind, plan: tenant.plan,
+      nom: tenant.name, type: tenant.kind, typePrecis: tenant.institution_type, plan: tenant.plan,
       pays: tenant.country, devise: tenant.currency, proprietaire: email,
     },
     schoolId: tenantId,
@@ -348,7 +351,10 @@ router.get('/overview', requirePlatform('manager'), asyncHandler(async (req, res
       actifs: actifs.length,
       essais: essais.length,
       bloques: bloques.length,
-      mrr: Math.round(actifs.reduce((sum, tenant) => sum + (planById(tenant.plan)?.priceFcfa ?? 0), 0)),
+      mrr: Math.round(actifs.reduce((sum, tenant) => {
+        const plan = planById(tenant.plan);
+        return sum + (plan?.priceFcfa ?? 0) / (plan?.period === 'an' ? 12 : 1);
+      }, 0)),
       revenue: revenue?.total ?? 0,
       revenue30d: monthRevenue?.total ?? 0,
       subscribers: subscribers?.c ?? 0,
@@ -545,7 +551,7 @@ router.post('/tenants/:id/remind', requirePlatform('owner', 'manager', 'closer',
         title,
         preheader: body.slice(0, 120),
         intro: `Bonjour ${owner?.name ?? tenant.name},`,
-        blocks: [{ text: body }, { text: `Offre actuelle : <strong>${publicTenant.plan ?? 'essai'}</strong>.` }],
+        blocks: [{ text: body }, { text: `Offre actuelle : ${publicTenant.plan ?? 'essai'}.` }],
         cta: { label: 'Reprendre la main', url: `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/plateforme` },
         footnote: 'Message envoyé par l’équipe School Net Academy.',
       }),
@@ -643,13 +649,13 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
   // On repart de la fin de période en cours si elle est encore valable.
   const currentEnd = tenant.paid_until ? new Date(tenant.paid_until) : null;
   const base = currentEnd && currentEnd.getTime() > start.getTime() ? currentEnd : start;
-  const end = new Date(base.getTime());
-  end.setMonth(end.getMonth() + data.months);
-
-  const localMonthly = convert(plan.priceFcfa, currency);
-  const amount = data.method === 'offert' ? 0 : Math.round(data.amount ?? localMonthly * data.months);
-  // Valeur de référence en FCFA (catalogue), indépendante de la devise de facturation.
-  const amountFcfa = data.method === 'offert' ? 0 : plan.priceFcfa * data.months;
+  const termMonths = plan.period === 'an' ? 12 : data.months;
+  const end = addCalendarMonths(base, termMonths);
+  // Le prix du catalogue est déjà le tarif annuel pour une offre annuelle.
+  // Pour une offre mensuelle, la durée multiplie le tarif mensuel.
+  const amountFcfa = data.method === 'offert' ? 0
+    : plan.period === 'an' ? plan.priceFcfa : plan.priceFcfa * termMonths;
+  const amount = data.method === 'offert' ? 0 : Math.round(data.amount ?? convert(amountFcfa, currency));
 
   const id = uid('sub');
   run(
@@ -658,7 +664,7 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paye', ?, ?, NULL, ?, ?)`,
     id, invoiceReference(), tenant.id, plan.id, amount, amountFcfa,
     currency, data.method, base.toISOString(), end.toISOString(),
-    data.note ?? `${data.method === 'offert' ? 'Offert' : 'Encaissement manuel'} — ${plan.name} · ${data.months} mois`,
+    data.note ?? `${data.method === 'offert' ? 'Offert' : 'Encaissement manuel'} — ${plan.name} · ${termMonths} mois`,
     now(),
   );
   run(
@@ -669,7 +675,7 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
   recordAudit({
     req, action: 'ecole.activation_manuelle', entity: 'tenant', entityId: tenant.id,
     before: { statut: tenant.status, plan: tenant.plan },
-    after: { statut: 'actif', plan: plan.id, mois: data.months, montant: amount, methode: data.method },
+    after: { statut: 'actif', plan: plan.id, mois: termMonths, montant: amount, methode: data.method },
     schoolId: tenant.id, tenantId: tenant.id,
   });
 
@@ -692,8 +698,8 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
         preheader: `Accès ouvert jusqu'au ${end.toLocaleDateString('fr-FR')}.`,
         intro: `Bonjour ${owner.name},`,
         blocks: [
-          { text: `L’abonnement <strong>${plan.name}</strong> de ${tenant.name} est actif jusqu’au <strong>${end.toLocaleDateString('fr-FR')}</strong>.` },
-          { text: `Montant enregistré : <strong>${amount} ${currency}</strong> (${data.method}).` },
+          { text: `L’abonnement ${plan.name} de ${tenant.name} est actif jusqu’au ${end.toLocaleDateString('fr-FR')}.` },
+          { text: `Montant enregistré : ${amount} ${currency} (${data.method}).` },
           { text: 'Toutes les fonctions de la plateforme sont désormais accessibles à votre équipe.' },
         ],
         cta: { label: 'Ouvrir mon espace', url: `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/app` },
@@ -706,7 +712,7 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
   res.json({
     ok: true,
     tenant: tenantPublic(updated),
-    subscription: { id, plan: plan.id, months: data.months, amount, currency, periodEnd: end.toISOString(), method: data.method },
+    subscription: { id, plan: plan.id, months: termMonths, amount, currency, periodEnd: end.toISOString(), method: data.method },
   });
 }));
 
@@ -956,11 +962,12 @@ router.post('/billing/pay', asyncHandler(async (req, res) => {
   const reference = ticketReference();
   const ts = now();
   const label = { virement: 'Virement bancaire', especes: 'Espèces / guichet', mobile_money: 'Mobile Money', carte: 'Carte bancaire' }[data.method] ?? data.method;
-  const subject = `Règlement hors ligne à valider — ${plan.name} (${formatMoney(convert(plan.priceFcfa, tenant.currency), tenant.currency)})`;
+  const periodLabel = plan.period === 'an' ? 'par an' : 'par mois';
+  const subject = `Règlement hors ligne à valider — ${plan.name} (${formatMoney(convert(plan.priceFcfa, tenant.currency), tenant.currency)} ${periodLabel})`;
   const message = [
     `${req.user.name} (${req.user.email}) déclare un règlement par ${label}.`,
     `Établissement : ${tenant.name} · devise ${tenant.currency}.`,
-    `Offre demandée : ${plan.name} — ${plan.priceFcfa} FCFA.`,
+    `Offre demandée : ${plan.name} — ${plan.priceFcfa} FCFA ${periodLabel}.`,
     data.phone ? `Numéro utilisé : ${data.phone}.` : null,
     "Vérifier l'encaissement puis activer l'abonnement (Établissements → Activer un abonnement).",
   ].filter(Boolean).join('\n');
@@ -1560,7 +1567,7 @@ router.post('/access-requests/:id/temp-password', requirePlatform('owner', 'mana
       title: 'Mot de passe temporaire',
       intro: `Bonjour ${user.name || ''}, l’équipe School Net Academy a réinitialisé votre mot de passe.`,
       blocks: [
-        { text: `Mot de passe provisoire : <strong>${password}</strong>` },
+        { text: `Mot de passe provisoire : ${password}` },
         { text: 'Connectez-vous puis changez-le immédiatement depuis Paramètres → Sécurité.' },
       ],
       cta: { label: 'Se connecter', url: `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/connexion` },
@@ -1667,7 +1674,7 @@ router.post('/integration/ai/test', requirePlatform('owner', 'manager'), asyncHa
 
 router.put('/integration/sms', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
-    provider: z.enum(['webhook', 'brevo', 'twilio', 'africastalking', 'device', 'none']).optional(),
+    provider: z.enum(['webhook', 'brevo', 'esmsafrica', 'twilio', 'africastalking', 'device', 'none']).optional(),
     url: z.string().max(300).nullable().optional(),
     apiKey: z.string().max(300).nullable().optional(),
     username: z.string().max(120).nullable().optional(),
@@ -1684,13 +1691,28 @@ router.put('/integration/sms', requirePlatform('owner', 'manager'), asyncHandler
     next.url = url;
   }
   if (data.apiKey !== undefined && !String(data.apiKey ?? '').startsWith('•••')) next.apiKey = String(data.apiKey ?? '').trim();
-  if (data.provider === 'brevo' && data.provider !== current.provider && data.apiKey === undefined) next.apiKey = '';
+  const providerChanged = data.provider !== undefined && data.provider !== current.provider;
+  // Ne pas réutiliser silencieusement le secret d'un fournisseur pour un autre
+  // (en particulier vers une URL webhook contrôlée par l'administrateur).
+  if (providerChanged && data.apiKey === undefined) next.apiKey = '';
+  if (providerChanged && data.username === undefined) next.username = '';
   if (data.username !== undefined) next.username = String(data.username ?? '').trim();
   if (data.sender !== undefined) next.sender = String(data.sender ?? '').trim() || 'SchoolNet';
   if (next.provider === 'brevo') {
     const sender = String(next.sender || 'SchoolNet').trim();
     if (!/^[A-Za-z0-9]{3,11}$/.test(sender)) {
       throw badRequest('Pour Brevo, l’expéditeur doit contenir 3 à 11 lettres ou chiffres, sans espace.');
+    }
+    next.sender = sender;
+    next.url = '';
+  }
+  if (next.provider === 'esmsafrica') {
+    const sender = String(next.sender || 'SchoolNet').trim();
+    if (!/^[A-Za-z0-9]{1,11}$/.test(sender)) {
+      throw badRequest('Pour eSMS Africa, l’expéditeur doit contenir uniquement des lettres ou chiffres (11 maximum).');
+    }
+    if (next.apiKey && !/^esms_(?:test|live)_/.test(next.apiKey)) {
+      throw badRequest('La clé eSMS Africa doit être une clé API de test (esms_test_) ou live (esms_live_).');
     }
     next.sender = sender;
     next.url = '';
@@ -1715,13 +1737,12 @@ router.put('/integration/sms', requirePlatform('owner', 'manager'), asyncHandler
     deviceToken: smsConfig().provider === 'device' ? smsConfig().deviceToken : undefined,
     sms: {
       configured: smsReady(), provider: smsConfig().provider || null,
-      sender: smsConfig().sender, hint: smsHint(), source: smsConfig().source,
+      sender: smsConfig().sender, mode: smsConfig().mode, hint: smsHint(), source: smsConfig().source,
       deviceName: smsConfig().deviceName, deviceTokenHint: smsConfig().deviceToken ? `••••${smsConfig().deviceToken.slice(-4)}` : null,
     },
   });
 }));
 
-/** Envoi d'un SMS de contrôle : confirme que la passerelle répond vraiment. */
 /**
  * Nouveau jeton d'appairage du téléphone (l'ancien cesse aussitôt de marcher).
  * Utile si le téléphone est perdu ou remplacé.
@@ -1842,6 +1863,25 @@ router.post('/integration/payments/test', requirePlatform('owner', 'manager'), a
   res.status(result.ok ? 200 : 502).json(result);
 }));
 
+/** Vérifie eSMS et la route CG par lecture seule : aucun SMS n'est envoyé. */
+router.post('/integration/sms/verify', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  if (smsConfig().provider !== 'esmsafrica') {
+    return res.status(400).json({
+      ok: false,
+      error: 'Sélectionnez eSMS Africa pour vérifier la clé et la couverture sans envoyer de SMS.',
+    });
+  }
+  const result = await verifySmsGateway();
+  await logEvent('sms_connection_checked', {
+    provider: 'esmsafrica', ok: result.ok, routeAvailable: result.routeAvailable === true,
+  });
+  res.status(result.ok ? 200 : 502).json(result);
+}));
+
+/**
+ * Envoi de contrôle réel pour les fournisseurs live. Pour un essai sans livraison,
+ * utiliser une clé eSMS `esms_test_…`; les autres fournisseurs peuvent envoyer un vrai SMS.
+ */
 router.post('/integration/sms/test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     to: z.string().min(6, 'Numéro requis.').max(30),
@@ -1862,13 +1902,18 @@ router.post('/integration/sms/test', requirePlatform('owner', 'manager'), asyncH
   // Passerelle téléphone : le message attend que l'appareil le retire, ce n'est
   // pas un échec — le statut final apparaîtra dans le journal.
   const queued = result?.status === 'en_attente';
-  res.status(result?.status === 'envoye' || queued ? 200 : 502).json({
-    ok: result?.status === 'envoye' || queued,
+  const simulated = result?.status === 'simule';
+  const accepted = result?.status === 'envoye' || queued || simulated;
+  res.status(accepted ? 200 : 502).json({
+    ok: accepted,
     status: result?.status,
     queued,
+    simulated,
     message: queued
       ? 'Message en file : il partira dès que le téléphone de l’école se connectera (quelques secondes).'
-      : undefined,
+      : simulated
+        ? 'Simulation eSMS Africa réussie : aucun SMS réel n’a été envoyé et aucun crédit n’a été débité.'
+        : undefined,
     latencyMs,
     provider: result?.provider ?? smsConfig().provider, error: result?.error ?? null, configured: true,
   });
@@ -1921,6 +1966,7 @@ router.get('/sms', requirePlatform('manager', 'support', 'finance', 'owner'), as
     configured: smsReady(),
     provider: smsConfig().provider || null,
     sender: smsConfig().sender,
+    mode: smsConfig().mode,
     hint: smsHint(),
     source: smsConfig().source,
     // Passerelle « téléphone de l'école »
@@ -1939,7 +1985,7 @@ router.post('/sms/:id/retry', requirePlatform('owner', 'manager', 'support'), as
   const row = get('SELECT * FROM sms_outbox WHERE id = ?', req.params.id);
   if (!row) throw notFound('Message introuvable.');
   const result = await resendSms(row);
-  res.json({ ok: result?.status === 'envoye', ...result, configured: smsReady() });
+  res.json({ ok: result?.status === 'envoye' || result?.status === 'simule', ...result, configured: smsReady() });
 }));
 
 /** Relance tous les SMS en échec (25 au plus par appel). */

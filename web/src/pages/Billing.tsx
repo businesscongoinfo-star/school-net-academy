@@ -13,6 +13,8 @@ import { MonerailsCoverage } from '../components/monerails-coverage';
 import { formatCurrency } from '../lib/countries';
 import { formatDate, formatNumber } from '../lib/format';
 import type { BillingResponse, Plan } from '../lib/types';
+import { StaticText } from '../components/static-text';
+
 
 const METHODS = [
   { id: 'mobile_money', label: 'Mobile Money', hint: 'Paiement en ligne immédiat', icon: Smartphone },
@@ -165,7 +167,7 @@ export function Billing() {
               onClick={() => setPlanId(plan.id)}
               aria-pressed={active}
             >
-              {plan.popular && <span className="plan-flag">Le plus choisi</span>}
+              {plan.popular && <span className="plan-flag">{<StaticText source={"Le plus choisi"} />}</span>}
               <div className="row gap-8">
                 <strong className="plan-name">{plan.name}</strong>
                 {plan.id === data?.tenant?.plan && <Badge tone="success">Offre actuelle</Badge>}
@@ -173,8 +175,7 @@ export function Billing() {
               <p className="small muted" style={{ minHeight: 34 }}>{plan.tagline}</p>
               <div className="plan-amount">{priceOf(plan)}</div>
               <p className="tiny muted">
-                par {plan.period} · {plan.priceFcfa.toLocaleString('fr-FR')} FCFA
-                {plan.id === 'universite' ? ' · engagement 12 mois' : ''}
+                par {__snaT(plan.period === 'an' ? '/an' : '/mois')} · {plan.priceFcfa.toLocaleString('fr-FR')}{<StaticText source={" FCFA"} />}
               </p>
               <ul className="plan-features">
                 {plan.features.map((feature) => (

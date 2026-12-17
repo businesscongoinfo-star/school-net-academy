@@ -8,6 +8,8 @@ import {
 } from '../../components/ui';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import type { AuditResponse } from '../../lib/types';
+import { StaticText } from '../../components/static-text';
+
 
 const ACTION_LABEL: Record<string, string> = {
   'ecole.creation': 'Création d’école',
@@ -68,7 +70,7 @@ export function AuditTab() {
     <div className="stack gap-20">
       <div className="grid grid-4">
         <StatCard label="Entrées" value={formatNumber(audit.data?.total ?? 0)} icon={History} foot="Journal immuable" />
-        <StatCard label="Aujourd’hui" value={formatNumber(todayCount)} icon={History} tone="primary" foot="Actions du jour" />
+        <StatCard label={<StaticText source={"Aujourd’hui"} />} value={formatNumber(todayCount)} icon={History} tone="primary" foot="Actions du jour" />
         <StatCard label="Types d’action" value={formatNumber(actions.length)} icon={Search} foot="Verbes métier tracés" />
         <StatCard label="Affichées" value={formatNumber(items.length)} icon={History} foot="150 dernières" />
       </div>
@@ -141,7 +143,7 @@ export function AuditTab() {
                           <div className="stack gap-6 tiny" style={{ background: 'var(--surface-2)', padding: 12, borderRadius: 10 }}>
                             <div><strong>Avant :</strong> {summarize(entry.before)}</div>
                             <div><strong>Après :</strong> {summarize(entry.after)}</div>
-                            <div className="muted">École : {entry.schoolId ?? '—'} · agent : {entry.userAgent ?? '—'}</div>
+                            <div className="muted">{<StaticText source={"École : "} />}{entry.schoolId ?? '—'} · agent : {entry.userAgent ?? '—'}</div>
                           </div>
                         </td>
                       </tr>

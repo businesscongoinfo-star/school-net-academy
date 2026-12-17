@@ -10,6 +10,8 @@ import {
 import { ConfirmDialog, Modal } from '../../components/overlays';
 import { useToast } from '../../components/toast';
 import type { FeePlan, FinanceSettings } from './types';
+import { StaticText } from '../../components/static-text';
+
 
 type LineForm = { label: string; amount: string; dueOffsetDays: string };
 
@@ -145,7 +147,7 @@ export function PlansTab({ settings }: { settings: FinanceSettings | null }) {
               {(plans.data?.years ?? []).map((year) => <option key={year} value={year}>{year}</option>)}
             </Select>
             <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-              <option value="">Tous</option>
+              <option value="">{<StaticText source={"Tous"} />}</option>
               <option value="actif">Actifs</option>
               <option value="archive">Archivés</option>
             </Select>
@@ -167,7 +169,7 @@ export function PlansTab({ settings }: { settings: FinanceSettings | null }) {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Plan</th><th>Année</th><th>{__snaT("Niveau")}</th><th className="num">{__snaT("Total")}</th>
+                  <th>Plan</th><th>{<StaticText source={"Année"} />}</th><th>{__snaT("Niveau")}</th><th className="num">{__snaT("Total")}</th>
                   <th className="num">Échéances</th><th className="num">Factures</th><th>{__snaT("Statut")}</th><th />
                 </tr>
               </thead>
@@ -263,7 +265,7 @@ export function PlansTab({ settings }: { settings: FinanceSettings | null }) {
                     onChange={(event) => setLines(lines.map((item, i) => (i === index ? { ...item, label: event.target.value } : item)))} />
                 </div>
                 <div style={{ flex: 1 }}>
-                  <label className="label" htmlFor={`lineAmount${index}`}>Montant</label>
+                  <label className="label" htmlFor={`lineAmount${index}`}>{<StaticText source={"Montant"} />}</label>
                   <Input id={`lineAmount${index}`} type="number" min={0} step={500} value={line.amount} placeholder="90000"
                     onChange={(event) => setLines(lines.map((item, i) => (i === index ? { ...item, amount: event.target.value } : item)))} />
                 </div>
@@ -277,7 +279,7 @@ export function PlansTab({ settings }: { settings: FinanceSettings | null }) {
             ))}
             <div className="row gap-8" style={{ justifyContent: 'space-between' }}>
               <span className="muted-xs">{lines.length} ligne(s)</span>
-              <strong>Total : {formatMoney(total)}</strong>
+              <strong>{<StaticText source={"Total : "} />}{formatMoney(total)}</strong>
             </div>
           </div>
 
@@ -288,8 +290,8 @@ export function PlansTab({ settings }: { settings: FinanceSettings | null }) {
           <Field label={__snaT("Statut")} htmlFor="planStatus">
             <Select id="planStatus" value={form.status}
               onChange={(event) => setForm({ ...form, status: event.target.value as 'actif' | 'archive' })}>
-              <option value="actif">Actif</option>
-              <option value="archive">Archivé</option>
+              <option value="actif">{<StaticText source={"Actif"} />}</option>
+              <option value="archive">{<StaticText source={"Archivé"} />}</option>
             </Select>
           </Field>
           {error && (

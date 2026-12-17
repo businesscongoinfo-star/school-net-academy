@@ -19,6 +19,8 @@ import { InstallAppCard } from '../components/install-app';
 import { useToast } from '../components/toast';
 import { compressImage } from '../lib/image';
 import { mergeContent, useSiteContent } from '../lib/content';
+import { StaticText } from '../components/static-text';
+
 
 type Section = 'profil' | 'etablissement' | 'bulletin' | 'notifications' | 'donnees' | 'securite' | 'application' | 'apropos';
 const SETTINGS_SECTIONS: Section[] = ['profil', 'etablissement', 'bulletin', 'notifications', 'donnees', 'securite', 'application', 'apropos'];
@@ -128,8 +130,7 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
           : 'Profil, sécurité et informations sur la plateforme.'}
         actions={platformContext ? (
           <Link className="btn btn-secondary platform-settings-back" to="/plateforme">
-            <ArrowLeft size={15} /> Retour à la plateforme
-          </Link>
+            <ArrowLeft size={15} />{<StaticText source={" Retour à la plateforme"} />}</Link>
         ) : undefined}
       />
 
@@ -138,15 +139,14 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
           {platformContext && (
             <div className="platform-settings-context">
               <span className="platform-settings-context-icon"><ShieldCheck size={16} /></span>
-              <div><strong>Compte plateforme</strong><span>Préférences personnelles et sécurité</span></div>
+              <div><strong>{<StaticText source={"Compte plateforme"} />}</strong><span>{<StaticText source={"Préférences personnelles et sécurité"} />}</span></div>
             </div>
           )}
           <div className="stack" style={{ alignItems: 'center', textAlign: 'center', paddingBottom: 16 }}>
             <Avatar name={user.name} color={user.avatarColor} src={user.profilePhoto} size="lg" />
-            <label className="small strong" style={{ marginTop: 8 }}>Changer ma photo
-              <input type="file" accept="image/jpeg,image/png,image/webp" disabled={photoBusy} style={{ display: 'block', maxWidth: 220, marginTop: 6 }} onChange={(event) => { void updatePhoto(event.target.files?.[0]); event.target.value = ''; }} />
+            <label className="small strong" style={{ marginTop: 8 }}>{<StaticText source={"Changer ma photo"} />}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={photoBusy} style={{ display: 'block', maxWidth: 220, marginTop: 6 }} onChange={(event) => { void updatePhoto(event.target.files?.[0]); event.target.value = ''; }} />
             </label>
-            {user.profilePhoto && <Button size="sm" variant="ghost" disabled={photoBusy} onClick={() => void updatePhoto(undefined, true)}>Retirer ma photo</Button>}
+            {user.profilePhoto && <Button size="sm" variant="ghost" disabled={photoBusy} onClick={() => void updatePhoto(undefined, true)}>{<StaticText source={"Retirer ma photo"} />}</Button>}
             <div className="strong mt-8">{user.name}</div>
             <Badge tone="primary">
               {platformContext
@@ -157,37 +157,29 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
           </div>
           <div className="settings-nav">
             <button className={section === 'profil' ? 'active' : ''} onClick={() => setSection('profil')}>
-              <UserRound size={15} /> Mon profil
-            </button>
+              <UserRound size={15} />{<StaticText source={" Mon profil"} />}</button>
             {isSchoolAdmin && (
               <button className={section === 'etablissement' ? 'active' : ''} onClick={() => setSection('etablissement')}>
-                <School size={15} /> Établissement
-              </button>
+                <School size={15} />{<StaticText source={" Établissement"} />}</button>
             )}
             {isSchoolAdmin && (
               <button className={section === 'bulletin' ? 'active' : ''} onClick={() => setSection('bulletin')}>
-                <Award size={15} /> Bulletin
-              </button>
+                <Award size={15} />{<StaticText source={" Bulletin"} />}</button>
             )}
             {isSchoolAdmin && (
               <button className={section === 'notifications' ? 'active' : ''} onClick={() => setSection('notifications')}>
-                <Bell size={15} /> Notifications
-              </button>
+                <Bell size={15} />{<StaticText source={" Notifications"} />}</button>
             )}
             {isSchoolAdmin && (
               <button className={section === 'donnees' ? 'active' : ''} onClick={() => setSection('donnees')}>
-                <Database size={15} /> Données &amp; sauvegardes
-              </button>
+                <Database size={15} />{<StaticText source={" Données & sauvegardes"} />}</button>
             )}
             <button className={section === 'securite' ? 'active' : ''} onClick={() => setSection('securite')}>
-              <ShieldCheck size={15} /> Sécurité
-            </button>
+              <ShieldCheck size={15} />{<StaticText source={" Sécurité"} />}</button>
             <button className={section === 'application' ? 'active' : ''} onClick={() => setSection('application')}>
-              <Download size={15} /> Application
-            </button>
+              <Download size={15} />{<StaticText source={" Application"} />}</button>
             <button className={section === 'apropos' ? 'active' : ''} onClick={() => setSection('apropos')}>
-              <Info size={15} /> À propos
-            </button>
+              <Info size={15} />{<StaticText source={" À propos"} />}</button>
           </div>
         </Card>
 
@@ -197,8 +189,8 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
           <Card>
             <div className="card-head">
               <div>
-                <h3>Informations personnelles</h3>
-                <p className="card-sub">Ces informations apparaissent dans la plateforme.</p>
+                <h3>{<StaticText source={"Informations personnelles"} />}</h3>
+                <p className="card-sub">{<StaticText source={"Ces informations apparaissent dans la plateforme."} />}</p>
               </div>
             </div>
             <div className="card-body">
@@ -206,8 +198,8 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
                 <Field label={__snaT("Nom complet")} htmlFor="pName">
                   <Input id="pName" value={profile.name} onChange={(event) => setProfile({ ...profile, name: event.target.value })} />
                 </Field>
-                <Field label="Fonction" htmlFor="pTitle">
-                  <Input id="pTitle" value={profile.title} onChange={(event) => setProfile({ ...profile, title: event.target.value })} placeholder="Directrice générale" />
+                <Field label={<StaticText source={"Fonction"} />} htmlFor="pTitle">
+                  <Input id="pTitle" value={profile.title} onChange={(event) => setProfile({ ...profile, title: event.target.value })} placeholder="Directrice générale" data-sna-i18n-placeholder={"Directrice générale"} />
                 </Field>
                 <Field label={__snaT("Adresse e-mail")} htmlFor="pEmail">
                   <Input id="pEmail" type="email" value={profile.email} onChange={(event) => setProfile({ ...profile, email: event.target.value })} />
@@ -218,17 +210,13 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
               </div>
               {profileError && <div className="error-text mt-16">{profileError}</div>}
               <div className="row gap-8 mt-16">
-                <Button variant="primary" icon={Save} loading={profileMutation.isPending} onClick={() => profileMutation.mutate(profile)}>
-                  Enregistrer
-                </Button>
+                <Button variant="primary" icon={Save} loading={profileMutation.isPending} onClick={() => profileMutation.mutate(profile)}>{<StaticText source={"Enregistrer"} />}</Button>
                 <Button
                   variant="ghost"
                   onClick={() => setProfile({
                     name: user.name, email: user.email, phone: user.phone ?? '', title: user.title ?? '',
                   })}
-                >
-                  Réinitialiser
-                </Button>
+                >{<StaticText source={"Réinitialiser"} />}</Button>
               </div>
             </div>
             <div className="card-head" style={{ borderTop: '1px solid var(--line)', borderBottom: 'none' }}>
@@ -263,18 +251,18 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
             <div className="card-head">
               <div>
                 <h3>{__snaT("Mot de passe")}</h3>
-                <p className="card-sub">Choisissez un mot de passe d'au moins 8 caractères.</p>
+                <p className="card-sub">{<StaticText source={"Choisissez un mot de passe d'au moins 8 caractères."} />}</p>
               </div>
             </div>
             <div className="card-body">
               <div className="form-grid">
-                <Field label="Mot de passe actuel" htmlFor="curPass" className="span-2">
+                <Field label={<StaticText source={"Mot de passe actuel"} />} htmlFor="curPass" className="span-2">
                   <Input id="curPass" type="password" autoComplete="current-password" value={passwords.currentPassword} onChange={(event) => setPasswords({ ...passwords, currentPassword: event.target.value })} />
                 </Field>
                 <Field label={__snaT("Nouveau mot de passe")} htmlFor="newPass">
                   <Input id="newPass" type="password" autoComplete="new-password" value={passwords.newPassword} onChange={(event) => setPasswords({ ...passwords, newPassword: event.target.value })} />
                 </Field>
-                <Field label="Confirmation" htmlFor="confPass">
+                <Field label={<StaticText source={"Confirmation"} />} htmlFor="confPass">
                   <Input id="confPass" type="password" autoComplete="new-password" value={passwords.confirm} onChange={(event) => setPasswords({ ...passwords, confirm: event.target.value })} />
                 </Field>
               </div>
@@ -289,22 +277,20 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
                     if (passwords.newPassword !== passwords.confirm) { setPasswordError('Les deux mots de passe ne correspondent pas.'); return; }
                     passwordMutation.mutate();
                   }}
-                >
-                  Mettre à jour le mot de passe
-                </Button>
+                >{<StaticText source={"Mettre à jour le mot de passe"} />}</Button>
               </div>
             </div>
             <div className="card-head" style={{ borderTop: '1px solid var(--line)', borderBottom: 'none' }}>
-              <h3>Session</h3>
+              <h3>{<StaticText source={"Session"} />}</h3>
             </div>
             <div className="card-body">
               <div className="row gap-12">
                 <span className="stat-icon" style={{ flex: 'none' }}><Mail size={17} /></span>
                 <div className="grow">
-                  <div className="small strong">Connecté en tant que {user.email}</div>
-                  <div className="tiny muted">Session sécurisée · expiration automatique après 30 jours</div>
+                  <div className="small strong">{<StaticText source={"Connecté en tant que "} />}{user.email}</div>
+                  <div className="tiny muted">{<StaticText source={"Session sécurisée · expiration automatique après 30 jours"} />}</div>
                 </div>
-                <Badge tone="success" dot>Active</Badge>
+                <Badge tone="success" dot>{<StaticText source={"Active"} />}</Badge>
               </div>
             </div>
           </Card>
@@ -321,17 +307,12 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
           <div className="stack gap-16">
             <InstallAppCard />
             <Card className="card-pad">
-              <h3 style={{ fontSize: 15 }}>Ce que l’installation apporte</h3>
-              <p className="small muted" style={{ marginTop: 6, lineHeight: 1.7 }}>
-                School Net Academy devient une application à part entière : icône sur l’écran d’accueil ou le
-                bureau, ouverture en plein écran, démarrage plus rapide et consultation des dernières pages
-                même avec un réseau instable. Les données restent identiques à celles du site : rien à
-                réinstaller quand l’équipe met à jour la plateforme.
-              </p>
+              <h3 style={{ fontSize: 15 }}>{<StaticText source={"Ce que l’installation apporte"} />}</h3>
+              <p className="small muted" style={{ marginTop: 6, lineHeight: 1.7 }}>{<StaticText source={"School Net Academy devient une application à part entière : icône sur l’écran d’accueil ou le bureau, ouverture en plein écran, démarrage plus rapide et consultation des dernières pages même avec un réseau instable. Les données restent identiques à celles du site : rien à réinstaller quand l’équipe met à jour la plateforme."} />}</p>
               <div className="grid grid-3 mt-16">
-                <div className="tag-block"><strong>{__snaT("Téléphone")}</strong><span className="tiny muted">Android et iPhone</span></div>
-                <div className="tag-block"><strong>Tablette</strong><span className="tiny muted">iPad, Android</span></div>
-                <div className="tag-block"><strong>Ordinateur</strong><span className="tiny muted">Windows, macOS, Linux</span></div>
+                <div className="tag-block"><strong>{__snaT("Téléphone")}</strong><span className="tiny muted">{<StaticText source={"Android et iPhone"} />}</span></div>
+                <div className="tag-block"><strong>{<StaticText source={"Tablette"} />}</strong><span className="tiny muted">{<StaticText source={"iPad, Android"} />}</span></div>
+                <div className="tag-block"><strong>{<StaticText source={"Ordinateur"} />}</strong><span className="tiny muted">{<StaticText source={"Windows, macOS, Linux"} />}</span></div>
               </div>
             </Card>
           </div>
@@ -343,15 +324,11 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
               <div className="row gap-12">
                 <span className="stat-icon" style={{ width: 46, height: 46, borderRadius: 13 }}><GraduationCap size={22} /></span>
                 <div>
-                  <h3 style={{ fontSize: 16 }}>School Net Academy</h3>
-                  <p className="small muted">Plateforme de gestion scolaire · Brazzaville, République du Congo</p>
+                  <h3 style={{ fontSize: 16 }}>{<StaticText source={"School Net Academy"} />}</h3>
+                  <p className="small muted">{<StaticText source={"Plateforme de gestion scolaire · Brazzaville, République du Congo"} />}</p>
                 </div>
               </div>
-              <p className="small muted mt-16" style={{ lineHeight: 1.7 }}>
-                School Net Academy centralise les inscriptions, la scolarité, les paiements, les résultats,
-                les cours en ligne et la communication entre l'école, les parents, les enseignants et les élèves.
-                Chaque profil dispose d'un accès adapté à ses responsabilités.
-              </p>
+              <p className="small muted mt-16" style={{ lineHeight: 1.7 }}>{<StaticText source={"School Net Academy centralise les inscriptions, la scolarité, les paiements, les résultats, les cours en ligne et la communication entre l'école, les parents, les enseignants et les élèves. Chaque profil dispose d'un accès adapté à ses responsabilités."} />}</p>
             </Card>
 
             <InstallAppCard />
@@ -362,10 +339,10 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
                 <h3 style={{ fontSize: 14.5 }}>{__snaT("Support")}</h3>
               </div>
               <div className="small muted" style={{ lineHeight: 1.8 }}>
-                {siteContent.secretariat.phone && <div>Secrétariat : <a href={`tel:${siteContent.secretariat.phone.replace(/[^+\d]/g, '')}`}>{siteContent.secretariat.phone}</a></div>}
-                {siteContent.secretariat.email && <div>E-mail : <a href={`mailto:${siteContent.secretariat.email}`}>{siteContent.secretariat.email}</a></div>}
-                {siteContent.secretariat.hours && <div>Horaires : {siteContent.secretariat.hours}</div>}
-                {site.isError && <div role="status">Coordonnées par défaut affichées. Réessayez plus tard pour vérifier leur mise à jour.</div>}
+                {siteContent.secretariat.phone && <div>{<StaticText source={"Secrétariat : "} />}<a href={`tel:${siteContent.secretariat.phone.replace(/[^+\d]/g, '')}`}>{siteContent.secretariat.phone}</a></div>}
+                {siteContent.secretariat.email && <div>{<StaticText source={"E-mail : "} />}<a href={`mailto:${siteContent.secretariat.email}`}>{siteContent.secretariat.email}</a></div>}
+                {siteContent.secretariat.hours && <div>{<StaticText source={"Horaires : "} />}{siteContent.secretariat.hours}</div>}
+                {site.isError && <div role="status">{<StaticText source={"Coordonnées par défaut affichées. Réessayez plus tard pour vérifier leur mise à jour."} />}</div>}
               </div>
             </Card>
           </div>
@@ -450,43 +427,40 @@ function ReportModelCard() {
     <Card>
       <div className="card-head">
         <div>
-          <h3>Modèle du bulletin</h3>
-          <p className="small muted">
-            En-tête officiel, échelle de notation et découpage de l’année : le bulletin imprimé suit les usages
-            du pays de l’établissement.
-          </p>
+          <h3>{<StaticText source={"Modèle du bulletin"} />}</h3>
+          <p className="small muted">{<StaticText source={"En-tête officiel, échelle de notation et découpage de l’année : le bulletin imprimé suit les usages du pays de l’établissement."} />}</p>
         </div>
         <Badge tone="primary">{data?.profile.country ?? '—'} · /{data?.profile.scale}</Badge>
       </div>
       <div className="card-body stack gap-14">
         <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1.2fr 1fr 1fr', gap: 14 }}>
-          <Field label="Pays du modèle">
+          <Field label={<StaticText source={"Pays du modèle"} />}>
             <Select value={form.countryCode} onChange={(event) => applyCountry(event.target.value)}>
               {(data?.countries ?? []).map((entry) => (
                 <option key={entry.code} value={entry.code}>{entry.country}</option>
               ))}
             </Select>
           </Field>
-          <Field label="Notation">
+          <Field label={<StaticText source={"Notation"} />}>
             <Select value={form.scale} onChange={(event) => setForm({ ...form, scale: event.target.value })}>
-              <option value="20">Sur 20</option>
-              <option value="10">Sur 10</option>
-              <option value="100">Sur 100</option>
+              <option value="20">{<StaticText source={"Sur 20"} />}</option>
+              <option value="10">{<StaticText source={"Sur 10"} />}</option>
+              <option value="100">{<StaticText source={"Sur 100"} />}</option>
             </Select>
           </Field>
-          <Field label="Libellé de la période">
-            <Input value={form.periodLabel} onChange={(event) => setForm({ ...form, periodLabel: event.target.value })} placeholder="Trimestre, Semestre, Période…" maxLength={24} />
+          <Field label={<StaticText source={"Libellé de la période"} />}>
+            <Input value={form.periodLabel} onChange={(event) => setForm({ ...form, periodLabel: event.target.value })} placeholder="Trimestre, Semestre, Période…" data-sna-i18n-placeholder={"Trimestre, Semestre, Période…"} maxLength={24} />
           </Field>
         </div>
 
-        <Field label="En-tête officiel (ministère)" hint="Imprimé en haut du bulletin, juste au-dessus du nom de l’établissement.">
+        <Field label={<StaticText source={"En-tête officiel (ministère)"} />} hint="Imprimé en haut du bulletin, juste au-dessus du nom de l’établissement.">
           <Input value={form.ministry} onChange={(event) => setForm({ ...form, ministry: event.target.value })} maxLength={220} />
         </Field>
         <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 140px', gap: 14 }}>
-          <Field label="Direction / division de rattachement" hint="Facultatif : direction départementale, division provinciale…">
+          <Field label={<StaticText source={"Direction / division de rattachement"} />} hint="Facultatif : direction départementale, division provinciale…">
             <Input value={form.division} onChange={(event) => setForm({ ...form, division: event.target.value })} maxLength={160} />
           </Field>
-          <Field label="Périodes par an">
+          <Field label={<StaticText source={"Périodes par an"} />}>
             <Select value={form.periods} onChange={(event) => setForm({ ...form, periods: event.target.value })}>
               {['2', '3', '4', '5', '6'].map((value) => <option key={value} value={value}>{value}</option>)}
             </Select>
@@ -494,11 +468,8 @@ function ReportModelCard() {
         </div>
 
         <div className="row gap-10 wrap">
-          <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate()}>
-            Enregistrer le modèle
-          </Button>
-          <span className="small muted">
-            Seuil de réussite : <strong>{data?.profile.passing}</strong> / {data?.profile.scale} · source actuelle :{' '}
+          <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate()}>{<StaticText source={"Enregistrer le modèle"} />}</Button>
+          <span className="small muted">{<StaticText source={"Seuil de réussite : "} />}<strong>{data?.profile.passing}</strong> / {data?.profile.scale}{<StaticText source={" · source actuelle :"} />}{' '}
             {data?.profile.from === 'établissement' ? 'réglage de l’établissement' : 'modèle du pays'}
           </span>
         </div>
@@ -556,15 +527,11 @@ function SchoolProfileCard() {
     <Card>
       <div className="card-head">
         <div>
-          <h3>Fiche publique de l’établissement</h3>
-          <p className="card-sub">
-            Ces informations apparaissent dans l’annuaire « Écoles &amp; universités » où les familles
-            déposent leurs demandes d’inscription.
-          </p>
+          <h3>{<StaticText source={"Fiche publique de l’établissement"} />}</h3>
+          <p className="card-sub">{<StaticText source={"Ces informations apparaissent dans l’annuaire « Écoles & universités » où les familles déposent leurs demandes d’inscription."} />}</p>
         </div>
         <Link to={`/ecoles/${form.id}`} target="_blank" className="btn btn-secondary">
-          <ExternalLink size={14} /> Voir ma fiche
-        </Link>
+          <ExternalLink size={14} />{<StaticText source={" Voir ma fiche"} />}</Link>
       </div>
 
       <div className="card-body stack gap-16">
@@ -576,23 +543,23 @@ function SchoolProfileCard() {
             <Input
               value={form.city ?? ''}
               onChange={(event) => setForm({ ...form, city: event.target.value })}
-              placeholder="Ex. Brazzaville"
+              placeholder="Ex. Brazzaville" data-sna-i18n-placeholder={"Ex. Brazzaville"}
             />
           </Field>
-          <Field label="Téléphone public">
+          <Field label={<StaticText source={"Téléphone public"} />}>
             <Input value={form.phone ?? ''} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
-          <Field label="E-mail public">
+          <Field label={<StaticText source={"E-mail public"} />}>
             <Input type="email" value={form.email ?? ''} onChange={(event) => setForm({ ...form, email: event.target.value })} />
           </Field>
         </div>
 
-        <Field label="Présentation" hint="Quelques lignes sur l’établissement, ses niveaux et ses atouts.">
+        <Field label={<StaticText source={"Présentation"} />} hint="Quelques lignes sur l’établissement, ses niveaux et ses atouts.">
           <Textarea
             rows={3}
             value={form.presentation ?? ''}
             onChange={(event) => setForm({ ...form, presentation: event.target.value })}
-            placeholder="Ex. École primaire et collège, 480 élèves, classes à effectif réduit, cantine et transport scolaire."
+            placeholder="Ex. École primaire et collège, 480 élèves, classes à effectif réduit, cantine et transport scolaire." data-sna-i18n-placeholder={"Ex. École primaire et collège, 480 élèves, classes à effectif réduit, cantine et transport scolaire."}
           />
         </Field>
 
@@ -604,9 +571,7 @@ function SchoolProfileCard() {
               onChange={(event) => setForm({ ...form, publicListing: event.target.checked })}
             />
             <span>
-              <strong>Apparaître dans l’annuaire public.</strong>{' '}
-              Les familles peuvent trouver l’établissement et voir sa fiche.
-            </span>
+              <strong>{<StaticText source={"Apparaître dans l’annuaire public."} />}</strong>{' '}{<StaticText source={"Les familles peuvent trouver l’établissement et voir sa fiche."} />}</span>
           </label>
           <label className="checkbox">
             <input
@@ -615,21 +580,15 @@ function SchoolProfileCard() {
               onChange={(event) => setForm({ ...form, admissionsOpen: event.target.checked })}
             />
             <span>
-              <strong>Recevoir les demandes d’inscription en ligne.</strong>{' '}
-              Chaque demande arrive dans Inscriptions, où vous l’acceptez ou la refusez.
-            </span>
+              <strong>{<StaticText source={"Recevoir les demandes d’inscription en ligne."} />}</strong>{' '}{<StaticText source={"Chaque demande arrive dans Inscriptions, où vous l’acceptez ou la refusez."} />}</span>
           </label>
         </div>
 
         <div className="divider" />
 
         <div>
-          <h3 style={{ fontSize: 14.5, marginBottom: 4 }}>Frais de test d’admission</h3>
-          <p className="small muted" style={{ marginBottom: 12 }}>
-            Si votre établissement organise un test ou un entretien payant, indiquez le montant : la
-            famille le voit sur la fiche et peut le régler par Mobile Money ou sur place. Laissez 0 si
-            aucun frais n’est demandé.
-          </p>
+          <h3 style={{ fontSize: 14.5, marginBottom: 4 }}>{<StaticText source={"Frais de test d’admission"} />}</h3>
+          <p className="small muted" style={{ marginBottom: 12 }}>{<StaticText source={"Si votre établissement organise un test ou un entretien payant, indiquez le montant : la famille le voit sur la fiche et peut le régler par Mobile Money ou sur place. Laissez 0 si aucun frais n’est demandé."} />}</p>
           <div className="form-grid">
             <Field label={__snaT("Montant (FCFA)")} hint="0 = aucun frais de test.">
               <Input
@@ -640,11 +599,11 @@ function SchoolProfileCard() {
                 onChange={(event) => setForm({ ...form, testFee: Number(event.target.value || 0) })}
               />
             </Field>
-            <Field label="Précision affichée aux familles">
+            <Field label={<StaticText source={"Précision affichée aux familles"} />}>
               <Input
                 value={form.testFeeNote ?? ''}
                 onChange={(event) => setForm({ ...form, testFeeNote: event.target.value })}
-                placeholder="Ex. Test de niveau le samedi matin, à régler avant l’entretien."
+                placeholder="Ex. Test de niveau le samedi matin, à régler avant l’entretien." data-sna-i18n-placeholder={"Ex. Test de niveau le samedi matin, à régler avant l’entretien."}
               />
             </Field>
           </div>
@@ -653,18 +612,13 @@ function SchoolProfileCard() {
         <div className="callout">
           <MapPin size={16} />
           <div>
-            <strong>Ce que voient les familles</strong>
-            <p className="small">
-              Le nom, la ville, le pays, le type d’établissement, la présentation, les effectifs agrégés
-              et vos coordonnées publiques. Jamais les données des élèves, des notes ou des paiements.
-            </p>
+            <strong>{<StaticText source={"Ce que voient les familles"} />}</strong>
+            <p className="small">{<StaticText source={"Le nom, la ville, le pays, le type d’établissement, la présentation, les effectifs agrégés et vos coordonnées publiques. Jamais les données des élèves, des notes ou des paiements."} />}</p>
           </div>
         </div>
 
         <div className="row gap-8">
-          <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate(form)}>
-            Enregistrer la fiche
-          </Button>
+          <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate(form)}>{<StaticText source={"Enregistrer la fiche"} />}</Button>
         </div>
       </div>
     </Card>
@@ -794,37 +748,30 @@ function DataPanel() {
     <Card>
       <div className="card-head">
         <div>
-          <h3>Données &amp; sauvegardes</h3>
-          <p className="card-sub">Vos données sont enregistrées automatiquement à chaque modification.</p>
+          <h3>{<StaticText source={"Données & sauvegardes"} />}</h3>
+          <p className="card-sub">{<StaticText source={"Vos données sont enregistrées automatiquement à chaque modification."} />}</p>
         </div>
-        <Button variant="ghost" icon={status.isFetching ? Loader2 : Database} onClick={() => status.refetch()}>
-          Actualiser
-        </Button>
+        <Button variant="ghost" icon={status.isFetching ? Loader2 : Database} onClick={() => status.refetch()}>{<StaticText source={"Actualiser"} />}</Button>
       </div>
       <div className="card-body stack">
         <div className="callout">
           <HardDriveDownload size={16} />
           <div>
-            <strong>Enregistrement automatique, sans effacement</strong>
-            <p className="small">
-              Chaque saisie (élève, classe, note, présence, paiement) est sauvegardée immédiatement.
-              La plateforme conserve {status.data?.backups.copies ?? 10} copies de secours
-              ({status.data?.backups.retention ?? 'les dernières versions publiées'}). Aucune donnée
-              scolaire n'est supprimée automatiquement : seule une action de votre part peut retirer
-              une fiche.
-            </p>
+            <strong>{<StaticText source={"Enregistrement automatique, sans effacement"} />}</strong>
+            <p className="small">{<StaticText source={"Chaque saisie (élève, classe, note, présence, paiement) est sauvegardée immédiatement. La plateforme conserve "} />}{status.data?.backups.copies ?? 10} copies de secours
+              ({status.data?.backups.retention ?? 'les dernières versions publiées'}{<StaticText source={"). Aucune donnée scolaire n'est supprimée automatiquement : seule une action de votre part peut retirer une fiche."} />}</p>
           </div>
         </div>
 
         <div className="form-grid">
-          <Field label="Dernière sauvegarde">
+          <Field label={<StaticText source={"Dernière sauvegarde"} />}>
             <div className="strong">{saved ?? '—'} </div>
             <div className="tiny muted">
               {status.data?.mode === 'supabase' ? 'Stockage Supabase' : 'Stockage local'}
               {status.data?.pending ? ' · enregistrement en cours…' : ' · à jour'}
             </div>
           </Field>
-          <Field label="Effectifs enregistrés">
+          <Field label={<StaticText source={"Effectifs enregistrés"} />}>
             <div className="row gap-10" style={{ flexWrap: 'wrap' }}>
               {[['Élèves', 'students'], ['Classes', 'classes'], ['Enseignants', 'teachers'],
                 ['Paiements', 'payments'], ['Notes', 'grades'], ['Présences', 'attendance']].map(([label, key]) => (
@@ -838,29 +785,22 @@ function DataPanel() {
           <div className="callout" style={{ borderColor: 'var(--warning, #f59e0b)' }}>
             <Info size={16} />
             <div>
-              <strong>Dernier incident d'enregistrement</strong>
+              <strong>{<StaticText source={"Dernier incident d'enregistrement"} />}</strong>
               <p className="small">{status.data.lastError}</p>
             </div>
           </div>
         )}
 
         <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
-          <Button variant="primary" icon={Download} loading={busy === 'backup'} onClick={() => download('backup')}>
-            Télécharger la sauvegarde complète
-          </Button>
-          <Button variant="ghost" icon={Download} loading={busy === 'students'} onClick={() => download('students')}>
-            Exporter les élèves (CSV)
-          </Button>
+          <Button variant="primary" icon={Download} loading={busy === 'backup'} onClick={() => download('backup')}>{<StaticText source={"Télécharger la sauvegarde complète"} />}</Button>
+          <Button variant="ghost" icon={Download} loading={busy === 'students'} onClick={() => download('students')}>{<StaticText source={"Exporter les élèves (CSV)"} />}</Button>
         </div>
-        <p className="tiny muted">
-          La sauvegarde contient uniquement les données de votre établissement : fiches, notes, paiements,
-          présences, emploi du temps et bibliothèque.
-        </p>
+        <p className="tiny muted">{<StaticText source={"La sauvegarde contient uniquement les données de votre établissement : fiches, notes, paiements, présences, emploi du temps et bibliothèque."} />}</p>
 
         <div className="callout" style={{ borderColor: 'var(--primary, #0f766e)' }}>
           <Database size={16} />
           <div className="grow">
-            <strong>Mes données sont-elles vraiment enregistrées ?</strong>
+            <strong>{<StaticText source={"Mes données sont-elles vraiment enregistrées ?"} />}</strong>
             <p className="small">
               Contrôlez-le vous-même : l'application compare ce que vous voyez avec l'instantané
               publié sur le serveur. Un enregistrement n'est confirmé qu'une fois publié.
@@ -869,22 +809,19 @@ function DataPanel() {
               <Button variant="ghost" icon={ShieldCheck} loading={busy === 'proof'} onClick={() => runProof('check')}>
                 Vérifier l'enregistrement
               </Button>
-              <Button variant="ghost" icon={RefreshCw} loading={busy === 'reload'} onClick={() => runProof('reload')}>
-                Recharger depuis le serveur et comparer
-              </Button>
+              <Button variant="ghost" icon={RefreshCw} loading={busy === 'reload'} onClick={() => runProof('reload')}>{<StaticText source={"Recharger depuis le serveur et comparer"} />}</Button>
             </div>
             {proofError && <p className="small" style={{ color: 'var(--danger)', marginTop: 8 }}>{proofError}</p>}
             {proof && (
               <div className="stack" style={{ marginTop: 12 }}>
                 <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
                   <span className="pill-soft tiny">{proof.published ? 'Publié sur le serveur' : 'En attente de publication'}</span>
-                  <span className="pill-soft tiny">Stockage : {proof.mode}</span>
+                  <span className="pill-soft tiny">{<StaticText source={"Stockage : "} />}{proof.mode}</span>
                   {proof.savedAt && (
-                    <span className="pill-soft tiny">
-                      Dernière publication : {new Date(proof.savedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' })}
+                    <span className="pill-soft tiny">{<StaticText source={"Dernière publication : "} />}{new Date(proof.savedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' })}
                     </span>
                   )}
-                  <span className="pill-soft tiny">Total de lignes : {proof.total}</span>
+                  <span className="pill-soft tiny">{<StaticText source={"Total de lignes : "} />}{proof.total}</span>
                 </div>
                 <div className="tiny muted">
                   {Object.entries(proof.counts)
@@ -903,10 +840,8 @@ function DataPanel() {
                     <strong>{reloadCheck.identical ? 'Vérifié : tout est bien enregistré' : 'Écart corrigé'}</strong>
                     <p className="small">{reloadCheck.message}</p>
                     {reloadCheck.savedAt && (
-                      <p className="tiny muted">
-                        Instantané serveur du {new Date(reloadCheck.savedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' })}
-                        {' · '}{reloadCheck.total} lignes
-                      </p>
+                      <p className="tiny muted">{<StaticText source={"Instantané serveur du "} />}{new Date(reloadCheck.savedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' })}
+                        {' · '}{reloadCheck.total}{<StaticText source={" lignes"} />}</p>
                     )}
                   </div>
                 </div>
@@ -930,23 +865,20 @@ function DataPanel() {
               personnelle d'élève n'y figure.
             </p>
             <div className="row gap-8" style={{ marginTop: 8, flexWrap: 'wrap' }}>
-              <Button variant="ghost" icon={Database} loading={busy === 'diagnostic'} onClick={runDiagnostic}>
-                Lancer le diagnostic
-              </Button>
+              <Button variant="ghost" icon={Database} loading={busy === 'diagnostic'} onClick={runDiagnostic}>{<StaticText source={"Lancer le diagnostic"} />}</Button>
             </div>
             {diagnosticError && <p className="small" style={{ color: 'var(--danger)', marginTop: 8 }}>{diagnosticError}</p>}
             {diagnostic && (
               <div className="stack" style={{ marginTop: 12 }}>
                 <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
-                  <span className="pill-soft tiny">Build : {diagnostic.build ?? '—'}</span>
-                  <span className="pill-soft tiny">Rôle : {diagnostic.user.role}{diagnostic.user.staffRole ? ` (${diagnostic.user.staffRole})` : ''}</span>
-                  <span className="pill-soft tiny">École : {diagnostic.tenant?.name ?? 'aucune'}</span>
-                  <span className="pill-soft tiny">Plan : {diagnostic.tenant?.plan ?? '—'}</span>
-                  <span className="pill-soft tiny">staff_role : {diagnostic.schema.hasStaffRole ? 'installé' : 'MANQUANT'}</span>
-                  <span className="pill-soft tiny">Cantine : {diagnostic.schema.canteenTables.length}/3 tables</span>
+                  <span className="pill-soft tiny">{<StaticText source={"Build : "} />}{diagnostic.build ?? '—'}</span>
+                  <span className="pill-soft tiny">{<StaticText source={"Rôle : "} />}{diagnostic.user.role}{diagnostic.user.staffRole ? ` (${diagnostic.user.staffRole})` : ''}</span>
+                  <span className="pill-soft tiny">{<StaticText source={"École : "} />}{diagnostic.tenant?.name ?? 'aucune'}</span>
+                  <span className="pill-soft tiny">{<StaticText source={"Plan : "} />}{diagnostic.tenant?.plan ?? '—'}</span>
+                  <span className="pill-soft tiny">{<StaticText source={"staff_role : "} />}{diagnostic.schema.hasStaffRole ? 'installé' : 'MANQUANT'}</span>
+                  <span className="pill-soft tiny">{<StaticText source={"Cantine : "} />}{diagnostic.schema.canteenTables.length}{<StaticText source={"/3 tables"} />}</span>
                   {diagnostic.mail && (
-                    <span className="pill-soft tiny">
-                      E-mail : {diagnostic.mail.canDeliver ? 'opérationnel' : 'non délivré'}
+                    <span className="pill-soft tiny">{<StaticText source={"E-mail : "} />}{diagnostic.mail.canDeliver ? 'opérationnel' : 'non délivré'}
                     </span>
                   )}
                 </div>
@@ -954,20 +886,16 @@ function DataPanel() {
                   {Object.entries(diagnostic.counts).map(([key, value]) => `${key} : ${value}`).join(' · ')}
                 </div>
                 {diagnostic.mail && !diagnostic.mail.canDeliver && (
-                  <p className="tiny" style={{ color: 'var(--warning, #b45309)' }}>
-                    E-mail non délivré ({diagnostic.mail.provider ?? 'aucun fournisseur'}) — {diagnostic.mail.advice}
+                  <p className="tiny" style={{ color: 'var(--warning, #b45309)' }}>{<StaticText source={"E-mail non délivré ("} />}{diagnostic.mail.provider ?? 'aucun fournisseur'}) — {diagnostic.mail.advice}
                     {' '}En attendant : les identifiants s'affichent une fois dans Équipe, à transmettre par WhatsApp.
                   </p>
                 )}
                 {diagnostic.modules && (
-                  <div className="tiny muted">
-                    Modules actifs : {diagnostic.modules.filter((module) => module.enabled).map((module) => module.label).join(' · ') || 'aucun'}
+                  <div className="tiny muted">{<StaticText source={"Modules actifs : "} />}{diagnostic.modules.filter((module) => module.enabled).map((module) => module.label).join(' · ') || 'aucun'}
                   </div>
                 )}
                 {diagnostic.schema.missingTables.length > 0 && (
-                  <p className="small" style={{ color: 'var(--danger)' }}>
-                    Tables manquantes : {diagnostic.schema.missingTables.join(', ')} — un redéploiement les recrée au démarrage.
-                  </p>
+                  <p className="small" style={{ color: 'var(--danger)' }}>{<StaticText source={"Tables manquantes : "} />}{diagnostic.schema.missingTables.join(', ')}{<StaticText source={" — un redéploiement les recrée au démarrage."} />}</p>
                 )}
               </div>
             )}

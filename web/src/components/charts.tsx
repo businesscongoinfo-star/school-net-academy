@@ -4,6 +4,8 @@ import {
 } from 'recharts';
 import { useLanguage, translate } from '../lib/language';
 import { formatMoney, TONES } from '../lib/format';
+import { StaticText } from './static-text';
+
 
 type TooltipRow = { value?: number | string };
 type TooltipProps = {
@@ -126,7 +128,7 @@ export function MethodDonut({ data }: { data: { method: string; total: number; c
           <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 15 }}>
             {formatMoney(total, true).replace(' FCFA', '')}
           </div>
-          <div className="tiny muted">FCFA</div>
+          <div className="tiny muted">{<StaticText source={"FCFA"} />}</div>
         </div>
       </div>
       <div className="legend grow">

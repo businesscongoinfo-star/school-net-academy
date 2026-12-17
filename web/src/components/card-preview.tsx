@@ -4,6 +4,8 @@ import type { SchoolCard } from '../lib/types';
 import { StudentIdCard } from './student-card';
 import { usePermissions } from '../lib/permissions';
 import { ScopeNotice } from './restricted';
+import { StaticText } from './static-text';
+
 
 /**
  * Aperçu complet de la carte : recto, verso et rappel du cloisonnement des
@@ -26,15 +28,11 @@ export function CardPreview({ card, hint }: { card: SchoolCard; hint?: string })
       </div>
 
       <div className="card-preview-bar">
-        <div className="seg-inline" role="group" aria-label="Face de la carte">
-          <button type="button" className={side === 'front' ? 'active' : ''} onClick={() => setSide('front')} aria-pressed={side === 'front'}>
-            Recto
-          </button>
-          <button type="button" className={side === 'back' ? 'active' : ''} onClick={() => setSide('back')} aria-pressed={side === 'back'}>
-            Verso
-          </button>
+        <div className="seg-inline" role="group" aria-label="Face de la carte" data-sna-i18n-aria-label={"Face de la carte"}>
+          <button type="button" className={side === 'front' ? 'active' : ''} onClick={() => setSide('front')} aria-pressed={side === 'front'}>{<StaticText source={"Recto"} />}</button>
+          <button type="button" className={side === 'back' ? 'active' : ''} onClick={() => setSide('back')} aria-pressed={side === 'back'}>{<StaticText source={"Verso"} />}</button>
         </div>
-        <span className="tiny muted">Format 85,6 × 54 mm · impression recto/verso</span>
+        <span className="tiny muted">{<StaticText source={"Format 85,6 × 54 mm · impression recto/verso"} />}</span>
       </div>
 
       <p className="tiny muted card-preview-hint">
@@ -45,12 +43,10 @@ export function CardPreview({ card, hint }: { card: SchoolCard; hint?: string })
       </p>
 
       {isTeacher && (
-        <ScopeNotice>
-          Vue enseignant : l’état civil, les coordonnées de la famille et les informations financières de cette carte sont masqués.
-        </ScopeNotice>
+        <ScopeNotice>{<StaticText source={"Vue enseignant : l’état civil, les coordonnées de la famille et les informations financières de cette carte sont masqués."} />}</ScopeNotice>
       )}
       {!can('badge') && !isTeacher && (
-        <ScopeNotice>Le code de la carte est réservé aux profils habilités au pointage.</ScopeNotice>
+        <ScopeNotice>{<StaticText source={"Le code de la carte est réservé aux profils habilités au pointage."} />}</ScopeNotice>
       )}
     </div>
   );

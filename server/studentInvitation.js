@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { STUDENT_PROFILE_TENANT_SQL } from './institution-types.js';
 
 /**
  * Invitations étudiantes à usage unique. Les routes passent par `writeGuard`
@@ -32,7 +33,7 @@ function eligible(db, studentId, schoolId) {
   return db.prepare(`SELECT s.id, s.first_name, s.last_name, s.student_email FROM students s
     JOIN tenants t ON t.id=s.school_id
     WHERE s.id=? AND s.school_id=? AND s.student_type='etudiant' AND s.status='actif'
-      AND t.kind IN ('universite','mixte')`).get(studentId, schoolId);
+      AND ${STUDENT_PROFILE_TENANT_SQL}`).get(studentId, schoolId);
 }
 
 function transaction(db, action) {

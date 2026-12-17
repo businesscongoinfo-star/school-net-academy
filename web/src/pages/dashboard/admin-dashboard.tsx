@@ -19,6 +19,7 @@ import {
 import { LevelBars, MethodDonut, RevenueChart } from '../../components/charts';
 import { tones } from '../../components/tone';
 import { MessagesCard, PublicationsCard } from '../../components/school-comms';
+import { institutionDashboardMode, institutionTypeLabel } from '../../lib/institution-types';
 
 function greeting() {
   const hour = new Date().getHours();
@@ -49,6 +50,24 @@ const ADMIN_SHORTCUTS: Shortcut[] = [
   { to: '/app/rapports', label: 'Rapports', hint: 'Analyses et risques', icon: BarChart3 },
 ];
 
+const EARLY_CHILDHOOD_SHORTCUTS: Shortcut[] = [
+  { to: '/app/eleves?new=1', label: 'Accueillir un enfant', hint: 'Créer son dossier et prévenir la famille', icon: UserPlus },
+  { to: '/app/inscriptions', label: 'Admissions', hint: 'Demandes et dossiers des familles', icon: ClipboardList },
+  { to: '/app/classes', label: 'Groupes d’accueil', hint: 'Effectifs et responsables', icon: School },
+  { to: '/app/presences', label: 'Présences & départs', hint: 'Suivre la journée des enfants', icon: UserCheck },
+  { to: '/app/paiements-avances', label: 'Frais et factures', hint: 'Échéances et reçus', icon: Wallet },
+  { to: '/app/cantine', label: 'Repas & cantine', hint: 'Menus et repas servis', icon: Building2 },
+  { to: '/app/messages', label: 'Familles', hint: 'Échanges et informations', icon: MessagesSquare },
+];
+
+const MIXED_ADMIN_SHORTCUTS: Shortcut[] = [
+  ...ADMIN_SHORTCUTS.slice(0, 6),
+  { to: '/app/facultes', label: 'Facultés', hint: 'Organisation universitaire', icon: Building2 },
+  { to: '/app/filieres', label: 'Filières', hint: 'Programmes et diplômes', icon: Layers },
+  { to: '/app/unites', label: "Unités d'enseignement", hint: 'Semestres et crédits', icon: BookOpen },
+  { to: '/app/paiements-avances', label: 'Frais académiques', hint: 'Factures et échéanciers', icon: Wallet },
+];
+
 const TEACHER_SHORTCUTS: Shortcut[] = [
   { to: '/app/presences', label: 'Pointer', hint: 'Appel de la séance', icon: UserCheck },
   { to: '/app/resultats', label: 'Notes & bulletins', hint: 'Saisie et résultats', icon: Award },
@@ -71,8 +90,13 @@ export function AdminDashboard() {
   const language = useLanguage();
   const t = (value: string, values?: Readonly<Record<string, string | number>>) => translate(language, value, values);
   const { user } = useAuth();
+  const institutionMode = institutionDashboardMode(user?.tenant?.institutionType, user?.tenant?.kind);
+  const setupKey = institutionMode === 'school' ? SETUP_KEY : `${SETUP_KEY}.${institutionMode}`;
+  const isEarlyChildhood = institutionMode === 'early_childhood';
+  const isMixed = institutionMode === 'mixed';
+  const isSchoolProfile = institutionMode === 'school' || isEarlyChildhood;
   const [setupHidden, setSetupHidden] = useState(() => {
-    try { return localStorage.getItem(SETUP_KEY) === '1'; } catch { return false; }
+    try { return localStorage.getItem(setupKey) === '1'; } catch { return false; }
   });
   const role = user?.role ?? 'admin';
   const isAdmin = role === 'admin';
@@ -95,11 +119,14 @@ export function AdminDashboard() {
   const today = new Intl.DateTimeFormat(dateLocale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(todayDate);
   const todayWeekday = new Intl.DateTimeFormat(dateLocale, { weekday: 'long' }).format(todayDate);
   const kpis = data?.kpis;
+  const dashboardTitle = isAdmin
+    ? t('Tableau de bord — {type}', { type: t(institutionTypeLabel(user?.tenant?.institutionType)) })
+    : t('Tableau de bord');
 
   if (isError) {
     return (
       <>
-        <PageHeader title={t("Tableau de bord")} subtitle={t("Impossible de charger les données.")} />
+        <PageHeader title={dashboardTitle} subtitle={t("Impossible de charger les données.")} />
         <Card>
           <EmptyState
             icon={AlertTriangle}
@@ -169,7 +196,7 @@ export function AdminDashboard() {
       to: '/app/inscriptions',
     });
   }
-  if (!isParent && (data?.university.library.lateLoans ?? 0) > 0) {
+  if (!isParent && isMixed && (data?.university.library.lateLoans ?? 0) > 0) {
     todos.push({
       key: 'bibliotheque', tone: 'warning', icon: Library,
       title: t('Ouvrages non rendus : {count}', { count: data?.university.library.lateLoans ?? 0 }),
@@ -186,36 +213,51 @@ export function AdminDashboard() {
     });
   }
 
-  const shortcuts = isAdmin ? ADMIN_SHORTCUTS : isTeacher ? TEACHER_SHORTCUTS : PARENT_SHORTCUTS;
+  const shortcuts = isAdmin
+    ? isEarlyChildhood ? EARLY_CHILDHOOD_SHORTCUTS : isMixed ? MIXED_ADMIN_SHORTCUTS : ADMIN_SHORTCUTS
+    : isTeacher ? TEACHER_SHORTCUTS : PARENT_SHORTCUTS;
 
-  /* Premiers pas : tant que l'école est vide, on guide la direction au lieu de
-     lui montrer des indicateurs à zéro. */
-  const setupSteps = [
-    { key: 'classe', label: 'Créer la première classe', hint: 'Niveau, effectif, salle', to: '/app/classes', done: (kpis?.classes ?? 0) > 0 },
-    { key: 'equipe', label: 'Ajouter les enseignants', hint: 'Ils reçoivent un accès', to: '/app/enseignants', done: (kpis?.teachers ?? 0) > 0 },
-    { key: 'eleve', label: 'Inscrire un premier élève', hint: 'Fiche, matricule, carte', to: '/app/eleves?new=1', done: (kpis?.students ?? 0) > 0 },
-    { key: 'frais', label: 'Définir la grille de frais', hint: 'Échéances et encaissements', to: '/app/paiements-avances', done: (kpis?.transactions ?? 0) > 0 },
-  ];
+  /* Premiers pas adaptés au type d'établissement, sans réinterpréter `kind`. */
+  const setupSteps = isEarlyChildhood
+    ? [
+      { key: 'group', label: 'Créer le premier groupe d’accueil', hint: 'Effectif et responsables', to: '/app/classes', done: (kpis?.classes ?? 0) > 0 },
+      { key: 'team', label: 'Ajouter les éducateurs', hint: 'Accès et domaines de travail', to: '/app/enseignants', done: (kpis?.teachers ?? 0) > 0 },
+      { key: 'child', label: 'Accueillir le premier enfant', hint: 'Dossier et coordonnées familiales', to: '/app/eleves?new=1', done: (kpis?.students ?? 0) > 0 },
+      { key: 'fees', label: 'Définir les frais et échéances', hint: 'Factures, reçus et relances', to: '/app/paiements-avances', done: (kpis?.transactions ?? 0) > 0 },
+    ]
+    : isMixed
+      ? [
+        { key: 'class', label: 'Créer une classe scolaire', hint: 'Niveaux et effectifs', to: '/app/classes', done: (kpis?.classes ?? 0) > 0 },
+        { key: 'faculty', label: 'Créer une faculté', hint: 'Organisation du campus', to: '/app/facultes', done: (data?.university.faculties ?? 0) > 0 },
+        { key: 'program', label: 'Ouvrir une filière universitaire', hint: 'Programmes, crédits et frais', to: '/app/filieres', done: (data?.university.programs ?? 0) > 0 },
+        { key: 'student', label: 'Inscrire un premier élève ou étudiant', hint: 'Dossier et affectation', to: '/app/eleves?new=1', done: (kpis?.students ?? 0) > 0 },
+      ]
+      : [
+        { key: 'classe', label: 'Créer la première classe', hint: 'Niveau, effectif, salle', to: '/app/classes', done: (kpis?.classes ?? 0) > 0 },
+        { key: 'equipe', label: 'Ajouter les enseignants', hint: 'Ils reçoivent un accès', to: '/app/enseignants', done: (kpis?.teachers ?? 0) > 0 },
+        { key: 'eleve', label: 'Inscrire un premier élève', hint: 'Fiche, matricule, carte', to: '/app/eleves?new=1', done: (kpis?.students ?? 0) > 0 },
+        { key: 'frais', label: 'Définir la grille de frais', hint: 'Échéances et encaissements', to: '/app/paiements-avances', done: (kpis?.transactions ?? 0) > 0 },
+      ];
   const setupDone = setupSteps.filter((step) => step.done).length;
   const showSetup = isAdmin && !isLoading && !setupHidden && setupDone < setupSteps.length;
 
   const dismissSetup = () => {
     setSetupHidden(true);
-    try { localStorage.setItem(SETUP_KEY, '1'); } catch { /* stockage indisponible */ }
+    try { localStorage.setItem(setupKey, '1'); } catch { /* stockage indisponible */ }
   };
 
   return (
     <>
       <PageHeader
-        title={t("Tableau de bord")}
+        title={dashboardTitle}
         subtitle={`${today.charAt(0).toUpperCase()}${today.slice(1)} · ${t(data?.term ?? 'Trimestre en cours')}`}
         actions={(
           <div className="row gap-8 wrap">
             <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>{t("Actualiser")}</Button>
             {isAdmin && (
               <>
-                <Link to="/app/eleves?new=1" className="btn btn-secondary"><UserPlus size={15} /> {t('Nouvel élève')}</Link>
-                <Link to="/app/paiements?new=1" className="btn btn-primary"><Wallet size={15} /> {t("Encaisser")}</Link>
+                <Link to="/app/eleves?new=1" className="btn btn-secondary"><UserPlus size={15} /> {t(isEarlyChildhood ? 'Accueillir un enfant' : isMixed ? 'Nouvel élève ou étudiant' : 'Nouvel élève')}</Link>
+                <Link to={isEarlyChildhood || isMixed ? '/app/paiements-avances?new=1' : '/app/paiements?new=1'} className="btn btn-primary"><Wallet size={15} /> {t(isEarlyChildhood ? 'Frais & cantine' : isMixed ? 'Frais scolaires & universitaires' : 'Encaisser')}</Link>
               </>
             )}
           </div>
@@ -226,14 +268,16 @@ export function AdminDashboard() {
       <section className="hello-card">
         <h2>{t(greeting())}, {user?.name.split(' ')[0]} 👋</h2>
         <p>
-          {isAdmin && t("Voici l'état de l'école aujourd'hui : effectifs, recouvrement, vie scolaire et pédagogie.")}
+          {isAdmin && institutionMode === 'school' && t("Voici l'état de l'école aujourd'hui : effectifs, recouvrement, vie scolaire et pédagogie.")}
+          {isAdmin && isEarlyChildhood && t('Suivez l’accueil des enfants, les groupes, les présences, les repas et les échanges avec les familles.')}
+          {isAdmin && isMixed && t('Pilotez vos classes scolaires et vos parcours universitaires depuis un espace commun, avec des indicateurs adaptés à chaque activité.')}
           {isTeacher && t('Vos classes, les résultats du trimestre et vos cours en ligne en un coup d’œil.')}
           {isParent && t('Suivez la scolarité de vos enfants : paiements, moyennes et communications de l’école.')}
         </p>
         <div className="hello-stats">
           <div>
             <div className="v">{isParent ? totalStudents : formatNumber(kpis?.students ?? 0)}</div>
-            <div className="l">{isParent ? t('Enfants inscrits') : t('Élèves actifs')}</div>
+            <div className="l">{isParent ? t('Enfants inscrits') : isEarlyChildhood ? t('Enfants accueillis') : isMixed ? t('Élèves & étudiants') : t('Élèves actifs')}</div>
           </div>
           <div>
             <div className="v">{formatAverage(isParent ? childrenAverage : kpis?.average ?? null)}<span style={{ fontSize: 12, color: '#8dc2b8' }}>/20</span></div>
@@ -243,12 +287,19 @@ export function AdminDashboard() {
             <>
               <div>
                 <div className="v">{formatMoney(kpis?.collected30d, true)}</div>
-                <div className="l">{t("Encaissé sur 30 jours")}</div>
+                <div className="l">{t(isEarlyChildhood ? 'Recouvré sur 30 jours' : 'Encaissé sur 30 jours')}</div>
               </div>
-              <div>
-                <div className="v">{formatNumber(kpis?.admissionsPending ?? 0)}</div>
-                <div className="l">{t("Dossiers à traiter")}</div>
-              </div>
+              {isEarlyChildhood ? (
+                <div>
+                  <div className="v">{formatNumber(kpis?.classes ?? 0)}</div>
+                  <div className="l">{t('Groupes d’accueil')}</div>
+                </div>
+              ) : (
+                <div>
+                  <div className="v">{formatNumber(kpis?.admissionsPending ?? 0)}</div>
+                  <div className="l">{t(isMixed ? 'Candidatures à traiter' : 'Dossiers à traiter')}</div>
+                </div>
+              )}
             </>
           )}
           {isTeacher && (
@@ -306,8 +357,8 @@ export function AdminDashboard() {
         <section className="dash-setup">
           <div className="dash-setup-head">
             <div className="grow">
-              <h2>{t("Vos premiers pas")}</h2>
-              <p>{t("Quatre étapes pour rendre l'espace opérationnel — {done}/{total} faites.", { done: setupDone, total: setupSteps.length })}</p>
+              <h2>{t(isEarlyChildhood ? 'Premiers pas en petite enfance' : isMixed ? 'Mettre en place les volets scolaire et universitaire' : 'Vos premiers pas')}</h2>
+              <p>{t("Étapes de mise en route : {done}/{total} terminées.", { done: setupDone, total: setupSteps.length })}</p>
             </div>
             <div className="dash-setup-progress">
               <ProgressBar value={(setupDone / setupSteps.length) * 100} />
@@ -334,9 +385,9 @@ export function AdminDashboard() {
         {isAdmin && (
           <>
             <StatCard
-              label={t("Élèves actifs")} icon={Users} loading={isLoading}
+              label={t(isEarlyChildhood ? 'Enfants accueillis' : isMixed ? 'Élèves & étudiants actifs' : 'Élèves actifs')} icon={Users} loading={isLoading}
               value={formatNumber(kpis?.students)}
-              foot={<><span className="trend up"><ArrowUpRight size={13} /></span><span>{t('Nouveaux élèves ce mois-ci : {count}', { count: kpis?.newStudents ?? 0 })}</span></>}
+              foot={<><span className="trend up"><ArrowUpRight size={13} /></span><span>{t(isEarlyChildhood ? 'Nouveaux enfants ce mois-ci : {count}' : 'Nouveaux élèves ce mois-ci : {count}', { count: kpis?.newStudents ?? 0 })}</span></>}
             />
             <StatCard
               label={t("Encaissé (30 jours)")} icon={Wallet} tone="amber" loading={isLoading}
@@ -352,15 +403,15 @@ export function AdminDashboard() {
               ) : <span>{t("Sur la période")}</span>}
             />
             <StatCard
-              label={t("Reste à recouvrer")} icon={CalendarClock} tone="danger" loading={isLoading}
+              label={t(isEarlyChildhood ? 'Frais & repas à recouvrer' : isMixed ? 'Soldes scolaires & académiques' : 'Reste à recouvrer')} icon={CalendarClock} tone="danger" loading={isLoading}
               value={formatMoney((kpis?.pending ?? 0) + (kpis?.late ?? 0), true)}
               foot={<><span className="trend down">{formatMoney(kpis?.late, true)}</span><span>{t('En retard')}</span></>}
             />
-            <StatCard
+            {!isEarlyChildhood && <StatCard
               label={t("Moyenne générale")} icon={Award} tone="violet" loading={isLoading}
               value={`${formatAverage(kpis?.average)}/20`}
               foot={<><Badge tone={appreciationOf(kpis?.average ?? null).tone}>{t(appreciationOf(kpis?.average ?? null).label)}</Badge></>}
-            />
+            />}
           </>
         )}
         {isTeacher && (
@@ -633,7 +684,7 @@ export function AdminDashboard() {
       </div>
 
       {/* Vie scolaire et campus : présences, séances, université, classes */}
-      {!isParent && data && (
+      {!isParent && isMixed && data && (
         <>
           <div className="dash-facts mt-16">
             <div className="dash-fact">
@@ -740,15 +791,15 @@ export function AdminDashboard() {
       )}
 
       {/* Effectifs : répartition et classes les plus chargées */}
-      {!isParent && (
+      {!isParent && (isSchoolProfile || isMixed) && (
         <div className="dash-cols mt-16">
           <Card>
             <div className="card-head">
               <div>
-                <h3>{t("Répartition par niveau")}</h3>
-                <p className="card-sub">{t("Élèves actifs par classe")}</p>
+                <h3>{t(isEarlyChildhood ? "Répartition par groupe d'accueil" : isMixed ? 'Répartition des classes et cohortes' : 'Répartition par niveau')}</h3>
+                <p className="card-sub">{t(isEarlyChildhood ? 'Enfants accueillis par groupe' : isMixed ? 'Élèves et étudiants actifs' : 'Élèves actifs par classe')}</p>
               </div>
-              <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Classes")}</Link>
+              <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>{t(isEarlyChildhood ? 'Groupes' : 'Classes')}</Link>
             </div>
             <div className="card-body">
               {isLoading ? <div className="skeleton" style={{ height: 210 }} /> : <LevelBars data={data?.studentsByLevel ?? []} />}
@@ -757,10 +808,10 @@ export function AdminDashboard() {
           <Card>
             <div className="card-head">
               <div>
-                <h3>{t("Classes les plus remplies")}</h3>
-                <p className="card-sub">{t("Effectif et encaissements par classe")}</p>
+                <h3>{t(isEarlyChildhood ? "Groupes d'accueil les plus fréquentés" : isMixed ? 'Cohortes les plus chargées' : 'Classes les plus remplies')}</h3>
+                <p className="card-sub">{t(isEarlyChildhood ? 'Enfants accueillis et frais encaissés' : 'Effectif et encaissements par classe')}</p>
               </div>
-              <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>{t('Gérer')}</Link>
+              <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>{t(isEarlyChildhood ? 'Gérer les groupes' : 'Gérer')}</Link>
             </div>
             <div className="card-body">
               {isLoading && <TableSkeleton rows={4} cols={3} />}
@@ -775,7 +826,7 @@ export function AdminDashboard() {
                   </div>
                   <div className="row gap-8" style={{ minWidth: 120 }}>
                     <div className="progress grow"><span style={{ width: `${Math.min(100, (cls.studentCount / 35) * 100)}%` }} /></div>
-                    <span className="tiny muted nowrap">{t('Élèves : {count}', { count: cls.studentCount })}</span>
+                    <span className="tiny muted nowrap">{t(isEarlyChildhood ? 'Enfants : {count}' : isMixed ? 'Élèves & étudiants : {count}' : 'Élèves : {count}', { count: cls.studentCount })}</span>
                   </div>
                 </div>
               ))}

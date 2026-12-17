@@ -10,6 +10,8 @@ import {
 } from '../../components/ui';
 import { useToast } from '../../components/toast';
 import { formatNumber } from '../../lib/format';
+import { StaticText } from '../../components/static-text';
+
 
 type CountryRow = {
   code: string; name: string; currency: string; dial: string; operators: string[];
@@ -112,7 +114,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
           foot="Monerails · clé API et webhook signé"
         />
         <StatCard
-          label="Retraits à traiter"
+          label={<StaticText source={"Retraits à traiter"} />}
           value={withdrawals.data ? formatNumber(pending.length) : '—'}
           icon={Banknote}
           tone={pending.length ? 'amber' : 'primary'}
@@ -132,7 +134,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                 ? 'Les informations sur les pays et le prestataire ne sont pas disponibles.'
                 : 'Les demandes de retrait ne sont pas disponibles.'}</p>
           </div>
-          <Button size="sm" variant="secondary" icon={RefreshCw} onClick={reloadAll}>Réessayer</Button>
+          <Button size="sm" variant="secondary" icon={RefreshCw} onClick={reloadAll}>{<StaticText source={"Réessayer"} />}</Button>
         </div>
       )}
 
@@ -154,7 +156,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
             icon={AlertTriangle}
             title="Pays indisponibles"
             description="Impossible de récupérer la configuration des paiements."
-            action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void network.refetch(); }}>Réessayer</Button>}
+            action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void network.refetch(); }}>{<StaticText source={"Réessayer"} />}</Button>}
           />
         ) : !countries.length ? (
           <EmptyState icon={Globe2} title="Aucun pays configuré" description="La liste des pays disponibles apparaîtra ici." />
@@ -220,7 +222,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
             <div className="payment-provider-unavailable" role="status">
               <AlertTriangle size={16} />
               <span>État du prestataire indisponible.</span>
-              <Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => { void network.refetch(); }}>Actualiser</Button>
+              <Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => { void network.refetch(); }}>{<StaticText source={"Actualiser"} />}</Button>
             </div>
           ) : (
             <div className="payment-provider-summary">
@@ -273,7 +275,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
               icon={AlertTriangle}
               title="Demandes indisponibles"
               description="Impossible de récupérer les retraits à traiter."
-              action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void withdrawals.refetch(); }}>Réessayer</Button>}
+              action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void withdrawals.refetch(); }}>{<StaticText source={"Réessayer"} />}</Button>}
             />
           ) : pending.length ? (
             <div className="payment-withdrawal-list">
@@ -300,18 +302,14 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                       <div className="payment-withdrawal-actions">
                         {item.status === 'demandee' && (
                           <Button size="sm" variant="secondary" icon={ShieldCheck} disabled={!canWrite || decide.isPending}
-                            onClick={() => decide.mutate({ id: item.id, decision: 'valider' })}>
-                            Valider
-                          </Button>
+                            onClick={() => decide.mutate({ id: item.id, decision: 'valider' })}>{<StaticText source={"Valider"} />}</Button>
                         )}
                         <Button size="sm" variant="primary" icon={Check} disabled={!canWrite || decide.isPending}
                           onClick={() => decide.mutate({ id: item.id, decision: 'payer' })}>
                           Marquer payé
                         </Button>
                         <Button size="sm" variant="ghost" icon={X} disabled={!canWrite || decide.isPending}
-                          onClick={() => decide.mutate({ id: item.id, decision: 'refuser' })}>
-                          Refuser
-                        </Button>
+                          onClick={() => decide.mutate({ id: item.id, decision: 'refuser' })}>{<StaticText source={"Refuser"} />}</Button>
                       </div>
                     )}
                   </div>

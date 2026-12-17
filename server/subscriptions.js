@@ -11,7 +11,8 @@
  */
 import { all, run, get, now, uid } from './db.js';
 import { convert, planById, PLANS } from './platform.js';
-import { monerailsConfig } from './momo.js';
+import { monerailsConfig, publicMonerailsCheckoutUrl } from './momo.js';
+import { toMonerailsMinor } from './monerailsFees.js';
 import { countryOnline, onlineCountryName } from './paymentNetwork.js';
 
 /** Référence lisible d'un abonnement : SUB-2026-00042. */
@@ -27,7 +28,25 @@ export function subscriptionReference() {
   return reference;
 }
 
-const addDays = (days) => new Date(Date.now() + days * 86400000).toISOString();
+export function addCalendarMonths(date, months) {
+  const result = new Date(date);
+  const day = result.getUTCDate();
+  result.setUTCDate(1);
+  result.setUTCMonth(result.getUTCMonth() + months);
+  const lastDay = new Date(Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0)).getUTCDate();
+  result.setUTCDate(Math.min(day, lastDay));
+  return result;
+}
+
+function subscriptionMonths(plan, requestedMonths = 1) {
+  // L'offre Université porte un engagement annuel (visible dans la facturation).
+  if (plan?.id === 'universite') return 12;
+  const months = Number(requestedMonths);
+  if (!Number.isSafeInteger(months) || months < 1 || months > 12) {
+    throw new Error('La durée de l’abonnement doit être comprise entre 1 et 12 mois.');
+  }
+  return months;
+}
 
 /**
  * Active (ou prolonge) l'abonnement d'un établissement.
@@ -35,23 +54,26 @@ const addDays = (days) => new Date(Date.now() + days * 86400000).toISOString();
  * Prolongation : si l'abonnement est encore valable, la nouvelle période part de
  * la fin de la précédente (on ne fait jamais perdre au client les jours payés).
  */
-export function activateSubscription({ tenant, plan, method = 'mobile_money', phone = null, reference = null }) {
+export function activateSubscription({ tenant, plan, method = 'mobile_money', phone = null, reference = null, months = null }) {
+  const termMonths = subscriptionMonths(plan, months ?? (plan?.id === 'universite' ? 12 : 1));
   const currentEnd = tenant.paid_until ? new Date(tenant.paid_until).getTime() : 0;
   const startMs = Number.isFinite(currentEnd) && currentEnd > Date.now() ? currentEnd : Date.now();
-  const days = plan.id === 'universite' ? 365 : 30;
-  const periodStart = new Date(startMs).toISOString();
-  const periodEnd = new Date(startMs + days * 86400000).toISOString();
+  const periodStartDate = new Date(startMs);
+  const periodStart = periodStartDate.toISOString();
+  const periodEnd = addCalendarMonths(periodStartDate, termMonths).toISOString();
   const id = uid('sub');
-  const currency = tenant.currency || 'XAF';
-  const localAmount = convert(plan.priceFcfa, currency);
+  const currency = String(tenant.currency || 'XAF').toUpperCase();
+  const chargeMonths = plan.id === 'universite' ? 1 : termMonths;
+  const amountFcfa = plan.priceFcfa * chargeMonths;
+  const localAmount = convert(amountFcfa, currency);
   const finalReference = reference || subscriptionReference();
   run(
     `INSERT INTO subscriptions (id, reference, tenant_id, plan, amount, amount_fcfa, currency, method,
        status, period_start, period_end, payer_phone, note, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paye', ?, ?, ?, ?, ?)`,
-    id, finalReference, tenant.id, plan.id, localAmount, plan.priceFcfa, currency, method,
+    id, finalReference, tenant.id, plan.id, localAmount, amountFcfa, currency, method,
     periodStart, periodEnd, phone ?? null,
-    `Abonnement ${plan.name} — ${tenant.name} (${plan.priceFcfa} FCFA)`, now(),
+    `Abonnement ${plan.name} — ${tenant.name} (${amountFcfa} FCFA · ${termMonths} mois)`, now(),
   );
   run(
     "UPDATE tenants SET status = 'actif', plan = ?, seats = ?, paid_until = ?, updated_at = ? WHERE id = ?",
@@ -84,14 +106,25 @@ export async function startSubscriptionCheckout({ tenant, plan, phone = null, mo
         + "Écrivez-nous : nous activons votre pays ou réglons votre abonnement autrement.",
     };
   }
-  const planInfo = planById(plan) ?? PLANS[0];
+  const planInfo = planById(plan);
+  if (!planInfo) return { ok: false, error: 'Offre inconnue.' };
+  const requestedMonths = Number(months);
+  if (!Number.isSafeInteger(requestedMonths) || requestedMonths < 1 || requestedMonths > 12) {
+    return { ok: false, error: 'La durée de l’abonnement doit être comprise entre 1 et 12 mois.' };
+  }
+  // L'offre Université est vendue avec un engagement annuel, même si l'appelant
+  // n'envoie pas le paramètre months (inscription publique, par exemple).
+  const termMonths = subscriptionMonths(planInfo, requestedMonths);
   const currency = String(tenant.currency || 'XAF').toUpperCase();
   // Ne pas changer silencieusement la devise : cela peut proposer un moyen de
   // paiement différent du pays de l’établissement ou masquer un prix différent.
   const supported = ['XAF', 'XOF', 'GNF', 'CDF', 'KES', 'GHS', 'UGX', 'TZS', 'RWF'];
   if (!supported.includes(currency)) return { ok: false, error: `La devise ${currency} n’est pas encore prise en charge pour ce paiement. Contactez notre équipe pour un autre moyen de règlement.` };
   const chargeCurrency = currency;
-  const amount = Math.round(convert(planInfo.priceFcfa * Math.max(1, Number(months) || 1), chargeCurrency));
+  const chargeMonths = planInfo.id === 'universite' ? 1 : termMonths;
+  const amountMajor = convert(planInfo.priceFcfa * chargeMonths, chargeCurrency);
+  const amount = toMonerailsMinor(amountMajor, chargeCurrency);
+  if (!amount) return { ok: false, error: 'Le montant converti est invalide pour cette devise.' };
 
   const reference = `ABO-${uid('pay').slice(-10).toUpperCase()}`;
   const intentId = uid('pmi');
@@ -109,13 +142,13 @@ export async function startSubscriptionCheckout({ tenant, plan, phone = null, mo
         amount,
         currency: chargeCurrency,
         title: `Abonnement ${planInfo.name} — ${tenant.name}`,
-        description: `${planInfo.name} · ${months > 1 ? `${months} mois` : '30 jours'} · School Net Academy`,
+        description: `${planInfo.name} · ${termMonths} mois · School Net Academy`,
         success_url: `${appUrl}/paiement/succes?ref=${encodeURIComponent(reference)}`,
         cancel_url: `${appUrl}/paiement/annule?ref=${encodeURIComponent(reference)}`,
         client_reference: reference,
         metadata: {
           kind: 'subscription', tenantId: tenant.id, planId: planInfo.id,
-          months: String(months),
+          months: String(termMonths), reference,
         },
       }),
       signal: AbortSignal.timeout(20_000),
@@ -126,22 +159,36 @@ export async function startSubscriptionCheckout({ tenant, plan, phone = null, mo
       const text = payload?.error?.message ?? JSON.stringify(payload).slice(0, 160);
       return { ok: false, error: `Monerails : ${code} — ${text}`.slice(0, 240) };
     }
+    const session = payload?.data?.object ?? payload?.data ?? payload;
+    const sessionId = String(session?.id ?? session?.session_id ?? '').trim();
+    const sessionStatus = String(session?.status ?? '').toLowerCase();
+    const checkoutUrl = publicMonerailsCheckoutUrl(session?.url ?? session?.checkout_url ?? session?.checkoutUrl);
+    const mismatch = subscriptionPaymentMismatch({
+      reference, amount_minor: amount, currency: chargeCurrency, external_ref: null,
+    }, session, { requireAmount: true, requireCurrency: true });
+    if (!sessionId || sessionId.length > 200 || sessionStatus !== 'open' || !checkoutUrl || mismatch) {
+      return {
+        ok: false,
+        error: 'Monerails a renvoyé une session Checkout incomplète ou incohérente. Aucun lien de paiement ne sera ouvert.',
+      };
+    }
     run(
       `INSERT INTO payment_intents (id, reference, school_id, invoice_id, student_id, provider, msisdn,
          amount_minor, currency, status, external_ref, payload, created_at, updated_at, confirmed_at)
        VALUES (?, ?, ?, NULL, NULL, 'monerails', ?, ?, ?, 'en_attente', ?, ?, ?, ?, NULL)`,
       intentId, reference, tenant.id, phone, amount, chargeCurrency,
-      payload?.id ?? null,
-      JSON.stringify({ kind: 'subscription', planId: planInfo.id, months, tenantName: tenant.name }),
+      sessionId,
+      JSON.stringify({ kind: 'subscription', planId: planInfo.id, months: termMonths, tenantName: tenant.name }),
       timestamp, timestamp,
     );
     return {
       ok: true,
       reference,
-      url: payload?.url ?? null,
+      url: checkoutUrl,
       amount,
       currency: chargeCurrency,
       plan: planInfo.id,
+      months: termMonths,
       mode: config.apiKey.startsWith('mr_live_') ? 'live' : 'test',
     };
   } catch (error) {
@@ -169,10 +216,48 @@ export function noteIntentFailure(intent, { code = null, message = null, status 
 /** Abonnement correspondant à une référence de paiement (webhook, page de retour). */
 export function subscriptionIntent(reference) {
   const intent = get('SELECT * FROM payment_intents WHERE reference = ?', String(reference ?? ''));
-  if (!intent) return null;
+  if (!intent || intent.provider !== 'monerails' || intent.invoice_id != null) return null;
   let payload = {};
   try { payload = JSON.parse(intent.payload || '{}'); } catch { /* ancien format */ }
+  if (payload.kind !== 'subscription') return null;
   return { intent, payload };
+}
+
+/** Vérifie les champs utiles avant toute activation depuis un webhook ou l'API. */
+export function subscriptionPaymentMismatch(intent, object, { requireAmount = false, requireCurrency = false } = {}) {
+  if (!intent || !object || typeof object !== 'object' || Array.isArray(object)) return 'session_invalide';
+  const expectedReference = String(intent.reference ?? '').trim();
+  const references = [object.client_reference, object.metadata?.reference, object.metadata?.client_reference]
+    .filter((value) => value !== undefined && value !== null && String(value).trim() !== '')
+    .map((value) => String(value).trim());
+  if (!expectedReference || !references.length || references.some((value) => value !== expectedReference)) {
+    return 'reference_incoherente';
+  }
+  if (object.metadata?.kind != null && object.metadata.kind !== 'subscription') return 'type_incoherent';
+
+  const providerSessionId = String(object.id ?? object.session_id ?? object.checkout_session_id ?? '').trim();
+  if (providerSessionId && intent.external_ref && providerSessionId !== String(intent.external_ref)) {
+    return 'session_incoherente';
+  }
+
+  const hasAmount = object.amount !== undefined && object.amount !== null
+    || object.payment?.amount !== undefined && object.payment?.amount !== null;
+  if (requireAmount && !hasAmount) return 'montant_manquant';
+  if (hasAmount) {
+    const received = Number(object.amount ?? object.payment?.amount);
+    const expected = Number(intent.amount_minor);
+    if (!Number.isSafeInteger(received) || received <= 0 || !Number.isSafeInteger(expected)
+        || expected <= 0 || received !== expected) return 'montant_incoherent';
+  }
+
+  const returnedCurrency = object.currency ?? object.payment?.currency;
+  if (requireCurrency && (returnedCurrency === undefined || returnedCurrency === null || String(returnedCurrency).trim() === '')) {
+    return 'devise_manquante';
+  }
+  if (returnedCurrency != null && String(returnedCurrency).toUpperCase() !== String(intent.currency ?? '').toUpperCase()) {
+    return 'devise_incoherente';
+  }
+  return null;
 }
 
 /** Active l'abonnement d'une intention payée. Idempotent. */
@@ -183,8 +268,14 @@ export function activateFromIntent(intent) {
   let payload = {};
   try { payload = JSON.parse(intent.payload || '{}'); } catch { /* format ancien */ }
   const plan = planById(payload.planId) ?? planById(tenant.plan) ?? PLANS[0];
+  let months;
+  try {
+    months = subscriptionMonths(plan, payload.months ?? (plan.id === 'universite' ? 12 : 1));
+  } catch (error) {
+    return { ok: false, error: String(error?.message ?? error) };
+  }
   const subscription = activateSubscription({
-    tenant, plan, method: 'mobile_money', phone: intent.msisdn ?? null,
+    tenant, plan, method: 'mobile_money', phone: intent.msisdn ?? null, months,
   });
   run(
     "UPDATE payment_intents SET status = 'paye', confirmed_at = ?, updated_at = ? WHERE id = ?",
@@ -235,19 +326,31 @@ export async function reconcileSubscription(reference) {
       headers: { Authorization: `Bearer ${config.apiKey}` },
       signal: AbortSignal.timeout(15_000),
     });
-    payload = await response.json().catch(() => null);
+    const responsePayload = await response.json().catch(() => null);
     if (!response.ok) {
       return { ok: false, state: 'indetermine', error: `Monerails : http_${response.status}` };
     }
+    payload = responsePayload?.data?.object ?? responsePayload?.data ?? responsePayload;
   } catch (error) {
     return { ok: false, state: 'indetermine', error: `Monerails injoignable : ${String(error?.message ?? error).slice(0, 120)}` };
   }
-  const status = String(payload?.status ?? payload?.payment_status ?? '').toLowerCase();
-  const paid = ['complete', 'completed', 'succeeded', 'paid', 'successful'].includes(status);
-  const failed = ['expired', 'failed', 'canceled', 'cancelled'].includes(status);
+  const statuses = [payload?.status, payload?.payment_status, payload?.payment?.status]
+    .filter((value) => value !== undefined && value !== null)
+    .map((value) => String(value).toLowerCase());
+  const paid = statuses.some((status) => ['complete', 'completed', 'succeeded', 'paid', 'successful'].includes(status));
+  const failed = statuses.some((status) => ['expired', 'failed', 'canceled', 'cancelled'].includes(status));
+  const mismatch = subscriptionPaymentMismatch(intent, payload, {
+    requireAmount: paid,
+    requireCurrency: paid,
+  });
+  if (mismatch) {
+    return { ok: false, state: 'incoherent', error: `Session Monerails incohérente : ${mismatch}.` };
+  }
   if (paid) {
     const activated = activateFromIntent(intent);
-    return { ok: activated.ok, state: 'paye', activated };
+    return activated.ok
+      ? { ok: true, state: 'paye', activated }
+      : { ok: false, state: 'incoherent', error: activated.error ?? 'Activation impossible.' };
   }
   if (failed) {
     const failure = noteIntentFailure(intent, {

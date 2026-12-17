@@ -9,6 +9,8 @@ import {
   installState, onInstallStateChange, promptInstall,
 } from '../lib/pwa';
 import type { InstallState } from '../lib/pwa';
+import { StaticText } from './static-text';
+
 
 /** État d'installation, tenu à jour (invite native acceptée, app déjà installée…). */
 export function useInstall() {
@@ -89,7 +91,7 @@ export function InstallAppButton({
         onClose={() => setHelpOpen(false)}
         title={STEPS[state.platform].title}
         description="School Net Academy s’installe comme une application : icône, plein écran, démarrage plus rapide."
-        footer={<Button variant="primary" onClick={() => setHelpOpen(false)}>J’ai compris</Button>}
+        footer={<Button variant="primary" onClick={() => setHelpOpen(false)}>{<StaticText source={"J’ai compris"} />}</Button>}
       >
         <ol className="install-steps">
           {STEPS[state.platform].steps.map((step, index) => (
@@ -120,7 +122,7 @@ export function InstallAppCard() {
           {state.platform === 'desktop' ? <Monitor size={19} /> : <Smartphone size={19} />}
         </span>
         <div className="grow">
-          <h3 style={{ fontSize: 15 }}>Installer l’application</h3>
+          <h3 style={{ fontSize: 15 }}>{<StaticText source={"Installer l’application"} />}</h3>
           <p className="small muted" style={{ marginTop: 4 }}>
             {state.installed
               ? 'School Net Academy est déjà installée sur cet appareil.'
@@ -128,7 +130,7 @@ export function InstallAppCard() {
           </p>
         </div>
         {state.installed
-          ? <span className="badge badge-success row gap-6"><Check size={13} /> Installée</span>
+          ? <span className="badge badge-success row gap-6"><Check size={13} />{<StaticText source={" Installée"} />}</span>
           : <InstallAppButton variant="secondary" label="Installer" />}
       </div>
 
@@ -175,17 +177,15 @@ export function InstallAppBanner() {
       <div className="install-banner" role="note">
         <span className="install-banner-icon"><Download size={16} /></span>
         <div className="grow">
-          <strong>Installer School Net Academy</strong>
+          <strong>{<StaticText source={"Installer School Net Academy"} />}</strong>
           <div className="tiny muted">
             {state.platform === 'ios'
               ? 'Ajoutez l’application à votre écran d’accueil en deux gestes.'
               : 'Accès en plein écran depuis votre écran d’accueil.'}
           </div>
         </div>
-        <Button size="sm" variant="primary" onClick={() => (state.canInstall ? promptInstall() : setOpen(true))}>
-          Installer
-        </Button>
-        <button type="button" className="icon-btn" onClick={close} aria-label="Masquer la proposition d’installation">
+        <Button size="sm" variant="primary" onClick={() => (state.canInstall ? promptInstall() : setOpen(true))}>{<StaticText source={"Installer"} />}</Button>
+        <button type="button" className="icon-btn" onClick={close} aria-label="Masquer la proposition d’installation" data-sna-i18n-aria-label={"Masquer la proposition d’installation"}>
           <X size={16} />
         </button>
       </div>
@@ -194,7 +194,7 @@ export function InstallAppBanner() {
         open={open}
         onClose={() => setOpen(false)}
         title={STEPS[state.platform].title}
-        footer={<Button variant="primary" onClick={() => setOpen(false)}>J’ai compris</Button>}
+        footer={<Button variant="primary" onClick={() => setOpen(false)}>{<StaticText source={"J’ai compris"} />}</Button>}
       >
         <ol className="install-steps">
           {STEPS[state.platform].steps.map((step, index) => (
@@ -213,9 +213,9 @@ export function InstallAppBanner() {
 export function InstallHint() {
   return (
     <div className="row gap-8 wrap">
-      <span className="tag"><Share size={12} /> Partager</span>
-      <span className="tag"><Plus size={12} /> Écran d’accueil</span>
-      <span className="tag"><MoreVertical size={12} /> Menu du navigateur</span>
+      <span className="tag"><Share size={12} />{<StaticText source={" Partager"} />}</span>
+      <span className="tag"><Plus size={12} />{<StaticText source={" Écran d’accueil"} />}</span>
+      <span className="tag"><MoreVertical size={12} />{<StaticText source={" Menu du navigateur"} />}</span>
     </div>
   );
 }

@@ -14,6 +14,9 @@ import {
   Avatar, Badge, Button, Card, EmptyState, PageHeader, ProgressBar, SectionHead, StatCard, TableSkeleton,
 } from '../../components/ui';
 import { MessagesCard } from '../../components/school-comms';
+import {
+  institutionDashboardMode, institutionNavigationLabel, institutionRouteVisible,
+} from '../../lib/institution-types';
 
 /**
  * Tableau de bord de l'enseignant.
@@ -33,6 +36,15 @@ const SHORTCUTS = [
   { to: '/app/rapports', label: 'Rapports', hint: 'Analyses de classe', icon: BarChart3 },
 ];
 
+const ACADEMIC_SHORTCUTS = [
+  { to: '/app/unites', label: "Mes unités d'enseignement", hint: 'Modules, semestres et crédits', icon: BookOpen },
+  { to: '/app/filieres', label: 'Mes programmes', hint: 'Étudiants et parcours suivis', icon: GraduationCap },
+  { to: '/app/emploi-du-temps', label: 'Planning académique', hint: 'Cours, TD, TP et examens', icon: CalendarClock },
+  { to: '/app/resultats', label: 'Évaluations & résultats', hint: 'Saisir et suivre les résultats', icon: Award },
+  { to: '/app/presences', label: 'Assiduité', hint: 'Présences des groupes', icon: UserCheck },
+  { to: '/app/messages', label: 'Messagerie', hint: 'Échanges avec les apprenants', icon: MessagesSquare },
+];
+
 function greeting() {
   const hour = new Date().getHours();
   if (hour < 12) return 'Bonjour';
@@ -44,27 +56,55 @@ export function TeacherDashboard() {
   const language = useLanguage();
   const t = (value: string, values?: Readonly<Record<string, string | number>>) => translate(language, value, values);
   const { user } = useAuth();
+  const institutionMode = institutionDashboardMode(user?.tenant?.institutionType, user?.tenant?.kind);
+  const isEarlyChildhood = institutionMode === 'early_childhood';
+  const isTraining = institutionMode === 'training';
+  const isMixed = institutionMode === 'mixed';
+  const isAcademic = ['university', 'institute', 'training'].includes(institutionMode);
+  const hasAcademicFeatures = isAcademic || isMixed;
+  const learnerLabel = isEarlyChildhood ? 'Enfants accompagnés'
+    : institutionMode === 'university' || institutionMode === 'institute' ? 'Étudiants suivis'
+      : institutionMode === 'training' ? 'Apprenants suivis' : institutionMode === 'mixed' ? 'Élèves & étudiants' : 'Élèves suivis';
+  const groupLabel = isEarlyChildhood ? "Groupes d'accueil"
+    : institutionMode === 'university' ? 'Programmes universitaires'
+      : institutionMode === 'institute' ? 'Programmes de l’institut'
+        : institutionMode === 'training' ? 'Programmes de formation'
+          : institutionMode === 'mixed' ? 'Classes & programmes' : 'Classes suivies';
+  const institutionName = institutionMode === 'early_childhood' ? 'Petite enfance'
+    : institutionMode === 'school' ? 'École'
+      : institutionMode === 'university' ? 'Université'
+        : institutionMode === 'institute' ? 'Institut'
+          : institutionMode === 'training' ? 'Centre de formation' : 'Groupe mixte';
+  const shortcuts = (hasAcademicFeatures ? ACADEMIC_SHORTCUTS : SHORTCUTS)
+    .filter((shortcut) => institutionRouteVisible(institutionMode, shortcut.to))
+    .map((shortcut) => ({ ...shortcut, label: institutionNavigationLabel(institutionMode, shortcut.label) }));
   const { data, isLoading, isFetching, refetch, isError } = useQuery({
     queryKey: ['dashboard', 'teacher'],
     queryFn: () => get<TeacherDashboardData>('/dashboard'),
   });
 
+  const dashboardTitle = institutionMode === 'school' ? t('Tableau de bord')
+    : t('Tableau de bord — {type}', { type: t(institutionName) });
+  const periodLabel = isAcademic ? data?.term ?? 'Période en cours' : data?.term ?? 'Trimestre en cours';
   const dateLocale = language === 'fr' ? 'fr-FR' : language;
   const todayDate = new Date();
   const today = new Intl.DateTimeFormat(dateLocale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(todayDate);
   const todayWeekday = new Intl.DateTimeFormat(dateLocale, { weekday: 'long' }).format(todayDate);
   const kpis = data?.kpis;
   const rate = kpis?.attendanceRate ?? null;
+  const programGroupCount = isAcademic
+    ? data?.myPrograms?.length ?? 0
+    : isMixed ? (kpis?.classes ?? 0) + (data?.myPrograms?.length ?? 0) : kpis?.classes ?? 0;
 
   return (
     <>
       <PageHeader
-        title={t("Tableau de bord")}
-        subtitle={`${today.charAt(0).toUpperCase()}${today.slice(1)} · ${t(data?.term ?? 'Trimestre en cours')}`}
+        title={dashboardTitle}
+        subtitle={`${today.charAt(0).toUpperCase()}${today.slice(1)} · ${t(periodLabel)}`}
         actions={(
           <div className="row gap-8 wrap">
-            <Link to="/app/presences"><Button variant="primary" icon={UserCheck}>{t("Faire l’appel")}</Button></Link>
-            <Link to="/app/resultats"><Button variant="secondary" icon={Award}>{t("Saisir une note")}</Button></Link>
+            <Link to="/app/presences"><Button variant="primary" icon={UserCheck}>{t(isEarlyChildhood ? 'Pointer les présences' : 'Faire l’appel')}</Button></Link>
+            {!isEarlyChildhood && <Link to="/app/resultats"><Button variant="secondary" icon={Award}>{t(isAcademic ? 'Saisir des résultats' : 'Saisir une note')}</Button></Link>}
             <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>{t("Actualiser")}</Button>
           </div>
         )}
@@ -99,56 +139,73 @@ export function TeacherDashboard() {
         <h2>{t(greeting())}, {user?.name.split(' ')[0]} 👋</h2>
         <p>
           {data?.teacher
-            ? t('Votre enseignement : {subject} · {name}. Retrouvez vos classes, vos séances et les notes du trimestre en un coup d’œil.', { subject: t(data.teacher.subject), name: data.teacher.name })
-            : t('Voici l’essentiel de votre journée d’enseignement.')}
+            ? t(isEarlyChildhood
+              ? 'Votre rôle : {subject} · {name}. Retrouvez les groupes d’accueil, les présences et les échanges avec les familles.'
+              : isAcademic
+                ? 'Votre enseignement : {subject} · {name}. Retrouvez vos étudiants, unités, programmes, séances et évaluations.'
+                : 'Votre enseignement : {subject} · {name}. Retrouvez vos classes, vos séances et les notes du trimestre en un coup d’œil.',
+            { subject: t(data.teacher.subject), name: data.teacher.name })
+            : t(isEarlyChildhood ? 'Voici l’essentiel de votre journée d’accueil.' : isAcademic ? 'Voici l’essentiel de vos enseignements et formations.' : 'Voici l’essentiel de votre journée d’enseignement.')}
         </p>
         <div className="hello-stats">
           <div>
             <div className="v">{kpis?.students ?? 0}</div>
-            <div className="l">{t("Élèves dans mes classes")}</div>
+            <div className="l">{t(learnerLabel)}</div>
           </div>
           <div>
-            <div className="v">{kpis?.classes ?? 0}</div>
-            <div className="l">{t("Classes suivies")}</div>
+            <div className="v">{programGroupCount}</div>
+            <div className="l">{t(groupLabel)}</div>
           </div>
-          <div>
+          {!isEarlyChildhood ? <div>
             <div className="v">{formatAverage(kpis?.average ?? null)}<span style={{ fontSize: 12, color: '#8dc2b8' }}>/20</span></div>
-            <div className="l">{t("Moyenne de mes classes")}</div>
-          </div>
+            <div className="l">{t(isAcademic ? 'Moyenne des évaluations' : 'Moyenne de mes classes')}</div>
+          </div> : <div>
+            <div className="v">{rate === null ? '—' : `${rate}%`}</div>
+            <div className="l">{t('Présence du jour')}</div>
+          </div>}
           <div>
             <div className="v">{kpis?.sessionsToday ?? 0}</div>
-            <div className="l">{t("Séances aujourd’hui")}</div>
+            <div className="l">{t(isEarlyChildhood ? 'Activités aujourd’hui' : isTraining ? 'Sessions aujourd’hui' : 'Séances aujourd’hui')}</div>
           </div>
         </div>
       </section>
 
       <div className="grid grid-4 mt-16">
         <StatCard
-          label={t("Élèves suivis")} icon={Users} loading={isLoading}
+          label={t(learnerLabel)} icon={Users} loading={isLoading}
           value={String(kpis?.students ?? 0)}
-          foot={<span>{t('Classes suivies : {count}', { count: kpis?.classes ?? 0 })}</span>}
+          foot={<span>{t('{groups} : {count}', { groups: groupLabel, count: programGroupCount })}</span>}
         />
-        <StatCard
-          label={t("Notes saisies")} icon={Award} tone="violet" loading={isLoading}
-          value={String(kpis?.gradesEntered ?? 0)}
-          foot={<span>{t(data?.term ?? 'Trimestre')}</span>}
-        />
+        {isAcademic ? (
+          <StatCard label={t(institutionMode === 'training' ? 'Modules attribués' : "Unités d'enseignement attribuées")} icon={BookOpen} tone="violet" loading={isLoading}
+            value={String(data?.myUnits?.length ?? 0)}
+            foot={<span>{t('Programmes suivis : {count}', { count: data?.myPrograms?.length ?? 0 })}</span>} />
+        ) : isEarlyChildhood ? (
+          <StatCard label={t("Groupes d'accueil")} icon={School} tone="violet" loading={isLoading}
+            value={String(kpis?.classes ?? 0)} foot={<span>{t('Groupes suivis par votre équipe')}</span>} />
+        ) : (
+          <StatCard label={t("Notes saisies")} icon={Award} tone="violet" loading={isLoading}
+            value={String(kpis?.gradesEntered ?? 0)} foot={<span>{t(periodLabel)}</span>} />
+        )}
         <StatCard
           label={t("Présence du jour")} icon={UserCheck} tone="info" loading={isLoading}
           value={rate === null ? '—' : `${rate}%`}
-          foot={<span>{t('Pointages dans mes classes : {count}', { count: data?.today.attendance.total ?? 0 })}</span>}
+          foot={<span>{t('Pointages dans mes groupes : {count}', { count: data?.today.attendance.total ?? 0 })}</span>}
         />
-        <StatCard
-          label={t("Moyenne")} icon={GraduationCap} tone="amber" loading={isLoading}
+        {!isEarlyChildhood && <StatCard
+          label={t(isAcademic ? 'Moyenne des évaluations' : 'Moyenne')} icon={GraduationCap} tone="amber" loading={isLoading}
           value={`${formatAverage(kpis?.average ?? null)}/20`}
           foot={<Badge tone={appreciationOf(kpis?.average ?? null).tone}>{t(appreciationOf(kpis?.average ?? null).label)}</Badge>}
-        />
+        />}
+        {isEarlyChildhood && <StatCard
+          label={t('Activités du jour')} icon={CalendarClock} tone="amber" loading={isLoading}
+          value={String(kpis?.sessionsToday ?? 0)} foot={<span>{t('Temps d’accueil et ateliers')}</span>} />}
       </div>
 
       <Card className="card-pad mt-16">
-        <SectionHead title={t("Raccourcis")} action={<span className="small muted">{t('Actions fréquentes : {count}', { count: SHORTCUTS.length })}</span>} />
+        <SectionHead title={t("Raccourcis")} action={<span className="small muted">{t('Actions fréquentes : {count}', { count: shortcuts.length })}</span>} />
         <div className="dash-shortcuts">
-          {SHORTCUTS.map((shortcut) => (
+          {shortcuts.map((shortcut) => (
             <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
               <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
               <span className="grow">
@@ -204,58 +261,91 @@ export function TeacherDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>{t("Mes classes")}</h3>
-              <p className="card-sub">{t("Effectif et moyenne du trimestre")}</p>
+              <h3>{t(isAcademic ? (isTraining ? 'Mes programmes de formation' : 'Mes programmes académiques') : isEarlyChildhood ? "Mes groupes d'accueil" : 'Mes classes')}</h3>
+              <p className="card-sub">{t(isAcademic ? 'Étudiants, modules et unités suivis' : isEarlyChildhood ? 'Effectifs et groupes dont vous vous occupez' : 'Effectif et moyenne du trimestre')}</p>
             </div>
-            <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Classes")}</Link>
+            <Link to={isAcademic ? '/app/filieres' : '/app/classes'} className="small strong" style={{ color: 'var(--primary-700)' }}>{t(isAcademic ? 'Programmes' : isEarlyChildhood ? 'Groupes' : 'Classes')}</Link>
           </div>
           <div className="card-body stack gap-12">
             {isLoading && <TableSkeleton rows={3} cols={3} />}
-            {!isLoading && !(data?.myClasses ?? []).length && (
-              <EmptyState
-                icon={School}
-                title={t("Aucune classe rattachée")}
-                description={t("La direction peut vous confier une classe depuis l’écran Classes.")}
-              />
+            {isAcademic ? (
+              <>
+                {!isLoading && !(data?.myPrograms ?? []).length && (
+                  <EmptyState icon={GraduationCap}
+                    title={t('Aucun programme rattaché')}
+                    description={t('La direction peut vous confier une unité ou un programme depuis l’espace académique.')} />
+                )}
+                {(data?.myPrograms ?? []).map((program) => (
+                  <div key={program.id} className="row gap-12" style={{ padding: '8px 0', borderBottom: '1px solid #eef2f0' }}>
+                    <span className="stat-icon" style={{ width: 32, height: 32, borderRadius: 9 }}><GraduationCap size={15} /></span>
+                    <div className="grow" style={{ minWidth: 0 }}>
+                      <div className="strong" style={{ fontSize: 13 }}>{program.name}</div>
+                      <div className="tiny muted">{t(program.degree)} · {t('Étudiants : {count}', { count: program.studentCount })} · {t('Unités : {count}', { count: program.unitCount })}</div>
+                    </div>
+                    <Link to={`/app/filieres/${program.id}`} className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t('Ouvrir')}</Link>
+                  </div>
+                ))}
+              </>
+            ) : (
+              <>
+                {!isLoading && !(data?.myClasses ?? []).length && (
+                  <EmptyState icon={School}
+                    title={t(isEarlyChildhood ? "Aucun groupe d'accueil rattaché" : 'Aucune classe rattachée')}
+                    description={t(isEarlyChildhood ? 'La direction peut vous confier un groupe depuis l’écran Classes.' : 'La direction peut vous confier une classe depuis l’écran Classes.')} />
+                )}
+                {(data?.myClasses ?? []).map((cls) => (
+                  <div key={cls.id} className="row gap-12" style={{ padding: '8px 0', borderBottom: '1px solid #eef2f0' }}>
+                    <span className="stat-icon" style={{ width: 32, height: 32, borderRadius: 9 }}><GraduationCap size={15} /></span>
+                    <div className="grow" style={{ minWidth: 0 }}>
+                      <div className="strong" style={{ fontSize: 13 }}>{cls.name}</div>
+                      <div className="tiny muted">{t(cls.level)}{cls.room ? ` · ${t('Salle {room}', { room: cls.room })}` : ''} · {t('Enfants : {count}', { count: cls.students })}</div>
+                    </div>
+                    {!isEarlyChildhood && <div className="right">
+                      <div className="strong nowrap">{cls.average === null ? '—' : `${formatAverage(cls.average)}/20`}</div>
+                      <div className="tiny muted">{t('Moyenne')}</div>
+                    </div>}
+                  </div>
+                ))}
+              </>
             )}
-            {(data?.myClasses ?? []).map((cls) => (
-              <div key={cls.id} className="row gap-12" style={{ padding: '8px 0', borderBottom: '1px solid #eef2f0' }}>
-                <span className="stat-icon" style={{ width: 32, height: 32, borderRadius: 9 }}>
-                  <GraduationCap size={15} />
-                </span>
-                <div className="grow" style={{ minWidth: 0 }}>
-                  <div className="strong" style={{ fontSize: 13 }}>{cls.name}</div>
-                  <div className="tiny muted">{t(cls.level)}{cls.room ? ` · ${t('Salle {room}', { room: cls.room })}` : ''} · {t('Élèves : {count}', { count: cls.students })}</div>
-                </div>
-                <div className="right">
-                  <div className="strong nowrap">{cls.average === null ? '—' : `${formatAverage(cls.average)}/20`}</div>
-                  <div className="tiny muted">{t('Moyenne')}</div>
-                </div>
-              </div>
-            ))}
           </div>
         </Card>
       </div>
+
+      {isMixed && (data?.myPrograms ?? []).length > 0 && (
+        <Card className="card-pad mt-16">
+          <SectionHead title={t('Mes programmes universitaires')} action={<Link to="/app/filieres" className="small strong">{t('Voir les filières')}</Link>} />
+          <div className="dash-shortcuts">
+            {(data?.myPrograms ?? []).map((program) => (
+              <Link key={program.id} to={`/app/filieres/${program.id}`} className="dash-shortcut">
+                <span className="dash-shortcut-icon"><GraduationCap size={16} /></span>
+                <span className="grow"><strong>{program.name}</strong><span className="tiny muted">{t('Étudiants : {count} · unités : {units}', { count: program.studentCount, units: program.unitCount })}</span></span>
+                <ArrowRight size={14} className="dash-shortcut-arrow" />
+              </Link>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <div className="dash-cols mt-16">
         <Card>
           <div className="card-head">
             <div>
-              <h3>{t("Absences et retards du jour")}</h3>
-              <p className="card-sub">{t("À suivre avant la fin de la journée")}</p>
+              <h3>{t(isEarlyChildhood ? 'Présences à suivre aujourd’hui' : 'Absences et retards du jour')}</h3>
+              <p className="card-sub">{t(isEarlyChildhood ? 'Enfants à accompagner avant le départ' : 'À suivre avant la fin de la journée')}</p>
             </div>
-            <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Pointer")}</Link>
+            <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{t(isEarlyChildhood ? 'Voir les présences' : 'Pointer')}</Link>
           </div>
           <div className="card-body">
             {!isLoading && !(data?.absents ?? []).length && (
-              <EmptyState icon={UserCheck} title={t("Personne à signaler")} description={t("Aucune absence ni retard enregistré aujourd’hui dans vos classes.")} />
+              <EmptyState icon={UserCheck} title={t("Personne à signaler")} description={t(isEarlyChildhood ? 'Aucune absence ni retard enregistré dans vos groupes aujourd’hui.' : 'Aucune absence ni retard enregistré aujourd’hui dans vos classes.')} />
             )}
             {(data?.absents ?? []).map((row, index) => (
               <div className="list-row" key={`${row.lastName}-${index}`}>
                 <Avatar name={`${row.firstName} ${row.lastName}`} size="sm" color={row.status === 'absent' ? '#bf3527' : '#c98a1a'} />
                 <div className="grow" style={{ minWidth: 0 }}>
                   <div className="strong truncate" style={{ fontSize: 12.5 }}>{row.firstName} {row.lastName}</div>
-                  <div className="tiny muted">{row.className ?? '—'}{row.session ? ` · ${row.session}` : ''}</div>
+                  <div className="tiny muted">{row.className ?? row.programName ?? '—'}{row.session ? ` · ${row.session}` : ''}</div>
                 </div>
                 <Badge tone={row.status === 'absent' ? 'danger' : 'warning'}>
                   {t(row.status === 'absent' ? 'Absent' : 'Retard')}
@@ -339,10 +429,10 @@ export function TeacherDashboard() {
           </div>
         </Card>
 
-        <Card>
+        {!isEarlyChildhood && <Card>
           <div className="card-head">
             <div>
-              <h3>{t("Dernières notes saisies")}</h3>
+              <h3>{t(isAcademic ? 'Dernières évaluations saisies' : 'Dernières notes saisies')}</h3>
               <p className="card-sub">{t(data?.term ?? 'Trimestre en cours')}</p>
             </div>
             <Link to="/app/resultats" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Notes & bulletins")}</Link>
@@ -369,7 +459,7 @@ export function TeacherDashboard() {
               </div>
             ))}
           </div>
-        </Card>
+        </Card>}
       </div>
 
       <div className="tiny muted mt-16">

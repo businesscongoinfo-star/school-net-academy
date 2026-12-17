@@ -11,10 +11,13 @@ import { Logo } from '../components/logo';
 import { LanguageSelector } from '../components/language-selector';
 import { PUBLIC_COPY } from '../lib/public-languages';
 import { MonerailsCoverage } from '../components/monerails-coverage';
-import { Button, Field, Input } from '../components/ui';
+import { Button, Field, Input, Select } from '../components/ui';
 import { useToast } from '../components/toast';
 import { COUNTRIES, countryByCode, convertFromFcfa, formatCurrency } from '../lib/countries';
 import type { CatalogResponse, Plan, User } from '../lib/types';
+import { INSTITUTION_TYPE_OPTIONS, type InstitutionType } from '../lib/institution-types';
+import { StaticText } from '../components/static-text';
+
 
 const STEPS = ['Établissement', 'Pays & devise', 'Offre', 'Votre compte'];
 
@@ -29,6 +32,7 @@ export function Signup() {
   const [step, setStep] = useState(0);
   const [schoolName, setSchoolName] = useState('');
   const [kind, setKind] = useState<'ecole' | 'universite' | 'mixte'>('ecole');
+  const [institutionType, setInstitutionType] = useState<InstitutionType>('ecole');
   const [countryCode, setCountryCode] = useState('CG');
   const [search, setSearch] = useState('');
   const [planId, setPlanId] = useState(() => searchParams.get('plan') ?? 'pro');
@@ -132,6 +136,7 @@ export function Signup() {
       }>('/platform/signup', {
         schoolName: schoolName.trim(),
         kind,
+        institutionType,
         country: country.name,
         countryCode: country.code,
         currency: country.currency,
@@ -245,8 +250,24 @@ export function Signup() {
                   placeholder="Ex. Complexe scolaire La Grâce"
                 />
               </Field>
+              <Field
+                htmlFor="signup-institution-type"
+                label={t("Type précis d’établissement")}
+                hint={t("Catégorie descriptive affichée dans l’annuaire public.")}
+              >
+                <Select
+                  id="signup-institution-type"
+                  value={institutionType}
+                  onChange={(event) => setInstitutionType(event.target.value as InstitutionType)}
+                >
+                  {INSTITUTION_TYPE_OPTIONS.map((option) => (
+                    <option key={option.id} value={option.id}>{t(option.label)}</option>
+                  ))}
+                </Select>
+              </Field>
               <div className="field">
-                <span className="label">{t("Type d'établissement")}</span>
+                <span className="label">{t("Périmètre pédagogique")}</span>
+                <p className="small muted">{t("Configuration technique des modules scolaires ou universitaires.")}</p>
                 <div className="kind-grid">
                   {[
                     { id: 'ecole', label: 'École / collège / lycée', icon: School },
@@ -326,13 +347,13 @@ export function Signup() {
                       <div className="grow">
                         <div className="row gap-8">
                           <strong>{plan.name}</strong>
-                          {plan.popular && <span className="badge badge-primary">Populaire</span>}
+                          {plan.popular && <span className="badge badge-primary">{<StaticText source={"Populaire"} />}</span>}
                         </div>
                         <p className="small muted">{plan.tagline}</p>
                       </div>
                       <div className="right">
                         <div className="plan-price">{priceLabel(plan)}</div>
-                        <div className="tiny muted">/ {plan.period}</div>
+                        <div className="tiny muted">{t(plan.period === 'an' ? '/an' : '/mois')}</div>
                       </div>
                     </div>
                     <p className="tiny muted" style={{ marginTop: 6 }}>
@@ -381,7 +402,7 @@ export function Signup() {
           {step === 3 && (
             <div className="stack gap-14">
               <Field htmlFor="signup-name" label={t("Votre nom complet")}>
-                <Input id="signup-name" autoFocus value={adminName} onChange={(event) => setAdminName(event.target.value)} placeholder="Ex. Chancelle Mabiala" />
+                <Input id="signup-name" autoFocus value={adminName} onChange={(event) => setAdminName(event.target.value)} placeholder="Ex. Chancelle Mabiala" data-sna-i18n-placeholder={"Ex. Chancelle Mabiala"} />
               </Field>
               <Field htmlFor="signup-email" label={t("Adresse e-mail")} hint={t(googleProfile ? 'Adresse vérifiée par Google.' : 'Elle servira d’identifiant de connexion ; une adresse Gmail convient.')}>
                 <Input id="signup-email" type="email" value={email} readOnly={Boolean(googleProfile)} onChange={(event) => setEmail(event.target.value)} placeholder="direction@mon-ecole.cg" />

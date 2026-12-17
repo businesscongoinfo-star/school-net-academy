@@ -52,6 +52,23 @@ L'application ne croit jamais un navigateur. Elle attend le **webhook** :
 | Fournisseur | l'intention doit être de type `monerails` (sinon `409`) |
 | Montant | un montant différent de celui attendu est refusé (`409`) et journalisé |
 
+### Champs Checkout effectivement rapprochés
+
+À la création de session, la réponse peut être nue, sous `data` ou enveloppée
+sous `data.object`. L'application exige l'identifiant (`id` ou `session_id`),
+`status = open`, le montant entier, la devise, `client_reference` identique à la
+référence locale et une URL HTTPS Monerails (`url`, `checkout_url` ou
+`checkoutUrl`). Une réponse incomplète n'ouvre jamais le lien.
+
+Pour le webhook signé, l'événement utilise `type` et `data.object`. La référence
+est lue dans `client_reference` ou `metadata.reference` / `metadata.client_reference`;
+la session est comparée à l'identifiant enregistré (`id`, `session_id` ou
+`checkout_session_id`). Le montant et la devise sont vérifiés au niveau de
+l'objet ou de son sous-objet `payment`. Un événement marqué payé ne peut activer
+l'abonnement que si ces données correspondent à l'intention. Les tests locaux
+couvrent les réponses enveloppées, le format événement `data.object`, les
+références en métadonnées, les montants/devise imbriqués et les rejouements.
+
 Ensuite : reçu généré, facture passée à « payée », encaissement inscrit en caisse,
 e-mail **et** SMS envoyés aux parents.
 
@@ -72,58 +89,51 @@ Pour qu'un parent puisse payer, les quatre conditions sont nécessaires :
 4. le parent ouvre **Paiements → Payer les frais en ligne**, choisit l'enfant puis la facture, vérifie le montant et continue sur la page hébergée Monerails.
 
 Après confirmation, la facture, le reçu et l'historique famille sont mis à jour.
-Le portefeuille de l'école est un **solde local théorique**, pas une lecture du
-solde Monerails : aujourd'hui il additionne le principal des paiements confirmés
-et soustrait les retraits enregistrés. Il ne réconcilie pas encore les champs
-`fee`/`net` remontés par Monerails. Ne pas promettre qu'un retrait du montant brut
-est immédiatement finançable.
 
-## Frais réseau : limite du Checkout hébergé
+## Frais réseau et solde du portefeuille
 
-La documentation Monerails v1 consultée (version publiée le 30 octobre 2026)
-confirme que le Checkout hébergé ne propose pas de champ `fee_payer`, surcharge ou
-commission à ajouter au payeur. Le guide précise que le client ne paie pas de frais
-sur la page et que les frais de collecte habituels sont débités du solde Monerails.
-Le résultat de la collecte renvoie ensuite `fee` et `net` (`amount - fee`). Voir
-[Checkout](https://docs.monerails.com/guides/checkout/),
-[Collections](https://docs.monerails.com/api-reference/collections/) et
-[Tarifs](https://monerails.com/pricing).
+Pour les paiements familiaux Mobile Money dont le pays, la devise et l'opérateur
+ont un barème connu, l'interface affiche le **principal**, la **majoration de
+réseau** et le total avant la redirection. `familyPaymentQuote()` utilise le
+barème public versionné dans `server/monerailsFees.js` pour estimer les frais de
+collecte et réserver aussi le frais de payout ultérieur; le Checkout est créé
+avec le total calculé et l'opérateur sélectionné. Les combinaisons sans tarif
+vérifié restent bloquées. La majoration n'est pas un champ `fee_payer` Monerails :
+elle est incluse dans le montant demandé au Checkout et doit être annoncée avant
+le paiement.
 
-Monerails indique que ses tarifs peuvent varier selon le pays, l'opérateur et le
-volume, et que le contrat fait foi lorsqu'un tarif public n'est pas applicable.
-Pour le Congo (`CG`, `XAF`), la couverture officielle répertorie MTN MoMo et
-Airtel Money; l'API est ouverte aux paiements et aux retraits Mobile Money, pas
-aux virements bancaires. La session hébergée actuelle laisse le parent choisir
-l'opérateur après sa création : l'application ne connaît donc pas le tarif exact
-à ajouter avant de créer une session.
+Le barème est une estimation publique, pas une garantie du tarif contractuel.
+À la confirmation, l'application enregistre le `fee` et le `net` réellement
+retournés par Monerails lorsqu'ils sont disponibles. Le solde retirable est
+calculé à partir du net confirmé, des réserves de payout en cours et du barème
+de payout sélectionné. Une collecte sans frais/net confirmé est signalée comme
+non rapprochée et ne finance pas un retrait. Si le net reçu ne couvre pas le
+principal et la réserve de payout attendue, l'écart reste visible et le montant
+retirable est limité au solde prestataire effectivement couvert.
 
-**Ne pas ajouter une majoration estimée ni réutiliser le taux de retrait configuré
-comme s'il s'agissait du tarif Monerails.** Pour faire supporter la collecte au
-parent sans montant arbitraire, il faut obtenir le barème applicable à notre
-compte pour chaque pays/opérateur et confirmer avec Monerails que l'ajustement du
-montant facturé est autorisé. L'interface devra alors annoncer le total et la
-majoration avant de rediriger vers le Checkout, et restreindre la session à la
-méthode dont le tarif est connu. Tant que cela n'est pas confirmé, le Checkout ne
-facture que le montant de la facture et le portefeuille reste affiché comme brut.
+Pour modifier ou valider le barème, comparer les valeurs codées et leurs sources
+par pays/opérateur avec le contrat Monerails du compte. Une modification de tarif
+peut changer le total présenté à la famille; elle doit être vérifiée avant une
+mise en production.
 
-## Retraits automatiques : API disponible, intégration à faire
+## Retraits Mobile Money via l'API Payouts
 
-Monerails documente `POST /v1/payouts` pour transférer un montant à un destinataire
-Mobile Money ou bancaire; le payout renvoie son propre `fee`, réservé **en plus**
-du montant envoyé, et peut rester `processing` jusqu'au webhook
-`payout.succeeded` ou `payout.failed`. Au Congo, seul le retrait vers un wallet
-Mobile Money est ouvert; un virement bancaire n'est pas pris en charge. Voir
-[Couverture](https://docs.monerails.com/coverage/),
-[API Payouts](https://docs.monerails.com/api-reference/payouts/) et
-[Webhooks](https://docs.monerails.com/webhook-events/).
+Le parcours école appelle maintenant `POST /v1/payouts` pour soumettre un retrait
+Mobile Money. Il exige une clé API, un secret de webhook, un opérateur couvert par
+un barème local et un solde suffisant pour le montant demandé **plus** le frais
+estimé. Le minimum de retrait est configurable par la plateforme; le pourcentage
+vient du barème public versionné, pas de ce réglage minimum.
 
-Le code actuel n'appelle pas cette API : les retraits sont des demandes validées
-et marquées payées par la plateforme. Avant d'activer le payout automatique, il
-faut enregistrer et valider pour chaque école le nom du bénéficiaire, le numéro et
-l'opérateur, gérer les statuts/signatures/idempotence des payouts, et réconcilier
-les frais de collecte et de payout avec le solde propre à l'école. Le taux de
-retrait existant dans les paramètres plateforme ne remplace pas le `fee` retourné
-par Monerails.
+La demande réserve immédiatement les fonds et utilise sa référence comme clé
+d'idempotence. Le serveur rapproche la réponse, le webhook signé ou une
+vérification API à la demande par référence ou identifiant; il compare le montant
+et la devise lorsqu'ils sont renvoyés et enregistre le frais réel communiqué.
+Tout écart est signalé. En cas de réponse réseau incertaine, l'interface conserve la demande
+et propose de vérifier son statut : ne pas créer une seconde demande. Les statuts
+finaux proviennent de Monerails; une incohérence ou un écart de frais est
+journalisé et signalé. Le payout automatique actuel est Mobile Money seulement;
+les demandes bancaires et les anciennes demandes manuelles restent des cas
+séparés.
 
 ## Tester sans facture : le lien de paiement de 100 FCFA
 
@@ -158,6 +168,23 @@ d'encaisser le premier franc.
 | Montants | entiers, en unités mineures (XAF : le franc, sans décimale) |
 | Devises | XAF, XOF, GNF, CDF, KES, GHS, UGX, TZS, RWF |
 
+Pour les abonnements, les tarifs du catalogue et l'historique local sont en
+unités majeures (par exemple 72 000 CDF). Le champ Checkout envoyé à Monerails
+est converti en unité mineure : facteur 100 pour CDF, KES et GHS; facteur 1
+pour XAF, XOF, GNF, UGX, TZS et RWF. CDF fait exception à la convention locale
+de l'application, qui l'affiche et le conserve en unités entières.
+
+Exemple de contrôle pour l'offre Université en RDC : 120 000 XAF → 576 000 CDF
+au tarif catalogue, puis `amount: 57600000` dans la requête Checkout (centimes).
+La page hébergée doit afficher **576 000 CDF**; envoyer `576000` l'afficherait comme
+**5 760 CDF**, soit cent fois moins. La description doit indiquer les **12 mois**
+achetés, et non « 30 jours ».
+
+Les offres Essentiel et Pro sont mensuelles. L'offre Université est annuelle :
+120 000 FCFA paient 12 mois (le champ `months` reste à 12 pour la durée, sans
+multiplier à nouveau le tarif annuel). Pour les offres mensuelles, `months`
+multiplie à la fois le montant et la période activée.
+
 Variables d'environnement équivalentes : `MONERAILS_API_KEY`,
 `MONERAILS_WEBHOOK_SECRET`, `MONERAILS_BASE_URL`.
 
@@ -183,8 +210,9 @@ traite manuellement dans les paiements de l'école.
    sans facture d'élève (`invoice_id NULL`) et porte `metadata.kind = subscription`.
 3. Le client règle ; Monerails appelle le webhook signé. La branche « intention
    sans facture » active l'abonnement (`activateFromIntent` → `activateSubscription`) :
-   `status = actif`, `paid_until = +30 j` (365 j pour Université), ligne
-   `subscriptions` créée, e-mail + SMS + notification à la direction, audit
+   `status = actif`, période ajoutée à `paid_until` si elle est encore valide,
+   sinon à partir d'aujourd'hui (1 mois pour Essentiel/Pro, 12 mois pour
+   Université), ligne `subscriptions` créée, e-mail + SMS + notification à la direction, audit
    `abonnement.paiement_en_ligne`. La prolongation part de `paid_until` existant :
    aucun jour payé n'est perdu.
 4. La page `/paiement/succes?ref=…` interroge `GET /api/public/subscription/:reference`

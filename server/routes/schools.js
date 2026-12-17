@@ -16,6 +16,7 @@ import { all, get, run, now, uid } from '../db.js';
 import { asyncHandler, parseBody, badRequest, forbidden, notFound, schoolIdOf } from '../helpers.js';
 import { toUser } from '../auth.js';
 import { accessState, trialEndsAt, TRIAL_DAYS } from '../platform.js';
+import { INSTITUTION_TYPE_IDS, normalizeInstitutionType } from '../institution-types.js';
 
 const router = Router();
 
@@ -77,6 +78,7 @@ function schoolsOf(user) {
         id: row.id,
         name: row.name,
         kind: row.kind,
+        institutionType: normalizeInstitutionType(row.institution_type, row.kind),
         country: row.country,
         countryCode: row.country_code,
         currency: row.currency,
@@ -122,6 +124,7 @@ router.get('/mine', asyncHandler(async (req, res) => {
 const createSchema = z.object({
   name: z.string().min(3, "Nom de l'établissement requis.").max(120),
   kind: z.enum(KINDS).default('ecole'),
+  institutionType: z.enum(INSTITUTION_TYPE_IDS).optional(),
   country: z.string().min(2, 'Pays requis.').max(80),
   countryCode: z.string().min(2).max(3),
   currency: z.string().min(3).max(3),
@@ -148,10 +151,11 @@ router.post('/', asyncHandler(async (req, res) => {
   const id = uid('tnt');
   const ts = now();
   run(
-    `INSERT INTO tenants (id, name, kind, country, country_code, currency, email, phone, status, plan,
+    `INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, email, phone, status, plan,
        trial_ends_at, seats, owner_id, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'essai', 'pro', ?, 12, ?, ?, ?, ?)`,
-    id, name, data.kind, data.country.trim(), data.countryCode.toUpperCase(), data.currency.toUpperCase(),
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'essai', 'pro', ?, 12, ?, ?, ?, ?)`,
+    id, name, data.kind, normalizeInstitutionType(data.institutionType, data.kind),
+    data.country.trim(), data.countryCode.toUpperCase(), data.currency.toUpperCase(),
     data.email ? data.email.toLowerCase().trim() : (req.user.email ?? null), data.phone ?? null,
     trialEndsAt(TRIAL_DAYS), req.user.id,
     `Établissement ajouté par ${req.user.name} — essai de ${TRIAL_DAYS} jours`,

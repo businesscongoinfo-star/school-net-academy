@@ -4,6 +4,8 @@ import { AlertTriangle, Bell, CheckCircle2, Info, Mail, MessageSquare, Save } fr
 import { get, put, ApiError } from '../lib/api';
 import { Badge, Button, Card, Field, Input, SkeletonLine } from './ui';
 import { useToast } from './toast';
+import { StaticText } from './static-text';
+
 
 type Event = { kind: string; label: string; description: string };
 type Channel = { ready: boolean; provider: string | null } & Record<string, unknown>;
@@ -57,8 +59,8 @@ export function NotificationsPanel() {
   if (isError || !data) {
     return (
       <Card className="card-pad">
-        <div className="row gap-10"><AlertTriangle size={16} /> Paramètres indisponibles.</div>
-        <Button className="mt-12" onClick={() => refetch()}>Réessayer</Button>
+        <div className="row gap-10"><AlertTriangle size={16} />{<StaticText source={" Paramètres indisponibles."} />}</div>
+        <Button className="mt-12" onClick={() => refetch()}>{<StaticText source={"Réessayer"} />}</Button>
       </Card>
     );
   }
@@ -80,14 +82,10 @@ export function NotificationsPanel() {
         <div className="row gap-10" style={{ alignItems: 'flex-start' }}>
           <span className="stat-icon" style={{ flex: 'none' }}><Bell size={17} /></span>
           <div className="grow">
-            <h3 style={{ fontSize: 15 }}>Notifications automatiques des familles</h3>
-            <p className="small muted" style={{ marginTop: 4 }}>
-              Inscription, paiement, note, absence, candidature, annonce, bibliothèque, carte scolaire :
-              chaque événement prévient le tuteur par e-mail et par SMS. Décochez ce que vous ne souhaitez pas
-              envoyer — rien n’est jamais envoyé sans votre accord.
-            </p>
+            <h3 style={{ fontSize: 15 }}>{<StaticText source={"Notifications automatiques des familles"} />}</h3>
+            <p className="small muted" style={{ marginTop: 4 }}>{<StaticText source={"Inscription, paiement, note, absence, candidature, annonce, bibliothèque, carte scolaire : chaque événement prévient le tuteur par e-mail et par SMS. Décochez ce que vous ne souhaitez pas envoyer — rien n’est jamais envoyé sans votre accord."} />}</p>
           </div>
-          <Badge tone="primary">{data.events.length} événements</Badge>
+          <Badge tone="primary">{data.events.length}{<StaticText source={" événements"} />}</Badge>
         </div>
       </Card>
 
@@ -96,18 +94,16 @@ export function NotificationsPanel() {
           <div className="row gap-10">
             <span className={`status-dot ${email.ready ? 'on' : 'off'}`} />
             <div className="grow">
-              <div className="strong">E-mail</div>
+              <div className="strong">{<StaticText source={"E-mail"} />}</div>
               <div className="tiny muted">
                 {email.ready ? `Fournisseur ${email.provider}` : 'Aucun fournisseur actif'}
               </div>
             </div>
             <Badge tone={email.ready ? 'success' : 'warning'}>{email.ready ? 'Actif' : 'À configurer'}</Badge>
           </div>
-          <div className="tiny muted mt-10" style={{ lineHeight: 1.7 }}>
-            Expéditeur : <strong>{email.from}</strong><br />
-            {email.fromValid === false && <>Adresse incomplète — secours : {email.fallbackFrom}<br /></>}
-            {email.smtp?.host && <>SMTP : {email.smtp.host}:{email.smtp.port}<br /></>}
-            Envoyés {data.mail.counts.sent} · en attente {data.mail.counts.pending} · échecs {data.mail.counts.failed}
+          <div className="tiny muted mt-10" style={{ lineHeight: 1.7 }}>{<StaticText source={"Expéditeur : "} />}<strong>{email.from}</strong><br />
+            {email.fromValid === false && <>{<StaticText source={"Adresse incomplète — secours : "} />}{email.fallbackFrom}<br /></>}
+            {email.smtp?.host && <>{<StaticText source={"SMTP : "} />}{email.smtp.host}:{email.smtp.port}<br /></>}{<StaticText source={"Envoyés "} />}{data.mail.counts.sent}{<StaticText source={" · en attente "} />}{data.mail.counts.pending}{<StaticText source={" · échecs "} />}{data.mail.counts.failed}
           </div>
         </Card>
 
@@ -115,15 +111,15 @@ export function NotificationsPanel() {
           <div className="row gap-10">
             <span className={`status-dot ${sms.ready ? 'on' : 'off'}`} />
             <div className="grow">
-              <div className="strong">SMS</div>
+              <div className="strong">{<StaticText source={"SMS"} />}</div>
               <div className="tiny muted">{sms.ready ? `Passerelle ${sms.provider}` : 'Mode simulation'}</div>
             </div>
             <Badge tone={sms.ready ? 'success' : 'neutral'}>{sms.ready ? 'Actif' : 'Simulation'}</Badge>
           </div>
           <div className="tiny muted mt-10" style={{ lineHeight: 1.7 }}>
             {sms.ready
-              ? <>Expéditeur « {sms.sender} » : les messages partent réellement.</>
-              : <>Sans passerelle, les SMS sont journalisés (aucun coût, aucun envoi). Ajoutez un opérateur dans la super administration pour les activer.</>}
+              ? <>{<StaticText source={"Expéditeur « "} />}{sms.sender}{<StaticText source={" » : les messages partent réellement."} />}</>
+              : <>{<StaticText source={"Sans passerelle, les SMS sont journalisés (aucun coût, aucun envoi). Ajoutez un opérateur dans la super administration pour les activer."} />}</>}
           </div>
         </Card>
       </div>
@@ -131,8 +127,8 @@ export function NotificationsPanel() {
       <Card>
         <div className="card-head">
           <div>
-            <h3>Événements</h3>
-            <p className="card-sub">Chaque ligne s’applique immédiatement aux prochains envois.</p>
+            <h3>{<StaticText source={"Événements"} />}</h3>
+            <p className="card-sub">{<StaticText source={"Chaque ligne s’applique immédiatement aux prochains envois."} />}</p>
           </div>
           {data.canEdit && (
             <Button
@@ -141,18 +137,16 @@ export function NotificationsPanel() {
               loading={save.isPending}
               disabled={!dirty}
               onClick={() => save.mutate()}
-            >
-              Enregistrer
-            </Button>
+            >{<StaticText source={"Enregistrer"} />}</Button>
           )}
         </div>
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
-                <th>Événement</th>
-                <th style={{ width: 110 }}>E-mail</th>
-                <th style={{ width: 110 }}>SMS</th>
+                <th>{<StaticText source={"Événement"} />}</th>
+                <th style={{ width: 110 }}>{<StaticText source={"E-mail"} />}</th>
+                <th style={{ width: 110 }}>{<StaticText source={"SMS"} />}</th>
               </tr>
             </thead>
             <tbody>
@@ -198,12 +192,7 @@ export function NotificationsPanel() {
         <div className="row gap-8" style={{ alignItems: 'flex-start' }}>
           <Info size={15} style={{ color: 'var(--primary)', marginTop: 2 }} />
           <div className="small muted" style={{ lineHeight: 1.75 }}>
-            <strong style={{ color: 'var(--ink)' }}>Des e-mails gratuits, sans abonnement.</strong>{' '}
-            Resend offre 3 000 messages par mois (déjà en place) ; un compte Gmail avec mot de passe
-            d’application fonctionne aussi en SMTP, tout comme Brevo ou Mailjet en offre gratuite.
-            Les messages non partis restent dans le journal de la super administration (Intégrations),
-            d’où ils peuvent être relancés tant que le contenu est conservé (30 jours).
-          </div>
+            <strong style={{ color: 'var(--ink)' }}>{<StaticText source={"Des e-mails gratuits, sans abonnement."} />}</strong>{' '}{<StaticText source={"Resend offre 3 000 messages par mois (déjà en place) ; un compte Gmail avec mot de passe d’application fonctionne aussi en SMTP, tout comme Brevo ou Mailjet en offre gratuite. Les messages non partis restent dans le journal de la super administration (Intégrations), d’où ils peuvent être relancés tant que le contenu est conservé (30 jours)."} />}</div>
         </div>
       </Card>
     </div>

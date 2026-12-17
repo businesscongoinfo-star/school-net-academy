@@ -10,6 +10,7 @@ import { emailTo } from '../notify.js';
 import { confirmIntent } from './finance.js';
 import { syncMonerailsPayout } from '../wallet.js';
 import { recordAudit } from '../audit.js';
+import { activateFromIntent, noteIntentFailure, subscriptionPaymentMismatch } from '../subscriptions.js';
 
 /** Webhook public de paiement Monerails, authentifié par signature HMAC. */
 const router = Router();
@@ -91,6 +92,7 @@ router.post(
 
     const reference = object.client_reference
       ?? object.metadata?.reference
+      ?? object.metadata?.client_reference
       ?? null;
     if (!reference) return res.status(400).json({ error: 'reference_manquante' });
 
@@ -126,10 +128,16 @@ router.post(
       return res.status(409).json({ error: 'fournisseur_incoherent', attendu: intent.provider });
     }
 
-    const paid = type.endsWith('.completed') || type.endsWith('.succeeded')
-      || object.status === 'complete' || object.status === 'succeeded';
-    const failed = type.endsWith('.expired') || type.endsWith('.failed') || type.endsWith('.canceled')
-      || ['failed', 'expired', 'canceled', 'cancelled'].includes(String(object.status));
+    const objectStatuses = [object.status, object.payment_status, object.payment?.status]
+      .filter((value) => value !== undefined && value !== null)
+      .map((value) => String(value).toLowerCase());
+    const paidEvent = type.endsWith('.completed') || type.endsWith('.succeeded');
+    const failedEvent = type.endsWith('.expired') || type.endsWith('.failed')
+      || type.endsWith('.canceled') || type.endsWith('.cancelled');
+    const paid = paidEvent || (!failedEvent
+      && objectStatuses.some((status) => ['complete', 'completed', 'succeeded', 'paid', 'successful'].includes(status)));
+    const failed = failedEvent || (!paidEvent
+      && objectStatuses.some((status) => ['failed', 'expired', 'canceled', 'cancelled'].includes(status)));
     let intentDetails = {};
     try { intentDetails = JSON.parse(intent.payload || '{}'); } catch { /* format ancien */ }
     const directCollection = intentDetails.paymentFlow === 'collection';
@@ -234,33 +242,48 @@ router.post(
         }
       }
 
-      // Réponse immédiate pour les abonnements : Monerails réessaie en cas de lenteur.
-      res.status(200).json({ received: true });
-
-      /*
-       * Abonnement de la plateforme : l'intention n'a pas de facture d'élève,
-       * elle porte le tenant à activer. Le webhook active l'accès, prolonge
-       * `paid_until` et prévient la direction par e-mail et SMS.
-       */
-      if (!paid) {
-        /*
-         * On conserve le motif de l'opérateur (`failure_code`, `failure_message`) :
-         * c'est la seule façon de répondre au client qui demande « pourquoi mon
-         * paiement est refusé ? » (solde, compte non activé, approbation, etc.).
-         */
-        const { noteIntentFailure } = await import('../subscriptions.js');
+      if (meta.kind !== 'subscription') {
+        return res.status(200).json({ received: true, ignored: 'intention_sans_facture' });
+      }
+      if (!type.startsWith('checkout.session.')) {
+        recordAudit({ req, action: 'abonnement.webhook_type_invalide', entity: 'payment_intent', entityId: intent.id,
+          after: { reference: intent.reference, type } });
+        return res.status(400).json({ error: 'type_evenement_incoherent' });
+      }
+      const mismatch = subscriptionPaymentMismatch(intent, object, {
+        requireAmount: paid,
+        requireCurrency: paid,
+      });
+      if (mismatch) {
+        recordAudit({ req, action: 'abonnement.webhook_incoherent', entity: 'payment_intent', entityId: intent.id,
+          after: { reference: intent.reference, type, motif: mismatch,
+            attenduMinor: intent.amount_minor, deviseAttendue: intent.currency } });
+        return res.status(400).json({ error: 'paiement_incoherent', detail: mismatch });
+      }
+      if (intent.status === 'paye') return res.status(200).json({ received: true, alreadyConfirmed: true });
+      if (failed) {
         const failure = noteIntentFailure(intent, {
           code: object.failure_code ?? object.status ?? type,
           message: object.failure_message ?? null,
         });
         recordAudit({
-          action: 'abonnement.paiement_echec', entity: 'payment_intent', entityId: intent.id,
+          req, action: 'abonnement.paiement_echec', entity: 'payment_intent', entityId: intent.id,
           after: { reference: intent.reference, type, motif: failure.message, code: failure.code },
         });
-        return;
+        return res.status(200).json({ received: true, failed: true });
       }
-      const { activateFromIntent } = await import('../subscriptions.js');
-      const activated = activateFromIntent(intent);
+      if (!paid) return res.status(200).json({ received: true, pending: true });
+
+      let activated;
+      try {
+        activated = activateFromIntent(intent);
+        if (!activated.ok) throw new Error(activated.error ?? 'Activation impossible.');
+      } catch (error) {
+        recordAudit({ req, action: 'abonnement.activation_echec', entity: 'payment_intent', entityId: intent.id,
+          after: { reference: intent.reference, erreur: String(error?.message ?? error).slice(0, 200) } });
+        return res.status(500).json({ error: 'activation_impossible' });
+      }
+      res.status(200).json({ received: true, activated: true });
       if (activated.ok && !activated.alreadyConfirmed) {
         const owner = activated.tenant?.owner_id
           ? get('SELECT id, name, email, phone FROM users WHERE id = ?', activated.tenant.owner_id)
@@ -279,7 +302,7 @@ router.post(
           sendSms({ tenantId: activated.tenant.id, to: phone, body: `SchoolNet : abonnement active jusqu'au ${String(activated.tenant.paid_until ?? '').slice(0, 10)}. Merci !` }).catch(() => null);
         }
         recordAudit({
-          action: 'abonnement.paiement_en_ligne', entity: 'subscription', entityId: activated.subscription?.id ?? null,
+          req, action: 'abonnement.paiement_en_ligne', entity: 'subscription', entityId: activated.subscription?.id ?? null,
           after: { reference: intent.reference, plan: activated.plan?.id, montant: intent.amount_minor, devise: intent.currency },
           schoolId: activated.tenant.id, tenantId: activated.tenant.id,
         });

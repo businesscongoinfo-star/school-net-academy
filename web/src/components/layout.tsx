@@ -28,6 +28,11 @@ import { useLanguage, translate } from '../lib/language';
 import { PUBLIC_COPY } from '../lib/public-languages';
 import { LanguageSelector } from './language-selector';
 import { mergeContent, useSiteContent } from '../lib/content';
+import { StaticText } from './static-text';
+import {
+  institutionDashboardMode, institutionNavigationLabel, institutionRouteVisible, institutionSectionLabel,
+} from '../lib/institution-types';
+
 
 export interface NavItem {
   to: string;
@@ -196,9 +201,10 @@ export function AppShell() {
   if (!user) return null;
 
   const role = user.role;
+  const institutionMode = institutionDashboardMode(user.tenant?.institutionType, user.tenant?.kind);
   /** Un compte du personnel ne voit que les entrées de son domaine. */
   const visibleFor = (item: NavItem) => {
-    if (!item.roles.includes(role)) return false;
+    if (!item.roles.includes(role) || !institutionRouteVisible(institutionMode, item.to)) return false;
     if (role !== 'staff') return true;
     if (!item.module) return true;
     return (user.staffModules ?? []).includes(item.module);
@@ -235,7 +241,7 @@ export function AppShell() {
 
   return (
     <div className="shell">
-      <a className="skip-link" href="#contenu-principal">Aller au contenu principal</a>
+      <a className="skip-link" href="#contenu-principal">{<StaticText source={"Aller au contenu principal"} />}</a>
       <div className="global-progress" data-active={fetching > 0} aria-hidden="true">
         <span />
       </div>
@@ -244,7 +250,7 @@ export function AppShell() {
       <aside className={clsx('sidebar', sidebarOpen && 'open')}>
         <div className="sidebar-brand">
           <Logo />
-          <button className="icon-btn mobile-toggle" style={{ marginLeft: 'auto', color: '#a9cbc4' }} onClick={() => setSidebarOpen(false)} aria-label="Fermer le menu">
+          <button className="icon-btn mobile-toggle" style={{ marginLeft: 'auto', color: '#a9cbc4' }} onClick={() => setSidebarOpen(false)} aria-label="Fermer le menu" data-sna-i18n-aria-label={"Fermer le menu"}>
             <X size={18} />
           </button>
         </div>
@@ -255,7 +261,7 @@ export function AppShell() {
             if (!items.length) return null;
             return (
               <div key={section.title}>
-                <div className="sidebar-section">{t(section.title)}</div>
+                <div className="sidebar-section">{t(institutionSectionLabel(institutionMode, section.title))}</div>
                 {items.map((item) => (
                   <NavLink
                     key={item.to}
@@ -264,7 +270,7 @@ export function AppShell() {
                     className={({ isActive }) => clsx('sidebar-link', isActive && 'active')}
                   >
                     <item.icon size={17} />
-                    <span lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{t(item.label)}</span>
+                    <span lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{t(institutionNavigationLabel(institutionMode, item.label))}</span>
                   </NavLink>
                 ))}
               </div>
@@ -282,7 +288,7 @@ export function AppShell() {
             <NavLink to="/app/abonnement" className={clsx('sidebar-plan', access?.blocked && 'danger')}>
               <Sparkles size={14} />
               <span className="grow">{trialLabel}</span>
-              <span className="tiny">Gérer</span>
+              <span className="tiny">{<StaticText source={"Gérer"} />}</span>
             </NavLink>
           )}
         </nav>
@@ -292,9 +298,9 @@ export function AppShell() {
           <div className="sidebar-help">
             <div className="row gap-8">
               <LifeBuoy size={14} style={{ color: '#5eead4' }} />
-              <strong>Besoin d'aide ?</strong>
+              <strong>{<StaticText source={"Besoin d'aide ?"} />}</strong>
             </div>
-            {secretariat.hours && <p>Le secrétariat répond {secretariat.hours}</p>}
+            {secretariat.hours && <p>{<StaticText source={"Le secrétariat répond "} />}{secretariat.hours}</p>}
             {(secretariat.phone || secretariat.email) && <div className="sidebar-help-contacts">
               {secretariat.phone && <a href={`tel:${secretariat.phone.replace(/[^+\d]/g, '')}`}>{secretariat.phone}</a>}
               {secretariat.email && <a href={`mailto:${secretariat.email}`}>{secretariat.email}</a>}
@@ -310,8 +316,8 @@ export function AppShell() {
               className="icon-btn"
               style={{ color: '#7fada4', width: 30, height: 30 }}
               onClick={handleLogout}
-              aria-label="Se déconnecter"
-              title="Se déconnecter"
+              aria-label="Se déconnecter" data-sna-i18n-aria-label={"Se déconnecter"}
+              title="Se déconnecter" data-sna-i18n-title={"Se déconnecter"}
             >
               <LogOut size={15} />
             </button>
@@ -321,25 +327,25 @@ export function AppShell() {
 
       <div className="main">
         <header className="topbar">
-          <button className="icon-btn mobile-toggle" onClick={() => setSidebarOpen(true)} aria-label="Ouvrir le menu">
+          <button className="icon-btn mobile-toggle" onClick={() => setSidebarOpen(true)} aria-label="Ouvrir le menu" data-sna-i18n-aria-label={"Ouvrir le menu"}>
             <Menu size={19} />
           </button>
           <div className="page-crumb">
-            <span className="hide-sm">School Net Academy</span>
+            <span className="hide-sm">{<StaticText source={"School Net Academy"} />}</span>
             <span className="hide-sm">/</span>
-            <strong>{t(current?.label ?? 'Espace')}</strong>
+            <strong>{t(institutionNavigationLabel(institutionMode, current?.label ?? 'Espace'))}</strong>
           </div>
           <div className="topbar-actions">
-            <button type="button" className="topbar-search" onClick={() => setPaletteOpen(true)} aria-label="Rechercher" title="Rechercher (Ctrl/⌘ + K)">
+            <button type="button" className="topbar-search" onClick={() => setPaletteOpen(true)} aria-label="Rechercher" data-sna-i18n-aria-label={"Rechercher"} title="Rechercher (Ctrl/⌘ + K)" data-sna-i18n-title={"Rechercher (Ctrl/⌘ + K)"}>
               <Search size={15} />
-              <span className="hide-sm">Rechercher…</span>
-              <kbd className="hide-sm">⌘K</kbd>
+              <span className="hide-sm">{<StaticText source={"Rechercher…"} />}</span>
+              <kbd className="hide-sm">{<StaticText source={"⌘K"} />}</kbd>
             </button>
             <button
               type="button"
               className="icon-btn"
               onClick={cycleTheme}
-              aria-label="Changer de thème"
+              aria-label="Changer de thème" data-sna-i18n-aria-label={"Changer de thème"}
               title={theme === 'light' ? 'Thème clair' : theme === 'dark' ? 'Thème sombre' : 'Thème automatique'}
             >
               {theme === 'dark' ? <Moon size={17} /> : theme === 'light' ? <Sun size={17} /> : <MonitorSmartphone size={17} />}
@@ -348,7 +354,7 @@ export function AppShell() {
               <NavLink
                 to="/app/abonnement"
                 className={clsx('topbar-plan', access?.blocked && 'danger')}
-                title="Abonnement et facturation"
+                title="Abonnement et facturation" data-sna-i18n-title={"Abonnement et facturation"}
               >
                 <BadgeDollarSign size={14} />
                 <span className="hide-sm">{trialLabel}</span>
@@ -356,7 +362,7 @@ export function AppShell() {
             )}
             <NotificationsBell />
             <div style={{ position: 'relative' }} ref={menuRef}>
-              <button className="topbar-user" onClick={() => setMenuOpen((open) => !open)} aria-label="Menu du compte" aria-expanded={menuOpen}>
+              <button className="topbar-user" onClick={() => setMenuOpen((open) => !open)} aria-label="Menu du compte" data-sna-i18n-aria-label={"Menu du compte"} aria-expanded={menuOpen}>
                 <Avatar name={user.name} color={user.avatarColor} src={user.profilePhoto} size="sm" />
                 <span className="meta">
                   <strong>{user.name.split(' ')[0]}</strong>
@@ -372,11 +378,9 @@ export function AppShell() {
                   </div>
                   <div className="sep" />
                   <button className="item" onClick={() => { setMenuOpen(false); navigate(isPlatformOnly ? '/plateforme/parametres' : '/app/parametres'); }}>
-                    <UserRound size={15} /> Mon profil
-                  </button>
+                    <UserRound size={15} />{<StaticText source={" Mon profil"} />}</button>
                   <button className="item" onClick={() => { setMenuOpen(false); navigate(isPlatformOnly ? '/plateforme/parametres' : '/app/parametres'); }}>
-                    <Settings size={15} /> Paramètres
-                  </button>
+                    <Settings size={15} />{<StaticText source={" Paramètres"} />}</button>
                   <InstallAppButton
                     variant="ghost"
                     size="sm"
@@ -384,16 +388,13 @@ export function AppShell() {
                     label="Installer l’application"
                   />
                   <button className="item" onClick={() => { setMenuOpen(false); setShortcutsOpen(true); }}>
-                    <Keyboard size={15} /> Raccourcis clavier
-                  </button>
+                    <Keyboard size={15} />{<StaticText source={" Raccourcis clavier"} />}</button>
                   <button className="item" onClick={() => { setMenuOpen(false); cycleTheme(); }}>
-                    {theme === 'dark' ? <Moon size={15} /> : theme === 'light' ? <Sun size={15} /> : <MonitorSmartphone size={15} />}
-                    Thème {theme === 'dark' ? 'sombre' : theme === 'light' ? 'clair' : 'automatique'}
+                    {theme === 'dark' ? <Moon size={15} /> : theme === 'light' ? <Sun size={15} /> : <MonitorSmartphone size={15} />}{<StaticText source={"Thème "} />}{theme === 'dark' ? 'sombre' : theme === 'light' ? 'clair' : 'automatique'}
                   </button>
                   <div className="sep" />
                   <button className="item danger" onClick={handleLogout}>
-                    <LogOut size={15} /> Se déconnecter
-                  </button>
+                    <LogOut size={15} />{<StaticText source={" Se déconnecter"} />}</button>
                 </div>
               )}
             </div>
@@ -406,7 +407,7 @@ export function AppShell() {
         <main className="page" id="contenu-principal" tabIndex={-1} dir={language === 'ar' ? 'rtl' : 'ltr'}>
           <Outlet />
         </main>
-        <MobileTabBar role={role} modules={user.staffModules} onMore={() => setSidebarOpen(true)} moreOpen={sidebarOpen} />
+        <MobileTabBar role={role} modules={user.staffModules} institutionMode={institutionMode} onMore={() => setSidebarOpen(true)} moreOpen={sidebarOpen} />
         <AiChat />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
         <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

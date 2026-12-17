@@ -8,6 +8,8 @@ import type { CardScanResult } from '../lib/types';
 import { nfcAvailable, readNfcTag } from '../lib/nfc';
 import { Button, Input } from './ui';
 import { useToast } from './toast';
+import { StaticText } from './static-text';
+
 
 type Status = 'present' | 'retard' | 'absent' | 'excuse';
 
@@ -106,11 +108,8 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
       <div className="scan-head">
         <span className="scan-icon"><ScanLine size={18} /></span>
         <div className="grow">
-          <div className="strong">Pointer par carte</div>
-          <div className="tiny muted">
-            Scannez le QR code, passez la carte sous la douchette ou approchez un badge NFC :
-            le statut sélectionné ({label(status).toLowerCase()}) est enregistré immédiatement.
-          </div>
+          <div className="strong">{<StaticText source={"Pointer par carte"} />}</div>
+          <div className="tiny muted">{<StaticText source={"Scannez le QR code, passez la carte sous la douchette ou approchez un badge NFC : le statut sélectionné ("} />}{label(status).toLowerCase()}{<StaticText source={") est enregistré immédiatement."} />}</div>
         </div>
         <div className="scan-status">
           {STATUS_OPTIONS.map((option) => {
@@ -142,17 +141,15 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
               submit(code, 'barcode');
             }
           }}
-          placeholder="Code carte (ex. SNA-26-K7P2QX), matricule ou lien du QR…"
-          aria-label="Code de la carte"
+          placeholder="Code carte (ex. SNA-26-K7P2QX), matricule ou lien du QR…" data-sna-i18n-placeholder={"Code carte (ex. SNA-26-K7P2QX), matricule ou lien du QR…"}
+          aria-label="Code de la carte" data-sna-i18n-aria-label={"Code de la carte"}
         />
         <Button
           variant="primary"
           icon={scan.isPending ? Loader2 : Keyboard}
           onClick={() => submit(code, 'barcode')}
           disabled={scan.isPending || !code.trim()}
-        >
-          Signer
-        </Button>
+        >{<StaticText source={"Signer"} />}</Button>
         {nfcAvailable() && (
           <Button variant="secondary" icon={nfcBusy ? Loader2 : Nfc} onClick={startNfc} disabled={nfcBusy || scan.isPending}>
             {nfcBusy ? 'Approchez la carte…' : 'Badge NFC'}
@@ -161,15 +158,10 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
       </div>
 
       <div className="tiny muted row gap-8 wrap" style={{ alignItems: 'center' }}>
-        <Undo2 size={12} />
-        Sélectionnez « Présent », « Retard », « Absent » ou « Excusé » avant de scanner : un seul geste
-        enregistre le pointage du jour.
-      </div>
+        <Undo2 size={12} />{<StaticText source={"Sélectionnez « Présent », « Retard », « Absent » ou « Excusé » avant de scanner : un seul geste enregistre le pointage du jour."} />}</div>
 
       {!nfcAvailable() && (
-        <div className="tiny muted">
-          Le NFC s’active sur Android (Chrome). Ici, utilisez le QR code ou une douchette : ils sont toujours disponibles.
-        </div>
+        <div className="tiny muted">{<StaticText source={"Le NFC s’active sur Android (Chrome). Ici, utilisez le QR code ou une douchette : ils sont toujours disponibles."} />}</div>
       )}
 
       {error && (

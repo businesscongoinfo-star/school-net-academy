@@ -9,6 +9,7 @@ import { issueStudentInvitation, inspectStudentInvitation, acceptStudentInvitati
 import { studentIdentity, studentPortalDocuments, studentPortalSnapshot } from '../studentPortal.js';
 import { asyncHandler, parseBody, forbidden, badRequest, notFound, conflict } from '../helpers.js';
 import { accessState, tenantOf } from '../platform.js';
+import { STUDENT_PROFILE_TENANT_SQL, supportsStudentProfiles } from '../institution-types.js';
 
 const router = Router();
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
@@ -23,7 +24,7 @@ router.use((req, res, next) => {
 router.get('/status', requireAuth, (req, res) => {
   if (req.user.role !== 'admin') return res.status(403).json({ error: 'Accès interdit.' });
   const tenant = tenantOf(req.user);
-  res.json({ enabled: Boolean(tenant && ['universite', 'mixte'].includes(tenant.kind) && !accessState(tenant).blocked) });
+  res.json({ enabled: Boolean(tenant && supportsStudentProfiles(tenant) && !accessState(tenant).blocked) });
 });
 
 // La direction transmet le lien en privé. Aucun mot de passe n'est visible ici.
@@ -86,7 +87,7 @@ router.get('/documents/:id', requireAuth, asyncHandler(async (req, res) => {
 router.get('/students/:studentId/documents', requireAuth, (req, res) => {
   if (req.user.role !== 'admin' || !req.user.schoolId) return res.status(403).json({ error: 'Accès interdit.' });
   if (accessState(tenantOf(req.user)).blocked) return res.status(403).json({ error: 'Accès indisponible pour cet établissement.' });
-  const student = db.prepare(`SELECT s.id,s.school_id FROM students s JOIN tenants t ON t.id=s.school_id AND t.kind IN ('universite','mixte')
+  const student = db.prepare(`SELECT s.id,s.school_id FROM students s JOIN tenants t ON t.id=s.school_id AND ${STUDENT_PROFILE_TENANT_SQL}
     WHERE s.id=? AND s.school_id=? AND s.student_type='etudiant'`).get(req.params.studentId, req.user.schoolId);
   if (!student) return res.status(404).json({ error: 'Étudiant introuvable.' });
   res.json({ documents: studentPortalDocuments(db, student) });
@@ -116,7 +117,7 @@ function parseDocument(data) {
 router.post('/students/:studentId/documents', requireAuth, asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin' || !req.user.schoolId) throw forbidden();
   if (accessState(tenantOf(req.user)).blocked) throw forbidden();
-  const student = db.prepare(`SELECT s.id,s.school_id FROM students s JOIN tenants t ON t.id=s.school_id AND t.kind IN ('universite','mixte')
+  const student = db.prepare(`SELECT s.id,s.school_id FROM students s JOIN tenants t ON t.id=s.school_id AND ${STUDENT_PROFILE_TENANT_SQL}
     WHERE s.id=? AND s.school_id=? AND s.student_type='etudiant' AND s.status='actif'`).get(req.params.studentId, req.user.schoolId);
   if (!student) throw notFound('Étudiant introuvable.');
   const data = parseDocument(parseBody(documentSchema, req.body));
@@ -133,7 +134,7 @@ router.post('/students/:studentId/documents', requireAuth, asyncHandler(async (r
 router.delete('/students/:studentId/documents/:documentId', requireAuth, asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin' || !req.user.schoolId) throw forbidden();
   if (accessState(tenantOf(req.user)).blocked) throw forbidden();
-  const student = db.prepare(`SELECT s.id FROM students s JOIN tenants t ON t.id=s.school_id AND t.kind IN ('universite','mixte')
+  const student = db.prepare(`SELECT s.id FROM students s JOIN tenants t ON t.id=s.school_id AND ${STUDENT_PROFILE_TENANT_SQL}
     WHERE s.id=? AND s.school_id=? AND s.student_type='etudiant'`).get(req.params.studentId, req.user.schoolId);
   if (!student) throw notFound('Étudiant introuvable.');
   const result = db.prepare('DELETE FROM student_portal_documents WHERE id=? AND student_id=? AND school_id=?')

@@ -1,6 +1,8 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw, Home } from 'lucide-react';
+import { StaticText } from './static-text';
+
 
 type Props = { children: ReactNode };
 type State = { error: Error | null };
@@ -28,19 +30,14 @@ export class ErrorBoundary extends Component<Props, State> {
       <div className="error-screen">
         <div className="error-card">
           <div className="error-icon"><AlertTriangle size={22} /></div>
-          <h1>Un imprévu est survenu</h1>
-          <p>
-            Cette page n'a pas pu s'afficher correctement. Vos données sont intactes :
-            rechargez la page ou revenez au tableau de bord.
-          </p>
+          <h1>{<StaticText source={"Un imprévu est survenu"} />}</h1>
+          <p>{<StaticText source={"Cette page n'a pas pu s'afficher correctement. Vos données sont intactes : rechargez la page ou revenez au tableau de bord."} />}</p>
           <pre className="error-detail">{error.message}</pre>
           <div className="row gap-10">
             <button className="btn btn-secondary" onClick={() => { window.location.href = '/app'; }}>
-              <Home size={16} /> Tableau de bord
-            </button>
+              <Home size={16} />{<StaticText source={" Tableau de bord"} />}</button>
             <button className="btn btn-primary" onClick={() => window.location.reload()}>
-              <RefreshCw size={16} /> Recharger
-            </button>
+              <RefreshCw size={16} />{<StaticText source={" Recharger"} />}</button>
           </div>
         </div>
       </div>

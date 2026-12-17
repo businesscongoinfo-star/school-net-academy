@@ -9,6 +9,8 @@ import { useAuth } from '../lib/auth';
 import { post } from '../lib/api';
 import { useToast } from '../components/toast';
 import { formatDate, formatDateTime } from '../lib/format';
+import { StaticText } from '../components/static-text';
+
 
 interface VerifyResponse {
   verified: boolean;
@@ -188,9 +190,7 @@ export function VerifyCard() {
             )}
 
             {(!user || user.role === 'parent') && (
-              <Link to={`/connexion?next=${encodeURIComponent(`/verifier/${code}`)}`} className="btn btn-secondary btn-block">
-                Espace personnel
-                <ArrowRight size={15} />
+              <Link to={`/connexion?next=${encodeURIComponent(`/verifier/${code}`)}`} className="btn btn-secondary btn-block">{<StaticText source={"Espace personnel"} />}<ArrowRight size={15} />
               </Link>
             )}
           </div>

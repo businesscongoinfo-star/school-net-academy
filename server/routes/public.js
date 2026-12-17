@@ -23,6 +23,7 @@ import { collectionTarget } from '../paymentNetwork.js';
 import { feeOperatorsFor, familyPaymentQuote } from '../monerailsFees.js';
 import { parseBody, asyncHandler, badRequest, notFound, conflict, makeReference } from '../helpers.js';
 import { accessState } from '../platform.js';
+import { INSTITUTION_TYPE_OPTIONS, normalizeInstitutionType } from '../institution-types.js';
 import { notifyStaff } from '../notify.js';
 import { sendMail, renderEmail } from '../mailer.js';
 
@@ -86,6 +87,7 @@ function publicCard(tenant, maps) {
     name: tenant.name,
     kind: tenant.kind,
     kindLabel: KIND_LABEL[tenant.kind] ?? tenant.kind,
+    institutionType: normalizeInstitutionType(tenant.institution_type, tenant.kind),
     city: tenant.city ?? null,
     country: tenant.country,
     countryCode: tenant.country_code,
@@ -103,6 +105,7 @@ function publicCard(tenant, maps) {
 router.get('/schools', asyncHandler(async (req, res) => {
   const search = String(req.query.search ?? '').trim().toLowerCase();
   const kind = String(req.query.kind ?? '').trim();
+  const institutionType = String(req.query.institutionType ?? '').trim();
   const country = String(req.query.country ?? '').trim().toLowerCase();
 
   const rows = all("SELECT * FROM tenants WHERE status <> 'archive' ORDER BY name COLLATE NOCASE");
@@ -110,6 +113,9 @@ router.get('/schools', asyncHandler(async (req, res) => {
   const items = rows
     .filter(isListed)
     .filter((tenant) => (kind ? tenant.kind === kind : true))
+    .filter((tenant) => (institutionType
+      ? normalizeInstitutionType(tenant.institution_type, tenant.kind) === institutionType
+      : true))
     .filter((tenant) => (country ? String(tenant.country ?? '').toLowerCase() === country : true))
     .filter((tenant) => {
       if (!search) return true;
@@ -129,6 +135,7 @@ router.get('/schools', asyncHandler(async (req, res) => {
     total: items.length,
     countries,
     kinds: Object.entries(KIND_LABEL).map(([id, label]) => ({ id, label })),
+    institutionTypes: INSTITUTION_TYPE_OPTIONS,
     open: items.filter((item) => item.admissionsOpen).length,
   });
 }));
@@ -354,14 +361,14 @@ function notifyNewPublicAdmission({ tenant, data, documents, reference, token, t
         preheader: `Référence ${reference} — ${tenant.name}`,
         intro: `Bonjour ${data.guardianName.split(/\s+/)[0]},`,
         blocks: [
-          { html: `La demande d’inscription de <strong>${data.studentName}</strong> en <strong>${data.level}</strong> a bien été transmise à <strong>${tenant.name}</strong>.` },
+          { text: `La demande d’inscription de ${data.studentName} en ${data.level} a bien été transmise à ${tenant.name}.` },
           { list: [
-            `Référence du dossier : <strong>${reference}</strong>`,
+            `Référence du dossier : ${reference}`,
             documents.length
               ? `${documents.length} pièce(s) jointe(s) : ${documents.map((doc) => doc.label).join(', ')}.`
               : 'Vous pouvez encore joindre la photo et les documents de l’enfant depuis le suivi du dossier.',
             testFee > 0
-              ? `Frais de test : <strong>${testFee} ${tenant.currency ?? 'FCFA'}</strong>${tenant.test_fee_note ? ` — ${tenant.test_fee_note}` : ''}.`
+              ? `Frais de test : ${testFee} ${tenant.currency ?? 'FCFA'}${tenant.test_fee_note ? ` — ${tenant.test_fee_note}` : ''}.`
               : 'Aucun frais de test demandé par l’établissement.',
             'L’établissement examine le dossier et vous répond par e-mail ou téléphone.',
           ] },

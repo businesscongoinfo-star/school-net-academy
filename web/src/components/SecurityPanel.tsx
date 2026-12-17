@@ -8,6 +8,8 @@ import { get, post, ApiError } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import { Badge, Button, Card, Field, Input, Spinner } from './ui';
 import { useToast } from './toast';
+import { StaticText } from './static-text';
+
 
 type MfaState = {
   enabled: boolean;
@@ -130,31 +132,26 @@ export function SecurityPanel() {
     <Card>
       <div className="card-head">
         <div>
-          <h3>Double authentification (2FA)</h3>
-          <p className="card-sub">Un code temporaire en plus du mot de passe protège votre compte.</p>
+          <h3>{<StaticText source={"Double authentification (2FA)"} />}</h3>
+          <p className="card-sub">{<StaticText source={"Un code temporaire en plus du mot de passe protège votre compte."} />}</p>
         </div>
-        {mfa && (mfa.enabled ? <Badge tone="success" dot>Active</Badge> : <Badge tone="neutral">Inactive</Badge>)}
+        {mfa && (mfa.enabled ? <Badge tone="success" dot>{<StaticText source={"Active"} />}</Badge> : <Badge tone="neutral">{<StaticText source={"Inactive"} />}</Badge>)}
       </div>
 
       <div className="card-body stack gap-16">
-        {mfaQuery.isLoading && <div className="row gap-8 small muted"><Spinner size={14} /> Chargement de l'état…</div>}
+        {mfaQuery.isLoading && <div className="row gap-8 small muted"><Spinner size={14} />{<StaticText source={" Chargement de l'état…"} />}</div>}
 
         {mfa && !mfa.enabled && !setup && (
           <>
             <div className="row gap-12" style={{ alignItems: 'flex-start' }}>
               <span className="stat-icon" style={{ flex: 'none' }}><Smartphone size={17} /></span>
               <div>
-                <div className="small strong">Application d'authentification</div>
-                <p className="tiny muted mt-4" style={{ lineHeight: 1.7 }}>
-                  Google Authenticator, Microsoft Authenticator, Authy, 1Password… Compatible TOTP (RFC 6238).
-                  Scannez le QR code, puis validez avec le premier code affiché.
-                </p>
+                <div className="small strong">{<StaticText source={"Application d'authentification"} />}</div>
+                <p className="tiny muted mt-4" style={{ lineHeight: 1.7 }}>{<StaticText source={"Google Authenticator, Microsoft Authenticator, Authy, 1Password… Compatible TOTP (RFC 6238). Scannez le QR code, puis validez avec le premier code affiché."} />}</p>
               </div>
             </div>
             <div>
-              <Button variant="primary" icon={ShieldCheck} loading={setupMutation.isPending} onClick={() => setupMutation.mutate()}>
-                Activer la double authentification
-              </Button>
+              <Button variant="primary" icon={ShieldCheck} loading={setupMutation.isPending} onClick={() => setupMutation.mutate()}>{<StaticText source={"Activer la double authentification"} />}</Button>
             </div>
           </>
         )}
@@ -166,17 +163,15 @@ export function SecurityPanel() {
                 <QRCodeSVG value={setup.otpauth} size={148} level="M" />
               </div>
               <div className="grow" style={{ minWidth: 220 }}>
-                <div className="small strong">1. Scannez ce QR code</div>
-                <p className="tiny muted mt-4">Impossible de scanner ? Saisissez la clé manuellement :</p>
+                <div className="small strong">{<StaticText source={"1. Scannez ce QR code"} />}</div>
+                <p className="tiny muted mt-4">{<StaticText source={"Impossible de scanner ? Saisissez la clé manuellement :"} />}</p>
                 <code className="tiny" style={{ display: 'block', padding: '8px 10px', background: 'var(--surface-2)', borderRadius: 8, marginTop: 6, wordBreak: 'break-all' }}>
                   {setup.secret}
                 </code>
-                <div className="tiny muted mt-8" style={{ lineHeight: 1.6 }}>
-                  Toute personne possédant cette clé peut générer vos codes : ne la partagez jamais.
-                </div>
+                <div className="tiny muted mt-8" style={{ lineHeight: 1.6 }}>{<StaticText source={"Toute personne possédant cette clé peut générer vos codes : ne la partagez jamais."} />}</div>
               </div>
             </div>
-            <Field label="2. Saisissez le code à 6 chiffres affiché par l'application" htmlFor="mfaCode">
+            <Field label={<StaticText source={"2. Saisissez le code à 6 chiffres affiché par l'application"} />} htmlFor="mfaCode">
               <Input
                 id="mfaCode"
                 inputMode="numeric"
@@ -194,12 +189,8 @@ export function SecurityPanel() {
                 loading={enableMutation.isPending}
                 disabled={enableCode.trim().length < 6}
                 onClick={() => enableMutation.mutate()}
-              >
-                Valider et activer
-              </Button>
-              <Button variant="ghost" onClick={() => { setSetup(null); setEnableCode(''); setError(null); }}>
-                Annuler
-              </Button>
+              >{<StaticText source={"Valider et activer"} />}</Button>
+              <Button variant="ghost" onClick={() => { setSetup(null); setEnableCode(''); setError(null); }}>{<StaticText source={"Annuler"} />}</Button>
             </div>
           </div>
         )}
@@ -209,33 +200,27 @@ export function SecurityPanel() {
             <div className="row gap-12">
               <span className="stat-icon success" style={{ flex: 'none' }}><ShieldCheck size={17} /></span>
               <div className="grow">
-                <div className="small strong">Compte protégé</div>
-                <div className="tiny muted">
-                  Méthode : {mfa.method} · activée le {formatDateTime(mfa.enabledAt)}
+                <div className="small strong">{<StaticText source={"Compte protégé"} />}</div>
+                <div className="tiny muted">{<StaticText source={"Méthode : "} />}{mfa.method}{<StaticText source={" · activée le "} />}{formatDateTime(mfa.enabledAt)}
                 </div>
               </div>
               <Badge tone={mfa.recoveryLeft > 0 ? 'success' : 'warning'}>
-                {mfa.recoveryLeft} code{mfa.recoveryLeft > 1 ? 's' : ''} de secours
-              </Badge>
+                {<StaticText source={mfa.recoveryLeft === 1 ? '1 code de secours' : '{count} codes de secours'} values={{ count: mfa.recoveryLeft }} />}</Badge>
             </div>
 
             {mfa.recoveryLeft === 0 && (
-              <div className="tiny" style={{ color: '#a52f23', background: 'var(--danger-soft)', border: '1px solid #f6d5d1', borderRadius: 10, padding: '10px 12px' }}>
-                Vous n'avez plus de code de secours : régénérez-en pour ne pas perdre l'accès en cas de perte du téléphone.
-              </div>
+              <div className="tiny" style={{ color: '#a52f23', background: 'var(--danger-soft)', border: '1px solid #f6d5d1', borderRadius: 10, padding: '10px 12px' }}>{<StaticText source={"Vous n'avez plus de code de secours : régénérez-en pour ne pas perdre l'accès en cas de perte du téléphone."} />}</div>
             )}
 
             {!showDisable ? (
               <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
-                <Button variant="secondary" icon={LifeBuoy} onClick={() => setShowDisable(true)}>
-                  Régénérer / désactiver
-                </Button>
+                <Button variant="secondary" icon={LifeBuoy} onClick={() => setShowDisable(true)}>{<StaticText source={"Régénérer / désactiver"} />}</Button>
               </div>
             ) : (
               <div className="stack gap-12" style={{ border: '1px solid var(--line)', borderRadius: 12, padding: 14 }}>
-                <div className="small strong">Confirmez votre identité</div>
+                <div className="small strong">{<StaticText source={"Confirmez votre identité"} />}</div>
                 <div className="form-grid">
-                  <Field label="Mot de passe actuel" htmlFor="secPass">
+                  <Field label={<StaticText source={"Mot de passe actuel"} />} htmlFor="secPass">
                     <Input
                       id="secPass"
                       type="password"
@@ -244,7 +229,7 @@ export function SecurityPanel() {
                       onChange={(event) => setDisableForm({ ...disableForm, password: event.target.value })}
                     />
                   </Field>
-                  <Field label="Code actuel (ou code de secours)" htmlFor="secCode">
+                  <Field label={<StaticText source={"Code actuel (ou code de secours)"} />} htmlFor="secCode">
                     <Input
                       id="secCode"
                       value={disableForm.code}
@@ -261,21 +246,15 @@ export function SecurityPanel() {
                     loading={recoveryMutation.isPending}
                     disabled={disableForm.password.length === 0}
                     onClick={() => recoveryMutation.mutate()}
-                  >
-                    Régénérer les codes de secours
-                  </Button>
+                  >{<StaticText source={"Régénérer les codes de secours"} />}</Button>
                   <Button
                     variant="danger"
                     icon={ShieldOff}
                     loading={disableMutation.isPending}
                     disabled={disableForm.password.length === 0 || disableForm.code.trim().length < 6}
                     onClick={() => disableMutation.mutate()}
-                  >
-                    Désactiver la 2FA
-                  </Button>
-                  <Button variant="ghost" onClick={() => { setShowDisable(false); setDisableForm({ password: '', code: '' }); setError(null); }}>
-                    Fermer
-                  </Button>
+                  >{<StaticText source={"Désactiver la 2FA"} />}</Button>
+                  <Button variant="ghost" onClick={() => { setShowDisable(false); setDisableForm({ password: '', code: '' }); setError(null); }}>{<StaticText source={"Fermer"} />}</Button>
                 </div>
               </div>
             )}
@@ -288,7 +267,7 @@ export function SecurityPanel() {
           <div className="stack gap-12" style={{ border: '1px solid var(--line)', borderRadius: 12, padding: 14, background: 'var(--surface-2)' }}>
             <div className="row gap-8">
               <KeyRound size={15} style={{ color: 'var(--primary)' }} />
-              <div className="small strong grow">Codes de secours — affichés une seule fois</div>
+              <div className="small strong grow">{<StaticText source={"Codes de secours — affichés une seule fois"} />}</div>
             </div>
             <div className="code-grid">
               {recoveryCodes.map((value) => (
@@ -296,30 +275,27 @@ export function SecurityPanel() {
               ))}
             </div>
             <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
-              <Button variant="secondary" size="sm" icon={Copy} onClick={copyCodes}>Copier</Button>
-              <Button variant="secondary" size="sm" icon={Download} onClick={downloadCodes}>Télécharger</Button>
-              <Button variant="ghost" size="sm" onClick={() => setRecoveryCodes(null)}>J'ai terminé</Button>
+              <Button variant="secondary" size="sm" icon={Copy} onClick={copyCodes}>{<StaticText source={"Copier"} />}</Button>
+              <Button variant="secondary" size="sm" icon={Download} onClick={downloadCodes}>{<StaticText source={"Télécharger"} />}</Button>
+              <Button variant="ghost" size="sm" onClick={() => setRecoveryCodes(null)}>{<StaticText source={"J'ai terminé"} />}</Button>
             </div>
-            <p className="tiny muted" style={{ lineHeight: 1.6 }}>
-              Conservez ces codes hors de votre téléphone (gestionnaire de mots de passe, coffre-fort).
-              Chacun remplace le code à 6 chiffres une seule fois.
-            </p>
+            <p className="tiny muted" style={{ lineHeight: 1.6 }}>{<StaticText source={"Conservez ces codes hors de votre téléphone (gestionnaire de mots de passe, coffre-fort). Chacun remplace le code à 6 chiffres une seule fois."} />}</p>
           </div>
         )}
       </div>
 
       <div className="card-head" style={{ borderTop: '1px solid var(--line)', borderBottom: 'none' }}>
         <div>
-          <h3>Sessions & appareils</h3>
-          <p className="card-sub">Déconnectez tous les appareils si vous suspectez un accès non autorisé.</p>
+          <h3>{<StaticText source={"Sessions & appareils"} />}</h3>
+          <p className="card-sub">{<StaticText source={"Déconnectez tous les appareils si vous suspectez un accès non autorisé."} />}</p>
         </div>
       </div>
       <div className="card-body stack gap-12">
         <div className="row gap-12" style={{ alignItems: 'center' }}>
           <span className="stat-icon" style={{ flex: 'none' }}><LogOut size={16} /></span>
           <div className="grow">
-            <div className="small strong">Révoquer toutes les autres sessions</div>
-            <div className="tiny muted">Votre session actuelle est conservée ; les autres jetons deviennent invalides.</div>
+            <div className="small strong">{<StaticText source={"Révoquer toutes les autres sessions"} />}</div>
+            <div className="tiny muted">{<StaticText source={"Votre session actuelle est conservée ; les autres jetons deviennent invalides."} />}</div>
           </div>
           <Button
             variant="secondary"
@@ -328,22 +304,20 @@ export function SecurityPanel() {
             onClick={() => {
               if (window.confirm('Déconnecter tous les autres appareils de ce compte ?')) revokeMutation.mutate();
             }}
-          >
-            Révoquer
-          </Button>
+          >{<StaticText source={"Révoquer"} />}</Button>
         </div>
       </div>
 
       <div className="card-head" style={{ borderTop: '1px solid var(--line)', borderBottom: 'none' }}>
         <div>
-          <h3>Historique des connexions</h3>
-          <p className="card-sub">Les 10 dernières tentatives sur votre compte.</p>
+          <h3>{<StaticText source={"Historique des connexions"} />}</h3>
+          <p className="card-sub">{<StaticText source={"Les 10 dernières tentatives sur votre compte."} />}</p>
         </div>
       </div>
       <div className="card-body">
-        {loginsQuery.isLoading && <div className="row gap-8 small muted"><Spinner size={14} /> Chargement…</div>}
+        {loginsQuery.isLoading && <div className="row gap-8 small muted"><Spinner size={14} />{<StaticText source={" Chargement…"} />}</div>}
         {loginsQuery.data?.items.length === 0 && (
-          <div className="tiny muted row gap-8"><History size={14} /> Aucune connexion enregistrée pour le moment.</div>
+          <div className="tiny muted row gap-8"><History size={14} />{<StaticText source={" Aucune connexion enregistrée pour le moment."} />}</div>
         )}
         <div className="stack gap-8">
           {loginsQuery.data?.items.map((event, index) => (

@@ -2,6 +2,8 @@ import { useSyncExternalStore } from 'react';
 import { readPublicLanguage, type PublicLanguage } from './public-languages';
 import { translateDashboard } from './dashboard-translations';
 import { translateCourse } from './course-translations';
+import { translateUi } from './ui-translations';
+import { translatePageUi } from './page-translations';
 
 const eventName = 'sna-language-change';
 export function setLanguage(value: PublicLanguage) {
@@ -457,6 +459,7 @@ const strings: Translations = {
   "Moyens de paiement et frais selon le pays et le prestataire.": ["Payment methods and fees depend on the country and provider.", "Njia za malipo na ada hutegemea nchi na mtoa huduma.", "تختلف وسائل الدفع والرسوم حسب البلد ومزود الخدمة."],
   "Le plus choisi": ["Most popular", "Inayochaguliwa zaidi", "الأكثر اختياراً"],
   "/mois": ["/month", "/mwezi", "/شهر"],
+  "/an": ["/year", "/mwaka", "/سنة"],
   "Payer et activer": ["Pay and activate", "Lipa na uwashe", "الدفع والتفعيل"],
   "ou essayer 7 jours gratuitement": ["or try free for 7 days", "au jaribu bure kwa siku 7", "أو جرّب مجاناً لمدة ٧ أيام"],
   "Prêt à ouvrir votre espace ?": ["Ready to open your workspace?", "Uko tayari kufungua nafasi yako?", "هل أنت مستعد لفتح مساحتك؟"],
@@ -1329,6 +1332,7 @@ const portuguese: Record<string, string> = {
   "Moyens de paiement et frais selon le pays et le prestataire.": "Os meios de pagamento e taxas dependem do país e do prestador.",
   "Le plus choisi": "Mais escolhido",
   "/mois": "/mês",
+  "/an": "/ano",
   "Payer et activer": "Pagar e ativar",
   "ou essayer 7 jours gratuitement": "ou experimentar grátis durante 7 dias",
   "Prêt à ouvrir votre espace ?": "Pronto para abrir o seu espaço?",
@@ -1787,8 +1791,11 @@ export function translate(
     result = translateDashboard(language, source)
       ?? translateCourse(language, source)
       ?? (language === 'pt'
-        ? portuguese[source] ?? source
-        : strings[source]?.[language === 'en' ? 0 : language === 'sw' ? 1 : 2] ?? source);
+        ? portuguese[source]
+        : strings[source]?.[language === 'en' ? 0 : language === 'sw' ? 1 : 2])
+      ?? translateUi(language, source)
+      ?? translatePageUi(language, source)
+      ?? source;
   }
   if (values) {
     result = result.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key: string) => (

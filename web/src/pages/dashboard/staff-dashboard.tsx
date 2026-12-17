@@ -12,6 +12,9 @@ import { useAuth } from '../../lib/auth';
 import { formatMoney, relativeTime } from '../../lib/format';
 import { Avatar, Badge, Button, Card, EmptyState, PageHeader, ProgressBar, StatCard } from '../../components/ui';
 import { MessagesCard } from '../../components/school-comms';
+import {
+  institutionDashboardMode, institutionNavigationLabel, institutionRouteVisible,
+} from '../../lib/institution-types';
 
 /**
  * Tableau de bord du personnel (censeur, surveillant, secrétaire, comptable,
@@ -56,6 +59,17 @@ export function StaffDashboard() {
   const language = useLanguage();
   const t = (value: string, values?: Readonly<Record<string, string | number>>) => translate(language, value, values);
   const { user } = useAuth();
+  const institutionMode = institutionDashboardMode(user?.tenant?.institutionType, user?.tenant?.kind);
+  const institutionName = institutionMode === 'early_childhood' ? 'Petite enfance'
+    : institutionMode === 'school' ? 'École'
+      : institutionMode === 'university' ? 'Université'
+        : institutionMode === 'institute' ? 'Institut'
+          : institutionMode === 'training' ? 'Centre de formation' : 'Groupe mixte';
+  const dashboardTitle = institutionMode === 'school' ? t('Tableau de bord')
+    : t('Tableau de bord — {type}', { type: t(institutionName) });
+  const learnerLabel = institutionMode === 'early_childhood' ? 'Enfants actifs'
+    : institutionMode === 'university' || institutionMode === 'institute' ? 'Étudiants actifs'
+      : institutionMode === 'training' ? 'Apprenants actifs' : institutionMode === 'mixed' ? 'Élèves & étudiants actifs' : 'Élèves actifs';
   const { data, isLoading, isFetching, refetch, isError } = useQuery({
     queryKey: ['dashboard', 'staff'],
     queryFn: () => get<StaffDashboardData>('/dashboard'),
@@ -63,7 +77,8 @@ export function StaffDashboard() {
 
   const modules = data?.staffModules ?? user?.staffModules ?? [];
   const all = modules.includes('*');
-  const available = MODULES.filter((entry) => all || modules.includes(entry.module));
+  const available = MODULES.filter((entry) => (all || modules.includes(entry.module))
+    && institutionRouteVisible(institutionMode, entry.to));
   const extra = modules.filter((code) => code !== '*' && !MODULES.some((entry) => entry.module === code));
 
   const roleLabel = t(data?.staffRoleLabel ?? user?.staffRoleLabel ?? 'Personnel');
@@ -74,7 +89,7 @@ export function StaffDashboard() {
   return (
     <>
       <PageHeader
-        title={t("Tableau de bord")}
+        title={dashboardTitle}
         subtitle={`${roleLabel}${data?.school ? ` · ${data.school.name}` : ''}`}
         actions={<Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>{t("Actualiser")}</Button>}
       />
@@ -96,14 +111,14 @@ export function StaffDashboard() {
           {available.length
             ? t('Domaines accessibles ({count}) : {domains}.', {
               count: available.length,
-              domains: `${available.slice(0, 3).map((entry) => t(entry.label).toLowerCase()).join(', ')}${available.length > 3 ? '…' : ''}`,
+              domains: `${available.slice(0, 3).map((entry) => t(institutionNavigationLabel(institutionMode, entry.label)).toLowerCase()).join(', ')}${available.length > 3 ? '…' : ''}`,
             })
             : t('Votre espace {role} : aucun domaine n’est encore accessible. Contactez la direction pour élargir vos accès depuis Équipe & accès.', { role: roleLabel })}
         </p>
         <div className="hello-stats">
           <div>
             <div className="v">{data?.kpis.activeStudents ?? 0}</div>
-            <div className="l">{t("Élèves actifs")}</div>
+            <div className="l">{t(learnerLabel)}</div>
           </div>
           <div>
             <div className="v">{attendanceRate === null ? '—' : `${attendanceRate} %`}</div>
@@ -132,7 +147,7 @@ export function StaffDashboard() {
 
       <div className="grid grid-4 mt-16">
         <StatCard
-          label={t("Élèves de l’école")} icon={Users} loading={isLoading}
+          label={t(learnerLabel)} icon={Users} loading={isLoading}
           value={String(data?.kpis.activeStudents ?? 0)}
           foot={<span>{t('Inscrits au total : {count}', { count: data?.kpis.students ?? 0 })}</span>}
         />
@@ -196,7 +211,7 @@ export function StaffDashboard() {
               <Link key={entry.module} to={entry.to} className="dash-shortcut">
                 <span className="dash-shortcut-icon"><entry.icon size={16} /></span>
                 <span className="grow">
-                  <strong>{t(entry.label)}</strong>
+                  <strong>{t(institutionNavigationLabel(institutionMode, entry.label))}</strong>
                   <span className="tiny muted">{t(entry.hint)}</span>
                 </span>
                 <ArrowRight size={14} className="dash-shortcut-arrow" />
@@ -219,7 +234,7 @@ export function StaffDashboard() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>{t("Vie de l’école")}</h3>
+              <h3>{t(institutionMode === 'early_childhood' ? 'Accueil des enfants' : institutionMode === 'school' ? 'Vie de l’école' : institutionMode === 'mixed' ? 'Vie scolaire & campus' : institutionMode === 'training' ? 'Vie de formation' : 'Vie académique')}</h3>
               <p className="card-sub">{t("Repères du jour")}</p>
             </div>
             <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Présences")}</Link>

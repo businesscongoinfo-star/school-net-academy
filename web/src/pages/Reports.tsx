@@ -17,6 +17,8 @@ import {
 } from '../components/ui';
 import { PresenceChart, RevenueChart, RiskBars } from '../components/charts';
 import { useToast } from '../components/toast';
+import { StaticText } from '../components/static-text';
+
 
 const RISK_TONE: Record<RiskStudent['level'], 'danger' | 'warning' | 'info' | 'neutral'> = {
   critique: 'danger',
@@ -102,12 +104,12 @@ export function Reports() {
   if (isError) {
     return (
       <>
-        <PageHeader title={__snaT("Rapports & analyses")} subtitle="Les indicateurs n'ont pas pu être chargés." />
+        <PageHeader title={__snaT("Rapports & analyses")} subtitle={<StaticText source={"Les indicateurs n'ont pas pu être chargés."} />} />
         <Card>
           <EmptyState
             icon={AlertTriangle}
-            title="Analyse indisponible"
-            description="Vérifiez votre connexion puis relancez l'analyse."
+            title={<StaticText source={"Analyse indisponible"} />}
+            description={<StaticText source={"Vérifiez votre connexion puis relancez l'analyse."} />}
             action={<Button variant="primary" icon={RefreshCw} onClick={() => refetch()}>{__snaT("Réessayer")}</Button>}
           />
         </Card>
@@ -123,10 +125,8 @@ export function Reports() {
         actions={(
           <div className="row gap-8 wrap no-print">
             <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>{__snaT("Actualiser")}</Button>
-            <Button icon={Printer} onClick={() => window.print()} title="Imprimer ou enregistrer le rapport en PDF">
-              Imprimer / PDF
-            </Button>
-            <Button variant="primary" icon={Download} onClick={exportRisk} disabled={!risk.length}>Export élèves à risque</Button>
+            <Button icon={Printer} onClick={() => window.print()} title="Imprimer ou enregistrer le rapport en PDF" data-sna-i18n-title={"Imprimer ou enregistrer le rapport en PDF"}>{<StaticText source={"Imprimer / PDF"} />}</Button>
+            <Button variant="primary" icon={Download} onClick={exportRisk} disabled={!risk.length}>{<StaticText source={"Export élèves à risque"} />}</Button>
           </div>
         )}
       />
@@ -139,32 +139,31 @@ export function Reports() {
           <span>{new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}</span>
         </div>
         {data?.period && (
-          <span className="small muted">
-            Période analysée : {data.period.from} → {data.period.to}{data.term ? ` · ${data.term}` : ''}
+          <span className="small muted">{<StaticText source={"Période analysée : "} />}{data.period.from} → {data.period.to}{data.term ? ` · ${data.term}` : ''}
           </span>
         )}
       </div>
 
       <div className="grid grid-4 gap-16">
         <StatCard
-          label="Effectif actif" icon={Users} tone="primary" loading={isLoading}
+          label={<StaticText source={"Effectif actif"} />} icon={Users} tone="primary" loading={isLoading}
           value={formatNumber(kpis?.actifs ?? 0)}
-          foot={<span className="small muted">{formatNumber(kpis?.effectif ?? 0)} fiches · +{kpis?.nouveaux ?? 0} sur 30 j</span>}
+          foot={<span className="small muted">{formatNumber(kpis?.effectif ?? 0)}{<StaticText source={" fiches · +"} />}{kpis?.nouveaux ?? 0}{<StaticText source={" sur 30 j"} />}</span>}
         />
         <StatCard
           label={__snaT("Taux de présence")} icon={UserCheck} tone="info" loading={isLoading}
           value={`${kpis?.presence ?? 0} %`}
-          foot={<span className="small muted">{formatNumber(kpis?.presences ?? 0)} présences · {formatNumber(kpis?.absences ?? 0)} absences</span>}
+          foot={<span className="small muted">{formatNumber(kpis?.presences ?? 0)}{<StaticText source={" présences · "} />}{formatNumber(kpis?.absences ?? 0)}{<StaticText source={" absences"} />}</span>}
         />
         <StatCard
-          label="Recouvrement" icon={Wallet} tone="amber" loading={isLoading}
+          label={<StaticText source={"Recouvrement"} />} icon={Wallet} tone="amber" loading={isLoading}
           value={`${kpis?.recouvrement ?? 0} %`}
-          foot={<span className="small muted">{formatMoney(kpis?.encaisse ?? 0)} encaissés · {formatMoney(kpis?.impayes ?? 0)} dus</span>}
+          foot={<span className="small muted">{formatMoney(kpis?.encaisse ?? 0)}{<StaticText source={" encaissés · "} />}{formatMoney(kpis?.impayes ?? 0)}{<StaticText source={" dus"} />}</span>}
         />
         <StatCard
           label={__snaT("Moyenne générale")} icon={GraduationCap} tone="violet" loading={isLoading}
           value={formatAverage(kpis?.moyenne ?? null)}
-          foot={<span className="small muted">{kpis?.reussite ?? 0} % ≥ 10/20 · {formatNumber(kpis?.elevesNotes ?? 0)} élèves notés</span>}
+          foot={<span className="small muted">{kpis?.reussite ?? 0} % ≥ 10/20 · {formatNumber(kpis?.elevesNotes ?? 0)}{<StaticText source={" élèves notés"} />}</span>}
         />
       </div>
 
@@ -190,8 +189,8 @@ export function Reports() {
         <Card>
           <div className="card-body">
             <SectionHead
-              title="Encaissements (6 mois)"
-              action={<span className="small muted">{formatMoney(kpis?.encaisse ?? 0)} au total</span>}
+              title={<StaticText source={"Encaissements (6 mois)"} />}
+              action={<span className="small muted">{formatMoney(kpis?.encaisse ?? 0)}{<StaticText source={" au total"} />}</span>}
             />
             {isLoading ? <TableSkeleton rows={3} cols={2} /> : <RevenueChart data={series.map((row) => ({ month: row.month, total: row.encaisse }))} />}
           </div>
@@ -199,8 +198,8 @@ export function Reports() {
         <Card>
           <div className="card-body">
             <SectionHead
-              title="Assiduité mensuelle"
-              action={<Badge tone={((kpis?.presence ?? 0) >= 90 ? 'success' : (kpis?.presence ?? 0) >= 75 ? 'warning' : 'danger')}>{(kpis?.presence ?? 0)} % sur 90 j</Badge>}
+              title={<StaticText source={"Assiduité mensuelle"} />}
+              action={<Badge tone={((kpis?.presence ?? 0) >= 90 ? 'success' : (kpis?.presence ?? 0) >= 75 ? 'warning' : 'danger')}>{(kpis?.presence ?? 0)}{<StaticText source={" % sur 90 j"} />}</Badge>}
             />
             {isLoading ? <TableSkeleton rows={3} cols={2} /> : <PresenceChart data={series.map((row) => ({ month: row.month, presence: row.presence }))} />}
           </div>
@@ -212,12 +211,12 @@ export function Reports() {
           <div className="card-body">
             <SectionHead title={__snaT("Classes")} action={<Link className="link-arrow small" to="/app/classes">{__snaT("Toutes les classes")} <ArrowRight size={13} /></Link>} />
             {isLoading ? <TableSkeleton rows={5} cols={4} /> : classes.length === 0 ? (
-              <EmptyState icon={BarChart3} title={__snaT("Aucune classe")} description="Créez des classes pour suivre leur performance." />
+              <EmptyState icon={BarChart3} title={__snaT("Aucune classe")} description={<StaticText source={"Créez des classes pour suivre leur performance."} />} />
             ) : (
               <div className="table-wrap">
                 <table className="table">
                   <thead>
-                    <tr><th>{__snaT("Classe")}</th><th>{__snaT("Effectif")}</th><th>{__snaT("Moyenne")}</th><th>Présence</th><th>Recouvrement</th></tr>
+                    <tr><th>{__snaT("Classe")}</th><th>{__snaT("Effectif")}</th><th>{__snaT("Moyenne")}</th><th>{<StaticText source={"Présence"} />}</th><th>{<StaticText source={"Recouvrement"} />}</th></tr>
                   </thead>
                   <tbody>
                     {classes.slice(0, 8).map((klass) => (
@@ -248,13 +247,13 @@ export function Reports() {
 
         <Card>
           <div className="card-body">
-            <SectionHead title="Répartition des risques" action={<Badge tone="warning">{kpis?.risques ?? 0} élèves suivis</Badge>} />
+            <SectionHead title={<StaticText source={"Répartition des risques"} />} action={<Badge tone="warning">{kpis?.risques ?? 0}{<StaticText source={" élèves suivis"} />}</Badge>} />
             {isLoading ? <TableSkeleton rows={3} cols={2} /> : <RiskBars data={(data?.distribution ?? []).map((row) => ({ label: row.label, count: row.count, tone: row.tone }))} />}
             <div className="stack gap-8 mt-12">
-              <div className="row gap-8 small muted"><TrendingUp size={14} /> Score calculé sur les absences, retards, impayés et moyennes.</div>
+              <div className="row gap-8 small muted"><TrendingUp size={14} />{<StaticText source={" Score calculé sur les absences, retards, impayés et moyennes."} />}</div>
               {data?.bestClass && (
                 <div className="row gap-8 small muted">
-                  <Target size={14} /> Meilleure classe : <strong>{data.bestClass.name}</strong> ({formatAverage(data.bestClass.moyenne)})
+                  <Target size={14} />{<StaticText source={" Meilleure classe : "} />}<strong>{data.bestClass.name}</strong> ({formatAverage(data.bestClass.moyenne)})
                 </div>
               )}
             </div>
@@ -265,11 +264,11 @@ export function Reports() {
       <Card className="mt-16">
         <div className="card-body">
           <SectionHead
-            title="Élèves à accompagner"
+            title={<StaticText source={"Élèves à accompagner"} />}
             action={(
               <div className="row gap-8">
-                <Badge tone="danger">{kpis?.risquesCritiques ?? 0} critiques</Badge>
-                <Badge tone="warning">{risk.filter((row) => row.level === 'eleve').length} élevés</Badge>
+                <Badge tone="danger">{kpis?.risquesCritiques ?? 0}{<StaticText source={" critiques"} />}</Badge>
+                <Badge tone="warning">{risk.filter((row) => row.level === 'eleve').length}{<StaticText source={" élevés"} />}</Badge>
               </div>
             )}
           />
@@ -278,34 +277,32 @@ export function Reports() {
               <SearchInput
                 value={search}
                 onChange={setSearch}
-                placeholder="Rechercher un élève, un matricule, un tuteur…"
+                placeholder="Rechercher un élève, un matricule, un tuteur…" data-sna-i18n-placeholder={"Rechercher un élève, un matricule, un tuteur…"}
               />
               <Select value={riskClass} onChange={(event) => setRiskClass(event.target.value)} aria-label={__snaT("Classe")}>
-                <option value="">Toutes les classes</option>
+                <option value="">{<StaticText source={"Toutes les classes"} />}</option>
                 {classNames.map((name) => <option key={name} value={name}>{name}</option>)}
               </Select>
-              <Select value={riskLevel} onChange={(event) => setRiskLevel(event.target.value)} aria-label="Niveau de risque">
-                <option value="">Tous les niveaux</option>
+              <Select value={riskLevel} onChange={(event) => setRiskLevel(event.target.value)} aria-label="Niveau de risque" data-sna-i18n-aria-label={"Niveau de risque"}>
+                <option value="">{<StaticText source={"Tous les niveaux"} />}</option>
                 {Object.entries(RISK_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </Select>
               {hasRiskFilters && (
-                <Button variant="ghost" onClick={() => { setSearch(''); setRiskClass(''); setRiskLevel(''); }}>
-                  Réinitialiser
-                </Button>
+                <Button variant="ghost" onClick={() => { setSearch(''); setRiskClass(''); setRiskLevel(''); }}>{<StaticText source={"Réinitialiser"} />}</Button>
               )}
             </div>
           )}
           {isLoading ? <TableSkeleton rows={6} cols={6} /> : risk.length === 0 ? (
             <EmptyState
               icon={Target}
-              title="Aucun signal d'alerte"
-              description="Tous les élèves sont suivis : aucune absence répétée, aucun impayé significatif."
+              title={<StaticText source={"Aucun signal d'alerte"} />}
+              description={<StaticText source={"Tous les élèves sont suivis : aucune absence répétée, aucun impayé significatif."} />}
             />
           ) : riskFiltered.length === 0 ? (
             <EmptyState
               icon={SearchX}
-              title="Aucun élève ne correspond"
-              description="Ajustez la recherche ou réinitialisez les filtres pour retrouver la liste complète."
+              title={<StaticText source={"Aucun élève ne correspond"} />}
+              description={<StaticText source={"Ajustez la recherche ou réinitialisez les filtres pour retrouver la liste complète."} />}
               action={<Button onClick={() => { setSearch(''); setRiskClass(''); setRiskLevel(''); }}>{__snaT("Réinitialiser")}</Button>}
             />
           ) : (
@@ -313,8 +310,8 @@ export function Reports() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>{__snaT("Élève")}</th><th>{__snaT("Classe")}</th><th>Score</th><th>Motifs</th>
-                    <th>Impayé</th><th>{__snaT("Moyenne")}</th><th>{__snaT("Tuteur")}</th><th className="no-print" />
+                    <th>{__snaT("Élève")}</th><th>{__snaT("Classe")}</th><th>{<StaticText source={"Score"} />}</th><th>{<StaticText source={"Motifs"} />}</th>
+                    <th>{<StaticText source={"Impayé"} />}</th><th>{__snaT("Moyenne")}</th><th>{__snaT("Tuteur")}</th><th className="no-print" />
                   </tr>
                 </thead>
                 <tbody>
@@ -343,7 +340,7 @@ export function Reports() {
                         )}
                       </td>
                       <td className="no-print">
-                        <Link className="btn btn-ghost btn-sm" to={`/app/presences?student=${row.studentId}`}>Suivre</Link>
+                        <Link className="btn btn-ghost btn-sm" to={`/app/presences?student=${row.studentId}`}>{<StaticText source={"Suivre"} />}</Link>
                       </td>
                     </tr>
                   ))}
@@ -353,12 +350,12 @@ export function Reports() {
           )}
           {riskFiltered.length > 20 && (
             <div className="small muted mt-12">
-              Les {riskFiltered.length - 20} autres élèves suivis sont inclus dans l’export CSV.
+              <StaticText source="{count} autres élèves suivis sont inclus dans l’export CSV." values={{ count: riskFiltered.length - 20 }} />
             </div>
           )}
           {risk.length > 0 && hasRiskFilters && riskFiltered.length > 0 && (
             <div className="small muted mt-8 no-print">
-              {riskFiltered.length} élève(s) sur {risk.length} correspondent à votre recherche.
+              <StaticText source="{filtered} élève(s) sur {total} correspondent à votre recherche." values={{ filtered: riskFiltered.length, total: risk.length }} />
             </div>
           )}
         </div>
@@ -368,10 +365,8 @@ export function Reports() {
         <Card className="mt-16">
           <div className="card-body row gap-16 wrap" style={{ alignItems: 'center' }}>
             <div className="grow">
-              <div className="card-title">Aller plus loin</div>
-              <p className="small muted" style={{ margin: '4px 0 0' }}>
-                Relancez les familles en retard depuis Paiements, notez les présences par scan et partagez les résultats d’un trimestre.
-              </p>
+              <div className="card-title">{<StaticText source={"Aller plus loin"} />}</div>
+              <p className="small muted" style={{ margin: '4px 0 0' }}>{<StaticText source={"Relancez les familles en retard depuis Paiements, notez les présences par scan et partagez les résultats d’un trimestre."} />}</p>
             </div>
             <Link className="btn btn-primary" to="/app/paiements">{__snaT("Paiements")} <ArrowRight size={14} /></Link>
             <Link className="btn btn-secondary" to="/app/presences">{__snaT("Présences")}</Link>

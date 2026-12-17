@@ -14,6 +14,8 @@ import {
 } from '../components/ui';
 import { ConfirmDialog, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
+import { StaticText } from '../components/static-text';
+
 
 type Resident = {
   id: string; studentId: string; studentName: string; matricule: string; className: string | null;
@@ -212,7 +214,7 @@ export function Residences() {
       />
 
       <div className="grid grid-4">
-        <StatCard label="Résidences" value={stats.residences ?? 0} icon={Building2} loading={list.isLoading} foot={<span>{stats.beds ?? 0} lits au total</span>} />
+        <StatCard label={<StaticText source={"Résidences"} />} value={stats.residences ?? 0} icon={Building2} loading={list.isLoading} foot={<span>{stats.beds ?? 0} lits au total</span>} />
         <StatCard label="Lits occupés" value={stats.occupied ?? 0} icon={BedDouble} tone="info" loading={list.isLoading} foot={<span>{stats.freeBeds ?? 0} lits libres</span>} />
         <StatCard label="Taux d'occupation" value={`${stats.occupancyRate ?? 0} %`} icon={DoorOpen} tone="amber" loading={list.isLoading} foot={<span>{stats.housedStudents ?? 0} étudiants hébergés</span>} />
         <StatCard label="Loyers mensuels" value={formatMoney(stats.monthlyRevenue ?? 0, true)} icon={Wallet} tone="violet" loading={list.isLoading} foot={<span>{stats.waitingStudents ?? 0} étudiants en attente</span>} />

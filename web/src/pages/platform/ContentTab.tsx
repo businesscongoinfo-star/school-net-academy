@@ -10,6 +10,8 @@ import { useToast } from '../../components/toast';
 import { DEFAULT_CONTENT, mergeContent, type SiteContent } from '../../lib/content';
 import { formatDate } from '../../lib/format';
 import { prepareBrandingImage } from '../../lib/image';
+import { StaticText } from '../../components/static-text';
+
 
 /**
  * Édition du site public (héros, chiffres, tarifs, contact, bandeau).
@@ -171,9 +173,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat }: {
             disabled={!canWrite || !dirty || uploading}
             loading={save.isPending}
             onClick={() => save.mutate({ [section]: draft[section] } as Record<string, unknown>)}
-          >
-            Enregistrer
-          </Button>
+          >{<StaticText source={"Enregistrer"} />}</Button>
         </div>
       </Card>
 
@@ -291,14 +291,14 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat }: {
                         <ImagePlus size={16} /> {uploading ? 'Préparation de la photo…' : 'Choisir une photo dans la galerie ou les dossiers'}
                         <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canWrite || uploading} aria-label={`Choisir le logo du partenaire ${index + 1}`} onChange={(e) => { void pickLogo(e.target.files?.[0], index); e.target.value = ''; }} />
                       </label>
-                      {partner.logoUrl && <div><Button size="sm" variant="ghost" disabled={!canWrite || uploading} onClick={() => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, logoUrl: '' } : item) })}>Retirer la photo</Button></div>}
+                      {partner.logoUrl && <div><Button size="sm" variant="ghost" disabled={!canWrite || uploading} onClick={() => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, logoUrl: '' } : item) })}>{<StaticText source={"Retirer la photo"} />}</Button></div>}
                       <Input aria-label={`URL du logo du partenaire ${index + 1}`} placeholder="Ou coller une URL HTTPS (facultatif)" value={partner.logoUrl} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, logoUrl: e.target.value } : item) })} />
                     </div>
                   </Field>
                   <Field label="Site HTTPS du partenaire (facultatif)">
                     <Input type="url" placeholder="https://…" value={partner.website} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, website: e.target.value } : item) })} />
                   </Field>
-                  <div className="span-2"><Button icon={Trash2} disabled={!canWrite || uploading} onClick={() => setDraft({ ...draft, partners: draft.partners.filter((_, i) => i !== index) })}>Retirer</Button></div>
+                  <div className="span-2"><Button icon={Trash2} disabled={!canWrite || uploading} onClick={() => setDraft({ ...draft, partners: draft.partners.filter((_, i) => i !== index) })}>{<StaticText source={"Retirer"} />}</Button></div>
                 </div>
               ))}
               {!draft.partners.length && <p className="small muted">Aucun partenaire publié pour le moment.</p>}
@@ -383,7 +383,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat }: {
               <Field label="Texte" className="span-2">
                 <Textarea rows={3} value={draft.contact.text} onChange={(e) => setContact('text', e.target.value)} />
               </Field>
-              <Field label="E-mail public">
+              <Field label={<StaticText source={"E-mail public"} />}>
                 <Input type="email" value={draft.contact.email} onChange={(e) => setContact('email', e.target.value)} />
               </Field>
               <Field label={__snaT("Téléphone")}>
@@ -430,7 +430,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat }: {
                   Afficher le bandeau en haut de la page d’accueil
                 </label>
               </div>
-              <Field label="Message" className="span-2">
+              <Field label={<StaticText source={"Message"} />} className="span-2">
                 <Input value={draft.banner.text} onChange={(e) => setDraft({ ...draft, banner: { ...draft.banner, text: e.target.value } })} />
               </Field>
               <Field label="Lien" hint="Chemin interne (/inscription) ou URL complète.">

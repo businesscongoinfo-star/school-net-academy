@@ -18,6 +18,8 @@ import {
   INVOICE_STATUS, type Discount, type FeePlan, type Invoice, type InvoiceItem,
   type InvoicePayment, type InvoiceStats, type MomoIntent,
 } from './types';
+import { StaticText } from '../../components/static-text';
+
 
 const METHODS = ['Espèces', 'Mobile Money', 'Virement bancaire', 'Chèque', 'Carte bancaire'];
 
@@ -214,7 +216,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
       <div className="stat-grid mb-16">
         <StatCard label="Facturé" value={formatCurrency(data?.net ?? 0, currency)} icon={ReceiptText} tone="primary"
           foot={`${data?.total ?? 0} facture(s)`} loading={invoices.isLoading} />
-        <StatCard label="Encaissé" value={formatCurrency(data?.paid ?? 0, currency)} icon={Wallet} tone="info"
+        <StatCard label={<StaticText source={"Encaissé"} />} value={formatCurrency(data?.paid ?? 0, currency)} icon={Wallet} tone="info"
           foot={`Taux de recouvrement ${data?.tauxRecouvrement ?? 0} %`} loading={invoices.isLoading} />
         <StatCard label={__snaT("Solde à recouvrer")} value={formatCurrency(data?.balance ?? 0, currency)} icon={AlertTriangle} tone="amber"
           foot={nextDue ? `Prochaine échéance : ${formatDate(nextDue.dueDate)}` : 'Aucune échéance en attente'} loading={invoices.isLoading} />
@@ -227,14 +229,12 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
           <SearchInput value={search} onChange={setSearch} placeholder="Rechercher une facture, un élève…" />
           <div className="row gap-8">
             <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-              <option value="">Tous les statuts</option>
+              <option value="">{<StaticText source={"Tous les statuts"} />}</option>
               {Object.entries(INVOICE_STATUS).map(([value, meta]) => (
                 <option key={value} value={value}>{meta.label}</option>
               ))}
             </Select>
-            <Button variant={overdueOnly ? 'primary' : 'secondary'} onClick={() => setOverdueOnly((value) => !value)}>
-              En retard
-            </Button>
+            <Button variant={overdueOnly ? 'primary' : 'secondary'} onClick={() => setOverdueOnly((value) => !value)}>{<StaticText source={"En retard"} />}</Button>
             <Button icon={Download} onClick={exportCsv} disabled={!items.length}>{__snaT("Exporter")}</Button>
             {isAdmin && (
               <Button variant="primary" icon={Plus} onClick={() => setAssignOpen(true)}>Nouvelle facture</Button>
@@ -262,7 +262,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
                   <th>{__snaT("Élève")}</th>
                   <th>Plan</th>
                   <th className="num">Net</th>
-                  <th className="num">Payé</th>
+                  <th className="num">{<StaticText source={"Payé"} />}</th>
                   <th className="num">{__snaT("Solde")}</th>
                   <th>Échéance</th>
                   <th>{__snaT("Statut")}</th>
@@ -296,9 +296,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
                           {isAdmin && row.balanceMinor > 0 && row.status !== 'annulee' && (
                             <>
                               <Button size="sm" variant="soft" icon={Banknote}
-                                onClick={() => { setOpenInvoice(row.id); setPayOpen(true); setPayError(null); }}>
-                                Encaisser
-                              </Button>
+                                onClick={() => { setOpenInvoice(row.id); setPayOpen(true); setPayError(null); }}>{<StaticText source={"Encaisser"} />}</Button>
                               <Button size="sm" variant="ghost" icon={Smartphone}
                                 onClick={() => { setOpenInvoice(row.id); setMomoOpen(true); setMomoError(null); }}>
                                 Mobile money
@@ -306,7 +304,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
                             </>
                           )}
                           {isAdmin && row.status !== 'annulee' && row.paidMinor === 0 && (
-                            <Button size="sm" variant="ghost" icon={XCircle} onClick={() => setCancelTarget(row)}>Annuler</Button>
+                            <Button size="sm" variant="ghost" icon={XCircle} onClick={() => setCancelTarget(row)}>{<StaticText source={"Annuler"} />}</Button>
                           )}
                         </div>
                       </td>
@@ -379,8 +377,8 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
                       <td className="num">{formatCurrency(fromMinorUi(item.paidMinor, detail.data!.invoice.currency), detail.data!.invoice.currency)}</td>
                       <td className="num">
                         {item.settled
-                          ? <Badge tone="success">Réglée</Badge>
-                          : <Badge tone="warning">En attente</Badge>}
+                          ? <Badge tone="success">{<StaticText source={"Réglée"} />}</Badge>
+                          : <Badge tone="warning">{<StaticText source={"En attente"} />}</Badge>}
                       </td>
                     </tr>
                   ))}
@@ -443,7 +441,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
           <Field label={__snaT("Élève")} htmlFor="fStudent" className="span-2">
             <Select id="fStudent" value={assignForm.studentId}
               onChange={(event) => setAssignForm({ ...assignForm, studentId: event.target.value })}>
-              <option value="">Sélectionner un élève…</option>
+              <option value="">{<StaticText source={"Sélectionner un élève…"} />}</option>
               {(students.data?.items ?? []).map((student) => (
                 <option key={student.id} value={student.id}>
                   {student.firstName} {student.lastName} · {student.className ?? 'non affecté'} · {student.matricule}
@@ -465,7 +463,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
           <Field label="Remise / bourse (optionnel)" htmlFor="fDiscount">
             <Select id="fDiscount" value={assignForm.discountId}
               onChange={(event) => setAssignForm({ ...assignForm, discountId: event.target.value })}>
-              <option value="">Aucune</option>
+              <option value="">{<StaticText source={"Aucune"} />}</option>
               {(discounts.data?.items ?? []).filter((item) => item.status === 'actif').map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name} ({item.kind === 'pourcentage' ? `${(item.value / 100).toFixed(2).replace('.', ',')} %` : formatMoney(item.value)})
@@ -489,7 +487,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
       <Modal
         open={payOpen}
         onClose={() => setPayOpen(false)}
-        title="Encaisser un paiement"
+        title="Encaisser un paiement" data-sna-i18n-title={"Encaisser un paiement"}
         description={detail.data ? `Solde restant : ${formatCurrency(detail.data.invoice.balance, detail.data.invoice.currency)}` : undefined}
         footer={(
           <>
@@ -552,9 +550,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
                 setMomoError(null);
                 momo.mutate();
               }}
-            >
-              Envoyer la demande
-            </Button>
+            >{<StaticText source={"Envoyer la demande"} />}</Button>
           </>
         )}
       >
@@ -562,11 +558,11 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
           <Field label="Prestataire" className="span-2">
             <strong>Monerails — session sécurisée, opérateur choisi avant le devis</strong>
           </Field>
-          <Field label="Opérateur Mobile Money" className="span-2">
+          <Field label={<StaticText source={"Opérateur Mobile Money"} />} className="span-2">
             <Select value={momoForm.operator} disabled={!momoOperatorOptions.length}
               onChange={(event) => setMomoForm({ ...momoForm, operator: event.target.value })}>
               {momoOperatorOptions.length
-                ? momoOperatorOptions.map((item) => <option key={item.code} value={item.code}>{item.label} · collecte {item.collectionBps / 100} %</option>)
+                ? momoOperatorOptions.map((item) => <option key={item.code} value={item.code}>{item.label}{<StaticText source={" · collecte "} />}{item.collectionBps / 100} %</option>)
                 : <option value="">Aucun tarif public vérifié pour ce pays</option>}
             </Select>
           </Field>
@@ -583,7 +579,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
             <p>Principal : {formatCurrency(fromMinorUi(momoQuote.data.principalMinor, detail.data.invoice.currency), detail.data.invoice.currency)}</p>
             <p>Frais réseau collecte + retrait : {formatCurrency(fromMinorUi(momoQuote.data.surchargeMinor, detail.data.invoice.currency), detail.data.invoice.currency)}</p>
             <p className="strong">Total Monerails : {formatCurrency(fromMinorUi(momoQuote.data.totalMinor, detail.data.invoice.currency), detail.data.invoice.currency)}</p>
-            <p className="muted-xs">{momoQuote.data.operatorLabel} · collecte {formatCurrency(fromMinorUi(momoQuote.data.collectionFeeMinor, detail.data.invoice.currency), detail.data.invoice.currency)} · réserve payout {formatCurrency(fromMinorUi(momoQuote.data.payoutFeeMinor, detail.data.invoice.currency), detail.data.invoice.currency)}.</p>
+            <p className="muted-xs">{momoQuote.data.operatorLabel}{<StaticText source={" · collecte "} />}{formatCurrency(fromMinorUi(momoQuote.data.collectionFeeMinor, detail.data.invoice.currency), detail.data.invoice.currency)} · réserve payout {formatCurrency(fromMinorUi(momoQuote.data.payoutFeeMinor, detail.data.invoice.currency), detail.data.invoice.currency)}.</p>
           </div>}
           {momoError && <div className="form-alert span-2">{momoError}</div>}
           <p className="muted-xs span-2" style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>

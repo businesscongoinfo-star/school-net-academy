@@ -69,7 +69,7 @@ async function securityAlert(user, { title, body }) {
     html: renderEmail({
       title,
       intro: `Bonjour ${String(user.name ?? '').split(/\s+/)[0] || ''},`,
-      blocks: [{ text: body }, { text: `Compte : <strong>${user.email}</strong>` }],
+      blocks: [{ text: body }, { text: `Compte : ${user.email}` }],
       footnote: 'Si vous n’êtes pas à l’origine de ce changement, changez immédiatement votre mot de passe.',
     }),
   }).catch(() => null);
