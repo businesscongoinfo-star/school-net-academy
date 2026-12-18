@@ -72,6 +72,7 @@ const pages = {
   Library: '/src/pages/Library.tsx',
   Attendance: '/src/pages/Attendance.tsx',
   Cards: '/src/pages/Cards.tsx',
+  ResourceShop: '/src/pages/ResourceShop.tsx',
   NotFound: '/src/pages/NotFound.tsx',
   Signup: '/src/pages/Signup.tsx',
   Directory: '/src/pages/Directory.tsx',
@@ -127,6 +128,16 @@ const financeDiscounts = await realFetch('/api/finance/discounts');
 const financeCashbook = await realFetch('/api/finance/cashbook');
 const financeDunning = await realFetch('/api/finance/dunning');
 const financeMomo = await realFetch('/api/finance/momo/intents');
+const resourceShopContext = {
+  role: 'admin', buyerName: 'Direction Test',
+  school: { id: 'tnt_demo', name: 'School Net Academy', kind: 'mixte', institutionType: 'groupe' },
+  currency: 'XAF', decimals: 0, country: 'CG', onlineCollection: true,
+  paymentReady: true, paymentReason: null,
+  operators: [{ code: 'MTN', label: 'MTN MoMo', collectionBps: 450, payoutBps: 300 }],
+  classes: [], programs: [],
+};
+const resourceShopLevels = { items: [] };
+const resourceShopResources = { items: [] };
 const analytics = await realFetch('/api/analytics/overview');
 const noFilters = { search: '', classFilter: '', statusFilter: '', typeFilter: '' };
 
@@ -184,6 +195,9 @@ const seed = [
   [['finance', 'cashbook', new Date().toISOString().slice(0, 10)], financeCashbook],
   [['finance', 'dunning'], financeDunning],
   [['finance', 'momo'], financeMomo],
+  [['resource-shop', 'context'], resourceShopContext],
+  [['resource-shop', 'levels'], resourceShopLevels],
+  [['resource-shop', 'resources', 'admin', ''], resourceShopResources],
   [['public', 'schools'], {
     items: [
       {
@@ -229,6 +243,7 @@ const routes = {
   Library: '/app/bibliotheque',
   Attendance: '/app/presences',
   Cards: '/app/cartes',
+  ResourceShop: '/app/ressources',
   Login: '/connexion',
   Landing: '/',
   Signup: '/inscription',
@@ -267,6 +282,7 @@ const EXPECTATIONS = {
   Timetable: ['Emploi du temps'],
   Library: ['Bibliothèque', 'Exporter'],
   Cards: ['Cartes scolaires', 'Pointer par carte', 'Planche'],
+  ResourceShop: ['Boutique de ressources pédagogiques', 'Règlement des ventes', 'Catalogue de ressources'],
   Attendance: ['Présences', 'Exporter'],
   Login: ['Se connecter'],
   Landing: ['School Net', 'Tarifs', 'Newsletter'],

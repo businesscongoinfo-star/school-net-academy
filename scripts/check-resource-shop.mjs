@@ -224,12 +224,8 @@ try {
   assert.equal(parentSession.client_reference, parentCheckout.purchase.reference);
   assert.deepEqual(parentSession.metadata, {
     kind: 'resource_purchase',
-    resourcePurchaseId: parentCheckout.purchase.id,
-    resourceId,
-    principalMinor: '4000',
-    operator: 'MTN',
-    country: parentContext.country,
-  }, 'le checkout boutique envoie uniquement les métadonnées nécessaires, toutes textuelles');
+    resourcePurchaseId: String(parentCheckout.purchase.id),
+  }, 'le checkout boutique envoie seulement les deux métadonnées textuelles requises au webhook');
   assert(Object.keys(parentSession.metadata).length <= 20);
   assert(Object.values(parentSession.metadata).every((value) => typeof value === 'string'));
   {

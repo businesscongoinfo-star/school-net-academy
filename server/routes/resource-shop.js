@@ -245,7 +245,10 @@ async function checkoutForPurchase({ req, purchase, tenant, quote = null }) {
     description: `${resource?.title ?? 'Document pédagogique'} · achat à l’unité`,
     kind: RESOURCE_PURCHASE_KIND,
     metadata,
-    providerMetadata: metadata,
+    // The signed webhook only needs the purchase key to route its event. Keep
+    // provider metadata deliberately minimal and string-only; the full quote
+    // and purchase snapshot remain in payment_intents.payload on our server.
+    providerMetadata: { resourcePurchaseId: String(purchase.id) },
     successUrl: checkoutReferenceUrl(purchase, purchase.reference),
     cancelUrl: checkoutReferenceUrl(purchase, purchase.reference),
     reference: purchase.reference,
