@@ -372,6 +372,8 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 
 /* --------------------------------- Tabs ---------------------------------- */
 .tabs { display: flex; gap: 2px; padding: 3px; background: #eef2f0; border-radius: 10px; }
+.finance-tabs { min-width: 0; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.finance-tabs .tab { flex: 0 0 auto; }
 .tab {
   border: none; background: transparent; padding: 6px 12px; border-radius: 8px;
   font-size: 12.5px; font-weight: 550; color: var(--ink-500); transition: all 0.15s ease;
@@ -4832,4 +4834,105 @@ kbd {
 }
 @media (prefers-reduced-motion: reduce) {
   .family-payment-history-item { transition: none; }
+}
+
+/* ------------------------- Portefeuille école / retraits ------------------ */
+.wallet-provider-card {
+  display: grid; gap: 13px; min-width: 0; padding: 16px 18px;
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: linear-gradient(112deg, var(--primary-softer), var(--surface));
+  box-shadow: var(--shadow-xs);
+}
+.wallet-provider-card.is-warning {
+  border-color: color-mix(in srgb, var(--amber) 22%, var(--line));
+  background: linear-gradient(112deg, var(--amber-soft), var(--surface));
+}
+.wallet-provider-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.wallet-provider-icon {
+  display: grid; place-items: center; width: 38px; height: 38px; flex: none;
+  border-radius: 12px; background: var(--primary-soft); color: var(--primary-700);
+}
+.wallet-provider-card.is-warning .wallet-provider-icon { background: var(--surface); color: var(--amber); }
+.wallet-provider-copy { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.wallet-provider-copy strong { color: var(--ink-900); font-size: 13px; }
+.wallet-provider-copy p { color: var(--ink-500); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.wallet-provider-head > .badge { flex: none; }
+.wallet-provider-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.wallet-provider-meta > div {
+  display: grid; gap: 3px; min-width: 0; padding: 9px 11px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+}
+.wallet-provider-meta span { color: var(--ink-400); font-size: 10.5px; }
+.wallet-provider-meta strong { color: var(--ink-700); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.wallet-provider-details { padding-top: 10px; border-top: 1px solid var(--line); }
+.wallet-provider-details summary { color: var(--primary-700); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.wallet-provider-details-content { display: grid; gap: 7px; margin-top: 9px; }
+.wallet-provider-details-content p { color: var(--ink-500); font-size: 11.5px; line-height: 1.5; }
+.wallet-provider-details-content .wallet-provider-alert { padding: 8px 10px; border-radius: 9px; background: var(--amber-soft); color: var(--ink-700); }
+.wallet-toolbar { display: flex; justify-content: flex-end; margin-top: -4px; }
+.wallet-payments-link { display: inline-flex; align-items: center; gap: 5px; color: var(--primary-700); font-size: 12px; font-weight: 600; }
+.wallet-payments-link:hover { text-decoration: underline; }
+.wallet-layout {
+  display: grid; grid-template-columns: minmax(0, 1.06fr) minmax(0, .94fr);
+  gap: 16px; align-items: start; min-width: 0;
+}
+.wallet-card { min-width: 0; padding: 20px; }
+.wallet-card-intro { margin: -4px 0 16px; color: var(--ink-500); font-size: 12px; line-height: 1.6; }
+.wallet-card-intro strong { color: var(--ink-800); }
+.wallet-payout-form { gap: 14px; }
+.wallet-payout-form > * { min-width: 0; }
+.wallet-quote { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 15px 0 14px; }
+.wallet-quote > div { display: grid; gap: 3px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--primary-softer); }
+.wallet-quote span { color: var(--ink-500); font-size: 10px; line-height: 1.4; }
+.wallet-quote strong { color: var(--ink-800); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.wallet-card-count { color: var(--ink-400); font-size: 11px; font-weight: 550; }
+.wallet-withdrawal-list { display: grid; gap: 9px; max-height: 440px; overflow: auto; padding: 1px 3px 2px 1px; overscroll-behavior: contain; }
+.wallet-withdrawal-row { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.wallet-withdrawal-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.wallet-withdrawal-top > div { min-width: 0; }
+.wallet-withdrawal-top .badge { flex: none; margin-top: 1px; }
+.wallet-withdrawal-amount { color: var(--ink-900); font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.wallet-withdrawal-reference { margin-top: 3px; color: var(--ink-400); font-size: 10.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.wallet-withdrawal-recipient { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; min-width: 0; color: var(--ink-500); font-size: 11.5px; line-height: 1.5; }
+.wallet-withdrawal-recipient strong { color: var(--ink-800); font-weight: 600; }
+.wallet-withdrawal-recipient > span + span::before { content: '·'; margin-right: 8px; color: var(--ink-300); }
+.wallet-withdrawal-recipient bdi { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.wallet-withdrawal-fees { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--ink-400); font-size: 10.5px; }
+.wallet-withdrawal-fees strong { color: var(--ink-700); font-weight: 600; font-variant-numeric: tabular-nums; }
+.wallet-withdrawal-note { display: grid; gap: 2px; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink-500); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.wallet-withdrawal-note.is-failure { border-color: color-mix(in srgb, var(--danger) 18%, var(--line)); background: var(--danger-soft); color: var(--danger); }
+.wallet-withdrawal-note strong { font-size: 10.5px; }
+.wallet-withdrawal-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px; margin-top: 1px; }
+.wallet-withdrawal-actions .btn { min-height: 34px; white-space: normal; }
+.wallet-activity-section { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--line); }
+.wallet-activity-section .section-head { margin-bottom: 8px; }
+.wallet-movement-list { display: grid; }
+.wallet-movement-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.wallet-movement-row:last-child { border-bottom: 0; }
+.wallet-movement-copy { display: grid; gap: 2px; min-width: 0; }
+.wallet-movement-copy strong { color: var(--ink-700); font-size: 11.5px; font-weight: 600; }
+.wallet-movement-copy span { color: var(--ink-400); font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; }
+.wallet-movement-amount { flex: none; color: var(--success); font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wallet-movement-amount.is-negative { color: var(--ink-400); font-weight: 500; }
+.wallet-empty-movements { color: var(--ink-400); font-size: 11.5px; }
+
+@media (max-width: 1180px) {
+  .wallet-layout { grid-template-columns: minmax(0, 1fr); }
+  .wallet-withdrawal-list { max-height: 360px; }
+}
+@media (max-width: 820px) {
+  .wallet-card { padding: 16px; }
+  .wallet-provider-meta { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .wallet-provider-card, .wallet-card { padding: 14px; }
+  .wallet-provider-head { align-items: flex-start; }
+  .wallet-provider-head > .badge { margin-left: auto; }
+  .wallet-provider-meta, .wallet-quote { grid-template-columns: minmax(0, 1fr); }
+  .wallet-withdrawal-actions { justify-content: flex-start; }
+  .wallet-withdrawal-actions .btn { flex: 1 1 160px; min-height: 40px; }
+  .wallet-withdrawal-top { gap: 6px; }
+  .wallet-withdrawal-recipient { font-size: 11px; }
+  .wallet-movement-row { align-items: flex-start; }
+  .wallet-movement-amount { white-space: normal; text-align: right; }
 }

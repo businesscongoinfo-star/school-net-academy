@@ -1,8 +1,8 @@
 import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownToLine, Banknote, Info, Landmark, RefreshCw, Wallet as WalletIcon } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, Banknote, Info, Landmark, RefreshCw, Wallet as WalletIcon } from 'lucide-react';
 import { ApiError, get, post } from '../../lib/api';
 import { Badge, Button, Card, EmptyState, Field, Input, Select, SectionHead, StatCard, TableSkeleton } from '../../components/ui';
 import { useToast } from '../../components/toast';
@@ -30,18 +30,20 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const queryClient = useQueryClient();
   const { success, error: toastError } = useToast();
+  const requestFormRef = useRef<HTMLDivElement>(null);
   const [form, setForm] = useState({ amount: '', recipientName: '', operator: '', destination: '', note: '' });
 
   const wallet = useQuery({
     queryKey: ['finance', 'wallet', form.operator],
     queryFn: () => get<{
       wallet: Wallet; policy: { minMinor: number }; payoutOptions: { code: string; label: string; payoutBps: number; source: string }[];
-      decimals: number; country: { name: string; dial: string; operators: string[] } | null;
+      decimals: number; country: { code: string; name: string; dial: string; operators: string[] } | null;
       target: { ok: boolean; reason?: string; country?: string };
     }>(`/finance/wallet${form.operator ? `?operator=${encodeURIComponent(form.operator)}` : ''}`),
   });
 
   const payoutOptions = wallet.data?.payoutOptions ?? [];
+  const payoutReady = Boolean(wallet.data?.target.ok && payoutOptions.length);
   useEffect(() => {
     if (payoutOptions.length && !payoutOptions.some((item) => item.code === form.operator)) {
       setForm((current) => ({ ...current, operator: payoutOptions[0].code }));
@@ -68,11 +70,12 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
       const payout = result.withdrawal;
       if (payout.status === 'refusee') {
         toastError('Payout refusé par Monerails', payout.note ?? payout.failureCode ?? payout.reference);
+        requestFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       } else {
         success(payout.status === 'payee' ? 'Retrait payé' : 'Retrait envoyé à Monerails',
           `${payout.reference} · bénéficiaire ${formatNumber(payout.netMinor / factor)} ${payout.currency} · frais ${formatNumber(payout.feeMinor / factor)} ${payout.currency}.`);
+        setForm({ amount: '', recipientName: '', operator: form.operator, destination: '', note: '' });
       }
-      setForm({ amount: '', recipientName: '', operator: form.operator, destination: '', note: '' });
       queryClient.invalidateQueries({ queryKey: ['finance', 'wallet'] });
       queryClient.invalidateQueries({ queryKey: ['finance', 'withdrawals'] });
     },
@@ -119,25 +122,47 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
         </div>
       )}
 
-      <div className="callout info"><Info size={16} /><div>
-        <strong>Disponibilité Monerails {wallet.data?.country?.name ? `· ${wallet.data.country.name}` : ''}</strong>
-        <p className="small">{wallet.data?.target.ok ? 'Clé API et secret webhook configurés.' : wallet.data?.target.reason}</p>
-        {wallet.data?.country && <p className="small">Opérateurs Mobile Money du pays : {wallet.data.country.operators.join(', ')}. Tarifs publics vérifiés pour le retrait : {payoutOptions.map((item) => `${item.label} (${item.payoutBps / 100} %)` ).join(' · ') || 'aucun'}.</p>}
-        <p className="small">Le solde retirable est limité aux encaissements Monerails dont le frais/net a été rapproché. Les paiements sans frais confirmés restent signalés comme non rapprochés et ne sont pas considérés comme retirable.</p>
-        <p className="small">À la demande, le serveur envoie immédiatement un payout à Monerails. Cela exige une clé ayant le rôle Owner, Finance ou Approver, un compte professionnel et les payouts activés pour ce pays, un solde Monerails suffisant et le webhook signé. Les refus de l’API sont conservés dans l’historique; les états finaux viennent du webhook de Monerails.</p>
-        {data.unreconciledMinor > 0 && <p className="small"><strong>À rapprocher :</strong> {money(data.unreconciledMinor)} {currency} sans frais/net confirmé ne sont pas retirable.</p>}
-        {!payoutOptions.length && <p className="small"><strong>Aucun tarif public vérifié pour ce pays/devise :</strong> le payout automatique est bloqué plutôt que d’inventer un taux.</p>}
-      </div></div>
-      <Link to="/app/paiements">Voir tous les paiements de l’établissement →</Link>
-      <div className="grid-2" style={{ alignItems: 'start' }}>
-        <Card>
+      <section className={`wallet-provider-card${payoutReady ? ' is-ready' : ' is-warning'}`} aria-label="État des retraits Monerails">
+        <div className="wallet-provider-head">
+          <span className="wallet-provider-icon"><Info size={18} /></span>
+          <div className="wallet-provider-copy">
+            <strong>Monerails{wallet.data?.country?.name ? ` · ${wallet.data.country.name}` : ''}</strong>
+            <p>{payoutReady
+              ? 'Clé API, webhook et tarif de retrait disponibles.'
+              : wallet.data?.target.reason || 'Aucun tarif vérifié pour ce pays et cette devise.'}</p>
+          </div>
+          <Badge tone={payoutReady ? 'success' : 'warning'}>{payoutReady ? 'Prêt' : 'À vérifier'}</Badge>
+        </div>
+        {wallet.data?.country && (
+          <div className="wallet-provider-meta">
+            <div><span>Opérateurs</span><strong>{wallet.data.country.operators.join(' · ')}</strong></div>
+            <div><span>Frais de retrait vérifiés</span><strong>{payoutOptions.map((item) => `${item.label} ${item.payoutBps / 100} %`).join(' · ') || 'Aucun barème'}</strong></div>
+          </div>
+        )}
+        <details className="wallet-provider-details">
+          <summary>Conditions du retrait et rapprochement</summary>
+          <div className="wallet-provider-details-content">
+            <p>Le retrait est envoyé à Monerails après réservation. Il requiert une clé API ayant le rôle Owner, Finance ou Approver, un compte professionnel, les payouts activés pour ce pays, un solde prestataire suffisant et le webhook signé.</p>
+            <p>Le solde retirable ne comprend que les encaissements Monerails confirmés et rapprochés; les montants et frais des retraits en cours restent réservés.</p>
+            {data.unreconciledMinor > 0 && <p className="wallet-provider-alert"><strong>À rapprocher :</strong> {money(data.unreconciledMinor)} {currency} sans frais/net confirmé ne sont pas retirable.</p>}
+            {!payoutOptions.length && <p className="wallet-provider-alert">Aucun tarif public vérifié : le payout automatique est bloqué plutôt que d’inventer un taux.</p>}
+          </div>
+        </details>
+      </section>
+      <div className="wallet-toolbar">
+        <Link className="wallet-payments-link" to="/app/paiements">Voir tous les paiements de l’établissement <ArrowRight size={15} /></Link>
+      </div>
+      <div className="wallet-layout">
+        <Card className="wallet-card">
           <SectionHead title="Retirer vers Mobile Money" action={<ArrowDownToLine size={16} />} />
-          <p className="muted-xs" style={{ marginTop: -4 }}>
-            Le montant demandé est celui reçu par l’école; le frais Monerails publié est débité en plus et a été couvert par le payeur. Minimum {money(policy.minMinor)} {currency}.
+          <p className="wallet-card-intro">
+            Indiquez le montant que l’établissement doit recevoir. Les frais Monerails sont débités en plus. Minimum : <strong>{money(policy.minMinor)} {currency}</strong>.
           </p>
-          <div className="form-grid">
+          <div ref={requestFormRef} className="form-grid wallet-payout-form">
             <Field label="Montant à recevoir" hint={`Disponible estimé : ${money(data.availableMinor)} ${currency}`}>
-              <Input type="number" min={0} step={1 / factor} value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} placeholder="50000" />
+              <Input type="number" min={policy.minMinor / factor} max={data.availableMinor / factor} step={1 / factor}
+                value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })}
+                placeholder={String(policy.minMinor / factor)} />
             </Field>
             <Field label="Opérateur bénéficiaire">
               <Select value={form.operator} onChange={(event) => setForm({ ...form, operator: event.target.value })} disabled={!payoutOptions.length}>
@@ -147,21 +172,26 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
             <Field label="Nom du bénéficiaire" className="span-2">
               <Input value={form.recipientName} maxLength={80} onChange={(event) => setForm({ ...form, recipientName: event.target.value })} placeholder="Nom figurant sur le compte Mobile Money" />
             </Field>
-            <Field label="Numéro Mobile Money (international)" className="span-2">
-              <Input value={form.destination} onChange={(event) => setForm({ ...form, destination: event.target.value })} placeholder={`+${wallet.data?.country?.dial ?? ''} …`} />
+            <Field label="Numéro Mobile Money (international)" className="span-2"
+              hint={wallet.data?.country?.code === 'CG' ? 'Au Congo-Brazzaville, conservez le 0 national après +242.' : undefined}>
+              <Input value={form.destination} onChange={(event) => setForm({ ...form, destination: event.target.value })}
+                placeholder={wallet.data?.country?.code === 'CG' ? '+242 0…' : `+${wallet.data?.country?.dial ?? ''} …`} />
             </Field>
             <Field label="Note (facultatif)" className="span-2">
               <Input value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} placeholder="Retrait de la période" />
             </Field>
           </div>
           {amount > 0 && (
-            <p className="muted-xs">
-              Vous recevez : <strong>{money(amount)} {currency}</strong> · frais Monerails estimés : {money(fee)} {currency} · débit total du solde prestataire : {money(amount + fee)} {currency}.
-            </p>
+            <div className="wallet-quote" aria-live="polite">
+              <div><span>Vous recevez</span><strong>{money(amount)} {currency}</strong></div>
+              <div><span>Frais Monerails estimés</span><strong>{money(fee)} {currency}</strong></div>
+              <div><span>Total débité</span><strong>{money(amount + fee)} {currency}</strong></div>
+            </div>
           )}
           <Button
             variant="primary"
             icon={Landmark}
+            block
             loading={request.isPending}
             disabled={!payoutOptions.length || !form.operator || !validAmount || amount < policy.minMinor
               || amount > data.availableMinor || form.recipientName.trim().length < 2 || form.destination.trim().length < 6}
@@ -171,50 +201,78 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
           </Button>
         </Card>
 
-        <Card>
-          <SectionHead title="Mes retraits" action={<Banknote size={16} />} />
+        <Card className="wallet-card wallet-history-card">
+          <SectionHead title="Mes retraits" action={<span className="wallet-card-count">{data.withdrawals.length} demande(s)</span>} />
           {data.withdrawals.length ? (
-            <div className="stack-12">
+            <div className="wallet-withdrawal-list" aria-label="Historique des retraits">
               {data.withdrawals.map((item) => (
-                <div key={item.id} className="row gap-10" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
-                  <div>
-                    <div className="cell-main">{money(item.amountMinor)} {item.currency}</div>
-                    <div className="muted-xs">
-                      {item.reference} · {item.provider === 'monerails'
-                        ? `${item.recipientName ?? 'Bénéficiaire'} · ${item.operator ?? 'Mobile Money'} ${item.destination} · reçoit ${money(item.netMinor)} ${item.currency} · frais ${money(item.feeMinor)} ${item.currency}`
-                        : `net ${money(item.netMinor)} ${item.currency} · ${item.method === 'mobile_money' ? 'Mobile Money' : 'Banque'} ${item.destination}`}
-                      {' · '}{formatDateTime(item.createdAt)}{item.note ? ` · ${item.note}` : ''}
+                <article key={item.id} className="wallet-withdrawal-row">
+                  <div className="wallet-withdrawal-top">
+                    <div>
+                      <div className="wallet-withdrawal-amount">{money(item.amountMinor)} {item.currency}</div>
+                      <div className="wallet-withdrawal-reference">{item.reference} · {formatDateTime(item.createdAt)}</div>
                     </div>
-                  </div>
-                  <div className="row gap-8">
-                    {item.provider === 'monerails' && item.status === 'demandee' && <Button size="sm" icon={RefreshCw}
-                      loading={refreshPayout.isPending && refreshPayout.variables === item.id}
-                      disabled={refreshPayout.isPending} onClick={() => refreshPayout.mutate(item.id)}>Vérifier</Button>}
                     <Badge tone={STATUS[item.status]?.tone ?? 'neutral'}>
-                      {item.provider === 'monerails' && item.status === 'demandee' ? 'En cours Monerails' : STATUS[item.status]?.label ?? item.status}
+                      {item.provider === 'monerails' && item.status === 'demandee' ? 'En cours' : STATUS[item.status]?.label ?? item.status}
                     </Badge>
                   </div>
-                </div>
+                  <div className="wallet-withdrawal-recipient">
+                    {item.provider === 'monerails' ? <>
+                      <strong>{item.recipientName ?? 'Bénéficiaire'}</strong>
+                      <span>{item.operator ?? 'Mobile Money'}</span>
+                      <bdi dir="ltr">{item.destination}</bdi>
+                    </> : <>
+                      <span>{item.method === 'mobile_money' ? 'Mobile Money' : 'Banque'}</span>
+                      <bdi dir="ltr">{item.destination}</bdi>
+                    </>}
+                  </div>
+                  <div className="wallet-withdrawal-fees">
+                    {item.provider === 'monerails' ? <>
+                      <span>Reçoit <strong>{money(item.netMinor)} {item.currency}</strong></span>
+                      <span>Frais <strong>{money(item.feeMinor)} {item.currency}</strong></span>
+                    </> : <span>Net <strong>{money(item.netMinor)} {item.currency}</strong></span>}
+                  </div>
+                  {item.note && <p className={`wallet-withdrawal-note${item.status === 'refusee' ? ' is-failure' : ''}`}>
+                    {item.status === 'refusee' && <strong>Motif du refus</strong>}
+                    <span>{item.note}</span>
+                  </p>}
+                  {(item.provider === 'monerails' && (item.status === 'demandee' || item.status === 'refusee')) && (
+                    <div className="wallet-withdrawal-actions">
+                      {item.status === 'demandee' && <Button size="sm" icon={RefreshCw}
+                        loading={refreshPayout.isPending && refreshPayout.variables === item.id}
+                        disabled={refreshPayout.isPending} onClick={() => refreshPayout.mutate(item.id)}>Vérifier le statut</Button>}
+                      {item.status === 'refusee' && <Button size="sm" icon={RefreshCw}
+                        disabled={request.isPending} onClick={() => {
+                          setForm({ amount: String(item.amountMinor / factor), recipientName: item.recipientName ?? '',
+                            operator: item.operator ?? payoutOptions[0]?.code ?? '', destination: '', note: '' });
+                          requestFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }}>Corriger et réessayer</Button>}
+                    </div>
+                  )}
+                </article>
               ))}
             </div>
           ) : (
             <EmptyState icon={Banknote} title="Aucun retrait" description="Vos demandes de retrait apparaîtront ici." />
           )}
 
-          <SectionHead title="Mouvements récents (60 maximum)" />
-          <div className="stack-8">
-            {data.movements.map((movement) => (
-              <div key={`${movement.kind}-${movement.id}`} className="row gap-10" style={{ justifyContent: 'space-between' }}>
-                <div>
-                  <div className="cell-main">{movement.label}</div>
-                  <div className="muted-xs">{movement.reference} · {formatDateTime(movement.at)}{movement.studentName ? ` · ${movement.studentName}` : ''}{movement.planName ? ` · ${movement.planName}` : ''}{movement.invoiceReference ? ` · facture ${movement.invoiceReference}` : ''}{movement.provider ? ` · ${movement.provider}` : ''}</div>
-                </div>
-                <span className={movement.amountMinor >= 0 ? 'strong' : 'muted'}>
-                  {movement.amountMinor >= 0 ? '+' : '−'}{money(Math.abs(movement.amountMinor))} {movement.currency}
-                </span>
+          <div className="wallet-activity-section">
+            <SectionHead title="Mouvements récents" action={<span className="wallet-card-count">8 derniers</span>} />
+            {data.movements.length ? (
+              <div className="wallet-movement-list">
+                {data.movements.slice(0, 8).map((movement) => (
+                  <div key={`${movement.kind}-${movement.id}`} className="wallet-movement-row">
+                    <div className="wallet-movement-copy">
+                      <strong>{movement.label}</strong>
+                      <span>{movement.reference} · {formatDateTime(movement.at)}{movement.studentName ? ` · ${movement.studentName}` : ''}{movement.planName ? ` · ${movement.planName}` : ''}{movement.invoiceReference ? ` · facture ${movement.invoiceReference}` : ''}{movement.provider ? ` · ${movement.provider}` : ''}</span>
+                    </div>
+                    <span className={`wallet-movement-amount${movement.amountMinor < 0 ? ' is-negative' : ''}`}>
+                      {movement.amountMinor >= 0 ? '+' : '−'}{money(Math.abs(movement.amountMinor))} {movement.currency}
+                    </span>
+                  </div>
+                ))}
               </div>
-            ))}
-            {!data.movements.length && <p className="muted-xs">Aucun encaissement en ligne pour l’instant.</p>}
+            ) : <p className="wallet-empty-movements">Aucun encaissement en ligne pour l’instant.</p>}
           </div>
         </Card>
       </div>

@@ -13,7 +13,7 @@
 import { Router } from 'express';
 import express from 'express';
 import { timingSafeEqual } from 'node:crypto';
-import { smsConfig, getSetting, setSetting } from '../settings.js';
+import { smsConfig, getSetting, setSetting, outboundMessagingEnabled } from '../settings.js';
 import { claimSms, ackSms, smsGatewayState } from '../platform.js';
 
 const router = Router();
@@ -97,6 +97,7 @@ router.get('/gateway/status', requireToken, (req, res) => {
   res.json({
     ok: true,
     service: 'School Net Academy — passerelle SMS',
+    messagingEnabled: outboundMessagingEnabled(),
     device: req.smsGateway.deviceName,
     lastSeenAt: lastSeen.at,
     ...smsGatewayState(),
@@ -113,7 +114,12 @@ router.get('/gateway/sms', requireToken, (req, res) => {
     device: req.smsGateway.device || 'téléphone',
   });
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ ok: true, count: messages.length, messages, ...smsGatewayState() });
+  res.json({
+    ok: true, count: messages.length, messages,
+    messagingEnabled: outboundMessagingEnabled(),
+    paused: !outboundMessagingEnabled(),
+    ...smsGatewayState(),
+  });
 });
 
 router.post('/gateway/sms/:id', requireToken, (req, res) => {

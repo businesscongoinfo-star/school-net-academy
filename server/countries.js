@@ -40,12 +40,24 @@ export const MOBILE_MONEY_COUNTRIES = [
 const BY_CODE = new Map(MOBILE_MONEY_COUNTRIES.map((country) => [country.code, country]));
 const BY_DIAL = [...MOBILE_MONEY_COUNTRIES].sort((a, b) => b.dial.length - a.dial.length);
 
+// Au Congo-Brazzaville, le 0 initial fait partie du numéro national (il n'est
+// pas un préfixe d'appel à retirer). Le plan mobile local utilise 9 chiffres;
+// ne pas transformer un numéro valide 06… en MSISDN court 6… destiné à échouer.
+const MOBILE_NUMBER_RULES = Object.freeze({
+  CG: Object.freeze({
+    nationalLength: 9,
+    preserveLeadingZero: true,
+    pattern: /^(?:026(?:1[0-5]|6[6-9])\d{4}|0(?:[14-6]\d\d|2(?:40|5[5-8]|6[07-9]))\d{5})$/,
+  }),
+});
+
 export const onlineCountry = (code) => BY_CODE.get(String(code ?? '').toUpperCase()) ?? null;
 
 /**
  * Déduit le pays d'un numéro Mobile Money et le normalise en format
- * international sans « + », comme attendu par l'API Monerails.
- * Les numéros locaux sont interprétés dans le pays de l'établissement.
+ * international sans « + », comme attendu par l'API Monerails. Les numéros
+ * locaux sont interprétés dans le pays de l'établissement; seul un zéro
+ * national non significatif est supprimé (celui du Congo est conservé).
  */
 export function parseMobileMoneyPhone(value, defaultCountryCode = null) {
   const raw = String(value ?? '').trim();
@@ -69,11 +81,35 @@ export function parseMobileMoneyPhone(value, defaultCountryCode = null) {
   }
   if (!country) return null;
   if (digits.startsWith(country.dial)) national = digits.slice(country.dial.length);
-  // Retire le préfixe national 0 lorsqu'il est fourni avec l'indicatif.
-  if (national.startsWith('0')) national = national.slice(1);
+  const numberRules = MOBILE_NUMBER_RULES[country.code];
+  if (numberRules?.preserveLeadingZero !== true && national.startsWith('0')) national = national.slice(1);
+  if (numberRules && (national.length !== numberRules.nationalLength || !numberRules.pattern.test(national))) return null;
   const normalized = `${country.dial}${national}`;
   if (national.length < 6 || normalized.length > 15 || !/^\d+$/.test(normalized)) return null;
   return { country, msisdn: normalized, e164: `+${normalized}` };
+}
+
+/**
+ * Compatibilité de rapprochement uniquement pour les collectes CG déjà créées
+ * avant la correction, dont le MSISDN enregistré a perdu le zéro initial.
+ * Ne pas utiliser pour valider ou créer une nouvelle opération.
+ */
+export function matchesLegacyCgMobileMoneyPhone(value, expectedMsisdn) {
+  const country = onlineCountry('CG');
+  const numberRules = MOBILE_NUMBER_RULES.CG;
+  const expected = String(expectedMsisdn ?? '').replace(/\D/g, '');
+  if (!/^242\d{8}$/.test(expected)) return false;
+
+  const raw = String(value ?? '').trim();
+  if (!raw || !/^[+\d\s().-]+$/.test(raw)) return false;
+  let digits = raw.replace(/\D/g, '');
+  const hasInternationalPrefix = raw.startsWith('+') || raw.startsWith('00');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  const national = digits.startsWith(country.dial) ? digits.slice(country.dial.length)
+    : hasInternationalPrefix ? '' : digits;
+  const legacyNational = national.startsWith('0') ? national.slice(1) : national;
+  if (legacyNational.length !== 8 || `242${legacyNational}` !== expected) return false;
+  return numberRules.pattern.test(`0${legacyNational}`);
 }
 
 /** Le pays a-t-il des opérateurs Mobile Money (donc un encaissement mobile) ? */

@@ -7,7 +7,7 @@ import { parseBody, asyncHandler, badRequest, notFound, forbidden } from '../hel
 import { hashPassword, createSession, sessionCookie, revokeAllSessions } from '../auth.js';
 import {
   PLANS, planById, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
-  PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, resendSms, verifySmsGateway, notifyGuardian,
+  PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, sendWhatsApp, resendSms, verifySmsGateway, notifyGuardian,
   smsGatewayState, FX_RATES, SUPPORTED_CURRENCIES, convert, formatMoney,
 } from '../platform.js';
 import {
@@ -16,7 +16,10 @@ import {
   verifyMailTransport,
   flushMailQueue,
 } from '../mailer.js';
-import { getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint, aiConfig, aiReady } from '../settings.js';
+import {
+  getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint,
+  whatsappConfig, whatsappReady, whatsappHint, outboundMessagingEnabled, saveOutboundMessagingEnabled, aiConfig, aiReady,
+} from '../settings.js';
 import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
 import { monerailsConfig, testMonerails, providersPublic, createSelfTestSession } from '../momo.js';
 import { activateSubscription, addCalendarMonths, startSubscriptionCheckout } from '../subscriptions.js';
@@ -28,6 +31,7 @@ import { pendingWithdrawals, publicWithdrawal, decideWithdrawal } from '../walle
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
 import { persistenceStatus, persistNow } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
+import { activeTeamSeatCount } from '../teamSeats.js';
 import { notifyStaff, notifyTicketCreator } from '../notify.js';
 import { metricsSnapshot, healthProbe } from '../metrics.js';
 import {
@@ -423,12 +427,11 @@ router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer'
         "SELECT * FROM subscriptions WHERE tenant_id = ? AND status = 'paye' ORDER BY created_at DESC LIMIT 1",
         tenant.id,
       );
-      const usersCount = get('SELECT COUNT(*) AS c FROM users WHERE tenant_id = ?', tenant.id);
       return {
         ...tenantPublic(tenant),
         logoUrl: platformLogoUrl(tenant),
         owner: get('SELECT name, email FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 1', tenant.id) ?? null,
-        users: usersCount?.c ?? 0,
+        users: activeTeamSeatCount(tenant.id),
         lastSubscription: subscription
           ? { reference: subscription.reference, amount: subscription.amount, plan: subscription.plan, createdAt: subscription.created_at, periodEnd: subscription.period_end }
           : null,
@@ -461,6 +464,9 @@ router.patch('/tenants/:id', requirePlatform('owner', 'manager', 'finance'), asy
   if (!tenant) throw notFound('Établissement introuvable.');
   const before = tenant;
   const data = parseBody(tenantPatch, req.body);
+  if (data.seats !== undefined && (req.user.platformRole ?? req.user.platform_role) !== 'owner') {
+    throw forbidden('Seul le super-administrateur peut modifier le nombre de comptes d’équipe autorisés.');
+  }
   const fields = [];
   const params = [];
   if (data.status) { fields.push('status = ?'); params.push(data.status); }
@@ -601,7 +607,9 @@ router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finan
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
   const owner = tenant.owner_id ? get('SELECT id, name, email, phone, role, title, last_login_at FROM users WHERE id = ?', tenant.owner_id) : null;
-  const users = all('SELECT id, name, email, role FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 50', tenant.id);
+  const users = all(`SELECT id, name, email, role FROM users
+    WHERE tenant_id = ? AND platform_role IS NULL AND role IN ('admin','staff','teacher')
+    ORDER BY created_at LIMIT 50`, tenant.id);
   const counts = get(
     `SELECT (SELECT COUNT(*) FROM students WHERE COALESCE(school_id, tenant_id) = ?) AS students,
             (SELECT COUNT(*) FROM classes WHERE school_id = ?) AS classes,
@@ -621,7 +629,12 @@ router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finan
       title: owner.title, lastLoginAt: owner.last_login_at,
     } : null,
     users: users.map((user) => ({ id: user.id, name: user.name, email: user.email, role: user.role })),
-    counts: { students: counts?.students ?? 0, classes: counts?.classes ?? 0, teachers: counts?.teachers ?? 0 },
+    counts: {
+      students: counts?.students ?? 0,
+      classes: counts?.classes ?? 0,
+      teachers: counts?.teachers ?? 0,
+      teamUsers: activeTeamSeatCount(tenant.id),
+    },
     subscriptions,
   });
 }));
@@ -1326,7 +1339,8 @@ router.get('/integrations', requirePlatform('manager', 'support', 'marketing', '
     mail: { ...mail, smtp: { host: mailConfig().smtp.host, port: mailConfig().smtp.port, user: mailConfig().smtp.user } },
     persistence: persistenceStatus(),
     sms: {
-      configured: smsReady(), provider: smsConfig().provider || null, sender: smsConfig().sender,
+      configured: smsReady(), serviceEnabled: outboundMessagingEnabled(),
+      provider: smsConfig().provider || null, sender: smsConfig().sender,
       url: smsConfig().url || null, username: smsConfig().username || null,
       hint: smsHint(), source: smsConfig().source,
     },
@@ -1672,11 +1686,47 @@ router.post('/integration/ai/test', requirePlatform('owner', 'manager'), asyncHa
   }
 }));
 
+/* Interrupteur de facturation global : seul le propriétaire de la plateforme peut agir. */
+router.put('/integration/messaging-service', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const { enabled } = parseBody(z.object({ enabled: z.boolean() }), req.body);
+  const current = outboundMessagingEnabled();
+  let cancelledDeviceMessages = 0;
+  if (current !== enabled) {
+    saveOutboundMessagingEnabled(enabled);
+    if (!enabled) {
+      const cancelled = run(
+        `UPDATE sms_outbox SET status = 'simule', error = ?
+          WHERE provider = 'device' AND status IN ('en_attente', 'envoi')`,
+        'Annulé : la messagerie SMS/WhatsApp a été suspendue; ce message ne sera pas envoyé après réactivation.',
+      );
+      cancelledDeviceMessages = Number(cancelled?.changes ?? 0);
+    }
+    await logEvent('outbound_messaging_service_toggled', {
+      enabled, cancelledDeviceMessages, by: req.user.email ?? req.user.id,
+    });
+  }
+  const persisted = await persistNow();
+  if (persistenceStatus().mode === 'supabase' && !persisted.saved) {
+    return res.status(503).json({
+      ok: false, enabled: outboundMessagingEnabled(),
+      error: 'Le réglage est appliqué ici, mais sa synchronisation durable a échoué. Vérifiez la santé de la plateforme avant de considérer tous les serveurs comme arrêtés.',
+    });
+  }
+  res.json({
+    ok: true, enabled: outboundMessagingEnabled(),
+    smsConfigured: smsReady(), whatsappConfigured: whatsappReady(),
+    cancelledDeviceMessages,
+  });
+}));
+
 router.put('/integration/sms', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     provider: z.enum(['webhook', 'brevo', 'esmsafrica', 'twilio', 'africastalking', 'device', 'none']).optional(),
     url: z.string().max(300).nullable().optional(),
     apiKey: z.string().max(300).nullable().optional(),
+    authMode: z.enum(['auth_token', 'api_key']).optional(),
+    apiKeySid: z.string().max(120).nullable().optional(),
+    apiKeySecret: z.string().max(300).nullable().optional(),
     username: z.string().max(120).nullable().optional(),
     sender: z.string().max(30).nullable().optional(),
     deviceName: z.string().max(60).nullable().optional(),
@@ -1691,13 +1741,31 @@ router.put('/integration/sms', requirePlatform('owner', 'manager'), asyncHandler
     next.url = url;
   }
   if (data.apiKey !== undefined && !String(data.apiKey ?? '').startsWith('•••')) next.apiKey = String(data.apiKey ?? '').trim();
+  if (data.authMode !== undefined) next.authMode = data.authMode;
+  if (data.apiKeySid !== undefined) next.apiKeySid = String(data.apiKeySid ?? '').trim();
+  if (data.apiKeySecret !== undefined && !String(data.apiKeySecret ?? '').startsWith('•••')) {
+    next.apiKeySecret = String(data.apiKeySecret ?? '').trim();
+  }
   const providerChanged = data.provider !== undefined && data.provider !== current.provider;
   // Ne pas réutiliser silencieusement le secret d'un fournisseur pour un autre
   // (en particulier vers une URL webhook contrôlée par l'administrateur).
   if (providerChanged && data.apiKey === undefined) next.apiKey = '';
+  if (providerChanged && data.apiKeySecret === undefined) next.apiKeySecret = '';
+  if (providerChanged && data.apiKeySid === undefined) next.apiKeySid = '';
   if (providerChanged && data.username === undefined) next.username = '';
   if (data.username !== undefined) next.username = String(data.username ?? '').trim();
   if (data.sender !== undefined) next.sender = String(data.sender ?? '').trim() || 'SchoolNet';
+  if (next.provider === 'twilio') {
+    if (next.username && !/^AC[a-z0-9]{32}$/i.test(next.username)) {
+      throw badRequest('L’Account SID Twilio doit commencer par AC et contenir 32 caractères après ce préfixe.');
+    }
+    if (next.authMode === 'api_key' && next.apiKeySid && !/^SK[a-z0-9]{32}$/i.test(next.apiKeySid)) {
+      throw badRequest('Le SID de clé Twilio doit commencer par SK et contenir 32 caractères après ce préfixe.');
+    }
+    if (next.sender && !/^\+\d{7,15}$/.test(next.sender) && !/^[A-Za-z0-9]{3,11}$/.test(next.sender)) {
+      throw badRequest('Pour Twilio SMS, utilisez un numéro +E.164 ou un expéditeur alphanumérique approuvé de 3 à 11 caractères.');
+    }
+  }
   if (next.provider === 'brevo') {
     const sender = String(next.sender || 'SchoolNet').trim();
     if (!/^[A-Za-z0-9]{3,11}$/.test(sender)) {
@@ -1736,10 +1804,134 @@ router.put('/integration/sms', requirePlatform('owner', 'manager'), asyncHandler
     // Le jeton n'est renvoyé qu'ici (mise en place) : il sert à appairer le téléphone.
     deviceToken: smsConfig().provider === 'device' ? smsConfig().deviceToken : undefined,
     sms: {
-      configured: smsReady(), provider: smsConfig().provider || null,
+      configured: smsReady(), serviceEnabled: outboundMessagingEnabled(), provider: smsConfig().provider || null,
       sender: smsConfig().sender, mode: smsConfig().mode, hint: smsHint(), source: smsConfig().source,
+      accountSid: smsConfig().provider === 'twilio' ? smsConfig().username : null,
+      authMode: smsConfig().provider === 'twilio' ? smsConfig().authMode : null,
+      apiKeySid: smsConfig().provider === 'twilio' && smsConfig().authMode === 'api_key' ? smsConfig().apiKeySid : null,
       deviceName: smsConfig().deviceName, deviceTokenHint: smsConfig().deviceToken ? `••••${smsConfig().deviceToken.slice(-4)}` : null,
     },
+  });
+}));
+
+function publicWhatsAppConfig() {
+  const config = whatsappConfig();
+  return {
+    provider: 'twilio',
+    configured: whatsappReady(),
+    from: config.from || '',
+    useSmsCredentials: config.useSmsCredentials,
+    accountSid: config.accountSid || null,
+    authMode: config.authMode,
+    apiKeySid: config.authMode === 'api_key' ? config.apiKeySid || '' : '',
+    contentSid: config.contentSid,
+    hint: whatsappHint(),
+    source: config.source,
+  };
+}
+
+/** État non sensible de l'intégration WhatsApp globale. */
+router.get('/integration/whatsapp', requirePlatform('owner', 'manager'), (req, res) => {
+  res.json({ whatsapp: publicWhatsAppConfig() });
+});
+
+/** Configure Twilio WhatsApp sans jamais renvoyer le jeton ou le secret API. */
+router.put('/integration/whatsapp', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    useSmsCredentials: z.boolean().optional(),
+    accountSid: z.string().max(120).nullable().optional(),
+    authMode: z.enum(['auth_token', 'api_key']).optional(),
+    authToken: z.string().max(300).nullable().optional(),
+    apiKeySid: z.string().max(120).nullable().optional(),
+    apiKeySecret: z.string().max(300).nullable().optional(),
+    from: z.string().max(40).nullable().optional(),
+    contentSid: z.string().max(120).nullable().optional(),
+  }), req.body);
+  const current = getSetting('whatsapp', {}) || {};
+  const next = { ...current };
+  if (data.useSmsCredentials !== undefined) next.useSmsCredentials = data.useSmsCredentials;
+  else if (typeof next.useSmsCredentials !== 'boolean') next.useSmsCredentials = smsConfig().provider === 'twilio';
+
+  if (data.from !== undefined) {
+    const rawFrom = String(data.from ?? '').trim();
+    if (!rawFrom) next.from = '';
+    else {
+      const phone = rawFrom.replace(/^whatsapp:/i, '');
+      if (!/^\+\d{7,15}$/.test(phone)) {
+        throw badRequest('Le numéro WhatsApp Twilio doit être au format international, par exemple +242061234567.');
+      }
+      next.from = `whatsapp:${phone}`;
+    }
+  }
+  if (data.contentSid !== undefined) next.contentSid = String(data.contentSid ?? '').trim();
+  if (next.contentSid && !/^HX[a-z0-9]{32}$/i.test(next.contentSid)) {
+    throw badRequest('Le Content SID Twilio doit commencer par HX et contenir 32 caractères après ce préfixe.');
+  }
+
+  if (next.useSmsCredentials) {
+    if (smsConfig().provider !== 'twilio') {
+      throw badRequest('Sélectionnez Twilio comme passerelle SMS pour partager ses identifiants, ou saisissez des identifiants WhatsApp séparés.');
+    }
+    // Pas de seconde copie du jeton dans les paramètres WhatsApp.
+    delete next.accountSid;
+    delete next.authMode;
+    delete next.authToken;
+    delete next.apiKeySid;
+    delete next.apiKeySecret;
+  } else {
+    if (data.accountSid !== undefined) next.accountSid = String(data.accountSid ?? '').trim();
+    if (data.authMode !== undefined) next.authMode = data.authMode;
+    if (data.authToken !== undefined && !String(data.authToken ?? '').startsWith('•••')) {
+      next.authToken = String(data.authToken ?? '').trim();
+    }
+    if (data.apiKeySid !== undefined) next.apiKeySid = String(data.apiKeySid ?? '').trim();
+    if (data.apiKeySecret !== undefined && !String(data.apiKeySecret ?? '').startsWith('•••')) {
+      next.apiKeySecret = String(data.apiKeySecret ?? '').trim();
+    }
+    if (next.accountSid && !/^AC[a-z0-9]{32}$/i.test(next.accountSid)) {
+      throw badRequest('L’Account SID Twilio doit commencer par AC et contenir 32 caractères après ce préfixe.');
+    }
+    if (next.authMode === 'api_key' && next.apiKeySid && !/^SK[a-z0-9]{32}$/i.test(next.apiKeySid)) {
+      throw badRequest('Le SID de clé Twilio doit commencer par SK et contenir 32 caractères après ce préfixe.');
+    }
+  }
+
+  setSetting('whatsapp', next);
+  await logEvent('whatsapp_settings_updated', { provider: 'twilio', useSmsCredentials: next.useSmsCredentials });
+  res.json({ ok: true, whatsapp: publicWhatsAppConfig() });
+}));
+
+/** Test WhatsApp explicite : appelle Twilio et peut envoyer un vrai message. */
+router.post('/integration/whatsapp/test', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    to: z.string().min(6, 'Numéro requis.').max(30),
+    body: z.string().max(1600).optional(),
+  }), req.body);
+  if (!outboundMessagingEnabled()) {
+    return res.status(409).json({ ok: false, enabled: false, error: 'Les envois SMS et WhatsApp sont suspendus par le super-administrateur; aucun message n’a été envoyé.' });
+  }
+  if (!whatsappReady()) {
+    return res.status(400).json({
+      ok: false, configured: false,
+      error: 'Configurez l’Account SID, le jeton ou la clé API Twilio, et un numéro WhatsApp expéditeur valide.',
+    });
+  }
+  const startedAt = Date.now();
+  const result = await sendWhatsApp({
+    to: data.to,
+    body: data.body?.trim() || 'School Net Academy : test de la passerelle WhatsApp Twilio.',
+  });
+  const latencyMs = Date.now() - startedAt;
+  const accepted = result?.status === 'envoye' || result?.status === 'simule';
+  await logEvent('whatsapp_test_sent', { provider: 'twilio', ok: accepted, status: result?.status });
+  res.status(accepted ? 200 : 502).json({
+    ok: accepted,
+    status: result?.status,
+    simulated: result?.status === 'simule',
+    latencyMs,
+    provider: 'twilio',
+    error: result?.error ?? null,
+    configured: true,
   });
 }));
 
@@ -1887,6 +2079,9 @@ router.post('/integration/sms/test', requirePlatform('owner', 'manager'), asyncH
     to: z.string().min(6, 'Numéro requis.').max(30),
     body: z.string().max(320).optional(),
   }), req.body);
+  if (!outboundMessagingEnabled()) {
+    return res.status(409).json({ ok: false, enabled: false, error: 'Les envois SMS et WhatsApp sont suspendus par le super-administrateur; aucun message n’a été envoyé.' });
+  }
   if (!smsReady()) {
     return res.status(400).json({
       ok: false, configured: false,
@@ -1955,6 +2150,7 @@ router.get('/sms', requirePlatform('manager', 'support', 'finance', 'owner'), as
       SUM(CASE WHEN status = 'echec' THEN 1 ELSE 0 END) AS echecs
     FROM sms_outbox`);
   res.json({
+    messagingEnabled: outboundMessagingEnabled(),
     items: rows.map((row) => ({
       id: row.id, to: row.to_number, body: row.body, status: row.status,
       provider: row.provider, error: row.error, createdAt: row.created_at, sentAt: row.sent_at,
@@ -1968,6 +2164,9 @@ router.get('/sms', requirePlatform('manager', 'support', 'finance', 'owner'), as
     sender: smsConfig().sender,
     mode: smsConfig().mode,
     hint: smsHint(),
+    accountSid: smsConfig().provider === 'twilio' ? smsConfig().username : null,
+    authMode: smsConfig().provider === 'twilio' ? smsConfig().authMode : null,
+    apiKeySid: smsConfig().provider === 'twilio' && smsConfig().authMode === 'api_key' ? smsConfig().apiKeySid : null,
     source: smsConfig().source,
     // Passerelle « téléphone de l'école »
     device: {
@@ -1982,14 +2181,23 @@ router.get('/sms', requirePlatform('manager', 'support', 'finance', 'owner'), as
 
 /** Relance un SMS en échec (ou simulé) avec le même contenu. */
 router.post('/sms/:id/retry', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  if (!outboundMessagingEnabled()) {
+    return res.status(409).json({ ok: false, enabled: false, error: 'La messagerie SMS/WhatsApp est suspendue; aucune relance n’a été envoyée.' });
+  }
   const row = get('SELECT * FROM sms_outbox WHERE id = ?', req.params.id);
   if (!row) throw notFound('Message introuvable.');
   const result = await resendSms(row);
+  if (result?.status === 'bloque_abonnement') {
+    return res.status(409).json({ ok: false, ...result, configured: smsReady() });
+  }
   res.json({ ok: result?.status === 'envoye' || result?.status === 'simule', ...result, configured: smsReady() });
 }));
 
 /** Relance tous les SMS en échec (25 au plus par appel). */
 router.post('/sms/retry-failed', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  if (!outboundMessagingEnabled()) {
+    return res.status(409).json({ ok: false, enabled: false, error: 'La messagerie SMS/WhatsApp est suspendue; aucune relance n’a été envoyée.' });
+  }
   const rows = all("SELECT * FROM sms_outbox WHERE status = 'echec' ORDER BY created_at DESC LIMIT 25");
   const summary = { tentatives: rows.length, envoye: 0, echec: 0, simule: 0 };
   for (const row of rows) {

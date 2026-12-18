@@ -3,14 +3,14 @@
  *
  * Un fil relie une famille et l'école. Chaque message prévient l'autre partie :
  * - message d'un parent  → direction et enseignants (in-app + e-mail) ;
- * - réponse de l'école  → parents de l'élève (in-app + e-mail + SMS).
+ * - réponse de l'école  → parents de l'élève (in-app + e-mail + SMS/WhatsApp optionnel).
  *
  * Les envois sont « best-effort » : une panne du fournisseur d'e-mail ne doit
  * jamais empêcher la famille d'écrire à l'école.
  */
 import { all, db, get } from './db.js';
 import { studentIdentity } from './studentPortal.js';
-import { notify, sendSms } from './platform.js';
+import { notify, sendSms, sendWhatsApp } from './platform.js';
 import { emailTo, notifyStaff, phoneForUser, staffOf } from './notify.js';
 import { channelEnabled } from './settings.js';
 
@@ -85,7 +85,7 @@ export async function notifyThreadMessage({ thread, message, from, schoolId }) {
     return 1;
   }
 
-  const emailAllowed = channelEnabled('message', 'email');
+  const emailAllowed = channelEnabled('message', 'email', tenantId);
   if (from === 'studentDesk') {
     const account = thread.student_id ? get(`SELECT u.id,u.name,u.email FROM student_accounts a
       JOIN users u ON u.id=a.user_id AND u.role='student' AND u.status='actif'
@@ -103,7 +103,8 @@ export async function notifyThreadMessage({ thread, message, from, schoolId }) {
     }
     return student ? 1 : 0;
   }
-  const smsAllowed = channelEnabled('message', 'sms');
+  const smsAllowed = channelEnabled('message', 'sms', tenantId);
+  const whatsappAllowed = channelEnabled('message', 'whatsapp', tenantId);
   const parents = parentUsersOf(thread.student_id);
   const notifiedIds = new Set();
   parents.forEach((parent) => {
@@ -119,11 +120,12 @@ export async function notifyThreadMessage({ thread, message, from, schoolId }) {
       footnote: 'Vous recevez ce message car votre enfant est inscrit dans cet établissement.',
     }).catch(() => null)));
   }
-  if (smsAllowed && sms && parents.length) {
+  if ((smsAllowed || whatsappAllowed) && sms && parents.length) {
     const phone = (thread.student_id
       ? get('SELECT guardian_phone AS phone FROM students WHERE id = ?', thread.student_id)?.phone
       : null) || phoneForUser(parents[0]);
-    if (phone) await sendSms({ tenantId, to: phone, body: sms }).catch(() => null);
+    if (phone && smsAllowed) await sendSms({ tenantId, to: phone, body: sms }).catch(() => null);
+    if (phone && whatsappAllowed) await sendWhatsApp({ tenantId, to: phone, body: sms }).catch(() => null);
   }
   // Fil créé par un parent sans élève rattaché (ou autre compte auteur) :
   // on répond aussi directement au compte qui a ouvert le fil (in-app, e-mail et SMS).
@@ -140,9 +142,10 @@ export async function notifyThreadMessage({ thread, message, from, schoolId }) {
           footnote: 'Réponse à votre demande adressée à l’établissement.',
         }).catch(() => null);
       }
-      if (smsAllowed && sms) {
+      if ((smsAllowed || whatsappAllowed) && sms) {
         const phone = phoneForUser(author);
-        if (phone) await sendSms({ tenantId, to: phone, body: sms }).catch(() => null);
+        if (phone && smsAllowed) await sendSms({ tenantId, to: phone, body: sms }).catch(() => null);
+        if (phone && whatsappAllowed) await sendWhatsApp({ tenantId, to: phone, body: sms }).catch(() => null);
       }
     }
   }

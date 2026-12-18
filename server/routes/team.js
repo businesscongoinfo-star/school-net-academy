@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import { all, get, now, run, uid } from '../db.js';
+import { all, db, get, now, run, uid } from '../db.js';
 import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, schoolIdOf } from '../helpers.js';
 import { hashPassword, revokeAllSessions } from '../auth.js';
+import { activeTeamSeatCount, assertTeamSeatAvailable, teamSeatLimit } from '../teamSeats.js';
 import { STAFF_ROLES, staffRoleCatalog, staffRoleLabel, staffModulesOf } from '../roles.js';
 import { mailDeliverySummary } from '../mailer.js';
 
@@ -56,12 +57,12 @@ const staffRow = (row) => ({
 router.get('/', asyncHandler(async (req, res) => {
   const schoolId = schoolIdOf(req.user);
   if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
-  const tenant = get('SELECT id, name, owner_id FROM tenants WHERE id = ?', schoolId);
+  const tenant = get('SELECT id, name, owner_id, seats FROM tenants WHERE id = ?', schoolId);
   const rows = all(
     `SELECT id, name, email, phone, title, role, staff_role, status, avatar_color,
             last_login_at, created_at
        FROM users
-      WHERE tenant_id = ? AND (role IN ('admin','staff','teacher') OR staff_role IS NOT NULL)
+      WHERE tenant_id = ? AND platform_role IS NULL AND role IN ('admin','staff','teacher')
       ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, name COLLATE NOCASE`,
     schoolId,
   );
@@ -74,8 +75,9 @@ router.get('/', asyncHandler(async (req, res) => {
     roles: staffRoleCatalog(),
     summary: {
       total: rows.length,
-      active: rows.filter((row) => (row.status ?? 'actif') === 'actif').length,
+      active: activeTeamSeatCount(schoolId),
       suspended: rows.filter((row) => (row.status ?? 'actif') !== 'actif').length,
+      seatLimit: teamSeatLimit(schoolId) ?? 0,
     },
     // L'e-mail n'est pas un prérequis : si le canal ne fonctionne pas, l'écran
     // propose WhatsApp / copie plutôt que de laisser l'accès se perdre.
@@ -108,24 +110,36 @@ router.post('/', asyncHandler(async (req, res) => {
   const data = parseBody(createSchema, req.body);
   const role = assertStaffRole(data.staffRole);
   const email = data.email.toLowerCase().trim();
-  if (get('SELECT id FROM users WHERE lower(email) = ?', email)) {
-    throw conflict('Cette adresse est déjà utilisée par un compte. Choisissez-en une autre ou modifiez le compte existant.');
-  }
-
   const ts = now();
   const password = data.password?.trim() || temporaryPassword();
   const accountRole = role === 'direction' ? 'admin' : role === 'enseignant' ? 'teacher' : 'staff';
   const id = uid('usr');
-  run(
-    `INSERT INTO users (id, email, password_hash, name, role, phone, title, avatar_color,
-                        platform_role, tenant_id, created_at, updated_at,
-                        staff_role, status, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'actif', ?)`,
-    id, email, hashPassword(password), data.name.trim(), accountRole,
-    data.phone?.trim() || null, data.title?.trim() || staffRoleLabel(role),
-    AVATAR_COLORS[crypto.randomInt(AVATAR_COLORS.length)],
-    schoolId, ts, ts, role, req.user.id,
-  );
+  let transactionStarted = false;
+  try {
+    // Sérialise le contrôle de capacité et l'insertion afin que deux créations
+    // simultanées ne puissent pas dépasser le nombre de sièges autorisés.
+    db.exec('BEGIN IMMEDIATE');
+    transactionStarted = true;
+    if (get('SELECT id FROM users WHERE lower(email) = ?', email)) {
+      throw conflict('Cette adresse est déjà utilisée par un compte. Choisissez-en une autre ou modifiez le compte existant.');
+    }
+    assertTeamSeatAvailable(schoolId);
+    run(
+      `INSERT INTO users (id, email, password_hash, name, role, phone, title, avatar_color,
+                          platform_role, tenant_id, created_at, updated_at,
+                          staff_role, status, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'actif', ?)`,
+      id, email, hashPassword(password), data.name.trim(), accountRole,
+      data.phone?.trim() || null, data.title?.trim() || staffRoleLabel(role),
+      AVATAR_COLORS[crypto.randomInt(AVATAR_COLORS.length)],
+      schoolId, ts, ts, role, req.user.id,
+    );
+    db.exec('COMMIT');
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) db.exec('ROLLBACK');
+    throw error;
+  }
 
   res.status(201).json({
     member: staffRow(get('SELECT * FROM users WHERE id = ?', id)),
@@ -153,7 +167,9 @@ const patchSchema = z.object({
 router.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden("Seule la direction peut modifier l'équipe.");
   const schoolId = schoolIdOf(req.user);
-  const member = get('SELECT * FROM users WHERE id = ? AND tenant_id = ?', req.params.id, schoolId ?? '');
+  const member = get(`SELECT * FROM users
+    WHERE id = ? AND tenant_id = ? AND platform_role IS NULL AND role IN ('admin','staff','teacher')`,
+  req.params.id, schoolId ?? '');
   if (!member) throw notFound('Membre introuvable dans votre établissement.');
   const tenant = get('SELECT owner_id FROM tenants WHERE id = ?', schoolId);
   if (member.id === tenant?.owner_id && req.user.id !== tenant?.owner_id) {
@@ -186,7 +202,22 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
   fields.push('updated_at = ?');
   params.push(now());
-  run(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, ...params, member.id);
+  let transactionStarted = false;
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    transactionStarted = true;
+    const current = get('SELECT status FROM users WHERE id = ? AND tenant_id = ?', member.id, schoolId);
+    if (!current) throw notFound('Membre introuvable dans votre établissement.');
+    if (data.status === 'actif' && (current.status ?? 'actif') !== 'actif') {
+      assertTeamSeatAvailable(schoolId);
+    }
+    run(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, ...params, member.id);
+    db.exec('COMMIT');
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) db.exec('ROLLBACK');
+    throw error;
+  }
   // Une suspension coupe immédiatement les sessions ouvertes.
   if (data.status === 'suspendu') revokeAllSessions(member.id);
   res.json({ member: staffRow(get('SELECT * FROM users WHERE id = ?', member.id)) });

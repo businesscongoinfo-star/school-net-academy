@@ -3,7 +3,9 @@ import { demoSeedAllowed } from './demo.js';
 import { HttpError } from './helpers.js';
 import { hashPassword, verifyPassword } from './auth.js';
 import { sendMail, renderEmail } from './mailer.js';
-import { smsConfig, smsReady, channelEnabled } from './settings.js';
+import {
+  smsConfig, smsReady, whatsappConfig, whatsappReady, outboundMessagingEnabled, channelEnabled,
+} from './settings.js';
 import { normalizeInstitutionType } from './institution-types.js';
 
 /* ------------------------------- Offres ---------------------------------- */
@@ -279,13 +281,15 @@ function smsRequest(config, to, body, idempotencyKey = '') {
   if (config.provider === 'twilio') {
     const sid = config.username;
     const url = config.url || `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`;
+    const authUsername = config.authMode === 'api_key' ? config.apiKeySid : sid;
+    const authPassword = config.authMode === 'api_key' ? config.apiKeySecret : config.apiKey;
     const form = new URLSearchParams({ To: to, From: sender, Body: body });
     return {
       url,
       init: {
         method: 'POST',
         headers: {
-          Authorization: `Basic ${Buffer.from(`${sid}:${config.apiKey}`).toString('base64')}`,
+          Authorization: `Basic ${Buffer.from(`${authUsername}:${authPassword}`).toString('base64')}`,
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: form.toString(),
@@ -318,12 +322,52 @@ function smsRequest(config, to, body, idempotencyKey = '') {
 }
 
 const TRANSIENT = (status) => status === 429 || status >= 500;
+const OUTBOUND_MESSAGING_PAUSED_ERROR = 'Les envois SMS et WhatsApp sont suspendus par le super-administrateur.';
+const SMS_SUBSCRIPTION_REQUIRED_ERROR = 'SMS non envoyé : un abonnement payé et actif est requis pour cet établissement.';
+
+/**
+ * Les SMS envoyés pour le compte d'une école sont réservés à un abonnement
+ * payé, non expiré et actif. Les messages sans établissement (tests plateforme,
+ * par exemple) ne sont pas concernés. WhatsApp garde sa règle indépendante.
+ */
+export function hasActivePaidSubscription(tenantId) {
+  if (!tenantId) return true;
+  const at = new Date().toISOString();
+  return Boolean(get(
+    `SELECT t.id FROM tenants t
+      WHERE t.id = ? AND t.status = 'actif' AND julianday(t.paid_until) > julianday(?)
+        AND EXISTS (
+          SELECT 1 FROM subscriptions s
+           WHERE s.tenant_id = t.id AND s.status = 'paye'
+             AND julianday(s.period_start) <= julianday(?)
+             AND julianday(s.period_end) > julianday(?)
+             AND (COALESCE(s.amount, 0) > 0 OR COALESCE(s.amount_fcfa, 0) > 0)
+        )
+      LIMIT 1`,
+    tenantId, at, at, at,
+  ));
+}
+
+function markSmsBlockedForSubscription(id) {
+  run(
+    `UPDATE sms_outbox SET status = 'bloque_abonnement', provider = 'subscription-gate',
+       error = ?, sent_at = NULL, claimed_at = NULL, claimed_by = NULL WHERE id = ?`,
+    SMS_SUBSCRIPTION_REQUIRED_ERROR, id,
+  );
+  return {
+    id, status: 'bloque_abonnement', provider: 'subscription-gate',
+    error: SMS_SUBSCRIPTION_REQUIRED_ERROR, blockedBySubscription: true,
+  };
+}
 
 /** Tente l'envoi auprès de la passerelle : { ok, error, simulated? }. */
 async function dispatchSms(config, to, body, idempotencyKey = '') {
   const request = smsRequest(config, to, body, idempotencyKey);
   let lastError = null;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
+    if (!outboundMessagingEnabled()) {
+      return { ok: false, disabled: true, error: OUTBOUND_MESSAGING_PAUSED_ERROR };
+    }
     try {
       const response = await fetch(request.url, { ...request.init, signal: AbortSignal.timeout(15_000) });
       const responseText = await response.text().catch(() => '');
@@ -352,6 +396,64 @@ async function dispatchSms(config, to, body, idempotencyKey = '') {
 
       const detail = payload?.error?.message || payload?.data?.error?.message
         || payload?.message || payload?.error?.code || responseText;
+      lastError = `HTTP ${response.status} ${String(detail).slice(0, 160)}`.trim();
+      if (!TRANSIENT(response.status)) return { ok: false, error: lastError };
+    } catch (error) {
+      lastError = String(error?.message ?? error).slice(0, 200);
+    }
+    if (attempt === 1) await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return { ok: false, error: lastError ?? 'Erreur inconnue' };
+}
+
+/** URL officielle Twilio. Un endpoint de test local n'est admis qu'hors production. */
+function twilioMessagesUrl(accountSid) {
+  const official = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`;
+  const testUrl = process.env.NODE_ENV === 'production' ? '' : String(process.env.TWILIO_WHATSAPP_MESSAGES_URL || '').trim();
+  return testUrl && /^https?:\/\//i.test(testUrl) ? testUrl : official;
+}
+
+/** Envoi WhatsApp Twilio avec Auth Token du compte ou API Key (SK…). */
+async function dispatchWhatsApp(config, to, body) {
+  const username = config.authMode === 'api_key' ? config.apiKeySid : config.accountSid;
+  const password = config.authMode === 'api_key' ? config.apiKeySecret : config.authToken;
+  const recipient = normalizePhone(to);
+  const form = new URLSearchParams({
+    To: `whatsapp:${recipient}`,
+    From: config.from,
+  });
+  if (config.contentSid) {
+    form.set('ContentSid', config.contentSid);
+    form.set('ContentVariables', JSON.stringify({ 1: body }));
+  } else {
+    form.set('Body', body);
+  }
+  const request = {
+    url: twilioMessagesUrl(config.accountSid),
+    init: {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: form.toString(),
+    },
+  };
+
+  let lastError = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    if (!outboundMessagingEnabled()) {
+      return { ok: false, disabled: true, error: OUTBOUND_MESSAGING_PAUSED_ERROR };
+    }
+    try {
+      const response = await fetch(request.url, { ...request.init, signal: AbortSignal.timeout(15_000) });
+      const responseText = await response.text().catch(() => '');
+      let payload = null;
+      try { payload = responseText ? JSON.parse(responseText) : null; } catch { /* réponse non JSON */ }
+      if (response.ok) return { ok: true, sid: payload?.sid ?? null, status: payload?.status ?? null };
+
+      const detail = payload?.message || payload?.error_message || payload?.code || responseText;
       lastError = `HTTP ${response.status} ${String(detail).slice(0, 160)}`.trim();
       if (!TRANSIENT(response.status)) return { ok: false, error: lastError };
     } catch (error) {
@@ -451,6 +553,27 @@ export async function sendSms({ tenantId = null, to, body }) {
   const target = normalizePhone(to);
   const config = smsConfig();
 
+  if (!outboundMessagingEnabled()) {
+    run(
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
+       VALUES (?, ?, ?, ?, 'simule', 'messaging-paused', ?, ?, NULL)`,
+      id, tenantId, target || String(to), body, OUTBOUND_MESSAGING_PAUSED_ERROR, createdAt,
+    );
+    return { id, status: 'simule', provider: 'messaging-paused', error: OUTBOUND_MESSAGING_PAUSED_ERROR, disabled: true };
+  }
+
+  if (!hasActivePaidSubscription(tenantId)) {
+    run(
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
+       VALUES (?, ?, ?, ?, 'bloque_abonnement', 'subscription-gate', ?, ?, NULL)`,
+      id, tenantId, target || String(to), body, SMS_SUBSCRIPTION_REQUIRED_ERROR, createdAt,
+    );
+    return {
+      id, status: 'bloque_abonnement', provider: 'subscription-gate',
+      error: SMS_SUBSCRIPTION_REQUIRED_ERROR, blockedBySubscription: true,
+    };
+  }
+
   if (!smsReady()) {
     run(
       `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
@@ -485,9 +608,69 @@ export async function sendSms({ tenantId = null, to, body }) {
   return { id, status, provider: config.provider, error: result.error, simulated: result.simulated === true };
 }
 
+/** Envoie ou journalise un message WhatsApp via la configuration globale Twilio. */
+export async function sendWhatsApp({ tenantId = null, to, body }) {
+  if (!to || !body) return null;
+  const id = uid('wa');
+  const createdAt = now();
+  const target = normalizePhone(to);
+  const config = whatsappConfig();
+
+  if (!outboundMessagingEnabled()) {
+    run(
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
+       VALUES (?, ?, ?, ?, 'simule', 'twilio-whatsapp', ?, ?, NULL)`,
+      id, tenantId, target || String(to), body, OUTBOUND_MESSAGING_PAUSED_ERROR, createdAt,
+    );
+    return { id, status: 'simule', provider: 'twilio-whatsapp', error: OUTBOUND_MESSAGING_PAUSED_ERROR, disabled: true };
+  }
+
+  if (!whatsappReady()) {
+    run(
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
+       VALUES (?, ?, ?, ?, 'simule', 'twilio-whatsapp', NULL, ?, NULL)`,
+      id, tenantId, target || String(to), body, createdAt,
+    );
+    return { id, status: 'simule', provider: 'twilio-whatsapp', simulated: true };
+  }
+
+  const result = await dispatchWhatsApp(config, target, body);
+  const status = result.ok ? 'envoye' : 'echec';
+  run(
+    `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
+     VALUES (?, ?, ?, ?, ?, 'twilio-whatsapp', ?, ?, ?)`,
+    id, tenantId, target, body, status, result.ok ? null : result.error,
+    createdAt, status === 'envoye' ? now() : null,
+  );
+  return { id, status, provider: 'twilio-whatsapp', error: result.error, sid: result.sid ?? null };
+}
+
 /** Relance un SMS déjà journalisé (échec ou simulation), sur la même ligne. */
 export async function resendSms(row) {
   if (!row) return null;
+  if (!outboundMessagingEnabled()) {
+    return { id: row.id, status: row.status, provider: row.provider, error: OUTBOUND_MESSAGING_PAUSED_ERROR, disabled: true };
+  }
+  if (row.status === 'bloque_abonnement') {
+    return { id: row.id, status: row.status, provider: row.provider, error: row.error ?? SMS_SUBSCRIPTION_REQUIRED_ERROR, blockedBySubscription: true };
+  }
+  if (row.provider !== 'twilio-whatsapp' && !hasActivePaidSubscription(row.tenant_id ?? row.tenantId ?? null)) {
+    return markSmsBlockedForSubscription(row.id);
+  }
+  if (row.provider === 'twilio-whatsapp') {
+    if (!whatsappReady()) {
+      run("UPDATE sms_outbox SET status = 'simule', provider = 'twilio-whatsapp', error = 'Aucune passerelle WhatsApp configurée.' WHERE id = ?", row.id);
+      return { id: row.id, status: 'simule', provider: 'twilio-whatsapp' };
+    }
+    const config = whatsappConfig();
+    const result = await dispatchWhatsApp(config, normalizePhone(row.to_number) || row.to_number, row.body);
+    const status = result.ok ? 'envoye' : 'echec';
+    run(
+      "UPDATE sms_outbox SET status = ?, provider = 'twilio-whatsapp', error = ?, sent_at = ? WHERE id = ?",
+      status, result.ok ? null : result.error, status === 'envoye' ? now() : null, row.id,
+    );
+    return { id: row.id, status, provider: 'twilio-whatsapp', error: result.error };
+  }
   if (!smsReady()) {
     run("UPDATE sms_outbox SET status = 'simule', error = 'Aucune passerelle configurée.' WHERE id = ?", row.id);
     return { id: row.id, status: 'simule' };
@@ -532,6 +715,7 @@ const CLAIM_TIMEOUT_MS = 10 * 60 * 1000;
  * abonnement, aucun agrégateur, aucun coût au-delà du forfait SMS de l'école.
  */
 export function claimSms({ limit = 10, device = 'téléphone' } = {}) {
+  if (!outboundMessagingEnabled()) return [];
   const stale = new Date(Date.now() - CLAIM_TIMEOUT_MS).toISOString();
   run(
     `UPDATE sms_outbox SET status = 'en_attente', claimed_at = NULL, claimed_by = NULL
@@ -539,19 +723,27 @@ export function claimSms({ limit = 10, device = 'téléphone' } = {}) {
     stale,
   );
   const rows = all(
-    `SELECT id, to_number, body, created_at FROM sms_outbox
+    `SELECT id, tenant_id, to_number, body, created_at FROM sms_outbox
       WHERE status = 'en_attente' AND provider = 'device'
       ORDER BY created_at LIMIT ?`,
     Math.max(1, Math.min(50, Number(limit) || 10)),
   );
   const claimedAt = now();
+  const messages = [];
   for (const row of rows) {
-    run("UPDATE sms_outbox SET status = 'envoi', claimed_at = ?, claimed_by = ? WHERE id = ?",
-      claimedAt, String(device).slice(0, 60), row.id);
+    if (!hasActivePaidSubscription(row.tenant_id)) {
+      markSmsBlockedForSubscription(row.id);
+      continue;
+    }
+    const claimed = run(
+      "UPDATE sms_outbox SET status = 'envoi', claimed_at = ?, claimed_by = ? WHERE id = ? AND status = 'en_attente'",
+      claimedAt, String(device).slice(0, 60), row.id,
+    );
+    if (Number(claimed?.changes ?? 0) > 0) {
+      messages.push({ id: row.id, to: row.to_number, body: row.body, createdAt: row.created_at });
+    }
   }
-  return rows.map((row) => ({
-    id: row.id, to: row.to_number, body: row.body, createdAt: row.created_at,
-  }));
+  return messages;
 }
 
 /** Confirmation d'envoi par le téléphone. */
@@ -696,10 +888,11 @@ export async function notifyGuardian(studentId, { kind, title, body, sms, link =
     } catch { /* la boîte in-app ne doit jamais bloquer l'action métier */ }
   });
 
-  // Chaque établissement peut couper un canal pour un type d'événement
-  // (Paramètres → Notifications); les deux canaux sont actifs par défaut.
-  const smsAllowed = channelEnabled(kind, 'sms');
-  const emailAllowed = channelEnabled(kind, 'email');
+  // Chaque établissement peut choisir ses canaux par événement. WhatsApp est
+  // opt-in afin de ne pas doubler automatiquement les SMS existants.
+  const smsAllowed = channelEnabled(kind, 'sms', student.tenantId ?? null);
+  const whatsappAllowed = channelEnabled(kind, 'whatsapp', student.tenantId ?? null);
+  const emailAllowed = channelEnabled(kind, 'email', student.tenantId ?? null);
 
   const smsBody = String(sms ?? '').trim() || defaultSmsText(title, body);
   const phoneCandidates = [student.guardianPhone || guardianAccountPhone(
@@ -713,10 +906,13 @@ export async function notifyGuardian(studentId, { kind, title, body, sms, link =
     const key = normalizePhone(value) || value;
     if (!phones.has(key)) phones.set(key, value);
   }
-  if (smsBody && smsAllowed) {
-    await Promise.all([...phones.values()].map((to) => sendSms({
-      tenantId: student.tenantId ?? null, to, body: smsBody,
-    }).catch(() => null)));
+  if (smsBody && (smsAllowed || whatsappAllowed)) {
+    const sends = [];
+    for (const to of phones.values()) {
+      if (smsAllowed) sends.push(sendSms({ tenantId: student.tenantId ?? null, to, body: smsBody }).catch(() => null));
+      if (whatsappAllowed) sends.push(sendWhatsApp({ tenantId: student.tenantId ?? null, to, body: smsBody }).catch(() => null));
+    }
+    await Promise.all(sends);
   }
 
   if (email && emailAllowed) {

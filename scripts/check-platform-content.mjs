@@ -59,6 +59,7 @@ try {
   }
 
   const owner = await login('superadmin@schoolnet.academy');
+  const platformManager = await login('gestion@schoolnet.academy');
   const schoolAdmin = await login('direction@schoolnet.academy');
   const before = (await api(owner, 'GET', '/api/content')).content;
   await api(owner, 'PUT', '/api/platform/content', {
@@ -70,6 +71,37 @@ try {
   assert.equal(published.contact.phone, before.contact.phone, 'Le contact public a été écrasé par celui du secrétariat.');
   await api(schoolAdmin, 'PUT', '/api/platform/content', { secretariat: { phone: '+242 06 000 00 00' } }, 403);
   await api(owner, 'PUT', '/api/platform/content', { secretariat: { email: 'adresse-invalide' } }, 400);
+
+  const teamBefore = await api(schoolAdmin, 'GET', '/api/team');
+  const tenantId = teamBefore.school?.id;
+  const usedSeats = Number(teamBefore.summary?.active ?? 0);
+  const originalSeatLimit = Number(teamBefore.summary?.seatLimit ?? 0);
+  assert(tenantId && usedSeats > 0, 'l’établissement et ses comptes actifs doivent être présents');
+  assert(originalSeatLimit >= usedSeats, 'la limite initiale doit couvrir les comptes actifs');
+  assert(teamBefore.items.every((member) => ['admin', 'staff', 'teacher'].includes(member.role)),
+    'la liste de l’équipe ne doit pas inclure les comptes parents ou élèves');
+
+  const listedBefore = (await api(owner, 'GET', '/api/platform/tenants')).items.find((item) => item.id === tenantId);
+  assert.equal(listedBefore?.users, usedSeats, 'la fiche plateforme affiche les comptes d’équipe actifs consommant des sièges');
+  await api(owner, 'PATCH', `/api/platform/tenants/${tenantId}`, { seats: usedSeats });
+  await api(platformManager, 'PATCH', `/api/platform/tenants/${tenantId}`, { seats: usedSeats + 1 }, 403);
+
+  const suffix = String(Date.now());
+  const memberBody = { name: 'Compte Limité', email: `quota.${suffix}@example.test`, staffRole: 'comptable' };
+  await api(schoolAdmin, 'POST', '/api/team', memberBody, 409);
+  await api(owner, 'PATCH', `/api/platform/tenants/${tenantId}`, { seats: usedSeats + 1 });
+  const createdMember = await api(schoolAdmin, 'POST', '/api/team', memberBody, 201);
+  const teamAfterCreate = await api(schoolAdmin, 'GET', '/api/team');
+  assert.equal(teamAfterCreate.summary.active, usedSeats + 1, 'l’augmentation manuelle ouvre une place supplémentaire');
+
+  await api(owner, 'PATCH', `/api/platform/tenants/${tenantId}`, { seats: usedSeats });
+  await api(schoolAdmin, 'PATCH', `/api/team/${createdMember.member.id}`, { status: 'suspendu' });
+  await api(schoolAdmin, 'PATCH', `/api/team/${createdMember.member.id}`, { status: 'actif' }, 409);
+  await api(owner, 'PATCH', `/api/platform/tenants/${tenantId}`, { seats: usedSeats + 1 });
+  await api(schoolAdmin, 'PATCH', `/api/team/${createdMember.member.id}`, { status: 'actif' });
+  await api(schoolAdmin, 'PATCH', `/api/team/${createdMember.member.id}`, { status: 'suspendu' });
+  await api(owner, 'PATCH', `/api/platform/tenants/${tenantId}`, { seats: originalSeatLimit });
+  console.log('✓ Sièges équipe : modification réservée au super-administrateur, création/réactivation plafonnées côté serveur.');
 
   const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
   const db = new DatabaseSync(databaseFile);

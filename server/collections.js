@@ -13,8 +13,9 @@ import { fromMinor, toMinor } from './money.js';
 import { familyPaymentQuote } from './monerailsFees.js';
 import { monerailsConfig } from './momo.js';
 import { collectionTarget } from './paymentNetwork.js';
-import { sendSms } from './platform.js';
+import { sendSms, sendWhatsApp } from './platform.js';
 import { notifyStaff, emailTo } from './notify.js';
+import { channelEnabled } from './settings.js';
 
 /** Devises intégrées : ne jamais remplacer une devise sans convertir le montant. */
 const SUPPORTED = ['XAF', 'XOF', 'GNF', 'CDF', 'KES', 'GHS', 'UGX', 'TZS', 'RWF'];
@@ -312,11 +313,11 @@ export function confirmSchoolCollection(intent, providerObject = null) {
     link: '/app/inscriptions',
   }).catch(() => null);
   if (admission.guardian_phone) {
-    sendSms({
-      tenantId: admission.school_id,
-      to: admission.guardian_phone,
-      body: `SchoolNet : frais d'inscription de ${admission.student_name} bien recus (${schoolAmount} ${currency}).`,
-    }).catch(() => null);
+    const message = `SchoolNet : frais d'inscription de ${admission.student_name} bien recus (${schoolAmount} ${currency}).`;
+    sendSms({ tenantId: admission.school_id, to: admission.guardian_phone, body: message }).catch(() => null);
+    if (channelEnabled('paiement', 'whatsapp', admission.school_id)) {
+      sendWhatsApp({ tenantId: admission.school_id, to: admission.guardian_phone, body: message }).catch(() => null);
+    }
   }
   if (admission.guardian_email) {
     emailTo({

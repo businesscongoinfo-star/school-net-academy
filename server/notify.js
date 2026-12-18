@@ -15,7 +15,7 @@
  * faire échouer l'action métier (paiement, note, inscription…).
  */
 import { all, get } from './db.js';
-import { defaultSmsText, notify, notifyGuardian, sendSms } from './platform.js';
+import { defaultSmsText, notify, notifyGuardian, sendSms, sendWhatsApp } from './platform.js';
 import { renderEmail, sendMail } from './mailer.js';
 import { channelEnabled, mailReady } from './settings.js';
 
@@ -124,6 +124,7 @@ export async function notifyTeacher(teacher, { title, body, sms = '', kind = 'en
   }
   if (sms && phone) {
     tasks.push(sendSms({ tenantId: teacher.school_id ?? null, to: phone, body: sms }).catch(() => null));
+    if (channelEnabled(kind, 'whatsapp', teacher.school_id ?? null)) tasks.push(sendWhatsApp({ tenantId: teacher.school_id ?? null, to: phone, body: sms }).catch(() => null));
   }
   await Promise.all(tasks);
   return { email, phone };
@@ -148,6 +149,11 @@ export async function notifyApplicant(admission, {
     tasks.push(sendSms({
       tenantId: admission.school_id ?? null, to: admission.guardian_phone, body: sms,
     }).catch(() => null));
+    if (channelEnabled(kind, 'whatsapp', admission.school_id ?? null)) {
+      tasks.push(sendWhatsApp({
+        tenantId: admission.school_id ?? null, to: admission.guardian_phone, body: sms,
+      }).catch(() => null));
+    }
   }
   await Promise.all(tasks);
   return admission.reference ?? null;
@@ -171,8 +177,9 @@ export async function notifyAnnouncement({ announcement, schoolId, excludeUserId
     } catch { /* non bloquant */ }
   });
 
-  const emailAllowed = channelEnabled('annonce', 'email');
-  const smsAllowed = channelEnabled('annonce', 'sms');
+  const emailAllowed = channelEnabled('annonce', 'email', schoolId);
+  const smsAllowed = channelEnabled('annonce', 'sms', schoolId);
+  const whatsappAllowed = channelEnabled('annonce', 'whatsapp', schoolId);
   const targets = recipients.filter((user) => user.role === 'parent' || (mailReady() && (user.role === 'teacher' || user.role === 'admin')));
   for (let index = 0; index < targets.length; index += 8) {
     const batch = targets.slice(index, index + 8);
@@ -187,14 +194,12 @@ export async function notifyAnnouncement({ announcement, schoolId, excludeUserId
           footnote: `${schoolName(schoolId)} · annonce publiée sur School Net Academy.`,
         }));
       }
-      if (smsAllowed && user.role === 'parent') {
+      if ((smsAllowed || whatsappAllowed) && user.role === 'parent') {
         const phone = phoneForUser(user);
         if (phone) {
-          tasks.push(sendSms({
-            tenantId: schoolId,
-            to: phone,
-            body: defaultSmsText(`Annonce : ${announcement.title}`, announcement.body),
-          }).catch(() => null));
+          const text = defaultSmsText(`Annonce : ${announcement.title}`, announcement.body);
+          if (smsAllowed) tasks.push(sendSms({ tenantId: schoolId, to: phone, body: text }).catch(() => null));
+          if (whatsappAllowed) tasks.push(sendWhatsApp({ tenantId: schoolId, to: phone, body: text }).catch(() => null));
         }
       }
       await Promise.all(tasks);
@@ -220,7 +225,7 @@ export async function notifyTicketCreator(ticket, { title, body = '', sms = '', 
   } catch { /* non bloquant */ }
 
   const tasks = [];
-  if (user.email && channelEnabled('support', 'email')) {
+  if (user.email && channelEnabled('support', 'email', tenantId)) {
     tasks.push(emailTo({
       to: user.email, name: user.name, title, body, kind: 'support',
       ctaPath: link, ctaLabel: 'Voir la réponse',
@@ -228,12 +233,14 @@ export async function notifyTicketCreator(ticket, { title, body = '', sms = '', 
     }));
   }
   const phone = phoneForUser(user);
-  if (phone && channelEnabled('support', 'sms')) {
-    tasks.push(sendSms({
-      tenantId,
-      to: phone,
-      body: sms || defaultSmsText(title, body),
-    }).catch(() => null));
+  if (phone) {
+    const message = sms || defaultSmsText(title, body);
+    if (channelEnabled('support', 'sms', tenantId)) {
+      tasks.push(sendSms({ tenantId, to: phone, body: message }).catch(() => null));
+    }
+    if (channelEnabled('support', 'whatsapp', tenantId)) {
+      tasks.push(sendWhatsApp({ tenantId, to: phone, body: message }).catch(() => null));
+    }
   }
   await Promise.all(tasks);
   return user;

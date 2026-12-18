@@ -69,8 +69,10 @@ ligne »** sur le tableau de bord de la direction :
   non réservé et par le solde prestataire net réellement rapproché (moins les
   montants et frais des payouts réservés) ;
 - demande de retrait **Mobile Money** uniquement, avec opérateur, bénéficiaire et
-  numéro international; le montant saisi est celui que l'école veut recevoir et le
-  frais Monerails est débité en plus du solde prestataire ;
+  numéro international; au Congo-Brazzaville, conserver le zéro national après
+  `+242` (ex. `+242 06…`) : ce zéro fait partie du numéro et n'est pas supprimé;
+  le montant saisi est celui que l'école veut recevoir et le frais Monerails est
+  débité en plus du solde prestataire ;
 - estimation des frais affichée avant l'envoi, calculée avec le barème public du
   pays et de l'opérateur; le montant et le frais sont **réservés immédiatement**
   pour éviter de retirer deux fois les mêmes fonds ;
