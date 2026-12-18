@@ -820,7 +820,10 @@ export function defaultSmsText(title, body = '') {
  * unique qui garantit qu'un parent est prévenu par e-mail, même s'il n'a pas
  * encore de compte sur la plateforme.
  */
-export async function notifyGuardian(studentId, { kind, title, body, sms, link = '/app/mes-enfants', email = true, receipt = null }) {
+export async function notifyGuardian(studentId, {
+  kind, title, body, sms, link = '/app/mes-enfants', email = true, receipt = null,
+  includeStudent = false, studentAccountOnly = false,
+}) {
   const student = get(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.student_email AS studentEmail,
             s.student_type AS studentType, s.guardian_phone AS guardianPhone,
@@ -866,16 +869,17 @@ export async function notifyGuardian(studentId, { kind, title, body, sms, link =
   }
   // Les étudiants inscrits en université/institut/centre de formation peuvent
   // recevoir leur reçu eux-mêmes; la famille garde également sa notification.
-  const notifyStudent = kind === 'paiement' && student.studentType === 'etudiant';
-  const studentAccount = notifyStudent
+  const shouldNotifyStudent = (kind === 'paiement' || includeStudent) && student.studentType === 'etudiant';
+  const studentAccount = shouldNotifyStudent
     ? get(`SELECT u.id, u.email, u.name, u.phone FROM student_accounts a
         JOIN users u ON u.id = a.user_id AND u.role = 'student' AND u.status = 'actif'
+          AND u.tenant_id = a.school_id
        WHERE a.student_id = ? AND a.school_id = ?`, student.id, student.tenantId)
     : null;
-  if (notifyStudent) {
+  if (shouldNotifyStudent) {
     if (studentAccount) recipients.set(studentAccount.id, 'student');
-    addEmail(studentAccount?.email || student.studentEmail,
-      studentAccount?.name || `${student.firstName} ${student.lastName}`, 'student');
+    const studentEmail = studentAccountOnly ? studentAccount?.email : (studentAccount?.email || student.studentEmail);
+    addEmail(studentEmail, studentAccount?.name || `${student.firstName} ${student.lastName}`, 'student');
   }
 
   // Ne jamais deviner la famille à partir du seul parent de l'établissement.
@@ -898,7 +902,7 @@ export async function notifyGuardian(studentId, { kind, title, body, sms, link =
   const phoneCandidates = [student.guardianPhone || guardianAccountPhone(
     [...recipients].filter(([, recipientType]) => recipientType === 'parent').map(([userId]) => userId),
   )];
-  if (notifyStudent) phoneCandidates.push(studentAccount?.phone);
+  if (shouldNotifyStudent) phoneCandidates.push(studentAccount?.phone);
   const phones = new Map();
   for (const candidate of phoneCandidates) {
     const value = String(candidate ?? '').trim();

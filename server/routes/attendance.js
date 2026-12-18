@@ -7,6 +7,10 @@ import {
   saveClientMutation, savedMutationResponse,
 } from '../clientMutations.js';
 import { notifyAttendance, notifyStudent } from '../notify.js';
+import {
+  attendanceAutomationConfig, attendancePeriodForSession,
+  isFullDayAttendanceSession, saveAttendanceAutomationConfig,
+} from '../attendanceAutomation.js';
 
 const router = Router();
 
@@ -35,6 +39,58 @@ function normalizedMutationId(data) {
   if (data.clientMutationId && !mutationId) throw badRequest('Clé de reprise invalide.');
   return mutationId;
 }
+
+function dismissAutomaticMarker(marker, timestamp) {
+  run(`UPDATE attendance_auto_markers SET status='dismissed', notified_at=COALESCE(notified_at,?),
+      notification_claimed_at=NULL, notification_claimed_by=NULL, updated_at=?
+    WHERE school_id=? AND student_id=? AND date=? AND session=? AND status='created'`,
+  timestamp, timestamp, marker.schoolId, marker.studentId, marker.date, marker.session);
+}
+
+function dismissAutomaticDay(schoolId, studentId, date, timestamp) {
+  const markers = all(`SELECT school_id AS schoolId,student_id AS studentId,date,session,
+      attendance_id AS attendanceId,notified_at AS notifiedAt
+    FROM attendance_auto_markers WHERE school_id=? AND student_id=? AND date=? AND status='created'`,
+  schoolId, studentId, date);
+  for (const marker of markers) {
+    dismissAutomaticMarker(marker, timestamp);
+    if (marker.attendanceId) run('DELETE FROM attendance WHERE id=? AND student_id=?', marker.attendanceId, studentId);
+  }
+  return { count: markers.length, alreadyNotified: markers.some((marker) => Boolean(marker.notifiedAt)) };
+}
+
+function automaticMarkerForSession(schoolId, studentId, date, session) {
+  const period = attendancePeriodForSession(session);
+  if (!period) return null;
+  return get(`SELECT school_id AS schoolId,student_id AS studentId,date,session,
+      attendance_id AS attendanceId,notified_at AS notifiedAt
+    FROM attendance_auto_markers
+    WHERE school_id=? AND student_id=? AND date=? AND session=? AND status='created'`,
+  schoolId, studentId, date, period);
+}
+
+router.get('/automation', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden();
+  const schoolId = schoolIdOf(req.user);
+  if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+  res.json({ config: attendanceAutomationConfig(schoolId), sessions: ['Avant-midi', 'Après-midi', 'Soir'] });
+}));
+
+router.put('/automation', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden();
+  const schoolId = schoolIdOf(req.user);
+  if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+  const data = parseBody(z.object({
+    enabled: z.boolean(),
+    graceMinutes: z.number().int().min(0).max(120),
+    timeZone: z.string().trim().min(3).max(80),
+  }).strict(), req.body);
+  try {
+    res.json({ ok: true, config: saveAttendanceAutomationConfig(schoolId, data) });
+  } catch (error) {
+    throw badRequest(String(error?.message ?? 'Réglage invalide.'));
+  }
+}));
 
 router.get('/', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
@@ -91,6 +147,7 @@ router.post('/mark', asyncHandler(async (req, res) => {
   const ts = now();
   let item;
   let previousStatus = null;
+  let suppressAbsentNotification = false;
   let replayRecord = null;
   const studentId = data.studentId;
 
@@ -106,27 +163,37 @@ router.post('/mark', asyncHandler(async (req, res) => {
       const student = get(`SELECT id, class_id, program_id FROM students s WHERE s.id = ? AND ${school.sql}`,
         data.studentId, ...school.params);
       if (!student) throw badRequest('Élève introuvable.');
-      const existing = get(
-        'SELECT id, status FROM attendance WHERE student_id = ? AND date = ? AND COALESCE(session, ?) = ?',
-        data.studentId, data.date, session, session,
+      if (isFullDayAttendanceSession(session)) {
+        const dismissed = dismissAutomaticDay(schoolId, studentId, data.date, ts);
+        suppressAbsentNotification = data.status === 'absent' && dismissed.alreadyNotified;
+      }
+      let existing = get(
+        'SELECT id, status FROM attendance WHERE student_id = ? AND date = ? AND school_id = ? AND COALESCE(session, ?) = ?',
+        studentId, data.date, schoolId, session, session,
       );
+      const marker = automaticMarkerForSession(schoolId, studentId, data.date, session);
+      if (!existing && marker?.attendanceId) {
+        existing = get('SELECT id,status FROM attendance WHERE id=? AND student_id=? AND school_id=?',
+          marker.attendanceId, studentId, schoolId);
+      }
       previousStatus = existing?.status ?? null;
 
       if (existing) {
-        run('UPDATE attendance SET status = ?, note = ?, updated_at = ? WHERE id = ?',
-          data.status, data.note ?? null, ts, existing.id);
+        run('UPDATE attendance SET status = ?, note = ?, session = ?, updated_at = ? WHERE id = ?',
+          data.status, data.note ?? null, session, ts, existing.id);
       } else {
         run(
           `INSERT INTO attendance (id, student_id, class_id, program_id, date, session, status, note,
              school_id, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          uid('att'), data.studentId, student.class_id, student.program_id, data.date, session,
+          uid('att'), studentId, student.class_id, student.program_id, data.date, session,
           data.status, data.note ?? null, schoolId, ts, ts,
         );
       }
+      if (marker && data.status !== 'absent') dismissAutomaticMarker(marker, ts);
 
-      item = get(`${baseSelect} WHERE a.student_id = ? AND a.date = ? AND COALESCE(a.session, ?) = ?`,
-        data.studentId, data.date, session, session);
+      item = get(`${baseSelect} WHERE a.student_id = ? AND a.date = ? AND a.school_id = ? AND COALESCE(a.session, ?) = ?`,
+        studentId, data.date, schoolId, session, session);
       if (!item) throw new Error('Le pointage enregistré est introuvable.');
       if (mutationId) saveClientMutation({
         schoolId, actorId, mutationId, operation, entityId: item.id, response: { item },
@@ -139,7 +206,8 @@ router.post('/mark', asyncHandler(async (req, res) => {
   }
 
   if (replayRecord) return replayAttendanceMutation(replayRecord, operation, res);
-  if (['absent', 'retard'].includes(data.status) && data.status !== previousStatus) {
+  if (['absent', 'retard'].includes(data.status) && data.status !== previousStatus
+      && !(data.status === 'absent' && suppressAbsentNotification)) {
     void notifyAttendance({
       studentId, status: data.status, date: data.date, session, schoolId,
     });
@@ -186,13 +254,24 @@ router.post('/bulk', asyncHandler(async (req, res) => {
         const student = get(`SELECT id, class_id, program_id FROM students s WHERE s.id = ? AND ${school.sql}`,
           studentId, ...school.params);
         if (!student) continue;
-        const existing = get(
-          'SELECT id, status FROM attendance WHERE student_id = ? AND date = ? AND COALESCE(session, ?) = ?',
-          studentId, data.date, session, session,
+        let suppressAbsentNotification = false;
+        if (isFullDayAttendanceSession(session)) {
+          const dismissed = dismissAutomaticDay(schoolId, studentId, data.date, ts);
+          suppressAbsentNotification = data.status === 'absent' && dismissed.alreadyNotified;
+        }
+        let existing = get(
+          'SELECT id, status FROM attendance WHERE student_id = ? AND date = ? AND school_id = ? AND COALESCE(session, ?) = ?',
+          studentId, data.date, schoolId, session, session,
         );
+        const marker = automaticMarkerForSession(schoolId, studentId, data.date, session);
+        if (!existing && marker?.attendanceId) {
+          existing = get('SELECT id,status FROM attendance WHERE id=? AND student_id=? AND school_id=?',
+            marker.attendanceId, studentId, schoolId);
+        }
         const previousStatus = existing?.status ?? null;
         if (existing) {
-          run('UPDATE attendance SET status = ?, updated_at = ? WHERE id = ?', data.status, ts, existing.id);
+          run('UPDATE attendance SET status = ?, note = NULL, session = ?, updated_at = ? WHERE id = ?',
+            data.status, session, ts, existing.id);
         } else {
           run(
             `INSERT INTO attendance (id, student_id, class_id, program_id, date, session, status, note,
@@ -202,8 +281,10 @@ router.post('/bulk', asyncHandler(async (req, res) => {
             schoolId, ts, ts,
           );
         }
+        if (marker && data.status !== 'absent') dismissAutomaticMarker(marker, ts);
         updated += 1;
-        if (['absent', 'retard'].includes(data.status) && data.status !== previousStatus) {
+        if (['absent', 'retard'].includes(data.status) && data.status !== previousStatus
+            && !(data.status === 'absent' && suppressAbsentNotification)) {
           toNotify.push(studentId);
         }
       }
@@ -251,6 +332,12 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   params.push(now(), req.params.id);
   const before = get('SELECT student_id AS studentId, status FROM attendance WHERE id = ?', req.params.id);
   run(`UPDATE attendance SET ${fields.join(', ')} WHERE id = ?`, ...params);
+  if (data.status !== undefined && data.status !== 'absent') {
+    const timestamp = now();
+    run(`UPDATE attendance_auto_markers SET status='dismissed', notified_at=COALESCE(notified_at,?),
+        notification_claimed_at=NULL, notification_claimed_by=NULL, updated_at=?
+      WHERE attendance_id=? AND status='created'`, timestamp, timestamp, req.params.id);
+  }
   const item = get(`${baseSelect} WHERE a.id = ?`, req.params.id);
   if (data.status !== undefined && before && data.status !== before.status && item) {
     const labels = { present: 'présent(e)', absent: 'absent(e)', retard: 'en retard', excuse: 'excusé(e)' };
@@ -267,9 +354,13 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 router.delete('/:id', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
   const school = schoolScope(req.user, 'a');
-  if (!get(`SELECT id FROM attendance a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
-    throw notFound('Pointage introuvable.');
-  }
+  const existing = get(`SELECT id FROM attendance a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
+  if (!existing) throw notFound('Pointage introuvable.');
+  // Une suppression explicite d'une absence automatique est une décision
+  // humaine : garder sa marque de rejet empêche le planificateur de la recréer.
+  run(`UPDATE attendance_auto_markers SET status='dismissed', attendance_id=NULL,
+       notification_claimed_at=NULL, notification_claimed_by=NULL, updated_at=?
+       WHERE attendance_id=? AND status='created'`, now(), req.params.id);
   run('DELETE FROM attendance WHERE id = ?', req.params.id);
   res.json({ ok: true });
 }));

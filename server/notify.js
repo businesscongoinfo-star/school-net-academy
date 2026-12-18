@@ -18,6 +18,7 @@ import { all, get } from './db.js';
 import { defaultSmsText, notify, notifyGuardian, sendSms, sendWhatsApp } from './platform.js';
 import { renderEmail, sendMail } from './mailer.js';
 import { channelEnabled, mailReady } from './settings.js';
+import { staffCanAccess } from './roles.js';
 
 const APP_URL = (process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/+$/, '');
 const appLink = (path = '/app') => `${APP_URL}${path}`;
@@ -28,7 +29,7 @@ export function staffOf(schoolId, roles = ['admin', 'teacher']) {
   if (!schoolId || !roles.length) return [];
   const placeholders = roles.map(() => '?').join(', ');
   return all(
-    `SELECT id, name, email, role, phone FROM users
+      `SELECT id, name, email, role, phone, status, staff_role AS staffRole FROM users
       WHERE tenant_id = ? AND role IN (${placeholders}) AND email IS NOT NULL`,
     schoolId, ...roles,
   );
@@ -90,9 +91,11 @@ export async function emailTo({
  */
 export async function notifyStaff({
   schoolId, title, body = '', kind = 'info', link = '/app', roles = ['admin', 'teacher'],
-  excludeUserId = null, email = true, ctaLabel = 'Ouvrir mon espace',
+  excludeUserId = null, email = true, ctaLabel = 'Ouvrir mon espace', permissionModule = null,
 }) {
-  const recipients = staffOf(schoolId, roles).filter((user) => user.id !== excludeUserId);
+  const recipients = staffOf(schoolId, roles).filter((user) => user.status === 'actif' && user.id !== excludeUserId
+    && (!permissionModule || ['admin', 'teacher'].includes(user.role)
+      || (user.role === 'staff' && staffCanAccess(user.staffRole, permissionModule))));
   recipients.forEach((user) => {
     try {
       notify({ userId: user.id, tenantId: schoolId, kind, title, body, link });
@@ -310,15 +313,17 @@ export async function notifyGrade({ studentId, subject, score, term, schoolId })
 }
 
 /** Absence / retard pointé → tuteur prévenu. */
-export async function notifyAttendance({ studentId, status, date, session, schoolId }) {
+export async function notifyAttendance({ studentId, status, date, session, schoolId, includeStudent = false }) {
   if (!studentId) return null;
   const label = status === 'absent' ? 'absent(e)' : status === 'retard' ? 'en retard' : status;
   return notifyGuardian(studentId, {
     kind: 'presence',
     title: `Présence : ${label}`,
-    body: `Votre enfant a été noté ${label} le ${date} (${session}).`,
-    sms: `School Net : votre enfant est ${label} le ${date} (${session}).`,
+    body: `Le pointage de l’élève est « ${label} » le ${date} (${session}). Contactez l’établissement si ce statut doit être corrigé.`,
+    sms: `School Net : l’eleve est ${label} le ${date} (${session}).`,
     link: '/app/mes-enfants',
+    includeStudent,
+    studentAccountOnly: includeStudent,
   }).catch(() => null);
 }
 

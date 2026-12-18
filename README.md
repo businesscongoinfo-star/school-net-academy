@@ -426,6 +426,10 @@ L'application tourne sur Vercel en **serverless** : <https://school-net-academy.
   `DB_FILE=/tmp/school-net.db`.
 - Redéploiement : `git push` sur la branche, ou depuis le tableau de bord Vercel.
 
+#### Automatisation des absences
+
+Le cron Vercel appelle `/api/cron/attendance` chaque minute; le plan Vercel utilisé doit autoriser cette fréquence (sinon, utilisez le planificateur Node/Render). Définissez `CRON_SECRET` dans les variables d’environnement Vercel (ou `ATTENDANCE_CRON_SECRET`) pour que l’appel Bearer soit autorisé. Le processus Node/Render exécute aussi le même travail toutes les minutes. Si les deux déploiements doivent traiter **les mêmes données**, ils doivent utiliser le même projet Supabase et le même `SNAPSHOT_ID`, avec la migration Supabase du bail `app_locks` appliquée; le bail partagé et les marqueurs rendent le traitement idempotent. Avec des instantanés différents, les déploiements sont des environnements indépendants. Sans persistance partagée, ne comptez pas sur le cron Vercel pour traiter les données du serveur Render.
+
 **Limite connue** : le système de fichiers serverless est éphémère et propre à chaque instance.
 La base SQLite est donc recréée (vide en production, ou remplie avec le jeu de test local) à chaque
 démarrage à froid, et les écritures peuvent ne pas être conservées d'une instance à l'autre. Pour une

@@ -1,0 +1,38 @@
+import { timingSafeEqual } from 'node:crypto';
+import { Router } from 'express';
+import { runAutomaticAbsenceJob } from '../attendanceAutomation.js';
+
+const router = Router();
+
+function isAuthorized(req) {
+  const secret = String(process.env.ATTENDANCE_CRON_SECRET || process.env.CRON_SECRET || '').trim();
+  if (!secret) return false;
+  const expected = Buffer.from(`Bearer ${secret}`);
+  const supplied = Buffer.from(String(req.get('authorization') ?? ''));
+  return expected.length === supplied.length && timingSafeEqual(expected, supplied);
+}
+
+/** Appelé par Vercel Cron; la tâche Node persistante reste active sur Render. */
+router.get('/attendance', async (req, res) => {
+  if (!isAuthorized(req)) {
+    const configured = Boolean(String(process.env.ATTENDANCE_CRON_SECRET || process.env.CRON_SECRET || '').trim());
+    return res.status(configured ? 401 : 503).json({ error: 'Tâche planifiée indisponible.' });
+  }
+
+  try {
+    const result = await runAutomaticAbsenceJob();
+    const ok = !result.error && result.saved !== false;
+    return res.status(ok ? 200 : 503).json({
+      ok,
+      created: Number(result.created ?? 0),
+      notified: Number(result.notified ?? 0),
+      skipped: Boolean(result.skipped),
+      ...(result.reason ? { reason: result.reason } : {}),
+      ...(result.error ? { error: String(result.error).slice(0, 240) } : {}),
+    });
+  } catch (error) {
+    return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
+  }
+});
+
+export default router;

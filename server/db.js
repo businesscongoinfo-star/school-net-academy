@@ -541,6 +541,26 @@ CREATE TABLE IF NOT EXISTS attendance (
   updated_at TEXT NOT NULL
 );
 
+-- Idempotence de l'appel automatique : une correction ou suppression manuelle
+-- ne doit pas recréer la même absence à chaque passage du planificateur.
+CREATE TABLE IF NOT EXISTS attendance_auto_markers (
+  school_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  attendance_id TEXT,
+  date TEXT NOT NULL,
+  session TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created','dismissed')),
+  notified_at TEXT,
+  notification_claimed_at TEXT,
+  notification_claimed_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (school_id, student_id, date, session)
+);
+
+CREATE INDEX IF NOT EXISTS idx_attendance_auto_pending
+  ON attendance_auto_markers(school_id, notified_at, status, created_at);
+
 CREATE INDEX IF NOT EXISTS idx_programs_faculty ON programs(faculty_id);
 CREATE INDEX IF NOT EXISTS idx_course_units_program ON course_units(program_id);
 CREATE INDEX IF NOT EXISTS idx_schedules_day ON schedules(day);
@@ -1158,6 +1178,12 @@ function ensureColumn(table, column, definition) {
 
 export function migrate() {
   db.exec(SCHEMA);
+  // Réservation idempotente des notifications d'absence automatique, également
+  // ajoutée aux bases où la table des marqueurs existait déjà.
+  ensureColumn('attendance_auto_markers', 'notification_claimed_at', 'TEXT');
+  ensureColumn('attendance_auto_markers', 'notification_claimed_by', 'TEXT');
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_attendance_auto_delivery
+    ON attendance_auto_markers(status, notified_at, notification_claimed_at, created_at);`);
   // Séances en direct dans les leçons (migration douce des bases existantes).
   ensureColumn('course_lessons', 'live_at', 'TEXT');
   ensureColumn('course_lessons', 'meeting_url', 'TEXT');
@@ -1390,7 +1416,7 @@ export function migrate() {
 export const SCHOOL_TABLES = [
   'teachers', 'classes', 'students', 'admissions', 'payments', 'courses',
   'announcements', 'grades', 'faculties', 'programs', 'course_units',
-  'schedules', 'books', 'loans', 'attendance',
+  'schedules', 'books', 'loans', 'attendance', 'attendance_auto_markers',
   'canteen_menus', 'canteen_subscriptions', 'canteen_servings',
   'resource_levels', 'learning_resources', 'learning_resource_levels',
   'resource_purchases', 'resource_download_tokens',

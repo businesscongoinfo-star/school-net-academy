@@ -4,9 +4,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2, XCircle, Clock3, ShieldCheck, ClipboardCheck, AlertTriangle, Users, CalendarDays,
-  Download,
+  Download, Save,
 } from 'lucide-react';
-import { get, post, qs, ApiError } from '../lib/api';
+import { get, post, put, qs, ApiError } from '../lib/api';
 import { isOfflineQueued } from '../lib/offline';
 import { datedFilename, downloadCsv } from '../lib/csv';
 import { formatDate } from '../lib/format';
@@ -48,8 +48,31 @@ export function Attendance() {
   const [session, setSession] = useState('Journée');
   const [search, setSearch] = useState('');
   const [overrides, setOverrides] = useState<Record<string, Status>>({});
+  const [autoEnabled, setAutoEnabled] = useState(false);
+  const [autoTimeZone, setAutoTimeZone] = useState('Africa/Brazzaville');
 
   const { data: meta } = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
+  const { data: autoConfig, isLoading: autoLoading } = useQuery({
+    queryKey: ['attendance', 'automation'],
+    queryFn: () => get<{ config: { enabled: boolean; graceMinutes: number; timeZone: string } }>('/attendance/automation'),
+    enabled: user?.role === 'admin',
+    retry: false,
+  });
+  useEffect(() => {
+    if (!autoConfig?.config) return;
+    setAutoEnabled(autoConfig.config.enabled);
+    setAutoTimeZone(autoConfig.config.timeZone);
+  }, [autoConfig]);
+  const saveAutoConfig = useMutation({
+    mutationFn: () => put<{ ok: boolean; config: { enabled: boolean; graceMinutes: number; timeZone: string } }>(
+      '/attendance/automation', { enabled: autoEnabled, graceMinutes: 15, timeZone: autoTimeZone },
+    ),
+    onSuccess: ({ config }) => {
+      queryClient.setQueryData(['attendance', 'automation'], { config });
+      toast.success('Réglage d’absence automatique enregistré.');
+    },
+    onError: (error: Error) => toast.error(error.message || 'Enregistrement impossible.'),
+  });
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['attendance', date, classId, programId, session],
@@ -189,6 +212,34 @@ export function Attendance() {
           </>
         )}
       />
+
+      {user?.role === 'admin' && (
+        <Card className="card-pad mt-16">
+          <div className="row gap-12 wrap" style={{ alignItems: 'flex-end' }}>
+            <div className="grow" style={{ minWidth: 220 }}>
+              <strong>{<StaticText source={"Absences automatiques"} />}</strong>
+              <p className="small muted mt-4">{<StaticText source={"Les inscrits sans pointage sont marqués absents 15 minutes après le début prévu d’une séance."} />}</p>
+              <label className="row gap-8 mt-8" style={{ width: 'fit-content', cursor: 'pointer' }}>
+                <input type="checkbox" checked={autoEnabled} onChange={(event) => setAutoEnabled(event.target.checked)} />
+                <span className="small">{<StaticText source={"Activer pour cet établissement"} />}</span>
+              </label>
+            </div>
+            <div className="small muted"><StaticText source={"Délai fixe : 15 minutes après le début prévu."} /></div>
+            <Field label={t("Fuseau horaire IANA")} htmlFor="attendance-auto-timezone" className="mb-0">
+              <Input id="attendance-auto-timezone" value={autoTimeZone}
+                onChange={(event) => setAutoTimeZone(event.target.value)} placeholder="Africa/Brazzaville" style={{ width: 220 }} />
+            </Field>
+            <Button icon={Save} loading={saveAutoConfig.isPending} disabled={autoLoading}
+              onClick={() => saveAutoConfig.mutate()}>{<StaticText source={"Enregistrer"} />}</Button>
+          </div>
+          <div className="tiny muted mt-8">
+            {autoConfig?.config.enabled
+              ? <StaticText source={"La règle tourne chaque minute. Les jours sans cours planifié ne génèrent aucun pointage."} />
+              : <StaticText source={"Désactivée jusqu’à son activation par la direction."} />}
+            {autoConfig?.config && ` · ${autoConfig.config.graceMinutes} min · ${autoConfig.config.timeZone}`}
+          </div>
+        </Card>
+      )}
 
       <Card className="mt-16">
         <div className="card-body">

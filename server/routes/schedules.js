@@ -6,7 +6,7 @@ import { notifyClassParents } from '../notify.js';
 
 const router = Router();
 
-const DAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+const DAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
 
 const schema = z.object({
   title: z.string().min(2, 'Intitulé de la séance requis.').max(160),

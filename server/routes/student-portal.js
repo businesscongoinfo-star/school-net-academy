@@ -66,21 +66,91 @@ router.get('/me', requireAuth, asyncHandler(async (req, res) => {
   res.json(snapshot);
 }));
 
+/** Historique complet réservé à l'étudiant dont le compte actif est lié au dossier. */
+router.get('/history', requireAuth, asyncHandler(async (req, res) => {
+  if (req.user.role !== 'student') throw forbidden();
+  if (accessState(tenantOf(req.user)).blocked) throw forbidden('Contactez votre établissement pour rétablir son accès.');
+  const identity = studentIdentity(db, req.user.id);
+  if (!identity) throw forbidden();
+  const student = db.prepare(`SELECT s.id,s.matricule,s.first_name AS firstName,s.last_name AS lastName,
+      s.gender,s.birth_date AS birthDate,s.address,s.guardian_name AS guardianName,
+      s.guardian_phone AS guardianPhone,s.guardian_email AS guardianEmail,s.student_email AS studentEmail,
+      s.student_type AS studentType,s.status,s.enrolled_at AS enrolledAt,s.class_id AS classId,
+      s.program_id AS programId,s.academic_level AS academicLevel,
+      c.name AS className,c.level,c.tuition_fee AS tuitionFee,
+      p.name AS programName,p.degree,p.tuition_fee AS programFee,f.name AS facultyName,
+      t.name AS schoolName,t.currency
+    FROM students s LEFT JOIN classes c ON c.id=s.class_id AND c.school_id=s.school_id
+    LEFT JOIN programs p ON p.id=s.program_id AND p.school_id=s.school_id
+    LEFT JOIN faculties f ON f.id=p.faculty_id AND f.school_id=p.school_id
+    JOIN tenants t ON t.id=s.school_id
+    WHERE s.id=? AND s.school_id=? AND s.student_type='etudiant' AND s.status='actif'`)
+    .get(identity.id, identity.school_id);
+  if (!student) throw forbidden();
+  const grades = db.prepare(`SELECT g.id,g.subject,g.term,g.score,g.max_score AS maxScore,
+      g.coefficient,g.kind,g.weight,g.evaluated_at AS evaluatedAt,g.comment,
+      t.first_name || ' ' || t.last_name AS teacherName
+    FROM grades g LEFT JOIN teachers t ON t.id=g.teacher_id AND t.school_id=g.school_id
+    WHERE g.student_id=? AND g.school_id=?
+    ORDER BY COALESCE(g.evaluated_at,g.created_at) DESC,g.term,g.subject COLLATE NOCASE`)
+    .all(identity.id, identity.school_id).map((row) => ({ ...row }));
+  const attendance = db.prepare(`SELECT a.id,a.date,a.session,a.status,a.note,a.created_at AS createdAt,
+      c.name AS className,p.name AS programName
+    FROM attendance a LEFT JOIN classes c ON c.id=a.class_id AND c.school_id=a.school_id
+    LEFT JOIN programs p ON p.id=a.program_id AND p.school_id=a.school_id
+    WHERE a.student_id=? AND a.school_id=? ORDER BY a.date DESC,a.created_at DESC,a.session`)
+    .all(identity.id, identity.school_id).map((row) => ({ ...row }));
+  const payments = db.prepare(`SELECT id,reference,amount,currency,type,method,status,
+      paid_at AS paidAt,due_date AS dueDate,term,note,created_at AS createdAt
+    FROM payments WHERE student_id=? AND school_id=?
+    ORDER BY COALESCE(paid_at,due_date,created_at) DESC,created_at DESC`)
+    .all(identity.id, identity.school_id).map((row) => ({ ...row }));
+  const paidTotal = payments.filter((payment) => payment.status === 'paye')
+    .reduce((sum, payment) => sum + Number(payment.amount ?? 0), 0);
+  const outstanding = payments.filter((payment) => ['en_attente', 'retard'].includes(payment.status))
+    .reduce((sum, payment) => sum + Number(payment.amount ?? 0), 0);
+  const annualFee = (student.tuitionFee ?? student.programFee ?? 0) + 25000;
+  const documents = studentPortalDocuments(db, identity).map((document) => ({
+    ...document, url: `/api/student-portal/documents/${encodeURIComponent(document.id)}`,
+  }));
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    student: { ...student, paidTotal, outstanding, annualFee },
+    schooling: {
+      schoolName: student.schoolName, currency: student.currency,
+      studentType: student.studentType, status: student.status,
+      enrolledAt: student.enrolledAt, className: student.className,
+      level: student.level ?? student.academicLevel, programName: student.programName,
+      degree: student.degree, facultyName: student.facultyName, annualFee,
+    },
+    grades, attendance, payments, documents,
+    permissions: { canViewFinance: true, canViewDocuments: true },
+  });
+}));
+
 router.get('/documents/:id', requireAuth, asyncHandler(async (req, res) => {
   if (req.user.role !== 'student') throw forbidden();
   const student = studentIdentity(db, req.user.id);
   if (!student) throw forbidden();
   if (accessState(tenantOf(req.user)).blocked) throw forbidden('Contactez votre établissement pour rétablir son accès.');
-  const document = db.prepare(`SELECT id,title,file_name AS fileName,mime,data FROM student_portal_documents
+  let document = db.prepare(`SELECT id,title,file_name AS fileName,mime,data FROM student_portal_documents
     WHERE id=? AND student_id=? AND school_id=?`).get(req.params.id, student.id, student.school_id);
+  if (!document) document = db.prepare(`SELECT d.id,
+      COALESCE(NULLIF(trim(d.label),''),d.file_name) AS title,d.file_name AS fileName,d.mime,d.data
+    FROM admission_documents d JOIN admissions a ON a.id=d.admission_id
+    WHERE d.id=? AND d.student_id=? AND COALESCE(d.school_id,a.school_id)=?`)
+    .get(req.params.id, student.id, student.school_id);
   if (!document) throw notFound('Document introuvable.');
   const match = String(document.data).match(/^data:(application\/pdf|image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/);
-  if (!match) throw notFound('Document introuvable.');
+  if (!match || match[1] !== String(document.mime ?? '').toLowerCase()) throw notFound('Document introuvable.');
   const buffer = Buffer.from(match[2], 'base64');
+  if (!buffer.length || buffer.length > 3 * 1024 * 1024) throw notFound('Document introuvable.');
   const base = path.basename(String(document.fileName || 'document').replace(/[\r\n\0]/g, '')).slice(0, 140) || 'document';
+  res.set('Cache-Control', 'private, no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
   res.set('Content-Type', match[1]);
   res.set('Content-Length', String(buffer.length));
-  res.set('Content-Disposition', `attachment; filename="document"; filename*=UTF-8''${encodeURIComponent(base)}`);
+  res.set('Content-Disposition', `inline; filename="document"; filename*=UTF-8''${encodeURIComponent(base)}`);
   res.send(buffer);
 }));
 

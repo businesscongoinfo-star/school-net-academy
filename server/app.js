@@ -43,6 +43,7 @@ import { facultiesRouter, programsRouter, unitsRouter } from './routes/universit
 import scheduleRoutes from './routes/schedules.js';
 import libraryRoutes from './routes/library.js';
 import attendanceRoutes from './routes/attendance.js';
+import attendanceCronRoutes from './routes/cron.js';
 import cardRoutes from './routes/cards.js';
 import analyticsRoutes from './routes/analytics.js';
 import searchRoutes from './routes/search.js';
@@ -789,6 +790,7 @@ app.post('/api/diagnostics/echo', (req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/cron', attendanceCronRoutes);
 app.use('/api/student-portal', studentPortalRoutes);
 // Les liens e-mail contiennent un jeton aléatoire hashé en base et expirent;
 // ils ne passent pas par le middleware de session. Toutes les autres routes

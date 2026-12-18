@@ -6,6 +6,8 @@ import { translate, useLanguage } from '../lib/language';
 import type { PublicLanguage } from '../lib/public-languages';
 import { StaticText } from '../components/static-text';
 import { ResourceShop } from './ResourceShop';
+import { StudentHistoryReport } from '../components/student-history-report';
+import type { StudentHistoryResponse } from '../lib/types';
 
 
 type Snapshot = {
@@ -14,7 +16,7 @@ type Snapshot = {
   todaySchedule: { id: string; title: string; day: string; startTime: string; endTime: string; kind: string; room: string | null; className: string | null; programName: string | null }[];
   courses: { id: string; title: string; subject: string; description: string | null }[];
   lessons: { id: string; courseId: string; title: string; kind: string; durationMinutes: number; summary: string | null; resourceUrl: string | null; liveAt: string | null; meetingUrl: string | null }[];
-  documents: { id: string; title: string; kind: string; fileName: string; mime: string; size: number; createdAt: string }[];
+  documents: { id: string; title: string; kind: string; fileName: string; mime: string; size: number; createdAt: string; source?: 'admission' | 'portail_etudiant'; url?: string }[];
   announcements: { id: string; title: string; body: string; publishedAt: string | null }[];
 };
 type StudentThread = { id: string; subject: string; status: 'ouvert' | 'ferme'; lastMessagePreview: string | null; lastMessageAt: string | null; messageCount: number };
@@ -44,6 +46,8 @@ export function StudentPortal() {
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState<Snapshot | null>(null);
   const [error, setError] = useState('');
+  const [history, setHistory] = useState<StudentHistoryResponse | null>(null);
+  const [historyError, setHistoryError] = useState('');
   const [section, setSection] = useState(params.get('section') || 'accueil');
   const [threads, setThreads] = useState<StudentThread[]>([]);
   const [selected, setSelected] = useState('');
@@ -63,6 +67,17 @@ export function StudentPortal() {
       .catch((err: Error) => { if (live) setError(err.message); });
     return () => { live = false; };
   }, [user?.id, user?.role]);
+
+  useEffect(() => {
+    if (user?.role !== 'student' || section !== 'dossier') return;
+    let live = true;
+    setHistory(null);
+    setHistoryError('');
+    get<StudentHistoryResponse>('/student-portal/history').then((result) => {
+      if (live) setHistory(result);
+    }).catch((err: Error) => { if (live) setHistoryError(err.message); });
+    return () => { live = false; };
+  }, [section, user?.id, user?.role]);
 
   useEffect(() => {
     const requested = params.get('section') || 'accueil';
@@ -118,7 +133,7 @@ export function StudentPortal() {
   if (loading) return <main style={shell}>{t('Chargement de votre espace…')}</main>;
   if (!user) return <Navigate to="/connexion" replace />;
   if (user.role !== 'student') return <Navigate to="/app" replace />;
-  const tabs = [['accueil', 'Accueil'], ['cours', 'Mes cours'], ['documents', 'Documents'], ['boutique', 'Boutique'], ['messages', 'Messages'], ['annonces', 'Annonces']];
+  const tabs = [['accueil', 'Accueil'], ['cours', 'Mes cours'], ['dossier', 'Mon dossier'], ['documents', 'Documents'], ['boutique', 'Boutique'], ['messages', 'Messages'], ['annonces', 'Annonces']];
   return <main style={shell} dir={language === 'ar' ? 'rtl' : 'ltr'}>
     <header style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
       <div><strong>{<StaticText source={"School Net Academy"} />}</strong><p className="muted">{t('Espace étudiant universitaire')}</p></div>
@@ -170,11 +185,25 @@ export function StudentPortal() {
           })}
         </article>)}
       </section>}
+      {section === 'dossier' && <section style={{ marginTop: 16 }}>
+        <h1>{t('Mon dossier scolaire')}</h1>
+        <p className="muted">{t('Consultez et imprimez vos informations universitaires, résultats, présences, paiements et pièces associées.')}</p>
+        <StudentHistoryReport
+          data={history ?? undefined}
+          isLoading={!history && !historyError}
+          isError={Boolean(historyError)}
+          onRetry={() => {
+            setHistoryError('');
+            get<StudentHistoryResponse>('/student-portal/history').then(setHistory)
+              .catch((err: Error) => setHistoryError(err.message));
+          }}
+        />
+      </section>}
       {section === 'documents' && <section style={panel}><h1>{t('Mes documents')}</h1>
         {!data.documents.length && <p>{t('Aucun document personnel ajouté par votre établissement.')}</p>}
         <div className="stack gap-10">{data.documents.map((document) => <article key={document.id} className="row gap-10" style={{ justifyContent: 'space-between', borderTop: '1px solid #e4eae8', paddingTop: 12 }}>
-          <div><strong>{document.title}</strong><p className="tiny muted">{document.fileName} · {Math.ceil(document.size / 1024)} {t('Ko')}</p></div>
-          <a className="btn btn-secondary" href={`/api/student-portal/documents/${encodeURIComponent(document.id)}`}>{t('Télécharger')}</a>
+          <div><strong>{document.title}</strong><p className="tiny muted">{document.fileName} · {Math.ceil(document.size / 1024)} {t('Ko')} · {t(document.source === 'admission' ? 'Dossier d’admission' : 'Document étudiant')}</p></div>
+          <a className="btn btn-secondary" href={document.url ?? `/api/student-portal/documents/${encodeURIComponent(document.id)}`} target="_blank" rel="noreferrer">{t('Consulter / imprimer séparément')}</a>
         </article>)}</div>
       </section>}
       {section === 'boutique' && <section style={panel}><ResourceShop embedded /></section>}
