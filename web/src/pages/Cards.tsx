@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QRCodeCanvas } from 'qrcode.react';
 import {
-  CreditCard, Nfc, Printer, RefreshCw, SearchX, UserCheck, AlertTriangle, BadgeCheck, ScanLine, Link2,
+  CreditCard, Nfc, Printer, RefreshCw, SearchX, UserCheck, AlertTriangle, BadgeCheck, ScanLine, Copy,
   FileDown, ImageDown, Layers, Palette,
 } from 'lucide-react';
 import { get, post, patch, qs, ApiError } from '../lib/api';
@@ -12,7 +12,7 @@ import type { CardScanResult, CardsResponse, Meta, SchoolCard } from '../lib/typ
 import { formatDate } from '../lib/format';
 import { nfcAvailable, readNfcTag, writeNfcUrl } from '../lib/nfc';
 import {
-  Badge, Button, Card, EmptyState, PageHeader, SearchInput, Select, StatCard, TableSkeleton,
+  Badge, Button, Card, EmptyState, Input, PageHeader, SearchInput, Select, StatCard, TableSkeleton,
 } from '../components/ui';
 import { Modal } from '../components/overlays';
 import { CardPreview } from '../components/card-preview';
@@ -36,6 +36,7 @@ export function Cards() {
   const [state, setState] = useState('');
   const [selected, setSelected] = useState<SchoolCard | null>(null);
   const [nfcBusy, setNfcBusy] = useState(false);
+  const [nfcLinkPurpose, setNfcLinkPurpose] = useState<'verify' | 'attendance'>('verify');
   /** Cartes en cours d'impression (planche au format réel). */
   const [printing, setPrinting] = useState<{ cards: SchoolCard[]; mode: 'sheet' | 'card' } | null>(null);
   const [exporting, setExporting] = useState<'pdf' | 'png' | null>(null);
@@ -59,6 +60,15 @@ export function Cards() {
     () => (selected ? items.find((item) => item.studentId === selected.studentId) ?? selected : null),
     [items, selected],
   );
+
+  const selectedNfcPath = nfcLinkPurpose === 'attendance'
+    ? selectedLive?.signPath ?? null
+    : selectedLive?.scanPath ?? null;
+  const selectedNfcUrl = selectedNfcPath
+    ? typeof window === 'undefined'
+      ? selectedNfcPath
+      : new URL(selectedNfcPath, window.location.origin).toString()
+    : '';
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['cards'] });
@@ -106,12 +116,22 @@ export function Cards() {
     }
   }
 
-  async function writeNfc(card: SchoolCard) {
+  async function writeNfc(card: SchoolCard, purpose: 'verify' | 'attendance' = 'verify') {
+    const path = purpose === 'attendance' ? card.signPath : card.scanPath;
+    if (!card.cardCode || !path) {
+      toast.info('Carte à émettre', 'Émettez d’abord la carte pour créer son lien NFC.');
+      return;
+    }
     setNfcBusy(true);
     try {
-      const url = `${window.location.origin}${card.scanPath ?? ''}`;
+      const url = new URL(path, window.location.origin).toString();
       await writeNfcUrl(url);
-      toast.success('Badge programmé', 'Le badge ouvre maintenant la page de vérification de la carte.');
+      toast.success(
+        purpose === 'attendance' ? 'Badge de pointage programmé' : 'Badge de vérification programmé',
+        purpose === 'attendance'
+          ? 'Au scan, le personnel connecté ouvre le pointage « Présent ». Sans session, il devra d’abord se connecter.'
+          : 'Au scan, la page affiche la carte authentifiée; le personnel connecté peut ensuite signer la présence.',
+      );
     } catch (error) {
       toast.error('Écriture NFC', (error as Error).message);
     } finally {
@@ -119,14 +139,19 @@ export function Cards() {
     }
   }
 
-  /** Lien public à partager avec le personnel qui n'a pas de compte. */
-  async function copyVerifyLink(code: string) {
-    const url = `${window.location.origin}/verifier/${encodeURIComponent(code)}`;
+  /** Liens à partager ou à encoder dans un QR / badge NFC. */
+  async function copyCardLink(card: SchoolCard, purpose: 'verify' | 'attendance') {
+    const path = purpose === 'attendance' ? card.signPath : card.scanPath;
+    if (!card.cardCode || !path) {
+      toast.info('Carte à émettre', 'Émettez d’abord la carte pour créer son lien.');
+      return;
+    }
+    const url = new URL(path, window.location.origin).toString();
     try {
       await navigator.clipboard.writeText(url);
       toast.success('Lien copié', url);
     } catch {
-      toast.info('Lien de vérification', url);
+      toast.info(purpose === 'attendance' ? 'Lien de pointage' : 'Lien de vérification', url);
     }
   }
 
@@ -328,6 +353,58 @@ export function Cards() {
               </div>
               <div className="card-body stack gap-12">
                 <CardPreview card={selectedLive} />
+                {selectedLive.cardCode ? (
+                  <div className="stack gap-8" style={{ padding: 12, border: '1px solid var(--line)', borderRadius: 12, background: 'var(--surface-2)' }}>
+                    <div>
+                      <h4 style={{ margin: 0 }}>{<StaticText source={"Lien à inscrire sur le badge NFC"} />}</h4>
+                      <p className="tiny muted" style={{ margin: '4px 0 0' }}>
+                        {<StaticText source={"Choisissez le lien, copiez-le ou écrivez-le directement sur un badge avec un téléphone compatible."} />}
+                      </p>
+                    </div>
+                    <label className="label" htmlFor="school-card-nfc-link-purpose">
+                      {<StaticText source={"Action au scan du badge"} />}
+                    </label>
+                    <Select
+                      id="school-card-nfc-link-purpose"
+                      aria-label="Action au scan du badge NFC"
+                      value={nfcLinkPurpose}
+                      onChange={(event) => setNfcLinkPurpose(event.target.value as 'verify' | 'attendance')}
+                    >
+                      <option value="verify">Vérifier la carte scolaire</option>
+                      <option value="attendance">Pointer « présent »</option>
+                    </Select>
+                    <Input
+                      aria-label="Lien à encoder sur le badge NFC"
+                      readOnly
+                      value={selectedNfcUrl}
+                      onFocus={(event) => event.currentTarget.select()}
+                      style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 12 }}
+                    />
+                    <div className="grid grid-2" style={{ gap: 8 }}>
+                      <Button variant="secondary" icon={Copy} onClick={() => copyCardLink(selectedLive, nfcLinkPurpose)}>
+                        Copier le lien NFC
+                      </Button>
+                      {nfcAvailable() ? (
+                        <Button variant="primary" icon={Nfc} onClick={() => writeNfc(selectedLive, nfcLinkPurpose)} disabled={nfcBusy}>
+                          Écrire sur le badge NFC
+                        </Button>
+                      ) : (
+                        <span className="tiny muted" style={{ alignSelf: 'center' }}>
+                          L’écriture directe nécessite Chrome sur Android. Vous pouvez copier le lien ci-dessus.
+                        </span>
+                      )}
+                    </div>
+                    {nfcAvailable() && (
+                      <Button variant="ghost" icon={ScanLine} onClick={() => linkNfc(selectedLive)} disabled={nfcBusy}>
+                        Associer l’identifiant d’un badge existant
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="tiny muted" role="status">
+                    Émettez d’abord la carte scolaire pour générer son lien NFC.
+                  </div>
+                )}
                 <div className="stack gap-8">
                   <Button variant="primary" icon={UserCheck}
                     onClick={() => sign.mutate(selectedLive.studentId)}
@@ -349,30 +426,11 @@ export function Cards() {
                   >
                     Télécharger l'image (PNG)
                   </Button>
-                  {selectedLive.cardCode && (
-                    <Button variant="ghost" icon={Link2} onClick={() => copyVerifyLink(selectedLive.cardCode!)}>
-                      Copier le lien de vérification
-                    </Button>
-                  )}
                   <Button variant="secondary" icon={RefreshCw}
                     onClick={() => issue.mutate(selectedLive.studentId)}
                     disabled={issue.isPending}>
-                    Réémettre (nouveau code)
+                    {selectedLive.cardCode ? 'Réémettre (nouveau code)' : 'Émettre la carte'}
                   </Button>
-                  {nfcAvailable() ? (
-                    <>
-                      <Button variant="secondary" icon={Nfc} onClick={() => writeNfc(selectedLive)} disabled={nfcBusy}>
-                        Programmer un badge NFC
-                      </Button>
-                      <Button variant="ghost" icon={ScanLine} onClick={() => linkNfc(selectedLive)} disabled={nfcBusy}>
-                        Associer un badge existant
-                      </Button>
-                    </>
-                  ) : (
-                    <div className="tiny muted">
-                      Le NFC nécessite Chrome sur Android. Le QR code et le code-barres fonctionnent partout.
-                    </div>
-                  )}
                 </div>
               </div>
             </Card>

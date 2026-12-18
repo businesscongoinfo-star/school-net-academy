@@ -11,9 +11,9 @@ import {
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import { isOfflineQueued } from '../lib/offline';
-import type { ListResponse, Meta, SchoolCard, Student, StudentDetail } from '../lib/types';
+import type { ListResponse, Meta, SchoolCard, Student, StudentDetail, StudentHistoryResponse } from '../lib/types';
 import { useAuth } from '../lib/auth';
-import { PAYMENT_STATUS, STUDENT_STATUS, appreciationOf, labelOf, toneOf } from '../lib/labels';
+import { ATTENDANCE_STATUS, PAYMENT_STATUS, STUDENT_STATUS, appreciationOf, labelOf, toneOf } from '../lib/labels';
 import { ageFrom, colorFor, formatAverage, formatDate, formatMoney, relativeTime, toDateInput } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
 import {
@@ -29,6 +29,7 @@ import { usePermissions } from '../lib/permissions';
 import { preparePhoto } from '../lib/image';
 import { ImportStudents } from '../components/import-students';
 import { StaticText } from '../components/static-text';
+import { StudentHistoryReport } from '../components/student-history-report';
 
 
 const PAGE_SIZE = 12;
@@ -703,7 +704,7 @@ function StudentDrawer({
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
-  const [tab, setTab] = useState<'apercu' | 'paiements' | 'resultats' | 'famille'>('apercu');
+  const [tab, setTab] = useState<'apercu' | 'paiements' | 'resultats' | 'famille' | 'dossier'>('apercu');
   const navigate = useNavigate();
   const { can, isTeacher, isParent } = usePermissions();
 
@@ -711,6 +712,11 @@ function StudentDrawer({
     queryKey: ['student', studentId],
     queryFn: () => get<StudentDetail>(`/students/${studentId}`),
     enabled: Boolean(studentId),
+  });
+  const historyQuery = useQuery({
+    queryKey: ['student-history', studentId],
+    queryFn: () => get<StudentHistoryResponse>(`/students/${studentId}/history`),
+    enabled: Boolean(studentId) && tab === 'dossier',
   });
 
   useEffect(() => { setTab('apercu'); }, [studentId]);
@@ -767,6 +773,7 @@ function StudentDrawer({
                     ? [{ value: 'paiements' as const, label: 'Paiements', count: data?.payments.length }]
                     : []),
                   { value: 'resultats', label: 'Résultats' },
+                  ...(!isTeacher ? [{ value: 'dossier' as const, label: 'Dossier complet' }] : []),
                   ...(!isTeacher ? [{ value: 'famille' as const, label: 'Famille' }] : []),
                 ]}
               />
@@ -851,6 +858,15 @@ function StudentDrawer({
                   </div>
                 </div>
               </>
+            )}
+
+            {tab === 'dossier' && (
+              <StudentHistoryReport
+                data={historyQuery.data}
+                isLoading={historyQuery.isLoading}
+                isError={historyQuery.isError}
+                onRetry={() => void historyQuery.refetch()}
+              />
             )}
 
             {tab === 'paiements' && (
@@ -942,6 +958,7 @@ function StudentDrawer({
     </Drawer>
   );
 }
+
 
 function InfoRow({ icon: Icon, label, value }: { icon: typeof Phone; label: string; value: React.ReactNode }) {
   return (
@@ -1264,7 +1281,7 @@ function StudentAccountInvitation({ studentId, studentEmail, isActive }: { stude
   </Card>;
 }
 
-type StudentPortalDocument = { id: string; title: string; kind: string; fileName: string; mime: string; size: number; createdAt: string };
+type StudentPortalDocument = { id: string; title: string; kind: string; fileName: string; mime: string; size: number; createdAt: string; source?: 'admission' | 'portail_etudiant' };
 
 function StudentPersonalDocuments({ studentId }: { studentId: string }) {
   const queryClient = useQueryClient();
@@ -1322,8 +1339,8 @@ function StudentPersonalDocuments({ studentId }: { studentId: string }) {
     {docs.isError && <p className="small muted">{<StaticText source={"Les documents ne sont pas disponibles pour le moment."} />}</p>}
     {!docs.isLoading && !docs.isError && !docs.data?.documents.length && <p className="small muted">{<StaticText source={"Aucun document personnel ajouté."} />}</p>}
     <div className="stack gap-8 mt-8">{docs.data?.documents.map((document) => <div key={document.id} className="row gap-8" style={{ justifyContent: 'space-between' }}>
-      <a className="small" href={`/api/student-portal/documents/${encodeURIComponent(document.id)}`} target="_blank" rel="noreferrer">{document.title} · {document.fileName}</a>
-      <Button type="button" size="sm" variant="ghost" loading={remove.isPending} onClick={() => remove.mutate(document.id)}>{<StaticText source={"Retirer"} />}</Button>
+      <a className="small" href={`/api/students/${encodeURIComponent(studentId)}/documents/${encodeURIComponent(document.id)}`} target="_blank" rel="noreferrer">{document.title} · {document.fileName}</a>
+      {document.source !== 'admission' && <Button type="button" size="sm" variant="ghost" loading={remove.isPending} onClick={() => remove.mutate(document.id)}>{<StaticText source={"Retirer"} />}</Button>}
     </div>)}</div>
   </Card>;
 }

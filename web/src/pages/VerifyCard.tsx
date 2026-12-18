@@ -75,14 +75,17 @@ export function VerifyCard() {
 
   const card = state.data?.card;
   const valid = Boolean(state.data?.verified);
+  const canSignAttendance = ['admin', 'teacher', 'staff'].includes(user?.role ?? '');
 
   async function signPresence() {
     setSigning(true);
     try {
-      const result = await post<{ alreadyMarked: boolean }>('/cards/scan', { code, status: 'present', source: 'qr' });
+      const result = await post<{ alreadyMarked: boolean; attendance?: { localTime?: string } | null }>(
+        '/cards/scan', { code, status: 'present', source: 'qr' },
+      );
       toast.success(
         result.alreadyMarked ? 'Présence déjà pointée aujourd’hui' : 'Présence enregistrée',
-        result.alreadyMarked ? 'La présence a été mise à jour.' : `${card?.name ?? 'Élève'} · ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`,
+        result.alreadyMarked ? 'La présence a été mise à jour.' : `${card?.name ?? 'Élève'} · ${result.attendance?.localTime ?? 'heure locale'}`,
       );
     } catch (error) {
       toast.error('Pointage impossible', error instanceof Error ? error.message : undefined);
@@ -182,16 +185,19 @@ export function VerifyCard() {
               {state.data?.notice ?? 'Vérification d’authenticité uniquement.'}
             </p>
 
-            {user && user.role !== 'parent' && valid && (
+            {canSignAttendance && valid && (
               <button type="button" className="btn btn-primary btn-block" onClick={signPresence} disabled={signing}>
                 <UserCheck size={16} />
                 {signing ? 'Pointage…' : 'Signer la présence'}
               </button>
             )}
 
-            {(!user || user.role === 'parent') && (
+            {!canSignAttendance && !user && (
               <Link to={`/connexion?next=${encodeURIComponent(`/verifier/${code}`)}`} className="btn btn-secondary btn-block">{<StaticText source={"Espace personnel"} />}<ArrowRight size={15} />
               </Link>
+            )}
+            {user && !canSignAttendance && (
+              <p className="verify-legal">Le pointage est réservé au personnel autorisé de l’établissement.</p>
             )}
           </div>
         )}

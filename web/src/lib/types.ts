@@ -459,6 +459,39 @@ export interface StudentDetail {
   averages: { term: string; average: number | null; subjects: { subject: string; average: number; count: number; coefficient: number }[] }[];
 }
 
+export interface StudentHistoryDocument {
+  id: string;
+  title: string;
+  kind: string;
+  fileName: string;
+  mime: string;
+  size: number;
+  createdAt: string;
+  source: 'admission' | 'portail_etudiant';
+  admissionId?: string | null;
+  admissionReference?: string | null;
+  url: string;
+}
+
+export interface StudentHistoryResponse {
+  student: Omit<Partial<Student>, 'paidTotal'> & {
+    id: string; matricule: string; firstName: string; lastName: string;
+    gender: 'F' | 'M'; status: StudentStatus; paidTotal: number | null;
+    outstanding: number | null; annualFee: number | null; restrictedScopes?: string[];
+  };
+  schooling: {
+    schoolName: string | null; currency: string | null; studentType: string;
+    status: string; enrolledAt: string | null; className: string | null;
+    level: string | null; programName: string | null; degree: string | null;
+    facultyName: string | null; annualFee: number | null;
+  };
+  grades: (Grade & { maxScore: number; kind: string; weight: number })[];
+  attendance: (AttendanceRecord & { createdAt?: string })[];
+  payments: (Payment & { createdAt?: string })[];
+  documents: StudentHistoryDocument[];
+  permissions: { canViewDocuments: boolean; canViewFinance: boolean };
+}
+
 export interface ResultRow {
   studentId: string;
   studentName: string;
@@ -639,6 +672,8 @@ export interface CardAttendance {
   status: 'present' | 'absent' | 'retard' | 'excuse';
   note?: string | null;
   createdAt: string;
+  /** Heure du dernier scan formatée dans le fuseau de l’établissement. */
+  localTime?: string;
 }
 
 export interface CardsResponse {

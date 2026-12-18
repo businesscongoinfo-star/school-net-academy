@@ -179,7 +179,7 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
             <div className="strong truncate">{last.card.firstName} {last.card.lastName}</div>
             <div className="tiny muted truncate">
               {last.card.matricule} · {last.card.className ?? last.card.programName ?? 'Sans classe'} ·{' '}
-              {last.attendance ? heure(last.attendance.createdAt) : '—'}
+              {last.attendance ? last.attendance.localTime ?? heure(last.attendance.createdAt) : '—'}
             </div>
           </div>
           <span className={`scan-badge ${last.alreadyMarked ? 'again' : ''}${last.attendance?.status === 'absent' ? ' absent' : ''}`}>

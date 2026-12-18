@@ -245,6 +245,9 @@ async function checkoutForPurchase({ req, purchase, tenant, quote = null }) {
     description: `${resource?.title ?? 'Document pédagogique'} · achat à l’unité`,
     kind: RESOURCE_PURCHASE_KIND,
     metadata,
+    // Keep purchase details only in the server-side intent: this checkout omits
+    // provider metadata and correlates signed events by client reference/session ID.
+    includeProviderMetadata: false,
     successUrl: checkoutReferenceUrl(purchase, purchase.reference),
     cancelUrl: checkoutReferenceUrl(purchase, purchase.reference),
     reference: purchase.reference,
@@ -253,7 +256,7 @@ async function checkoutForPurchase({ req, purchase, tenant, quote = null }) {
   });
   const intent = get('SELECT * FROM payment_intents WHERE school_id=? AND reference=?', schoolId, purchase.reference);
   if (result.ok && result.alreadyPaid && intent) {
-    await confirmResourcePurchase(intent, null);
+    await confirmResourcePurchase(intent, result.session ?? null);
   }
   if (!result.ok && (result.definitive || !result.uncertain)) {
     if (intent) failResourcePurchase(intent, { status: 'checkout_creation_failed', failure_message: result.error });

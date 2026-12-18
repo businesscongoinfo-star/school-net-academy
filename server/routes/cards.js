@@ -6,11 +6,11 @@ import { redactCard } from '../privacy.js';
 import { schoolScope, schoolIdOf } from '../helpers.js';
 import { brandingOf } from '../branding.js';
 import { notifyStudent } from '../notify.js';
+import { schoolLocalDate, schoolLocalTime } from '../attendanceAutomation.js';
 
 const router = Router();
 
 const STATUSES = ['present', 'absent', 'retard', 'excuse'];
-const today = () => new Date().toISOString().slice(0, 10);
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -50,7 +50,7 @@ const baseSelect = `SELECT s.id AS studentId, s.first_name AS firstName, s.last_
   LEFT JOIN programs p ON p.id = s.program_id`;
 
 function ensureStaff(req) {
-  if (req.user.role === 'parent') throw forbidden();
+  if (!['admin', 'teacher', 'staff'].includes(req.user.role)) throw forbidden();
 }
 
 /**
@@ -94,7 +94,9 @@ function toCard(row, fallbackSchoolId = null) {
 router.get('/', asyncHandler(async (req, res) => {
   ensureStaff(req);
   const { search = '', classId = '', state = '' } = req.query;
+  const schoolId = schoolIdOf(req.user);
   const school = schoolScope(req.user);
+  const localDate = schoolLocalDate(schoolId);
   const filters = ["s.status IN ('actif','suspendu')", school.sql];
   const params = [...school.params];
 
@@ -118,12 +120,12 @@ router.get('/', asyncHandler(async (req, res) => {
   const scansToday = get(
     `SELECT COUNT(*) AS c FROM attendance a JOIN students s ON s.id = a.student_id
       WHERE a.date = ? AND a.note LIKE '%carte%' AND ${schoolScope(req.user).sql}`,
-    today(), ...schoolScope(req.user).params,
+    localDate, ...school.params,
   );
 
   res.json({
     items,
-    date: today(),
+    date: localDate,
     stats: {
       total: totals?.total ?? 0,
       issued: totals?.issued ?? 0,
@@ -197,7 +199,8 @@ router.patch('/:studentId/nfc', asyncHandler(async (req, res) => {
 function signPresence(studentId, { status = 'present', source = 'carte', schoolId = null } = {}) {
   const student = get('SELECT id, class_id, program_id, school_id AS schoolId, first_name AS firstName, last_name AS lastName FROM students WHERE id = ?', studentId);
   if (!student) return null;
-  const date = today();
+  const effectiveSchoolId = schoolId ?? student.schoolId ?? null;
+  const date = schoolLocalDate(effectiveSchoolId);
   const session = 'Journée';
   const existing = get(
     'SELECT id, status, created_at AS createdAt FROM attendance WHERE student_id = ? AND date = ? AND COALESCE(session, ?) = ?',
@@ -214,7 +217,7 @@ function signPresence(studentId, { status = 'present', source = 'carte', schoolI
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       `att_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
       studentId, student.class_id, student.program_id, date, session, status, note,
-      schoolId ?? student.schoolId ?? null, ts, ts,
+      effectiveSchoolId, ts, ts,
     );
   }
   const item = get(
@@ -229,7 +232,7 @@ function signPresence(studentId, { status = 'present', source = 'carte', schoolI
  * Mouvement constaté par la carte (arrivée, sortie, cantine, absence) :
  * le parent reçoit un e-mail immédiat, sauf si le statut était déjà le même.
  */
-function notifyPassage(studentId, result, status) {
+function notifyPassage(studentId, result, status, schoolId) {
   if (!result || result.alreadyMarked) return;
   const labels = {
     present: 'arrivé(e) à l’établissement',
@@ -238,7 +241,7 @@ function notifyPassage(studentId, result, status) {
     excuse: 'excusé(e) pour la journée',
   };
   const label = labels[status] ?? `pointé(e) ${status}`;
-  const heure = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const heure = schoolLocalTime(schoolId);
   void notifyStudent(studentId, {
     kind: 'presence',
     title: `Pointage : ${label}`,
@@ -263,10 +266,10 @@ router.post('/:studentId/sign', asyncHandler(async (req, res) => {
   const result = signPresence(card.studentId, {
     status: data.status ?? 'present', source: data.source ?? 'carte', schoolId: schoolIdOf(req.user),
   });
-  notifyPassage(card.studentId, result, data.status ?? 'present');
+  notifyPassage(card.studentId, result, data.status ?? 'present', schoolIdOf(req.user));
   res.json({
     card: toCard(get(`${baseSelect} WHERE s.id = ?`, card.studentId)),
-    attendance: result.item,
+    attendance: result.item ? { ...result.item, localTime: schoolLocalTime(schoolIdOf(req.user)) } : null,
     alreadyMarked: result.alreadyMarked,
     previousStatus: result.previousStatus,
   });
@@ -311,10 +314,10 @@ router.post('/scan', asyncHandler(async (req, res) => {
   const result = signPresence(found.id, {
     status: data.status ?? 'present', source: data.source ?? 'carte', schoolId: schoolIdOf(req.user),
   });
-  notifyPassage(found.id, result, data.status ?? 'present');
+  notifyPassage(found.id, result, data.status ?? 'present', schoolIdOf(req.user));
   res.json({
     card: toCard(get(`${baseSelect} WHERE s.id = ?`, found.id)),
-    attendance: result.item,
+    attendance: result.item ? { ...result.item, localTime: schoolLocalTime(schoolIdOf(req.user)) } : null,
     alreadyMarked: result.alreadyMarked,
     previousStatus: result.previousStatus,
   });

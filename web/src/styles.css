@@ -5162,3 +5162,63 @@ kbd {
   .receipt-barcode-block { break-inside: avoid; }
   .receipt-verification { break-inside: avoid; }
 }
+
+/* Dossier complet imprimable : les originaux restent des liens séparés. */
+.student-history-title {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 14px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--line, #d8e2de);
+}
+.student-history-title h2 { margin: 0; font-family: var(--font-display); font-size: 18px; }
+.student-history-title p { margin: 4px 0 0; color: var(--ink-500); font-size: 12px; }
+.student-history-title > span { flex: none; color: var(--ink-500); font-size: 11px; }
+.student-history-block {
+  padding: 12px; border: 1px solid var(--line, #d8e2de); border-radius: 12px;
+  background: var(--surface, #fff);
+}
+.student-history-block h3 { margin: 0 0 10px; font-size: 13px; }
+.student-history-block h3 small { color: var(--ink-400); font-size: 11px; font-weight: 500; }
+.student-history-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+.student-history-grid > div { min-width: 0; display: grid; gap: 3px; }
+.student-history-grid span { color: var(--ink-500); font-size: 10px; }
+.student-history-grid strong { overflow-wrap: anywhere; font-size: 12px; font-weight: 600; }
+.student-history-table { min-width: 620px; font-size: 11px; }
+.student-history-table th, .student-history-table td { padding: 6px 8px; vertical-align: top; }
+.student-history-table td { overflow-wrap: anywhere; }
+.student-history-table a { color: var(--primary-700, #17684f); text-decoration: underline; }
+.student-history-footer { padding-top: 8px; color: var(--ink-500); font-size: 10px; }
+
+@media (max-width: 640px) {
+  .student-history-title { flex-direction: column; }
+  .student-history-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media print {
+  body.printing-student-record { overflow: visible !important; background: #fff !important; }
+  body.printing-student-record > * { visibility: hidden !important; }
+  body.printing-student-record > .drawer-overlay { display: none !important; }
+  body.printing-student-record > .drawer > * { visibility: hidden !important; }
+  body.printing-student-record > .drawer {
+    display: block !important; position: static !important; inset: auto !important; transform: none !important;
+    width: 100% !important; max-width: none !important; height: auto !important; max-height: none !important;
+    padding: 0 !important; overflow: visible !important; border: 0 !important; border-radius: 0 !important;
+    box-shadow: none !important; background: #fff !important; visibility: visible !important;
+  }
+  body.printing-student-record .drawer-body { display: block !important; height: auto !important; overflow: visible !important; }
+  body.printing-student-record .student-history-print,
+  body.printing-student-record .student-history-print * { visibility: visible !important; }
+  body.printing-student-record .student-history-print {
+    position: absolute !important; inset: 0 auto auto 0 !important; width: 100% !important;
+    margin: 0 !important; padding: 0 !important; color: #111 !important; background: #fff !important;
+  }
+  body.printing-student-record .student-history-print .no-print { display: none !important; }
+  body.printing-student-record .student-history-block { break-inside: auto; padding: 8px 0; border: 0; border-radius: 0; }
+  body.printing-student-record .student-history-block h3 { break-after: avoid; }
+  body.printing-student-record .student-history-title { margin-bottom: 6px; }
+  body.printing-student-record .student-history-table { min-width: 0; width: 100%; font-size: 9px; }
+  body.printing-student-record .student-history-table th,
+  body.printing-student-record .student-history-table td { padding: 4px; }
+  body.printing-student-record .student-history-table thead { display: table-header-group; }
+  body.printing-student-record .student-history-table tr { break-inside: avoid; }
+  body.printing-student-record .table-wrap { overflow: visible !important; }
+  @page { size: A4 portrait; margin: 12mm; }
+}

@@ -20,8 +20,8 @@ const router = Router();
  * Webhook Monerails — `POST /api/webhooks/monerails`.
  *
  * Signature `Monerail-Signature: t=…,v1=…` (HMAC du corps brut), vérifiée avant
- * toute lecture. On ne fait jamais confiance au contenu : la référence
- * (`client_reference`) est relue en base pour retrouver l'intention et l'école.
+ * toute lecture. On ne fait jamais confiance au contenu : la référence et la
+ * session sont recoupées avec l'intention enregistrée côté serveur.
  */
 router.post(
   '/monerails',
@@ -91,10 +91,18 @@ router.post(
       } });
     }
 
-    const reference = object.client_reference
+    const declaredReference = object.client_reference
       ?? object.metadata?.reference
       ?? object.metadata?.client_reference
       ?? null;
+    const sessionId = typeof object.id === 'string' ? object.id.trim() : '';
+    // Resource Checkout deliberately sends no provider metadata. If Monerails
+    // also omits client_reference from its signed event, recover the reference
+    // only from the session ID already saved on our pending intent.
+    const sessionIntent = !declaredReference && sessionId
+      ? get('SELECT reference FROM payment_intents WHERE provider=? AND external_ref=?', 'monerails', sessionId)
+      : null;
+    const reference = declaredReference ?? sessionIntent?.reference ?? null;
     if (!reference) return res.status(400).json({ error: 'reference_manquante' });
 
     /*
@@ -214,10 +222,12 @@ router.post(
             after: { reference: intent.reference, type } });
           return res.status(400).json({ error: 'type_evenement_incoherent' });
         }
-        if (object.client_reference !== intent.reference
+        const eventReference = String(reference);
+        if (eventReference !== intent.reference
             || (intent.external_ref && object.id && String(object.id) !== String(intent.external_ref))) {
           recordAudit({ req, action: 'boutique.webhook_incoherent', entity: 'payment_intent', entityId: intent.id,
-            after: { reference: intent.reference, type, referenceExacte: object.client_reference === intent.reference,
+            after: { reference: intent.reference, type, referenceExacte: eventReference === intent.reference,
+              clientReferenceExacte: object.client_reference === intent.reference,
               sessionMatch: !intent.external_ref || !object.id || String(object.id) === String(intent.external_ref) },
             schoolId: intent.school_id, tenantId: intent.school_id });
           return res.status(400).json({ error: 'reference_ou_session_incoherente' });

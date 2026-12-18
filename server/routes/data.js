@@ -19,6 +19,7 @@ const TABLES = [
   ['payments', 'Paiements'],
   ['grades', 'Notes'],
   ['attendance', 'Présences'],
+  ['attendance_auto_markers', 'Marques de présence automatique'],
   ['courses', 'Cours'],
   ['announcements', 'Annonces'],
   ['faculties', 'Facultés'],
@@ -198,7 +199,7 @@ router.get('/backup.json', asyncHandler(async (req, res) => {
   // aucune ligne d'une autre école ne doit sortir du périmètre.
   const school = schoolScope(req.user);
   const TABLES_SCOPED = new Set([
-    'students', 'classes', 'payments', 'grades', 'attendance', 'courses', 'announcements',
+    'students', 'classes', 'payments', 'grades', 'attendance', 'attendance_auto_markers', 'courses', 'announcements',
     'faculties', 'programs', 'course_units', 'schedules', 'books', 'loans', 'teachers', 'admissions',
   ]);
   const tables = {};

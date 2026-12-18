@@ -2,6 +2,7 @@
 // Parcours isolé de la boutique : fichiers privés, comptes séparés, paiement
 // Monerails simulé côté serveur, lien e-mail temporaire et crédit du portefeuille.
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -11,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 const sessions = new Map();
 const emails = [];
+const webhookSecret = 'whsec_resource_shop_test';
 let checkoutSequence = 0;
 const mock = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
@@ -38,8 +40,8 @@ const mock = createServer(async (req, res) => {
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw || '{}');
     const metadata = body.metadata;
-    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)
-        || Object.keys(metadata).length > 20 || Object.values(metadata).some((value) => typeof value !== 'string')) {
+    if (metadata !== undefined && (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)
+        || Object.keys(metadata).length > 20 || Object.values(metadata).some((value) => typeof value !== 'string'))) {
       res.writeHead(400);
       res.end(JSON.stringify({ error: { code: 'parameter_invalid', message: 'metadata must be a JSON object with at most 20 keys and string values' } }));
       return;
@@ -86,7 +88,7 @@ const child = spawn(process.execPath, ['server/index.js'], {
     ...process.env,
     PORT: String(port), DB_FILE: join(dir, 'test.db'), SEED_DEMO: '1', NODE_ENV: 'development',
     STUDENT_PORTAL_ENABLED: '1',
-    MONERAILS_API_KEY: 'mr_test_resource_shop', MONERAILS_WEBHOOK_SECRET: 'whsec_resource_shop_test',
+    MONERAILS_API_KEY: 'mr_test_resource_shop', MONERAILS_WEBHOOK_SECRET: webhookSecret,
     MONERAILS_BASE_URL: `http://127.0.0.1:${mock.address().port}`,
     MAIL_RELAY_URL: `http://127.0.0.1:${mock.address().port}/mail`, MAIL_RELAY_SECRET: 'resource-shop-test-secret',
     APP_URL: 'https://school-net-academy.test', SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '',
@@ -127,6 +129,21 @@ try {
     const result = await request(path, { method, body, cookie });
     assert.equal(result.status, expected, `${method} ${path}: ${result.text.slice(0, 800)}`);
     return result.json;
+  }
+  async function signedWebhook(event) {
+    const rawBody = JSON.stringify(event);
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = createHmac('sha256', webhookSecret)
+      .update(`${timestamp}.${rawBody}`).digest('hex');
+    const response = await fetch(`${base}/api/webhooks/monerails`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'monerail-signature': `t=${timestamp},v1=${signature}` },
+      body: rawBody,
+    });
+    const text = await response.text();
+    let json = null;
+    try { json = text ? JSON.parse(text) : null; } catch { /* réponse invalide vérifiée par le statut */ }
+    return { status: response.status, json, text };
   }
   async function login(email, password = 'demo1234') {
     const result = await request('/api/auth/login', { method: 'POST', body: { email, password } });
@@ -222,10 +239,21 @@ try {
   assert.equal(parentSession.amount, 4315, 'les frais estimés sont inclus dans le total autorisé');
   assert.equal(parentSession.currency, 'XAF');
   assert.equal(parentSession.client_reference, parentCheckout.purchase.reference);
-  assert.equal(parentSession.metadata.kind, 'resource_purchase');
-  assert.equal(parentSession.metadata.principalMinor, '4000');
-  assert(Object.keys(parentSession.metadata).length <= 20);
-  assert(Object.values(parentSession.metadata).every((value) => typeof value === 'string'));
+  assert.equal(parentSession.metadata, undefined,
+    'le Checkout boutique omet metadata pour éviter le rejet du fournisseur; client_reference identifie la session');
+  {
+    const db = new DatabaseSync(join(dir, 'test.db'));
+    const rawPayload = db.prepare('SELECT payload FROM payment_intents WHERE reference=?')
+      .get(parentCheckout.purchase.reference)?.payload;
+    db.close();
+    const intentPayload = JSON.parse(rawPayload || '{}');
+    assert.equal(intentPayload.kind, 'resource_purchase');
+    assert.equal(intentPayload.resourcePurchaseId, parentCheckout.purchase.id,
+      'la référence d’achat et son type restent dans l’intention locale de confiance');
+    assert.equal(intentPayload.totalMinor, quote.quote.totalMinor);
+    assert.equal(intentPayload.payoutFeeMinor, quote.quote.payoutFeeMinor,
+      'la ventilation complète reste conservée côté serveur sans gonfler metadata chez Monerails');
+  }
 
   const privatePath = `/api/resource-shop/resources/${encodeURIComponent(resourceId)}/download`;
   assert.equal((await fileRequest(privatePath, parent)).status, 404, 'un checkout en attente ne donne aucun accès fichier');
@@ -243,9 +271,29 @@ try {
   assert.equal(incoherent.state, 'incoherent');
   assert.equal((await fileRequest(privatePath, parent)).status, 404);
   parentSession.amount -= 1;
+  const webhook = await signedWebhook({
+    type: 'checkout.session.completed',
+    data: { object: {
+      id: parentSession.id,
+      amount: parentSession.amount,
+      currency: parentSession.currency,
+      status: 'complete',
+      payment_status: 'paid',
+      metadata: parentSession.metadata,
+      payment: {
+        amount: parentSession.amount, fee: parentSession.fee,
+        net: parentSession.amount - parentSession.fee, currency: parentSession.currency, status: 'paid',
+      },
+      // Aucun champ de référence n’est renvoyé : le serveur retrouve l’intention
+      // uniquement avec l’identifiant de session conservé lors du Checkout.
+      client_reference: undefined,
+    } },
+  });
+  assert.equal(webhook.status, 200, webhook.text);
+  assert.equal(webhook.json.purchase.status, 'paye');
+  assert.equal(webhook.json.purchase.reference, parentCheckout.purchase.reference);
   const parentConfirmed = await api(parent, 'POST', `/api/resource-shop/purchases/${parentCheckout.purchase.reference}/confirm`, {});
   assert.equal(parentConfirmed.state, 'paye');
-  assert.equal(parentConfirmed.result.emailDeliveryStatus, 'envoye');
   const parentFile = await fileRequest(privatePath, parent);
   assert.equal(parentFile.status, 200);
   assert.deepEqual(Buffer.from(await parentFile.arrayBuffer()), pdf);

@@ -7,6 +7,7 @@ import { flush } from './persist.js';
 import { persistenceMode } from './persist.js';
 import { mailReady } from './settings.js';
 import { flushMailQueue } from './mailer.js';
+import { runAutomaticAbsenceJob } from './attendanceAutomation.js';
 
 /*
  * Un envoi de notification ou une intégration qui échoue ne doit jamais arrêter
@@ -27,6 +28,25 @@ const server = app.listen(PORT, '0.0.0.0', () => {
    * veille, redéploiement) repartent seuls dès qu'un fournisseur est actif.
    */
   if (mailReady()) setTimeout(() => { flushMailQueue({ limit: 20 }).catch(() => null); }, 3_000);
+  let attendanceJobRunning = false;
+  const runAttendance = async () => {
+    if (attendanceJobRunning) return;
+    attendanceJobRunning = true;
+    try {
+      const result = await runAutomaticAbsenceJob();
+      if (result.error) console.error('[attendance] tâche automatique :', result.error);
+      else if (result.created) console.log(`[attendance] ${result.created} absence(s) automatique(s) enregistrée(s)`);
+    } catch (error) {
+      console.error('[attendance] tâche automatique :', error?.message ?? error);
+    } finally {
+      attendanceJobRunning = false;
+    }
+  };
+  // Le planificateur ne crée aucune absence tant qu'une direction n'a pas
+  // activé l'option par établissement. Il suit les horaires locaux scolaires.
+  const attendanceTimer = setInterval(() => { void runAttendance(); }, 60_000);
+  attendanceTimer.unref?.();
+  setTimeout(() => { void runAttendance(); }, 5_000).unref?.();
 });
 
 const shutdown = async () => {

@@ -14,6 +14,7 @@ import { issueStudentInvitation } from '../studentInvitation.js';
 import { findClientMutation, clientMutationId as normalizeClientMutationId, saveClientMutation } from '../clientMutations.js';
 import { renderEmail, sendMail } from '../mailer.js';
 import { supportsStudentProfiles } from '../institution-types.js';
+import { staffCanAccess } from '../roles.js';
 
 const router = Router();
 router.use((_req, res, next) => {
@@ -24,6 +25,40 @@ router.use((_req, res, next) => {
 const hasStudentPortalTable = (name) => Boolean(get(
   "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", name,
 ));
+
+function historyPermissions(user) {
+  const parent = user?.role === 'parent';
+  const canViewDocuments = user?.role === 'admin' || parent
+    || (user?.role === 'staff' && staffCanAccess(user.staffRole, 'students'));
+  const canViewFinance = user?.role === 'admin' || parent
+    || (user?.role === 'staff' && staffCanAccess(user.staffRole, 'finance'));
+  return { canViewDocuments, canViewFinance };
+}
+
+function studentDocumentInventory(studentId, schoolId) {
+  const documents = all(`SELECT d.id, COALESCE(NULLIF(trim(d.label), ''), d.file_name) AS title,
+      d.kind, d.file_name AS fileName, d.mime, d.size, d.created_at AS createdAt,
+      a.id AS admissionId, a.reference AS admissionReference
+    FROM admission_documents d
+    JOIN admissions a ON a.id = d.admission_id
+    WHERE d.student_id = ? AND COALESCE(d.school_id, a.school_id) = ?
+    ORDER BY d.created_at DESC`, studentId, schoolId)
+    .map((document) => ({
+      ...document, source: 'admission',
+      url: `/api/students/${encodeURIComponent(studentId)}/documents/${encodeURIComponent(document.id)}`,
+    }));
+
+  if (hasStudentPortalTable('student_portal_documents')) {
+    documents.push(...all(`SELECT id, title, kind, file_name AS fileName, mime, size,
+        created_at AS createdAt
+      FROM student_portal_documents WHERE student_id = ? AND school_id = ?`, studentId, schoolId)
+      .map((document) => ({
+        ...document, source: 'portail_etudiant', admissionId: null, admissionReference: null,
+        url: `/api/students/${encodeURIComponent(studentId)}/documents/${encodeURIComponent(document.id)}`,
+      })));
+  }
+  return documents.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
+}
 
 async function inviteUniversityStudent(studentId, schoolId, email) {
   const normalizedEmail = String(email ?? '').trim().toLowerCase();
@@ -240,6 +275,131 @@ router.get('/:id/family-notifications', asyncHandler(async (req, res) => {
       echecs: emails.filter((mail) => mail.status === 'echec').length,
     },
   });
+}));
+
+/** Dossier longitudinal complet (identité, scolarité, notes, présences, finances et pièces). */
+router.get('/:id/history', asyncHandler(async (req, res) => {
+  const family = parentScope(req.user);
+  const school = schoolScope(req.user);
+  const student = get(`SELECT s.id, s.matricule, s.first_name AS firstName, s.last_name AS lastName,
+      s.gender, s.birth_date AS birthDate, s.address, s.guardian_name AS guardianName,
+      s.guardian_phone AS guardianPhone, s.guardian_email AS guardianEmail,
+      s.guardian_user_id AS guardianUserId, s.student_email AS studentEmail,
+      s.student_type AS studentType, s.status, s.enrolled_at AS enrolledAt, s.notes,
+      s.class_id AS classId, s.program_id AS programId, s.academic_level AS academicLevel,
+      COALESCE(s.school_id, s.tenant_id) AS schoolId,
+      c.name AS className, c.level, c.tuition_fee AS tuitionFee,
+      p.name AS programName, p.degree, p.tuition_fee AS programFee, f.name AS facultyName,
+      t.name AS schoolName, t.currency AS currency
+    FROM students s
+    LEFT JOIN classes c ON c.id = s.class_id AND c.school_id = COALESCE(s.school_id, s.tenant_id)
+    LEFT JOIN programs p ON p.id = s.program_id AND p.school_id = COALESCE(s.school_id, s.tenant_id)
+    LEFT JOIN faculties f ON f.id = p.faculty_id AND f.school_id = COALESCE(s.school_id, s.tenant_id)
+    LEFT JOIN tenants t ON t.id = COALESCE(s.school_id, s.tenant_id)
+    WHERE s.id = ? AND ${family.sql} AND ${school.sql}`,
+  req.params.id, ...family.params, ...school.params);
+  if (!student) throw notFound('Élève ou étudiant introuvable.');
+
+  const permissions = historyPermissions(req.user);
+  const grades = all(`SELECT g.id, g.subject, g.term, g.score, g.max_score AS maxScore,
+      g.coefficient, g.kind, g.weight, g.evaluated_at AS evaluatedAt, g.comment,
+      t.first_name || ' ' || t.last_name AS teacherName
+    FROM grades g LEFT JOIN teachers t ON t.id = g.teacher_id AND t.school_id = g.school_id
+    WHERE g.student_id = ? AND g.school_id = ?
+    ORDER BY COALESCE(g.evaluated_at, g.created_at) DESC, g.term, g.subject COLLATE NOCASE`,
+  student.id, student.schoolId);
+  const attendance = all(`SELECT a.id, a.date, a.session, a.status, a.note,
+      a.created_at AS createdAt, c.name AS className, p.name AS programName
+    FROM attendance a
+    LEFT JOIN classes c ON c.id = a.class_id AND c.school_id = a.school_id
+    LEFT JOIN programs p ON p.id = a.program_id AND p.school_id = a.school_id
+    WHERE a.student_id = ? AND a.school_id = ?
+    ORDER BY a.date DESC, a.created_at DESC, a.session`,
+  student.id, student.schoolId);
+  const payments = permissions.canViewFinance ? all(`SELECT id, reference, amount, currency, type,
+      method, status, paid_at AS paidAt, due_date AS dueDate, term, note, created_at AS createdAt
+    FROM payments WHERE student_id = ? AND school_id = ?
+    ORDER BY COALESCE(paid_at, due_date, created_at) DESC, created_at DESC`,
+  student.id, student.schoolId) : [];
+  const paidTotal = payments.filter((payment) => payment.status === 'paye')
+    .reduce((sum, payment) => sum + Number(payment.amount ?? 0), 0);
+  const outstanding = payments.filter((payment) => ['en_attente', 'retard'].includes(payment.status))
+    .reduce((sum, payment) => sum + Number(payment.amount ?? 0), 0);
+  const annualFee = (student.tuitionFee ?? student.programFee ?? 0) + 25000;
+  const visibleStudent = redactStudent(req.user, {
+    ...student, paidTotal, outstanding, annualFee,
+  });
+  if (!permissions.canViewFinance) {
+    visibleStudent.paidTotal = null;
+    visibleStudent.outstanding = null;
+    visibleStudent.annualFee = null;
+    visibleStudent.tuitionFee = null;
+    visibleStudent.programFee = null;
+  }
+
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    student: visibleStudent,
+    schooling: {
+      schoolName: student.schoolName,
+      currency: student.currency,
+      studentType: student.studentType,
+      status: student.status,
+      enrolledAt: student.enrolledAt,
+      className: student.className,
+      level: student.level ?? student.academicLevel,
+      programName: student.programName,
+      degree: student.degree,
+      facultyName: student.facultyName,
+      annualFee: permissions.canViewFinance ? annualFee : null,
+    },
+    grades,
+    attendance,
+    payments,
+    documents: permissions.canViewDocuments ? studentDocumentInventory(student.id, student.schoolId) : [],
+    permissions,
+  });
+}));
+
+/** Document source consultable séparément; le rapport n'intègre que son inventaire. */
+router.get('/:id/documents/:documentId', asyncHandler(async (req, res) => {
+  if (req.user.role === 'teacher') throw forbidden('Les documents personnels sont réservés à la direction et à la famille autorisée.');
+  const family = parentScope(req.user);
+  const school = schoolScope(req.user);
+  const student = get(`SELECT s.id, COALESCE(s.school_id, s.tenant_id) AS schoolId
+    FROM students s WHERE s.id = ? AND ${family.sql} AND ${school.sql}`,
+  req.params.id, ...family.params, ...school.params);
+  if (!student) throw notFound('Document introuvable.');
+  if (!historyPermissions(req.user).canViewDocuments) throw forbidden();
+
+  let document = null;
+  const admissionDocument = get(`SELECT d.file_name AS fileName, d.mime, d.data
+    FROM admission_documents d JOIN admissions a ON a.id = d.admission_id
+    WHERE d.id = ? AND d.student_id = ? AND COALESCE(d.school_id, a.school_id) = ?`,
+  req.params.documentId, student.id, student.schoolId);
+  if (admissionDocument) document = admissionDocument;
+  if (!document && hasStudentPortalTable('student_portal_documents')) {
+    document = get(`SELECT file_name AS fileName, mime, data FROM student_portal_documents
+      WHERE id = ? AND student_id = ? AND school_id = ?`,
+    req.params.documentId, student.id, student.schoolId);
+  }
+  if (!document) throw notFound('Document introuvable.');
+
+  const encoded = String(document.data ?? '');
+  const match = encoded.match(/^data:(application\/pdf|image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/);
+  const mime = String(document.mime ?? '').toLowerCase();
+  if (!match || match[1] !== mime) throw notFound('Document introuvable.');
+  const bytes = Buffer.from(match[2], 'base64');
+  if (!bytes.length || bytes.length > 3 * 1024 * 1024) throw notFound('Document introuvable.');
+  const safeName = String(document.fileName ?? 'document')
+    .replace(/[\r\n\0]/g, '').replaceAll('/', '_').replaceAll('\\', '_')
+    .replace(/["*?<>|:]/g, '_').trim().slice(0, 140) || 'document';
+  res.set('Cache-Control', 'private, no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Type', mime);
+  res.set('Content-Length', String(bytes.length));
+  res.set('Content-Disposition', `inline; filename="document"; filename*=UTF-8''${encodeURIComponent(safeName)}`);
+  res.send(bytes);
 }));
 
 router.get('/:id', asyncHandler(async (req, res) => {

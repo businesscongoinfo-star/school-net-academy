@@ -72,8 +72,8 @@ router.get('/', asyncHandler(async (req, res) => {
     programs,
     degrees: ['Licence', 'Master', 'Doctorat', 'BTS', 'Certificat'],
     academicLevels: ['L1', 'L2', 'L3', 'M1', 'M2', 'D1', 'D2'],
-    days: ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'],
-    attendanceSessions: ['Journée', '08:00', '10:00', '14:00'],
+    days: ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'],
+    attendanceSessions: ['Journée', 'Avant-midi', 'Après-midi', 'Soir', '08:00', '10:00', '14:00'],
     scheduleKinds: ['Cours', 'TD', 'TP', 'Examen', 'Soutenance'],
     school: get("SELECT name, title FROM users WHERE role = 'admin' LIMIT 1") ?? null,
   });

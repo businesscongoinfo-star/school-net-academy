@@ -31,11 +31,27 @@ export function studentIdentity(db, userId) {
     WHERE a.user_id=?`).get(userId) ?? null;
 }
 
+function tableExists(db, name) {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
+}
+
 export function studentPortalDocuments(db, student) {
   if (!student?.id || !student.school_id) return [];
-  return db.prepare(`SELECT id,title,kind,file_name AS fileName,mime,size,created_at AS createdAt
-    FROM student_portal_documents WHERE student_id=? AND school_id=? ORDER BY created_at DESC LIMIT 100`)
-    .all(student.id, student.school_id).map((row) => ({ ...row }));
+  const documents = tableExists(db, 'student_portal_documents')
+    ? db.prepare(`SELECT id,title,kind,file_name AS fileName,mime,size,created_at AS createdAt
+        FROM student_portal_documents WHERE student_id=? AND school_id=? ORDER BY created_at DESC`)
+      .all(student.id, student.school_id).map((row) => ({ ...row, source: 'portail_etudiant' }))
+    : [];
+  if (tableExists(db, 'admission_documents') && tableExists(db, 'admissions')) {
+    documents.push(...db.prepare(`SELECT d.id, COALESCE(NULLIF(trim(d.label),''),d.file_name) AS title,
+        d.kind,d.file_name AS fileName,d.mime,d.size,d.created_at AS createdAt,
+        a.reference AS admissionReference
+      FROM admission_documents d JOIN admissions a ON a.id=d.admission_id
+      WHERE d.student_id=? AND COALESCE(d.school_id,a.school_id)=?
+      ORDER BY d.created_at DESC`).all(student.id, student.school_id)
+      .map((row) => ({ ...row, source: 'admission' })));
+  }
+  return documents.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
 }
 
 /** Vérifier l'identité à chaque requête, y compris après changement de statut. */
