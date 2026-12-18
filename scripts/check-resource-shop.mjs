@@ -40,8 +40,8 @@ const mock = createServer(async (req, res) => {
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw || '{}');
     const metadata = body.metadata;
-    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)
-        || Object.keys(metadata).length > 20 || Object.values(metadata).some((value) => typeof value !== 'string')) {
+    if (metadata !== undefined && (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)
+        || Object.keys(metadata).length > 20 || Object.values(metadata).some((value) => typeof value !== 'string'))) {
       res.writeHead(400);
       res.end(JSON.stringify({ error: { code: 'parameter_invalid', message: 'metadata must be a JSON object with at most 20 keys and string values' } }));
       return;
@@ -239,11 +239,8 @@ try {
   assert.equal(parentSession.amount, 4315, 'les frais estimés sont inclus dans le total autorisé');
   assert.equal(parentSession.currency, 'XAF');
   assert.equal(parentSession.client_reference, parentCheckout.purchase.reference);
-  assert.deepEqual(parentSession.metadata, {
-    reference: parentCheckout.purchase.reference,
-  }, 'le checkout Monerails ne reçoit qu’une référence textuelle courte pour le rapprochement signé');
-  assert(Object.keys(parentSession.metadata).length <= 20);
-  assert(Object.values(parentSession.metadata).every((value) => typeof value === 'string'));
+  assert.equal(parentSession.metadata, undefined,
+    'le Checkout boutique omet metadata pour éviter le rejet du fournisseur; client_reference identifie la session');
   {
     const db = new DatabaseSync(join(dir, 'test.db'));
     const rawPayload = db.prepare('SELECT payload FROM payment_intents WHERE reference=?')
@@ -287,7 +284,8 @@ try {
         amount: parentSession.amount, fee: parentSession.fee,
         net: parentSession.amount - parentSession.fee, currency: parentSession.currency, status: 'paid',
       },
-      // Monerails peut fournir la référence par metadata plutôt que le champ direct.
+      // Aucun champ de référence n’est renvoyé : le serveur retrouve l’intention
+      // uniquement avec l’identifiant de session conservé lors du Checkout.
       client_reference: undefined,
     } },
   });

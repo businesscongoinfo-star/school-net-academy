@@ -53,6 +53,7 @@ export function monerailsMetadata(values = {}) {
  */
 export async function startSchoolCheckout({
   tenant, amountMinor, currency, title, description, kind, metadata = {},
+  includeProviderMetadata = true,
   successUrl, cancelUrl, msisdn = null, reference = null,
   operator = null, quote = null,
 }) {
@@ -156,9 +157,9 @@ export async function startSchoolCheckout({
         client_reference: ref,
         ...(operator ? { operators: [String(operator).toUpperCase()] } : {}),
         // Only the server-generated reference is required for signed-webhook
-        // reconciliation. Keep metadata small and text-only; kind, school,
-        // purchase identity and fee quote remain in the server-side intent.
-        metadata: monerailsMetadata({ reference: ref }),
+        // reconciliation. Resource purchases omit provider metadata entirely;
+        // their session ID and reference are stored in the local payment intent.
+        ...(includeProviderMetadata ? { metadata: monerailsMetadata({ reference: ref }) } : {}),
       }),
       signal: AbortSignal.timeout(20_000),
     });

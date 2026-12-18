@@ -245,9 +245,9 @@ async function checkoutForPurchase({ req, purchase, tenant, quote = null }) {
     description: `${resource?.title ?? 'Document pédagogique'} · achat à l’unité`,
     kind: RESOURCE_PURCHASE_KIND,
     metadata,
-    // The same reference/description metadata used by school-fee Checkout is
-    // sent to Monerails. Purchase identity, amount split and fee quote remain in
-    // payment_intents.payload and are reconciled from the signed server event.
+    // Keep purchase details only in the server-side intent: this checkout omits
+    // provider metadata and correlates signed events by client reference/session ID.
+    includeProviderMetadata: false,
     successUrl: checkoutReferenceUrl(purchase, purchase.reference),
     cancelUrl: checkoutReferenceUrl(purchase, purchase.reference),
     reference: purchase.reference,
