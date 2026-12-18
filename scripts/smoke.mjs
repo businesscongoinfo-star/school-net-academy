@@ -502,9 +502,13 @@ const guards = [
   ['Élèves : la carte remplace la page à l’impression', src('pages/Students.tsx').includes('CardPrintSheet')],
   ['Cartes : planche et carte seule', src('pages/Cards.tsx').includes('CardPrintSheet')],
   [
-    'NFC : liens distincts de vérification et de pointage après connexion',
-    src('pages/Cards.tsx').includes("writeNfc(selectedLive, 'verify')")
-      && src('pages/Cards.tsx').includes("writeNfc(selectedLive, 'attendance')")
+    'NFC : lien visible, sélectionnable, copiable et programmable',
+    src('pages/Cards.tsx').includes('Lien à inscrire sur le badge NFC')
+      && src('pages/Cards.tsx').includes('value={nfcLinkPurpose}')
+      && src('pages/Cards.tsx').includes('copyCardLink(selectedLive, nfcLinkPurpose)')
+      && src('pages/Cards.tsx').includes('writeNfc(selectedLive, nfcLinkPurpose)')
+      && src('pages/Cards.tsx').includes('value="verify"')
+      && src('pages/Cards.tsx').includes('value="attendance"')
       && src('pages/VerifyCard.tsx').includes('canSignAttendance'),
   ],
   [
