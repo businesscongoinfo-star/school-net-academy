@@ -5,8 +5,10 @@ import { parseBody, asyncHandler, notFound, forbidden } from '../helpers.js';
 import { requireAuth } from '../auth.js';
 import {
   FAMILY_EVENTS, notificationSettings, saveNotificationSettings, mailConfig, mailReady, smsConfig, smsReady,
+  whatsappConfig, whatsappReady, outboundMessagingEnabled,
 } from '../settings.js';
 import { mailerStatus } from '../mailer.js';
+import { hasActivePaidSubscription } from '../platform.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -32,21 +34,31 @@ router.get('/', asyncHandler(async (req, res) => {
 
 /**
  * Notifications automatiques des familles.
- * La matrice dit, pour chaque événement, si un e-mail et/ou un SMS part.
- * La direction de l'établissement peut la modifier ; tout est actif par défaut.
+ * La matrice est propre à l'établissement : les réglages d'une école ne
+ * modifient jamais ceux des autres.
  */
 router.get('/settings', asyncHandler(async (req, res) => {
+  const tenantId = req.user.tenantId ?? req.user.schoolId ?? null;
   const config = mailConfig();
+  const smsSubscriptionActive = hasActivePaidSubscription(tenantId);
   res.json({
     events: FAMILY_EVENTS,
-    matrix: notificationSettings(),
+    matrix: notificationSettings(tenantId),
     channels: {
       email: {
         ready: mailReady(), provider: config.provider || null, from: config.from,
         fromValid: config.fromValid !== false, fallbackFrom: config.fallbackFrom,
         smtp: { host: config.smtp.host, port: config.smtp.port, user: config.smtp.user },
       },
-      sms: { ready: smsReady(), provider: smsConfig().provider || null, sender: smsConfig().sender },
+      sms: {
+        ready: smsReady() && outboundMessagingEnabled() && smsSubscriptionActive,
+        configured: smsReady(), serviceEnabled: outboundMessagingEnabled(), subscriptionActive: smsSubscriptionActive,
+        provider: smsConfig().provider || null, sender: smsConfig().sender,
+      },
+      whatsapp: {
+        ready: whatsappReady() && outboundMessagingEnabled(), configured: whatsappReady(),
+        serviceEnabled: outboundMessagingEnabled(), provider: 'twilio', from: whatsappConfig().from || null,
+      },
     },
     mail: mailerStatus(),
     canEdit: req.user.role === 'admin',
@@ -56,9 +68,13 @@ router.get('/settings', asyncHandler(async (req, res) => {
 router.put('/settings', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const data = parseBody(z.object({
-    matrix: z.record(z.string(), z.object({ email: z.boolean().optional(), sms: z.boolean().optional() })),
+    matrix: z.record(z.string(), z.object({
+      email: z.boolean().optional(), sms: z.boolean().optional(), whatsapp: z.boolean().optional(),
+    })),
   }), req.body);
-  const matrix = saveNotificationSettings(data.matrix ?? {});
+  const tenantId = req.user.tenantId ?? req.user.schoolId ?? null;
+  if (!tenantId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+  const matrix = saveNotificationSettings(data.matrix ?? {}, tenantId);
   res.json({ ok: true, matrix });
 }));
 

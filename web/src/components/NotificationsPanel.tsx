@@ -9,14 +9,15 @@ import { StaticText } from './static-text';
 
 type Event = { kind: string; label: string; description: string };
 type Channel = { ready: boolean; provider: string | null } & Record<string, unknown>;
-type Matrix = Record<string, { email: boolean; sms: boolean }>;
+type Matrix = Record<string, { email: boolean; sms: boolean; whatsapp: boolean }>;
 
 type Response = {
   events: Event[];
   matrix: Matrix;
   channels: {
     email: Channel & { from: string; fromValid: boolean; fallbackFrom: string | null; smtp: { host: string; port: number; user: string } };
-    sms: Channel & { sender: string };
+    sms: Channel & { sender: string; configured?: boolean; serviceEnabled?: boolean; subscriptionActive?: boolean };
+    whatsapp: Channel & { from: string | null; configured?: boolean; serviceEnabled?: boolean };
   };
   mail: { configured: boolean; provider: string | null; from: string; lastSentAt: string | null; counts: { sent: number; pending: number; failed: number } };
   canEdit: boolean;
@@ -65,7 +66,7 @@ export function NotificationsPanel() {
     );
   }
 
-  const toggle = (kind: string, channel: 'email' | 'sms') => {
+  const toggle = (kind: string, channel: 'email' | 'sms' | 'whatsapp') => {
     setDirty(true);
     setMatrix((current) => ({
       ...current,
@@ -75,6 +76,9 @@ export function NotificationsPanel() {
 
   const email = data.channels.email;
   const sms = data.channels.sms;
+  const whatsapp = data.channels.whatsapp;
+  const smsSubscriptionActive = sms.subscriptionActive !== false;
+  const messagingEnabled = sms.serviceEnabled !== false && whatsapp.serviceEnabled !== false;
 
   return (
     <div className="stack gap-16">
@@ -83,7 +87,7 @@ export function NotificationsPanel() {
           <span className="stat-icon" style={{ flex: 'none' }}><Bell size={17} /></span>
           <div className="grow">
             <h3 style={{ fontSize: 15 }}>{<StaticText source={"Notifications automatiques des familles"} />}</h3>
-            <p className="small muted" style={{ marginTop: 4 }}>{<StaticText source={"Inscription, paiement, note, absence, candidature, annonce, bibliothèque, carte scolaire : chaque événement prévient le tuteur par e-mail et par SMS. Décochez ce que vous ne souhaitez pas envoyer — rien n’est jamais envoyé sans votre accord."} />}</p>
+            <p className="small muted" style={{ marginTop: 4 }}>{<StaticText source={"Inscription, paiement, note, absence, candidature, annonce, bibliothèque, carte scolaire : choisissez les canaux e-mail, SMS et WhatsApp pour chaque événement. WhatsApp est désactivé par défaut."} />}</p>
           </div>
           <Badge tone="primary">{data.events.length}{<StaticText source={" événements"} />}</Badge>
         </div>
@@ -109,17 +113,55 @@ export function NotificationsPanel() {
 
         <Card className="card-pad">
           <div className="row gap-10">
-            <span className={`status-dot ${sms.ready ? 'on' : 'off'}`} />
+            <span className={`status-dot ${messagingEnabled && smsSubscriptionActive && sms.ready ? 'on' : 'off'}`} />
             <div className="grow">
               <div className="strong">{<StaticText source={"SMS"} />}</div>
-              <div className="tiny muted">{sms.ready ? `Passerelle ${sms.provider}` : 'Mode simulation'}</div>
+              <div className="tiny muted">
+                {!messagingEnabled
+                  ? <StaticText source={"Arrêt global par le super-administrateur"} />
+                  : !smsSubscriptionActive
+                    ? <StaticText source={"Abonnement payé actif requis"} />
+                    : sms.ready ? `Passerelle ${sms.provider}` : 'Mode simulation'}
+              </div>
             </div>
-            <Badge tone={sms.ready ? 'success' : 'neutral'}>{sms.ready ? 'Actif' : 'Simulation'}</Badge>
+            <Badge tone={!messagingEnabled || !smsSubscriptionActive ? 'warning' : sms.ready ? 'success' : 'neutral'}>
+              {!messagingEnabled
+                ? <StaticText source={"Arrêté"} />
+                : !smsSubscriptionActive
+                  ? <StaticText source={"Abonnement requis"} />
+                  : sms.ready ? 'Actif' : 'Simulation'}
+            </Badge>
           </div>
           <div className="tiny muted mt-10" style={{ lineHeight: 1.7 }}>
-            {sms.ready
-              ? <>{<StaticText source={"Expéditeur « "} />}{sms.sender}{<StaticText source={" » : les messages partent réellement."} />}</>
-              : <>{<StaticText source={"Sans passerelle, les SMS sont journalisés (aucun coût, aucun envoi). Ajoutez un opérateur dans la super administration pour les activer."} />}</>}
+            {!messagingEnabled
+              ? <StaticText source={"Le super-administrateur a suspendu les SMS et WhatsApp; aucun message ne sera transmis au fournisseur."} />
+              : !smsSubscriptionActive
+                ? <StaticText source={"Les SMS sont réservés aux établissements ayant un abonnement payé et actif. Les messages bloqués ne seront pas envoyés après la souscription."} />
+                : sms.ready
+                  ? <>{<StaticText source={"Expéditeur « "} />}{sms.sender}{<StaticText source={" » : les messages sont transmis au fournisseur et peuvent être facturés."} />}</>
+                  : <>{<StaticText source={"Sans passerelle, les SMS sont journalisés (aucun coût, aucun envoi). Ajoutez un opérateur dans la super administration pour les activer."} />}</>}
+          </div>
+        </Card>
+
+        <Card className="card-pad">
+          <div className="row gap-10">
+            <span className={`status-dot ${messagingEnabled && whatsapp.ready ? 'on' : 'off'}`} />
+            <div className="grow">
+              <div className="strong">WhatsApp</div>
+              <div className="tiny muted">
+                {!messagingEnabled ? <StaticText source={"Arrêt global par le super-administrateur"} /> : whatsapp.ready ? 'Twilio' : 'Non configuré'}
+              </div>
+            </div>
+            <Badge tone={!messagingEnabled ? 'warning' : whatsapp.ready ? 'success' : 'warning'}>
+              {!messagingEnabled ? <StaticText source={"Arrêté"} /> : whatsapp.ready ? 'Actif' : 'À configurer'}
+            </Badge>
+          </div>
+          <div className="tiny muted mt-10" style={{ lineHeight: 1.7 }}>
+            {!messagingEnabled
+              ? <StaticText source={"Le super-administrateur a suspendu les SMS et WhatsApp; aucun message ne sera transmis au fournisseur."} />
+              : whatsapp.ready
+                ? <>Expéditeur WhatsApp : <strong>{whatsapp.from}</strong></>
+                : 'Les messages WhatsApp sont désactivés tant que Twilio n’est pas configuré dans la plateforme.'}
           </div>
         </Card>
       </div>
@@ -147,11 +189,12 @@ export function NotificationsPanel() {
                 <th>{<StaticText source={"Événement"} />}</th>
                 <th style={{ width: 110 }}>{<StaticText source={"E-mail"} />}</th>
                 <th style={{ width: 110 }}>{<StaticText source={"SMS"} />}</th>
+                <th style={{ width: 130 }}>WhatsApp</th>
               </tr>
             </thead>
             <tbody>
               {data.events.map((event) => {
-                const row = matrix[event.kind] ?? { email: true, sms: true };
+                const row = matrix[event.kind] ?? { email: true, sms: true, whatsapp: false };
                 return (
                   <tr key={event.kind}>
                     <td>
@@ -178,6 +221,17 @@ export function NotificationsPanel() {
                           onChange={() => toggle(event.kind, 'sms')}
                         />
                         <span className="tiny">{row.sms ? 'Envoyé' : 'Coupé'}</span>
+                      </label>
+                    </td>
+                    <td>
+                      <label className="checkbox">
+                        <input
+                          type="checkbox"
+                          checked={row.whatsapp}
+                          disabled={!data.canEdit}
+                          onChange={() => toggle(event.kind, 'whatsapp')}
+                        />
+                        <span className="tiny">{row.whatsapp ? 'Envoyé' : 'Coupé'}</span>
                       </label>
                     </td>
                   </tr>

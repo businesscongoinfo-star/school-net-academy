@@ -17,7 +17,7 @@ import { monerailsConfig, requestMonerailsPayout } from './momo.js';
 import {
   feeOperatorFor, feeOperatorsFor, maxPayoutAmountFromBalance, monerailsPayoutFeeMinor,
 } from './monerailsFees.js';
-import { onlineCountry } from './countries.js';
+import { parseMobileMoneyPhone } from './countries.js';
 
 const VALID_STATUS = ['demandee', 'validee', 'payee', 'refusee'];
 
@@ -155,24 +155,6 @@ export function publicWithdrawal(row) {
   };
 }
 
-/** Normalise le numéro en format international sans signe +, requis par Monerails. */
-function normalizePayoutPhone(value, country) {
-  const countryInfo = onlineCountry(country);
-  if (!countryInfo) return null;
-  let digits = String(value ?? '').replace(/\D/g, '');
-  if (digits.startsWith('00')) digits = digits.slice(2);
-  const dial = countryInfo.dial;
-  if (digits.startsWith(dial)) {
-    let national = digits.slice(dial.length);
-    if (national.startsWith('0')) national = national.slice(1);
-    digits = `${dial}${national}`;
-  } else {
-    if (digits.startsWith('0')) digits = digits.slice(1);
-    digits = `${dial}${digits}`;
-  }
-  return /^\d{8,15}$/.test(digits) ? digits : null;
-}
-
 /**
  * Crée immédiatement un payout Monerails. Le montant demandé est celui reçu
  * par le bénéficiaire; le frais réseau public est débité en plus et couvert par
@@ -213,11 +195,19 @@ export async function requestWithdrawal({
     const error = new Error('Indiquez le nom complet du bénéficiaire (2 à 80 caractères).');
     error.status = 400; throw error;
   }
-  const phone = normalizePayoutPhone(destination, country);
-  if (!phone) {
-    const error = new Error(`Numéro Mobile Money invalide pour ${country}. Saisissez-le au format international.`);
+  const parsedPhone = parseMobileMoneyPhone(destination, country);
+  if (!parsedPhone) {
+    const message = country === 'CG'
+      ? 'Numéro Mobile Money invalide pour le Congo-Brazzaville. Conservez le 0 national après +242 (par exemple +242 06 …).'
+      : `Numéro Mobile Money invalide pour ${country}. Saisissez un numéro international valide du pays de l’établissement.`;
+    const error = new Error(message);
     error.status = 400; throw error;
   }
+  if (parsedPhone.country.code !== country) {
+    const error = new Error(`Le numéro appartient à ${parsedPhone.country.name} (+${parsedPhone.country.dial}), pas au pays de l’établissement (${country}).`);
+    error.status = 400; throw error;
+  }
+  const phone = parsedPhone.msisdn;
   const fee = monerailsPayoutFeeMinor({ amountMinor: amount, country, currency, operator: operatorCode });
   if (!Number.isSafeInteger(fee) || fee < 0) {
     const error = new Error('Le frais de payout Monerails n’a pas pu être calculé.'); error.status = 400; throw error;

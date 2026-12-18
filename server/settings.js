@@ -24,6 +24,20 @@ export function deleteSetting(key) {
   run('DELETE FROM app_settings WHERE key = ?', key);
 }
 
+/**
+ * Coupe globale des messages sortants payants. L'absence de réglage conserve
+ * le comportement historique; le super-administrateur peut la suspendre sans
+ * effacer les identifiants ni les préférences des établissements.
+ */
+export function outboundMessagingEnabled() {
+  return getSetting('outbound_messaging_enabled', true) !== false;
+}
+
+export function saveOutboundMessagingEnabled(enabled) {
+  setSetting('outbound_messaging_enabled', enabled === true);
+  return outboundMessagingEnabled();
+}
+
 export function publicSettings() {
   const rows = all('SELECT key, value, updated_at FROM app_settings ORDER BY key');
   return rows.map((row) => {
@@ -33,7 +47,7 @@ export function publicSettings() {
   });
 }
 
-const SECRET_FIELDS = ['pass', 'password', 'apiKey', 'secret', 'token'];
+const SECRET_FIELDS = ['pass', 'password', 'apiKey', 'apiKeySecret', 'authToken', 'secret', 'token', 'deviceToken'];
 
 function redact(value) {
   if (!value || typeof value !== 'object') return value;
@@ -154,8 +168,13 @@ export function smsConfig() {
     || (brevoApiKey ? 'brevo' : esmsApiKey ? 'esmsafrica' : '');
   const providerApiKey = selectedProvider === 'brevo' ? brevoApiKey
     : selectedProvider === 'esmsafrica' ? esmsApiKey : '';
-  const apiKey = String(stored.apiKey || providerApiKey || process.env.SMS_API_KEY || '').trim();
-  const username = String(stored.username || process.env.SMS_USERNAME || '').trim();
+  const username = String(stored.username || process.env.TWILIO_ACCOUNT_SID || process.env.SMS_USERNAME || '').trim();
+  const authMode = stored.authMode === 'api_key' || stored.authMode === 'auth_token'
+    ? stored.authMode : process.env.TWILIO_AUTH_MODE === 'api_key' ? 'api_key' : 'auth_token';
+  const apiKey = String(stored.apiKey || (selectedProvider === 'twilio' ? process.env.TWILIO_AUTH_TOKEN : '')
+    || providerApiKey || process.env.SMS_API_KEY || '').trim();
+  const apiKeySid = String(stored.apiKeySid || process.env.TWILIO_API_KEY_SID || '').trim();
+  const apiKeySecret = String(stored.apiKeySecret || process.env.TWILIO_API_KEY_SECRET || '').trim();
   const provider = selectedProvider || (url && apiKey ? 'webhook' : '');
   const mode = provider === 'esmsafrica'
     ? (apiKey.startsWith('esms_test_') ? 'sandbox' : apiKey.startsWith('esms_live_') ? 'live' : null)
@@ -165,6 +184,9 @@ export function smsConfig() {
     url,
     apiKey,
     username,
+    authMode,
+    apiKeySid,
+    apiKeySecret,
     mode,
     sender: stored.sender || process.env.SMS_SENDER || 'SchoolNet',
     // Passerelle « téléphone de l'école » : aucun service tiers, aucun coût.
@@ -173,16 +195,75 @@ export function smsConfig() {
     deviceToken: String(stored.deviceToken || process.env.SMS_DEVICE_TOKEN || '').trim(),
     deviceName: String(stored.deviceName || '').trim() || 'Téléphone de l’école',
     lastSeenAt: stored.lastSeenAt || null,
-    source: stored.apiKey || stored.url || stored.deviceToken ? 'interface'
+    source: stored.apiKey || stored.apiKeySecret || stored.url || stored.deviceToken ? 'interface'
       : (process.env.BREVO_SMS_API_KEY || process.env.ESMS_SMS_API_KEY || process.env.ESMS_API_KEY
-        || process.env.SMS_API_KEY ? 'environnement' : null),
+        || process.env.SMS_API_KEY || process.env.TWILIO_AUTH_TOKEN || process.env.TWILIO_API_KEY_SECRET ? 'environnement' : null),
   };
+}
+
+/** Configuration WhatsApp Twilio : partage possible des identifiants de la passerelle SMS. */
+export function whatsappConfig() {
+  const stored = getSetting('whatsapp', {}) || {};
+  const sms = smsConfig();
+  const useSmsCredentials = typeof stored.useSmsCredentials === 'boolean'
+    ? stored.useSmsCredentials : sms.provider === 'twilio';
+  const authMode = useSmsCredentials ? sms.authMode
+    : (stored.authMode === 'api_key' || stored.authMode === 'auth_token' ? stored.authMode
+      : process.env.TWILIO_WHATSAPP_AUTH_MODE === 'api_key' ? 'api_key' : 'auth_token');
+  const accountSid = useSmsCredentials ? sms.username
+    : String(stored.accountSid || process.env.TWILIO_WHATSAPP_ACCOUNT_SID || '').trim();
+  const authToken = useSmsCredentials ? sms.apiKey
+    : String(stored.authToken || process.env.TWILIO_WHATSAPP_AUTH_TOKEN || '').trim();
+  const apiKeySid = useSmsCredentials ? sms.apiKeySid
+    : String(stored.apiKeySid || process.env.TWILIO_WHATSAPP_API_KEY_SID || '').trim();
+  const apiKeySecret = useSmsCredentials ? sms.apiKeySecret
+    : String(stored.apiKeySecret || process.env.TWILIO_WHATSAPP_API_KEY_SECRET || '').trim();
+  const fromRaw = String(stored.from || process.env.TWILIO_WHATSAPP_FROM || '').trim();
+  const from = /^whatsapp:/i.test(fromRaw) ? fromRaw.replace(/^whatsapp:/i, 'whatsapp:')
+    : fromRaw.startsWith('+') ? `whatsapp:${fromRaw}` : fromRaw;
+  return {
+    provider: 'twilio',
+    useSmsCredentials,
+    accountSid,
+    authMode,
+    authToken,
+    apiKeySid,
+    apiKeySecret,
+    from,
+    contentSid: String(stored.contentSid || process.env.TWILIO_WHATSAPP_CONTENT_SID || '').trim(),
+    source: stored.from || stored.contentSid || stored.authToken || stored.apiKeySecret || stored.accountSid || stored.apiKeySid
+      ? 'interface'
+      : (process.env.TWILIO_WHATSAPP_FROM || process.env.TWILIO_WHATSAPP_CONTENT_SID || process.env.TWILIO_WHATSAPP_AUTH_TOKEN
+        || process.env.TWILIO_WHATSAPP_API_KEY_SECRET || process.env.TWILIO_WHATSAPP_ACCOUNT_SID
+        ? 'environnement' : useSmsCredentials ? sms.source : null),
+  };
+}
+
+/** Passerelle WhatsApp Twilio réellement utilisable. */
+export function whatsappReady() {
+  const config = whatsappConfig();
+  const credentialReady = config.authMode === 'api_key'
+    ? Boolean(config.apiKeySid && config.apiKeySecret)
+    : Boolean(config.authToken);
+  return Boolean(config.accountSid && credentialReady && /^whatsapp:\+\d{7,15}$/i.test(config.from));
+}
+
+/** Empreinte affichable du secret WhatsApp (jamais le secret complet). */
+export function whatsappHint() {
+  const config = whatsappConfig();
+  const secret = config.authMode === 'api_key' ? config.apiKeySecret : config.authToken;
+  return secret ? `••••${String(secret).slice(-4)}` : null;
 }
 
 /** Passerelle SMS réellement utilisable (sinon les messages restent « simulés »). */
 export function smsReady() {
   const config = smsConfig();
-  if (config.provider === 'twilio') return Boolean(config.username && config.apiKey);
+  if (config.provider === 'twilio') {
+    const credentials = config.authMode === 'api_key'
+      ? Boolean(config.apiKeySid && config.apiKeySecret) : Boolean(config.apiKey);
+    const validSender = /^\+\d{7,15}$/.test(config.sender) || /^[A-Za-z0-9]{3,11}$/.test(config.sender);
+    return Boolean(config.username && credentials && validSender);
+  }
   if (config.provider === 'africastalking') return Boolean(config.username && config.apiKey);
   if (config.provider === 'brevo') return Boolean(config.apiKey && /^[A-Za-z0-9]{3,11}$/.test(config.sender));
   if (config.provider === 'esmsafrica') {
@@ -199,7 +280,9 @@ export function smsReady() {
 /** Empreinte affichable d'une clé SMS (jamais la clé complète). */
 export function smsHint() {
   const config = smsConfig();
-  return config.apiKey ? `••••${String(config.apiKey).slice(-4)}` : null;
+  const secret = config.provider === 'twilio' && config.authMode === 'api_key'
+    ? config.apiKeySecret : config.apiKey;
+  return secret ? `••••${String(secret).slice(-4)}` : null;
 }
 
 /**
@@ -239,9 +322,9 @@ export function mailReady() {
 /* ------------------------- Notifications familles ------------------------- */
 
 /**
- * Événements qui préviennent les familles. Chaque événement peut être envoyé
- * par e-mail et/ou par SMS ; tout est actif par défaut (les établissements
- * désactivent ce qu'ils ne veulent pas, jamais l'inverse).
+ * Événements qui préviennent les familles. E-mail et SMS restent actifs par
+ * défaut pour conserver le comportement existant; WhatsApp doit être activé
+ * explicitement par l'établissement afin d'éviter les doublons et frais inattendus.
  */
 export const FAMILY_EVENTS = [
   { kind: 'inscription', label: 'Inscription / nouvelle fiche élève', description: 'Confirmation et carte scolaire.' },
@@ -264,42 +347,50 @@ export const FAMILY_EVENTS = [
 ];
 
 const NOTIFY_DEFAULTS = Object.fromEntries(
-  FAMILY_EVENTS.map((event) => [event.kind, { email: true, sms: true }]),
+  FAMILY_EVENTS.map((event) => [event.kind, { email: true, sms: true, whatsapp: false }]),
 );
 
-/** Matrice e-mail/SMS par événement (réglages d'école). */
-export function notificationSettings() {
-  const stored = getSetting('notifications', {}) || {};
+/** Matrice e-mail/SMS/WhatsApp par événement, isolée par établissement. */
+export function notificationSettings(tenantId = null) {
+  const saved = tenantId
+    ? (getSetting(`notifications:${tenantId}`, null) ?? getSetting('notifications', {}))
+    : getSetting('notifications', {});
+  const stored = saved && typeof saved === 'object' ? saved : {};
   const matrix = {};
   for (const event of FAMILY_EVENTS) {
     const entry = stored[event.kind] || {};
     matrix[event.kind] = {
       email: entry.email !== false,
       sms: entry.sms !== false,
+      whatsapp: entry.whatsapp === true,
     };
   }
   return matrix;
 }
 
-export function saveNotificationSettings(patch = {}) {
-  const current = { ...NOTIFY_DEFAULTS, ...(getSetting('notifications', {}) || {}) };
+export function saveNotificationSettings(patch = {}, tenantId = null) {
+  const storageKey = tenantId ? `notifications:${tenantId}` : 'notifications';
+  const stored = getSetting(storageKey, null) ?? getSetting('notifications', {});
+  const current = { ...NOTIFY_DEFAULTS, ...(stored || {}) };
   for (const [kind, value] of Object.entries(patch)) {
     if (!current[kind] && !NOTIFY_DEFAULTS[kind]) continue;
+    const previous = current[kind] ?? NOTIFY_DEFAULTS[kind];
     current[kind] = {
-      email: value?.email !== false,
-      sms: value?.sms !== false,
+      email: typeof value?.email === 'boolean' ? value.email : previous.email !== false,
+      sms: typeof value?.sms === 'boolean' ? value.sms : previous.sms !== false,
+      whatsapp: typeof value?.whatsapp === 'boolean' ? value.whatsapp : previous.whatsapp === true,
     };
   }
-  setSetting('notifications', current);
-  return notificationSettings();
+  setSetting(storageKey, current);
+  return notificationSettings(tenantId);
 }
 
-/** Le canal est-il autorisé pour cet événement ? (inconnu = autorisé) */
-export function channelEnabled(kind, channel) {
-  if (!kind) return true;
+/** Le canal est-il autorisé pour un établissement ? WhatsApp reste opt-in, même pour les événements inconnus. */
+export function channelEnabled(kind, channel, tenantId = null) {
+  if (!kind) return channel !== 'whatsapp';
   const key = kind === 'presence' ? 'absence' : kind;
-  const matrix = notificationSettings();
+  const matrix = notificationSettings(tenantId);
   const entry = matrix[key];
-  if (!entry) return true;
-  return Boolean(entry[channel]);
+  if (!entry) return channel !== 'whatsapp';
+  return channel === 'whatsapp' ? entry.whatsapp === true : Boolean(entry[channel]);
 }

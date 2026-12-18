@@ -1553,7 +1553,9 @@ router.post('/invoices/:id/checkout', asyncHandler(async (req, res) => {
   const target = collectionTarget(tenant);
   if (!target.ok) throw badRequest(target.reason);
   const phone = parseMobileMoneyPhone(data.msisdn, target.country);
-  if (!phone) throw badRequest('Numéro Mobile Money invalide. Saisissez un numéro international (+ indicatif pays) ou un numéro local de l’établissement.');
+  if (!phone) throw badRequest(target.country === 'CG'
+    ? 'Numéro Mobile Money invalide. Au Congo-Brazzaville, conservez le 0 national après +242 (par exemple +242 06 …).'
+    : 'Numéro Mobile Money invalide. Saisissez un numéro international (+ indicatif pays) ou un numéro local de l’établissement.');
   if (phone.country.code !== target.country) {
     throw badRequest(`Le numéro correspond à ${phone.country.name} (${phone.country.currency}), tandis que l’établissement encaisse en ${invoice.currency} depuis ${onlineCountry(target.country)?.name ?? target.country}. L’estimation de conversion est indicative et ne change pas le montant débité. Pour ce paiement, utilisez un numéro Mobile Money du pays de l’établissement ou un autre moyen de règlement.`);
   }

@@ -103,8 +103,8 @@ export function SettingsTab({
               <input id="sOnline" type="checkbox" checked={form.onlineCollection}
                 onChange={(event) => setForm({ ...form, onlineCollection: event.target.checked })} />
               <span>
-                <strong>Encaisser les paiements en ligne via Monerails</strong> — les familles règlent les frais
-                d’inscription par Mobile Money ou carte sur la page sécurisée du prestataire.
+                <strong><StaticText source="Autoriser les paiements en ligne via Monerails" /></strong> —{' '}
+                <StaticText source="La direction peut activer ou bloquer les nouvelles tentatives pour les factures et les frais d’inscription. Les sessions Checkout déjà émises peuvent rester valides jusqu’à leur expiration chez le prestataire." />
               </span>
             </label>
 

@@ -40,7 +40,7 @@ type TeamResponse = {
   ownerId: string | null;
   items: Member[];
   roles: RoleMeta[];
-  summary: { total: number; active: number; suspended: number };
+  summary: { total: number; active: number; suspended: number; seatLimit: number };
   mail?: MailState;
   loginUrl?: string;
 };
@@ -216,7 +216,9 @@ export function Team() {
   const mail = data?.mail ?? null;
   const mailBroken = Boolean(mail && mail.canDeliver === false);
 
-  const summary = data?.summary ?? { total: 0, active: 0, suspended: 0 };
+  const summary = data?.summary ?? { total: 0, active: 0, suspended: 0, seatLimit: 0 };
+  const seatLimitReached = summary.seatLimit < 999 && summary.active >= summary.seatLimit;
+  const seatsRemaining = summary.seatLimit >= 999 ? null : Math.max(0, summary.seatLimit - summary.active);
   const selectedRole = roles.find((role) => role.id === form.staffRole) ?? null;
 
   return (
@@ -290,6 +292,36 @@ export function Team() {
         <StatCard label="Accès actifs" value={summary.active} icon={ShieldCheck} tone="primary" />
         <StatCard label="Accès suspendus" value={summary.suspended} icon={UserX} tone="amber" />
       </div>
+
+      {data && (
+        <Card className="card-pad" style={{ marginTop: 16 }}>
+          <div className="row gap-12" style={{ alignItems: 'flex-start' }}>
+            <span className="empty-icon" style={{ margin: 0 }}><Users size={18} /></span>
+            <div className="grow">
+              <strong>
+                <StaticText
+                  source="Comptes d’équipe actifs : {used} / {limit}"
+                  values={{ used: summary.active, limit: summary.seatLimit >= 999 ? __snaT('illimité') : summary.seatLimit }}
+                />
+              </strong>
+              <p className="small muted" style={{ marginTop: 4 }}>
+                {summary.seatLimit >= 999
+                  ? <StaticText source="Votre établissement peut créer un nombre illimité de comptes d’équipe." />
+                  : <StaticText
+                    source="{remaining} place(s) restante(s). Ce quota concerne la direction, le personnel et les enseignants; les comptes parents et élèves ne sont pas comptés."
+                    values={{ remaining: seatsRemaining ?? 0 }}
+                  />}
+              </p>
+              {isAdmin && seatLimitReached && (
+                <p className="tiny muted" style={{ marginTop: 4 }}>
+                  <StaticText source="La limite est atteinte. Contactez le super-administrateur pour augmenter le nombre de comptes autorisés." />
+                </p>
+              )}
+            </div>
+            {seatLimitReached && <Badge tone="danger"><StaticText source="Limite atteinte" /></Badge>}
+          </div>
+        </Card>
+      )}
 
       {credentials && (
         <Card className="card-pad" style={{ marginTop: 16 }}>

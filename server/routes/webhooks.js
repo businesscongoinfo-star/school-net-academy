@@ -3,7 +3,7 @@ import express from 'express';
 const { Router, raw } = express;
 import { get } from '../db.js';
 import { intentByReference, verifyMonerailsSignature } from '../momo.js';
-import { parseMobileMoneyPhone } from '../countries.js';
+import { matchesLegacyCgMobileMoneyPhone, parseMobileMoneyPhone } from '../countries.js';
 import { getSetting, setSetting } from '../settings.js';
 import { notify, sendSms } from '../platform.js';
 import { emailTo } from '../notify.js';
@@ -167,7 +167,12 @@ router.post(
           const returnedPhone = object.customer?.phone;
           if (returnedPhone) {
             const normalized = parseMobileMoneyPhone(returnedPhone, intentDetails.country);
-            if (!normalized || normalized.msisdn !== String(intent.msisdn ?? '').replace(/\D/g, '')) {
+            const expectedPhone = String(intent.msisdn ?? '').replace(/\D/g, '');
+            const currentFormatMatches = normalized?.country.code === intentDetails.country
+              && normalized.msisdn === expectedPhone;
+            const legacyCgFormatMatches = intentDetails.country === 'CG'
+              && matchesLegacyCgMobileMoneyPhone(returnedPhone, expectedPhone);
+            if (!currentFormatMatches && !legacyCgFormatMatches) {
               return res.status(400).json({ error: 'numero_incoherent' });
             }
           }

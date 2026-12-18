@@ -9,6 +9,7 @@ import { createHmac } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { familyPaymentQuote, feeOperatorsFor, maxPayoutAmountFromBalance, toMonerailsMinor } from '../server/monerailsFees.js';
+import { matchesLegacyCgMobileMoneyPhone, parseMobileMoneyPhone } from '../server/countries.js';
 import { newsletterEmail, renderEmail, resetEmail, welcomeEmail } from '../server/mailer.js';
 
 assert.equal(toMonerailsMinor(72_000, 'CDF'), 7_200_000);
@@ -17,6 +18,20 @@ assert.equal(toMonerailsMinor(15_000, 'XAF'), 15_000);
 assert.equal(toMonerailsMinor(375, 'GHS'), 37_500);
 assert.equal(toMonerailsMinor(100, 'XXX'), null);
 console.log('✓ Unités Monerails : conversion explicite des devises à 0 et 2 décimales.');
+
+const cgInternational = parseMobileMoneyPhone('+242 06 123 45 67', 'CG');
+assert.equal(cgInternational?.msisdn, '242061234567', 'le 0 national congolais reste dans le MSISDN envoyé à Monerails');
+assert.equal(parseMobileMoneyPhone('061234567', 'CG')?.e164, '+242061234567', 'le numéro local CG devient le même E.164');
+assert.equal(parseMobileMoneyPhone('+24261234567', 'CG'), null, 'un numéro sans le 0 national ne passe pas la validation');
+assert.equal(parseMobileMoneyPhone('+242222123456', 'CG'), null, 'un numéro fixe congolais n’est pas accepté pour Mobile Money');
+assert.equal(parseMobileMoneyPhone('+243812345678', 'CG')?.country.code, 'CD', 'le pays international réel est identifié avant un payout');
+assert.equal(matchesLegacyCgMobileMoneyPhone('242061234567', '24261234567'), true,
+  'un ancien intent CG avec le zéro perdu reste rapprochable sans autoriser une nouvelle demande tronquée');
+assert.equal(matchesLegacyCgMobileMoneyPhone('+242061234567', '24261234567'), true,
+  'le webhook au format corrigé peut rapprocher un ancien intent CG');
+assert.equal(matchesLegacyCgMobileMoneyPhone('+242222123456', '24222123456'), false,
+  'la compatibilité historique ne transforme pas un numéro fixe en numéro mobile');
+console.log('✓ Congo-Brazzaville : zéro national conservé, numéro tronqué rejeté, rapprochement des anciennes collectes préservé.');
 
 const welcomeHtml = welcomeEmail({ name: '<img src=x>', tenantName: 'École <script>alert(1)</script>',
   email: 'test<script>@example.test', temporaryPassword: '<b>&secret' }).html;
@@ -346,7 +361,7 @@ try {
   const collectionCall = directCollectionCalls[0];
   assert.equal(collectionCall.body.amount, 4315);
   assert.equal(collectionCall.body.currency, 'XAF');
-  assert.equal(collectionCall.body.phone, '24261234567');
+  assert.equal(collectionCall.body.phone, '242061234567');
   assert.equal(collectionCall.body.operator, 'MTN');
   assert.equal(collectionCall.body.customer.country, 'CG');
   assert.equal(collectionCall.body.client_reference, result.intent.reference);
@@ -367,7 +382,7 @@ try {
     const signature = createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
     return request('/api/webhooks/monerails', { method: 'POST', body, headers: { 'monerail-signature': `t=${timestamp},v1=${signature}` } });
   }
-  const collectionWebhook = (amount, currency = 'XAF', phone = '24261234567') => signedWebhook('collection.succeeded', {
+  const collectionWebhook = (amount, currency = 'XAF', phone = '242061234567') => signedWebhook('collection.succeeded', {
     id: 'collection-1', object: 'collection', status: 'succeeded', client_reference: reference,
     amount, currency, fee: 195, net: amount - 195,
     customer: { name: 'Parent Ondongo', phone, country: 'CG' }, operator: 'MTN',
@@ -377,7 +392,7 @@ try {
   assert.equal(pending.collectionStatus, 'pending');
   assert.equal((await collectionWebhook(5000)).status, 400, 'un montant supérieur est refusé');
   assert.equal((await collectionWebhook(4315, 'XOF')).status, 400, 'une devise incohérente est refusée');
-  assert.equal((await collectionWebhook(4315, 'XAF', '24269999999')).status, 400, 'un numéro différent est refusé');
+  assert.equal((await collectionWebhook(4315, 'XAF', '242061234568')).status, 400, 'un numéro différent est refusé');
   const paidCollection = directCollections.get('collection-1');
   paidCollection.status = 'succeeded';
   paidCollection.fee = 195;
@@ -385,8 +400,13 @@ try {
   paidCollection.next_action = null;
   const confirmed = await api(parent, 'POST', `/api/finance/family/payment-intents/${reference}/confirm`, {});
   assert.equal(confirmed.state, 'paye', 'la vérification API rapproche une collecte réussie');
-  assert.equal((await collectionWebhook(4315)).status, 200);
-  assert.equal((await collectionWebhook(4315)).status, 200);
+  const legacyPhoneDb = new DatabaseSync(join(dir, 'test.db'));
+  legacyPhoneDb.prepare('UPDATE payment_intents SET msisdn = ? WHERE reference = ?').run('24261234567', reference);
+  legacyPhoneDb.close();
+  assert.equal((await collectionWebhook(4315, 'XAF', '24261234567')).status, 200,
+    'un webhook déjà en vol pour un ancien intent CG reste rapprochable');
+  assert.equal((await collectionWebhook(4315)).status, 200,
+    'un webhook au format CG corrigé rapproche également un ancien intent');
   const detail = await api(admin, 'GET', `/api/finance/invoices/${invoice.id}`);
   assert.equal(detail.invoice.paidMinor, 4000); assert.equal(detail.payments.length, 1);
   const history = await api(parent, 'GET', '/api/finance/family/payment-intents');
@@ -398,6 +418,18 @@ try {
   assert.equal(wallet.wallet.availableMinor, 4000, 'retrait limité au principal couvert par la réserve payout');
 
   await api(superAdmin, 'PUT', '/api/platform/payment-network/withdrawal', { minMinor: 1000 });
+  const truncatedCgPayout = await api(admin, 'POST', '/api/finance/withdrawals', {
+    amountMinor: 4000, method: 'mobile_money', recipientName: 'Direction Test',
+    operator: 'MTN', destination: '+24261234567',
+  }, 400);
+  assert.match(truncatedCgPayout.error, /conservez le 0/i);
+  const foreignCountryPayout = await api(admin, 'POST', '/api/finance/withdrawals', {
+    amountMinor: 4000, method: 'mobile_money', recipientName: 'Direction Test',
+    operator: 'MTN', destination: '+243812345678',
+  }, 400);
+  assert.match(foreignCountryPayout.error, /RD Congo/i);
+  assert.equal(payoutCalls.length, 0, 'un numéro raccourci ou d’un autre pays est bloqué avant la réservation et l’appel fournisseur');
+
   const payoutOne = await api(admin, 'POST', '/api/finance/withdrawals', {
     amountMinor: 4000, method: 'mobile_money', recipientName: 'Direction Test',
     operator: 'MTN', destination: '+242061234567',
@@ -405,12 +437,13 @@ try {
   assert.equal(payoutOne.withdrawal.status, 'demandee');
   assert.equal(payoutOne.withdrawal.feeMinor, 120);
   assert.equal(payoutOne.withdrawal.netMinor, 4000);
+  assert.equal(payoutOne.withdrawal.destination, '+242061234567', 'le zéro national reste affiché dans la destination');
   assert.equal(payoutOne.withdrawal.externalRef, null, 'réponse de création volontairement perdue');
   assert.equal(payoutCalls.length, 1);
   assert.equal(payoutCalls[0].body.amount, 4000);
   assert.equal(payoutCalls[0].body.recipient.name, 'Direction Test');
   assert.equal(payoutCalls[0].body.recipient.operator, 'MTN');
-  assert.equal(payoutCalls[0].body.recipient.phone, '24261234567');
+  assert.equal(payoutCalls[0].body.recipient.phone, '242061234567');
   assert.equal(payoutCalls[0].body.recipient.country, 'CG');
   assert.equal(payoutCalls[0].idempotencyKey, payoutOne.withdrawal.reference);
   const pendingWallet = await api(admin, 'GET', '/api/finance/wallet');
@@ -422,18 +455,23 @@ try {
   const failedPayoutEvent = await signedWebhook('payout.failed', {
     id: 'payout-1', object: 'payout', status: 'failed', amount: 4000, fee: 120, currency: 'XAF',
     client_reference: payoutOne.withdrawal.reference, failure_code: 'provider_declined',
-    failure_message: 'Numéro bénéficiaire refusé',
+    failure_message: 'Invalid phone number',
   });
   assert.equal(failedPayoutEvent.status, 200, failedPayoutEvent.text);
   const releasedWallet = await api(admin, 'GET', '/api/finance/wallet');
-  assert.equal(releasedWallet.wallet.withdrawals.find((item) => item.reference === payoutOne.withdrawal.reference).status, 'refusee');
+  const refusedPayout = releasedWallet.wallet.withdrawals.find((item) => item.reference === payoutOne.withdrawal.reference);
+  assert.equal(refusedPayout.status, 'refusee');
+  assert.equal(refusedPayout.failureCode, 'provider_declined');
+  assert.match(refusedPayout.note, /Invalid phone number/i, 'le motif Monerails reste visible, sans être masqué');
   assert.equal(releasedWallet.wallet.availableMinor, 4000, 'un payout échoué libère le solde réservé');
 
   const payoutTwo = await api(admin, 'POST', '/api/finance/withdrawals', {
     amountMinor: 4000, method: 'mobile_money', recipientName: 'Direction Test',
-    operator: 'AIRTEL', destination: '+242061234567',
+    operator: 'MTN', destination: '+242061234568',
   }, 201);
   assert.equal(payoutTwo.withdrawal.status, 'demandee');
+  assert.equal(payoutCalls[1].body.recipient.phone, '242061234568', 'un numéro corrigé est soumis comme une nouvelle demande');
+  assert.notEqual(payoutCalls[1].idempotencyKey, payoutCalls[0].idempotencyKey, 'la reprise après refus utilise une nouvelle clé idempotente');
   payoutStatus = 'processing';
   const succeededPayoutEvent = await signedWebhook('payout.succeeded', {
     id: 'payout-2', object: 'payout', status: 'succeeded', amount: 4000, fee: 120, currency: 'XAF',
@@ -1027,6 +1065,47 @@ try {
   assert.equal(rejectedHostedPage.checkoutUrl, null, 'la reprise refuse aussi un hôte tiers non vérifié');
   const afterRejectedHostedPage = await api(admin, 'GET', `/api/finance/invoices/${hostedFamilyInvoice.id}`);
   assert.equal(afterRejectedHostedPage.invoice.paidMinor, 4000, 'aucun solde n’est modifié sans confirmation serveur cohérente');
+
+  const publicBeforeDisable = await request(`/api/public/admissions/${secondAdmission.json.token}`);
+  assert.equal(publicBeforeDisable.json.dossier.onlinePayment.available, true,
+    'la famille voit le paiement en ligne tant que la direction l’autorise');
+  const settingDisabled = await api(admin, 'PUT', '/api/finance/settings', { onlineCollection: false });
+  assert.equal(settingDisabled.settings.onlineCollection, false, 'la direction peut désactiver l’encaissement en ligne');
+  assert.equal((await api(admin, 'GET', '/api/finance/settings')).settings.onlineCollection, false,
+    'le choix est persisté dans les réglages financiers');
+  await api(parent, 'PUT', '/api/finance/settings', { onlineCollection: true }, 403);
+  assert.equal((await api(parent, 'GET', '/api/finance/payment-operators')).onlineCollection, false,
+    'le parcours familial reflète le blocage');
+  const publicAfterDisable = await request(`/api/public/admissions/${secondAdmission.json.token}`);
+  assert.equal(publicAfterDisable.json.dossier.onlinePayment.available, false,
+    'le dossier public masque le paiement en ligne après désactivation');
+
+  const disabledSessionCount = createdCheckoutSessions;
+  const disabledCheckoutCalls = collectionCalls.length;
+  const disabledDirectCalls = directCollectionCalls.length;
+  const blockedAdmissionPayment = await request(`/api/public/admissions/${secondAdmission.json.token}/pay`, {
+    method: 'POST', body: payBody,
+  });
+  assert.equal(blockedAdmissionPayment.status, 400, blockedAdmissionPayment.text);
+  assert.match(blockedAdmissionPayment.json.error, /pas activé/i);
+  const blockedHostedPayment = await request(`/api/finance/invoices/${hostedFamilyInvoice.id}/checkout-session`, {
+    method: 'POST', cookie: parent, body: { amountMinor: 1000, operator: 'MTN' },
+  });
+  assert.equal(blockedHostedPayment.status, 400, blockedHostedPayment.text);
+  const blockedDirectPayment = await request(`/api/finance/invoices/${invoice.id}/checkout`, {
+    method: 'POST', cookie: parent, body: { amountMinor: 1000, operator: 'MTN', msisdn: '+242061234567' },
+  });
+  assert.equal(blockedDirectPayment.status, 400, blockedDirectPayment.text);
+  const blockedAdminPayment = await request('/api/finance/momo/intents', {
+    method: 'POST', cookie: admin,
+    body: { invoiceId: invoice.id, provider: 'monerails', operator: 'MTN', amountMinor: 1000, msisdn: '+242061234567' },
+  });
+  assert.equal(blockedAdminPayment.status, 400, blockedAdminPayment.text);
+  assert.equal(createdCheckoutSessions, disabledSessionCount, 'aucune nouvelle session prestataire après désactivation');
+  assert.equal(collectionCalls.length, disabledCheckoutCalls, 'aucun Checkout externe créé après désactivation');
+  assert.equal(directCollectionCalls.length, disabledDirectCalls, 'aucune collecte Mobile Money créée après désactivation');
+  await api(admin, 'PUT', '/api/finance/settings', { onlineCollection: true });
+  console.log('✓ Paiement en ligne : la direction peut désactiver/réactiver; l’API bloque les nouvelles sessions et collectes.');
 
   const subscriptionSuffix = String(Date.now());
   const mrrBeforeSubscriptionScenarios = (await api(superAdmin, 'GET', '/api/platform/overview')).kpis.mrr;

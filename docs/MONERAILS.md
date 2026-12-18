@@ -135,6 +135,13 @@ journalisé et signalé. Le payout automatique actuel est Mobile Money seulement
 les demandes bancaires et les anciennes demandes manuelles restent des cas
 séparés.
 
+Au Congo-Brazzaville, le zéro initial appartient au numéro mobile national :
+conserver ce zéro après `+242` (par exemple `+242 06…`). L'application valide
+les longueurs/plages mobiles CG et transmet à Monerails le MSISDN en chiffres,
+avec ce zéro (`24206…`). Le numéro tronqué `+242 6…` est refusé avant l'appel
+fournisseur. Après un refus définitif, corrigez le bénéficiaire puis créez une
+nouvelle demande; ne réutilisez pas une demande dont le statut est encore en cours.
+
 ## Tester sans facture : le lien de paiement de 100 FCFA
 
 Console → Intégrations → Paiements en ligne → **Tester un paiement (100 FCFA)** :

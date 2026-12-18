@@ -1,4 +1,5 @@
 import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
+import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { Banknote, BookOpenCheck, Landmark, Percent, ReceiptText, Settings2, BellRing, Wallet } from 'lucide-react';
@@ -34,8 +35,29 @@ export function Finance() {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [searchParams, setSearchParams] = useSearchParams();
+  const tabsRef = useRef<HTMLDivElement>(null);
   const current = (searchParams.get('onglet') as TabId) || 'apercu';
   const tab: TabId = TABS.some((item) => item.id === current) ? current : 'apercu';
+
+  useEffect(() => {
+    const revealSelectedTab = () => {
+      const scroller = tabsRef.current?.querySelector<HTMLElement>('.tabs');
+      const selected = scroller?.querySelector<HTMLElement>('.tab.active');
+      if (!scroller || !selected || scroller.scrollWidth <= scroller.clientWidth) return;
+      const viewport = scroller.getBoundingClientRect();
+      const active = selected.getBoundingClientRect();
+      if (active.left < viewport.left || active.right > viewport.right) {
+        const centerOffset = active.left + active.width / 2 - (viewport.left + scroller.clientWidth / 2);
+        scroller.scrollLeft = Math.max(0, Math.min(
+          scroller.scrollLeft + centerOffset,
+          scroller.scrollWidth - scroller.clientWidth,
+        ));
+      }
+    };
+    revealSelectedTab();
+    window.addEventListener('resize', revealSelectedTab);
+    return () => window.removeEventListener('resize', revealSelectedTab);
+  }, [tab]);
 
   const settings = useQuery({
     queryKey: ['finance', 'settings'],
@@ -65,12 +87,14 @@ export function Finance() {
         subtitle="Plans de frais, échéanciers, encaissements partiels, reçus numérotés, caisse et mobile money."
       />
 
-      <Tabs
-        className="mb-16"
-        options={TABS.map((item) => ({ value: item.id, label: item.label }))}
-        value={tab}
-        onChange={change}
-      />
+      <div ref={tabsRef}>
+        <Tabs
+          className="mb-16 finance-tabs"
+          options={TABS.map((item) => ({ value: item.id, label: item.label }))}
+          value={tab}
+          onChange={change}
+        />
+      </div>
 
       {tab === 'apercu' && <OverviewTab stats={stats} currency={settings.data?.settings.currency ?? 'XAF'} />}
       {tab === 'frais' && <PlansTab settings={settings.data?.settings ?? null} />}

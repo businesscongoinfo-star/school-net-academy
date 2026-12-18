@@ -57,7 +57,7 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'staff', label: 'Équipe plateforme', icon: Users },
   { id: 'subscriptions', label: 'Abonnements', icon: Wallet },
   { id: 'newsletter', label: 'Newsletter', icon: Megaphone },
-  { id: 'sms', label: 'Journal SMS', icon: MessageSquare },
+  { id: 'sms', label: 'SMS & WhatsApp', icon: MessageSquare },
   { id: 'integrations', label: 'Intégrations', icon: Wifi },
   { id: 'content', label: 'Site public', icon: Globe2 },
   { id: 'payments', label: 'Paiements & pays', icon: Wallet },
@@ -154,8 +154,8 @@ const TAB_META: Record<TabId, {
     subtitle: 'Demandes des établissements : priorités, réponses et suivi des résolutions.',
   },
   sms: {
-    label: 'Journal SMS', title: 'Journal SMS', group: 'relation', icon: MessageSquare,
-    subtitle: 'Messages envoyés aux familles et aux directions, avec leur statut chez l’opérateur.',
+    label: 'SMS & WhatsApp', title: 'SMS & WhatsApp', group: 'relation', icon: MessageSquare,
+    subtitle: 'Canaux Twilio et autres passerelles, configuration globale et journal des envois.',
   },
   health: {
     label: 'Santé technique', title: 'Santé technique', group: 'systeme', icon: Activity,
@@ -481,6 +481,7 @@ export function Platform() {
           <SmsTab
             canManage={['owner', 'manager'].includes(role)}
             canRetry={['owner', 'manager', 'support'].includes(role)}
+            canToggleMessaging={role === 'owner'}
           />
         )}
         {activeTab === 'integrations' && <IntegrationsTab />}
@@ -739,7 +740,7 @@ type TenantDetailPayload = {
   };
   owner: { id: string; name: string; email: string; phone?: string | null; title?: string | null; lastLoginAt?: string | null } | null;
   users: { id: string; name: string; email: string; role: string }[];
-  counts: { students: number; classes: number; teachers: number };
+  counts: { students: number; classes: number; teachers: number; teamUsers: number };
   subscriptions: {
     id: string; reference: string; plan: string; amount: number; currency: string; method: string;
     status: string; periodStart: string; periodEnd: string; note?: string | null; createdAt: string;
@@ -771,7 +772,7 @@ function TenantDrawer({
   const [confirm, setConfirm] = useState<'suspend' | 'reset' | null>(null);
   const [manual, setManual] = useState({ plan: 'pro', months: '1', method: 'especes', amount: '', note: '' });
   const manualTermMonths = manual.plan === 'universite' ? 12 : Number(manual.months) || 1;
-  const [form, setForm] = useState({ name: '', email: '', phone: '', city: '' });
+  const [form, setForm] = useState({ name: '', email: '', phone: '', city: '', seats: '10' });
 
   const detail = useQuery({
     queryKey: ['platform', 'tenant', tenantId],
@@ -792,7 +793,11 @@ function TenantDrawer({
   const saveTenant = useMutation({
     mutationFn: (body: Record<string, unknown>) => patch(`/platform/tenants/${tenantId}`, body),
     onSuccess: (_result, body) => {
-      notify(body.status === 'suspendu' ? 'Accès coupé pour cet établissement.' : 'Établissement mis à jour.', 'success');
+      const message = body.seats !== undefined
+        ? __snaT('Limite de comptes d’équipe mise à jour.')
+        : body.status === 'suspendu' ? __snaT('Accès coupé pour cet établissement.') : __snaT('Établissement mis à jour.');
+      notify(message, 'success');
+      if (body.seats !== undefined || body.name !== undefined) setEditOpen(false);
       refresh();
     },
     onError: (err) => notify(err instanceof ApiError ? err.message : 'Modification impossible.', 'error'),
@@ -831,7 +836,13 @@ function TenantDrawer({
 
   const openEdit = () => {
     if (!tenant) return;
-    setForm({ name: tenant.name, email: tenant.email ?? '', phone: tenant.phone ?? '', city: tenant.city ?? '' });
+    setForm({
+      name: tenant.name,
+      email: tenant.email ?? '',
+      phone: tenant.phone ?? '',
+      city: tenant.city ?? '',
+      seats: String(tenant.seats ?? 10),
+    });
     setEditOpen(true);
   };
 
@@ -873,7 +884,10 @@ function TenantDrawer({
                     : (tenant.paidUntil ? `jusqu’au ${formatDate(tenant.paidUntil)}` : 'sans échéance')}
                 </strong>
               </div>
-              <div><span>Sièges</span><strong>{tenant.seats ?? '—'}</strong></div>
+              <div>
+                <span>{__snaT('Comptes d’équipe actifs')}</span>
+                <strong>{detail.data?.counts.teamUsers ?? 0} / {tenant.seats === 999 ? __snaT('illimité') : tenant.seats ?? '—'}</strong>
+              </div>
               <div><span>{__snaT("Créé le")}</span><strong>{formatDate(tenant.createdAt)}</strong></div>
             </div>
 
@@ -1097,8 +1111,8 @@ function TenantDrawer({
                   email: form.email || null,
                   phone: form.phone || null,
                   city: form.city || null,
+                  ...(role === 'owner' ? { seats: Number(form.seats) } : {}),
                 });
-                setEditOpen(false);
               }}
             >{<StaticText source={"Enregistrer"} />}</Button>
           </>
@@ -1118,6 +1132,24 @@ function TenantDrawer({
             <Field label={__snaT("Ville")} hint="Affichée dans l’annuaire public.">
               <Input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Ex. Brazzaville" data-sna-i18n-placeholder={"Ex. Brazzaville"} />
             </Field>
+            {role === 'owner' && (
+              <Field
+                label={__snaT('Comptes d’équipe autorisés')}
+                hint={<StaticText
+                  source="Actuellement {count} compte(s) actif(s). 999 = illimité; les comptes parents et élèves ne consomment pas ces sièges."
+                  values={{ count: detail.data?.counts.teamUsers ?? 0 }}
+                />}
+              >
+                <Input
+                  type="number"
+                  min={1}
+                  max={999}
+                  step={1}
+                  value={form.seats}
+                  onChange={(event) => setForm({ ...form, seats: event.target.value })}
+                />
+              </Field>
+            )}
           </div>
 
           <div className="stack gap-10" style={{ marginTop: 14 }}>
@@ -1248,7 +1280,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                 { header: 'Devise', value: (tenant: PlatformTenant) => tenant.currency },
                 { header: 'Statut', value: (tenant: PlatformTenant) => TENANT_STATUS[tenant.status]?.label ?? tenant.status },
                 { header: 'Offre', value: (tenant: PlatformTenant) => tenant.plan ?? '' },
-                { header: 'Utilisateurs', value: (tenant: PlatformTenant) => tenant.users ?? 0 },
+                { header: __snaT('Comptes d’équipe actifs'), value: (tenant: PlatformTenant) => tenant.users ?? 0 },
                 { header: 'Contact', value: (tenant: PlatformTenant) => tenant.owner?.email ?? tenant.email ?? '' },
                 { header: 'Créé le', value: (tenant: PlatformTenant) => (tenant.createdAt ? String(tenant.createdAt).slice(0, 10) : '') },
               ],
@@ -1292,7 +1324,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                   <th>{__snaT("Pays")}</th>
                   <th>{__snaT("Statut")}</th>
                   <th>{__snaT("Offre")}</th>
-                  <th>Utilisateurs</th>
+                  <th>{__snaT('Comptes d’équipe')}</th>
                   <th>{__snaT("Créé le")}</th>
                   <th className="right">{__snaT("Actions")}</th>
                 </tr>
@@ -1324,7 +1356,12 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                         )}
                       </td>
                       <td>{tenant.plan ?? '—'}</td>
-                      <td>{tenant.users ?? 0}</td>
+                      <td>
+                        <strong>{tenant.users ?? 0}</strong>
+                        <div className="tiny muted">
+                          <StaticText source="sur {limit}" values={{ limit: tenant.seats === 999 ? __snaT('illimité') : tenant.seats ?? '—' }} />
+                        </div>
+                      </td>
                       <td>{formatDate(tenant.createdAt)}</td>
                       <td>
                         <div className="row gap-6" style={{ justifyContent: 'flex-end' }}>
@@ -2317,7 +2354,11 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
 
 /* ---------------------------------- SMS ---------------------------------- */
 
-function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean }) {
+function isTwilioComplianceApprovalError(message: string | null | undefined) {
+  return /primary compliance profile.*not approved|compliance profile.*not approved|trust hub|kyc/i.test(message ?? '');
+}
+
+function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolean; canRetry: boolean; canToggleMessaging: boolean }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
@@ -2326,20 +2367,37 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
     queryKey: ['platform', 'sms'],
     queryFn: () => get<{
       items: SmsMessage[];
+      messagingEnabled: boolean;
       stats: { total: number; envoyes: number; simules: number; echecs: number };
       configured: boolean; provider: string | null; sender: string; mode: 'sandbox' | 'live' | null; hint: string | null; source: string | null;
+      accountSid?: string | null; authMode?: 'auth_token' | 'api_key' | null; apiKeySid?: string | null;
       device?: {
         provider: boolean; name: string; tokenHint: string | null; lastSeenAt: string | null;
         waiting: number; sending: number; sent: number; failed: number;
       };
     }>('/platform/sms'),
   });
+  const { data: whatsappData } = useQuery({
+    queryKey: ['platform', 'integration', 'whatsapp'],
+    queryFn: () => get<{ whatsapp: {
+      configured: boolean; from: string; useSmsCredentials: boolean; accountSid: string | null;
+      authMode: 'auth_token' | 'api_key'; apiKeySid: string; contentSid: string; hint: string | null; source: string | null;
+    } }>('/platform/integration/whatsapp'),
+    enabled: canManage,
+  });
 
   const [form, setForm] = useState({
-    provider: 'webhook', url: '', username: '', apiKey: '', sender: 'SchoolNet',
-    deviceName: 'Téléphone de l’école',
+    provider: 'webhook', url: '', username: '', apiKey: '', authMode: 'auth_token' as 'auth_token' | 'api_key',
+    apiKeySid: '', apiKeySecret: '', sender: 'SchoolNet', deviceName: 'Téléphone de l’école',
   });
+  const [whatsappForm, setWhatsappForm] = useState({
+    useSmsCredentials: true, accountSid: '', authMode: 'auth_token' as 'auth_token' | 'api_key',
+    authToken: '', apiKeySid: '', apiKeySecret: '', from: '', contentSid: '',
+  });
+  const [whatsappInitialised, setWhatsappInitialised] = useState(false);
+  const [whatsappTestTo, setWhatsappTestTo] = useState('');
   const [testTo, setTestTo] = useState('');
+  const [smsTestError, setSmsTestError] = useState<string | null>(null);
   const [initialised, setInitialised] = useState(false);
   // Jeton d'appairage du téléphone : affiché une seule fois, à recopier.
   const [deviceToken, setDeviceToken] = useState('');
@@ -2355,33 +2413,104 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
     setForm((current) => ({
       ...current,
       provider,
+      username: data.accountSid ?? current.username,
+      authMode: data.authMode ?? current.authMode,
+      apiKeySid: data.apiKeySid ?? current.apiKeySid,
       sender: data.sender || current.sender,
       url: (data as unknown as { url?: string }).url ?? '',
       deviceName: data.device?.name || current.deviceName,
     }));
     setInitialised(true);
   }
+  if (whatsappData?.whatsapp && !whatsappInitialised) {
+    const whatsapp = whatsappData.whatsapp;
+    setWhatsappForm((current) => ({
+      ...current,
+      useSmsCredentials: whatsapp.useSmsCredentials,
+      accountSid: whatsapp.accountSid ?? current.accountSid,
+      authMode: whatsapp.authMode,
+      apiKeySid: whatsapp.apiKeySid || current.apiKeySid,
+      from: whatsapp.from || current.from,
+      contentSid: whatsapp.contentSid || current.contentSid,
+    }));
+    setWhatsappInitialised(true);
+  }
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['platform'] });
+
+  const toggleMessaging = useMutation({
+    mutationFn: (enabled: boolean) => put<{ ok: boolean; enabled: boolean }>(
+      '/platform/integration/messaging-service', { enabled },
+    ),
+    onSuccess: (result) => {
+      setSmsTestError(null);
+      success(result.enabled
+        ? __snaT('SMS et WhatsApp sont réactivés pour tous les établissements.')
+        : __snaT('SMS et WhatsApp sont suspendus; aucun envoi fournisseur ne sera facturé par l’application.'),
+      );
+      invalidate();
+    },
+    onError: (error) => {
+      toastError(error instanceof ApiError ? error.message : 'Modification du service de messagerie impossible.');
+      invalidate();
+    },
+  });
 
   const save = useMutation({
     mutationFn: () => put<{ ok: boolean; deviceToken?: string }>('/platform/integration/sms', {
       provider: form.provider,
       url: form.provider === 'brevo' || form.provider === 'esmsafrica' ? null : form.url || null,
       username: form.username || null,
+      authMode: form.provider === 'twilio' ? form.authMode : undefined,
+      apiKeySid: form.provider === 'twilio' && form.authMode === 'api_key' ? form.apiKeySid || null : undefined,
+      apiKeySecret: form.provider === 'twilio' && form.authMode === 'api_key' ? form.apiKeySecret || undefined : undefined,
       apiKey: form.apiKey || undefined,
       sender: form.sender || 'SchoolNet',
       deviceName: form.deviceName || null,
     }),
     onSuccess: (result) => {
+      setSmsTestError(null);
       success(form.provider === 'device'
         ? 'Passerelle téléphone enregistrée : recopiez le jeton dans le téléphone.'
         : 'Passerelle SMS enregistrée.');
       if (result?.deviceToken) setDeviceToken(result.deviceToken);
-      setForm((current) => ({ ...current, apiKey: '' }));
+      setForm((current) => ({ ...current, apiKey: '', apiKeySecret: '' }));
       invalidate();
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
+  });
+
+  const saveWhatsapp = useMutation({
+    mutationFn: () => put<{ ok: boolean; whatsapp: NonNullable<typeof whatsappData>['whatsapp'] }>('/platform/integration/whatsapp', {
+      useSmsCredentials: whatsappForm.useSmsCredentials,
+      accountSid: whatsappForm.useSmsCredentials ? undefined : whatsappForm.accountSid || null,
+      authMode: whatsappForm.authMode,
+      authToken: !whatsappForm.useSmsCredentials && whatsappForm.authMode === 'auth_token' ? whatsappForm.authToken || undefined : undefined,
+      apiKeySid: !whatsappForm.useSmsCredentials && whatsappForm.authMode === 'api_key' ? whatsappForm.apiKeySid || null : undefined,
+      apiKeySecret: !whatsappForm.useSmsCredentials && whatsappForm.authMode === 'api_key' ? whatsappForm.apiKeySecret || undefined : undefined,
+      from: whatsappForm.from || null,
+      contentSid: whatsappForm.contentSid || null,
+    }),
+    onSuccess: (result) => {
+      success('Configuration WhatsApp enregistrée.');
+      setWhatsappForm((current) => ({ ...current, authToken: '', apiKeySecret: '' }));
+      queryClient.setQueryData(['platform', 'integration', 'whatsapp'], result);
+      invalidate();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement WhatsApp impossible.'),
+  });
+
+  const testWhatsapp = useMutation({
+    mutationFn: () => post<{
+      ok: boolean; status: string; latencyMs: number; simulated?: boolean; error?: string | null;
+    }>('/platform/integration/whatsapp/test', { to: whatsappTestTo }),
+    onSuccess: (result) => {
+      if (result.simulated) success('Test simulé : aucun message WhatsApp réel n’a été envoyé.');
+      else if (result.ok) success(`Message de test accepté par Twilio (${result.latencyMs} ms).`);
+      else toastError(result.error ?? 'Envoi WhatsApp impossible.');
+      invalidate();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test WhatsApp impossible.'),
   });
 
   const test = useMutation({
@@ -2389,14 +2518,28 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
       ok: boolean; status: string; latencyMs: number; queued?: boolean; simulated?: boolean;
       message?: string; error?: string | null;
     }>('/platform/integration/sms/test', { to: testTo }),
+    onMutate: () => setSmsTestError(null),
     onSuccess: (result) => {
       if (result.simulated) success(result.message ?? 'SMS simulé : aucun SMS réel envoyé.');
       else if (result.queued) success(result.message ?? 'SMS en file : il part au prochain passage du téléphone.');
       else if (result.ok) success(`SMS de test remis à la passerelle (${result.latencyMs} ms).`);
-      else toastError(result.error ?? "Envoi impossible : vérifiez la passerelle.");
+      else {
+        const message = result.error ?? "Envoi impossible : vérifiez la passerelle.";
+        setSmsTestError(message);
+        toastError(form.provider === 'twilio' && isTwilioComplianceApprovalError(message)
+          ? __snaT('Twilio bloque l’envoi : le profil de conformité principal doit être approuvé dans Trust Hub.')
+          : message);
+      }
       invalidate();
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test impossible.'),
+    onError: (err) => {
+      const message = err instanceof ApiError ? err.message : 'Test impossible.';
+      setSmsTestError(message);
+      toastError(form.provider === 'twilio' && isTwilioComplianceApprovalError(message)
+        ? __snaT('Twilio bloque l’envoi : le profil de conformité principal doit être approuvé dans Trust Hub.')
+        : message);
+      invalidate();
+    },
   });
 
   const verifyEsms = useMutation({
@@ -2432,8 +2575,8 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
   const retryOne = useMutation({
     mutationFn: (id: string) => post<{ ok: boolean; status: string }>(`/platform/sms/${id}/retry`, {}),
     onSuccess: (result) => {
-      if (result.status === 'simule') success('Simulation relancée : aucun SMS réel n’a été envoyé.');
-      else if (result.ok) success('SMS renvoyé à la passerelle.');
+      if (result.status === 'simule') success('Simulation relancée : aucun message réel n’a été envoyé.');
+      else if (result.ok) success('Message renvoyé à la passerelle.');
       else toastError('Nouvel échec : la passerelle n’a pas accepté le message.');
       invalidate();
     },
@@ -2444,7 +2587,7 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
     mutationFn: () => post<{ tentatives: number; envoye: number; echec: number; simule: number }>('/platform/sms/retry-failed', {}),
     onSuccess: (result) => {
       if (!result.tentatives) success('Aucun SMS en échec à relancer.');
-      else success(`${result.envoye} SMS renvoyé(s) · ${result.echec} échec(s) · ${result.simule} simulé(s).`);
+      else success(`${result.envoye} message(s) renvoyé(s) · ${result.echec} échec(s) · ${result.simule} simulé(s).`);
       invalidate();
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Relance impossible.'),
@@ -2452,29 +2595,68 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
 
   const items = data?.items ?? [];
   const failures = items.filter((message) => message.status === 'echec');
+  const messagingEnabled = data?.messagingEnabled !== false;
   const esmsSandbox = data?.provider === 'esmsafrica' && data.mode === 'sandbox';
 
   return (
     <div className="stack gap-16">
+      <Card>
+        <div className="card-head">
+          <div>
+            <h3>{__snaT('Contrôle global SMS & WhatsApp')}</h3>
+            <p className="card-sub">{__snaT('Interrupteur réservé au super-administrateur; les e-mails ne sont pas concernés.')}</p>
+          </div>
+          <Badge tone={!data ? 'neutral' : messagingEnabled ? 'success' : 'warning'} dot>
+            {!data ? __snaT('Chargement') : messagingEnabled ? __snaT('Service actif') : __snaT('Suspendu globalement')}
+          </Badge>
+        </div>
+        <div className="card-body row gap-12 wrap" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
+          <p className="small muted grow" style={{ minWidth: 260, maxWidth: 760 }}>
+            {messagingEnabled
+              ? __snaT('Actifs : les SMS et WhatsApp peuvent être transmis aux fournisseurs et entraîner des frais. Désactivez pour bloquer tous les nouveaux envois.')
+              : __snaT('En pause : aucun nouvel SMS ou message WhatsApp ne partira vers un fournisseur. Les messages générés pendant l’arrêt ne seront pas envoyés après réactivation; configurations et préférences sont conservées.')}
+          </p>
+          {canToggleMessaging && (
+            <Button
+              variant={messagingEnabled ? 'soft-danger' : 'primary'}
+              icon={Power}
+              loading={toggleMessaging.isPending}
+              disabled={!data}
+              onClick={() => {
+                const nextEnabled = !messagingEnabled;
+                if (!nextEnabled && !window.confirm(__snaT('Désactiver SMS et WhatsApp pour tous les établissements ? Les messages déjà acceptés par le fournisseur ne peuvent pas être annulés.'))) return;
+                toggleMessaging.mutate(nextEnabled);
+              }}
+            >
+              {messagingEnabled ? __snaT('Désactiver SMS & WhatsApp') : __snaT('Réactiver SMS & WhatsApp')}
+            </Button>
+          )}
+        </div>
+      </Card>
+
       <div className="grid grid-4">
-        <StatCard label="SMS journalisés" value={formatNumber(data?.stats.total ?? 0)} icon={MessageSquare} />
-        <StatCard label="Envoyés (opérateur)" value={formatNumber(data?.stats.envoyes ?? 0)} icon={Send} tone="primary" />
+        <StatCard label="Messages journalisés" value={formatNumber(data?.stats.total ?? 0)} icon={MessageSquare} />
+        <StatCard label="Acceptés par l’opérateur" value={formatNumber(data?.stats.envoyes ?? 0)} icon={Send} tone="primary" />
         <StatCard label="Simulés" value={formatNumber(data?.stats.simules ?? 0)} icon={Headphones} foot="Aucune passerelle" />
         <StatCard label="Échecs" value={formatNumber(data?.stats.echecs ?? 0)} icon={AlertTriangle} tone={data?.stats.echecs ? 'danger' : undefined} />
       </div>
 
-      <div className={`callout ${esmsSandbox ? 'info' : data?.configured ? '' : 'warning'}`}>
+      <div className={`callout ${!messagingEnabled ? 'warning' : esmsSandbox ? 'info' : data?.configured ? '' : 'warning'}`}>
         <MessageSquare size={16} />
         <div className="grow">
-          <strong>{data?.configured
-            ? esmsSandbox ? 'eSMS Africa connecté — sandbox sans livraison' : `Passerelle SMS connectée — ${data.provider}`
-            : 'Mode simulation'}</strong>
+          <strong>{!messagingEnabled
+            ? __snaT('SMS et WhatsApp suspendus globalement')
+            : data?.configured
+              ? esmsSandbox ? 'eSMS Africa configuré — sandbox sans livraison' : `Passerelle SMS configurée — ${data.provider}`
+              : 'Mode simulation'}</strong>
           <p className="small">
-            {data?.configured
-              ? esmsSandbox
-                ? `La clé eSMS de test simule les messages : aucun SMS réel n’est livré. Expéditeur configuré « ${data.sender} ».`
-                : `Les alertes parents partent réellement par SMS (expéditeur « ${data.sender} »). Clé ${data.hint ?? '—'}.`
-              : "Sans passerelle, chaque SMS est journalisé ici sans être envoyé. Renseignez un fournisseur ci-dessous pour activer les envois réels."}
+            {!messagingEnabled
+              ? __snaT('Aucun nouvel SMS ou message WhatsApp ne sera transmis. La configuration et les préférences sont conservées.')
+              : data?.configured
+                ? esmsSandbox
+                  ? `La clé eSMS de test simule les messages : aucun SMS réel n’est livré. Expéditeur configuré « ${data.sender} ».`
+                  : `Les SMS sont transmis au fournisseur configuré (expéditeur « ${data.sender} »); leur livraison dépend de son statut. Secret ${data.hint ?? '—'}.`
+                : "Sans passerelle, chaque SMS est journalisé ici sans être envoyé. Renseignez un fournisseur ci-dessous pour activer les envois réels."}
           </p>
         </div>
         {canRetry && failures.length > 0 && (
@@ -2483,6 +2665,7 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
             variant="secondary"
             icon={RefreshCw}
             loading={retryAll.isPending}
+            disabled={!messagingEnabled}
             onClick={() => retryAll.mutate()}
           >
             Relancer les échecs
@@ -2494,8 +2677,8 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
         <Card>
           <div className="card-head">
             <h3>Passerelle SMS</h3>
-            <Badge tone={esmsSandbox ? 'info' : data?.configured ? 'success' : 'warning'} dot>
-              {esmsSandbox ? 'Sandbox' : data?.configured ? 'Connectée' : 'Non configurée'}
+            <Badge tone={!messagingEnabled ? 'warning' : esmsSandbox ? 'info' : data?.configured ? 'success' : 'warning'} dot>
+              {!messagingEnabled ? __snaT('Arrêt global') : esmsSandbox ? 'Sandbox' : data?.configured ? 'Configurée' : 'Non configurée'}
             </Badge>
           </div>
           <div className="card-body stack gap-14">
@@ -2506,6 +2689,9 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
                     ...current,
                     provider: event.target.value,
                     apiKey: '',
+                    apiKeySid: '',
+                    apiKeySecret: '',
+                    authMode: 'auth_token',
                     username: '',
                     url: '',
                   }));
@@ -2519,8 +2705,18 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
                   <option value="africastalking">Africa's Talking</option>
                 </Select>
               </Field>
-              <Field label="Expéditeur affiché" hint="11 caractères alphanumériques au maximum.">
-                <Input value={form.sender} maxLength={11} onChange={(event) => setForm({ ...form, sender: event.target.value })} />
+              <Field
+                label={form.provider === 'twilio' ? 'Expéditeur Twilio (SMS)' : 'Expéditeur affiché'}
+                hint={form.provider === 'twilio'
+                  ? 'Numéro Twilio au format international (+E.164) ou identifiant alphanumérique approuvé (11 caractères max).'
+                  : '11 caractères alphanumériques au maximum.'}
+              >
+                <Input
+                  value={form.sender}
+                  maxLength={form.provider === 'twilio' ? 30 : 11}
+                  placeholder={form.provider === 'twilio' ? '+242… ou SchoolNet' : 'SchoolNet'}
+                  onChange={(event) => setForm({ ...form, sender: event.target.value })}
+                />
               </Field>
               {form.provider !== 'brevo' && form.provider !== 'esmsafrica' && <Field
                 label={form.provider === 'webhook' ? 'URL de la passerelle' : 'URL (facultatif)'}
@@ -2537,11 +2733,13 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
                   : form.provider === 'esmsafrica' ? 'Clé API eSMS Africa'
                     : form.provider === 'webhook' ? 'Clé API'
                       : form.provider === 'twilio' ? 'Account SID' : 'Nom d’utilisateur'}
-                hint={data?.provider === form.provider && data?.hint
-                  ? `Clé enregistrée : ${data.hint}`
-                  : form.provider === 'esmsafrica'
-                    ? 'Collez une clé esms_test_ (sandbox) ou esms_live_ (production). Elle reste côté serveur.'
-                    : 'La clé est conservée côté serveur et jamais réaffichée.'}
+                  hint={form.provider === 'twilio'
+                    ? 'Account SID Twilio (identifiant de compte, commence par AC).'
+                    : data?.provider === form.provider && data?.hint
+                      ? `Clé enregistrée : ${data.hint}`
+                      : form.provider === 'esmsafrica'
+                        ? 'Collez une clé esms_test_ (sandbox) ou esms_live_ (production). Elle reste côté serveur.'
+                        : 'La clé est conservée côté serveur et jamais réaffichée.'}
               >
                 <Input
                   value={form.provider === 'webhook' || form.provider === 'brevo' || form.provider === 'esmsafrica' ? form.apiKey : form.username}
@@ -2554,15 +2752,36 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
                   )}
                 />
               </Field>
-              {(form.provider === 'twilio' || form.provider === 'africastalking') && (
-                <Field label={form.provider === 'twilio' ? 'Auth Token' : 'Clé API'}>
+              {form.provider === 'twilio' && (
+                <Field label="Authentification Twilio">
+                  <Select value={form.authMode} onChange={(event) => setForm({ ...form, authMode: event.target.value as 'auth_token' | 'api_key' })}>
+                    <option value="auth_token">Account SID + Auth Token</option>
+                    <option value="api_key">Account SID + API Key SID + Secret</option>
+                  </Select>
+                </Field>
+              )}
+              {(form.provider === 'twilio' && form.authMode === 'auth_token' || form.provider === 'africastalking') && (
+                <Field
+                  label={form.provider === 'twilio' ? 'Auth Token Twilio' : 'Clé API'}
+                  hint={form.provider === 'twilio' && data?.provider === 'twilio' && data.hint ? `Secret enregistré : ${data.hint}` : 'Secret conservé côté serveur et jamais réaffiché.'}
+                >
                   <Input
                     value={form.apiKey}
                     type="password"
-                    placeholder="••••"
+                    placeholder={data?.provider === 'twilio' && data.hint ? data.hint : '••••'}
                     onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
                   />
                 </Field>
+              )}
+              {form.provider === 'twilio' && form.authMode === 'api_key' && (
+                <>
+                  <Field label="API Key SID" hint="Identifiant de clé Twilio (commence par SK).">
+                    <Input value={form.apiKeySid} onChange={(event) => setForm({ ...form, apiKeySid: event.target.value })} />
+                  </Field>
+                  <Field label="API Key Secret" hint={data?.provider === 'twilio' && data.hint ? `Secret enregistré : ${data.hint}` : 'Créé une seule fois dans Twilio; copiez-le ici. Il ne sera jamais réaffiché.'}>
+                    <Input value={form.apiKeySecret} type="password" placeholder={data?.provider === 'twilio' && data.hint ? data.hint : '••••'} onChange={(event) => setForm({ ...form, apiKeySecret: event.target.value })} />
+                  </Field>
+                </>
               )}
             </div>
             {form.provider === 'device' ? (
@@ -2727,10 +2946,117 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
                 variant="secondary"
                 icon={Send}
                 loading={test.isPending}
-                disabled={!testTo.trim()}
+                disabled={!testTo.trim() || !messagingEnabled}
                 onClick={() => test.mutate()}
               >
-                {esmsSandbox ? 'Simuler un envoi eSMS' : data?.configured ? 'Envoyer un vrai SMS de contrôle' : 'Envoyer un SMS de test'}
+                {!messagingEnabled ? __snaT('Service en pause') : esmsSandbox ? 'Simuler un envoi eSMS' : data?.configured ? 'Envoyer un vrai SMS de contrôle' : 'Envoyer un SMS de test'}
+              </Button>
+            </div>
+            {form.provider === 'twilio' && isTwilioComplianceApprovalError(smsTestError) && (
+              <div className="callout warning" role="alert">
+                <AlertTriangle size={17} />
+                <div className="grow small">
+                  <strong>{__snaT('Profil de conformité Twilio à approuver')}</strong>
+                  <p>{__snaT('Twilio bloque l’envoi tant que le profil de conformité principal du compte n’est pas approuvé. Cette restriction vient de Twilio et ne peut pas être levée depuis School Net Academy.')}</p>
+                  <p>{__snaT('Dans Twilio Console, ouvrez Trust Hub → Customer Profiles, complétez le profil principal (KYC) et soumettez-le pour examen. Attendez le statut « Approved », puis relancez le test.')}</p>
+                  <p className="row gap-8 wrap">
+                    <a href="https://1console.twilio.com/" target="_blank" rel="noopener noreferrer">
+                      {__snaT('Ouvrir Twilio Console')} <ExternalLink size={13} />
+                    </a>
+                    <span>{__snaT('La configuration enregistrée est conservée; le SID et le jeton n’ont pas besoin d’être remplacés pour cette erreur.')}</span>
+                  </p>
+                  <details style={{ marginTop: 8 }}>
+                    <summary>{__snaT('Détail retourné par Twilio')}</summary>
+                    <p>{smsTestError}</p>
+                  </details>
+                </div>
+              </div>
+            )}
+          </div>
+        </Card>
+      )}
+
+      {canManage && (
+        <Card>
+          <div className="card-head">
+            <h3>WhatsApp via Twilio</h3>
+            <Badge tone={!messagingEnabled ? 'warning' : whatsappData?.whatsapp.configured ? 'success' : 'warning'} dot>
+              {!messagingEnabled ? __snaT('Arrêt global') : whatsappData?.whatsapp.configured ? 'Configuré' : 'À configurer'}
+            </Badge>
+          </div>
+          <div className="card-body stack gap-14">
+            <div className="callout info">
+              <Info size={16} />
+              <div className="grow small">
+                <strong>Configuration globale pour les établissements</strong>
+                <p>Le numéro expéditeur doit être activé pour WhatsApp dans Twilio. Les destinataires doivent avoir donné leur accord; hors de la fenêtre de conversation WhatsApp, Twilio exige un modèle approuvé. Le test ci-dessous peut envoyer un vrai message et entraîner des frais.</p>
+              </div>
+            </div>
+            <div className="grid grid-2">
+              <Field label="Identifiants Twilio">
+                <Select value={whatsappForm.useSmsCredentials ? 'sms' : 'separate'} onChange={(event) => setWhatsappForm({ ...whatsappForm, useSmsCredentials: event.target.value === 'sms' })}>
+                  <option value="sms" disabled={data?.provider !== 'twilio'}>Réutiliser le compte Twilio de la passerelle SMS</option>
+                  <option value="separate">Saisir des identifiants WhatsApp séparés</option>
+                </Select>
+              </Field>
+              <Field label="Numéro WhatsApp expéditeur" hint="Format international, par exemple +242061234567; sera transmis à Twilio comme whatsapp:+242…">
+                <Input value={whatsappForm.from.replace(/^whatsapp:/i, '')} placeholder="+242…" onChange={(event) => setWhatsappForm({ ...whatsappForm, from: event.target.value })} />
+              </Field>
+              <Field label="Content SID (facultatif)" hint="Pour les notifications hors fenêtre de conversation, indiquez un modèle approuvé HX… contenant la variable {{1}}; le texte de SchoolNet sera transmis en valeur.">
+                <Input value={whatsappForm.contentSid} placeholder="HX…" onChange={(event) => setWhatsappForm({ ...whatsappForm, contentSid: event.target.value })} />
+              </Field>
+              {whatsappForm.useSmsCredentials ? (
+                <div className="callout info small" style={{ gridColumn: '1 / -1' }}>
+                  {data?.provider === 'twilio'
+                    ? <>Identifiants partagés avec la passerelle SMS · Account SID : <strong>{data.accountSid || 'à renseigner'}</strong> · Authentification : {data.authMode === 'api_key' ? 'API Key' : 'Auth Token'}.</>
+                    : 'Choisissez Twilio comme fournisseur SMS et enregistrez ses identifiants, ou utilisez des identifiants WhatsApp séparés.'}
+                </div>
+              ) : (
+                <>
+                  <Field label="Account SID" hint="Identifiant de compte Twilio, commence par AC.">
+                    <Input value={whatsappForm.accountSid} onChange={(event) => setWhatsappForm({ ...whatsappForm, accountSid: event.target.value })} />
+                  </Field>
+                  <Field label="Méthode d’authentification">
+                    <Select value={whatsappForm.authMode} onChange={(event) => setWhatsappForm({ ...whatsappForm, authMode: event.target.value as 'auth_token' | 'api_key' })}>
+                      <option value="auth_token">Auth Token du compte</option>
+                      <option value="api_key">API Key SID + Secret</option>
+                    </Select>
+                  </Field>
+                  {whatsappForm.authMode === 'auth_token' ? (
+                    <Field label="Auth Token" hint={whatsappData?.whatsapp.hint ? `Secret enregistré : ${whatsappData.whatsapp.hint}` : 'Conservé côté serveur et jamais réaffiché.'}>
+                      <Input type="password" value={whatsappForm.authToken} placeholder={whatsappData?.whatsapp.hint || '••••'} onChange={(event) => setWhatsappForm({ ...whatsappForm, authToken: event.target.value })} />
+                    </Field>
+                  ) : (
+                    <>
+                      <Field label="API Key SID" hint="Identifiant de clé Twilio, commence par SK.">
+                        <Input value={whatsappForm.apiKeySid} onChange={(event) => setWhatsappForm({ ...whatsappForm, apiKeySid: event.target.value })} />
+                      </Field>
+                      <Field label="API Key Secret" hint={whatsappData?.whatsapp.hint ? `Secret enregistré : ${whatsappData.whatsapp.hint}` : 'Créé une seule fois dans Twilio; gardé côté serveur.'}>
+                        <Input type="password" value={whatsappForm.apiKeySecret} placeholder={whatsappData?.whatsapp.hint || '••••'} onChange={(event) => setWhatsappForm({ ...whatsappForm, apiKeySecret: event.target.value })} />
+                      </Field>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+            <div className="row gap-8 wrap">
+              <Button variant="primary" icon={Save} loading={saveWhatsapp.isPending} onClick={() => saveWhatsapp.mutate()}>
+                Enregistrer WhatsApp
+              </Button>
+              <Input
+                placeholder="Numéro destinataire (+242…)"
+                value={whatsappTestTo}
+                onChange={(event) => setWhatsappTestTo(event.target.value)}
+                style={{ maxWidth: 240 }}
+              />
+              <Button
+                variant="secondary"
+                icon={Send}
+                loading={testWhatsapp.isPending}
+                disabled={!messagingEnabled || !whatsappTestTo.trim() || !whatsappData?.whatsapp.configured}
+                onClick={() => testWhatsapp.mutate()}
+              >
+                {!messagingEnabled ? __snaT('Service en pause') : 'Envoyer un test WhatsApp (réel)'}
               </Button>
             </div>
           </div>
@@ -2745,7 +3071,7 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
         {isLoading ? (
           <div className="card-body"><TableSkeleton rows={5} cols={5} /></div>
         ) : !items.length ? (
-          <div className="card-body"><EmptyState title="Aucun SMS" description="Les alertes envoyées aux parents apparaîtront ici." icon={MessageSquare} /></div>
+          <div className="card-body"><EmptyState title="Aucun message" description="Les SMS et WhatsApp envoyés aux familles apparaîtront ici." icon={MessageSquare} /></div>
         ) : (
           <div className="table-wrap">
             <table className="table">
@@ -2755,24 +3081,30 @@ function SmsTab({ canManage, canRetry }: { canManage: boolean; canRetry: boolean
               <tbody>
                 {items.map((message) => (
                   <tr key={message.id}>
-                    <td className="strong nowrap">{message.to}</td>
+                    <td className="strong nowrap">
+                      {message.to}
+                      {message.provider === 'twilio-whatsapp' && <Badge tone="success">WhatsApp</Badge>}
+                    </td>
                     <td className="small">{message.body}</td>
                     <td>
-                      <Badge tone={message.status === 'envoye' ? 'success' : message.status === 'echec' ? 'danger' : message.status === 'en_attente' || message.status === 'envoi' ? 'info' : 'neutral'}>
-                        {{ envoye: 'Envoyé', simule: 'Simulé', echec: 'Échec', en_attente: 'En file', envoi: 'En cours' }[message.status] ?? message.status}
+                      <Badge tone={message.status === 'envoye' ? 'success' : message.status === 'echec' ? 'danger' : message.status === 'bloque_abonnement' ? 'warning' : message.status === 'en_attente' || message.status === 'envoi' ? 'info' : 'neutral'}>
+                        {message.status === 'bloque_abonnement'
+                          ? __snaT('Bloqué · abonnement requis')
+                          : ({ envoye: 'Envoyé', simule: 'Simulé', echec: 'Échec', en_attente: 'En file', envoi: 'En cours' }[message.status] ?? message.status)}
                       </Badge>
-                      {message.status === 'echec' && message.error && (
+                      {message.error && message.status !== 'envoye' && (
                         <div className="tiny muted" style={{ maxWidth: 220 }}>{message.error}</div>
                       )}
                     </td>
                     <td className="small nowrap">{formatDateTime(message.createdAt)}</td>
                     <td className="right">
-                      {message.status !== 'envoye' && canRetry && (
+                      {message.status !== 'envoye' && message.status !== 'bloque_abonnement' && canRetry && (
                         <Button
                           size="sm"
                           variant="ghost"
                           icon={RefreshCw}
                           loading={retryOne.isPending && retryOne.variables === message.id}
+                          disabled={!messagingEnabled}
                           onClick={() => retryOne.mutate(message.id)}
                         >{<StaticText source={"Relancer"} />}</Button>
                       )}
