@@ -59,6 +59,7 @@ function schoolName(schoolId) {
 /** E-mail unitaire au gabarit de la plateforme. */
 export async function emailTo({
   to, name = '', title, body = '', ctaPath = null, ctaLabel = 'Ouvrir mon espace',
+  secondaryCtaPath = null, secondaryCtaLabel = 'Voir le justificatif',
   footnote = null, kind = 'transactionnel', blocks = [], sensitive = false,
 }) {
   if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(to))) return null;
@@ -77,6 +78,7 @@ export async function emailTo({
       intro: name ? `Bonjour ${firstNameOf(name)},` : '',
       blocks: content,
       cta: ctaPath ? { label: ctaLabel, url: appLink(ctaPath) } : null,
+      secondaryCta: secondaryCtaPath ? { label: secondaryCtaLabel, url: appLink(secondaryCtaPath) } : null,
       footnote: footnote ?? 'Message automatique de School Net Academy.',
     }),
   }).catch(() => null);

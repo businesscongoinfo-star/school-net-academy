@@ -5059,3 +5059,106 @@ kbd {
   .resource-purchase-row > .row > * { flex: 1 1 auto; }
   .resource-level-row { align-items: flex-start; }
 }
+
+/* Justificatifs de paiement — Code 128 imprimable et QR de vérification */
+.family-receipts { margin-top: 24px; padding-top: 22px; border-top: 1px solid var(--line); }
+.family-receipt-list { display: grid; gap: 10px; }
+.family-receipt-entry, .resource-purchase-entry {
+  min-width: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface, #fff); overflow: hidden;
+}
+.family-receipt-summary {
+  display: grid; grid-template-columns: 36px minmax(0, 1fr) auto auto; align-items: center;
+  gap: 11px; padding: 12px;
+}
+.family-receipt-summary-main { display: grid; min-width: 0; gap: 4px; }
+.family-receipt-summary-main strong { color: var(--ink-800); font-size: 12px; overflow-wrap: anywhere; }
+.family-receipt-summary-main span { color: var(--ink-400); font-size: 10.5px; }
+.resource-purchase-entry { padding: 0 14px 12px; }
+.resource-purchase-entry .resource-purchase-row { padding-bottom: 0; border-top: 0; }
+
+.receipt-document {
+  width: 100%; margin-top: 12px; border: 1px solid #d8e4de; border-radius: 16px;
+  overflow: hidden; background: #fff; color: #243a33; box-shadow: 0 12px 30px -22px rgba(17, 61, 52, .32);
+}
+.receipt-document-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 17px 20px; background: #123a32; color: #fff;
+}
+.receipt-document-school { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.receipt-document-school > span:last-child { display: grid; gap: 4px; min-width: 0; }
+.receipt-document-school strong { font-family: var(--font-display); font-size: 15px; line-height: 1.2; overflow-wrap: anywhere; }
+.receipt-document-school small { color: #c5e2d7; font-size: 9px; font-weight: 750; letter-spacing: .14em; }
+.receipt-icon { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border: 1px solid rgba(255,255,255,.24); border-radius: 11px; background: rgba(255,255,255,.12); color: #fff; }
+.receipt-paid-status { display: inline-flex; align-items: center; gap: 7px; flex: none; padding: 7px 10px; border-radius: 999px; background: rgba(141, 229, 181, .13); color: #b9f2d0; font-size: 10px; font-weight: 700; }
+.receipt-paid-status > span { width: 7px; height: 7px; border-radius: 50%; background: #70dfa2; box-shadow: 0 0 0 3px rgba(112,223,162,.14); }
+.receipt-paid-status.is-refunded { background: rgba(255, 194, 128, .14); color: #ffe0b7; }
+.receipt-paid-status.is-refunded > span { background: #ffbe66; box-shadow: 0 0 0 3px rgba(255,190,102,.14); }
+.receipt-document-main { display: grid; gap: 17px; padding: 20px; }
+.receipt-document-summary { display: grid; gap: 3px; padding-bottom: 13px; border-bottom: 1px dashed #dbe5df; }
+.receipt-document-summary > span { color: #688076; font-size: 9px; font-weight: 750; letter-spacing: .13em; text-transform: uppercase; }
+.receipt-document-summary > strong { color: #123a32; font-family: var(--font-display); font-size: 20px; letter-spacing: .01em; overflow-wrap: anywhere; }
+.receipt-document-summary > small { color: #71827b; font-size: 10px; }
+.receipt-document-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 16px; }
+.receipt-document-grid > div { display: grid; gap: 4px; min-width: 0; }
+.receipt-document-grid span, .receipt-document-amounts span { color: #73857c; font-size: 9px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
+.receipt-document-grid strong { color: #253c34; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.receipt-document-amounts { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid #e3ece6; border-radius: 12px; background: #f7faf8; }
+.receipt-document-amounts > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.receipt-document-amounts strong { color: #354c42; font-size: 11px; font-variant-numeric: tabular-nums; }
+.receipt-document-amounts .receipt-total { padding-top: 9px; border-top: 1px solid #dce7e0; }
+.receipt-document-amounts .receipt-total span { color: #123a32; font-weight: 800; }
+.receipt-document-amounts .receipt-total strong { color: #123a32; font-family: var(--font-display); font-size: 16px; }
+.receipt-barcode-block { display: grid; gap: 7px; justify-items: center; padding: 11px 12px 5px; border: 1px dashed #d8e4de; border-radius: 11px; background: #fff; text-align: center; }
+.receipt-barcode-block > div { display: grid; gap: 3px; }
+.receipt-barcode-block > div strong { color: #365b4d; font-size: 10px; }
+.receipt-barcode-block > div small { color: #819088; font-size: 9px; }
+.receipt-linear-barcode { display: block; width: min(100%, 440px); max-height: 84px; height: auto; }
+.receipt-document-error { color: #a83228; font-size: 10px; }
+.receipt-verification { display: grid; grid-template-columns: 86px minmax(0, 1fr) 42px; align-items: center; gap: 12px; padding: 13px; border-radius: 12px; background: #edf6f1; }
+.receipt-qr { display: grid; place-items: center; width: 80px; height: 80px; padding: 5px; border: 1px solid #dceae1; border-radius: 9px; background: #fff; }
+.receipt-qr svg { display: block; width: 100%; height: auto; }
+.receipt-verification > div:nth-child(2) { display: grid; gap: 5px; }
+.receipt-verification > div:nth-child(2) strong { color: #123a32; font-size: 11px; }
+.receipt-verification p { margin: 0; color: #5f746b; font-size: 9.5px; line-height: 1.5; }
+.receipt-verification a { color: #146e56; font-size: 9.5px; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.receipt-check-seal { display: grid; place-content: center; width: 40px; height: 40px; border: 1.5px solid #7da994; border-radius: 50%; color: #347054; font-family: var(--font-display); font-size: 9px; font-weight: 800; line-height: 1.15; text-align: center; transform: rotate(-9deg); }
+.receipt-document-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; border-top: 1px solid #e7eee9; }
+.receipt-document-foot > span { color: #75857d; font-size: 9px; line-height: 1.45; }
+.receipt-document-foot > div { display: flex; justify-content: flex-end; }
+.receipt-document-foot .btn { white-space: normal; }
+.receipt-verify-heading { display: flex; align-items: center; gap: 12px; }
+.receipt-verify-heading .receipt-icon { background: #e8f5ed; border-color: #d1e9da; color: #276848; }
+.receipt-verify-heading h1 { margin: 0 0 4px; color: #123a32; font-family: var(--font-display); font-size: 19px; overflow-wrap: anywhere; }
+.receipt-verify-heading p { margin: 0; color: #687b72; font-size: 12px; }
+.receipt-verify-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.receipt-verify-grid dd { overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .family-receipt-summary { grid-template-columns: 32px minmax(0, 1fr); }
+  .family-receipt-summary > .badge, .family-receipt-summary > .btn { grid-column: 2; justify-self: start; }
+  .receipt-document-head { align-items: flex-start; flex-direction: column; padding: 14px; }
+  .receipt-document-main { padding: 14px; gap: 13px; }
+  .receipt-document-grid { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .receipt-document-foot { align-items: flex-start; flex-direction: column; padding: 12px 14px; }
+  .receipt-document-foot > div, .receipt-document-foot .btn { width: 100%; }
+  .receipt-verification { grid-template-columns: 70px minmax(0, 1fr); padding: 10px; }
+  .receipt-qr { width: 66px; height: 66px; }
+  .receipt-check-seal { display: none; }
+}
+
+@media print {
+  @page { size: A4; margin: 12mm; }
+  body * { visibility: hidden !important; }
+  .receipt-document, .receipt-document * { visibility: visible !important; }
+  .receipt-document {
+    position: absolute !important; inset: 0 auto auto 0 !important; width: 100% !important;
+    margin: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important;
+    overflow: visible !important; background: #fff !important; color: #243a33 !important;
+    print-color-adjust: exact; -webkit-print-color-adjust: exact;
+  }
+  .receipt-document-foot { display: none !important; }
+  .receipt-document-main { padding: 7mm !important; gap: 5mm !important; }
+  .receipt-document-head { padding: 6mm 7mm !important; }
+  .receipt-barcode-block { break-inside: avoid; }
+  .receipt-verification { break-inside: avoid; }
+}

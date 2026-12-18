@@ -138,12 +138,18 @@ router.post('/', asyncHandler(async (req, res) => {
   });
   // Les parents sont avertis du paiement (notification + SMS).
   if (isPaid) {
+    const receiptNumber = created.receipt_number ?? created.reference;
+    const formattedAmount = `${new Intl.NumberFormat('fr-FR').format(created.amount)} ${created.currency || 'FCFA'}`;
     notifyGuardian(data.studentId, {
       kind: 'paiement',
-      title: `Paiement reçu : ${new Intl.NumberFormat('fr-FR').format(data.amount)} FCFA`,
-      body: `${data.type} — ${data.method}. Reçu ${created.receipt_number ?? created.reference}.`,
-      sms: `School Net Academy : paiement de ${data.amount} FCFA recu (${data.type}). Recu ${created.receipt_number ?? created.reference}. Merci !`,
-      link: '/app/paiements',
+      title: `Paiement reçu : ${formattedAmount}`,
+      body: `${data.type} — ${data.method}. Reçu ${receiptNumber}.`,
+      sms: `School Net Academy : paiement de ${formattedAmount} reçu (${data.type}). Reçu ${receiptNumber}. Merci !`,
+      link: `/app/paiements?recu=${encodeURIComponent(receiptNumber)}`,
+      receipt: {
+        number: receiptNumber, amount: formattedAmount, total: formattedAmount,
+        method: data.method, paidAt: created.paid_at,
+      },
     }).catch(() => undefined);
   }
   res.status(201).json({ payment: created });
@@ -295,12 +301,18 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     return payment;
   });
   if (!wasPaid && updated.status === 'paye') {
+    const receiptNumber = updated.receipt_number ?? updated.reference;
+    const formattedAmount = `${new Intl.NumberFormat('fr-FR').format(updated.amount)} ${updated.currency || 'FCFA'}`;
     notifyGuardian(updated.student_id, {
       kind: 'paiement',
-      title: `Paiement reçu : ${new Intl.NumberFormat('fr-FR').format(updated.amount)} FCFA`,
-      body: `${updated.type} — ${updated.method}. Reçu ${updated.receipt_number ?? updated.reference}.`,
-      sms: `School Net Academy : paiement de ${updated.amount} FCFA recu (${updated.type}). Recu ${updated.receipt_number ?? updated.reference}. Merci !`,
-      link: '/app/paiements',
+      title: `Paiement reçu : ${formattedAmount}`,
+      body: `${updated.type} — ${updated.method}. Reçu ${receiptNumber}.`,
+      sms: `School Net Academy : paiement de ${formattedAmount} reçu (${updated.type}). Reçu ${receiptNumber}. Merci !`,
+      link: `/app/paiements?recu=${encodeURIComponent(receiptNumber)}`,
+      receipt: {
+        number: receiptNumber, amount: formattedAmount, total: formattedAmount,
+        method: updated.method, paidAt: updated.paid_at,
+      },
     }).catch(() => undefined);
   }
   res.json({ payment: updated });

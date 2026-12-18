@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { all, db, get, now, run, uid } from './db.js';
 import { emailTo } from './notify.js';
 import { monerailsConfig, publicMonerailsCheckoutUrl } from './momo.js';
+import { formatMinor } from './money.js';
 
 export const RESOURCE_PURCHASE_KIND = 'resource_purchase';
 const TOKEN_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
@@ -75,6 +76,7 @@ export function issueResourceDownloadToken(purchaseId, schoolId, { time = Date.n
 
 export async function sendResourcePurchaseEmail(purchaseId, schoolId) {
   const row = get(`SELECT p.id,p.reference,p.buyer_user_id,p.email_delivery_status,
+      p.amount_minor,p.charged_minor,p.currency,p.confirmed_at,
       u.name AS buyer_name,u.email AS buyer_email,
       r.title AS resource_title,t.name AS school_name
     FROM resource_purchases p
@@ -85,13 +87,28 @@ export async function sendResourcePurchaseEmail(purchaseId, schoolId) {
   if (!row?.buyer_email) return { status: 'echec', error: 'Adresse e-mail du compte acheteur introuvable.' };
 
   const { token } = issueResourceDownloadToken(purchaseId, schoolId);
+  const amountMinor = Number(row.amount_minor) || 0;
+  const totalMinor = Math.max(amountMinor, Number(row.charged_minor) || amountMinor);
+  const currency = String(row.currency || 'XAF').toUpperCase();
   const delivery = await emailTo({
     to: row.buyer_email,
     name: row.buyer_name,
-    title: `Votre document est disponible — ${row.school_name}`,
-    body: `Votre achat « ${row.resource_title} » (${row.reference}) est confirmé. Le fichier est aussi disponible dans la boutique, onglet « Mes achats ». Le lien sécurisé par e-mail expire dans sept jours.`,
+    title: `Votre reçu et document sont disponibles — ${row.school_name}`,
+    body: `Votre achat « ${row.resource_title} » (${row.reference}) est confirmé. Code-barres Code 128 du reçu : ${row.reference}. Le reçu imprimable avec QR de vérification est disponible dans la boutique, onglet « Mes achats ». Le lien sécurisé de téléchargement expire dans sept jours.`,
+    blocks: [
+      { text: `Reçu officiel — code-barres Code 128 : ${row.reference}` },
+      { text: `Établissement : ${row.school_name}` },
+      { text: `Acheteur : ${row.buyer_name}` },
+      { text: `Document : ${row.resource_title}` },
+      { text: `Prix du document : ${formatMinor(amountMinor, currency)}` },
+      ...(totalMinor > amountMinor ? [{ text: `Frais Monerails estimés : ${formatMinor(totalMinor - amountMinor, currency)}` }] : []),
+      { text: `Total débité : ${formatMinor(totalMinor, currency)}` },
+      { text: `Confirmation : ${row.confirmed_at || now()}` },
+    ],
     ctaPath: `/api/resource-shop/email-download/${token}`,
     ctaLabel: 'Télécharger mon document',
+    secondaryCtaPath: `/app/ressources?recu=${encodeURIComponent(row.reference)}`,
+    secondaryCtaLabel: 'Voir et imprimer mon reçu',
     kind: 'ressource-pedagogique',
     sensitive: true,
   }).catch((error) => ({ status: 'echec', error: String(error?.message ?? error).slice(0, 240) }));

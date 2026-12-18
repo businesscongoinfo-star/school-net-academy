@@ -37,6 +37,27 @@ function validatedCheckoutUrl(value) {
   }
 }
 
+/** Monerails n'accepte que 20 métadonnées au plus, toutes sous forme texte. */
+export function monerailsMetadata(values = {}) {
+  const entries = Object.entries(values && typeof values === 'object' ? values : {})
+    .filter(([key, value]) => key.trim() && value !== null && value !== undefined);
+  const stringify = (value) => {
+    if (typeof value === 'string') return value.slice(0, 500);
+    if (typeof value === 'object') {
+      try { return JSON.stringify(value).slice(0, 500); } catch { return ''; }
+    }
+    return String(value).slice(0, 500);
+  };
+  const result = {};
+  const kind = entries.find(([key]) => key === 'kind');
+  if (kind) result.kind = stringify(kind[1]);
+  for (const [key, value] of entries) {
+    if (key === 'kind' || Object.keys(result).length >= 20) continue;
+    result[key.slice(0, 64)] = stringify(value);
+  }
+  return result;
+}
+
 /**
  * Ouvre une session de paiement Monerails pour une école.
  * `kind` sert au webhook : `admission` (frais d'inscription) ou `invoice`.
@@ -145,7 +166,7 @@ export async function startSchoolCheckout({
         cancel_url: cancelUrl,
         client_reference: ref,
         ...(operator ? { operators: [String(operator).toUpperCase()] } : {}),
-        metadata: { ...metadata, kind, ...feeMetadata },
+        metadata: monerailsMetadata({ ...metadata, kind, ...feeMetadata }),
       }),
       signal: AbortSignal.timeout(20_000),
     });

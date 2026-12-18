@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { get } from '../db.js';
 import { asyncHandler } from '../helpers.js';
 import { brandingOf } from '../branding.js';
+import { toMinor } from '../money.js';
+import { readReceiptVerificationToken } from '../receiptVerification.js';
 
 /**
  * Vérification publique d'une carte scolaire.
@@ -53,6 +55,85 @@ function normalise(raw) {
 }
 
 const toIsoDay = (value) => (value ? String(value).slice(0, 10) : null);
+
+/** Validation publique d'un reçu par son QR signé; aucune identité familiale n'est exposée. */
+router.get('/receipt/:token', asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.set('X-Robots-Tag', 'noindex, nofollow');
+  const ip = (req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.ip || 'inconnu';
+  if (!throttle(ip)) return res.status(429).json({ verified: false, reason: 'throttled', message: 'Trop de vérifications. Réessayez dans quelques minutes.' });
+  const token = readReceiptVerificationToken(req.params.token);
+  if (!token) return res.status(404).json({ verified: false, reason: 'unknown', message: 'Ce reçu ne peut pas être vérifié.' });
+
+  let row;
+  let amountMinor = 0;
+  let totalMinor = 0;
+  let currency = 'XAF';
+  let receiptNumber = '';
+  let label = '';
+  let invoiceReference = null;
+  let status = 'introuvable';
+  let issuedAt = null;
+
+  if (token.kind === 'fee') {
+    row = get(`SELECT p.id,p.receipt_number,p.reference,p.status,p.amount_minor,p.amount,p.currency,p.paid_at,p.created_at,
+        COALESCE(NULLIF(p.receipt_number,''),(SELECT r.number FROM receipts r
+          WHERE r.payment_id=p.id AND r.school_id=p.school_id ORDER BY r.year DESC,r.seq DESC LIMIT 1)) AS official_receipt_number,
+        i.reference AS invoice_reference,
+        COALESCE((SELECT ii.label FROM invoice_items ii WHERE ii.invoice_id=i.id ORDER BY ii.position,ii.rowid LIMIT 1),
+          (SELECT fp.name FROM fee_plans fp WHERE fp.id=i.plan_id),p.type,'Frais scolaires') AS item_label,
+        (SELECT pi.amount_minor FROM payment_intents pi
+          WHERE pi.school_id=p.school_id AND pi.provider='monerails' AND pi.external_ref=p.provider_ref
+          ORDER BY pi.created_at DESC LIMIT 1) AS charged_minor,
+        t.name AS school_name
+      FROM payments p JOIN tenants t ON t.id=p.school_id
+      LEFT JOIN invoices i ON i.id=p.invoice_id AND i.school_id=p.school_id
+      WHERE p.id=? AND p.school_id=?
+        AND (p.receipt_number IS NOT NULL OR EXISTS(SELECT 1 FROM receipts r WHERE r.payment_id=p.id AND r.school_id=p.school_id))`,
+    token.recordId, token.schoolId);
+    if (row) {
+      amountMinor = Number(row.amount_minor) || toMinor(row.amount, row.currency);
+      totalMinor = Math.max(amountMinor, Number(row.charged_minor) || amountMinor);
+      currency = String(row.currency || 'XAF').toUpperCase();
+      receiptNumber = row.official_receipt_number || row.reference;
+      label = row.item_label || 'Frais scolaires';
+      invoiceReference = row.invoice_reference ?? null;
+      status = row.status;
+      issuedAt = row.paid_at || row.created_at;
+    }
+  } else if (token.kind === 'resource') {
+    row = get(`SELECT p.id,p.reference,p.status,p.amount_minor,p.charged_minor,p.currency,p.confirmed_at,p.created_at,
+        r.title AS item_label,t.name AS school_name
+      FROM resource_purchases p
+      JOIN learning_resources r ON r.id=p.resource_id AND r.school_id=p.school_id
+      JOIN tenants t ON t.id=p.school_id
+      WHERE p.id=? AND p.school_id=?`, token.recordId, token.schoolId);
+    if (row) {
+      amountMinor = Number(row.amount_minor) || 0;
+      totalMinor = Math.max(amountMinor, Number(row.charged_minor) || amountMinor);
+      currency = String(row.currency || 'XAF').toUpperCase();
+      receiptNumber = row.reference;
+      label = row.item_label || 'Ressource pédagogique';
+      status = row.status;
+      issuedAt = row.confirmed_at || row.created_at;
+    }
+  }
+
+  if (!row) return res.status(404).json({ verified: false, reason: 'unknown', message: 'Ce reçu ne peut pas être vérifié.' });
+  const verified = status === 'paye';
+  res.json({
+    verified,
+    reason: verified ? 'valid' : status === 'rembourse' ? 'refunded' : 'not_paid',
+    receipt: {
+      number: receiptNumber, kind: token.kind, label, invoiceReference,
+      amountMinor, feeMinor: Math.max(0, totalMinor - amountMinor), totalMinor,
+      currency, status, issuedAt,
+    },
+    school: { name: row.school_name },
+    checkedAt: new Date().toISOString(),
+    notice: 'Vérification d’authenticité uniquement — aucune identité familiale n’est communiquée.',
+  });
+}));
 
 router.get('/:code', asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store');

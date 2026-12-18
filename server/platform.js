@@ -820,7 +820,7 @@ export function defaultSmsText(title, body = '') {
  * unique qui garantit qu'un parent est prévenu par e-mail, même s'il n'a pas
  * encore de compte sur la plateforme.
  */
-export async function notifyGuardian(studentId, { kind, title, body, sms, link = '/app/mes-enfants', email = true }) {
+export async function notifyGuardian(studentId, { kind, title, body, sms, link = '/app/mes-enfants', email = true, receipt = null }) {
   const student = get(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.student_email AS studentEmail,
             s.student_type AS studentType, s.guardian_phone AS guardianPhone,
@@ -917,6 +917,19 @@ export async function notifyGuardian(studentId, { kind, title, body, sms, link =
 
   if (email && emailAllowed) {
     const studentLabel = student.studentType === 'etudiant' ? 'Étudiant' : 'Élève';
+    const receiptBlocks = receipt?.number ? [
+      { text: `Reçu officiel — code-barres Code 128 : ${receipt.number}` },
+      ...(receipt.invoiceReference ? [{ text: `Facture : ${receipt.invoiceReference}` }] : []),
+      ...(receipt.amount ? [{ text: `Montant imputé aux frais scolaires : ${receipt.amount}` }] : []),
+      ...(receipt.fee ? [{ text: `Frais de paiement : ${receipt.fee}` }] : []),
+      ...(receipt.total ? [{ text: `Total débité : ${receipt.total}` }] : []),
+      ...(receipt.method ? [{ text: `Moyen de paiement : ${receipt.method}` }] : []),
+      ...(receipt.paidAt ? [{ text: `Confirmation : ${receipt.paidAt}` }] : []),
+      { text: 'Le reçu imprimable avec son QR de vérification est disponible dans votre espace parent.' },
+    ] : [];
+    const appBase = (process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '');
+    const parentPath = typeof link === 'string' && link.startsWith('/') && !link.startsWith('//')
+      ? link : '/app/mes-enfants';
     await Promise.all([...emails.values()].slice(0, 3).map((entry) => sendMail({
       to: entry.address,
       tenantId: student.tenantId ?? null, studentId,
@@ -930,10 +943,11 @@ export async function notifyGuardian(studentId, { kind, title, body, sms, link =
           { text: body ?? title },
           { text: `${studentLabel} : ${student.firstName} ${student.lastName}${student.className ? ` — ${student.className}` : ''}` },
           student.tenantName ? { text: `Établissement : ${student.tenantName}` } : { text: '' },
+          ...receiptBlocks,
         ].filter((block) => block.text),
         cta: {
-          label: entry.recipientType === 'student' ? 'Ouvrir mon espace étudiant' : 'Ouvrir mon espace parent',
-          url: `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/connexion`,
+          label: entry.recipientType === 'student' ? 'Ouvrir mon espace étudiant' : receipt?.number ? 'Voir et imprimer mon reçu' : 'Ouvrir mon espace parent',
+          url: `${appBase}${entry.recipientType === 'student' ? '/espace-etudiant' : parentPath}`,
         },
         footnote: entry.recipientType === 'student'
           ? 'Vous recevez cet e-mail en tant qu’étudiant inscrit dans l’établissement.'
