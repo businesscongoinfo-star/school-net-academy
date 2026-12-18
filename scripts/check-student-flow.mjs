@@ -61,6 +61,13 @@ try {
   } });
   const studentId = created.json.student.id;
   assert.equal(created.json.parentAccess, null);
+  assert.ok(get('SELECT card_code FROM students WHERE id=?', studentId)?.card_code,
+    'une carte est émise dans la transaction de création de la fiche étudiant');
+  assert.equal(created.json.card.cardCode, get('SELECT card_code FROM students WHERE id=?', studentId).card_code,
+    'l’aperçu de la carte nouvellement créée est renvoyé avec l’inscription');
+  const universityCard = await call(`/cards/${studentId}`, { cookie: adminCookie, expected: 200 });
+  assert.ok(universityCard.json.card.cardCode);
+  assert.ok(universityCard.json.card.issuedAt);
   assert.equal(created.json.studentAccess.email, 'aline.student@example.test');
   assert.equal(created.json.studentAccess.deliveryStatus, 'echec', 'absence de fournisseur mail visible pour la direction');
   const activationMail = get("SELECT subject,status,student_id,html,text_body FROM email_outbox WHERE kind='acces-etudiant' AND student_id=? ORDER BY created_at DESC LIMIT 1", created.json.student.id);
@@ -209,6 +216,13 @@ try {
   assert.equal(schoolStudent.json.studentAccess, null);
   assert.equal(schoolStudent.json.parentAccess.email, 'parent-lycee@example.test');
   assert.equal(get("SELECT role FROM users WHERE lower(email)='parent-lycee@example.test'")?.role, 'parent');
+  assert.ok(get('SELECT card_code FROM students WHERE id=?', schoolStudent.json.student.id)?.card_code,
+    'une carte est émise pour les inscriptions scolaires même quand l’accès parent est ouvert');
+  assert.ok(schoolStudent.json.card.cardCode,
+    'la carte est renvoyée avec la création même si l’accès parent est ouvert');
+  const schoolCard = await call(`/cards/${schoolStudent.json.student.id}`, { cookie: adminCookie, expected: 200 });
+  assert.ok(schoolCard.json.card.cardCode);
+  assert.ok(schoolCard.json.card.issuedAt);
 
   console.log('✓ Parcours HTTP étudiant : inscription, invitation à usage unique, activation, cours, annonces, documents, messages, refus des anciennes API, isolement entre étudiants/établissements et parcours parent conservé.');
 } finally {

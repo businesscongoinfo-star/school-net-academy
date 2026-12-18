@@ -6,6 +6,7 @@ import {
 } from '../helpers.js';
 import { recordAudit } from '../audit.js';
 import { notifyStudent } from '../notify.js';
+import { userHasStaffPermission } from '../roles.js';
 
 /**
  * Résidences étudiantes, internats et chambres.
@@ -20,6 +21,12 @@ import { notifyStudent } from '../notify.js';
  * affectation active à la fois.
  */
 const router = Router();
+
+function requireResidenceManager(user) {
+  if (!userHasStaffPermission(user, 'residences.manage')) {
+    throw forbidden('Votre rôle ne permet pas de gérer les résidences.');
+  }
+}
 
 const bool = (value) => (typeof value === 'boolean' ? Number(value) : value);
 
@@ -146,7 +153,7 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 router.post('/', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireResidenceManager(req.user);
   const data = parseBody(residenceSchema, req.body);
   const id = uid('res');
   const ts = now();
@@ -165,7 +172,7 @@ router.post('/', asyncHandler(async (req, res) => {
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireResidenceManager(req.user);
   const schoolId = schoolIdOf(req.user);
   const existing = get('SELECT * FROM residences WHERE id = ? AND school_id = ?', req.params.id, schoolId);
   if (!existing) throw notFound('Résidence introuvable.');
@@ -196,7 +203,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireResidenceManager(req.user);
   const schoolId = schoolIdOf(req.user);
   const existing = get('SELECT * FROM residences WHERE id = ? AND school_id = ?', req.params.id, schoolId);
   if (!existing) throw notFound('Résidence introuvable.');
@@ -262,7 +269,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 router.post('/:id/rooms', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireResidenceManager(req.user);
   const schoolId = schoolIdOf(req.user);
   const residence = get('SELECT * FROM residences WHERE id = ? AND school_id = ?', req.params.id, schoolId);
   if (!residence) throw notFound('Résidence introuvable.');
@@ -289,7 +296,7 @@ router.post('/:id/rooms', asyncHandler(async (req, res) => {
 
 /** Modification d'une chambre (y compris réduction de capacité contrôlée). */
 router.patch('/rooms/:roomId', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireResidenceManager(req.user);
   const schoolId = schoolIdOf(req.user);
   const existing = get('SELECT * FROM residence_rooms WHERE id = ? AND school_id = ?', req.params.roomId, schoolId);
   if (!existing) throw notFound('Chambre introuvable.');
@@ -321,7 +328,7 @@ router.patch('/rooms/:roomId', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/rooms/:roomId', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireResidenceManager(req.user);
   const schoolId = schoolIdOf(req.user);
   const existing = get('SELECT * FROM residence_rooms WHERE id = ? AND school_id = ?', req.params.roomId, schoolId);
   if (!existing) throw notFound('Chambre introuvable.');
@@ -338,7 +345,7 @@ router.delete('/rooms/:roomId', asyncHandler(async (req, res) => {
 
 /** Affectation d'un élève à une chambre (contrôles de capacité et de doublon). */
 router.post('/:id/assignments', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireResidenceManager(req.user);
   const schoolId = schoolIdOf(req.user);
   const residence = get('SELECT * FROM residences WHERE id = ? AND school_id = ?', req.params.id, schoolId);
   if (!residence) throw notFound('Résidence introuvable.');
@@ -396,7 +403,7 @@ router.post('/:id/assignments', asyncHandler(async (req, res) => {
 
 /** Libération d'un lit (sortie ou changement de chambre). */
 router.post('/assignments/:assignmentId/checkout', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireResidenceManager(req.user);
   const schoolId = schoolIdOf(req.user);
   const existing = get(
     'SELECT * FROM residence_assignments WHERE id = ? AND school_id = ?',

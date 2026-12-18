@@ -1,5 +1,5 @@
 import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
@@ -10,6 +10,7 @@ import { get } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatAverage, formatMoney, formatNumber } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
+import { downloadElementPdf } from '../lib/report-pdf';
 import type { AnalyticsOverview, RiskStudent } from '../lib/types';
 import {
   Badge, Button, Card, EmptyState, PageHeader, ProgressBar, SearchInput, SectionHead, Select,
@@ -55,6 +56,8 @@ export function Reports() {
   const [search, setSearch] = useState('');
   const [riskClass, setRiskClass] = useState('');
   const [riskLevel, setRiskLevel] = useState('');
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const reportRef = useRef<HTMLDivElement>(null);
 
   const classNames = useMemo(
     () => Array.from(new Set(risk.map((row) => row.className).filter(Boolean))).sort((a, b) => a.localeCompare(b)),
@@ -97,6 +100,48 @@ export function Reports() {
     toast.success(`${risk.length} élève(s) exporté(s)`, 'Fichier CSV prêt à être partagé avec l’équipe.');
   };
 
+  const downloadReportPdf = async () => {
+    if (!reportRef.current || isDownloadingPdf) return;
+    setIsDownloadingPdf(true);
+    try {
+      const pages = await downloadElementPdf(
+        reportRef.current,
+        `rapport-analyses-${new Date().toISOString().slice(0, 10)}.pdf`,
+        {
+          viewportWidth: 1100,
+          onClone: (clonedDocument) => {
+            const style = clonedDocument.createElement('style');
+            style.textContent = `
+              .report-document { width: 1100px !important; max-width: none !important; margin: 0 !important; padding: 0 !important; background: #fff !important; color: #14251f !important; }
+              .report-document .page-head { display: none !important; }
+              .report-document .print-only { display: block !important; }
+              .report-document .no-print { display: none !important; }
+              .report-document .card { background: #fff !important; color: #14251f !important; border: 1px solid #d8e2de !important; box-shadow: none !important; }
+              .report-document .muted { color: #64746d !important; }
+              .report-document .table-wrap { overflow: visible !important; }
+              .report-document .report-print-head { margin: 0 0 14px; padding: 0 0 10px; border-bottom: 2px solid #0f766e; color: #14251f; }
+              .report-document table.table thead th { background: #f1f6f4 !important; color: #14251f !important; }
+            `;
+            clonedDocument.head.appendChild(style);
+          },
+        },
+      );
+      toast.success('PDF téléchargé', `Rapport prêt · ${pages} page${pages > 1 ? 's' : ''}.`);
+    } catch (error) {
+      toast.error('Téléchargement impossible', error instanceof Error ? error.message : 'Réessayez dans un instant.');
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
+  const printReport = () => {
+    const root = document.documentElement;
+    root.classList.add('report-print-mode');
+    const cleanup = () => root.classList.remove('report-print-mode');
+    window.addEventListener('afterprint', cleanup, { once: true });
+    window.print();
+  };
+
   const insights = data?.insights ?? [];
   const series = useMemo(() => data?.series ?? [], [data]);
   const classes = data?.classes ?? [];
@@ -118,15 +163,16 @@ export function Reports() {
   }
 
   return (
-    <>
+    <div ref={reportRef} className="report-document">
       <PageHeader
         title={__snaT("Rapports & analyses")}
         subtitle={`Pilotage ${data?.term ? `· ${data.term}` : ''} — 90 derniers jours${data ? ` (${data.period.from} → ${data.period.to})` : ''}`}
         actions={(
           <div className="row gap-8 wrap no-print">
             <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>{__snaT("Actualiser")}</Button>
-            <Button icon={Printer} onClick={() => window.print()} title="Imprimer ou enregistrer le rapport en PDF" data-sna-i18n-title={"Imprimer ou enregistrer le rapport en PDF"}>{<StaticText source={"Imprimer / PDF"} />}</Button>
-            <Button variant="primary" icon={Download} onClick={exportRisk} disabled={!risk.length}>{<StaticText source={"Export élèves à risque"} />}</Button>
+            <Button icon={Printer} onClick={printReport} title={__snaT("Imprimer uniquement le rapport")} data-sna-i18n-title={"Imprimer uniquement le rapport"}>{<StaticText source={"Imprimer"} />}</Button>
+            <Button variant="primary" icon={Download} loading={isDownloadingPdf} disabled={isLoading} onClick={downloadReportPdf}>{<StaticText source={"Télécharger PDF"} />}</Button>
+            <Button variant="secondary" icon={Download} onClick={exportRisk} disabled={!risk.length}>{<StaticText source={"Export élèves à risque"} />}</Button>
           </div>
         )}
       />
@@ -134,13 +180,20 @@ export function Reports() {
       {/* En-tête visible seulement à l'impression : le rapport papier garde son
           contexte (établissement, période, date d'édition). */}
       <div className="print-only report-print-head">
-        <div className="row gap-10" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
-          <strong>{user?.name ? `Rapport de ${user.name}` : 'Rapport de pilotage'}</strong>
-          <span>{new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}</span>
+        <div className="report-print-head-main">
+          <div>
+            <strong className="report-print-title">{__snaT("Rapports & analyses")}</strong>
+            {user?.name && <div className="small muted"><StaticText source="Préparé par" /> {user.name}</div>}
+          </div>
+          <div className="report-print-date">
+            <span className="tiny muted"><StaticText source="Date d’édition" /></span>
+            <strong>{new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}</strong>
+          </div>
         </div>
         {data?.period && (
-          <span className="small muted">{<StaticText source={"Période analysée : "} />}{data.period.from} → {data.period.to}{data.term ? ` · ${data.term}` : ''}
-          </span>
+          <div className="small muted report-print-period">
+            {<StaticText source={"Période analysée : "} />}{data.period.from} → {data.period.to}{data.term ? ` · ${data.term}` : ''}
+          </div>
         )}
       </div>
 
@@ -374,6 +427,6 @@ export function Reports() {
           </div>
         </Card>
       )}
-    </>
+    </div>
   );
 }

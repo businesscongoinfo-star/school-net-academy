@@ -90,6 +90,12 @@ function toCard(row, fallbackSchoolId = null) {
   };
 }
 
+/** Carte créée à l'inscription, sans requête secondaire sur la route des cartes. */
+export function cardForStudent(studentId, fallbackSchoolId = null) {
+  const row = get(`${baseSelect} WHERE s.id = ?`, studentId);
+  return toCard(row, fallbackSchoolId);
+}
+
 /** Liste des cartes (recherche, classe, statut de la carte). */
 router.get('/', asyncHandler(async (req, res) => {
   ensureStaff(req);

@@ -627,6 +627,15 @@ CREATE TABLE IF NOT EXISTS tenant_modules (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS tenant_module_controls (
+  tenant_id TEXT NOT NULL,
+  module TEXT NOT NULL,
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, module)
+);
+
 CREATE TABLE IF NOT EXISTS platform_metrics (
   id TEXT PRIMARY KEY,
   bucket TEXT NOT NULL,
@@ -667,6 +676,7 @@ CREATE TABLE IF NOT EXISTS support_messages (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_modules_key ON tenant_modules(tenant_id, module);
+CREATE INDEX IF NOT EXISTS idx_tenant_module_controls_updated ON tenant_module_controls(updated_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_platform_metrics_key ON platform_metrics(bucket, method, route, status);
 CREATE INDEX IF NOT EXISTS idx_audit_school ON audit_log(school_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_log(tenant_id, created_at);
@@ -1297,6 +1307,18 @@ export function migrate() {
   backfillSchools();
   // ── Modules transverses : audit, supervision, support, activation ─────────
   db.exec(MODULE_SCHEMA);
+  // Sépare les décisions imposées par la plateforme des préférences locales
+  // d'une école. Les anciennes décisions attribuées à un agent plateforme
+  // deviennent des contrôles prioritaires, sans toucher aux choix de l'école.
+  db.exec(`
+    INSERT OR IGNORE INTO tenant_module_controls(tenant_id,module,enabled,updated_by,updated_at)
+    SELECT tm.tenant_id,tm.module,tm.enabled,tm.updated_by,tm.updated_at
+    FROM tenant_modules tm JOIN users u ON u.id=tm.updated_by
+    WHERE u.platform_role IN ('owner','manager');
+    DELETE FROM tenant_modules
+    WHERE EXISTS (SELECT 1 FROM users u WHERE u.id=tenant_modules.updated_by
+      AND u.platform_role IN ('owner','manager'));
+  `);
   // ── Notation : catalogue des matières, types d'évaluation, hébergement ────
   db.exec(GRADING_SCHEMA);
   db.exec(RESIDENCE_SCHEMA);

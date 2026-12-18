@@ -26,6 +26,7 @@ export default defineConfig({
          */
         manualChunks(id: string) {
           if (!id.includes('node_modules')) return undefined;
+          if (/\/node_modules\/(jspdf|html2canvas|canvg|fast-png|fflate|pako|rgbcolor|stackblur-canvas|svg-pathdata|raf|core-js|regenerator-runtime)\//.test(id)) return 'report-pdf';
           if (id.includes('lucide-react')) return 'icons';
           if (id.includes('recharts') || id.includes('d3-') || id.includes('victory')) return 'charts';
           if (id.includes('@tanstack')) return 'query';

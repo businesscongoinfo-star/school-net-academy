@@ -10,6 +10,7 @@ import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import { useDebounced } from '../lib/use-debounced';
 import type { Meta, Payment } from '../lib/types';
 import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import { PAYMENT_STATUS, labelOf, toneOf } from '../lib/labels';
 import { colorFor, formatDate, formatMoney, relativeTime, toDateInput } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
@@ -40,7 +41,10 @@ export function Payments() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const isAdmin = user?.role === 'admin';
+  const isParent = user?.role === 'parent';
+  const canManagePayments = hasStaffPermission(user, 'payments.manage')
+    || hasStaffPermission(user, 'finance.manage');
+  const canManageFinance = hasStaffPermission(user, 'finance.manage');
 
   const [search, setSearch] = useState('');
   const searchTerm = useDebounced(search.trim());
@@ -79,7 +83,7 @@ export function Payments() {
   useEffect(() => { setPage(1); }, [search, statusFilter, methodFilter, typeFilter]);
 
   useEffect(() => {
-    if (searchParams.get('new') === '1' && isAdmin) {
+    if (searchParams.get('new') === '1' && canManagePayments) {
       openCreate(searchParams.get('studentId') ?? '');
       const next = new URLSearchParams(searchParams);
       next.delete('new');
@@ -224,18 +228,18 @@ export function Payments() {
   return (
     <>
       <PageHeader
-        title={isAdmin ? 'Paiements' : 'Mes paiements'}
-        subtitle={isAdmin ? 'Encaissements, échéances et relances de scolarité.' : 'Historique des frais de scolarité de vos enfants.'}
+        title={isParent ? 'Mes paiements' : 'Paiements'}
+        subtitle={isParent ? 'Historique des frais de scolarité de vos enfants.' : 'Encaissements, échéances et relances de scolarité.'}
         actions={(
           <div className="row gap-8 wrap no-print">
             <Button icon={Printer} onClick={() => window.print()} title="Imprimer la liste ou l'enregistrer en PDF">{<StaticText source={"Imprimer / PDF"} />}</Button>
             <Button icon={Download} onClick={exportCsv} disabled={!items.length}>{__snaT("Exporter")}</Button>
-            {isAdmin && <Button variant="primary" icon={Plus} onClick={() => openCreate()}>Enregistrer un paiement</Button>}
+            {canManagePayments && <Button variant="primary" icon={Plus} onClick={() => openCreate()}>Enregistrer un paiement</Button>}
           </div>
         )}
       />
 
-      {isAdmin ? <div className="row gap-8 wrap mb-16"><Link to="/app/paiements-avances?onglet=encaissements"><Button icon={Wallet}>Encaissements en ligne et retraits</Button></Link><Link to="/app/paiements-avances?onglet=frais"><Button icon={Receipt}>Configurer les frais scolaires</Button></Link></div> : <FamilyInvoices />}
+      {isParent ? <FamilyInvoices /> : canManageFinance ? <div className="row gap-8 wrap mb-16"><Link to="/app/paiements-avances?onglet=encaissements"><Button icon={Wallet}>Encaissements en ligne et retraits</Button></Link><Link to="/app/paiements-avances?onglet=frais"><Button icon={Receipt}>Configurer les frais scolaires</Button></Link></div> : null}
       <div className="grid grid-4">
         <StatCard label={t("Total encaissé")} value={formatMoney(stats.encaisse, true)} icon={Wallet} loading={isLoading} foot={<span>{stats.transactions ?? 0} transactions</span>} />
         <StatCard label={t("30 derniers jours")} value={formatMoney(stats.recent, true)} icon={TrendingUp} tone="violet" loading={isLoading} foot={<><span className="trend up"><ArrowUpRight size={12} /></span><span>activité récente</span></>} />
@@ -269,11 +273,11 @@ export function Payments() {
         {!isLoading && !isError && visible.length === 0 && (
           <EmptyState
             icon={hasFilters ? SearchX : Receipt}
-            title={hasFilters ? 'Aucun paiement ne correspond' : isAdmin ? 'Aucun paiement enregistré' : 'Aucun paiement'}
-            description={hasFilters ? 'Réinitialisez les filtres pour retrouver l’ensemble des transactions.' : isAdmin ? 'Enregistrez un premier encaissement pour suivre la scolarité.' : 'Les frais réglés apparaîtront ici.'}
+            title={hasFilters ? 'Aucun paiement ne correspond' : canManagePayments ? 'Aucun paiement enregistré' : 'Aucun paiement'}
+            description={hasFilters ? 'Réinitialisez les filtres pour retrouver l’ensemble des transactions.' : canManagePayments ? 'Enregistrez un premier encaissement pour suivre la scolarité.' : isParent ? 'Les frais réglés apparaîtront ici.' : 'Aucun paiement accessible pour le moment.'}
             action={hasFilters ? (
               <Button onClick={() => { setSearch(''); setStatusFilter(''); setMethodFilter(''); setTypeFilter(''); }}>{__snaT("Réinitialiser")}</Button>
-            ) : isAdmin ? (
+            ) : canManagePayments ? (
               <Button variant="primary" icon={Plus} onClick={() => openCreate()}>Enregistrer un paiement</Button>
             ) : undefined}
           />
@@ -328,24 +332,24 @@ export function Payments() {
                         <td><Badge tone={toneOf(PAYMENT_STATUS, payment.status)} dot>{labelOf(PAYMENT_STATUS, payment.status)}</Badge></td>
                         <td>
                           <div className="actions">
-                            {isAdmin && pending && !protectedPayment && (
+                            {canManagePayments && pending && !protectedPayment && (
                               <IconButton
                                 icon={CheckCircle2}
                                 label="Marquer comme payé"
                                 onClick={() => statusMutation.mutate({ id: payment.id, status: 'paye' })}
                               />
                             )}
-                            {isAdmin && payment.status === 'paye' && (
+                            {canManagePayments && payment.status === 'paye' && (
                               <IconButton
                                 icon={Banknote}
                                 label="Marquer comme remboursé"
                                 onClick={() => setToRefund(payment)}
                               />
                             )}
-                            {isAdmin && !protectedPayment && payment.status !== 'rembourse' && (
+                            {canManagePayments && !protectedPayment && payment.status !== 'rembourse' && (
                               <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(payment)} />
                             )}
-                            {isAdmin && !protectedPayment && payment.status !== 'rembourse' && (
+                            {canManagePayments && !protectedPayment && payment.status !== 'rembourse' && (
                               <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(payment)} />
                             )}
                           </div>

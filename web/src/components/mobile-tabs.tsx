@@ -5,12 +5,22 @@ import {
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import type { LucideIcon } from 'lucide-react';
+import type { User } from '../lib/types';
+import { hasStaffModule, hasStaffPermission } from '../lib/staff-permissions';
 import { useLanguage, translate } from '../lib/language';
 import {
   institutionNavigationLabel, institutionRouteVisible, type InstitutionDashboardMode,
 } from '../lib/institution-types';
 
-type Tab = { to: string; label: string; icon: LucideIcon; end?: boolean; module?: string };
+type Tab = {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  end?: boolean;
+  module?: string;
+  service?: string;
+  permission?: string;
+};
 
 const HOME: Tab = { to: '/app', label: 'Accueil', icon: LayoutDashboard, end: true };
 
@@ -18,122 +28,126 @@ const ADMIN_TABS: Record<InstitutionDashboardMode, Tab[]> = {
   early_childhood: [
     HOME,
     { to: '/app/eleves', label: 'Élèves', icon: Users },
-    { to: '/app/presences', label: 'Présences', icon: UserCheck },
-    { to: '/app/messages', label: 'Messagerie', icon: MessagesSquare },
+    { to: '/app/presences', label: 'Présences', icon: UserCheck, service: 'presences' },
+    { to: '/app/messages', label: 'Messagerie', icon: MessagesSquare, service: 'communication' },
   ],
   school: [
     HOME,
     { to: '/app/eleves', label: 'Élèves', icon: Users },
-    { to: '/app/presences', label: 'Présences', icon: UserCheck },
-    { to: '/app/resultats', label: 'Notes', icon: Award },
+    { to: '/app/presences', label: 'Présences', icon: UserCheck, service: 'presences' },
+    { to: '/app/resultats', label: 'Notes', icon: Award, service: 'notes' },
   ],
   university: [
     HOME,
     { to: '/app/eleves', label: 'Élèves', icon: Users },
-    { to: '/app/filieres', label: 'Filières', icon: GraduationCap },
-    { to: '/app/emploi-du-temps', label: 'Planning', icon: CalendarDays },
+    { to: '/app/filieres', label: 'Filières', icon: GraduationCap, service: 'universite' },
+    { to: '/app/emploi-du-temps', label: 'Planning', icon: CalendarDays, service: 'emploi_du_temps' },
   ],
   institute: [
     HOME,
     { to: '/app/eleves', label: 'Élèves', icon: Users },
-    { to: '/app/unites', label: 'Unités', icon: Layers },
-    { to: '/app/emploi-du-temps', label: 'Planning', icon: CalendarDays },
+    { to: '/app/unites', label: 'Unités', icon: Layers, service: 'universite' },
+    { to: '/app/emploi-du-temps', label: 'Planning', icon: CalendarDays, service: 'emploi_du_temps' },
   ],
   training: [
     HOME,
     { to: '/app/eleves', label: 'Élèves', icon: Users },
-    { to: '/app/cours', label: 'Cours', icon: BookOpen },
-    { to: '/app/presences', label: 'Présences', icon: UserCheck },
+    { to: '/app/cours', label: 'Cours', icon: BookOpen, service: 'cours_en_ligne' },
+    { to: '/app/presences', label: 'Présences', icon: UserCheck, service: 'presences' },
   ],
   mixed: [
     HOME,
     { to: '/app/eleves', label: 'Élèves', icon: Users },
-    { to: '/app/presences', label: 'Présences', icon: UserCheck },
-    { to: '/app/filieres', label: 'Filières', icon: GraduationCap },
+    { to: '/app/presences', label: 'Présences', icon: UserCheck, service: 'presences' },
+    { to: '/app/filieres', label: 'Filières', icon: GraduationCap, service: 'universite' },
   ],
 };
 
 const TEACHER_TABS: Record<InstitutionDashboardMode, Tab[]> = {
   early_childhood: [
     HOME,
-    { to: '/app/eleves', label: 'Élèves', icon: Users },
-    { to: '/app/presences', label: 'Présences', icon: UserCheck },
-    { to: '/app/messages', label: 'Messagerie', icon: MessagesSquare },
+    { to: '/app/eleves', label: 'Élèves', icon: Users, module: 'students' },
+    { to: '/app/presences', label: 'Présences', icon: UserCheck, module: 'attendance', service: 'presences' },
+    { to: '/app/messages', label: 'Messagerie', icon: MessagesSquare, module: 'announcements', service: 'communication' },
   ],
   school: [
     HOME,
-    { to: '/app/eleves', label: 'Élèves', icon: Users },
-    { to: '/app/presences', label: 'Présences', icon: UserCheck },
-    { to: '/app/resultats', label: 'Notes', icon: Award },
+    { to: '/app/eleves', label: 'Élèves', icon: Users, module: 'students' },
+    { to: '/app/presences', label: 'Présences', icon: UserCheck, module: 'attendance', service: 'presences' },
+    { to: '/app/resultats', label: 'Notes', icon: Award, module: 'grades', service: 'notes' },
   ],
   university: [
     HOME,
-    { to: '/app/eleves', label: 'Élèves', icon: Users },
-    { to: '/app/unites', label: 'Unités', icon: Layers },
-    { to: '/app/emploi-du-temps', label: 'Planning', icon: CalendarDays },
+    { to: '/app/eleves', label: 'Élèves', icon: Users, module: 'students' },
+    { to: '/app/unites', label: 'Unités', icon: Layers, module: 'university', service: 'universite' },
+    { to: '/app/emploi-du-temps', label: 'Planning', icon: CalendarDays, module: 'timetable', service: 'emploi_du_temps' },
   ],
   institute: [
     HOME,
-    { to: '/app/eleves', label: 'Élèves', icon: Users },
-    { to: '/app/unites', label: 'Unités', icon: Layers },
-    { to: '/app/resultats', label: 'Résultats', icon: Award },
+    { to: '/app/eleves', label: 'Élèves', icon: Users, module: 'students' },
+    { to: '/app/unites', label: 'Unités', icon: Layers, module: 'university', service: 'universite' },
+    { to: '/app/resultats', label: 'Résultats', icon: Award, module: 'grades', service: 'notes' },
   ],
   training: [
     HOME,
-    { to: '/app/cours', label: 'Cours', icon: BookOpen },
-    { to: '/app/presences', label: 'Présences', icon: UserCheck },
-    { to: '/app/resultats', label: 'Résultats', icon: Award },
+    { to: '/app/cours', label: 'Cours', icon: BookOpen, module: 'courses', service: 'cours_en_ligne' },
+    { to: '/app/presences', label: 'Présences', icon: UserCheck, module: 'attendance', service: 'presences' },
+    { to: '/app/resultats', label: 'Résultats', icon: Award, module: 'grades', service: 'notes' },
   ],
   mixed: [
     HOME,
-    { to: '/app/eleves', label: 'Élèves', icon: Users },
-    { to: '/app/presences', label: 'Présences', icon: UserCheck },
-    { to: '/app/resultats', label: 'Résultats', icon: Award },
+    { to: '/app/eleves', label: 'Élèves', icon: Users, module: 'students' },
+    { to: '/app/presences', label: 'Présences', icon: UserCheck, module: 'attendance', service: 'presences' },
+    { to: '/app/resultats', label: 'Résultats', icon: Award, module: 'grades', service: 'notes' },
   ],
 };
 
 const PARENT_TABS: Tab[] = [
   HOME,
   { to: '/app/mes-enfants', label: 'Enfants', icon: Users },
-  { to: '/app/paiements', label: 'Paiements', icon: Wallet },
-  { to: '/app/resultats', label: 'Notes', icon: Award },
-  { to: '/app/messages', label: 'Messages', icon: MessagesSquare },
+  { to: '/app/paiements', label: 'Paiements', icon: Wallet, service: 'paiements' },
+  { to: '/app/resultats', label: 'Notes', icon: Award, service: 'notes' },
+  { to: '/app/messages', label: 'Messages', icon: MessagesSquare, service: 'communication' },
 ];
 
 const STAFF_TABS: Tab[] = [
   HOME,
-  { to: '/app/cantine', label: 'Cantine', icon: UtensilsCrossed, module: 'canteen' },
-  { to: '/app/paiements-avances', label: 'Caisse', icon: ReceiptText, module: 'payments' },
+  { to: '/app/cantine', label: 'Cantine', icon: UtensilsCrossed, module: 'canteen', service: 'cantine' },
+  { to: '/app/paiements', label: 'Caisse', icon: ReceiptText, module: 'payments', service: 'paiements' },
+  { to: '/app/paiements-avances', label: 'Finance', icon: Wallet, module: 'finance', permission: 'finance.manage', service: 'paiements' },
   { to: '/app/eleves', label: 'Élèves', icon: Users, module: 'students' },
-  { to: '/app/presences', label: 'Présences', icon: UserCheck, module: 'attendance' },
-  { to: '/app/resultats', label: 'Notes', icon: Award, module: 'grades' },
-  { to: '/app/bibliotheque', label: 'Livres', icon: Library, module: 'library' },
+  { to: '/app/presences', label: 'Présences', icon: UserCheck, module: 'attendance', service: 'presences' },
+  { to: '/app/resultats', label: 'Notes', icon: Award, module: 'grades', service: 'notes' },
+  { to: '/app/bibliotheque', label: 'Livres', icon: Library, module: 'library', service: 'bibliotheque' },
   { to: '/app/inscriptions', label: 'Dossiers', icon: ClipboardList, module: 'admissions' },
-  { to: '/app/emploi-du-temps', label: 'Horaires', icon: CalendarDays, module: 'timetable' },
+  { to: '/app/emploi-du-temps', label: 'Horaires', icon: CalendarDays, module: 'timetable', service: 'emploi_du_temps' },
 ];
 
 const FALLBACK: Tab[] = [
   HOME,
-  { to: '/app/cours', label: 'Cours', icon: BookOpen },
-  { to: '/app/resultats', label: 'Notes', icon: Award },
+  { to: '/app/cours', label: 'Cours', icon: BookOpen, service: 'cours_en_ligne' },
+  { to: '/app/resultats', label: 'Notes', icon: Award, service: 'notes' },
 ];
 
 /** Navigation mobile priorisée selon le rôle et l'activité de l'établissement. */
-export function MobileTabBar({ role, modules, institutionMode, onMore, moreOpen = false }: {
-  role: string;
-  modules?: string[] | null;
+export function MobileTabBar({ user, enabledServices, institutionMode, onMore, moreOpen = false }: {
+  user: User;
+  enabledServices?: string[];
   institutionMode: InstitutionDashboardMode;
   onMore: () => void;
   moreOpen?: boolean;
 }) {
   const language = useLanguage();
+  const role = user.role;
   const base = role === 'admin' ? ADMIN_TABS[institutionMode]
     : role === 'teacher' ? TEACHER_TABS[institutionMode]
       : role === 'parent' ? PARENT_TABS
         : role === 'staff' ? STAFF_TABS : FALLBACK;
   const tabs = base
     .filter((tab) => institutionRouteVisible(institutionMode, tab.to))
-    .filter((tab) => role !== 'staff' || !tab.module || (modules ?? []).includes(tab.module))
+    .filter((tab) => !tab.module || !['staff', 'teacher'].includes(role) || hasStaffModule(user, tab.module))
+    .filter((tab) => !tab.permission || hasStaffPermission(user, tab.permission))
+    .filter((tab) => !tab.service || !enabledServices || enabledServices.includes(tab.service))
     .slice(0, 4);
   return (
     <nav className="mobile-tabbar" aria-label={translate(language, 'Navigation principale')}>

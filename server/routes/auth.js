@@ -19,7 +19,7 @@ import {
 } from '../supabase.js';
 import { sendMail, resetEmail, passwordChangedEmail, renderEmail } from '../mailer.js';
 import { persistNow, pullLatest } from '../persist.js';
-import { staffModulesOf, staffRoleLabel } from '../roles.js';
+import { staffModulesOf, staffPermissionsOf, staffRoleLabel } from '../roles.js';
 
 const router = Router();
 
@@ -140,6 +140,7 @@ router.post('/login', asyncHandler(async (req, res) => {
       staffRole: user.staff_role ?? null,
       staffRoleLabel: user.staff_role ? staffRoleLabel(user.staff_role) : null,
       staffModules: user.staff_role ? staffModulesOf(user.staff_role) : null,
+      staffPermissions: user.staff_role ? staffPermissionsOf(user.staff_role) : null,
       tenant,
     },
     access: accessState(tenant ? tenantOf(user) : null),
@@ -789,7 +790,12 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
     user: {
       id: user.id, email: user.email, name: user.name, role: user.role,
       phone: user.phone, title: user.title, avatarColor: user.avatar_color, profilePhoto: user.profile_photo ?? null,
-      platformRole: user.platform_role ?? null, tenant,
+      platformRole: user.platform_role ?? null,
+      staffRole: user.staff_role ?? null,
+      staffRoleLabel: user.staff_role ? staffRoleLabel(user.staff_role) : null,
+      staffModules: user.staff_role ? staffModulesOf(user.staff_role) : null,
+      staffPermissions: user.staff_role ? staffPermissionsOf(user.staff_role) : null,
+      tenant,
     },
     access: accessState(tenant ? tenantOf(user) : null),
     expiresAt,

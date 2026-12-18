@@ -13,6 +13,7 @@ import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import { isOfflineQueued } from '../lib/offline';
 import type { ListResponse, Meta, SchoolCard, Student, StudentDetail, StudentHistoryResponse } from '../lib/types';
 import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import { ATTENDANCE_STATUS, PAYMENT_STATUS, STUDENT_STATUS, appreciationOf, labelOf, toneOf } from '../lib/labels';
 import { ageFrom, colorFor, formatAverage, formatDate, formatMoney, relativeTime, toDateInput } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
@@ -76,6 +77,7 @@ export function Students() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const isAdmin = user?.role === 'admin';
+  const canManageStudents = hasStaffPermission(user, 'students.manage');
   const isParent = user?.role === 'parent';
 
   const [search, setSearch] = useState('');
@@ -92,6 +94,7 @@ export function Students() {
   const [studentInvitation, setStudentInvitation] = useState<StudentInvitation | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [cardPreview, setCardPreview] = useState<SchoolCard | null>(null);
+  const [queuedCardPreview, setQueuedCardPreview] = useState<SchoolCard | null>(null);
   /** Carte envoyée à l'impression : recto puis verso, rien d'autre. */
   const [printingCard, setPrintingCard] = useState<SchoolCard | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -120,7 +123,7 @@ export function Students() {
   useEffect(() => { setPage(1); }, [search, classFilter, statusFilter, typeFilter]);
 
   useEffect(() => {
-    if (searchParams.get('new') === '1' && isAdmin) {
+    if (searchParams.get('new') === '1' && canManageStudents) {
       openCreate();
       const next = new URLSearchParams(searchParams);
       next.delete('new');
@@ -199,11 +202,20 @@ export function Students() {
     }
   }
 
+  function closeCreationAccess() {
+    setParentAccess(null);
+    setStudentInvitation(null);
+    if (queuedCardPreview) {
+      setCardPreview(queuedCardPreview);
+      setQueuedCardPreview(null);
+    }
+  }
+
   const saveMutation = useMutation({
     mutationFn: (payload: FormState) => (
       editing
-        ? patch<{ student: Student; parentAccess: ParentAccess | null; studentAccess: StudentInvitation | null }>(`/students/${editing.id}`, payload)
-        : post<{ student: Student; parentAccess: ParentAccess | null; studentAccess: StudentInvitation | null }>('/students', payload)
+        ? patch<{ student: Student; card?: SchoolCard | null; parentAccess: ParentAccess | null; studentAccess: StudentInvitation | null }>(`/students/${editing.id}`, payload)
+        : post<{ student: Student; card: SchoolCard | null; parentAccess: ParentAccess | null; studentAccess: StudentInvitation | null }>('/students', payload)
     ),
     onSuccess: async (result) => {
       queryClient.invalidateQueries({ queryKey: ['students'] });
@@ -215,27 +227,42 @@ export function Students() {
         toast.success('Élève enregistré sur cet appareil', `${result.localReference} — synchronisation automatique au retour du réseau.`);
         return;
       }
-      // Le compte parent est ouvert automatiquement : ses identifiants
-      // s'affichent une seule fois, prêts à être transmis à la famille.
+      if (editing) {
+        // La modification peut également renouveler un accès : garder son
+        // dialogue prioritaire sur la carte éventuelle de la fiche.
+        if (result.parentAccess?.credentials) setParentAccess(result.parentAccess);
+        if (result.studentAccess) setStudentInvitation({
+          ...result.studentAccess,
+          link: `${window.location.origin}${result.studentAccess.link}`,
+        });
+        toast.success('Fiche mise à jour', `${form.firstName} ${form.lastName} a été modifié.`);
+        return;
+      }
+
+      // La carte est émise pendant la transaction d'inscription. Récupérer son
+      // aperçu avant d'ouvrir le dialogue d'accès afin de pouvoir l'afficher
+      // juste après, sans superposer deux fenêtres modales.
+      let createdCard: SchoolCard | null = result.card ?? null;
+      if (!createdCard) {
+        try {
+          const { card } = await get<{ card: SchoolCard }>(`/cards/${result.student.id}`);
+          createdCard = card;
+        } catch {
+          /* la carte reste consultable depuis la page Cartes scolaires */
+        }
+      }
+      const accessDialogWillOpen = Boolean(result.parentAccess?.credentials || result.studentAccess);
+      if (accessDialogWillOpen) setQueuedCardPreview(createdCard);
+      else setCardPreview(createdCard);
+
+      // Le compte est ouvert à l'inscription : afficher ses identifiants ou le
+      // lien une seule fois, puis montrer l'aperçu de carte à la fermeture.
       if (result.parentAccess?.credentials) setParentAccess(result.parentAccess);
       if (result.studentAccess) setStudentInvitation({
         ...result.studentAccess,
         link: `${window.location.origin}${result.studentAccess.link}`,
       });
-      if (editing) {
-        toast.success('Fiche mise à jour', `${form.firstName} ${form.lastName} a été modifié.`);
-        return;
-      }
       toast.success('Élève inscrit', `${form.firstName} ${form.lastName} rejoint la scolarité.`);
-      // La carte scolaire est émise automatiquement : on l'affiche tout de suite,
-      // sauf si l'accès parent vient déjà d'ouvrir une fenêtre.
-      if (result.parentAccess?.credentials || result.studentAccess) return;
-      try {
-        const { card } = await get<{ card: SchoolCard }>(`/cards/${result.student.id}`);
-        setCardPreview(card);
-      } catch {
-        /* la carte reste consultable depuis la page Cartes scolaires */
-      }
     },
     onError: (error: ApiError) => setFormError(error.message),
   });
@@ -324,9 +351,9 @@ export function Students() {
         ) : (
           <>
             <Button icon={Download} onClick={exportCsv} disabled={!filtered.length}>{__snaT("Exporter")}</Button>
-            {isAdmin && <Button icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>{<StaticText source={"Importer"} />}</Button>}
-            {isAdmin && <Button icon={Users} onClick={() => setSearch('')}>{<StaticText source={"Tout afficher"} />}</Button>}
-            {isAdmin && <Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Nouvel élève"} />}</Button>}
+            {canManageStudents && <Button icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>{<StaticText source={"Importer"} />}</Button>}
+            {canManageStudents && <Button icon={Users} onClick={() => setSearch('')}>{<StaticText source={"Tout afficher"} />}</Button>}
+            {canManageStudents && <Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Nouvel élève"} />}</Button>}
           </>
         )}
       />
@@ -380,7 +407,7 @@ export function Students() {
             description={hasFilters ? 'Essayez un autre nom, une autre classe ou réinitialisez les filtres.' : isParent ? 'Contactez le secrétariat pour associer votre compte à une fiche élève.' : 'Commencez par inscrire un premier élève pour alimenter la scolarité.'}
             action={hasFilters ? (
               <Button onClick={() => { setSearch(''); setClassFilter(''); setStatusFilter(''); setTypeFilter(''); }}>{<StaticText source={"Réinitialiser les filtres"} />}</Button>
-            ) : isAdmin ? (
+            ) : canManageStudents ? (
               <Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Inscrire un élève"} />}</Button>
             ) : isParent ? <Link className="btn btn-primary" to="/app/messages">{<StaticText source={"Contacter l’école"} />}</Link> : undefined}
           />
@@ -469,8 +496,8 @@ export function Students() {
                           <div className="actions" onClick={(event) => event.stopPropagation()}>
                             <IconButton icon={Eye} label={t("Voir la fiche")} disabled={student.offlinePending} onClick={() => setDetailId(student.id)} />
                             <IconButton icon={CreditCard} label={t("Carte scolaire")} disabled={student.offlinePending} onClick={() => openCard(student.id)} />
-                            {isAdmin && <IconButton icon={Pencil} label={t("Modifier")} disabled={student.offlinePending} onClick={() => openEdit(student)} />}
-                            {isAdmin && <IconButton icon={Trash2} label={t("Supprimer")} disabled={student.offlinePending} tone="danger" onClick={() => setToDelete(student)} />}
+                            {canManageStudents && <IconButton icon={Pencil} label={t("Modifier")} disabled={student.offlinePending} onClick={() => openEdit(student)} />}
+                            {canManageStudents && <IconButton icon={Trash2} label={t("Supprimer")} disabled={student.offlinePending} tone="danger" onClick={() => setToDelete(student)} />}
                           </div>
                         </td>
                       </tr>
@@ -637,16 +664,16 @@ export function Students() {
       />
 
       {parentAccess && (
-        <ParentAccessModal access={parentAccess} onClose={() => setParentAccess(null)} />
+        <ParentAccessModal access={parentAccess} onClose={closeCreationAccess} hasPendingCard={Boolean(queuedCardPreview)} />
       )}
       {studentInvitation && (
-        <StudentInvitationModal invitation={studentInvitation} onClose={() => setStudentInvitation(null)} />
+        <StudentInvitationModal invitation={studentInvitation} onClose={closeCreationAccess} hasPendingCard={Boolean(queuedCardPreview)} />
       )}
 
       <StudentDrawer
         studentId={detailId}
         onClose={() => setDetailId(null)}
-        canManage={isAdmin}
+        canManage={canManageStudents}
         studentPortalEnabled={Boolean(studentPortalStatus.data?.enabled)}
         onParentAccess={setParentAccess}
         onEdit={(student) => { setDetailId(null); openEdit(student); }}
@@ -977,7 +1004,7 @@ function InfoRow({ icon: Icon, label, value }: { icon: typeof Phone; label: stri
  * Un clic copie un message prêt à envoyer par WhatsApp ou par SMS si l'e-mail
  * de l'établissement n'est pas encore actif.
  */
-function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose: () => void }) {
+function ParentAccessModal({ access, onClose, hasPendingCard }: { access: ParentAccess; onClose: () => void; hasPendingCard: boolean }) {
   const toast = useToast();
   const [copied, setCopied] = useState<string | null>(null);
   const credentials = access.credentials;
@@ -1060,6 +1087,7 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
         ) : (
           <p className="small muted">{<StaticText source={"Aucun nouvel identifiant n’a été généré : la famille possède déjà un compte et son mot de passe reste inchangé. Utilisez « Nouveau mot de passe » pour le régénérer."} />}</p>
         )}
+        {hasPendingCard && <div className="callout info small"><CreditCard size={16} /><span><StaticText source="Fermez cette fenêtre pour ouvrir l’aperçu de la carte scolaire." /></span></div>}
       </div>
     </Modal>
   );
@@ -1345,7 +1373,7 @@ function StudentPersonalDocuments({ studentId }: { studentId: string }) {
   </Card>;
 }
 
-function StudentInvitationModal({ invitation, onClose }: { invitation: StudentInvitation; onClose: () => void }) {
+function StudentInvitationModal({ invitation, onClose, hasPendingCard }: { invitation: StudentInvitation; onClose: () => void; hasPendingCard: boolean }) {
   const deliveryMessage = invitation.deliveryStatus === 'envoye'
     ? 'E-mail d’activation envoyé.'
     : invitation.deliveryStatus === 'en_attente'
@@ -1357,6 +1385,7 @@ function StudentInvitationModal({ invitation, onClose }: { invitation: StudentIn
     <div className="stack gap-10"><p className="small muted">{deliveryMessage}{<StaticText source={" Vous pouvez aussi transmettre ce lien en privé :"} />}</p>
       <Input readOnly value={invitation.link} onFocus={(event) => event.currentTarget.select()} />
       <Button type="button" variant="secondary" onClick={() => void navigator.clipboard?.writeText(invitation.link)}>{<StaticText source={"Copier le lien"} />}</Button>
+      {hasPendingCard && <div className="callout info small"><CreditCard size={16} /><span><StaticText source="Fermez cette fenêtre pour ouvrir l’aperçu de la carte scolaire." /></span></div>}
     </div>
   </Modal>;
 }

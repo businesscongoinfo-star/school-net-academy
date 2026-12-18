@@ -9,6 +9,7 @@ import {
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import type { Book, Loan, Meta } from '../lib/types';
 import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import { LOAN_STATUS, labelOf, toneOf } from '../lib/labels';
 import { formatDate, toDateInput } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
@@ -41,7 +42,7 @@ export function Library() {
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const isAdmin = user?.role === 'admin';
+  const canManageLibrary = hasStaffPermission(user, 'library.manage');
 
   const [tab, setTab] = useState<Tab>('ouvrages');
   const [search, setSearch] = useState('');
@@ -217,10 +218,10 @@ export function Library() {
               onClick={exportCsv}
               disabled={tab === 'ouvrages' ? !books.length : !loans.length}
             >{<StaticText source={"Exporter"} />}</Button>
-            {tab === 'ouvrages' && isAdmin && (
+            {tab === 'ouvrages' && canManageLibrary && (
               <Button variant="secondary" icon={Plus} onClick={openCreateBook}>Ajouter un ouvrage</Button>
             )}
-            {isAdmin && (
+            {canManageLibrary && (
               <Button variant="primary" icon={ArrowLeftRight} onClick={() => { setLoanError(null); setLoanOpen(true); }}>
                 Enregistrer un prêt
               </Button>
@@ -275,7 +276,7 @@ export function Library() {
                   icon={LibraryIcon}
                   title="Aucun ouvrage"
                   description={search || category ? 'Aucun résultat pour ces filtres.' : 'Constituez le fonds documentaire de l’établissement.'}
-                  action={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreateBook}>Ajouter un ouvrage</Button> : undefined}
+                  action={canManageLibrary ? <Button variant="primary" icon={Plus} onClick={openCreateBook}>Ajouter un ouvrage</Button> : undefined}
                 />
               </div>
             )}
@@ -321,7 +322,7 @@ export function Library() {
                         </td>
                         <td>
                           <div className="actions" style={{ opacity: 1 }}>
-                            {isAdmin && book.copiesAvailable > 0 && (
+                            {canManageLibrary && book.copiesAvailable > 0 && (
                               <IconButton
                                 icon={ArrowLeftRight}
                                 label="Prêter"
@@ -332,8 +333,8 @@ export function Library() {
                                 }}
                               />
                             )}
-                            {isAdmin && <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEditBook(book)} />}
-                            {isAdmin && <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(book)} />}
+                            {canManageLibrary && <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEditBook(book)} />}
+                            {canManageLibrary && <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(book)} />}
                           </div>
                         </td>
                       </tr>
@@ -371,7 +372,7 @@ export function Library() {
                   icon={ArrowLeftRight}
                   title="Aucun prêt"
                   description="Les emprunts enregistrés apparaîtront ici avec leur échéance."
-                  action={isAdmin ? <Button variant="primary" icon={Plus} onClick={() => setLoanOpen(true)}>Enregistrer un prêt</Button> : undefined}
+                  action={canManageLibrary ? <Button variant="primary" icon={Plus} onClick={() => setLoanOpen(true)}>Enregistrer un prêt</Button> : undefined}
                 />
               </div>
             )}
@@ -415,7 +416,7 @@ export function Library() {
                         </td>
                         <td>
                           <div className="actions" style={{ opacity: 1 }}>
-                            {isAdmin && loan.status !== 'rendu' && (
+                            {canManageLibrary && loan.status !== 'rendu' && (
                               <Button
                                 size="sm"
                                 variant="soft"

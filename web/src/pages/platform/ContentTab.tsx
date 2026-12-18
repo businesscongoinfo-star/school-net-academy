@@ -2,7 +2,7 @@ import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI }
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Save, RotateCcw, Eye, Type, BarChart3, CreditCard, Mail, Phone, Megaphone, Globe2, AlertTriangle, Handshake, Plus, Trash2, ImagePlus, Share2,
+  Save, RotateCcw, Eye, Type, BarChart3, CreditCard, Mail, Phone, Megaphone, Globe2, AlertTriangle, Handshake, Plus, Trash2, ImagePlus, Share2, PlayCircle, FileText,
 } from 'lucide-react';
 import { ApiError, get, post, put } from '../../lib/api';
 import { Badge, Button, Card, Field, Input, Textarea } from '../../components/ui';
@@ -19,23 +19,25 @@ import { StaticText } from '../../components/static-text';
  * restent disponibles via « Réinitialiser ».
  */
 
-type Section = 'branding' | 'hero' | 'stats' | 'pricing' | 'contact' | 'secretariat' | 'banner' | 'partners' | 'illustrations' | 'social';
+type Section = 'branding' | 'hero' | 'video' | 'stats' | 'pricing' | 'contact' | 'secretariat' | 'legal' | 'banner' | 'partners' | 'illustrations' | 'social';
 
 const SECTIONS: { id: Section; label: string; icon: typeof Type }[] = [
   { id: 'branding', label: 'Logo plateforme', icon: ImagePlus },
   { id: 'hero', label: 'Page d’accueil', icon: Type },
+  { id: 'video', label: 'Vidéo publique', icon: PlayCircle },
   { id: 'stats', label: 'Chiffres clés', icon: BarChart3 },
   { id: 'partners', label: 'Partenaires & collaborateurs', icon: Handshake },
   { id: 'illustrations', label: 'Images d’accueil', icon: ImagePlus },
   { id: 'pricing', label: 'Tarifs', icon: CreditCard },
   { id: 'contact', label: 'Contact public', icon: Mail },
   { id: 'secretariat', label: 'Secrétariat', icon: Phone },
+  { id: 'legal', label: 'Textes légaux', icon: FileText },
   { id: 'social', label: 'Réseaux sociaux', icon: Share2 },
   { id: 'banner', label: 'Bandeau', icon: Megaphone },
 ];
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-export function ContentTab({ canWrite, canManageBrand, canManageSecretariat }: { canWrite: boolean; canManageBrand: boolean; canManageSecretariat: boolean }) {
+export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, canManageLegal }: { canWrite: boolean; canManageBrand: boolean; canManageSecretariat: boolean; canManageLegal: boolean }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const { success, error: toastError } = useToast();
@@ -126,6 +128,16 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat }: {
     finally { setUploading(false); }
   }
 
+  async function pickVideoPoster(file?: File) {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const url = await uploadImage(file, 'illustration');
+      setDraft((current) => ({ ...current, video: { ...current.video, posterUrl: url } }));
+    } catch (error) { toastError(error instanceof Error ? error.message : 'Affiche impossible à importer.'); }
+    finally { setUploading(false); }
+  }
+
   async function replaceIllustration(file: File | undefined, index: number) {
     if (!file) return;
     setUploading(true);
@@ -181,6 +193,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat }: {
         {SECTIONS.filter((entry) => {
           if (['branding', 'social'].includes(entry.id) && !canManageBrand) return false;
           if (entry.id === 'secretariat' && !canManageSecretariat) return false;
+          if (entry.id === 'legal' && !canManageLegal) return false;
           return true;
         }).map((entry) => (
           <button
@@ -224,6 +237,39 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat }: {
               ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['linkedin', 'LinkedIn'],
               ['youtube', 'YouTube'], ['tiktok', 'TikTok'], ['x', 'X'],
             ] as const).map(([key, label]) => <Field key={key} label={label} htmlFor={`social-${key}`}><Input id={`social-${key}`} type="url" maxLength={500} placeholder="https://…" value={draft.social[key]} onChange={(e) => setDraft({ ...draft, social: { ...draft.social, [key]: e.target.value } })} /></Field>)}</div>
+          </div>}
+          {section === 'video' && <div className="stack gap-16">
+            <div>
+              <h3>Vidéo de présentation publique</h3>
+              <p className="small muted">La page d’accueil lit une vidéo MP4 ou WebM directe. Le lecteur, l’affiche et les sous-titres restent accessibles; les liens sont validés côté serveur.</p>
+            </div>
+            <label className="row gap-8" style={{ alignItems: 'center', fontSize: 13 }}>
+              <input type="checkbox" checked={draft.video.enabled}
+                onChange={(event) => setDraft({ ...draft, video: { ...draft.video, enabled: event.target.checked } })} />
+              Afficher la vidéo sur la page d’accueil
+            </label>
+            <Field label="Adresse directe de la vidéo" hint="HTTPS vers un fichier .mp4 ou .webm, ou le chemin local /videos/school-net-academy-presentation.mp4.">
+              <Input type="text" maxLength={500} value={draft.video.url}
+                onChange={(event) => setDraft({ ...draft, video: { ...draft.video, url: event.target.value } })} />
+            </Field>
+            <div className="form-grid">
+              <Field label="Affiche (poster)" hint="URL HTTPS, affiche par défaut ou image importée ci-dessous.">
+                <Input type="text" maxLength={500} value={draft.video.posterUrl}
+                  onChange={(event) => setDraft({ ...draft, video: { ...draft.video, posterUrl: event.target.value } })} />
+              </Field>
+              <Field label="Sous-titres français (WebVTT)" hint="Lien HTTPS vers un .vtt ou chemin de sous-titres par défaut; laissez vide pour ne pas afficher de piste.">
+                <Input type="text" maxLength={500} value={draft.video.subtitlesUrl}
+                  onChange={(event) => setDraft({ ...draft, video: { ...draft.video, subtitlesUrl: event.target.value } })} />
+              </Field>
+              <label className="field span-2">
+                <span className="label">Importer une affiche</span>
+                <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canWrite || uploading}
+                  style={{ display: 'block', marginTop: 8, maxWidth: '100%' }}
+                  onChange={(event) => { void pickVideoPoster(event.target.files?.[0]); event.target.value = ''; }} />
+              </label>
+            </div>
+            {draft.video.posterUrl && <img src={draft.video.posterUrl} alt="Aperçu de l’affiche vidéo" style={{ maxWidth: '100%', width: 480, maxHeight: 270, objectFit: 'cover', borderRadius: 12 }} />}
+            {uploading && <p role="status" className="small muted">Import de l’affiche…</p>}
           </div>}
           {section === 'hero' && (
             <div className="form-grid">
@@ -415,6 +461,81 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat }: {
                   <Input maxLength={200} value={draft.secretariat.hours} onChange={(e) => setSecretariat('hours', e.target.value)} />
                 </Field>
               </div>
+            </div>
+          )}
+
+          {section === 'legal' && canManageLegal && (
+            <div className="stack gap-16">
+              <div>
+                <h3>Conditions et confidentialité</h3>
+                <p className="small muted">Ces textes sont publiés sur les pages Conditions d’utilisation et Confidentialité. Leur modification et leur réinitialisation sont réservées au propriétaire de la plateforme.</p>
+              </div>
+              <div className="form-grid">
+                <Field label="Dernière mise à jour">
+                  <Input maxLength={40} value={draft.legal.updatedAt}
+                    onChange={(event) => setDraft({ ...draft, legal: { ...draft.legal, updatedAt: event.target.value } })} />
+                </Field>
+                <Field label="E-mail de contact légal">
+                  <Input type="email" maxLength={160} value={draft.legal.contactEmail}
+                    onChange={(event) => setDraft({ ...draft, legal: { ...draft.legal, contactEmail: event.target.value } })} />
+                </Field>
+                <Field label="Titre du bloc de contact">
+                  <Input maxLength={100} value={draft.legal.contactTitle}
+                    onChange={(event) => setDraft({ ...draft, legal: { ...draft.legal, contactTitle: event.target.value } })} />
+                </Field>
+                <Field label="Texte du bloc de contact">
+                  <Input maxLength={600} value={draft.legal.contactText}
+                    onChange={(event) => setDraft({ ...draft, legal: { ...draft.legal, contactText: event.target.value } })} />
+                </Field>
+              </div>
+              {(['terms', 'privacy'] as const).map((documentKey) => {
+                const document = draft.legal[documentKey];
+                const label = documentKey === 'terms' ? 'Conditions d’utilisation' : 'Politique de confidentialité';
+                return (
+                  <section key={documentKey} className="stack gap-12" style={{ border: '1px solid var(--line)', borderRadius: 12, padding: 16 }}>
+                    <h4>{label}</h4>
+                    <Field label="Introduction">
+                      <Textarea rows={3} maxLength={2400} value={document.intro}
+                        onChange={(event) => setDraft({
+                          ...draft,
+                          legal: { ...draft.legal, [documentKey]: { ...document, intro: event.target.value } },
+                        })} />
+                    </Field>
+                    {document.sections.map((item, index) => (
+                      <div key={`${documentKey}-${index}`} className="form-grid" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+                        <Field label={`Titre de la section ${index + 1}`} className="span-2">
+                          <Input maxLength={140} value={item.heading}
+                            onChange={(event) => setDraft({
+                              ...draft,
+                              legal: {
+                                ...draft.legal,
+                                [documentKey]: {
+                                  ...document,
+                                  sections: document.sections.map((current, currentIndex) => currentIndex === index
+                                    ? { ...current, heading: event.target.value } : current),
+                                },
+                              },
+                            })} />
+                        </Field>
+                        <Field label="Texte" className="span-2">
+                          <Textarea rows={4} maxLength={2400} value={item.body}
+                            onChange={(event) => setDraft({
+                              ...draft,
+                              legal: {
+                                ...draft.legal,
+                                [documentKey]: {
+                                  ...document,
+                                  sections: document.sections.map((current, currentIndex) => currentIndex === index
+                                    ? { ...current, body: event.target.value } : current),
+                                },
+                              },
+                            })} />
+                        </Field>
+                      </div>
+                    ))}
+                  </section>
+                );
+              })}
             </div>
           )}
 

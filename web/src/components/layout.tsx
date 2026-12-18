@@ -8,10 +8,12 @@ import {
   UtensilsCrossed, Banknote, ShoppingBag,
 } from 'lucide-react';
 import { clsx } from 'clsx';
-import { useIsFetching } from '@tanstack/react-query';
+import { useIsFetching, useQuery } from '@tanstack/react-query';
 import { useAuth } from '../lib/auth';
+import { get } from '../lib/api';
 import { ROLE_LABEL } from '../lib/labels';
 import { Avatar, IconButton } from './ui';
+import { hasStaffModule, hasStaffPermission } from '../lib/staff-permissions';
 import { Logo } from './logo';
 import { NotificationsBell } from './notifications-bell';
 import { MobileTabBar } from './mobile-tabs';
@@ -41,6 +43,10 @@ export interface NavItem {
   roles: string[];
   /** Domaine requis pour un compte du personnel (voir `server/roles.js`). */
   module?: string;
+  /** Service contrôlé par la super-administration pour l'établissement. */
+  service?: string;
+  /** Permission requise pour ouvrir la page (même règle que RoleGate). */
+  permission?: string;
 }
 
 const SECTIONS: { title: string; items: NavItem[] }[] = [
@@ -48,56 +54,56 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
     title: 'Pilotage',
     items: [
       { to: '/app', label: 'Tableau de bord', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent', 'staff'] },
-      { to: '/app/messages', label: 'Messagerie', icon: MessagesSquare, roles: ['admin', 'teacher', 'parent', 'staff'] },
-      { to: '/app/rapports', label: 'Rapports & analyses', icon: BarChart3, roles: ['admin', 'teacher'] },
+      { to: '/app/messages', label: 'Messagerie', icon: MessagesSquare, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'announcements', service: 'communication' },
+      { to: '/app/rapports', label: 'Rapports & analyses', icon: BarChart3, roles: ['admin', 'teacher', 'staff'], module: 'analytics', service: 'analytique' },
     ],
   },
   {
     title: 'Scolarité',
     items: [
-      { to: '/app/eleves', label: 'Élèves', icon: Users, roles: ['admin', 'teacher'] },
+      { to: '/app/eleves', label: 'Élèves', icon: Users, roles: ['admin', 'teacher', 'staff'], module: 'students' },
       { to: '/app/mes-enfants', label: 'Mes enfants', icon: Users, roles: ['parent'] },
-      { to: '/app/classes', label: 'Classes', icon: School, roles: ['admin', 'teacher'] },
+      { to: '/app/classes', label: 'Classes', icon: School, roles: ['admin', 'teacher', 'staff'], module: 'classes' },
       { to: '/app/enseignants', label: 'Enseignants', icon: GraduationCap, roles: ['admin', 'staff'], module: 'teachers' },
-      { to: '/app/presences', label: 'Présences', icon: UserCheck, roles: ['admin', 'teacher'] },
-      { to: '/app/cartes', label: 'Cartes scolaires', icon: CreditCard, roles: ['admin', 'teacher'] },
+      { to: '/app/presences', label: 'Présences', icon: UserCheck, roles: ['admin', 'teacher', 'staff'], module: 'attendance', service: 'presences' },
+      { to: '/app/cartes', label: 'Cartes scolaires', icon: CreditCard, roles: ['admin', 'teacher', 'staff'], module: 'cards', service: 'presences' },
     ],
   },
   {
     title: 'Université',
     items: [
-      { to: '/app/facultes', label: 'Facultés', icon: Building2, roles: ['admin', 'teacher'] },
-      { to: '/app/filieres', label: 'Filières', icon: Layers, roles: ['admin', 'teacher'] },
-      { to: '/app/unites', label: "Unités d'enseignement", icon: BookOpen, roles: ['admin', 'teacher'] },
-      { to: '/app/emploi-du-temps', label: 'Emploi du temps', icon: CalendarDays, roles: ['admin', 'teacher'] },
-      { to: '/app/bibliotheque', label: 'Bibliothèque', icon: Library, roles: ['admin'] },
-      { to: '/app/residences', label: 'Résidences & internat', icon: Home, roles: ['admin', 'teacher'] },
+      { to: '/app/facultes', label: 'Facultés', icon: Building2, roles: ['admin', 'teacher', 'staff'], module: 'university', service: 'universite' },
+      { to: '/app/filieres', label: 'Filières', icon: Layers, roles: ['admin', 'teacher', 'staff'], module: 'university', service: 'universite' },
+      { to: '/app/unites', label: "Unités d'enseignement", icon: BookOpen, roles: ['admin', 'teacher', 'staff'], module: 'university', service: 'universite' },
+      { to: '/app/emploi-du-temps', label: 'Emploi du temps', icon: CalendarDays, roles: ['admin', 'teacher', 'staff'], module: 'timetable', service: 'emploi_du_temps' },
+      { to: '/app/bibliotheque', label: 'Bibliothèque', icon: Library, roles: ['admin', 'teacher', 'staff'], module: 'library', service: 'bibliotheque' },
+      { to: '/app/residences', label: 'Résidences & internat', icon: Home, roles: ['admin', 'teacher', 'staff'], module: 'residences', service: 'residences' }
     ],
   },
   {
     title: 'Administration',
     items: [
-      { to: '/app/inscriptions', label: 'Inscriptions', icon: ClipboardList, roles: ['admin'] },
+      { to: '/app/inscriptions', label: 'Inscriptions', icon: ClipboardList, roles: ['admin', 'staff'], module: 'admissions' },
       { to: '/app/parents', label: 'Parents & familles', icon: Users, roles: ['admin'] },
       { to: '/app/equipe', label: 'Équipe & accès', icon: Users, roles: ['admin'] },
       { to: '/app/etablissements', label: 'Établissements', icon: Building2, roles: ['admin'] },
-      { to: '/app/cantine', label: 'Cantine', icon: UtensilsCrossed, roles: ['admin', 'staff'], module: 'canteen' },
-      { to: '/app/paiements', label: 'Paiements', icon: Wallet, roles: ['admin', 'parent'] },
-      { to: '/app/paiements-avances', label: 'Paiements avancés', icon: ReceiptText, roles: ['admin'] },
-      { to: '/app/paiements-avances?onglet=encaissements', label: 'Encaissements & retraits', icon: Banknote, roles: ['admin'] },
-      { to: '/app/resultats', label: 'Résultats', icon: Award, roles: ['admin', 'teacher', 'parent'] },
+      { to: '/app/cantine', label: 'Cantine', icon: UtensilsCrossed, roles: ['admin', 'staff'], module: 'canteen', service: 'cantine' },
+      { to: '/app/paiements', label: 'Paiements', icon: Wallet, roles: ['admin', 'parent', 'staff'], module: 'payments', service: 'paiements' },
+      { to: '/app/paiements-avances', label: 'Paiements avancés', icon: ReceiptText, roles: ['admin', 'staff'], module: 'finance', service: 'paiements', permission: 'finance.manage' },
+      { to: '/app/paiements-avances?onglet=encaissements', label: 'Encaissements & retraits', icon: Banknote, roles: ['admin', 'staff'], module: 'finance', service: 'paiements', permission: 'finance.manage' },
+      { to: '/app/resultats', label: 'Résultats', icon: Award, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'grades', service: 'notes' },
       { to: '/app/abonnement', label: 'Abonnement', icon: BadgeDollarSign, roles: ['admin'] },
-      { to: '/app/assistance', label: 'Assistance', icon: LifeBuoy, roles: ['admin', 'parent'] },
+      { to: '/app/assistance', label: 'Assistance', icon: LifeBuoy, roles: ['admin', 'parent', 'teacher', 'staff'] },
     ],
   },
   {
     title: 'Pédagogie',
     items: [
-      { to: '/app/cours', label: 'Cours en ligne', icon: BookOpen, roles: ['admin', 'teacher'] },
-      { to: '/app/ressources', label: 'Boutique de ressources', icon: ShoppingBag, roles: ['admin', 'parent'] },
-      { to: '/app/apprendre', label: 'Apprendre à la maison', icon: BookOpen, roles: ['parent'] },
-      { to: '/app/tuteur', label: 'Assistant pédagogique', icon: BookOpen, roles: ['admin', 'teacher'] },
-      { to: '/app/annonces', label: 'Annonces', icon: Megaphone, roles: ['admin', 'teacher', 'parent'] },
+      { to: '/app/cours', label: 'Cours en ligne', icon: BookOpen, roles: ['admin', 'teacher', 'staff'], module: 'courses', service: 'cours_en_ligne' },
+      { to: '/app/ressources', label: 'Boutique de ressources', icon: ShoppingBag, roles: ['admin', 'parent'], service: 'boutique_ressources' },
+      { to: '/app/apprendre', label: 'Apprendre à la maison', icon: BookOpen, roles: ['parent'], service: 'cours_en_ligne' },
+      { to: '/app/tuteur', label: 'Assistant pédagogique', icon: BookOpen, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'courses', service: 'cours_en_ligne' },
+      { to: '/app/annonces', label: 'Annonces', icon: Megaphone, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'announcements', service: 'communication' }
     ],
   },
 ];
@@ -127,6 +133,14 @@ export function AppShell() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [theme, setThemeState] = useState<Theme>(() => readTheme());
   const menuRef = useRef<HTMLDivElement>(null);
+  const tenantId = user?.tenantId ?? user?.tenant?.id ?? null;
+  const serviceModulesQuery = useQuery({
+    queryKey: ['tenant-modules', tenantId],
+    queryFn: () => get<{ enabled: string[] }>('/modules'),
+    enabled: Boolean(tenantId),
+    staleTime: 30_000,
+  });
+  const enabledServices = serviceModulesQuery.data?.enabled;
 
   // Raccourci global ⌘K / Ctrl+K (et « / » hors champ de saisie).
   useEffect(() => {
@@ -206,9 +220,17 @@ export function AppShell() {
   /** Un compte du personnel ne voit que les entrées de son domaine. */
   const visibleFor = (item: NavItem) => {
     if (!item.roles.includes(role) || !institutionRouteVisible(institutionMode, item.to)) return false;
-    if (role !== 'staff') return true;
-    if (!item.module) return true;
-    return (user.staffModules ?? []).includes(item.module);
+    // Une route à service activé n'est pas affichée tant que l'état du tenant
+    // n'a pas été chargé : la barre latérale ne clignote pas avec des liens
+    // auxquels l'API répondrait ensuite 403.
+    if (item.service && tenantId && !enabledServices) return false;
+    // L'historique des achats reste accessible aux familles et à la direction,
+    // même lorsque le catalogue et les nouveaux achats sont suspendus.
+    if (item.service && item.service !== 'boutique_ressources'
+        && enabledServices && !enabledServices.includes(item.service)) return false;
+    if (item.module && (role === 'staff' || role === 'teacher') && !hasStaffModule(user, item.module)) return false;
+    if (item.permission && !hasStaffPermission(user, item.permission)) return false;
+    return true;
   };
   // L'espace de paramètres plateforme reste dans sa coquille dédiée, même si le
   // compte super-admin est aussi rattaché à un établissement.
@@ -361,7 +383,7 @@ export function AppShell() {
                 <span className="hide-sm">{trialLabel}</span>
               </NavLink>
             )}
-            <NotificationsBell />
+            {(!tenantId || enabledServices?.includes('communication')) && <NotificationsBell />}
             <div style={{ position: 'relative' }} ref={menuRef}>
               <button className="topbar-user" onClick={() => setMenuOpen((open) => !open)} aria-label="Menu du compte" data-sna-i18n-aria-label={"Menu du compte"} aria-expanded={menuOpen}>
                 <Avatar name={user.name} color={user.avatarColor} src={user.profilePhoto} size="sm" />
@@ -408,7 +430,7 @@ export function AppShell() {
         <main className="page" id="contenu-principal" tabIndex={-1} dir={language === 'ar' ? 'rtl' : 'ltr'}>
           <Outlet />
         </main>
-        <MobileTabBar role={role} modules={user.staffModules} institutionMode={institutionMode} onMore={() => setSidebarOpen(true)} moreOpen={sidebarOpen} />
+        <MobileTabBar user={user} enabledServices={tenantId ? enabledServices ?? [] : undefined} institutionMode={institutionMode} onMore={() => setSidebarOpen(true)} moreOpen={sidebarOpen} />
         <AiChat />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
         <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

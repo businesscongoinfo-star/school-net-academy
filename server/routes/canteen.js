@@ -4,6 +4,7 @@ import { all, get, now, run, uid } from '../db.js';
 import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, schoolScope, schoolIdOf, todayISO } from '../helpers.js';
 import { CANTEEN_MEALS, CANTEEN_PLANS } from '../canteen.js';
 import { notifyStudent } from '../notify.js';
+import { staffCanAccess, userHasStaffPermission } from '../roles.js';
 
 /**
  * Cantine de l'établissement.
@@ -16,6 +17,24 @@ import { notifyStudent } from '../notify.js';
  * servis restent dans l'historique pour la comptabilité et les familles.
  */
 const router = Router();
+
+// L'API expose uniquement cette page aux rôles visibles dans App.tsx : la
+// direction et le personnel dont la fiche de poste ouvre le domaine cantine.
+router.use((req, res, next) => {
+  const user = req.user;
+  const canAccess = user?.role === 'admin'
+    || (user?.role === 'staff' && staffCanAccess(user.staffRole, 'canteen'));
+  if (!canAccess) {
+    return res.status(403).json({ error: "Votre profil n'a pas accès à la cantine.", code: 'ACCES_MODULE_REFUSE' });
+  }
+  next();
+});
+
+function requireCanteenManager(user) {
+  if (!userHasStaffPermission(user, 'canteen.manage')) {
+    throw forbidden("Votre rôle ne permet pas de gérer les opérations de cantine.");
+  }
+}
 
 const schoolId = (req) => schoolIdOf(req.user);
 const money = (minor) => Math.round(Number(minor) || 0);
@@ -93,6 +112,7 @@ const menuSchema = z.object({
 
 /** Crée ou remplace le menu d'un service : un seul menu par jour et par service. */
 router.post('/menus', asyncHandler(async (req, res) => {
+  requireCanteenManager(req.user);
   const id = schoolId(req);
   if (!id) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
   const data = parseBody(menuSchema, req.body);
@@ -135,6 +155,7 @@ const subscriptionSchema = z.object({
 });
 
 router.post('/subscriptions', asyncHandler(async (req, res) => {
+  requireCanteenManager(req.user);
   const id = schoolId(req);
   if (!id) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
   const data = parseBody(subscriptionSchema, req.body);
@@ -166,6 +187,7 @@ router.post('/subscriptions', asyncHandler(async (req, res) => {
 
 /** Change le statut d'un abonnement (actif / suspendu) ou son tarif. */
 router.patch('/subscriptions/:id', asyncHandler(async (req, res) => {
+  requireCanteenManager(req.user);
   const id = schoolId(req);
   const schema = z.object({
     status: z.enum(['actif', 'suspendu']).optional(),
@@ -214,6 +236,7 @@ const servingSchema = z.object({
  * renvoie `alreadyServed: true` (l'élève a déjà été servi aujourd'hui).
  */
 router.post('/servings', asyncHandler(async (req, res) => {
+  requireCanteenManager(req.user);
   const id = schoolId(req);
   if (!id) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
   const data = parseBody(servingSchema, req.body);

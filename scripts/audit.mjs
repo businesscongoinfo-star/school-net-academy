@@ -225,6 +225,22 @@ async function main() {
     return `${json.teacher.name} · ${json.teacher.subject}`;
   });
 
+  await check('Tableaux de bord par rôle', 'Enseignant : activité limitée à ses propres cours', async () => {
+    if (!teacher) throw new Error('compte enseignant indisponible');
+    const [activity, dashboard, courses] = await Promise.all([
+      teacher.ok('GET', '/api/activity'),
+      teacher.ok('GET', '/api/dashboard'),
+      teacher.ok('GET', '/api/courses'),
+    ]);
+    const items = activity.items ?? [];
+    const ownCourseIds = new Set((courses.items ?? [])
+      .filter((course) => course.teacherId === dashboard.teacher?.id)
+      .map((course) => course.id));
+    expect(items.every((item) => item.kind === 'course'), `activité scolaire exposée à l’enseignant : ${items.map((item) => item.kind).join(', ')}`);
+    expect(items.every((item) => ownCourseIds.has(item.id)), 'cours d’un autre enseignant exposé dans l’activité');
+    return `${items.length} activité(s) · cours personnels uniquement`;
+  });
+
   await check('Tableaux de bord par rôle', 'Parent : uniquement ses enfants', async () => {
     if (!parent) throw new Error('compte parent indisponible');
     const json = await parent.ok('GET', '/api/dashboard');
@@ -2281,15 +2297,25 @@ async function main() {
   });
 
   await check('Module 11 — plateforme', 'Couper puis rétablir un module', async () => {
-    const off = await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, {
-      module: 'paiements', enabled: false,
-    });
-    const disabled = off.modules.find((module) => module.code === 'paiements');
-    expect(disabled.enabled === false && disabled.source === 'ecole', 'module non coupé');
-    const on = await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, { reset: true });
-    const restored = on.modules.find((module) => module.code === 'paiements');
-    expect(restored.enabled === true && restored.source === 'plan', 'module non rétabli');
-    return 'coupé puis réinitialisé au plan';
+    const before = await superClient.ok('GET', `/api/platform/tenants/${createdTenantId}/modules`);
+    const original = before.modules.find((module) => module.code === 'paiements');
+    expect(Boolean(original), 'module paiements absent avant le test');
+    let off;
+    try {
+      off = await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, {
+        module: 'paiements', enabled: false,
+      });
+      const disabled = off.modules.find((module) => module.code === 'paiements');
+      expect(disabled.enabled === false && disabled.source === 'plateforme'
+        && disabled.platformOverride === false, 'contrôle plateforme non appliqué');
+    } finally {
+      await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, { reset: true });
+    }
+    const restored = await superClient.ok('GET', `/api/platform/tenants/${createdTenantId}/modules`);
+    const module = restored.modules.find((item) => item.code === 'paiements');
+    expect(module.enabled === original.enabled && module.source === original.source
+      && module.platformOverride === null, 'réinitialisation non restaurée à la valeur sous-jacente');
+    return `contrôle plateforme retiré · retour à ${module.source}`;
   });
 
   await check('Module 11 — plateforme', 'Supervision technique', async () => {
@@ -2994,13 +3020,23 @@ async function main() {
 
   await check('Module 2 — paiements avancés', 'Module coupé par la plateforme → finance inaccessible', async () => {
     await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, { module: 'paiements', enabled: false });
-    const blocked = await tenantClient.get('/api/finance/invoices');
-    expect(blocked.status === 403, `statut ${blocked.status} au lieu de 403`);
-    expect(blocked.json.code === 'module_inactif', 'code d’erreur inattendu');
-    await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, { reset: true });
+    let blocked;
+    try {
+      blocked = await tenantClient.get('/api/finance/invoices');
+      expect(blocked.status === 403, `statut ${blocked.status} au lieu de 403`);
+      expect(blocked.json.code === 'MODULE_INACTIF', 'code d’erreur inattendu');
+      const dashboard = await tenantClient.ok('GET', '/api/dashboard');
+      expect(!dashboard.enabledServices.includes('paiements'), 'service désactivé toujours annoncé comme actif');
+      expect(dashboard.kpis.collected === 0 && dashboard.kpis.pending === 0 && dashboard.kpis.late === 0,
+        'les montants financiers restent visibles au tableau de bord');
+      expect(dashboard.upcomingDues.length === 0 && dashboard.revenueSeries.length === 0 && dashboard.paymentMethods.length === 0,
+        'des listes financières restent exposées dans le tableau de bord');
+    } finally {
+      await superClient.ok('PUT', `/api/platform/tenants/${createdTenantId}/modules`, { reset: true });
+    }
     const restored = await tenantClient.get('/api/finance/invoices');
     expect(restored.status === 200, `rétablissement ${restored.status}`);
-    return '403 module_inactif puis rétabli';
+    return '403 MODULE_INACTIF puis rétabli';
   });
 
   await check('Module 2 — paiements avancés', 'Journal d’audit financier', async () => {
@@ -4087,17 +4123,31 @@ async function main() {
       staffRole: 'cantinier',
     }, 201);
     const client = new Client('cantinier');
-    const login = await client.post('/api/auth/login', {
+    const loginResponse = await client.post('/api/auth/login', {
       email: created.credentials.email, password: created.credentials.password,
     });
-    expect(login.status === 200, `connexion → ${login.status}`);
+    expect(loginResponse.status === 200, `connexion → ${loginResponse.status}`);
+    expect(loginResponse.json?.user?.staffPermissions?.includes('canteen.manage'), 'permission canteen.manage absente du compte cantinier');
     const canteen = await client.get('/api/canteen/overview');
     expect(canteen.status === 200, `cantine → ${canteen.status}`);
+    const menu = await client.post('/api/canteen/menus', {
+      day: isoDate(21), meal: 'dejeuner', title: 'Menu cantinier audit', price: 1200,
+    });
+    expect([200, 201].includes(menu.status), `gestion du menu → ${menu.status}`);
     const finance = await client.get('/api/payments');
     expect(finance.status === 403, `paiements → ${finance.status}`);
+
+    const parentClient = await login('parent');
+    const parentCanteen = await parentClient.get('/api/canteen/overview');
+    expect(parentCanteen.status === 403, `lecture cantine par parent → ${parentCanteen.status}`);
+    const parentMutation = await parentClient.post('/api/canteen/menus', {
+      day: isoDate(22), meal: 'dejeuner', title: 'Menu parent audit', price: 900,
+    });
+    expect(parentMutation.status === 403, `écriture cantine par parent → ${parentMutation.status}`);
+
     // Le compte reste actif : on le suspend pour ne pas laisser d'accès ouvert.
     await admin.ok('PATCH', `/api/team/${created.member.id}`, { status: 'suspendu' });
-    return 'cantine 200 · paiements 403';
+    return 'cantine.manage 200 · parent lecture/écriture 403 · paiements 403';
   });
 
   // ─── Invariant : aucune suppression automatique de données réelles ───────

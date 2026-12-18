@@ -10,8 +10,15 @@ import { nextMatricule } from './students.js';
 import { emailParentCredentials, ensureParentAccess, parentAccessSummary } from '../parentAccess.js';
 import { createInvoice, invoicePublic, settingsOf } from '../finance.js';
 import { toMinor } from '../money.js';
+import { userHasStaffPermission } from '../roles.js';
 
 const router = Router();
+
+function requireAdmissionsManager(user) {
+  if (!userHasStaffPermission(user, 'admissions.manage')) {
+    throw forbidden('Votre rôle ne permet pas de gérer les dossiers d’admission.');
+  }
+}
 
 const STATUSES = ['en_attente', 'en_revue', 'acceptee', 'refusee', 'inscrite'];
 
@@ -142,7 +149,7 @@ router.get('/:id/documents/:documentId', asyncHandler(async (req, res) => {
 }));
 
 router.post('/', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireAdmissionsManager(req.user);
   const data = parseBody(schema, req.body);
   const id = uid('adm');
   const { createdAt, updatedAt } = stamp();
@@ -180,7 +187,7 @@ router.post('/', asyncHandler(async (req, res) => {
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireAdmissionsManager(req.user);
   const school = schoolScope(req.user, 'a');
   const existing = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Dossier introuvable.');
@@ -244,7 +251,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
 /** Convocation au test d'admission : la famille reçoit date, heure et lieu. */
 router.post('/:id/test', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireAdmissionsManager(req.user);
   const school = schoolScope(req.user, 'a');
   const admission = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!admission) throw notFound('Dossier introuvable.');
@@ -288,7 +295,7 @@ router.post('/:id/test', asyncHandler(async (req, res) => {
 
 /** Frais de test encaissés sur place (ou exonération) par l'établissement. */
 router.post('/:id/fee', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireAdmissionsManager(req.user);
   const school = schoolScope(req.user, 'a');
   const admission = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!admission) throw notFound('Dossier introuvable.');
@@ -328,7 +335,7 @@ router.post('/:id/fee', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireAdmissionsManager(req.user);
   const school = schoolScope(req.user, 'a');
   if (!get(`SELECT id FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Dossier introuvable.');
@@ -341,7 +348,7 @@ router.delete('/:id', asyncHandler(async (req, res) => {
 
 /** Transforme un dossier accepté en élève inscrit. */
 router.post('/:id/enroll', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireAdmissionsManager(req.user);
   const school = schoolScope(req.user, 'a');
   const classScope = schoolScope(req.user, 'c');
   const { classId } = parseBody(z.object({ classId: z.string().min(1, 'Classe requise.') }), req.body);

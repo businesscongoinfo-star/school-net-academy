@@ -2,21 +2,28 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid, db, markDirty } from '../db.js';
 import { parseBody, asyncHandler, notFound, conflict, parentScope, schoolScope, schoolIdOf, termNow, forbidden, badRequest } from '../helpers.js';
-import { issueCard } from './cards.js';
+import { cardForStudent, issueCard } from './cards.js';
 import { notifyGuardian } from '../platform.js';
 import { notifyStudent } from '../notify.js';
 import {
   emailParentCredentials, ensureParentAccess, parentAccessSummary,
 } from '../parentAccess.js';
-import { redactStudent } from '../privacy.js';
+import { redactCard, redactStudent } from '../privacy.js';
 import { studentPortalEnabled } from '../flags.js';
 import { issueStudentInvitation } from '../studentInvitation.js';
 import { findClientMutation, clientMutationId as normalizeClientMutationId, saveClientMutation } from '../clientMutations.js';
 import { renderEmail, sendMail } from '../mailer.js';
 import { supportsStudentProfiles } from '../institution-types.js';
-import { staffCanAccess } from '../roles.js';
+import { staffCanAccess, userHasStaffPermission } from '../roles.js';
 
 const router = Router();
+
+function requireStudentManager(user) {
+  if (!userHasStaffPermission(user, 'students.manage')) {
+    throw forbidden('Votre rôle ne permet pas de modifier les dossiers des élèves ou étudiants.');
+  }
+}
+
 router.use((_req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
@@ -537,7 +544,7 @@ const normalizeGender = (value) => {
 };
 
 router.post('/import', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireStudentManager(req.user);
   const { rows, dryRun = false, notify = true } = parseBody(importSchema, req.body);
 
   const requestedStudentProfile = rows.some((raw) => String(raw.studentType ?? raw.type ?? '').trim().toLowerCase() === 'etudiant');
@@ -784,12 +791,13 @@ async function replayStudentMutation(record, req, res) {
     access = ensureParentAccess(student.id, { actorId: req.user.id });
   }
   return res.status(200).json({
-    student, parentAccess: parentAccessSummary(access), studentAccess, replayed: true,
+    student, card: redactCard(req.user, cardForStudent(student.id, schoolIdOf(req.user))),
+    parentAccess: parentAccessSummary(access), studentAccess, replayed: true,
   });
 }
 
 router.post('/', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireStudentManager(req.user);
   const data = parseBody(studentSchema, req.body);
   data.photo = cleanPhoto(data.photo);
   data.photoThumb = cleanPhoto(data.photoThumb);
@@ -866,11 +874,12 @@ router.post('/', asyncHandler(async (req, res) => {
     }).catch(() => undefined);
   }
   const created = get('SELECT * FROM students WHERE id = ?', id);
-  res.status(201).json({ student: created, parentAccess: parentAccessSummary(access, emailDelivery), studentAccess });
+  const card = redactCard(req.user, cardForStudent(id, schoolId));
+  res.status(201).json({ student: created, card, parentAccess: parentAccessSummary(access, emailDelivery), studentAccess });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireStudentManager(req.user);
   const school = schoolScope(req.user);
   const existing = get(`SELECT * FROM students s WHERE s.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Élève introuvable.');
@@ -984,7 +993,7 @@ router.post('/:id/parent-access', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireStudentManager(req.user);
   const school = schoolScope(req.user);
   const existing = get(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName FROM students s WHERE s.id = ? AND ${school.sql}`,

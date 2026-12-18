@@ -43,6 +43,7 @@ export interface User {
   staffRole?: string | null;
   staffRoleLabel?: string | null;
   staffModules?: string[] | null;
+  staffPermissions?: string[] | null;
   status?: 'actif' | 'suspendu';
 }
 
@@ -311,6 +312,7 @@ export interface DashboardSchool {
 
 export interface DashboardData {
   role: Role;
+  enabledServices: string[];
   /** Établissement du compte — `null` si le rattachement manque. */
   school: DashboardSchool | null;
   term: string;
@@ -367,6 +369,7 @@ export interface DashboardAnnouncement {
 export interface TeacherDashboardData {
   role: 'teacher';
   teacherDashboard: true;
+  enabledServices: string[];
   school: DashboardSchool | null;
   teacher: { id: string; name: string; subject: string } | null;
   myPrograms?: { id: string; name: string; degree: string; studentCount: number; unitCount: number }[];
@@ -400,6 +403,7 @@ export interface ParentChild {
 export interface ParentDashboardData {
   role: 'parent';
   parentDashboard: true;
+  enabledServices: string[];
   school: DashboardSchool | null;
   term: string;
   kpis: { students: number; children: number; average: number | null; paid: number; pending: number; late: number; collected: number };
@@ -422,6 +426,7 @@ export interface ParentDashboardData {
 export interface StaffDashboardData {
   staffDashboard: true;
   role: 'staff';
+  enabledServices: string[];
   school: DashboardSchool | null;
   staffRole: string | null;
   staffRoleLabel: string | null;
@@ -445,6 +450,10 @@ export interface StaffDashboardData {
   } | null;
   absents?: { firstName: string; lastName: string; className?: string | null; status: string; session?: string | null }[];
   cash: { collectedToday: number; late: number } | null;
+  university: {
+    faculties: number; programs: number; courseUnits: number; students: number | null;
+  } | null;
+  today: { day: string; schedule: DashboardSession[] };
   announcements: DashboardAnnouncement[];
 }
 
@@ -936,8 +945,8 @@ export interface ImportResult {
 
 export type ModuleCode =
   | 'communication' | 'paiements' | 'presences' | 'notes' | 'emploi_du_temps'
-  | 'cours_en_ligne' | 'universite' | 'vie_scolaire' | 'cantine' | 'analytique'
-  | 'api' | 'hors_ligne';
+  | 'cours_en_ligne' | 'bibliotheque' | 'boutique_ressources' | 'universite'
+  | 'vie_scolaire' | 'cantine' | 'analytique' | 'api' | 'hors_ligne';
 
 export interface PlatformModule {
   code: ModuleCode;
@@ -945,9 +954,12 @@ export interface PlatformModule {
   description: string;
   plans: string[];
   inPlan: boolean;
+  /** Préférence éventuelle de l'établissement, null si elle n'a rien choisi. */
   override: boolean | null;
+  /** Décision prioritaire de la super-administration, null si non imposée. */
+  platformOverride: boolean | null;
   enabled: boolean;
-  source: 'plan' | 'ecole';
+  source: 'plan' | 'defaut' | 'ecole' | 'plateforme';
   schoolsOptIn?: number;
 }
 

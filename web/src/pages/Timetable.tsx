@@ -6,6 +6,7 @@ import { Plus, Pencil, Trash2, CalendarDays, Clock, MapPin, AlertTriangle, Chevr
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import type { Meta, Schedule } from '../lib/types';
 import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import { SCHEDULE_KIND, labelOf, toneOf } from '../lib/labels';
 import {
   Badge, Button, Card, EmptyState, Field, IconButton, Input, PageHeader, Select, StatCard, TableSkeleton,
@@ -35,7 +36,7 @@ export function Timetable() {
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const canEdit = user?.role === 'admin' || user?.role === 'teacher';
+  const canEdit = user?.role === 'teacher' || hasStaffPermission(user, 'timetable.manage');
 
   const [scopeClass, setScopeClass] = useState('');
   const [scopeProgram, setScopeProgram] = useState('');

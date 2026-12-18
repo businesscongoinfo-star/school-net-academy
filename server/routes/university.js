@@ -1,7 +1,21 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
-import { parseBody, asyncHandler, notFound, forbidden, conflict, badRequest , schoolScope, schoolIdOf } from '../helpers.js';
+import { parseBody, asyncHandler, notFound, forbidden, conflict, badRequest, schoolScope, schoolIdOf } from '../helpers.js';
+import { userHasStaffPermission } from '../roles.js';
+
+function requireUniversityManager(user) {
+  if (!userHasStaffPermission(user, 'university.manage')) {
+    throw forbidden('Votre rôle ne permet pas de modifier la structure universitaire.');
+  }
+}
+
+function requireCourseUnitManager(user) {
+  if (!userHasStaffPermission(user, 'university.manage')
+      && !userHasStaffPermission(user, 'courses.manage')) {
+    throw forbidden('Votre rôle ne permet pas de gérer les unités d’enseignement.');
+  }
+}
 
 /* ------------------------------- Facultés -------------------------------- */
 
@@ -58,7 +72,7 @@ facultiesRouter.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 facultiesRouter.post('/', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireUniversityManager(req.user);
   const data = parseBody(facultySchema, req.body);
   const id = uid('fac');
   const ts = now();
@@ -72,7 +86,7 @@ facultiesRouter.post('/', asyncHandler(async (req, res) => {
 }));
 
 facultiesRouter.patch('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireUniversityManager(req.user);
   const school = schoolScope(req.user, 'f');
   if (!get(`SELECT id FROM faculties f WHERE f.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Faculté introuvable.');
@@ -92,7 +106,7 @@ facultiesRouter.patch('/:id', asyncHandler(async (req, res) => {
 }));
 
 facultiesRouter.delete('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireUniversityManager(req.user);
   const school = schoolScope(req.user, 'f');
   if (!get(`SELECT id FROM faculties f WHERE f.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Faculté introuvable.');
@@ -180,7 +194,7 @@ programsRouter.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 programsRouter.post('/', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireUniversityManager(req.user);
   const data = parseBody(programSchema, req.body);
   if (!get(`SELECT id FROM faculties f WHERE f.id = ? AND ${schoolScope(req.user, 'f').sql}`,
     data.facultyId, ...schoolScope(req.user, 'f').params)) throw badRequest('Faculté introuvable.');
@@ -198,7 +212,7 @@ programsRouter.post('/', asyncHandler(async (req, res) => {
 }));
 
 programsRouter.patch('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireUniversityManager(req.user);
   const school = schoolScope(req.user, 'p');
   if (!get(`SELECT id FROM programs p WHERE p.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Filière introuvable.');
@@ -222,7 +236,7 @@ programsRouter.patch('/:id', asyncHandler(async (req, res) => {
 }));
 
 programsRouter.delete('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireUniversityManager(req.user);
   const school = schoolScope(req.user, 'p');
   if (!get(`SELECT id FROM programs p WHERE p.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Filière introuvable.');
@@ -287,7 +301,7 @@ unitsRouter.get('/', asyncHandler(async (req, res) => {
 }));
 
 unitsRouter.post('/', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireCourseUnitManager(req.user);
   const data = parseBody(unitSchema, req.body);
   if (!get(`SELECT id FROM programs p WHERE p.id = ? AND ${schoolScope(req.user, 'p').sql}`,
     data.programId, ...schoolScope(req.user, 'p').params)) throw badRequest('Filière introuvable.');
@@ -305,7 +319,7 @@ unitsRouter.post('/', asyncHandler(async (req, res) => {
 }));
 
 unitsRouter.patch('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireCourseUnitManager(req.user);
   const school = schoolScope(req.user, 'u');
   if (!get(`SELECT id FROM course_units u WHERE u.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Unité introuvable.');
@@ -331,7 +345,7 @@ unitsRouter.patch('/:id', asyncHandler(async (req, res) => {
 }));
 
 unitsRouter.delete('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireCourseUnitManager(req.user);
   const school = schoolScope(req.user, 'u');
   if (!get(`SELECT id FROM course_units u WHERE u.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Unité introuvable.');

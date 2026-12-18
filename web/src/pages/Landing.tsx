@@ -271,7 +271,7 @@ export function Landing() {
                 <span lang={translation && content.hero.ctaPrimary === DEFAULT_CONTENT.hero.ctaPrimary ? language : 'fr'} dir={direction}>{translation && content.hero.ctaPrimary === DEFAULT_CONTENT.hero.ctaPrimary ? translation.primary : content.hero.ctaPrimary}</span> <ArrowRight size={17} />
               </Link>
               <a href="#tarifs" className="btn btn-lg" lang={translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? language : 'fr'} dir={direction}>{translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? translation.secondary : content.hero.ctaSecondary}</a>
-              <a href="#video-presentation" className="btn btn-lg lp-video-hero-cta"><PlayCircle size={17} /> {videoCopy.watch}</a>
+              {content.video.enabled && <a href="#video-presentation" className="btn btn-lg lp-video-hero-cta"><PlayCircle size={17} /> {videoCopy.watch}</a>}
             </div>
             <a className="lp-guide-link" href="/documents/guide-school-net-academy.pdf" download><Download size={17} /> {t("Télécharger le guide de la plateforme")} <span>PDF · FR</span></a>
             <p className="lp-hero-link">
@@ -310,7 +310,7 @@ export function Landing() {
         ))}
       </section>
 
-      <section className="lp-section lp-video-section" dir={direction} id="video-presentation" aria-labelledby="lp-video-title" lang={language}>
+      {content.video.enabled && <section className="lp-section lp-video-section" dir={direction} id="video-presentation" aria-labelledby="lp-video-title" lang={language}>
         <div className="lp-section-inner">
           <div className="lp-video-heading">
             <div>
@@ -328,13 +328,13 @@ export function Landing() {
                 controls
                 playsInline
                 preload="metadata"
-                poster="/videos/school-net-academy-presentation-poster.jpg"
+                poster={content.video.posterUrl || undefined}
                 aria-label={`${videoCopy.title} — ${videoCopy.audio}`}
                 aria-describedby="lp-video-note"
               >
-                <source src="/videos/school-net-academy-presentation.mp4" type="video/mp4" />
-                <track kind="captions" src="/videos/school-net-academy-presentation-fr.vtt" srcLang="fr" label="Français" default />
-                {videoCopy.fallback} <a href="/videos/school-net-academy-presentation.mp4" target="_blank" rel="noopener noreferrer">{videoCopy.openVideo}</a>
+                <source src={content.video.url} type={/\.webm(?:[?#]|$)/i.test(content.video.url) ? 'video/webm' : 'video/mp4'} />
+                {content.video.subtitlesUrl && <track kind="captions" src={content.video.subtitlesUrl} srcLang="fr" label="Français" default />}
+                {videoCopy.fallback} <a href={content.video.url} target="_blank" rel="noopener noreferrer">{videoCopy.openVideo}</a>
               </video>
             </div>
 
@@ -351,7 +351,7 @@ export function Landing() {
             </aside>
           </div>
         </div>
-      </section>
+      </section>}
 
       <section className="lp-coverage" dir={direction} aria-labelledby="lp-coverage-title">
         <div className="lp-section-inner">

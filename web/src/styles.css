@@ -5045,6 +5045,8 @@ kbd {
 .resource-purchase-row > .row { justify-content: flex-end; }
 .resource-purchase-row .grow { overflow-wrap: anywhere; }
 .resource-sale-row > div:last-child { align-items: flex-end; flex: none; }
+.resource-sale-row p { margin: 4px 0; overflow-wrap: anywhere; }
+.resource-sale-amounts { min-width: 175px; text-align: right; }
 .resource-shop-embedded .page-head { margin-bottom: 2px; }
 .resource-shop-embedded .grid-2 { gap: 12px; }
 .resource-shop-embedded .mt-12 { margin-top: 12px; }
@@ -5221,4 +5223,76 @@ kbd {
   body.printing-student-record .student-history-table tr { break-inside: avoid; }
   body.printing-student-record .table-wrap { overflow: visible !important; }
   @page { size: A4 portrait; margin: 12mm; }
+}
+
+/* ----------------------- Rapport PDF / impression ------------------------ */
+.report-print-head {
+  color: #14251f;
+  background: #fff;
+}
+.report-print-head-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+.report-print-title {
+  display: block;
+  color: #102e28;
+  font-family: var(--font-display, inherit);
+  font-size: 20px;
+  letter-spacing: -0.025em;
+}
+.report-print-date {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  white-space: nowrap;
+}
+.report-print-date strong { color: #243a33; font-size: 12px; }
+.report-print-period { margin-top: 10px; }
+
+@media print {
+  @page reportLandscape { size: A4 landscape; margin: 10mm; }
+  html.report-print-mode body { background: #fff !important; color: #14251f !important; }
+  html.report-print-mode body * { visibility: hidden !important; }
+  html.report-print-mode .report-document,
+  html.report-print-mode .report-document * { visibility: visible !important; }
+  html.report-print-mode .report-document {
+    page: reportLandscape;
+    position: absolute !important;
+    inset: 0 auto auto 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    color: #14251f !important;
+    background: #fff !important;
+  }
+  html.report-print-mode .report-document .page-head,
+  html.report-print-mode .report-document .no-print { display: none !important; }
+  html.report-print-mode .report-document .print-only { display: block !important; }
+  html.report-print-mode .report-document .report-print-head {
+    margin: 0 0 8mm !important;
+    padding: 0 0 4mm !important;
+    border-bottom: 2px solid #0f766e !important;
+  }
+  html.report-print-mode .report-document .report-print-title { font-size: 19pt; }
+  html.report-print-mode .report-document .grid { gap: 8px !important; }
+  html.report-print-mode .report-document .card {
+    break-inside: avoid;
+    box-shadow: none !important;
+    background: #fff !important;
+    border-color: #d8e2de !important;
+  }
+  html.report-print-mode .report-document .table-wrap { overflow: visible !important; }
+  html.report-print-mode .report-document table.table { width: 100%; font-size: 9pt; }
+  html.report-print-mode .report-document table.table thead { display: table-header-group; }
+  html.report-print-mode .report-document table.table tr { break-inside: avoid; }
+  html.report-print-mode .report-document table.table thead th {
+    background: #f1f6f4 !important;
+    color: #14251f !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
 }

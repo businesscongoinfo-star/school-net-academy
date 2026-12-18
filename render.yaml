@@ -43,8 +43,9 @@ services:
         sync: false
       - key: SUPERADMIN_PASSWORD
         sync: false
-      # APP_URL n'est pas demandé : Render fournit `RENDER_EXTERNAL_URL`, reprise
-      # automatiquement par le serveur (voir server/env.js).
+      # Domaine public canonique : utilisé pour les retours Checkout et le webhook Monerails.
+      - key: APP_URL
+        value: https://schoolnetacademy.com
     # --- Plan Starter ou plus : disque persistant, plus besoin de Supabase ---
     # disk:
     #   name: school-net-data

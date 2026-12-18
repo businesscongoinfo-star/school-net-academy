@@ -5,7 +5,10 @@ import { all, db, get, now, run, uid } from '../db.js';
 import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, schoolIdOf } from '../helpers.js';
 import { hashPassword, revokeAllSessions } from '../auth.js';
 import { activeTeamSeatCount, assertTeamSeatAvailable, teamSeatLimit } from '../teamSeats.js';
-import { STAFF_ROLES, staffRoleCatalog, staffRoleLabel, staffModulesOf } from '../roles.js';
+import {
+  STAFF_ROLES, staffRoleCatalog, staffRoleLabel, staffModulesOf, staffPermissionsOf,
+  staffAccountRoleOf,
+} from '../roles.js';
 import { mailDeliverySummary } from '../mailer.js';
 
 /**
@@ -46,6 +49,7 @@ const staffRow = (row) => ({
   staffRole: row.staff_role ?? null,
   staffRoleLabel: staffRoleLabel(row.staff_role) ?? (row.role === 'admin' ? 'Direction' : row.role === 'teacher' ? 'Enseignant' : 'Personnel'),
   modules: row.staff_role ? staffModulesOf(row.staff_role) : null,
+  permissions: row.staff_role ? staffPermissionsOf(row.staff_role) : null,
   status: row.status ?? 'actif',
   avatarColor: row.avatar_color,
   lastLoginAt: row.last_login_at ?? null,
@@ -57,7 +61,7 @@ const staffRow = (row) => ({
 router.get('/', asyncHandler(async (req, res) => {
   const schoolId = schoolIdOf(req.user);
   if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
-  const tenant = get('SELECT id, name, owner_id, seats FROM tenants WHERE id = ?', schoolId);
+  const tenant = get('SELECT id, name, owner_id, seats, kind, institution_type AS institutionType FROM tenants WHERE id = ?', schoolId);
   const rows = all(
     `SELECT id, name, email, phone, title, role, staff_role, status, avatar_color,
             last_login_at, created_at
@@ -68,11 +72,13 @@ router.get('/', asyncHandler(async (req, res) => {
   );
   const ownerId = tenant?.owner_id ?? null;
   res.json({
-    school: tenant ? { id: tenant.id, name: tenant.name } : null,
+    school: tenant ? {
+      id: tenant.id, name: tenant.name, kind: tenant.kind, institutionType: tenant.institutionType,
+    } : null,
     ownerId,
     // Un membre créé depuis cet écran peut être suspendu ; le propriétaire non.
     items: rows.map((row) => staffRow({ ...row, is_owner: row.id === ownerId })),
-    roles: staffRoleCatalog(),
+    roles: staffRoleCatalog(tenant),
     summary: {
       total: rows.length,
       active: activeTeamSeatCount(schoolId),
@@ -88,9 +94,12 @@ router.get('/', asyncHandler(async (req, res) => {
 
 /** Catalogue des rôles (utilisé aussi par le formulaire de création). */
 router.get('/roles', (req, res) => {
-  res.json({ roles: staffRoleCatalog(), labels: Object.fromEntries(
-    Object.entries(STAFF_ROLES).map(([id, meta]) => [id, meta.label]),
-  ) });
+  const schoolId = schoolIdOf(req.user);
+  const tenant = schoolId
+    ? get('SELECT kind, institution_type AS institutionType FROM tenants WHERE id = ?', schoolId)
+    : null;
+  const roles = staffRoleCatalog(tenant);
+  res.json({ roles, labels: Object.fromEntries(roles.map(({ id, label }) => [id, label])) });
 });
 
 const createSchema = z.object({
@@ -108,11 +117,12 @@ router.post('/', asyncHandler(async (req, res) => {
   const schoolId = schoolIdOf(req.user);
   if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
   const data = parseBody(createSchema, req.body);
-  const role = assertStaffRole(data.staffRole);
+  const tenant = get('SELECT kind, institution_type AS institutionType FROM tenants WHERE id = ?', schoolId);
+  const role = assertStaffRole(data.staffRole, tenant);
   const email = data.email.toLowerCase().trim();
   const ts = now();
   const password = data.password?.trim() || temporaryPassword();
-  const accountRole = role === 'direction' ? 'admin' : role === 'enseignant' ? 'teacher' : 'staff';
+  const accountRole = staffAccountRoleOf(role);
   const id = uid('usr');
   let transactionStarted = false;
   try {
@@ -149,9 +159,12 @@ router.post('/', asyncHandler(async (req, res) => {
 }));
 
 /** Conversion du rôle demandé en code connu (garde-fou). */
-function assertStaffRole(value) {
+function assertStaffRole(value, tenant = null) {
   const code = String(value ?? '').trim();
-  if (!STAFF_ROLES[code]) throw badRequest(`Rôle inconnu : ${code}.`);
+  const allowed = tenant ? staffRoleCatalog(tenant).some((item) => item.id === code) : Boolean(STAFF_ROLES[code]);
+  if (!STAFF_ROLES[code] || !allowed) {
+    throw badRequest(`Le rôle « ${code || 'inconnu'} » n'est pas disponible pour cet établissement.`);
+  }
   return code;
 }
 
@@ -171,7 +184,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     WHERE id = ? AND tenant_id = ? AND platform_role IS NULL AND role IN ('admin','staff','teacher')`,
   req.params.id, schoolId ?? '');
   if (!member) throw notFound('Membre introuvable dans votre établissement.');
-  const tenant = get('SELECT owner_id FROM tenants WHERE id = ?', schoolId);
+  const tenant = get('SELECT owner_id, kind, institution_type AS institutionType FROM tenants WHERE id = ?', schoolId);
   if (member.id === tenant?.owner_id && req.user.id !== tenant?.owner_id) {
     throw forbidden('Seul le propriétaire peut modifier son propre accès.');
   }
@@ -186,15 +199,15 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   if (data.phone !== undefined) { fields.push('phone = ?'); params.push(data.phone?.trim() || null); }
   if (data.title !== undefined) { fields.push('title = ?'); params.push(data.title?.trim() || null); }
   if (data.staffRole !== undefined) {
-    const role = assertStaffRole(data.staffRole);
-    // Le propriétaire garde toujours les droits complets.
-    if (member.id === tenant?.owner_id && role !== 'direction') {
-      throw badRequest("Le propriétaire de l'établissement conserve obligatoirement l'accès direction.");
+    const role = assertStaffRole(data.staffRole, tenant);
+    // Le propriétaire garde le rôle de direction correspondant à son institution.
+    if (member.id === tenant?.owner_id && staffAccountRoleOf(role) !== 'admin') {
+      throw badRequest("Le propriétaire de l'établissement conserve obligatoirement un rôle de direction.");
     }
     fields.push('staff_role = ?');
     params.push(role);
     fields.push('role = ?');
-    params.push(role === 'direction' ? 'admin' : role === 'enseignant' ? 'teacher' : 'staff');
+    params.push(staffAccountRoleOf(role));
     if (!data.title) { fields.push('title = ?'); params.push(staffRoleLabel(role)); }
   }
   if (data.status !== undefined) { fields.push('status = ?'); params.push(data.status); }

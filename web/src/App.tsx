@@ -1,7 +1,10 @@
 import { Suspense, lazy, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './lib/auth';
+import { hasStaffModule, hasStaffPermission } from './lib/staff-permissions';
+import { get } from './lib/api';
 import { useLanguage, translate } from './lib/language';
 import { AppShell } from './components/layout';
 import { StaticI18nAttributes } from './components/static-i18n-attributes';
@@ -177,12 +180,32 @@ function PlatformGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-function RoleGate({ roles, module, children }: { roles: string[]; module?: string; children: ReactNode }) {
+function RoleGate({ roles, module, service, permission, children }: { roles: string[]; module?: string; service?: string; permission?: string; children: ReactNode }) {
   const { user } = useAuth();
+  const tenantId = user?.tenantId ?? user?.tenant?.id ?? null;
+  const modulesQuery = useQuery({
+    queryKey: ['tenant-modules', tenantId],
+    queryFn: () => get<{ enabled: string[] }>('/modules'),
+    enabled: Boolean(tenantId && service),
+    staleTime: 30_000,
+  });
   if (!user) return null;
   if (!roles.includes(user.role)) return <Navigate to="/app" replace />;
   // Un membre du personnel n'ouvre que les pages de son domaine.
-  if (user.role === 'staff' && module && !(user.staffModules ?? []).includes(module)) {
+  if ((user.role === 'staff' || user.role === 'teacher') && module && !hasStaffModule(user, module)) {
+    return <Navigate to="/app" replace />;
+  }
+  if (permission && !hasStaffPermission(user, permission)) {
+    return <Navigate to="/app" replace />;
+  }
+  // Ne pas rendre brièvement un écran de service pendant que son statut charge.
+  if (service && service !== 'boutique_ressources' && tenantId && modulesQuery.isLoading) {
+    return <Splash />;
+  }
+  // La route de boutique reste accessible pour les achats antérieurs; le serveur
+  // bloque le catalogue et les nouveaux achats si le service est désactivé.
+  if (service && service !== 'boutique_ressources' && tenantId
+      && !modulesQuery.data?.enabled.includes(service)) {
     return <Navigate to="/app" replace />;
   }
   return <>{children}</>;
@@ -241,33 +264,33 @@ export function App() {
         )}
       >
         <Route index element={page(<StaffLanding />)} />
-        <Route path="rapports" element={page(<RoleGate roles={['admin', 'teacher']}><Reports /></RoleGate>)} />
-        <Route path="eleves" element={page(<RoleGate roles={['admin', 'teacher']}><Students /></RoleGate>)} />
+        <Route path="rapports" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="analytics" service="analytique"><Reports /></RoleGate>)} />
+        <Route path="eleves" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="students"><Students /></RoleGate>)} />
         <Route path="mes-enfants" element={page(<RoleGate roles={['parent']}><Students /></RoleGate>)} />
-        <Route path="classes" element={page(<RoleGate roles={['admin', 'teacher']}><Classes /></RoleGate>)} />
+        <Route path="classes" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="classes"><Classes /></RoleGate>)} />
         <Route path="enseignants" element={page(<RoleGate roles={['admin', 'staff']} module="teachers"><Teachers /></RoleGate>)} />
         <Route path="equipe" element={page(<RoleGate roles={['admin']}><Team /></RoleGate>)} />
         <Route path="parents" element={page(<RoleGate roles={['admin']}><Parents /></RoleGate>)} />
         <Route path="etablissements" element={page(<RoleGate roles={['admin']}><Schools /></RoleGate>)} />
-        <Route path="cantine" element={page(<RoleGate roles={['admin', 'staff']} module="canteen"><Canteen /></RoleGate>)} />
-        <Route path="inscriptions" element={page(<RoleGate roles={['admin']}><Admissions /></RoleGate>)} />
-        <Route path="paiements" element={page(<RoleGate roles={['admin', 'parent']}><Payments /></RoleGate>)} />
-        <Route path="paiements-avances" element={page(<RoleGate roles={['admin']}><Finance /></RoleGate>)} />
-        <Route path="resultats" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><Results /></RoleGate>)} />
-        <Route path="cours" element={page(<RoleGate roles={['admin', 'teacher']}><Courses /></RoleGate>)} />
-        <Route path="ressources" element={page(<RoleGate roles={['admin', 'parent']}><ResourceShop /></RoleGate>)} />
-        <Route path="apprendre" element={page(<RoleGate roles={['parent']}><Learning /></RoleGate>)} />
-        <Route path="tuteur" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><TutorPage /></RoleGate>)} />
-        <Route path="annonces" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><Announcements /></RoleGate>)} />
-        <Route path="messages" element={page(<Messages />)} />
-        <Route path="residences" element={page(<RoleGate roles={['admin', 'teacher']}><Residences /></RoleGate>)} />
-        <Route path="facultes" element={page(<RoleGate roles={['admin', 'teacher']}><Faculties /></RoleGate>)} />
-        <Route path="filieres" element={page(<RoleGate roles={['admin', 'teacher']}><Programs /></RoleGate>)} />
-        <Route path="unites" element={page(<RoleGate roles={['admin', 'teacher']}><Units /></RoleGate>)} />
-        <Route path="emploi-du-temps" element={page(<RoleGate roles={['admin', 'teacher']}><Timetable /></RoleGate>)} />
-        <Route path="bibliotheque" element={page(<RoleGate roles={['admin']}><LibraryPage /></RoleGate>)} />
-        <Route path="presences" element={page(<RoleGate roles={['admin', 'teacher']}><Attendance /></RoleGate>)} />
-        <Route path="cartes" element={page(<RoleGate roles={['admin', 'teacher']}><Cards /></RoleGate>)} />
+        <Route path="cantine" element={page(<RoleGate roles={['admin', 'staff']} module="canteen" service="cantine"><Canteen /></RoleGate>)} />
+        <Route path="inscriptions" element={page(<RoleGate roles={['admin', 'staff']} module="admissions"><Admissions /></RoleGate>)} />
+        <Route path="paiements" element={page(<RoleGate roles={['admin', 'parent', 'staff']} module="payments" service="paiements"><Payments /></RoleGate>)} />
+        <Route path="paiements-avances" element={page(<RoleGate roles={['admin', 'staff']} module="finance" service="paiements" permission="finance.manage"><Finance /></RoleGate>)} />
+        <Route path="resultats" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="grades" service="notes"><Results /></RoleGate>)} />
+        <Route path="cours" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="courses" service="cours_en_ligne"><Courses /></RoleGate>)} />
+        <Route path="ressources" element={page(<RoleGate roles={['admin', 'parent']} service="boutique_ressources"><ResourceShop /></RoleGate>)} />
+        <Route path="apprendre" element={page(<RoleGate roles={['parent']} service="cours_en_ligne"><Learning /></RoleGate>)} />
+        <Route path="tuteur" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="courses" service="cours_en_ligne"><TutorPage /></RoleGate>)} />
+        <Route path="annonces" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="announcements" service="communication"><Announcements /></RoleGate>)} />
+        <Route path="messages" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="announcements" service="communication"><Messages /></RoleGate>)} />
+        <Route path="residences" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="residences" service="residences"><Residences /></RoleGate>)} />
+        <Route path="facultes" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="university" service="universite"><Faculties /></RoleGate>)} />
+        <Route path="filieres" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="university" service="universite"><Programs /></RoleGate>)} />
+        <Route path="unites" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="university" service="universite"><Units /></RoleGate>)} />
+        <Route path="emploi-du-temps" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="timetable" service="emploi_du_temps"><Timetable /></RoleGate>)} />
+        <Route path="bibliotheque" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="library" service="bibliotheque"><LibraryPage /></RoleGate>)} />
+        <Route path="presences" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="attendance" service="presences"><Attendance /></RoleGate>)} />
+        <Route path="cartes" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="cards" service="presences"><Cards /></RoleGate>)} />
         <Route path="parametres" element={page(<Settings />)} />
         <Route path="abonnement" element={page(<Billing />)} />
         <Route path="assistance" element={page(<RoleGate roles={['admin', 'parent', 'teacher', 'staff']}><Support /></RoleGate>)} />

@@ -105,6 +105,22 @@ const secretariatSchema = z.object({
   hours: text(200),
 }).partial();
 
+const legalDocumentSchema = z.object({
+  intro: z.string().trim().min(1).max(2400),
+  sections: z.array(z.object({
+    heading: z.string().trim().min(1).max(140),
+    body: z.string().trim().min(1).max(2400),
+  }).strict()).min(1).max(12),
+}).strict();
+const legalSchema = z.object({
+  updatedAt: z.string().trim().min(1).max(40),
+  contactEmail: z.string().trim().email('Adresse e-mail invalide.').max(160),
+  contactTitle: z.string().trim().min(1).max(100),
+  contactText: z.string().trim().min(1).max(600),
+  terms: legalDocumentSchema,
+  privacy: legalDocumentSchema,
+}).partial().strict();
+
 const bannerSchema = z.object({
   enabled: z.boolean(), text: text(200), link: text(200), linkLabel: text(40),
 }).partial();
@@ -116,6 +132,26 @@ const httpsUrl = z.string().trim().max(500).refine((value) => {
 }, 'Utilisez une adresse HTTPS complète ou laissez le champ vide.');
 const assetUrl = z.string().regex(/^\/api\/content\/assets\/[a-f0-9]{32}$/, 'Image non valide.');
 const logoUrl = z.union([httpsUrl, assetUrl]);
+const DEFAULT_VIDEO_URL = '/videos/school-net-academy-presentation.mp4';
+const DEFAULT_VIDEO_POSTER = '/videos/school-net-academy-presentation-poster.jpg';
+const DEFAULT_VIDEO_SUBTITLES = '/videos/school-net-academy-presentation-fr.vtt';
+const directVideoUrl = httpsUrl.refine((value) => {
+  if (!value) return true;
+  try { return /\.(?:mp4|webm)$/i.test(new URL(value).pathname); } catch { return false; }
+}, 'Utilisez un lien HTTPS direct vers un fichier MP4 ou WebM.');
+const captionsUrl = httpsUrl.refine((value) => {
+  if (!value) return true;
+  try { return /\.vtt$/i.test(new URL(value).pathname); } catch { return false; }
+}, 'Les sous-titres doivent pointer vers un fichier WebVTT (.vtt).');
+const publicVideoUrl = z.union([directVideoUrl, z.literal(DEFAULT_VIDEO_URL)]);
+const publicPosterUrl = z.union([httpsUrl, assetUrl, z.literal(DEFAULT_VIDEO_POSTER)]);
+const publicCaptionsUrl = z.union([captionsUrl, z.literal(DEFAULT_VIDEO_SUBTITLES)]);
+const videoSchema = z.object({
+  enabled: z.boolean(),
+  url: publicVideoUrl,
+  posterUrl: publicPosterUrl,
+  subtitlesUrl: publicCaptionsUrl,
+}).strict().refine((value) => !value.enabled || Boolean(value.url), 'Une adresse de vidéo est requise lorsque la vidéo est affichée.');
 const builtinIllustration = z.enum(['/images/ecoliers-classe.jpg', '/images/ecoliers-campus.jpg', '/images/campus-community.webp']);
 const illustrationsSchema = z.array(z.object({ src: z.union([assetUrl, builtinIllustration]), alt: z.string().trim().min(1, 'Description requise.').max(160) })).max(6);
 const partnersSchema = z.array(z.object({
@@ -125,7 +161,9 @@ const partnersSchema = z.array(z.object({
 const SECTION_SCHEMAS = {
   branding: z.object({ logoUrl: z.union([z.literal(''), assetUrl]) }),
   social: z.object({ facebook: httpsUrl, instagram: httpsUrl, linkedin: httpsUrl, youtube: httpsUrl, tiktok: httpsUrl, x: httpsUrl }).strict(),
-  hero: heroSchema, stats: statsSchema, partners: partnersSchema, illustrations: illustrationsSchema, pricing: pricingSchema, contact: contactSchema, secretariat: secretariatSchema, banner: bannerSchema,
+  video: videoSchema,
+  hero: heroSchema, stats: statsSchema, partners: partnersSchema, illustrations: illustrationsSchema,
+  pricing: pricingSchema, contact: contactSchema, secretariat: secretariatSchema, legal: legalSchema, banner: bannerSchema,
 };
 
 /** Met à jour une ou plusieurs sections : { hero: {...}, pricing: {...} }. */
@@ -139,11 +177,15 @@ adminRouter.put('/', requireAuth, requireWriter, asyncHandler(async (req, res) =
   if (sections.includes('social') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur peut modifier les réseaux sociaux.');
   if (sections.includes('branding') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier le logo.');
   if (sections.includes('secretariat') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier les coordonnées du secrétariat.');
+  if (sections.includes('legal') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier les textes légaux.');
   const current = readContent().content;
   const saved = [];
   sections.forEach((section) => {
     const data = parseBody(SECTION_SCHEMAS[section], body[section]);
-    const urls = section === 'branding' ? [data.logoUrl] : section === 'partners' ? data.map((item) => item.logoUrl) : section === 'illustrations' ? data.map((item) => item.src) : [];
+    const urls = section === 'branding' ? [data.logoUrl]
+      : section === 'video' ? [data.posterUrl]
+        : section === 'partners' ? data.map((item) => item.logoUrl)
+          : section === 'illustrations' ? data.map((item) => item.src) : [];
     for (const url of urls) {
       if (url?.startsWith('/api/content/assets/') && !get('SELECT key FROM site_content WHERE key = ?', `asset_${url.split('/').at(-1)}`)) throw badRequest('Une image sélectionnée est introuvable.');
     }
@@ -163,10 +205,11 @@ adminRouter.put('/', requireAuth, requireWriter, asyncHandler(async (req, res) =
 
 /** Réinitialise une section aux textes d'origine. */
 adminRouter.post('/reset', requireAuth, requireWriter, asyncHandler(async (req, res) => {
-  const { section } = parseBody(z.object({ section: z.enum(['branding', 'hero', 'stats', 'partners', 'illustrations', 'pricing', 'contact', 'secretariat', 'banner', 'social']) }), req.body);
+  const { section } = parseBody(z.object({ section: z.enum(['branding', 'hero', 'stats', 'partners', 'illustrations', 'pricing', 'contact', 'secretariat', 'legal', 'banner', 'social', 'video']) }), req.body);
   if (section === 'social' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur peut modifier les réseaux sociaux.');
   if (section === 'branding' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier le logo.');
   if (section === 'secretariat' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier les coordonnées du secrétariat.');
+  if (section === 'legal' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier les textes légaux.');
   resetSection(section);
   recordAudit({ req, action: 'site.contenu_reinitialise', entity: 'site_content', entityId: section });
   const { content, updatedAt } = readContent();

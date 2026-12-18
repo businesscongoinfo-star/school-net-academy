@@ -5,8 +5,15 @@ import {
   parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, parentScope, schoolScope, schoolIdOf,
 } from '../helpers.js';
 import { notifyStudent } from '../notify.js';
+import { userHasStaffPermission } from '../roles.js';
 
 const router = Router();
+
+function requireLibraryManager(user) {
+  if (!userHasStaffPermission(user, 'library.manage')) {
+    throw forbidden('Votre rôle ne permet pas de gérer le catalogue ou les emprunts.');
+  }
+}
 
 /* -------------------------------- Ouvrages ------------------------------- */
 
@@ -58,7 +65,7 @@ router.get('/books', asyncHandler(async (req, res) => {
 }));
 
 router.post('/books', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireLibraryManager(req.user);
   const data = parseBody(bookSchema, req.body);
   const id = uid('bok');
   const ts = now();
@@ -73,7 +80,7 @@ router.post('/books', asyncHandler(async (req, res) => {
 }));
 
 router.patch('/books/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireLibraryManager(req.user);
   const school = schoolScope(req.user, 'b');
   const existing = get(`SELECT * FROM books b WHERE b.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Ouvrage introuvable.');
@@ -103,7 +110,7 @@ router.patch('/books/:id', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/books/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireLibraryManager(req.user);
   const school = schoolScope(req.user, 'b');
   if (!get(`SELECT id FROM books b WHERE b.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Ouvrage introuvable.');
@@ -170,7 +177,7 @@ router.get('/loans', asyncHandler(async (req, res) => {
 }));
 
 router.post('/loans', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireLibraryManager(req.user);
   const data = parseBody(loanSchema, req.body);
   const school = schoolScope(req.user, 'b');
   const book = get(`SELECT * FROM books b WHERE b.id = ? AND ${school.sql}`, data.bookId, ...school.params);
@@ -200,7 +207,7 @@ router.post('/loans', asyncHandler(async (req, res) => {
 }));
 
 router.patch('/loans/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireLibraryManager(req.user);
   const school = schoolScope(req.user, 'l');
   const loan = get(`SELECT * FROM loans l WHERE l.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!loan) throw notFound('Emprunt introuvable.');
@@ -241,7 +248,7 @@ router.patch('/loans/:id', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/loans/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireLibraryManager(req.user);
   const school = schoolScope(req.user, 'l');
   const loan = get(`SELECT * FROM loans l WHERE l.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!loan) throw notFound('Emprunt introuvable.');

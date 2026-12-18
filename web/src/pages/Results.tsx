@@ -9,6 +9,7 @@ import {
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import type { Meta } from '../lib/types';
 import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import { appreciationOf } from '../lib/labels';
 import { colorFor, formatAverage, formatDate, formatMoney } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
@@ -162,8 +163,10 @@ export function Results() {
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const canEdit = user?.role === 'admin' || user?.role === 'teacher';
-  const isAdmin = user?.role === 'admin';
+  const canEdit = user?.role === 'teacher' || hasStaffPermission(user, 'grades.manage');
+  const canPublishGrades = hasStaffPermission(user, 'grades.publish');
+  // Les routes /subjects restent limitées au rôle admin côté API.
+  const canManageSubjects = user?.role === 'admin';
   const isParent = user?.role === 'parent';
 
   const [term, setTerm] = useState('');
@@ -388,7 +391,7 @@ export function Results() {
         subtitle={t("Évaluations pondérées par matière, moyennes, rangs et bulletins officiels.")}
         actions={(
           <>
-            {isAdmin && (
+            {canPublishGrades && (
               <Button
                 icon={Megaphone}
                 loading={publish.isPending}
@@ -398,7 +401,7 @@ export function Results() {
                 Publier aux familles
               </Button>
             )}
-            {isAdmin && <Button icon={BookMarked} onClick={() => setCatalogueOpen(true)}>Matières</Button>}
+            {canManageSubjects && <Button icon={BookMarked} onClick={() => setCatalogueOpen(true)}>Matières</Button>}
             <Button icon={Download} onClick={exportCsv} disabled={!rows.length}>{__snaT("Exporter")}</Button>
             {canEdit && <Button variant="primary" icon={Plus} onClick={() => openCreate()}>{__snaT("Saisir une note")}</Button>}
           </>
@@ -448,7 +451,7 @@ export function Results() {
               </div>
             </div>
           </div>
-          {isAdmin && (
+          {canPublishGrades && (
             <Button variant="primary" icon={Megaphone} loading={publish.isPending} disabled={!rows.length} onClick={() => publish.mutate()}>{<StaticText source={"Publier "} />}{classFilter ? 'cette classe' : 'tous les résultats'}
             </Button>
           )}

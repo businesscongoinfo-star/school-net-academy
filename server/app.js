@@ -51,7 +51,7 @@ import dataRoutes from './routes/data.js';
 import teamRoutes from './routes/team.js';
 import canteenRoutes from './routes/canteen.js';
 import { moduleForPath, staffCanAccess } from './roles.js';
-import { isModuleEnabled, modulesForTenant } from './modules.js';
+import { enabledModuleCodesForUser, isModuleEnabled, modulesForTenant } from './modules.js';
 import moduleRoutes, { auditRouter } from './routes/modules.js';
 import supportRoutes from './routes/support.js';
 import messageRoutes from './routes/messages.js';
@@ -239,7 +239,7 @@ function moduleGate(code) {
     const tenant = tenantId ? dbGet('SELECT * FROM tenants WHERE id = ?', tenantId) : null;
     if (tenant && !isModuleEnabled(tenant, code)) {
       return res.status(403).json({
-        error: `Le module « ${code} » n'est pas actif pour votre établissement. La direction peut l'activer dans Paramètres → Modules.`,
+        error: `Le service « ${code} » est désactivé pour votre établissement. Contactez la super-administration pour demander un changement.`,
         code: 'MODULE_INACTIF',
       });
     }
@@ -248,13 +248,13 @@ function moduleGate(code) {
 }
 
 /**
- * Cloisonnement des comptes du personnel : un membre n'accède qu'aux domaines
- * de son rôle, même en appelant l'API directement. La direction (rôle `admin`)
- * et les comptes déjà en place (enseignant, parent) ne sont pas concernés.
+ * Cloisonnement des comptes du personnel et des enseignants rattachés à un
+ * rôle : chacun n'accède qu'aux domaines de son poste. La direction (rôle
+ * `admin`), les parents et les enseignants historiques sans poste restent distincts.
  */
 function staffGate(req, res, next) {
   const user = req.user;
-  if (!user || user.role !== 'staff') return next();
+  if (!user || (user.role !== 'staff' && !(user.role === 'teacher' && user.staffRole))) return next();
   const module = moduleForPath(req.originalUrl || req.url);
   if (!module) return next();
   if (!staffCanAccess(user.staffRole, module)) {
@@ -804,24 +804,24 @@ app.use('/api/parents', requireAuth, schoolGate, tenantGate, parentRoutes);
 app.use('/api/classes', requireAuth, schoolGate, tenantGate, classRoutes);
 app.use('/api/teachers', requireAuth, schoolGate, tenantGate, teacherRoutes);
 app.use('/api/admissions', requireAuth, schoolGate, tenantGate, admissionRoutes);
-app.use('/api/payments', requireAuth, schoolGate, tenantGate, paymentRoutes);
-app.use('/api/finance', requireAuth, schoolGate, tenantGate, financeRoutes);
-app.use('/api/courses', requireAuth, schoolGate, tenantGate, courseRoutes);
-app.use('/api/announcements', requireAuth, schoolGate, tenantGate, announcementRoutes);
-app.use('/api/grades', requireAuth, schoolGate, tenantGate, gradeRoutes);
-app.use('/api/subjects', requireAuth, schoolGate, tenantGate, subjectRoutes);
-app.use('/api/residences', requireAuth, schoolGate, tenantGate, residenceRoutes);
+app.use('/api/payments', requireAuth, schoolGate, tenantGate, moduleGate('paiements'), paymentRoutes);
+app.use('/api/finance', requireAuth, schoolGate, tenantGate, moduleGate('paiements'), financeRoutes);
+app.use('/api/courses', requireAuth, schoolGate, tenantGate, moduleGate('cours_en_ligne'), courseRoutes);
+app.use('/api/announcements', requireAuth, schoolGate, tenantGate, moduleGate('communication'), announcementRoutes);
+app.use('/api/grades', requireAuth, schoolGate, tenantGate, moduleGate('notes'), gradeRoutes);
+app.use('/api/subjects', requireAuth, schoolGate, tenantGate, moduleGate('notes'), subjectRoutes);
+app.use('/api/residences', requireAuth, schoolGate, tenantGate, moduleGate('residences'), residenceRoutes);
 app.use('/api/meta', requireAuth, schoolGate, tenantGate, metaRoutes);
-app.use('/api/faculties', requireAuth, schoolGate, tenantGate, facultiesRouter);
-app.use('/api/programs', requireAuth, schoolGate, tenantGate, programsRouter);
-app.use('/api/course-units', requireAuth, schoolGate, tenantGate, unitsRouter);
-app.use('/api/schedules', requireAuth, schoolGate, tenantGate, scheduleRoutes);
-app.use('/api/library', requireAuth, schoolGate, tenantGate, libraryRoutes);
-app.use('/api/attendance', requireAuth, schoolGate, tenantGate, attendanceRoutes);
-app.use('/api/cards', requireAuth, schoolGate, tenantGate, cardRoutes);
-app.use('/api/analytics', requireAuth, schoolGate, tenantGate, analyticsRoutes);
+app.use('/api/faculties', requireAuth, schoolGate, tenantGate, moduleGate('universite'), facultiesRouter);
+app.use('/api/programs', requireAuth, schoolGate, tenantGate, moduleGate('universite'), programsRouter);
+app.use('/api/course-units', requireAuth, schoolGate, tenantGate, moduleGate('universite'), unitsRouter);
+app.use('/api/schedules', requireAuth, schoolGate, tenantGate, moduleGate('emploi_du_temps'), scheduleRoutes);
+app.use('/api/library', requireAuth, schoolGate, tenantGate, moduleGate('bibliotheque'), libraryRoutes);
+app.use('/api/attendance', requireAuth, schoolGate, tenantGate, moduleGate('presences'), attendanceRoutes);
+app.use('/api/cards', requireAuth, schoolGate, tenantGate, moduleGate('presences'), cardRoutes);
+app.use('/api/analytics', requireAuth, schoolGate, tenantGate, moduleGate('analytique'), analyticsRoutes);
 app.use('/api/search', requireAuth, schoolGate, tenantGate, searchRoutes);
-app.use('/api/export', requireAuth, schoolGate, tenantGate, dataRoutes);
+app.use('/api/export', requireAuth, schoolGate, tenantGate, moduleGate('analytique'), dataRoutes);
 // Modules activés pour l'école (masquage des entrées coupées côté interface)
 app.use('/api/modules', requireAuth, schoolGate, tenantGate, moduleRoutes);
 // Journal d'audit de l'école (direction)
@@ -829,7 +829,7 @@ app.use('/api/audit', requireAuth, schoolGate, tenantGate, auditRouter);
 // Support vu depuis l'école (tickets rattachés à l'établissement)
 app.use('/api/support', requireAuth, schoolGate, tenantGate, supportRoutes);
 // Messagerie école ↔ familles (support, scolarité, sécurité, santé, paiement)
-app.use('/api/messages', requireAuth, schoolGate, tenantGate, messageRoutes);
+app.use('/api/messages', requireAuth, schoolGate, tenantGate, moduleGate('communication'), messageRoutes);
 // Équipe : la direction crée les comptes du personnel et attribue les rôles.
 app.use('/api/team', requireAuth, schoolGate, tenantGate, teamRoutes);
 // Cantine : menus, abonnements et repas servis.
@@ -849,17 +849,17 @@ app.use('/api/public', publicDirectoryRoutes);
 app.use('/api/school', requireAuth, schoolGate, tenantGate, schoolProfileRoutes);
 // Plusieurs établissements sur un même compte : gérer, ajouter, changer d'établissement.
 app.use('/api/schools', requireAuth, schoolGate, schoolsRoutes);
-app.use('/api/notifications', notificationRoutes);
+app.use('/api/notifications', requireAuth, schoolGate, tenantGate, moduleGate('communication'), notificationRoutes);
 app.use('/api/newsletter', newsletterRoutes);
 app.use('/api/verify', verifyRoutes);
-app.use('/api/learning/tutor', requireAuth, schoolGate, tenantGate, tutorRoutes);
+app.use('/api/learning/tutor', requireAuth, schoolGate, tenantGate, moduleGate('cours_en_ligne'), tutorRoutes);
 app.use('/api/ai', aiRoutes);
 // Contenu du site public : lecture libre, écriture réservée à l'équipe plateforme.
 app.use('/api/platform/content', contentAdminRoutes);
 app.use('/api/content', contentRoutes);
 
 app.get('/api/activity', requireAuth, schoolGate, tenantGate, (req, res) => {
-  res.json({ items: recentActivity(12) });
+  res.json({ items: recentActivity(12, req.user, enabledModuleCodesForUser(req.user)) });
 });
 
 app.use('/api', (req, res) => {

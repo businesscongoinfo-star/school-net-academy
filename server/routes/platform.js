@@ -35,7 +35,7 @@ import { activeTeamSeatCount } from '../teamSeats.js';
 import { notifyStaff, notifyTicketCreator } from '../notify.js';
 import { metricsSnapshot, healthProbe } from '../metrics.js';
 import {
-  MODULES, MODULE_CODES, modulesForTenant, setModuleOverride, moduleByCode,
+  MODULES, MODULE_CODES, modulesForTenant, setPlatformModuleOverride, moduleByCode,
 } from '../modules.js';
 import { INSTITUTION_TYPE_IDS, normalizeInstitutionType } from '../institution-types.js';
 
@@ -1972,7 +1972,7 @@ router.get('/integration/payments', requirePlatform('owner', 'manager'), asyncHa
         hasPrefix: config.webhookSecret.startsWith('whsec_'),
       }
       : null,
-    webhookUrl: `${(process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '')}/api/webhooks/monerails`,
+    webhookUrl: `${(process.env.APP_URL || 'https://schoolnetacademy.com').replace(/\/$/, '')}/api/webhooks/monerails`,
     baseUrl: config.baseUrl,
     country: config.country,
     source: stored.apiKey ? 'interface' : (process.env.MONERAILS_API_KEY ? 'environnement' : null),
@@ -2211,7 +2211,15 @@ router.post('/sms/retry-failed', requirePlatform('owner', 'manager', 'support'),
 
 /** Catalogue des modules + matrice plan → modules (lecture seule). */
 router.get('/modules', requirePlatform('manager', 'support', 'finance', 'owner'), (req, res) => {
-  const usage = all('SELECT module, SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS actifs FROM tenant_modules GROUP BY module');
+  const usage = all(`SELECT module, COUNT(*) AS actifs FROM (
+    SELECT tm.tenant_id,tm.module FROM tenant_modules tm
+      WHERE tm.enabled=1 AND NOT EXISTS (
+        SELECT 1 FROM tenant_module_controls pc
+        WHERE pc.tenant_id=tm.tenant_id AND pc.module=tm.module
+      )
+    UNION
+    SELECT tenant_id,module FROM tenant_module_controls WHERE enabled=1
+  ) GROUP BY module`);
   const map = new Map(usage.map((row) => [row.module, Number(row.actifs) || 0]));
   res.json({
     modules: MODULES.map((module) => ({
@@ -2223,7 +2231,7 @@ router.get('/modules', requirePlatform('manager', 'support', 'finance', 'owner')
   });
 });
 
-/** Modules d'un établissement : inclus par le plan, décidés par l'école. */
+/** Services d'un établissement : décision plateforme, préférence locale, puis valeur par défaut. */
 router.get('/tenants/:id/modules', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
@@ -2234,13 +2242,14 @@ router.get('/tenants/:id/modules', requirePlatform('manager', 'support', 'financ
     stats: {
       total: modules.length,
       actifs: modules.filter((module) => module.enabled).length,
-      horsPlan: modules.filter((module) => module.enabled && !module.inPlan).length,
+      horsPlan: modules.filter((module) => module.enabled && !module.inPlan
+        && (module.platformOverride === true || module.override === true)).length,
       coupes: modules.filter((module) => !module.enabled).length,
     },
   });
 }));
 
-/** Active ou coupe un module pour une école (geste commercial ou suspension). */
+/** Impose un état de service pour un établissement; ce contrôle prime sur la préférence locale. */
 router.put('/tenants/:id/modules', requirePlatform('manager', 'owner'), asyncHandler(async (req, res) => {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
@@ -2255,12 +2264,12 @@ router.put('/tenants/:id/modules', requirePlatform('manager', 'owner'), asyncHan
   const changes = [];
 
   if (data.reset) {
-    run('DELETE FROM tenant_modules WHERE tenant_id = ?', tenant.id);
-    changes.push('réinitialisation au plan');
+    run('DELETE FROM tenant_module_controls WHERE tenant_id = ?', tenant.id);
+    changes.push('retrait des contrôles plateforme');
   } else if (data.modules) {
     for (const [code, enabled] of Object.entries(data.modules)) {
       if (!moduleByCode(code)) throw badRequest(`Module inconnu : ${code}.`);
-      setModuleOverride(tenant.id, code, enabled, req.user.id);
+      setPlatformModuleOverride(tenant.id, code, enabled, req.user.id);
       changes.push(`${code}=${enabled ? 'actif' : 'coupé'}`);
     }
   } else {
@@ -2268,7 +2277,7 @@ router.put('/tenants/:id/modules', requirePlatform('manager', 'owner'), asyncHan
       throw badRequest('Indiquez un module et son état, ou une liste de modules.');
     }
     if (!moduleByCode(data.module)) throw badRequest(`Module inconnu : ${data.module}.`);
-    setModuleOverride(tenant.id, data.module, data.enabled, req.user.id);
+    setPlatformModuleOverride(tenant.id, data.module, data.enabled, req.user.id);
     changes.push(`${data.module}=${data.enabled ? 'actif' : 'coupé'}`);
   }
 
@@ -2291,7 +2300,8 @@ router.put('/tenants/:id/modules', requirePlatform('manager', 'owner'), asyncHan
     stats: {
       total: modules.length,
       actifs: modules.filter((module) => module.enabled).length,
-      horsPlan: modules.filter((module) => module.enabled && !module.inPlan).length,
+      horsPlan: modules.filter((module) => module.enabled && !module.inPlan
+        && (module.platformOverride === true || module.override === true)).length,
       coupes: modules.filter((module) => !module.enabled).length,
     },
   });

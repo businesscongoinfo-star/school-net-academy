@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import { useDebounced } from '../lib/use-debounced';
+import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import type { Course, CourseLesson, Meta } from '../lib/types';
 import { COURSE_STATUS, labelOf } from '../lib/labels';
 import { formatNumber } from '../lib/format';
@@ -101,6 +103,7 @@ export function Courses() {
     const field = fields[match[1]];
     return field ? `${__snaT(field)}: ${__snaT(match[2])}` : __snaT(message);
   };
+  const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
 
@@ -137,6 +140,8 @@ export function Courses() {
 
   const items = useMemo(() => data?.items ?? [], [data]);
   const stats = data?.stats ?? {};
+  const canManageCourses = Boolean(data?.canManage ?? (user?.role === 'teacher'
+    || hasStaffPermission(user, 'courses.manage')));
   const detailCourse = detail.data?.course;
   const lessons = useMemo(() => detail.data?.lessons ?? [], [detail.data]);
 
@@ -315,7 +320,7 @@ export function Courses() {
       <PageHeader
         title={__snaT('Cours en ligne')}
         subtitle={__snaT('Catalogue, programme détaillé (chapitres, leçons, exercices) et publication aux élèves.')}
-        actions={<Button variant="primary" icon={Plus} onClick={openCreate}>{__snaT('Nouveau cours')}</Button>}
+        actions={canManageCourses ? <Button variant="primary" icon={Plus} onClick={openCreate}>{__snaT('Nouveau cours')}</Button> : undefined}
       />
 
       <div className="grid grid-4">
@@ -351,7 +356,7 @@ export function Courses() {
             icon={search || levelFilter || statusFilter ? SearchX : BookOpen}
             title={__snaT(search || levelFilter || statusFilter ? 'Aucun cours ne correspond' : 'Le catalogue est vide')}
             description={__snaT(search || levelFilter || statusFilter ? 'Modifiez vos filtres pour découvrir d’autres cours.' : 'Créez un cours, ajoutez des leçons puis publiez-le aux élèves.')}
-            action={!search && !levelFilter && !statusFilter ? <Button variant="primary" icon={Plus} onClick={openCreate}>{__snaT('Créer un cours')}</Button> : undefined}
+            action={canManageCourses && !search && !levelFilter && !statusFilter ? <Button variant="primary" icon={Plus} onClick={openCreate}>{__snaT('Créer un cours')}</Button> : undefined}
           />
         </Card>
       )}
@@ -393,15 +398,15 @@ export function Courses() {
                 {course.teacherName && <div className="tiny muted">{__snaT('Par {name}', { name: course.teacherName })}</div>}
               </div>
               <div className="course-foot">
-                <IconButton
+                {canManageCourses && <IconButton
                   icon={published ? EyeOff : Eye}
                   label={__snaT(published ? 'Dépublier' : 'Publier')}
                   onClick={() => statusMutation.mutate({ id: course.id, status: published ? 'brouillon' : 'publie' })}
-                />
+                />}
                 <span className="tiny muted grow">{__snaT(published ? 'Visible des élèves' : 'Non visible')}</span>
                 <IconButton icon={ListChecks} label={__snaT('Programme et leçons')} onClick={() => openDetail(course)} />
-                <IconButton icon={Pencil} label={__snaT('Modifier')} onClick={() => openEdit(course)} />
-                <IconButton icon={Trash2} label={__snaT('Supprimer')} tone="danger" onClick={() => setToDelete(course)} />
+                {canManageCourses && <IconButton icon={Pencil} label={__snaT('Modifier')} onClick={() => openEdit(course)} />}
+                {canManageCourses && <IconButton icon={Trash2} label={__snaT('Supprimer')} tone="danger" onClick={() => setToDelete(course)} />}
               </div>
             </article>
           );

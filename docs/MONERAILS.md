@@ -29,7 +29,7 @@ navigateur de téléphone, en français.
 2. **Developers → API keys** : copier la clé (`mr_test_…` pour tester, `mr_live_…`
    pour encaisser réellement).
 3. **Developers → Webhooks → Create endpoint**
-   - URL : `https://<votre-domaine>/api/webhooks/monerails`
+   - URL : `https://schoolnetacademy.com/api/webhooks/monerails`
    - Événements : **Payments** (`checkout.session.*`)
    - Copier le **secret** affiché (`whsec_…`) : il n'est montré qu'une fois.
 4. Dans l'application : **Console → Intégrations → Paiements en ligne (Monerails)**
@@ -153,7 +153,7 @@ Console → Intégrations → Paiements en ligne → **Tester un paiement (100 F
    s'affiche sous le bouton.
 
 Si le webhook n'arrive pas : l'URL déclarée dans Monerails (*Developers →
-Webhooks*) n'est pas `https://<votre-domaine>/api/webhooks/monerails`, ou le
+Webhooks*) n'est pas `https://schoolnetacademy.com/api/webhooks/monerails`, ou le
 secret du webhook n'a pas été enregistré. C'est le contrôle le plus rapide avant
 de faire payer une vraie famille.
 
@@ -287,12 +287,12 @@ Le secret est **propre à chaque endpoint** : celui affiché pour un autre webho
 (ou un ancien endpoint supprimé) ne vérifiera jamais les signatures. L'écran
 Intégrations → Paiements affiche l'empreinte du secret enregistré (longueur,
 début, fin) : elle doit correspondre à celle de l'endpoint qui pointe vers
-`https://<domaine>/api/webhooks/monerails`.
+`https://schoolnetacademy.com/api/webhooks/monerails`.
 
 ### Prérequis pour un paiement réel
 
 `MONERAILS_API_KEY` (`mr_test_…` ou `mr_live_…`) et `MONERAILS_WEBHOOK_SECRET`
 (`whsec_…`, préfixe compris) doivent être enregistrés dans
 **Plateforme → Intégrations → Paiements**, avec l'URL
-`https://<domaine>/api/webhooks/monerails`. En mode test, seuls les numéros de
+`https://schoolnetacademy.com/api/webhooks/monerails`. En mode test, seuls les numéros de
 test sont acceptés (Congo `24200000001` succès, `…002` en attente, `…003` échec).

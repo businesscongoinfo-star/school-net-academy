@@ -7,12 +7,19 @@ import {
   saveClientMutation, savedMutationResponse,
 } from '../clientMutations.js';
 import { notifyAttendance, notifyStudent } from '../notify.js';
+import { userHasStaffPermission } from '../roles.js';
 import {
   attendanceAutomationConfig, attendancePeriodForSession, schoolLocalDate, attendanceTimeZoneOptions,
   isFullDayAttendanceSession, saveAttendanceAutomationConfig,
 } from '../attendanceAutomation.js';
 
 const router = Router();
+
+function requireAttendanceManager(user) {
+  if (user?.role !== 'teacher' && !userHasStaffPermission(user, 'attendance.manage')) {
+    throw forbidden('Votre rôle ne permet pas de gérer les présences.');
+  }
+}
 
 const STATUSES = ['present', 'absent', 'retard', 'excuse'];
 
@@ -69,7 +76,7 @@ function automaticMarkerForSession(schoolId, studentId, date, session) {
 }
 
 router.get('/automation', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireAttendanceManager(req.user);
   const schoolId = schoolIdOf(req.user);
   if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
   res.json({
@@ -80,7 +87,7 @@ router.get('/automation', asyncHandler(async (req, res) => {
 }));
 
 router.put('/automation', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireAttendanceManager(req.user);
   const schoolId = schoolIdOf(req.user);
   if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
   const data = parseBody(z.object({
@@ -132,7 +139,7 @@ router.get('/', asyncHandler(async (req, res) => {
 
 /** Pointage d'un élève (création ou mise à jour pour une date + séance). */
 router.post('/mark', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  requireAttendanceManager(req.user);
   const data = parseBody(z.object({
     studentId: z.string().min(1, 'Élève requis.'),
     date: z.string().min(8).max(10),
@@ -226,7 +233,7 @@ router.post('/mark', asyncHandler(async (req, res) => {
 
 /** Pointage en masse (« tout le monde présent »). */
 router.post('/bulk', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  requireAttendanceManager(req.user);
   const data = parseBody(z.object({
     date: z.string().min(8).max(10),
     session: z.string().max(20).nullable().optional(),
@@ -323,7 +330,7 @@ router.post('/bulk', asyncHandler(async (req, res) => {
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  requireAttendanceManager(req.user);
   const school = schoolScope(req.user, 'a');
   if (!get(`SELECT id FROM attendance a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Pointage introuvable.');
@@ -361,7 +368,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  requireAttendanceManager(req.user);
   const school = schoolScope(req.user, 'a');
   const existing = get(`SELECT id FROM attendance a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Pointage introuvable.');

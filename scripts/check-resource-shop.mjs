@@ -170,6 +170,7 @@ try {
     db.close();
   }
 
+  const platformOwner = await login('superadmin@schoolnet.academy');
   const admin = await login('direction@schoolnet.academy');
   const parent = await login('parent.ondongo@schoolnet.academy');
   await api(admin, 'PUT', '/api/finance/settings', { onlineCollection: true });
@@ -358,8 +359,29 @@ try {
   assert.equal(publicResourceReceipt.json.receipt.totalMinor, 4315);
   assert.equal(publicResourceReceipt.json.receipt.studentName, undefined, 'la vérification publique n’expose pas l’identité du bénéficiaire');
   await api(parent, 'GET', '/api/resource-shop/sales', undefined, 403);
-  const sales = await api(admin, 'GET', '/api/resource-shop/sales');
-  assert.equal(sales.items.filter((item) => item.resourceTitle === title && item.status === 'paye').length, 2);
+  const sales = await api(admin, 'GET', '/api/resource-shop/sales?limit=1&offset=0');
+  const saleItems = sales.items.filter((item) => item.resourceTitle === title && item.status === 'paye');
+  assert.equal(sales.summary.totalPurchases, 2);
+  assert.equal(sales.summary.paidCount, 2);
+  assert.equal(sales.summary.pendingCount, 0);
+  assert.equal(saleItems.length, 1, 'les transactions sont paginées côté serveur');
+  assert.equal(sales.pagination.hasMore, true);
+  assert.equal(sales.pagination.total, 2);
+  const salesCurrency = sales.summary.byCurrency.find((item) => item.currency === 'XAF');
+  assert.equal(salesCurrency.paidPrincipalMinor, 8000, 'le principal confirmé est le crédit de l’établissement');
+  assert.equal(salesCurrency.paidChargedMinor, 8630, 'le total facturé inclut les frais Mobile Money');
+  assert.equal(salesCurrency.paidFeesMinor, 630);
+  const allSales = await api(admin, 'GET', '/api/resource-shop/sales?limit=100&offset=0');
+  const parentSale = allSales.items.find((item) => item.reference === parentCheckout.purchase.reference);
+  assert.equal(parentSale.buyerRole, 'parent');
+  assert.equal(parentSale.beneficiaryId, studentId);
+  assert.equal(parentSale.beneficiaryName, parentContext.students.find((item) => item.id === studentId)?.name);
+  assert.equal(parentSale.buyerEmail, 'parent.ondongo@schoolnet.academy');
+  const studentSale = allSales.items.find((item) => item.reference === studentCheckout.purchase.reference);
+  assert.equal(studentSale.buyerRole, 'student');
+  assert.equal(studentSale.beneficiaryId, studentId);
+  assert.equal(allSales.students.find((item) => item.studentId === studentId).purchaseCount, 2);
+  assert.equal(allSales.students.find((item) => item.studentId === studentId).paidPrincipalMinor, 8000);
 
   const wallet = await api(admin, 'GET', '/api/finance/wallet');
   assert.equal(wallet.wallet.creditsMinor, 8000, 'le principal des deux achats crédite le portefeuille de l’établissement');
@@ -369,7 +391,22 @@ try {
   assert.equal(movements.length, 2);
   assert(movements.every((item) => item.label === 'Document pédagogique vendu' && item.amountMinor === 4000));
 
-  console.log('✓ Boutique pédagogique : cibles L1, paiement serveur Monerails, achats parent/étudiant indépendants, fichiers privés, lien e-mail révocable et portefeuille vérifiés.');
+  const schoolId = parentContext.school.id;
+  assert.equal(parentContext.shopEnabled, true);
+  await api(platformOwner, 'PUT', `/api/platform/tenants/${schoolId}/modules`, {
+    module: 'boutique_ressources', enabled: false,
+  });
+  await api(parent, 'GET', `/api/resource-shop/resources?studentId=${encodeURIComponent(studentId)}`, undefined, 403);
+  assert.equal((await api(parent, 'GET', '/api/resource-shop/context')).shopEnabled, false);
+  const purchasesWhileDisabled = await api(parent, 'GET', '/api/resource-shop/purchases');
+  assert.equal(purchasesWhileDisabled.items.length, 1, 'l’historique d’achat reste consultable après fermeture de la boutique');
+  assert.equal((await fileRequest(privatePath, parent)).status, 200,
+    'un document confirmé reste accessible après la fermeture du service');
+  const salesWhileDisabled = await api(admin, 'GET', '/api/resource-shop/sales');
+  assert.equal(salesWhileDisabled.summary.paidCount, 2, 'la direction garde l’accès à l’historique des ventes');
+  await api(platformOwner, 'PUT', `/api/platform/tenants/${schoolId}/modules`, { reset: true });
+
+  console.log('✓ Boutique pédagogique : paiement, acheteur/bénéficiaire, ventes agrégées, portefeuille et maintien des achats après désactivation vérifiés.');
 } finally {
   child.kill('SIGTERM');
   await new Promise((resolve) => {

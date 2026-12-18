@@ -9,12 +9,17 @@ import { recordAudit } from '../audit.js';
 import { settingsOf, studentDebt } from '../finance.js';
 import { fromMinor } from '../money.js';
 import { notifyGrade, notifyStudent } from '../notify.js';
+import { userHasStaffPermission } from '../roles.js';
 import {
   EVALUATION_KINDS, groupResults, subjectStats, ranksOf, subjectCatalog, attendanceSummary,
   mentionOf, decisionOf, round2, catalogEntry,
 } from '../grading.js';
 
 const router = Router();
+
+const canManageGrades = (user) => user?.role === 'teacher'
+  || userHasStaffPermission(user, 'grades.manage');
+const canPublishGrades = (user) => userHasStaffPermission(user, 'grades.publish');
 
 const KINDS = EVALUATION_KINDS.map((item) => item.id);
 const isKind = (value) => typeof value === 'string' && value !== '' && KINDS.includes(value);
@@ -296,7 +301,7 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 router.post('/', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  if (!canManageGrades(req.user)) throw forbidden('Votre rôle ne permet pas de modifier les notes.');
   const data = parseBody(schema, req.body);
   const school = schoolScope(req.user);
   if (!get(`SELECT id FROM students s WHERE s.id = ? AND ${school.sql}`, data.studentId, ...school.params)) {
@@ -326,7 +331,7 @@ router.post('/', asyncHandler(async (req, res) => {
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  if (!canManageGrades(req.user)) throw forbidden('Votre rôle ne permet pas de modifier les notes.');
   const school = schoolScope(req.user, 'g');
   const existing = get(`SELECT * FROM grades g WHERE g.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Note introuvable.');
@@ -380,7 +385,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  if (!canManageGrades(req.user)) throw forbidden('Votre rôle ne permet pas de modifier les notes.');
   const school = schoolScope(req.user, 'g');
   if (!get(`SELECT id FROM grades g WHERE g.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Note introuvable.');
@@ -411,7 +416,7 @@ const firstNameOf = (fullName = '') => String(fullName).trim().split(/\s+/)[0] |
  * partent pas : le parent est invité à régulariser d'abord.
  */
 router.post('/publish', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden('Seule la direction publie les résultats.');
+  if (!canPublishGrades(req.user)) throw forbidden('Votre rôle ne permet pas de publier les résultats.');
   const data = parseBody(z.object({
     term: z.string().min(3).max(30).optional(),
     classId: z.string().max(60).nullable().optional(),
@@ -551,7 +556,7 @@ router.get('/publications', asyncHandler(async (req, res) => {
     }
   }
 
-  res.json({ items, children, canPublish: req.user.role === 'admin' });
+  res.json({ items, children, canPublish: canPublishGrades(req.user) });
 }));
 
 export default router;
