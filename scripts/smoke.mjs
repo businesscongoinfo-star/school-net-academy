@@ -485,6 +485,17 @@ const guards = [
   ],
   ['Élèves : la carte remplace la page à l’impression', src('pages/Students.tsx').includes('CardPrintSheet')],
   ['Cartes : planche et carte seule', src('pages/Cards.tsx').includes('CardPrintSheet')],
+  [
+    'NFC : liens distincts de vérification et de pointage après connexion',
+    src('pages/Cards.tsx').includes("writeNfc(selectedLive, 'verify')")
+      && src('pages/Cards.tsx').includes("writeNfc(selectedLive, 'attendance')")
+      && src('pages/VerifyCard.tsx').includes('canSignAttendance'),
+  ],
+  [
+    'NFC : la destination de pointage est reprise après connexion',
+    src('App.tsx').includes('location.pathname}${location.search}${location.hash')
+      && src('App.tsx').includes('encodeURIComponent(requestedPath)'),
+  ],
   ['Bulletin : la page Notes ne s’imprime plus', src('pages/Results.tsx').includes('useIsolatedPrint')],
   ['Ancienne impression retirée', !src('pages/Students.tsx').includes('printing-card') && !src('styles.css').includes('printing-card')],
 ];

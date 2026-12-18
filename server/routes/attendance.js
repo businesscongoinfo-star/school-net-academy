@@ -8,14 +8,13 @@ import {
 } from '../clientMutations.js';
 import { notifyAttendance, notifyStudent } from '../notify.js';
 import {
-  attendanceAutomationConfig, attendancePeriodForSession,
+  attendanceAutomationConfig, attendancePeriodForSession, schoolLocalDate, attendanceTimeZoneOptions,
   isFullDayAttendanceSession, saveAttendanceAutomationConfig,
 } from '../attendanceAutomation.js';
 
 const router = Router();
 
 const STATUSES = ['present', 'absent', 'retard', 'excuse'];
-const today = () => new Date().toISOString().slice(0, 10);
 
 const baseSelect = `SELECT a.id, a.student_id AS studentId, a.class_id AS classId, a.program_id AS programId,
        a.date, a.session, a.status, a.note, a.created_at AS createdAt,
@@ -73,7 +72,11 @@ router.get('/automation', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const schoolId = schoolIdOf(req.user);
   if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
-  res.json({ config: attendanceAutomationConfig(schoolId), sessions: ['Avant-midi', 'Après-midi', 'Soir'] });
+  res.json({
+    config: attendanceAutomationConfig(schoolId),
+    ...attendanceTimeZoneOptions(schoolId),
+    sessions: ['Avant-midi', 'Après-midi', 'Soir'],
+  });
 }));
 
 router.put('/automation', asyncHandler(async (req, res) => {
@@ -86,7 +89,11 @@ router.put('/automation', asyncHandler(async (req, res) => {
     timeZone: z.string().trim().min(3).max(80),
   }).strict(), req.body);
   try {
-    res.json({ ok: true, config: saveAttendanceAutomationConfig(schoolId, data) });
+    res.json({
+      ok: true,
+      config: saveAttendanceAutomationConfig(schoolId, data),
+      ...attendanceTimeZoneOptions(schoolId),
+    });
   } catch (error) {
     throw badRequest(String(error?.message ?? 'Réglage invalide.'));
   }
@@ -94,7 +101,9 @@ router.put('/automation', asyncHandler(async (req, res) => {
 
 router.get('/', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
-  const { date = today(), classId = '', programId = '', session = '', status = '' } = req.query;
+  const schoolId = schoolIdOf(req.user);
+  const date = String(req.query.date ?? '').trim() || schoolLocalDate(schoolId);
+  const { classId = '', programId = '', session = '', status = '' } = req.query;
   const school = schoolScope(req.user, 'a');
   const filters = ['a.date = ?', school.sql];
   const params = [date, ...school.params];

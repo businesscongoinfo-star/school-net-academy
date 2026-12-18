@@ -106,12 +106,22 @@ export function Cards() {
     }
   }
 
-  async function writeNfc(card: SchoolCard) {
+  async function writeNfc(card: SchoolCard, purpose: 'verify' | 'attendance' = 'verify') {
+    const path = purpose === 'attendance' ? card.signPath : card.scanPath;
+    if (!card.cardCode || !path) {
+      toast.info('Carte à émettre', 'Émettez d’abord la carte pour créer son lien NFC.');
+      return;
+    }
     setNfcBusy(true);
     try {
-      const url = `${window.location.origin}${card.scanPath ?? ''}`;
+      const url = new URL(path, window.location.origin).toString();
       await writeNfcUrl(url);
-      toast.success('Badge programmé', 'Le badge ouvre maintenant la page de vérification de la carte.');
+      toast.success(
+        purpose === 'attendance' ? 'Badge de pointage programmé' : 'Badge de vérification programmé',
+        purpose === 'attendance'
+          ? 'Au scan, le personnel connecté ouvre le pointage « Présent ». Sans session, il devra d’abord se connecter.'
+          : 'Au scan, la page affiche la carte authentifiée; le personnel connecté peut ensuite signer la présence.',
+      );
     } catch (error) {
       toast.error('Écriture NFC', (error as Error).message);
     } finally {
@@ -119,14 +129,19 @@ export function Cards() {
     }
   }
 
-  /** Lien public à partager avec le personnel qui n'a pas de compte. */
-  async function copyVerifyLink(code: string) {
-    const url = `${window.location.origin}/verifier/${encodeURIComponent(code)}`;
+  /** Liens à partager ou à encoder dans un QR / badge NFC. */
+  async function copyCardLink(card: SchoolCard, purpose: 'verify' | 'attendance') {
+    const path = purpose === 'attendance' ? card.signPath : card.scanPath;
+    if (!card.cardCode || !path) {
+      toast.info('Carte à émettre', 'Émettez d’abord la carte pour créer son lien.');
+      return;
+    }
+    const url = new URL(path, window.location.origin).toString();
     try {
       await navigator.clipboard.writeText(url);
       toast.success('Lien copié', url);
     } catch {
-      toast.info('Lien de vérification', url);
+      toast.info(purpose === 'attendance' ? 'Lien de pointage' : 'Lien de vérification', url);
     }
   }
 
@@ -350,9 +365,14 @@ export function Cards() {
                     Télécharger l'image (PNG)
                   </Button>
                   {selectedLive.cardCode && (
-                    <Button variant="ghost" icon={Link2} onClick={() => copyVerifyLink(selectedLive.cardCode!)}>
-                      Copier le lien de vérification
-                    </Button>
+                    <>
+                      <Button variant="ghost" icon={Link2} onClick={() => copyCardLink(selectedLive, 'verify')}>
+                        Copier le lien de vérification
+                      </Button>
+                      <Button variant="ghost" icon={UserCheck} onClick={() => copyCardLink(selectedLive, 'attendance')}>
+                        Copier le lien de pointage
+                      </Button>
+                    </>
                   )}
                   <Button variant="secondary" icon={RefreshCw}
                     onClick={() => issue.mutate(selectedLive.studentId)}
@@ -361,8 +381,11 @@ export function Cards() {
                   </Button>
                   {nfcAvailable() ? (
                     <>
-                      <Button variant="secondary" icon={Nfc} onClick={() => writeNfc(selectedLive)} disabled={nfcBusy}>
-                        Programmer un badge NFC
+                      <Button variant="secondary" icon={Nfc} onClick={() => writeNfc(selectedLive, 'verify')} disabled={nfcBusy || !selectedLive.cardCode}>
+                        Programmer NFC : vérifier la carte
+                      </Button>
+                      <Button variant="ghost" icon={UserCheck} onClick={() => writeNfc(selectedLive, 'attendance')} disabled={nfcBusy || !selectedLive.cardCode}>
+                        Programmer NFC : pointer présent
                       </Button>
                       <Button variant="ghost" icon={ScanLine} onClick={() => linkNfc(selectedLive)} disabled={nfcBusy}>
                         Associer un badge existant

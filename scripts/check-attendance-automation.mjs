@@ -14,7 +14,12 @@ const {
   applyDueAutomaticAbsences,
   attendancePeriodForSession,
   isFullDayAttendanceSession,
+  attendanceAutomationConfig,
+  attendanceTimeZoneOptions,
   saveAttendanceAutomationConfig,
+  schoolLocalDate,
+  schoolLocalTime,
+  timeZonesForCountry,
 } = await import('../server/attendanceAutomation.js');
 
 migrate();
@@ -61,33 +66,40 @@ createdAt, createdAt);
 run(`INSERT INTO attendance(id,student_id,class_id,date,session,status,school_id,created_at,updated_at)
   VALUES('att-full-day-present','stu-full-day','class-main','2026-11-02','Journée','present','attendance-test',?,?)`,
 createdAt, createdAt);
+assert.deepEqual(timeZonesForCountry('CG'), ['Africa/Brazzaville'], 'Congo schools only offer their IANA timezone');
+assert.equal(attendanceTimeZoneOptions('attendance-test').countryCode, 'CG');
+assert.equal(attendanceAutomationConfig('attendance-test').timeZone, 'Africa/Brazzaville',
+  'the default timezone follows the school country');
+assert.throws(() => saveAttendanceAutomationConfig('attendance-test', {
+  enabled: true, graceMinutes: 15, timeZone: 'Pacific/Kiritimati',
+}), /correspondant au pays/);
 saveAttendanceAutomationConfig('attendance-test', {
-  enabled: true, graceMinutes: 15, timeZone: 'UTC',
+  enabled: true, graceMinutes: 15, timeZone: 'Africa/Brazzaville',
 });
 assert.throws(() => saveAttendanceAutomationConfig('attendance-test', {
-  enabled: true, graceMinutes: 14, timeZone: 'UTC',
+  enabled: true, graceMinutes: 14, timeZone: 'Africa/Brazzaville',
 }), /fixé à 15 minutes/);
 
-const beforeGrace = applyDueAutomaticAbsences(new Date('2026-11-02T09:14:00.000Z'), 'worker-before');
-assert.equal(beforeGrace.created.length, 0, 'do not mark before the 15-minute grace period');
+const beforeGrace = applyDueAutomaticAbsences(new Date('2026-11-02T08:14:00.000Z'), 'worker-before');
+assert.equal(beforeGrace.created.length, 0, 'do not mark before the 15-minute grace period in school time');
 
-const morning = applyDueAutomaticAbsences(new Date('2026-11-02T09:15:00.000Z'), 'worker-morning');
+const morning = applyDueAutomaticAbsences(new Date('2026-11-02T08:15:00.000Z'), 'worker-morning');
 assert.deepEqual(morning.created.map((item) => item.studentId), ['stu-morning', 'stu-present'],
   'mark at the planned start plus grace, not at the scheduled end; ignore suspended students and full-day attendance');
 assert.equal(morning.created.every((item) => item.session === 'Avant-midi'), true);
 assert.equal(morning.claimed.length, 2, 'automatic marks are claimed for notification delivery');
-assert.equal(applyDueAutomaticAbsences(new Date('2026-11-02T09:15:00.000Z'), 'worker-node-or-cron').created.length, 0,
+assert.equal(applyDueAutomaticAbsences(new Date('2026-11-02T08:15:00.000Z'), 'worker-node-or-cron').created.length, 0,
   'repeated Node and cron runs must not create duplicate absences');
 
-const beforeScopedStart = applyDueAutomaticAbsences(new Date('2026-11-02T10:14:00.000Z'), 'worker-scoped-before');
+const beforeScopedStart = applyDueAutomaticAbsences(new Date('2026-11-02T09:14:00.000Z'), 'worker-scoped-before');
 assert.equal(beforeScopedStart.created.length, 0);
-const scoped = applyDueAutomaticAbsences(new Date('2026-11-02T10:15:00.000Z'), 'worker-scoped');
+const scoped = applyDueAutomaticAbsences(new Date('2026-11-02T09:15:00.000Z'), 'worker-scoped');
 assert.deepEqual(scoped.created.map((item) => item.studentId), ['stu-matching'],
   'a schedule scoped to both class and program must not affect another program in that class');
 
-const beforeAfternoon = applyDueAutomaticAbsences(new Date('2026-11-02T14:14:00.000Z'), 'worker-afternoon-before');
+const beforeAfternoon = applyDueAutomaticAbsences(new Date('2026-11-02T13:14:00.000Z'), 'worker-afternoon-before');
 assert.equal(beforeAfternoon.created.length, 0);
-const afternoon = applyDueAutomaticAbsences(new Date('2026-11-02T14:15:00.000Z'), 'worker-afternoon');
+const afternoon = applyDueAutomaticAbsences(new Date('2026-11-02T13:15:00.000Z'), 'worker-afternoon');
 assert.deepEqual(afternoon.created.map((item) => item.studentId), ['stu-morning'],
   'an accented “Après-midi” presence suppresses only the matching period');
 assert.equal(get(`SELECT status FROM attendance WHERE id='att-afternoon-present'`).status, 'present');
@@ -95,13 +107,27 @@ assert.equal(get(`SELECT status FROM attendance WHERE id='att-full-day-present'`
 
 const unscheduledDay = applyDueAutomaticAbsences(new Date('2026-11-03T23:59:00.000Z'), 'worker-no-schedule');
 assert.equal(unscheduledDay.created.length, 0, 'no absence on a day with no scheduled course');
-assert.equal(applyDueAutomaticAbsences(new Date('2026-11-08T09:14:00.000Z'), 'worker-sunday-before').created.length, 0,
+assert.equal(applyDueAutomaticAbsences(new Date('2026-11-08T08:14:00.000Z'), 'worker-sunday-before').created.length, 0,
   'Sunday courses also respect the exact 15-minute threshold');
-const sunday = applyDueAutomaticAbsences(new Date('2026-11-08T09:15:00.000Z'), 'worker-sunday');
+const sunday = applyDueAutomaticAbsences(new Date('2026-11-08T08:15:00.000Z'), 'worker-sunday');
 assert.deepEqual(sunday.created.map((item) => item.studentId), ['stu-sunday'],
   'a scheduled Sunday course is processed, while unscheduled days remain untouched');
 assert.equal(attendancePeriodForSession('Après-midi'), 'Après-midi');
 assert.equal(attendancePeriodForSession('14:00'), 'Après-midi');
 assert.equal(isFullDayAttendanceSession('Journée'), true);
 
-console.log('✓ Automatisation des absences : début prévu + 15 min, séances planifiées seulement, pointages existants, statut actif, portée classe/filière et accents.');
+run("UPDATE tenants SET country='Kiribati', country_code='KI', currency='AUD' WHERE id='attendance-test'");
+assert.equal(timeZonesForCountry('KI').includes('Pacific/Kiritimati'), true,
+  'the multi-timezone country choice includes Kiritimati');
+assert.equal(attendanceAutomationConfig('attendance-test').timeZone, 'Pacific/Tarawa',
+  'changing a school country cannot retain a timezone belonging to its previous country');
+saveAttendanceAutomationConfig('attendance-test', {
+  enabled: false, graceMinutes: 15, timeZone: 'Pacific/Kiritimati',
+});
+const nearSchoolMidnight = new Date('2026-11-02T10:30:00.000Z');
+assert.equal(schoolLocalDate('attendance-test', nearSchoolMidnight), '2026-11-03',
+  'school-local attendance date must not roll over at the server UTC midnight');
+assert.equal(schoolLocalTime('attendance-test', nearSchoolMidnight), '00:30',
+  'card passage times use the school timezone even when automation is disabled');
+
+console.log('✓ Présences : horaires planifiés, jours de cours, fuseau de l’établissement pour les dates et scans de carte.');

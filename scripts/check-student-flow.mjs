@@ -98,6 +98,12 @@ try {
   const studentCookie = studentLogin.cookie;
   assert.equal(studentLogin.json.user.role, 'student');
 
+  const issuedCard = await call(`/cards/${studentId}/issue`, { method: 'POST', cookie: adminCookie, expected: 200 });
+  await call('/cards/scan', {
+    method: 'POST', cookie: studentCookie, expected: 403,
+    body: { code: issuedCard.json.card.cardCode, status: 'present', source: 'nfc' },
+  });
+
   const portal = await call('/student-portal/me', { cookie: studentCookie, expected: 200 });
   assert.equal(portal.json.student.id, studentId);
   assert.ok(portal.json.courses.some((item) => item.id === courseId));

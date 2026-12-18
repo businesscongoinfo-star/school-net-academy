@@ -1103,15 +1103,42 @@ async function main() {
   await check('Cartes', 'GET /api/cards/:studentId', async () => {
     const json = await admin.ok('GET', `/api/cards/${cardStudentId}`);
     expect(json.card?.cardCode, 'carte sans code');
-    expect(json.card.scanPath?.includes(json.card.cardCode), 'lien de pointage incohérent');
+    expect(json.card.scanPath === `/verifier/${encodeURIComponent(json.card.cardCode)}`, 'lien public de vérification incohérent');
+    expect(json.card.signPath === `/app/presences?scan=${encodeURIComponent(json.card.cardCode)}`,
+      'lien NFC de pointage authentifié incohérent');
     return `${json.card.firstName} ${json.card.lastName} · ${json.card.cardCode}`;
+  });
+
+  await check('Présences', 'Date locale établissement pour présences et cartes', async () => {
+    const previous = await admin.ok('GET', '/api/attendance/automation');
+    try {
+      const timeZone = previous.config.timeZone;
+      expect(previous.timeZones?.includes(timeZone), 'le fuseau actif ne correspond pas aux options du pays');
+      const foreignZone = previous.countryCode === 'KI' ? 'Africa/Brazzaville' : 'Pacific/Kiritimati';
+      const rejected = await admin.put('/api/attendance/automation', { ...previous.config, timeZone: foreignZone });
+      expect(rejected.status === 400, `fuseau d’un autre pays accepté (HTTP ${rejected.status})`);
+      await admin.ok('PUT', '/api/attendance/automation', { ...previous.config, timeZone });
+      const [attendance, cards] = await Promise.all([
+        admin.ok('GET', '/api/attendance'), admin.ok('GET', '/api/cards'),
+      ]);
+      const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+        timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+      }).formatToParts(new Date()).map((part) => [part.type, part.value]));
+      const expected = `${parts.year}-${parts.month}-${parts.day}`;
+      expect(attendance.date === expected, `présences ${attendance.date} au lieu de ${expected}`);
+      expect(cards.date === expected, `cartes ${cards.date} au lieu de ${expected}`);
+      return `${expected} · ${previous.countryCode}/${timeZone}`;
+    } finally {
+      await admin.ok('PUT', '/api/attendance/automation', previous.config);
+    }
   });
 
   await check('Cartes', 'POST /api/cards/scan (QR) signe la présence', async () => {
     const json = await admin.ok('POST', '/api/cards/scan', { code: cardCode, source: 'qr' });
     expect(json.card?.studentId === cardStudentId, 'mauvais élève résolu');
     expect(json.attendance?.status === 'present', 'présence non enregistrée');
-    return `${json.card.firstName} ${json.card.lastName} · ${json.alreadyMarked ? 'déjà pointé' : 'pointé'}`;
+    expect(/^\d{2}:\d{2}$/.test(json.attendance?.localTime ?? ''), 'heure locale de pointage absente');
+    return `${json.card.firstName} ${json.card.lastName} · ${json.alreadyMarked ? 'déjà pointé' : 'pointé'} · ${json.attendance.localTime}`;
   });
 
   await check('Cartes', 'Scan → absence puis présence (validation du statut)', async () => {

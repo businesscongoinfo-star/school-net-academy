@@ -2,6 +2,7 @@ import { all, db, get, now, run, uid } from './db.js';
 import { getSetting, setSetting } from './settings.js';
 import { beginWrite } from './persist.js';
 import { notifyAttendance, notifyStaff } from './notify.js';
+import { SCHOOL_TIME_ZONES_BY_COUNTRY } from './timeZonesByCountry.js';
 
 const SETTING_PREFIX = 'attendance_automation:';
 const MAX_MARKS_PER_GROUP = 300;
@@ -10,7 +11,7 @@ const NOTIFICATION_BATCH = 8;
 const CLAIM_TIMEOUT_MS = 5 * 60_000;
 const GRACE_MINUTES = 15;
 
-const TIME_ZONE_BY_COUNTRY = {
+const PREFERRED_TIME_ZONE_BY_COUNTRY = {
   CG: 'Africa/Brazzaville', CD: 'Africa/Kinshasa', CM: 'Africa/Douala',
   CI: 'Africa/Abidjan', SN: 'Africa/Dakar', GA: 'Africa/Libreville',
   CF: 'Africa/Bangui', TD: 'Africa/Ndjamena', BJ: 'Africa/Porto-Novo',
@@ -35,9 +36,24 @@ function validTimeZone(value) {
   } catch { return false; }
 }
 
+function schoolCountryCode(schoolId) {
+  if (!schoolId) return '';
+  return String(get('SELECT country_code FROM tenants WHERE id = ?', schoolId)?.country_code ?? '').toUpperCase();
+}
+
+export function timeZonesForCountry(countryCode) {
+  return SCHOOL_TIME_ZONES_BY_COUNTRY[String(countryCode ?? '').toUpperCase()] ?? [];
+}
+
+export function attendanceTimeZoneOptions(schoolId) {
+  const countryCode = schoolCountryCode(schoolId);
+  return { countryCode, timeZones: timeZonesForCountry(countryCode) };
+}
+
 function defaultTimeZone(schoolId) {
-  const code = String(get('SELECT country_code FROM tenants WHERE id = ?', schoolId)?.country_code ?? '').toUpperCase();
-  return TIME_ZONE_BY_COUNTRY[code] ?? 'Africa/Brazzaville';
+  const { countryCode, timeZones } = attendanceTimeZoneOptions(schoolId);
+  const preferred = PREFERRED_TIME_ZONE_BY_COUNTRY[countryCode];
+  return (preferred && timeZones.includes(preferred) ? preferred : timeZones[0]) ?? 'Africa/Brazzaville';
 }
 
 function rawSetting(schoolId) {
@@ -47,7 +63,9 @@ function rawSetting(schoolId) {
 export function attendanceAutomationConfig(schoolId) {
   if (!schoolId) return { enabled: false, graceMinutes: 15, timeZone: 'Africa/Brazzaville' };
   const saved = rawSetting(schoolId);
-  const timeZone = typeof saved.timeZone === 'string' && validTimeZone(saved.timeZone)
+  const { timeZones } = attendanceTimeZoneOptions(schoolId);
+  const timeZone = typeof saved.timeZone === 'string'
+      && validTimeZone(saved.timeZone) && timeZones.includes(saved.timeZone)
     ? saved.timeZone : defaultTimeZone(schoolId);
   return {
     enabled: saved.enabled === true,
@@ -64,8 +82,15 @@ export function saveAttendanceAutomationConfig(schoolId, value = {}) {
     throw new Error(`Le délai de tolérance est fixé à ${GRACE_MINUTES} minutes.`);
   }
   const timeZone = String(value.timeZone ?? '').trim();
+  const { countryCode, timeZones } = attendanceTimeZoneOptions(schoolId);
   if (timeZone.length > 80 || !validTimeZone(timeZone)) {
     throw new Error('Le fuseau horaire doit être un identifiant IANA valide, par exemple Africa/Brazzaville.');
+  }
+  if (!timeZones.length) {
+    throw new Error(`Aucun fuseau horaire IANA n’est défini pour le pays de l’établissement (${countryCode || 'non renseigné'}).`);
+  }
+  if (!timeZones.includes(timeZone)) {
+    throw new Error(`Choisissez un fuseau horaire correspondant au pays de l’établissement (${countryCode}).`);
   }
   setSetting(`${SETTING_PREFIX}${schoolId}`, { enabled: value.enabled, graceMinutes, timeZone });
   return attendanceAutomationConfig(schoolId);
@@ -96,6 +121,23 @@ function localClock(date, timeZone) {
     minutes: Number(hour) * 60 + Number(parts.minute),
     day: days[weekdayText] ?? null,
   };
+}
+
+/** Date civile de l'établissement, partagée par les pointages et l'automatisation. */
+export function schoolLocalDate(schoolId, at = new Date()) {
+  const instant = at instanceof Date ? at : new Date(at);
+  if (!Number.isFinite(instant.getTime())) throw new Error('Date de traitement invalide.');
+  return localClock(instant, attendanceAutomationConfig(schoolId).timeZone).date;
+}
+
+/** Heure de passage affichée dans le fuseau choisi par l'établissement. */
+export function schoolLocalTime(schoolId, at = new Date()) {
+  const instant = at instanceof Date ? at : new Date(at);
+  if (!Number.isFinite(instant.getTime())) throw new Error('Date de traitement invalide.');
+  return new Intl.DateTimeFormat('fr-FR', {
+    timeZone: attendanceAutomationConfig(schoolId).timeZone,
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(instant);
 }
 
 function minutesOfClock(value) {

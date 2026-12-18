@@ -149,8 +149,12 @@ function StaffLanding() {
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <Splash />;
-  if (!user) return <Navigate to="/connexion" replace />;
+  if (!user) {
+    const requestedPath = `${location.pathname}${location.search}${location.hash}`;
+    return <Navigate to={`/connexion?next=${encodeURIComponent(requestedPath)}`} replace />;
+  }
   if (user.role === 'student') return <Navigate to="/espace-etudiant" replace />;
   return <>{children}</>;
 }

@@ -672,6 +672,8 @@ export interface CardAttendance {
   status: 'present' | 'absent' | 'retard' | 'excuse';
   note?: string | null;
   createdAt: string;
+  /** Heure du dernier scan formatée dans le fuseau de l’établissement. */
+  localTime?: string;
 }
 
 export interface CardsResponse {

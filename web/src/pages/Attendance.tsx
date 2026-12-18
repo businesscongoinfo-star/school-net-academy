@@ -23,14 +23,18 @@ import { StaticText } from '../components/static-text';
 
 type Status = 'present' | 'absent' | 'retard' | 'excuse';
 
+type AttendanceAutomationResponse = {
+  config: { enabled: boolean; graceMinutes: number; timeZone: string };
+  countryCode: string;
+  timeZones: string[];
+};
+
 const OPTIONS: { value: Status; icon: typeof CheckCircle2 }[] = [
   { value: 'present', icon: CheckCircle2 },
   { value: 'absent', icon: XCircle },
   { value: 'retard', icon: Clock3 },
   { value: 'excuse', icon: ShieldCheck },
 ];
-
-const today = () => new Date().toISOString().slice(0, 10);
 
 export function Attendance() {
   const __snaLanguage = useLanguageForStaticUI();
@@ -41,7 +45,9 @@ export function Attendance() {
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  const [date, setDate] = useState(today());
+  // The server supplies the school's local date; the staff member's phone may use another timezone.
+  const [date, setDate] = useState('');
+  const [schoolCurrentDate, setSchoolCurrentDate] = useState('');
   const [scope, setScope] = useState<'classe' | 'filiere'>('classe');
   const [classId, setClassId] = useState('');
   const [programId, setProgramId] = useState('');
@@ -54,7 +60,7 @@ export function Attendance() {
   const { data: meta } = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
   const { data: autoConfig, isLoading: autoLoading } = useQuery({
     queryKey: ['attendance', 'automation'],
-    queryFn: () => get<{ config: { enabled: boolean; graceMinutes: number; timeZone: string } }>('/attendance/automation'),
+    queryFn: () => get<AttendanceAutomationResponse>('/attendance/automation'),
     enabled: user?.role === 'admin',
     retry: false,
   });
@@ -64,22 +70,36 @@ export function Attendance() {
     setAutoTimeZone(autoConfig.config.timeZone);
   }, [autoConfig]);
   const saveAutoConfig = useMutation({
-    mutationFn: () => put<{ ok: boolean; config: { enabled: boolean; graceMinutes: number; timeZone: string } }>(
+    mutationFn: () => put<{ ok: boolean } & AttendanceAutomationResponse>(
       '/attendance/automation', { enabled: autoEnabled, graceMinutes: 15, timeZone: autoTimeZone },
     ),
-    onSuccess: ({ config }) => {
-      queryClient.setQueryData(['attendance', 'automation'], { config });
+    onSuccess: async ({ config, countryCode, timeZones }) => {
+      queryClient.setQueryData<AttendanceAutomationResponse>(['attendance', 'automation'], {
+        config, countryCode, timeZones,
+      });
       toast.success('Réglage d’absence automatique enregistré.');
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      try {
+        const today = await get<{ date: string }>('/attendance');
+        setSchoolCurrentDate(today.date);
+        setDate((current) => current === schoolCurrentDate ? today.date : current);
+      } catch { /* Le réglage est enregistré; la date sera actualisée à la prochaine lecture. */ }
     },
     onError: (error: Error) => toast.error(error.message || 'Enregistrement impossible.'),
   });
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['attendance', date, classId, programId, session],
-    queryFn: () => get<{ items: AttendanceRecord[]; stats: Record<string, number | null> }>(
-      `/attendance${qs({ date, classId: classId || undefined, programId: programId || undefined, session: session === 'Journée' ? undefined : session })}`,
+    queryFn: () => get<{ date: string; items: AttendanceRecord[]; stats: Record<string, number | null> }>(
+      `/attendance${qs({ date: date || undefined, classId: classId || undefined, programId: programId || undefined, session: session === 'Journée' ? undefined : session })}`,
     ),
   });
+
+  useEffect(() => {
+    if (!data?.date) return;
+    if (!schoolCurrentDate) setSchoolCurrentDate(data.date);
+    if (!date) setDate(data.date);
+  }, [date, data?.date, schoolCurrentDate]);
 
   useEffect(() => { setOverrides({}); }, [date, classId, programId, session]);
 
@@ -204,7 +224,7 @@ export function Attendance() {
               variant="primary"
               icon={ClipboardCheck}
               loading={bulkMutation.isPending}
-              disabled={!roster.length}
+              disabled={!roster.length || !date}
               onClick={() => bulkMutation.mutate('present')}
             >
               Tout marquer présent
@@ -225,11 +245,26 @@ export function Attendance() {
               </label>
             </div>
             <div className="small muted"><StaticText source={"Délai fixe : 15 minutes après le début prévu."} /></div>
-            <Field label={t("Fuseau horaire IANA")} htmlFor="attendance-auto-timezone" className="mb-0">
-              <Input id="attendance-auto-timezone" value={autoTimeZone}
-                onChange={(event) => setAutoTimeZone(event.target.value)} placeholder="Africa/Brazzaville" style={{ width: 220 }} />
+            <Field
+              label={t("Fuseau horaire de l’établissement")}
+              hint={autoConfig?.countryCode
+                ? `Options correspondant au pays ${autoConfig.countryCode}.`
+                : 'Fuseaux horaires autorisés par le pays de l’établissement.'}
+              htmlFor="attendance-auto-timezone"
+              className="mb-0"
+            >
+              <Select
+                id="attendance-auto-timezone"
+                value={autoTimeZone}
+                onChange={(event) => setAutoTimeZone(event.target.value)}
+                disabled={autoLoading || !autoConfig?.timeZones.length}
+                style={{ width: 250 }}
+              >
+                {(autoConfig?.timeZones ?? []).map((zone) => <option key={zone} value={zone}>{zone}</option>)}
+              </Select>
             </Field>
-            <Button icon={Save} loading={saveAutoConfig.isPending} disabled={autoLoading}
+            <Button icon={Save} loading={saveAutoConfig.isPending}
+              disabled={autoLoading || !autoConfig?.timeZones.includes(autoTimeZone)}
               onClick={() => saveAutoConfig.mutate()}>{<StaticText source={"Enregistrer"} />}</Button>
           </div>
           <div className="tiny muted mt-8">
@@ -237,6 +272,7 @@ export function Attendance() {
               ? <StaticText source={"La règle tourne chaque minute. Les jours sans cours planifié ne génèrent aucun pointage."} />
               : <StaticText source={"Désactivée jusqu’à son activation par la direction."} />}
             {autoConfig?.config && ` · ${autoConfig.config.graceMinutes} min · ${autoConfig.config.timeZone}`}
+            {' · '}{<StaticText source={"Les dates de présence et les scans NFC utilisent aussi ce fuseau."} />}
           </div>
         </Card>
       )}
@@ -257,7 +293,7 @@ export function Attendance() {
       <Card className="mt-16">
         <div className="card-pad" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
           <Field label={t("Date")} htmlFor="aDate" className="mb-0">
-            <Input id="aDate" type="date" value={date} max={today()} onChange={(event) => setDate(event.target.value)} style={{ width: 170 }} />
+            <Input id="aDate" type="date" value={date} max={schoolCurrentDate || undefined} onChange={(event) => setDate(event.target.value)} style={{ width: 170 }} />
           </Field>
           <Field label={t("Séance")} htmlFor="aSession" className="mb-0">
             <Select id="aSession" value={session} onChange={(event) => setSession(event.target.value)} style={{ width: 140 }}>
@@ -367,6 +403,7 @@ export function Attendance() {
                           type="button"
                           className={`att-btn ${option.value}${active ? ' active' : ''}`}
                           onClick={() => markMutation.mutate({ studentId: student.id, status: option.value })}
+                          disabled={!date || pending}
                           aria-pressed={active}
                           title={labelOf(ATTENDANCE_STATUS, option.value)}
                         >
