@@ -241,8 +241,7 @@ try {
   assert.equal(parentSession.client_reference, parentCheckout.purchase.reference);
   assert.deepEqual(parentSession.metadata, {
     reference: parentCheckout.purchase.reference,
-    description: `${title} · achat à l’unité`,
-  }, 'le checkout boutique emploie les mêmes métadonnées de référence que les frais scolaires');
+  }, 'le checkout Monerails ne reçoit qu’une référence textuelle courte pour le rapprochement signé');
   assert(Object.keys(parentSession.metadata).length <= 20);
   assert(Object.values(parentSession.metadata).every((value) => typeof value === 'string'));
   {

@@ -155,13 +155,10 @@ export async function startSchoolCheckout({
         cancel_url: cancelUrl,
         client_reference: ref,
         ...(operator ? { operators: [String(operator).toUpperCase()] } : {}),
-        // Use the same Checkout correlation metadata as school-fee sessions.
-        // Kind, school, purchase and the full fee quote stay in our signed-server
-        // intent payload and are never trusted from a browser or provider metadata.
-        metadata: monerailsMetadata({
-          reference: ref,
-          description: String(description ?? '').slice(0, 200),
-        }),
+        // Only the server-generated reference is required for signed-webhook
+        // reconciliation. Keep metadata small and text-only; kind, school,
+        // purchase identity and fee quote remain in the server-side intent.
+        metadata: monerailsMetadata({ reference: ref }),
       }),
       signal: AbortSignal.timeout(20_000),
     });
