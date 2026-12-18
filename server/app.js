@@ -57,6 +57,7 @@ import messageRoutes from './routes/messages.js';
 import platformRoutes, { ensurePlatformSeed } from './routes/platform.js';
 import financeRoutes from './routes/finance.js';
 import webhookRoutes from './routes/webhooks.js';
+import resourceShopRoutes, { resourceShopEmailRouter } from './routes/resource-shop.js';
 import smsGatewayRoutes from './routes/gateway.js';
 import notificationRoutes from './routes/notifications.js';
 import newsletterRoutes from './routes/newsletter.js';
@@ -336,6 +337,9 @@ app.use('/api/student-portal/students', requireAuth, (req, res, next) => {
   if (req.user?.role !== 'admin') return res.status(403).json({ error: 'Accès interdit.' });
   next();
 }, express.json({ limit: '3mb' }));
+// Les ressources pédagogiques acceptent des fichiers PDF et Office base64 de
+// 2 Mo maximum; la limite supérieure ne s'applique qu'à ces routes.
+app.use('/api/resource-shop/resources', express.json({ limit: '3mb' }));
 // Taille bornée, réservée au tuteur authentifié pour les images et l'audio.
 app.use('/api/learning/tutor/question', requireAuth, express.json({ limit: '4mb' }));
 
@@ -378,8 +382,10 @@ app.use('/api', (req, res, next) => {
   const user = userFromRequest(req);
   if (user?.role !== 'student') return next();
   const path = req.path;
+  if (path === '/resource-shop/email-download' || path.startsWith('/resource-shop/email-download/')) return next();
   if (studentPortalEnabled() && (path === '/auth/me' || path === '/auth/logout' || path === '/auth/login'
       || path === '/student-portal' || path.startsWith('/student-portal/')
+      || path === '/resource-shop' || path.startsWith('/resource-shop/')
       || path === '/messages' || path.startsWith('/messages/'))) return next();
   return res.status(403).json({ error: 'Accès non autorisé pour ce profil.' });
 });
@@ -784,6 +790,11 @@ app.post('/api/diagnostics/echo', (req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/student-portal', studentPortalRoutes);
+// Les liens e-mail contiennent un jeton aléatoire hashé en base et expirent;
+// ils ne passent pas par le middleware de session. Toutes les autres routes
+// de la boutique vérifient le compte acheteur ou la direction.
+app.use('/api/resource-shop/email-download', resourceShopEmailRouter);
+app.use('/api/resource-shop', resourceShopRoutes);
 
 app.use('/api/dashboard', requireAuth, schoolGate, tenantGate, dashboardRoutes);
 app.use('/api/students', requireAuth, schoolGate, tenantGate, studentRoutes);

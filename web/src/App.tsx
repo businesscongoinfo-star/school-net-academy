@@ -16,6 +16,7 @@ import { StaticText } from './components/static-text';
 const Dashboard = lazy(() => import('./pages/Dashboard').then((module) => ({ default: module.Dashboard })));
 const StudentPortal = lazy(() => import('./pages/StudentPortal').then((module) => ({ default: module.StudentPortal })));
 const StudentActivation = lazy(() => import('./pages/StudentPortal').then((module) => ({ default: module.StudentActivation })));
+const ResourceShop = lazy(() => import('./pages/ResourceShop').then((module) => ({ default: module.ResourceShop })));
 const Reports = lazy(() => import('./pages/Reports').then((module) => ({ default: module.Reports })));
 const Students = lazy(() => import('./pages/Students').then((module) => ({ default: module.Students })));
 const Classes = lazy(() => import('./pages/Classes').then((module) => ({ default: module.Classes })));
@@ -97,6 +98,7 @@ const TITLES: Record<string, string> = {
   '/app/paiements': 'Paiements',
   '/app/resultats': 'Résultats',
   '/app/cours': 'Cours en ligne',
+  '/app/ressources': 'Boutique de ressources pédagogiques',
   '/app/apprendre': 'Apprendre à la maison',
   '/app/tuteur': 'Assistant pédagogique',
   '/app/annonces': 'Annonces',
@@ -246,6 +248,7 @@ export function App() {
         <Route path="paiements-avances" element={page(<RoleGate roles={['admin']}><Finance /></RoleGate>)} />
         <Route path="resultats" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><Results /></RoleGate>)} />
         <Route path="cours" element={page(<RoleGate roles={['admin', 'teacher']}><Courses /></RoleGate>)} />
+        <Route path="ressources" element={page(<RoleGate roles={['admin', 'parent']}><ResourceShop /></RoleGate>)} />
         <Route path="apprendre" element={page(<RoleGate roles={['parent']}><Learning /></RoleGate>)} />
         <Route path="tuteur" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><TutorPage /></RoleGate>)} />
         <Route path="annonces" element={page(<RoleGate roles={['admin', 'teacher', 'parent']}><Announcements /></RoleGate>)} />

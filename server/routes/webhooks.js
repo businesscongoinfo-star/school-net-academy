@@ -11,6 +11,7 @@ import { confirmIntent } from './finance.js';
 import { syncMonerailsPayout } from '../wallet.js';
 import { recordAudit } from '../audit.js';
 import { activateFromIntent, noteIntentFailure, subscriptionPaymentMismatch } from '../subscriptions.js';
+import { confirmResourcePurchase, failResourcePurchase, RESOURCE_PURCHASE_KIND } from '../resourceShop.js';
 
 /** Webhook public de paiement Monerails, authentifié par signature HMAC. */
 const router = Router();
@@ -207,6 +208,60 @@ router.post(
     if (!intent.invoice_id) {
       let meta = {};
       try { meta = JSON.parse(intent.payload || '{}'); } catch { /* format ancien */ }
+      if (meta.kind === RESOURCE_PURCHASE_KIND) {
+        if (!type.startsWith('checkout.session.')) {
+          recordAudit({ req, action: 'boutique.webhook_type_invalide', entity: 'payment_intent', entityId: intent.id,
+            after: { reference: intent.reference, type } });
+          return res.status(400).json({ error: 'type_evenement_incoherent' });
+        }
+        if (object.client_reference !== intent.reference
+            || (intent.external_ref && object.id && String(object.id) !== String(intent.external_ref))) {
+          recordAudit({ req, action: 'boutique.webhook_incoherent', entity: 'payment_intent', entityId: intent.id,
+            after: { reference: intent.reference, type, referenceExacte: object.client_reference === intent.reference,
+              sessionMatch: !intent.external_ref || !object.id || String(object.id) === String(intent.external_ref) },
+            schoolId: intent.school_id, tenantId: intent.school_id });
+          return res.status(400).json({ error: 'reference_ou_session_incoherente' });
+        }
+        if (!paid) {
+          if (failed) {
+            const result = failResourcePurchase(intent, object);
+            recordAudit({ req, action: 'boutique.achat_echec', entity: 'resource_purchase',
+              entityId: meta.resourcePurchaseId ?? null,
+              after: { reference: intent.reference, type, code: object.failure_code ?? object.status ?? type,
+                ok: result.ok, alreadyPaid: result.alreadyPaid ?? false },
+              schoolId: intent.school_id, tenantId: intent.school_id });
+          }
+          return res.status(200).json({ received: true, pending: !failed });
+        }
+        const rawAmount = object.amount ?? object.payment?.amount;
+        const received = Number(rawAmount);
+        if (!Number.isSafeInteger(received) || received <= 0 || received !== Number(intent.amount_minor)) {
+          recordAudit({ req, action: 'paiement.monerails_montant_invalide', entity: 'payment_intent', entityId: intent.id,
+            after: { attenduMinor: Number(intent.amount_minor), recu: Number.isFinite(received) ? received : null,
+              kind: RESOURCE_PURCHASE_KIND }, schoolId: intent.school_id, tenantId: intent.school_id });
+          return res.status(400).json({ error: 'montant_incoherent' });
+        }
+        const receivedCurrency = object.currency ?? object.payment?.currency;
+        if (!receivedCurrency || String(receivedCurrency).toUpperCase() !== String(intent.currency).toUpperCase()) {
+          return res.status(400).json({ error: 'devise_incoherente' });
+        }
+        try {
+          const result = await confirmResourcePurchase(intent, object);
+          if (!result.ok) return res.status(500).json({ error: 'rapprochement_impossible' });
+          recordAudit({ req, action: result.alreadyConfirmed ? 'boutique.achat_deja_confirme' : 'boutique.achat_confirme',
+            entity: 'resource_purchase', entityId: result.purchaseId ?? meta.resourcePurchaseId ?? null,
+            after: { reference: intent.reference, montantMinor: Number(meta.principalMinor) || null,
+              totalMinor: intent.amount_minor, currency: intent.currency, ok: result.ok,
+              emailDeliveryStatus: result.emailDeliveryStatus ?? null },
+            schoolId: intent.school_id, tenantId: intent.school_id });
+          return res.status(200).json({ received: true, purchase: { status: 'paye', reference: intent.reference } });
+        } catch (error) {
+          recordAudit({ req, action: 'paiement.rapprochement_echec', entity: 'payment_intent', entityId: intent.id,
+            after: { reference: intent.reference, erreur: String(error?.message ?? error).slice(0, 200) },
+            schoolId: intent.school_id, tenantId: intent.school_id });
+          return res.status(500).json({ error: 'rapprochement_impossible' });
+        }
+      }
       if (meta.kind === 'admission') {
         const { confirmSchoolCollection, failSchoolCollection } = await import('../collections.js');
         if (!paid) {
