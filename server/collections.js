@@ -63,7 +63,7 @@ export function monerailsMetadata(values = {}) {
  * `kind` sert au webhook : `admission` (frais d'inscription) ou `invoice`.
  */
 export async function startSchoolCheckout({
-  tenant, amountMinor, currency, title, description, kind, metadata = {},
+  tenant, amountMinor, currency, title, description, kind, metadata = {}, providerMetadata = null,
   successUrl, cancelUrl, msisdn = null, reference = null,
   operator = null, quote = null,
 }) {
@@ -166,7 +166,11 @@ export async function startSchoolCheckout({
         cancel_url: cancelUrl,
         client_reference: ref,
         ...(operator ? { operators: [String(operator).toUpperCase()] } : {}),
-        metadata: monerailsMetadata({ ...metadata, kind, ...feeMetadata }),
+        // Persist the complete quote on our intent, but send only the provider fields
+        // needed to correlate this checkout when a caller supplies a lean metadata set.
+        metadata: monerailsMetadata(providerMetadata
+          ? { ...providerMetadata, kind }
+          : { ...metadata, kind, ...feeMetadata }),
       }),
       signal: AbortSignal.timeout(20_000),
     });

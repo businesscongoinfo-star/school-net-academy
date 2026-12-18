@@ -222,10 +222,26 @@ try {
   assert.equal(parentSession.amount, 4315, 'les frais estimés sont inclus dans le total autorisé');
   assert.equal(parentSession.currency, 'XAF');
   assert.equal(parentSession.client_reference, parentCheckout.purchase.reference);
-  assert.equal(parentSession.metadata.kind, 'resource_purchase');
-  assert.equal(parentSession.metadata.principalMinor, '4000');
+  assert.deepEqual(parentSession.metadata, {
+    kind: 'resource_purchase',
+    resourcePurchaseId: parentCheckout.purchase.id,
+    resourceId,
+    principalMinor: '4000',
+    operator: 'MTN',
+    country: parentContext.country,
+  }, 'le checkout boutique envoie uniquement les métadonnées nécessaires, toutes textuelles');
   assert(Object.keys(parentSession.metadata).length <= 20);
   assert(Object.values(parentSession.metadata).every((value) => typeof value === 'string'));
+  {
+    const db = new DatabaseSync(join(dir, 'test.db'));
+    const rawPayload = db.prepare('SELECT payload FROM payment_intents WHERE reference=?')
+      .get(parentCheckout.purchase.reference)?.payload;
+    db.close();
+    const intentPayload = JSON.parse(rawPayload || '{}');
+    assert.equal(intentPayload.totalMinor, quote.quote.totalMinor);
+    assert.equal(intentPayload.payoutFeeMinor, quote.quote.payoutFeeMinor,
+      'la ventilation complète reste conservée côté serveur sans gonfler metadata chez Monerails');
+  }
 
   const privatePath = `/api/resource-shop/resources/${encodeURIComponent(resourceId)}/download`;
   assert.equal((await fileRequest(privatePath, parent)).status, 404, 'un checkout en attente ne donne aucun accès fichier');

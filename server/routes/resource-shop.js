@@ -245,6 +245,7 @@ async function checkoutForPurchase({ req, purchase, tenant, quote = null }) {
     description: `${resource?.title ?? 'Document pédagogique'} · achat à l’unité`,
     kind: RESOURCE_PURCHASE_KIND,
     metadata,
+    providerMetadata: metadata,
     successUrl: checkoutReferenceUrl(purchase, purchase.reference),
     cancelUrl: checkoutReferenceUrl(purchase, purchase.reference),
     reference: purchase.reference,
