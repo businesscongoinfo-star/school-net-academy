@@ -245,10 +245,9 @@ async function checkoutForPurchase({ req, purchase, tenant, quote = null }) {
     description: `${resource?.title ?? 'Document pédagogique'} · achat à l’unité`,
     kind: RESOURCE_PURCHASE_KIND,
     metadata,
-    // The signed webhook only needs the purchase key to route its event. Keep
-    // provider metadata deliberately minimal and string-only; the full quote
-    // and purchase snapshot remain in payment_intents.payload on our server.
-    providerMetadata: { resourcePurchaseId: String(purchase.id) },
+    // The same reference/description metadata used by school-fee Checkout is
+    // sent to Monerails. Purchase identity, amount split and fee quote remain in
+    // payment_intents.payload and are reconciled from the signed server event.
     successUrl: checkoutReferenceUrl(purchase, purchase.reference),
     cancelUrl: checkoutReferenceUrl(purchase, purchase.reference),
     reference: purchase.reference,
@@ -257,7 +256,7 @@ async function checkoutForPurchase({ req, purchase, tenant, quote = null }) {
   });
   const intent = get('SELECT * FROM payment_intents WHERE school_id=? AND reference=?', schoolId, purchase.reference);
   if (result.ok && result.alreadyPaid && intent) {
-    await confirmResourcePurchase(intent, null);
+    await confirmResourcePurchase(intent, result.session ?? null);
   }
   if (!result.ok && (result.definitive || !result.uncertain)) {
     if (intent) failResourcePurchase(intent, { status: 'checkout_creation_failed', failure_message: result.error });

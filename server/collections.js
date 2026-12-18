@@ -11,7 +11,7 @@
 import { run, get, now, uid, db } from './db.js';
 import { fromMinor, toMinor } from './money.js';
 import { familyPaymentQuote } from './monerailsFees.js';
-import { monerailsConfig } from './momo.js';
+import { monerailsConfig, publicMonerailsCheckoutUrl } from './momo.js';
 import { collectionTarget } from './paymentNetwork.js';
 import { sendSms, sendWhatsApp } from './platform.js';
 import { notifyStaff, emailTo } from './notify.js';
@@ -25,17 +25,6 @@ const chargeCurrencyOf = (currency) => {
 };
 
 const appUrl = () => (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '');
-
-function validatedCheckoutUrl(value) {
-  if (typeof value !== 'string') return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && Boolean(url.hostname) && !url.username && !url.password
-      ? url.href : null;
-  } catch {
-    return null;
-  }
-}
 
 /** Monerails n'accepte que 20 métadonnées au plus, toutes sous forme texte. */
 export function monerailsMetadata(values = {}) {
@@ -63,7 +52,7 @@ export function monerailsMetadata(values = {}) {
  * `kind` sert au webhook : `admission` (frais d'inscription) ou `invoice`.
  */
 export async function startSchoolCheckout({
-  tenant, amountMinor, currency, title, description, kind, metadata = {}, providerMetadata = null,
+  tenant, amountMinor, currency, title, description, kind, metadata = {},
   successUrl, cancelUrl, msisdn = null, reference = null,
   operator = null, quote = null,
 }) {
@@ -159,18 +148,20 @@ export async function startSchoolCheckout({
       body: JSON.stringify({
         amount,
         currency: chargeCurrency,
-        countries: tenant?.country_code ? [String(tenant.country_code).toUpperCase()] : undefined,
-        title: String(title).slice(0, 80),
+        countries: [String(tenant?.country_code || config.country).toUpperCase()],
+        title: String(title ?? 'Frais scolaires').slice(0, 80),
         description: String(description ?? '').slice(0, 200) || undefined,
         success_url: successUrl,
         cancel_url: cancelUrl,
         client_reference: ref,
         ...(operator ? { operators: [String(operator).toUpperCase()] } : {}),
-        // Persist the complete quote on our intent, but send only the provider fields
-        // needed to correlate this checkout when a caller supplies a lean metadata set.
-        metadata: monerailsMetadata(providerMetadata
-          ? { ...providerMetadata, kind }
-          : { ...metadata, kind, ...feeMetadata }),
+        // Use the same Checkout correlation metadata as school-fee sessions.
+        // Kind, school, purchase and the full fee quote stay in our signed-server
+        // intent payload and are never trusted from a browser or provider metadata.
+        metadata: monerailsMetadata({
+          reference: ref,
+          description: String(description ?? '').slice(0, 200),
+        }),
       }),
       signal: AbortSignal.timeout(20_000),
     });
@@ -189,19 +180,30 @@ export async function startSchoolCheckout({
     const session = payload?.data?.object ?? payload?.data ?? payload;
     const rawExternalRef = session?.id ?? session?.session_id ?? null;
     const externalRef = typeof rawExternalRef === 'string' ? rawExternalRef.trim() : null;
-    const checkoutUrl = session?.url ?? session?.checkout_url ?? session?.checkoutUrl ?? null;
-    const safeCheckoutUrl = validatedCheckoutUrl(checkoutUrl);
-    if (!externalRef || externalRef.length > 200 || !safeCheckoutUrl) {
-      const error = 'Monerails n’a pas renvoyé un identifiant et un lien Checkout vérifiables.';
-      updatePending({ lastError: error, status: session?.status ?? 'unknown' });
+    const sessionAmount = Number(session?.amount);
+    const sessionCurrency = String(session?.currency ?? '').toUpperCase();
+    const sessionReference = String(session?.client_reference ?? '');
+    const sessionStatus = String(session?.status ?? '').toLowerCase();
+    const checkoutUrl = publicMonerailsCheckoutUrl(session?.url ?? session?.checkout_url ?? session?.checkoutUrl);
+    const validStatus = ['open', 'complete', 'completed', 'succeeded', 'paid', 'successful', 'expired', 'canceled', 'cancelled']
+      .includes(sessionStatus);
+    const coherent = externalRef && externalRef.length <= 200
+      && Number.isSafeInteger(sessionAmount) && sessionAmount === amount
+      && sessionCurrency === chargeCurrency && sessionReference === ref && validStatus
+      && (sessionStatus !== 'open' || checkoutUrl);
+    if (!coherent) {
+      const error = 'Monerails a renvoyé une session incomplète ou incohérente. Vérifiez son statut avant toute nouvelle tentative.';
+      updatePending({ lastError: error, status: sessionStatus || 'unknown' });
       return { ok: false, uncertain: true, reference: ref, error };
     }
     const ts = now();
-    const completedPayload = { ...pendingPayload, status: session?.status ?? 'open', checkoutUrl: safeCheckoutUrl };
+    const paid = ['complete', 'completed', 'succeeded', 'paid', 'successful'].includes(sessionStatus);
+    const completedPayload = { ...pendingPayload, status: sessionStatus, checkoutUrl: checkoutUrl ?? null };
     run('UPDATE payment_intents SET external_ref = ?, payload = ?, updated_at = ? WHERE id = ? AND status = \'en_attente\'',
       externalRef, JSON.stringify(completedPayload).slice(0, 4000), ts, intent.id);
     return {
-      ok: true, reference: ref, url: safeCheckoutUrl, amount, currency: chargeCurrency, quote,
+      ok: true, alreadyPaid: paid, reference: ref, url: paid ? null : checkoutUrl,
+      externalRef, session, amount, currency: chargeCurrency, quote,
       mode: config.apiKey.startsWith('mr_live_') ? 'live' : 'test', provider: 'monerails',
     };
   } catch (error) {

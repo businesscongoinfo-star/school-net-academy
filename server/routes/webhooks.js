@@ -214,10 +214,12 @@ router.post(
             after: { reference: intent.reference, type } });
           return res.status(400).json({ error: 'type_evenement_incoherent' });
         }
-        if (object.client_reference !== intent.reference
+        const eventReference = String(reference);
+        if (eventReference !== intent.reference
             || (intent.external_ref && object.id && String(object.id) !== String(intent.external_ref))) {
           recordAudit({ req, action: 'boutique.webhook_incoherent', entity: 'payment_intent', entityId: intent.id,
-            after: { reference: intent.reference, type, referenceExacte: object.client_reference === intent.reference,
+            after: { reference: intent.reference, type, referenceExacte: eventReference === intent.reference,
+              clientReferenceExacte: object.client_reference === intent.reference,
               sessionMatch: !intent.external_ref || !object.id || String(object.id) === String(intent.external_ref) },
             schoolId: intent.school_id, tenantId: intent.school_id });
           return res.status(400).json({ error: 'reference_ou_session_incoherente' });
