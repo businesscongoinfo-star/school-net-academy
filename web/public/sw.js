@@ -220,6 +220,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return; // Les données API passent par le cache IndexedDB applicatif.
+  if (url.pathname.startsWith('/videos/')) return; // Laisser le navigateur gérer les requêtes Range sans mettre les vidéos en cache PWA.
 
   if (request.mode === 'navigate') {
     event.respondWith(

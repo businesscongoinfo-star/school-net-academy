@@ -12,7 +12,7 @@ import { AiChat } from '../components/ai-chat';
 import { formatMoney } from '../lib/format';
 import { COUNTRIES } from '../lib/countries';
 import { DEFAULT_CONTENT, mergeContent, useSiteContent } from '../lib/content';
-import { PUBLIC_COPY } from '../lib/public-languages';
+import { PUBLIC_COPY, type PublicLanguage } from '../lib/public-languages';
 import { translatePublicCms } from '../lib/public-cms-translations';
 import { useLanguage, translate } from '../lib/language';
 import { LanguageSelector } from '../components/language-selector';
@@ -30,6 +30,74 @@ const NAV = [
   { label: 'Partenaires', href: '#partenaires' },
   { label: 'Contact', href: '#contact' },
 ];
+
+type VideoCopy = {
+  watch: string;
+  eyebrow: string;
+  title: string;
+  lead: string;
+  duration: string;
+  audio: string;
+  features: string[];
+  note: string;
+  createAccount: string;
+  seeModules: string;
+  fallback: string;
+  openVideo: string;
+};
+
+const VIDEO_COPY: Record<PublicLanguage, VideoCopy> = {
+  fr: {
+    watch: 'Voir la vidéo', eyebrow: 'Présentation vidéo',
+    title: 'Une plateforme complète, expliquée en vidéo.',
+    lead: 'Découvrez les avantages de School Net Academy pour la direction, les équipes pédagogiques, les élèves et les familles.',
+    duration: 'Présentation complète · environ 7 minutes', audio: 'Voix et sous-titres en français',
+    features: ['Admissions & dossiers', 'Élèves, classes & équipe', 'Présences & cartes scolaires', 'Résultats & cours en ligne', 'Familles & communication', 'Paiements & pilotage', 'Facultés, filières & LMD'],
+    note: 'Les modules, paiements et notifications disponibles dépendent de l’offre, du rôle et de la configuration de l’établissement.',
+    createAccount: 'Créer mon espace', seeModules: 'Découvrir les modules',
+    fallback: 'Votre navigateur ne peut pas lire cette vidéo.', openVideo: 'Ouvrir ou télécharger la vidéo',
+  },
+  en: {
+    watch: 'Watch the video', eyebrow: 'Video overview',
+    title: 'A complete platform, explained in one video.',
+    lead: 'Explore the benefits of School Net Academy for administrators, teaching teams, students and families.',
+    duration: 'Full overview · about 7 minutes', audio: 'French audio and captions',
+    features: ['Admissions & records', 'Students, classes & staff', 'Attendance & student cards', 'Results & online courses', 'Families & communication', 'Payments & reporting', 'Faculties, programmes & LMD'],
+    note: 'Available modules, payments and notifications depend on the institution’s plan, role and configuration.',
+    createAccount: 'Create your space', seeModules: 'Explore the modules',
+    fallback: 'Your browser cannot play this video.', openVideo: 'Open or download the video',
+  },
+  sw: {
+    watch: 'Tazama video', eyebrow: 'Utangulizi wa video',
+    title: 'Jukwaa kamili, limeelezwa kwenye video moja.',
+    lead: 'Gundua faida za School Net Academy kwa wasimamizi, walimu, wanafunzi na familia.',
+    duration: 'Utangulizi kamili · takriban dakika 7', audio: 'Sauti na manukuu kwa Kifaransa',
+    features: ['Udahili na faili', 'Wanafunzi, madarasa na timu', 'Mahudhurio na kadi', 'Matokeo na masomo mtandaoni', 'Familia na mawasiliano', 'Malipo na ripoti', 'Vitivo, programu na LMD'],
+    note: 'Moduli, malipo na arifa zinazopatikana hutegemea kifurushi, jukumu na mipangilio ya taasisi.',
+    createAccount: 'Fungua nafasi yako', seeModules: 'Gundua moduli',
+    fallback: 'Kivinjari chako hakiwezi kucheza video hii.', openVideo: 'Fungua au pakua video',
+  },
+  ar: {
+    watch: 'شاهد الفيديو', eyebrow: 'عرض بالفيديو',
+    title: 'منصة متكاملة، شرحها في فيديو واحد.',
+    lead: 'اكتشف مزايا School Net Academy للإدارة والفرق التعليمية والطلاب والعائلات.',
+    duration: 'عرض كامل · نحو ٧ دقائق', audio: 'الصوت والترجمة بالفرنسية',
+    features: ['القبول والملفات', 'الطلاب والفصول والفريق', 'الحضور والبطاقات المدرسية', 'النتائج والدروس عبر الإنترنت', 'العائلات والتواصل', 'المدفوعات والتقارير', 'الكليات والبرامج ونظام LMD'],
+    note: 'تعتمد الوحدات والمدفوعات والإشعارات المتاحة على الباقة والدور وإعدادات المؤسسة.',
+    createAccount: 'أنشئ مساحتك', seeModules: 'اكتشف الوحدات',
+    fallback: 'يتعذر على متصفحك تشغيل هذا الفيديو.', openVideo: 'افتح الفيديو أو نزّله',
+  },
+  pt: {
+    watch: 'Ver o vídeo', eyebrow: 'Apresentação em vídeo',
+    title: 'Uma plataforma completa, explicada num vídeo.',
+    lead: 'Descubra as vantagens da School Net Academy para a direção, as equipas pedagógicas, os alunos e as famílias.',
+    duration: 'Apresentação completa · cerca de 7 minutos', audio: 'Áudio e legendas em francês',
+    features: ['Admissões e processos', 'Alunos, turmas e equipa', 'Presenças e cartões escolares', 'Resultados e cursos online', 'Famílias e comunicação', 'Pagamentos e relatórios', 'Faculdades, cursos e LMD'],
+    note: 'Os módulos, pagamentos e notificações disponíveis dependem do plano, do perfil e da configuração da instituição.',
+    createAccount: 'Criar o meu espaço', seeModules: 'Descobrir os módulos',
+    fallback: 'O seu navegador não consegue reproduzir este vídeo.', openVideo: 'Abrir ou descarregar o vídeo',
+  },
+};
 
 // Couverture géographique annoncée par Monerails : elle ne vaut pas activation
 // de l'encaissement pour chaque établissement ou chaque opérateur.
@@ -107,6 +175,7 @@ export function Landing() {
   const language = useLanguage();
   const t = (text: string) => translate(language, text);
   const translation = language === 'fr' ? null : PUBLIC_COPY[language];
+  const videoCopy = VIDEO_COPY[language];
   const direction = language === 'ar' ? 'rtl' : 'ltr';
   let regionNames: Intl.DisplayNames | null = null;
   try { regionNames = new Intl.DisplayNames([language], { type: 'region' }); } catch { /* anciennes versions de navigateur */ }
@@ -202,6 +271,7 @@ export function Landing() {
                 <span lang={translation && content.hero.ctaPrimary === DEFAULT_CONTENT.hero.ctaPrimary ? language : 'fr'} dir={direction}>{translation && content.hero.ctaPrimary === DEFAULT_CONTENT.hero.ctaPrimary ? translation.primary : content.hero.ctaPrimary}</span> <ArrowRight size={17} />
               </Link>
               <a href="#tarifs" className="btn btn-lg" lang={translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? language : 'fr'} dir={direction}>{translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? translation.secondary : content.hero.ctaSecondary}</a>
+              <a href="#video-presentation" className="btn btn-lg lp-video-hero-cta"><PlayCircle size={17} /> {videoCopy.watch}</a>
             </div>
             <a className="lp-guide-link" href="/documents/guide-school-net-academy.pdf" download><Download size={17} /> {t("Télécharger le guide de la plateforme")} <span>PDF · FR</span></a>
             <p className="lp-hero-link">
@@ -238,6 +308,49 @@ export function Landing() {
             <div className="l">{defaultText(stat.label, DEFAULT_CONTENT.stats[index]?.label)}</div>
           </div>
         ))}
+      </section>
+
+      <section className="lp-section lp-video-section" dir={direction} id="video-presentation" aria-labelledby="lp-video-title" lang={language}>
+        <div className="lp-section-inner">
+          <div className="lp-video-heading">
+            <div>
+              <div className="lp-eyebrow-sm"><PlayCircle size={15} /> {videoCopy.eyebrow}</div>
+              <h2 id="lp-video-title">{videoCopy.title}</h2>
+              <p>{videoCopy.lead}</p>
+            </div>
+            <div className="lp-video-duration"><PlayCircle size={17} /> {videoCopy.duration}</div>
+          </div>
+
+          <div className="lp-video-layout">
+            <div className="lp-video-shell">
+              <video
+                className="lp-video-player"
+                controls
+                playsInline
+                preload="metadata"
+                poster="/videos/school-net-academy-presentation-poster.jpg"
+                aria-label={`${videoCopy.title} — ${videoCopy.audio}`}
+                aria-describedby="lp-video-note"
+              >
+                <source src="/videos/school-net-academy-presentation.mp4" type="video/mp4" />
+                <track kind="captions" src="/videos/school-net-academy-presentation-fr.vtt" srcLang="fr" label="Français" default />
+                {videoCopy.fallback} <a href="/videos/school-net-academy-presentation.mp4" target="_blank" rel="noopener noreferrer">{videoCopy.openVideo}</a>
+              </video>
+            </div>
+
+            <aside className="lp-video-aside">
+              <span className="lp-video-audio"><span aria-hidden="true">CC</span> {videoCopy.audio}</span>
+              <ul className="lp-video-features">
+                {videoCopy.features.map((feature) => <li key={feature}><Check size={16} aria-hidden="true" /> <span>{feature}</span></li>)}
+              </ul>
+              <p className="lp-video-note" id="lp-video-note">{videoCopy.note}</p>
+              <div className="lp-video-actions">
+                <Link to="/inscription" className="btn btn-primary">{videoCopy.createAccount} <ArrowRight size={16} /></Link>
+                <a href="#modules" className="btn btn-secondary">{videoCopy.seeModules}</a>
+              </div>
+            </aside>
+          </div>
+        </div>
       </section>
 
       <section className="lp-coverage" dir={direction} aria-labelledby="lp-coverage-title">
