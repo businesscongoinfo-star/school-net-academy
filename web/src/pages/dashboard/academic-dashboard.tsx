@@ -231,6 +231,21 @@ export function AcademicDashboard({ mode }: { mode: AcademicDashboardMode }) {
         )}
       />
 
+      {shortcuts.length > 0 && (
+        <Card className="card-pad dash-launchpad">
+          <SectionHead title={t('Raccourcis métier')} action={<Badge tone="neutral" dot>{t('Actions : {count}', { count: shortcuts.length })}</Badge>} />
+          <div className="dash-shortcuts">
+            {shortcuts.map((shortcut) => (
+              <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
+                <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
+                <span className="grow"><strong>{t(shortcut.label)}</strong><span className="tiny muted">{t(shortcut.hint)}</span></span>
+                <ArrowRight size={14} className="dash-shortcut-arrow" />
+              </Link>
+            ))}
+          </div>
+        </Card>
+      )}
+
       <section className="hello-card">
         <h2>{t(greeting())}, {user?.name.split(' ')[0]} 👋</h2>
         <p>{t(profile.intro)}</p>
@@ -312,19 +327,6 @@ export function AcademicDashboard({ mode }: { mode: AcademicDashboardMode }) {
           </div>
         </section>
       )}
-
-      <Card className="card-pad mt-16">
-        <SectionHead title={t('Raccourcis métier')} action={<Badge tone="neutral" dot>{t('Actions : {count}', { count: shortcuts.length })}</Badge>} />
-        <div className="dash-shortcuts">
-          {shortcuts.map((shortcut) => (
-            <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
-              <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
-              <span className="grow"><strong>{t(shortcut.label)}</strong><span className="tiny muted">{t(shortcut.hint)}</span></span>
-              <ArrowRight size={14} className="dash-shortcut-arrow" />
-            </Link>
-          ))}
-        </div>
-      </Card>
 
       {todos.length > 0 && (
         <Card className="mt-16">

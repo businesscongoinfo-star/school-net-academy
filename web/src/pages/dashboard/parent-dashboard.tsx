@@ -106,6 +106,24 @@ export function ParentDashboard() {
         </div>}
       />
 
+      {shortcuts.length > 0 && (
+        <Card className="card-pad dash-launchpad">
+          <SectionHead title={t("Raccourcis")} action={<span className="small muted">{t('Actions fréquentes : {count}', { count: shortcuts.length })}</span>} />
+          <div className="dash-shortcuts">
+            {shortcuts.map((shortcut) => (
+              <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
+                <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
+                <span className="grow">
+                  <strong>{t(shortcut.label)}</strong>
+                  <span className="tiny muted">{t(shortcut.hint)}</span>
+                </span>
+                <ArrowRight size={14} className="dash-shortcut-arrow" />
+              </Link>
+            ))}
+          </div>
+        </Card>
+      )}
+
       {isError && (
         <Card className="card-pad">
           <EmptyState
@@ -175,22 +193,6 @@ export function ParentDashboard() {
             foot={<span>{nextDue ? t('Échéance · {date}', { date: formatDate(nextDue.dueDate) }) : t('Aucune échéance')}</span>} />
         </>}
       </div>
-
-      <Card className="card-pad mt-16">
-        <SectionHead title={t("Raccourcis")} action={<span className="small muted">{t('Actions fréquentes : {count}', { count: shortcuts.length })}</span>} />
-        <div className="dash-shortcuts">
-          {shortcuts.map((shortcut) => (
-            <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
-              <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
-              <span className="grow">
-                <strong>{t(shortcut.label)}</strong>
-                <span className="tiny muted">{t(shortcut.hint)}</span>
-              </span>
-              <ArrowRight size={14} className="dash-shortcut-arrow" />
-            </Link>
-          ))}
-        </div>
-      </Card>
 
       {(hasService('communication') || hasService('notes')) && (
         <div className="dash-cols mt-16">

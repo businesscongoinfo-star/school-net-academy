@@ -102,6 +102,44 @@ export function StaffDashboard() {
         actions={<Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>{t("Actualiser")}</Button>}
       />
 
+      {!isLoading && !isError && (
+        <Card className="dash-launchpad">
+          <div className="card-head">
+            <div>
+              <h3>{t("Mes domaines de travail")}</h3>
+              <p className="card-sub">{t('Les écrans que votre rôle {role} vous ouvre', { role: roleLabel })}</p>
+            </div>
+            <Badge tone="neutral" dot>{t('Domaines ouverts : {count}', { count: available.length })}</Badge>
+          </div>
+          <div className="card-body">
+            {!available.length && (
+              <EmptyState
+                icon={Info}
+                title={t("Aucun domaine ouvert")}
+                description={t('Demandez à la direction d’ajuster votre rôle depuis Équipe & accès : chaque rôle ouvre un ensemble précis d’écrans.')}
+              />
+            )}
+            <div className="dash-shortcuts">
+              {available.map((entry) => (
+                <Link key={entry.module} to={entry.to} className="dash-shortcut">
+                  <span className="dash-shortcut-icon"><entry.icon size={16} /></span>
+                  <span className="grow">
+                    <strong>{t(institutionNavigationLabel(institutionMode, entry.label))}</strong>
+                    <span className="tiny muted">{t(entry.hint)}</span>
+                  </span>
+                  <ArrowRight size={14} className="dash-shortcut-arrow" />
+                </Link>
+              ))}
+            </div>
+            {extra.length > 0 && (
+              <p className="tiny muted mt-16">
+                {t('Autres droits accordés : {rights}.', { rights: extra.join(', ') })}
+              </p>
+            )}
+          </div>
+        </Card>
+      )}
+
       {isError && (
         <Card className="card-pad">
           <EmptyState
@@ -205,42 +243,6 @@ export function StaffDashboard() {
           />
         ) : null}
       </div>
-
-      <Card className="mt-16">
-        <div className="card-head">
-          <div>
-            <h3>{t("Mes domaines de travail")}</h3>
-            <p className="card-sub">{t('Les écrans que votre rôle {role} vous ouvre', { role: roleLabel })}</p>
-          </div>
-          <Badge tone="neutral" dot>{t('Domaines ouverts : {count}', { count: available.length })}</Badge>
-        </div>
-        <div className="card-body">
-          {!isLoading && !available.length && (
-            <EmptyState
-              icon={Info}
-              title={t("Aucun domaine ouvert")}
-              description={t('Demandez à la direction d’ajuster votre rôle depuis Équipe & accès : chaque rôle ouvre un ensemble précis d’écrans.')}
-            />
-          )}
-          <div className="dash-shortcuts">
-            {available.map((entry) => (
-              <Link key={entry.module} to={entry.to} className="dash-shortcut">
-                <span className="dash-shortcut-icon"><entry.icon size={16} /></span>
-                <span className="grow">
-                  <strong>{t(institutionNavigationLabel(institutionMode, entry.label))}</strong>
-                  <span className="tiny muted">{t(entry.hint)}</span>
-                </span>
-                <ArrowRight size={14} className="dash-shortcut-arrow" />
-              </Link>
-            ))}
-          </div>
-          {extra.length > 0 && (
-            <p className="tiny muted mt-16">
-              {t('Autres droits accordés : {rights}.', { rights: extra.join(', ') })}
-            </p>
-          )}
-        </div>
-      </Card>
 
       {canViewAnnouncements && (
         <div className="mt-16">

@@ -148,6 +148,12 @@ export function Teachers() {
   const items = useMemo(() => data?.items ?? [], [data]);
   const visible = items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const currency = data?.currency ?? 'XAF';
+  const genderCounts = useMemo(() => items.reduce((counts, teacher) => {
+    if (teacher.gender === 'F') counts.women += 1;
+    else if (teacher.gender === 'M') counts.men += 1;
+    else counts.unreported += 1;
+    return counts;
+  }, { women: 0, men: 0, unreported: 0 }), [items]);
 
   function openCreate() {
     setEditing(null);
@@ -254,8 +260,22 @@ export function Teachers() {
       />
 
       <div className="grid grid-4">
-        <StatCard label={t("Enseignants")} value={data?.stats.total ?? 0} icon={GraduationCap} loading={isLoading}
-          foot={<span>{data?.stats.actifs ?? 0} en poste · {data?.stats.conge ?? 0} en congé</span>} />
+        <StatCard
+          label={t("Enseignants")}
+          value={data?.stats.total ?? 0}
+          icon={GraduationCap}
+          loading={isLoading}
+          foot={(
+            <div className="stat-breakdown">
+              <span>{data?.stats.actifs ?? 0} en poste · {data?.stats.conge ?? 0} en congé</span>
+              <div className="stat-breakdown-counts" role="group" aria-label={t('Répartition des enseignants par sexe')}>
+                <span><strong>{genderCounts.women}</strong> <StaticText source="Femmes" /></span>
+                <span><strong>{genderCounts.men}</strong> <StaticText source="Hommes" /></span>
+                {genderCounts.unreported > 0 && <span><strong>{genderCounts.unreported}</strong> <StaticText source="Non précisé" /></span>}
+              </div>
+            </div>
+          )}
+        />
         <StatCard label="Matières couvertes" value={data?.stats.matieres ?? 0} icon={BookOpen} tone="info"
           loading={isLoading} foot={<span>{data?.stats.contrats ?? 0} contrats renseignés</span>} />
         <StatCard label="Fiches avec photo" value={data?.stats.avecPhoto ?? 0} icon={Camera} tone="violet"

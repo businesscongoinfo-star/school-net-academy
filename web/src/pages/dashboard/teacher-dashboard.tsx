@@ -137,6 +137,24 @@ export function TeacherDashboard() {
         )}
       />
 
+      {shortcuts.length > 0 && (
+        <Card className="card-pad dash-launchpad">
+          <SectionHead title={t("Raccourcis")} action={<span className="small muted">{t('Actions fréquentes : {count}', { count: shortcuts.length })}</span>} />
+          <div className="dash-shortcuts">
+            {shortcuts.map((shortcut) => (
+              <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
+                <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
+                <span className="grow">
+                  <strong>{t(shortcut.label)}</strong>
+                  <span className="tiny muted">{t(shortcut.hint)}</span>
+                </span>
+                <ArrowRight size={14} className="dash-shortcut-arrow" />
+              </Link>
+            ))}
+          </div>
+        </Card>
+      )}
+
       {isError && (
         <Card className="card-pad">
           <EmptyState
@@ -243,22 +261,6 @@ export function TeacherDashboard() {
           label={t('Activités du jour')} icon={CalendarClock} tone="amber" loading={isLoading}
           value={String(kpis?.sessionsToday ?? 0)} foot={<span>{t('Temps d’accueil et ateliers')}</span>} />}
       </div>
-
-      <Card className="card-pad mt-16">
-        <SectionHead title={t("Raccourcis")} action={<span className="small muted">{t('Actions fréquentes : {count}', { count: shortcuts.length })}</span>} />
-        <div className="dash-shortcuts">
-          {shortcuts.map((shortcut) => (
-            <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
-              <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
-              <span className="grow">
-                <strong>{t(shortcut.label)}</strong>
-                <span className="tiny muted">{t(shortcut.hint)}</span>
-              </span>
-              <ArrowRight size={14} className="dash-shortcut-arrow" />
-            </Link>
-          ))}
-        </div>
-      </Card>
 
       {canViewAnnouncements && (
         <div className="mt-16">

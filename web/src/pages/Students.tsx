@@ -291,6 +291,11 @@ export function Students() {
   });
 
   const stats = data?.stats ?? {};
+  const genderCounts = useMemo(() => items.reduce((counts, student) => {
+    if (student.gender === 'F') counts.girls += 1;
+    else if (student.gender === 'M') counts.boys += 1;
+    return counts;
+  }, { girls: 0, boys: 0 }), [items]);
   const hasFilters = Boolean(search || classFilter || statusFilter || typeFilter);
   const scored = items.filter((student) => student.average !== null && student.average !== undefined);
   const classAverage = scored.length
@@ -359,7 +364,21 @@ export function Students() {
       />
 
       {!isParent && <div className="grid grid-4">
-        <StatCard label={isParent ? 'Enfants inscrits' : 'Élèves au total'} value={stats.total ?? 0} icon={Users} loading={isLoading} foot={<span>{stats.actifs ?? 0}{<StaticText source={" actifs"} />}</span>} />
+        <StatCard
+          label="Élèves au total"
+          value={stats.total ?? 0}
+          icon={Users}
+          loading={isLoading}
+          foot={(
+            <div className="stat-breakdown">
+              <span>{stats.actifs ?? 0}<StaticText source=" actifs" /></span>
+              <div className="stat-breakdown-counts" role="group" aria-label={t('Répartition des élèves par sexe')}>
+                <span><strong>{genderCounts.girls}</strong> <StaticText source="Filles" /></span>
+                <span><strong>{genderCounts.boys}</strong> <StaticText source="Garçons" /></span>
+              </div>
+            </div>
+          )}
+        />
         <StatCard label={t("Nouvelles inscriptions")} value={stats.nouveaux ?? 0} icon={UserPlus} tone="violet" loading={isLoading} foot={<span>{__snaT("30 derniers jours")}</span>} />
         <StatCard label={t("Solde à recouvrer")} value={formatMoney(stats.soldeDu, true)} icon={Wallet} tone="amber" loading={isLoading} foot={<span>{<StaticText source={"Frais annuels restants"} />}</span>} />
         <StatCard label={t("Moyenne générale")} value={`${formatAverage(classAverage)}/20`} icon={Award} tone="info" loading={isLoading} foot={<span>{data?.term ?? 'Période en cours'}</span>} />

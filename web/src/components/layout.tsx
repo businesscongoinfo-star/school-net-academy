@@ -5,14 +5,15 @@ import {
   Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, UserRound, MessagesSquare,
   Building2, Layers, CalendarDays, Library, UserCheck, CreditCard, BadgeDollarSign,
   ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone, Keyboard, ReceiptText, Home,
-  UtensilsCrossed, Banknote, ShoppingBag,
+  UtensilsCrossed, Banknote, ShoppingBag, Clock3, Mail, Phone,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useIsFetching, useQuery } from '@tanstack/react-query';
 import { useAuth } from '../lib/auth';
 import { get } from '../lib/api';
 import { ROLE_LABEL } from '../lib/labels';
-import { Avatar, IconButton } from './ui';
+import { Avatar, Button, IconButton } from './ui';
+import { Modal } from './overlays';
 import { hasStaffModule, hasStaffPermission } from '../lib/staff-permissions';
 import { Logo } from './logo';
 import { NotificationsBell } from './notifications-bell';
@@ -131,6 +132,7 @@ export function AppShell() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [secretariatOpen, setSecretariatOpen] = useState(false);
   const [theme, setThemeState] = useState<Theme>(() => readTheme());
   const menuRef = useRef<HTMLDivElement>(null);
   const tenantId = user?.tenantId ?? user?.tenant?.id ?? null;
@@ -319,15 +321,16 @@ export function AppShell() {
         <div className="sidebar-language"><LanguageSelector /></div>
         <div className="sidebar-foot">
           <div className="sidebar-help">
-            <div className="row gap-8">
-              <LifeBuoy size={14} style={{ color: '#5eead4' }} />
-              <strong>{<StaticText source={"Besoin d'aide ?"} />}</strong>
-            </div>
-            {secretariat.hours && <p>{<StaticText source={"Le secrétariat répond "} />}{secretariat.hours}</p>}
-            {(secretariat.phone || secretariat.email) && <div className="sidebar-help-contacts">
-              {secretariat.phone && <a href={`tel:${secretariat.phone.replace(/[^+\d]/g, '')}`}>{secretariat.phone}</a>}
-              {secretariat.email && <a href={`mailto:${secretariat.email}`}>{secretariat.email}</a>}
-            </div>}
+            <button
+              type="button"
+              className="sidebar-help-trigger"
+              onClick={() => setSecretariatOpen(true)}
+              aria-haspopup="dialog"
+              aria-expanded={secretariatOpen}
+            >
+              <LifeBuoy size={16} />
+              <span>{t('Contacter le secrétariat')}</span>
+            </button>
           </div>
           <div className="sidebar-user">
             <Avatar name={user.name} color={user.avatarColor} src={user.profilePhoto} size="sm" />
@@ -434,6 +437,57 @@ export function AppShell() {
         <AiChat />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
         <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        <Modal
+          open={secretariatOpen}
+          onClose={() => setSecretariatOpen(false)}
+          title={t('Contacts du secrétariat')}
+          description={t('Choisissez un moyen simple pour joindre le secrétariat.')}
+          footer={(
+            <>
+              <Button variant="ghost" onClick={() => setSecretariatOpen(false)}>{t('Fermer')}</Button>
+              <Button
+                variant="primary"
+                icon={MessagesSquare}
+                onClick={() => { setSecretariatOpen(false); navigate('/app/assistance'); }}
+              >
+                {t('Ouvrir l’assistance')}
+              </Button>
+            </>
+          )}
+        >
+          <div className="secretariat-contacts">
+            {secretariat.phone && (
+              <a className="secretariat-contact-row" href={`tel:${secretariat.phone.replace(/[^0-9+]/g, '')}`}>
+                <span className="secretariat-contact-icon"><Phone size={16} /></span>
+                <span className="secretariat-contact-copy">
+                  <span className="secretariat-contact-label">{t('Téléphone')}</span>
+                  <strong className="secretariat-contact-value">{secretariat.phone}</strong>
+                </span>
+              </a>
+            )}
+            {secretariat.email && (
+              <a className="secretariat-contact-row" href={`mailto:${secretariat.email}`}>
+                <span className="secretariat-contact-icon"><Mail size={16} /></span>
+                <span className="secretariat-contact-copy">
+                  <span className="secretariat-contact-label">{t('E-mail')}</span>
+                  <strong className="secretariat-contact-value">{secretariat.email}</strong>
+                </span>
+              </a>
+            )}
+            {secretariat.hours && (
+              <div className="secretariat-contact-hours">
+                <span className="secretariat-contact-icon"><Clock3 size={15} /></span>
+                <span className="secretariat-contact-copy">
+                  <span className="secretariat-contact-label">{t('Horaires')}</span>
+                  <strong className="secretariat-contact-value">{secretariat.hours}</strong>
+                </span>
+              </div>
+            )}
+            {!secretariat.phone && !secretariat.email && !secretariat.hours && (
+              <p className="secretariat-empty">{t('Aucun contact enregistré pour le secrétariat.')}</p>
+            )}
+          </div>
+        </Modal>
       </div>
     </div>
   );
