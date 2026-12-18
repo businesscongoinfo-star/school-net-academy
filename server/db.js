@@ -6,6 +6,7 @@ import { CANTEEN_SCHEMA } from './canteen.js';
 import { prepareStudentRole } from './studentRoleMigration.js';
 import { createStudentInvitationTables } from './studentInvitation.js';
 import { createStudentPortalTables } from './studentPortal.js';
+import { createResourceShopTables } from './resourceShopSchema.js';
 
 const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 const DB_FILE = process.env.DB_FILE || path.join(DATA_DIR, 'school-net.db');
@@ -1264,6 +1265,8 @@ export function migrate() {
    */
   ensureColumn('sms_outbox', 'claimed_at', 'TEXT');
   ensureColumn('sms_outbox', 'claimed_by', 'TEXT');
+  // ── Boutique pédagogique : schéma prêt avant le rattachement multi-écoles ─
+  createResourceShopTables(db);
   // ── Multi-écoles : chaque ligne métier appartient à un établissement ──────
   backfillSchools();
   // ── Modules transverses : audit, supervision, support, activation ─────────
@@ -1389,6 +1392,8 @@ export const SCHOOL_TABLES = [
   'announcements', 'grades', 'faculties', 'programs', 'course_units',
   'schedules', 'books', 'loans', 'attendance',
   'canteen_menus', 'canteen_subscriptions', 'canteen_servings',
+  'resource_levels', 'learning_resources', 'learning_resource_levels',
+  'resource_purchases', 'resource_download_tokens',
 ];
 
 /**

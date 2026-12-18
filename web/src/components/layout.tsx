@@ -5,7 +5,7 @@ import {
   Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, UserRound, MessagesSquare,
   Building2, Layers, CalendarDays, Library, UserCheck, CreditCard, BadgeDollarSign,
   ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone, Keyboard, ReceiptText, Home,
-  UtensilsCrossed, Banknote,
+  UtensilsCrossed, Banknote, ShoppingBag,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useIsFetching } from '@tanstack/react-query';
@@ -94,6 +94,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
     title: 'Pédagogie',
     items: [
       { to: '/app/cours', label: 'Cours en ligne', icon: BookOpen, roles: ['admin', 'teacher'] },
+      { to: '/app/ressources', label: 'Boutique de ressources', icon: ShoppingBag, roles: ['admin', 'parent'] },
       { to: '/app/apprendre', label: 'Apprendre à la maison', icon: BookOpen, roles: ['parent'] },
       { to: '/app/tuteur', label: 'Assistant pédagogique', icon: BookOpen, roles: ['admin', 'teacher'] },
       { to: '/app/annonces', label: 'Annonces', icon: Megaphone, roles: ['admin', 'teacher', 'parent'] },

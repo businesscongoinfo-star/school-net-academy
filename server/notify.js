@@ -59,7 +59,7 @@ function schoolName(schoolId) {
 /** E-mail unitaire au gabarit de la plateforme. */
 export async function emailTo({
   to, name = '', title, body = '', ctaPath = null, ctaLabel = 'Ouvrir mon espace',
-  footnote = null, kind = 'transactionnel', blocks = [],
+  footnote = null, kind = 'transactionnel', blocks = [], sensitive = false,
 }) {
   if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(to))) return null;
   const content = [
@@ -69,6 +69,7 @@ export async function emailTo({
   return sendMail({
     to,
     kind,
+    sensitive,
     subject: title,
     html: renderEmail({
       title,

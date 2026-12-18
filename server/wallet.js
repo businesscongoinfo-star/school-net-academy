@@ -7,7 +7,8 @@
  *   disponible = encaissements en ligne confirmés − retraits non refusés
  *
  * Les encaissements en ligne sont les intentions de paiement `paye` de l'école
- * (factures d'élèves et frais d'inscription), hors abonnements de la plateforme.
+ * (factures, frais d'inscription et documents pédagogiques), hors abonnements
+ * de la plateforme. Les ventes de ressources créditent le principal document.
  * Un retrait demandé réserve immédiatement son montant : on ne peut pas retirer
  * deux fois le même argent.
  */
@@ -33,9 +34,11 @@ function reference(schoolId) {
 }
 
 const ONLINE_INTENTS = `SELECT i.*, s.first_name || ' ' || s.last_name AS student_name,
-       f.reference AS invoice_reference, p.name AS plan_name
+       f.reference AS invoice_reference, p.name AS plan_name, r.title AS resource_title
    FROM payment_intents i LEFT JOIN students s ON s.id = i.student_id
    LEFT JOIN invoices f ON f.id = i.invoice_id LEFT JOIN fee_plans p ON p.id = f.plan_id
+   LEFT JOIN resource_purchases rp ON rp.reference = i.reference AND rp.school_id = i.school_id
+   LEFT JOIN learning_resources r ON r.id = rp.resource_id AND r.school_id = rp.school_id
    WHERE i.school_id = ? AND i.status = 'paye'
      AND COALESCE(i.payload, '') NOT LIKE '%"kind":"subscription"%'`;
 
@@ -90,10 +93,12 @@ export function walletOf(schoolId, selectedOperator = null) {
     ...creditEntries.map(({ row, payload, principal }) => ({
       id: row.id,
       kind: 'encaissement',
-      label: payload.kind === 'admission' ? "Frais d'inscription en ligne" : 'Paiement de facture en ligne',
+      label: payload.kind === 'admission' ? "Frais d'inscription en ligne"
+        : payload.kind === 'resource_purchase' ? 'Document pédagogique vendu'
+          : 'Paiement de facture en ligne',
       reference: row.reference,
       studentName: row.student_name ?? null, invoiceReference: row.invoice_reference ?? null,
-      planName: row.plan_name ?? null, provider: row.provider,
+      planName: row.plan_name ?? null, resourceTitle: row.resource_title ?? null, provider: row.provider,
       amountMinor: principal,
       currency: row.currency,
       at: row.confirmed_at ?? row.created_at,

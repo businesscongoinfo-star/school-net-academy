@@ -242,10 +242,15 @@ export async function requireAuth(req, res, next) {
   // Un rôle non reconnu ne doit pas hériter par défaut des droits direction.
   // Tout futur rôle étudiant nécessite une matrice d'accès explicite avant activation.
   if (user.role === 'student') {
-    const path = (req.originalUrl || '').split('?')[0];
-    const studentEndpoint = path === '/api/auth/me'
-      || path.startsWith('/api/student-portal/')
-      || path === '/api/messages' || path.startsWith('/api/messages/');
+    // Sur Vercel, l'URL publique est réécrite en `/api?__p=…` avant Express :
+    // examiner aussi le chemin routé/baseUrl, sans élargir la liste des API.
+    const paths = [req.originalUrl, req.url, `${req.baseUrl ?? ''}${req.url ?? ''}`]
+      .filter(Boolean).map((value) => String(value).split('?')[0]);
+    const hasPath = (path) => paths.some((candidate) => candidate === path || candidate.startsWith(`${path}/`));
+    const studentEndpoint = hasPath('/api/auth/me')
+      || hasPath('/api/student-portal')
+      || hasPath('/api/resource-shop')
+      || hasPath('/api/messages');
     if (!studentPortalEnabled() || !studentEndpoint || !studentIdentity(db, user.id)) {
       return res.status(403).json({ error: 'Ce profil ne dispose pas de cet accès.' });
     }

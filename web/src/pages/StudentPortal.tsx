@@ -5,6 +5,7 @@ import { get, post } from '../lib/api';
 import { translate, useLanguage } from '../lib/language';
 import type { PublicLanguage } from '../lib/public-languages';
 import { StaticText } from '../components/static-text';
+import { ResourceShop } from './ResourceShop';
 
 
 type Snapshot = {
@@ -117,7 +118,7 @@ export function StudentPortal() {
   if (loading) return <main style={shell}>{t('Chargement de votre espace…')}</main>;
   if (!user) return <Navigate to="/connexion" replace />;
   if (user.role !== 'student') return <Navigate to="/app" replace />;
-  const tabs = [['accueil', 'Accueil'], ['cours', 'Mes cours'], ['documents', 'Documents'], ['messages', 'Messages'], ['annonces', 'Annonces']];
+  const tabs = [['accueil', 'Accueil'], ['cours', 'Mes cours'], ['documents', 'Documents'], ['boutique', 'Boutique'], ['messages', 'Messages'], ['annonces', 'Annonces']];
   return <main style={shell} dir={language === 'ar' ? 'rtl' : 'ltr'}>
     <header style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
       <div><strong>{<StaticText source={"School Net Academy"} />}</strong><p className="muted">{t('Espace étudiant universitaire')}</p></div>
@@ -176,6 +177,7 @@ export function StudentPortal() {
           <a className="btn btn-secondary" href={`/api/student-portal/documents/${encodeURIComponent(document.id)}`}>{t('Télécharger')}</a>
         </article>)}</div>
       </section>}
+      {section === 'boutique' && <section style={panel}><ResourceShop embedded /></section>}
       {section === 'messages' && <section style={panel}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}><h1>{t('Messages de mon université')}</h1><button className="btn btn-primary" onClick={() => setCompose(true)}>{t('Nouveau message')}</button></div>
         {messageError && <p role="alert">{t(messageError)}</p>}
         <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: 'minmax(220px, 300px) 1fr', gap: 16, marginTop: 16 }}>
