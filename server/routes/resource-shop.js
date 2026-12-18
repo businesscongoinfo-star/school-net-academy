@@ -12,6 +12,7 @@ import { decimalsOf } from '../money.js';
 import { collectionTarget } from '../paymentNetwork.js';
 import { intentReference, monerailsConfig, publicMonerailsCheckoutUrl } from '../momo.js';
 import { startSchoolCheckout } from '../collections.js';
+import { createReceiptVerificationToken } from '../receiptVerification.js';
 import { recordAudit } from '../audit.js';
 import {
   RESOURCE_PURCHASE_KIND, confirmResourcePurchase, failResourcePurchase,
@@ -623,13 +624,17 @@ router.get('/purchases', asyncHandler(async (req, res) => {
   requireBuyer(req);
   const schoolId = schoolOf(req);
   const rows = all(`SELECT p.*,r.title AS resource_title,r.description AS resource_description,
-      r.file_name AS file_name,r.mime AS mime,r.file_size AS file_size,r.price_minor AS current_price_minor
+      r.file_name AS file_name,r.mime AS mime,r.file_size AS file_size,r.price_minor AS current_price_minor,
+      u.name AS buyer_name,s.first_name || ' ' || s.last_name AS target_student_name
     FROM resource_purchases p JOIN learning_resources r ON r.id=p.resource_id AND r.school_id=p.school_id
+    JOIN users u ON u.id=p.buyer_user_id
+    LEFT JOIN students s ON s.id=p.target_student_id AND COALESCE(s.school_id,s.tenant_id)=p.school_id
     WHERE p.school_id=? AND p.buyer_user_id=? ORDER BY p.created_at DESC LIMIT 100`, schoolId, req.user.id);
   const items = rows.map((row) => {
     const intent = get('SELECT payload FROM payment_intents WHERE school_id=? AND reference=?', schoolId, row.reference);
     return {
       id: row.id, reference: row.reference, status: row.status, buyerRole: row.buyer_role,
+      buyerName: row.buyer_name, studentName: row.target_student_name ?? null,
       resourceId: row.resource_id, title: row.resource_title, description: row.resource_description,
       fileName: row.file_name, mime: row.mime, size: Number(row.file_size) || 0,
       amountMinor: Number(row.amount_minor) || 0, chargedMinor: Number(row.charged_minor) || 0,
@@ -637,6 +642,8 @@ router.get('/purchases', asyncHandler(async (req, res) => {
       emailSentAt: row.email_sent_at ?? null, createdAt: row.created_at, confirmedAt: row.confirmed_at,
       checkoutUrl: row.status === 'en_attente' ? publicMonerailsCheckoutUrl(resourceIntentPayload(intent).checkoutUrl) : null,
       downloadUrl: row.status === 'paye' ? `/api/resource-shop/resources/${encodeURIComponent(row.resource_id)}/download` : null,
+      verificationToken: row.status === 'paye'
+        ? createReceiptVerificationToken({ kind: 'resource', schoolId, recordId: row.id }) : null,
     };
   });
   res.json({ items });

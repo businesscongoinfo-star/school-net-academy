@@ -24,6 +24,7 @@ import { walletOf, requestWithdrawal, publicWithdrawal, syncMonerailsPayout } fr
 import { withdrawalPolicy, collectionTarget, countryOnline } from '../paymentNetwork.js';
 import { MOBILE_MONEY_COUNTRIES, onlineCountry, parseMobileMoneyPhone } from '../countries.js';
 import { familyPaymentQuote, feeOperatorsFor } from '../monerailsFees.js';
+import { createReceiptVerificationToken } from '../receiptVerification.js';
 
 /**
  * Module 2 — paiements avancés.
@@ -749,6 +750,12 @@ router.post('/payments', asyncHandler(async (req, res) => {
       title: `Paiement reçu — ${result.receipt.number}`,
       body: `${formatMinor(amountMinor, invoice.currency)} encaissés sur la facture ${invoice.reference}. Solde : ${formatMinor(result.invoice?.balanceMinor ?? 0, invoice.currency)}.`,
       sms: `School Net Academy : paiement de ${fromMinor(amountMinor, invoice.currency)} ${invoice.currency} recu. Recu ${result.receipt.number}. Merci !`,
+      link: `/app/paiements?recu=${encodeURIComponent(result.receipt.number)}`,
+      receipt: {
+        number: result.receipt.number, invoiceReference: invoice.reference,
+        amount: formatMinor(amountMinor, invoice.currency), total: formatMinor(amountMinor, invoice.currency),
+        method: data.method, paidAt: result.receipt.issuedAt,
+      },
     }).catch(() => null);
   }
 
@@ -1070,6 +1077,44 @@ router.get('/momo/intents', asyncHandler(async (req, res) => {
       echoues: rows.filter((row) => row.status === 'echec').length,
     },
   });
+}));
+
+// Reçus numérotés de la famille, cloisonnés aux élèves réellement rattachés au parent.
+router.get('/family/receipts', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'parent') throw forbidden();
+  const schoolId = schoolOf(req);
+  const scope = parentScope(req.user, 's');
+  const rows = all(`SELECT p.id,p.reference,p.receipt_number,p.amount,p.amount_minor,p.currency,p.method,p.status,p.paid_at,p.created_at,
+      i.reference AS invoice_reference,
+      COALESCE((SELECT ii.label FROM invoice_items ii WHERE ii.invoice_id=i.id ORDER BY ii.position,ii.rowid LIMIT 1),
+        (SELECT fp.name FROM fee_plans fp WHERE fp.id=i.plan_id),p.type,'Frais scolaires') AS item_label,
+      s.first_name || ' ' || s.last_name AS student_name,t.name AS school_name,
+      (SELECT pi.amount_minor FROM payment_intents pi
+        WHERE pi.school_id=p.school_id AND pi.provider='monerails' AND pi.external_ref=p.provider_ref
+        ORDER BY pi.created_at DESC LIMIT 1) AS charged_minor,
+      COALESCE(NULLIF(p.receipt_number,''),(SELECT r.number FROM receipts r
+        WHERE r.payment_id=p.id AND r.school_id=p.school_id ORDER BY r.year DESC,r.seq DESC LIMIT 1)) AS public_receipt_number
+    FROM payments p
+    JOIN students s ON s.id=p.student_id AND COALESCE(s.school_id,s.tenant_id)=p.school_id
+    JOIN tenants t ON t.id=p.school_id
+    LEFT JOIN invoices i ON i.id=p.invoice_id AND i.school_id=p.school_id
+    WHERE p.school_id=? AND ${scope.sql}
+      AND p.status IN ('paye','rembourse')
+      AND (p.receipt_number IS NOT NULL OR EXISTS(SELECT 1 FROM receipts r WHERE r.payment_id=p.id AND r.school_id=p.school_id))
+    ORDER BY COALESCE(p.paid_at,p.created_at) DESC LIMIT 200`, schoolId, ...scope.params);
+  res.json({ items: rows.map((row) => {
+    const amountMinor = Number(row.amount_minor) || toMinor(row.amount, row.currency);
+    const totalMinor = Math.max(amountMinor, Number(row.charged_minor) || amountMinor);
+    const receiptNumber = row.public_receipt_number || row.receipt_number || row.reference;
+    return {
+      id: row.id, receiptNumber, invoiceReference: row.invoice_reference ?? null,
+      itemLabel: row.item_label || 'Frais scolaires', studentName: row.student_name,
+      schoolName: row.school_name, amountMinor, feeMinor: Math.max(0, totalMinor - amountMinor), totalMinor,
+      currency: String(row.currency || 'XAF').toUpperCase(), method: row.method,
+      status: row.status, issuedAt: row.paid_at || row.created_at,
+      verificationToken: createReceiptVerificationToken({ kind: 'fee', schoolId, recordId: row.id }),
+    };
+  }) });
 }));
 
 // Historique des demandes en ligne, limité aux enfants de la famille.
@@ -1848,12 +1893,20 @@ export async function confirmIntent(intent, req = null, payload = null) {
 
   const confirmedInvoice = invoicePublic(result.invoice);
   const feeLabel = confirmedInvoice.itemLabel || confirmedInvoice.planName || "les frais de l'établissement";
+  const surchargeMinor = Math.max(0, Number(current.amount_minor) - principalMinor);
   await notifyGuardian(confirmedInvoice.studentId, {
     kind: 'paiement',
     title: `Paiement reçu — ${result.receipt.number}`,
     body: `${formatMinor(principalMinor, current.currency)} reçus pour ${feeLabel} (facture ${confirmedInvoice.reference}). Solde restant : ${formatMinor(confirmedInvoice.balanceMinor, current.currency)}.`,
     sms: `School Net Academy : paiement de ${formatMinor(principalMinor, current.currency)} reçu (${feeLabel}). Reçu ${result.receipt.number}.`,
-    link: '/app/paiements',
+    link: `/app/paiements?recu=${encodeURIComponent(result.receipt.number)}`,
+    receipt: {
+      number: result.receipt.number, invoiceReference: confirmedInvoice.reference,
+      amount: formatMinor(principalMinor, current.currency),
+      fee: surchargeMinor ? formatMinor(surchargeMinor, current.currency) : null,
+      total: formatMinor(principalMinor + surchargeMinor, current.currency),
+      method: 'Mobile Money', paidAt: result.receipt.issuedAt,
+    },
   }).catch(() => null);
 
   return { ok: true, intentId: intent.id, receipt: result.receipt, invoice: confirmedInvoice };

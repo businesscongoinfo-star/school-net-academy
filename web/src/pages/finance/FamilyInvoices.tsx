@@ -2,7 +2,7 @@ import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI }
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Clock3, CreditCard, FileText, LockKeyhole, ReceiptText, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Clock3, CreditCard, FileCheck2, FileText, LockKeyhole, ReceiptText, RefreshCw, ShieldCheck } from 'lucide-react';
 import { ApiError, get, post } from '../../lib/api';
 import { Badge, Button, Card, Field, Input, Select } from '../../components/ui';
 import type { Invoice } from './types';
@@ -10,8 +10,15 @@ import { MonerailsCoverage } from '../../components/monerails-coverage';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { StaticText } from '../../components/static-text';
+import { formatReceiptAmount, ReceiptDocument, type ReceiptDocumentData } from '../../components/ReceiptDocument';
 
 
+type FamilyReceipt = {
+  id: string; receiptNumber: string; invoiceReference: string | null; itemLabel: string;
+  studentName: string | null; schoolName: string; amountMinor: number; feeMinor: number;
+  totalMinor: number; currency: string; method: string | null; status: string;
+  issuedAt: string | null; verificationToken: string;
+};
 type CollectionAction = { type: 'customer_approval' | 'otp' | 'redirect'; message: string | null; ussdCode: string | null; url: string | null };
 type OnlinePayment = { reference: string; amount: number; principalAmount: number; surchargeAmount: number;
   operator: string | null; currency: string; status: string; provider: string; createdAt: string;
@@ -61,9 +68,21 @@ export function FamilyInvoices() {
   const [confirming, setConfirming] = useState(false);
   const [confirmingLegacyClosure, setConfirmingLegacyClosure] = useState('');
   const [message, setMessage] = useState('');
+  const [openReceiptId, setOpenReceiptId] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const invoices = useQuery({ queryKey: ['family-invoices'], queryFn: () => get<{ items: Invoice[] }>('/finance/invoices') });
   const history = useQuery({ queryKey: ['family-online-payments'], queryFn: () => get<{ items: OnlinePayment[] }>('/finance/family/payment-intents') });
+  const receipts = useQuery({ queryKey: ['family-receipts'], queryFn: () => get<{ items: FamilyReceipt[] }>('/finance/family/receipts') });
+  const receiptNumberParam = searchParams.get('recu');
+  useEffect(() => {
+    if (!receiptNumberParam || !receipts.data) return;
+    const match = receipts.data.items.find((item) => item.receiptNumber === receiptNumberParam);
+    if (!match) return;
+    setOpenReceiptId(match.id);
+    const clean = new URLSearchParams(searchParams);
+    clean.delete('recu');
+    setSearchParams(clean, { replace: true });
+  }, [receiptNumberParam, receipts.data, searchParams, setSearchParams]);
   const paymentOptions = useQuery({
     queryKey: ['finance', 'payment-operators'],
     queryFn: () => get<PaymentOptions>('/finance/payment-operators'),
@@ -133,6 +152,7 @@ export function FamilyInvoices() {
           : `Le paiement ${reference} est encore en attente chez Monerails. Ne recommencez pas : vérifiez à nouveau dans quelques instants.`));
       queryClient.invalidateQueries({ queryKey: ['family-invoices'] });
       queryClient.invalidateQueries({ queryKey: ['family-online-payments'] });
+      queryClient.invalidateQueries({ queryKey: ['family-receipts'] });
     },
     onError: (error) => {
       pendingCheckoutWindow.current?.close();
@@ -512,6 +532,47 @@ export function FamilyInvoices() {
               disabled={verify.isPending || authorize.isPending} onClick={() => verify.mutate(item.reference)}>Vérifier</Button>}
           </div>
         </article>)}</div>
+      </section>
+
+      <section className="family-receipts" aria-labelledby="family-receipts-title">
+        <div className="family-payment-history-heading">
+          <div><span className="family-payment-history-eyebrow">JUSTIFICATIFS</span><h3 id="family-receipts-title">Mes reçus de paiement</h3>
+            <p>Chaque reçu apparaît après confirmation du paiement et peut être imprimé ou enregistré en PDF.</p></div>
+          <Button size="sm" icon={RefreshCw} onClick={() => receipts.refetch()} disabled={receipts.isFetching}>{__snaT("Actualiser")}</Button>
+        </div>
+        {receipts.isLoading && <div className="family-payment-loading is-compact"><span className="spinner" />Chargement de vos reçus…</div>}
+        {receipts.isError && <div className="family-payment-alert is-warning" role="alert">
+          <FileText size={18} /><div><strong>Vos reçus sont momentanément indisponibles.</strong><span>Réessayez pour charger les justificatifs.</span></div>
+          <Button size="sm" onClick={() => receipts.refetch()}>{__snaT("Réessayer")}</Button>
+        </div>}
+        {!receipts.isLoading && !receipts.isError && !receipts.data?.items.length && <div className="family-payment-history-empty">Vos reçus confirmés apparaîtront ici.</div>}
+        <div className="family-receipt-list">{receipts.data?.items.map((receipt) => {
+          const isOpen = openReceiptId === receipt.id;
+          const documentData: ReceiptDocumentData = {
+            number: receipt.receiptNumber, kind: 'fee', label: receipt.itemLabel,
+            studentName: receipt.studentName, invoiceReference: receipt.invoiceReference,
+            amountMinor: receipt.amountMinor, feeMinor: receipt.feeMinor, totalMinor: receipt.totalMinor,
+            currency: receipt.currency, method: receipt.method, status: receipt.status,
+            issuedAt: receipt.issuedAt, schoolName: receipt.schoolName,
+            verificationToken: receipt.verificationToken,
+          };
+          return <article className="family-receipt-entry" id={`family-receipt-${receipt.id}`} key={receipt.id}>
+            <div className="family-receipt-summary">
+              <span className={`family-payment-history-status-icon ${receipt.status === 'rembourse' ? 'is-failed' : 'is-paid'}`}>
+                <FileCheck2 size={18} />
+              </span>
+              <div className="family-receipt-summary-main"><strong>{receipt.receiptNumber} · {receipt.itemLabel}</strong>
+                <span>{receipt.studentName} · {formatDateTime(receipt.issuedAt)} · {formatReceiptAmount(receipt.totalMinor, receipt.currency)}</span>
+              </div>
+              <Badge tone={receipt.status === 'rembourse' ? 'danger' : 'success'}>{receipt.status === 'rembourse' ? 'Remboursé' : 'Payé'}</Badge>
+              <Button size="sm" variant={isOpen ? 'secondary' : 'primary'} icon={FileCheck2}
+                aria-expanded={isOpen} onClick={() => setOpenReceiptId(isOpen ? null : receipt.id)}>
+                {isOpen ? 'Masquer le reçu' : 'Voir / imprimer le reçu'}
+              </Button>
+            </div>
+            {isOpen && <ReceiptDocument receipt={documentData} />}
+          </article>;
+        })}</div>
       </section>
     </div>
   </Card>;

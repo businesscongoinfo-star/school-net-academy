@@ -37,6 +37,13 @@ const mock = createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw || '{}');
+    const metadata = body.metadata;
+    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)
+        || Object.keys(metadata).length > 20 || Object.values(metadata).some((value) => typeof value !== 'string')) {
+      res.writeHead(400);
+      res.end(JSON.stringify({ error: { code: 'parameter_invalid', message: 'metadata must be a JSON object with at most 20 keys and string values' } }));
+      return;
+    }
     const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
     let session = [...sessions.values()].find((item) => item.idempotencyKey === idempotencyKey);
     if (!session) {
@@ -46,7 +53,7 @@ const mock = createServer(async (req, res) => {
         id, status: 'open', amount: body.amount, currency: body.currency,
         client_reference: body.client_reference,
         url: `https://testmode.monerails.com/c/${id}`,
-        idempotencyKey, fee: 195,
+        idempotencyKey, fee: 195, metadata,
       };
       sessions.set(id, session);
     }
@@ -215,6 +222,10 @@ try {
   assert.equal(parentSession.amount, 4315, 'les frais estimés sont inclus dans le total autorisé');
   assert.equal(parentSession.currency, 'XAF');
   assert.equal(parentSession.client_reference, parentCheckout.purchase.reference);
+  assert.equal(parentSession.metadata.kind, 'resource_purchase');
+  assert.equal(parentSession.metadata.principalMinor, '4000');
+  assert(Object.keys(parentSession.metadata).length <= 20);
+  assert(Object.values(parentSession.metadata).every((value) => typeof value === 'string'));
 
   const privatePath = `/api/resource-shop/resources/${encodeURIComponent(resourceId)}/download`;
   assert.equal((await fileRequest(privatePath, parent)).status, 404, 'un checkout en attente ne donne aucun accès fichier');
@@ -248,6 +259,10 @@ try {
   assert.equal(emailRow.status, 'envoye');
   assert.equal(emailRow.html, null, 'le corps contenant le jeton sécurisé n’est pas conservé en base');
   assert.equal(emailRow.text_body, null, 'le lien sensible n’est pas conservé en texte brut');
+  const parentPurchaseMail = emails.findLast((item) => item.to === 'parent.ondongo@schoolnet.academy');
+  assert.match(parentPurchaseMail.html, /Code-barres Code 128/);
+  assert.match(parentPurchaseMail.html, /Voir et imprimer mon reçu/);
+  assert.match(parentPurchaseMail.html, new RegExp(parentCheckout.purchase.reference));
   const firstParentToken = emailToken('parent.ondongo@schoolnet.academy');
   const emailPath = `/api/resource-shop/email-download/${firstParentToken}`;
   const emailFile = await fileRequest(emailPath);
@@ -286,6 +301,14 @@ try {
   assert.equal(studentPurchases.items.length, 1);
   assert.equal(parentPurchases.items[0].buyerRole, 'parent');
   assert.equal(studentPurchases.items[0].buyerRole, 'student');
+  assert.equal(typeof parentPurchases.items[0].verificationToken, 'string');
+  assert.equal(parentPurchases.items[0].studentName, parentContext.students.find((item) => item.id === studentId)?.name);
+  const publicResourceReceipt = await request(`/api/verify/receipt/${encodeURIComponent(parentPurchases.items[0].verificationToken)}`);
+  assert.equal(publicResourceReceipt.status, 200, publicResourceReceipt.text);
+  assert.equal(publicResourceReceipt.json.verified, true);
+  assert.equal(publicResourceReceipt.json.receipt.number, parentPurchases.items[0].reference);
+  assert.equal(publicResourceReceipt.json.receipt.totalMinor, 4315);
+  assert.equal(publicResourceReceipt.json.receipt.studentName, undefined, 'la vérification publique n’expose pas l’identité du bénéficiaire');
   await api(parent, 'GET', '/api/resource-shop/sales', undefined, 403);
   const sales = await api(admin, 'GET', '/api/resource-shop/sales');
   assert.equal(sales.items.filter((item) => item.resourceTitle === title && item.status === 'paye').length, 2);

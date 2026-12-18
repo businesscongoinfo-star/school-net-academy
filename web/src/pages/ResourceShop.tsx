@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownToLine, BookOpen, CheckCircle2, FileText, Layers3, Mail, Pencil, Plus, RefreshCw, ShoppingBag, Wallet } from 'lucide-react';
+import { ArrowDownToLine, BookOpen, CheckCircle2, FileCheck2, FileText, Layers3, Mail, Pencil, Plus, RefreshCw, ShoppingBag, Wallet } from 'lucide-react';
 import { ApiError, del, get, patch, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useLanguage, translate } from '../lib/language';
 import { Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, Textarea } from '../components/ui';
+import { ReceiptDocument, type ReceiptDocumentData } from '../components/ReceiptDocument';
 
 
 type LevelKind = 'tous' | 'classe' | 'cycle' | 'filiere' | 'niveau' | 'semestre' | 'autre';
@@ -24,10 +25,11 @@ type Resource = { id: string; title: string; description: string | null; fileNam
   priceMinor: number; currency: string; status: 'brouillon' | 'publie' | 'archive'; targets: Level[];
   purchase: Purchase | null; salesCount: number; createdAt: string; updatedAt: string };
 type ShopPurchase = { id: string; reference: string; status: 'en_attente' | 'paye' | 'echec'; buyerRole: string;
+  buyerName: string; studentName: string | null;
   resourceId: string; title: string; description: string | null; fileName: string; mime: string; size: number;
   amountMinor: number; chargedMinor: number; currency: string; operator: string; emailDeliveryStatus: string | null;
   emailSentAt: string | null; createdAt: string; confirmedAt: string | null; checkoutUrl: string | null;
-  downloadUrl: string | null };
+  downloadUrl: string | null; verificationToken: string | null };
 type Quote = { principalMinor: number; totalMinor: number; surchargeMinor: number; collectionFeeMinor: number;
   payoutFeeMinor: number; currency: string; operator: string; operatorLabel: string };
 type PurchaseCheck = { state: string; checkoutUrl?: string | null; message?: string };
@@ -176,6 +178,7 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
   const [buyerTab, setBuyerTab] = useState<'catalogue' | 'achats'>('catalogue');
   const [adminTab, setAdminTab] = useState<'ressources' | 'cibles' | 'ventes'>('ressources');
   const [selectedResource, setSelectedResource] = useState('');
+  const [openReceiptId, setOpenReceiptId] = useState<string | null>(null);
   const [editingResource, setEditingResource] = useState<Resource | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -205,6 +208,18 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
     enabled: Boolean(!isAdmin && user),
   });
   const purchases = purchasesQuery.data?.items ?? [];
+  const receiptReference = searchParams.get('recu') ?? '';
+  useEffect(() => {
+    if (!receiptReference || isAdmin || !user) return;
+    setBuyerTab('achats');
+    if (!purchasesQuery.data) return;
+    const match = purchasesQuery.data.items.find((item) => item.reference === receiptReference);
+    if (!match) return;
+    setOpenReceiptId(match.id);
+    const next = new URLSearchParams(searchParams);
+    next.delete('recu');
+    setSearchParams(next, { replace: true });
+  }, [receiptReference, isAdmin, user?.id, purchasesQuery.data, searchParams, setSearchParams]);
   const salesQuery = useQuery({
     queryKey: ['resource-shop', 'sales'], queryFn: () => get<{ items: Record<string, unknown>[] }>('/resource-shop/sales'), enabled: isAdmin && adminTab === 'ventes',
   });
@@ -482,22 +497,40 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
           <div className="row gap-10" style={{ justifyContent: 'space-between' }}><h2>{t('Mes achats')}</h2><Button variant="ghost" icon={RefreshCw} onClick={() => void purchasesQuery.refetch()}>{t('Actualiser')}</Button></div>
           {purchasesQuery.isLoading ? <p>{t('Chargement des achats…')}</p> : purchasesQuery.isError ? <p role="alert">{t('Impossible de charger vos achats.')}</p>
             : !purchases.length ? <EmptyState icon={ShoppingBag} title={t('Aucun achat enregistré')} description={t('Vos documents payés apparaîtront ici.')} />
-              : <div className="stack gap-10">{purchases.map((purchase) => <div key={purchase.id} className="resource-purchase-row">
-                <div className="grow"><strong>{purchase.title}</strong><div className="tiny muted">{purchase.fileName} · {purchase.reference} · {new Date(purchase.createdAt).toLocaleDateString(language === 'fr' ? 'fr-FR' : language)}</div>
-                  <div className="row gap-8 wrap mt-4"><Badge tone={purchase.status === 'paye' ? 'success' : purchase.status === 'en_attente' ? 'warning' : 'danger'}>{t(statusLabel(purchase.status))}</Badge>
-                    <span className="small">{formatMinor(purchase.amountMinor, purchase.currency, decimals)}</span>{purchase.status === 'paye' && purchase.emailDeliveryStatus && <span className="tiny muted">{t('E-mail :')} {t(statusLabel(purchase.emailDeliveryStatus))}</span>}</div>
-                </div>
-                <div className="row gap-6 wrap">{purchase.status === 'paye' && <>
-                  <a className="btn btn-secondary" href={`/api/resource-shop/resources/${encodeURIComponent(purchase.resourceId)}/download`}><ArrowDownToLine size={16} />{t('Télécharger')}</a>
-                  <Button size="sm" variant="ghost" icon={Mail} loading={resendEmail.isPending && resendEmail.variables === purchase.reference} onClick={() => resendEmail.mutate(purchase.reference)}>{t('Envoyer un lien')}</Button>
-                </>}
-                  {purchase.status === 'en_attente' && <>
-                    {purchase.checkoutUrl && <Button size="sm" onClick={() => { const url = safeCheckoutUrl(purchase.checkoutUrl); if (url) window.location.assign(url); }}>{t('Reprendre')}</Button>}
-                    <Button size="sm" variant="ghost" icon={CheckCircle2} loading={verifyPurchase.isPending && verifyPurchase.variables === purchase.reference} onClick={() => verifyPurchase.mutate(purchase.reference)}>{t('Vérifier')}</Button>
-                    {!purchase.checkoutUrl && <Button size="sm" variant="ghost" loading={startPurchase.isPending} onClick={() => startPurchase.mutate({ id: purchase.reference, resume: true })}>{t('Récupérer la session')}</Button>}
-                  </>}
-                </div>
-              </div>)}</div>}
+              : <div className="stack gap-10">{purchases.map((purchase) => {
+                const isReceiptOpen = openReceiptId === purchase.id;
+                const receiptData: ReceiptDocumentData = {
+                  number: purchase.reference, kind: 'resource', label: purchase.title,
+                  studentName: purchase.studentName, buyerName: purchase.buyerName,
+                  amountMinor: purchase.amountMinor,
+                  feeMinor: Math.max(0, purchase.chargedMinor - purchase.amountMinor),
+                  totalMinor: purchase.chargedMinor, currency: purchase.currency,
+                  method: `Mobile Money · ${purchase.operator}`, status: purchase.status,
+                  issuedAt: purchase.confirmedAt, schoolName: shopContext?.school.name || 'Établissement',
+                  verificationToken: purchase.verificationToken || '',
+                };
+                return <article key={purchase.id} className="resource-purchase-entry">
+                  <div className="resource-purchase-row">
+                    <div className="grow"><strong>{purchase.title}</strong><div className="tiny muted">{purchase.fileName} · {purchase.reference} · {new Date(purchase.createdAt).toLocaleDateString(language === 'fr' ? 'fr-FR' : language)}</div>
+                      <div className="row gap-8 wrap mt-4"><Badge tone={purchase.status === 'paye' ? 'success' : purchase.status === 'en_attente' ? 'warning' : 'danger'}>{t(statusLabel(purchase.status))}</Badge>
+                        <span className="small">{formatMinor(purchase.status === 'paye' ? purchase.chargedMinor : purchase.amountMinor, purchase.currency, decimals)}</span>{purchase.status === 'paye' && purchase.emailDeliveryStatus && <span className="tiny muted">{t('E-mail :')} {t(statusLabel(purchase.emailDeliveryStatus))}</span>}</div>
+                    </div>
+                    <div className="row gap-6 wrap">{purchase.status === 'paye' && <>
+                      <a className="btn btn-secondary" href={`/api/resource-shop/resources/${encodeURIComponent(purchase.resourceId)}/download`}><ArrowDownToLine size={16} />{t('Télécharger')}</a>
+                      <Button size="sm" variant="secondary" icon={FileCheck2} aria-expanded={isReceiptOpen}
+                        onClick={() => setOpenReceiptId(isReceiptOpen ? null : purchase.id)}>{isReceiptOpen ? t('Masquer le reçu') : t('Voir / imprimer le reçu')}</Button>
+                      <Button size="sm" variant="ghost" icon={Mail} loading={resendEmail.isPending && resendEmail.variables === purchase.reference} onClick={() => resendEmail.mutate(purchase.reference)}>{t('Envoyer un lien')}</Button>
+                    </>}
+                      {purchase.status === 'en_attente' && <>
+                        {purchase.checkoutUrl && <Button size="sm" onClick={() => { const url = safeCheckoutUrl(purchase.checkoutUrl); if (url) window.location.assign(url); }}>{t('Reprendre')}</Button>}
+                        <Button size="sm" variant="ghost" icon={CheckCircle2} loading={verifyPurchase.isPending && verifyPurchase.variables === purchase.reference} onClick={() => verifyPurchase.mutate(purchase.reference)}>{t('Vérifier')}</Button>
+                        {!purchase.checkoutUrl && <Button size="sm" variant="ghost" loading={startPurchase.isPending} onClick={() => startPurchase.mutate({ id: purchase.reference, resume: true })}>{t('Récupérer la session')}</Button>}
+                      </>}
+                    </div>
+                  </div>
+                  {purchase.status === 'paye' && isReceiptOpen && purchase.verificationToken && <ReceiptDocument receipt={receiptData} />}
+                </article>;
+              })}</div>}
           <p className="tiny muted mt-12">{t('Le lien sécurisé e-mail expire sous sept jours. Vos achats payés restent accessibles ici avec votre compte.')}</p>
         </Card>}
       </>}

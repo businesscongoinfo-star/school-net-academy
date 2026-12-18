@@ -412,6 +412,22 @@ try {
   const history = await api(parent, 'GET', '/api/finance/family/payment-intents');
   assert(history.items.some((item) => item.reference === reference && item.status === 'paye'));
   assert.equal(history.items.find((item) => item.reference === reference).msisdn, undefined, 'le numéro ne fuit pas dans l’historique parent');
+  const familyReceipts = await api(parent, 'GET', '/api/finance/family/receipts');
+  const familyReceipt = familyReceipts.items.find((item) => item.invoiceReference === invoice.reference);
+  assert(familyReceipt, 'le reçu de paiement confirmé apparaît dans l’espace parent');
+  assert.equal(familyReceipt.amountMinor, 4000);
+  assert.equal(familyReceipt.feeMinor, 315);
+  assert.equal(familyReceipt.totalMinor, 4315);
+  assert.equal(typeof familyReceipt.verificationToken, 'string');
+  const publicReceipt = await request(`/api/verify/receipt/${encodeURIComponent(familyReceipt.verificationToken)}`);
+  assert.equal(publicReceipt.status, 200, publicReceipt.text);
+  assert.equal(publicReceipt.json.verified, true);
+  assert.equal(publicReceipt.json.receipt.number, familyReceipt.receiptNumber);
+  assert.equal(publicReceipt.json.receipt.totalMinor, 4315);
+  assert.equal(publicReceipt.json.receipt.studentName, undefined, 'le QR ne révèle aucune identité familiale');
+  assert.equal((await request('/api/verify/receipt/invalide')).status, 404, 'un jeton de reçu falsifié est rejeté');
+  assert.equal((await request('/api/finance/family/receipts', { cookie: admin })).status, 403,
+    'les reçus familiaux ne sont pas accessibles aux comptes direction via la route parent');
   const wallet = await api(admin, 'GET', '/api/finance/wallet');
   assert(wallet.wallet.movements.some((item) => item.reference === reference && item.invoiceReference === invoice.reference));
   assert.equal(wallet.wallet.providerNetMinor, 4120, 'net Monerails rapproché après collecte');
@@ -879,6 +895,11 @@ try {
   assert.equal(paymentSmsRows.length, 1, 'la première confirmation met un seul SMS de paiement en file pour la famille');
   assert.match(paymentSmsRows[0].body, /reçu/i);
   assert.equal(mailCalls.filter((mail) => mail.to.toLowerCase() === familyEmail.toLowerCase() && mail.subject.startsWith('Paiement reçu')).length, 1);
+  const receiptMail = mailCalls.find((mail) => mail.to.toLowerCase() === familyEmail.toLowerCase()
+    && mail.subject.startsWith('Paiement reçu'));
+  assert.match(receiptMail.html, /[Cc]ode-barres Code 128/);
+  assert.match(receiptMail.html, new RegExp(confirmedEnrollmentPayment.receipt.number));
+  assert.match(receiptMail.html, /Voir et imprimer mon reçu/);
   paidNotificationDb.close();
   const replayedEnrollmentPayment = await api(family, 'POST',
     `/api/finance/family/payment-intents/${enrollmentCheckout.intent.reference}/confirm`, {});

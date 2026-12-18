@@ -20,7 +20,7 @@ export const escapeHtml = (value = '') => String(value)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** Gabarit HTML commun (compatible clients mail : tables + styles en ligne). */
-export function renderEmail({ title, preheader = '', intro, blocks = [], cta, footnote, footnoteHtml }) {
+export function renderEmail({ title, preheader = '', intro, blocks = [], cta, secondaryCta, footnote, footnoteHtml }) {
   const blocksHtml = blocks.map((block) => {
     if (block.list) {
       return `<ul style="margin:0 0 18px;padding-left:20px;color:#334155;font-size:15px;line-height:1.7">${
@@ -32,11 +32,14 @@ export function renderEmail({ title, preheader = '', intro, blocks = [], cta, fo
   const renderedFootnote = footnoteHtml ?? (footnote ? escapeHtml(footnote) : '');
 
   const ctaHtml = cta?.url
-    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 22px">
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 12px">
          <tr><td style="border-radius:10px;background:${BRAND.color}">
            <a href="${escapeHtml(cta.url)}" style="display:inline-block;padding:13px 26px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:10px">${escapeHtml(cta.label)}</a>
          </td></tr>
        </table>${cta.fallbackUrl ? `<p style="margin:0 0 18px;color:#64748b;font-size:12px;line-height:1.6;word-break:break-all">Lien direct : <a href="${escapeHtml(cta.fallbackUrl)}" style="color:${BRAND.color}">${escapeHtml(cta.fallbackUrl)}</a></p>` : ''}`
+    : '';
+  const secondaryCtaHtml = secondaryCta?.url
+    ? `<p style="margin:0 0 22px;font-size:13px;line-height:1.6"><a href="${escapeHtml(secondaryCta.url)}" style="color:${BRAND.color};font-weight:600;text-decoration:underline">${escapeHtml(secondaryCta.label)}</a></p>`
     : '';
 
   return `<!doctype html>
@@ -55,6 +58,7 @@ export function renderEmail({ title, preheader = '', intro, blocks = [], cta, fo
           ${intro ? `<p style="margin:0 0 18px;color:#334155;font-size:15px;line-height:1.7">${escapeHtml(intro)}</p>` : ''}
           ${blocksHtml}
           ${ctaHtml}
+          ${secondaryCtaHtml}
           ${renderedFootnote ? `<p style="margin:0;padding-top:16px;border-top:1px solid #e2e8f0;color:#64748b;font-size:12px;line-height:1.6">${renderedFootnote}</p>` : ''}
         </td></tr>
         <tr><td style="background:#f8fafc;padding:16px 28px;border-top:1px solid #e2e8f0">
