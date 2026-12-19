@@ -54,6 +54,8 @@ type StudentInvitation = {
   deliveryStatus?: 'envoye' | 'en_attente' | 'echec'; deliveryError?: string | null;
 };
 
+type ChildAccessCredentials = { loginId: string; password: string; loginUrl: string };
+
 type FormState = {
   firstName: string; lastName: string; gender: 'F' | 'M'; birthDate: string; classId: string;
   guardianName: string; guardianPhone: string; guardianEmail: string; studentEmail: string; address: string;
@@ -876,6 +878,15 @@ function StudentDrawer({
                   </div>
                 </Card>
 
+                {isParent && student.studentType !== 'etudiant' && (
+                  <ParentChildAccount
+                    studentId={student.id}
+                    studentName={`${student.firstName} ${student.lastName}`}
+                    studentStatus={student.status}
+                    access={data.childAccess ?? null}
+                  />
+                )}
+
                 {canManage && studentPortalEnabled && student.studentType === 'etudiant' && <>
                   <StudentAccountInvitation studentId={student.id} studentEmail={student.studentEmail ?? null} isActive={student.status === 'actif'} />
                   <StudentPersonalDocuments studentId={student.id} />
@@ -1309,6 +1320,157 @@ function FamilyNotifications({
       </Card>
     </>
   );
+}
+
+/** Gestion autonome de l'accès de l'enfant par le parent qui lui est rattaché. */
+function ParentChildAccount({
+  studentId, studentName, studentStatus, access,
+}: {
+  studentId: string; studentName: string; studentStatus: string;
+  access: NonNullable<StudentDetail['childAccess']> | null;
+}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [credentials, setCredentials] = useState<ChildAccessCredentials | null>(null);
+  const [error, setError] = useState('');
+  const [confirmSuspend, setConfirmSuspend] = useState(false);
+  const [copied, setCopied] = useState<'loginId' | 'password' | null>(null);
+  const childAccess = access;
+
+  function saveAccess(next: NonNullable<StudentDetail['childAccess']>) {
+    queryClient.setQueryData<StudentDetail>(['student', studentId], (current) => current
+      ? { ...current, childAccess: next }
+      : current);
+    void queryClient.invalidateQueries({ queryKey: ['student', studentId] });
+  }
+
+  const create = useMutation({
+    mutationFn: () => post<{ childAccess: NonNullable<StudentDetail['childAccess']>; credentials: ChildAccessCredentials }>(
+      `/students/${studentId}/child-access`, {},
+    ),
+    onSuccess: (result) => {
+      setError(''); setCredentials(result.credentials); saveAccess(result.childAccess);
+      toast.success('Accès individuel créé', `L'identifiant de ${studentName} est prêt à transmettre en privé.`);
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : 'Impossible de créer cet accès.'),
+  });
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) => patch<{ childAccess: NonNullable<StudentDetail['childAccess']> }>(
+      `/students/${studentId}/child-access`, { enabled },
+    ),
+    onSuccess: (result, enabled) => {
+      setError(''); saveAccess(result.childAccess); setConfirmSuspend(false);
+      toast.success(enabled ? 'Accès individuel rétabli' : 'Accès individuel suspendu',
+        enabled ? `${studentName} peut de nouveau se connecter.` : `La session de ${studentName} a été révoquée.`);
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : 'Impossible de modifier cet accès.'),
+  });
+  const reset = useMutation({
+    mutationFn: () => post<{ childAccess: NonNullable<StudentDetail['childAccess']>; credentials: ChildAccessCredentials }>(
+      `/students/${studentId}/child-access/reset-password`, {},
+    ),
+    onSuccess: (result) => {
+      setError(''); setCredentials(result.credentials); saveAccess(result.childAccess);
+      toast.success('Mot de passe renouvelé', 'Les anciennes sessions de connexion ont été révoquées.');
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : 'Impossible de réinitialiser le mot de passe.'),
+  });
+  const busy = create.isPending || toggle.isPending || reset.isPending;
+  const statusLabel = !childAccess?.available ? 'Fonctionnalité indisponible'
+    : childAccess.status === 'actif' ? 'Accès actif'
+      : childAccess.status === 'non_cree' ? 'Aucun accès créé'
+        : childAccess.status === 'suspendu' ? 'Accès suspendu'
+          : childAccess.status === 'fiche_inactive' ? 'Fiche scolaire inactive'
+            : 'Vérification nécessaire';
+  const statusTone = childAccess?.status === 'actif' ? 'success'
+    : childAccess?.status === 'non_cree' ? 'neutral'
+      : childAccess?.status === 'suspendu' ? 'warning' : 'danger';
+
+  async function copyCredential(kind: 'loginId' | 'password', value: string) {
+    try {
+      await navigator.clipboard?.writeText(value);
+      setCopied(kind);
+      window.setTimeout(() => setCopied((current) => current === kind ? null : current), 1800);
+    } catch {
+      setError('Copie impossible sur cet appareil. Sélectionnez le texte pour le copier.');
+    }
+  }
+
+  return <>
+    <Card className="card-pad">
+      <div className="row gap-8 wrap" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div>
+          <h3><KeyRound size={17} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />Accès de connexion de l’enfant</h3>
+          <p className="small muted mt-4">Un compte distinct, rattaché à sa fiche scolaire chez {childAccess?.schoolName ?? 'votre établissement'} — il ne partage pas vos identifiants parent.</p>
+        </div>
+        <Badge tone={statusTone}>{statusLabel}</Badge>
+      </div>
+
+      {!childAccess?.available ? (
+        <p className="small muted mt-12">Le portail individuel n’est pas activé pour le moment. Contactez l’établissement si vous souhaitez demander cet accès.</p>
+      ) : childAccess.status === 'non_cree' ? (
+        <div className="stack gap-8 mt-12">
+          <p className="small muted">Vous recevrez un identifiant propre à l’enfant et un mot de passe à lui remettre. Vous pourrez ensuite suspendre l’accès ou renouveler son mot de passe depuis cette fiche.</p>
+          <Button variant="primary" icon={KeyRound} loading={create.isPending}
+            disabled={busy || studentStatus !== 'actif'} onClick={() => { setError(''); create.mutate(); }}>
+            Accorder un accès individuel
+          </Button>
+          {studentStatus !== 'actif' && <p className="tiny muted">La fiche scolaire doit être active pour autoriser la connexion.</p>}
+        </div>
+      ) : childAccess.status === 'a_verifier' ? (
+        <p className="small muted mt-12">Le compte relié à cette fiche nécessite une vérification par le secrétariat.</p>
+      ) : (
+        <div className="stack gap-8 mt-12">
+          {childAccess.loginId && <div className="small"><strong>Identifiant de l’enfant :</strong> <code>{childAccess.loginId}</code></div>}
+          {childAccess.lastLoginAt && <p className="tiny muted">Dernière connexion : {relativeTime(childAccess.lastLoginAt)}</p>}
+          {childAccess.status === 'fiche_inactive' && <p className="small" style={{ color: 'var(--danger-700, #b42318)' }}>L’accès est bloqué tant que la fiche scolaire est suspendue ou inactive.</p>}
+          <div className="row gap-8 wrap">
+            <Button size="sm" variant="secondary" icon={KeyRound} loading={reset.isPending}
+              disabled={busy || !childAccess.loginId || studentStatus !== 'actif'} onClick={() => { setError(''); reset.mutate(); }}>
+              Renouveler le mot de passe
+            </Button>
+            {childAccess.enabled ? (
+              <Button size="sm" variant="soft-danger" icon={ShieldCheck} disabled={busy}
+                onClick={() => setConfirmSuspend(true)}>Suspendre l’accès</Button>
+            ) : childAccess.status === 'suspendu' && studentStatus === 'actif' ? (
+              <Button size="sm" variant="primary" icon={ShieldCheck} loading={toggle.isPending}
+                disabled={busy} onClick={() => { setError(''); toggle.mutate(true); }}>Rétablir l’accès</Button>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {error && <p role="alert" className="form-alert mt-12">{error}</p>}
+
+      {credentials && <div className="callout success stack gap-8 mt-16">
+        <div>
+          <strong>Identifiants prêts à transmettre</strong>
+          <p className="tiny">Conservez ces informations et remettez-les à l’enfant en privé. Le mot de passe ne sera plus affiché après fermeture de cette fiche.</p>
+        </div>
+        <div className="stack gap-6">
+          <label className="label">Identifiant de connexion</label>
+          <div className="row gap-8"><Input readOnly value={credentials.loginId} onFocus={(event) => event.currentTarget.select()} />
+            <IconButton icon={copied === 'loginId' ? Check : Copy} label="Copier l’identifiant" onClick={() => void copyCredential('loginId', credentials.loginId)} /></div>
+          <label className="label">Mot de passe provisoire</label>
+          <div className="row gap-8"><Input readOnly value={credentials.password} onFocus={(event) => event.currentTarget.select()} style={{ fontFamily: 'monospace' }} />
+            <IconButton icon={copied === 'password' ? Check : Copy} label="Copier le mot de passe" onClick={() => void copyCredential('password', credentials.password)} /></div>
+        </div>
+        <div className="row gap-8 wrap">
+          <Link to={credentials.loginUrl} className="btn btn-secondary btn-sm">Page de connexion</Link>
+          <Button size="sm" variant="ghost" onClick={() => setCredentials(null)}>Masquer les identifiants</Button>
+        </div>
+      </div>}
+    </Card>
+    <ConfirmDialog
+      open={confirmSuspend}
+      onClose={() => setConfirmSuspend(false)}
+      onConfirm={() => toggle.mutate(false)}
+      loading={toggle.isPending}
+      title="Suspendre l’accès de connexion ?"
+      description={`L’enfant ne pourra plus se connecter à son espace. Ses sessions en cours seront révoquées, sans supprimer sa fiche scolaire.`}
+      confirmLabel="Suspendre l’accès"
+    />
+  </>;
 }
 
 /** Lien de secours : les invitations automatiques partent à l'inscription. */

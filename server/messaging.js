@@ -87,15 +87,19 @@ export async function notifyThreadMessage({ thread, message, from, schoolId }) {
 
   const emailAllowed = channelEnabled('message', 'email', tenantId);
   if (from === 'studentDesk') {
-    const account = thread.student_id ? get(`SELECT u.id,u.name,u.email FROM student_accounts a
+    const account = thread.student_id ? get(`SELECT u.id,u.name,u.email,a.login_id FROM student_accounts a
       JOIN users u ON u.id=a.user_id AND u.role='student' AND u.status='actif'
+        AND u.tenant_id=a.school_id
       WHERE a.student_id=? AND a.school_id=?`, thread.student_id, tenantId) : null;
     const identity = account ? studentIdentity(db, account.id) : null;
     const student = identity?.id === thread.student_id ? account : null;
     if (student) {
       try { notify({ userId: student.id, tenantId, kind: 'message', title, body, link: '/espace-etudiant?section=messages' }); }
       catch { /* la messagerie reste disponible même si les notifications échouent */ }
-      if (emailAllowed) await emailTo({
+      // Un élève scolaire connecté par alias ne dispose pas forcément d'une
+      // boîte e-mail : sa notification reste dans son espace, sans tentative
+      // d'envoi vers l'adresse technique en .invalid.
+      if (emailAllowed && !account.login_id) await emailTo({
         to: student.email, name: student.name, title, body, kind: 'message',
         ctaPath: '/espace-etudiant?section=messages', ctaLabel: 'Lire la réponse',
         footnote: 'Vous recevez ce message dans le cadre de vos échanges avec votre établissement.',

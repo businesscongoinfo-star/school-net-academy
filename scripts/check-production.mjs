@@ -15,6 +15,8 @@
  * Usage : `node scripts/check-production.mjs`
  */
 import { spawn } from 'node:child_process';
+import http from 'node:http';
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -77,6 +79,21 @@ async function waitForHealth(timeoutMs = 30_000) {
   throw new Error('le serveur ne répond pas (/api/health)');
 }
 
+function rawGet(pathname, acceptEncoding = 'gzip') {
+  return new Promise((resolve, reject) => {
+    const request = http.get(`${BASE}${pathname}`, { headers: { 'Accept-Encoding': acceptEncoding } }, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => resolve({
+        status: response.statusCode,
+        headers: response.headers,
+        body: Buffer.concat(chunks),
+      }));
+    });
+    request.on('error', reject);
+  });
+}
+
 class Session {
   constructor() { this.cookie = ''; }
   async request(method, url, body) {
@@ -101,6 +118,20 @@ try {
   const publicHealth = await waitForHealth();
   if (publicHealth.ok && !('boot' in publicHealth) && !('snapshot' in publicHealth)) ok('Santé publique minimale');
   else ko('Santé publique minimale', 'diagnostics internes visibles');
+  try {
+    const compressed = await rawGet('/api/content');
+    const encoding = String(compressed.headers['content-encoding'] ?? '');
+    const vary = String(compressed.headers.vary ?? '');
+    const decoded = encoding === 'gzip' ? zlib.gunzipSync(compressed.body) : compressed.body;
+    if (compressed.status === 200 && encoding === 'gzip'
+      && /accept-encoding/i.test(vary) && decoded.length > compressed.body.length) {
+      ok('Réponses API textuelles compressées', `${compressed.body.length} o gzip sur ${decoded.length} o`);
+    } else {
+      ko('Réponses API textuelles compressées', `HTTP ${compressed.status} · ${encoding || 'sans compression'} · ${compressed.body.length} o`);
+    }
+  } catch (error) {
+    ko('Réponses API textuelles compressées', String(error?.message ?? error));
+  }
   const publicDiag = await new Session().get('/api/diagnostics');
   if (publicDiag.status === 401) ok('Diagnostics interdits sans session');
   else ko('Diagnostics interdits sans session', String(publicDiag.status));

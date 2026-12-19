@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { googleSignupCookie, clearGoogleSignupCookie, readGoogleSignup } from '../googleSignup.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { all, get, run, now, uid } from '../db.js';
+import { all, db, get, run, now, uid } from '../db.js';
 import {
   verifyPassword, hashPassword, createSession, destroySession, sessionCookie, clearCookie, requireAuth, parseCookies,
   createMfaTicket, readMfaTicket, revokeAllSessions, sessionEpochOf,
@@ -20,6 +20,8 @@ import {
 import { sendMail, resetEmail, passwordChangedEmail, renderEmail } from '../mailer.js';
 import { persistNow, pullLatest } from '../persist.js';
 import { staffModulesOf, staffPermissionsOf, staffRoleLabel } from '../roles.js';
+import { studentPortalEnabled } from '../flags.js';
+import { studentIdentity } from '../studentPortal.js';
 
 const router = Router();
 
@@ -29,6 +31,25 @@ const loginSchema = z.object({
 });
 
 const UNKNOWN_USER_HASH = hashPassword(crypto.randomBytes(32).toString('hex'));
+
+/** Les comptes d'élèves pilotés par leur parent utilisent un identifiant de
+ * fiche (pas l'adresse e-mail du parent) ; les autres profils gardent l'e-mail. */
+function userForLogin(identifier) {
+  const byEmail = get('SELECT * FROM users WHERE lower(email) = ?', identifier);
+  if (byEmail || !studentPortalEnabled()) return byEmail;
+  const accounts = get("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='student_accounts'");
+  if (!accounts) return null;
+  return get(`SELECT u.* FROM student_accounts a
+    JOIN users u ON u.id=a.user_id AND u.role='student' AND u.tenant_id=a.school_id
+    JOIN students s ON s.id=a.student_id AND s.school_id=a.school_id
+    WHERE lower(a.login_id)=? LIMIT 1`, identifier);
+}
+
+function isParentManagedStudent(userId) {
+  const table = get("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='student_accounts'");
+  return Boolean(table && get('SELECT 1 AS present FROM student_accounts WHERE user_id=? AND login_id IS NOT NULL', userId));
+}
+
 // Les compteurs suivent la base et son verrou de publication inter-instances.
 // Les adresses ne sont pas conservées en clair dans cette table.
 function limitKey(kind, value) {
@@ -84,7 +105,7 @@ router.post('/login', asyncHandler(async (req, res) => {
     throw new HttpError(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
   }
 
-  let user = get('SELECT * FROM users WHERE lower(email) = ?', key);
+  let user = userForLogin(key);
   // Compte créé sur une autre instance serverless (inscription ou création par
   // la plateforme) : on recharge l'instantané distant et on réessaie, plutôt que
   // d'afficher « identifiants incorrects » à un compte qui existe. Le
@@ -92,7 +113,7 @@ router.post('/login', asyncHandler(async (req, res) => {
   // renvoyait « compte inconnu » pendant vingt secondes.
   if (!user) {
     const pull = await pullLatest({ force: true }).catch(() => null);
-    if (pull?.reloaded) user = get('SELECT * FROM users WHERE lower(email) = ?', key);
+    if (pull?.reloaded) user = userForLogin(key);
   }
   // Même réponse pour une adresse inconnue ou un mot de passe erroné : ne pas
   // permettre l'énumération des comptes. Toujours effectuer un calcul scrypt.
@@ -105,6 +126,11 @@ router.post('/login', asyncHandler(async (req, res) => {
   if (String(user.status ?? 'actif') !== 'actif') {
     recordLogin(user, req, 'echec', 'compte suspendu');
     throw new HttpError(403, "Votre accès a été suspendu par la direction de l'établissement. Contactez-la pour le réactiver.", { code: 'COMPTE_SUSPENDU' });
+  }
+  if (user.role === 'student' && isParentManagedStudent(user.id)
+      && (!studentPortalEnabled() || !studentIdentity(db, user.id))) {
+    recordLogin(user, req, 'echec', 'fiche scolaire ou lien inactif');
+    throw new HttpError(403, 'La fiche scolaire ou l’accès individuel est suspendu. Contactez votre parent ou votre établissement.');
   }
   clearAttempts(limit);
 
@@ -124,7 +150,9 @@ router.post('/login', asyncHandler(async (req, res) => {
   run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
   // Miroir Supabase Auth (asynchrone) : garantit qu'un e-mail de réinitialisation
   // pourra être envoyé à ce compte, même s'il a été créé avant l'intégration.
-  if (supabaseAuthEnabled) {
+  // Les identifiants enfants sont des alias internes sans boîte e-mail réelle :
+  // ne jamais tenter de les créer dans Supabase Auth ou de leur envoyer un mail.
+  if (supabaseAuthEnabled && !isParentManagedStudent(user.id)) {
     syncAuthUser({ email: user.email, password, name: user.name }).catch(() => {});
     logEvent('login', { email: user.email, platform: process.env.VERCEL ? 'vercel' : 'node' });
   }

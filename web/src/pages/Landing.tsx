@@ -20,15 +20,11 @@ import { StaticText } from '../components/static-text';
 
 
 const NAV = [
-  { label: 'Accueil', href: '#accueil' },
-  { label: 'Écoles & universités', href: '/ecoles' },
-  { label: 'Fonctionnalités', href: '#fonctionnalites' },
-  { label: 'Modules', href: '#modules' },
-  { label: 'Paiements', href: '#paiements' },
-  { label: 'Cartes & SMS', href: '#nouveautes' },
-  { label: 'Tarifs', href: '#tarifs' },
-  { label: 'Partenaires', href: '#partenaires' },
-  { label: 'Contact', href: '#contact' },
+  { label: 'Écoles & universités', href: '/ecoles', translationIndex: 1 },
+  { label: 'Fonctionnalités', href: '#fonctionnalites', translationIndex: 2 },
+  { label: 'Modules', href: '#modules', translationIndex: 3 },
+  { label: 'Tarifs', href: '#tarifs', translationIndex: 6 },
+  { label: 'Contact', href: '#contact', translationIndex: 8 },
 ];
 
 type VideoCopy = {
@@ -214,11 +210,11 @@ export function Landing() {
         <Link to="/" className="row gap-10">
           <Logo />
         </Link>
-        <nav className="lp-links" lang={language} dir={direction}>
-          {NAV.map((item, index) => (
+        <nav className="lp-links" lang={language} dir={direction} aria-label={t('Navigation principale')}>
+          {NAV.map((item) => (
             item.href.startsWith('/')
-              ? <Link key={item.label} to={item.href}>{translation?.nav[index] ?? item.label}</Link>
-              : <a key={item.label} href={item.href}>{translation?.nav[index] ?? item.label}</a>
+              ? <Link key={item.label} to={item.href}>{translation?.nav[item.translationIndex] ?? item.label}</Link>
+              : <a key={item.label} href={item.href}>{translation?.nav[item.translationIndex] ?? item.label}</a>
           ))}
         </nav>
         <LanguageSelector className="lp-language" />
@@ -232,10 +228,10 @@ export function Landing() {
           aria-expanded={menuOpen} aria-controls="lp-mobile-menu" onClick={() => setMenuOpen(!menuOpen)}>
           {menuOpen ? <X size={22} /> : <Menu size={22} />}
         </button>
-        {menuOpen && <nav id="lp-mobile-menu" className="lp-mobile-menu" lang={language} dir={direction} aria-label={t("Navigation mobile")} onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
-          {NAV.map((item, index) => item.href.startsWith('/')
-            ? <Link key={item.label} to={item.href} onClick={() => setMenuOpen(false)}>{translation?.nav[index] ?? item.label}</Link>
-            : <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)}>{translation?.nav[index] ?? item.label}</a>)}
+          {menuOpen && <nav id="lp-mobile-menu" className="lp-mobile-menu" lang={language} dir={direction} aria-label={t("Navigation mobile")} onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
+          {NAV.map((item) => item.href.startsWith('/')
+            ? <Link key={item.label} to={item.href} onClick={() => setMenuOpen(false)}>{translation?.nav[item.translationIndex] ?? item.label}</Link>
+            : <a key={item.label} href={item.href} onClick={() => setMenuOpen(false)}>{translation?.nav[item.translationIndex] ?? item.label}</a>)}
           <Link to="/connexion" onClick={() => setMenuOpen(false)}>{translation?.signin ?? 'Se connecter'}</Link>
           <Link to="/inscription" className="lp-mobile-cta" onClick={() => setMenuOpen(false)}>{translation?.primary ?? 'Créer mon compte'} <ArrowRight size={16} /></Link>
         </nav>}
@@ -327,7 +323,7 @@ export function Landing() {
                 className="lp-video-player"
                 controls
                 playsInline
-                preload="metadata"
+                preload="none"
                 poster={content.video.posterUrl || undefined}
                 aria-label={`${videoCopy.title} — ${videoCopy.audio}`}
                 aria-describedby="lp-video-note"

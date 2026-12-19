@@ -17,6 +17,16 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    modulePreload: {
+      // L'entrée HTML partagée ne doit pas télécharger d'avance les graphiques
+      // du tableau de bord ni les bibliothèques PDF des rapports. Ces blocs
+      // restent chargés par leur import de route, quand l'utilisateur en a besoin.
+      resolveDependencies: (_filename, dependencies, { hostType }) => (
+        hostType === 'html'
+          ? dependencies.filter((dependency) => !/(?:^|\/)(?:charts|report-pdf)-[^/]+\.js$/.test(dependency))
+          : dependencies
+      ),
+    },
     rollupOptions: {
       output: {
         /**

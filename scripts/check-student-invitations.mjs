@@ -7,11 +7,14 @@ db.exec(`PRAGMA foreign_keys=ON;
  CREATE TABLE tenants(id TEXT PRIMARY KEY,kind TEXT NOT NULL,institution_type TEXT);
  CREATE TABLE students(id TEXT PRIMARY KEY,school_id TEXT REFERENCES tenants(id),first_name TEXT,last_name TEXT,student_type TEXT,status TEXT,student_email TEXT);
  CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password_hash TEXT,name TEXT,role TEXT,tenant_id TEXT,home_tenant_id TEXT,status TEXT,created_at TEXT,updated_at TEXT);
+ CREATE TABLE student_accounts(student_id TEXT PRIMARY KEY REFERENCES students(id),user_id TEXT NOT NULL UNIQUE REFERENCES users(id),school_id TEXT NOT NULL REFERENCES tenants(id),created_at TEXT NOT NULL);
  INSERT INTO tenants VALUES ('u1','universite',NULL),('u2','universite',NULL),('s1','ecole','ecole'),('i1','ecole','institut'),('t1','ecole','centre_formation');
  INSERT INTO students VALUES ('a','u1','Aline','A','etudiant','actif','a@example.test'),('b','u1','Bruno','B','etudiant','actif','race@example.test'),('c','u2','Chantal','C','etudiant','actif','c@example.test'),('d','s1','Denis','D','eleve','actif','d@example.test'),('e','u1','Eva','E','etudiant','suspendu','e@example.test'),('f','u1','Fanta','F','etudiant','actif','expired@example.test'),('g','u2','Gabin','G','etudiant','actif','expired@example.test'),('h','i1','Hawa','Institut','etudiant','actif','h@example.test'),('i','t1','Idriss','Formation','etudiant','actif','i@example.test');
  INSERT INTO users VALUES ('parent','parent@example.test','unchanged','Parent','parent','u1','u1','actif','x','x');`);
 createStudentInvitationTables(db);
 createStudentInvitationTables(db);
+assert.ok(db.prepare('PRAGMA table_info(student_accounts)').all().some((column) => column.name === 'login_id'),
+  'la migration ajoute en douceur l’identifiant parent-enfant aux tables étudiantes existantes');
 const issue = (studentId, schoolId, email, time = 1000) => issueStudentInvitation(db, { studentId, schoolId, email, time });
 const accept = (token, userId, time = 2000) => acceptStudentInvitation(db, { token, userId, passwordHash: 'scrypt-placeholder', time });
 assert.throws(() => issue('a', 'u2', 'a@example.test'), /introuvable/);

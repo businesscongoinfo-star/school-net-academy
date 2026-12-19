@@ -11,7 +11,10 @@ import type { StudentHistoryResponse } from '../lib/types';
 
 
 type Snapshot = {
-  student: { firstName: string; lastName: string; matricule: string; level: string | null };
+  student: {
+    id: string; firstName: string; lastName: string; matricule: string; level: string | null;
+    studentType: 'eleve' | 'etudiant'; className: string | null; schoolName: string | null;
+  };
   today: string;
   todaySchedule: { id: string; title: string; day: string; startTime: string; endTime: string; kind: string; room: string | null; className: string | null; programName: string | null }[];
   courses: { id: string; title: string; subject: string; description: string | null }[];
@@ -85,6 +88,14 @@ export function StudentPortal() {
   }, [params, section]);
 
   useEffect(() => {
+    if (data?.student.studentType !== 'eleve' || section !== 'boutique') return;
+    setSection('accueil');
+    const updated = new URLSearchParams(params);
+    updated.delete('section');
+    setParams(updated, { replace: true });
+  }, [data?.student.studentType, params, section, setParams]);
+
+  useEffect(() => {
     if (user?.role !== 'student' || section !== 'messages') return;
     let live = true;
     get<{ items: StudentThread[] }>('/messages').then((result) => {
@@ -133,10 +144,14 @@ export function StudentPortal() {
   if (loading) return <main style={shell}>{t('Chargement de votre espace…')}</main>;
   if (!user) return <Navigate to="/connexion" replace />;
   if (user.role !== 'student') return <Navigate to="/app" replace />;
-  const tabs = [['accueil', 'Accueil'], ['cours', 'Mes cours'], ['dossier', 'Mon dossier'], ['documents', 'Documents'], ['boutique', 'Boutique'], ['messages', 'Messages'], ['annonces', 'Annonces']];
+  const isSchoolChild = data?.student.studentType === 'eleve';
+  const tabs = [
+    ['accueil', 'Accueil'], ['cours', 'Mes cours'], ['dossier', 'Mon dossier'], ['documents', 'Documents'],
+    ...(!isSchoolChild ? [['boutique', 'Boutique']] : []), ['messages', 'Messages'], ['annonces', 'Annonces'],
+  ];
   return <main style={shell} dir={language === 'ar' ? 'rtl' : 'ltr'}>
     <header style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
-      <div><strong>{<StaticText source={"School Net Academy"} />}</strong><p className="muted">{t('Espace étudiant universitaire')}</p></div>
+      <div><strong>{<StaticText source={"School Net Academy"} />}</strong><p className="muted">{isSchoolChild ? t('Espace individuel de l’élève') : t('Espace étudiant universitaire')}{data?.student.schoolName ? ` · ${data.student.schoolName}` : ''}</p></div>
       <button className="btn btn-secondary" onClick={() => void logout()}>{t('Se déconnecter')}</button>
     </header>
     <nav aria-label={t('Navigation de l’espace étudiant')} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 18 }}>
@@ -148,8 +163,12 @@ export function StudentPortal() {
       {section === 'accueil' && <>
         <section style={{ ...panel, background: 'linear-gradient(120deg,#eaf6f1,#f7fbf9)' }}>
           <p className="muted">{t('Votre tableau de bord quotidien')}</p><h1>{t('Bonjour {name}', { name: data.student.firstName })}</h1>
-          <p>{t('Vos cours, documents, échanges et annonces universitaires sont réunis ici.')}</p>
-          <p><strong>{data.student.matricule}</strong> · {data.student.level ? t(data.student.level) : t('Niveau non renseigné')}</p>
+          <p>{isSchoolChild
+            ? t('Consultez vos cours, vos informations scolaires, vos documents et les annonces de votre établissement.')
+            : t('Vos cours, documents, échanges et annonces universitaires sont réunis ici.')}</p>
+          <p><strong>{t('Matricule')} : {data.student.matricule}</strong> · {isSchoolChild
+            ? (data.student.className ? t(data.student.className) : t('Classe non renseignée'))
+            : (data.student.level ? t(data.student.level) : t('Niveau non renseigné'))}</p>
         </section>
         <div className="grid grid-3" style={{ marginTop: 16 }}>
           <button type="button" onClick={() => setPage('cours')} style={panel}><strong>{data.courses.length}</strong><div>{t('Cours publiés pour votre niveau')}</div></button>
@@ -187,7 +206,9 @@ export function StudentPortal() {
       </section>}
       {section === 'dossier' && <section style={{ marginTop: 16 }}>
         <h1>{t('Mon dossier scolaire')}</h1>
-        <p className="muted">{t('Consultez et imprimez vos informations universitaires, résultats, présences, paiements et pièces associées.')}</p>
+        <p className="muted">{isSchoolChild
+          ? t('Consultez et imprimez vos informations scolaires, résultats, présences, paiements et pièces associées.')
+          : t('Consultez et imprimez vos informations universitaires, résultats, présences, paiements et pièces associées.')}</p>
         <StudentHistoryReport
           data={history ?? undefined}
           isLoading={!history && !historyError}
@@ -202,12 +223,12 @@ export function StudentPortal() {
       {section === 'documents' && <section style={panel}><h1>{t('Mes documents')}</h1>
         {!data.documents.length && <p>{t('Aucun document personnel ajouté par votre établissement.')}</p>}
         <div className="stack gap-10">{data.documents.map((document) => <article key={document.id} className="row gap-10" style={{ justifyContent: 'space-between', borderTop: '1px solid #e4eae8', paddingTop: 12 }}>
-          <div><strong>{document.title}</strong><p className="tiny muted">{document.fileName} · {Math.ceil(document.size / 1024)} {t('Ko')} · {t(document.source === 'admission' ? 'Dossier d’admission' : 'Document étudiant')}</p></div>
+          <div><strong>{document.title}</strong><p className="tiny muted">{document.fileName} · {Math.ceil(document.size / 1024)} {t('Ko')} · {t(document.source === 'admission' ? 'Dossier d’admission' : 'Document personnel')}</p></div>
           <a className="btn btn-secondary" href={document.url ?? `/api/student-portal/documents/${encodeURIComponent(document.id)}`} target="_blank" rel="noreferrer">{t('Consulter / imprimer séparément')}</a>
         </article>)}</div>
       </section>}
       {section === 'boutique' && <section style={panel}><ResourceShop embedded /></section>}
-      {section === 'messages' && <section style={panel}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}><h1>{t('Messages de mon université')}</h1><button className="btn btn-primary" onClick={() => setCompose(true)}>{t('Nouveau message')}</button></div>
+      {section === 'messages' && <section style={panel}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}><h1>{t('Messages de mon établissement')}</h1><button className="btn btn-primary" onClick={() => setCompose(true)}>{t('Nouveau message')}</button></div>
         {messageError && <p role="alert">{t(messageError)}</p>}
         <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: 'minmax(220px, 300px) 1fr', gap: 16, marginTop: 16 }}>
           <div className="stack gap-8">{threads.map((item) => <button key={item.id} type="button" onClick={() => setSelected(item.id)} style={{ ...navButton, textAlign: 'left', background: selected === item.id ? '#eaf6f1' : 'white' }}>

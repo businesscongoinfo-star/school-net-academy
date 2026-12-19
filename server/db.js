@@ -1206,6 +1206,10 @@ export function migrate() {
   // Comptes du personnel : rôle `staff` + fiche de poste, état et auteur.
   // Les index sur `users` sont créés plus bas, une fois `tenant_id` ajouté.
   ensureStaffRoleSupport();
+  // Les parcours d’authentification normalisent l’adresse avec lower(email).
+  // L’index simple UNIQUE(email) ne sert pas à ces recherches et devient un
+  // scan complet dès que le nombre de comptes augmente.
+  db.exec('CREATE INDEX IF NOT EXISTS idx_users_email_lower ON users(lower(email));');
   ensureColumn('users', 'profile_photo', 'TEXT');
   ensureColumn('users', 'staff_role', 'TEXT');
   ensureColumn('users', 'status', "TEXT NOT NULL DEFAULT 'actif'");

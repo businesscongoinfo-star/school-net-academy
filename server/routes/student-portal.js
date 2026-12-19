@@ -9,7 +9,7 @@ import { issueStudentInvitation, inspectStudentInvitation, acceptStudentInvitati
 import { studentIdentity, studentPortalDocuments, studentPortalSnapshot } from '../studentPortal.js';
 import { asyncHandler, parseBody, forbidden, badRequest, notFound, conflict } from '../helpers.js';
 import { accessState, tenantOf } from '../platform.js';
-import { STUDENT_PROFILE_TENANT_SQL, supportsStudentProfiles } from '../institution-types.js';
+import { STUDENT_PROFILE_TENANT_SQL } from '../institution-types.js';
 
 const router = Router();
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
@@ -24,7 +24,9 @@ router.use((req, res, next) => {
 router.get('/status', requireAuth, (req, res) => {
   if (req.user.role !== 'admin') return res.status(403).json({ error: 'Accès interdit.' });
   const tenant = tenantOf(req.user);
-  res.json({ enabled: Boolean(tenant && supportsStudentProfiles(tenant) && !accessState(tenant).blocked) });
+  // Le portail ne se limite plus aux profils universitaires : un parent peut
+  // ouvrir et suspendre l'accès individuel d'un élève scolaire de sa famille.
+  res.json({ enabled: Boolean(tenant && !accessState(tenant).blocked) });
 });
 
 // La direction transmet le lien en privé. Aucun mot de passe n'est visible ici.
@@ -84,7 +86,7 @@ router.get('/history', requireAuth, asyncHandler(async (req, res) => {
     LEFT JOIN programs p ON p.id=s.program_id AND p.school_id=s.school_id
     LEFT JOIN faculties f ON f.id=p.faculty_id AND f.school_id=p.school_id
     JOIN tenants t ON t.id=s.school_id
-    WHERE s.id=? AND s.school_id=? AND s.student_type='etudiant' AND s.status='actif'`)
+    WHERE s.id=? AND s.school_id=? AND s.student_type IN ('eleve','etudiant') AND s.status='actif'`)
     .get(identity.id, identity.school_id);
   if (!student) throw forbidden();
   const grades = db.prepare(`SELECT g.id,g.subject,g.term,g.score,g.max_score AS maxScore,

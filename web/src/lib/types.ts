@@ -463,6 +463,16 @@ export interface StudentDetail {
     mainTeacher?: string | null; facultyName?: string | null; degree?: string | null;
     programFee?: number | null;
   };
+  /** Résumé limité au parent rattaché : aucun mot de passe n'est renvoyé ici. */
+  childAccess?: {
+    available: boolean;
+    status: 'indisponible' | 'non_cree' | 'a_verifier' | 'actif' | 'suspendu' | 'fiche_inactive' | string;
+    enabled: boolean;
+    loginId: string | null;
+    lastLoginAt: string | null;
+    studentStatus: string;
+    schoolName: string | null;
+  };
   payments: Payment[];
   grades: Grade[];
   averages: { term: string; average: number | null; subjects: { subject: string; average: number; count: number; coefficient: number }[] }[];

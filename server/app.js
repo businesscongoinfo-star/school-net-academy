@@ -4,6 +4,7 @@
  */
 import './env.js';
 import express from 'express';
+import compression from 'compression';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -288,6 +289,10 @@ function tenantGate(req, res, next) {
 
 const app = express();
 app.disable('x-powered-by');
+// Compresse les réponses textuelles (JSON, HTML, CSS et JS) pour réduire le
+// temps de transfert sur mobile et les coûts de bande passante. Le CDN peut
+// toujours servir ses copies mises en cache; `compression` ajoute Vary correctement.
+app.use(compression({ threshold: 1024, level: 5 }));
 
 /**
  * Routage Vercel : la fonction serverless vit sur `/api` (un seul segment).

@@ -54,6 +54,12 @@ function requireAdmin(req) {
 
 function requireBuyer(req) {
   if (!['parent', 'student'].includes(req.user.role)) throw forbidden('La boutique est réservée aux comptes parents et élèves/étudiants.');
+  if (req.user.role === 'student') {
+    const identity = studentIdentity(db, req.user.id);
+    if (!identity || identity.student_type !== 'etudiant') {
+      throw forbidden('Les achats de ressources des élèves restent gérés depuis le compte parent.');
+    }
+  }
 }
 
 function schoolTenant(schoolId) {
@@ -339,6 +345,7 @@ router.get('/context', asyncHandler(async (req, res) => {
       programName: student.program_name, level: student.level ?? student.academic_level ?? null,
     }));
   } else if (req.user.role === 'student') {
+    requireBuyer(req);
     const identity = studentIdentity(db, req.user.id);
     if (!identity || identity.school_id !== schoolId) throw forbidden('Profil étudiant introuvable ou inactif.');
     const student = studentProfile(identity.id, schoolId);

@@ -203,5 +203,5 @@ function formatShort(value: string) {
 }
 
 function shortHost(origin: string) {
-  try { return new URL(origin).host; } catch { return 'school-net-academy.vercel.app'; }
+  try { return new URL(origin).host; } catch { return 'schoolnetacademy.com'; }
 }

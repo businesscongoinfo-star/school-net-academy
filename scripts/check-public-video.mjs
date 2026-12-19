@@ -33,5 +33,8 @@ for (const expected of [
 if (!cms.includes("id: 'video'") || !cms.includes('draft.video.url')) {
   throw new Error('Vidéo publique : la section vidéo du CMS ne permet pas de modifier le média.');
 }
+if (!/preload=["']none["']/.test(landing)) {
+  throw new Error('Vidéo publique : le MP4 doit rester hors du chargement initial de la page.');
+}
 
-console.log(`✓ Vidéo publique — MP4 par défaut, affiche, lecteur accessible, sous-titres et réglages CMS contrôlés (${(statSync(assets[0][1]).size / 1024 / 1024).toFixed(1)} Mo).`);
+console.log(`✓ Vidéo publique — MP4 différé, affiche, lecteur accessible, sous-titres et réglages CMS contrôlés (${(statSync(assets[0][1]).size / 1024 / 1024).toFixed(1)} Mo).`);
