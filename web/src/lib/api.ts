@@ -74,7 +74,7 @@ export function setUnauthorizedConfirmer(fn: Confirmer | null) {
  * `/auth/me`, qui sert justement à confirmer la session : le confirmer
  * lui-même boucherait sur lui-même.
  */
-const AUTH_ENDPOINTS = ['/auth/login', '/auth/mfa', '/auth/forgot', '/auth/reset', '/auth/me'];
+const AUTH_ENDPOINTS = ['/auth/login', '/auth/mfa', '/auth/email-code', '/auth/forgot', '/auth/reset', '/auth/me'];
 
 async function sessionAlive(path: string): Promise<boolean> {
   if (AUTH_ENDPOINTS.some((prefix) => path.startsWith(prefix))) return false;
@@ -187,7 +187,7 @@ export const get = <T>(path: string) => api<T>(path);
 export const post = <T>(path: string, body?: unknown) => api<T>(path, { method: 'POST', body });
 export const patch = <T>(path: string, body?: unknown) => api<T>(path, { method: 'PATCH', body });
 export const put = <T>(path: string, body?: unknown) => api<T>(path, { method: 'PUT', body });
-export const del = <T>(path: string) => api<T>(path, { method: 'DELETE' });
+export const del = <T>(path: string, body?: unknown) => api<T>(path, { method: 'DELETE', body });
 
 export function qs(params: Record<string, string | number | null | undefined>) {
   const search = new URLSearchParams();

@@ -86,7 +86,7 @@ const dir = await mkdtemp(join(tmpdir(), 'sna-resource-shop-'));
 const child = spawn(process.execPath, ['server/index.js'], {
   env: {
     ...process.env,
-    PORT: String(port), DB_FILE: join(dir, 'test.db'), SEED_DEMO: '1', NODE_ENV: 'development',
+    PORT: String(port), DB_FILE: join(dir, 'test.db'), SEED_DEMO: '1', NODE_ENV: 'development', EMAIL_CODE_TEST_BYPASS: '1',
     STUDENT_PORTAL_ENABLED: '1',
     MONERAILS_API_KEY: 'mr_test_resource_shop', MONERAILS_WEBHOOK_SECRET: webhookSecret,
     MONERAILS_BASE_URL: `http://127.0.0.1:${mock.address().port}`,

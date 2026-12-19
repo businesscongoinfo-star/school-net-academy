@@ -16,7 +16,7 @@ const dir = await mkdtemp(join(tmpdir(), 'sna-platform-content-'));
 const databaseFile = join(dir, 'test.db');
 const child = spawn(process.execPath, ['server/index.js'], {
   env: {
-    ...process.env, PORT: String(port), DB_FILE: databaseFile, SEED_DEMO: '1', NODE_ENV: 'development', MODULES_ENFORCE: '0',
+    ...process.env, PORT: String(port), DB_FILE: databaseFile, SEED_DEMO: '1', NODE_ENV: 'development', EMAIL_CODE_TEST_BYPASS: '1', MODULES_ENFORCE: '0',
     SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', OPENAI_API_KEY: '',
   },
   stdio: ['ignore', 'pipe', 'pipe'],

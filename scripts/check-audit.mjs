@@ -37,6 +37,9 @@ const isolatedEnv = {
   SESSION_SECRET: 'isolated-audit-session-secret',
   SUPERADMIN_EMAIL: 'superadmin@schoolnet.academy',
   SUPERADMIN_PASSWORD: 'demo1234',
+  // L'audit historique vérifie les routes métier, pas la nouvelle livraison OTP.
+  // Le parcours e-mail réel a son script dédié, sans activer ce contournement.
+  EMAIL_CODE_TEST_BYPASS: '1',
   SUPABASE_URL: '',
   SUPABASE_SERVICE_ROLE_KEY: '',
   SUPABASE_SECRET_KEY: '',

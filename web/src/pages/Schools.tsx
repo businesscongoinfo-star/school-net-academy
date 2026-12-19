@@ -2,7 +2,7 @@ import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI }
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Building2, Plus, CheckCircle2, ArrowRightLeft, Trash2, GraduationCap, Users, Wallet, Info, ExternalLink,
+  Building2, Plus, CheckCircle2, ArrowRightLeft, Trash2, GraduationCap, Users, Wallet, Info, ExternalLink, Mail, ShieldCheck,
 } from 'lucide-react';
 import { del, get, post, ApiError } from '../lib/api';
 import {
@@ -69,6 +69,12 @@ export function Schools() {
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [closureTarget, setClosureTarget] = useState<School | null>(null);
+  const [closureAction, setClosureAction] = useState<'request' | 'remove-empty'>('request');
+  const [closureReason, setClosureReason] = useState('');
+  const [closureChallenge, setClosureChallenge] = useState<{ ticket: string; emailHint: string } | null>(null);
+  const [closureCode, setClosureCode] = useState('');
+  const [closurePending, setClosurePending] = useState<'send' | 'confirm' | null>(null);
 
   const schools = useQuery({
     queryKey: ['schools', 'mine'],
@@ -105,14 +111,64 @@ export function Schools() {
     onError: (error) => toast.error(error instanceof ApiError ? error.message : "La création de l'établissement a échoué."),
   });
 
-  const remove = useMutation({
-    mutationFn: (id: string) => del<{ ok: boolean }>(`/schools/${id}`),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['schools', 'mine'] });
-      toast.success('Établissement vide retiré.');
-    },
-    onError: (error) => toast.error(error instanceof ApiError ? error.message : 'Le retrait a échoué.'),
-  });
+  function beginClosure(action: 'request' | 'remove-empty', school: School) {
+    setClosureTarget(school);
+    setClosureAction(action);
+    setClosureReason('');
+    setClosureChallenge(null);
+    setClosureCode('');
+  }
+
+  function closeClosureDialog(force = false) {
+    if (closurePending && !force) return;
+    setClosureTarget(null);
+    setClosureChallenge(null);
+    setClosureReason('');
+    setClosureCode('');
+  }
+
+  async function sendClosureCode() {
+    if (!closureTarget) return;
+    setClosurePending('send');
+    try {
+      const result = await post<{ ticket: string; emailHint: string }>(
+        `/schools/${encodeURIComponent(closureTarget.id)}/closure-code`,
+        { action: closureAction, reason: closureAction === 'request' ? closureReason.trim() : undefined },
+      );
+      setClosureChallenge({ ticket: result.ticket, emailHint: result.emailHint });
+      setClosureCode('');
+      toast.success('Code de confirmation envoyé', `Vérifiez ${result.emailHint}.`);
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : 'Impossible d’envoyer le code de confirmation.');
+    } finally {
+      setClosurePending(null);
+    }
+  }
+
+  async function confirmClosure() {
+    if (!closureTarget || !closureChallenge) return;
+    setClosurePending('confirm');
+    try {
+      if (closureAction === 'remove-empty') {
+        await del<{ ok: boolean }>(`/schools/${encodeURIComponent(closureTarget.id)}`, {
+          ticket: closureChallenge.ticket, code: closureCode.trim(),
+        });
+        await queryClient.invalidateQueries({ queryKey: ['schools', 'mine'] });
+        toast.success('Établissement vide retiré après vérification e-mail.');
+      } else {
+        const result = await post<{ request: { reference: string } }>(
+          `/schools/${encodeURIComponent(closureTarget.id)}/closure-request`,
+          { ticket: closureChallenge.ticket, code: closureCode.trim(), reason: closureReason.trim() },
+        );
+        toast.success('Demande de résiliation transmise', `Référence ${result.request.reference}. L’établissement reste accessible pendant son traitement.`);
+      }
+      closeClosureDialog(true);
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : 'La confirmation a échoué. Vérifiez le code et réessayez.');
+    } finally {
+      setClosurePending(null);
+    }
+  }
 
   const items = schools.data?.items ?? [];
   const totals = items.reduce(
@@ -197,18 +253,16 @@ export function Schools() {
                     >{<StaticText source={"Ouvrir"} />}</Button>
                   )}
                   {school.active && <Button variant="ghost" icon={CheckCircle2} disabled>Vous y travaillez</Button>}
+                  {isAdmin && school.owned && (
+                    <Button variant="secondary" icon={Mail} onClick={() => beginClosure('request', school)}>
+                      Demander la résiliation
+                    </Button>
+                  )}
                   {isAdmin && !school.active && school.owned
                     && school.counts.students + school.counts.classes + school.counts.teachers + school.counts.payments === 0 && (
-                    <Button
-                      variant="ghost"
-                      icon={Trash2}
-                      loading={remove.isPending}
-                      onClick={() => {
-                        if (window.confirm(`Retirer l'établissement vide « ${school.name} » ? Cette action est définitive.`)) {
-                          remove.mutate(school.id);
-                        }
-                      }}
-                    >{<StaticText source={"Retirer"} />}</Button>
+                    <Button variant="ghost" icon={Trash2} onClick={() => beginClosure('remove-empty', school)}>
+                      Retirer l’espace vide
+                    </Button>
                   )}
                 </div>
               </div>
@@ -304,6 +358,60 @@ export function Schools() {
         <Field label="E-mail de l'établissement" hint="Vide = votre adresse de compte.">
           <Input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} />
         </Field>
+      </Modal>
+
+      <Modal
+        open={Boolean(closureTarget)}
+        onClose={closeClosureDialog}
+        title={closureAction === 'request' ? 'Demander la résiliation' : 'Retirer un établissement vide'}
+        description={closureAction === 'request'
+          ? 'Un code envoyé par e-mail est obligatoire. La demande sera transmise au support ; l’accès et les données restent en place jusqu’à son traitement.'
+          : 'Un code envoyé par e-mail est obligatoire. La suppression ne concerne que cet espace vide et sera définitive.'}
+        footer={(
+          <>
+            <Button variant="ghost" disabled={Boolean(closurePending)} onClick={() => closeClosureDialog()}>{__snaT("Annuler")}</Button>
+            {!closureChallenge ? (
+              <Button variant="primary" icon={Mail} loading={closurePending === 'send'} disabled={Boolean(closurePending)} onClick={sendClosureCode}>
+                Envoyer le code
+              </Button>
+            ) : (
+              <Button variant={closureAction === 'remove-empty' ? 'danger' : 'primary'} icon={ShieldCheck}
+                loading={closurePending === 'confirm'} disabled={closureCode.trim().length !== 6 || Boolean(closurePending)}
+                onClick={confirmClosure}>
+                {closureAction === 'request' ? 'Confirmer la demande' : 'Confirmer le retrait'}
+              </Button>
+            )}
+          </>
+        )}
+      >
+        {closureTarget && (
+          <div className="stack gap-14">
+            <div className="callout info">
+              <Mail size={16} />
+              <div className="grow">
+                <strong>{closureTarget.name}</strong>
+                <p className="small">{closureChallenge
+                  ? <>Un code à usage unique a été envoyé à <strong>{closureChallenge.emailHint}</strong>.</>
+                  : 'Le code sera envoyé à l’adresse e-mail de votre compte direction.'}</p>
+              </div>
+            </div>
+            {closureAction === 'request' && !closureChallenge && (
+              <Field label="Motif (facultatif)">
+                <Input value={closureReason} maxLength={1000} onChange={(event) => setClosureReason(event.target.value)} placeholder="Expliquez brièvement votre demande" />
+              </Field>
+            )}
+            {closureChallenge && (
+              <Field label="Code reçu par e-mail" htmlFor="school-closure-code">
+                <div className="input-with-icon">
+                  <ShieldCheck size={15} />
+                  <Input id="school-closure-code" inputMode="numeric" autoComplete="one-time-code" autoFocus
+                    value={closureCode} onChange={(event) => setClosureCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="123456" maxLength={6} />
+                </div>
+              </Field>
+            )}
+          </div>
+        )}
       </Modal>
     </>
   );

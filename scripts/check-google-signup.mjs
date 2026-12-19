@@ -12,6 +12,9 @@ process.env.SESSION_SECRET = 'test-google-signup-secret-only-local';
 process.env.GOOGLE_CLIENT_ID = 'local-test-client';
 process.env.GOOGLE_CLIENT_SECRET = 'local-test-secret';
 process.env.NODE_ENV = 'test';
+// Ce script conserve les assertions de création Google historiques; le flux OTP
+// et l'ouverture de session après code sont exercés par check-email-verification.
+process.env.EMAIL_CODE_TEST_BYPASS = '1';
 process.env.SUPABASE_URL = '';
 process.env.SUPABASE_SERVICE_ROLE_KEY = '';
 process.env.APP_URL = 'http://127.0.0.1:3318';

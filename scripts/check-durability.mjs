@@ -14,6 +14,7 @@
  * Usage : node scripts/check-durability.mjs
  */
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,6 +29,46 @@ const SESSION_SECRET = 'durability-secret-0123456789abcdef';
 
 const children = [];
 let failures = 0;
+const emailDeliveries = [];
+const mailRelay = createServer(async (request, response) => {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  let message = {};
+  try { message = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* réponse locale */ }
+  emailDeliveries.push(message);
+  response.writeHead(200, { 'Content-Type': 'application/json' });
+  response.end(JSON.stringify({ ok: true, id: `durability-check-${emailDeliveries.length}` }));
+});
+await new Promise((resolve, reject) => {
+  mailRelay.once('error', reject);
+  mailRelay.listen(0, '127.0.0.1', resolve);
+});
+const mailRelayPort = mailRelay.address().port;
+
+function verificationCode(email) {
+  const message = [...emailDeliveries].reverse().find((item) => item.to === email
+    && item.subject === 'Votre code de connexion — School Net Academy');
+  const code = String(message?.text ?? '').match(/est (\d{6})\./)?.[1]
+    ?? String(message?.html ?? '').match(/>(\d{6})</)?.[1];
+  if (!code) throw new Error(`aucun code e-mail local pour ${email}`);
+  return code;
+}
+
+function namedCookie(cookies, name) {
+  return (cookies ?? []).find((value) => value.startsWith(`${name}=`))?.split(';')[0] ?? null;
+}
+
+async function loginWithEmailCode(port, email, password) {
+  const start = await api(port, '/api/auth/login', { method: 'POST', body: { email, password } });
+  if (start.status !== 200) throw new Error(`connexion ${email} → ${start.status} ${JSON.stringify(start.data)}`);
+  if (!start.data?.emailCodeRequired) return start;
+  const ticketCookie = namedCookie(start.cookies, 'sna_email_login');
+  const verified = await api(port, '/api/auth/email-code/verify', {
+    method: 'POST', body: { ticket: start.data.ticket, code: verificationCode(email) }, cookie: ticketCookie,
+  });
+  if (verified.status !== 200) throw new Error(`vérification connexion ${email} → ${verified.status} ${JSON.stringify(verified.data)}`);
+  return verified;
+}
 
 function log(message) { console.log(message); }
 function ok(name, detail = '') { console.log(`  ✔ ${name}${detail ? ` — ${detail}` : ''}`); }
@@ -74,7 +115,14 @@ function appEnv(port, name) {
     SUPABASE_SERVICE_ROLE_KEY: 'test-service-key',
     SUPABASE_TIMEOUT_MS: '8000',
     APP_URL: `http://127.0.0.1:${port}`,
-    MAIL_DRIVER: 'journal',
+    EMAIL_CODE_TEST_BYPASS: '',
+    MAIL_RELAY_URL: `http://127.0.0.1:${mailRelayPort}/send`,
+    MAIL_RELAY_SECRET: 'durability-check-mail-secret',
+    RESEND_API_KEY: '',
+    BREVO_API_KEY: '',
+    SMTP_HOST: '',
+    SMTP_USER: '',
+    SMTP_PASS: '',
     SUPERADMIN_EMAIL: 'super@example.org',
     SUPERADMIN_PASSWORD: 'SuperSecret123!',
     SUPERADMIN_NAME: 'Super Admin',
@@ -143,8 +191,9 @@ async function main() {
   launch('B', 3622);
   await waitFor('http://127.0.0.1:3621/api/health');
   await waitFor('http://127.0.0.1:3622/api/health');
-  const superA = sessionCookie((await api(3621, '/api/auth/login', { method: 'POST', body: { email: 'super@example.org', password: 'SuperSecret123!' } })).cookies);
-  const superB = sessionCookie((await api(3622, '/api/auth/login', { method: 'POST', body: { email: 'super@example.org', password: 'SuperSecret123!' } })).cookies);
+  const superLogin = await loginWithEmailCode(3621, 'super@example.org', 'SuperSecret123!');
+  const superA = sessionCookie(superLogin.cookies);
+  const superB = superA; // session stateless partagée par les deux instances
   const healthA = (await api(3621, '/api/health', { cookie: superA })).data;
   const healthB = (await api(3622, '/api/health', { cookie: superB })).data;
   ok('deux instances démarrées', `persistance ${healthA.persistence}`);
@@ -162,8 +211,19 @@ async function main() {
       adminName: 'Direction Test', email, password,
     },
   });
-  if (created.status >= 200 && created.status < 300) ok('inscription acceptée', `HTTP ${created.status}`);
-  else ko('inscription acceptée', `HTTP ${created.status} ${JSON.stringify(created.data).slice(0, 200)}`);
+  if (created.status === 201 && created.data?.emailCodeRequired && !sessionCookie(created.cookies)) {
+    ok('inscription acceptée', 'espace créé, session en attente du code e-mail');
+  } else ko('inscription acceptée', `HTTP ${created.status} ${JSON.stringify(created.data).slice(0, 200)}`);
+  const emailTicketCookie = namedCookie(created.cookies, 'sna_email_login');
+  const beforeConfirmation = await api(3621, '/api/auth/me', { cookie: emailTicketCookie });
+  if (beforeConfirmation.status === 401) ok('aucune session avant le code e-mail');
+  else ko('aucune session avant le code e-mail', `HTTP ${beforeConfirmation.status}`);
+  const confirmedSignup = await api(3621, '/api/auth/email-code/verify', {
+    method: 'POST', body: { ticket: created.data?.ticket, code: verificationCode(email) }, cookie: emailTicketCookie,
+  });
+  if (confirmedSignup.status === 200 && confirmedSignup.data?.user?.email === email) {
+    ok('code d’inscription confirmé', 'session émise après OTP');
+  } else ko('code d’inscription confirmé', `HTTP ${confirmedSignup.status} ${JSON.stringify(confirmedSignup.data).slice(0, 180)}`);
 
   // Huit échecs répartis entre serveurs doivent bloquer aussi l'autre instance.
   const unknown = `absent+${Date.now()}@example.test`;
@@ -180,7 +240,7 @@ async function main() {
 
   // --- Vie réelle de l'établissement : on saisit des données comme le ferait
   //     une direction (classes, enseignants, élèves, notes, présences, paiement).
-  const adminCookie = sessionCookie(created.cookies);
+  const adminCookie = sessionCookie(confirmedSignup.cookies);
   const need = async (label, route, body) => {
     const res = await api(3621, route, { method: 'POST', cookie: adminCookie, body });
     if (res.status >= 200 && res.status < 300) return res.data;
@@ -229,7 +289,7 @@ async function main() {
   }
 
   // --- Connexion sur l'AUTRE instance (état périmé, jamais mise à jour) ------
-  const loginB = await api(3622, '/api/auth/login', { method: 'POST', body: { email, password } });
+  const loginB = await loginWithEmailCode(3622, email, password);
   if (loginB.status === 200) ok('connexion sur l’autre instance', 'compte reconnu');
   else ko('connexion sur l’autre instance', `HTTP ${loginB.status} ${JSON.stringify(loginB.data).slice(0, 200)}`);
 
@@ -256,11 +316,11 @@ async function main() {
 
   launch('C', 3623);
   await waitFor('http://127.0.0.1:3623/api/health');
-  const superC = sessionCookie((await api(3623, '/api/auth/login', { method: 'POST', body: { email: 'super@example.org', password: 'SuperSecret123!' } })).cookies);
+  const superC = superA;
   const healthC0 = (await api(3623, '/api/health', { cookie: superC })).data;
   if (healthC0.boot?.restored?.restored) ok('instantané restauré', `${healthC0.boot.restored.bytes} octets`);
   else ko('instantané restauré', JSON.stringify(healthC0.boot?.restored));
-  const loginC = await api(3623, '/api/auth/login', { method: 'POST', body: { email, password } });
+  const loginC = await loginWithEmailCode(3623, email, password);
   if (loginC.status === 200) ok('connexion après redémarrage', 'compte toujours présent');
   else ko('connexion après redémarrage', `HTTP ${loginC.status} ${JSON.stringify(loginC.data).slice(0, 200)}`);
 
@@ -312,6 +372,7 @@ main()
     for (const child of children) { try { child.kill('SIGKILL'); } catch { /* déjà arrêté */ } }
     await new Promise((resolve) => setTimeout(resolve, 300));
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignoré */ }
+    await new Promise((resolve) => mailRelay.close(resolve));
     if (failures === 0) console.log(`\n✔ Durabilité inter-instances : OK\n`);
     else console.log(`\n✘ Durabilité inter-instances : ${failures} échec(s)\n`);
     process.exit(failures === 0 ? 0 : 1);

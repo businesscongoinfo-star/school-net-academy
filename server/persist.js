@@ -333,8 +333,18 @@ export function writeGuard() {
     if (!supabaseConfigured || (!MUTATING.has(req.method) && !oauthCallback) || !path.startsWith('/api')) return next();
 
     const financialArchive = req.method === 'POST' && /^\/api\/platform\/financial-records\/(subscription|school_payment)\/[^/]+\/(archive|restore)$/.test(path);
-    const protectedAuth = ['/api/auth/login', '/api/auth/mfa/verify', '/api/platform/signup'].includes(path) || oauthCallback || financialArchive;
-    const protectedError = financialArchive ? 'Archivage temporairement indisponible. Réessayez.' : 'Connexion temporairement indisponible. Réessayez dans un instant.';
+    const emailCodeMutation = req.method === 'POST' && /^\/api\/auth\/email-code\/(verify|resend)$/.test(path);
+    const withdrawalMutation = req.method === 'POST' && /^\/api\/finance\/withdrawals(?:\/challenge)?$/.test(path);
+    const closureMutation = (req.method === 'POST' && /^\/api\/schools\/[^/]+\/(closure-code|closure-request)$/.test(path))
+      || (req.method === 'DELETE' && /^\/api\/schools\/[^/]+$/.test(path));
+    const impersonationMutation = req.method === 'POST'
+      && /^\/api\/platform\/tenants\/[^/]+\/impersonate(?:\/confirm)?$/.test(path);
+    const protectedAuth = ['/api/auth/login', '/api/auth/mfa/verify', '/api/platform/signup'].includes(path)
+      || oauthCallback || financialArchive || emailCodeMutation || withdrawalMutation || closureMutation || impersonationMutation;
+    const protectedError = financialArchive ? 'Archivage temporairement indisponible. Réessayez.'
+      : withdrawalMutation || closureMutation || impersonationMutation
+        ? 'Opération sécurisée temporairement indisponible. Réessayez dans un instant.'
+        : 'Connexion temporairement indisponible. Réessayez dans un instant.';
     let ctx;
     try {
       ctx = await beginWrite();

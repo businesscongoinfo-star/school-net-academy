@@ -74,6 +74,26 @@ function corrompre(db) {
   for (const column of ['meeting_url', 'live_at']) {
     if (lessonColumnsBefore.includes(column)) db.exec(`ALTER TABLE course_lessons DROP COLUMN ${column}`);
   }
+  // Simule une base qui a déjà commencé à utiliser les défis, mais qui avait
+  // une contrainte purpose historique n'autorisant pas fermeture/impersonation.
+  db.exec('DROP TABLE email_code_challenges');
+  db.exec(`CREATE TABLE email_code_challenges (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    purpose TEXT NOT NULL CHECK (purpose IN ('login','withdrawal')),
+    tenant_id TEXT,
+    recipient_hash TEXT NOT NULL,
+    context_hash TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    consumed_at TEXT
+  )`);
+  db.prepare(`INSERT INTO email_code_challenges
+    (id, user_id, purpose, tenant_id, recipient_hash, context_hash, code_hash, attempts, created_at, expires_at, consumed_at)
+    VALUES (?, ?, 'login', ?, ?, ?, ?, 0, ?, ?, NULL)`)
+    .run('legacy-email-challenge', 'legacy-user', 'legacy-tenant', 'recipient-hash', 'context-hash', 'code-hash', ts, '2099-01-01T00:00:00.000Z');
   db.close();
   return { total, sessionsSql, lessonColumnsBefore };
 }
@@ -114,6 +134,26 @@ try {
   const usersSql = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'users'").get().sql;
   if (usersSql.includes("'staff'")) ok('rôle staff accepté', 'migration des rôles appliquée');
   else ko('rôle staff refusé');
+
+  const emailCodeSql = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'email_code_challenges'").get()?.sql ?? '';
+  if (emailCodeSql.includes("'closure'") && emailCodeSql.includes("'impersonation'")) {
+    ok('contrainte de vérification e-mail migrée', 'closure et impersonation autorisés');
+  } else ko('contrainte de vérification e-mail non migrée', emailCodeSql);
+  const retainedChallenge = db.prepare('SELECT tenant_id, purpose FROM email_code_challenges WHERE id = ?')
+    .get('legacy-email-challenge');
+  if (retainedChallenge?.tenant_id === 'legacy-tenant' && retainedChallenge?.purpose === 'login') {
+    ok('défi historique conservé', 'tenant et usage préservés');
+  } else ko('défi historique perdu', JSON.stringify(retainedChallenge));
+  try {
+    const ts = new Date().toISOString();
+    db.prepare(`INSERT INTO email_code_challenges
+      (id, user_id, purpose, tenant_id, recipient_hash, context_hash, code_hash, attempts, created_at, expires_at, consumed_at)
+      VALUES (?, ?, 'closure', ?, ?, ?, ?, 0, ?, ?, NULL)`)
+      .run('closure-purpose-migration-check', 'closure-user', 'legacy-tenant', 'recipient-hash', 'context-hash', 'code-hash', ts, '2099-01-01T00:00:00.000Z');
+    ok('purpose fermeture accepté après migration');
+  } catch (error) {
+    ko('purpose fermeture refusé après migration', error.message);
+  }
 
   const lessonColumns = db.prepare('PRAGMA table_info(course_lessons)').all().map((column) => column.name);
   if (lessonColumns.includes('live_at') && lessonColumns.includes('meeting_url')) {

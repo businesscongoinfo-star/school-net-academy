@@ -138,6 +138,23 @@ function planPriceLabel(plan: Plan, currency: string) {
   return formatCurrency(plan.localPrice ?? plan.priceFcfa ?? 0, plan.localCurrency ?? currency);
 }
 
+async function impersonationUrlForTenant(tenantId: string) {
+  const start = await post<{
+    url?: string; emailCodeRequired?: boolean; ticket?: string; emailHint?: string;
+  }>(`/platform/tenants/${encodeURIComponent(tenantId)}/impersonate`);
+  if (start.url) return start.url;
+  if (!start.emailCodeRequired || !start.ticket || !start.emailHint) {
+    throw new Error('La vérification de l’accès de support est incomplète.');
+  }
+  const code = window.prompt(`Un code de sécurité a été envoyé à ${start.emailHint}. Saisissez les 6 chiffres pour autoriser l’accès de support :`);
+  if (!code) return null;
+  const result = await post<{ url: string }>(
+    `/platform/tenants/${encodeURIComponent(tenantId)}/impersonate/confirm`,
+    { ticket: start.ticket, code: code.trim() },
+  );
+  return result.url;
+}
+
 const AUDIENCES = [
   { id: 'abonnes', label: 'Tous les abonnés actifs' },
   { id: 'essais', label: 'Établissements en essai' },
@@ -935,8 +952,8 @@ function TenantDrawer({
                   disabled={!['owner', 'manager', 'support'].includes(role)}
                   onClick={async () => {
                     try {
-                      const { url } = await post<{ url: string }>(`/platform/tenants/${tenant.id}/impersonate`);
-                      window.location.assign(url);
+                      const url = await impersonationUrlForTenant(tenant.id);
+                      if (url) window.location.assign(url);
                     } catch (err) {
                       notify((err instanceof ApiError ? err.message : __snaT('Accès impossible.')), 'error');
                     }
@@ -1499,8 +1516,8 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                             icon={LogIn}
                             onClick={async () => {
                               try {
-                                const { url } = await post<{ url: string }>(`/platform/tenants/${tenant.id}/impersonate`);
-                                window.location.assign(url);
+                                const url = await impersonationUrlForTenant(tenant.id);
+                                if (url) window.location.assign(url);
                               } catch (err) {
                                 toastError((err instanceof ApiError ? err.message : __snaT('Accès impossible.')));
                               }

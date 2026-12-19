@@ -22,7 +22,7 @@ await new Promise((resolve) => reservation.close(resolve));
 const dir = await mkdtemp(join(tmpdir(), 'sna-payment-integrity-'));
 const child = spawn(process.execPath, ['server/index.js'], {
   env: {
-    ...process.env, PORT: String(port), DB_FILE: join(dir, 'test.db'), SEED_DEMO: '1', NODE_ENV: 'development',
+    ...process.env, PORT: String(port), DB_FILE: join(dir, 'test.db'), SEED_DEMO: '1', NODE_ENV: 'development', EMAIL_CODE_TEST_BYPASS: '1',
     SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', OPENAI_API_KEY: '',
   },
   stdio: ['ignore', 'pipe', 'pipe'],

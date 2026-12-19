@@ -129,6 +129,31 @@ export function readMfaTicket(ticket) {
   return payload;
 }
 
+/** Ticket temporaire, lié à l'utilisateur, au motif et au code e-mail stocké. */
+export function createEmailCodeTicket(userId, challengeId, purpose, tenantId = null) {
+  return signToken({
+    uid: userId,
+    cid: challengeId,
+    purpose,
+    tenantId: tenantId ?? null,
+    emailCode: true,
+    ep: sessionEpochOf(userId),
+    exp: Date.now() + 10 * 60 * 1000,
+  });
+}
+
+export function readEmailCodeTicket(ticket, purpose) {
+  const payload = verifyToken(ticket);
+  if (!payload?.emailCode || !payload?.cid || payload.purpose !== purpose
+      || Number(payload.ep ?? -1) !== sessionEpochOf(payload.uid)) return null;
+  return payload;
+}
+
+/** HMAC interne pour empreintes non réversibles (codes, adresses et contextes). */
+export function authFingerprint(value) {
+  return crypto.createHmac('sha256', SECRET).update(String(value)).digest('hex');
+}
+
 export function createSession(userId, epoch = sessionEpochOf(userId)) {
   const created = new Date();
   const expires = new Date(created.getTime() + SESSION_DAYS * 24 * 60 * 60 * 1000);

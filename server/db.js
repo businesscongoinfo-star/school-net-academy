@@ -250,6 +250,34 @@ const USERS_TABLE = `CREATE TABLE IF NOT EXISTS users (
   created_by TEXT
 );`;
 
+const EMAIL_CODE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS email_code_challenges (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  purpose TEXT NOT NULL CHECK (purpose IN ('login','withdrawal','closure','impersonation')),
+  tenant_id TEXT,
+  recipient_hash TEXT NOT NULL,
+  context_hash TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  consumed_at TEXT
+);
+`;
+
+const EMAIL_CODE_INDEX_SCHEMA = `
+CREATE UNIQUE INDEX IF NOT EXISTS idx_email_code_active
+  ON email_code_challenges(user_id, purpose) WHERE consumed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_email_code_expiry
+  ON email_code_challenges(expires_at, consumed_at);
+`;
+
+const EMAIL_CODE_COLUMNS = [
+  'id', 'user_id', 'purpose', 'tenant_id', 'recipient_hash', 'context_hash',
+  'code_hash', 'attempts', 'created_at', 'expires_at', 'consumed_at',
+];
+
 const SCHEMA = `
 ${USERS_TABLE}
 
@@ -277,6 +305,9 @@ CREATE TABLE IF NOT EXISTS auth_attempt_limits (
   count INTEGER NOT NULL,
   since INTEGER NOT NULL
 );
+
+${EMAIL_CODE_SCHEMA}
+${EMAIL_CODE_INDEX_SCHEMA}
 
 CREATE TABLE IF NOT EXISTS site_content (
   key TEXT PRIMARY KEY,
@@ -1188,6 +1219,43 @@ function repairLegacyReferences() {
   return broken.length;
 }
 
+function ensureEmailCodeSchema() {
+  const existing = get("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'email_code_challenges'");
+  if (!existing?.sql) return false;
+
+  const columns = db.prepare('PRAGMA table_info(email_code_challenges)').all().map((column) => column.name);
+  const tableSql = String(existing.sql).toLowerCase();
+  const currentPurposes = ['login', 'withdrawal', 'closure', 'impersonation'];
+  const hasCurrentPurposes = currentPurposes.every((purpose) => tableSql.includes(`'${purpose}'`));
+  if (EMAIL_CODE_COLUMNS.every((column) => columns.includes(column)) && hasCurrentPurposes) return false;
+
+  // SQLite ne sait pas modifier un CHECK. Les défis sont des données à durée
+  // courte : une ancienne forme incomplète est migrée vers le schéma tenant-bound
+  // courant; si elle ne contient pas tous les champs de sécurité, on la révoque
+  // plutôt que de rendre un ancien code réutilisable avec un contexte affaibli.
+  const legacy = 'email_code_challenges_purpose_migration';
+  const preserveRows = EMAIL_CODE_COLUMNS.every((column) => columns.includes(column));
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('DROP INDEX IF EXISTS idx_email_code_active');
+    db.exec('DROP INDEX IF EXISTS idx_email_code_expiry');
+    db.exec(`DROP TABLE IF EXISTS ${legacy}`);
+    db.exec(`ALTER TABLE email_code_challenges RENAME TO ${legacy}`);
+    db.exec(EMAIL_CODE_SCHEMA);
+    if (preserveRows) {
+      const quoted = EMAIL_CODE_COLUMNS.join(', ');
+      db.exec(`INSERT INTO email_code_challenges (${quoted}) SELECT ${quoted} FROM ${legacy}`);
+    }
+    db.exec(`DROP TABLE ${legacy}`);
+    db.exec(EMAIL_CODE_INDEX_SCHEMA);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà annulée */ }
+    throw error;
+  }
+  return true;
+}
+
 function ensureColumn(table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
   if (!columns.includes(column)) {
@@ -1196,6 +1264,7 @@ function ensureColumn(table, column, definition) {
 }
 
 export function migrate() {
+  ensureEmailCodeSchema();
   db.exec(SCHEMA);
   // Réservation idempotente des notifications d'absence automatique, également
   // ajoutée aux bases où la table des marqueurs existait déjà.

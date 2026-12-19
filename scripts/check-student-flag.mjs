@@ -33,6 +33,7 @@ try {
 // anciennes bases n'ont volontairement aucune table student_accounts.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sna-student-flag-'));
 process.env.NODE_ENV = 'development';
+process.env.EMAIL_CODE_TEST_BYPASS = '1';
 process.env.DB_FILE = path.join(dir, 'school.sqlite');
 process.env.SEED_DEMO = '1';
 delete process.env.STUDENT_PORTAL_ENABLED;

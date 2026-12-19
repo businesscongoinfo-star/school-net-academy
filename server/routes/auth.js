@@ -8,6 +8,11 @@ import {
   createMfaTicket, readMfaTicket, revokeAllSessions, sessionEpochOf,
 } from '../auth.js';
 import {
+  sendEmailCode, consumeEmailCode, inspectEmailCodeTicket, clearEmailCodeSendLimit,
+  emailDeliveryTarget, maskEmail, emailCodeTestBypassEnabled,
+  emailLoginCookie, clearEmailLoginCookie,
+} from '../emailAuth.js';
+import {
   generateSecret, verifyTotp, otpauthUri, generateRecoveryCodes, hashRecoveryCode, consumeRecoveryCode,
 } from '../totp.js';
 import { recordAudit } from '../audit.js';
@@ -97,6 +102,32 @@ async function securityAlert(user, { title, body }) {
   }).catch(() => null);
 }
 
+async function completeLogin(user, req, res, { method = 'mot de passe + code e-mail', recoveryLeft } = {}) {
+  run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
+  recordLogin(user, req, 'succes', method);
+  if (supabaseAuthEnabled && !isParentManagedStudent(user.id)) {
+    logEvent('login', { email: user.email, platform: process.env.VERCEL ? 'vercel' : 'node' });
+  }
+  const { token, expiresAt } = createSession(user.id);
+  res.setHeader('Set-Cookie', [sessionCookie(token), clearEmailLoginCookie()]);
+  const tenant = tenantOf(user) ? tenantPublic(tenantOf(user)) : null;
+  res.json({
+    user: {
+      id: user.id, email: user.email, name: user.name, role: user.role,
+      phone: user.phone, title: user.title, avatarColor: user.avatar_color, profilePhoto: user.profile_photo ?? null,
+      platformRole: user.platform_role ?? null,
+      staffRole: user.staff_role ?? null,
+      staffRoleLabel: user.staff_role ? staffRoleLabel(user.staff_role) : null,
+      staffModules: user.staff_role ? staffModulesOf(user.staff_role) : null,
+      staffPermissions: user.staff_role ? staffPermissionsOf(user.staff_role) : null,
+      tenant,
+    },
+    access: accessState(tenant ? tenantOf(user) : null),
+    expiresAt,
+    recoveryLeft,
+  });
+}
+
 router.post('/login', asyncHandler(async (req, res) => {
   const { email, password } = parseBody(loginSchema, req.body);
   const key = email.toLowerCase().trim();
@@ -135,53 +166,114 @@ router.post('/login', asyncHandler(async (req, res) => {
   }
   clearAttempts(limit);
 
-  // Double authentification : le mot de passe seul n'ouvre pas la session.
-  if (Number(user.mfa_enabled) === 1) {
-    recordLogin(user, req, 'mfa_attente', 'mot de passe + TOTP');
-    res.json({
-      mfaRequired: true,
-      ticket: createMfaTicket(user.id),
-      email: user.email,
-      message: 'Saisissez le code à 6 chiffres de votre application d’authentification.',
-    });
-    return;
-  }
-
-  recordLogin(user, req, 'succes');
-  run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
   // Miroir Supabase Auth (asynchrone) : garantit qu'un e-mail de réinitialisation
   // pourra être envoyé à ce compte, même s'il a été créé avant l'intégration.
   // Les identifiants enfants sont des alias internes sans boîte e-mail réelle :
-  // ne jamais tenter de les créer dans Supabase Auth ou de leur envoyer un mail.
+  // ne jamais tenter de les créer dans Supabase Auth.
   if (supabaseAuthEnabled && !isParentManagedStudent(user.id)) {
     syncAuthUser({ email: user.email, password, name: user.name }).catch(() => {});
-    logEvent('login', { email: user.email, platform: process.env.VERCEL ? 'vercel' : 'node' });
   }
-  const { token, expiresAt } = createSession(user.id);
-  res.setHeader('Set-Cookie', sessionCookie(token));
-  const tenant = tenantOf(user) ? tenantPublic(tenantOf(user)) : null;
+
+  // Bypass explicite limité aux bancs d'intégration non-production historiques.
+  // L'environnement de production ne peut jamais l'activer.
+  if (emailCodeTestBypassEnabled()) {
+    if (Number(user.mfa_enabled) === 1) {
+      recordLogin(user, req, 'mfa_attente', 'mot de passe + TOTP (test)');
+      res.json({
+        mfaRequired: true,
+        ticket: createMfaTicket(user.id),
+        email: user.email,
+        message: 'Saisissez le code à 6 chiffres de votre application d’authentification.',
+      });
+      return;
+    }
+    await completeLogin(user, req, res, { method: 'mot de passe (test)' });
+    return;
+  }
+
+  let challenge;
+  try {
+    challenge = await sendEmailCode({ req, user, purpose: 'login', tenantId: tenantOf(user)?.id ?? null });
+  } catch (error) {
+    recordLogin(user, req, 'echec', 'code e-mail non envoyé');
+    throw error;
+  }
+  recordLogin(user, req, 'mfa_attente', 'mot de passe + code e-mail');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Set-Cookie', emailLoginCookie(challenge.ticket));
   res.json({
-    user: {
-      id: user.id, email: user.email, name: user.name, role: user.role,
-      phone: user.phone, title: user.title, avatarColor: user.avatar_color, profilePhoto: user.profile_photo ?? null,
-      platformRole: user.platform_role ?? null,
-      // Personnel : fiche de poste et domaines autorisés (menu filtré côté écran).
-      staffRole: user.staff_role ?? null,
-      staffRoleLabel: user.staff_role ? staffRoleLabel(user.staff_role) : null,
-      staffModules: user.staff_role ? staffModulesOf(user.staff_role) : null,
-      staffPermissions: user.staff_role ? staffPermissionsOf(user.staff_role) : null,
-      tenant,
-    },
-    access: accessState(tenant ? tenantOf(user) : null),
-    expiresAt,
+    emailCodeRequired: true,
+    ticket: challenge.ticket,
+    emailHint: challenge.emailHint,
+    expiresAt: challenge.expiresAt,
+    message: 'Saisissez le code à 6 chiffres envoyé par e-mail.',
   });
+}));
+
+router.get('/email-code/pending', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ticket = parseCookies(req.headers.cookie).sna_email_login;
+  const pending = ticket ? inspectEmailCodeTicket(ticket, 'login') : null;
+  if (!pending || String(pending.user.status ?? 'actif') !== 'actif') {
+    throw new HttpError(401, 'La vérification e-mail a expiré. Recommencez la connexion.');
+  }
+  res.json({ emailCodeRequired: true, ticket, emailHint: pending.emailHint, expiresAt: pending.expiresAt });
+}));
+
+router.post('/email-code/resend', asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({ ticket: z.string().min(10) }), req.body);
+  const pending = inspectEmailCodeTicket(data.ticket, 'login');
+  if (!pending || String(pending.user.status ?? 'actif') !== 'actif') {
+    throw new HttpError(401, 'La vérification e-mail a expiré. Recommencez la connexion.');
+  }
+  const challenge = await sendEmailCode({
+    req, user: pending.user, purpose: 'login', tenantId: pending.payload.tenantId ?? null,
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Set-Cookie', emailLoginCookie(challenge.ticket));
+  res.json({ emailCodeRequired: true, ...challenge });
+}));
+
+router.post('/email-code/verify', asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    ticket: z.string().min(10, 'Session de connexion invalide.'),
+    code: z.string().regex(/^\d{6}$/, 'Saisissez les 6 chiffres reçus par e-mail.'),
+  }), req.body);
+  const pending = inspectEmailCodeTicket(data.ticket, 'login');
+  if (!pending) throw new HttpError(401, 'La vérification e-mail a expiré. Recommencez la connexion.');
+  const verified = consumeEmailCode({
+    ticket: data.ticket, code: data.code, purpose: 'login', userId: pending.user.id,
+    tenantId: pending.payload.tenantId ?? null,
+  });
+  const user = verified.user;
+  if (String(user.status ?? 'actif') !== 'actif') {
+    throw new HttpError(403, "Votre accès a été suspendu par la direction de l'établissement. Contactez-la pour le réactiver.", { code: 'COMPTE_SUSPENDU' });
+  }
+  if (user.role === 'student' && isParentManagedStudent(user.id)
+      && (!studentPortalEnabled() || !studentIdentity(db, user.id))) {
+    throw new HttpError(403, 'La fiche scolaire ou l’accès individuel est suspendu. Contactez votre parent ou votre établissement.');
+  }
+  clearEmailCodeSendLimit(user.id, 'login');
+  res.setHeader('Cache-Control', 'no-store');
+  if (Number(user.mfa_enabled) === 1) {
+    recordLogin(user, req, 'mfa_attente', 'mot de passe + e-mail; code TOTP requis');
+    res.setHeader('Set-Cookie', clearEmailLoginCookie());
+    res.json({
+      mfaRequired: true,
+      ticket: createMfaTicket(user.id),
+      emailHint: maskEmail(emailDeliveryTarget(user)?.email),
+      message: 'Vérification e-mail réussie. Saisissez maintenant votre code TOTP.',
+    });
+    return;
+  }
+  await completeLogin(user, req, res);
 }));
 
 router.post('/logout', (req, res) => {
   const cookie = req.headers.cookie ?? '';
   const match = cookie.match(/sna_session=([^;]+)/);
   if (match) destroySession(decodeURIComponent(match[1]));
-  res.setHeader('Set-Cookie', clearCookie());
+  res.setHeader('Set-Cookie', [clearCookie(), clearEmailLoginCookie()]);
   res.json({ ok: true });
 });
 
@@ -616,11 +708,26 @@ router.get('/oauth/:provider/callback', asyncHandler(async (req, res) => {
       return;
     }
     if (String(user.status ?? 'actif') !== 'actif') { res.status(403).send(page('Ce compte est suspendu. Contactez votre établissement.')); return; }
-    if (Number(user.mfa_enabled) === 1) { res.status(403).send(page('La double authentification est active : connectez-vous avec votre mot de passe et votre code de sécurité.')); return; }
-    const session = createSession(user.id);
-    run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
-    res.setHeader('Set-Cookie', [sessionCookie(session.token), clearGoogleSignupCookie(), 'sna_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + (process.env.NODE_ENV === 'production' ? '; Secure' : '')]);
-    res.redirect(`${baseUrl(req)}/app`);
+    if (emailCodeTestBypassEnabled()) {
+      if (Number(user.mfa_enabled) === 1) {
+        res.status(403).send(page('La double authentification est active : connectez-vous avec votre mot de passe et votre code de sécurité.'));
+        return;
+      }
+      run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
+      recordLogin(user, req, 'succes', 'Google (test)');
+      const session = createSession(user.id);
+      res.setHeader('Set-Cookie', [sessionCookie(session.token), clearGoogleSignupCookie(), 'sna_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + (process.env.NODE_ENV === 'production' ? '; Secure' : '')]);
+      res.redirect(`${baseUrl(req)}/app`);
+      return;
+    }
+    const challenge = await sendEmailCode({ req, user, purpose: 'login', tenantId: user.tenant_id ?? null }).catch(() => null);
+    if (!challenge) {
+      res.status(503).send(page('Le code de sécurité n’a pas pu être envoyé. Aucun accès n’a été ouvert. Réessayez plus tard ou connectez-vous avec votre mot de passe.'));
+      return;
+    }
+    recordLogin(user, req, 'mfa_attente', 'Google + code e-mail');
+    res.setHeader('Set-Cookie', [emailLoginCookie(challenge.ticket), clearGoogleSignupCookie(), 'sna_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + (process.env.NODE_ENV === 'production' ? '; Secure' : '')]);
+    res.redirect(`${baseUrl(req)}/connexion?verification=email`);
   } catch (error) {
     res.status(502).send(page('Connexion impossible ou adresse non vérifiée. Réessayez ou utilisez votre mot de passe.'));
   }
@@ -812,24 +919,9 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
   if (remaining) {
     run('UPDATE users SET mfa_recovery = ? WHERE id = ?', JSON.stringify(remaining), user.id);
   }
-  run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
-  recordLogin(user, req, 'succes', remaining ? 'code de secours' : 'mot de passe + TOTP');
-  const { token, expiresAt } = createSession(user.id);
-  res.setHeader('Set-Cookie', sessionCookie(token));
-  const tenant = tenantOf(user) ? tenantPublic(tenantOf(user)) : null;
-  res.json({
-    user: {
-      id: user.id, email: user.email, name: user.name, role: user.role,
-      phone: user.phone, title: user.title, avatarColor: user.avatar_color, profilePhoto: user.profile_photo ?? null,
-      platformRole: user.platform_role ?? null,
-      staffRole: user.staff_role ?? null,
-      staffRoleLabel: user.staff_role ? staffRoleLabel(user.staff_role) : null,
-      staffModules: user.staff_role ? staffModulesOf(user.staff_role) : null,
-      staffPermissions: user.staff_role ? staffPermissionsOf(user.staff_role) : null,
-      tenant,
-    },
-    access: accessState(tenant ? tenantOf(user) : null),
-    expiresAt,
+  res.setHeader('Cache-Control', 'no-store');
+  await completeLogin(user, req, res, {
+    method: remaining ? 'mot de passe + e-mail + code de secours' : 'mot de passe + e-mail + TOTP',
     recoveryLeft: remaining ? remaining.length : undefined,
   });
 }));

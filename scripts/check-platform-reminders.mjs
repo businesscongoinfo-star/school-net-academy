@@ -55,6 +55,7 @@ const child = spawn(process.execPath, ['server/index.js'], {
     DATA_DIR: directory,
     SEED_DEMO: '0',
     NODE_ENV: 'development',
+    EMAIL_CODE_TEST_BYPASS: '1',
     MODULES_ENFORCE: '0',
     SESSION_MODE: 'stateful',
     SESSION_SECRET: 'platform-reminder-check-session-secret',

@@ -30,6 +30,31 @@ const EMAIL = 'verification@ecole-test.cg';
 const PASSWORD = 'Verification2026!';
 
 const results = [];
+const emailDeliveries = [];
+const mailRelay = http.createServer(async (request, response) => {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  let message = {};
+  try { message = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* réponse contrôlée ci-dessous */ }
+  emailDeliveries.push(message);
+  response.writeHead(200, { 'Content-Type': 'application/json' });
+  response.end(JSON.stringify({ ok: true, id: `production-check-${emailDeliveries.length}` }));
+});
+await new Promise((resolve, reject) => {
+  mailRelay.once('error', reject);
+  mailRelay.listen(0, '127.0.0.1', resolve);
+});
+const mailRelayPort = mailRelay.address().port;
+
+function verificationCode(email) {
+  const message = [...emailDeliveries].reverse().find((item) => item.to === email
+    && item.subject === 'Votre code de connexion — School Net Academy');
+  const code = String(message?.text ?? '').match(/est (\d{6})\./)?.[1]
+    ?? String(message?.html ?? '').match(/>(\d{6})</)?.[1];
+  if (!code) throw new Error(`code e-mail local introuvable pour ${email}; reçus=${JSON.stringify(emailDeliveries.map((item) => ({ to: item.to, subject: item.subject })))}`);
+  return code;
+}
+
 const ok = (label, detail = '') => results.push({ ok: true, label, detail });
 const ko = (label, detail = '') => results.push({ ok: false, label, detail });
 
@@ -43,6 +68,14 @@ function env() {
     PORT: String(PORT),
     SUPERADMIN_EMAIL: 'superadmin@verification.cg',
     SUPERADMIN_PASSWORD: 'SuperAdminVerif2026!',
+    EMAIL_CODE_TEST_BYPASS: '',
+    MAIL_RELAY_URL: `http://127.0.0.1:${mailRelayPort}/send`,
+    MAIL_RELAY_SECRET: 'production-check-mail-relay',
+    RESEND_API_KEY: '',
+    BREVO_API_KEY: '',
+    SMTP_HOST: '',
+    SMTP_USER: '',
+    SMTP_PASS: '',
     SUPABASE_URL: '',
     SUPABASE_SERVICE_ROLE_KEY: '',
     SEED_DEMO: '0',
@@ -102,13 +135,22 @@ class Session {
       headers: { 'Content-Type': 'application/json', ...(this.cookie ? { Cookie: this.cookie } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
-    const setCookie = res.headers.get('set-cookie');
+    const cookies = res.headers.getSetCookie?.() ?? [res.headers.get('set-cookie')].filter(Boolean);
+    const setCookie = cookies[0] ?? null;
     if (setCookie) this.cookie = setCookie.split(';')[0];
     const json = await res.json().catch(() => null);
-    return { status: res.status, json, setCookie };
+    return { status: res.status, json, setCookie, cookies };
   }
   get(url) { return this.request('GET', url); }
   post(url, body) { return this.request('POST', url, body); }
+}
+
+async function verifyEmailChallenge(session, start, email) {
+  if (start.status >= 400) throw new Error(`étape d’authentification ${start.status}: ${start.json?.error ?? JSON.stringify(start.json)}`);
+  if (!start.json?.emailCodeRequired || !start.json.ticket) return start;
+  return session.post('/api/auth/email-code/verify', {
+    ticket: start.json.ticket, code: verificationCode(email),
+  });
 }
 
 let server = null;
@@ -136,9 +178,11 @@ try {
   if (publicDiag.status === 401) ok('Diagnostics interdits sans session');
   else ko('Diagnostics interdits sans session', String(publicDiag.status));
   const platform = new Session();
-  const platformLogin = await platform.post('/api/auth/login', { email: 'superadmin@verification.cg', password: 'SuperAdminVerif2026!' });
-  if (!platformLogin.setCookie?.includes('Secure')) ko('Cookie de session sécurisé', String(platformLogin.setCookie));
-  else ok('Cookie de session sécurisé');
+  const platformLoginStart = await platform.post('/api/auth/login', { email: 'superadmin@verification.cg', password: 'SuperAdminVerif2026!' });
+  const platformLogin = await verifyEmailChallenge(platform, platformLoginStart, 'superadmin@verification.cg');
+  const platformSessionCookie = platformLogin.cookies?.find((value) => value.startsWith('sna_session='));
+  if (!platformSessionCookie?.includes('Secure')) ko('Cookie de session sécurisé', String(platformSessionCookie));
+  else ok('Cookie de session sécurisé', 'émis après vérification OTP');
   const health = (await platform.get('/api/health')).json ?? {};
   const boot = health.boot ?? {};
   const counts = boot.counts ?? {};
@@ -160,17 +204,23 @@ try {
     password: PASSWORD,
     newsletter: false,
   });
-  if (signup.status === 201) ok('Inscription', `201 · ${signup.json?.user?.tenant?.name ?? 'établissement créé'}`);
-  else ko('Inscription', `statut ${signup.status} ${signup.json?.error ?? ''}`);
+  if (signup.status === 201 && signup.json?.emailCodeRequired && !signup.json?.user && !owner.cookie.startsWith('sna_session=')) {
+    ok('Inscription', '201 · espace créé, session en attente du code');
+  } else ko('Inscription', `statut ${signup.status} ${signup.json?.error ?? ''}`);
 
-  const me = await owner.get('/api/auth/me');
-  if (me.status === 200 && me.json?.user?.email === EMAIL) ok('Session après inscription', 'GET /api/auth/me → 200');
-  else ko('Session après inscription', `statut ${me.status}`);
+  const beforeCode = await owner.get('/api/auth/me');
+  const signupVerify = await verifyEmailChallenge(owner, signup, EMAIL);
+  if (beforeCode.status === 401 && signupVerify.status === 200 && signupVerify.json?.user?.email === EMAIL
+      && owner.cookie.startsWith('sna_session=')) ok('Session après inscription', 'aucune session avant OTP · /auth/me → 200 après');
+  else ko('Session après inscription', `avant ${beforeCode.status} · après ${signupVerify.status}`);
 
-  // Le ticket intermédiaire MFA ne doit jamais valoir une session stateless.
+  // Une connexion avec MFA passe d'abord par l'e-mail; le ticket TOTP seul ne
+  // doit jamais valoir une session stateless.
   const setup = await owner.post('/api/auth/mfa/setup');
   const enable = await owner.post('/api/auth/mfa/enable', { code: totp(setup.json.secret) });
-  const step = await new Session().post('/api/auth/login', { email: EMAIL, password: PASSWORD });
+  const mfaClient = new Session();
+  const emailStep = await mfaClient.post('/api/auth/login', { email: EMAIL, password: PASSWORD });
+  const step = await verifyEmailChallenge(mfaClient, emailStep, EMAIL);
   const forged = await fetch(`${BASE}/api/auth/me`, { headers: { Cookie: `sna_session=${step.json.ticket}` } });
   if (enable.status === 200 && step.json?.mfaRequired && forged.status === 401) ok('Ticket 2FA inutilisable comme session');
   else ko('Ticket 2FA inutilisable comme session', `statut ${forged.status}`);
@@ -194,8 +244,9 @@ try {
   }
 
   const again = new Session();
-  const login = await again.post('/api/auth/login', { email: EMAIL, password: PASSWORD });
-  if (login.status === 200 && login.json?.user?.email === EMAIL) ok('Reconnexion', '200');
+  const loginStart = await again.post('/api/auth/login', { email: EMAIL, password: PASSWORD });
+  const login = await verifyEmailChallenge(again, loginStart, EMAIL);
+  if (login.status === 200 && login.json?.user?.email === EMAIL) ok('Reconnexion', 'code e-mail confirmé');
   else ko('Reconnexion', `statut ${login.status} ${login.json?.error ?? ''}`);
 
   /* 4. Redémarrage complet : le compte et la session doivent survivre */
@@ -204,14 +255,16 @@ try {
   await waitForHealth();
 
   const platformAgain = new Session();
-  await platformAgain.post('/api/auth/login', { email: 'superadmin@verification.cg', password: 'SuperAdminVerif2026!' });
+  platformAgain.cookie = platform.cookie;
 
   const afterRestart = await again.get('/api/auth/me');
   if (afterRestart.status === 200) ok('Session conservée après redémarrage', 'GET /api/auth/me → 200');
   else ko('Session conservée après redémarrage', `statut ${afterRestart.status}`);
 
-  const relogin = await new Session().post('/api/auth/login', { email: EMAIL, password: PASSWORD });
-  if (relogin.status === 200) ok('Compte retrouvé après redémarrage', 'connexion 200');
+  const reloginClient = new Session();
+  const reloginStart = await reloginClient.post('/api/auth/login', { email: EMAIL, password: PASSWORD });
+  const relogin = await verifyEmailChallenge(reloginClient, reloginStart, EMAIL);
+  if (relogin.status === 200) ok('Compte retrouvé après redémarrage', 'connexion après code e-mail');
   else ko('Compte retrouvé après redémarrage', `statut ${relogin.status} ${relogin.json?.error ?? ''}`);
 
   const health2 = (await platformAgain.get('/api/health')).json ?? {};
@@ -221,6 +274,7 @@ try {
   ko('Exécution', String(error?.message ?? error));
 } finally {
   await stopServer(server);
+  await new Promise((resolve) => mailRelay.close(resolve));
   fs.rmSync(DIR, { recursive: true, force: true });
 }
 

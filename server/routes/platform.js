@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
 import { parseBody, asyncHandler, badRequest, notFound, forbidden } from '../helpers.js';
 import { hashPassword, createSession, sessionCookie, revokeAllSessions } from '../auth.js';
+import { sendEmailCode, consumeEmailCode, emailLoginCookie, emailCodeTestBypassEnabled } from '../emailAuth.js';
 import {
   getPlanCatalog, planById, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
   PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, sendPlatformSms, sendWhatsApp, resendSms, verifySmsGateway, notifyGuardian,
@@ -249,27 +250,53 @@ router.post('/signup', asyncHandler(async (req, res) => {
     }).catch((error) => ({ ok: false, error: String(error?.message ?? error) }));
   }
 
-  const { token, expiresAt } = createSession(userId);
-  res.setHeader('Set-Cookie', [sessionCookie(token), clearGoogleSignupCookie()]);
   const tenant = get('SELECT * FROM tenants WHERE id = ?', tenantId);
+  const publicUser = {
+    id: userId, email, name: data.adminName.trim(), role: 'admin',
+    phone: data.phone ?? null, title: 'Direction', avatarColor: '#0f766e',
+    platformRole: null, tenant: tenantPublic(tenant), access: accessState(tenant),
+  };
+
+  // L'inscription ne délivre pas encore de session : l'adresse doit être
+  // confirmée par le même code à usage unique que pour une connexion normale.
+  // Le bypass n'est activable que dans les bancs d'intégration non-production.
+  if (emailCodeTestBypassEnabled()) {
+    const { token, expiresAt } = createSession(userId);
+    res.setHeader('Set-Cookie', [sessionCookie(token), clearGoogleSignupCookie()]);
+    res.status(201).json({
+      checkoutUrl: checkout?.ok ? checkout.url : null,
+      checkoutReference: checkout?.ok ? checkout.reference : null,
+      checkoutError: checkout && !checkout.ok ? checkout.error : null,
+      contactRequired: Boolean(plan?.manualOnly),
+      user: publicUser,
+      access: accessState(tenant),
+      expiresAt,
+      trialDays: TRIAL_DAYS,
+      emailDelivered: welcome?.status === 'envoye',
+    });
+    return;
+  }
+
+  const challenge = await sendEmailCode({
+    req,
+    user: { id: userId, email, role: 'admin', tenant_id: tenantId },
+    purpose: 'login', tenantId,
+  });
+  await persistNow();
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Set-Cookie', [emailLoginCookie(challenge.ticket), clearGoogleSignupCookie()]);
   res.status(201).json({
-    // Présent uniquement si le paiement en ligne est configuré : le site
-    // redirige alors vers la page Monerails.
+    emailCodeRequired: true,
+    ticket: challenge.ticket,
+    emailHint: challenge.emailHint,
+    expiresAt: challenge.expiresAt,
     checkoutUrl: checkout?.ok ? checkout.url : null,
     checkoutReference: checkout?.ok ? checkout.reference : null,
     checkoutError: checkout && !checkout.ok ? checkout.error : null,
     contactRequired: Boolean(plan?.manualOnly),
-    user: {
-      id: userId, email, name: data.adminName.trim(), role: 'admin',
-      phone: data.phone ?? null, title: 'Direction', avatarColor: '#0f766e',
-      platformRole: null, tenant: tenantPublic(tenant), access: accessState(tenant),
-    },
-    access: accessState(tenant),
-    expiresAt,
     trialDays: TRIAL_DAYS,
-    // Transparence : l'espace est créé même si l'e-mail de bienvenue n'a pas pu
-    // partir (domaine d'expédition non vérifié, incident fournisseur…).
     emailDelivered: welcome?.status === 'envoye',
+    message: 'Votre établissement est créé. Saisissez le code envoyé par e-mail pour ouvrir votre session.',
   });
 }));
 
@@ -1534,18 +1561,11 @@ router.post('/newsletter/:id/send', requirePlatform('manager', 'marketing'), asy
 
 /* --------------------------- Accès à un espace client --------------------- */
 
-/**
- * « Ouvrir l'espace » : le super administrateur entre dans l'espace d'un
- * établissement pour l'accompagner (paramétrage initial, support). Jeton à
- * usage unique, valable 15 minutes, tracé dans le journal.
- */
-router.post('/tenants/:id/impersonate', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
-  const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
-  if (!tenant) throw notFound('Établissement introuvable.');
-  const owner = (tenant.owner_id && get('SELECT * FROM users WHERE id = ?', tenant.owner_id))
-    || get("SELECT * FROM users WHERE tenant_id = ? AND platform_role IS NULL AND role = 'admin' ORDER BY created_at LIMIT 1", tenant.id);
-  if (!owner) throw badRequest("Cet établissement n'a pas encore de compte administrateur.");
+function supportImpersonationContext(tenant, owner) {
+  return { action: 'impersonate', tenantId: tenant.id, ownerId: owner.id };
+}
 
+async function issueImpersonationLink(req, tenant, owner, res) {
   const token = crypto.randomBytes(24).toString('hex');
   run(
     `INSERT INTO impersonation_tokens (token, user_id, created_by, tenant_id, expires_at, used_at, created_at)
@@ -1554,7 +1574,48 @@ router.post('/tenants/:id/impersonate', requirePlatform('owner', 'manager', 'sup
     new Date(Date.now() + 15 * 60 * 1000).toISOString(), now(),
   );
   await logEvent('impersonation_token', { tenantId: tenant.id, by: req.user.email, target: owner.email });
+  res.setHeader('Cache-Control', 'no-store');
   res.json({ url: `/api/auth/impersonate?token=${token}`, expiresIn: 900, email: owner.email });
+}
+
+function loadImpersonationTarget(tenantId) {
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', tenantId);
+  if (!tenant) throw notFound('Établissement introuvable.');
+  const owner = (tenant.owner_id && get('SELECT * FROM users WHERE id = ?', tenant.owner_id))
+    || get("SELECT * FROM users WHERE tenant_id = ? AND platform_role IS NULL AND role = 'admin' ORDER BY created_at LIMIT 1", tenant.id);
+  if (!owner) throw badRequest("Cet établissement n'a pas encore de compte administrateur.");
+  return { tenant, owner };
+}
+
+/**
+ * « Ouvrir l’espace » est une action de support privilégiée : elle exige un
+ * code e-mail de l’agent plateforme avant d’émettre le jeton d’impersonation.
+ */
+router.post('/tenants/:id/impersonate', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  const { tenant, owner } = loadImpersonationTarget(req.params.id);
+  if (emailCodeTestBypassEnabled()) {
+    await issueImpersonationLink(req, tenant, owner, res);
+    return;
+  }
+  const challenge = await sendEmailCode({
+    req, user: req.user, purpose: 'impersonation', tenantId: tenant.id,
+    context: supportImpersonationContext(tenant, owner),
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ emailCodeRequired: true, tenantId: tenant.id, ticket: challenge.ticket, emailHint: challenge.emailHint, expiresAt: challenge.expiresAt });
+}));
+
+router.post('/tenants/:id/impersonate/confirm', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    ticket: z.string().min(10, 'Session de vérification invalide.'),
+    code: z.string().regex(/^\d{6}$/, 'Saisissez les 6 chiffres reçus par e-mail.'),
+  }), req.body);
+  const { tenant, owner } = loadImpersonationTarget(req.params.id);
+  consumeEmailCode({
+    ticket: data.ticket, code: data.code, purpose: 'impersonation', userId: req.user.id,
+    tenantId: tenant.id, context: supportImpersonationContext(tenant, owner),
+  });
+  await issueImpersonationLink(req, tenant, owner, res);
 }));
 
 /* ------------------------- Données de démonstration ----------------------- */

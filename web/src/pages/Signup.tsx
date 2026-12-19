@@ -25,7 +25,7 @@ const STEPS = ['Établissement', 'Pays & devise', 'Offre', 'Votre compte'];
 export function Signup() {
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
-  const { user, setUser } = useAuth();
+  const { user, setUser, loginEmailCode } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { success, info } = useToast();
@@ -60,6 +60,11 @@ export function Signup() {
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [emailVerification, setEmailVerification] = useState<{
+    ticket: string; emailHint: string; checkoutUrl?: string | null; checkoutError?: string | null;
+    contactRequired?: boolean; emailDelivered?: boolean;
+  } | null>(null);
+  const [emailCode, setEmailCode] = useState('');
   const [googleProfile, setGoogleProfile] = useState<{ email: string; name: string } | null>(null);
   const [googleLoading, setGoogleLoading] = useState(searchParams.get('social') === 'google');
 
@@ -152,9 +157,9 @@ export function Signup() {
     setPending(true);
     try {
       const data = await post<{
-        user: User; emailDelivered?: boolean;
-        checkoutUrl?: string | null; checkoutReference?: string | null; checkoutError?: string | null;
-        contactRequired?: boolean;
+        user?: User; emailCodeRequired?: boolean; ticket?: string; emailHint?: string;
+        emailDelivered?: boolean; checkoutUrl?: string | null; checkoutReference?: string | null;
+        checkoutError?: string | null; contactRequired?: boolean;
       }>('/platform/signup', {
         schoolName: schoolName.trim(),
         kind,
@@ -172,6 +177,17 @@ export function Signup() {
         newsletter,
         payNow,
       });
+      if (data.emailCodeRequired && data.ticket) {
+        setEmailVerification({
+          ticket: data.ticket, emailHint: data.emailHint ?? email.trim().toLowerCase(),
+          checkoutUrl: data.checkoutUrl, checkoutError: data.checkoutError,
+          contactRequired: data.contactRequired, emailDelivered: data.emailDelivered,
+        });
+        setEmailCode('');
+        setPassword('');
+        return;
+      }
+      if (!data.user) throw new Error('Réponse d’inscription inattendue.');
       setUser(data.user);
       if (payNow && data.checkoutUrl) {
         // Navigation complète : la page de paiement Monerails prend le relais.
@@ -184,8 +200,6 @@ export function Signup() {
         info('Paiement en ligne indisponible', `${data.checkoutError} Votre essai gratuit de 7 jours démarre quand même.`);
       }
       success(`Bienvenue ${adminName.split(' ')[0]} ! Votre essai gratuit de 7 jours démarre maintenant.`);
-      // L'espace est créé dans tous les cas ; si l'e-mail de bienvenue n'a pas pu
-      // partir, on le dit clairement plutôt que de laisser l'utilisateur attendre.
       if (data.emailDelivered === false) {
         info(
           'Espace créé — e-mail de bienvenue non envoyé',
@@ -195,6 +209,53 @@ export function Signup() {
       navigate('/app', { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Création impossible. Réessayez dans un instant.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function confirmSignupEmailCode() {
+    if (!emailVerification) return;
+    setPending(true);
+    setError(null);
+    try {
+      const outcome = await loginEmailCode(emailVerification.ticket, emailCode.trim());
+      if (outcome.mfaRequired) {
+        navigate(`/connexion?verification=email`, { replace: true });
+        return;
+      }
+      if (payNow && emailVerification.checkoutUrl) {
+        window.location.assign(emailVerification.checkoutUrl);
+        return;
+      }
+      if (emailVerification.checkoutError && payNow) {
+        info('Paiement en ligne indisponible', `${emailVerification.checkoutError} Votre essai gratuit de 7 jours démarre quand même.`);
+      }
+      if (emailVerification.emailDelivered === false) {
+        info('E-mail de bienvenue indisponible', 'Votre adresse a été confirmée et votre session est ouverte. Les informations de l’établissement sont accessibles dans votre espace.');
+      }
+      success(`Bienvenue ${adminName.split(' ')[0]} ! Votre adresse e-mail est confirmée.`);
+      navigate('/app', { replace: true });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Code invalide ou expiré. Réessayez.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function resendSignupEmailCode() {
+    if (!emailVerification) return;
+    setPending(true);
+    setError(null);
+    try {
+      const result = await post<{ ticket: string; emailHint: string }>('/auth/email-code/resend', {
+        ticket: emailVerification.ticket,
+      });
+      setEmailVerification((current) => current ? { ...current, ticket: result.ticket, emailHint: result.emailHint } : current);
+      setEmailCode('');
+      info('Code renvoyé', `Un nouveau code a été envoyé à ${result.emailHint}.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Impossible de renvoyer le code. Réessayez.');
     } finally {
       setPending(false);
     }
@@ -239,7 +300,47 @@ export function Signup() {
             <span className="pill-soft"><Wallet size={13} /> {country.currency}</span>
           </div>
           <h2>{t("Créer mon établissement")}</h2>
-          <p className="sub">{t("Étape")} {step + 1} {t("sur")} {STEPS.length} — {t(STEPS[step])}</p>
+          <p className="sub">{emailVerification
+            ? t('Vérifiez l’adresse e-mail pour ouvrir votre session.')
+            : <>{t("Étape")} {step + 1} {t("sur")} {STEPS.length} — {t(STEPS[step])}</>}</p>
+          {emailVerification ? (
+            <div className="stack gap-16 mt-16">
+              <div className="callout info">
+                <Mail size={17} />
+                <div className="grow">
+                  <strong>{t('Un code de sécurité a été envoyé')}</strong>
+                  <p className="small">{t('Saisissez le code reçu à')} <strong>{emailVerification.emailHint}</strong> {t('pour confirmer votre adresse et ouvrir votre session.')}</p>
+                </div>
+              </div>
+              <form className="stack gap-14" onSubmit={(event) => { event.preventDefault(); confirmSignupEmailCode(); }}>
+                <Field htmlFor="signup-email-code" label={t('Code reçu par e-mail')}>
+                  <Input
+                    id="signup-email-code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    placeholder="123456"
+                    value={emailCode}
+                    onChange={(event) => setEmailCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                    maxLength={6}
+                    required
+                  />
+                </Field>
+                {error && <p className="form-alert" role="alert"><AlertTriangle size={15} /> <span>{error}</span></p>}
+                <Button type="submit" variant="primary" block loading={pending} disabled={emailCode.length !== 6 || pending}>
+                  {t('Confirmer l’adresse e-mail')} <ArrowRight size={16} />
+                </Button>
+              </form>
+              <div className="row gap-10 wrap">
+                <Button variant="ghost" loading={pending} disabled={pending} onClick={resendSignupEmailCode}>
+                  {t('Renvoyer le code')}
+                </Button>
+                <Link className="link-btn" to="/connexion?verification=email">
+                  {t('Continuer la vérification depuis la connexion')}
+                </Link>
+              </div>
+            </div>
+          ) : <>
           {googleLoading ? <p className="small muted" role="status">{t("Vérification du compte Google…")}</p> : googleProfile ? (
             <p className="pill-soft" role="status">{t("Google vérifié")} : {googleProfile.email}</p>
           ) : (
@@ -524,6 +625,7 @@ export function Signup() {
           <Link className="btn btn-secondary btn-block" to="/connexion">
             <Mail size={15} /> {t("Se connecter à mon espace")}
           </Link>
+          </>}
         </div>
       </main>
     </div>
