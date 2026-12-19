@@ -7,7 +7,7 @@
  * peut être relancé après configuration.
  */
 import { all, get, run, now, uid } from './db.js';
-import { mailConfig, mailReady } from './settings.js';
+import { mailConfig, mailReady, mailProviderCandidates } from './settings.js';
 import { supportContact } from './content.js';
 
 const BRAND = {
@@ -95,6 +95,7 @@ export function mailerStatus() {
   return {
     configured: mailReady(),
     provider: config.provider || null,
+    availableProviders: mailProviderCandidates(config),
     from: config.from,
     fromValid: config.fromValid !== false,
     fallbackFrom: config.fallbackFrom ?? null,
@@ -128,7 +129,10 @@ export function mailDeliverySummary() {
   const config = mailConfig();
   const lastError = status.lastError?.message ?? null;
   const advice = lastError ? explainMailError(lastError) : '';
-  const blocked = /403|401|not verified|testing emails|validation_error|domain|domaine|no such|quota/i.test(lastError ?? '');
+  const failureIsNewest = Boolean(lastError && (!status.lastSentAt
+    || Date.parse(status.lastError?.at ?? '') > Date.parse(status.lastSentAt)));
+  const blocked = failureIsNewest
+    && /403|401|not verified|testing emails|validation_error|domain|domaine|no such|quota/i.test(lastError ?? '');
   const canDeliver = Boolean(status.configured) && !blocked;
   return {
     configured: Boolean(status.configured),
@@ -175,10 +179,8 @@ export function explainSmtpError(error) {
  * la connexion et s'authentifie. C'est le moyen le plus rapide de savoir si le
  * mot de passe d'application est le bon avant d'écrire aux familles.
  */
-export async function verifyMailTransport() {
-  const config = mailConfig();
-  const started = Date.now();
-  if (config.provider === 'relay') {
+async function verifyMailProvider(config, provider, started) {
+  if (provider === 'relay') {
     if (!config.relayUrl) {
       return { ok: false, provider: 'relay', error: "Renseignez l'adresse du relais e-mail (URL HTTPS).", latencyMs: 0 };
     }
@@ -217,7 +219,7 @@ export async function verifyMailTransport() {
       };
     }
   }
-  if (config.provider === 'brevo') {
+  if (provider === 'brevo') {
     if (!config.brevoApiKey) {
       return { ok: false, provider: 'brevo', error: 'Renseignez la clé API Brevo.', latencyMs: 0 };
     }
@@ -247,7 +249,7 @@ export async function verifyMailTransport() {
       };
     }
   }
-  if (config.provider === 'smtp') {
+  if (provider === 'smtp') {
     if (!config.smtp.host || !config.smtp.user || !config.smtp.pass) {
       return { ok: false, provider: 'smtp', error: 'Renseignez le serveur, l’utilisateur et le mot de passe SMTP.', latencyMs: 0 };
     }
@@ -285,7 +287,7 @@ export async function verifyMailTransport() {
       };
     }
   }
-  if (config.provider === 'resend') {
+  if (provider === 'resend') {
     if (!config.resendApiKey) {
       return { ok: false, provider: 'resend', error: 'Aucune clé API Resend enregistrée.', latencyMs: 0 };
     }
@@ -314,7 +316,48 @@ export async function verifyMailTransport() {
       };
     }
   }
-  return { ok: false, provider: null, latencyMs: 0, error: 'Aucun fournisseur e-mail n’est configuré.' };
+  return { ok: false, provider, latencyMs: Date.now() - started, error: `Fournisseur e-mail inconnu : ${provider || 'aucun'}.` };
+}
+
+/** Vérifie le fournisseur principal, puis les replis configurés dans l'ordre. */
+export async function verifyMailTransport() {
+  const config = mailConfig();
+  const providers = mailProviderCandidates(config);
+  const started = Date.now();
+  const failures = [];
+  const selectedProvider = String(config.provider ?? '').trim().toLowerCase();
+
+  // Un fournisseur explicitement choisi mais incomplet doit fournir son
+  // diagnostic précis (clé manquante, hôte SMTP, URL de relais), même s'il
+  // reste d'autres canaux configurés en secours.
+  if (selectedProvider && selectedProvider !== 'none' && !providers.includes(selectedProvider)) {
+    const selectedResult = await verifyMailProvider(config, selectedProvider, started);
+    if (!selectedResult.ok) {
+      failures.push({ provider: selectedProvider, error: selectedResult.error ?? 'Vérification impossible.' });
+    }
+  }
+  if (!providers.length && !failures.length) {
+    return { ok: false, provider: null, latencyMs: 0, error: 'Aucun fournisseur e-mail n’est configuré.' };
+  }
+
+  for (const provider of providers) {
+    const result = await verifyMailProvider(config, provider, started);
+    if (result.ok) {
+      return {
+        ...result,
+        fallback: provider !== config.provider,
+        attemptedFailures: failures,
+      };
+    }
+    failures.push({ provider, error: result.error ?? 'Vérification impossible.' });
+  }
+  return {
+    ok: false,
+    provider: config.provider || providers[0],
+    latencyMs: Date.now() - started,
+    error: failures.map(({ provider, error }) => `${provider}: ${error}`).join(' | ').slice(0, 500),
+    attemptedFailures: failures,
+  };
 }
 
 /* ------------------- Contrôle du domaine d'expédition -------------------- */
@@ -779,29 +822,24 @@ async function verifiedSenderFrom(apiKey) {
   return value;
 }
 
-async function deliver(config, message) {
-  if (config.provider === 'relay') {
-    // Relais HTTPS : pas de secours d'expéditeur (c'est le compte qui envoie
-    // qui fixe l'adresse), donc un seul essai clair et actionnable.
+async function deliverWithProvider(config, message, provider) {
+  if (provider === 'relay') {
     const id = await sendWithRelay(config, message);
     return { id, provider: 'relay' };
   }
-  if (config.provider === 'brevo') {
-    // Pas de secours d'expéditeur : Brevo n'accepte que des adresses
-    // explicitement confirmées, deviner une autre adresse serait inutile.
+  if (provider === 'brevo') {
     const id = await sendWithBrevo(config, message);
     return { id, provider: 'brevo' };
   }
-  if (config.provider === 'resend') {
+  if (provider === 'resend') {
     try {
       const id = await sendWithResend(config, message);
       return { id, provider: 'resend' };
     } catch (error) {
       const text = String(error?.message ?? error);
       if (!isSenderProblem(text)) throw error;
-      // Deux secours, dans l'ordre de qualité : un domaine réellement vérifié
-      // chez le fournisseur (écrit à n'importe quel destinataire), puis
-      // l'expéditeur de secours configuré (adresse de test, limitée au compte).
+      // D’abord un domaine Resend vérifié (tous destinataires), puis
+      // l’expéditeur de secours, qui peut être limité au compte de test.
       const candidates = [];
       const verified = await verifiedSenderFrom(config.resendApiKey);
       if (verified && verified !== config.from) candidates.push({ from: verified, provider: 'resend-verified' });
@@ -820,8 +858,34 @@ async function deliver(config, message) {
       throw lastError;
     }
   }
-  const id = await sendWithSmtp(config, message);
-  return { id, provider: 'smtp' };
+  if (provider === 'smtp') {
+    const id = await sendWithSmtp(config, message);
+    return { id, provider: 'smtp' };
+  }
+  throw new Error(`Fournisseur e-mail inconnu : ${provider}`);
+}
+
+/**
+ * Essaie le fournisseur choisi en premier, puis chaque relais réellement
+ * configuré. Un relais cassé ou un quota atteint ne bloque ainsi pas les codes
+ * de connexion ni les liens de récupération si un autre canal est disponible.
+ */
+async function deliver(config, message) {
+  const providers = mailProviderCandidates(config);
+  if (!providers.length) throw new Error('Aucun fournisseur e-mail configuré.');
+  const errors = [];
+  for (const provider of providers) {
+    try {
+      return await deliverWithProvider(config, message, provider);
+    } catch (error) {
+      errors.push({ provider, message: String(error?.message ?? error).slice(0, 240) });
+    }
+  }
+  const summary = errors.map(({ provider, message: error }) => `${provider}: ${error}`).join(' | ');
+  const failure = new Error(`Échec de tous les fournisseurs e-mail configurés — ${summary}`.slice(0, 700));
+  failure.cause = errors.at(-1)?.message ?? null;
+  failure.providerErrors = errors;
+  throw failure;
 }
 
 /**

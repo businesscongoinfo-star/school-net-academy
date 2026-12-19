@@ -3281,7 +3281,7 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
 type IntegrationsPayload = {
   supabase: { configured: boolean; url: string | null; project: string | null; auth: boolean };
   mail: {
-    configured: boolean; provider: string | null; from: string; replyTo: string | null;
+    configured: boolean; provider: string | null; availableProviders?: string[]; from: string; replyTo: string | null;
     counts: { total: number; sent: number; pending: number; failed: number };
     smtp: { host: string; port: number; user: string };
     relayConfigured?: boolean; relayUrl?: string | null;
@@ -3803,7 +3803,7 @@ function IntegrationsTab() {
     mutationFn: async () => {
       await put('/platform/integration/mail', mailPayload());
       return post<{
-        ok: boolean; provider: string | null; host?: string; port?: number;
+        ok: boolean; provider: string | null; fallback?: boolean; host?: string; port?: number;
         latencyMs: number; error: string | null; advice?: string;
       }>('/platform/integration/mail/verify', {});
     },
@@ -3815,7 +3815,13 @@ function IntegrationsTab() {
           : result.provider === 'brevo' ? 'clé Brevo'
           : 'Resend';
         success(
-          (result.provider === 'relay' ? __snaT("Relais e-mail vérifié en {value1} ms — un message de test vient de partir.", { value1: result.latencyMs }) : __snaT("Connexion {value1} vérifiée en {value2} ms — les e-mails peuvent partir.", { value1: canal, value2: result.latencyMs })),
+          result.fallback
+            ? result.provider === 'relay'
+              ? __snaT("Le relais de secours a accepté le test en {value1} ms; le fournisseur principal est indisponible. Vérifiez la boîte et les indésirables : l’acceptation ne confirme pas la livraison.", { value1: result.latencyMs })
+              : __snaT("Le fournisseur de secours {value1} fonctionne; le fournisseur principal est indisponible.", { value1: canal })
+            : result.provider === 'relay'
+              ? __snaT("Relais joignable en {value1} ms — il a accepté le test. Vérifiez la boîte et les indésirables : cela ne confirme pas la livraison.", { value1: result.latencyMs })
+              : __snaT("Connexion {value1} vérifiée en {value2} ms — les e-mails peuvent partir.", { value1: canal, value2: result.latencyMs }),
         );
       } else {
         toastError(result.advice || result.error || __snaT('Vérification impossible.'));
@@ -3877,7 +3883,7 @@ function IntegrationsTab() {
     }>('/platform/integration/mail/test', { to: testTo });
     },
     onSuccess: (result) => {
-      if (result.status === 'envoye') success(__snaT("E-mail de test envoyé à {value1}.", { value1: testTo }));
+      if (result.status === 'envoye') success(__snaT("Le relais ou fournisseur a accepté le test pour {value1}. Vérifiez la boîte et les indésirables : l’acceptation ne garantit pas la réception.", { value1: testTo }));
       else toastError(result.advice || result.error || __snaT("Envoi impossible : vérifiez la configuration."));
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
@@ -3891,6 +3897,9 @@ function IntegrationsTab() {
   const mail = data?.mail;
   const supabase = data?.supabase;
   const persistence = data?.persistence;
+  const mailProviderLabel = (provider: string) => provider === 'relay' ? __snaT('Relais maison (HTTPS)')
+    : provider === 'brevo' ? 'Brevo' : provider === 'resend' ? 'Resend'
+      : provider === 'smtp' ? 'SMTP' : provider;
 
   // Verdict d'expédition : un expéditeur bien formé ne suffit pas, il faut un
   // domaine qui existe (DNS) et que le fournisseur ait validé (DKIM/SPF).
@@ -3928,14 +3937,23 @@ function IntegrationsTab() {
               <div className="strong">{<StaticText source={"E-mails"} />}</div>
               <div className="tiny muted">
                 {mail?.configured
-                  ? (mail.provider === 'relay' ? __snaT('Relais maison (HTTPS)') : mail.provider === 'resend' ? 'Resend' : 'SMTP')
+                  ? mailProviderLabel(mail.provider ?? '')
                   : __snaT('Aucun expéditeur')}
+                {mail?.availableProviders && mail.availableProviders.length > 1 && (
+                  <div className="tiny muted">
+                    {__snaT('Secours actifs : {providers}', {
+                      providers: mail.availableProviders.filter((provider) => provider !== mail.provider)
+                        .map(mailProviderLabel).join(', '),
+                    })}
+                  </div>
+                )}
               </div>
             </div>
             <Badge tone={mail?.configured ? 'success' : 'warning'}>{__snaT(mail?.configured ? 'Actif' : 'À configurer')}</Badge>
           </div>
           <p className="small muted" style={{ marginTop: 10 }}>
             {mail?.counts.sent ?? 0}{<StaticText source={" envoyés · "} />}{mail?.counts.pending ?? 0}{<StaticText source={" en attente · "} />}{mail?.counts.failed ?? 0}{<StaticText source={" échecs"} />}</p>
+          <p className="tiny muted">{__snaT('« Envoyé » signifie accepté par le relais/fournisseur, pas nécessairement reçu dans la boîte du destinataire.')}</p>
         </Card>
         <Card className="card-pad">
           <div className="row gap-10">

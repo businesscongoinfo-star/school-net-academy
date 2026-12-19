@@ -1,5 +1,5 @@
 import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, KeyRound, Mail, ShieldCheck } from 'lucide-react';
 import { ApiError, post } from '../lib/api';
@@ -131,11 +131,10 @@ function readSupabaseTokens() {
   const raw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : window.location.hash;
   const hash = new URLSearchParams(raw);
   const query = new URLSearchParams(window.location.search);
-  return {
-    accessToken: hash.get('access_token') ?? '',
-    type: hash.get('type') ?? '',
-    error: hash.get('error_description') ?? query.get('error_description') ?? '',
-  };
+  const accessToken = hash.get('access_token') ?? '';
+  const type = hash.get('type') ?? '';
+  const error = hash.get('error_description') ?? query.get('error_description') ?? '';
+  return { accessToken, type, error };
 }
 
 export function ResetPassword() {
@@ -146,6 +145,13 @@ export function ResetPassword() {
   const token = params.get('token') ?? '';
   const [supabase] = useState(readSupabaseTokens);
   const accessToken = supabase.accessToken;
+  useEffect(() => {
+    if (accessToken || supabase.type || supabase.error) {
+      // Retirer le fragment après l'avoir capturé dans l'état. Le parseur doit
+      // rester pur, car React StrictMode peut l'appeler deux fois au montage.
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
+    }
+  }, [accessToken, supabase.type, supabase.error]);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [pending, setPending] = useState(false);
@@ -159,7 +165,7 @@ export function ResetPassword() {
     if (password !== confirm) return setError(__snaT('Les deux mots de passe ne correspondent pas.'));
     setPending(true);
     try {
-      if (accessToken) await post('/auth/reset-supabase', { accessToken, password });
+      if (accessToken) await post('/auth/reset-supabase', { accessToken, type: supabase.type, password });
       else await post('/auth/reset', { token, password });
       setDone(true);
       window.setTimeout(() => navigate('/connexion', { replace: true }), 1600);
@@ -178,7 +184,7 @@ export function ResetPassword() {
     );
   }
 
-  if (!token && !accessToken) {
+  if (!token && (!accessToken || supabase.type !== 'recovery')) {
     return (
       <AuthFrame title={__snaT("Lien invalide")} subtitle={__snaT("Ce lien de réinitialisation est incomplet ou a déjà été utilisé.")}>
         <Link className="btn btn-primary btn-block" to="/mot-de-passe-oublie">{__snaT("Demander un nouveau lien")}</Link>

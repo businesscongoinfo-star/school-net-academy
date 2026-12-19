@@ -3,8 +3,8 @@ import { readGoogleSignup, clearGoogleSignupCookie } from '../googleSignup.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
-import { parseBody, asyncHandler, badRequest, notFound, forbidden } from '../helpers.js';
-import { hashPassword, createSession, sessionCookie, revokeAllSessions } from '../auth.js';
+import { parseBody, asyncHandler, HttpError, badRequest, notFound, forbidden } from '../helpers.js';
+import { hashPassword, digestPasswordResetToken, createSession, sessionCookie, revokeAllSessions } from '../auth.js';
 import { sendEmailCode, consumeEmailCode, emailLoginCookie, emailCodeTestBypassEnabled } from '../emailAuth.js';
 import {
   getPlanCatalog, planById, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
@@ -41,6 +41,14 @@ import {
 import { INSTITUTION_TYPE_IDS, normalizeInstitutionType } from '../institution-types.js';
 
 const router = Router();
+
+async function persistPasswordRecoveryState() {
+  const result = await persistNow();
+  if (persistenceStatus().mode === 'supabase' && result?.saved !== true) {
+    throw new HttpError(503, 'Le changement d’accès n’a pas pu être enregistré durablement. Vérifiez l’état de la persistance puis réessayez.');
+  }
+  return result;
+}
 
 function universitySupportCta() {
   const subject = encodeURIComponent('Activation manuelle de mon compte universitaire');
@@ -361,6 +369,8 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
     ? { status: 'ignore' }
     : await sendMail({
       to: email,
+      tenantId,
+      sensitive: true,
       kind: 'bienvenue',
       ...welcomeEmail({
         name: data.ownerName.trim(),
@@ -1010,16 +1020,22 @@ router.post('/tenants/:id/owner/access', requirePlatform('owner', 'manager', 'su
   if (!owner) throw notFound('Aucun compte de direction pour cet établissement.');
 
   const temporaryPassword = `sna-${crypto.randomBytes(4).toString('hex')}`;
-  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(temporaryPassword), now(), owner.id);
-  await syncAuthUser({ email: owner.email, password: temporaryPassword, name: owner.name }).catch(() => null);
+  const updatedAt = now();
+  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(temporaryPassword), updatedAt, owner.id);
+  revokeAllSessions(owner.id);
+  run('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL', updatedAt, owner.id);
   recordAudit({
     req, action: 'ecole.acces_reinitialise', entity: 'user', entityId: owner.id,
     after: { email: owner.email, tenant: tenant.name },
     schoolId: tenant.id, tenantId: tenant.id,
   });
+  await persistPasswordRecoveryState();
+  await syncAuthUser({ email: owner.email, password: temporaryPassword, name: owner.name }).catch(() => null);
 
   const sent = await sendMail({
     to: owner.email,
+    tenantId: tenant.id,
+    sensitive: true,
     kind: 'bienvenue',
     ...welcomeEmail({
       name: owner.name, tenantName: tenant.name, email: owner.email,
@@ -1408,6 +1424,8 @@ router.post('/staff', requirePlatform('manager'), asyncHandler(async (req, res) 
   });
   const emailResult = await sendMail({
     to: email,
+    tenantId: null,
+    sensitive: !data.password,
     kind: 'bienvenue',
     ...welcomeEmail({
       name: data.name.trim(),
@@ -1714,7 +1732,7 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
   const current = getSetting('mail', {}) || {};
   const next = {
     ...current,
-    provider: data.provider === 'none' ? '' : data.provider,
+    provider: data.provider,
     from: data.from ?? current.from,
     replyTo: data.replyTo ?? current.replyTo,
   };
@@ -1834,17 +1852,33 @@ router.post('/access-requests/:id/link', requirePlatform('owner', 'manager', 'su
   const request = get('SELECT * FROM access_requests WHERE id = ?', req.params.id);
   if (!request) throw notFound("Demande d'accès introuvable.");
   if (request.status !== 'ouverte') throw badRequest('Cette demande est déjà traitée.');
-  const user = get('SELECT id, email, name FROM users WHERE id = ?', request.user_id);
+  const user = get('SELECT id, email, name, tenant_id FROM users WHERE id = ?', request.user_id);
   if (!user) throw notFound('Le compte associé n’existe plus.');
 
-  const token = crypto.randomBytes(24).toString('hex');
+  const token = crypto.randomBytes(32).toString('base64url');
+  const tokenDigest = digestPasswordResetToken(token);
   const expires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-  run('INSERT INTO password_resets (token, user_id, expires_at, used_at, created_at) VALUES (?, ?, ?, NULL, ?)',
-    token, user.id, expires, now());
+  const createdAt = now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (!get("SELECT id FROM access_requests WHERE id = ? AND status = 'ouverte'", request.id)) {
+      throw badRequest('Cette demande a déjà été traitée.');
+    }
+    run('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL', createdAt, user.id);
+    run('INSERT INTO password_resets (token, user_id, expires_at, used_at, created_at) VALUES (?, ?, ?, NULL, ?)',
+      tokenDigest, user.id, expires, createdAt);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà fermée */ }
+    throw error;
+  }
+  await persistPasswordRecoveryState();
   const url = `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/reinitialiser?token=${token}`;
 
   const mail = await sendMail({
     to: user.email,
+    tenantId: user.tenant_id ?? null,
+    sensitive: true,
     kind: 'reinitialisation',
     ...resetEmail({ name: user.name, link: url, minutes: 24 * 60 }),
   }).catch((error) => ({ status: 'echec', error: String(error?.message ?? error) }));
@@ -1854,6 +1888,7 @@ router.post('/access-requests/:id/link', requirePlatform('owner', 'manager', 'su
   run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = ?, note = ?, updated_at = ? WHERE id = ?",
     now(), req.user.email ?? 'plateforme',
     mail.status === 'envoye' ? 'lien envoyé par e-mail' : 'lien remis à la main', now(), request.id);
+  await persistPasswordRecoveryState();
 
   res.json({
     ok: true,
@@ -1870,17 +1905,32 @@ router.post('/access-requests/:id/temp-password', requirePlatform('owner', 'mana
   const request = get('SELECT * FROM access_requests WHERE id = ?', req.params.id);
   if (!request) throw notFound("Demande d'accès introuvable.");
   if (request.status !== 'ouverte') throw badRequest('Cette demande est déjà traitée.');
-  const user = get('SELECT id, email, name FROM users WHERE id = ?', request.user_id);
+  const user = get('SELECT id, email, name, tenant_id FROM users WHERE id = ?', request.user_id);
   if (!user) throw notFound('Le compte associé n’existe plus.');
 
   const password = generatedPassword();
-  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(password), now(), user.id);
-  run("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL", now(), user.id);
-  run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = ?, note = ?, updated_at = ? WHERE id = ?",
-    now(), req.user.email ?? 'plateforme', 'mot de passe temporaire', now(), request.id);
+  const timestamp = now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (!get("SELECT id FROM access_requests WHERE id = ? AND status = 'ouverte'", request.id)) {
+      throw badRequest('Cette demande a déjà été traitée.');
+    }
+    run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(password), timestamp, user.id);
+    revokeAllSessions(user.id);
+    run("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL", timestamp, user.id);
+    run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = ?, note = ?, updated_at = ? WHERE id = ?",
+      timestamp, req.user.email ?? 'plateforme', 'mot de passe temporaire', timestamp, request.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà fermée */ }
+    throw error;
+  }
+  await persistPasswordRecoveryState();
 
   const mail = await sendMail({
     to: user.email,
+    tenantId: user.tenant_id ?? null,
+    sensitive: true,
     kind: 'securite',
     subject: 'Votre mot de passe temporaire — School Net Academy',
     html: renderEmail({

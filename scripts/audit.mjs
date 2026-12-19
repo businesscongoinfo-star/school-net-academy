@@ -2029,7 +2029,12 @@ async function main() {
     expect(restore.status === 200, `retour au mot de passe de démonstration → ${restore.status}`);
     const restored = await client.post('/api/auth/login', { email: ACCOUNTS.teacher, password: PASSWORD });
     expect(restored.status === 200, 'mot de passe de démonstration non rétabli');
-    return 'token à usage unique · mot de passe de démo rétabli';
+    if (teacher && restored.headers.get('set-cookie')) {
+      // La réinitialisation révoque volontairement toutes les sessions. Les
+      // contrôles de rôles suivants doivent repartir avec la nouvelle session.
+      teacher.cookie = restored.headers.get('set-cookie').split(';')[0];
+    }
+    return 'token à usage unique · mot de passe de démo rétabli · sessions reconnectées';
   });
 
   await check('Mot de passe', 'Connexion sociale non configurée → 501 explicite', async () => {

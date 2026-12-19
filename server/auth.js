@@ -106,6 +106,11 @@ export function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(candidate, expected);
 }
 
+/** Les jetons de récupération ne doivent jamais être stockés en clair. */
+export function digestPasswordResetToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
 /** Numéro d'époque de session : l'incrémenter invalide tous les jetons émis. */
 export function sessionEpochOf(userId) {
   return Number(get('SELECT session_epoch FROM users WHERE id = ?', userId)?.session_epoch) || 0;
