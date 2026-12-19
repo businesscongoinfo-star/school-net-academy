@@ -7,6 +7,7 @@ import type { PublicLanguage } from '../lib/public-languages';
 import { StaticText } from '../components/static-text';
 import { ResourceShop } from './ResourceShop';
 import { StudentHistoryReport } from '../components/student-history-report';
+import { LearningTutor } from '../components/learning-tutor';
 import type { StudentHistoryResponse } from '../lib/types';
 
 
@@ -21,6 +22,7 @@ type Snapshot = {
   lessons: { id: string; courseId: string; title: string; kind: string; durationMinutes: number; summary: string | null; resourceUrl: string | null; liveAt: string | null; meetingUrl: string | null }[];
   documents: { id: string; title: string; kind: string; fileName: string; mime: string; size: number; createdAt: string; source?: 'admission' | 'portail_etudiant'; url?: string }[];
   announcements: { id: string; title: string; body: string; publishedAt: string | null }[];
+  tutorAvailable: boolean;
 };
 type StudentThread = { id: string; subject: string; status: 'ouvert' | 'ferme'; lastMessagePreview: string | null; lastMessageAt: string | null; messageCount: number };
 type StudentMessage = { id: string | null; body: string; authorName: string | null; authorRole: string; mine: boolean; createdAt: string };
@@ -96,6 +98,14 @@ export function StudentPortal() {
   }, [data?.student.studentType, params, section, setParams]);
 
   useEffect(() => {
+    if (!data || data.tutorAvailable || section !== 'tuteur') return;
+    setSection('accueil');
+    const updated = new URLSearchParams(params);
+    updated.delete('section');
+    setParams(updated, { replace: true });
+  }, [data, params, section, setParams]);
+
+  useEffect(() => {
     if (user?.role !== 'student' || section !== 'messages') return;
     let live = true;
     get<{ items: StudentThread[] }>('/messages').then((result) => {
@@ -147,6 +157,7 @@ export function StudentPortal() {
   const isSchoolChild = data?.student.studentType === 'eleve';
   const tabs = [
     ['accueil', 'Accueil'], ['cours', 'Mes cours'], ['dossier', 'Mon dossier'], ['documents', 'Documents'],
+    ...(data?.tutorAvailable ? [['tuteur', 'Tuteur pédagogique']] : []),
     ...(!isSchoolChild ? [['boutique', 'Boutique']] : []), ['messages', 'Messages'], ['annonces', 'Annonces'],
   ];
   return <main style={shell} dir={language === 'ar' ? 'rtl' : 'ltr'}>
@@ -204,6 +215,7 @@ export function StudentPortal() {
           })}
         </article>)}
       </section>}
+      {section === 'tuteur' && data.tutorAvailable && <LearningTutor />}
       {section === 'dossier' && <section style={{ marginTop: 16 }}>
         <h1>{t('Mon dossier scolaire')}</h1>
         <p className="muted">{isSchoolChild

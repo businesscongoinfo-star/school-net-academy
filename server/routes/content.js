@@ -4,7 +4,7 @@ import { get, run, now } from '../db.js';
 import { z } from 'zod';
 import { parseBody, asyncHandler, forbidden, badRequest } from '../helpers.js';
 import { requireAuth } from '../auth.js';
-import { readContent, writeSection, resetSection, DEFAULT_CONTENT } from '../content.js';
+import { readContent, writeSection, resetSection, DEFAULT_CONTENT, safeContactEmail } from '../content.js';
 import { recordAudit } from '../audit.js';
 
 /**
@@ -31,7 +31,13 @@ function publicSiteContent(content) {
     const { price, priceFcfa, localPrice, localCurrency, ...publicPlan } = plan;
     return { ...publicPlan, manualOnly: true };
   });
-  return { ...content, pricing: { ...content.pricing, plans } };
+  // Une ancienne adresse de démonstration signalée comme erronée peut encore
+  // exister dans une base Render. Elle reste éditable par le propriétaire,
+  // mais aucun visiteur ne reçoit cette adresse dans la réponse publique.
+  const contact = content.contact ? { ...content.contact, email: safeContactEmail(content.contact.email) } : content.contact;
+  const secretariat = content.secretariat ? { ...content.secretariat, email: safeContactEmail(content.secretariat.email) } : content.secretariat;
+  const legal = content.legal ? { ...content.legal, contactEmail: safeContactEmail(content.legal.contactEmail) } : content.legal;
+  return { ...content, contact, secretariat, legal, pricing: { ...content.pricing, plans } };
 }
 
 publicRouter.get('/', asyncHandler(async (_req, res) => {
@@ -113,7 +119,9 @@ const pricingSchema = z.object({
 }).partial();
 
 const contactSchema = z.object({
-  title: text(120), text: text(600), email: text(160), phone: text(40), hours: text(200), address: text(160),
+  title: text(120), text: text(600),
+  email: z.string().trim().email('Adresse e-mail invalide.').max(160).or(z.literal('')),
+  phone: text(40), hours: text(200), address: text(160),
 }).partial();
 
 const secretariatSchema = z.object({
@@ -131,7 +139,7 @@ const legalDocumentSchema = z.object({
 }).strict();
 const legalSchema = z.object({
   updatedAt: z.string().trim().min(1).max(40),
-  contactEmail: z.string().trim().email('Adresse e-mail invalide.').max(160),
+  contactEmail: z.string().trim().email('Adresse e-mail invalide.').max(160).or(z.literal('')),
   contactTitle: z.string().trim().min(1).max(100),
   contactText: z.string().trim().min(1).max(600),
   terms: legalDocumentSchema,
@@ -193,6 +201,7 @@ adminRouter.put('/', requireAuth, requireWriter, asyncHandler(async (req, res) =
 
   if (sections.includes('social') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur peut modifier les réseaux sociaux.');
   if (sections.includes('branding') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier le logo.');
+  if (sections.includes('contact') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier les coordonnées publiques.');
   if (sections.includes('secretariat') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier les coordonnées du secrétariat.');
   if (sections.includes('legal') && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier les textes légaux.');
   const current = readContent().content;
@@ -225,6 +234,7 @@ adminRouter.post('/reset', requireAuth, requireWriter, asyncHandler(async (req, 
   const { section } = parseBody(z.object({ section: z.enum(['branding', 'hero', 'stats', 'partners', 'illustrations', 'pricing', 'contact', 'secretariat', 'legal', 'banner', 'social', 'video']) }), req.body);
   if (section === 'social' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur peut modifier les réseaux sociaux.');
   if (section === 'branding' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier le logo.');
+  if (section === 'contact' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier les coordonnées publiques.');
   if (section === 'secretariat' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier les coordonnées du secrétariat.');
   if (section === 'legal' && req.user.platformRole !== 'owner') throw forbidden('Seul le super administrateur propriétaire peut modifier les textes légaux.');
   resetSection(section);

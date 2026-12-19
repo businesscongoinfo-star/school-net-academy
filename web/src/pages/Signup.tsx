@@ -10,7 +10,7 @@ import { ApiError, get, post } from '../lib/api';
 import { Logo } from '../components/logo';
 import { LanguageSelector } from '../components/language-selector';
 import { PUBLIC_COPY } from '../lib/public-languages';
-import { mergeContent, useSiteContent } from '../lib/content';
+import { contactHref, mergeContent, useSiteContent } from '../lib/content';
 import { MonerailsCoverage } from '../components/monerails-coverage';
 import { Button, Field, Input, Select } from '../components/ui';
 import { useToast } from '../components/toast';
@@ -30,7 +30,8 @@ export function Signup() {
   const [searchParams] = useSearchParams();
   const { success, info } = useToast();
   const siteContent = useSiteContent();
-  const supportEmail = mergeContent(siteContent.data).contact.email;
+  const publicContact = mergeContent(siteContent.data).contact;
+  const supportHref = contactHref(publicContact, 'Ouverture de compte universitaire — School Net Academy');
 
   const [step, setStep] = useState(0);
   const [schoolName, setSchoolName] = useState('');
@@ -314,9 +315,9 @@ export function Signup() {
                   <div className="grow">
                     <strong>{t('Université ou institut ?')}</strong>
                     <p className="small">{t('Les comptes universitaires sont ouverts par le support et activés manuellement. Aucun tarif ni paiement public n’est proposé.')}</p>
-                    <a className="link-inline" href={`mailto:${supportEmail}?subject=${encodeURIComponent('Ouverture de compte universitaire — School Net Academy')}`}>
+                    {supportHref && <a className="link-inline" href={supportHref}>
                       {t('Contacter le support')}
-                    </a>
+                    </a>}
                   </div>
                 </div>
               )}
@@ -401,9 +402,9 @@ export function Signup() {
                 <div className="grow">
                   <strong>{t('Université ou institut ?')}</strong>
                   <p className="small">{t('Contactez le support pour ouvrir votre compte. Les comptes universitaires sont activés manuellement et ne sont pas proposés au paiement public.')}</p>
-                  <a className="link-inline" href={`mailto:${supportEmail}?subject=${encodeURIComponent('Ouverture de compte universitaire — School Net Academy')}`}>
+                  {supportHref && <a className="link-inline" href={supportHref}>
                     {t('Contacter le support')}
-                  </a>
+                  </a>}
                 </div>
               </div>
               {payNow && <MonerailsCoverage schoolCountry={countryCode} />}

@@ -14,6 +14,7 @@ import { formatCurrency } from '../lib/countries';
 import { formatDate, formatNumber } from '../lib/format';
 import type { BillingResponse, Plan } from '../lib/types';
 import { StaticText } from '../components/static-text';
+import { contactHref, mergeContent, useSiteContent } from '../lib/content';
 
 
 const METHODS = [
@@ -33,10 +34,13 @@ const STATUS_LABEL: Record<string, string> = {
 
 export function Billing() {
   const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
   const { user, refresh } = useAuth();
   const { success: toastSuccess } = useToast();
   const queryClient = useQueryClient();
+  const { data: siteContentData } = useSiteContent();
+  const supportContact = mergeContent(siteContentData).secretariat;
+  const supportHref = contactHref(supportContact, 'Offre Université School Net Academy');
 
   const { data, isLoading } = useQuery({
     queryKey: ['billing'],
@@ -201,9 +205,9 @@ export function Billing() {
             <h3 className="card-title">Offre Université — sur demande</h3>
             <p className="card-sub">Aucun montant public ni paiement en ligne. Contactez notre service pour convenir de l’offre ; notre équipe enregistrera et activera l’abonnement manuellement.</p>
             <div className="row gap-10" style={{ marginTop: 16 }}>
-              <a className="btn btn-primary" href="mailto:businesscongo.inf@gmail.com?subject=Offre%20Universit%C3%A9%20School%20Net%20Academy">
-                Contacter le service
-              </a>
+              {supportHref && <a className="btn btn-primary" href={supportHref}>
+                {__snaT('Contacter le support')}
+              </a>}
             </div>
           </Card>
         ) : (
@@ -318,9 +322,10 @@ export function Billing() {
           <div className="grow">
             <strong>Besoin d'une facture ou d'un devis ?</strong>
             <p className="small muted">
-              Écrivez à <a href="mailto:businesscongo.inf@gmail.com">businesscongo.inf@gmail.com</a> — réponse sous 24 h ouvrées.
-              {data?.tenant ? ` Devise de facturation : ${data.tenant.currency}.` : ''}
-              {data?.tenant ? ` Utilisateurs inclus : ${formatNumber(data.tenant.seats ?? 0)}.` : ''}
+              {supportHref && <a href={supportHref}>{__snaT('Contacter le support')}</a>}
+              {supportContact.hours ? ` · ${supportContact.hours}` : ''}
+              {data?.tenant ? ` ${__snaT('Devise de facturation : {value1}.', { value1: data.tenant.currency })}` : ''}
+              {data?.tenant ? ` ${__snaT('Utilisateurs inclus : {value1}.', { value1: formatNumber(data.tenant.seats ?? 0) })}` : ''}
             </p>
           </div>
           <Badge tone="neutral"><AlertTriangle size={12} /> Aucun engagement caché</Badge>

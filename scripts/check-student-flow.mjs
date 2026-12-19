@@ -11,12 +11,16 @@ process.env.STUDENT_PORTAL_PILOT = '1';
 delete process.env.STUDENT_PORTAL_ENABLED;
 delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+process.env.OPENAI_API_KEY = '';
 delete process.env.RENDER;
 delete process.env.VERCEL;
 
 const { app, ready } = await import('../server/app.js');
+const { TUTOR_SYSTEM_PROMPT } = await import('../server/routes/tutor.js');
 const { get, run, now } = await import('../server/db.js');
 const { hashPassword, createSession, sessionCookie } = await import('../server/auth.js');
+assert.match(TUTOR_SYSTEM_PROMPT, /ne donne jamais directement la réponse finale/i);
+assert.match(TUTOR_SYSTEM_PROMPT, /une seule étape à la fois/i);
 await ready;
 const server = app.listen(0, '127.0.0.1');
 await new Promise((resolve) => server.once('listening', resolve));
@@ -141,6 +145,15 @@ try {
   const studentLogin = await call('/auth/login', { method: 'POST', body: { email: 'aline.student@example.test', password: 'Etudiant-Securise-2026!' }, expected: 200 });
   const studentCookie = studentLogin.cookie;
   assert.equal(studentLogin.json.user.role, 'student');
+  run('UPDATE tenants SET paid_until=? WHERE id=?', new Date(Date.now() + 86400000).toISOString(), 'tnt_demo');
+  const tutorStatus = await call('/learning/tutor/status', { cookie: studentCookie, expected: 200 });
+  assert.deepEqual(tutorStatus.json, { configured: false, entitled: true },
+    'un étudiant authentifié et rattaché peut consulter le statut du tuteur');
+  await call('/learning/tutor/question', {
+    method: 'POST', cookie: studentCookie, expected: 503,
+    body: { question: 'Aide-moi à comprendre cette équation.', language: 'fr', consent: true },
+  });
+  await call('/students', { cookie: studentCookie, expected: 403 });
 
   const issuedCard = await call(`/cards/${studentId}/issue`, { method: 'POST', cookie: adminCookie, expected: 200 });
   await call('/cards/scan', {
@@ -150,6 +163,8 @@ try {
 
   const portal = await call('/student-portal/me', { cookie: studentCookie, expected: 200 });
   assert.equal(portal.json.student.id, studentId);
+  assert.equal(portal.json.tutorAvailable, true,
+    'le portail étudiant n’affiche le tuteur que si le module de cours est activé');
   assert.ok(portal.json.courses.some((item) => item.id === courseId));
   assert.ok(portal.json.lessons.some((item) => item.id === 'lesson-flow'));
   const scheduledLesson = portal.json.lessons.find((item) => item.id === 'lesson-flow-live');

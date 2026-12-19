@@ -16,6 +16,9 @@ const COMPONENT_TEXT_PROPS = {
   SectionHead: ['title'],
   StatCard: ['label'],
   IconButton: ['label'],
+  Modal: ['title', 'description'],
+  Drawer: ['label'],
+  ConfirmDialog: ['title', 'description', 'confirmLabel'],
 };
 
 function propertyName(node) {

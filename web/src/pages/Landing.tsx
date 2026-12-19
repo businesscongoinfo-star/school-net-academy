@@ -11,7 +11,7 @@ import { NewsletterForm } from '../components/newsletter-form';
 import { AiChat } from '../components/ai-chat';
 import { formatMoney } from '../lib/format';
 import { COUNTRIES } from '../lib/countries';
-import { DEFAULT_CONTENT, mergeContent, useSiteContent } from '../lib/content';
+import { contactHref, DEFAULT_CONTENT, mergeContent, useSiteContent } from '../lib/content';
 import { PUBLIC_COPY, type PublicLanguage } from '../lib/public-languages';
 import { translatePublicCms } from '../lib/public-cms-translations';
 import { useLanguage, translate } from '../lib/language';
@@ -182,6 +182,8 @@ export function Landing() {
     translation && value.trim() === original.trim() ? translated : translatePublicCms(value, language);
   const site = useSiteContent();
   const content = mergeContent(site.data);
+  const universityContactHref = contactHref(content.contact, 'Ouverture de compte universitaire — School Net Academy');
+  const publicContactHref = contactHref(content.contact);
   const publicPlans = content.pricing.plans.filter((plan) => ['essentiel', 'pro'].includes(plan.id ?? ''));
   const heroTitle = heroText(content.hero.titleLine1, DEFAULT_CONTENT.hero.titleLine1, translation?.title ?? content.hero.titleLine1);
   const heroAccent = heroText(content.hero.titleAccent, DEFAULT_CONTENT.hero.titleAccent, translation?.accent ?? content.hero.titleAccent);
@@ -782,10 +784,10 @@ export function Landing() {
               <strong>{translatePublicCms('Université ou institut ?', language)}</strong>
               <p>{translatePublicCms('Contactez le support pour ouvrir votre compte. Les comptes universitaires sont activés manuellement.', language)}</p>
             </div>
-            <a
-              href={`mailto:${content.contact.email}?subject=${encodeURIComponent('Ouverture de compte universitaire — School Net Academy')}`}
+            {universityContactHref && <a
+              href={universityContactHref}
               className="btn btn-secondary"
-            >{translatePublicCms('Contacter le support', language)}</a>
+            >{translatePublicCms('Contacter le support', language)}</a>}
           </div>
           <p className="lp-pricing-note">
             <Globe2 size={14} /> {COUNTRIES.length} {t("Pays").toLocaleLowerCase(language)} · {defaultText(content.pricing.note, DEFAULT_CONTENT.pricing.note)}
@@ -822,9 +824,9 @@ export function Landing() {
           <Link to="/ecoles" className="btn btn-lg" style={{ background: 'transparent', borderColor: 'rgba(255,255,255,0.35)', color: '#fff' }}>
             <PlayCircle size={16} /> {t("Voir les établissements")}
           </Link>
-          <a href={`mailto:${content.contact.email}`} className="btn btn-lg" style={{ background: 'transparent', borderColor: 'rgba(255,255,255,0.35)', color: '#fff' }}>
+          {publicContactHref && <a href={publicContactHref} className="btn btn-lg" style={{ background: 'transparent', borderColor: 'rgba(255,255,255,0.35)', color: '#fff' }}>
             {t("Nous contacter")}
-          </a>
+          </a>}
         </div>
       </section>
 
@@ -835,8 +837,8 @@ export function Landing() {
           <span className="copy">· {t("Brazzaville, République du Congo")}</span>
         </div>
         <div className="links">
-          <a href={`mailto:${content.contact.email}`}>{content.contact.email}</a>
-          <span>{content.contact.phone}</span>
+          {content.contact.email && <a href={`mailto:${content.contact.email}`}>{content.contact.email}</a>}
+          {content.contact.phone && <a href={`tel:${content.contact.phone.replace(/[^0-9+]/g, '')}`}>{content.contact.phone}</a>}
           <Link to="/connexion">{t("Connexion")}</Link>
           <Link to="/inscription">{t("Créer un compte")}</Link>
           <Link to="/mot-de-passe-oublie">{t("Mot de passe oublié")}</Link>

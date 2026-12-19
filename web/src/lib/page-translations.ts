@@ -496,6 +496,7 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
   'Étudiant': ['Student', 'Mwanafunzi', 'طالب', 'Estudante'],
   'Échec': ['Failed', 'Imeshindwa', 'فشل', 'Falhou'],
   'Envoyé': ['Sent', 'Imetumwa', 'أُرسل', 'Enviado'],
+  'Tuteur pédagogique': ['Learning tutor', 'Mwalimu msaidizi', 'المعلّم التعليمي', 'Tutor pedagógico'],
 };
 
 export function translatePageUi(language: PublicLanguage, source: string): string | undefined {

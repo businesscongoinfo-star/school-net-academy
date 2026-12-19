@@ -37,7 +37,7 @@ const SECTIONS: { id: Section; label: string; icon: typeof Type }[] = [
 ];
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, canManageLegal }: { canWrite: boolean; canManageBrand: boolean; canManageSecretariat: boolean; canManageLegal: boolean }) {
+export function ContentTab({ canWrite, canManageBrand, canManageContacts, canManageSecretariat, canManageLegal }: { canWrite: boolean; canManageBrand: boolean; canManageContacts: boolean; canManageSecretariat: boolean; canManageLegal: boolean }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
@@ -192,6 +192,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
       <div className="plat-tabs" role="tablist" aria-label={__snaT("Sections du site")}>
         {SECTIONS.filter((entry) => {
           if (['branding', 'social'].includes(entry.id) && !canManageBrand) return false;
+          if (entry.id === 'contact' && !canManageContacts) return false;
           if (entry.id === 'secretariat' && !canManageSecretariat) return false;
           if (entry.id === 'legal' && !canManageLegal) return false;
           return true;

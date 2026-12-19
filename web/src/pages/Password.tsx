@@ -7,6 +7,7 @@ import { Logo } from '../components/logo';
 import { LanguageSelector } from '../components/language-selector';
 import { PUBLIC_COPY } from '../lib/public-languages';
 import { Button, Field, Input } from '../components/ui';
+import { contactHref, mergeContent, useSiteContent } from '../lib/content';
 
 function AuthFrame({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
   const __snaLanguage = useLanguageForStaticUI();
@@ -46,6 +47,10 @@ function AuthFrame({ title, subtitle, children }: { title: string; subtitle: str
 export function ForgotPassword() {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const { data: siteContentData } = useSiteContent();
+  const supportContact = mergeContent(siteContentData).secretariat;
+  const supportHref = contactHref(supportContact);
+  const supportLabel = supportContact.email || supportContact.phone;
   const [email, setEmail] = useState('');
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState<{
@@ -83,7 +88,7 @@ export function ForgotPassword() {
             <CheckCircle2 size={17} />
             <div>
               <strong>{__snaT("Demande reçue")}</strong>
-              <p className="small">Si un compte correspond à cette adresse, consultez votre boîte de réception et vos indésirables. Si vous ne recevez rien, contactez la direction de votre établissement ou <a href="mailto:businesscongo.inf@gmail.com">notre assistance</a>.</p>
+              <p className="small">{__snaT("Si un compte correspond à cette adresse, consultez votre boîte de réception et vos indésirables. Si vous ne recevez rien, contactez la direction de votre établissement ou notre assistance.")}{supportHref && <> <a href={supportHref}>{supportLabel}</a></>}</p>
             </div>
           </div>
           {sent.resetPath && (
@@ -111,9 +116,9 @@ export function ForgotPassword() {
           <Button type="submit" variant="primary" block icon={Mail} loading={pending}>
             {__snaT("Envoyer le lien de réinitialisation")}
           </Button>
-          <p className="tiny muted center">
-            Un problème persistant ? Écrivez à <a href="mailto:businesscongo.inf@gmail.com">businesscongo.inf@gmail.com</a>.
-          </p>
+          {supportHref && <p className="tiny muted center">
+            {__snaT('Un problème persistant ?')}{' '}<a href={supportHref}>{__snaT('Contacter le support')}</a>
+          </p>}
         </form>
       )}
     </AuthFrame>

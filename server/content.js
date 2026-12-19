@@ -8,6 +8,29 @@
  */
 import { all, get, run, now } from './db.js';
 
+// Ancienne adresse de démonstration signalée comme incorrecte. Elle reste
+// visible dans le CMS privé afin que le propriétaire puisse la remplacer, mais
+// n'est jamais réexposée aux visiteurs ni utilisée pour le support.
+const UNVERIFIED_CONTACT_EMAILS = new Set(['businesscongo.inf@gmail.com']);
+export function safeContactEmail(value) {
+  const email = String(value ?? '').trim();
+  if (!email || UNVERIFIED_CONTACT_EMAILS.has(email.toLowerCase())) return '';
+  return /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email) ? email : '';
+}
+
+/** Coordonnées de support à jour, lues depuis les champs réservés au owner. */
+export function supportContact() {
+  const { content } = readContent();
+  const secretariat = content.secretariat ?? {};
+  const contact = content.contact ?? {};
+  return {
+    email: safeContactEmail(secretariat.email) || safeContactEmail(contact.email)
+      || safeContactEmail(process.env.MAIL_REPLY_TO) || '',
+    phone: String(secretariat.phone ?? '').trim() || String(contact.phone ?? '').trim(),
+    hours: String(secretariat.hours ?? '').trim() || String(contact.hours ?? '').trim(),
+  };
+}
+
 export const DEFAULT_CONTENT = {
   hero: {
     badge: 'Nouveau',
@@ -63,7 +86,9 @@ export const DEFAULT_CONTENT = {
     title: 'Prêt à ouvrir votre espace ?',
     text: "Créez votre établissement en 3 minutes — 7 jours d'essai gratuit, sans carte bancaire. "
       + 'Trois profils de démonstration restent disponibles pour explorer immédiatement.',
-    email: 'businesscongo.inf@gmail.com',
+    // Aucun e-mail non confirmé n'est publié par défaut. Le propriétaire de la
+    // plateforme peut renseigner les coordonnées vérifiées dans le CMS.
+    email: '',
     phone: '+242 06 580 82 65',
     hours: 'Le secrétariat répond du lundi au vendredi, de 7h30 à 16h00.',
     address: 'Brazzaville, République du Congo',
@@ -72,12 +97,12 @@ export const DEFAULT_CONTENT = {
   // sont séparées du contact commercial du site public.
   secretariat: {
     phone: '+242 06 512 44 18',
-    email: 'businesscongo.inf@gmail.com',
+    email: '',
     hours: 'lundi au vendredi, 7h30 – 16h00.',
   },
   legal: {
     updatedAt: '1 novembre 2026',
-    contactEmail: 'businesscongo.inf@gmail.com',
+    contactEmail: '',
     contactTitle: 'Une question ?',
     contactText: 'Notre équipe est à votre écoute pour toute demande relative à ces informations.',
     terms: {

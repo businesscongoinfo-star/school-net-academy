@@ -18,6 +18,7 @@ import {
   syncAuthUser, updateAuthPassword, logEvent,
 } from '../supabase.js';
 import { sendMail, resetEmail, passwordChangedEmail, renderEmail } from '../mailer.js';
+import { supportContact } from '../content.js';
 import { persistNow, pullLatest } from '../persist.js';
 import { staffModulesOf, staffPermissionsOf, staffRoleLabel } from '../roles.js';
 import { studentPortalEnabled } from '../flags.js';
@@ -272,7 +273,7 @@ router.post('/forgot', asyncHandler(async (req, res) => {
     delivered: results.sent,
     channels: results,
     deliveryIssue,
-    supportEmail: process.env.MAIL_REPLY_TO || 'businesscongo.inf@gmail.com',
+    supportEmail: supportContact().email,
     requestId: accessRequest?.id ?? null,
     ...(allowLink ? { resetPath: `/reinitialiser?token=${token}`, expiresAt: expires } : {}),
   });

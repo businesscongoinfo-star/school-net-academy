@@ -251,7 +251,8 @@ export async function requireAuth(req, res, next) {
     const studentEndpoint = hasPath('/api/auth/me')
       || hasPath('/api/student-portal')
       || hasPath('/api/resource-shop')
-      || hasPath('/api/messages');
+      || hasPath('/api/messages')
+      || hasPath('/api/learning/tutor');
     if (!studentPortalEnabled() || !studentEndpoint || !studentIdentity(db, user.id)) {
       return res.status(403).json({ error: 'Ce profil ne dispose pas de cet accès.' });
     }

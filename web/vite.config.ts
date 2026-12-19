@@ -1,8 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { staticUiI18nPlugin } from '../scripts/static-ui-i18n-plugin.mjs';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [staticUiI18nPlugin(), react()],
   base: '/',
   server: {
     host: '0.0.0.0',

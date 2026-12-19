@@ -392,7 +392,8 @@ app.use('/api', (req, res, next) => {
   if (studentPortalEnabled() && (path === '/auth/me' || path === '/auth/logout' || path === '/auth/login'
       || path === '/student-portal' || path.startsWith('/student-portal/')
       || path === '/resource-shop' || path.startsWith('/resource-shop/')
-      || path === '/messages' || path.startsWith('/messages/'))) return next();
+      || path === '/messages' || path.startsWith('/messages/')
+      || path === '/learning/tutor' || path.startsWith('/learning/tutor/'))) return next();
   return res.status(403).json({ error: 'Accès non autorisé pour ce profil.' });
 });
 

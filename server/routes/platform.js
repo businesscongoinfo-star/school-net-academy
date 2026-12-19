@@ -41,6 +41,13 @@ import { INSTITUTION_TYPE_IDS, normalizeInstitutionType } from '../institution-t
 
 const router = Router();
 
+function universitySupportCta() {
+  const subject = encodeURIComponent('Activation manuelle de mon compte universitaire');
+  if (emailBrand.contact) return { label: 'Contacter le support', url: `mailto:${emailBrand.contact}?subject=${subject}` };
+  const phone = String(emailBrand.phone ?? '').replace(/[^0-9+]/g, '');
+  return phone ? { label: 'Contacter le support', url: `tel:${phone}` } : undefined;
+}
+
 const slug = (value) => String(value).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '').slice(0, 40);
 
@@ -715,7 +722,7 @@ router.post('/tenants/reminders/bulk', requirePlatform('owner'), asyncHandler(as
             { text: `Offre : ${reminder.planName}. Statut actuel : ${reminder.state.status}.` },
           ],
           cta: reminder.isUniversity
-            ? { label: 'Contacter le support', url: `mailto:${emailBrand.contact}?subject=${encodeURIComponent('Activation manuelle de mon compte universitaire')}` }
+            ? universitySupportCta()
             : { label: 'Ouvrir mon espace', url: `${appBase}/connexion` },
           footnote: 'Message envoyé par l’équipe School Net Academy.',
         }),
@@ -793,7 +800,7 @@ router.post('/tenants/:id/remind', requirePlatform('owner', 'manager', 'closer',
           { text: `Offre : ${reminder.planName}. Statut actuel : ${reminder.state.status}.` },
         ],
         cta: reminder.isUniversity
-          ? { label: 'Contacter le support', url: `mailto:${emailBrand.contact}?subject=${encodeURIComponent('Activation manuelle de mon compte universitaire')}` }
+          ? universitySupportCta()
           : { label: 'Ouvrir mon espace', url: `${(process.env.APP_URL || 'https://schoolnetacademy.com').replace(/\/$/, '')}/connexion` },
         footnote: 'Message envoyé par l’équipe School Net Academy.',
       }),
@@ -1604,7 +1611,7 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
   const data = parseBody(z.object({
     provider: z.enum(['relay', 'resend', 'smtp', 'brevo', 'none']),
     from: z.string().max(160).optional(),
-    replyTo: z.string().max(160).optional(),
+    replyTo: z.string().trim().email('Adresse e-mail invalide.').max(160).or(z.literal('')).optional(),
     apiKey: z.string().max(200).nullable().optional(),
     smtpHost: z.string().max(160).nullable().optional(),
     smtpPort: z.coerce.number().int().min(1).max(65535).nullable().optional(),
