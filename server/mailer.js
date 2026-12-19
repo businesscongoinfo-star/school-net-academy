@@ -184,7 +184,20 @@ export async function verifyMailTransport() {
     }
     const testRecipient = config.replyTo || supportContact().email;
     if (!testRecipient) {
-      return { ok: false, provider: 'relay', error: "Renseignez une adresse e-mail de réponse dans le CMS ou la configuration du relais.", latencyMs: 0 };
+      // Sans adresse de réponse, une vérification en lecture seule contrôle
+      // tout de même que l'URL est publiquement accessible et ne renvoie pas
+      // une page de connexion Google, sans envoyer de message arbitraire.
+      const probe = await probeRelay(config.relayUrl);
+      if (!probe.ok) {
+        return {
+          ok: false,
+          provider: 'relay',
+          latencyMs: Date.now() - started,
+          from: config.from,
+          error: probe.error ?? 'Le relais n’a pas répondu correctement.',
+        };
+      }
+      return { ok: true, provider: 'relay', latencyMs: Date.now() - started, from: config.from, error: null };
     }
     try {
       await sendWithRelay(config, {

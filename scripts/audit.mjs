@@ -3166,7 +3166,7 @@ async function main() {
     expect(typeof json.delivered === 'boolean', 'état d’envoi absent');
     if (json.delivered) return 'e-mail accepté par le fournisseur';
     expect(json.requestId, 'aucune demande d’accès créée');
-    expect(json.supportEmail, 'contact de secours absent');
+    expect(json.supportEmail || json.supportPhone, 'contact de secours absent');
     return `demande ${json.requestId} · ${json.deliveryIssue}`;
   });
 

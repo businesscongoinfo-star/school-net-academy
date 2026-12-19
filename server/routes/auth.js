@@ -268,12 +268,14 @@ router.post('/forgot', asyncHandler(async (req, res) => {
   // Lien de secours uniquement hors production (développement local / démo).
   const allowLink = process.env.NODE_ENV !== 'production' || process.env.ALLOW_RESET_LINK === '1';
   if (process.env.NODE_ENV === 'production') return res.json(generic);
+  const support = supportContact();
   res.json({
     ...generic,
     delivered: results.sent,
     channels: results,
     deliveryIssue,
-    supportEmail: supportContact().email,
+    supportEmail: support.email,
+    supportPhone: support.phone,
     requestId: accessRequest?.id ?? null,
     ...(allowLink ? { resetPath: `/reinitialiser?token=${token}`, expiresAt: expires } : {}),
   });
