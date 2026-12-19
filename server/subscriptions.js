@@ -1,16 +1,16 @@
 /**
  * Abonnements payés en ligne.
  *
- * Un établissement peut payer son abonnement directement depuis le site public
- * ou depuis son espace : on crée une session Monerails (Mobile Money ou carte,
- * tous les pays couverts), et c'est le **webhook signé** qui active l'abonnement.
- * Aucun paiement n'est jamais activé sur la foi d'un navigateur.
+ * Les offres Essentiel et Pro peuvent être réglées depuis le site public ou
+ * l'espace école : une session Monerails (Mobile Money ou carte) est créée et
+ * seul le **webhook signé** active l'abonnement. L'offre Université est exclue
+ * du Checkout et doit être enregistrée puis activée manuellement par l'équipe.
  *
  * L'accès est ensuite piloté par `accessState()` : `paid_until` dépassé →
  * l'API répond 402 et l'espace se ferme jusqu'au paiement suivant.
  */
 import { all, run, get, now, uid } from './db.js';
-import { convert, planById, PLANS } from './platform.js';
+import { convert, planById } from './platform.js';
 import { monerailsConfig, publicMonerailsCheckoutUrl } from './momo.js';
 import { toMonerailsMinor } from './monerailsFees.js';
 import { countryOnline, onlineCountryName } from './paymentNetwork.js';
@@ -54,7 +54,10 @@ function subscriptionMonths(plan, requestedMonths = 1) {
  * Prolongation : si l'abonnement est encore valable, la nouvelle période part de
  * la fin de la précédente (on ne fait jamais perdre au client les jours payés).
  */
-export function activateSubscription({ tenant, plan, method = 'mobile_money', phone = null, reference = null, months = null }) {
+export function activateSubscription({
+  tenant, plan, method = 'mobile_money', phone = null, reference = null, months = null,
+  amountFcfaOverride = null, amountLocalOverride = null,
+}) {
   const termMonths = subscriptionMonths(plan, months ?? (plan?.id === 'universite' ? 12 : 1));
   const currentEnd = tenant.paid_until ? new Date(tenant.paid_until).getTime() : 0;
   const startMs = Number.isFinite(currentEnd) && currentEnd > Date.now() ? currentEnd : Date.now();
@@ -63,9 +66,12 @@ export function activateSubscription({ tenant, plan, method = 'mobile_money', ph
   const periodEnd = addCalendarMonths(periodStartDate, termMonths).toISOString();
   const id = uid('sub');
   const currency = String(tenant.currency || 'XAF').toUpperCase();
-  const chargeMonths = plan.id === 'universite' ? 1 : termMonths;
-  const amountFcfa = plan.priceFcfa * chargeMonths;
-  const localAmount = convert(amountFcfa, currency);
+  const chargeMonths = plan.period === 'an' ? 1 : termMonths;
+  const defaultAmountFcfa = plan.priceFcfa * chargeMonths;
+  const amountFcfa = Number.isSafeInteger(amountFcfaOverride) && amountFcfaOverride >= 0
+    ? amountFcfaOverride : defaultAmountFcfa;
+  const localAmount = Number.isFinite(amountLocalOverride) && amountLocalOverride >= 0
+    ? amountLocalOverride : convert(amountFcfa, currency);
   const finalReference = reference || subscriptionReference();
   run(
     `INSERT INTO subscriptions (id, reference, tenant_id, plan, amount, amount_fcfa, currency, method,
@@ -91,6 +97,11 @@ export function activateSubscription({ tenant, plan, method = 'mobile_money', ph
  * le webhook la retrouve pour activer l'abonnement.
  */
 export async function startSubscriptionCheckout({ tenant, plan, phone = null, months = 1 }) {
+  const planInfo = planById(plan);
+  if (!planInfo) return { ok: false, error: 'Offre inconnue.' };
+  if (planInfo.manualOnly) {
+    return { ok: false, error: 'L’offre Université se souscrit sur demande et ne peut pas être payée en ligne. Contactez notre service pour l’activation manuelle.' };
+  }
   const config = monerailsConfig();
   if (!config.apiKey) {
     return {
@@ -106,14 +117,11 @@ export async function startSubscriptionCheckout({ tenant, plan, phone = null, mo
         + "Écrivez-nous : nous activons votre pays ou réglons votre abonnement autrement.",
     };
   }
-  const planInfo = planById(plan);
-  if (!planInfo) return { ok: false, error: 'Offre inconnue.' };
   const requestedMonths = Number(months);
   if (!Number.isSafeInteger(requestedMonths) || requestedMonths < 1 || requestedMonths > 12) {
     return { ok: false, error: 'La durée de l’abonnement doit être comprise entre 1 et 12 mois.' };
   }
-  // L'offre Université est vendue avec un engagement annuel, même si l'appelant
-  // n'envoie pas le paramètre months (inscription publique, par exemple).
+  // Une offre annuelle conserve son engagement fixe de douze mois.
   const termMonths = subscriptionMonths(planInfo, requestedMonths);
   const currency = String(tenant.currency || 'XAF').toUpperCase();
   // Ne pas changer silencieusement la devise : cela peut proposer un moyen de
@@ -121,7 +129,7 @@ export async function startSubscriptionCheckout({ tenant, plan, phone = null, mo
   const supported = ['XAF', 'XOF', 'GNF', 'CDF', 'KES', 'GHS', 'UGX', 'TZS', 'RWF'];
   if (!supported.includes(currency)) return { ok: false, error: `La devise ${currency} n’est pas encore prise en charge pour ce paiement. Contactez notre équipe pour un autre moyen de règlement.` };
   const chargeCurrency = currency;
-  const chargeMonths = planInfo.id === 'universite' ? 1 : termMonths;
+  const chargeMonths = planInfo.period === 'an' ? 1 : termMonths;
   const amountMajor = convert(planInfo.priceFcfa * chargeMonths, chargeCurrency);
   const amount = toMonerailsMinor(amountMajor, chargeCurrency);
   if (!amount) return { ok: false, error: 'Le montant converti est invalide pour cette devise.' };
@@ -178,7 +186,10 @@ export async function startSubscriptionCheckout({ tenant, plan, phone = null, mo
        VALUES (?, ?, ?, NULL, NULL, 'monerails', ?, ?, ?, 'en_attente', ?, ?, ?, ?, NULL)`,
       intentId, reference, tenant.id, phone, amount, chargeCurrency,
       sessionId,
-      JSON.stringify({ kind: 'subscription', planId: planInfo.id, months: termMonths, tenantName: tenant.name }),
+      JSON.stringify({
+        kind: 'subscription', planId: planInfo.id, months: termMonths, tenantName: tenant.name,
+        amountFcfa: planInfo.priceFcfa * chargeMonths, amountLocal: amountMajor,
+      }),
       timestamp, timestamp,
     );
     return {
@@ -267,7 +278,7 @@ export function activateFromIntent(intent) {
   if (intent.status === 'paye') return { ok: true, alreadyConfirmed: true, tenant };
   let payload = {};
   try { payload = JSON.parse(intent.payload || '{}'); } catch { /* format ancien */ }
-  const plan = planById(payload.planId) ?? planById(tenant.plan) ?? PLANS[0];
+  const plan = planById(payload.planId) ?? planById(tenant.plan) ?? planById('essentiel');
   let months;
   try {
     months = subscriptionMonths(plan, payload.months ?? (plan.id === 'universite' ? 12 : 1));
@@ -276,6 +287,8 @@ export function activateFromIntent(intent) {
   }
   const subscription = activateSubscription({
     tenant, plan, method: 'mobile_money', phone: intent.msisdn ?? null, months,
+    amountFcfaOverride: Number.isSafeInteger(payload.amountFcfa) && payload.amountFcfa >= 0 ? payload.amountFcfa : null,
+    amountLocalOverride: Number.isFinite(payload.amountLocal) && payload.amountLocal >= 0 ? payload.amountLocal : null,
   });
   run(
     "UPDATE payment_intents SET status = 'paye', confirmed_at = ?, updated_at = ? WHERE id = ?",

@@ -713,7 +713,7 @@ export interface CardScanResult {
 export interface Plan {
   id: 'essentiel' | 'pro' | 'universite' | string;
   name: string;
-  priceFcfa: number;
+  priceFcfa?: number;
   price?: number;
   currency?: string;
   localPrice?: number;
@@ -724,6 +724,7 @@ export interface Plan {
   seats: number;
   popular?: boolean;
   trialDays: number;
+  manualOnly?: boolean;
 }
 
 export interface CatalogResponse {

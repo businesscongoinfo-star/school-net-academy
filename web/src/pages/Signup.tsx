@@ -10,6 +10,7 @@ import { ApiError, get, post } from '../lib/api';
 import { Logo } from '../components/logo';
 import { LanguageSelector } from '../components/language-selector';
 import { PUBLIC_COPY } from '../lib/public-languages';
+import { mergeContent, useSiteContent } from '../lib/content';
 import { MonerailsCoverage } from '../components/monerails-coverage';
 import { Button, Field, Input, Select } from '../components/ui';
 import { useToast } from '../components/toast';
@@ -28,6 +29,8 @@ export function Signup() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { success, info } = useToast();
+  const siteContent = useSiteContent();
+  const supportEmail = mergeContent(siteContent.data).contact.email;
 
   const [step, setStep] = useState(0);
   const [schoolName, setSchoolName] = useState('');
@@ -106,11 +109,23 @@ export function Signup() {
     return COUNTRIES.filter((c) => c.name.toLowerCase().includes(term) || countryLabel(c).toLowerCase().includes(term) || c.code.toLowerCase().includes(term));
   }, [search, countryNames]);
 
-  const plans: Plan[] = catalog?.plans ?? [];
+  const plans: Plan[] = (catalog?.plans ?? []).filter((plan) =>
+    ['essentiel', 'pro'].includes(plan.id) && !plan.manualOnly);
   const selectedPlan = plans.find((plan) => plan.id === planId) ?? null;
+  const universitySignup = kind === 'universite' || institutionType === 'universite';
+
+  useEffect(() => {
+    if (!catalog) return;
+    if (selectedPlan) return;
+    const preferred = plans.find((plan) => plan.popular) ?? plans[0];
+    if (preferred) setPlanId(preferred.id);
+    // Ne jamais transformer un lien de paiement Université (ou inconnu) en
+    // paiement automatique Essentiel/Pro après filtrage du catalogue public.
+    if (searchParams.get('pay') === '1') setPayNow(false);
+  }, [catalog, plans, searchParams, selectedPlan]);
 
   const canNext = step === 0
-    ? schoolName.trim().length >= 3
+    ? schoolName.trim().length >= 3 && !universitySignup
     : step === 2
       ? Boolean(selectedPlan)
       : true;
@@ -118,6 +133,11 @@ export function Signup() {
   async function submit() {
     setError(null);
     if (googleLoading) return;
+    if (universitySignup) {
+      setError(t('Les comptes universitaires sont ouverts par le support. Contactez notre équipe pour démarrer la procédure.'));
+      setStep(0);
+      return;
+    }
     if (password.length < 8) {
       setError(t('Le mot de passe doit contenir au moins 8 caractères.'));
       setStep(3);
@@ -133,6 +153,7 @@ export function Signup() {
       const data = await post<{
         user: User; emailDelivered?: boolean;
         checkoutUrl?: string | null; checkoutReference?: string | null; checkoutError?: string | null;
+        contactRequired?: boolean;
       }>('/platform/signup', {
         schoolName: schoolName.trim(),
         kind,
@@ -156,7 +177,9 @@ export function Signup() {
         window.location.assign(data.checkoutUrl);
         return;
       }
-      if (payNow && data.checkoutError) {
+      if (data.contactRequired) {
+        info('Offre Université — activation manuelle', 'Votre établissement est créé en essai. Contactez notre service pour convenir de l’offre et faire enregistrer l’abonnement par notre équipe.');
+      } else if (payNow && data.checkoutError) {
         info('Paiement en ligne indisponible', `${data.checkoutError} Votre essai gratuit de 7 jours démarre quand même.`);
       }
       success(`Bienvenue ${adminName.split(' ')[0]} ! Votre essai gratuit de 7 jours démarre maintenant.`);
@@ -177,7 +200,7 @@ export function Signup() {
   }
 
   const priceLabel = (plan: Plan) => formatCurrency(
-    plan.localPrice ?? convertFromFcfa(plan.priceFcfa, country.currency, catalog?.rates),
+    plan.localPrice ?? convertFromFcfa(plan.priceFcfa ?? 0, country.currency, catalog?.rates),
     plan.localCurrency ?? country.currency,
   );
 
@@ -200,7 +223,6 @@ export function Signup() {
         </ul>
         <div className="signup-badge">
           <div className="row gap-8"><Sparkles size={15} /> {t("Espace prêt en 3 minutes, sans carte bancaire")}</div>
-          <span>Brazzaville · Kinshasa · Abidjan · Dakar · Libreville</span>
         </div>
         <div className="signup-orbs" aria-hidden>
           <span /><span /><span />
@@ -221,7 +243,7 @@ export function Signup() {
             <p className="pill-soft" role="status">{t("Google vérifié")} : {googleProfile.email}</p>
           ) : (
             <button type="button" className="social-btn" style={{ width: '100%', marginTop: 16 }} onClick={startGoogle}>
-              <span className="social-icon google">G</span> {t("Créer avec Google")}
+              <Globe2 size={15} aria-hidden="true" /> {t("Créer avec Google")}
             </button>
           )}
 
@@ -286,6 +308,18 @@ export function Signup() {
                   ))}
                 </div>
               </div>
+              {universitySignup && (
+                <div className="callout">
+                  <GraduationCap size={17} />
+                  <div className="grow">
+                    <strong>{t('Université ou institut ?')}</strong>
+                    <p className="small">{t('Les comptes universitaires sont ouverts par le support et activés manuellement. Aucun tarif ni paiement public n’est proposé.')}</p>
+                    <a className="link-inline" href={`mailto:${supportEmail}?subject=${encodeURIComponent('Ouverture de compte universitaire — School Net Academy')}`}>
+                      {t('Contacter le support')}
+                    </a>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -357,11 +391,21 @@ export function Signup() {
                       </div>
                     </div>
                     <p className="tiny muted" style={{ marginTop: 6 }}>
-                      {plan.priceFcfa.toLocaleString('fr-FR')} FCFA · {plan.seats >= 999 ? t('utilisateurs illimités') : `${plan.seats} ${t('comptes')}`}
+                      {formatCurrency(plan.priceFcfa ?? 0, 'XAF')} · {plan.seats >= 999 ? t('utilisateurs illimités') : `${plan.seats} ${t('comptes')}`}
                     </p>
                   </button>
                 );
               })}
+              <div className="callout">
+                <GraduationCap size={17} />
+                <div className="grow">
+                  <strong>{t('Université ou institut ?')}</strong>
+                  <p className="small">{t('Contactez le support pour ouvrir votre compte. Les comptes universitaires sont activés manuellement et ne sont pas proposés au paiement public.')}</p>
+                  <a className="link-inline" href={`mailto:${supportEmail}?subject=${encodeURIComponent('Ouverture de compte universitaire — School Net Academy')}`}>
+                    {t('Contacter le support')}
+                  </a>
+                </div>
+              </div>
               {payNow && <MonerailsCoverage schoolCountry={countryCode} />}
               <div className="stack gap-8">
                 <button

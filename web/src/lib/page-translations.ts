@@ -1,8 +1,34 @@
 import type { PublicLanguage } from './public-languages';
 import type { UiTranslation } from './ui-translations';
+import { FOCUSED_PAGE_TRANSLATIONS } from './focused-page-translations';
+import { PLATFORM_ADMIN_TRANSLATIONS } from './platform-admin-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  'Sous-titres': ['Subtitles', 'Manukuu', 'الترجمة النصية', 'Legendas'],
+  'Ex. Complexe scolaire La Grâce': [
+    'e.g. La Grâce School Complex', 'Mf. Shule ya La Grâce', 'مثال: مجمع لا غراس المدرسي', 'Ex.: Complexo Escolar La Grâce',
+  ],
+  'Université ou institut ?': ['University or institute?', 'Chuo kikuu au taasisi?', 'جامعة أم معهد؟', 'Universidade ou instituto?'],
+  'Contacter le support': ['Contact support', 'Wasiliana na usaidizi', 'تواصل مع الدعم', 'Contactar o suporte'],
+  'Les comptes universitaires sont ouverts par le support et activés manuellement. Aucun tarif ni paiement public n’est proposé.': [
+    'University accounts are opened by support and activated manually. No public price or payment is offered.',
+    'Akaunti za vyuo vikuu hufunguliwa na usaidizi na kuamilishwa kwa mikono. Hakuna bei au malipo ya umma yanayotolewa.',
+    'يفتح الدعم حسابات الجامعات ويفعّلها يدوياً. لا تُعرض أسعار أو مدفوعات عامة.',
+    'As contas universitárias são abertas pelo suporte e ativadas manualmente. Não há preço nem pagamento público.',
+  ],
+  'Contactez le support pour ouvrir votre compte. Les comptes universitaires sont activés manuellement et ne sont pas proposés au paiement public.': [
+    'Contact support to open your account. University accounts are activated manually and are not offered for public payment.',
+    'Wasiliana na usaidizi ili kufungua akaunti yako. Akaunti za vyuo vikuu huwashwa kwa mikono na hazipatikani kwa malipo ya umma.',
+    'تواصل مع الدعم لفتح حسابك. تُفعّل حسابات الجامعات يدوياً ولا تُتاح للدفع العام.',
+    'Contacte o suporte para abrir a sua conta. As contas universitárias são ativadas manualmente e não estão disponíveis para pagamento público.',
+  ],
+  'Les comptes universitaires sont ouverts par le support. Contactez notre équipe pour démarrer la procédure.': [
+    'University accounts are opened by support. Contact our team to start the process.',
+    'Akaunti za vyuo vikuu hufunguliwa na usaidizi. Wasiliana na timu yetu ili kuanza mchakato.',
+    'يفتح الدعم حسابات الجامعات. تواصل مع فريقنا لبدء الإجراءات.',
+    'As contas universitárias são abertas pelo suporte. Contacte a nossa equipa para iniciar o processo.',
+  ],
   'Retour à la plateforme': ['Back to the platform', 'Rudi kwenye jukwaa', 'العودة إلى المنصة', 'Voltar à plataforma'],
   'Compte plateforme': ['Platform account', 'Akaunti ya jukwaa', 'حساب المنصة', 'Conta da plataforma'],
   'Préférences personnelles et sécurité': ['Personal preferences and security', 'Mapendeleo binafsi na usalama', 'التفضيلات الشخصية والأمان', 'Preferências pessoais e segurança'],
@@ -474,7 +500,7 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
 
 export function translatePageUi(language: PublicLanguage, source: string): string | undefined {
   if (language === 'fr') return undefined;
-  const entry = PAGE_TRANSLATIONS[source];
+  const entry = PAGE_TRANSLATIONS[source] ?? FOCUSED_PAGE_TRANSLATIONS[source] ?? PLATFORM_ADMIN_TRANSLATIONS[source];
   if (!entry) return undefined;
   return entry[language === 'en' ? 0 : language === 'sw' ? 1 : language === 'ar' ? 2 : 3];
 }

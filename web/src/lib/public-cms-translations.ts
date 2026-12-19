@@ -12,6 +12,24 @@ const PUBLIC_CMS_COPY: Record<string, Localized> = {
   'NOUVEAU |': {
     en: 'NEW |', sw: 'MPYA |', ar: 'جديد |', pt: 'NOVO |',
   },
+  'Université ou institut ?': {
+    en: 'University or institute?', sw: 'Chuo kikuu au taasisi?', ar: 'جامعة أم معهد؟', pt: 'Universidade ou instituto?',
+  },
+  'Contactez le support pour ouvrir votre compte. Les comptes universitaires sont activés manuellement.': {
+    en: 'Contact support to open your account. University accounts are activated manually.',
+    sw: 'Wasiliana na usaidizi ili kufungua akaunti yako. Akaunti za vyuo vikuu huwashwa kwa mikono.',
+    ar: 'تواصل مع الدعم لفتح حسابك. تُفعّل حسابات الجامعات يدوياً.',
+    pt: 'Contacte o suporte para abrir a sua conta. As contas universitárias são ativadas manualmente.',
+  },
+  'Contactez le support pour ouvrir votre compte. Les comptes universitaires sont activés manuellement et ne sont pas proposés au paiement public.': {
+    en: 'Contact support to open your account. University accounts are activated manually and are not offered for public payment.',
+    sw: 'Wasiliana na usaidizi ili kufungua akaunti yako. Akaunti za vyuo vikuu huwashwa kwa mikono na hazilipwi kupitia malipo ya umma.',
+    ar: 'تواصل مع الدعم لفتح حسابك. تُفعّل حسابات الجامعات يدوياً ولا تُتاح للدفع العام.',
+    pt: 'Contacte o suporte para abrir a sua conta. As contas universitárias são ativadas manualmente e não estão disponíveis para pagamento público.',
+  },
+  'Contacter le support': {
+    en: 'Contact support', sw: 'Wasiliana na usaidizi', ar: 'تواصل مع الدعم', pt: 'Contactar o suporte',
+  },
   'ÉCOLES & UNIVERSITÉS – 206 PAYS': {
     en: 'SCHOOLS & UNIVERSITIES – 206 COUNTRIES',
     sw: 'SHULE NA VYUO VIKUU – NCHI 206',

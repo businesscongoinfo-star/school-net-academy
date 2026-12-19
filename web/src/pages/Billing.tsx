@@ -65,15 +65,20 @@ export function Billing() {
     [data, planId],
   );
 
-  const priceOf = (plan: Plan) => formatCurrency(
-    plan.localPrice ?? plan.priceFcfa,
+  const priceOf = (plan: Plan) => plan.manualOnly ? 'Sur demande' : formatCurrency(
+    plan.localPrice ?? plan.priceFcfa ?? 0,
     plan.localCurrency ?? currency,
   );
 
+  const manualOnly = Boolean(selected?.manualOnly);
   const online = method === 'mobile_money' || method === 'carte';
 
   async function pay() {
     setError(null);
+    if (selected?.manualOnly) {
+      setError('L’offre Université se souscrit sur demande. Contactez notre service pour l’activation manuelle.');
+      return;
+    }
     if (online) {
       setPending(true);
       try {
@@ -118,7 +123,7 @@ export function Billing() {
     <div className="stack gap-20">
       <PageHeader
         title="Abonnement & facturation"
-        subtitle="Gérez votre offre, réglez par Mobile Money ou carte et retrouvez vos reçus."
+        subtitle="Gérez votre offre et retrouvez vos reçus. Les offres Essentiel et Pro peuvent être réglées en ligne ; l’offre Université se souscrit sur demande."
         actions={
           access && (
             <Badge tone={blocked ? 'danger' : access.status === 'essai' ? 'warning' : 'success'} dot>
@@ -175,7 +180,9 @@ export function Billing() {
               <p className="small muted" style={{ minHeight: 34 }}>{plan.tagline}</p>
               <div className="plan-amount">{priceOf(plan)}</div>
               <p className="tiny muted">
-                par {__snaT(plan.period === 'an' ? '/an' : '/mois')} · {plan.priceFcfa.toLocaleString('fr-FR')}{<StaticText source={" FCFA"} />}
+                {plan.manualOnly
+                  ? 'Souscription sur demande · activation manuelle par notre équipe.'
+                  : <>par {__snaT(plan.period === 'an' ? '/an' : '/mois')} · {(plan.priceFcfa ?? 0).toLocaleString('fr-FR')}{<StaticText source={" FCFA"} />}</>}
               </p>
               <ul className="plan-features">
                 {plan.features.map((feature) => (
@@ -189,8 +196,19 @@ export function Billing() {
       </div>
 
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
-        <Card className="card-pad">
-          <h3 className="card-title">{__snaT("Moyen de paiement")}</h3>
+        {manualOnly ? (
+          <Card className="card-pad">
+            <h3 className="card-title">Offre Université — sur demande</h3>
+            <p className="card-sub">Aucun montant public ni paiement en ligne. Contactez notre service pour convenir de l’offre ; notre équipe enregistrera et activera l’abonnement manuellement.</p>
+            <div className="row gap-10" style={{ marginTop: 16 }}>
+              <a className="btn btn-primary" href="mailto:businesscongo.inf@gmail.com?subject=Offre%20Universit%C3%A9%20School%20Net%20Academy">
+                Contacter le service
+              </a>
+            </div>
+          </Card>
+        ) : (
+          <Card className="card-pad">
+            <h3 className="card-title">{__snaT("Moyen de paiement")}</h3>
           <p className="card-sub">Paiement sécurisé — aucune donnée bancaire n'est stockée.</p>
           <div className="method-grid">
             {METHODS.map((option) => (
@@ -255,7 +273,8 @@ export function Billing() {
             </Button>
             <span className="tiny muted"><LockKeyhole size={12} /> {online ? 'Monerails · 3D Secure' : 'activation par notre équipe'}</span>
           </div>
-        </Card>
+          </Card>
+        )}
 
         <Card className="card-pad">
           <div className="row gap-8" style={{ marginBottom: 12 }}>

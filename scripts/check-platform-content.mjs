@@ -64,6 +64,30 @@ try {
   const before = (await api(owner, 'GET', '/api/content')).content;
   assert.equal(before.video.url, '/videos/school-net-academy-presentation.mp4');
   assert.equal(before.video.enabled, true);
+
+  const privateContent = (await api(owner, 'GET', '/api/platform/content')).content;
+  const pricing = structuredClone(privateContent.pricing);
+  pricing.plans.find((plan) => plan.id === 'essentiel').price = 17_000;
+  pricing.plans.find((plan) => plan.id === 'pro').price = 47_000;
+  pricing.plans.find((plan) => plan.id === 'universite').price = 2_000_000;
+  await api(owner, 'PUT', '/api/platform/content', { pricing });
+  const publicPricing = (await api('', 'GET', '/api/content')).content.pricing.plans;
+  assert.equal(publicPricing.find((plan) => plan.id === 'essentiel').price, 17_000);
+  assert.equal(publicPricing.find((plan) => plan.id === 'pro').price, 47_000);
+  const publicUniversity = publicPricing.find((plan) => plan.id === 'universite');
+  assert.equal(publicUniversity.manualOnly, true);
+  assert.equal(Object.hasOwn(publicUniversity, 'price'), false, 'le tarif Université n’est pas exposé dans le CMS public');
+  const publicCatalog = await api('', 'GET', '/api/platform/catalog?currency=XAF');
+  assert.equal(publicCatalog.plans.find((plan) => plan.id === 'essentiel').priceFcfa, 17_000);
+  assert.equal(publicCatalog.plans.find((plan) => plan.id === 'pro').localPrice, 47_000);
+  assert.deepEqual(publicCatalog.plans.map((plan) => plan.id), ['essentiel', 'pro'],
+    'le catalogue public ne propose que les offres Essentiel et Pro');
+  const adminCatalog = await api(owner, 'GET', '/api/platform/catalog/admin?currency=CDF');
+  assert.equal(adminCatalog.plans.find((plan) => plan.id === 'universite').priceFcfa, 2_000_000);
+  assert.equal(adminCatalog.plans.find((plan) => plan.id === 'universite').localPrice, 9_600_000);
+  await api(schoolAdmin, 'GET', '/api/platform/catalog/admin', undefined, 403);
+  await api(owner, 'POST', '/api/platform/content/reset', { section: 'pricing' });
+  console.log('✓ Tarifs : le catalogue suit le CMS; le prix Université reste privé et accessible uniquement au catalogue admin.');
   await api(owner, 'PUT', '/api/platform/content', {
     video: {
       enabled: true,

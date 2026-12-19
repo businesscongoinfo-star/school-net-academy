@@ -6,8 +6,8 @@ import { all, get, run, now, uid, db } from '../db.js';
 import { parseBody, asyncHandler, badRequest, notFound, forbidden } from '../helpers.js';
 import { hashPassword, createSession, sessionCookie, revokeAllSessions } from '../auth.js';
 import {
-  PLANS, planById, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
-  PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, sendWhatsApp, resendSms, verifySmsGateway, notifyGuardian,
+  getPlanCatalog, planById, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
+  PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, sendPlatformSms, sendWhatsApp, resendSms, verifySmsGateway, notifyGuardian,
   smsGatewayState, FX_RATES, SUPPORTED_CURRENCIES, convert, formatMoney,
 } from '../platform.js';
 import {
@@ -78,22 +78,50 @@ function platformLogoUrl(tenant) {
 
 /* ------------------------------- Catalogue ------------------------------- */
 
+function catalogPlan(plan, currency, { includeManualPrice = false } = {}) {
+  const details = {
+    id: plan.id,
+    name: plan.name,
+    period: plan.period,
+    tagline: plan.tagline,
+    features: plan.features,
+    seats: plan.seats,
+    popular: plan.popular,
+    trialDays: plan.trialDays,
+    manualOnly: Boolean(plan.manualOnly),
+  };
+  if (plan.manualOnly && !includeManualPrice) return details;
+  return {
+    ...details,
+    priceFcfa: plan.priceFcfa,
+    price: plan.priceFcfa,
+    currency: 'XAF',
+    localPrice: convert(plan.priceFcfa, currency),
+    localCurrency: currency,
+  };
+}
+
 router.get('/catalog', (req, res) => {
   const currency = String(req.query.currency ?? 'XAF').toUpperCase();
+  // Le parcours public propose uniquement Essentiel et Pro. L'offre Université
+  // reste gérée dans le catalogue admin et n'est jamais une option de checkout.
   res.json({
-    plans: PLANS.map((plan) => ({
-      ...plan,
-      price: plan.priceFcfa,
-      currency: 'XAF',
-      localPrice: convert(plan.priceFcfa, currency),
-      localCurrency: currency,
-    })),
+    plans: getPlanCatalog().filter((plan) => !plan.manualOnly).map((plan) => catalogPlan(plan, currency)),
     trialDays: TRIAL_DAYS,
     baseCurrency: 'XAF',
     rates: FX_RATES,
     currencies: SUPPORTED_CURRENCIES,
   });
 });
+
+// Prix complets réservés aux agents qui enregistrent/activent un abonnement.
+router.get('/catalog/admin', requirePlatform('manager', 'finance', 'closer', 'owner'), asyncHandler(async (req, res) => {
+  const currency = String(req.query.currency ?? 'XAF').toUpperCase();
+  res.json({
+    plans: getPlanCatalog().map((plan) => catalogPlan(plan, currency, { includeManualPrice: true })),
+    baseCurrency: 'XAF',
+  });
+}));
 
 /* --------------------------- Création d'établissement --------------------- */
 
@@ -127,9 +155,15 @@ router.post('/signup', asyncHandler(async (req, res) => {
     throw badRequest('Un compte existe déjà avec cette adresse. Connectez-vous plutôt.');
   }
 
+  const plan = planById(data.plan ?? 'pro');
+  if (!plan) throw badRequest('Offre inconnue.');
+  const institutionType = normalizeInstitutionType(data.institutionType, data.kind);
+  if (plan.manualOnly || data.kind === 'universite' || institutionType === 'universite') {
+    throw badRequest('Les établissements universitaires ouvrent leur compte auprès du support. Aucun compte ni paiement universitaire ne peut être créé depuis ce parcours public.');
+  }
+
   const tenantId = uid('tnt');
   const ts = now();
-  const plan = planById(data.plan ?? 'pro');
   run(
     `INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, email, phone, status, plan,
        trial_ends_at, seats, notes, created_at, updated_at)
@@ -196,7 +230,12 @@ router.post('/signup', asyncHandler(async (req, res) => {
    * compte démarre en essai, sans blocage.
    */
   let checkout = null;
-  if (data.payNow) {
+  if (data.payNow && plan?.manualOnly) {
+    checkout = {
+      ok: false,
+      error: 'L’offre Université se souscrit sur demande. Contactez notre service pour l’activation manuelle.',
+    };
+  } else if (data.payNow) {
     const target = get('SELECT * FROM tenants WHERE id = ?', tenantId);
     checkout = await startSubscriptionCheckout({
       tenant: target, plan: plan?.id ?? 'pro', phone: data.phone ?? null,
@@ -212,6 +251,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
     checkoutUrl: checkout?.ok ? checkout.url : null,
     checkoutReference: checkout?.ok ? checkout.reference : null,
     checkoutError: checkout && !checkout.ok ? checkout.error : null,
+    contactRequired: Boolean(plan?.manualOnly),
     user: {
       id: userId, email, name: data.adminName.trim(), role: 'admin',
       phone: data.phone ?? null, title: 'Direction', avatarColor: '#0f766e',
@@ -526,49 +566,245 @@ const paySchema = z.object({
   phone: z.string().max(40).nullable().optional(),
 });
 
-/** Relance commerciale : e-mail (et SMS si un numéro est connu) au responsable. */
+function availableContact(value) {
+  const contact = String(value ?? '').trim();
+  return contact || null;
+}
+
+function makeTenantReminder(tenant, owner = null, catalog = getPlanCatalog()) {
+  const state = accessState(tenant);
+  const plan = catalog.find((item) => item.id === tenant.plan) ?? null;
+  const planName = plan?.name ?? tenant.plan ?? 'School Net Academy';
+  const email = availableContact(owner?.email) || availableContact(tenant.email);
+  const phone = availableContact(tenant.phone) || availableContact(owner?.phone);
+  const isUniversity = tenant.kind === 'universite'
+    || tenant.institution_type === 'universite'
+    || plan?.manualOnly === true;
+  let title;
+  let statusText;
+  let smsText;
+
+  if (state.status === 'essai') {
+    title = `Votre essai ${planName} se termine dans ${state.daysLeft} jour(s)`;
+    statusText = `L’essai de ${tenant.name} se termine dans ${state.daysLeft} jour(s). Contactez notre équipe pour choisir la suite de votre abonnement.`;
+    smsText = `Votre essai se termine dans ${state.daysLeft} j.`;
+  } else if (state.status === 'essai_expire' || state.status === 'expire') {
+    title = 'Votre abonnement School Net Academy nécessite un suivi';
+    statusText = state.status === 'essai_expire'
+      ? `L’essai de ${tenant.name} est terminé. Contactez notre équipe pour rétablir l’accès à votre établissement.`
+      : `L’abonnement de ${tenant.name} est arrivé à échéance. Contactez notre équipe pour le renouveler.`;
+    smsText = state.status === 'essai_expire' ? 'Votre essai est terminé.' : 'Votre abonnement est arrivé à échéance.';
+  } else if (state.status === 'suspendu') {
+    title = 'Votre accès School Net Academy nécessite un suivi';
+    statusText = `L’accès de ${tenant.name} est actuellement suspendu. Contactez notre équipe afin que nous puissions vous accompagner.`;
+    smsText = 'Votre accès est suspendu; contactez le support.';
+  } else {
+    title = 'Point de suivi de votre compte School Net Academy';
+    statusText = `Nous restons disponibles pour accompagner ${tenant.name}. Si un règlement ou un renouvellement est en attente, contactez notre équipe; si votre compte est déjà à jour, aucune action n’est nécessaire.`;
+    smsText = 'Message de suivi concernant votre compte.';
+  }
+
+  const universityText = isUniversity
+    ? 'Pour une université, l’ouverture et l’activation du compte sont traitées manuellement par le support; aucun paiement public n’est demandé.'
+    : null;
+  return {
+    tenant, owner, state, plan, planName, isUniversity, email, phone, title,
+    intro: `Bonjour ${owner?.name ?? tenant.owner_name ?? tenant.name},`,
+    body: [statusText, universityText, 'Si vous avez déjà réglé votre abonnement, merci de ne pas tenir compte de ce message.']
+      .filter(Boolean).join(' '),
+    smsBody: `School Net Academy : ${smsText}${isUniversity ? ' Activation université : support.' : ''} Si votre compte est à jour, ignorez ce message.`,
+  };
+}
+
+function platformReminderContacts() {
+  const catalog = getPlanCatalog();
+  const rows = all(`
+    SELECT t.*,
+           u.id AS reminder_owner_id, u.name AS reminder_owner_name,
+           u.email AS reminder_owner_email, u.phone AS reminder_owner_phone
+      FROM tenants t
+      LEFT JOIN users u ON u.id = COALESCE(
+        t.owner_id,
+        (SELECT fallback.id FROM users fallback
+          WHERE fallback.tenant_id = t.id AND fallback.platform_role IS NULL AND fallback.role = 'admin'
+          ORDER BY fallback.created_at LIMIT 1)
+      )
+     ORDER BY t.created_at, t.id
+  `);
+  return rows.map((tenant) => {
+    const owner = tenant.reminder_owner_id ? {
+      id: tenant.reminder_owner_id,
+      name: tenant.reminder_owner_name,
+      email: tenant.reminder_owner_email,
+      phone: tenant.reminder_owner_phone,
+    } : null;
+    return makeTenantReminder(tenant, owner, catalog);
+  });
+}
+
+function reminderRecipients(plans) {
+  const eligible = plans.filter((plan) => plan.email || plan.phone);
+  const byAccessStatus = {};
+  for (const plan of plans) byAccessStatus[plan.state.status] = (byAccessStatus[plan.state.status] ?? 0) + 1;
+  const email = eligible.filter((plan) => plan.email).length;
+  const sms = eligible.filter((plan) => plan.phone).length;
+  const both = eligible.filter((plan) => plan.email && plan.phone).length;
+  return {
+    totalTenants: plans.length,
+    eligibleTenants: eligible.length,
+    withoutContact: plans.length - eligible.length,
+    recipients: { email, sms, both, emailOnly: email - both, smsOnly: sms - both },
+    byAccessStatus,
+    eligible,
+  };
+}
+
+async function forEachConcurrent(items, concurrency, task) {
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      await task(items[index], index);
+    }
+  }));
+}
+
+function addDeliveryStatus(channel, result) {
+  if (!result) return;
+  const status = String(result.status ?? 'echec');
+  channel[status] = (channel[status] ?? 0) + 1;
+  channel.total += 1;
+}
+
+/** Prévisualisation sans envoi, puis campagne groupée réservée au super-admin. */
+router.post('/tenants/reminders/bulk', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({ dryRun: z.boolean().default(false) }), req.body ?? {});
+  const plans = platformReminderContacts();
+  const summary = reminderRecipients(plans);
+  if (data.dryRun) {
+    return res.json({
+      preview: true,
+      totalTenants: summary.totalTenants,
+      eligibleTenants: summary.eligibleTenants,
+      withoutContact: summary.withoutContact,
+      recipients: summary.recipients,
+      byAccessStatus: summary.byAccessStatus,
+      message: `${summary.eligibleTenants} établissement(s) ont au moins un contact disponible. La prévisualisation n’a envoyé aucun message.`,
+    });
+  }
+
+  const appBase = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+  const delivery = {
+    email: { total: 0, envoye: 0, en_attente: 0, echec: 0 },
+    sms: { total: 0, envoye: 0, en_attente: 0, simule: 0, echec: 0, bloque_abonnement: 0 },
+  };
+  const details = new Array(summary.eligible.length);
+  await forEachConcurrent(summary.eligible, 4, async (reminder, index) => {
+    const emailTask = reminder.email
+      ? sendMail({
+        to: reminder.email,
+        tenantId: reminder.tenant.id,
+        kind: 'relance',
+        subject: reminder.title,
+        html: renderEmail({
+          title: reminder.title,
+          preheader: reminder.body.slice(0, 120),
+          intro: reminder.intro,
+          blocks: [
+            { text: reminder.body },
+            { text: `Offre : ${reminder.planName}. Statut actuel : ${reminder.state.status}.` },
+          ],
+          cta: reminder.isUniversity
+            ? { label: 'Contacter le support', url: `mailto:${emailBrand.contact}?subject=${encodeURIComponent('Activation manuelle de mon compte universitaire')}` }
+            : { label: 'Ouvrir mon espace', url: `${appBase}/connexion` },
+          footnote: 'Message envoyé par l’équipe School Net Academy.',
+        }),
+      }).catch(() => ({ status: 'echec' }))
+      : Promise.resolve(null);
+    const smsTask = reminder.phone
+      ? sendPlatformSms({
+        tenantId: reminder.tenant.id,
+        to: reminder.phone,
+        body: reminder.smsBody,
+      }).catch(() => ({ status: 'echec' }))
+      : Promise.resolve(null);
+    const [emailResult, smsResult] = await Promise.all([emailTask, smsTask]);
+    addDeliveryStatus(delivery.email, emailResult);
+    addDeliveryStatus(delivery.sms, smsResult);
+    details[index] = {
+      tenantId: reminder.tenant.id,
+      tenantName: reminder.tenant.name,
+      accessStatus: reminder.state.status,
+      email: emailResult?.status ?? null,
+      sms: smsResult?.status ?? null,
+    };
+  });
+
+  const campaignId = uid('rmd');
+  recordAudit({
+    req, action: 'plateforme.relance_etablissements', entity: 'tenant_reminder', entityId: campaignId,
+    after: {
+      totalTenants: summary.totalTenants,
+      eligibleTenants: summary.eligibleTenants,
+      withoutContact: summary.withoutContact,
+      recipients: summary.recipients,
+      byAccessStatus: summary.byAccessStatus,
+      delivery,
+    },
+  });
+  res.json({
+    id: campaignId,
+    preview: false,
+    totalTenants: summary.totalTenants,
+    eligibleTenants: summary.eligibleTenants,
+    withoutContact: summary.withoutContact,
+    recipients: summary.recipients,
+    byAccessStatus: summary.byAccessStatus,
+    delivery,
+    details: details.slice(0, 200),
+    detailsTruncated: details.length > 200,
+    message: `Relance traitée pour ${summary.eligibleTenants} établissement(s). Les statuts par canal sont disponibles dans les journaux e-mail et SMS.`,
+  });
+}));
+
+/** Relance commerciale individuelle : e-mail et SMS financés par la plateforme. */
 router.post('/tenants/:id/remind', requirePlatform('owner', 'manager', 'closer', 'support'), asyncHandler(async (req, res) => {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
-  const owner = tenant.owner_id ? get('SELECT * FROM users WHERE id = ?', tenant.owner_id) : null;
-  const email = owner?.email || tenant.email;
-  const phone = tenant.phone || owner?.phone || null;
-  const state = accessState(tenant);
-  const publicTenant = tenantPublic(tenant);
-  if (!email && !phone) throw badRequest('Aucun contact connu pour cet établissement : renseignez un e-mail ou un téléphone.');
-
-  const title = state.status === 'essai'
-    ? `Votre essai ${publicTenant.plan ?? 'School Net Academy'} se termine dans ${state.daysLeft} jour(s)`
-    : 'Votre abonnement School Net Academy';
-  const body = [
-    `Bonjour ${owner?.name ?? tenant.owner_name ?? tenant.name},`,
-    state.status === 'essai'
-      ? `L’essai de ${tenant.name} se termine dans ${state.daysLeft} jour(s). Activez votre abonnement pour conserver vos élèves, vos notes et vos paiements.`
-      : `Un point sur l’abonnement de ${tenant.name} : ${state.status}. Nous restons disponibles pour toute question.`,
-  ].join(' ');
+  const owner = tenant.owner_id
+    ? get('SELECT * FROM users WHERE id = ?', tenant.owner_id)
+    : get("SELECT * FROM users WHERE tenant_id = ? AND platform_role IS NULL AND role = 'admin' ORDER BY created_at LIMIT 1", tenant.id);
+  const reminder = makeTenantReminder(tenant, owner);
+  if (!reminder.email && !reminder.phone) throw badRequest('Aucun contact connu pour cet établissement : renseignez un e-mail ou un téléphone.');
 
   const results = { email: null, sms: null };
-  if (email) {
+  if (reminder.email) {
     const sent = await sendMail({
-      to: email,
+      to: reminder.email,
+      tenantId: tenant.id,
       kind: 'relance',
-      subject: title,
+      subject: reminder.title,
       html: renderEmail({
-        title,
-        preheader: body.slice(0, 120),
-        intro: `Bonjour ${owner?.name ?? tenant.name},`,
-        blocks: [{ text: body }, { text: `Offre actuelle : ${publicTenant.plan ?? 'essai'}.` }],
-        cta: { label: 'Reprendre la main', url: `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/plateforme` },
+        title: reminder.title,
+        preheader: reminder.body.slice(0, 120),
+        intro: reminder.intro,
+        blocks: [
+          { text: reminder.body },
+          { text: `Offre : ${reminder.planName}. Statut actuel : ${reminder.state.status}.` },
+        ],
+        cta: reminder.isUniversity
+          ? { label: 'Contacter le support', url: `mailto:${emailBrand.contact}?subject=${encodeURIComponent('Activation manuelle de mon compte universitaire')}` }
+          : { label: 'Ouvrir mon espace', url: `${(process.env.APP_URL || 'https://schoolnetacademy.com').replace(/\/$/, '')}/connexion` },
         footnote: 'Message envoyé par l’équipe School Net Academy.',
       }),
     });
     results.email = sent.status;
   }
-  if (phone) {
-    const sms = await sendSms({
+  if (reminder.phone) {
+    const sms = await sendPlatformSms({
       tenantId: tenant.id,
-      to: phone,
-      body: `School Net Academy : ${title}. Repondez a ce message pour etre accompagne.`,
+      to: reminder.phone,
+      body: reminder.smsBody,
     });
     results.sms = sms?.status ?? null;
   }
@@ -581,7 +817,7 @@ router.post('/tenants/:id/remind', requirePlatform('owner', 'manager', 'closer',
     ok: results.email === 'envoye' || results.sms === 'envoye',
     sent: results,
     message: results.email === 'envoye' || results.sms === 'envoye'
-      ? `Relance envoyée à ${email ?? phone}.`
+      ? `Relance envoyée à ${reminder.email ?? reminder.phone}.`
       : 'Relance enregistrée mais non transmise : vérifiez la configuration e-mail et SMS.',
   });
 }));
@@ -643,13 +879,14 @@ router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finan
  * Activation manuelle : l'équipe encaisse hors ligne (espèces, virement, mobile
  * money) ou offre l'abonnement, puis ouvre l'accès pour la durée choisie.
  */
-router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 'finance'), asyncHandler(async (req, res) => {
+router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 'finance', 'closer'), asyncHandler(async (req, res) => {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
   const data = parseBody(z.object({
     plan: z.string().min(2, 'Offre requise.').max(20),
     months: z.coerce.number().int().min(1, 'Au moins un mois.').max(24).default(1),
     method: z.enum(['especes', 'virement', 'mobile_money', 'carte', 'offert']).default('especes'),
+    phone: z.string().max(40).nullable().optional(),
     amount: z.coerce.number().int().min(0).max(100_000_000).nullable().optional(),
     note: z.string().max(300).nullable().optional(),
   }), req.body);
@@ -674,9 +911,9 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
   run(
     `INSERT INTO subscriptions (id, reference, tenant_id, plan, amount, amount_fcfa, currency, method,
        status, period_start, period_end, payer_phone, note, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paye', ?, ?, NULL, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paye', ?, ?, ?, ?, ?)`,
     id, invoiceReference(), tenant.id, plan.id, amount, amountFcfa,
-    currency, data.method, base.toISOString(), end.toISOString(),
+    currency, data.method, base.toISOString(), end.toISOString(), data.phone ?? null,
     data.note ?? `${data.method === 'offert' ? 'Offert' : 'Encaissement manuel'} — ${plan.name} · ${termMonths} mois`,
     now(),
   );
@@ -771,6 +1008,7 @@ router.post('/tenants/:id/subscribe', requirePlatform('manager', 'finance', 'clo
   const data = parseBody(paySchema, req.body);
   const plan = planById(data.plan);
   if (!plan) throw badRequest('Offre inconnue.');
+  if (plan.manualOnly) throw badRequest('L’offre Université doit être enregistrée via l’activation manuelle.');
   if (data.method === 'mobile_money' && !data.phone) throw badRequest('Numéro Mobile Money requis.');
   const invoice = activateSubscription({ tenant, plan, method: data.method, phone: data.phone });
   const owner = get('SELECT id FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 1', tenant.id);
@@ -900,7 +1138,7 @@ router.get('/billing', asyncHandler(async (req, res) => {
   if (!tenant) {
     return res.json({
       tenant: null, access: { status: 'actif', blocked: false, daysLeft: null },
-      plans: PLANS, invoices: [], currency: 'XAF', rates: FX_RATES, baseCurrency: 'XAF',
+      plans: getPlanCatalog().map((plan) => catalogPlan(plan, 'XAF')), invoices: [], currency: 'XAF', rates: FX_RATES, baseCurrency: 'XAF',
     });
   }
   const invoices = all(
@@ -910,10 +1148,7 @@ router.get('/billing', asyncHandler(async (req, res) => {
   res.json({
     tenant: tenantPublic(tenant),
     access: accessState(tenant),
-    plans: PLANS.map((plan) => ({
-      ...plan, price: plan.priceFcfa, currency: 'XAF',
-      localPrice: convert(plan.priceFcfa, currency), localCurrency: currency,
-    })),
+    plans: getPlanCatalog().map((plan) => catalogPlan(plan, currency)),
     currency,
     baseCurrency: 'XAF',
     rates: FX_RATES,
@@ -943,6 +1178,7 @@ router.post('/billing/checkout', asyncHandler(async (req, res) => {
   }), req.body);
   const plan = planById(data.plan);
   if (!plan) throw badRequest('Offre inconnue.');
+  if (plan.manualOnly) throw badRequest('L’offre Université est disponible sur demande et ne peut pas être réglée en ligne. Contactez notre service pour l’activation manuelle.');
   const result = await startSubscriptionCheckout({
     tenant, plan: plan.id, phone: data.phone ?? null, months: data.months ?? 1,
   });
@@ -957,9 +1193,10 @@ router.post('/billing/checkout', asyncHandler(async (req, res) => {
  * Paiement hors ligne déclaré par la direction (virement, espèces au guichet).
  *
  * Sécurité : le site **n'active jamais** un abonnement sur la simple déclaration
- * du client. La demande part en ticket chez l'équipe plateforme, qui contrôle
- * l'encaissement puis active l'abonnement (`POST /tenants/:id/subscribe`).
- * Le paiement en ligne, lui, s'active tout seul via le webhook Monerails.
+ * du client. Pour Essentiel et Pro, la demande part en ticket chez l'équipe,
+ * qui contrôle l'encaissement puis active l'abonnement. L'offre Université ne
+ * passe pas par ce flux public : l'équipe l'enregistre avec `activate-manual`.
+ * Le paiement en ligne des offres autorisées s'active via le webhook Monerails.
  */
 router.post('/billing/pay', asyncHandler(async (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Non authentifié.' });
@@ -969,6 +1206,7 @@ router.post('/billing/pay', asyncHandler(async (req, res) => {
   const data = parseBody(paySchema, req.body);
   const plan = planById(data.plan);
   if (!plan) throw badRequest('Offre inconnue.');
+  if (plan.manualOnly) throw badRequest('L’offre Université ne peut pas être réglée depuis cet écran. Contactez notre service pour convenir des modalités et activer l’abonnement manuellement.');
   if (data.method === 'mobile_money' && !data.phone) throw badRequest('Numéro Mobile Money requis.');
 
   const id = uid('tkt');

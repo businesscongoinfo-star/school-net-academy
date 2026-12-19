@@ -39,7 +39,7 @@ const SECTIONS: { id: Section; label: string; icon: typeof Type }[] = [
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, canManageLegal }: { canWrite: boolean; canManageBrand: boolean; canManageSecretariat: boolean; canManageLegal: boolean }) {
   const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const [section, setSection] = useState<Section>('hero');
@@ -62,10 +62,11 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
     mutationFn: (body: Record<string, unknown>) => put('/platform/content', body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['platform', 'content'] });
+      queryClient.invalidateQueries({ queryKey: ['platform', 'catalog-admin'] });
       queryClient.invalidateQueries({ queryKey: ['site-content'] });
-      success('Site public mis à jour', 'La mise à jour peut prendre quelques minutes selon le cache du navigateur.');
+      success(__snaT('Site public mis à jour'), __snaT('Les tarifs du catalogue et du paiement sont également actualisés.'));
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Enregistrement impossible.')),
   });
 
   const reset = useMutation({
@@ -73,9 +74,9 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['platform', 'content'] });
       queryClient.invalidateQueries({ queryKey: ['site-content'] });
-      success('Section réinitialisée');
+      success(__snaT('Section réinitialisée'));
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Réinitialisation impossible.'),
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Réinitialisation de la section impossible.')),
   });
 
   if (isError) {
@@ -83,7 +84,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
       <Card className="card-pad">
         <div className="row gap-10" style={{ alignItems: 'center' }}>
           <AlertTriangle size={18} />
-          <span className="grow">Impossible de charger le contenu du site.</span>
+          <span className="grow">{<StaticText source={"Impossible de charger le contenu du site."} />}</span>
           <Button onClick={() => refetch()}>{__snaT("Réessayer")}</Button>
         </div>
       </Card>
@@ -91,7 +92,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
   }
 
   async function uploadImage(file: File, kind: 'logo' | 'illustration') {
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Choisissez une image JPG, PNG ou WebP.');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error(__snaT('Choisissez une image JPG, PNG ou WebP.'));
     const data = await prepareBrandingImage(file, kind === 'logo' ? { maxSize: 400, maxBytes: 80000 } : { maxSize: 1200, maxBytes: 160000 });
     return (await post<{ url: string }>('/platform/content/assets', { data })).url;
   }
@@ -101,7 +102,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
     try {
       const url = await uploadImage(file, 'logo');
       setDraft((current) => ({ ...current, branding: { logoUrl: url } }));
-    } catch (error) { toastError(error instanceof Error ? error.message : 'Logo impossible à importer.'); }
+    } catch (error) { toastError(error instanceof Error ? error.message : __snaT('Logo impossible à importer.')); }
     finally { setUploading(false); }
   }
 
@@ -111,20 +112,20 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
     try {
       const url = await uploadImage(file, 'logo');
       setDraft((current) => ({ ...current, partners: current.partners.map((item, i) => i === index ? { ...item, logoUrl: url } : item) }));
-    } catch (error) { toastError(error instanceof Error ? error.message : 'Image impossible à importer.'); }
+    } catch (error) { toastError(error instanceof Error ? error.message : __snaT('Image impossible à importer.')); }
     finally { setUploading(false); }
   }
   async function pickIllustrations(files: File[]) {
     if (!files.length) return;
     const remaining = 6 - draft.illustrations.length;
-    if (files.length > remaining) { toastError(`Vous pouvez ajouter encore ${remaining} image(s) au maximum.`); return; }
+    if (files.length > remaining) { toastError(__snaT('Vous pouvez ajouter encore {remaining} image(s) au maximum.', { remaining })); return; }
     setUploading(true);
     try {
       for (const file of files) {
         const url = await uploadImage(file, 'illustration');
         setDraft((current) => ({ ...current, illustrations: [...current.illustrations, { src: url, alt: 'Élèves et étudiants dans leur établissement' }] }));
       }
-    } catch (error) { toastError(error instanceof Error ? error.message : 'Image impossible à importer.'); }
+    } catch (error) { toastError(error instanceof Error ? error.message : __snaT('Image impossible à importer.')); }
     finally { setUploading(false); }
   }
 
@@ -134,7 +135,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
     try {
       const url = await uploadImage(file, 'illustration');
       setDraft((current) => ({ ...current, video: { ...current.video, posterUrl: url } }));
-    } catch (error) { toastError(error instanceof Error ? error.message : 'Affiche impossible à importer.'); }
+    } catch (error) { toastError(error instanceof Error ? error.message : __snaT('Affiche impossible à importer.')); }
     finally { setUploading(false); }
   }
 
@@ -144,7 +145,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
     try {
       const url = await uploadImage(file, 'illustration');
       setDraft((current) => ({ ...current, illustrations: current.illustrations.map((item, i) => i === index ? { ...item, src: url } : item) }));
-    } catch (error) { toastError(error instanceof Error ? error.message : 'Image impossible à importer.'); }
+    } catch (error) { toastError(error instanceof Error ? error.message : __snaT('Image impossible à importer.')); }
     finally { setUploading(false); }
   }
 
@@ -170,15 +171,14 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
           <span className="plat-mini-icon"><Globe2 size={16} /></span>
           <div className="grow">
             <strong>{__snaT("Site public")}</strong>
-            <div className="tiny muted">
-              Textes de la page d’accueil — enregistrés sans redéploiement.
-              {data?.updatedAt ? ` Dernière modification : ${formatDate(data.updatedAt)}.` : ' Aucune modification pour l’instant.'}
+            <div className="tiny muted">{<StaticText source={"Textes de la page d’accueil — enregistrés sans redéploiement."} />}{data?.updatedAt
+              ? __snaT('Dernière modification : {date}.', { date: formatDate(data.updatedAt) })
+              : __snaT('Aucune modification pour l’instant.')}
             </div>
           </div>
-          <Badge tone={dirty ? 'warning' : 'neutral'}>{dirty ? 'Modifications non enregistrées' : 'À jour'}</Badge>
+          <Badge tone={dirty ? 'warning' : 'neutral'}>{__snaT(dirty ? 'Modifications non enregistrées' : 'À jour')}</Badge>
           <a className="btn btn-secondary btn-sm" href="/" target="_blank" rel="noreferrer">
-            <Eye size={14} /> Voir le site
-          </a>
+            <Eye size={14} />{<StaticText source={" Voir le site"} />}</a>
           <Button
             variant="primary"
             icon={Save}
@@ -189,7 +189,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
         </div>
       </Card>
 
-      <div className="plat-tabs" role="tablist" aria-label="Sections du site">
+      <div className="plat-tabs" role="tablist" aria-label={__snaT("Sections du site")}>
         {SECTIONS.filter((entry) => {
           if (['branding', 'social'].includes(entry.id) && !canManageBrand) return false;
           if (entry.id === 'secretariat' && !canManageSecretariat) return false;
@@ -204,7 +204,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
             className={`tab-btn${section === entry.id ? ' active' : ''}`}
             onClick={() => setSection(entry.id)}
           >
-            <entry.icon size={15} /> {entry.label}
+            <entry.icon size={15} /> {__snaT(entry.label)}
           </button>
         ))}
         <button
@@ -214,8 +214,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
           style={{ marginLeft: 'auto' }}
           onClick={() => { setDraft(initial); reset.mutate(section); }}
         >
-          <RotateCcw size={14} /> Réinitialiser cette section
-        </button>
+          <RotateCcw size={14} />{<StaticText source={" Réinitialiser cette section"} />}</button>
       </div>
 
       {isLoading ? (
@@ -223,78 +222,75 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
       ) : (
         <Card className="card-pad">
           {section === 'branding' && canManageBrand && <div className="stack gap-16">
-            <div><h3>Logo de la plateforme</h3><p className="small muted">Choisissez un logo depuis votre appareil. Il sera affiché sur les pages publiques, de connexion et dans l’application. Le logo propre à chaque école reste inchangé. Cliquez sur Enregistrer pour publier.</p></div>
-            {draft.branding.logoUrl ? <img src={draft.branding.logoUrl} alt="Aperçu du logo de la plateforme" style={{ maxWidth: '100%', width: 220, maxHeight: 100, objectFit: 'contain', objectPosition: 'left' }} /> : <p className="small muted">Logo School Net Academy par défaut.</p>}
-            <label className="small strong">Choisir ou remplacer le logo
-              <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canManageBrand || uploading} style={{ display: 'block', marginTop: 8, maxWidth: '100%' }} onChange={(event) => { void pickPlatformLogo(event.target.files?.[0]); event.target.value = ''; }} />
+            <div><h3>{<StaticText source={"Logo de la plateforme"} />}</h3><p className="small muted">{<StaticText source={"Choisissez un logo depuis votre appareil. Il sera affiché sur les pages publiques, de connexion et dans l’application. Le logo propre à chaque école reste inchangé. Cliquez sur Enregistrer pour publier."} />}</p></div>
+            {draft.branding.logoUrl ? <img src={draft.branding.logoUrl} alt={__snaT("Aperçu du logo de la plateforme")} style={{ maxWidth: '100%', width: 220, maxHeight: 100, objectFit: 'contain', objectPosition: 'left' }} /> : <p className="small muted">{<StaticText source={"Logo School Net Academy par défaut."} />}</p>}
+            <label className="small strong">{<StaticText source={"Choisir ou remplacer le logo"} />}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canManageBrand || uploading} style={{ display: 'block', marginTop: 8, maxWidth: '100%' }} onChange={(event) => { void pickPlatformLogo(event.target.files?.[0]); event.target.value = ''; }} />
             </label>
-            {uploading && <p role="status" className="small muted">Préparation du logo…</p>}
-            {draft.branding.logoUrl && <div><Button icon={Trash2} disabled={uploading} onClick={() => setDraft({ ...draft, branding: { logoUrl: '' } })}>Rétablir le logo par défaut</Button></div>}
+            {uploading && <p role="status" className="small muted">{<StaticText source={"Préparation du logo…"} />}</p>}
+            {draft.branding.logoUrl && <div><Button icon={Trash2} disabled={uploading} onClick={() => setDraft({ ...draft, branding: { logoUrl: '' } })}>{<StaticText source={"Rétablir le logo par défaut"} />}</Button></div>}
           </div>}
           {section === 'social' && canManageBrand && <div className="stack gap-16">
-            <div><h3>Réseaux sociaux</h3><p className="small muted">Ajoutez les adresses HTTPS de vos pages officielles. Seuls les liens renseignés apparaîtront en bas de la page publique. Laissez un champ vide pour le masquer.</p></div>
+            <div><h3>{<StaticText source={"Réseaux sociaux"} />}</h3><p className="small muted">{<StaticText source={"Ajoutez les adresses HTTPS de vos pages officielles. Seuls les liens renseignés apparaîtront en bas de la page publique. Laissez un champ vide pour le masquer."} />}</p></div>
             <div className="form-grid">{([
               ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['linkedin', 'LinkedIn'],
               ['youtube', 'YouTube'], ['tiktok', 'TikTok'], ['x', 'X'],
-            ] as const).map(([key, label]) => <Field key={key} label={label} htmlFor={`social-${key}`}><Input id={`social-${key}`} type="url" maxLength={500} placeholder="https://…" value={draft.social[key]} onChange={(e) => setDraft({ ...draft, social: { ...draft.social, [key]: e.target.value } })} /></Field>)}</div>
+            ] as const).map(([key, label]) => <Field key={key} label={label} htmlFor={`social-${key}`}><Input id={`social-${key}`} type="url" maxLength={500} placeholder={__snaT("https://…")} value={draft.social[key]} onChange={(e) => setDraft({ ...draft, social: { ...draft.social, [key]: e.target.value } })} /></Field>)}</div>
           </div>}
           {section === 'video' && <div className="stack gap-16">
             <div>
-              <h3>Vidéo de présentation publique</h3>
-              <p className="small muted">La page d’accueil lit une vidéo MP4 ou WebM directe. Le lecteur, l’affiche et les sous-titres restent accessibles; les liens sont validés côté serveur.</p>
+              <h3>{<StaticText source={"Vidéo de présentation publique"} />}</h3>
+              <p className="small muted">{<StaticText source={"La page d’accueil lit une vidéo MP4 ou WebM directe. Le lecteur, l’affiche et les sous-titres restent accessibles; les liens sont validés côté serveur."} />}</p>
             </div>
             <label className="row gap-8" style={{ alignItems: 'center', fontSize: 13 }}>
               <input type="checkbox" checked={draft.video.enabled}
-                onChange={(event) => setDraft({ ...draft, video: { ...draft.video, enabled: event.target.checked } })} />
-              Afficher la vidéo sur la page d’accueil
-            </label>
-            <Field label="Adresse directe de la vidéo" hint="HTTPS vers un fichier .mp4 ou .webm, ou le chemin local /videos/school-net-academy-presentation.mp4.">
+                onChange={(event) => setDraft({ ...draft, video: { ...draft.video, enabled: event.target.checked } })} />{<StaticText source={"Afficher la vidéo sur la page d’accueil"} />}</label>
+            <Field label={__snaT("Adresse directe de la vidéo")} hint={__snaT("HTTPS vers un fichier .mp4 ou .webm, ou le chemin local /videos/school-net-academy-presentation.mp4.")}>
               <Input type="text" maxLength={500} value={draft.video.url}
                 onChange={(event) => setDraft({ ...draft, video: { ...draft.video, url: event.target.value } })} />
             </Field>
             <div className="form-grid">
-              <Field label="Affiche (poster)" hint="URL HTTPS, affiche par défaut ou image importée ci-dessous.">
+              <Field label={__snaT("Affiche (poster)")} hint={__snaT("URL HTTPS, affiche par défaut ou image importée ci-dessous.")}>
                 <Input type="text" maxLength={500} value={draft.video.posterUrl}
                   onChange={(event) => setDraft({ ...draft, video: { ...draft.video, posterUrl: event.target.value } })} />
               </Field>
-              <Field label="Sous-titres français (WebVTT)" hint="Lien HTTPS vers un .vtt ou chemin de sous-titres par défaut; laissez vide pour ne pas afficher de piste.">
+              <Field label={__snaT("Sous-titres français (WebVTT)")} hint={__snaT("Lien HTTPS vers un .vtt ou chemin de sous-titres par défaut; laissez vide pour ne pas afficher de piste.")}>
                 <Input type="text" maxLength={500} value={draft.video.subtitlesUrl}
                   onChange={(event) => setDraft({ ...draft, video: { ...draft.video, subtitlesUrl: event.target.value } })} />
               </Field>
               <label className="field span-2">
-                <span className="label">Importer une affiche</span>
+                <span className="label">{<StaticText source={"Importer une affiche"} />}</span>
                 <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canWrite || uploading}
                   style={{ display: 'block', marginTop: 8, maxWidth: '100%' }}
                   onChange={(event) => { void pickVideoPoster(event.target.files?.[0]); event.target.value = ''; }} />
               </label>
             </div>
-            {draft.video.posterUrl && <img src={draft.video.posterUrl} alt="Aperçu de l’affiche vidéo" style={{ maxWidth: '100%', width: 480, maxHeight: 270, objectFit: 'cover', borderRadius: 12 }} />}
-            {uploading && <p role="status" className="small muted">Import de l’affiche…</p>}
+            {draft.video.posterUrl && <img src={draft.video.posterUrl} alt={__snaT("Aperçu de l’affiche vidéo")} style={{ maxWidth: '100%', width: 480, maxHeight: 270, objectFit: 'cover', borderRadius: 12 }} />}
+            {uploading && <p role="status" className="small muted">{<StaticText source={"Import de l’affiche…"} />}</p>}
           </div>}
           {section === 'hero' && (
             <div className="form-grid">
-              <Field label="Pastille" hint="Petit badge devant la ligne d’accroche.">
+              <Field label={__snaT("Pastille")} hint={__snaT("Petit badge devant la ligne d’accroche.")}>
                 <Input value={draft.hero.badge} onChange={(e) => setHero('badge', e.target.value)} />
               </Field>
-              <Field label="Ligne d’accroche">
+              <Field label={__snaT("Ligne d’accroche")}>
                 <Input value={draft.hero.eyebrow} onChange={(e) => setHero('eyebrow', e.target.value)} />
               </Field>
-              <Field label="Titre — première ligne">
+              <Field label={__snaT("Titre — première ligne")}>
                 <Input value={draft.hero.titleLine1} onChange={(e) => setHero('titleLine1', e.target.value)} />
               </Field>
-              <Field label="Titre — passage en couleur">
+              <Field label={__snaT("Titre — passage en couleur")}>
                 <Input value={draft.hero.titleAccent} onChange={(e) => setHero('titleAccent', e.target.value)} />
               </Field>
-              <Field label="Texte d’introduction" className="span-2">
+              <Field label={__snaT("Texte d’introduction")} className="span-2">
                 <Textarea rows={4} value={draft.hero.lead} onChange={(e) => setHero('lead', e.target.value)} />
               </Field>
-              <Field label="Bouton principal">
+              <Field label={__snaT("Bouton principal")}>
                 <Input value={draft.hero.ctaPrimary} onChange={(e) => setHero('ctaPrimary', e.target.value)} />
               </Field>
-              <Field label="Bouton secondaire">
+              <Field label={__snaT("Bouton secondaire")}>
                 <Input value={draft.hero.ctaSecondary} onChange={(e) => setHero('ctaSecondary', e.target.value)} />
               </Field>
-              <Field label="Points rassurants" hint="Un point par ligne (3 maximum affichés)." className="span-2">
+              <Field label={__snaT("Points rassurants")} hint={__snaT("Un point par ligne (3 maximum affichés).")} className="span-2">
                 <Textarea
                   rows={3}
                   value={draft.hero.notes.join('\n')}
@@ -309,78 +305,76 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
               {draft.stats.map((stat, index) => (
                 <div key={index} className="span-2 row gap-10">
                   <div style={{ width: 140 }}><Input value={stat.value} onChange={(e) => setStat(index, { value: e.target.value })} placeholder="100+" /></div>
-                  <div className="grow"><Input value={stat.label} onChange={(e) => setStat(index, { label: e.target.value })} placeholder="Écoles accompagnées" /></div>
+                  <div className="grow"><Input value={stat.label} onChange={(e) => setStat(index, { label: e.target.value })} placeholder={__snaT("Écoles accompagnées")} /></div>
                 </div>
               ))}
-              <p className="tiny muted span-2">Ces quatre chiffres apparaissent sous le bandeau d’accueil.</p>
+              <p className="tiny muted span-2">{<StaticText source={"Ces quatre chiffres apparaissent sous le bandeau d’accueil."} />}</p>
             </div>
           )}
 
           {section === 'partners' && (
             <div className="stack gap-16">
-              <div><strong>Partenaires & collaborateurs</strong>
-                <p className="small muted">Ajoutez uniquement des partenaires réels et autorisés. Ils défilent sur la page d’accueil ; aucun exemple n’est publié par défaut. Choisissez un logo depuis votre appareil ou indiquez son URL HTTPS. Publiez seulement des photos pour lesquelles vous disposez des autorisations nécessaires.</p>
+              <div><strong>{<StaticText source={"Partenaires & collaborateurs"} />}</strong>
+                <p className="small muted">{<StaticText source={"Ajoutez uniquement des partenaires réels et autorisés. Ils défilent sur la page d’accueil ; aucun exemple n’est publié par défaut. Choisissez un logo depuis votre appareil ou indiquez son URL HTTPS. Publiez seulement des photos pour lesquelles vous disposez des autorisations nécessaires."} />}</p>
               </div>
-              {uploading && <p role="status" className="small muted">Préparation et envoi de l’image…</p>}
+              {uploading && <p role="status" className="small muted">{<StaticText source={"Préparation et envoi de l’image…"} />}</p>}
               {draft.partners.map((partner, index) => (
                 <div key={index} className="form-grid" style={{ padding: 16, border: '1px solid var(--line)', borderRadius: 12 }}>
-                  <Field label={`Nom du partenaire ${index + 1}`}>
+                  <Field label={__snaT('Nom du partenaire {number}', { number: index + 1 })}>
                     <Input value={partner.name} maxLength={100} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, name: e.target.value } : item) })} />
                   </Field>
-                  <Field label="Présentation courte (facultative)">
+                  <Field label={__snaT("Présentation courte (facultative)")}>
                     <Input value={partner.description} maxLength={120} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, description: e.target.value } : item) })} />
                   </Field>
-                  <Field label="Logo du partenaire" hint="Choisir une photo sur votre appareil ou renseigner une URL HTTPS.">
+                  <Field label={__snaT("Logo du partenaire")} hint={__snaT("Choisir une photo sur votre appareil ou renseigner une URL HTTPS.")}>
                     <div className="stack gap-8">
-                      {partner.logoUrl && <img src={partner.logoUrl} alt={`Aperçu du logo ${partner.name}`} style={{ width: 76, height: 76, objectFit: 'contain', background: '#f2f7f5', borderRadius: 8 }} />}
+                      {partner.logoUrl && <img src={partner.logoUrl} alt={__snaT('Aperçu du logo {name}', { name: partner.name })} style={{ width: 76, height: 76, objectFit: 'contain', background: '#f2f7f5', borderRadius: 8 }} />}
                       <label className={`content-image-picker${!canWrite || uploading ? ' is-disabled' : ''}`}>
-                        <ImagePlus size={16} /> {uploading ? 'Préparation de la photo…' : 'Choisir une photo dans la galerie ou les dossiers'}
-                        <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canWrite || uploading} aria-label={`Choisir le logo du partenaire ${index + 1}`} onChange={(e) => { void pickLogo(e.target.files?.[0], index); e.target.value = ''; }} />
+                        <ImagePlus size={16} /> {__snaT(uploading ? 'Préparation de la photo…' : 'Choisir une photo dans la galerie ou les dossiers')}
+                        <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canWrite || uploading} aria-label={__snaT('Choisir le logo du partenaire {number}', { number: index + 1 })} onChange={(e) => { void pickLogo(e.target.files?.[0], index); e.target.value = ''; }} />
                       </label>
                       {partner.logoUrl && <div><Button size="sm" variant="ghost" disabled={!canWrite || uploading} onClick={() => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, logoUrl: '' } : item) })}>{<StaticText source={"Retirer la photo"} />}</Button></div>}
-                      <Input aria-label={`URL du logo du partenaire ${index + 1}`} placeholder="Ou coller une URL HTTPS (facultatif)" value={partner.logoUrl} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, logoUrl: e.target.value } : item) })} />
+                      <Input aria-label={__snaT('URL du logo du partenaire {number}', { number: index + 1 })} placeholder={__snaT("Ou coller une URL HTTPS (facultatif)")} value={partner.logoUrl} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, logoUrl: e.target.value } : item) })} />
                     </div>
                   </Field>
-                  <Field label="Site HTTPS du partenaire (facultatif)">
-                    <Input type="url" placeholder="https://…" value={partner.website} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, website: e.target.value } : item) })} />
+                  <Field label={__snaT("Site HTTPS du partenaire (facultatif)")}>
+                    <Input type="url" placeholder={__snaT("https://…")} value={partner.website} onChange={(e) => setDraft({ ...draft, partners: draft.partners.map((item, i) => i === index ? { ...item, website: e.target.value } : item) })} />
                   </Field>
                   <div className="span-2"><Button icon={Trash2} disabled={!canWrite || uploading} onClick={() => setDraft({ ...draft, partners: draft.partners.filter((_, i) => i !== index) })}>{<StaticText source={"Retirer"} />}</Button></div>
                 </div>
               ))}
-              {!draft.partners.length && <p className="small muted">Aucun partenaire publié pour le moment.</p>}
-              <div><Button icon={Plus} disabled={!canWrite || uploading || draft.partners.length >= 30} onClick={() => setDraft({ ...draft, partners: [...draft.partners, { name: '', description: '', logoUrl: '', website: '' }] })}>Ajouter un partenaire</Button></div>
+              {!draft.partners.length && <p className="small muted">{<StaticText source={"Aucun partenaire publié pour le moment."} />}</p>}
+              <div><Button icon={Plus} disabled={!canWrite || uploading || draft.partners.length >= 30} onClick={() => setDraft({ ...draft, partners: [...draft.partners, { name: '', description: '', logoUrl: '', website: '' }] })}>{<StaticText source={"Ajouter un partenaire"} />}</Button></div>
             </div>
           )}
 
           {section === 'illustrations' && <div className="stack gap-16">
-            <div><strong>Images du bandeau d’accueil</strong>
-              <p className="small muted">Sélectionnez jusqu’à six images JPG, PNG ou WebP depuis la galerie ou vos dossiers. Elles sont compressées puis défilent sur la page publique. Utilisez uniquement des photos autorisées, notamment pour les mineurs. Cliquez sur Enregistrer pour publier.</p>
+            <div><strong>{<StaticText source={"Images du bandeau d’accueil"} />}</strong>
+              <p className="small muted">{<StaticText source={"Sélectionnez jusqu’à six images JPG, PNG ou WebP depuis la galerie ou vos dossiers. Elles sont compressées puis défilent sur la page publique. Utilisez uniquement des photos autorisées, notamment pour les mineurs. Cliquez sur Enregistrer pour publier."} />}</p>
             </div>
-            <label className="small strong">Ajouter des images
-              <input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={!canWrite || uploading || draft.illustrations.length >= 6} style={{ display: 'block', marginTop: 8 }} onChange={(e) => { void pickIllustrations(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
+            <label className="small strong">{<StaticText source={"Ajouter des images"} />}<input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={!canWrite || uploading || draft.illustrations.length >= 6} style={{ display: 'block', marginTop: 8 }} onChange={(e) => { void pickIllustrations(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
             </label>
-            {uploading && <p role="status" className="small muted">Préparation et envoi des images…</p>}
+            {uploading && <p role="status" className="small muted">{<StaticText source={"Préparation et envoi des images…"} />}</p>}
             {draft.illustrations.map((image, index) => <div key={`${image.src}-${index}`} className="form-grid" style={{ border: '1px solid var(--line)', borderRadius: 12, padding: 16 }}>
-              <img src={image.src} alt={`Aperçu ${index + 1}`} style={{ width: '100%', maxWidth: 260, aspectRatio: '3 / 2', objectFit: 'cover', borderRadius: 10 }} />
-              <div className="stack gap-8"><Field label="Description accessible de l’image" hint="Décrivez brièvement la scène.">
+              <img src={image.src} alt={__snaT('Aperçu {number}', { number: index + 1 })} style={{ width: '100%', maxWidth: 260, aspectRatio: '3 / 2', objectFit: 'cover', borderRadius: 10 }} />
+              <div className="stack gap-8"><Field label={__snaT("Description accessible de l’image")} hint={__snaT("Décrivez brièvement la scène.")}>
                 <Input maxLength={160} value={image.alt} onChange={(e) => setDraft({ ...draft, illustrations: draft.illustrations.map((item, i) => i === index ? { ...item, alt: e.target.value } : item) })} />
-              </Field><label className="small strong">Remplacer cette image
-                <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canWrite || uploading} style={{ display: 'block', marginTop: 8, maxWidth: '100%' }} onChange={(e) => { void replaceIllustration(e.target.files?.[0], index); e.target.value = ''; }} />
-              </label><div><Button icon={Trash2} disabled={!canWrite || uploading} onClick={() => setDraft({ ...draft, illustrations: draft.illustrations.filter((_, i) => i !== index) })}>Retirer cette image</Button></div></div>
+              </Field><label className="small strong">{<StaticText source={"Remplacer cette image"} />}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canWrite || uploading} style={{ display: 'block', marginTop: 8, maxWidth: '100%' }} onChange={(e) => { void replaceIllustration(e.target.files?.[0], index); e.target.value = ''; }} />
+              </label><div><Button icon={Trash2} disabled={!canWrite || uploading} onClick={() => setDraft({ ...draft, illustrations: draft.illustrations.filter((_, i) => i !== index) })}>{<StaticText source={"Retirer cette image"} />}</Button></div></div>
             </div>)}
-            {!draft.illustrations.length && <p className="small muted">Aucune image ne sera affichée après enregistrement. Vous pouvez ajouter des images ou réinitialiser la section.</p>}
+            {!draft.illustrations.length && <p className="small muted">{<StaticText source={"Aucune image ne sera affichée après enregistrement. Vous pouvez ajouter des images ou réinitialiser la section."} />}</p>}
           </div>}
 
           {section === 'pricing' && (
             <div className="stack gap-16">
               <div className="form-grid">
-                <Field label="Titre de la section" className="span-2">
+                <Field label={__snaT("Titre de la section")} className="span-2">
                   <Input value={draft.pricing.title} onChange={(e) => setDraft({ ...draft, pricing: { ...draft.pricing, title: e.target.value } })} />
                 </Field>
-                <Field label="Sous-titre" className="span-2">
+                <Field label={__snaT("Sous-titre")} className="span-2">
                   <Textarea rows={2} value={draft.pricing.subtitle} onChange={(e) => setDraft({ ...draft, pricing: { ...draft.pricing, subtitle: e.target.value } })} />
                 </Field>
-                <Field label="Note de bas de section" className="span-2">
+                <Field label={__snaT("Note de bas de section")} className="span-2">
                   <Input value={draft.pricing.note} onChange={(e) => setDraft({ ...draft, pricing: { ...draft.pricing, note: e.target.value } })} />
                 </Field>
               </div>
@@ -388,19 +382,22 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
               <div className="grid grid-3">
                 {draft.pricing.plans.map((plan, index) => (
                   <div key={`${plan.name}-${index}`} className="stack gap-10" style={{ padding: 14, border: '1px solid var(--line)', borderRadius: 12 }}>
-                    <Field label={`Offre ${index + 1} — nom`}>
+                    <Field label={__snaT('Offre {number} — nom', { number: index + 1 })}>
                       <Input value={plan.name} onChange={(e) => setPlan(index, { name: e.target.value })} />
                     </Field>
-                    <Field label="Public visé">
+                    <Field label={__snaT("Public visé")}>
                       <Input value={plan.tagline} onChange={(e) => setPlan(index, { tagline: e.target.value })} />
                     </Field>
-                    <Field label="Prix mensuel (FCFA)">
+                    <Field
+                      label={__snaT(plan.period === 'an' ? 'Prix annuel (FCFA)' : 'Prix mensuel (FCFA)')}
+                      hint={plan.id === 'universite' ? __snaT('Tarif interne : le montant n’est pas publié et l’activation reste manuelle.') : undefined}
+                    >
                       <Input
-                        type="number" min={0} step={500} value={plan.price}
+                        type="number" min={0} step={500} value={plan.price ?? ''}
                         onChange={(e) => setPlan(index, { price: Number(e.target.value) || 0 })}
                       />
                     </Field>
-                    <Field label="Prestations" hint="Une ligne par prestation.">
+                    <Field label={__snaT("Prestations")} hint={__snaT("Une ligne par prestation.")}>
                       <Textarea
                         rows={4}
                         value={plan.features.join('\n')}
@@ -412,9 +409,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
                         type="checkbox"
                         checked={Boolean(plan.popular)}
                         onChange={(e) => setPlan(index, { popular: e.target.checked })}
-                      />
-                      Mettre en avant (« Le plus choisi »)
-                    </label>
+                      />{<StaticText source={"Mettre en avant (« Le plus choisi »)"} />}</label>
                   </div>
                 ))}
               </div>
@@ -423,10 +418,10 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
 
           {section === 'contact' && (
             <div className="form-grid">
-              <Field label="Titre du bloc d’appel" className="span-2">
+              <Field label={__snaT("Titre du bloc d’appel")} className="span-2">
                 <Input value={draft.contact.title} onChange={(e) => setContact('title', e.target.value)} />
               </Field>
-              <Field label="Texte" className="span-2">
+              <Field label={__snaT("Texte")} className="span-2">
                 <Textarea rows={3} value={draft.contact.text} onChange={(e) => setContact('text', e.target.value)} />
               </Field>
               <Field label={<StaticText source={"E-mail public"} />}>
@@ -446,18 +441,15 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
 
           {section === 'secretariat' && (
             <div className="stack gap-16">
-              <p className="small muted">
-                Ces coordonnées sont réservées à l’assistance School Net Academy. Elles s’affichent dans
-                les paramètres « À propos » et dans l’aide de l’espace connecté, sans remplacer le contact commercial du site public.
-              </p>
+              <p className="small muted">{<StaticText source={"Ces coordonnées sont réservées à l’assistance School Net Academy. Elles s’affichent dans les paramètres « À propos » et dans l’aide de l’espace connecté, sans remplacer le contact commercial du site public."} />}</p>
               <div className="form-grid">
-                <Field label="Téléphone du secrétariat" hint="Numéro d’appel international, par exemple +242 06 512 44 18.">
+                <Field label={__snaT("Téléphone du secrétariat")} hint={__snaT("Numéro d’appel international, par exemple +242 06 512 44 18.")}>
                   <Input type="tel" autoComplete="tel" maxLength={40} value={draft.secretariat.phone} onChange={(e) => setSecretariat('phone', e.target.value)} />
                 </Field>
-                <Field label="E-mail du secrétariat">
+                <Field label={__snaT("E-mail du secrétariat")}>
                   <Input type="email" autoComplete="email" maxLength={160} value={draft.secretariat.email} onChange={(e) => setSecretariat('email', e.target.value)} />
                 </Field>
-                <Field label="Horaires de réponse" className="span-2" hint="Ex. lundi au vendredi, 7h30 – 16h00.">
+                <Field label={__snaT("Horaires de réponse")} className="span-2" hint={__snaT("Ex. lundi au vendredi, 7h30 – 16h00.")}>
                   <Input maxLength={200} value={draft.secretariat.hours} onChange={(e) => setSecretariat('hours', e.target.value)} />
                 </Field>
               </div>
@@ -467,23 +459,23 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
           {section === 'legal' && canManageLegal && (
             <div className="stack gap-16">
               <div>
-                <h3>Conditions et confidentialité</h3>
-                <p className="small muted">Ces textes sont publiés sur les pages Conditions d’utilisation et Confidentialité. Leur modification et leur réinitialisation sont réservées au propriétaire de la plateforme.</p>
+                <h3>{<StaticText source={"Conditions et confidentialité"} />}</h3>
+                <p className="small muted">{<StaticText source={"Ces textes sont publiés sur les pages Conditions d’utilisation et Confidentialité. Leur modification et leur réinitialisation sont réservées au propriétaire de la plateforme."} />}</p>
               </div>
               <div className="form-grid">
-                <Field label="Dernière mise à jour">
+                <Field label={__snaT("Dernière mise à jour")}>
                   <Input maxLength={40} value={draft.legal.updatedAt}
                     onChange={(event) => setDraft({ ...draft, legal: { ...draft.legal, updatedAt: event.target.value } })} />
                 </Field>
-                <Field label="E-mail de contact légal">
+                <Field label={__snaT("E-mail de contact légal")}>
                   <Input type="email" maxLength={160} value={draft.legal.contactEmail}
                     onChange={(event) => setDraft({ ...draft, legal: { ...draft.legal, contactEmail: event.target.value } })} />
                 </Field>
-                <Field label="Titre du bloc de contact">
+                <Field label={__snaT("Titre du bloc de contact")}>
                   <Input maxLength={100} value={draft.legal.contactTitle}
                     onChange={(event) => setDraft({ ...draft, legal: { ...draft.legal, contactTitle: event.target.value } })} />
                 </Field>
-                <Field label="Texte du bloc de contact">
+                <Field label={__snaT("Texte du bloc de contact")}>
                   <Input maxLength={600} value={draft.legal.contactText}
                     onChange={(event) => setDraft({ ...draft, legal: { ...draft.legal, contactText: event.target.value } })} />
                 </Field>
@@ -494,7 +486,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
                 return (
                   <section key={documentKey} className="stack gap-12" style={{ border: '1px solid var(--line)', borderRadius: 12, padding: 16 }}>
                     <h4>{label}</h4>
-                    <Field label="Introduction">
+                    <Field label={__snaT("Introduction")}>
                       <Textarea rows={3} maxLength={2400} value={document.intro}
                         onChange={(event) => setDraft({
                           ...draft,
@@ -503,7 +495,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
                     </Field>
                     {document.sections.map((item, index) => (
                       <div key={`${documentKey}-${index}`} className="form-grid" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-                        <Field label={`Titre de la section ${index + 1}`} className="span-2">
+                        <Field label={__snaT('Titre de la section {number}', { number: index + 1 })} className="span-2">
                           <Input maxLength={140} value={item.heading}
                             onChange={(event) => setDraft({
                               ...draft,
@@ -517,7 +509,7 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
                               },
                             })} />
                         </Field>
-                        <Field label="Texte" className="span-2">
+                        <Field label={__snaT("Texte")} className="span-2">
                           <Textarea rows={4} maxLength={2400} value={item.body}
                             onChange={(event) => setDraft({
                               ...draft,
@@ -547,27 +539,22 @@ export function ContentTab({ canWrite, canManageBrand, canManageSecretariat, can
                     type="checkbox"
                     checked={draft.banner.enabled}
                     onChange={(event) => setDraft({ ...draft, banner: { ...draft.banner, enabled: event.target.checked } })}
-                  />
-                  Afficher le bandeau en haut de la page d’accueil
-                </label>
+                  />{<StaticText source={"Afficher le bandeau en haut de la page d’accueil"} />}</label>
               </div>
               <Field label={<StaticText source={"Message"} />} className="span-2">
                 <Input value={draft.banner.text} onChange={(e) => setDraft({ ...draft, banner: { ...draft.banner, text: e.target.value } })} />
               </Field>
-              <Field label="Lien" hint="Chemin interne (/inscription) ou URL complète.">
+              <Field label={__snaT("Lien")} hint={__snaT("Chemin interne (/inscription) ou URL complète.")}>
                 <Input value={draft.banner.link} onChange={(e) => setDraft({ ...draft, banner: { ...draft.banner, link: e.target.value } })} />
               </Field>
-              <Field label="Libellé du lien">
+              <Field label={__snaT("Libellé du lien")}>
                 <Input value={draft.banner.linkLabel} onChange={(e) => setDraft({ ...draft, banner: { ...draft.banner, linkLabel: e.target.value } })} />
               </Field>
             </div>
           )}
 
           {section === 'pricing' && (
-            <p className="tiny muted mt-12">
-              Les plans tarifaires pilotent aussi l’affichage public ; la facturation réelle reste gérée dans
-              « Abonnements ».
-            </p>
+            <p className="tiny muted mt-12">{<StaticText source={"Les plans tarifaires pilotent aussi l’affichage public ; la facturation réelle reste gérée dans « Abonnements »."} />}</p>
           )}
         </Card>
       )}

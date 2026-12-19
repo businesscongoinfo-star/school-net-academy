@@ -6,6 +6,9 @@ import * as ts from 'typescript/unstable/ast';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sourceRoot = path.join(root, 'web', 'src');
 const strict = process.argv.includes('--strict');
+const selectedFiles = process.argv
+  .filter((argument) => argument.startsWith('--file='))
+  .map((argument) => argument.slice('--file='.length).replaceAll('\\', '/'));
 const COMPONENT_TEXT_PROPS = {
   Field: ['label', 'hint', 'error'],
   PageHeader: ['title', 'subtitle'],
@@ -110,13 +113,17 @@ try {
   const courseSource = load('lib/course-translations.ts');
   const uiSource = load('lib/ui-translations.ts');
   const pageSource = load('lib/page-translations.ts');
-  if (!languageSource || !dashboardSource || !courseSource || !uiSource || !pageSource) throw new Error('Could not load the translation catalogues.');
+  const focusedPageSource = load('lib/focused-page-translations.ts');
+  const platformAdminSource = load('lib/platform-admin-translations.ts');
+  if (!languageSource || !dashboardSource || !courseSource || !uiSource || !pageSource || !focusedPageSource || !platformAdminSource) throw new Error('Could not load the translation catalogues.');
 
   const shared = new Set([
     ...keys(dashboardSource, 'DASHBOARD_TRANSLATIONS'),
     ...keys(courseSource, 'COURSE_TRANSLATIONS'),
     ...keys(uiSource, 'UI_TRANSLATIONS'),
     ...keys(pageSource, 'PAGE_TRANSLATIONS'),
+    ...keys(focusedPageSource, 'FOCUSED_PAGE_TRANSLATIONS'),
+    ...keys(platformAdminSource, 'PLATFORM_ADMIN_TRANSLATIONS'),
   ]);
   const available = {
     en: new Set([...shared, ...keys(languageSource, 'strings')]),
@@ -134,11 +141,14 @@ try {
     candidates.get(source).files.add(path.relative(sourceRoot, file));
   };
 
-  const files = program.getSourceFileNames().filter((file) => (
-    file.startsWith(`${sourceRoot}${path.sep}`)
-    && file.endsWith('.tsx')
-    && (file.includes(`${path.sep}pages${path.sep}`) || file.includes(`${path.sep}components${path.sep}`) || file === path.join(sourceRoot, 'App.tsx'))
-  ));
+  const files = program.getSourceFileNames().filter((file) => {
+    const relative = path.relative(sourceRoot, file).replaceAll('\\', '/');
+    const matchesSelection = !selectedFiles.length || selectedFiles.some((selected) => relative === selected);
+    return file.startsWith(`${sourceRoot}${path.sep}`)
+      && file.endsWith('.tsx')
+      && matchesSelection
+      && (file.includes(`${path.sep}pages${path.sep}`) || file.includes(`${path.sep}components${path.sep}`) || file === path.join(sourceRoot, 'App.tsx'));
+  });
 
   for (const file of files) {
     const sourceFile = program.getSourceFile(file);

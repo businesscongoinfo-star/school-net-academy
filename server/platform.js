@@ -7,6 +7,7 @@ import {
   smsConfig, smsReady, whatsappConfig, whatsappReady, outboundMessagingEnabled, channelEnabled,
 } from './settings.js';
 import { normalizeInstitutionType } from './institution-types.js';
+import { readContent } from './content.js';
 
 /* ------------------------------- Offres ---------------------------------- */
 
@@ -46,8 +47,9 @@ export const PLANS = [
   {
     id: 'universite',
     name: 'Université',
-    priceFcfa: 120000,
+    priceFcfa: 2_000_000,
     period: 'an',
+    manualOnly: true,
     tagline: 'Campus, LMD et grandes structures',
     features: [
       'Tout Pro',
@@ -61,7 +63,37 @@ export const PLANS = [
   },
 ];
 
-export const planById = (id) => PLANS.find((plan) => plan.id === id) ?? null;
+/**
+ * Prix et libellés du catalogue lus dans le même CMS que les tarifs publics.
+ * Le super administrateur ne modifie donc le prix qu'à un seul endroit; toutes
+ * les interfaces d'achat et les calculs serveur utilisent ensuite cette valeur.
+ * L'offre Université reste annuelle et requiert toujours une activation manuelle.
+ */
+export function getPlanCatalog() {
+  const configured = readContent().content?.pricing?.plans ?? [];
+  const hasIds = configured.some((plan) => typeof plan?.id === 'string' && plan.id.trim());
+  return PLANS.map((base, index) => {
+    const override = configured.find((plan) => plan?.id === base.id)
+      ?? (!hasIds ? configured[index] : null);
+    const price = override?.price == null ? Number.NaN : Number(override.price);
+    const name = typeof override?.name === 'string' && override.name.trim() ? override.name.trim() : base.name;
+    const tagline = typeof override?.tagline === 'string' ? override.tagline.trim() : base.tagline;
+    const features = Array.isArray(override?.features)
+      ? override.features.filter((feature) => typeof feature === 'string').map((feature) => feature.trim()).filter(Boolean).slice(0, 10)
+      : base.features;
+    return {
+      ...base,
+      name,
+      tagline,
+      priceFcfa: Number.isFinite(price) && price >= 0 ? Math.round(price) : base.priceFcfa,
+      features,
+      popular: typeof override?.popular === 'boolean' ? override.popular : Boolean(base.popular),
+      manualOnly: base.id === 'universite',
+    };
+  });
+}
+
+export const planById = (id) => getPlanCatalog().find((plan) => plan.id === id) ?? null;
 
 /**
  * Taux indicatifs : 1 FCFA (XAF) = x devise locale.
@@ -541,12 +573,20 @@ export async function verifySmsGateway() {
 }
 
 /**
- * SMS : envoi réel dès qu'une passerelle est configurée (interface ou
- * variables d'environnement), avec une reprise automatique sur les erreurs
- * passagères. Sans passerelle, le message est journalisé en « simulé » : rien
- * n'est perdu et il peut être relancé depuis l'administration.
+ * SMS d'un établissement : l'envoi réel exige son abonnement payé et actif.
+ * Les messages de la plateforme (facturation/renouvellement) passent par une
+ * fonction distincte : ils sont financés par la plateforme, pas par le tenant.
  */
-export async function sendSms({ tenantId = null, to, body }) {
+export async function sendSms(options) {
+  return sendSmsWithScope(options, 'tenant');
+}
+
+/** Envoi plateforme réservé aux routes internes d'administration. */
+export async function sendPlatformSms(options) {
+  return sendSmsWithScope(options, 'platform');
+}
+
+async function sendSmsWithScope({ tenantId = null, to, body }, scope) {
   if (!to || !body) return null;
   const id = uid('sms');
   const createdAt = now();
@@ -562,7 +602,7 @@ export async function sendSms({ tenantId = null, to, body }) {
     return { id, status: 'simule', provider: 'messaging-paused', error: OUTBOUND_MESSAGING_PAUSED_ERROR, disabled: true };
   }
 
-  if (!hasActivePaidSubscription(tenantId)) {
+  if (scope === 'tenant' && !hasActivePaidSubscription(tenantId)) {
     run(
       `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
        VALUES (?, ?, ?, ?, 'bloque_abonnement', 'subscription-gate', ?, ?, NULL)`,

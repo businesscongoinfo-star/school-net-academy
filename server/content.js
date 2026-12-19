@@ -42,7 +42,7 @@ export const DEFAULT_CONTENT = {
   ],
   pricing: {
     title: 'Un essai de 7 jours, puis une offre à votre mesure.',
-    subtitle: "Prix affichés en FCFA et convertis automatiquement dans la devise de votre pays à l'inscription.",
+    subtitle: "Les tarifs Essentiel et Pro sont affichés en FCFA et adaptés à votre pays. L’offre Université se souscrit sur demande.",
     note: 'Moyens de paiement et frais selon le pays et le prestataire.',
     plans: [
       {
@@ -54,7 +54,7 @@ export const DEFAULT_CONTENT = {
         features: ['Tout Essentiel', 'Facultés, filières, UE & crédits', 'Emploi du temps & bibliothèque', 'SMS aux parents & notifications', '10 comptes utilisateurs'],
       },
       {
-        id: 'universite', name: 'Université', tagline: 'Campus & LMD', price: 120000, period: 'an', popular: false,
+        id: 'universite', name: 'Université', tagline: 'Campus & LMD', price: 2000000, period: 'an', manualOnly: true, popular: false,
         features: ['Tout Pro', 'Multi-campus illimité', 'Pointage NFC multi-portails', 'Support prioritaire', 'Utilisateurs illimités'],
       },
     ],

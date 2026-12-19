@@ -182,6 +182,7 @@ export function Landing() {
     translation && value.trim() === original.trim() ? translated : translatePublicCms(value, language);
   const site = useSiteContent();
   const content = mergeContent(site.data);
+  const publicPlans = content.pricing.plans.filter((plan) => ['essentiel', 'pro'].includes(plan.id ?? ''));
   const heroTitle = heroText(content.hero.titleLine1, DEFAULT_CONTENT.hero.titleLine1, translation?.title ?? content.hero.titleLine1);
   const heroAccent = heroText(content.hero.titleAccent, DEFAULT_CONTENT.hero.titleAccent, translation?.accent ?? content.hero.titleAccent);
   const heroLead = heroText(content.hero.lead, DEFAULT_CONTENT.hero.lead, translation?.lead ?? content.hero.lead);
@@ -335,7 +336,7 @@ export function Landing() {
             </div>
 
             <aside className="lp-video-aside">
-              <span className="lp-video-audio"><span aria-hidden="true">CC</span> {videoCopy.audio}</span>
+              <span className="lp-video-audio"><span aria-hidden="true">{t('Sous-titres')}</span> {videoCopy.audio}</span>
               <ul className="lp-video-features">
                 {videoCopy.features.map((feature) => <li key={feature}><Check size={16} aria-hidden="true" /> <span>{feature}</span></li>)}
               </ul>
@@ -753,14 +754,14 @@ export function Landing() {
             <p>{defaultText(content.pricing.subtitle, DEFAULT_CONTENT.pricing.subtitle)}</p>
           </div>
           <div className="lp-pricing" dir={direction}>
-            {content.pricing.plans.map((plan, index) => (
+            {publicPlans.map((plan, index) => (
               <div key={plan.id ?? `${plan.name}-${index}`} className={`lp-price${plan.popular ? ' popular' : ''}`}>
                 {plan.popular && <span className="lp-price-flag"><Star size={12} /> {t("Le plus choisi")}</span>}
                 <strong className="lp-price-name">{defaultText(plan.name, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.name)}</strong>
                 <span className="lp-price-tag">{defaultText(plan.tagline, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.tagline)}</span>
                 <div className="lp-price-amount">
-                  {formatMoney(plan.price)}
-                  <span>{t((plan.period ?? (plan.id === 'universite' ? 'an' : 'mois')) === 'an' ? '/an' : '/mois')}</span>
+                  {formatMoney(plan.price ?? 0)}
+                  <span>{t((plan.period ?? 'mois') === 'an' ? '/an' : '/mois')}</span>
                 </div>
                 <ul>
                   {plan.features.map((feature, featureIndex) => <li key={feature}><Check size={13} /> {defaultText(feature, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.features[featureIndex])}</li>)}
@@ -774,6 +775,17 @@ export function Landing() {
                 <Link to="/inscription" className="lp-price-trial">{t("ou essayer 7 jours gratuitement")}</Link>
               </div>
             ))}
+          </div>
+          <div className="lp-university-contact" dir={direction}>
+            <GraduationCap size={22} aria-hidden="true" />
+            <div className="grow">
+              <strong>{translatePublicCms('Université ou institut ?', language)}</strong>
+              <p>{translatePublicCms('Contactez le support pour ouvrir votre compte. Les comptes universitaires sont activés manuellement.', language)}</p>
+            </div>
+            <a
+              href={`mailto:${content.contact.email}?subject=${encodeURIComponent('Ouverture de compte universitaire — School Net Academy')}`}
+              className="btn btn-secondary"
+            >{translatePublicCms('Contacter le support', language)}</a>
           </div>
           <p className="lp-pricing-note">
             <Globe2 size={14} /> {COUNTRIES.length} {t("Pays").toLocaleLowerCase(language)} · {defaultText(content.pricing.note, DEFAULT_CONTENT.pricing.note)}

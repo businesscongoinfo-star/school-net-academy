@@ -11,6 +11,7 @@ import { Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { StaticText } from '../components/static-text';
 import { useLanguage, translate } from '../lib/language';
+import type { PublicLanguage } from '../lib/public-languages';
 
 
 type Child = {
@@ -83,16 +84,20 @@ type ParentForm = { name: string; email: string; phone: string; studentIds: stri
 const EMPTY_FORM: ParentForm = { name: '', email: '', phone: '', studentIds: [], transferExisting: false };
 const validEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 
-function credentialMessage(credentials: ParentCredentials, school: string) {
+function credentialMessage(credentials: ParentCredentials, school: string, language: PublicLanguage) {
+  const t = (source: string, values?: Readonly<Record<string, string | number>>) => translate(language, source, values);
+  const greeting = credentials.name
+    ? t('Bonjour {name}', { name: credentials.name })
+    : t('Bonjour');
   return [
-    `Bonjour ${credentials.name ?? ''}`.trim() + ',',
-    `votre accès parent à School Net Academy — ${school} — est prêt.`,
+    `${greeting}${credentials.name ? '' : ','}`,
+    t('Votre accès parent à School Net Academy — {school} — est prêt.', { school }),
     '',
-    `Adresse : ${credentials.email}`,
-    `Mot de passe provisoire : ${credentials.password}`,
-    `Connexion : ${credentials.loginUrl ?? `${window.location.origin}/connexion`}`,
+    t('Adresse : {email}', { email: credentials.email }),
+    t('Mot de passe provisoire : {password}', { password: credentials.password }),
+    t('Connexion : {url}', { url: credentials.loginUrl ?? `${window.location.origin}/connexion` }),
     '',
-    'Conservez ces informations et changez votre mot de passe après la première connexion.',
+    t('Conservez ces informations et changez votre mot de passe après la première connexion.'),
   ].join('\n');
 }
 
@@ -173,7 +178,7 @@ export function Parents() {
         setCopied(false);
       } else {
         setCredentials(null);
-        toast.success('Rattachement validé', `${result.linkedChildren} enfant(s) lié(s) au compte parent existant.`);
+        toast.success(t('Rattachement validé'), t('{count} enfant(s) lié(s) au compte parent existant.', { count: result.linkedChildren }));
       }
       queryClient.invalidateQueries({ queryKey: ['parents'] });
       queryClient.invalidateQueries({ queryKey: ['parents-students'] });
@@ -184,7 +189,7 @@ export function Parents() {
 
   const linkChildren = useMutation({
     mutationFn: () => {
-      if (!linkingParent) throw new Error('Compte parent manquant.');
+      if (!linkingParent) throw new Error(t('Compte parent manquant.'));
       return post<{ parent: ParentAccount; linkedChildren: number }>(`/parents/${linkingParent.id}/children`, {
         studentIds: form.studentIds, transferExisting: form.transferExisting,
       });
@@ -196,14 +201,14 @@ export function Parents() {
       queryClient.invalidateQueries({ queryKey: ['parents'] });
       queryClient.invalidateQueries({ queryKey: ['parents-students'] });
       queryClient.invalidateQueries({ queryKey: ['students'] });
-      toast.success('Association validée', `${result.linkedChildren} enfant(s) rattaché(s) à ${result.parent.name}.`);
+      toast.success(t('Association validée'), t('{count} enfant(s) rattaché(s) à {name}.', { count: result.linkedChildren, name: result.parent.name }));
     },
     onError: (error: ApiError) => setFormError(error.message),
   });
 
   const updateParent = useMutation({
     mutationFn: () => {
-      if (!editingParent) throw new Error('Compte parent manquant.');
+      if (!editingParent) throw new Error(t('Compte parent manquant.'));
       return patch<{ parent: ParentAccount }>(`/parents/${editingParent.id}`, {
         name: editContact.name.trim(), phone: editContact.phone.trim() || null,
       });
@@ -212,19 +217,19 @@ export function Parents() {
       setEditingParent(null);
       queryClient.invalidateQueries({ queryKey: ['parents'] });
       queryClient.invalidateQueries({ queryKey: ['parents-students'] });
-      toast.success('Coordonnées mises à jour', 'Le compte parent et ses fiches enfants sont synchronisés.');
+      toast.success(t('Coordonnées mises à jour'), t('Le compte parent et ses fiches enfants sont synchronisés.'));
     },
-    onError: (error: ApiError) => toast.error('Modification impossible', error.message),
+    onError: (error: ApiError) => toast.error(t('Modification impossible'), error.message),
   });
 
   const setParentStatus = useMutation({
     mutationFn: ({ id, status }: { id: string; status: 'actif' | 'suspendu' }) => patch(`/parents/${id}`, { status }),
     onSuccess: (_result, variables) => {
       queryClient.invalidateQueries({ queryKey: ['parents'] });
-      toast.success(variables.status === 'suspendu' ? 'Accès parent suspendu' : 'Accès parent réactivé',
-        variables.status === 'suspendu' ? 'Les sessions ouvertes sont révoquées immédiatement.' : 'Le parent peut à nouveau se connecter.');
+      toast.success(variables.status === 'suspendu' ? t('Accès parent suspendu') : t('Accès parent réactivé'),
+        variables.status === 'suspendu' ? t('Les sessions ouvertes sont révoquées immédiatement.') : t('Le parent peut à nouveau se connecter.'));
     },
-    onError: (error: ApiError) => toast.error('Modification impossible', error.message),
+    onError: (error: ApiError) => toast.error(t('Modification impossible'), error.message),
   });
 
   const resetPassword = useMutation({
@@ -234,9 +239,9 @@ export function Parents() {
       setDelivery(result.parentAccess.emailDelivery);
       setCopied(false);
       queryClient.invalidateQueries({ queryKey: ['parents'] });
-      toast.success('Nouvel accès généré', 'Le mot de passe précédent est remplacé. Transmettez ces identifiants au parent.');
+      toast.success(t('Nouvel accès généré'), t('Le mot de passe précédent est remplacé. Transmettez ces identifiants au parent.'));
     },
-    onError: (error: ApiError) => toast.error('Réinitialisation impossible', error.message),
+    onError: (error: ApiError) => toast.error(t('Réinitialisation impossible'), error.message),
   });
 
   function openCreate(contact?: Contact) {
@@ -272,11 +277,15 @@ export function Parents() {
   async function copyCredentials() {
     if (!credentials) return;
     try {
-      await navigator.clipboard.writeText(credentialMessage(credentials, data?.school?.name ?? 'votre établissement'));
+      await navigator.clipboard.writeText(credentialMessage(
+        credentials,
+        data?.school?.name ?? t('votre établissement'),
+        language,
+      ));
       setCopied(true);
-      toast.success('Message copié', 'Collez-le dans WhatsApp, un SMS ou un e-mail.');
+      toast.success(t('Message copié'), t('Collez-le dans WhatsApp, un SMS ou un e-mail.'));
     } catch {
-      toast.error('Copie impossible', 'Sélectionnez et copiez les identifiants affichés à l’écran.');
+      toast.error(t('Copie impossible'), t('Sélectionnez et copiez les identifiants affichés à l’écran.'));
     }
   }
 
@@ -288,7 +297,9 @@ export function Parents() {
       target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   }
-  const credentialText = credentials ? credentialMessage(credentials, data?.school?.name ?? 'votre établissement') : '';
+  const credentialText = credentials
+    ? credentialMessage(credentials, data?.school?.name ?? t('votre établissement'), language)
+    : '';
   const candidateRows = students.filter((student) => {
     if (student.studentType === 'etudiant') return false;
     const term = studentSearch.trim().toLowerCase();
@@ -298,19 +309,21 @@ export function Parents() {
   const activeModal = formOpen || Boolean(linkingParent);
   const modalLoading = createParent.isPending || linkChildren.isPending;
   const selectedContactIsValid = validEmail(form.email);
-  const currentParentError = parentsQuery.error instanceof ApiError ? parentsQuery.error.message : 'Vérifiez votre connexion puis actualisez la page.';
+  const currentParentError = parentsQuery.error instanceof ApiError
+    ? parentsQuery.error.message
+    : t('Vérifiez votre connexion puis actualisez la page.');
 
   return (
     <>
       <PageHeader
-        title="Parents & familles"
-        subtitle={data?.school?.name ? `Comptes parent de ${data.school.name} : coordonnées, enfants associés et accès.` : 'Consultez les familles, rattachez leurs enfants et contrôlez leurs accès.'}
+        title={t("Parents & familles")}
+        subtitle={data?.school?.name
+          ? t('Comptes parent de {school} : coordonnées, enfants associés et accès.', { school: data.school.name })
+          : t('Consultez les familles, rattachez leurs enfants et contrôlez leurs accès.')}
         actions={(
           <>
             <Button icon={RefreshCw} variant="ghost" onClick={() => { parentsQuery.refetch(); studentsQuery.refetch(); }} loading={parentsQuery.isFetching || studentsQuery.isFetching}>{<StaticText source={"Actualiser"} />}</Button>
-            <Button icon={UserPlus} variant="primary" onClick={() => openCreate()}>
-              Ajouter un parent
-            </Button>
+            <Button icon={UserPlus} variant="primary" onClick={() => openCreate()}>{<StaticText source={"Ajouter un parent"} />}</Button>
           </>
         )}
       />
@@ -320,26 +333,24 @@ export function Parents() {
           <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
             <span className="empty-icon" style={{ margin: 0 }}><KeyRound size={18} /></span>
             <div className="grow" style={{ minWidth: 220 }}>
-              <strong>Identifiants parents — affichés une seule fois</strong>
+              <strong>{<StaticText source={"Identifiants parents — affichés une seule fois"} />}</strong>
               <p className="small muted" style={{ marginTop: 4 }}>
                 {delivery?.status === 'envoye'
-                  ? 'Un courriel de bienvenue a été accepté par le service d’envoi. Remettez aussi les identifiants au parent si nécessaire.'
+                  ? t('Un courriel de bienvenue a été accepté par le service d’envoi. Remettez aussi les identifiants au parent si nécessaire.')
                   : delivery?.status === 'echec'
-                    ? 'L’e-mail n’a pas été envoyé. Transmettez ces identifiants par WhatsApp ou en main propre.'
-                    : 'Transmettez ces identifiants au parent. Il pourra consulter uniquement les enfants qui lui sont rattachés.'}
+                    ? t('L’e-mail n’a pas été envoyé. Transmettez ces identifiants par WhatsApp ou en main propre.')
+                    : t('Transmettez ces identifiants au parent. Il pourra consulter uniquement les enfants qui lui sont rattachés.')}
               </p>
               <div className="row gap-8" style={{ marginTop: 10, flexWrap: 'wrap' }}>
                 <span className="pill-soft"><Mail size={13} /> {credentials.email}</span>
                 <span className="pill-soft"><KeyRound size={13} /> {credentials.password}</span>
               </div>
-              {delivery?.error && <p className="tiny muted" style={{ marginTop: 6 }}>Détail d’envoi : {delivery.error}</p>}
+              {delivery?.error && <p className="tiny muted" style={{ marginTop: 6 }}>{<StaticText source={"Détail d’envoi : "} />}{delivery.error}</p>}
             </div>
             <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
-              <Button icon={copied ? Check : Copy} onClick={copyCredentials}>{copied ? 'Copié' : 'Copier le message'}</Button>
-              <Button icon={MessageCircle} variant="ghost" onClick={() => window.open(whatsappUrl(credentialText, credentials.phone), '_blank', 'noopener')}>
-                WhatsApp
-              </Button>
-              <Button variant="ghost" onClick={() => { setCredentials(null); setDelivery(null); }}>{'Fermer'}</Button>
+              <Button icon={copied ? Check : Copy} onClick={copyCredentials}>{t(copied ? 'Copié' : 'Copier le message')}</Button>
+              <Button icon={MessageCircle} variant="ghost" onClick={() => window.open(whatsappUrl(credentialText, credentials.phone), '_blank', 'noopener')}>{<StaticText source={"WhatsApp"} />}</Button>
+              <Button variant="ghost" onClick={() => { setCredentials(null); setDelivery(null); }}>{t('Fermer')}</Button>
             </div>
           </div>
         </Card>
@@ -358,7 +369,7 @@ export function Parents() {
 
       {parentsQuery.isError ? (
         <Card className="card-pad">
-          <EmptyState icon={AlertTriangle} title="Liste des parents indisponible" description={currentParentError}
+          <EmptyState icon={AlertTriangle} title={t("Liste des parents indisponible")} description={currentParentError}
             action={<Button variant="secondary" icon={RefreshCw} onClick={() => parentsQuery.refetch()}>{<StaticText source={"Réessayer"} />}</Button>} />
         </Card>
       ) : (
@@ -367,20 +378,20 @@ export function Parents() {
           <Card style={{ marginBottom: 16 }}>
             <div className="card-head">
               <div>
-                <h3>Familles sans accès</h3>
-                <p className="card-sub">Les coordonnées viennent des fiches élèves. Créez un compte et choisissez les enfants à rattacher.</p>
+                <h3>{<StaticText source={"Familles sans accès"} />}</h3>
+                <p className="card-sub">{<StaticText source={"Les coordonnées viennent des fiches élèves. Créez un compte et choisissez les enfants à rattacher."} />}</p>
               </div>
-              <Badge tone={contacts.length ? 'warning' : 'success'}>{contacts.length} à traiter</Badge>
+              <Badge tone={contacts.length ? 'warning' : 'success'}>{contacts.length}{<StaticText source={" à traiter"} />}</Badge>
             </div>
             {parentsQuery.isLoading ? <div className="card-body"><TableSkeleton rows={3} cols={3} /></div> : contacts.length === 0 ? (
               <div className="card-body">
-                <EmptyState icon={CheckCircle2} title="Tous les contacts ont un compte parent"
-                  description="Les nouveaux élèves sans adresse e-mail du tuteur restent visibles dans la liste des élèves et peuvent être rattachés après ajout de l’adresse." />
+                <EmptyState icon={CheckCircle2} title={t("Tous les contacts ont un compte parent")}
+                  description={t("Les nouveaux élèves sans adresse e-mail du tuteur restent visibles dans la liste des élèves et peuvent être rattachés après ajout de l’adresse.")} />
               </div>
             ) : (
               <div className="table-wrap">
                 <table className="table">
-                  <thead><tr><th>Parent / tuteur</th><th>Enfants repérés</th><th>État du compte</th><th style={{ width: 170 }}>{<StaticText source={"Action"} />}</th></tr></thead>
+                  <thead><tr><th>{<StaticText source={"Parent / tuteur"} />}</th><th>{<StaticText source={"Enfants repérés"} />}</th><th>{<StaticText source={"État du compte"} />}</th><th style={{ width: 170 }}>{<StaticText source={"Action"} />}</th></tr></thead>
                   <tbody>
                     {contacts.map((contact) => (
                       <tr key={contact.email}>
@@ -392,9 +403,9 @@ export function Parents() {
                         </td>
                         <td><div className="stack gap-4">{contact.children.map((child) => <span className="small" key={child.id}>{childLabel(child)} <span className="tiny muted">· {child.className ?? child.matricule}</span></span>)}</div></td>
                         <td>{contact.accountConflict
-                          ? <Badge tone="danger">Adresse déjà utilisée</Badge>
-                          : validEmail(contact.email) ? <Badge tone="warning">Accès à créer</Badge> : <Badge tone="danger">E-mail invalide</Badge>}</td>
-                        <td><Button size="sm" icon={UserPlus} variant="soft" disabled={contact.accountConflict || !validEmail(contact.email)} onClick={() => openCreate(contact)}>Créer l’accès</Button></td>
+                          ? <Badge tone="danger">{<StaticText source={"Adresse déjà utilisée"} />}</Badge>
+                          : validEmail(contact.email) ? <Badge tone="warning">{<StaticText source={"Accès à créer"} />}</Badge> : <Badge tone="danger">{<StaticText source={"E-mail invalide"} />}</Badge>}</td>
+                        <td><Button size="sm" icon={UserPlus} variant="soft" disabled={contact.accountConflict || !validEmail(contact.email)} onClick={() => openCreate(contact)}>{<StaticText source={"Créer l’accès"} />}</Button></td>
                       </tr>
                     ))}
                   </tbody>
@@ -408,27 +419,27 @@ export function Parents() {
           <Card>
             <div className="card-head">
               <div>
-                <h3>Comptes parents</h3>
-                <p className="card-sub">Chaque parent accède uniquement aux enfants associés à son compte.</p>
+                <h3>{<StaticText source={"Comptes parents"} />}</h3>
+                <p className="card-sub">{<StaticText source={"Chaque parent accède uniquement aux enfants associés à son compte."} />}</p>
               </div>
-              <Badge>{parents.length} compte{parents.length === 1 ? '' : 's'}</Badge>
+              <Badge>{t('Comptes : {count}', { count: parents.length })}</Badge>
             </div>
             <div className="table-toolbar">
               <div className="row gap-8" style={{ flex: 1 }}>
                 <Search size={15} className="muted" />
-                <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un parent, un téléphone ou un enfant…" />
+                <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("Rechercher un parent, un téléphone ou un enfant…")} />
               </div>
             </div>
             {parentsQuery.isLoading ? <div className="card-body"><TableSkeleton rows={5} cols={4} /></div> : parents.length === 0 ? (
               <div className="card-body">
-                <EmptyState icon={UserRound} title={search ? 'Aucun résultat' : 'Aucun compte parent'}
-                  description={search ? 'Essayez un autre nom, une autre adresse ou un matricule.' : 'Ajoutez un parent et sélectionnez les enfants de votre établissement.'}
-                  action={!search ? <Button icon={UserPlus} variant="primary" onClick={() => openCreate()}>Ajouter un parent</Button> : undefined} />
+                <EmptyState icon={UserRound} title={t(search ? 'Aucun résultat' : 'Aucun compte parent')}
+                  description={t(search ? 'Essayez un autre nom, une autre adresse ou un matricule.' : 'Ajoutez un parent et sélectionnez les enfants de votre établissement.')}
+                  action={!search ? <Button icon={UserPlus} variant="primary" onClick={() => openCreate()}>{<StaticText source={"Ajouter un parent"} />}</Button> : undefined} />
               </div>
             ) : (
               <div className="table-wrap">
                 <table className="table">
-                  <thead><tr><th>{<StaticText source={"Parent"} />}</th><th>Enfants rattachés</th><th>Connexion / e-mail</th><th>{<StaticText source={"Statut"} />}</th><th style={{ minWidth: 250 }}>{<StaticText source={"Actions"} />}</th></tr></thead>
+                  <thead><tr><th>{<StaticText source={"Parent"} />}</th><th>{<StaticText source={"Enfants rattachés"} />}</th><th>{<StaticText source={"Connexion / e-mail"} />}</th><th>{<StaticText source={"Statut"} />}</th><th style={{ minWidth: 250 }}>{<StaticText source={"Actions"} />}</th></tr></thead>
                   <tbody>
                     {parents.map((parent) => (
                       <tr key={parent.id}>
@@ -444,19 +455,26 @@ export function Parents() {
                           ))}</div> : <span className="tiny muted">{<StaticText source={"Aucun enfant rattaché"} />}</span>}
                         </td>
                         <td>
-                          <div className="small">{parent.lastLoginAt ? `Dernière connexion ${relativeTime(parent.lastLoginAt)}` : 'Jamais connecté'}</div>
-                          {parent.emailDelivery && <div className="tiny muted" title={parent.emailDelivery.error ?? undefined}>{<StaticText source={"E-mail : "} />}{parent.emailDelivery.status === 'envoye' ? 'envoyé' : parent.emailDelivery.status === 'en_attente' ? 'en attente' : parent.emailDelivery.status}
+                          <div className="small">{parent.lastLoginAt
+                            ? t('Dernière connexion · {time}', { time: relativeTime(parent.lastLoginAt) })
+                            : t('Jamais connecté')}</div>
+                          {parent.emailDelivery && <div className="tiny muted" title={parent.emailDelivery.error ?? undefined}>
+                            {t('E-mail : {status}', { status: t(parent.emailDelivery.status === 'envoye'
+                              ? 'Envoyé'
+                              : parent.emailDelivery.status === 'en_attente'
+                                ? 'En attente'
+                                : parent.emailDelivery.status === 'echec' ? 'Échec' : parent.emailDelivery.status) })}
                           </div>}
                         </td>
                         <td>{parent.status === 'actif' ? <Badge tone="success">{<StaticText source={"Actif"} />}</Badge> : <Badge tone="danger">{<StaticText source={"Suspendu"} />}</Badge>}</td>
                         <td>
                           <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
-                            <Button size="sm" variant="ghost" icon={Link2} onClick={() => openLink(parent)}>Associer des enfants</Button>
-                            <Button size="sm" variant="ghost" icon={UserRound} onClick={() => { setEditingParent(parent); setEditContact({ name: parent.name, phone: parent.phone ?? '' }); }}>Coordonnées</Button>
-                            <Button size="sm" variant="ghost" icon={KeyRound} disabled={parent.status !== 'actif'} loading={resetPassword.isPending && resetPassword.variables === parent.id} onClick={() => resetPassword.mutate(parent.id)}>Nouvel accès</Button>
+                            <Button size="sm" variant="ghost" icon={Link2} onClick={() => openLink(parent)}>{<StaticText source={"Associer des enfants"} />}</Button>
+                            <Button size="sm" variant="ghost" icon={UserRound} onClick={() => { setEditingParent(parent); setEditContact({ name: parent.name, phone: parent.phone ?? '' }); }}>{<StaticText source={"Coordonnées"} />}</Button>
+                            <Button size="sm" variant="ghost" icon={KeyRound} disabled={parent.status !== 'actif'} loading={resetPassword.isPending && resetPassword.variables === parent.id} onClick={() => resetPassword.mutate(parent.id)}>{<StaticText source={"Nouvel accès"} />}</Button>
                             {parent.status === 'actif'
-                              ? <Button size="sm" variant="ghost" icon={UserX} onClick={() => setParentStatus.mutate({ id: parent.id, status: 'suspendu' })}>Bloquer</Button>
-                              : <Button size="sm" variant="ghost" icon={UserCheck} onClick={() => setParentStatus.mutate({ id: parent.id, status: 'actif' })}>Réactiver</Button>}
+                              ? <Button size="sm" variant="ghost" icon={UserX} onClick={() => setParentStatus.mutate({ id: parent.id, status: 'suspendu' })}>{<StaticText source={"Bloquer"} />}</Button>
+                              : <Button size="sm" variant="ghost" icon={UserCheck} onClick={() => setParentStatus.mutate({ id: parent.id, status: 'actif' })}>{<StaticText source={"Réactiver"} />}</Button>}
                           </div>
                         </td>
                       </tr>
@@ -471,25 +489,25 @@ export function Parents() {
       )}
 
       {studentsQuery.isError && !parentsQuery.isError && (
-        <div className="form-alert" role="status" style={{ marginTop: 12 }}>
-          Impossible de charger la liste complète des élèves pour un nouveau rattachement. Actualisez la page puis réessayez.
-        </div>
+        <div className="form-alert" role="status" style={{ marginTop: 12 }}>{<StaticText source={"Impossible de charger la liste complète des élèves pour un nouveau rattachement. Actualisez la page puis réessayez."} />}</div>
       )}
 
       {credentials && (
         <Card className="card-pad" style={{ marginTop: 16 }}>
-          <div className="row gap-10" style={{ alignItems: 'center' }}><CheckCircle2 size={16} color="var(--success, #15803d)" /><strong>Le compte parent reste affiché dans la liste ci-dessus.</strong></div>
-          <p className="tiny muted" style={{ marginTop: 6 }}>Fermez le bloc d’identifiants après les avoir transmis : ils ne pourront plus être consultés. En cas de perte, la direction peut générer un nouveau mot de passe.</p>
+          <div className="row gap-10" style={{ alignItems: 'center' }}><CheckCircle2 size={16} color="var(--success, #15803d)" /><strong>{<StaticText source={"Le compte parent reste affiché dans la liste ci-dessus."} />}</strong></div>
+          <p className="tiny muted" style={{ marginTop: 6 }}>{<StaticText source={"Fermez le bloc d’identifiants après les avoir transmis : ils ne pourront plus être consultés. En cas de perte, la direction peut générer un nouveau mot de passe."} />}</p>
         </Card>
       )}
 
       <Modal
         open={activeModal}
         onClose={closeForm}
-        title={linkingParent ? `Rattacher des enfants — ${linkingParent.name}` : 'Créer un accès parent'}
+        title={linkingParent
+          ? t('Rattacher des enfants — {name}', { name: linkingParent.name })
+          : t('Créer un accès parent')}
         description={linkingParent
-          ? 'Sélectionnez un ou plusieurs élèves de votre établissement, puis validez l’association.'
-          : 'Créez le compte de la famille, choisissez les enfants et validez le rattachement avant de remettre les identifiants.'}
+          ? t('Sélectionnez un ou plusieurs élèves de votre établissement, puis validez l’association.')
+          : t('Créez le compte de la famille, choisissez les enfants et validez le rattachement avant de remettre les identifiants.')}
         wide
         footer={(
           <>
@@ -497,7 +515,7 @@ export function Parents() {
             <Button variant="primary" icon={linkingParent ? Link2 : UserPlus} loading={modalLoading}
               disabled={studentsQuery.isLoading || studentsQuery.isError || form.studentIds.length === 0 || (!linkingParent && (!form.name.trim() || !selectedContactIsValid))}
               onClick={() => { setFormError(null); if (linkingParent) linkChildren.mutate(); else createParent.mutate(); }}>
-              {linkingParent ? 'Valider le rattachement' : 'Créer le compte et valider'}
+              {t(linkingParent ? 'Valider le rattachement' : 'Créer le compte et valider')}
             </Button>
           </>
         )}
@@ -505,24 +523,24 @@ export function Parents() {
         <div className="stack gap-16">
           {!linkingParent && (
             <div className="form-grid">
-              <Field label="Nom complet du parent" required>
-                <Input autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Ex. Alice Nkodia" />
+              <Field label={t("Nom complet du parent")} required>
+                <Input autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder={t("Ex. Alice Nkodia")} />
               </Field>
-              <Field label={<StaticText source={"Adresse e-mail"} />} hint="Cette adresse servira d’identifiant de connexion." required>
+              <Field label={<StaticText source={"Adresse e-mail"} />} hint={t("Cette adresse servira d’identifiant de connexion.")} required>
                 <Input type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="parent@exemple.cg" />
               </Field>
-              <Field label={<StaticText source={"Téléphone"} />} hint="Utilisé pour transmettre les accès par WhatsApp, si besoin.">
+              <Field label={<StaticText source={"Téléphone"} />} hint={t("Utilisé pour transmettre les accès par WhatsApp, si besoin.")}>
                 <Input type="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 …" />
               </Field>
             </div>
           )}
           <div className="row gap-8" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <div><strong className="small">Enfants à rattacher</strong><p className="tiny muted">Cochez les élèves qui doivent apparaître dans l’espace de ce parent.</p></div>
-            <Badge tone="primary">{form.studentIds.length} sélectionné{form.studentIds.length === 1 ? '' : 's'}</Badge>
+            <div><strong className="small">{<StaticText source={"Enfants à rattacher"} />}</strong><p className="tiny muted">{<StaticText source={"Cochez les élèves qui doivent apparaître dans l’espace de ce parent."} />}</p></div>
+            <Badge tone="primary">{t('Sélection : {count}', { count: form.studentIds.length })}</Badge>
           </div>
-          <div className="row gap-8"><Search size={15} className="muted" /><Input value={studentSearch} onChange={(event) => setStudentSearch(event.target.value)} placeholder="Filtrer par nom, matricule, classe…" /></div>
+          <div className="row gap-8"><Search size={15} className="muted" /><Input value={studentSearch} onChange={(event) => setStudentSearch(event.target.value)} placeholder={t("Filtrer par nom, matricule, classe…")} /></div>
           {studentsQuery.isLoading ? <TableSkeleton rows={4} cols={2} /> : candidateRows.length === 0 ? (
-            <EmptyState icon={Users} title="Aucun élève trouvé" description="Modifiez le filtre ou vérifiez que les élèves sont inscrits dans cet établissement." />
+            <EmptyState icon={Users} title={t("Aucun élève trouvé")} description={t("Modifiez le filtre ou vérifiez que les élèves sont inscrits dans cet établissement.")} />
           ) : (
             <div className="stack gap-6" style={{ maxHeight: 320, overflowY: 'auto', padding: '2px 4px' }}>
               {candidateRows.map((student) => {
@@ -534,7 +552,7 @@ export function Parents() {
                       studentIds: selected ? current.studentIds.filter((id) => id !== student.id) : [...current.studentIds, student.id],
                     }))} />
                     <span className="grow"><strong>{childLabel(student)}</strong><span className="tiny muted"> · {student.className ?? student.matricule}{student.guardianEmail ? ` · ${student.guardianEmail}` : ''}</span></span>
-                    {student.status !== 'actif' && <Badge tone="warning">{student.status}</Badge>}
+                    {student.status !== 'actif' && <Badge tone="warning">{t(student.status === 'suspendu' ? 'Suspendu' : student.status)}</Badge>}
                   </label>
                 );
               })}
@@ -542,18 +560,18 @@ export function Parents() {
           )}
           <label className="checkbox" style={{ alignItems: 'flex-start' }}>
             <input type="checkbox" checked={form.transferExisting} onChange={(event) => setForm({ ...form, transferExisting: event.target.checked })} />
-            <span>Confirmer le transfert d’un enfant déjà rattaché à un autre parent ou à une autre adresse. Ne cochez cette case qu’après vérification avec la famille.</span>
+            <span>{<StaticText source={"Confirmer le transfert d’un enfant déjà rattaché à un autre parent ou à une autre adresse. Ne cochez cette case qu’après vérification avec la famille."} />}</span>
           </label>
           {formError && <div className="form-alert" role="alert">{formError}</div>}
-          {!linkingParent && <p className="tiny muted">Un compte existant dans le même établissement conserve son mot de passe. Vous pouvez générer de nouveaux identifiants depuis sa fiche parent.</p>}
+          {!linkingParent && <p className="tiny muted">{<StaticText source={"Un compte existant dans le même établissement conserve son mot de passe. Vous pouvez générer de nouveaux identifiants depuis sa fiche parent."} />}</p>}
         </div>
       </Modal>
 
       <Modal
         open={Boolean(editingParent)}
         onClose={() => setEditingParent(null)}
-        title="Modifier les coordonnées du parent"
-        description="Les coordonnées principales seront également mises à jour sur les fiches des enfants associés."
+        title={t("Modifier les coordonnées du parent")}
+        description={t('Les coordonnées principales seront également mises à jour sur les fiches des enfants associés.')}
         footer={(
           <>
             <Button variant="ghost" onClick={() => setEditingParent(null)}>{<StaticText source={"Annuler"} />}</Button>
@@ -604,9 +622,11 @@ export function Parents() {
                   <Avatar name={childLabel(child)} color="#0f766e" size="sm" />
                   <div className="grow">
                     <strong>{childLabel(child)}</strong>
-                    <div className="tiny muted">{child.className ?? child.level ?? 'Classe non renseignée'} · {child.matricule}</div>
+                    <div className="tiny muted">{child.className ?? child.level ?? t('Classe non renseignée')} · {child.matricule}</div>
                   </div>
-                  <Badge tone={child.status === 'actif' ? 'success' : 'warning'}>{child.status}</Badge>
+                  <Badge tone={child.status === 'actif' ? 'success' : 'warning'}>
+                    {t(child.status === 'actif' ? 'Actif' : child.status === 'suspendu' ? 'Suspendu' : child.status)}
+                  </Badge>
                 </div>
               </Card>)}
             </div> : <p className="small muted">{t('Aucun enfant n’est actuellement rattaché à ce compte.')}</p>}

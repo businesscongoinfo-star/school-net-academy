@@ -1144,6 +1144,25 @@ try {
   console.log('✓ Paiement en ligne : la direction peut désactiver/réactiver; l’API bloque les nouvelles sessions et collectes.');
 
   const subscriptionSuffix = String(Date.now());
+  const cmsPricing = structuredClone((await api(superAdmin, 'GET', '/api/platform/content')).content.pricing);
+  cmsPricing.plans.find((plan) => plan.id === 'essentiel').price = 17_000;
+  cmsPricing.plans.find((plan) => plan.id === 'pro').price = 47_000;
+  cmsPricing.plans.find((plan) => plan.id === 'universite').price = 2_000_000;
+  await api(superAdmin, 'PUT', '/api/platform/content', { pricing: cmsPricing });
+  const publicPricing = (await request('/api/content')).json.content.pricing.plans;
+  assert.equal(publicPricing.find((plan) => plan.id === 'essentiel').price, 17_000);
+  assert.equal(publicPricing.find((plan) => plan.id === 'pro').price, 47_000);
+  const publicUniversity = publicPricing.find((plan) => plan.id === 'universite');
+  assert.equal(publicUniversity.manualOnly, true);
+  assert.equal(Object.hasOwn(publicUniversity, 'price'), false, 'le montant Université n’est pas public');
+  const publicCatalog = await request('/api/platform/catalog?currency=CDF');
+  assert.equal(publicCatalog.json.plans.find((plan) => plan.id === 'essentiel').localPrice, 81_600);
+  assert.equal(publicCatalog.json.plans.find((plan) => plan.id === 'pro').localPrice, 225_600);
+  assert.deepEqual(publicCatalog.json.plans.map((plan) => plan.id), ['essentiel', 'pro'],
+    'le catalogue public ne propose que les offres Essentiel et Pro');
+  const universityAdminCatalog = await api(superAdmin, 'GET', '/api/platform/catalog/admin?currency=CDF');
+  assert.equal(universityAdminCatalog.plans.find((plan) => plan.id === 'universite').priceFcfa, 2_000_000);
+  assert.equal(universityAdminCatalog.plans.find((plan) => plan.id === 'universite').localPrice, 9_600_000);
   const mrrBeforeSubscriptionScenarios = (await api(superAdmin, 'GET', '/api/platform/overview')).kpis.mrr;
   wrapNextCheckoutResponse = true;
   const cdfSignup = await request('/api/platform/signup', { method: 'POST', body: {
@@ -1154,8 +1173,31 @@ try {
   assert.equal(cdfSignup.status, 201, cdfSignup.text);
   assert.match(cdfSignup.json.checkoutUrl, /^https:\/\/testmode\.monerails\.com\/c\//,
     'une session enveloppée dans data.object est normalisée et son URL validée');
+  const cdfBilling = await api(cdfSignup.cookie, 'GET', '/api/platform/billing');
+  assert.equal(cdfBilling.plans.find((plan) => plan.id === 'essentiel').localPrice, 81_600,
+    'la facturation de l’école reprend le tarif CMS converti');
+  assert.equal(cdfBilling.plans.find((plan) => plan.id === 'pro').localPrice, 225_600);
+  const billingUniversity = cdfBilling.plans.find((plan) => plan.id === 'universite');
+  assert.equal(billingUniversity.manualOnly, true);
+  for (const field of ['priceFcfa', 'price', 'localPrice', 'localCurrency']) {
+    assert.equal(Object.hasOwn(billingUniversity, field), false, `la facturation publique ne divulgue pas le prix Université (${field})`);
+  }
+  const offlineProPayment = await request('/api/platform/billing/pay', {
+    method: 'POST', cookie: cdfSignup.cookie, body: { plan: 'pro', method: 'virement' },
+  });
+  assert.equal(offlineProPayment.status, 202, offlineProPayment.text);
+  const billingTicketDb = new DatabaseSync(join(dir, 'test.db'));
+  const billingTicket = billingTicketDb.prepare('SELECT subject FROM support_tickets WHERE id = ?')
+    .get(offlineProPayment.json.ticketId);
+  const billingMessage = billingTicketDb.prepare('SELECT body FROM support_messages WHERE ticket_id = ?')
+    .get(offlineProPayment.json.ticketId);
+  assert(billingTicket.subject.includes('225') && billingTicket.subject.includes('600 CDF par mois'),
+    'le ticket hors ligne reprend le prix Pro CMS converti dans la devise de l’école');
+  assert(billingMessage.body.includes('47000 FCFA par mois'),
+    'le message hors ligne enregistre le tarif FCFA modifié par l’administration');
+  billingTicketDb.close();
   const cdfSubscriptionCall = collectionCalls.at(-1);
-  assert.equal(cdfSubscriptionCall.body.amount, 7_200_000, '15 000 XAF deviennent 72 000 CDF puis 7 200 000 centimes');
+  assert.equal(cdfSubscriptionCall.body.amount, 8_160_000, 'le nouveau tarif Essentiel de 17 000 XAF devient 81 600 CDF puis 8 160 000 centimes');
   assert.equal(cdfSubscriptionCall.body.currency, 'CDF');
   assert.equal(cdfSubscriptionCall.body.metadata.months, '1');
   assert.equal(cdfSubscriptionCall.body.client_reference, cdfSignup.json.checkoutReference);
@@ -1163,35 +1205,37 @@ try {
   const cdfReference = cdfSignup.json.checkoutReference;
   const cdfSession = [...checkoutSessions.values()].find((item) => item.client_reference === cdfReference);
   assert(cdfSession);
+  cmsPricing.plans.find((plan) => plan.id === 'essentiel').price = 19_000;
+  await api(superAdmin, 'PUT', '/api/platform/content', { pricing: cmsPricing });
   const pendingCdfState = await request(`/api/public/subscription/${encodeURIComponent(cdfReference)}`);
   assert.equal(pendingCdfState.json.status, 'en_attente');
   const badCdfAmount = await signedWebhook('checkout.session.completed', {
-    id: cdfSession.id, client_reference: cdfReference, status: 'complete', amount: 72_000, currency: 'CDF',
+    id: cdfSession.id, client_reference: cdfReference, status: 'complete', amount: 81_600, currency: 'CDF',
   });
   assert.equal(badCdfAmount.status, 400, 'le webhook rejette le montant majeur au lieu des centimes attendus');
   const badCdfCurrency = await signedWebhook('checkout.session.completed', {
-    id: cdfSession.id, client_reference: cdfReference, status: 'complete', amount: 7_200_000, currency: 'XAF',
+    id: cdfSession.id, client_reference: cdfReference, status: 'complete', amount: 8_160_000, currency: 'XAF',
   });
   assert.equal(badCdfCurrency.status, 400, 'le webhook rejette une devise différente');
   const badCdfReference = await signedWebhook('checkout.session.completed', {
-    id: cdfSession.id, client_reference: cdfReference, status: 'complete', amount: 7_200_000, currency: 'CDF',
+    id: cdfSession.id, client_reference: cdfReference, status: 'complete', amount: 8_160_000, currency: 'CDF',
     metadata: { kind: 'subscription', reference: 'ABO-OTHER' },
   });
   assert.equal(badCdfReference.status, 400, 'les références client et metadata doivent correspondre');
   const badCdfSession = await signedWebhook('checkout.session.completed', {
-    id: 'wrong-session', client_reference: cdfReference, status: 'complete', amount: 7_200_000, currency: 'CDF',
+    id: 'wrong-session', client_reference: cdfReference, status: 'complete', amount: 8_160_000, currency: 'CDF',
   });
   assert.equal(badCdfSession.status, 400, 'le webhook doit correspondre à la session enregistrée');
   assert.equal((await request(`/api/public/subscription/${encodeURIComponent(cdfReference)}`)).json.status, 'en_attente',
     'un événement incohérent ne modifie pas l’état de l’abonnement');
   const validCdfWebhook = await signedWebhook('checkout.session.completed', {
-    id: cdfSession.id, client_reference: cdfReference, status: 'complete', amount: 7_200_000, currency: 'CDF',
+    id: cdfSession.id, client_reference: cdfReference, status: 'complete', amount: 8_160_000, currency: 'CDF',
     metadata: { kind: 'subscription', reference: cdfReference },
   });
   assert.equal(validCdfWebhook.status, 200, validCdfWebhook.text);
   const duplicateCdfWebhook = await signedWebhook('checkout.session.completed', {
     id: cdfSession.id, status: 'complete',
-    payment: { amount: 7_200_000, currency: 'CDF' },
+    payment: { amount: 8_160_000, currency: 'CDF' },
     metadata: { kind: 'subscription', client_reference: cdfReference },
   });
   assert.equal(duplicateCdfWebhook.status, 200, 'metadata.client_reference et les montants dans payment sont rapprochés');
@@ -1201,41 +1245,84 @@ try {
     .get(`cdf.subscription.${subscriptionSuffix}@example.test`);
   const cdfSub = cdfDb.prepare('SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ?')
     .get(cdfTenant.id);
-  assert.equal(cdfSub.amount, 72_000, 'l’historique reste exprimé en unités majeures CDF');
-  assert.equal(cdfSub.amount_fcfa, 15_000);
+  assert.equal(cdfSub.amount, 81_600, 'l’historique reste exprimé en unités majeures CDF selon le nouveau tarif');
+  assert.equal(cdfSub.amount_fcfa, 17_000);
   assert.equal(cdfSub.currency, 'CDF');
   assert.equal(cdfDb.prepare('SELECT COUNT(*) AS count FROM subscriptions WHERE tenant_id = ?').get(cdfTenant.id).count, 1);
   const cdfMonthDays = (Date.parse(cdfSub.period_end) - Date.parse(cdfSub.period_start)) / 86_400_000;
   assert(cdfMonthDays >= 27 && cdfMonthDays <= 32, 'un abonnement Essentiel paie un mois et ouvre un mois');
   cdfDb.close();
+  assert.equal(cdfSub.amount_fcfa, 17_000,
+    'une intention en attente conserve le tarif du checkout même si le CMS change avant le webhook');
+  cmsPricing.plans.find((plan) => plan.id === 'essentiel').price = 17_000;
+  await api(superAdmin, 'PUT', '/api/platform/content', { pricing: cmsPricing });
 
-  const universityCdfCatalog = await request('/api/platform/catalog?currency=CDF');
-  assert.equal(universityCdfCatalog.json.plans.find((item) => item.id === 'universite').localPrice, 576_000,
-    'le catalogue affiche bien le prix annuel de 576 000 CDF');
+  const universityPublicCatalogResponse = await request('/api/platform/catalog?currency=CDF');
+  assert.deepEqual(universityPublicCatalogResponse.json.plans.map((item) => item.id), ['essentiel', 'pro'],
+    'le catalogue public ne propose que les offres Essentiel et Pro');
   const universityCdfSuffix = `university-cdf-${subscriptionSuffix}`;
-  const universityCdfSignup = await request('/api/platform/signup', { method: 'POST', body: {
+  const deniedUniversityEmail = `${universityCdfSuffix}@example.test`;
+  const collectionCountBeforeUniversitySignup = collectionCalls.length;
+  const universityPublicSignup = await request('/api/platform/signup', { method: 'POST', body: {
     schoolName: `Université RDC ${subscriptionSuffix}`, kind: 'universite', institutionType: 'universite',
     country: 'RD Congo', countryCode: 'CD', currency: 'CDF',
-    adminName: 'Direction Université RDC', email: `${universityCdfSuffix}@example.test`, password: 'cdf-university-12345',
+    adminName: 'Direction Université RDC', email: deniedUniversityEmail, password: 'cdf-university-12345',
     plan: 'universite', payNow: true,
   } });
-  assert.equal(universityCdfSignup.status, 201, universityCdfSignup.text);
-  const universityCdfCheckout = collectionCalls.at(-1);
-  assert.equal(universityCdfCheckout.body.amount, 57_600_000,
-    '576 000 CDF du tarif Université sont envoyés comme 57 600 000 centimes à Monerails, pas 576 000');
-  assert.equal(universityCdfCheckout.body.currency, 'CDF');
-  assert.equal(universityCdfCheckout.body.metadata.months, '12');
-  assert.match(universityCdfCheckout.body.description, /12 mois/);
-  assert.doesNotMatch(universityCdfCheckout.body.description, /30 jours/);
-  assert.equal(universityCdfCheckout.body.amount / 100, 576_000,
-    'le montant affiché par la page Monerails doit être 576 000 CDF');
+  assert.equal(universityPublicSignup.status, 400, universityPublicSignup.text);
+  assert.match(universityPublicSignup.text, /support|universitaire/i);
+  assert.equal(universityPublicSignup.cookie, '', 'aucune session n’est créée pour une inscription universitaire refusée');
+  const universityPlanSpoof = await request('/api/platform/signup', { method: 'POST', body: {
+    schoolName: `Université sans offre ${subscriptionSuffix}`, kind: 'universite', institutionType: 'universite',
+    country: 'RD Congo', countryCode: 'CD', currency: 'CDF',
+    adminName: 'Direction Université RDC', email: `plan-spoof-${universityCdfSuffix}@example.test`, password: 'cdf-university-12345',
+    plan: 'pro', payNow: true,
+  } });
+  assert.equal(universityPlanSpoof.status, 400, universityPlanSpoof.text,
+    'le type universitaire est refusé même si un plan public Essentiel/Pro est forcé dans la requête');
+  assert.equal(collectionCalls.length, collectionCountBeforeUniversitySignup,
+    'aucun compte universitaire ni paiement public n’est créé depuis le parcours public');
+  // Le support ouvre l’espace via l’interface interne, sans paiement public.
+  const universityManualEmail = `university-manual-${universityCdfSuffix}@example.test`;
+  const universityCreatedBySupport = await api(superAdmin, 'POST', '/api/platform/tenants', {
+    name: `Université RDC ${subscriptionSuffix}`, kind: 'universite', institutionType: 'universite',
+    country: 'RD Congo', countryCode: 'CD', currency: 'CDF', ownerName: 'Direction Université RDC',
+    email: universityManualEmail, plan: 'universite', sendEmail: false,
+  }, 201);
+  const universityTenant = universityCreatedBySupport.tenant;
+  assert.equal(universityTenant.plan, 'universite');
+
+  const universityBilling = await api(cdfSignup.cookie, 'GET', '/api/platform/billing');
+  const universityBillingPlan = universityBilling.plans.find((item) => item.id === 'universite');
+  assert.equal(universityBillingPlan.manualOnly, true);
+  for (const field of ['priceFcfa', 'price', 'localPrice', 'localCurrency']) {
+    assert.equal(Object.hasOwn(universityBillingPlan, field), false, `la facturation publique ne divulgue pas ${field}`);
+  }
+  const blockedUniversityCheckout = await request('/api/platform/billing/checkout', {
+    method: 'POST', cookie: cdfSignup.cookie, body: { plan: 'universite' },
+  });
+  assert.equal(blockedUniversityCheckout.status, 400, blockedUniversityCheckout.text);
+  assert.match(blockedUniversityCheckout.text, /sur demande|manuelle/i);
+  const blockedUniversityOfflinePayment = await request('/api/platform/billing/pay', {
+    method: 'POST', cookie: cdfSignup.cookie, body: { plan: 'universite', method: 'virement' },
+  });
+  assert.equal(blockedUniversityOfflinePayment.status, 400, blockedUniversityOfflinePayment.text);
+  assert.match(blockedUniversityOfflinePayment.text, /contactez|manuellement/i);
+  assert.equal(collectionCalls.length, collectionCountBeforeUniversitySignup,
+    'aucun flux public de paiement Université ne contacte le prestataire');
+  const universityDb = new DatabaseSync(join(dir, 'test.db'));
+  assert.equal(universityDb.prepare('SELECT 1 FROM tenants WHERE lower(email) = lower(?)').get(deniedUniversityEmail), undefined,
+    'le refus public ne crée ni compte ni espace Université');
+  universityDb.close();
+  await api(superAdmin, 'POST', `/api/platform/tenants/${universityTenant.id}/subscribe`,
+    { plan: 'universite', method: 'virement' }, 400);
 
   const threeMonthCheckout = await request('/api/platform/billing/checkout', {
     method: 'POST', cookie: cdfSignup.cookie, body: { plan: 'pro', months: 3 },
   });
   assert.equal(threeMonthCheckout.status, 201, threeMonthCheckout.text);
   const threeMonthCall = collectionCalls.at(-1);
-  assert.equal(threeMonthCall.body.amount, 64_800_000, 'trois mois Pro sont convertis en 648 000 CDF puis en centimes');
+  assert.equal(threeMonthCall.body.amount, 67_680_000, 'le nouveau tarif Pro de 47 000 FCFA pour trois mois devient 676 800 CDF puis 67 680 000 centimes');
   assert.equal(threeMonthCall.body.currency, 'CDF');
   assert.equal(threeMonthCall.body.metadata.months, '3');
   assert.match(threeMonthCall.body.description, /3 mois/);
@@ -1250,79 +1337,37 @@ try {
   const renewalDb = new DatabaseSync(join(dir, 'test.db'));
   const renewal = renewalDb.prepare('SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1')
     .get(cdfTenant.id);
-  assert.equal(renewal.amount, 648_000);
-  assert.equal(renewal.amount_fcfa, 135_000);
+  assert.equal(renewal.amount, 676_800);
+  assert.equal(renewal.amount_fcfa, 141_000);
   assert.equal(renewal.period_start, cdfPaidUntilBeforeRenewal, 'la prolongation conserve le temps déjà payé');
   const renewalDays = (Date.parse(renewal.period_end) - Date.parse(renewal.period_start)) / 86_400_000;
   assert(renewalDays >= 89 && renewalDays <= 93, 'les trois mois achetés prolongent effectivement l’accès de trois mois');
   renewalDb.close();
 
-  const universitySignup = await request('/api/platform/signup', { method: 'POST', body: {
-    schoolName: `Université annuelle ${subscriptionSuffix}`, kind: 'universite', country: 'Congo', countryCode: 'CG', currency: 'XAF',
-    adminName: 'Direction Université', email: `university.subscription.${subscriptionSuffix}@example.test`, password: 'uni-test-12345',
-    plan: 'universite', payNow: true,
-  } });
-  assert.equal(universitySignup.status, 201, universitySignup.text);
-  const universityCheckoutCall = collectionCalls.at(-1);
-  assert.equal(universityCheckoutCall.body.amount, 120_000, 'Université est facturée au tarif annuel, sans remultiplication par 12');
-  assert.equal(universityCheckoutCall.body.currency, 'XAF');
-  assert.equal(universityCheckoutCall.body.metadata.months, '12');
-  assert.match(universityCheckoutCall.body.description, /12 mois/);
-  const universityReference = universitySignup.json.checkoutReference;
-  const universitySession = [...checkoutSessions.values()].find((item) => item.client_reference === universityReference);
-  assert(universitySession);
-  universitySession.status = 'complete';
-  universitySession.amount = 12_000;
-  const incoherentUniversityAmount = await request(`/api/public/subscription/${encodeURIComponent(universityReference)}/confirm`, { method: 'POST', body: {} });
-  assert.equal(incoherentUniversityAmount.json.check, 'incoherent');
-  assert.equal(incoherentUniversityAmount.json.status, 'en_attente', 'une session payée avec un montant différent n’active pas le plan annuel');
-  universitySession.amount = 120_000;
-  universitySession.currency = 'XOF';
-  const incoherentUniversityCurrency = await request(`/api/public/subscription/${encodeURIComponent(universityReference)}/confirm`, { method: 'POST', body: {} });
-  assert.equal(incoherentUniversityCurrency.json.check, 'incoherent');
-  universitySession.currency = 'XAF';
-  universitySession.client_reference = 'ABO-WRONG';
-  const incoherentUniversityReference = await request(`/api/public/subscription/${encodeURIComponent(universityReference)}/confirm`, { method: 'POST', body: {} });
-  assert.equal(incoherentUniversityReference.json.check, 'incoherent');
-  universitySession.client_reference = universityReference;
-  const confirmedUniversity = await request(`/api/public/subscription/${encodeURIComponent(universityReference)}/confirm`, { method: 'POST', body: {} });
-  assert.equal(confirmedUniversity.status, 200, confirmedUniversity.text);
-  assert.equal(confirmedUniversity.json.check, 'paye');
-  assert.equal(confirmedUniversity.json.status, 'paye');
-  const universityDb = new DatabaseSync(join(dir, 'test.db'));
-  const universityTenant = universityDb.prepare('SELECT id, paid_until FROM tenants WHERE lower(email) = lower(?)')
-    .get(`university.subscription.${subscriptionSuffix}@example.test`);
-  const universitySubscription = universityDb.prepare('SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ?')
-    .get(universityTenant.id);
-  assert.equal(universitySubscription.amount, 120_000);
-  assert.equal(universitySubscription.amount_fcfa, 120_000);
-  assert.equal(universitySubscription.currency, 'XAF');
-  const universityDays = (Date.parse(universitySubscription.period_end) - Date.parse(universitySubscription.period_start)) / 86_400_000;
-  assert(universityDays >= 364 && universityDays <= 367, 'le tarif annuel Université active bien 12 mois calendaires');
-  universityDb.close();
   const manualAnnualActivation = await api(superAdmin, 'POST',
     `/api/platform/tenants/${universityTenant.id}/activate-manual`,
     { plan: 'universite', months: 1, method: 'especes', amount: null });
   assert.equal(manualAnnualActivation.subscription.months, 12,
-    'l’activation manuelle respecte aussi l’engagement annuel même si un mois est envoyé');
-  assert.equal(manualAnnualActivation.subscription.amount, 120_000,
-    'l’activation manuelle applique le prix annuel complet sans doubler le tarif');
+    'l’activation manuelle impose bien l’engagement annuel');
+  assert.equal(manualAnnualActivation.subscription.amount, 9_600_000,
+    'l’activation manuelle convertit le tarif interne de 2 000 000 FCFA en CDF');
+  assert.equal(manualAnnualActivation.subscription.currency, 'CDF');
   const manualAnnualDb = new DatabaseSync(join(dir, 'test.db'));
   const manualAnnualSubscription = manualAnnualDb.prepare(
-    'SELECT amount, amount_fcfa, period_start, period_end FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1',
+    'SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1',
   ).get(universityTenant.id);
-  assert.equal(manualAnnualSubscription.amount, 120_000);
-  assert.equal(manualAnnualSubscription.amount_fcfa, 120_000);
-  assert.equal(manualAnnualSubscription.period_start, universityTenant.paid_until,
-    'l’abonnement annuel manuel prolonge l’échéance encore valide');
+  assert.equal(manualAnnualSubscription.amount, 9_600_000);
+  assert.equal(manualAnnualSubscription.amount_fcfa, 2_000_000);
+  assert.equal(manualAnnualSubscription.currency, 'CDF');
   const manualAnnualDays = (Date.parse(manualAnnualSubscription.period_end)
     - Date.parse(manualAnnualSubscription.period_start)) / 86_400_000;
-  assert(manualAnnualDays >= 364 && manualAnnualDays <= 367);
+  assert(manualAnnualDays >= 364 && manualAnnualDays <= 367,
+    'l’activation manuelle ouvre bien douze mois calendaires');
   manualAnnualDb.close();
   const mrrAfterSubscriptionScenarios = (await api(superAdmin, 'GET', '/api/platform/overview')).kpis.mrr;
-  assert.equal(mrrAfterSubscriptionScenarios - mrrBeforeSubscriptionScenarios, 55_000,
-    'le revenu mensuel récurrent ramène le tarif Université annuel à 10 000 FCFA par mois');
-  console.log('✓ Abonnements : unités CDF, rapprochement strict montant/devise/référence/session, durée achetée, plan annuel et MRR normalisé.');
+  assert.equal(mrrAfterSubscriptionScenarios - mrrBeforeSubscriptionScenarios, 213_667,
+    'le MRR utilise le nouveau prix Pro et le prix annuel interne Université réparti sur 12 mois');
+  console.log('✓ Abonnements : tarifs CMS synchronisés au checkout et à la facturation, Université privée sans paiement public, activation manuelle annuelle et MRR actualisé.');
 
   console.log('✓ Checkout parent : URL hébergée HTTPS vérifiée, reprise idempotente et facture rapprochée côté serveur seulement après paiement.');
   console.log('✓ Admissions publiques : photo et pièces jointes persistées, reprises sans doublon, Checkout Monerails récupéré après réponse perdue et rapprochement strict.');

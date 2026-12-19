@@ -1,4 +1,3 @@
-import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -70,9 +69,8 @@ const emptyForm: FormState = {
 };
 
 export function Students() {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
+  const __snaT = (text: string) => translate(language, text);
   const t = (value: string) => translate(language, value);
   const { user } = useAuth();
   const toast = useToast();
@@ -357,7 +355,7 @@ export function Students() {
         title={isParent ? 'Mes enfants' : 'Élèves'}
         subtitle={isParent ? 'Suivez la scolarité de vos enfants.' : 'Dossiers, affectations et situation financière des élèves.'}
         actions={isParent ? (
-          <Link to="/ecoles" className="btn btn-primary"><UserPlus size={15} />{<StaticText source={" Inscrire un autre enfant"} />}</Link>
+          <Link to="/ecoles" className="btn btn-primary"><UserPlus size={15} />{<StaticText source={" Demander l’inscription d’un enfant"} />}</Link>
         ) : (
           <>
             <Button icon={Download} onClick={exportCsv} disabled={!filtered.length}>{__snaT("Exporter")}</Button>
@@ -770,9 +768,8 @@ function StudentDrawer({
   onCard: (studentId: string) => void;
   onParentAccess: (access: ParentAccess) => void;
 }) {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
+  const __snaT = (text: string) => translate(language, text);
   const t = (value: string) => translate(language, value);
   const [tab, setTab] = useState<'apercu' | 'paiements' | 'resultats' | 'famille' | 'dossier'>('apercu');
   const navigate = useNavigate();
