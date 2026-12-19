@@ -1,135 +1,276 @@
 /**
  * Rôles du personnel d'un établissement.
  *
- * Un même compte peut être « direction », « censeur », « comptable »,
- * « bibliothécaire », « cantinier »… Chaque rôle ouvre un espace de travail
- * précis et rien de plus : la direction garde le contrôle de la création, de
- * la suspension et du mot de passe de chaque membre de son équipe.
- *
- * `modules` liste les domaines accessibles. `*` signifie « tout » et n'est
- * accordé qu'à la direction, qui reste la seule à pouvoir créer des comptes.
+ * Les rôles d'école et ceux d'université sont catalogués séparément. Les
+ * modules contrôlent la lecture des domaines (également dans `requireAuth`),
+ * tandis que les permissions décrivent les opérations d'écriture que l'API
+ * peut déléguer à certains postes. La direction conserve le compte `admin`.
  */
 
+const role = (label, description, modules, scope, options = {}) => ({
+  label,
+  description,
+  modules,
+  scope,
+  accountRole: options.accountRole ?? 'staff',
+  permissions: options.permissions ?? [],
+});
+
+const ALL = ['*'];
+
 export const STAFF_ROLES = {
-  direction: {
-    label: 'Directeur / Directrice',
-    description: "Accès complet à l'établissement, création de l'équipe et des accès.",
-    modules: ['*'],
-    scope: 'Direction',
-  },
-  censeur: {
-    label: 'Censeur / Préfet des études',
-    description: 'Scolarité, classes, présences, notes et emplois du temps.',
-    modules: ['students', 'classes', 'attendance', 'grades', 'timetable', 'announcements', 'cards', 'analytics'],
-    scope: 'Pédagogie',
-  },
-  surveillant: {
-    label: 'Surveillant général',
-    description: 'Présences, retards, absences et discipline au quotidien.',
-    modules: ['students', 'classes', 'attendance', 'announcements'],
-    scope: 'Vie scolaire',
-  },
-  secretaire: {
-    label: 'Secrétaire / Scolarité',
-    description: 'Inscriptions, dossiers élèves, cartes et annonces.',
-    modules: ['students', 'admissions', 'classes', 'cards', 'announcements'],
-    scope: 'Scolarité',
-  },
-  comptable: {
-    label: 'Comptable',
-    description: 'Frais, factures, échéanciers, caisse et rapports financiers.',
-    modules: ['payments', 'finance', 'students', 'analytics'],
-    scope: 'Finance',
-  },
-  caissier: {
-    label: 'Caissier / Caissière',
-    description: 'Encaissements, reçus et caisse journalière.',
-    modules: ['payments', 'finance', 'students'],
-    scope: 'Finance',
-  },
-  enseignant: {
-    label: 'Enseignant',
-    description: 'Ses classes, ses notes, ses présences et ses cours.',
-    modules: ['students', 'classes', 'attendance', 'grades', 'courses', 'timetable', 'library', 'announcements'],
-    scope: 'Pédagogie',
-  },
-  bibliothecaire: {
-    label: 'Bibliothécaire',
-    description: 'Catalogue, prêts, retours et retards.',
-    modules: ['library', 'students'],
-    scope: 'Bibliothèque',
-  },
-  cantinier: {
-    label: 'Responsable de la cantine',
-    description: 'Menus, abonnés aux repas, pointage des repas et recettes.',
-    modules: ['canteen', 'students'],
-    scope: 'Cantine',
-  },
-  infirmier: {
-    label: 'Infirmier / Infirmière',
-    description: 'Fiches de santé, visites et incidents sanitaires.',
-    modules: ['students', 'attendance'],
-    scope: 'Santé scolaire',
-  },
-  logistique: {
-    label: 'Responsable logistique & stocks',
-    description: 'Stocks, fournitures, cantine et résidences.',
-    modules: ['canteen', 'residences', 'students'],
-    scope: 'Logistique',
-  },
-  accueil: {
-    label: 'Accueil / Sécurité',
-    description: 'Contrôle des entrées, vérification des cartes scolaires.',
-    modules: ['attendance', 'cards'],
-    scope: 'Accueil',
-  },
-  doyen: {
-    label: 'Doyen / Chef de département',
-    description: 'Facultés, filières, unités et délibérations (université).',
-    modules: ['university', 'students', 'grades', 'courses', 'timetable'],
-    scope: 'Enseignement supérieur',
-  },
-  examens: {
-    label: 'Responsable des examens',
-    description: 'Notes, délibérations, relevés et bulletins.',
-    modules: ['grades', 'students', 'classes', 'analytics'],
-    scope: 'Évaluation',
-  },
+  // Direction d'école (code conservé pour les comptes existants).
+  direction: role(
+    'Directeur / Directrice',
+    "Accès complet à l'établissement, création de l'équipe et des accès.",
+    ALL, 'Direction', { accountRole: 'admin', permissions: ['*'] },
+  ),
+  censeur: role(
+    'Censeur / Préfet des études',
+    'Scolarité, classes, présences, notes et emplois du temps.',
+    ['students', 'classes', 'attendance', 'grades', 'timetable', 'announcements', 'cards', 'analytics'],
+    'Pédagogie',
+    { permissions: ['students.manage', 'attendance.manage', 'grades.manage', 'grades.publish', 'timetable.manage'] },
+  ),
+  surveillant: role(
+    'Surveillant général',
+    'Présences, retards, absences et discipline au quotidien.',
+    ['students', 'classes', 'attendance', 'announcements'], 'Vie scolaire',
+    { permissions: ['attendance.manage'] },
+  ),
+  secretaire: role(
+    'Secrétaire / Scolarité',
+    'Inscriptions, dossiers élèves, cartes et annonces.',
+    ['students', 'admissions', 'classes', 'cards', 'announcements'], 'Scolarité',
+    { permissions: ['students.manage', 'admissions.manage'] },
+  ),
+  comptable: role(
+    'Comptable',
+    'Frais, factures, échéanciers, caisse et rapports financiers.',
+    ['payments', 'finance', 'students', 'analytics'], 'Finance',
+    { permissions: ['payments.manage', 'finance.manage'] },
+  ),
+  caissier: role(
+    'Caissier / Caissière',
+    'Encaissements, reçus et caisse journalière.',
+    ['payments', 'finance', 'students'], 'Finance',
+    { permissions: ['payments.manage'] },
+  ),
+  enseignant: role(
+    'Enseignant',
+    'Ses classes, ses notes, ses présences et ses cours.',
+    ['students', 'classes', 'attendance', 'grades', 'courses', 'timetable', 'library', 'announcements'],
+    'Pédagogie', { accountRole: 'teacher', permissions: ['grades.manage', 'attendance.manage', 'courses.manage', 'timetable.manage'] },
+  ),
+  bibliothecaire: role(
+    'Bibliothécaire',
+    'Catalogue, prêts, retours et retards.',
+    ['library', 'students'], 'Bibliothèque',
+    { permissions: ['library.manage'] },
+  ),
+  cantinier: role(
+    'Responsable de la cantine',
+    'Menus, abonnés aux repas, pointage des repas et recettes.',
+    ['canteen', 'students'], 'Cantine',
+    { permissions: ['canteen.manage'] },
+  ),
+  infirmier: role(
+    'Infirmier / Infirmière',
+    'Fiches de santé, visites et incidents sanitaires.',
+    ['students', 'attendance'], 'Santé scolaire',
+  ),
+  logistique: role(
+    'Responsable logistique & stocks',
+    'Stocks, fournitures, cantine et résidences.',
+    ['canteen', 'residences', 'students'], 'Logistique',
+    { permissions: ['canteen.manage', 'residences.manage'] },
+  ),
+  accueil: role(
+    'Accueil / Sécurité',
+    'Contrôle des entrées, vérification des cartes scolaires.',
+    ['attendance', 'cards'], 'Accueil',
+  ),
+  examens: role(
+    'Responsable des examens',
+    'Notes, délibérations, relevés et bulletins.',
+    ['grades', 'students', 'classes', 'analytics'], 'Évaluation',
+    { permissions: ['grades.manage', 'grades.publish'] },
+  ),
+
+  // Rôles universitaires — ils ne figurent pas dans le catalogue scolaire.
+  recteur: role(
+    'Recteur / Rectrice',
+    'Direction de l’université : pilotage du campus, gestion de l’équipe et accès complet.',
+    ALL, 'Direction universitaire', { accountRole: 'admin', permissions: ['*'] },
+  ),
+  vice_recteur: role(
+    'Vice-recteur / Vice-rectrice',
+    'Coordonne les services académiques, les admissions, les examens et les opérations du campus.',
+    ['university', 'students', 'teachers', 'admissions', 'classes', 'attendance', 'grades', 'courses', 'timetable', 'payments', 'finance', 'analytics', 'announcements', 'residences', 'library'],
+    'Gouvernance universitaire',
+    { permissions: ['university.manage', 'students.manage', 'admissions.manage', 'grades.manage', 'grades.publish', 'courses.manage', 'attendance.manage', 'timetable.manage', 'library.manage', 'residences.manage', 'payments.manage', 'finance.manage'] },
+  ),
+  doyen: role(
+    'Doyen / Doyenne de faculté',
+    'Suit les facultés, les programmes, les équipes pédagogiques et les résultats académiques.',
+    ['university', 'students', 'teachers', 'grades', 'courses', 'timetable', 'analytics', 'announcements'],
+    'Faculté', { permissions: ['university.manage', 'grades.manage', 'grades.publish', 'courses.manage', 'timetable.manage'] },
+  ),
+  secretaire_academique: role(
+    'Secrétaire académique',
+    'Suit les inscriptions, les dossiers étudiants et les actes de scolarité universitaire.',
+    ['students', 'admissions', 'classes', 'university', 'announcements'],
+    'Scolarité universitaire', { permissions: ['students.manage', 'admissions.manage'] },
+  ),
+  responsable_scolarite: role(
+    'Responsable de la scolarité',
+    'Gère les dossiers d’admission, les inscriptions et le suivi administratif des étudiants.',
+    ['students', 'admissions', 'classes', 'university', 'announcements'],
+    'Scolarité universitaire', { permissions: ['students.manage', 'admissions.manage'] },
+  ),
+  responsable_examens_universitaires: role(
+    'Responsable des examens et jurys',
+    'Prépare les évaluations, les délibérations, les relevés et les publications de résultats.',
+    ['grades', 'students', 'university', 'analytics', 'announcements'],
+    'Examens & délibérations', { permissions: ['grades.manage', 'grades.publish'] },
+  ),
+  gestionnaire_programmes: role(
+    'Responsable des programmes et filières',
+    'Administre les facultés, filières, unités d’enseignement, crédits et calendriers académiques.',
+    ['university', 'students', 'courses', 'timetable', 'analytics'],
+    'Programmes académiques', { permissions: ['university.manage', 'courses.manage', 'timetable.manage'] },
+  ),
+  enseignant_chercheur: role(
+    'Enseignant-chercheur',
+    'Suit ses enseignements, les évaluations, les étudiants et les unités académiques autorisées.',
+    ['university', 'students', 'grades', 'courses', 'timetable', 'announcements'],
+    'Enseignement & recherche', { permissions: ['grades.manage', 'courses.manage'] },
+  ),
+  comptable_universitaire: role(
+    'Comptable universitaire',
+    'Suit les frais académiques, les échéances, les encaissements et les rapports financiers.',
+    ['payments', 'finance', 'students', 'analytics'], 'Finances universitaires',
+    { permissions: ['payments.manage', 'finance.manage'] },
+  ),
+  bibliothecaire_universitaire: role(
+    'Bibliothécaire universitaire',
+    'Gère le catalogue, les emprunts, les retours et les étudiants emprunteurs.',
+    ['library', 'students'], 'Bibliothèque universitaire',
+    { permissions: ['library.manage'] },
+  ),
+  gestionnaire_residences: role(
+    'Gestionnaire des résidences universitaires',
+    'Suit les bâtiments, chambres, affectations, occupations et résidents du campus.',
+    ['residences', 'students'], 'Résidences universitaires',
+    { permissions: ['residences.manage'] },
+  ),
 };
 
 export const STAFF_ROLE_CODES = Object.keys(STAFF_ROLES);
 
-/** Le rôle lisible par un humain. */
+const SCHOOL_ROLE_CODES = [
+  'direction', 'censeur', 'surveillant', 'secretaire', 'comptable', 'caissier', 'enseignant',
+  'bibliothecaire', 'cantinier', 'infirmier', 'logistique', 'accueil', 'examens',
+];
+const UNIVERSITY_ROLE_CODES = [
+  'recteur', 'vice_recteur', 'doyen', 'secretaire_academique', 'responsable_scolarite',
+  'responsable_examens_universitaires', 'gestionnaire_programmes', 'enseignant_chercheur',
+  'comptable_universitaire', 'bibliothecaire_universitaire', 'gestionnaire_residences',
+];
+
+function institutionRoleCodes(institution = null) {
+  const type = String(institution?.institutionType ?? institution?.institution_type ?? '').trim();
+  const kind = String(institution?.kind ?? '').trim();
+  // Le `kind` technique fait foi pour les anciennes lignes dont le champ
+  // institution_type a été ajouté plus tard avec une valeur par défaut.
+  if (type === 'universite' || kind === 'universite') return UNIVERSITY_ROLE_CODES;
+  if (type === 'groupe_mixte' || kind === 'mixte') {
+    // Un groupe mixte garde sa direction commune et ajoute ses fonctions
+    // académiques : les codes universitaires restent distincts des scolaires.
+    return [...SCHOOL_ROLE_CODES, ...UNIVERSITY_ROLE_CODES.filter((code) => code !== 'recteur')];
+  }
+  return SCHOOL_ROLE_CODES;
+}
+
+/** Le rôle lisible par un humain, y compris pour les comptes historiques. */
 export const staffRoleLabel = (code) => STAFF_ROLES[code]?.label ?? null;
 
-/** Domaines accessibles à un rôle ; `['*']` pour la direction. */
+/** Domaines accessibles à un rôle ; `['*']` signifie « tout ». */
 export function staffModulesOf(code) {
   return STAFF_ROLES[code]?.modules ?? [];
 }
 
-/** Ce compte de direction a-t-il accès à ce domaine ? */
+/** Permissions d'écriture déléguées à un rôle. */
+export function staffPermissionsOf(code) {
+  return STAFF_ROLES[code]?.permissions ?? [];
+}
+
+/** Type de compte créé par un rôle (direction, enseignant ou personnel). */
+export function staffAccountRoleOf(code) {
+  return STAFF_ROLES[code]?.accountRole ?? 'staff';
+}
+
+/** Le compte possède-t-il un droit métier explicite ? */
+export function userHasStaffPermission(user, permission) {
+  if (user?.role === 'admin') return true;
+  // Un compte enseignant créé depuis l'équipe conserve son type historique,
+  // mais peut porter un rôle spécialisé et ses permissions explicites.
+  if (!['staff', 'teacher'].includes(user?.role)) return false;
+  const permissions = staffPermissionsOf(user.staffRole);
+  return permissions.includes('*') || permissions.includes(permission);
+}
+
+/**
+ * Domaines dont l'accès dépend d'un service activé par la plateforme.
+ * Les autres domaines (élèves, classes, enseignants, admissions, équipe) sont
+ * des fonctions de base et restent pilotés par le rôle.
+ */
+const DOMAIN_SERVICE = {
+  attendance: 'presences', cards: 'presences',
+  grades: 'notes',
+  courses: 'cours_en_ligne',
+  timetable: 'emploi_du_temps',
+  library: 'bibliotheque',
+  payments: 'paiements', finance: 'paiements',
+  announcements: 'communication', messages: 'communication',
+  canteen: 'cantine',
+  residences: 'residences',
+  analytics: 'analytique', export: 'analytique',
+  university: 'universite',
+};
+
+/** Modules effectifs du personnel après intersection avec les services actifs. */
+export function staffModulesForServices(staffRole, enabledServices) {
+  const modules = staffModulesOf(staffRole);
+  if (modules.includes('*')) return modules;
+  return modules.filter((domain) => !DOMAIN_SERVICE[domain] || enabledServices.has(DOMAIN_SERVICE[domain]));
+}
+
+/** Ce compte de personnel a-t-il accès à ce domaine ? */
 export function staffCanAccess(staffRole, module) {
   const modules = staffModulesOf(staffRole);
   return modules.includes('*') || modules.includes(module);
 }
 
-/** Catalogue prêt à afficher (création / modification d'un membre). */
-export function staffRoleCatalog() {
-  return Object.entries(STAFF_ROLES).map(([id, meta]) => ({
-    id,
-    label: meta.label,
-    description: meta.description,
-    scope: meta.scope,
-    modules: meta.modules,
-    // Un compte « direction » garde les droits d'administration complets.
-    accountRole: id === 'direction' ? 'admin' : (id === 'enseignant' ? 'teacher' : 'staff'),
-  }));
+/** Catalogue de rôles adapté au type d'établissement. */
+export function staffRoleCatalog(institution = null) {
+  return institutionRoleCodes(institution).map((id) => {
+    const meta = STAFF_ROLES[id];
+    return {
+      id,
+      label: meta.label,
+      description: meta.description,
+      scope: meta.scope,
+      modules: meta.modules,
+      permissions: meta.permissions,
+      accountRole: meta.accountRole,
+    };
+  });
 }
 
 /**
- * Préfixes d'API et domaine correspondant. Un membre du personnel (hors
- * direction) n'accède qu'aux domaines de son rôle, même en appelant l'API
- * directement : le menu masqué ne suffit pas, le serveur contrôle aussi.
+ * Préfixes d'API et domaine correspondant. `requireAuth` utilise ce tableau :
+ * l'autorisation serveur reste effective même si l'interface est contournée.
  */
 const MODULE_PREFIXES = {
   students: 'students',
@@ -145,6 +286,7 @@ const MODULE_PREFIXES = {
   finance: 'finance',
   admissions: 'admissions',
   announcements: 'announcements',
+  messages: 'announcements',
   residences: 'residences',
   cards: 'cards',
   analytics: 'analytics',
@@ -157,9 +299,9 @@ const MODULE_PREFIXES = {
   export: 'export',
 };
 
-/** Ressources toujours accessibles à un compte connecté (session, profil…). */
+/** Ressources accessibles à tout compte connecté; les données restent filtrées dans leurs routes. */
 const ALWAYS_ALLOWED = new Set([
-  'auth', 'dashboard', 'meta', 'school', 'notifications', 'search', 'ai', 'modules',
+  'auth', 'dashboard', 'activity', 'meta', 'school', 'notifications', 'search', 'ai', 'modules',
   'support', 'public', 'health', 'diagnostics', 'subjects', 'menu', 'integrations',
 ]);
 

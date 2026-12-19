@@ -8,6 +8,7 @@ import { persistenceMode } from './persist.js';
 import { mailReady } from './settings.js';
 import { flushMailQueue } from './mailer.js';
 import { runAutomaticAbsenceJob } from './attendanceAutomation.js';
+import { runAutomaticDunningJob } from './financeDunning.js';
 
 /*
  * Un envoi de notification ou une intégration qui échoue ne doit jamais arrêter
@@ -47,6 +48,27 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   const attendanceTimer = setInterval(() => { void runAttendance(); }, 60_000);
   attendanceTimer.unref?.();
   setTimeout(() => { void runAttendance(); }, 5_000).unref?.();
+
+  let dunningJobRunning = false;
+  const runDunning = async () => {
+    if (dunningJobRunning) return;
+    dunningJobRunning = true;
+    try {
+      const result = await runAutomaticDunningJob();
+      if (result.saved === false || result.error) console.error('[dunning] tâche automatique non confirmée :', result.error ?? result.reason);
+      else if (result.failed) console.warn(`[dunning] ${result.failed} relance(s) à reprendre`);
+      else if (result.attempted) console.log(`[dunning] ${result.sent} e-mail(s) accepté(s), ${result.queued} en attente`);
+    } catch (error) {
+      console.error('[dunning] tâche automatique :', error?.message ?? error);
+    } finally {
+      dunningJobRunning = false;
+    }
+  };
+  // Le service est idempotent par facture et date et ne s'active que si la
+  // direction a explicitement autorisé les relances automatiques.
+  const dunningTimer = setInterval(() => { void runDunning(); }, 60 * 60_000);
+  dunningTimer.unref?.();
+  setTimeout(() => { void runDunning(); }, 8_000).unref?.();
 });
 
 const shutdown = async () => {

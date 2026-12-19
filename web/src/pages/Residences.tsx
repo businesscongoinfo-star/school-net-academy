@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { del, get, patch, post, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import { formatMoney, formatDate } from '../lib/format';
 import {
   Badge, Button, Card, EmptyState, Field, IconButton, Input, PageHeader, ProgressBar, SearchInput, Select,
@@ -57,7 +58,7 @@ export function Residences() {
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const isAdmin = user?.role === 'admin';
+  const canManageResidences = hasStaffPermission(user, 'residences.manage');
 
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -210,7 +211,7 @@ export function Residences() {
       <PageHeader
         title={__snaT("Résidences & internat")}
         subtitle="Cités universitaires, chambres, lits et affectation des étudiants."
-        actions={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle résidence</Button> : undefined}
+        actions={canManageResidences ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle résidence</Button> : undefined}
       />
 
       <div className="grid grid-4">
@@ -239,7 +240,7 @@ export function Residences() {
             icon={Home}
             title="Aucune résidence enregistrée"
             description="Créez une cité universitaire ou un internat, ajoutez des chambres, puis affectez les étudiants."
-            action={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Créer une résidence</Button> : undefined}
+            action={canManageResidences ? <Button variant="primary" icon={Plus} onClick={openCreate}>Créer une résidence</Button> : undefined}
           />
         </Card>
       )}
@@ -265,7 +266,7 @@ export function Residences() {
                     <Badge tone={residence.gender === 'mixte' ? 'info' : 'violet'}>{GENDER_LABEL[residence.gender] ?? residence.gender}</Badge>
                   </div>
                 </div>
-                {isAdmin && (
+                {canManageResidences && (
                   <div className="actions" style={{ opacity: 1 }}>
                     <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(residence)} />
                     <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(residence)} />
@@ -307,7 +308,7 @@ export function Residences() {
         footer={(
           <>
             <Button variant="ghost" onClick={() => setSelectedId(null)}>{__snaT("Fermer")}</Button>
-            {isAdmin && (
+            {canManageResidences && (
               <>
                 <Button variant="soft" icon={DoorOpen} onClick={() => { setRoomError(null); setRoomOpen(true); }}>Ajouter une chambre</Button>
                 <Button variant="primary" icon={Users} onClick={() => { setAssignError(null); setAssignOpen(true); }}>Héberger un étudiant</Button>
@@ -322,7 +323,7 @@ export function Residences() {
             icon={DoorOpen}
             title="Aucune chambre"
             description="Ajoutez des chambres avec leur nombre de lits pour commencer à héberger des étudiants."
-            action={isAdmin ? <Button variant="primary" icon={Plus} onClick={() => { setRoomError(null); setRoomOpen(true); }}>Ajouter une chambre</Button> : undefined}
+            action={canManageResidences ? <Button variant="primary" icon={Plus} onClick={() => { setRoomError(null); setRoomOpen(true); }}>Ajouter une chambre</Button> : undefined}
           />
         )}
         {rooms.length > 0 && (
@@ -352,7 +353,7 @@ export function Residences() {
                           <div>{occupant.studentName} <span className="small muted">· {occupant.matricule}</span></div>
                           <div className="small muted">{occupant.className ?? '—'} · entré le {formatDate(occupant.checkIn)}</div>
                         </div>
-                        {isAdmin && (
+                        {canManageResidences && (
                           <Button
                             variant="ghost"
                             icon={LogOut}

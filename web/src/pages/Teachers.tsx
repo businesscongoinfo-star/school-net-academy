@@ -121,6 +121,7 @@ export function Teachers() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [contractFilter, setContractFilter] = useState('');
+  const [genderFilter, setGenderFilter] = useState('');
   const [page, setPage] = useState(1);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Teacher | null>(null);
@@ -132,11 +133,12 @@ export function Teachers() {
   const photoInput = useRef<HTMLInputElement>(null);
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['teachers', { search, statusFilter, contractFilter }],
+    queryKey: ['teachers', { search, statusFilter, contractFilter, genderFilter }],
     queryFn: () => get<{
       items: Teacher[]; currency: string; canManage: boolean;
       stats: Record<string, number | null>;
-    }>(`/teachers${qs({ search, status: statusFilter, contract: contractFilter })}`),
+      directoryStats: { total: number; actifs: number; conge: number; femmes: number; hommes: number; nonRenseigne: number };
+    }>(`/teachers${qs({ search, status: statusFilter, contract: contractFilter, gender: genderFilter })}`),
   });
 
   const profile = useQuery({
@@ -148,6 +150,10 @@ export function Teachers() {
   const items = useMemo(() => data?.items ?? [], [data]);
   const visible = items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const currency = data?.currency ?? 'XAF';
+  const directoryStats = data?.directoryStats ?? { total: 0, actifs: 0, conge: 0, femmes: 0, hommes: 0, nonRenseigne: 0 };
+  function setDirectoryGender(gender = '') {
+    setSearch(''); setStatusFilter(''); setContractFilter(''); setGenderFilter(gender); setPage(1);
+  }
 
   function openCreate() {
     setEditing(null);
@@ -254,8 +260,34 @@ export function Teachers() {
       />
 
       <div className="grid grid-4">
-        <StatCard label={t("Enseignants")} value={data?.stats.total ?? 0} icon={GraduationCap} loading={isLoading}
-          foot={<span>{data?.stats.actifs ?? 0} en poste · {data?.stats.conge ?? 0} en congé</span>} />
+        <StatCard
+          label={t("Enseignants au total")}
+          value={directoryStats.total}
+          icon={GraduationCap}
+          loading={isLoading}
+          onClick={() => setDirectoryGender()}
+          onClickLabel={t('Afficher tous les dossiers enseignants')}
+          foot={(
+            <div className="stat-breakdown">
+              <span>{directoryStats.actifs} en poste · {directoryStats.conge} en congé</span>
+              <div className="stat-breakdown-counts" role="group" aria-label={t('Répartition des enseignants par sexe')}>
+                <button type="button" className="stat-breakdown-button" aria-pressed={genderFilter === 'F'}
+                  aria-label={t('Afficher les dossiers des enseignantes')} onClick={() => setDirectoryGender('F')}>
+                  <strong>{directoryStats.femmes}</strong> <StaticText source="Femmes" />
+                </button>
+                <button type="button" className="stat-breakdown-button" aria-pressed={genderFilter === 'M'}
+                  aria-label={t('Afficher les dossiers des enseignants hommes')} onClick={() => setDirectoryGender('M')}>
+                  <strong>{directoryStats.hommes}</strong> <StaticText source="Hommes" />
+                </button>
+                {directoryStats.nonRenseigne > 0 && <button type="button" className="stat-breakdown-button"
+                  aria-pressed={genderFilter === 'unknown'} aria-label={t('Afficher les dossiers sans sexe renseigné')}
+                  onClick={() => setDirectoryGender('unknown')}>
+                  <strong>{directoryStats.nonRenseigne}</strong> <StaticText source="Non précisé" />
+                </button>}
+              </div>
+            </div>
+          )}
+        />
         <StatCard label="Matières couvertes" value={data?.stats.matieres ?? 0} icon={BookOpen} tone="info"
           loading={isLoading} foot={<span>{data?.stats.contrats ?? 0} contrats renseignés</span>} />
         <StatCard label="Fiches avec photo" value={data?.stats.avecPhoto ?? 0} icon={Camera} tone="violet"
@@ -277,6 +309,13 @@ export function Teachers() {
           <SearchInput value={search} onChange={(value) => { setSearch(value); setPage(1); }}
             placeholder="Nom, e-mail, matricule, téléphone…" />
           <div className="filter-bar" style={{ marginLeft: 'auto' }}>
+            <Select value={genderFilter} onChange={(event) => { setGenderFilter(event.target.value); setPage(1); }}
+              aria-label={t('Filtrer par sexe')}>
+              <option value="">{t('Tous les sexes')}</option>
+              <option value="F">{t('Femmes')}</option>
+              <option value="M">{t('Hommes')}</option>
+              <option value="unknown">{t('Non précisé')}</option>
+            </Select>
             <Select value={contractFilter} onChange={(event) => { setContractFilter(event.target.value); setPage(1); }}
               aria-label="Filtrer par contrat">
               <option value="">Tous les contrats</option>
@@ -300,12 +339,13 @@ export function Teachers() {
 
         {!isLoading && !isError && visible.length === 0 && (
           <EmptyState
-            icon={search || statusFilter || contractFilter ? SearchX : GraduationCap}
-            title={search || statusFilter || contractFilter ? 'Aucun enseignant trouvé' : 'Aucun enseignant enregistré'}
-            description={search || statusFilter || contractFilter
+            icon={search || statusFilter || contractFilter || genderFilter ? SearchX : GraduationCap}
+            title={search || statusFilter || contractFilter || genderFilter ? 'Aucun enseignant trouvé' : 'Aucun enseignant enregistré'}
+            description={search || statusFilter || contractFilter || genderFilter
               ? 'Ajustez la recherche ou les filtres.'
               : "Créez la fiche d'un enseignant : état civil, pièce d'identité, diplôme, contrat, salaire et photo."}
-            action={isAdmin && !search && !statusFilter ? <Button variant="primary" icon={Plus} onClick={openCreate}>Ajouter un enseignant</Button> : undefined}
+            action={isAdmin && !search && !statusFilter && !contractFilter && !genderFilter
+              ? <Button variant="primary" icon={Plus} onClick={openCreate}>Ajouter un enseignant</Button> : undefined}
           />
         )}
 

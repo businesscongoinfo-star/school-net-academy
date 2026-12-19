@@ -16,7 +16,7 @@ const dir = await mkdtemp(join(tmpdir(), 'sna-platform-content-'));
 const databaseFile = join(dir, 'test.db');
 const child = spawn(process.execPath, ['server/index.js'], {
   env: {
-    ...process.env, PORT: String(port), DB_FILE: databaseFile, SEED_DEMO: '1', NODE_ENV: 'development',
+    ...process.env, PORT: String(port), DB_FILE: databaseFile, SEED_DEMO: '1', NODE_ENV: 'development', MODULES_ENFORCE: '0',
     SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', OPENAI_API_KEY: '',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -62,6 +62,30 @@ try {
   const platformManager = await login('gestion@schoolnet.academy');
   const schoolAdmin = await login('direction@schoolnet.academy');
   const before = (await api(owner, 'GET', '/api/content')).content;
+  assert.equal(before.video.url, '/videos/school-net-academy-presentation.mp4');
+  assert.equal(before.video.enabled, true);
+  await api(owner, 'PUT', '/api/platform/content', {
+    video: {
+      enabled: true,
+      url: 'https://cdn.example.test/school-intro.webm',
+      posterUrl: 'https://cdn.example.test/school-intro.jpg',
+      subtitlesUrl: 'https://cdn.example.test/school-intro-fr.vtt',
+    },
+  });
+  const publishedVideo = (await api('', 'GET', '/api/content')).content.video;
+  assert.equal(publishedVideo.url, 'https://cdn.example.test/school-intro.webm');
+  assert.equal(publishedVideo.posterUrl, 'https://cdn.example.test/school-intro.jpg');
+  await api(owner, 'PUT', '/api/platform/content', {
+    video: { enabled: true, url: 'javascript:alert(1)', posterUrl: '', subtitlesUrl: '' },
+  }, 400);
+  await api(owner, 'PUT', '/api/platform/content', {
+    video: { enabled: true, url: 'https://cdn.example.test/watch', posterUrl: '', subtitlesUrl: '' },
+  }, 400);
+  await api(schoolAdmin, 'PUT', '/api/platform/content', {
+    video: { enabled: false, url: '', posterUrl: '', subtitlesUrl: '' },
+  }, 403);
+  await api(owner, 'POST', '/api/platform/content/reset', { section: 'video' });
+  assert.equal((await api('', 'GET', '/api/content')).content.video.url, before.video.url);
   await api(owner, 'PUT', '/api/platform/content', {
     secretariat: { phone: '+242 06 512 44 18', email: 'businesscongo.inf@gmail.com', hours: 'lundi au vendredi, 7h30 – 16h00.' },
   });
@@ -72,6 +96,26 @@ try {
   await api(schoolAdmin, 'PUT', '/api/platform/content', { secretariat: { phone: '+242 06 000 00 00' } }, 403);
   await api(owner, 'PUT', '/api/platform/content', { secretariat: { email: 'adresse-invalide' } }, 400);
 
+  const originalLegal = structuredClone(before.legal);
+  const legalUpdate = structuredClone(originalLegal);
+  legalUpdate.updatedAt = '2 novembre 2026';
+  legalUpdate.terms.intro = 'Version de test persistée des conditions générales.';
+  legalUpdate.privacy.sections[0].body = 'Version de test persistée des informations de confidentialité.';
+  await api(owner, 'PUT', '/api/platform/content', { legal: legalUpdate });
+  assert.deepEqual((await api('', 'GET', '/api/content')).content.legal, legalUpdate,
+    'Les textes légaux modifiés doivent être persistés et publiés.');
+  await api(platformManager, 'PUT', '/api/platform/content', { legal: legalUpdate }, 403);
+  await api(schoolAdmin, 'PUT', '/api/platform/content', { legal: legalUpdate }, 403);
+  await api(platformManager, 'POST', '/api/platform/content/reset', { section: 'legal' }, 403);
+  await api(schoolAdmin, 'POST', '/api/platform/content/reset', { section: 'legal' }, 403);
+  assert.deepEqual((await api('', 'GET', '/api/content')).content.legal, legalUpdate,
+    'Un rôle autre que owner ne doit ni modifier ni réinitialiser les textes légaux.');
+  const legalReset = await api(owner, 'POST', '/api/platform/content/reset', { section: 'legal' });
+  assert.equal(legalReset.reset, 'legal');
+  assert.deepEqual((await api('', 'GET', '/api/content')).content.legal, originalLegal,
+    'La réinitialisation doit rétablir les textes légaux par défaut.');
+  console.log('✓ CMS légal : persistance publique, écritures/réinitialisation réservées au owner et retour aux valeurs par défaut vérifiés.');
+
   const teamBefore = await api(schoolAdmin, 'GET', '/api/team');
   const tenantId = teamBefore.school?.id;
   const usedSeats = Number(teamBefore.summary?.active ?? 0);
@@ -80,6 +124,29 @@ try {
   assert(originalSeatLimit >= usedSeats, 'la limite initiale doit couvrir les comptes actifs');
   assert(teamBefore.items.every((member) => ['admin', 'staff', 'teacher'].includes(member.role)),
     'la liste de l’équipe ne doit pas inclure les comptes parents ou élèves');
+
+  await api(schoolAdmin, 'PUT', '/api/modules/notes', { enabled: false });
+  let schoolModules = await api(schoolAdmin, 'GET', '/api/modules');
+  assert.equal(schoolModules.modules.find((item) => item.code === 'notes').source, 'ecole');
+  assert.equal(schoolModules.modules.find((item) => item.code === 'notes').enabled, false);
+  await api(owner, 'PUT', `/api/platform/tenants/${tenantId}/modules`, { module: 'notes', enabled: true });
+  schoolModules = await api(schoolAdmin, 'GET', '/api/modules');
+  assert.equal(schoolModules.modules.find((item) => item.code === 'notes').source, 'plateforme');
+  assert.equal(schoolModules.modules.find((item) => item.code === 'notes').enabled, true,
+    'la décision plateforme prime sur la préférence de l’établissement');
+  await api(schoolAdmin, 'PUT', '/api/modules/notes', { enabled: false }, 403);
+  await api(owner, 'PUT', `/api/platform/tenants/${tenantId}/modules`, { module: 'notes', enabled: false });
+  await api(schoolAdmin, 'GET', '/api/grades', undefined, 403);
+  const platformControl = (await api(schoolAdmin, 'GET', '/api/modules')).modules.find((item) => item.code === 'notes');
+  assert.equal(platformControl.enabled, false);
+  assert.equal(platformControl.source, 'plateforme');
+  await api(owner, 'PUT', `/api/platform/tenants/${tenantId}/modules`, { reset: true });
+  schoolModules = await api(schoolAdmin, 'GET', '/api/modules');
+  assert.equal(schoolModules.modules.find((item) => item.code === 'notes').enabled, false,
+    'réinitialiser le contrôle plateforme restaure la préférence de l’école');
+  assert.equal(schoolModules.modules.find((item) => item.code === 'notes').source, 'ecole');
+  await api(schoolAdmin, 'PUT', '/api/modules/notes', { enabled: true });
+  await api(schoolAdmin, 'GET', '/api/grades');
 
   const listedBefore = (await api(owner, 'GET', '/api/platform/tenants')).items.find((item) => item.id === tenantId);
   assert.equal(listedBefore?.users, usedSeats, 'la fiche plateforme affiche les comptes d’équipe actifs consommant des sièges');
@@ -120,7 +187,7 @@ try {
   const unauthorized = await request(listed.logoUrl);
   assert.equal(unauthorized.status, 401, 'Le flux du logo doit rester réservé à la plateforme.');
 
-  console.log('✓ Contenu plateforme : secrétariat séparé du contact public, accès propriétaire et logo sécurisé vérifiés.');
+  console.log('✓ Contenu plateforme : vidéo publique configurable/validée, secrétariat séparé, accès propriétaire et logo sécurisé vérifiés.');
 } finally {
   child.kill('SIGTERM');
   await new Promise((resolve) => child.once('exit', resolve));

@@ -262,7 +262,7 @@ const routes = {
 // Éléments fonctionnels qui doivent apparaître sur chaque page.
 const EXPECTATIONS = {
   Dashboard: ['Tableau de bord'],
-  Reports: ['Rapports', 'Recouvrement', 'Imprimer / PDF'],
+  Reports: ['Rapports', 'Recouvrement', 'Imprimer', 'Télécharger PDF'],
   Students: ['Élèves', 'Exporter', 'Nouvel élève'],
   Classes: ['Classes'],
   Teachers: ['Enseignants', 'Exporter'],

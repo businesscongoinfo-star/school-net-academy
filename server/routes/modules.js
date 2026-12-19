@@ -1,14 +1,13 @@
 import { Router } from 'express';
 import { asyncHandler, forbidden, schoolScope } from '../helpers.js';
 import { get } from '../db.js';
-import { modulesForTenant, setModuleOverride } from '../modules.js';
+import { modulesForTenant, platformModuleOverride, setModuleOverride } from '../modules.js';
 
 /**
  * Modules activés pour l'établissement de l'utilisateur connecté.
  *
- * Le front s'en sert pour masquer les entrées de menu des modules coupés
- * (cantine, API, hors ligne…) sans casser les pages existantes : chaque
- * entrée reste servie si l'école n'a rien désactivé.
+ * Le front s'en sert pour masquer les entrées de menu des services coupés.
+ * Les achats déjà confirmés restent accessibles même quand la boutique est fermée.
  */
 const router = Router();
 
@@ -45,16 +44,21 @@ auditRouter.get('/', asyncHandler(async (req, res) => {
 }));
 
 /**
- * Activation d'un module par l'établissement (`PUT /api/modules/:code`).
- * Réservé à la direction : permet de rétablir une fonctionnalité coupée
- * (cantine, résidences…) sans passer par le support.
+ * Préférence locale de l'établissement (`PUT /api/modules/:code`).
+ * Réservé à la direction et refusé lorsqu'un contrôle super-administrateur
+ * impose déjà l'état de ce service.
  */
 router.put('/:code', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden("Seule la direction peut modifier les modules de l'établissement.");
   const tenantId = req.user.tenantId ?? req.user.schoolId ?? null;
   if (!tenantId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+  const code = String(req.params.code);
+  const platformOverride = platformModuleOverride(tenantId, code);
+  if (platformOverride !== null) {
+    throw forbidden('Ce service est piloté par la super-administration; contactez le support pour demander un changement.');
+  }
   const enabled = req.body?.enabled !== false;
-  setModuleOverride(tenantId, String(req.params.code), enabled, req.user.id);
+  setModuleOverride(tenantId, code, enabled, req.user.id);
   const tenant = get('SELECT * FROM tenants WHERE id = ?', tenantId);
   const modules = modulesForTenant(tenant);
   res.json({ ok: true, modules, enabled: modules.filter((module) => module.enabled).map((module) => module.code) });

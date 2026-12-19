@@ -1,22 +1,31 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid, db, markDirty } from '../db.js';
+import { hashPassword, revokeAllSessions } from '../auth.js';
 import { parseBody, asyncHandler, notFound, conflict, parentScope, schoolScope, schoolIdOf, termNow, forbidden, badRequest } from '../helpers.js';
-import { issueCard } from './cards.js';
-import { notifyGuardian } from '../platform.js';
+import { cardForStudent, issueCard } from './cards.js';
+import { accessState, notifyGuardian } from '../platform.js';
 import { notifyStudent } from '../notify.js';
+import { recordAudit } from '../audit.js';
 import {
   emailParentCredentials, ensureParentAccess, parentAccessSummary,
 } from '../parentAccess.js';
-import { redactStudent } from '../privacy.js';
+import { redactCard, redactStudent } from '../privacy.js';
 import { studentPortalEnabled } from '../flags.js';
 import { issueStudentInvitation } from '../studentInvitation.js';
 import { findClientMutation, clientMutationId as normalizeClientMutationId, saveClientMutation } from '../clientMutations.js';
 import { renderEmail, sendMail } from '../mailer.js';
 import { supportsStudentProfiles } from '../institution-types.js';
-import { staffCanAccess } from '../roles.js';
+import { staffCanAccess, userHasStaffPermission } from '../roles.js';
 
 const router = Router();
+
+function requireStudentManager(user) {
+  if (!userHasStaffPermission(user, 'students.manage')) {
+    throw forbidden('Votre rôle ne permet pas de modifier les dossiers des élèves ou étudiants.');
+  }
+}
+
 router.use((_req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
@@ -25,6 +34,68 @@ router.use((_req, res, next) => {
 const hasStudentPortalTable = (name) => Boolean(get(
   "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", name,
 ));
+
+function childLoginIdentifier(matricule) {
+  const readable = String(matricule ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
+    .slice(0, 48);
+  if (!readable) throw badRequest('La fiche doit avoir un matricule avant de créer l’accès individuel.');
+  return `ELEVE-${readable}`;
+}
+
+function childAccessState(student) {
+  const available = studentPortalEnabled();
+  if (!available || !hasStudentPortalTable('student_accounts')) {
+    return {
+      available: false, status: 'indisponible', enabled: false, loginId: null,
+      lastLoginAt: null, studentStatus: student.status, schoolName: student.schoolName ?? null,
+    };
+  }
+  const account = get(`SELECT a.school_id AS accountSchoolId,a.login_id AS loginId,u.id AS userId,
+      u.role,u.tenant_id AS tenantId,u.status AS accountStatus,u.last_login_at AS lastLoginAt
+    FROM student_accounts a LEFT JOIN users u ON u.id=a.user_id
+    WHERE a.student_id=?`, student.id);
+  const valid = Boolean(account?.userId && account.role === 'student'
+    && account.accountSchoolId === student.school_id && account.tenantId === student.school_id && account.loginId);
+  const status = !account ? 'non_cree'
+    : !valid ? 'a_verifier'
+      : student.status !== 'actif' ? 'fiche_inactive'
+        : account.accountStatus === 'suspendu' ? 'suspendu' : 'actif';
+  return {
+    available: true, status,
+    enabled: Boolean(valid && account.accountStatus === 'actif' && student.status === 'actif'),
+    loginId: valid ? account.loginId : null,
+    lastLoginAt: account?.lastLoginAt ?? null,
+    studentStatus: student.status,
+    schoolName: student.schoolName ?? null,
+  };
+}
+
+function parentChildStudent(req, studentId) {
+  if (req.user?.role !== 'parent') throw forbidden('Seul le parent rattaché à cette fiche peut gérer cet accès.');
+  const schoolId = schoolIdOf(req.user);
+  if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+  const student = get(`SELECT s.id,s.matricule,s.first_name AS firstName,s.last_name AS lastName,
+      s.status,s.student_type AS studentType,s.school_id,t.name AS schoolName
+    FROM students s JOIN tenants t ON t.id=s.school_id
+    WHERE s.id=? AND s.school_id=? AND s.guardian_user_id=? AND s.student_type='eleve'`,
+  studentId, schoolId, req.user.id);
+  if (!student) throw notFound('Élève introuvable dans les enfants rattachés à votre compte.');
+  return student;
+}
+
+function requireChildAccessFeature(student) {
+  if (!studentPortalEnabled()) throw forbidden('L’accès individuel n’est pas activé pour le moment.');
+  if (accessState(get('SELECT * FROM tenants WHERE id=?', student.school_id)).blocked) {
+    throw forbidden('L’accès de cet établissement est suspendu.');
+  }
+  if (student.status !== 'actif') throw badRequest('La fiche scolaire doit être active pour gérer son accès individuel.');
+  if (!hasStudentPortalTable('student_accounts')) throw forbidden('Le portail individuel n’est pas configuré pour cet établissement.');
+}
+
+function temporaryChildPassword() {
+  return `SNA-${uid().toUpperCase()}`;
+}
 
 function historyPermissions(user) {
   const parent = user?.role === 'parent';
@@ -163,7 +234,7 @@ export function nextMatricule() {
 }
 
 router.get('/', asyncHandler(async (req, res) => {
-  const { search = '', classId = '', status = '', level = '', type = '', programId = '' } = req.query;
+  const { search = '', classId = '', status = '', level = '', type = '', programId = '', gender = '' } = req.query;
   const scope = parentScope(req.user);
   const school = schoolScope(req.user);
   const filters = [scope.sql, school.sql];
@@ -179,6 +250,8 @@ router.get('/', asyncHandler(async (req, res) => {
   if (level) { filters.push('c.level = ?'); params.push(level); }
   if (type) { filters.push('s.student_type = ?'); params.push(type); }
   if (programId) { filters.push('s.program_id = ?'); params.push(programId); }
+  if (gender === 'F' || gender === 'M') { filters.push('s.gender = ?'); params.push(gender); }
+  else if (gender === 'unknown') filters.push("(s.gender IS NULL OR trim(s.gender) = '')");
 
   const term = typeof req.query.term === 'string' && req.query.term ? req.query.term : termNow();
   const items = all(
@@ -202,6 +275,15 @@ router.get('/', asyncHandler(async (req, res) => {
   );
 
   const visible = items.map((item) => redactStudent(req.user, item));
+  // Ces compteurs restent stables pendant la recherche et les filtres de liste;
+  // ils décrivent uniquement les dossiers que l'utilisateur est autorisé à voir.
+  const directoryStats = get(`SELECT COUNT(*) AS total,
+      COALESCE(SUM(CASE WHEN s.status='actif' THEN 1 ELSE 0 END),0) AS actifs,
+      COALESCE(SUM(CASE WHEN s.gender='F' THEN 1 ELSE 0 END),0) AS filles,
+      COALESCE(SUM(CASE WHEN s.gender='M' THEN 1 ELSE 0 END),0) AS garcons,
+      COALESCE(SUM(CASE WHEN s.gender IS NULL OR trim(s.gender)='' THEN 1 ELSE 0 END),0) AS nonRenseigne
+    FROM students s WHERE ${scope.sql} AND ${school.sql}`,
+  ...scope.params, ...school.params);
 
   const stats = {
     total: items.length,
@@ -212,7 +294,7 @@ router.get('/', asyncHandler(async (req, res) => {
     soldeDu: req.user.role === 'teacher' ? null : items.reduce((sum, s) => sum + Math.max(0, (s.tuitionFee ?? s.programFee ?? 0) + 25000 - s.paidTotal), 0),
   };
 
-  res.json({ items: visible, stats, term });
+  res.json({ items: visible, stats, directoryStats, term });
 }));
 
 /**
@@ -406,14 +488,15 @@ router.get('/:id', asyncHandler(async (req, res) => {
   const scope = parentScope(req.user);
   const school = schoolScope(req.user);
   const student = get(
-    `SELECT s.photo_url AS photo, s.photo_thumb AS photoThumb, s.*, s.student_email AS studentEmail,
-            c.name AS className, c.level, c.tuition_fee AS tuitionFee,
+    `SELECT s.photo_url AS photo, s.photo_thumb AS photoThumb, s.*, s.student_type AS studentType,
+            s.student_email AS studentEmail, c.name AS className, c.level, c.tuition_fee AS tuitionFee,
             p.name AS programName, p.degree, p.tuition_fee AS programFee, f.name AS facultyName,
-            t.first_name || ' ' || t.last_name AS mainTeacher
+            school_tenant.name AS schoolName, t.first_name || ' ' || t.last_name AS mainTeacher
        FROM students s
        LEFT JOIN classes c ON c.id = s.class_id
        LEFT JOIN programs p ON p.id = s.program_id
        LEFT JOIN faculties f ON f.id = p.faculty_id
+       LEFT JOIN tenants school_tenant ON school_tenant.id=s.school_id
        LEFT JOIN teachers t ON t.id = c.teacher_id
       WHERE s.id = ? AND ${scope.sql} AND ${school.sql}`,
     req.params.id, ...scope.params, ...school.params,
@@ -457,6 +540,11 @@ router.get('/:id', asyncHandler(async (req, res) => {
       coefficient: b.coef,
     })),
   }));
+  const childAccess = req.user.role === 'parent' && student.studentType === 'eleve'
+    ? childAccessState({
+      id: student.id, school_id: student.school_id, status: student.status, schoolName: student.schoolName,
+    })
+    : undefined;
 
   res.json({
     student: redactStudent(req.user, {
@@ -469,6 +557,113 @@ router.get('/:id', asyncHandler(async (req, res) => {
     payments: req.user.role === 'teacher' ? [] : payments,
     grades,
     averages,
+    ...(childAccess ? { childAccess } : {}),
+  });
+}));
+
+/** Le parent ouvre un compte individuel lié à la fiche scolaire de son enfant. */
+router.post('/:id/child-access', asyncHandler(async (req, res) => {
+  parseBody(z.object({}).strict(), req.body);
+  let student = parentChildStudent(req, req.params.id);
+  requireChildAccessFeature(student);
+  const loginId = childLoginIdentifier(student.matricule);
+  const password = temporaryChildPassword();
+  const userId = uid('usr');
+  const timestamp = now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    student = parentChildStudent(req, req.params.id);
+    requireChildAccessFeature(student);
+    const existing = get('SELECT user_id FROM student_accounts WHERE student_id=?', student.id);
+    if (existing) throw conflict('Un accès individuel existe déjà pour cette fiche.');
+    if (get('SELECT student_id FROM student_accounts WHERE lower(login_id)=?', loginId.toLowerCase())) {
+      throw conflict('Cet identifiant est déjà attribué. Contactez le secrétariat pour vérifier le matricule.');
+    }
+    const emailAlias = `child+${userId}@students.schoolnet.invalid`;
+    run(`INSERT INTO users(id,email,password_hash,name,role,tenant_id,home_tenant_id,status,created_at,updated_at,created_by)
+      VALUES(?,?,?,?,'student',?,?,'actif',?,?,?)`,
+    userId, emailAlias, hashPassword(password), `${student.firstName} ${student.lastName}`.trim(),
+    student.school_id, student.school_id, timestamp, timestamp, req.user.id);
+    run(`INSERT INTO student_accounts(student_id,user_id,school_id,login_id,created_at)
+      VALUES(?,?,?,?,?)`, student.id, userId, student.school_id, loginId, timestamp);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà fermée */ }
+    throw error;
+  }
+  markDirty();
+  recordAudit({
+    req, action: 'student.child_access_created', entity: 'student', entityId: student.id,
+    after: { schoolId: student.school_id, loginId, status: 'actif' },
+  });
+  res.status(201).json({
+    childAccess: childAccessState(student),
+    credentials: { loginId, password, loginUrl: '/connexion' },
+  });
+}));
+
+/** Le parent peut suspendre ou rétablir son accès sans supprimer la fiche. */
+router.patch('/:id/child-access', asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({ enabled: z.boolean() }).strict(), req.body);
+  const student = parentChildStudent(req, req.params.id);
+  requireChildAccessFeature(student);
+  if (data.enabled && student.status !== 'actif') {
+    throw badRequest('La fiche scolaire doit être active avant de rétablir l’accès individuel.');
+  }
+  const account = get(`SELECT a.user_id,a.login_id,u.role,u.tenant_id FROM student_accounts a
+    JOIN users u ON u.id=a.user_id WHERE a.student_id=? AND a.school_id=?`, student.id, student.school_id);
+  if (!account || account.role !== 'student' || account.tenant_id !== student.school_id || !account.login_id) {
+    throw notFound('Aucun accès individuel géré par le parent n’est associé à cette fiche.');
+  }
+  const status = data.enabled ? 'actif' : 'suspendu';
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    run(`UPDATE users SET status=?,updated_at=? WHERE id=? AND role='student' AND tenant_id=?`,
+      status, now(), account.user_id, student.school_id);
+    if (!data.enabled) revokeAllSessions(account.user_id);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà fermée */ }
+    throw error;
+  }
+  markDirty();
+  recordAudit({
+    req, action: data.enabled ? 'student.child_access_enabled' : 'student.child_access_suspended',
+    entity: 'student', entityId: student.id,
+    after: { schoolId: student.school_id, loginId: account.login_id, status },
+  });
+  res.json({ childAccess: childAccessState(student) });
+}));
+
+/** Réinitialisation pilotée par le parent : mot de passe affiché une seule fois. */
+router.post('/:id/child-access/reset-password', asyncHandler(async (req, res) => {
+  parseBody(z.object({}).strict(), req.body);
+  const student = parentChildStudent(req, req.params.id);
+  requireChildAccessFeature(student);
+  const account = get(`SELECT a.user_id,a.login_id,u.role,u.tenant_id FROM student_accounts a
+    JOIN users u ON u.id=a.user_id WHERE a.student_id=? AND a.school_id=?`, student.id, student.school_id);
+  if (!account || account.role !== 'student' || account.tenant_id !== student.school_id || !account.login_id) {
+    throw notFound('Aucun accès individuel géré par le parent n’est associé à cette fiche.');
+  }
+  const password = temporaryChildPassword();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    run(`UPDATE users SET password_hash=?,updated_at=? WHERE id=? AND role='student' AND tenant_id=?`,
+      hashPassword(password), now(), account.user_id, student.school_id);
+    revokeAllSessions(account.user_id);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà fermée */ }
+    throw error;
+  }
+  markDirty();
+  recordAudit({
+    req, action: 'student.child_access_password_reset', entity: 'student', entityId: student.id,
+    after: { schoolId: student.school_id, loginId: account.login_id },
+  });
+  res.json({
+    childAccess: childAccessState(student),
+    credentials: { loginId: account.login_id, password, loginUrl: '/connexion' },
   });
 }));
 
@@ -537,7 +732,7 @@ const normalizeGender = (value) => {
 };
 
 router.post('/import', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireStudentManager(req.user);
   const { rows, dryRun = false, notify = true } = parseBody(importSchema, req.body);
 
   const requestedStudentProfile = rows.some((raw) => String(raw.studentType ?? raw.type ?? '').trim().toLowerCase() === 'etudiant');
@@ -784,12 +979,13 @@ async function replayStudentMutation(record, req, res) {
     access = ensureParentAccess(student.id, { actorId: req.user.id });
   }
   return res.status(200).json({
-    student, parentAccess: parentAccessSummary(access), studentAccess, replayed: true,
+    student, card: redactCard(req.user, cardForStudent(student.id, schoolIdOf(req.user))),
+    parentAccess: parentAccessSummary(access), studentAccess, replayed: true,
   });
 }
 
 router.post('/', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireStudentManager(req.user);
   const data = parseBody(studentSchema, req.body);
   data.photo = cleanPhoto(data.photo);
   data.photoThumb = cleanPhoto(data.photoThumb);
@@ -866,11 +1062,12 @@ router.post('/', asyncHandler(async (req, res) => {
     }).catch(() => undefined);
   }
   const created = get('SELECT * FROM students WHERE id = ?', id);
-  res.status(201).json({ student: created, parentAccess: parentAccessSummary(access, emailDelivery), studentAccess });
+  const card = redactCard(req.user, cardForStudent(id, schoolId));
+  res.status(201).json({ student: created, card, parentAccess: parentAccessSummary(access, emailDelivery), studentAccess });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireStudentManager(req.user);
   const school = schoolScope(req.user);
   const existing = get(`SELECT * FROM students s WHERE s.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Élève introuvable.');
@@ -884,12 +1081,18 @@ router.patch('/:id', asyncHandler(async (req, res) => {
       throw badRequest('Les profils étudiants et apprenants autonomes sont réservés aux universités, instituts, centres de formation et groupes mixtes.');
     }
   }
-  const linkedStudentAccount = hasStudentPortalTable('student_accounts')
-    ? get('SELECT u.email FROM student_accounts a JOIN users u ON u.id=a.user_id WHERE a.student_id=?', req.params.id)
+  const linkedAccount = hasStudentPortalTable('student_accounts')
+    ? get(`SELECT a.login_id AS loginId,u.id AS userId,u.email FROM student_accounts a
+        JOIN users u ON u.id=a.user_id WHERE a.student_id=? AND a.school_id=?`, req.params.id, schoolIdOf(req.user))
     : null;
+  const linkedStudentAccount = existing.student_type === 'etudiant' ? linkedAccount : null;
+  const linkedChildAccount = existing.student_type === 'eleve' && linkedAccount?.loginId ? linkedAccount : null;
   if (linkedStudentAccount && (nextStudentType !== 'etudiant'
       || (data.studentEmail !== undefined && String(data.studentEmail ?? '').trim().toLowerCase() !== String(linkedStudentAccount.email).toLowerCase()))) {
     throw conflict('Un compte étudiant est déjà activé. Contactez la direction pour modifier son adresse ou son statut de profil.');
+  }
+  if (linkedChildAccount && nextStudentType !== 'eleve') {
+    throw conflict('Cette fiche possède un compte enfant lié. Contactez la direction pour transférer ou retirer le compte avant de changer son type de profil.');
   }
   const clsScope = schoolScope(req.user, 'c');
   if (data.classId && !get(`SELECT id FROM classes c WHERE c.id = ? AND ${clsScope.sql}`, data.classId, ...clsScope.params)) {
@@ -927,6 +1130,24 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   params.push(now(), req.params.id);
   run(`UPDATE students SET ${fields.join(', ')} WHERE id = ?`, ...params);
   const updated = get('SELECT * FROM students WHERE id = ?', req.params.id);
+  if (linkedChildAccount && (data.firstName !== undefined || data.lastName !== undefined)) {
+    run('UPDATE users SET name=?,updated_at=? WHERE id=? AND role=\'student\' AND tenant_id=?',
+      `${updated.first_name} ${updated.last_name}`.trim(), now(), linkedChildAccount.userId, updated.school_id);
+  }
+  if (emailChanged && linkedChildAccount) {
+    run('UPDATE users SET status=\'suspendu\',updated_at=? WHERE id=? AND role=\'student\' AND tenant_id=?',
+      now(), linkedChildAccount.userId, updated.school_id);
+    revokeAllSessions(linkedChildAccount.userId);
+    markDirty();
+  }
+  if (linkedChildAccount && data.status !== undefined && data.status !== 'actif') {
+    // La suspension scolaire verrouille aussi le compte, pour qu'une future
+    // réactivation du dossier ne réouvre pas l'espace sans accord du parent.
+    run('UPDATE users SET status=\'suspendu\',updated_at=? WHERE id=? AND role=\'student\' AND tenant_id=?',
+      now(), linkedChildAccount.userId, updated.school_id);
+    revokeAllSessions(linkedChildAccount.userId);
+    markDirty();
+  }
   if (hasStudentPortalTable('student_invitations')
       && (updated.student_type !== 'etudiant' || updated.status !== 'actif' || studentEmailChanged)) {
     // Suspension, départ, diplôme, conversion de profil ou changement d'adresse
@@ -984,7 +1205,7 @@ router.post('/:id/parent-access', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requireStudentManager(req.user);
   const school = schoolScope(req.user);
   const existing = get(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName FROM students s WHERE s.id = ? AND ${school.sql}`,

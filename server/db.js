@@ -627,6 +627,15 @@ CREATE TABLE IF NOT EXISTS tenant_modules (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS tenant_module_controls (
+  tenant_id TEXT NOT NULL,
+  module TEXT NOT NULL,
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, module)
+);
+
 CREATE TABLE IF NOT EXISTS platform_metrics (
   id TEXT PRIMARY KEY,
   bucket TEXT NOT NULL,
@@ -667,6 +676,7 @@ CREATE TABLE IF NOT EXISTS support_messages (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_modules_key ON tenant_modules(tenant_id, module);
+CREATE INDEX IF NOT EXISTS idx_tenant_module_controls_updated ON tenant_module_controls(updated_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_platform_metrics_key ON platform_metrics(bucket, method, route, status);
 CREATE INDEX IF NOT EXISTS idx_audit_school ON audit_log(school_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_log(tenant_id, created_at);
@@ -802,7 +812,15 @@ CREATE TABLE IF NOT EXISTS dunning_messages (
   status TEXT NOT NULL DEFAULT 'envoye',
   amount_minor INTEGER NOT NULL DEFAULT 0,
   body TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  delivery_mode TEXT NOT NULL DEFAULT 'manual',
+  scheduled_for TEXT,
+  sent_at TEXT,
+  email_status TEXT,
+  sms_status TEXT,
+  email_outbox_ids TEXT,
+  sms_outbox_ids TEXT,
+  error TEXT
 );
 
 CREATE TABLE IF NOT EXISTS cash_sessions (
@@ -826,6 +844,7 @@ CREATE TABLE IF NOT EXISTS finance_settings (
   school_id TEXT PRIMARY KEY,
   currency TEXT NOT NULL DEFAULT 'XAF',
   dunning_enabled INTEGER NOT NULL DEFAULT 1,
+  automatic_dunning_enabled INTEGER NOT NULL DEFAULT 0,
   block_reports_on_debt INTEGER NOT NULL DEFAULT 0,
   debt_threshold_minor INTEGER NOT NULL DEFAULT 0,
   installment_default INTEGER NOT NULL DEFAULT 3,
@@ -1196,6 +1215,10 @@ export function migrate() {
   // Comptes du personnel : rôle `staff` + fiche de poste, état et auteur.
   // Les index sur `users` sont créés plus bas, une fois `tenant_id` ajouté.
   ensureStaffRoleSupport();
+  // Les parcours d’authentification normalisent l’adresse avec lower(email).
+  // L’index simple UNIQUE(email) ne sert pas à ces recherches et devient un
+  // scan complet dès que le nombre de comptes augmente.
+  db.exec('CREATE INDEX IF NOT EXISTS idx_users_email_lower ON users(lower(email));');
   ensureColumn('users', 'profile_photo', 'TEXT');
   ensureColumn('users', 'staff_role', 'TEXT');
   ensureColumn('users', 'status', "TEXT NOT NULL DEFAULT 'actif'");
@@ -1297,6 +1320,18 @@ export function migrate() {
   backfillSchools();
   // ── Modules transverses : audit, supervision, support, activation ─────────
   db.exec(MODULE_SCHEMA);
+  // Sépare les décisions imposées par la plateforme des préférences locales
+  // d'une école. Les anciennes décisions attribuées à un agent plateforme
+  // deviennent des contrôles prioritaires, sans toucher aux choix de l'école.
+  db.exec(`
+    INSERT OR IGNORE INTO tenant_module_controls(tenant_id,module,enabled,updated_by,updated_at)
+    SELECT tm.tenant_id,tm.module,tm.enabled,tm.updated_by,tm.updated_at
+    FROM tenant_modules tm JOIN users u ON u.id=tm.updated_by
+    WHERE u.platform_role IN ('owner','manager');
+    DELETE FROM tenant_modules
+    WHERE EXISTS (SELECT 1 FROM users u WHERE u.id=tenant_modules.updated_by
+      AND u.platform_role IN ('owner','manager'));
+  `);
   // ── Notation : catalogue des matières, types d'évaluation, hébergement ────
   db.exec(GRADING_SCHEMA);
   db.exec(RESIDENCE_SCHEMA);
@@ -1335,6 +1370,19 @@ export function migrate() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_admissions_ref ON admissions(reference);');
   // ── Module financier : plans de frais, factures, caisse, mobile money ─────
   db.exec(FINANCE_SCHEMA);
+  // Relances : séparation du clic manuel et de la cadence automatique e-mail,
+  // avec identifiants des files pour afficher l'état réel et relancer un échec.
+  ensureColumn('finance_settings', 'automatic_dunning_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('dunning_messages', 'delivery_mode', "TEXT NOT NULL DEFAULT 'manual'");
+  ensureColumn('dunning_messages', 'scheduled_for', 'TEXT');
+  ensureColumn('dunning_messages', 'sent_at', 'TEXT');
+  ensureColumn('dunning_messages', 'email_status', 'TEXT');
+  ensureColumn('dunning_messages', 'sms_status', 'TEXT');
+  ensureColumn('dunning_messages', 'email_outbox_ids', 'TEXT');
+  ensureColumn('dunning_messages', 'sms_outbox_ids', 'TEXT');
+  ensureColumn('dunning_messages', 'error', 'TEXT');
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_dunning_mode_schedule
+    ON dunning_messages(school_id, delivery_mode, scheduled_for, created_at);`);
   // Encaissement en ligne : ouverture décidée par l'école elle-même.
   ensureColumn('finance_settings', 'online_collection', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('finance_settings', 'online_note', 'TEXT');

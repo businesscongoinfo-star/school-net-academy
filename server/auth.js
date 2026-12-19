@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { get, run, now } from './db.js';
 import { pullLatest } from './persist.js';
-import { moduleForPath, staffCanAccess, staffModulesOf, staffRoleLabel } from './roles.js';
+import { moduleForPath, staffCanAccess, staffModulesOf, staffPermissionsOf, staffRoleLabel } from './roles.js';
 import { studentPortalEnabled } from './flags.js';
 import { studentIdentity } from './studentPortal.js';
 import { db } from './db.js';
@@ -86,6 +86,7 @@ export function toUser(row) {
     staffRole,
     staffRoleLabel: staffRoleLabel(staffRole),
     staffModules: staffRole ? staffModulesOf(staffRole) : null,
+    staffPermissions: staffRole ? staffPermissionsOf(staffRole) : null,
     status: row.status ?? 'actif',
   };
 }
@@ -259,7 +260,7 @@ export async function requireAuth(req, res, next) {
   }
   // Personnel non direction : seuls les domaines de son rôle sont ouverts.
   // Le contrôle est fait ici, une fois, pour toutes les routes authentifiées.
-  if (user.role === 'staff') {
+  if (user.role === 'staff' || (user.role === 'teacher' && user.staffRole)) {
     const module = moduleForPath(req.originalUrl || req.url);
     if (module && !staffCanAccess(user.staffRole, module)) {
       return res.status(403).json({

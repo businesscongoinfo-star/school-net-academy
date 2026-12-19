@@ -50,7 +50,7 @@ type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'support' | 'audit'
 const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'overview', label: "Vue d'ensemble", icon: TrendingUp },
   { id: 'tenants', label: 'Établissements', icon: Building2 },
-  { id: 'modules', label: 'Modules par école', icon: Layers },
+  { id: 'modules', label: 'Services par établissement', icon: Layers },
   { id: 'health', label: 'Santé technique', icon: Activity },
   { id: 'support', label: 'Support', icon: Headphones },
   { id: 'audit', label: 'Journal d’audit', icon: History },
@@ -138,8 +138,8 @@ const TAB_META: Record<TabId, {
     subtitle: 'Chaque école, université ou centre de formation client, avec son accès et son abonnement.',
   },
   modules: {
-    label: 'Modules par école', title: 'Modules par établissement', group: 'pilotage', icon: Layers,
-    subtitle: 'Activez ou coupez les modules (finance, présences, cours…) établissement par établissement.',
+    label: 'Services par établissement', title: 'Services par établissement', group: 'pilotage', icon: Layers,
+    subtitle: 'Activez ou coupez chaque service pour un établissement précis; la décision plateforme est prioritaire.',
   },
   subscriptions: {
     label: 'Abonnements', title: 'Abonnements & facturation', group: 'revenus', icon: Wallet,
@@ -488,7 +488,7 @@ export function Platform() {
         {activeTab === 'payments' && (
           <PaymentsTab canConfigure={['owner', 'manager'].includes(role)} canWrite={['owner', 'manager', 'finance'].includes(role)} />
         )}
-        {activeTab === 'content' && <ContentTab canManageBrand={role === 'owner'} canManageSecretariat={role === 'owner'} canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
+        {activeTab === 'content' && <ContentTab canManageBrand={role === 'owner'} canManageSecretariat={role === 'owner'} canManageLegal={role === 'owner'} canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
         </main>
       </div>
     </div>

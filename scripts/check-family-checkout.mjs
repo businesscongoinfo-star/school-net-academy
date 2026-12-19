@@ -2,7 +2,7 @@
 // Parcours isolé avec prestataire simulé : aucune transaction réelle.
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHmac } from 'node:crypto';
@@ -11,6 +11,10 @@ import assert from 'node:assert/strict';
 import { familyPaymentQuote, feeOperatorsFor, maxPayoutAmountFromBalance, toMonerailsMinor } from '../server/monerailsFees.js';
 import { matchesLegacyCgMobileMoneyPhone, parseMobileMoneyPhone } from '../server/countries.js';
 import { newsletterEmail, renderEmail, resetEmail, welcomeEmail } from '../server/mailer.js';
+
+const renderBlueprint = await readFile(new URL('../render.yaml', import.meta.url), 'utf8');
+assert.match(renderBlueprint, /key: APP_URL\s+value: https:\/\/schoolnetacademy\.com/,
+  'Render doit annoncer le domaine public utilisé pour le webhook Monerails');
 
 assert.equal(toMonerailsMinor(72_000, 'CDF'), 7_200_000);
 assert.equal(toMonerailsMinor(216_000, 'CDF'), 21_600_000);
@@ -346,6 +350,9 @@ try {
   assert.equal(directCollectionCalls.length, 0, 'aucune collecte avant configuration du webhook signé');
   assert.equal(collectionCalls.length, 0, 'aucune session Checkout créée pour une facture familiale');
   await api(superAdmin, 'PUT', '/api/platform/integration/payments', { apiKey: 'mr_test_mock', webhookSecret: secret });
+  const paymentIntegration = await api(superAdmin, 'GET', '/api/platform/integration/payments');
+  assert.equal(paymentIntegration.webhookUrl, 'https://school-net-academy.test/api/webhooks/monerails',
+    'l’écran d’intégration affiche l’URL publique calculée depuis APP_URL');
   const foreignPhone = await request(url, { method: 'POST', cookie: parent,
     body: { amountMinor: 4000, operator: 'MTN', msisdn: '+226 70 00 00 00' } });
   assert.equal(foreignPhone.status, 400);
@@ -382,6 +389,14 @@ try {
     const signature = createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
     return request('/api/webhooks/monerails', { method: 'POST', body, headers: { 'monerail-signature': `t=${timestamp},v1=${signature}` } });
   }
+  const invalidSignatureBody = JSON.stringify({ id: 'evt-invalid-signature', type: 'checkout.session.completed',
+    data: { object: { id: 'cs-invalid-signature', client_reference: 'SELFTEST-invalid-signature' } } });
+  const invalidSignatureTime = String(Math.floor(Date.now() / 1000));
+  const invalidSignature = await request('/api/webhooks/monerails', { method: 'POST', body: invalidSignatureBody,
+    headers: { 'monerail-signature': `t=${invalidSignatureTime},v1=${'0'.repeat(64)}` } });
+  assert.equal(invalidSignature.status, 401, 'le webhook Monerails rejette une signature HMAC invalide');
+  assert.equal(invalidSignature.json.error, 'signature_invalide');
+
   const collectionWebhook = (amount, currency = 'XAF', phone = '242061234567') => signedWebhook('collection.succeeded', {
     id: 'collection-1', object: 'collection', status: 'succeeded', client_reference: reference,
     amount, currency, fee: 195, net: amount - 195,

@@ -47,7 +47,7 @@ export type InvoiceStats = {
 };
 
 export type FinanceSettings = {
-  currency: string; dunningEnabled: boolean; blockReportsOnDebt: boolean;
+  currency: string; dunningEnabled: boolean; automaticDunningEnabled: boolean; blockReportsOnDebt: boolean;
   debtThresholdMinor: number; installmentDefault: number;
   /** Encaissement en ligne : toggle décidé par la direction. */
   onlineCollection: boolean; onlineNote: string | null;
@@ -91,7 +91,9 @@ export type DunningUpcoming = Invoice & { stage: string };
 
 export type DunningSent = {
   id: string; invoiceId: string; invoiceReference: string; studentName: string;
-  stage: string; channel: string; status: string; body: string | null; createdAt: string;
+  stage: string; deliveryMode: 'manual' | 'automatic'; channel: string;
+  status: string; emailStatus: string | null; smsStatus: string | null;
+  error: string | null; body: string | null; createdAt: string; sentAt: string | null; canRetry: boolean;
 };
 
 export type Cashbook = {

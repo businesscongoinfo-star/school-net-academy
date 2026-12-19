@@ -214,20 +214,21 @@ export function Login() {
                 )}
               </div>
             )}
-            <Field label={t('Adresse e-mail')} htmlFor="email">
+            <Field label={t('Adresse e-mail ou identifiant élève')} htmlFor="email">
               <div className="input-with-icon">
                 <Mail size={15} />
                 <Input
                   id="email"
-                  type="email"
-                  autoComplete="email"
-                  placeholder="prenom.nom@schoolnet.academy"
+                  type="text"
+                  autoComplete="username"
+                  placeholder="prenom.nom@schoolnet.academy ou ELEVE-SNA-2026-001"
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   required
                 />
               </div>
             </Field>
+            <p className="tiny muted">{t('Pour un élève, utilisez l’identifiant fourni par le parent. En cas d’oubli du mot de passe, demandez au parent de le renouveler.')}</p>
             <Field label={t('Mot de passe')} htmlFor="password">
               <div className="input-with-icon">
                 <Lock size={15} />

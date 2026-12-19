@@ -12,6 +12,7 @@ export function createStudentInvitationTables(db) {
     student_id TEXT PRIMARY KEY REFERENCES students(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
     school_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    login_id TEXT,
     created_at TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS student_invitations (
@@ -22,6 +23,13 @@ export function createStudentInvitationTables(db) {
     expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL
   );`);
+  // `login_id` est réservé aux comptes d'élèves activés par leur parent. Les
+  // invitations universitaires existantes gardent une valeur NULL et utilisent
+  // leur adresse e-mail habituelle.
+  const accountColumns = db.prepare('PRAGMA table_info(student_accounts)').all().map((column) => column.name);
+  if (!accountColumns.includes('login_id')) db.exec('ALTER TABLE student_accounts ADD COLUMN login_id TEXT');
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_student_accounts_login
+    ON student_accounts(lower(login_id)) WHERE login_id IS NOT NULL AND trim(login_id) <> ''`);
 }
 
 const digest = (token) => crypto.createHash('sha256').update(token).digest('hex');

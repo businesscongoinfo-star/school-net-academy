@@ -148,21 +148,30 @@ export function SectionHead({ title, action }: { title: ReactNode; action?: Reac
 }
 
 export function StatCard({
-  label, value, icon: Icon, tone = 'primary', foot, loading,
-}: { label: ReactNode; value: ReactNode; icon?: LucideIcon; tone?: 'primary' | 'amber' | 'info' | 'violet' | 'danger'; foot?: ReactNode; loading?: boolean }) {
-  return (
-    <div className="stat-card">
-      <div className="row gap-12" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-        <div className="grow">
-          <div className="stat-label">{label}</div>
-          {loading ? (
-            <div className="skeleton" style={{ height: 28, width: '60%', marginTop: 10 }} />
-          ) : (
-            <div className="stat-value">{value}</div>
-          )}
-        </div>
-        {Icon && <span className={`stat-icon ${tone}`}><Icon size={18} /></span>}
+  label, value, icon: Icon, tone = 'primary', foot, loading, onClick, onClickLabel,
+}: {
+  label: ReactNode; value: ReactNode; icon?: LucideIcon;
+  tone?: 'primary' | 'amber' | 'info' | 'violet' | 'danger'; foot?: ReactNode; loading?: boolean;
+  onClick?: () => void; onClickLabel?: string;
+}) {
+  const heading = (
+    <div className="row gap-12" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+      <div className="grow">
+        <div className="stat-label">{label}</div>
+        {loading ? (
+          <div className="skeleton" style={{ height: 28, width: '60%', marginTop: 10 }} />
+        ) : (
+          <div className="stat-value">{value}</div>
+        )}
       </div>
+      {Icon && <span className={`stat-icon ${tone}`}><Icon size={18} /></span>}
+    </div>
+  );
+  return (
+    <div className={clsx('stat-card', onClick && 'stat-card-interactive')}>
+      {onClick
+        ? <button type="button" className="stat-card-action" onClick={onClick} aria-label={onClickLabel}>{heading}</button>
+        : heading}
       {loading ? <div className="skeleton sk-line" style={{ width: '45%', marginTop: 14 }} /> : foot ? <div className="stat-foot">{foot}</div> : null}
     </div>
   );

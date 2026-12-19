@@ -6,6 +6,7 @@ import { requireAuth } from '../auth.js';
 import { studentIdentity } from '../studentPortal.js';
 import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, schoolIdOf } from '../helpers.js';
 import { accessState, tenantOf } from '../platform.js';
+import { isModuleEnabled } from '../modules.js';
 import { settingsOf } from '../finance.js';
 import { familyPaymentQuote, feeOperatorsFor } from '../monerailsFees.js';
 import { decimalsOf } from '../money.js';
@@ -53,12 +54,24 @@ function requireAdmin(req) {
 
 function requireBuyer(req) {
   if (!['parent', 'student'].includes(req.user.role)) throw forbidden('La boutique est réservée aux comptes parents et élèves/étudiants.');
+  if (req.user.role === 'student') {
+    const identity = studentIdentity(db, req.user.id);
+    if (!identity || identity.student_type !== 'etudiant') {
+      throw forbidden('Les achats de ressources des élèves restent gérés depuis le compte parent.');
+    }
+  }
 }
 
 function schoolTenant(schoolId) {
   const tenant = get('SELECT * FROM tenants WHERE id=?', schoolId);
   if (!tenant) throw forbidden("Établissement introuvable.");
   return tenant;
+}
+
+function requireShopEnabled(req) {
+  if (!isModuleEnabled(schoolTenant(schoolOf(req)), 'boutique_ressources')) {
+    throw forbidden('La boutique de ressources est désactivée pour cet établissement par la super-administration.');
+  }
 }
 
 function studentProfile(studentId, schoolId) {
@@ -304,6 +317,7 @@ router.get('/context', asyncHandler(async (req, res) => {
   const context = {
     role: req.user.role,
     buyerName: req.user.name,
+    shopEnabled: isModuleEnabled(tenant, 'boutique_ressources'),
     school: { id: tenant.id, name: tenant.name, kind: tenant.kind, institutionType: tenant.institution_type },
     currency: String(tenant.currency ?? 'XAF').toUpperCase(),
     decimals: decimalsOf(tenant.currency),
@@ -331,6 +345,7 @@ router.get('/context', asyncHandler(async (req, res) => {
       programName: student.program_name, level: student.level ?? student.academic_level ?? null,
     }));
   } else if (req.user.role === 'student') {
+    requireBuyer(req);
     const identity = studentIdentity(db, req.user.id);
     if (!identity || identity.school_id !== schoolId) throw forbidden('Profil étudiant introuvable ou inactif.');
     const student = studentProfile(identity.id, schoolId);
@@ -527,6 +542,7 @@ router.get('/resources', asyncHandler(async (req, res) => {
   let student = null;
   if (!isAdmin) {
     requireBuyer(req);
+    requireShopEnabled(req);
     student = studentForBuyer(req, req.user.role === 'parent' ? String(req.query.studentId ?? '') : null);
   }
   const statusFilter = isAdmin ? '' : " AND r.status='publie'";
@@ -539,6 +555,7 @@ router.get('/resources', asyncHandler(async (req, res) => {
 
 router.get('/resources/:id/quote', asyncHandler(async (req, res) => {
   requireBuyer(req);
+  requireShopEnabled(req);
   const schoolId = schoolOf(req);
   const student = studentForBuyer(req, req.user.role === 'parent' ? String(req.query.studentId ?? '') : null);
   const resource = get("SELECT * FROM learning_resources WHERE id=? AND school_id=? AND status='publie'", req.params.id, schoolId);
@@ -561,6 +578,7 @@ const purchaseSchema = z.object({
 
 router.post('/resources/:id/purchase', asyncHandler(async (req, res) => {
   requireBuyer(req);
+  requireShopEnabled(req);
   const data = parseBody(purchaseSchema, req.body);
   const schoolId = schoolOf(req);
   const student = studentForBuyer(req, data.studentId ?? null);
@@ -707,16 +725,102 @@ router.post('/purchases/:reference/email-link', asyncHandler(async (req, res) =>
 router.get('/sales', asyncHandler(async (req, res) => {
   requireAdmin(req);
   const schoolId = schoolOf(req);
-  const items = all(`SELECT p.id,p.reference,p.buyer_role AS buyerRole,p.amount_minor AS amountMinor,
-      p.charged_minor AS chargedMinor,p.currency,p.operator,p.status,p.created_at AS createdAt,
-      p.confirmed_at AS confirmedAt,p.email_delivery_status AS emailDeliveryStatus,
-      u.name AS buyerName,u.email AS buyerEmail,r.title AS resourceTitle
-    FROM resource_purchases p JOIN users u ON u.id=p.buyer_user_id
-    JOIN learning_resources r ON r.id=p.resource_id AND r.school_id=p.school_id
-    WHERE p.school_id=? ORDER BY p.created_at DESC LIMIT 200`, schoolId);
-  res.json({ items: items.map((row) => ({ ...row,
-    amountMinor: Number(row.amountMinor) || 0, chargedMinor: Number(row.chargedMinor) || 0,
-  })) });
+  const requestedLimit = Number.parseInt(String(req.query.limit ?? ''), 10);
+  const requestedOffset = Number.parseInt(String(req.query.offset ?? ''), 10);
+  const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(200, requestedLimit)) : 100;
+  const offset = Number.isFinite(requestedOffset) ? Math.max(0, requestedOffset) : 0;
+  const statusTotals = get(`SELECT COUNT(*) AS totalPurchases,
+      SUM(CASE WHEN status='paye' THEN 1 ELSE 0 END) AS paidCount,
+      SUM(CASE WHEN status='en_attente' THEN 1 ELSE 0 END) AS pendingCount,
+      SUM(CASE WHEN status='echec' THEN 1 ELSE 0 END) AS failedCount,
+      SUM(CASE WHEN target_student_id IS NULL THEN 1 ELSE 0 END) AS unassignedBeneficiaryCount
+    FROM resource_purchases WHERE school_id=?`, schoolId);
+  const byCurrency = all(`SELECT currency,
+      COUNT(*) AS totalPurchases,
+      SUM(CASE WHEN status='paye' THEN 1 ELSE 0 END) AS paidCount,
+      SUM(CASE WHEN status='en_attente' THEN 1 ELSE 0 END) AS pendingCount,
+      SUM(CASE WHEN status='echec' THEN 1 ELSE 0 END) AS failedCount,
+      SUM(CASE WHEN status='paye' THEN amount_minor ELSE 0 END) AS paidPrincipalMinor,
+      SUM(CASE WHEN status='paye' THEN charged_minor ELSE 0 END) AS paidChargedMinor,
+      SUM(CASE WHEN status='en_attente' THEN amount_minor ELSE 0 END) AS pendingPrincipalMinor,
+      SUM(CASE WHEN status='en_attente' THEN charged_minor ELSE 0 END) AS pendingChargedMinor
+    FROM resource_purchases WHERE school_id=? GROUP BY currency ORDER BY currency`, schoolId)
+    .map((row) => {
+      const paidPrincipalMinor = Number(row.paidPrincipalMinor) || 0;
+      const paidChargedMinor = Number(row.paidChargedMinor) || 0;
+      return {
+        currency: row.currency,
+        decimals: decimalsOf(row.currency),
+        totalPurchases: Number(row.totalPurchases) || 0,
+        paidCount: Number(row.paidCount) || 0,
+        pendingCount: Number(row.pendingCount) || 0,
+        failedCount: Number(row.failedCount) || 0,
+        paidPrincipalMinor,
+        paidChargedMinor,
+        paidFeesMinor: Math.max(0, paidChargedMinor - paidPrincipalMinor),
+        pendingPrincipalMinor: Number(row.pendingPrincipalMinor) || 0,
+        pendingChargedMinor: Number(row.pendingChargedMinor) || 0,
+      };
+    });
+  const total = Number(statusTotals?.totalPurchases) || 0;
+  const students = all(`SELECT p.target_student_id AS studentId,
+      trim(COALESCE(s.first_name,'') || ' ' || COALESCE(s.last_name,'')) AS studentName,
+      p.currency, COUNT(*) AS purchaseCount,
+      SUM(CASE WHEN p.status='paye' THEN 1 ELSE 0 END) AS paidCount,
+      SUM(CASE WHEN p.status='paye' THEN p.amount_minor ELSE 0 END) AS paidPrincipalMinor,
+      SUM(CASE WHEN p.status='paye' THEN p.charged_minor ELSE 0 END) AS paidChargedMinor,
+      MAX(p.created_at) AS latestAt
+    FROM resource_purchases p
+    JOIN students s ON s.id=p.target_student_id AND COALESCE(s.school_id,s.tenant_id)=p.school_id
+    WHERE p.school_id=?
+    GROUP BY p.target_student_id,p.currency
+    ORDER BY paidCount DESC,purchaseCount DESC,latestAt DESC,studentName COLLATE NOCASE`, schoolId)
+    .map((row) => ({
+      studentId: row.studentId,
+      studentName: row.studentName || 'Élève/étudiant',
+      currency: row.currency,
+      decimals: decimalsOf(row.currency),
+      purchaseCount: Number(row.purchaseCount) || 0,
+      paidCount: Number(row.paidCount) || 0,
+      paidPrincipalMinor: Number(row.paidPrincipalMinor) || 0,
+      paidChargedMinor: Number(row.paidChargedMinor) || 0,
+      latestAt: row.latestAt ?? null,
+    }));
+  const items = all(`SELECT p.id,p.reference,p.buyer_role AS buyerRole,
+      p.target_student_id AS beneficiaryId,
+      trim(COALESCE(s.first_name,'') || ' ' || COALESCE(s.last_name,'')) AS beneficiaryName,
+      p.amount_minor AS amountMinor,p.charged_minor AS chargedMinor,p.currency,p.operator,p.status,
+      p.created_at AS createdAt,p.confirmed_at AS confirmedAt,
+      p.email_delivery_status AS emailDeliveryStatus,
+      u.name AS buyerName,u.email AS buyerEmail,
+      r.id AS resourceId,r.title AS resourceTitle,r.file_name AS resourceFileName
+    FROM resource_purchases p
+    LEFT JOIN users u ON u.id=p.buyer_user_id
+    LEFT JOIN students s ON s.id=p.target_student_id AND COALESCE(s.school_id,s.tenant_id)=p.school_id
+    LEFT JOIN learning_resources r ON r.id=p.resource_id AND r.school_id=p.school_id
+    WHERE p.school_id=? ORDER BY p.created_at DESC,p.id DESC LIMIT ? OFFSET ?`, schoolId, limit, offset)
+    .map((row) => ({
+      ...row,
+      buyerName: row.buyerName ?? 'Compte supprimé',
+      beneficiaryName: row.beneficiaryName || null,
+      resourceTitle: row.resourceTitle ?? 'Document pédagogique',
+      amountMinor: Number(row.amountMinor) || 0,
+      chargedMinor: Number(row.chargedMinor) || 0,
+      decimals: decimalsOf(row.currency),
+    }));
+  res.json({
+    summary: {
+      totalPurchases: total,
+      paidCount: Number(statusTotals?.paidCount) || 0,
+      pendingCount: Number(statusTotals?.pendingCount) || 0,
+      failedCount: Number(statusTotals?.failedCount) || 0,
+      unassignedBeneficiaryCount: Number(statusTotals?.unassignedBeneficiaryCount) || 0,
+      byCurrency,
+    },
+    students,
+    items,
+    pagination: { limit, offset, total, hasMore: offset + items.length < total },
+  });
 }));
 
 router.get('/resources/:id/download', asyncHandler(async (req, res) => {

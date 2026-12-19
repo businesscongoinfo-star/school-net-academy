@@ -9,6 +9,7 @@ import { get, post, qs, ApiError } from '../../lib/api';
 import { formatDate, formatMoney } from '../../lib/format';
 import { datedFilename, downloadCsv } from '../../lib/csv';
 import { useAuth } from '../../lib/auth';
+import { hasStaffPermission } from '../../lib/staff-permissions';
 import {
   Badge, Button, Card, EmptyState, Field, Input, SearchInput, Select, StatCard, TableSkeleton,
 } from '../../components/ui';
@@ -35,7 +36,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const isAdmin = user?.role === 'admin';
+  const canManageFinance = hasStaffPermission(user, 'finance.manage');
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -236,7 +237,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
             </Select>
             <Button variant={overdueOnly ? 'primary' : 'secondary'} onClick={() => setOverdueOnly((value) => !value)}>{<StaticText source={"En retard"} />}</Button>
             <Button icon={Download} onClick={exportCsv} disabled={!items.length}>{__snaT("Exporter")}</Button>
-            {isAdmin && (
+            {canManageFinance && (
               <Button variant="primary" icon={Plus} onClick={() => setAssignOpen(true)}>Nouvelle facture</Button>
             )}
           </div>
@@ -250,8 +251,8 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
           <EmptyState
             icon={SearchX}
             title="Aucune facture"
-            description={isAdmin ? 'Créez un plan de frais puis affectez-le à un élève pour générer son échéancier.' : 'Aucune facture ne concerne vos enfants.'}
-            action={isAdmin ? <Button variant="primary" icon={Plus} onClick={() => setAssignOpen(true)}>Créer une facture</Button> : undefined}
+            description={canManageFinance ? 'Créez un plan de frais puis affectez-le à un élève pour générer son échéancier.' : 'Aucune facture ne concerne vos enfants.'}
+            action={canManageFinance ? <Button variant="primary" icon={Plus} onClick={() => setAssignOpen(true)}>Créer une facture</Button> : undefined}
           />
         ) : (
           <div className="table-wrap">
@@ -293,7 +294,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
                       </td>
                       <td className="num">
                         <div className="row gap-6" style={{ justifyContent: 'flex-end' }}>
-                          {isAdmin && row.balanceMinor > 0 && row.status !== 'annulee' && (
+                          {canManageFinance && row.balanceMinor > 0 && row.status !== 'annulee' && (
                             <>
                               <Button size="sm" variant="soft" icon={Banknote}
                                 onClick={() => { setOpenInvoice(row.id); setPayOpen(true); setPayError(null); }}>{<StaticText source={"Encaisser"} />}</Button>
@@ -303,7 +304,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
                               </Button>
                             </>
                           )}
-                          {isAdmin && row.status !== 'annulee' && row.paidMinor === 0 && (
+                          {canManageFinance && row.status !== 'annulee' && row.paidMinor === 0 && (
                             <Button size="sm" variant="ghost" icon={XCircle} onClick={() => setCancelTarget(row)}>{<StaticText source={"Annuler"} />}</Button>
                           )}
                         </div>
@@ -327,7 +328,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
         footer={(
           <>
             <Button variant="ghost" onClick={() => setOpenInvoice(null)}>{__snaT("Fermer")}</Button>
-            {isAdmin && detail.data && detail.data.invoice.balanceMinor > 0 && detail.data.invoice.status !== 'annulee' && (
+            {canManageFinance && detail.data && detail.data.invoice.balanceMinor > 0 && detail.data.invoice.status !== 'annulee' && (
               <>
                 <Button icon={Smartphone} onClick={() => { setMomoOpen(true); setMomoError(null); }}>Paiement en ligne</Button>
                 <Button variant="primary" icon={Banknote} onClick={() => { setPayOpen(true); setPayError(null); }}>{__snaT("Encaisser")}</Button>

@@ -859,7 +859,7 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
       ? 'Aucun fournisseur e-mail configuré. Le contenu sensible n’a pas été conservé : transmettez les identifiants par un autre canal ou générez-en de nouveaux après configuration.'
       : 'Aucun fournisseur e-mail configuré.';
     run('UPDATE email_outbox SET status = ?, error = ? WHERE id = ?', status, error, id);
-    return { status, provider: null, error };
+    return { status, provider: null, error, id };
   }
 
   let lastError = null;

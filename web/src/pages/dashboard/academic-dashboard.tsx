@@ -10,6 +10,7 @@ import { get } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { useLanguage, translate } from '../../lib/language';
 import type { DashboardData } from '../../lib/types';
+import { dashboardRouteEnabled, dashboardServiceEnabled } from '../../lib/dashboard-services';
 import type { InstitutionDashboardMode } from '../../lib/institution-types';
 import { formatMoney, formatNumber } from '../../lib/format';
 import {
@@ -142,19 +143,24 @@ export function AcademicDashboard({ mode }: { mode: AcademicDashboardMode }) {
     queryKey: ['dashboard', 'academic', mode],
     queryFn: () => get<DashboardData>('/dashboard'),
   });
+  const hasService = (service: string) => dashboardServiceEnabled(data?.enabledServices, service);
+  const routeEnabled = (route: string) => dashboardRouteEnabled(data?.enabledServices, route);
 
   const dateLocale = language === 'fr' ? 'fr-FR' : language;
   const today = new Intl.DateTimeFormat(dateLocale, {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   }).format(new Date());
   const todayWeekday = new Intl.DateTimeFormat(dateLocale, { weekday: 'long' }).format(new Date());
-  const learners = data?.university.students ?? data?.kpis.universityStudents ?? 0;
+  const learners = hasService('universite')
+    ? data?.university.students ?? data?.kpis.universityStudents ?? 0
+    : data?.kpis.students ?? 0;
   const attendance = data?.today.attendance;
   const attendanceRate = attendance?.total
     ? Math.round((attendance.present / attendance.total) * 100)
     : null;
-  const outstanding = (data?.kpis.pending ?? 0) + (data?.kpis.late ?? 0);
-  const setupSteps = stepsFor(mode, data);
+  const outstanding = hasService('paiements') ? (data?.kpis.pending ?? 0) + (data?.kpis.late ?? 0) : 0;
+  const setupSteps = stepsFor(mode, data).filter((step) => routeEnabled(step.to));
+  const shortcuts = profile.shortcuts.filter((shortcut) => routeEnabled(shortcut.to));
   const setupDone = setupSteps.filter((step) => step.done).length;
   const showSetup = !isLoading && !setupHidden && setupDone < setupSteps.length;
   const isUniversityOrInstitute = mode !== 'training';
@@ -172,21 +178,21 @@ export function AcademicDashboard({ mode }: { mode: AcademicDashboardMode }) {
       detail: t('Examinez les candidatures et confirmez les décisions.'), to: '/app/inscriptions',
     });
   }
-  if ((data?.kpis.late ?? 0) > 0) {
+  if (hasService('paiements') && (data?.kpis.late ?? 0) > 0) {
     todos.push({
       key: 'fees-late', tone: 'danger', icon: Wallet,
       title: t('Frais de formation en retard : {amount}', { amount: formatMoney(data?.kpis.late, true) }),
       detail: t('Consultez les factures et relancez les échéances.'), to: '/app/paiements-avances',
     });
   }
-  if ((data?.university.library.lateLoans ?? 0) > 0 && isUniversityOrInstitute) {
+  if (hasService('bibliotheque') && (data?.university.library.lateLoans ?? 0) > 0 && isUniversityOrInstitute) {
     todos.push({
       key: 'library', tone: 'warning', icon: Library,
       title: t('Ouvrages à retourner : {count}', { count: data?.university.library.lateLoans ?? 0 }),
       detail: t('Suivez les retards et les retours à la bibliothèque.'), to: '/app/bibliotheque',
     });
   }
-  if (attendance && attendance.absent > 0) {
+  if (hasService('presences') && attendance && attendance.absent > 0) {
     todos.push({
       key: 'attendance', tone: 'info', icon: UserCheck,
       title: t('Absences signalées aujourd’hui : {count}', { count: attendance.absent }),
@@ -219,20 +225,35 @@ export function AcademicDashboard({ mode }: { mode: AcademicDashboardMode }) {
         actions={(
           <div className="row gap-8 wrap">
             <Link to="/app/eleves?new=1" className="btn btn-secondary"><UserCheck size={15} /> {t(mode === 'training' ? 'Inscrire un apprenant' : 'Inscrire un étudiant')}</Link>
-            <Link to="/app/paiements-avances" className="btn btn-primary"><Wallet size={15} /> {t(mode === 'training' ? 'Frais de formation' : 'Frais académiques')}</Link>
+            {hasService('paiements') && <Link to="/app/paiements-avances" className="btn btn-primary"><Wallet size={15} /> {t(mode === 'training' ? 'Frais de formation' : 'Frais académiques')}</Link>}
             <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>{t('Actualiser')}</Button>
           </div>
         )}
       />
+
+      {shortcuts.length > 0 && (
+        <Card className="card-pad dash-launchpad">
+          <SectionHead title={t('Raccourcis métier')} action={<Badge tone="neutral" dot>{t('Actions : {count}', { count: shortcuts.length })}</Badge>} />
+          <div className="dash-shortcuts">
+            {shortcuts.map((shortcut) => (
+              <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
+                <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
+                <span className="grow"><strong>{t(shortcut.label)}</strong><span className="tiny muted">{t(shortcut.hint)}</span></span>
+                <ArrowRight size={14} className="dash-shortcut-arrow" />
+              </Link>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <section className="hello-card">
         <h2>{t(greeting())}, {user?.name.split(' ')[0]} 👋</h2>
         <p>{t(profile.intro)}</p>
         <div className="hello-stats">
           <div><div className="v">{formatNumber(learners)}</div><div className="l">{t(profile.learnerLabel)}</div></div>
-          <div><div className="v">{formatNumber(data?.university.programs ?? data?.kpis.programs ?? 0)}</div><div className="l">{t(profile.programLabel)}</div></div>
-          <div><div className="v">{attendanceRate === null ? '—' : `${attendanceRate}%`}</div><div className="l">{t('Assiduité du jour')}</div></div>
-          <div><div className="v">{formatMoney(outstanding, true)}</div><div className="l">{t('Frais restant à recouvrer')}</div></div>
+          {hasService('universite') && <div><div className="v">{formatNumber(data?.university.programs ?? data?.kpis.programs ?? 0)}</div><div className="l">{t(profile.programLabel)}</div></div>}
+          {hasService('presences') && <div><div className="v">{attendanceRate === null ? '—' : `${attendanceRate}%`}</div><div className="l">{t('Assiduité du jour')}</div></div>}
+          {hasService('paiements') && <div><div className="v">{formatMoney(outstanding, true)}</div><div className="l">{t('Frais restant à recouvrer')}</div></div>}
         </div>
       </section>
 
@@ -242,21 +263,25 @@ export function AcademicDashboard({ mode }: { mode: AcademicDashboardMode }) {
           value={formatNumber(learners)}
           foot={<span>{t('Nouveaux dossiers ce mois-ci : {count}', { count: data?.kpis.newStudents ?? 0 })}</span>}
         />
-        <StatCard
+        {hasService('universite') && <StatCard
           label={t(profile.programLabel)} icon={GraduationCap} tone="violet" loading={isLoading}
           value={formatNumber(data?.university.programs ?? data?.kpis.programs ?? 0)}
           foot={<span>{t(mode === 'training' ? 'Parcours proposés' : 'Filières et parcours')}</span>}
-        />
-        <StatCard
-          label={t(profile.structureLabel)} icon={mode === 'training' ? BookOpen : Layers} tone="info" loading={isLoading}
-          value={formatNumber(mode === 'training' ? (data?.kpis.courses ?? 0) : (data?.university.courseUnits ?? 0))}
-          foot={<span>{t(profile.courseLabel)} · {mode === 'training' ? formatNumber(data?.today.schedule.length ?? 0) : formatNumber(data?.university.credits ?? 0)}</span>}
-        />
-        <StatCard
+        />}
+        {mode === 'training' ? (hasService('cours_en_ligne') && <StatCard
+          label={t(profile.structureLabel)} icon={BookOpen} tone="info" loading={isLoading}
+          value={formatNumber(data?.kpis.courses ?? 0)}
+          foot={<span>{t(hasService('emploi_du_temps') ? profile.courseLabel : 'Cours publiés')}{hasService('emploi_du_temps') ? ` · ${formatNumber(data?.today.schedule.length ?? 0)}` : ''}</span>}
+        />) : (hasService('universite') && <StatCard
+          label={t(profile.structureLabel)} icon={Layers} tone="info" loading={isLoading}
+          value={formatNumber(data?.university.courseUnits ?? 0)}
+          foot={<span>{t(profile.courseLabel)} · {formatNumber(data?.university.credits ?? 0)}</span>}
+        />)}
+        {hasService('paiements') && <StatCard
           label={t(profile.feeLabel)} icon={Wallet} tone="amber" loading={isLoading}
           value={formatMoney(data?.kpis.collected30d ?? 0, true)}
           foot={<span>{t('À recouvrer : {amount}', { amount: formatMoney(outstanding, true) })}</span>}
-        />
+        />}
       </div>
 
       {user?.platformRole && (
@@ -303,19 +328,6 @@ export function AcademicDashboard({ mode }: { mode: AcademicDashboardMode }) {
         </section>
       )}
 
-      <Card className="card-pad mt-16">
-        <SectionHead title={t('Raccourcis métier')} action={<Badge tone="neutral" dot>{t('Actions : {count}', { count: profile.shortcuts.length })}</Badge>} />
-        <div className="dash-shortcuts">
-          {profile.shortcuts.map((shortcut) => (
-            <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
-              <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
-              <span className="grow"><strong>{t(shortcut.label)}</strong><span className="tiny muted">{t(shortcut.hint)}</span></span>
-              <ArrowRight size={14} className="dash-shortcut-arrow" />
-            </Link>
-          ))}
-        </div>
-      </Card>
-
       {todos.length > 0 && (
         <Card className="mt-16">
           <div className="card-head">
@@ -335,7 +347,7 @@ export function AcademicDashboard({ mode }: { mode: AcademicDashboardMode }) {
       )}
 
       <div className="dash-cols mt-16">
-        <Card>
+        {hasService('emploi_du_temps') && <Card>
           <div className="card-head">
             <div><h3>{t(profile.agendaTitle)}</h3><p className="card-sub">{todayWeekday.charAt(0).toUpperCase() + todayWeekday.slice(1)} · {t('Planning des cours et des salles')}</p></div>
             <Link to="/app/emploi-du-temps" className="small strong" style={{ color: 'var(--primary-700)' }}>{t('Planning')}</Link>
@@ -356,41 +368,43 @@ export function AcademicDashboard({ mode }: { mode: AcademicDashboardMode }) {
               </div>
             ))}
           </div>
-        </Card>
+        </Card>}
 
         <Card>
           <div className="card-head">
             <div><h3>{t(profile.operationsTitle)}</h3><p className="card-sub">{t('Effectifs, progression et organisation des parcours')}</p></div>
-            <Link to={mode === 'training' ? '/app/filieres' : '/app/facultes'} className="small strong" style={{ color: 'var(--primary-700)' }}>{t('Gérer')}</Link>
+            <Link to={hasService('universite') ? mode === 'training' ? '/app/filieres' : '/app/facultes' : '/app/eleves'} className="small strong" style={{ color: 'var(--primary-700)' }}>{t('Gérer')}</Link>
           </div>
           <div className="card-body stack gap-12">
             <div className="row" style={{ justifyContent: 'space-between' }}><span className="small muted">{t(profile.learnerLabel)}</span><strong>{formatNumber(learners)}</strong></div>
-            <div className="row" style={{ justifyContent: 'space-between' }}><span className="small muted">{t(profile.programLabel)}</span><strong>{formatNumber(data?.university.programs ?? data?.kpis.programs ?? 0)}</strong></div>
+            {hasService('universite') && <div className="row" style={{ justifyContent: 'space-between' }}><span className="small muted">{t(profile.programLabel)}</span><strong>{formatNumber(data?.university.programs ?? data?.kpis.programs ?? 0)}</strong></div>}
             {mode !== 'training' ? (
-              <>
+              hasService('universite') && <>
                 <div className="row" style={{ justifyContent: 'space-between' }}><span className="small muted">{t('Facultés ou départements')}</span><strong>{formatNumber(data?.university.faculties ?? 0)}</strong></div>
                 <div className="row" style={{ justifyContent: 'space-between' }}><span className="small muted">{t('Unités d’enseignement')}</span><strong>{formatNumber(data?.university.courseUnits ?? 0)} · {formatNumber(data?.university.credits ?? 0)} {t('crédits')}</strong></div>
               </>
             ) : (
               <>
-                <div className="row" style={{ justifyContent: 'space-between' }}><span className="small muted">{t('Cours publiés')}</span><strong>{formatNumber(data?.kpis.courses ?? 0)}</strong></div>
+                {hasService('cours_en_ligne') && <div className="row" style={{ justifyContent: 'space-between' }}><span className="small muted">{t('Cours publiés')}</span><strong>{formatNumber(data?.kpis.courses ?? 0)}</strong></div>}
                 <div className="row" style={{ justifyContent: 'space-between' }}><span className="small muted">{t('Groupes de formation')}</span><strong>{formatNumber(data?.kpis.classes ?? 0)}</strong></div>
               </>
             )}
-            <div className="dash-divider" />
-            <div className="row" style={{ justifyContent: 'space-between' }}><span className="small muted">{t('Assiduité du jour')}</span><strong>{attendanceRate === null ? '—' : `${attendanceRate}%`}</strong></div>
-            {attendanceRate !== null && <ProgressBar value={attendanceRate} tone="primary" />}
-            <div className="row gap-16 small muted wrap"><span>{t('Présents : {count}', { count: attendance?.present ?? 0 })}</span><span>{t('Absents : {count}', { count: attendance?.absent ?? 0 })}</span><span>{t('Retards : {count}', { count: attendance?.late ?? 0 })}</span></div>
+            {hasService('presences') && <>
+              <div className="dash-divider" />
+              <div className="row" style={{ justifyContent: 'space-between' }}><span className="small muted">{t('Assiduité du jour')}</span><strong>{attendanceRate === null ? '—' : `${attendanceRate}%`}</strong></div>
+              {attendanceRate !== null && <ProgressBar value={attendanceRate} tone="primary" />}
+              <div className="row gap-16 small muted wrap"><span>{t('Présents : {count}', { count: attendance?.present ?? 0 })}</span><span>{t('Absents : {count}', { count: attendance?.absent ?? 0 })}</span><span>{t('Retards : {count}', { count: attendance?.late ?? 0 })}</span></div>
+            </>}
             <div className="row gap-8 wrap pt-4">
               <Link to="/app/eleves"><Button size="sm" variant="secondary" icon={Users}>{t(mode === 'training' ? 'Apprenants' : 'Étudiants')}</Button></Link>
-              <Link to="/app/resultats"><Button size="sm" variant="secondary" icon={Award}>{t('Évaluations & résultats')}</Button></Link>
-              <Link to="/app/paiements-avances"><Button size="sm" variant="secondary" icon={Wallet}>{t('Frais et factures')}</Button></Link>
+              {hasService('notes') && <Link to="/app/resultats"><Button size="sm" variant="secondary" icon={Award}>{t('Évaluations & résultats')}</Button></Link>}
+              {hasService('paiements') && <Link to="/app/paiements-avances"><Button size="sm" variant="secondary" icon={Wallet}>{t('Frais et factures')}</Button></Link>}
             </div>
           </div>
         </Card>
       </div>
 
-      <div className="dash-cols mt-16">
+      {hasService('paiements') && <div className="dash-cols mt-16">
         <Card>
           <div className="card-head"><div><h3>{t('Encaissements de l’établissement')}</h3><p className="card-sub">{t('Six derniers mois · {amount} encaissés', { amount: formatMoney(data?.kpis.collected ?? 0, true) })}</p></div><Link to="/app/paiements-avances" className="small strong" style={{ color: 'var(--primary-700)' }}>{t('Voir les factures')}</Link></div>
           <div className="card-body">{isLoading ? <div className="skeleton" style={{ height: 220 }} /> : <RevenueChart data={data?.revenueSeries ?? []} />}</div>
@@ -399,9 +413,9 @@ export function AcademicDashboard({ mode }: { mode: AcademicDashboardMode }) {
           <div className="card-head"><div><h3>{t('Modes de paiement')}</h3><p className="card-sub">{t('Répartition des frais reçus')}</p></div></div>
           <div className="card-body">{isLoading ? <div className="skeleton" style={{ height: 220 }} /> : <MethodDonut data={data?.paymentMethods ?? []} />}</div>
         </Card>
-      </div>
+      </div>}
 
-      {mode !== 'training' && (
+      {mode !== 'training' && hasService('bibliotheque') && (
         <Card className="card-pad mt-16">
           <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
             <span className="stat-icon" style={{ flex: 'none' }}><Library size={17} /></span>
@@ -419,7 +433,7 @@ export function AcademicDashboard({ mode }: { mode: AcademicDashboardMode }) {
         </Card>
       )}
 
-      <Card className="card-pad mt-16">
+      {hasService('paiements') && hasService('communication') && <Card className="card-pad mt-16">
         <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <span className="stat-icon" style={{ flex: 'none' }}><CreditCard size={17} /></span>
           <div className="grow">
@@ -429,12 +443,12 @@ export function AcademicDashboard({ mode }: { mode: AcademicDashboardMode }) {
           </div>
           <Link to="/app/parametres?section=notifications" className="btn btn-secondary"><ShieldCheck size={15} /> {t('Vérifier les notifications')}</Link>
         </div>
-      </Card>
+      </Card>}
 
-      <div className="dash-cols mt-16">
-        <MessagesCard compact />
-        <PublicationsCard />
-      </div>
+      {(hasService('communication') || hasService('notes')) && <div className="dash-cols mt-16">
+        {hasService('communication') && <MessagesCard compact />}
+        {hasService('notes') && <PublicationsCard />}
+      </div>}
 
       <div className="tiny muted mt-16">
         <BarChart3 size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />

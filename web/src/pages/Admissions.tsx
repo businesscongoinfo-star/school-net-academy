@@ -3,6 +3,8 @@ import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
+import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import {
   Plus, Pencil, Trash2, ClipboardList, CheckCircle2, XCircle, ArrowRightLeft, SearchX,
   Phone, Mail, School, Clock, AlertTriangle, UserPlus, Eye,
@@ -51,6 +53,8 @@ export function Admissions() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { user } = useAuth();
+  const canManageAdmissions = hasStaffPermission(user, 'admissions.manage');
 
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<Tab>('tous');
@@ -106,7 +110,7 @@ export function Admissions() {
   useEffect(() => { setPage(1); }, [tab, search]);
 
   useEffect(() => {
-    if (searchParams.get('new') === '1') {
+    if (searchParams.get('new') === '1' && canManageAdmissions) {
       openCreate();
       const next = new URLSearchParams(searchParams);
       next.delete('new');
@@ -283,7 +287,7 @@ export function Admissions() {
       <PageHeader
         title={__snaT("Inscriptions")}
         subtitle="Suivez les demandes d'admission et convertissez les dossiers acceptés."
-        actions={<Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Nouvelle demande"} />}</Button>}
+        actions={canManageAdmissions ? <Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Nouvelle demande"} />}</Button> : undefined}
       />
 
       {onlinePending > 0 && (
@@ -336,7 +340,7 @@ export function Admissions() {
             icon={tab === 'tous' ? ClipboardList : SearchX}
             title={tab === 'tous' ? 'Aucune demande' : 'Aucun dossier dans cette étape'}
             description={tab === 'tous' ? 'Les demandes d’inscription déposées apparaîtront ici.' : 'Changez d’onglet ou créez une nouvelle demande.'}
-            action={tab === 'tous' ? <Button variant="primary" icon={Plus} onClick={openCreate}>Créer une demande</Button> : undefined}
+            action={canManageAdmissions && tab === 'tous' ? <Button variant="primary" icon={Plus} onClick={openCreate}>Créer une demande</Button> : undefined}
           />
         )}
 
@@ -393,13 +397,13 @@ export function Admissions() {
                       </td>
                       <td>
                         <div className="row gap-4">
-                          {['en_attente', 'en_revue'].includes(admission.status) && (
+                          {canManageAdmissions && ['en_attente', 'en_revue'].includes(admission.status) && (
                             <>
                               <IconButton icon={CheckCircle2} label="Accepter" onClick={() => quickStatus(admission, 'acceptee')} />
                               <IconButton icon={XCircle} label="Refuser" tone="danger" onClick={() => quickStatus(admission, 'refusee')} />
                             </>
                           )}
-                          {admission.status === 'acceptee' && (
+                          {canManageAdmissions && admission.status === 'acceptee' && (
                             <Button size="sm" variant="soft" icon={ArrowRightLeft} onClick={() => { setToEnroll(admission); setEnrollClass(''); }}>
                               Inscrire
                             </Button>
@@ -408,8 +412,8 @@ export function Admissions() {
                             <Badge tone="violet"><CheckCircle2 size={11} /> Converti</Badge>
                           )}
                           <IconButton icon={Eye} label="Voir le dossier" onClick={() => { setDecisionNote(admission.decisionNote ?? ''); setDetail(admission); }} />
-                          <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(admission)} />
-                          <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(admission)} />
+                          {canManageAdmissions && <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(admission)} />}
+                          {canManageAdmissions && <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(admission)} />}
                         </div>
                       </td>
                     </tr>
@@ -623,7 +627,7 @@ export function Admissions() {
                     <strong>{Number(detail.testFee).toLocaleString('fr-FR')}{<StaticText source={" FCFA"} />}</strong>
                     {dossier.data?.payments.length ? ` · ${dossier.data.payments.length} demande(s) de paiement` : ''}
                   </p>
-                  {detail.testFeeStatus !== 'paye' && detail.testFeeStatus !== 'exonere' && (
+                  {canManageAdmissions && detail.testFeeStatus !== 'paye' && detail.testFeeStatus !== 'exonere' && (
                     <div className="row gap-8 wrap">
                       <Button size="sm" variant="secondary" icon={Wallet}
                         loading={feeMutation.isPending}
@@ -668,7 +672,7 @@ export function Admissions() {
                   <Field label="Consigne (facultatif)">
                     <Input value={testForm.note} onChange={(event) => setTestForm({ ...testForm, note: event.target.value })} placeholder="Apporter un stylo, arriver 15 minutes avant…" />
                   </Field>
-                  <Button
+                  {canManageAdmissions && <Button
                     size="sm"
                     variant="soft"
                     icon={CalendarClock}
@@ -677,7 +681,7 @@ export function Admissions() {
                     onClick={() => testMutation.mutate({ id: detail.id, payload: testForm })}
                   >
                     Envoyer la convocation
-                  </Button>
+                  </Button>}
                 </Card>
               )}
 
@@ -688,7 +692,7 @@ export function Admissions() {
                 </Card>
               )}
               <div className="stack gap-8">
-                {['en_attente', 'en_revue'].includes(detail.status) && (
+                {canManageAdmissions && ['en_attente', 'en_revue'].includes(detail.status) && (
                   <>
                     <Field label="Motif de la décision (facultatif)" hint="Transmis à la famille avec la décision.">
                       <Textarea
@@ -706,12 +710,12 @@ export function Admissions() {
                     </div>
                   </>
                 )}
-                {detail.status === 'acceptee' && (
+                {canManageAdmissions && detail.status === 'acceptee' && (
                   <Button variant="primary" icon={UserPlus} block onClick={() => { setToEnroll(detail); setDetail(null); setEnrollClass(''); }}>
                     Convertir en inscription
                   </Button>
                 )}
-                <Button icon={Pencil} block onClick={() => { setDetail(null); openEdit(detail); }}>Modifier le dossier</Button>
+                {canManageAdmissions && <Button icon={Pencil} block onClick={() => { setDetail(null); openEdit(detail); }}>Modifier le dossier</Button>}
               </div>
             </div>
           </>

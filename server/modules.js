@@ -4,17 +4,13 @@ import { HttpError } from './helpers.js';
 /**
  * Activation des modules par établissement (feature flags).
  *
- * Trois niveaux, du plus général au plus précis :
- *   1. le plan d'abonnement (`PLANS` de platform.js) détermine les modules
- *      inclus par défaut ;
- *   2. l'établissement peut désactiver un module inclus (`tenant_modules`) ;
- *   3. le super administrateur peut activer un module hors plan pour une école
- *      donnée (geste commercial), ou le couper pour toutes.
+ * Ordre de résolution, du plus prioritaire au plus général :
+ *   1. décision de la super-administration (`tenant_module_controls`) ;
+ *   2. préférence propre à l'établissement (`tenant_modules`) ;
+ *   3. valeur par défaut : plan si MODULES_ENFORCE=1, sinon service ouvert.
  *
- * Règle de sûreté : un module n'est bloqué que s'il est explicitement désactivé
- * pour l'école (`override === false`) ou, lorsque `MODULES_ENFORCE=1`, s'il ne
- * figure pas dans le plan. Par défaut, aucune fonctionnalité existante n'est
- * donc coupée par cette mécanique.
+ * Les deux premiers niveaux restent séparés : retirer un contrôle plateforme
+ * restaure la préférence de l'école au lieu de l'effacer.
  */
 
 export const MODULES = [
@@ -53,6 +49,18 @@ export const MODULES = [
     label: 'Cours en ligne & évaluations',
     description: 'Chapitres, ressources, devoirs, quiz corrigés automatiquement, certificats.',
     plans: ['pro', 'universite'],
+  },
+  {
+    code: 'bibliotheque',
+    label: 'Bibliothèque & prêts',
+    description: 'Catalogue, exemplaires, prêts, retours et retards de restitution.',
+    plans: ['pro', 'universite'],
+  },
+  {
+    code: 'boutique_ressources',
+    label: 'Boutique de ressources pédagogiques',
+    description: 'Vente sécurisée de supports, suivi des achats élèves et crédit du portefeuille de l’établissement.',
+    plans: ['essentiel', 'pro', 'universite'],
   },
   {
     code: 'universite',
@@ -115,37 +123,72 @@ function overridesOf(tenantId) {
   return new Map(rows.map((row) => [row.module, Number(row.enabled) === 1]));
 }
 
+function platformOverridesOf(tenantId) {
+  if (!tenantId) return new Map();
+  const rows = all('SELECT module, enabled FROM tenant_module_controls WHERE tenant_id = ?', tenantId);
+  return new Map(rows.map((row) => [row.module, Number(row.enabled) === 1]));
+}
+
+/** Valeur imposée par la plateforme, ou null si l’école reste maîtresse. */
+export function platformModuleOverride(tenantId, code) {
+  const row = tenantId
+    ? get('SELECT enabled FROM tenant_module_controls WHERE tenant_id = ? AND module = ?', tenantId, code)
+    : null;
+  return row ? Number(row.enabled) === 1 : null;
+}
+
+function defaultModuleEnabled(tenant, code) {
+  return process.env.MODULES_ENFORCE === '1' ? planIncludes(tenant?.plan, code) : true;
+}
+
 /**
  * État complet des modules pour un établissement.
- * `enabled` = décision effective, `source` = d'où elle vient.
+ * Un contrôle plateforme est prioritaire sur le choix de l'école; sans contrôle,
+ * le plan s'applique seulement en mode strict pour préserver le comportement
+ * historique des installations qui n'ont pas activé MODULES_ENFORCE.
  */
 export function modulesForTenant(tenant) {
-  const overrides = overridesOf(tenant?.id);
+  const schoolOverrides = overridesOf(tenant?.id);
+  const platformOverrides = platformOverridesOf(tenant?.id);
   return MODULES.map((module) => {
     const inPlan = planIncludes(tenant?.plan, module.code);
-    const override = overrides.has(module.code) ? overrides.get(module.code) : null;
-    const enabled = override === null ? inPlan : override;
+    const override = schoolOverrides.has(module.code) ? schoolOverrides.get(module.code) : null;
+    const platformOverride = platformOverrides.has(module.code) ? platformOverrides.get(module.code) : null;
+    const enabled = platformOverride ?? override ?? defaultModuleEnabled(tenant, module.code);
+    const source = platformOverride !== null ? 'plateforme'
+      : override !== null ? 'ecole'
+        : process.env.MODULES_ENFORCE === '1' ? 'plan' : 'defaut';
     return {
       ...module,
       inPlan,
       override,
+      platformOverride,
       enabled,
-      source: override === null ? 'plan' : 'ecole',
+      source,
     };
   });
 }
 
-/** Un module est-il utilisable par cet établissement ? */
+/** Services réellement utilisables par un utilisateur dans son établissement. */
+export function enabledModuleCodesForUser(user) {
+  const tenantId = user?.tenantId ?? user?.schoolId ?? null;
+  const tenant = tenantId ? get('SELECT * FROM tenants WHERE id = ?', tenantId) : null;
+  if (!tenant) return new Set(MODULE_CODES);
+  return new Set(modulesForTenant(tenant).filter((module) => module.enabled).map((module) => module.code));
+}
+
+/** Un module est-il utilisable pour cet établissement ? */
 export function isModuleEnabled(tenant, code) {
   const module = moduleByCode(code);
   if (!module) return false;
+  const platformOverride = platformModuleOverride(tenant?.id, code);
+  if (platformOverride !== null) return platformOverride;
   const override = overridesOf(tenant?.id).get(code);
   if (override !== undefined) return override;
-  if (process.env.MODULES_ENFORCE === '1') return planIncludes(tenant?.plan, code);
-  return true;
+  return defaultModuleEnabled(tenant, code);
 }
 
-/** Enregistre la décision de l'établissement (idempotent). */
+/** Enregistre la préférence de l'établissement (idempotente). */
 export function setModuleOverride(tenantId, code, enabled, userId = null) {
   if (!moduleByCode(code)) throw new HttpError(400, `Module inconnu : ${code}.`);
   const existing = get('SELECT id FROM tenant_modules WHERE tenant_id = ? AND module = ?', tenantId, code);
@@ -160,6 +203,15 @@ export function setModuleOverride(tenantId, code, enabled, userId = null) {
       uid('tmd'), tenantId, code, enabled ? 1 : 0, userId, ts,
     );
   }
+}
+
+/** Enregistre une décision prioritaire de la super-administration. */
+export function setPlatformModuleOverride(tenantId, code, enabled, userId = null) {
+  if (!moduleByCode(code)) throw new HttpError(400, `Module inconnu : ${code}.`);
+  run(`INSERT INTO tenant_module_controls(tenant_id,module,enabled,updated_by,updated_at)
+    VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,module) DO UPDATE SET
+      enabled=excluded.enabled, updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+  tenantId, code, enabled ? 1 : 0, userId, now());
 }
 
 /**

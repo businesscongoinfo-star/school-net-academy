@@ -14,6 +14,10 @@
     {
       "path": "/api/cron/attendance",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/dunning",
+      "schedule": "0 6 * * *"
     }
   ],
   "rewrites": [

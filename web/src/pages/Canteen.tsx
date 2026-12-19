@@ -15,13 +15,14 @@ import {
 import { Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import { StaticText } from '../components/static-text';
 
 
 /**
  * Cantine de l'école : menu du jour, abonnements des élèves et pointage des
- * repas. Le responsable de cantine n'a accès qu'à cet espace et à la liste des
- * élèves ; la direction garde la main sur les tarifs et les abonnements.
+ * repas. Le rôle `canteen.manage` autorise ces opérations ; la direction garde
+ * le contrôle des comptes de l'équipe et de l'activation des services.
  */
 type Menu = {
   id: string; day: string; meal: string; title: string; description: string | null;
@@ -59,6 +60,7 @@ export function Canteen() {
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const toast = useToast();
   const { user } = useAuth();
+  const canManageCanteen = hasStaffPermission(user, 'canteen.manage');
   const queryClient = useQueryClient();
   const [day, setDay] = useState(() => new Date().toISOString().slice(0, 10));
   const [menuOpen, setMenuOpen] = useState(false);
@@ -90,7 +92,7 @@ export function Canteen() {
   const students = useQuery({
     queryKey: ['canteen-students'],
     queryFn: () => get<{ items: StudentOption[] }>('/students?limit=500'),
-    enabled: subOpen,
+    enabled: subOpen && canManageCanteen,
   });
 
   const saveMenu = useMutation({
@@ -173,10 +175,12 @@ export function Canteen() {
             <Field label="" className="m-0">
               <Input type="date" value={day} onChange={(event) => setDay(event.target.value)} />
             </Field>
-            <Button icon={Plus} onClick={() => { setMenuOpen(true); setError(null); }}>{<StaticText source={"Menu du jour"} />}</Button>
-            <Button icon={UserPlus} variant="primary" onClick={() => { setSubOpen(true); setError(null); }}>
-              Abonner un élève
-            </Button>
+            {canManageCanteen && <Button icon={Plus} onClick={() => { setMenuOpen(true); setError(null); }}>{<StaticText source={"Menu du jour"} />}</Button>}
+            {canManageCanteen && (
+              <Button icon={UserPlus} variant="primary" onClick={() => { setSubOpen(true); setError(null); }}>
+                Abonner un élève
+              </Button>
+            )}
           </>
         )}
       />
@@ -237,7 +241,7 @@ export function Canteen() {
                 icon={UtensilsCrossed}
                 title="Aucun menu pour cette date"
                 description="Publiez le repas du jour : les familles le voient et le pointage applique son tarif."
-                action={<Button icon={Plus} variant="primary" onClick={() => setMenuOpen(true)}>Publier un menu</Button>}
+                action={canManageCanteen ? <Button icon={Plus} variant="primary" onClick={() => setMenuOpen(true)}>Publier un menu</Button> : undefined}
               />
             </div>
           ) : (
@@ -256,17 +260,19 @@ export function Canteen() {
                       {menu.capacity ? ` · ${menu.capacity} couverts` : ''}
                     </div>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setMenuForm({
-                        meal: menu.meal, title: menu.title, description: menu.description ?? '',
-                        price: String(menu.price), capacity: menu.capacity ? String(menu.capacity) : '',
-                      });
-                      setMenuOpen(true);
-                    }}
-                  >{<StaticText source={"Modifier"} />}</Button>
+                  {canManageCanteen && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setMenuForm({
+                          meal: menu.meal, title: menu.title, description: menu.description ?? '',
+                          price: String(menu.price), capacity: menu.capacity ? String(menu.capacity) : '',
+                        });
+                        setMenuOpen(true);
+                      }}
+                    >{<StaticText source={"Modifier"} />}</Button>
+                  )}
                 </div>
               ))}
             </div>
@@ -320,7 +326,7 @@ export function Canteen() {
               icon={Users}
               title="Aucun élève abonné"
               description="Abonnez un élève pour gérer ses repas et les recettes de la cantine."
-              action={<Button icon={UserPlus} variant="primary" onClick={() => setSubOpen(true)}>Abonner un élève</Button>}
+              action={canManageCanteen ? <Button icon={UserPlus} variant="primary" onClick={() => setSubOpen(true)}>Abonner un élève</Button> : undefined}
             />
           </div>
         ) : (
@@ -332,7 +338,7 @@ export function Canteen() {
                   <th>Formule</th>
                   <th>Tarif</th>
                   <th>Repas du jour</th>
-                  <th style={{ width: 160 }}>{__snaT("Actions")}</th>
+                  {canManageCanteen && <th style={{ width: 160 }}>{__snaT("Actions")}</th>}
                 </tr>
               </thead>
               <tbody>
@@ -352,25 +358,27 @@ export function Canteen() {
                         ? <Badge tone="success">Servi</Badge>
                         : <Badge tone="neutral">À servir</Badge>}
                     </td>
-                    <td>
-                      <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
-                        <Button
-                          size="sm"
-                          variant={row.served ? 'ghost' : 'primary'}
-                          icon={CheckCircle2}
-                          disabled={row.served}
-                          onClick={() => serve.mutate(row.studentId)}
-                        >{<StaticText source={"Pointer"} />}</Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          icon={PauseCircle}
-                          onClick={() => toggleSub.mutate({ id: row.id, status: 'suspendu' })}
-                        >
-                          Suspendre
-                        </Button>
-                      </div>
-                    </td>
+                    {canManageCanteen && (
+                      <td>
+                        <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
+                          <Button
+                            size="sm"
+                            variant={row.served ? 'ghost' : 'primary'}
+                            icon={CheckCircle2}
+                            disabled={row.served}
+                            onClick={() => serve.mutate(row.studentId)}
+                          >{<StaticText source={"Pointer"} />}</Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={PauseCircle}
+                            onClick={() => toggleSub.mutate({ id: row.id, status: 'suspendu' })}
+                          >
+                            Suspendre
+                          </Button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

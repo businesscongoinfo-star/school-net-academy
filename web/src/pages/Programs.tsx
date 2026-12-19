@@ -7,6 +7,7 @@ import {
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import type { Meta, Program } from '../lib/types';
 import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import { DEGREE_TONE, PROGRAM_STATUS, labelOf, toneOf } from '../lib/labels';
 import { formatMoney } from '../lib/format';
 import {
@@ -34,7 +35,7 @@ export function Programs() {
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const isAdmin = user?.role === 'admin';
+  const canManageUniversity = hasStaffPermission(user, 'university.manage');
 
   const [search, setSearch] = useState('');
   const [degree, setDegree] = useState('');
@@ -131,7 +132,7 @@ export function Programs() {
       <PageHeader
         title="Filières & diplômes"
         subtitle="Licences, Masters, BTS et certificats : maquettes, crédits et frais de scolarité."
-        actions={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle filière</Button> : undefined}
+        actions={canManageUniversity ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle filière</Button> : undefined}
       />
 
       <div className="grid grid-4">
@@ -175,7 +176,7 @@ export function Programs() {
               icon={Layers}
               title="Aucune filière"
               description={search || degree || facultyId ? 'Aucun résultat pour ces filtres.' : 'Créez une filière pour commencer à structurer les enseignements.'}
-              action={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Créer une filière</Button> : undefined}
+              action={canManageUniversity ? <Button variant="primary" icon={Plus} onClick={openCreate}>Créer une filière</Button> : undefined}
             />
           </div>
         )}
@@ -216,9 +217,9 @@ export function Programs() {
                     <td><Badge tone={toneOf(PROGRAM_STATUS, program.status)} dot>{labelOf(PROGRAM_STATUS, program.status)}</Badge></td>
                     <td onClick={(event) => event.stopPropagation()}>
                       <div className="actions" style={{ opacity: 1 }}>
-                        {isAdmin && <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(program)} />}
-                        {isAdmin && <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(program)} />}
-                        {!isAdmin && <IconButton icon={ArrowRight} label="Détails" onClick={() => setDetail(program)} />}
+                        {canManageUniversity && <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(program)} />}
+                        {canManageUniversity && <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(program)} />}
+                        {!canManageUniversity && <IconButton icon={ArrowRight} label="Détails" onClick={() => setDetail(program)} />}
                       </div>
                     </td>
                   </tr>

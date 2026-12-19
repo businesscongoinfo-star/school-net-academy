@@ -8,6 +8,7 @@ import {
 import { get } from '../../lib/api';
 import type { ParentDashboardData } from '../../lib/types';
 import { useAuth } from '../../lib/auth';
+import { dashboardRouteEnabled, dashboardServiceEnabled } from '../../lib/dashboard-services';
 import { formatAverage, formatDate, formatMoney, daysUntil, relativeTime } from '../../lib/format';
 import { appreciationOf, AUDIENCE } from '../../lib/labels';
 import {
@@ -54,13 +55,15 @@ export function ParentDashboard() {
   const isMixed = institutionMode === 'mixed';
   const learnerLabel = isEarlyChildhood ? 'Enfants' : isUniversity ? 'Étudiants' : isTraining ? 'Apprenants' : isMixed ? 'Enfants & étudiants' : 'Enfants';
   const feeLabel = isEarlyChildhood ? 'Frais & repas' : isUniversity ? 'Frais académiques' : isTraining ? 'Frais de formation' : 'Frais de scolarité';
-  const shortcuts = SHORTCUTS
-    .filter((shortcut) => institutionRouteVisible(institutionMode, shortcut.to))
-    .map((shortcut) => ({ ...shortcut, label: institutionNavigationLabel(institutionMode, shortcut.label) }));
   const { data, isLoading, isFetching, refetch, isError } = useQuery({
     queryKey: ['dashboard', 'parent'],
     queryFn: () => get<ParentDashboardData>('/dashboard'),
   });
+  const hasService = (service: string) => dashboardServiceEnabled(data?.enabledServices, service);
+  const shortcuts = SHORTCUTS
+    .filter((shortcut) => institutionRouteVisible(institutionMode, shortcut.to))
+    .filter((shortcut) => dashboardRouteEnabled(data?.enabledServices, shortcut.to))
+    .map((shortcut) => ({ ...shortcut, label: institutionNavigationLabel(institutionMode, shortcut.label) }));
 
   const dateLocale = language === 'fr' ? 'fr-FR' : language;
   const todayDate = new Date();
@@ -103,6 +106,24 @@ export function ParentDashboard() {
         </div>}
       />
 
+      {shortcuts.length > 0 && (
+        <Card className="card-pad dash-launchpad">
+          <SectionHead title={t("Raccourcis")} action={<span className="small muted">{t('Actions fréquentes : {count}', { count: shortcuts.length })}</span>} />
+          <div className="dash-shortcuts">
+            {shortcuts.map((shortcut) => (
+              <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
+                <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
+                <span className="grow">
+                  <strong>{t(shortcut.label)}</strong>
+                  <span className="tiny muted">{t(shortcut.hint)}</span>
+                </span>
+                <ArrowRight size={14} className="dash-shortcut-arrow" />
+              </Link>
+            ))}
+          </div>
+        </Card>
+      )}
+
       {isError && (
         <Card className="card-pad">
           <EmptyState
@@ -128,22 +149,22 @@ export function ParentDashboard() {
             <div className="v">{kpis?.children ?? 0}</div>
             <div className="l">{t(learnerLabel)} {t('inscrits')}</div>
           </div>
-          {!isEarlyChildhood && <div>
+          {!isEarlyChildhood && hasService('notes') && <div>
             <div className="v">
               {formatAverage(kpis?.average ?? null)}
               <span style={{ fontSize: 12, color: '#8dc2b8' }}>/20</span>
             </div>
             <div className="l">{t(isUniversity ? 'Moyenne académique' : 'Moyenne générale')}</div>
           </div>}
-          {isEarlyChildhood && <div>
+          {isEarlyChildhood && hasService('presences') && <div>
             <div className="v">{attendanceAverage === null ? '—' : `${attendanceAverage}%`}</div>
             <div className="l">{t('Assiduité récente')}</div>
           </div>}
-          <div>
+          {hasService('paiements') && <div>
             <div className="v">{formatMoney(kpis?.pending ?? 0, true)}</div>
             <div className="l">{t('Reste à régler · {type}', { type: feeLabel })}</div>
-          </div>
-          {nextDue && (
+          </div>}
+          {hasService('paiements') && nextDue && (
             <div>
               <div className="v">{formatDate(nextDue.dueDate)}</div>
               <div className="l">{t('Prochaine échéance · {amount}', { amount: formatMoney(nextDue.amount, true) })}</div>
@@ -155,42 +176,30 @@ export function ParentDashboard() {
       <div className="grid grid-4 mt-16">
         <StatCard label={t('Mes {learners}', { learners: learnerLabel.toLowerCase() })} icon={Users} loading={isLoading} value={String(kpis?.children ?? 0)}
           foot={<span>{t('Inscrits cette année')}</span>} />
-        {isEarlyChildhood ? (
+        {isEarlyChildhood ? (hasService('presences') &&
           <StatCard label={t('Assiduité récente')} icon={UserCheck} tone="violet" loading={isLoading}
             value={attendanceAverage === null ? '—' : `${attendanceAverage}%`}
             foot={<span>{t('Moyenne des présences enregistrées')}</span>} />
-        ) : (
+        ) : (hasService('notes') &&
           <StatCard label={t(isUniversity ? 'Moyenne académique' : 'Moyenne')} icon={Award} tone="violet" loading={isLoading}
             value={`${formatAverage(kpis?.average ?? null)}/20`}
             foot={<Badge tone={appreciationOf(kpis?.average ?? null).tone}>{t(appreciationOf(kpis?.average ?? null).label)}</Badge>} />
         )}
-        <StatCard label={t("Déjà réglé")} icon={Wallet} tone="info" loading={isLoading}
-          value={formatMoney(kpis?.paid ?? 0, true)} foot={<span>{t(feeLabel)}</span>} />
-        <StatCard label={t("Reste à régler")} icon={CalendarClock} tone="danger" loading={isLoading}
-          value={formatMoney(kpis?.pending ?? 0, true)}
-          foot={<span>{nextDue ? t('Échéance · {date}', { date: formatDate(nextDue.dueDate) }) : t('Aucune échéance')}</span>} />
+        {hasService('paiements') && <>
+          <StatCard label={t("Déjà réglé")} icon={Wallet} tone="info" loading={isLoading}
+            value={formatMoney(kpis?.paid ?? 0, true)} foot={<span>{t(feeLabel)}</span>} />
+          <StatCard label={t("Reste à régler")} icon={CalendarClock} tone="danger" loading={isLoading}
+            value={formatMoney(kpis?.pending ?? 0, true)}
+            foot={<span>{nextDue ? t('Échéance · {date}', { date: formatDate(nextDue.dueDate) }) : t('Aucune échéance')}</span>} />
+        </>}
       </div>
 
-      <Card className="card-pad mt-16">
-        <SectionHead title={t("Raccourcis")} action={<span className="small muted">{t('Actions fréquentes : {count}', { count: SHORTCUTS.length })}</span>} />
-        <div className="dash-shortcuts">
-          {SHORTCUTS.map((shortcut) => (
-            <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
-              <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
-              <span className="grow">
-                <strong>{t(shortcut.label)}</strong>
-                <span className="tiny muted">{t(shortcut.hint)}</span>
-              </span>
-              <ArrowRight size={14} className="dash-shortcut-arrow" />
-            </Link>
-          ))}
+      {(hasService('communication') || hasService('notes')) && (
+        <div className="dash-cols mt-16">
+          {hasService('communication') && <MessagesCard />}
+          {hasService('notes') && <PublicationsCard />}
         </div>
-      </Card>
-
-      <div className="dash-cols mt-16">
-        <MessagesCard />
-        <PublicationsCard />
-      </div>
+      )}
 
       <div className="mt-16">
         <Card>
@@ -211,7 +220,7 @@ export function ParentDashboard() {
               />
             )}
             {children.map((child) => {
-              const total = (child.paid ?? 0) + (child.due ?? 0);
+              const total = hasService('paiements') ? (child.paid ?? 0) + (child.due ?? 0) : 0;
               const progress = total ? Math.min(100, Math.round(((child.paid ?? 0) / total) * 100)) : 0;
               return (
                 <div key={child.id} className="row gap-12" style={{ padding: '10px 0', borderBottom: '1px solid #eef2f0' }}>
@@ -220,26 +229,28 @@ export function ParentDashboard() {
                     <div className="strong">{child.firstName} {child.lastName}</div>
                     <div className="tiny muted">
                       {t(child.className ?? child.academicLevel ?? 'Non affecté')} · {child.matricule}
-                      {child.attendanceRate !== null ? ` · ${t('Présence : {rate}%', { rate: child.attendanceRate })}` : ''}
+                      {hasService('presences') && child.attendanceRate !== null ? ` · ${t('Présence : {rate}%', { rate: child.attendanceRate })}` : ''}
                     </div>
                     {total > 0 && <div className="progress mt-8" style={{ maxWidth: 260 }}><span style={{ width: `${progress}%` }} /></div>}
                     <div className="row gap-8 wrap mt-6">
                       {total > 0 && <span className="tiny muted">{t('{rate}% des paiements enregistrés réglés', { rate: progress })}</span>}
                       <Link to={`/app/mes-enfants?enfant=${encodeURIComponent(child.id)}`} className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t('Voir sa fiche')}</Link>
-                      {!isEarlyChildhood && <Link to="/app/resultats" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t(institutionNavigationLabel(institutionMode, 'Notes'))}</Link>}
-                      <Link to="/app/paiements" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t(institutionNavigationLabel(institutionMode, 'Paiements'))}</Link>
-                      <Link to="/app/messages" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t("Écrire à l’école")}</Link>
+                      {!isEarlyChildhood && hasService('notes') && <Link to="/app/resultats" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t(institutionNavigationLabel(institutionMode, 'Notes'))}</Link>}
+                      {hasService('paiements') && <Link to="/app/paiements" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t(institutionNavigationLabel(institutionMode, 'Paiements'))}</Link>}
+                      {hasService('communication') && <Link to="/app/messages" className="tiny strong" style={{ color: 'var(--primary-700)' }}>{t("Écrire à l’école")}</Link>}
                     </div>
                   </div>
                   <div className="right">
-                    {!isEarlyChildhood && <div className="strong">
+                    {!isEarlyChildhood && hasService('notes') && <div className="strong">
                       {child.average !== null && child.average !== undefined ? `${formatAverage(child.average)}/20` : '—'}
                     </div>}
-                    <div className="tiny muted">
-                      {isEarlyChildhood && child.attendanceRate !== null
-                        ? t('Présence : {rate}%', { rate: child.attendanceRate })
-                        : child.due > 0 ? t('{amount} à régler', { amount: formatMoney(child.due, true) }) : t('Aucun paiement en attente enregistré')}
-                    </div>
+                    {(isEarlyChildhood && hasService('presences')) || hasService('paiements') ? (
+                      <div className="tiny muted">
+                        {hasService('paiements')
+                          ? child.due > 0 ? t('{amount} à régler', { amount: formatMoney(child.due, true) }) : t('Aucun paiement en attente enregistré')
+                          : child.attendanceRate !== null ? t('Présence : {rate}%', { rate: child.attendanceRate }) : '—'}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               );
@@ -249,7 +260,7 @@ export function ParentDashboard() {
       </div>
 
       <div className="dash-cols mt-16">
-        {!isEarlyChildhood && <Card>
+        {!isEarlyChildhood && hasService('notes') && <Card>
           <div className="card-head">
             <div>
               <h3>{t(isUniversity ? 'Derniers résultats académiques' : isTraining ? 'Dernières évaluations' : 'Dernières notes')}</h3>
@@ -283,7 +294,7 @@ export function ParentDashboard() {
         </Card>}
 
         <div className="stack gap-16">
-          <Card>
+          {hasService('paiements') && <Card>
             <div className="card-head">
               <div>
                 <h3>{t("Échéances à venir")}</h3>
@@ -316,9 +327,9 @@ export function ParentDashboard() {
                 );
               })}
             </div>
-          </Card>
+          </Card>}
 
-          <Card>
+          {hasService('communication') && <Card>
             <div className="card-head">
               <div>
                 <h3>{t("Annonces")}</h3>
@@ -346,12 +357,12 @@ export function ParentDashboard() {
                 <EmptyState icon={Megaphone} title={t("Aucune annonce")} description={t("Les communications de l’école apparaîtront ici.")} />
               )}
             </div>
-          </Card>
+          </Card>}
         </div>
       </div>
 
-      <div className="dash-cols mt-16">
-        <Card>
+      {(hasService('emploi_du_temps') || hasService('presences')) && <div className="dash-cols mt-16">
+        {hasService('emploi_du_temps') && <Card>
           <div className="card-head">
             <div>
               <h3>{t("Emploi du temps du jour")}</h3>
@@ -381,9 +392,9 @@ export function ParentDashboard() {
               </div>
             ))}
           </div>
-        </Card>
+        </Card>}
 
-        <Card>
+        {hasService('presences') && <Card>
           <div className="card-head">
             <div>
               <h3>{t("Assiduité récente")}</h3>
@@ -414,11 +425,11 @@ export function ParentDashboard() {
             ))}
             <div className="row gap-8 wrap mt-16">
               <Link to="/app/assistance"><Button size="sm" variant="secondary" icon={LifeBuoy}>{t("Contacter le support")}</Button></Link>
-              <Link to="/app/messages"><Button size="sm" variant="ghost" icon={MessagesSquare}>{t('Sécurité / Direction')}</Button></Link>
+              {hasService('communication') && <Link to="/app/messages"><Button size="sm" variant="ghost" icon={MessagesSquare}>{t('Sécurité / Direction')}</Button></Link>}
             </div>
           </div>
-        </Card>
-      </div>
+        </Card>}
+      </div>}
 
       <div className="tiny muted mt-16">
         {t('Connecté en tant que {role}', { role: t('Parent') })} · {user?.email}

@@ -9,8 +9,16 @@ import { notifyGuardian } from '../platform.js';
 import { recordAudit } from '../audit.js';
 import { nextReceiptNumber } from '../finance.js';
 import { toMinor } from '../money.js';
+import { userHasStaffPermission } from '../roles.js';
 
 const router = Router();
+
+function requirePaymentManager(user) {
+  if (!userHasStaffPermission(user, 'payments.manage')
+      && !userHasStaffPermission(user, 'finance.manage')) {
+    throw forbidden('Votre rôle ne permet pas de gérer les paiements.');
+  }
+}
 
 const TYPES = ['Scolarité', 'Inscription', 'Cantine', 'Transport', "Frais d'examen"];
 const METHODS = ['Mobile Money', 'Espèces', 'Virement bancaire', 'Chèque'];
@@ -105,7 +113,7 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 router.post('/', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requirePaymentManager(req.user);
   const data = parseBody(createSchema, req.body);
   const school = schoolScope(req.user);
   if (!get(`SELECT id FROM students s WHERE s.id = ? AND ${school.sql}`, data.studentId, ...school.params)) {
@@ -156,7 +164,7 @@ router.post('/', asyncHandler(async (req, res) => {
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requirePaymentManager(req.user);
   const school = schoolScope(req.user, 'p');
   const existing = get(`SELECT * FROM payments p WHERE p.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Paiement introuvable.');
@@ -319,7 +327,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  requirePaymentManager(req.user);
   const school = schoolScope(req.user, 'p');
   const existing = get(`SELECT * FROM payments p WHERE p.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Paiement introuvable.');

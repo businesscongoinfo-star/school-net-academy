@@ -11,6 +11,7 @@ import {
 import { get } from '../../lib/api';
 import type { DashboardData, Student } from '../../lib/types';
 import { useAuth } from '../../lib/auth';
+import { dashboardRouteEnabled, dashboardServiceEnabled } from '../../lib/dashboard-services';
 import { ADMISSION_STATUS, AUDIENCE, PAYMENT_STATUS, ROLE_LABEL, appreciationOf } from '../../lib/labels';
 import { formatAverage, formatDate, formatMoney, formatNumber, relativeTime, daysUntil } from '../../lib/format';
 import {
@@ -113,6 +114,8 @@ export function AdminDashboard() {
     queryFn: () => get<{ items: Student[] }>('/students'),
     enabled: isParent,
   });
+  const hasService = (service: string) => dashboardServiceEnabled(data?.enabledServices, service);
+  const routeEnabled = (route: string) => dashboardRouteEnabled(data?.enabledServices, route);
 
   const dateLocale = language === 'fr' ? 'fr-FR' : language;
   const todayDate = new Date();
@@ -156,7 +159,7 @@ export function AdminDashboard() {
 
   // Ce qui mérite une action aujourd'hui, dans l'ordre d'urgence.
   const todos: { key: string; tone: 'danger' | 'warning' | 'info'; icon: typeof Ban; title: string; detail: string; to: string }[] = [];
-  if (isAdmin && (data?.comms?.securityMessages ?? 0) > 0) {
+  if (isAdmin && hasService('communication') && (data?.comms?.securityMessages ?? 0) > 0) {
     todos.push({
       key: 'securite', tone: 'danger', icon: ShieldAlert,
       title: t('Messages de sécurité à lire : {count}', { count: data?.comms?.securityMessages ?? 0 }),
@@ -164,7 +167,7 @@ export function AdminDashboard() {
       to: '/app/messages',
     });
   }
-  if (isAdmin && (data?.comms?.unreadMessages ?? 0) > 0) {
+  if (isAdmin && hasService('communication') && (data?.comms?.unreadMessages ?? 0) > 0) {
     todos.push({
       key: 'messages', tone: 'info', icon: MessagesSquare,
       title: t('Messages de familles en attente : {count}', { count: data?.comms?.unreadMessages ?? 0 }),
@@ -180,7 +183,7 @@ export function AdminDashboard() {
       to: '/app/assistance',
     });
   }
-  if (isAdmin && (kpis?.late ?? 0) > 0) {
+  if (isAdmin && hasService('paiements') && (kpis?.late ?? 0) > 0) {
     todos.push({
       key: 'impayes', tone: 'danger', icon: Wallet,
       title: t('Impayés en retard à recouvrer : {amount}', { amount: formatMoney(kpis?.late, true) }),
@@ -196,7 +199,7 @@ export function AdminDashboard() {
       to: '/app/inscriptions',
     });
   }
-  if (!isParent && isMixed && (data?.university.library.lateLoans ?? 0) > 0) {
+  if (!isParent && isMixed && hasService('bibliotheque') && (data?.university.library.lateLoans ?? 0) > 0) {
     todos.push({
       key: 'bibliotheque', tone: 'warning', icon: Library,
       title: t('Ouvrages non rendus : {count}', { count: data?.university.library.lateLoans ?? 0 }),
@@ -204,7 +207,7 @@ export function AdminDashboard() {
       to: '/app/bibliotheque',
     });
   }
-  if (!isParent && data?.today.attendance.total && data.today.attendance.absent > 0) {
+  if (!isParent && hasService('presences') && data?.today.attendance.total && data.today.attendance.absent > 0) {
     todos.push({
       key: 'absences', tone: 'info', icon: UserCheck,
       title: t('Absences enregistrées aujourd’hui : {count}', { count: data.today.attendance.absent }),
@@ -213,12 +216,17 @@ export function AdminDashboard() {
     });
   }
 
-  const shortcuts = isAdmin
+  const shortcuts = (isAdmin
     ? isEarlyChildhood ? EARLY_CHILDHOOD_SHORTCUTS : isMixed ? MIXED_ADMIN_SHORTCUTS : ADMIN_SHORTCUTS
-    : isTeacher ? TEACHER_SHORTCUTS : PARENT_SHORTCUTS;
+    : isTeacher ? TEACHER_SHORTCUTS : PARENT_SHORTCUTS)
+    .filter((shortcut) => routeEnabled(shortcut.to));
+  const recentActivity = (data?.recentActivity ?? []).filter((activity) => (
+    (activity.kind !== 'payment' || hasService('paiements'))
+    && (activity.kind !== 'course' || hasService('cours_en_ligne'))
+  ));
 
   /* Premiers pas adaptés au type d'établissement, sans réinterpréter `kind`. */
-  const setupSteps = isEarlyChildhood
+  const setupSteps = (isEarlyChildhood
     ? [
       { key: 'group', label: 'Créer le premier groupe d’accueil', hint: 'Effectif et responsables', to: '/app/classes', done: (kpis?.classes ?? 0) > 0 },
       { key: 'team', label: 'Ajouter les éducateurs', hint: 'Accès et domaines de travail', to: '/app/enseignants', done: (kpis?.teachers ?? 0) > 0 },
@@ -237,7 +245,7 @@ export function AdminDashboard() {
         { key: 'equipe', label: 'Ajouter les enseignants', hint: 'Ils reçoivent un accès', to: '/app/enseignants', done: (kpis?.teachers ?? 0) > 0 },
         { key: 'eleve', label: 'Inscrire un premier élève', hint: 'Fiche, matricule, carte', to: '/app/eleves?new=1', done: (kpis?.students ?? 0) > 0 },
         { key: 'frais', label: 'Définir la grille de frais', hint: 'Échéances et encaissements', to: '/app/paiements-avances', done: (kpis?.transactions ?? 0) > 0 },
-      ];
+      ]).filter((step) => routeEnabled(step.to));
   const setupDone = setupSteps.filter((step) => step.done).length;
   const showSetup = isAdmin && !isLoading && !setupHidden && setupDone < setupSteps.length;
 
@@ -257,12 +265,30 @@ export function AdminDashboard() {
             {isAdmin && (
               <>
                 <Link to="/app/eleves?new=1" className="btn btn-secondary"><UserPlus size={15} /> {t(isEarlyChildhood ? 'Accueillir un enfant' : isMixed ? 'Nouvel élève ou étudiant' : 'Nouvel élève')}</Link>
-                <Link to={isEarlyChildhood || isMixed ? '/app/paiements-avances?new=1' : '/app/paiements?new=1'} className="btn btn-primary"><Wallet size={15} /> {t(isEarlyChildhood ? 'Frais & cantine' : isMixed ? 'Frais scolaires & universitaires' : 'Encaisser')}</Link>
+                {hasService('paiements') && <Link to={isEarlyChildhood || isMixed ? '/app/paiements-avances?new=1' : '/app/paiements?new=1'} className="btn btn-primary"><Wallet size={15} /> {t(isEarlyChildhood ? 'Frais & cantine' : isMixed ? 'Frais scolaires & universitaires' : 'Encaisser')}</Link>}
               </>
             )}
           </div>
         )}
       />
+
+      {shortcuts.length > 0 && (
+        <Card className="card-pad dash-launchpad">
+          <SectionHead title={t("Raccourcis")} action={<span className="small muted">{t('Actions fréquentes : {count}', { count: shortcuts.length })}</span>} />
+          <div className="dash-shortcuts">
+            {shortcuts.map((shortcut) => (
+              <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
+                <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
+                <span className="grow">
+                  <strong>{t(shortcut.label)}</strong>
+                  <span className="tiny muted">{t(shortcut.hint)}</span>
+                </span>
+                <ArrowRight size={14} className="dash-shortcut-arrow" />
+              </Link>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {/* Bandeau de synthèse : l'essentiel de la journée en une ligne */}
       <section className="hello-card">
@@ -279,16 +305,16 @@ export function AdminDashboard() {
             <div className="v">{isParent ? totalStudents : formatNumber(kpis?.students ?? 0)}</div>
             <div className="l">{isParent ? t('Enfants inscrits') : isEarlyChildhood ? t('Enfants accueillis') : isMixed ? t('Élèves & étudiants') : t('Élèves actifs')}</div>
           </div>
-          <div>
+          {hasService('notes') && <div>
             <div className="v">{formatAverage(isParent ? childrenAverage : kpis?.average ?? null)}<span style={{ fontSize: 12, color: '#8dc2b8' }}>/20</span></div>
             <div className="l">{t("Moyenne générale")}</div>
-          </div>
+          </div>}
           {isAdmin && (
             <>
-              <div>
+              {hasService('paiements') && <div>
                 <div className="v">{formatMoney(kpis?.collected30d, true)}</div>
                 <div className="l">{t(isEarlyChildhood ? 'Recouvré sur 30 jours' : 'Encaissé sur 30 jours')}</div>
-              </div>
+              </div>}
               {isEarlyChildhood ? (
                 <div>
                   <div className="v">{formatNumber(kpis?.classes ?? 0)}</div>
@@ -314,7 +340,7 @@ export function AdminDashboard() {
               </div>
             </>
           )}
-          {isParent && nextDue && (
+          {isParent && hasService('paiements') && nextDue && (
             <div>
               <div className="v">{formatDate(nextDue.dueDate)}</div>
               <div className="l">{t('Prochaine échéance · {amount}', { amount: formatMoney(nextDue.amount, true) })}</div>
@@ -389,25 +415,27 @@ export function AdminDashboard() {
               value={formatNumber(kpis?.students)}
               foot={<><span className="trend up"><ArrowUpRight size={13} /></span><span>{t(isEarlyChildhood ? 'Nouveaux enfants ce mois-ci : {count}' : 'Nouveaux élèves ce mois-ci : {count}', { count: kpis?.newStudents ?? 0 })}</span></>}
             />
-            <StatCard
-              label={t("Encaissé (30 jours)")} icon={Wallet} tone="amber" loading={isLoading}
-              value={formatMoney(kpis?.collected30d, true)}
-              foot={kpis?.growth !== null && kpis?.growth !== undefined ? (
-                <>
-                  <span className={kpis.growth >= 0 ? 'trend up' : 'trend down'}>
-                    {kpis.growth >= 0 ? <TrendingUp size={13} /> : <TrendingDown size={13} />}
-                    {kpis.growth >= 0 ? '+' : ''}{kpis.growth}%
-                  </span>
-                  <span>{t('vs 30 jours précédents')}</span>
-                </>
-              ) : <span>{t("Sur la période")}</span>}
-            />
-            <StatCard
-              label={t(isEarlyChildhood ? 'Frais & repas à recouvrer' : isMixed ? 'Soldes scolaires & académiques' : 'Reste à recouvrer')} icon={CalendarClock} tone="danger" loading={isLoading}
-              value={formatMoney((kpis?.pending ?? 0) + (kpis?.late ?? 0), true)}
-              foot={<><span className="trend down">{formatMoney(kpis?.late, true)}</span><span>{t('En retard')}</span></>}
-            />
-            {!isEarlyChildhood && <StatCard
+            {hasService('paiements') && <>
+              <StatCard
+                label={t("Encaissé (30 jours)")} icon={Wallet} tone="amber" loading={isLoading}
+                value={formatMoney(kpis?.collected30d, true)}
+                foot={kpis?.growth !== null && kpis?.growth !== undefined ? (
+                  <>
+                    <span className={kpis.growth >= 0 ? 'trend up' : 'trend down'}>
+                      {kpis.growth >= 0 ? <TrendingUp size={13} /> : <TrendingDown size={13} />}
+                      {kpis.growth >= 0 ? '+' : ''}{kpis.growth}%
+                    </span>
+                    <span>{t('vs 30 jours précédents')}</span>
+                  </>
+                ) : <span>{t("Sur la période")}</span>}
+              />
+              <StatCard
+                label={t(isEarlyChildhood ? 'Frais & repas à recouvrer' : isMixed ? 'Soldes scolaires & académiques' : 'Reste à recouvrer')} icon={CalendarClock} tone="danger" loading={isLoading}
+                value={formatMoney((kpis?.pending ?? 0) + (kpis?.late ?? 0), true)}
+                foot={<><span className="trend down">{formatMoney(kpis?.late, true)}</span><span>{t('En retard')}</span></>}
+              />
+            </>}
+            {!isEarlyChildhood && hasService('notes') && <StatCard
               label={t("Moyenne générale")} icon={Award} tone="violet" loading={isLoading}
               value={`${formatAverage(kpis?.average)}/20`}
               foot={<><Badge tone={appreciationOf(kpis?.average ?? null).tone}>{t(appreciationOf(kpis?.average ?? null).label)}</Badge></>}
@@ -425,29 +453,14 @@ export function AdminDashboard() {
         {isParent && (
           <>
             <StatCard label={t("Mes enfants")} icon={Users} loading={isLoading} value={formatNumber(totalStudents)} foot={<span>{t("Inscrits cette année")}</span>} />
-            <StatCard label={t("Moyenne")} icon={Award} tone="violet" loading={isLoading} value={`${formatAverage(childrenAverage)}/20`} foot={<Badge tone={appreciationOf(childrenAverage).tone}>{t(appreciationOf(childrenAverage).label)}</Badge>} />
-            <StatCard label={t("Solde restant")} icon={Wallet} tone="danger" loading={isLoading} value={formatMoney((kpis?.pending ?? 0) + (kpis?.late ?? 0), true)} foot={<span>{t("Échéances à venir")}</span>} />
-            <StatCard label={t("Prochaine échéance")} icon={CalendarClock} tone="amber" loading={isLoading} value={nextDue ? formatDate(nextDue.dueDate) : t('Aucune')} foot={<span>{nextDue ? formatMoney(nextDue.amount) : t('Tout est réglé')}</span>} />
+            {hasService('notes') && <StatCard label={t("Moyenne")} icon={Award} tone="violet" loading={isLoading} value={`${formatAverage(childrenAverage)}/20`} foot={<Badge tone={appreciationOf(childrenAverage).tone}>{t(appreciationOf(childrenAverage).label)}</Badge>} />}
+            {hasService('paiements') && <>
+              <StatCard label={t("Solde restant")} icon={Wallet} tone="danger" loading={isLoading} value={formatMoney((kpis?.pending ?? 0) + (kpis?.late ?? 0), true)} foot={<span>{t("Échéances à venir")}</span>} />
+              <StatCard label={t("Prochaine échéance")} icon={CalendarClock} tone="amber" loading={isLoading} value={nextDue ? formatDate(nextDue.dueDate) : t('Aucune')} foot={<span>{nextDue ? formatMoney(nextDue.amount) : t('Tout est réglé')}</span>} />
+            </>}
           </>
         )}
       </div>
-
-      {/* Raccourcis : les gestes du quotidien, à portée de clic */}
-      <Card className="card-pad mt-16">
-        <SectionHead title={t("Raccourcis")} action={<span className="small muted">{t('Actions fréquentes : {count}', { count: shortcuts.length })}</span>} />
-        <div className="dash-shortcuts">
-          {shortcuts.map((shortcut) => (
-            <Link key={shortcut.to} to={shortcut.to} className="dash-shortcut">
-              <span className="dash-shortcut-icon"><shortcut.icon size={16} /></span>
-              <span className="grow">
-                <strong>{t(shortcut.label)}</strong>
-                <span className="tiny muted">{t(shortcut.hint)}</span>
-              </span>
-              <ArrowRight size={14} className="dash-shortcut-arrow" />
-            </Link>
-          ))}
-        </div>
-      </Card>
 
       {/* À traiter : une seule liste, ordonnée par urgence */}
       {todos.length > 0 && (
@@ -489,18 +502,18 @@ export function AdminDashboard() {
               {children.isLoading && <TableSkeleton rows={2} cols={3} />}
               {!children.isLoading && (children.data?.items ?? []).map((child) => {
                 const annualFee = (child.tuitionFee ?? 0) + 25000;
-                const progress = annualFee ? Math.min(100, Math.round((child.paidTotal / annualFee) * 100)) : 0;
+                const progress = hasService('paiements') && annualFee ? Math.min(100, Math.round((child.paidTotal / annualFee) * 100)) : 0;
                 return (
                   <div key={child.id} className="row gap-12" style={{ padding: '10px 0', borderBottom: '1px solid #eef2f0' }}>
                     <Avatar name={`${child.firstName} ${child.lastName}`} color={child.gender === 'F' ? '#7c3aed' : '#0f766e'} />
                     <div className="grow" style={{ minWidth: 0 }}>
                       <div className="strong">{child.firstName} {child.lastName}</div>
                       <div className="tiny muted">{t(child.className ?? 'Non affecté')} · {child.matricule}</div>
-                      <div className="progress mt-8" style={{ maxWidth: 260 }}><span style={{ width: `${progress}%` }} /></div>
+                      {hasService('paiements') && <div className="progress mt-8" style={{ maxWidth: 260 }}><span style={{ width: `${progress}%` }} /></div>}
                     </div>
                     <div className="right">
-                      <div className="strong">{child.average !== null && child.average !== undefined ? `${formatAverage(child.average)}/20` : '—'}</div>
-                      <div className="tiny muted">{t('{rate}% des frais réglés', { rate: progress })}</div>
+                      {hasService('notes') && <div className="strong">{child.average !== null && child.average !== undefined ? `${formatAverage(child.average)}/20` : '—'}</div>}
+                      {hasService('paiements') && <div className="tiny muted">{t('{rate}% des frais réglés', { rate: progress })}</div>}
                     </div>
                   </div>
                 );
@@ -513,17 +526,17 @@ export function AdminDashboard() {
         </div>
       )}
 
-      {!isParent && <OnlineWalletCard />}
+      {!isParent && isAdmin && hasService('paiements') && <OnlineWalletCard />}
 
-      {!isParent && (
+      {!isParent && (hasService('communication') || hasService('notes')) && (
         <div className="dash-cols mt-16">
-          <MessagesCard />
-          <PublicationsCard />
+          {hasService('communication') && <MessagesCard />}
+          {hasService('notes') && <PublicationsCard />}
         </div>
       )}
 
       {/* Finances : recettes et canaux d'encaissement */}
-      {!isParent && (
+      {!isParent && isAdmin && hasService('paiements') && (
         <div className="dash-cols mt-16">
           <Card>
             <div className="card-head">
@@ -565,13 +578,13 @@ export function AdminDashboard() {
               <h3>{t("Activité récente")}</h3>
               <p className="card-sub">{t("Dernières écritures dans la plateforme")}</p>
             </div>
-            <Link to={isAdmin ? '/app/inscriptions' : '/app/resultats'} className="small strong" style={{ color: 'var(--primary-700)' }}>
+            {routeEnabled(isAdmin ? '/app/inscriptions' : '/app/resultats') && <Link to={isAdmin ? '/app/inscriptions' : '/app/resultats'} className="small strong" style={{ color: 'var(--primary-700)' }}>
               {t("Tout voir")} <ArrowRight size={13} style={{ verticalAlign: -2 }} />
-            </Link>
+            </Link>}
           </div>
           <div className="card-body" style={{ paddingTop: 8 }}>
             {isLoading && <TableSkeleton rows={5} cols={3} />}
-            {!isLoading && (data?.recentActivity ?? []).map((activity) => {
+            {!isLoading && recentActivity.map((activity) => {
               const config = ACTIVITY_ICON[activity.kind] ?? ACTIVITY_ICON.payment;
               const Icon = config.icon;
               const paymentType = activity.detail_type === 'Scolarité' ? t('Frais de scolarité')
@@ -611,14 +624,14 @@ export function AdminDashboard() {
                 </div>
               );
             })}
-            {!isLoading && !(data?.recentActivity ?? []).length && (
+            {!isLoading && !recentActivity.length && (
               <EmptyState icon={FileText} title={t("Aucune activité")} description={t("Les inscriptions, paiements et publications apparaîtront ici.")} />
             )}
           </div>
         </Card>
 
         <div className="stack gap-16">
-          <Card>
+          {hasService('paiements') && <Card>
             <div className="card-head">
               <div>
                 <h3>{t("Échéances à venir")}</h3>
@@ -649,9 +662,9 @@ export function AdminDashboard() {
                 <EmptyState icon={CalendarClock} title={t("Aucune échéance")} description={t("Tous les paiements sont réglés.")} />
               )}
             </div>
-          </Card>
+          </Card>}
 
-          <Card>
+          {hasService('communication') && <Card>
             <div className="card-head">
               <div>
                 <h3>{t("Annonces")}</h3>
@@ -679,46 +692,46 @@ export function AdminDashboard() {
                 <EmptyState icon={Megaphone} title={t("Aucune annonce")} description={t("Les communications publiées apparaîtront ici.")} />
               )}
             </div>
-          </Card>
+          </Card>}
         </div>
       </div>
 
       {/* Vie scolaire et campus : présences, séances, université, classes */}
       {!isParent && isMixed && data && (
         <>
-          <div className="dash-facts mt-16">
-            <div className="dash-fact">
+          {(hasService('presences') || hasService('emploi_du_temps') || hasService('universite') || hasService('bibliotheque')) && <div className="dash-facts mt-16">
+            {hasService('presences') && <div className="dash-fact">
               <span className="dash-fact-icon"><UserCheck size={15} /></span>
               <div>
                 <div className="dash-fact-value">{data.today.attendance.total ? `${attendanceRate} %` : '—'}</div>
                 <div className="dash-fact-label">{t("Présence du jour")}</div>
               </div>
-            </div>
-            <div className="dash-fact">
+            </div>}
+            {hasService('emploi_du_temps') && <div className="dash-fact">
               <span className="dash-fact-icon"><Clock size={15} /></span>
               <div>
                 <div className="dash-fact-value">{data.today.schedule.length}</div>
                 <div className="dash-fact-label">{t('Séances programmées')}</div>
               </div>
-            </div>
-            <div className="dash-fact">
+            </div>}
+            {hasService('universite') && <div className="dash-fact">
               <span className="dash-fact-icon"><GraduationCap size={15} /></span>
               <div>
                 <div className="dash-fact-value">{formatNumber(data.university.students)}</div>
                 <div className="dash-fact-label">{t('Étudiants : {count} · filières : {programs}', { count: data.university.students, programs: data.university.programs })}</div>
               </div>
-            </div>
-            <div className="dash-fact">
+            </div>}
+            {hasService('bibliotheque') && <div className="dash-fact">
               <span className="dash-fact-icon"><Library size={15} /></span>
               <div>
                 <div className="dash-fact-value">{formatNumber(data.university.library.activeLoans)}</div>
                 <div className="dash-fact-label">{t('Prêts en cours : {count} · en retard : {late}', { count: data.university.library.activeLoans, late: data.university.library.lateLoans })}</div>
               </div>
-            </div>
-          </div>
+            </div>}
+          </div>}
 
           <div className="dash-cols mt-16">
-            <Card>
+            {hasService('emploi_du_temps') && <Card>
               <div className="card-head">
                 <div>
                   <h3>{t('Séances de {day}', { day: todayWeekday })}</h3>
@@ -747,51 +760,52 @@ export function AdminDashboard() {
                   </div>
                 ))}
               </div>
-            </Card>
+            </Card>}
 
-            <Card>
+            {(hasService('presences') || hasService('universite') || hasService('bibliotheque')) && <Card>
               <div className="card-head">
                 <div>
-                  <h3>{t("Vie scolaire")}</h3>
-                  <p className="card-sub">{t("Assiduité et suivi de la journée")}</p>
+                  <h3>{t(hasService('presences') ? 'Vie scolaire' : hasService('universite') ? 'Université' : 'Bibliothèque')}</h3>
+                  {hasService('presences') && <p className="card-sub">{t("Assiduité et suivi de la journée")}</p>}
                 </div>
-                <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Pointer")}</Link>
+                {hasService('presences') && <Link to="/app/presences" className="small strong" style={{ color: 'var(--primary-700)' }}>{t("Pointer")}</Link>}
               </div>
               <div className="card-body stack gap-12">
-                <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className="small muted">{t("Taux de présence du jour")}</span>
-                  <span className="strong">{data.today.attendance.total ? `${attendanceRate}%` : '—'}</span>
-                </div>
-                <ProgressBar value={attendanceRate} tone="primary" />
-                <div className="row gap-16 small muted">
-                  <span>{t('Présents : {count}', { count: data.today.attendance.present })}</span>
-                  <span>{t('Retards : {count}', { count: data.today.attendance.late })}</span>
-                  <span>{t('Absents : {count}', { count: data.today.attendance.absent })}</span>
-                </div>
-                <div className="dash-divider" />
-                <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className="small muted">{t("Ouvrages disponibles")}</span>
-                  <span className="strong">{formatNumber(data.university.library.available)} / {formatNumber(data.university.library.copies)}</span>
-                </div>
-                <div className="row" style={{ justifyContent: 'space-between' }}>
+                {hasService('presences') && <>
+                  <div className="row" style={{ justifyContent: 'space-between' }}>
+                    <span className="small muted">{t("Taux de présence du jour")}</span>
+                    <span className="strong">{data.today.attendance.total ? `${attendanceRate}%` : '—'}</span>
+                  </div>
+                  <ProgressBar value={attendanceRate} tone="primary" />
+                  <div className="row gap-16 small muted">
+                    <span>{t('Présents : {count}', { count: data.today.attendance.present })}</span>
+                    <span>{t('Retards : {count}', { count: data.today.attendance.late })}</span>
+                    <span>{t('Absents : {count}', { count: data.today.attendance.absent })}</span>
+                  </div>
+                </>}
+                {hasService('universite') && <div className="row" style={{ justifyContent: 'space-between' }}>
                   <span className="small muted">{t("Unités d'enseignement")}</span>
                   <span className="strong">{formatNumber(data.university.courseUnits)}</span>
-                </div>
-                <div className="row gap-8 wrap pt-4">
-                  <Link to="/app/facultes"><Button size="sm" variant="secondary" icon={Building2}>{t("Facultés")}</Button></Link>
-                  <Link to="/app/unites"><Button size="sm" variant="secondary" icon={Layers}>{t('Unités')}</Button></Link>
-                  {isAdmin && (
-                    <Link to="/app/bibliotheque"><Button size="sm" variant="secondary" icon={Library}>{t("Bibliothèque")}</Button></Link>
-                  )}
-                </div>
+                </div>}
+                {hasService('bibliotheque') && <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <span className="small muted">{t("Ouvrages disponibles")}</span>
+                  <span className="strong">{formatNumber(data.university.library.available)} / {formatNumber(data.university.library.copies)}</span>
+                </div>}
+                {(hasService('universite') || hasService('bibliotheque')) && <div className="row gap-8 wrap pt-4">
+                  {hasService('universite') && <>
+                    <Link to="/app/facultes"><Button size="sm" variant="secondary" icon={Building2}>{t("Facultés")}</Button></Link>
+                    <Link to="/app/unites"><Button size="sm" variant="secondary" icon={Layers}>{t('Unités')}</Button></Link>
+                  </>}
+                  {isAdmin && hasService('bibliotheque') && <Link to="/app/bibliotheque"><Button size="sm" variant="secondary" icon={Library}>{t("Bibliothèque")}</Button></Link>}
+                </div>}
               </div>
-            </Card>
+            </Card>}
           </div>
         </>
       )}
 
       {/* Effectifs : répartition et classes les plus chargées */}
-      {!isParent && (isSchoolProfile || isMixed) && (
+      {!isParent && (isSchoolProfile || isMixed) && hasService('analytique') && (
         <div className="dash-cols mt-16">
           <Card>
             <div className="card-head">
@@ -809,7 +823,9 @@ export function AdminDashboard() {
             <div className="card-head">
               <div>
                 <h3>{t(isEarlyChildhood ? "Groupes d'accueil les plus fréquentés" : isMixed ? 'Cohortes les plus chargées' : 'Classes les plus remplies')}</h3>
-                <p className="card-sub">{t(isEarlyChildhood ? 'Enfants accueillis et frais encaissés' : 'Effectif et encaissements par classe')}</p>
+                <p className="card-sub">{t(hasService('paiements')
+                  ? isEarlyChildhood ? 'Enfants accueillis et frais encaissés' : 'Effectif et encaissements par classe'
+                  : isEarlyChildhood ? 'Enfants accueillis par groupe' : isMixed ? 'Élèves et étudiants actifs' : 'Élèves actifs par classe')}</p>
               </div>
               <Link to="/app/classes" className="small strong" style={{ color: 'var(--primary-700)' }}>{t(isEarlyChildhood ? 'Gérer les groupes' : 'Gérer')}</Link>
             </div>
@@ -822,7 +838,9 @@ export function AdminDashboard() {
                   </span>
                   <div className="grow">
                     <div className="strong" style={{ fontSize: 13 }}>{cls.name}</div>
-                    <div className="tiny muted">{t(cls.level)} · {t('Encaissés : {amount}', { amount: formatMoney(cls.collected, true) })}</div>
+                    <div className="tiny muted">
+                      {t(cls.level)}{hasService('paiements') ? ` · ${t('Encaissés : {amount}', { amount: formatMoney(cls.collected, true) })}` : ''}
+                    </div>
                   </div>
                   <div className="row gap-8" style={{ minWidth: 120 }}>
                     <div className="progress grow"><span style={{ width: `${Math.min(100, (cls.studentCount / 35) * 100)}%` }} /></div>

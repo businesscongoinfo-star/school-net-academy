@@ -137,6 +137,12 @@ export const COURSE_TRANSLATIONS: Record<string, CourseTranslation> = {
 
   // Portail étudiant et accès aux cours en direct
   'Chargement de votre espace…': ['Loading your portal…', 'Inapakia nafasi yako…', 'جارٍ تحميل مساحتك…', 'A carregar a sua área…'],
+  'Espace individuel de l’élève': ['Individual student portal', 'Nafasi binafsi ya mwanafunzi', 'المساحة الفردية للتلميذ', 'Área individual do aluno'],
+  'Messages de mon établissement': ['Messages from my institution', 'Ujumbe kutoka taasisi yangu', 'رسائل من مؤسستي', 'Mensagens do meu estabelecimento'],
+  'Consultez vos cours, vos informations scolaires, vos documents et les annonces de votre établissement.': ['View your courses, school information, documents and institution announcements.', 'Tazama kozi, taarifa za shule, hati na matangazo ya taasisi yako.', 'اطّلع على مقرراتك ومعلوماتك الدراسية ووثائقك وإعلانات مؤسستك.', 'Consulte os seus cursos, informações escolares, documentos e anúncios do estabelecimento.'],
+  'Consultez et imprimez vos informations scolaires, résultats, présences, paiements et pièces associées.': ['View and print your school information, results, attendance, payments and related records.', 'Tazama na uchapishe taarifa za shule, matokeo, mahudhurio, malipo na nyaraka zinazohusiana.', 'اطّلع على معلوماتك الدراسية ونتائجك وحضورك ومدفوعاتك والمستندات المرتبطة واطبعها.', 'Consulte e imprima as suas informações escolares, resultados, presenças, pagamentos e documentos associados.'],
+  'Classe non renseignée': ['Class not provided', 'Darasa halijabainishwa', 'الفصل غير محدد', 'Turma não indicada'],
+  'Matricule': ['Student number', 'Nambari ya mwanafunzi', 'رقم الطالب', 'Número do aluno'],
   'Espace étudiant universitaire': ['University student portal', 'Nafasi ya mwanafunzi wa chuo kikuu', 'بوابة الطالب الجامعي', 'Área do estudante universitário'],
   'Se déconnecter': ['Sign out', 'Toka', 'تسجيل الخروج', 'Terminar sessão'],
   'Navigation de l’espace étudiant': ['Student portal navigation', 'Urambazaji wa nafasi ya mwanafunzi', 'التنقل في بوابة الطالب', 'Navegação da área do estudante'],

@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, Check, CheckCircle2, Copy, KeyRound, Link2, Mail, MessageCircle,
+  AlertTriangle, Check, CheckCircle2, Copy, KeyRound, Link2, Mail, MessageCircle, Phone,
   RefreshCw, Search, ShieldCheck, UserCheck, UserPlus, UserRound, UserX, Users,
 } from 'lucide-react';
 import { ApiError, get, patch, post } from '../lib/api';
@@ -10,6 +10,7 @@ import { Avatar, Badge, Button, Card, EmptyState, Field, Input, PageHeader, Stat
 import { Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { StaticText } from '../components/static-text';
+import { useLanguage, translate } from '../lib/language';
 
 
 type Child = {
@@ -106,9 +107,15 @@ function childLabel(child: Pick<Child, 'firstName' | 'lastName' | 'className' | 
 }
 
 export function Parents() {
+  const language = useLanguage();
+  const t = (source: string, values?: Readonly<Record<string, string | number>>) => translate(language, source, values);
   const toast = useToast();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
+  const [directoryFilter, setDirectoryFilter] = useState<'all' | 'active' | 'with-children' | 'without-account'>('all');
+  const [profileParent, setProfileParent] = useState<ParentAccount | null>(null);
+  const contactSectionRef = useRef<HTMLDivElement>(null);
+  const parentSectionRef = useRef<HTMLDivElement>(null);
   const [studentSearch, setStudentSearch] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<ParentForm>(EMPTY_FORM);
@@ -135,12 +142,14 @@ export function Parents() {
   const students = studentsQuery.data?.items ?? [];
   const parents = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    if (!needle) return data?.items ?? [];
-    return (data?.items ?? []).filter((parent) =>
-      [parent.name, parent.email, parent.phone ?? '', ...parent.children.map(childLabel)]
-        .some((value) => value.toLowerCase().includes(needle)),
-    );
-  }, [data, search]);
+    return (data?.items ?? []).filter((parent) => {
+      if (directoryFilter === 'active' && parent.status !== 'actif') return false;
+      if (directoryFilter === 'with-children' && parent.children.length === 0) return false;
+      if (directoryFilter === 'without-account') return false;
+      return !needle || [parent.name, parent.email, parent.phone ?? '', ...parent.children.map(childLabel)]
+        .some((value) => value.toLowerCase().includes(needle));
+    });
+  }, [data, search, directoryFilter]);
   const contacts = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return (data?.contacts ?? []).filter((contact) =>
@@ -272,6 +281,13 @@ export function Parents() {
   }
 
   const summary = data?.summary ?? { total: 0, active: 0, suspended: 0, children: 0, withoutAccount: 0 };
+  function focusDirectory(filter: 'all' | 'active' | 'with-children' | 'without-account') {
+    setSearch(''); setDirectoryFilter(filter);
+    window.requestAnimationFrame(() => {
+      const target = filter === 'without-account' ? contactSectionRef.current : parentSectionRef.current;
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
   const credentialText = credentials ? credentialMessage(credentials, data?.school?.name ?? 'votre établissement') : '';
   const candidateRows = students.filter((student) => {
     if (student.studentType === 'etudiant') return false;
@@ -330,10 +346,14 @@ export function Parents() {
       )}
 
       <div className="grid grid-4" style={{ marginBottom: 16 }}>
-        <StatCard label="Parents enregistrés" value={summary.total} icon={Users} loading={parentsQuery.isLoading} />
-        <StatCard label="Accès actifs" value={summary.active} icon={ShieldCheck} tone="primary" loading={parentsQuery.isLoading} />
-        <StatCard label="Enfants rattachés" value={summary.children} icon={UserCheck} tone="violet" loading={parentsQuery.isLoading} />
-        <StatCard label="Familles sans compte" value={summary.withoutAccount} icon={UserX} tone="amber" loading={parentsQuery.isLoading} />
+        <StatCard label={t('Parents enregistrés')} value={summary.total} icon={Users} loading={parentsQuery.isLoading}
+          onClick={() => focusDirectory('all')} onClickLabel={t('Afficher tous les dossiers parents')} />
+        <StatCard label={t('Accès actifs')} value={summary.active} icon={ShieldCheck} tone="primary" loading={parentsQuery.isLoading}
+          onClick={() => focusDirectory('active')} onClickLabel={t('Afficher les comptes parents actifs')} />
+        <StatCard label={t('Enfants rattachés')} value={summary.children} icon={UserCheck} tone="violet" loading={parentsQuery.isLoading}
+          onClick={() => focusDirectory('with-children')} onClickLabel={t('Afficher les parents avec enfants rattachés')} />
+        <StatCard label={t('Familles sans compte')} value={summary.withoutAccount} icon={UserX} tone="amber" loading={parentsQuery.isLoading}
+          onClick={() => focusDirectory('without-account')} onClickLabel={t('Afficher les familles sans compte')} />
       </div>
 
       {parentsQuery.isError ? (
@@ -343,6 +363,7 @@ export function Parents() {
         </Card>
       ) : (
         <>
+          <div ref={contactSectionRef} id="families-without-account">
           <Card style={{ marginBottom: 16 }}>
             <div className="card-head">
               <div>
@@ -381,7 +402,9 @@ export function Parents() {
               </div>
             )}
           </Card>
+          </div>
 
+          {directoryFilter !== 'without-account' && <div ref={parentSectionRef} id="parents-directory">
           <Card>
             <div className="card-head">
               <div>
@@ -411,7 +434,7 @@ export function Parents() {
                       <tr key={parent.id}>
                         <td>
                           <div className="row gap-10"><Avatar name={parent.name} color="#7c3aed" size="sm" /><div>
-                            <strong>{parent.name}</strong><div className="tiny muted">{parent.email}</div>
+                            <button type="button" className="link-btn parent-name-link" onClick={() => setProfileParent(parent)}>{parent.name}</button><div className="tiny muted">{parent.email}</div>
                             {parent.phone && <div className="tiny muted">{parent.phone}</div>}
                           </div></div>
                         </td>
@@ -443,6 +466,7 @@ export function Parents() {
               </div>
             )}
           </Card>
+          </div>}
         </>
       )}
 
@@ -541,6 +565,53 @@ export function Parents() {
           <Field label={<StaticText source={"Nom complet"} />} required><Input value={editContact.name} onChange={(event) => setEditContact({ ...editContact, name: event.target.value })} /></Field>
           <Field label={<StaticText source={"Téléphone"} />}><Input type="tel" value={editContact.phone} onChange={(event) => setEditContact({ ...editContact, phone: event.target.value })} /></Field>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(profileParent)}
+        onClose={() => setProfileParent(null)}
+        title={profileParent?.name ?? t('Fiche parent')}
+        description={data?.school?.name ? t('Dossier famille · {school}', { school: data.school.name }) : t('Dossier famille')}
+        wide
+        footer={<Button variant="ghost" onClick={() => setProfileParent(null)}>{t('Fermer')}</Button>}
+      >
+        {profileParent && <div className="stack gap-16">
+          <Card className="card-pad">
+            <div className="row gap-12" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+              <Avatar name={profileParent.name} color="#7c3aed" size="lg" />
+              <div className="grow" style={{ minWidth: 180 }}>
+                <strong>{profileParent.name}</strong>
+                <div className="small muted mt-4">{profileParent.email}</div>
+                {profileParent.phone && <div className="small muted mt-4">{profileParent.phone}</div>}
+              </div>
+              <Badge tone={profileParent.status === 'actif' ? 'success' : 'danger'}>
+                {profileParent.status === 'actif' ? t('Accès actif') : t('Accès suspendu')}
+              </Badge>
+            </div>
+            <div className="row gap-8 wrap mt-16">
+              <a className="btn btn-secondary btn-sm" href={`mailto:${profileParent.email}`}><Mail size={14} />{t('Envoyer un e-mail')}</a>
+              {profileParent.phone && <a className="btn btn-secondary btn-sm" href={`tel:${profileParent.phone.replace(/[^0-9+]/g, '')}`}><Phone size={14} />{t('Appeler')}</a>}
+              <span className="tiny muted">{profileParent.lastLoginAt
+                ? t('Dernière connexion · {time}', { time: relativeTime(profileParent.lastLoginAt) })
+                : t('Jamais connecté')}</span>
+            </div>
+          </Card>
+          <section>
+            <div className="section-head"><h2>{t('Enfants rattachés')} ({profileParent.children.length})</h2></div>
+            {profileParent.children.length ? <div className="stack gap-8">
+              {profileParent.children.map((child) => <Card key={child.id} className="card-pad">
+                <div className="row gap-10" style={{ alignItems: 'center' }}>
+                  <Avatar name={childLabel(child)} color="#0f766e" size="sm" />
+                  <div className="grow">
+                    <strong>{childLabel(child)}</strong>
+                    <div className="tiny muted">{child.className ?? child.level ?? 'Classe non renseignée'} · {child.matricule}</div>
+                  </div>
+                  <Badge tone={child.status === 'actif' ? 'success' : 'warning'}>{child.status}</Badge>
+                </div>
+              </Card>)}
+            </div> : <p className="small muted">{t('Aucun enfant n’est actuellement rattaché à ce compte.')}</p>}
+          </section>
+        </div>}
       </Modal>
     </>
   );

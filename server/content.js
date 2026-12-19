@@ -28,6 +28,12 @@ export const DEFAULT_CONTENT = {
   ],
   branding: { logoUrl: '' },
   social: { facebook: '', instagram: '', linkedin: '', youtube: '', tiktok: '', x: '' },
+  video: {
+    enabled: true,
+    url: '/videos/school-net-academy-presentation.mp4',
+    posterUrl: '/videos/school-net-academy-presentation-poster.jpg',
+    subtitlesUrl: '/videos/school-net-academy-presentation-fr.vtt',
+  },
   partners: [],
   illustrations: [
     { src: '/images/ecoliers-classe.jpg', alt: 'Écoliers en uniforme étudiant ensemble en classe' },
@@ -68,6 +74,34 @@ export const DEFAULT_CONTENT = {
     phone: '+242 06 512 44 18',
     email: 'businesscongo.inf@gmail.com',
     hours: 'lundi au vendredi, 7h30 – 16h00.',
+  },
+  legal: {
+    updatedAt: '1 novembre 2026',
+    contactEmail: 'businesscongo.inf@gmail.com',
+    contactTitle: 'Une question ?',
+    contactText: 'Notre équipe est à votre écoute pour toute demande relative à ces informations.',
+    terms: {
+      intro: "School Net Academy est une plateforme de gestion scolaire et universitaire éditée à Brazzaville (République du Congo). En créant un compte, vous acceptez les présentes conditions.",
+      sections: [
+        { heading: '1. Compte et accès', body: "Chaque établissement dispose d'un espace propre. Le responsable du compte est chargé de créer les accès de son personnel et de ses enseignants, et de veiller à la confidentialité des mots de passe." },
+        { heading: '2. Essai gratuit et abonnement', body: "Tout nouvel établissement bénéficie de 7 jours d'essai gratuit, sans engagement. À l'issue de l'essai, l'accès aux modules est suspendu jusqu'au règlement d'un abonnement (mobile money, carte bancaire, virement ou espèces). Les données restent conservées pendant la suspension." },
+        { heading: '3. Utilisation acceptable', body: "Vous vous engagez à ne saisir que des données dont vous êtes responsable (élèves, familles, notes, paiements) et à respecter la réglementation applicable en matière de protection des données personnelles, notamment le consentement des tuteurs pour les mineurs." },
+        { heading: '4. Disponibilité', body: "Nous visons une disponibilité continue. Des interruptions planifiées peuvent survenir pour maintenance ; elles sont annoncées dans l'application lorsque c'est possible." },
+        { heading: '5. Résiliation', body: "Vous pouvez cesser d'utiliser le service à tout moment. Sur demande écrite, contactez-nous pour organiser l’export ou la suppression des données, sous réserve des obligations légales de conservation." },
+        { heading: '6. Contact', body: 'Support : {contactEmail} — du lundi au samedi.' },
+      ],
+    },
+    privacy: {
+      intro: 'Cette politique explique quelles données sont traitées par School Net Academy, pourquoi et comment elles sont protégées.',
+      sections: [
+        { heading: '1. Données traitées', body: "Données de compte (nom, adresse e-mail, téléphone, rôle), données scolaires (élèves, classes, notes, présences, paiements) et données de contact des tuteurs. Les mots de passe sont stockés sous forme d'empreinte scrypt ; ils ne sont jamais lisibles par nos équipes." },
+        { heading: '2. Finalités', body: "Fournir le service de gestion scolaire, éditer les reçus et bulletins, prévenir les tuteurs en cas d'inscription ou de paiement, assurer le support et — uniquement si vous y avez consenti — vous envoyer notre lettre d'information." },
+        { heading: '3. Hébergement et sous-traitants', body: "L’application est hébergée sur Render. Selon la configuration du service, Supabase peut être utilisé pour la persistance des données ; des prestataires distincts peuvent intervenir pour les e-mails, SMS ou paiements. Leurs services et lieux de traitement dépendent de la configuration effective. Aucune donnée personnelle n’est vendue." },
+        { heading: '4. Durée de conservation', body: 'Les données sont conservées pendant l’utilisation du service et selon les besoins de sauvegarde, de sécurité et les obligations légales applicables. Contactez-nous pour connaître les modalités d’export ou de suppression et les délais applicables à votre demande.' },
+        { heading: '5. Vos droits', body: 'Vous pouvez demander l’accès, la rectification, l’export ou la suppression des données de votre établissement en écrivant à {contactEmail}. Chaque e-mail de newsletter contient un lien de désabonnement immédiat.' },
+        { heading: '6. Sécurité', body: 'Sessions signées (HMAC), mots de passe hachés, accès aux modules contrôlés par rôle, journal des connexions et sauvegardes chiffrées en transit (TLS).' },
+      ],
+    },
   },
   banner: {
     enabled: false,

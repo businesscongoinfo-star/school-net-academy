@@ -20,8 +20,8 @@ export function SettingsTab({
   const queryClient = useQueryClient();
   const toast = useToast();
   const [form, setForm] = useState({
-    currency: 'XAF', dunningEnabled: true, blockReportsOnDebt: false, threshold: '0', installments: '3',
-    onlineCollection: false,
+    currency: 'XAF', dunningEnabled: true, automaticDunningEnabled: false,
+    blockReportsOnDebt: false, threshold: '0', installments: '3', onlineCollection: false,
   });
   // Frais d'inscription : montant, libellé et caractère obligatoire.
   const [feeForm, setFeeForm] = useState({ amount: '0', note: '', required: false });
@@ -32,6 +32,7 @@ export function SettingsTab({
     setForm({
       currency: settings.currency,
       dunningEnabled: settings.dunningEnabled,
+      automaticDunningEnabled: settings.automaticDunningEnabled,
       blockReportsOnDebt: settings.blockReportsOnDebt,
       threshold: String(settings.debtThresholdMinor),
       installments: String(settings.installmentDefault),
@@ -52,6 +53,7 @@ export function SettingsTab({
     mutationFn: () => put('/finance/settings', {
       currency: form.currency,
       dunningEnabled: form.dunningEnabled,
+      automaticDunningEnabled: form.automaticDunningEnabled,
       blockReportsOnDebt: form.blockReportsOnDebt,
       debtThresholdMinor: Number(form.threshold) || 0,
       installmentDefault: Number(form.installments) || 3,
@@ -95,8 +97,22 @@ export function SettingsTab({
 
             <label className="row gap-8 span-2" htmlFor="sDunning" style={{ cursor: 'pointer' }}>
               <input id="sDunning" type="checkbox" checked={form.dunningEnabled}
-                onChange={(event) => setForm({ ...form, dunningEnabled: event.target.checked })} />
-              <span>Relances automatiques à J-7, J et J+7 (SMS + notification in-app)</span>
+                onChange={(event) => setForm({
+                  ...form, dunningEnabled: event.target.checked,
+                  automaticDunningEnabled: event.target.checked && form.automaticDunningEnabled,
+                })} />
+              <span>Autoriser les relances manuelles à J-7, J et J+7 (e-mail + SMS)</span>
+            </label>
+
+            <label className="row gap-8 span-2" htmlFor="sAutomaticDunning" style={{ cursor: form.dunningEnabled ? 'pointer' : 'not-allowed' }}>
+              <input id="sAutomaticDunning" type="checkbox" checked={form.automaticDunningEnabled}
+                disabled={!form.dunningEnabled}
+                onChange={(event) => setForm({ ...form, automaticDunningEnabled: event.target.checked })} />
+              <span>
+                <strong>Activer les relances automatiques par e-mail tous les trois jours</strong> — première relance
+                après trois jours de retard; aucun SMS n’est envoyé par la tâche automatique. En cas d’échec ou de
+                mise en attente, une nouvelle relance n’est pas créée avant la reprise de celle-ci.
+              </span>
             </label>
 
             <label className="row gap-8 span-2" htmlFor="sOnline" style={{ cursor: 'pointer' }}>

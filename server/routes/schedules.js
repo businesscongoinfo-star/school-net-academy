@@ -3,8 +3,15 @@ import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import { parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, schoolScope, schoolIdOf } from '../helpers.js';
 import { notifyClassParents } from '../notify.js';
+import { userHasStaffPermission } from '../roles.js';
 
 const router = Router();
+
+function requireScheduleManager(user) {
+  if (user?.role !== 'teacher' && !userHasStaffPermission(user, 'timetable.manage')) {
+    throw forbidden('Votre rôle ne permet pas de modifier l’emploi du temps.');
+  }
+}
 
 const DAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
 
@@ -101,7 +108,7 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 router.post('/', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  requireScheduleManager(req.user);
   const data = parseBody(schema, req.body);
   if (!data.classId && !data.programId) throw badRequest('Sélectionnez une classe ou une filière.');
   if (data.endTime <= data.startTime) throw badRequest("L'heure de fin doit être postérieure à l'heure de début.");
@@ -127,7 +134,7 @@ router.post('/', asyncHandler(async (req, res) => {
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  requireScheduleManager(req.user);
   const school = schoolScope(req.user);
   const existing = get(`${SELECT} WHERE s.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Séance introuvable.');
@@ -169,7 +176,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  requireScheduleManager(req.user);
   const school = schoolScope(req.user);
   if (!get(`SELECT id FROM schedules s WHERE s.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Séance introuvable.');

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
+import { userHasStaffPermission } from '../roles.js';
 import { parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, schoolScope, schoolIdOf } from '../helpers.js';
 import { recordAudit } from '../audit.js';
 import { notifyCoursePublished, notifyClassParents } from '../notify.js';
@@ -79,7 +80,7 @@ router.get('/', asyncHandler(async (req, res) => {
 
   res.json({
     items,
-    canManage: req.user.role === 'admin' || isTeacher,
+    canManage: canEdit(req.user),
     stats: {
       total: items.length,
       publies: items.filter((c) => c.status === 'publie').length,
@@ -96,7 +97,7 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 function canEdit(user) {
-  return user.role === 'admin' || user.role === 'teacher';
+  return user.role === 'teacher' || userHasStaffPermission(user, 'courses.manage');
 }
 
 router.post('/', asyncHandler(async (req, res) => {

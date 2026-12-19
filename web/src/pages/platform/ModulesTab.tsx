@@ -17,10 +17,9 @@ import { StaticText } from '../../components/static-text';
 
 
 /**
- * Activation des modules par établissement (module 11 — super administration).
+ * Pilotage des services par établissement (module 11 — super administration).
  *
- * Lecture : ce que le plan inclut, ce que l'école a décidé, ce qui est actif.
- * Écriture : activer un module hors plan (geste commercial) ou couper un module.
+ * La décision plateforme prime sur les préférences de l'école et le plan.
  * Chaque changement est journalisé côté serveur dans le journal d'audit.
  */
 export function ModulesTab({ canWrite }: { canWrite: boolean }) {
@@ -56,7 +55,7 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
     onSuccess: (data, body) => {
       queryClient.setQueryData(['platform', 'tenant-modules', activeId], data);
       queryClient.invalidateQueries({ queryKey: ['platform', 'tenants'] });
-      success(body.reset ? 'Modules réinitialisés sur le plan.' : 'Module mis à jour.');
+      success(body.reset ? 'Services réinitialisés aux valeurs par défaut.' : 'Service mis à jour.');
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Modification impossible.'),
   });
@@ -65,7 +64,7 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
     const items = detail.data?.modules ?? [];
     if (filter === 'actifs') return items.filter((m) => m.enabled);
     if (filter === 'coupes') return items.filter((m) => !m.enabled);
-    if (filter === 'hors_plan') return items.filter((m) => m.enabled && !m.inPlan);
+    if (filter === 'hors_plan') return items.filter((m) => m.enabled && !m.inPlan && (m.platformOverride === true || m.override === true));
     return items;
   }, [detail.data, filter]);
 
@@ -75,12 +74,12 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
     <div className="stack gap-20">
       <div className="grid grid-4">
         <StatCard
-          label="Modules du catalogue"
+          label="Services pilotables"
           value={formatNumber(catalog.data?.total ?? 0)}
           icon={Layers}
-          foot={catalog.data?.enforce ? 'Blocage strict par plan' : 'Désactivation par école'}
+          foot={catalog.data?.enforce ? 'Plan appliqué par défaut' : 'Disponibles par défaut'}
         />
-        <StatCard label="Actifs pour l’école" value={stats ? `${stats.actifs}/${stats.total}` : '—'} icon={Check} tone="primary" foot="Décision effective" />
+        <StatCard label="Services actifs" value={stats ? `${stats.actifs}/${stats.total}` : '—'} icon={Check} tone="primary" foot="Établissement sélectionné" />
         <StatCard label="Hors plan" value={formatNumber(stats?.horsPlan ?? 0)} icon={Sparkles} foot="Gestes commerciaux" />
         <StatCard label="Coupés" value={formatNumber(stats?.coupes ?? 0)} icon={Lock} foot="Modules désactivés" />
       </div>
@@ -112,7 +111,7 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
             disabled={!canWrite || !activeId || save.isPending}
             onClick={() => save.mutate({ reset: true })}
           >
-            Réinitialiser au plan
+            Réinitialiser les contrôles
           </Button>
         </div>
 
@@ -148,8 +147,11 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
                   ) : (
                     <Badge tone="danger" dot>Coupé</Badge>
                   )}
-                  {module.source === 'ecole' && <Badge tone="info">Décision de l’école</Badge>}
-                  {!module.inPlan && <Badge tone="violet">Hors plan</Badge>}
+                  {module.source === 'plateforme' && <Badge tone="warning">Contrôle super-administrateur</Badge>}
+                  {module.source === 'ecole' && <Badge tone="info">Préférence de l’école</Badge>}
+                  {module.source === 'plan' && <Badge tone="neutral">Selon le plan</Badge>}
+                  {module.source === 'defaut' && <Badge tone="neutral">Valeur par défaut</Badge>}
+                  {!module.inPlan && (module.platformOverride === true || module.override === true) && <Badge tone="violet">Hors plan</Badge>}
                 </div>
                 <p className="small muted" style={{ marginTop: 4 }}>{module.description}</p>
                 <p className="tiny muted">
@@ -162,7 +164,7 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
                   size="sm"
                   variant={module.enabled ? 'ghost' : 'secondary'}
                   icon={module.enabled ? X : Check}
-                  disabled={!canWrite || save.isPending || module.enabled === module.inPlan && module.source === 'plan'}
+                  disabled={!canWrite || save.isPending}
                   onClick={() => save.mutate({ module: module.code, enabled: !module.enabled })}
                 >
                   {module.enabled ? 'Couper' : 'Activer'}
@@ -173,8 +175,8 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
         </div>
 
         <p className="tiny muted">
-          Un module coupé répond « module non activé » à l’API et disparaît du menu de l’école.
-          {catalog.data ? ` Mode ${catalog.data.enforce ? 'strict (plan appliqué tel quel)' : 'souple (seules les décisions de l’école bloquent)'}.` : ''}
+          Un service coupé est masqué dans les menus et ses API protégées répondent 403. Les achats déjà confirmés et leurs documents restent accessibles. Le contrôle de la plateforme prime sur les préférences locales ; « Réinitialiser les contrôles » retire seulement les décisions plateforme et rétablit le choix de l’école ou la valeur par défaut.
+          {catalog.data ? ` Mode ${catalog.data.enforce ? 'strict (plan appliqué par défaut)' : 'souple (services ouverts par défaut)'}.` : ''}
         </p>
       </Card>
 
@@ -183,8 +185,8 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
           <ShieldCheck size={16} /> <strong>Rappel des règles</strong>
         </div>
         <ul className="small muted stack gap-6">
-          <li>Le plan d’abonnement fixe les modules inclus par défaut.</li>
-          <li>L’école peut couper un module inclus ; le super administrateur peut en activer un hors plan.</li>
+          <li>Le plan s’applique par défaut en mode strict ; en mode souple, les services restent ouverts tant qu’aucun contrôle n’est posé.</li>
+          <li>Une préférence d’établissement s’applique sauf si la super-administration impose un état contraire, y compris hors plan.</li>
           <li>Chaque changement est tracé (utilisateur, date, avant / après) dans le journal d’audit.</li>
         </ul>
         {detail.data && (

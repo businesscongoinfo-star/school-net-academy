@@ -13,6 +13,7 @@ import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import { isOfflineQueued } from '../lib/offline';
 import type { ListResponse, Meta, SchoolCard, Student, StudentDetail, StudentHistoryResponse } from '../lib/types';
 import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import { ATTENDANCE_STATUS, PAYMENT_STATUS, STUDENT_STATUS, appreciationOf, labelOf, toneOf } from '../lib/labels';
 import { ageFrom, colorFor, formatAverage, formatDate, formatMoney, relativeTime, toDateInput } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
@@ -53,6 +54,8 @@ type StudentInvitation = {
   deliveryStatus?: 'envoye' | 'en_attente' | 'echec'; deliveryError?: string | null;
 };
 
+type ChildAccessCredentials = { loginId: string; password: string; loginUrl: string };
+
 type FormState = {
   firstName: string; lastName: string; gender: 'F' | 'M'; birthDate: string; classId: string;
   guardianName: string; guardianPhone: string; guardianEmail: string; studentEmail: string; address: string;
@@ -76,12 +79,14 @@ export function Students() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const isAdmin = user?.role === 'admin';
+  const canManageStudents = hasStaffPermission(user, 'students.manage');
   const isParent = user?.role === 'parent';
 
   const [search, setSearch] = useState('');
   const [classFilter, setClassFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
+  const [genderFilter, setGenderFilter] = useState('');
   const [page, setPage] = useState(1);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Student | null>(null);
@@ -92,6 +97,7 @@ export function Students() {
   const [studentInvitation, setStudentInvitation] = useState<StudentInvitation | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [cardPreview, setCardPreview] = useState<SchoolCard | null>(null);
+  const [queuedCardPreview, setQueuedCardPreview] = useState<SchoolCard | null>(null);
   /** Carte envoyée à l'impression : recto puis verso, rien d'autre. */
   const [printingCard, setPrintingCard] = useState<SchoolCard | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -104,12 +110,14 @@ export function Students() {
     enabled: isAdmin, retry: false, staleTime: 60000,
   });
 
-  const queryKey = ['students', { search, classFilter, statusFilter, typeFilter }] as const;
+  const queryKey = ['students', { search, classFilter, statusFilter, typeFilter, genderFilter }] as const;
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey,
-    queryFn: () => get<ListResponse<Student> & { stats: Record<string, number>; term: string }>(
-      `/students${qs({ search, classId: classFilter, status: statusFilter, type: typeFilter })}`,
-    ),
+    queryFn: () => get<ListResponse<Student> & {
+      stats: Record<string, number>; directoryStats: {
+        total: number; actifs: number; filles: number; garcons: number; nonRenseigne: number;
+      }; term: string;
+    }>(`/students${qs({ search, classId: classFilter, status: statusFilter, type: typeFilter, gender: genderFilter })}`),
   });
 
   const items = data?.items ?? [];
@@ -117,10 +125,10 @@ export function Students() {
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const visible = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  useEffect(() => { setPage(1); }, [search, classFilter, statusFilter, typeFilter]);
+  useEffect(() => { setPage(1); }, [search, classFilter, statusFilter, typeFilter, genderFilter]);
 
   useEffect(() => {
-    if (searchParams.get('new') === '1' && isAdmin) {
+    if (searchParams.get('new') === '1' && canManageStudents) {
       openCreate();
       const next = new URLSearchParams(searchParams);
       next.delete('new');
@@ -199,11 +207,20 @@ export function Students() {
     }
   }
 
+  function closeCreationAccess() {
+    setParentAccess(null);
+    setStudentInvitation(null);
+    if (queuedCardPreview) {
+      setCardPreview(queuedCardPreview);
+      setQueuedCardPreview(null);
+    }
+  }
+
   const saveMutation = useMutation({
     mutationFn: (payload: FormState) => (
       editing
-        ? patch<{ student: Student; parentAccess: ParentAccess | null; studentAccess: StudentInvitation | null }>(`/students/${editing.id}`, payload)
-        : post<{ student: Student; parentAccess: ParentAccess | null; studentAccess: StudentInvitation | null }>('/students', payload)
+        ? patch<{ student: Student; card?: SchoolCard | null; parentAccess: ParentAccess | null; studentAccess: StudentInvitation | null }>(`/students/${editing.id}`, payload)
+        : post<{ student: Student; card: SchoolCard | null; parentAccess: ParentAccess | null; studentAccess: StudentInvitation | null }>('/students', payload)
     ),
     onSuccess: async (result) => {
       queryClient.invalidateQueries({ queryKey: ['students'] });
@@ -215,27 +232,42 @@ export function Students() {
         toast.success('Élève enregistré sur cet appareil', `${result.localReference} — synchronisation automatique au retour du réseau.`);
         return;
       }
-      // Le compte parent est ouvert automatiquement : ses identifiants
-      // s'affichent une seule fois, prêts à être transmis à la famille.
+      if (editing) {
+        // La modification peut également renouveler un accès : garder son
+        // dialogue prioritaire sur la carte éventuelle de la fiche.
+        if (result.parentAccess?.credentials) setParentAccess(result.parentAccess);
+        if (result.studentAccess) setStudentInvitation({
+          ...result.studentAccess,
+          link: `${window.location.origin}${result.studentAccess.link}`,
+        });
+        toast.success('Fiche mise à jour', `${form.firstName} ${form.lastName} a été modifié.`);
+        return;
+      }
+
+      // La carte est émise pendant la transaction d'inscription. Récupérer son
+      // aperçu avant d'ouvrir le dialogue d'accès afin de pouvoir l'afficher
+      // juste après, sans superposer deux fenêtres modales.
+      let createdCard: SchoolCard | null = result.card ?? null;
+      if (!createdCard) {
+        try {
+          const { card } = await get<{ card: SchoolCard }>(`/cards/${result.student.id}`);
+          createdCard = card;
+        } catch {
+          /* la carte reste consultable depuis la page Cartes scolaires */
+        }
+      }
+      const accessDialogWillOpen = Boolean(result.parentAccess?.credentials || result.studentAccess);
+      if (accessDialogWillOpen) setQueuedCardPreview(createdCard);
+      else setCardPreview(createdCard);
+
+      // Le compte est ouvert à l'inscription : afficher ses identifiants ou le
+      // lien une seule fois, puis montrer l'aperçu de carte à la fermeture.
       if (result.parentAccess?.credentials) setParentAccess(result.parentAccess);
       if (result.studentAccess) setStudentInvitation({
         ...result.studentAccess,
         link: `${window.location.origin}${result.studentAccess.link}`,
       });
-      if (editing) {
-        toast.success('Fiche mise à jour', `${form.firstName} ${form.lastName} a été modifié.`);
-        return;
-      }
       toast.success('Élève inscrit', `${form.firstName} ${form.lastName} rejoint la scolarité.`);
-      // La carte scolaire est émise automatiquement : on l'affiche tout de suite,
-      // sauf si l'accès parent vient déjà d'ouvrir une fenêtre.
-      if (result.parentAccess?.credentials || result.studentAccess) return;
-      try {
-        const { card } = await get<{ card: SchoolCard }>(`/cards/${result.student.id}`);
-        setCardPreview(card);
-      } catch {
-        /* la carte reste consultable depuis la page Cartes scolaires */
-      }
     },
     onError: (error: ApiError) => setFormError(error.message),
   });
@@ -264,7 +296,12 @@ export function Students() {
   });
 
   const stats = data?.stats ?? {};
-  const hasFilters = Boolean(search || classFilter || statusFilter || typeFilter);
+  const directoryStats = data?.directoryStats ?? { total: 0, actifs: 0, filles: 0, garcons: 0, nonRenseigne: 0 };
+  const hasFilters = Boolean(search || classFilter || statusFilter || typeFilter || genderFilter);
+  function setDirectoryGender(gender = '') {
+    setSearch(''); setClassFilter(''); setStatusFilter(''); setTypeFilter('');
+    setGenderFilter(gender); setPage(1);
+  }
   const scored = items.filter((student) => student.average !== null && student.average !== undefined);
   const classAverage = scored.length
     ? scored.reduce((sum, student) => sum + (student.average ?? 0), 0) / scored.length
@@ -324,15 +361,42 @@ export function Students() {
         ) : (
           <>
             <Button icon={Download} onClick={exportCsv} disabled={!filtered.length}>{__snaT("Exporter")}</Button>
-            {isAdmin && <Button icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>{<StaticText source={"Importer"} />}</Button>}
-            {isAdmin && <Button icon={Users} onClick={() => setSearch('')}>{<StaticText source={"Tout afficher"} />}</Button>}
-            {isAdmin && <Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Nouvel élève"} />}</Button>}
+            {canManageStudents && <Button icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>{<StaticText source={"Importer"} />}</Button>}
+            {canManageStudents && <Button icon={Users} onClick={() => setDirectoryGender()}>{<StaticText source={"Tout afficher"} />}</Button>}
+            {canManageStudents && <Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Nouvel élève"} />}</Button>}
           </>
         )}
       />
 
       {!isParent && <div className="grid grid-4">
-        <StatCard label={isParent ? 'Enfants inscrits' : 'Élèves au total'} value={stats.total ?? 0} icon={Users} loading={isLoading} foot={<span>{stats.actifs ?? 0}{<StaticText source={" actifs"} />}</span>} />
+        <StatCard
+          label="Élèves au total"
+          value={directoryStats.total}
+          icon={Users}
+          loading={isLoading}
+          onClick={() => setDirectoryGender()}
+          onClickLabel={t('Afficher tous les dossiers élèves')}
+          foot={(
+            <div className="stat-breakdown">
+              <span>{directoryStats.actifs}<StaticText source=" actifs" /></span>
+              <div className="stat-breakdown-counts" role="group" aria-label={t('Répartition des élèves par sexe')}>
+                <button type="button" className="stat-breakdown-button" aria-pressed={genderFilter === 'F'}
+                  aria-label={t('Afficher les dossiers des filles')} onClick={() => setDirectoryGender('F')}>
+                  <strong>{directoryStats.filles}</strong> <StaticText source="Filles" />
+                </button>
+                <button type="button" className="stat-breakdown-button" aria-pressed={genderFilter === 'M'}
+                  aria-label={t('Afficher les dossiers des garçons')} onClick={() => setDirectoryGender('M')}>
+                  <strong>{directoryStats.garcons}</strong> <StaticText source="Garçons" />
+                </button>
+                {directoryStats.nonRenseigne > 0 && <button type="button" className="stat-breakdown-button"
+                  aria-pressed={genderFilter === 'unknown'} aria-label={t('Afficher les dossiers sans sexe renseigné')}
+                  onClick={() => setDirectoryGender('unknown')}>
+                  <strong>{directoryStats.nonRenseigne}</strong> <StaticText source="Non précisé" />
+                </button>}
+              </div>
+            </div>
+          )}
+        />
         <StatCard label={t("Nouvelles inscriptions")} value={stats.nouveaux ?? 0} icon={UserPlus} tone="violet" loading={isLoading} foot={<span>{__snaT("30 derniers jours")}</span>} />
         <StatCard label={t("Solde à recouvrer")} value={formatMoney(stats.soldeDu, true)} icon={Wallet} tone="amber" loading={isLoading} foot={<span>{<StaticText source={"Frais annuels restants"} />}</span>} />
         <StatCard label={t("Moyenne générale")} value={`${formatAverage(classAverage)}/20`} icon={Award} tone="info" loading={isLoading} foot={<span>{data?.term ?? 'Période en cours'}</span>} />
@@ -346,6 +410,12 @@ export function Students() {
               <option value="">{<StaticText source={"Élèves & étudiants"} />}</option>
               <option value="eleve">{<StaticText source={"Élèves (école)"} />}</option>
               <option value="etudiant">{<StaticText source={"Étudiants (université)"} />}</option>
+            </Select>
+            <Select value={genderFilter} onChange={(event) => setGenderFilter(event.target.value)} aria-label={t('Filtrer par sexe')}>
+              <option value="">{t('Tous les sexes')}</option>
+              <option value="F">{t('Filles')}</option>
+              <option value="M">{t('Garçons')}</option>
+              <option value="unknown">{t('Non précisé')}</option>
             </Select>
             <Select value={classFilter} onChange={(event) => setClassFilter(event.target.value)} aria-label="Filtrer par classe" data-sna-i18n-aria-label={"Filtrer par classe"}>
               <option value="">{<StaticText source={"Toutes les classes"} />}</option>
@@ -379,8 +449,8 @@ export function Students() {
             title={hasFilters ? 'Aucun élève ne correspond' : isParent ? 'Aucun enfant rattaché' : 'Aucun élève inscrit'}
             description={hasFilters ? 'Essayez un autre nom, une autre classe ou réinitialisez les filtres.' : isParent ? 'Contactez le secrétariat pour associer votre compte à une fiche élève.' : 'Commencez par inscrire un premier élève pour alimenter la scolarité.'}
             action={hasFilters ? (
-              <Button onClick={() => { setSearch(''); setClassFilter(''); setStatusFilter(''); setTypeFilter(''); }}>{<StaticText source={"Réinitialiser les filtres"} />}</Button>
-            ) : isAdmin ? (
+              <Button onClick={() => setDirectoryGender()}>{<StaticText source={"Réinitialiser les filtres"} />}</Button>
+            ) : canManageStudents ? (
               <Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Inscrire un élève"} />}</Button>
             ) : isParent ? <Link className="btn btn-primary" to="/app/messages">{<StaticText source={"Contacter l’école"} />}</Link> : undefined}
           />
@@ -469,8 +539,8 @@ export function Students() {
                           <div className="actions" onClick={(event) => event.stopPropagation()}>
                             <IconButton icon={Eye} label={t("Voir la fiche")} disabled={student.offlinePending} onClick={() => setDetailId(student.id)} />
                             <IconButton icon={CreditCard} label={t("Carte scolaire")} disabled={student.offlinePending} onClick={() => openCard(student.id)} />
-                            {isAdmin && <IconButton icon={Pencil} label={t("Modifier")} disabled={student.offlinePending} onClick={() => openEdit(student)} />}
-                            {isAdmin && <IconButton icon={Trash2} label={t("Supprimer")} disabled={student.offlinePending} tone="danger" onClick={() => setToDelete(student)} />}
+                            {canManageStudents && <IconButton icon={Pencil} label={t("Modifier")} disabled={student.offlinePending} onClick={() => openEdit(student)} />}
+                            {canManageStudents && <IconButton icon={Trash2} label={t("Supprimer")} disabled={student.offlinePending} tone="danger" onClick={() => setToDelete(student)} />}
                           </div>
                         </td>
                       </tr>
@@ -637,16 +707,16 @@ export function Students() {
       />
 
       {parentAccess && (
-        <ParentAccessModal access={parentAccess} onClose={() => setParentAccess(null)} />
+        <ParentAccessModal access={parentAccess} onClose={closeCreationAccess} hasPendingCard={Boolean(queuedCardPreview)} />
       )}
       {studentInvitation && (
-        <StudentInvitationModal invitation={studentInvitation} onClose={() => setStudentInvitation(null)} />
+        <StudentInvitationModal invitation={studentInvitation} onClose={closeCreationAccess} hasPendingCard={Boolean(queuedCardPreview)} />
       )}
 
       <StudentDrawer
         studentId={detailId}
         onClose={() => setDetailId(null)}
-        canManage={isAdmin}
+        canManage={canManageStudents}
         studentPortalEnabled={Boolean(studentPortalStatus.data?.enabled)}
         onParentAccess={setParentAccess}
         onEdit={(student) => { setDetailId(null); openEdit(student); }}
@@ -830,6 +900,15 @@ function StudentDrawer({
                   </div>
                 </Card>
 
+                {isParent && student.studentType !== 'etudiant' && (
+                  <ParentChildAccount
+                    studentId={student.id}
+                    studentName={`${student.firstName} ${student.lastName}`}
+                    studentStatus={student.status}
+                    access={data.childAccess ?? null}
+                  />
+                )}
+
                 {canManage && studentPortalEnabled && student.studentType === 'etudiant' && <>
                   <StudentAccountInvitation studentId={student.id} studentEmail={student.studentEmail ?? null} isActive={student.status === 'actif'} />
                   <StudentPersonalDocuments studentId={student.id} />
@@ -977,7 +1056,7 @@ function InfoRow({ icon: Icon, label, value }: { icon: typeof Phone; label: stri
  * Un clic copie un message prêt à envoyer par WhatsApp ou par SMS si l'e-mail
  * de l'établissement n'est pas encore actif.
  */
-function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose: () => void }) {
+function ParentAccessModal({ access, onClose, hasPendingCard }: { access: ParentAccess; onClose: () => void; hasPendingCard: boolean }) {
   const toast = useToast();
   const [copied, setCopied] = useState<string | null>(null);
   const credentials = access.credentials;
@@ -1060,6 +1139,7 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
         ) : (
           <p className="small muted">{<StaticText source={"Aucun nouvel identifiant n’a été généré : la famille possède déjà un compte et son mot de passe reste inchangé. Utilisez « Nouveau mot de passe » pour le régénérer."} />}</p>
         )}
+        {hasPendingCard && <div className="callout info small"><CreditCard size={16} /><span><StaticText source="Fermez cette fenêtre pour ouvrir l’aperçu de la carte scolaire." /></span></div>}
       </div>
     </Modal>
   );
@@ -1264,6 +1344,157 @@ function FamilyNotifications({
   );
 }
 
+/** Gestion autonome de l'accès de l'enfant par le parent qui lui est rattaché. */
+function ParentChildAccount({
+  studentId, studentName, studentStatus, access,
+}: {
+  studentId: string; studentName: string; studentStatus: string;
+  access: NonNullable<StudentDetail['childAccess']> | null;
+}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [credentials, setCredentials] = useState<ChildAccessCredentials | null>(null);
+  const [error, setError] = useState('');
+  const [confirmSuspend, setConfirmSuspend] = useState(false);
+  const [copied, setCopied] = useState<'loginId' | 'password' | null>(null);
+  const childAccess = access;
+
+  function saveAccess(next: NonNullable<StudentDetail['childAccess']>) {
+    queryClient.setQueryData<StudentDetail>(['student', studentId], (current) => current
+      ? { ...current, childAccess: next }
+      : current);
+    void queryClient.invalidateQueries({ queryKey: ['student', studentId] });
+  }
+
+  const create = useMutation({
+    mutationFn: () => post<{ childAccess: NonNullable<StudentDetail['childAccess']>; credentials: ChildAccessCredentials }>(
+      `/students/${studentId}/child-access`, {},
+    ),
+    onSuccess: (result) => {
+      setError(''); setCredentials(result.credentials); saveAccess(result.childAccess);
+      toast.success('Accès individuel créé', `L'identifiant de ${studentName} est prêt à transmettre en privé.`);
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : 'Impossible de créer cet accès.'),
+  });
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) => patch<{ childAccess: NonNullable<StudentDetail['childAccess']> }>(
+      `/students/${studentId}/child-access`, { enabled },
+    ),
+    onSuccess: (result, enabled) => {
+      setError(''); saveAccess(result.childAccess); setConfirmSuspend(false);
+      toast.success(enabled ? 'Accès individuel rétabli' : 'Accès individuel suspendu',
+        enabled ? `${studentName} peut de nouveau se connecter.` : `La session de ${studentName} a été révoquée.`);
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : 'Impossible de modifier cet accès.'),
+  });
+  const reset = useMutation({
+    mutationFn: () => post<{ childAccess: NonNullable<StudentDetail['childAccess']>; credentials: ChildAccessCredentials }>(
+      `/students/${studentId}/child-access/reset-password`, {},
+    ),
+    onSuccess: (result) => {
+      setError(''); setCredentials(result.credentials); saveAccess(result.childAccess);
+      toast.success('Mot de passe renouvelé', 'Les anciennes sessions de connexion ont été révoquées.');
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : 'Impossible de réinitialiser le mot de passe.'),
+  });
+  const busy = create.isPending || toggle.isPending || reset.isPending;
+  const statusLabel = !childAccess?.available ? 'Fonctionnalité indisponible'
+    : childAccess.status === 'actif' ? 'Accès actif'
+      : childAccess.status === 'non_cree' ? 'Aucun accès créé'
+        : childAccess.status === 'suspendu' ? 'Accès suspendu'
+          : childAccess.status === 'fiche_inactive' ? 'Fiche scolaire inactive'
+            : 'Vérification nécessaire';
+  const statusTone = childAccess?.status === 'actif' ? 'success'
+    : childAccess?.status === 'non_cree' ? 'neutral'
+      : childAccess?.status === 'suspendu' ? 'warning' : 'danger';
+
+  async function copyCredential(kind: 'loginId' | 'password', value: string) {
+    try {
+      await navigator.clipboard?.writeText(value);
+      setCopied(kind);
+      window.setTimeout(() => setCopied((current) => current === kind ? null : current), 1800);
+    } catch {
+      setError('Copie impossible sur cet appareil. Sélectionnez le texte pour le copier.');
+    }
+  }
+
+  return <>
+    <Card className="card-pad">
+      <div className="row gap-8 wrap" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div>
+          <h3><KeyRound size={17} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />Accès de connexion de l’enfant</h3>
+          <p className="small muted mt-4">Un compte distinct, rattaché à sa fiche scolaire chez {childAccess?.schoolName ?? 'votre établissement'} — il ne partage pas vos identifiants parent.</p>
+        </div>
+        <Badge tone={statusTone}>{statusLabel}</Badge>
+      </div>
+
+      {!childAccess?.available ? (
+        <p className="small muted mt-12">Le portail individuel n’est pas activé pour le moment. Contactez l’établissement si vous souhaitez demander cet accès.</p>
+      ) : childAccess.status === 'non_cree' ? (
+        <div className="stack gap-8 mt-12">
+          <p className="small muted">Vous recevrez un identifiant propre à l’enfant et un mot de passe à lui remettre. Vous pourrez ensuite suspendre l’accès ou renouveler son mot de passe depuis cette fiche.</p>
+          <Button variant="primary" icon={KeyRound} loading={create.isPending}
+            disabled={busy || studentStatus !== 'actif'} onClick={() => { setError(''); create.mutate(); }}>
+            Accorder un accès individuel
+          </Button>
+          {studentStatus !== 'actif' && <p className="tiny muted">La fiche scolaire doit être active pour autoriser la connexion.</p>}
+        </div>
+      ) : childAccess.status === 'a_verifier' ? (
+        <p className="small muted mt-12">Le compte relié à cette fiche nécessite une vérification par le secrétariat.</p>
+      ) : (
+        <div className="stack gap-8 mt-12">
+          {childAccess.loginId && <div className="small"><strong>Identifiant de l’enfant :</strong> <code>{childAccess.loginId}</code></div>}
+          {childAccess.lastLoginAt && <p className="tiny muted">Dernière connexion : {relativeTime(childAccess.lastLoginAt)}</p>}
+          {childAccess.status === 'fiche_inactive' && <p className="small" style={{ color: 'var(--danger-700, #b42318)' }}>L’accès est bloqué tant que la fiche scolaire est suspendue ou inactive.</p>}
+          <div className="row gap-8 wrap">
+            <Button size="sm" variant="secondary" icon={KeyRound} loading={reset.isPending}
+              disabled={busy || !childAccess.loginId || studentStatus !== 'actif'} onClick={() => { setError(''); reset.mutate(); }}>
+              Renouveler le mot de passe
+            </Button>
+            {childAccess.enabled ? (
+              <Button size="sm" variant="soft-danger" icon={ShieldCheck} disabled={busy}
+                onClick={() => setConfirmSuspend(true)}>Suspendre l’accès</Button>
+            ) : childAccess.status === 'suspendu' && studentStatus === 'actif' ? (
+              <Button size="sm" variant="primary" icon={ShieldCheck} loading={toggle.isPending}
+                disabled={busy} onClick={() => { setError(''); toggle.mutate(true); }}>Rétablir l’accès</Button>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {error && <p role="alert" className="form-alert mt-12">{error}</p>}
+
+      {credentials && <div className="callout success stack gap-8 mt-16">
+        <div>
+          <strong>Identifiants prêts à transmettre</strong>
+          <p className="tiny">Conservez ces informations et remettez-les à l’enfant en privé. Le mot de passe ne sera plus affiché après fermeture de cette fiche.</p>
+        </div>
+        <div className="stack gap-6">
+          <label className="label">Identifiant de connexion</label>
+          <div className="row gap-8"><Input readOnly value={credentials.loginId} onFocus={(event) => event.currentTarget.select()} />
+            <IconButton icon={copied === 'loginId' ? Check : Copy} label="Copier l’identifiant" onClick={() => void copyCredential('loginId', credentials.loginId)} /></div>
+          <label className="label">Mot de passe provisoire</label>
+          <div className="row gap-8"><Input readOnly value={credentials.password} onFocus={(event) => event.currentTarget.select()} style={{ fontFamily: 'monospace' }} />
+            <IconButton icon={copied === 'password' ? Check : Copy} label="Copier le mot de passe" onClick={() => void copyCredential('password', credentials.password)} /></div>
+        </div>
+        <div className="row gap-8 wrap">
+          <Link to={credentials.loginUrl} className="btn btn-secondary btn-sm">Page de connexion</Link>
+          <Button size="sm" variant="ghost" onClick={() => setCredentials(null)}>Masquer les identifiants</Button>
+        </div>
+      </div>}
+    </Card>
+    <ConfirmDialog
+      open={confirmSuspend}
+      onClose={() => setConfirmSuspend(false)}
+      onConfirm={() => toggle.mutate(false)}
+      loading={toggle.isPending}
+      title="Suspendre l’accès de connexion ?"
+      description={`L’enfant ne pourra plus se connecter à son espace. Ses sessions en cours seront révoquées, sans supprimer sa fiche scolaire.`}
+      confirmLabel="Suspendre l’accès"
+    />
+  </>;
+}
+
 /** Lien de secours : les invitations automatiques partent à l'inscription. */
 function StudentAccountInvitation({ studentId, studentEmail, isActive }: { studentId: string; studentEmail: string | null; isActive: boolean }) {
   const [link, setLink] = useState('');
@@ -1345,7 +1576,7 @@ function StudentPersonalDocuments({ studentId }: { studentId: string }) {
   </Card>;
 }
 
-function StudentInvitationModal({ invitation, onClose }: { invitation: StudentInvitation; onClose: () => void }) {
+function StudentInvitationModal({ invitation, onClose, hasPendingCard }: { invitation: StudentInvitation; onClose: () => void; hasPendingCard: boolean }) {
   const deliveryMessage = invitation.deliveryStatus === 'envoye'
     ? 'E-mail d’activation envoyé.'
     : invitation.deliveryStatus === 'en_attente'
@@ -1357,6 +1588,7 @@ function StudentInvitationModal({ invitation, onClose }: { invitation: StudentIn
     <div className="stack gap-10"><p className="small muted">{deliveryMessage}{<StaticText source={" Vous pouvez aussi transmettre ce lien en privé :"} />}</p>
       <Input readOnly value={invitation.link} onFocus={(event) => event.currentTarget.select()} />
       <Button type="button" variant="secondary" onClick={() => void navigator.clipboard?.writeText(invitation.link)}>{<StaticText source={"Copier le lien"} />}</Button>
+      {hasPendingCard && <div className="callout info small"><CreditCard size={16} /><span><StaticText source="Fermez cette fenêtre pour ouvrir l’aperçu de la carte scolaire." /></span></div>}
     </div>
   </Modal>;
 }

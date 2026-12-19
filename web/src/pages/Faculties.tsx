@@ -7,6 +7,7 @@ import {
 import { del, get, patch, post, ApiError } from '../lib/api';
 import type { Faculty } from '../lib/types';
 import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import { DEGREE_TONE, PROGRAM_STATUS, labelOf, toneOf } from '../lib/labels';
 import { formatMoney } from '../lib/format';
 import {
@@ -29,7 +30,7 @@ export function Faculties() {
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const isAdmin = user?.role === 'admin';
+  const canManageUniversity = hasStaffPermission(user, 'university.manage');
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Faculty | null>(null);
@@ -101,7 +102,7 @@ export function Faculties() {
       <PageHeader
         title={__snaT("Facultés")}
         subtitle="Structures universitaires, doyens et filières rattachées."
-        actions={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle faculté</Button> : undefined}
+        actions={canManageUniversity ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle faculté</Button> : undefined}
       />
 
       <div className="grid grid-4">
@@ -125,7 +126,7 @@ export function Faculties() {
             icon={Building2}
             title="Aucune faculté"
             description="Créez la première faculté pour organiser les filières et les unités d'enseignement."
-            action={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Créer une faculté</Button> : undefined}
+            action={canManageUniversity ? <Button variant="primary" icon={Plus} onClick={openCreate}>Créer une faculté</Button> : undefined}
           />
         </Card>
       )}
@@ -148,7 +149,7 @@ export function Faculties() {
                   </div>
                 </div>
               </div>
-              {isAdmin && (
+              {canManageUniversity && (
                 <div className="actions" style={{ opacity: 1 }}>
                   <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(faculty)} />
                   <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(faculty)} />

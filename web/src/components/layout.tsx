@@ -5,13 +5,16 @@ import {
   Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, UserRound, MessagesSquare,
   Building2, Layers, CalendarDays, Library, UserCheck, CreditCard, BadgeDollarSign,
   ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone, Keyboard, ReceiptText, Home,
-  UtensilsCrossed, Banknote, ShoppingBag,
+  UtensilsCrossed, Banknote, ShoppingBag, Clock3, Mail, Phone,
 } from 'lucide-react';
 import { clsx } from 'clsx';
-import { useIsFetching } from '@tanstack/react-query';
+import { useIsFetching, useQuery } from '@tanstack/react-query';
 import { useAuth } from '../lib/auth';
+import { get } from '../lib/api';
 import { ROLE_LABEL } from '../lib/labels';
-import { Avatar, IconButton } from './ui';
+import { Avatar, Button, IconButton } from './ui';
+import { Modal } from './overlays';
+import { hasStaffModule, hasStaffPermission } from '../lib/staff-permissions';
 import { Logo } from './logo';
 import { NotificationsBell } from './notifications-bell';
 import { MobileTabBar } from './mobile-tabs';
@@ -41,6 +44,10 @@ export interface NavItem {
   roles: string[];
   /** Domaine requis pour un compte du personnel (voir `server/roles.js`). */
   module?: string;
+  /** Service contrôlé par la super-administration pour l'établissement. */
+  service?: string;
+  /** Permission requise pour ouvrir la page (même règle que RoleGate). */
+  permission?: string;
 }
 
 const SECTIONS: { title: string; items: NavItem[] }[] = [
@@ -48,56 +55,56 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
     title: 'Pilotage',
     items: [
       { to: '/app', label: 'Tableau de bord', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent', 'staff'] },
-      { to: '/app/messages', label: 'Messagerie', icon: MessagesSquare, roles: ['admin', 'teacher', 'parent', 'staff'] },
-      { to: '/app/rapports', label: 'Rapports & analyses', icon: BarChart3, roles: ['admin', 'teacher'] },
+      { to: '/app/messages', label: 'Messagerie', icon: MessagesSquare, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'announcements', service: 'communication' },
+      { to: '/app/rapports', label: 'Rapports & analyses', icon: BarChart3, roles: ['admin', 'teacher', 'staff'], module: 'analytics', service: 'analytique' },
     ],
   },
   {
     title: 'Scolarité',
     items: [
-      { to: '/app/eleves', label: 'Élèves', icon: Users, roles: ['admin', 'teacher'] },
+      { to: '/app/eleves', label: 'Élèves', icon: Users, roles: ['admin', 'teacher', 'staff'], module: 'students' },
       { to: '/app/mes-enfants', label: 'Mes enfants', icon: Users, roles: ['parent'] },
-      { to: '/app/classes', label: 'Classes', icon: School, roles: ['admin', 'teacher'] },
+      { to: '/app/classes', label: 'Classes', icon: School, roles: ['admin', 'teacher', 'staff'], module: 'classes' },
       { to: '/app/enseignants', label: 'Enseignants', icon: GraduationCap, roles: ['admin', 'staff'], module: 'teachers' },
-      { to: '/app/presences', label: 'Présences', icon: UserCheck, roles: ['admin', 'teacher'] },
-      { to: '/app/cartes', label: 'Cartes scolaires', icon: CreditCard, roles: ['admin', 'teacher'] },
+      { to: '/app/presences', label: 'Présences', icon: UserCheck, roles: ['admin', 'teacher', 'staff'], module: 'attendance', service: 'presences' },
+      { to: '/app/cartes', label: 'Cartes scolaires', icon: CreditCard, roles: ['admin', 'teacher', 'staff'], module: 'cards', service: 'presences' },
     ],
   },
   {
     title: 'Université',
     items: [
-      { to: '/app/facultes', label: 'Facultés', icon: Building2, roles: ['admin', 'teacher'] },
-      { to: '/app/filieres', label: 'Filières', icon: Layers, roles: ['admin', 'teacher'] },
-      { to: '/app/unites', label: "Unités d'enseignement", icon: BookOpen, roles: ['admin', 'teacher'] },
-      { to: '/app/emploi-du-temps', label: 'Emploi du temps', icon: CalendarDays, roles: ['admin', 'teacher'] },
-      { to: '/app/bibliotheque', label: 'Bibliothèque', icon: Library, roles: ['admin'] },
-      { to: '/app/residences', label: 'Résidences & internat', icon: Home, roles: ['admin', 'teacher'] },
+      { to: '/app/facultes', label: 'Facultés', icon: Building2, roles: ['admin', 'teacher', 'staff'], module: 'university', service: 'universite' },
+      { to: '/app/filieres', label: 'Filières', icon: Layers, roles: ['admin', 'teacher', 'staff'], module: 'university', service: 'universite' },
+      { to: '/app/unites', label: "Unités d'enseignement", icon: BookOpen, roles: ['admin', 'teacher', 'staff'], module: 'university', service: 'universite' },
+      { to: '/app/emploi-du-temps', label: 'Emploi du temps', icon: CalendarDays, roles: ['admin', 'teacher', 'staff'], module: 'timetable', service: 'emploi_du_temps' },
+      { to: '/app/bibliotheque', label: 'Bibliothèque', icon: Library, roles: ['admin', 'teacher', 'staff'], module: 'library', service: 'bibliotheque' },
+      { to: '/app/residences', label: 'Résidences & internat', icon: Home, roles: ['admin', 'teacher', 'staff'], module: 'residences', service: 'residences' }
     ],
   },
   {
     title: 'Administration',
     items: [
-      { to: '/app/inscriptions', label: 'Inscriptions', icon: ClipboardList, roles: ['admin'] },
+      { to: '/app/inscriptions', label: 'Inscriptions', icon: ClipboardList, roles: ['admin', 'staff'], module: 'admissions' },
       { to: '/app/parents', label: 'Parents & familles', icon: Users, roles: ['admin'] },
       { to: '/app/equipe', label: 'Équipe & accès', icon: Users, roles: ['admin'] },
       { to: '/app/etablissements', label: 'Établissements', icon: Building2, roles: ['admin'] },
-      { to: '/app/cantine', label: 'Cantine', icon: UtensilsCrossed, roles: ['admin', 'staff'], module: 'canteen' },
-      { to: '/app/paiements', label: 'Paiements', icon: Wallet, roles: ['admin', 'parent'] },
-      { to: '/app/paiements-avances', label: 'Paiements avancés', icon: ReceiptText, roles: ['admin'] },
-      { to: '/app/paiements-avances?onglet=encaissements', label: 'Encaissements & retraits', icon: Banknote, roles: ['admin'] },
-      { to: '/app/resultats', label: 'Résultats', icon: Award, roles: ['admin', 'teacher', 'parent'] },
+      { to: '/app/cantine', label: 'Cantine', icon: UtensilsCrossed, roles: ['admin', 'staff'], module: 'canteen', service: 'cantine' },
+      { to: '/app/paiements', label: 'Paiements', icon: Wallet, roles: ['admin', 'parent', 'staff'], module: 'payments', service: 'paiements' },
+      { to: '/app/paiements-avances', label: 'Paiements avancés', icon: ReceiptText, roles: ['admin', 'staff'], module: 'finance', service: 'paiements', permission: 'finance.manage' },
+      { to: '/app/paiements-avances?onglet=encaissements', label: 'Encaissements & retraits', icon: Banknote, roles: ['admin', 'staff'], module: 'finance', service: 'paiements', permission: 'finance.manage' },
+      { to: '/app/resultats', label: 'Résultats', icon: Award, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'grades', service: 'notes' },
       { to: '/app/abonnement', label: 'Abonnement', icon: BadgeDollarSign, roles: ['admin'] },
-      { to: '/app/assistance', label: 'Assistance', icon: LifeBuoy, roles: ['admin', 'parent'] },
+      { to: '/app/assistance', label: 'Assistance', icon: LifeBuoy, roles: ['admin', 'parent', 'teacher', 'staff'] },
     ],
   },
   {
     title: 'Pédagogie',
     items: [
-      { to: '/app/cours', label: 'Cours en ligne', icon: BookOpen, roles: ['admin', 'teacher'] },
-      { to: '/app/ressources', label: 'Boutique de ressources', icon: ShoppingBag, roles: ['admin', 'parent'] },
-      { to: '/app/apprendre', label: 'Apprendre à la maison', icon: BookOpen, roles: ['parent'] },
-      { to: '/app/tuteur', label: 'Assistant pédagogique', icon: BookOpen, roles: ['admin', 'teacher'] },
-      { to: '/app/annonces', label: 'Annonces', icon: Megaphone, roles: ['admin', 'teacher', 'parent'] },
+      { to: '/app/cours', label: 'Cours en ligne', icon: BookOpen, roles: ['admin', 'teacher', 'staff'], module: 'courses', service: 'cours_en_ligne' },
+      { to: '/app/ressources', label: 'Boutique de ressources', icon: ShoppingBag, roles: ['admin', 'parent'], service: 'boutique_ressources' },
+      { to: '/app/apprendre', label: 'Apprendre à la maison', icon: BookOpen, roles: ['parent'], service: 'cours_en_ligne' },
+      { to: '/app/tuteur', label: 'Assistant pédagogique', icon: BookOpen, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'courses', service: 'cours_en_ligne' },
+      { to: '/app/annonces', label: 'Annonces', icon: Megaphone, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'announcements', service: 'communication' }
     ],
   },
 ];
@@ -114,7 +121,7 @@ const ALL_ITEMS = SECTIONS.flatMap((section) => section.items);
 export function AppShell() {
   const { user, logout } = useAuth();
   const siteContentQuery = useSiteContent();
-  const secretariat = mergeContent(siteContentQuery.data).secretariat;
+  const platformContact = mergeContent(siteContentQuery.data).contact;
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const toast = useToast();
@@ -125,8 +132,17 @@ export function AppShell() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [secretariatOpen, setSecretariatOpen] = useState(false);
   const [theme, setThemeState] = useState<Theme>(() => readTheme());
   const menuRef = useRef<HTMLDivElement>(null);
+  const tenantId = user?.tenantId ?? user?.tenant?.id ?? null;
+  const serviceModulesQuery = useQuery({
+    queryKey: ['tenant-modules', tenantId],
+    queryFn: () => get<{ enabled: string[] }>('/modules'),
+    enabled: Boolean(tenantId),
+    staleTime: 30_000,
+  });
+  const enabledServices = serviceModulesQuery.data?.enabled;
 
   // Raccourci global ⌘K / Ctrl+K (et « / » hors champ de saisie).
   useEffect(() => {
@@ -202,13 +218,31 @@ export function AppShell() {
   if (!user) return null;
 
   const role = user.role;
+  const parentHelp = role === 'parent';
+  const schoolName = user.tenant?.name ?? 'votre établissement';
+  const helpPhone = parentHelp ? user.tenant?.phone ?? null : platformContact.phone;
+  const helpEmail = parentHelp ? user.tenant?.email ?? null : platformContact.email;
+  const helpHours = parentHelp ? '' : platformContact.hours;
+  const helpButtonLabel = parentHelp ? 'Aide de l’école' : 'Aide plateforme';
+  const helpTitle = parentHelp ? 'Contacts de l’établissement' : 'Assistance de la plateforme';
+  const helpDescription = parentHelp
+    ? 'Coordonnées de l’établissement de votre enfant.'
+    : 'Contactez l’équipe de la plateforme School Net Academy.';
   const institutionMode = institutionDashboardMode(user.tenant?.institutionType, user.tenant?.kind);
   /** Un compte du personnel ne voit que les entrées de son domaine. */
   const visibleFor = (item: NavItem) => {
     if (!item.roles.includes(role) || !institutionRouteVisible(institutionMode, item.to)) return false;
-    if (role !== 'staff') return true;
-    if (!item.module) return true;
-    return (user.staffModules ?? []).includes(item.module);
+    // Une route à service activé n'est pas affichée tant que l'état du tenant
+    // n'a pas été chargé : la barre latérale ne clignote pas avec des liens
+    // auxquels l'API répondrait ensuite 403.
+    if (item.service && tenantId && !enabledServices) return false;
+    // L'historique des achats reste accessible aux familles et à la direction,
+    // même lorsque le catalogue et les nouveaux achats sont suspendus.
+    if (item.service && item.service !== 'boutique_ressources'
+        && enabledServices && !enabledServices.includes(item.service)) return false;
+    if (item.module && (role === 'staff' || role === 'teacher') && !hasStaffModule(user, item.module)) return false;
+    if (item.permission && !hasStaffPermission(user, item.permission)) return false;
+    return true;
   };
   // L'espace de paramètres plateforme reste dans sa coquille dédiée, même si le
   // compte super-admin est aussi rattaché à un établissement.
@@ -297,15 +331,18 @@ export function AppShell() {
         <div className="sidebar-language"><LanguageSelector /></div>
         <div className="sidebar-foot">
           <div className="sidebar-help">
-            <div className="row gap-8">
-              <LifeBuoy size={14} style={{ color: '#5eead4' }} />
-              <strong>{<StaticText source={"Besoin d'aide ?"} />}</strong>
-            </div>
-            {secretariat.hours && <p>{<StaticText source={"Le secrétariat répond "} />}{secretariat.hours}</p>}
-            {(secretariat.phone || secretariat.email) && <div className="sidebar-help-contacts">
-              {secretariat.phone && <a href={`tel:${secretariat.phone.replace(/[^+\d]/g, '')}`}>{secretariat.phone}</a>}
-              {secretariat.email && <a href={`mailto:${secretariat.email}`}>{secretariat.email}</a>}
-            </div>}
+            <button
+              type="button"
+              className="sidebar-help-trigger"
+              onClick={() => setSecretariatOpen(true)}
+              aria-haspopup="dialog"
+              aria-label={t(helpButtonLabel)}
+              title={t(helpButtonLabel)}
+              aria-expanded={secretariatOpen}
+            >
+              <LifeBuoy size={16} />
+              <span>{t(helpButtonLabel)}</span>
+            </button>
           </div>
           <div className="sidebar-user">
             <Avatar name={user.name} color={user.avatarColor} src={user.profilePhoto} size="sm" />
@@ -361,7 +398,7 @@ export function AppShell() {
                 <span className="hide-sm">{trialLabel}</span>
               </NavLink>
             )}
-            <NotificationsBell />
+            {(!tenantId || enabledServices?.includes('communication')) && <NotificationsBell />}
             <div style={{ position: 'relative' }} ref={menuRef}>
               <button className="topbar-user" onClick={() => setMenuOpen((open) => !open)} aria-label="Menu du compte" data-sna-i18n-aria-label={"Menu du compte"} aria-expanded={menuOpen}>
                 <Avatar name={user.name} color={user.avatarColor} src={user.profilePhoto} size="sm" />
@@ -408,10 +445,64 @@ export function AppShell() {
         <main className="page" id="contenu-principal" tabIndex={-1} dir={language === 'ar' ? 'rtl' : 'ltr'}>
           <Outlet />
         </main>
-        <MobileTabBar role={role} modules={user.staffModules} institutionMode={institutionMode} onMore={() => setSidebarOpen(true)} moreOpen={sidebarOpen} />
+        <MobileTabBar user={user} enabledServices={tenantId ? enabledServices ?? [] : undefined} institutionMode={institutionMode} onMore={() => setSidebarOpen(true)} moreOpen={sidebarOpen} />
         <AiChat />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
         <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        <Modal
+          open={secretariatOpen}
+          onClose={() => setSecretariatOpen(false)}
+          title={t(helpTitle)}
+          description={t(helpDescription)}
+          footer={(
+            <>
+              <Button variant="ghost" onClick={() => setSecretariatOpen(false)}>{t('Fermer')}</Button>
+              <Button
+                variant="primary"
+                icon={MessagesSquare}
+                onClick={() => { setSecretariatOpen(false); navigate('/app/assistance'); }}
+              >
+                {t('Ouvrir l’assistance')}
+              </Button>
+            </>
+          )}
+        >
+          {parentHelp && <p className="tiny muted mb-8">{schoolName}</p>}
+          <div className="secretariat-contacts">
+            {helpPhone && (
+              <a className="secretariat-contact-row" href={`tel:${helpPhone.replace(/[^0-9+]/g, '')}`}>
+                <span className="secretariat-contact-icon"><Phone size={16} /></span>
+                <span className="secretariat-contact-copy">
+                  <span className="secretariat-contact-label">{t(parentHelp ? 'Téléphone de l’école' : 'Téléphone de la plateforme')}</span>
+                  <strong className="secretariat-contact-value">{helpPhone}</strong>
+                </span>
+              </a>
+            )}
+            {helpEmail && (
+              <a className="secretariat-contact-row" href={`mailto:${helpEmail}`}>
+                <span className="secretariat-contact-icon"><Mail size={16} /></span>
+                <span className="secretariat-contact-copy">
+                  <span className="secretariat-contact-label">{t(parentHelp ? 'E-mail de l’école' : 'E-mail de la plateforme')}</span>
+                  <strong className="secretariat-contact-value">{helpEmail}</strong>
+                </span>
+              </a>
+            )}
+            {helpHours && (
+              <div className="secretariat-contact-hours">
+                <span className="secretariat-contact-icon"><Clock3 size={15} /></span>
+                <span className="secretariat-contact-copy">
+                  <span className="secretariat-contact-label">{t('Horaires')}</span>
+                  <strong className="secretariat-contact-value">{helpHours}</strong>
+                </span>
+              </div>
+            )}
+            {!helpPhone && !helpEmail && !helpHours && (
+              <p className="secretariat-empty">{t(parentHelp
+                ? 'Votre établissement n’a pas encore renseigné ses coordonnées. Utilisez l’assistance intégrée.'
+                : 'Les coordonnées de la plateforme ne sont pas disponibles pour le moment.')}</p>
+            )}
+          </div>
+        </Modal>
       </div>
     </div>
   );

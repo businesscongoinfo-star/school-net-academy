@@ -17,6 +17,16 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    modulePreload: {
+      // L'entrée HTML partagée ne doit pas télécharger d'avance les graphiques
+      // du tableau de bord ni les bibliothèques PDF des rapports. Ces blocs
+      // restent chargés par leur import de route, quand l'utilisateur en a besoin.
+      resolveDependencies: (_filename, dependencies, { hostType }) => (
+        hostType === 'html'
+          ? dependencies.filter((dependency) => !/(?:^|\/)(?:charts|report-pdf)-[^/]+\.js$/.test(dependency))
+          : dependencies
+      ),
+    },
     rollupOptions: {
       output: {
         /**
@@ -26,6 +36,7 @@ export default defineConfig({
          */
         manualChunks(id: string) {
           if (!id.includes('node_modules')) return undefined;
+          if (/\/node_modules\/(jspdf|html2canvas|canvg|fast-png|fflate|pako|rgbcolor|stackblur-canvas|svg-pathdata|raf|core-js|regenerator-runtime)\//.test(id)) return 'report-pdf';
           if (id.includes('lucide-react')) return 'icons';
           if (id.includes('recharts') || id.includes('d3-') || id.includes('victory')) return 'charts';
           if (id.includes('@tanstack')) return 'query';

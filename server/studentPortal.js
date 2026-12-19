@@ -22,11 +22,16 @@ export function createStudentPortalTables(db) {
 export function studentIdentity(db, userId) {
   if (!userId) return null;
   return db.prepare(`SELECT s.id, s.school_id, s.first_name, s.last_name, s.matricule,
-       s.class_id, s.program_id, COALESCE(NULLIF(trim(c.level),''), s.academic_level) AS level
+       s.student_type AS student_type, s.class_id, s.program_id,
+       c.name AS class_name, t.name AS school_name,
+       COALESCE(NULLIF(trim(c.level),''), s.academic_level) AS level
     FROM student_accounts a
     JOIN users u ON u.id=a.user_id AND u.role='student' AND u.status='actif' AND u.tenant_id=a.school_id
-    JOIN students s ON s.id=a.student_id AND s.school_id=a.school_id AND s.student_type='etudiant' AND s.status='actif'
-    JOIN tenants t ON t.id=a.school_id AND ${STUDENT_PROFILE_TENANT_SQL}
+    JOIN students s ON s.id=a.student_id AND s.school_id=a.school_id AND s.status='actif'
+      AND s.student_type IN ('eleve','etudiant')
+      AND (s.student_type='etudiant' OR a.login_id IS NOT NULL)
+    JOIN tenants t ON t.id=a.school_id
+      AND (s.student_type='eleve' OR (s.student_type='etudiant' AND ${STUDENT_PROFILE_TENANT_SQL}))
     LEFT JOIN classes c ON c.id=s.class_id AND c.school_id=s.school_id
     WHERE a.user_id=?`).get(userId) ?? null;
 }
@@ -94,7 +99,11 @@ export function studentPortalSnapshot(db, userId) {
     ORDER BY s.start_time LIMIT 40`).all(student.school_id, today,
     student.program_id ?? null, student.program_id ?? null, student.class_id ?? null, student.class_id ?? null);
   return {
-    student: { id: student.id, firstName: student.first_name, lastName: student.last_name, matricule: student.matricule, level: student.level },
+    student: {
+      id: student.id, firstName: student.first_name, lastName: student.last_name,
+      matricule: student.matricule, level: student.level,
+      studentType: student.student_type, className: student.class_name, schoolName: student.school_name,
+    },
     today, todaySchedule: todaySchedule.map((row) => ({ ...row })),
     courses: courses.map((row) => ({ ...row })), lessons,
     documents: studentPortalDocuments(db, student), announcements: announcements.map((row) => ({ ...row })),

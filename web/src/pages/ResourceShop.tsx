@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDownToLine, BookOpen, CheckCircle2, FileCheck2, FileText, Layers3, Mail, Pencil, Plus, RefreshCw, ShoppingBag, Wallet } from 'lucide-react';
 import { ApiError, del, get, patch, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { formatDate, formatNumber } from '../lib/format';
 import { useLanguage, translate } from '../lib/language';
-import { Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, Textarea } from '../components/ui';
+import { Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, StatCard, Textarea } from '../components/ui';
 import { ReceiptDocument, type ReceiptDocumentData } from '../components/ReceiptDocument';
 
 
@@ -15,7 +16,7 @@ type Level = { id: string; name: string; kind: LevelKind; classId: string | null
 type SchoolOption = { id: string; name: string; level?: string; code?: string; degree?: string };
 type Operator = { code: string; label: string; collectionBps: number; payoutBps: number };
 type StudentOption = { id: string; name: string; studentType: string; className: string | null; programName: string | null; level: string | null };
-type ShopContext = { role: string; buyerName: string; school: { id: string; name: string; kind: string; institutionType: string };
+type ShopContext = { role: string; buyerName: string; shopEnabled: boolean; school: { id: string; name: string; kind: string; institutionType: string };
   currency: string; decimals: number; country: string; onlineCollection: boolean; paymentReady: boolean;
   paymentReason: string | null; operators: Operator[]; classes?: SchoolOption[]; programs?: SchoolOption[];
   students?: StudentOption[]; student?: StudentOption };
@@ -30,6 +31,21 @@ type ShopPurchase = { id: string; reference: string; status: 'en_attente' | 'pay
   amountMinor: number; chargedMinor: number; currency: string; operator: string; emailDeliveryStatus: string | null;
   emailSentAt: string | null; createdAt: string; confirmedAt: string | null; checkoutUrl: string | null;
   downloadUrl: string | null; verificationToken: string | null };
+type SalesCurrencySummary = { currency: string; decimals: number; totalPurchases: number; paidCount: number;
+  pendingCount: number; failedCount: number; paidPrincipalMinor: number; paidChargedMinor: number;
+  paidFeesMinor: number; pendingPrincipalMinor: number; pendingChargedMinor: number };
+type SalesStudent = { studentId: string; studentName: string; currency: string; decimals: number;
+  purchaseCount: number; paidCount: number; paidPrincipalMinor: number; paidChargedMinor: number; latestAt: string | null };
+type ResourceSale = { id: string; reference: string; buyerRole: 'parent' | 'student'; buyerName: string;
+  buyerEmail: string | null; beneficiaryId: string | null; beneficiaryName: string | null;
+  resourceId: string | null; resourceTitle: string; resourceFileName: string | null;
+  amountMinor: number; chargedMinor: number; currency: string; decimals: number; operator: string;
+  status: 'en_attente' | 'paye' | 'echec'; createdAt: string; confirmedAt: string | null;
+  emailDeliveryStatus: string | null };
+type SalesResponse = { summary: { totalPurchases: number; paidCount: number; pendingCount: number;
+  failedCount: number; unassignedBeneficiaryCount: number; byCurrency: SalesCurrencySummary[] };
+  students: SalesStudent[]; items: ResourceSale[];
+  pagination: { limit: number; offset: number; total: number; hasMore: boolean } };
 type Quote = { principalMinor: number; totalMinor: number; surchargeMinor: number; collectionFeeMinor: number;
   payoutFeeMinor: number; currency: string; operator: string; operatorLabel: string };
 type PurchaseCheck = { state: string; checkoutUrl?: string | null; message?: string };
@@ -198,7 +214,7 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
   const activeStudentId = isParent ? studentId : '';
   const resourcesQuery = useQuery({
     queryKey: ['resource-shop', 'resources', isAdmin ? 'admin' : user?.id, activeStudentId],
-    enabled: Boolean(shopContext && (isAdmin || isStudent || (isParent && activeStudentId))),
+    enabled: Boolean(shopContext && (isAdmin || (shopContext.shopEnabled && (isStudent || (isParent && activeStudentId))))),
     queryFn: () => get<{ items: Resource[] }>(`/resource-shop/resources${isParent ? `?studentId=${encodeURIComponent(activeStudentId)}` : ''}`),
   });
   const resources = resourcesQuery.data?.items ?? [];
@@ -220,13 +236,24 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
     next.delete('recu');
     setSearchParams(next, { replace: true });
   }, [receiptReference, isAdmin, user?.id, purchasesQuery.data, searchParams, setSearchParams]);
-  const salesQuery = useQuery({
-    queryKey: ['resource-shop', 'sales'], queryFn: () => get<{ items: Record<string, unknown>[] }>('/resource-shop/sales'), enabled: isAdmin && adminTab === 'ventes',
+  const salesQuery = useInfiniteQuery({
+    queryKey: ['resource-shop', 'sales'],
+    queryFn: ({ pageParam }) => get<SalesResponse>(`/resource-shop/sales?limit=100&offset=${pageParam}`),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) => lastPage.pagination.hasMore
+      ? lastPage.pagination.offset + lastPage.pagination.limit : undefined,
+    enabled: isAdmin && adminTab === 'ventes',
   });
+  const salesSummary = salesQuery.data?.pages[0]?.summary;
+  const salesStudents = salesQuery.data?.pages[0]?.students ?? [];
+  const salesItems = salesQuery.data?.pages.flatMap((page) => page.items) ?? [];
 
   useEffect(() => {
     if (isParent && !studentId && students.length) setStudentId(students[0].id);
   }, [isParent, studentId, students]);
+  useEffect(() => {
+    if (!isAdmin && shopContext && !shopContext.shopEnabled) setBuyerTab('achats');
+  }, [isAdmin, shopContext?.shopEnabled]);
   useEffect(() => {
     const first = shopContext?.operators?.[0]?.code;
     if (first && (!operator || !shopContext?.operators.some((item) => item.code === operator))) setOperator(first);
@@ -347,6 +374,10 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
     {context.isError && <Card className="card-pad"><EmptyState icon={BookOpen} title={t('Boutique indisponible')} description={t('Impossible de charger les informations de votre établissement.')} /></Card>}
     {shopContext && <>
       {isAdmin ? <>
+        {!shopContext.shopEnabled && <Card className="card-pad">
+          <p role="status"><strong>{t('La boutique est désactivée par la super-administration.')}</strong></p>
+          <p className="small muted">{t('Les achats ne sont plus possibles; la direction conserve l’accès au catalogue de gestion et à l’historique des transactions.')}</p>
+        </Card>}
         <Card className="card-pad resource-wallet-note">
           <div className="row gap-10"><Wallet size={20} /><strong>{t('Règlement des ventes')}</strong></div>
           <p>{t('Après confirmation Monerails, le montant principal de chaque document est crédité au portefeuille de cet établissement. La direction peut ensuite demander un retrait Mobile Money depuis les encaissements avancés. Le versement direct à un compte marchand distinct par école n’est pas proposé par le mode de collecte actuellement configuré.')}</p>
@@ -421,16 +452,98 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
                 </Card>)}</div>}
           </Card>
         </>}
-        {adminTab === 'ventes' && <Card className="card-pad">
-          <h2>{t('Historique des ventes')}</h2>
-          {salesQuery.isLoading ? <p>{t('Chargement…')}</p> : !salesQuery.data?.items.length ? <EmptyState icon={ShoppingBag} title={t('Aucune vente pour le moment')} /> :
-            <div className="stack gap-8">{salesQuery.data.items.map((sale) => <div key={String(sale.id)} className="resource-sale-row">
-              <div><strong>{String(sale.resourceTitle)}</strong><div className="tiny muted">{String(sale.buyerName)} · {t(sale.buyerRole === 'student' ? 'Étudiant' : 'Parent')} · {String(sale.reference)}</div></div>
-              <div className="stack gap-4"><Badge tone={sale.status === 'paye' ? 'success' : sale.status === 'en_attente' ? 'warning' : 'danger'}>{t(statusLabel(String(sale.status)))}</Badge>
-                <strong className="small">{formatMinor(Number(sale.amountMinor), String(sale.currency), decimals)}</strong></div>
-            </div>)}</div>}
-        </Card>}
+        {adminTab === 'ventes' && <div className="stack gap-14">
+          <Card className="card-pad stack gap-14">
+            <div className="row gap-10 wrap" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <div><h2>{t('Synthèse des ventes')}</h2>
+                <p className="small muted">{t('Les totaux encaissés ne comptent que les paiements confirmés par Monerails.')}</p></div>
+              <Button variant="ghost" icon={RefreshCw} loading={salesQuery.isFetching} onClick={() => void salesQuery.refetch()}>{t('Actualiser')}</Button>
+            </div>
+            {salesQuery.isLoading && <p>{t('Chargement des ventes…')}</p>}
+            {salesQuery.isError && <p role="alert" className="error-text">{t('Impossible de charger les ventes.')}</p>}
+            {salesSummary && <>
+              <div className="grid grid-4">
+                <StatCard label={t('Achats enregistrés')} value={formatNumber(salesSummary.totalPurchases)} icon={ShoppingBag} foot={t('Tous les états')} />
+                <StatCard label={t('Paiements confirmés')} value={formatNumber(salesSummary.paidCount)} icon={CheckCircle2} tone="primary" foot={t('Confirmés côté serveur')} />
+                <StatCard label={t('En attente')} value={formatNumber(salesSummary.pendingCount)} icon={Wallet} foot={t('Non comptés comme encaissés')} />
+                <StatCard label={t('Échecs')} value={formatNumber(salesSummary.failedCount)} icon={FileText} foot={t('Transactions non abouties')} />
+              </div>
+              {salesSummary.byCurrency.length > 0 ? salesSummary.byCurrency.map((amounts) => <div key={amounts.currency} className="grid grid-3">
+                <StatCard label={`${t('Crédité à l’établissement')} · ${amounts.currency}`}
+                  value={formatMinor(amounts.paidPrincipalMinor, amounts.currency, amounts.decimals)} icon={Wallet} tone="primary"
+                  foot={`${formatNumber(amounts.paidCount)} ${t('paiement(s) confirmé(s)')}`} />
+                <StatCard label={`${t('Total payé par les acheteurs')} · ${amounts.currency}`}
+                  value={formatMinor(amounts.paidChargedMinor, amounts.currency, amounts.decimals)} icon={ShoppingBag}
+                  foot={t('Frais de paiement inclus')} />
+                <StatCard label={`${t('Frais de paiement')} · ${amounts.currency}`}
+                  value={formatMinor(amounts.paidFeesMinor, amounts.currency, amounts.decimals)} icon={Wallet}
+                  foot={t('Écart entre le total facturé et le principal')} />
+              </div>) : <p className="small muted">{t('Aucun montant ne peut être agrégé avant le premier achat.')}</p>}
+            </>}
+          </Card>
+
+          {salesSummary && <Card className="card-pad stack gap-10">
+            <div><h3>{t('Élèves et étudiants bénéficiaires')}</h3>
+              <p className="small muted">{t('Le bénéficiaire est l’élève choisi au moment de l’achat, distinct du compte parent acheteur.')}</p></div>
+            {salesStudents.length ? <div className="stack gap-4">{salesStudents.map((student) => <div key={`${student.studentId}-${student.currency}`} className="resource-sale-row">
+              <div className="grow"><strong>{student.studentName}</strong>
+                <div className="tiny muted">{formatDate(student.latestAt)} · {student.currency}</div>
+              </div>
+              <div className="stack gap-4" style={{ textAlign: 'right' }}>
+                <Badge tone={student.paidCount ? 'success' : 'warning'}>{student.paidCount}/{student.purchaseCount} {t('confirmé(s)')}</Badge>
+                <strong className="small">{formatMinor(student.paidPrincipalMinor, student.currency, student.decimals)}</strong>
+                <span className="tiny muted">{t('Crédit établissement')}</span>
+              </div>
+            </div>)}</div> : <EmptyState icon={BookOpen} title={t('Aucun bénéficiaire enregistré')} description={t('Les élèves concernés apparaîtront après un achat associé à leur dossier.')} />}
+            {salesSummary.unassignedBeneficiaryCount > 0 && <p className="tiny muted" role="status">
+              {formatNumber(salesSummary.unassignedBeneficiaryCount)} {t('achat(s) n’ont pas de bénéficiaire associé dans les données disponibles.')}
+            </p>}
+          </Card>}
+
+          {salesSummary && <Card className="card-pad stack gap-10">
+            <div><h3>{t('Détail par support et transaction')}</h3>
+              <p className="small muted">{t('Le principal correspond au crédit de l’établissement. Le montant facturé inclut les frais Mobile Money.')}</p></div>
+            {!salesItems.length ? <EmptyState icon={ShoppingBag} title={t('Aucun achat enregistré')} />
+              : <div className="stack gap-4">{salesItems.map((sale) => {
+                const paid = sale.status === 'paye';
+                const feeMinor = Math.max(0, sale.chargedMinor - sale.amountMinor);
+                return <article key={sale.id} className="resource-sale-row">
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div className="row gap-8 wrap" style={{ alignItems: 'center' }}>
+                      <strong>{sale.resourceTitle}</strong>
+                      <Badge tone={paid ? 'success' : sale.status === 'en_attente' ? 'warning' : 'danger'}>{t(statusLabel(sale.status))}</Badge>
+                    </div>
+                    <div className="tiny muted">{sale.resourceFileName || t('Support non renseigné')} · {sale.reference}
+                      {' · '}{new Date(sale.createdAt).toLocaleString(language === 'fr' ? 'fr-FR' : language)}</div>
+                    <p className="small">{t('Acheteur')} : <strong>{sale.buyerName}</strong>
+                      <span className="muted"> · {t(sale.buyerRole === 'parent' ? 'Parent' : 'Élève / étudiant')}
+                        {sale.buyerEmail ? ` · ${sale.buyerEmail}` : ''}</span></p>
+                    <p className="small">{t('Bénéficiaire')} : <strong>{sale.beneficiaryName || t('Non renseigné')}</strong>
+                      {sale.buyerRole === 'parent' && sale.beneficiaryName && <span className="tiny muted"> · {t('acheté par le parent pour cet élève')}</span>}</p>
+                    <p className="tiny muted">{t('Moyen de paiement')} : {sale.operator}
+                      {sale.confirmedAt ? ` · ${t('Confirmé le')} ${new Date(sale.confirmedAt).toLocaleString(language === 'fr' ? 'fr-FR' : language)}` : ''}
+                      {sale.emailDeliveryStatus ? ` · ${t('E-mail')} : ${t(statusLabel(sale.emailDeliveryStatus))}` : ''}</p>
+                  </div>
+                  <div className="stack gap-4 resource-sale-amounts">
+                    <span className="tiny muted">{t(paid ? 'Crédité établissement' : 'Principal prévu')}</span>
+                    <strong className="small">{formatMinor(sale.amountMinor, sale.currency, sale.decimals)}</strong>
+                    <span className="tiny muted">{t(paid ? 'Total payé par l’acheteur' : sale.status === 'en_attente' ? 'Total à autoriser' : 'Total demandé')}</span>
+                    <strong className="small">{formatMinor(sale.chargedMinor, sale.currency, sale.decimals)}</strong>
+                    {feeMinor > 0 && <span className="tiny muted">{t(paid ? 'Frais inclus' : 'Frais estimés')} : {formatMinor(feeMinor, sale.currency, sale.decimals)}</span>}
+                  </div>
+                </article>;
+              })}</div>}
+            {salesQuery.hasNextPage && <div className="row" style={{ justifyContent: 'center' }}>
+              <Button variant="secondary" loading={salesQuery.isFetchingNextPage} disabled={salesQuery.isFetchingNextPage}
+                onClick={() => void salesQuery.fetchNextPage()}>{t('Charger les transactions suivantes')}</Button>
+            </div>}
+          </Card>}
+        </div>}
       </> : <>
+        {!shopContext.shopEnabled && <Card className="card-pad">
+          <p role="status"><strong>{t('La boutique est temporairement désactivée.')}</strong></p>
+          <p className="small muted">{t('Aucun nouvel achat n’est accepté. Vos achats déjà confirmés restent accessibles dans l’onglet Mes achats.')}</p>
+        </Card>}
         <Card className="card-pad resource-buyer-note">
           <div className="row gap-10"><ShoppingBag size={19} /><strong>{t('Achat distinct pour chaque compte')}</strong></div>
           <p>{isParent
@@ -454,7 +567,7 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
           {!shopContext.paymentReady && <p className="small muted">{t(shopContext.paymentReason || 'Le paiement Monerails est temporairement indisponible.')}</p>}
         </Card>}
         <div className="row gap-8 wrap resource-tabs" role="tablist" aria-label={t('Boutique et achats')}>
-          {([['catalogue','Catalogue'],['achats','Mes achats']] as const).map(([key,label]) => <Button key={key} role="tab" aria-selected={buyerTab === key} variant={buyerTab === key ? 'primary' : 'secondary'} onClick={() => setBuyerTab(key)}>{t(label)}</Button>)}
+          {([['catalogue','Catalogue'],['achats','Mes achats']] as const).map(([key,label]) => <Button key={key} role="tab" aria-selected={buyerTab === key} disabled={key === 'catalogue' && !shopContext.shopEnabled} variant={buyerTab === key ? 'primary' : 'secondary'} onClick={() => setBuyerTab(key)}>{t(label)}</Button>)}
         </div>
         {notice && <p role="status" className="success-text">{notice}</p>}{error && <p role="alert" className="error-text">{error}</p>}
         {buyerTab === 'catalogue' && <>

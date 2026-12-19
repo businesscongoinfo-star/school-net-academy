@@ -6,13 +6,15 @@ import {
   parentScope,
 } from '../helpers.js';
 import { recordAudit } from '../audit.js';
-import { notifyGuardian, sendSms, FX_RATES } from '../platform.js';
+import { notifyGuardian, resendSms, FX_RATES } from '../platform.js';
+import { resendEmail } from '../mailer.js';
+import { deliverDunning } from '../financeDunning.js';
 import { requireModule } from '../modules.js';
 import { toMinor, fromMinor, formatMinor, applyDiscount, splitEvenly, decimalsOf } from '../money.js';
 import {
   settingsOf, saveSettings, planItemsOf, planTotals, createInvoice, registerPayment,
-  invoiceById, invoicePublic, invoiceItems, dunningCandidates, cashbookOf, addDaysIso,
-  nextReceiptNumber, stageForDate, DUNNING_STAGES,
+  invoiceById, invoicePublic, invoiceItems, dunningCandidates, automaticDunningCandidates,
+  refreshDunningMessage, cashbookOf, addDaysIso, nextReceiptNumber, stageForDate, DUNNING_STAGES,
 } from '../finance.js';
 import {
   providersPublic, providerPublic, requestPayment, requestMonerailsCollection, retrieveMonerailsCollection,
@@ -25,6 +27,7 @@ import { withdrawalPolicy, collectionTarget, countryOnline } from '../paymentNet
 import { MOBILE_MONEY_COUNTRIES, onlineCountry, parseMobileMoneyPhone } from '../countries.js';
 import { familyPaymentQuote, feeOperatorsFor } from '../monerailsFees.js';
 import { createReceiptVerificationToken } from '../receiptVerification.js';
+import { userHasStaffPermission } from '../roles.js';
 
 /**
  * Module 2 — paiements avancés.
@@ -90,14 +93,16 @@ function storeCollectionState(intentId, payload, collection) {
 const schoolOf = (req) => req.schoolId ?? req.user.schoolId ?? schoolIdOf(req.user);
 const today = () => new Date().toISOString().slice(0, 10);
 
-function requireAdmin(req) {
-  if (req.user.role !== 'admin') throw forbidden();
+function requireFinanceManager(req) {
+  if (!userHasStaffPermission(req.user, 'finance.manage')) {
+    throw forbidden('Votre rôle ne permet pas de gérer les paramètres et opérations financières.');
+  }
 }
 
 /* ============================== PARAMÈTRES =============================== */
 
 router.get('/settings', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   res.json({
     settings: settingsOf(schoolId),
@@ -124,7 +129,7 @@ function admissionFeeOf(schoolId) {
  * ligne depuis son dossier d'inscription.
  */
 router.put('/admission-fee', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const data = parseBody(z.object({
     amountMinor: z.coerce.number().int().min(0).max(100_000_000),
     note: z.string().max(240).nullable().optional(),
@@ -145,10 +150,11 @@ router.put('/admission-fee', asyncHandler(async (req, res) => {
 }));
 
 router.put('/settings', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const data = parseBody(z.object({
     currency: z.string().min(3).max(3).optional(),
     dunningEnabled: z.boolean().optional(),
+    automaticDunningEnabled: z.boolean().optional(),
     blockReportsOnDebt: z.boolean().optional(),
     debtThresholdMinor: z.coerce.number().int().min(0).max(1_000_000_000).optional(),
     installmentDefault: z.coerce.number().int().min(1).max(24).optional(),
@@ -173,7 +179,7 @@ router.put('/settings', asyncHandler(async (req, res) => {
  * demandés, solde disponible. Affiché dans le tableau de bord.
  */
 router.get('/wallet', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const tenant = get('SELECT * FROM tenants WHERE id = ?', schoolId);
   const payoutOptions = feeOperatorsFor(tenant?.country_code, tenant?.currency);
@@ -194,7 +200,7 @@ router.get('/wallet', asyncHandler(async (req, res) => {
 
 /** Demande de retrait du solde en ligne (réservée à la direction). */
 router.post('/withdrawals', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const data = parseBody(z.object({
     amountMinor: z.coerce.number().int().min(1).max(1_000_000_000),
     method: z.literal('mobile_money').default('mobile_money'),
@@ -223,7 +229,7 @@ router.post('/withdrawals', asyncHandler(async (req, res) => {
 }));
 
 router.get('/withdrawals', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const rows = all('SELECT * FROM withdrawals WHERE school_id = ? ORDER BY created_at DESC LIMIT 100', schoolId);
   res.json({ items: rows.map(publicWithdrawal), policy: withdrawalPolicy() });
@@ -231,7 +237,7 @@ router.get('/withdrawals', asyncHandler(async (req, res) => {
 
 /** Vérification API à la demande si le webhook payout tarde à arriver. */
 router.post('/withdrawals/:id/refresh', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const withdrawal = get('SELECT * FROM withdrawals WHERE id = ? AND school_id = ?', req.params.id, schoolId);
   if (!withdrawal) throw notFound('Retrait introuvable.');
@@ -330,7 +336,7 @@ router.get('/fee-plans', asyncHandler(async (req, res) => {
 }));
 
 router.post('/fee-plans', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const data = parseBody(planSchema, req.body);
   const schoolId = schoolOf(req);
   const currency = settingsOf(schoolId).currency;
@@ -372,7 +378,7 @@ router.post('/fee-plans', asyncHandler(async (req, res) => {
 }));
 
 router.patch('/fee-plans/:id', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const plan = get('SELECT * FROM fee_plans WHERE id = ? AND school_id = ?', req.params.id, schoolId);
   if (!plan) throw notFound('Plan de frais introuvable.');
@@ -415,7 +421,7 @@ router.patch('/fee-plans/:id', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/fee-plans/:id', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const plan = get('SELECT * FROM fee_plans WHERE id = ? AND school_id = ?', req.params.id, schoolId);
   if (!plan) throw notFound('Plan de frais introuvable.');
@@ -471,7 +477,7 @@ router.get('/discounts', asyncHandler(async (req, res) => {
 }));
 
 router.post('/discounts', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const data = parseBody(discountSchema, req.body);
   if (data.kind === 'pourcentage' && data.value > 10000) throw badRequest('Un pourcentage ne peut pas dépasser 100 %.');
   const schoolId = schoolOf(req);
@@ -491,7 +497,7 @@ router.post('/discounts', asyncHandler(async (req, res) => {
 }));
 
 router.patch('/discounts/:id', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const row = get('SELECT * FROM discounts WHERE id = ? AND school_id = ?', req.params.id, schoolId);
   if (!row) throw notFound('Remise introuvable.');
@@ -632,7 +638,7 @@ const assignmentSchema = z.object({
 });
 
 router.post('/invoices', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const data = parseBody(assignmentSchema, req.body);
   const schoolId = schoolOf(req);
   const scope = schoolScope(req.user);
@@ -684,7 +690,7 @@ router.post('/invoices', asyncHandler(async (req, res) => {
 }));
 
 router.post('/invoices/:id/cancel', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const invoice = get('SELECT * FROM invoices WHERE id = ? AND school_id = ?', req.params.id, schoolId);
   if (!invoice) throw notFound('Facture introuvable.');
@@ -713,7 +719,7 @@ const paymentSchema = z.object({
 });
 
 router.post('/payments', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const data = parseBody(paymentSchema, req.body);
   const schoolId = schoolOf(req);
   const invoice = get('SELECT * FROM invoices WHERE id = ? AND school_id = ?', data.invoiceId, schoolId);
@@ -777,7 +783,7 @@ router.post('/payments', asyncHandler(async (req, res) => {
 /* ============================== RAPPROCHEMENT ============================ */
 
 router.get('/reconciliation', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const orphans = all(
     `SELECT p.id, p.reference, p.amount, p.amount_minor, p.method, p.paid_at, p.status,
@@ -818,7 +824,7 @@ router.get('/reconciliation', asyncHandler(async (req, res) => {
 
 /** Rattache un paiement « libre » (saisi avant la facturation) à une facture. */
 router.post('/reconciliation/:paymentId', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const { invoiceId } = parseBody(z.object({ invoiceId: z.string().min(1) }), req.body);
   const payment = get('SELECT * FROM payments WHERE id = ? AND school_id = ?', req.params.paymentId, schoolId);
@@ -862,87 +868,161 @@ router.post('/reconciliation/:paymentId', asyncHandler(async (req, res) => {
 
 /* ================================ RELANCES =============================== */
 
+function parseDunningOutboxIds(value) {
+  try {
+    const ids = JSON.parse(value || '[]');
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && id.length <= 120) : [];
+  } catch { return []; }
+}
+
+function publicDunningMessage(row) {
+  return {
+    id: row.id,
+    invoiceId: row.invoice_id,
+    invoiceReference: row.invoice_reference,
+    studentName: row.studentName,
+    stage: row.stage,
+    deliveryMode: row.delivery_mode || 'manual',
+    channel: row.channel,
+    status: row.status,
+    emailStatus: row.email_status,
+    smsStatus: row.sms_status,
+    error: row.error ?? null,
+    body: row.body,
+    createdAt: row.created_at,
+    sentAt: row.sent_at ?? null,
+    canRetry: row.status !== 'envoye' && row.status !== 'en_cours',
+  };
+}
+
 router.get('/dunning', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const settings = settingsOf(schoolId);
   const candidates = dunningCandidates(schoolId);
-  const sent = all(
+  const upcoming = candidates.filter(({ row, stage }) =>
+    !get('SELECT id FROM dunning_messages WHERE invoice_id = ? AND school_id = ? AND stage = ? AND delivery_mode = \'manual\'',
+      row.id, schoolId, stage));
+  const historyRows = all(
     `SELECT d.*, i.reference AS invoice_reference, s.first_name || ' ' || s.last_name AS studentName
        FROM dunning_messages d
-       JOIN invoices i ON i.id = d.invoice_id
-       JOIN students s ON s.id = i.student_id
+       JOIN invoices i ON i.id = d.invoice_id AND i.school_id = d.school_id
+       JOIN students s ON s.id = i.student_id AND COALESCE(s.school_id, s.tenant_id) = d.school_id
       WHERE d.school_id = ? ORDER BY d.created_at DESC LIMIT 100`,
     schoolId,
-  );
+  ).map(refreshDunningMessage);
+  const history = historyRows.map(publicDunningMessage);
+  const automaticCandidates = settings.dunningEnabled && settings.automaticDunningEnabled
+    ? automaticDunningCandidates(schoolId).map(({ row, scheduledFor }) => ({
+      ...invoicePublic(row), stage: 'Tous les 3 jours', scheduledFor,
+    })) : [];
   res.json({
     enabled: settings.dunningEnabled,
+    automaticEnabled: settings.dunningEnabled && settings.automaticDunningEnabled,
     stages: DUNNING_STAGES,
-    upcoming: candidates.map(({ row, stage }) => ({
-      ...invoicePublic(row), stage,
-    })),
-    sent: sent.map((row) => ({
-      id: row.id,
-      invoiceId: row.invoice_id,
-      invoiceReference: row.invoice_reference,
-      studentName: row.studentName,
-      stage: row.stage,
-      channel: row.channel,
-      status: row.status,
-      body: row.body,
-      createdAt: row.created_at,
-    })),
+    automaticUpcoming: automaticCandidates,
+    upcoming: upcoming.map(({ row, stage }) => ({ ...invoicePublic(row), stage })),
+    sent: history,
     stats: {
-      aRelancer: candidates.length,
-      envoyees: sent.length,
-      montantMinor: candidates.reduce((sum, entry) => sum + Math.max(0, Number(entry.row.net_minor) - Number(entry.row.paid_minor)), 0),
+      aRelancer: upcoming.length,
+      envoyees: history.filter((message) => message.status === 'envoye').length,
+      enAttente: history.filter((message) => message.status === 'en_attente' || message.status === 'en_cours').length,
+      echecs: history.filter((message) => ['echec', 'partiel', 'simule'].includes(message.status)).length,
+      montantMinor: upcoming.reduce((sum, entry) => sum + Math.max(0, Number(entry.row.net_minor) - Number(entry.row.paid_minor)), 0),
     },
   });
 }));
 
 router.post('/dunning/run', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const settings = settingsOf(schoolId);
-  if (!settings.dunningEnabled) throw conflict('Les relances automatiques sont désactivées pour cet établissement.');
+  if (!settings.dunningEnabled) throw conflict('Les relances sont désactivées pour cet établissement.');
 
-  const candidates = dunningCandidates(schoolId);
-  const sent = [];
-  for (const { row, stage } of candidates) {
-    const exists = get('SELECT id FROM dunning_messages WHERE invoice_id = ? AND stage = ?', row.id, stage);
-    if (exists) continue;
-    const balance = Math.max(0, Number(row.net_minor) - Number(row.paid_minor));
-    const body = stage === 'J-7'
-      ? `Rappel : la scolarité de ${row.student_name} arrive à échéance le ${row.due_date}. Solde ${formatMinor(balance, row.currency)}.`
-      : stage === 'J'
-        ? `La scolarité de ${row.student_name} est due aujourd'hui. Solde ${formatMinor(balance, row.currency)}.`
-        : `La scolarité de ${row.student_name} est en retard depuis 7 jours. Solde ${formatMinor(balance, row.currency)}.`;
-    run(
-      `INSERT INTO dunning_messages (id, school_id, invoice_id, stage, channel, status, amount_minor, body, created_at)
-       VALUES (?, ?, ?, ?, 'sms', 'envoye', ?, ?, ?)`,
-      uid('dun'), schoolId, row.id, stage, balance, body, now(),
-    );
-    run('UPDATE invoices SET updated_at = ? WHERE id = ?', now(), row.id);
-    void notifyGuardian(row.student_id, {
-      kind: 'relance',
-      title: `Relance ${stage} — ${row.reference}`,
-      body,
-      sms: `School Net Academy : ${body}`,
-    }).catch(() => null);
-    sent.push({ invoiceId: row.id, reference: row.reference, stage, body });
+  const summary = { attempted: 0, sent: 0, queued: 0, failed: 0, simulated: 0, items: [] };
+  for (const { row, stage } of dunningCandidates(schoolId)) {
+    const result = await deliverDunning({ schoolId, row, stage, deliveryMode: 'manual' });
+    if (!result.created) continue;
+    summary.attempted += 1;
+    const message = result.record;
+    if (message?.status === 'envoye') summary.sent += 1;
+    else if (message?.status === 'en_attente') summary.queued += 1;
+    else if (message?.status === 'simule') summary.simulated += 1;
+    else summary.failed += 1;
+    summary.items.push({
+      invoiceId: row.id, reference: row.reference, stage,
+      status: message?.status ?? 'echec', emailStatus: message?.email_status ?? null,
+      smsStatus: message?.sms_status ?? null, error: message?.error ?? null,
+    });
   }
 
   recordAudit({
     req, action: 'frais.relances', entity: 'invoice', entityId: null,
-    after: { envoyees: sent.length, stades: [...new Set(sent.map((item) => item.stage))] },
+    after: { tentatives: summary.attempted, acceptees: summary.sent, enAttente: summary.queued, echecs: summary.failed },
   });
-  res.json({ sent: sent.length, items: sent });
+  res.json(summary);
+}));
+
+router.post('/dunning/:id/retry', asyncHandler(async (req, res) => {
+  requireFinanceManager(req);
+  const schoolId = schoolOf(req);
+  const row = get(`SELECT d.*, i.reference AS invoice_reference, s.first_name || ' ' || s.last_name AS studentName
+    FROM dunning_messages d JOIN invoices i ON i.id = d.invoice_id AND i.school_id = d.school_id
+    JOIN students s ON s.id = i.student_id AND COALESCE(s.school_id, s.tenant_id) = d.school_id
+    WHERE d.id = ? AND d.school_id = ?`, req.params.id, schoolId);
+  if (!row) throw notFound('Relance introuvable.');
+  if (row.status === 'envoye') throw conflict('Les canaux prévus par cette relance sont déjà acceptés par leur transport.');
+
+  const emailIds = parseDunningOutboxIds(row.email_outbox_ids);
+  const smsIds = parseDunningOutboxIds(row.sms_outbox_ids);
+  for (const id of emailIds) {
+    const queued = get('SELECT * FROM email_outbox WHERE id = ?', id);
+    if (queued && queued.status !== 'envoye') await resendEmail(queued);
+  }
+  for (const id of smsIds) {
+    const queued = get('SELECT * FROM sms_outbox WHERE id = ?', id);
+    if (queued && !['envoye', 'en_attente', 'envoi'].includes(queued.status)) await resendSms(queued);
+  }
+
+  const missingChannels = [];
+  if (!emailIds.length && row.email_status !== 'envoye') missingChannels.push('email');
+  if (row.delivery_mode !== 'automatic' && !smsIds.length && row.sms_status !== 'envoye') missingChannels.push('sms');
+  if (missingChannels.length) {
+    const invoice = get(`SELECT i.*, s.first_name || ' ' || s.last_name AS student_name
+      FROM invoices i JOIN students s ON s.id = i.student_id
+      WHERE i.id = ? AND i.school_id = ?`, row.invoice_id, schoolId);
+    if (invoice && invoice.status !== 'annulee' && Number(invoice.net_minor) > Number(invoice.paid_minor)) {
+      const delivery = await notifyGuardian(invoice.student_id, {
+        kind: 'relance', title: `Relance ${row.stage} — ${row.invoice_reference}`,
+        body: row.body, sms: `School Net Academy : ${row.body}`,
+        link: '/app/paiements', channels: missingChannels, inApp: false, returnDelivery: true,
+      });
+      const newEmailIds = [...emailIds, ...parseDunningOutboxIds(JSON.stringify((delivery?.email ?? []).map((item) => item?.id).filter(Boolean)))];
+      const newSmsIds = [...smsIds, ...parseDunningOutboxIds(JSON.stringify((delivery?.sms ?? [])
+        .filter((item) => item?.channel === 'sms').map((item) => item?.id).filter(Boolean)))];
+      const addedEmail = newEmailIds.length > emailIds.length;
+      const addedSms = newSmsIds.length > smsIds.length;
+      run(`UPDATE dunning_messages SET email_outbox_ids = ?, sms_outbox_ids = ?,
+        email_status = CASE WHEN ? THEN ? ELSE email_status END,
+        sms_status = CASE WHEN ? THEN ? ELSE sms_status END, error = NULL WHERE id = ?`,
+      JSON.stringify(newEmailIds), JSON.stringify(newSmsIds),
+      missingChannels.includes('email') ? 1 : 0, addedEmail ? 'en_cours' : 'aucun_destinataire',
+      missingChannels.includes('sms') ? 1 : 0, addedSms ? 'en_cours' : 'aucun_destinataire', row.id);
+    }
+  }
+  const refreshed = refreshDunningMessage(get(`SELECT d.*, i.reference AS invoice_reference,
+    s.first_name || ' ' || s.last_name AS studentName FROM dunning_messages d
+    JOIN invoices i ON i.id = d.invoice_id JOIN students s ON s.id = i.student_id
+    WHERE d.id = ? AND d.school_id = ?`, row.id, schoolId));
+  recordAudit({ req, action: 'frais.relance_reprise', entity: 'dunning_message', entityId: row.id,
+    before: { statut: row.status }, after: { statut: refreshed?.status ?? 'inconnu' } });
+  res.json({ message: publicDunningMessage(refreshed) });
 }));
 
 /* ================================= CAISSE =============================== */
 
 router.get('/cashbook', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const date = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : today();
   const book = cashbookOf(schoolId, date);
@@ -960,7 +1040,7 @@ router.get('/cashbook', asyncHandler(async (req, res) => {
 }));
 
 router.post('/cashbook/open', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const data = parseBody(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), opening: z.coerce.number().min(0).default(0) }), req.body);
   const schoolId = schoolOf(req);
   const date = data.date ?? today();
@@ -979,7 +1059,7 @@ router.post('/cashbook/open', asyncHandler(async (req, res) => {
 }));
 
 router.post('/cashbook/close', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const data = parseBody(z.object({
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     counted: z.coerce.number().min(0),
@@ -1039,7 +1119,7 @@ router.get('/cashbook/export.csv', asyncHandler(async (req, res) => {
 /* ============================== MOBILE MONEY ============================= */
 
 router.get('/momo/intents', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const rows = all(
     `SELECT i.*, s.first_name || ' ' || s.last_name AS student_name
@@ -1693,7 +1773,7 @@ router.post('/invoices/:id/checkout', asyncHandler(async (req, res) => {
 }));
 
 router.post('/momo/intents', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const data = parseBody(z.object({
     invoiceId: z.string().min(1, 'Facture requise.'),
     provider: z.literal('monerails'),
@@ -1791,7 +1871,7 @@ router.post('/momo/intents', asyncHandler(async (req, res) => {
 
 /** Simulation locale Monerails ; une intention d'un ancien fournisseur ne peut pas être confirmée ici. */
 router.post('/momo/intents/:id/simulate', asyncHandler(async (req, res) => {
-  requireAdmin(req);
+  requireFinanceManager(req);
   const schoolId = schoolOf(req);
   const intent = get('SELECT * FROM payment_intents WHERE id = ? AND school_id = ?', req.params.id, schoolId);
   if (!intent) throw notFound('Intention introuvable.');

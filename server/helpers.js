@@ -1,4 +1,5 @@
 import { all, get, now } from './db.js';
+import { staffCanAccess } from './roles.js';
 
 export class HttpError extends Error {
   constructor(status, message, details) {
@@ -96,56 +97,81 @@ export function makeReference(prefix, table, column = 'reference') {
   return ref;
 }
 
-/** Fil d'activité récent. Les comptes parents ne voient que leurs propres écritures. */
-export function recentActivity(limit = 8, user = null) {
-  const isParent = user?.role === 'parent';
+function teacherIdForActivity(user) {
+  const school = schoolScope(user, 't');
+  return get(`SELECT t.id FROM teachers t WHERE t.user_id = ? AND ${school.sql} LIMIT 1`,
+    user.id, ...school.params)?.id
+    ?? get(`SELECT t.id FROM teachers t WHERE lower(t.email) = lower(?) AND ${school.sql}
+             ORDER BY CASE WHEN t.status = 'actif' THEN 0 ELSE 1 END, t.created_at LIMIT 1`,
+    user.email, ...school.params)?.id
+    ?? get(`SELECT t.id FROM teachers t WHERE lower(trim(t.first_name || ' ' || t.last_name)) = lower(trim(?))
+             AND ${school.sql} ORDER BY CASE WHEN t.status = 'actif' THEN 0 ELSE 1 END, t.created_at LIMIT 1`,
+    user.name ?? '', ...school.params)?.id
+    ?? null;
+}
+
+/** Fil d'activité récent, limité aux rôles et services réellement accessibles. */
+export function recentActivity(limit = 8, user = null, enabledModules = null) {
+  if (!user || (user.platformRole && !schoolIdOf(user))) return [];
+  const isParent = user.role === 'parent';
+  const isAdmin = user.role === 'admin';
+  const isStaff = user.role === 'staff';
+  const isTeacher = user.role === 'teacher';
+  const hasService = (code) => !enabledModules || enabledModules.has(code);
+  const staffRole = user.staffRole ?? (isTeacher ? 'enseignant' : null);
+  const staffHas = (domain) => Boolean(staffRole && staffCanAccess(staffRole, domain));
+  const canSeePayments = hasService('paiements')
+    && (isAdmin || isParent || (isStaff && (staffHas('payments') || staffHas('finance'))));
+  const canSeeAdmissions = isAdmin || (isStaff && staffHas('admissions'));
+  const canSeeStudents = isAdmin || (isStaff && staffHas('students'));
+  const canSeeCourses = hasService('cours_en_ligne')
+    && (isAdmin || (isStaff && staffHas('courses')) || (isTeacher && staffHas('courses')));
+  const teacherId = isTeacher && canSeeCourses ? teacherIdForActivity(user) : null;
   const parts = [];
   const params = [];
 
-  if (isParent) {
-    const sc = schoolScope(user, 's');
-    parts.push(`SELECT 'payment' AS kind, p.id, p.created_at, p.created_at AS occurred_at,
-            s.first_name || ' ' || s.last_name AS subject,
-            'Paiement de ' || printf('%,d', p.amount) || ' FCFA — ' || p.type AS detail,
-            p.status AS status, p.amount AS amount, p.type AS detail_type, NULL AS detail_level
-       FROM payments p JOIN students s ON s.id = p.student_id
-      WHERE s.guardian_user_id = ? AND ${sc.sql}`);
-    params.push(user.id, ...sc.params);
-  } else {
+  if (canSeePayments) {
     const pay = schoolScope(user, 's');
-    parts.push(`SELECT 'payment' AS kind, p.id, p.created_at, p.created_at AS occurred_at,
+    parts.push(`SELECT 'payment' AS kind, p.id AS id, p.created_at AS created_at, p.created_at AS occurred_at,
             s.first_name || ' ' || s.last_name AS subject,
             'Paiement de ' || printf('%,d', p.amount) || ' FCFA — ' || p.type AS detail,
             p.status AS status, p.amount AS amount, p.type AS detail_type, NULL AS detail_level
        FROM payments p JOIN students s ON s.id = p.student_id
-      WHERE ${pay.sql}`);
-    params.push(...pay.params);
+      WHERE ${pay.sql}${isParent ? ' AND s.guardian_user_id = ?' : ''}`);
+    params.push(...pay.params, ...(isParent ? [user.id] : []));
+  }
 
+  if (!isParent && canSeeAdmissions) {
     const adm = schoolScope(user, 'a');
-    parts.push(`SELECT 'admission', a.id, a.created_at, a.submitted_at,
-            a.student_name, 'Demande d''inscription en ' || a.level, a.status,
+    parts.push(`SELECT 'admission' AS kind, a.id AS id, a.created_at AS created_at, a.submitted_at AS occurred_at,
+            a.student_name AS subject, 'Demande d''inscription en ' || a.level AS detail, a.status AS status,
             NULL AS amount, NULL AS detail_type, a.level AS detail_level
        FROM admissions a
       WHERE ${adm.sql}`);
     params.push(...adm.params);
+  }
 
+  if (!isParent && canSeeStudents) {
     const stu = schoolScope(user, 's');
-    parts.push(`SELECT 'student', s.id, s.created_at, s.enrolled_at,
-            s.first_name || ' ' || s.last_name, 'Nouvelle inscription élève', s.status,
+    parts.push(`SELECT 'student' AS kind, s.id AS id, s.created_at AS created_at, s.enrolled_at AS occurred_at,
+            s.first_name || ' ' || s.last_name AS subject, 'Nouvelle inscription élève' AS detail, s.status AS status,
             NULL AS amount, NULL AS detail_type, NULL AS detail_level
        FROM students s
       WHERE ${stu.sql}`);
     params.push(...stu.params);
   }
 
-  const crs = schoolScope(user, 'c');
-  parts.push(`SELECT 'course', c.id, c.created_at, c.updated_at,
-            c.title, 'Cours ' || CASE c.status WHEN 'publie' THEN 'publié' ELSE c.status END, c.status,
-            NULL AS amount, NULL AS detail_type, NULL AS detail_level
+  if (!isParent && canSeeCourses && (!isTeacher || teacherId)) {
+    const crs = schoolScope(user, 'c');
+    parts.push(`SELECT 'course' AS kind, c.id AS id, c.created_at AS created_at, c.updated_at AS occurred_at,
+            c.title AS subject, 'Cours ' || CASE c.status WHEN 'publie' THEN 'publié' ELSE c.status END AS detail,
+            c.status AS status, NULL AS amount, NULL AS detail_type, NULL AS detail_level
        FROM courses c
-      WHERE ${crs.sql}`);
-  params.push(...crs.params);
+      WHERE ${crs.sql}${isTeacher ? ' AND c.teacher_id = ?' : ''}`);
+    params.push(...crs.params, ...(isTeacher ? [teacherId] : []));
+  }
 
+  if (!parts.length) return [];
   const rows = all(`${parts.join(' UNION ALL ')} ORDER BY created_at DESC LIMIT ?`, ...params, limit);
   return rows.map((r) => ({ ...r, occurred_at: r.occurred_at || r.created_at, at: r.occurred_at || r.created_at }));
 }

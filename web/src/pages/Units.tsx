@@ -5,6 +5,7 @@ import { Plus, Pencil, Trash2, BookOpen, Clock, Layers, AlertTriangle } from 'lu
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import type { CourseUnit, Meta } from '../lib/types';
 import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import { UNIT_STATUS, labelOf, toneOf } from '../lib/labels';
 import {
   Badge, Button, Card, EmptyState, Field, IconButton, Input, PageHeader, SearchInput, Select, StatCard,
@@ -31,7 +32,8 @@ export function Units() {
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const isAdmin = user?.role === 'admin';
+  const canManageUnits = hasStaffPermission(user, 'university.manage')
+    || hasStaffPermission(user, 'courses.manage');
 
   const [search, setSearch] = useState('');
   const [programId, setProgramId] = useState('');
@@ -115,7 +117,7 @@ export function Units() {
       <PageHeader
         title={__snaT("Unités d'enseignement")}
         subtitle="Maquette LMD : crédits, volumes horaires et enseignants affectés."
-        actions={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle unité</Button> : undefined}
+        actions={canManageUnits ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle unité</Button> : undefined}
       />
 
       <div className="grid grid-4">
@@ -154,7 +156,7 @@ export function Units() {
               icon={BookOpen}
               title="Aucune unité d'enseignement"
               description="Ajoutez les UE qui composent la maquette de vos filières."
-              action={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Créer une unité</Button> : undefined}
+              action={canManageUnits ? <Button variant="primary" icon={Plus} onClick={openCreate}>Créer une unité</Button> : undefined}
             />
           </div>
         )}
@@ -192,8 +194,8 @@ export function Units() {
                     <td><Badge tone={toneOf(UNIT_STATUS, unit.status)} dot>{labelOf(UNIT_STATUS, unit.status)}</Badge></td>
                     <td>
                       <div className="actions" style={{ opacity: 1 }}>
-                        {isAdmin && <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(unit)} />}
-                        {isAdmin && <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(unit)} />}
+                        {canManageUnits && <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(unit)} />}
+                        {canManageUnits && <IconButton icon={Trash2} label="Supprimer" tone="danger" onClick={() => setToDelete(unit)} />}
                       </div>
                     </td>
                   </tr>

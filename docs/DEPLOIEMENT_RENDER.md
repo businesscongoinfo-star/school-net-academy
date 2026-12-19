@@ -16,19 +16,28 @@ l'alternative recommandée quand Vercel bloque.
    dépôt GitHub `businesscongoinfo-star/school-net-academy`, puis
    **New → Blueprint** : Render lit `render.yaml` et propose le service
    `school-net-academy` (plan *Free*).
-2. **Renseigner les variables secrètes** (Render les demande à la création) :
+2. **Vérifier les variables d'environnement** (Render demande les entrées
+   `sync: false` à la création) :
 
    | Variable | Valeur |
    | --- | --- |
    | `SUPERADMIN_EMAIL` | votre adresse (super administration) |
    | `SUPERADMIN_PASSWORD` | un mot de passe fort, choisi par vous |
+   | `APP_URL` | `https://schoolnetacademy.com` (domaine public, retours Checkout et webhook Monerails) |
    | `SUPABASE_URL` | `https://sskqhiyebnlvdntmmhjb.supabase.co` (même projet que Vercel) |
    | `SUPABASE_SERVICE_ROLE_KEY` | la clé « service_role » du projet Supabase (Vercel → Settings → Environment Variables) |
 
    `SESSION_SECRET` est généré automatiquement par Render, et `SESSION_MODE=stateless`
    rend les sessions indépendantes de la base : un redémarrage ne déconnecte personne.
-3. **Déployer** — Render construit et démarre (~3 min). L'adresse est
-   `https://school-net-academy.onrender.com`.
+3. **Déployer** — Render construit et démarre (~3 min). Le domaine canonique
+   demandé est `https://schoolnetacademy.com`. Vérifiez dans **Settings →
+   Custom Domains** qu'il est bien associé à ce service et que Render confirme
+   le DNS/HTTPS : `APP_URL` ne crée pas à lui seul cette association.
+   Une fois le domaine actif, déclarez dans Monerails le webhook
+   `https://schoolnetacademy.com/api/webhooks/monerails` (événements
+   `checkout.session.*`). Le Blueprint fixe `APP_URL` sur ce domaine afin que
+   les retours Checkout et l'écran **Intégrations → Paiements** utilisent la
+   même adresse.
 4. **Retrouver vos données** — avec `SNAPSHOT_ID=main` (valeur par défaut du
    blueprint), le service restaure l'instantané Supabase existant : l'école, ses
    élèves, ses classes, ses paiements et ses comptes sont là dès le premier
@@ -53,9 +62,11 @@ instantané ne peuvent pas se marcher dessus (bail d'écriture + refus de publie
 un état plus ancien, voir `server/persist.js`) ; pour un environnement de test,
 préférez un identifiant distinct, par exemple `SNAPSHOT_ID=render`.
 
-L'adresse publique n'a pas à être saisie : Render expose
-`RENDER_EXTERNAL_URL`, que le serveur reprend automatiquement comme `APP_URL`
-(liens des e-mails, notifications). Voir `server/env.js`.
+Render expose aussi `RENDER_EXTERNAL_URL`, mais le Blueprint définit explicitement
+`APP_URL=https://schoolnetacademy.com` : cette valeur prend priorité pour les
+liens e-mail, les retours Checkout et l'adresse de webhook affichée dans
+**Intégrations → Paiements**. Le serveur n'utilise `RENDER_EXTERNAL_URL` que si
+`APP_URL` n'est pas configuré (`server/env.js`).
 
 Pour passer au disque persistant (7 $/mois, hors offre gratuite) : décommentez
 le bloc `disk` de `render.yaml`, passez `DB_FILE` à
@@ -74,8 +85,10 @@ fichier sur disque.
 
 ## Vérifier après la mise en ligne
 
+Une fois le domaine associé au service et le certificat HTTPS actif :
+
 ```bash
-curl https://VOTRE-SERVICE.onrender.com/api/health
+curl https://schoolnetacademy.com/api/health
 ```
 
 - `"persistence": "supabase"` et `"snapshot": {"version": …, "error": null}`

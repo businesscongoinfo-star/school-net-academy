@@ -12,6 +12,7 @@ import { datedFilename, downloadCsv } from '../lib/csv';
 import { formatDate } from '../lib/format';
 import type { AttendanceRecord, Meta } from '../lib/types';
 import { useAuth } from '../lib/auth';
+import { hasStaffPermission } from '../lib/staff-permissions';
 import { ATTENDANCE_STATUS, labelOf, toneOf } from '../lib/labels';
 import {
   Badge, Button, Card, EmptyState, Field, Input, PageHeader, SearchInput, Select, StatCard, TableSkeleton,
@@ -42,6 +43,8 @@ export function Attendance() {
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const { user } = useAuth();
+  const canManageAttendance = user?.role === 'teacher'
+    || hasStaffPermission(user, 'attendance.manage');
   const toast = useToast();
   const queryClient = useQueryClient();
 
@@ -61,7 +64,7 @@ export function Attendance() {
   const { data: autoConfig, isLoading: autoLoading } = useQuery({
     queryKey: ['attendance', 'automation'],
     queryFn: () => get<AttendanceAutomationResponse>('/attendance/automation'),
-    enabled: user?.role === 'admin',
+    enabled: canManageAttendance,
     retry: false,
   });
   useEffect(() => {
@@ -220,7 +223,7 @@ export function Attendance() {
         actions={(
           <>
             <Button icon={Download} onClick={exportCsv} disabled={!records.length}>{__snaT("Exporter")}</Button>
-            <Button
+            {canManageAttendance && <Button
               variant="primary"
               icon={ClipboardCheck}
               loading={bulkMutation.isPending}
@@ -228,12 +231,12 @@ export function Attendance() {
               onClick={() => bulkMutation.mutate('present')}
             >
               Tout marquer présent
-            </Button>
+            </Button>}
           </>
         )}
       />
 
-      {user?.role === 'admin' && (
+      {canManageAttendance && (
         <Card className="card-pad mt-16">
           <div className="row gap-12 wrap" style={{ alignItems: 'flex-end' }}>
             <div className="grow" style={{ minWidth: 220 }}>
