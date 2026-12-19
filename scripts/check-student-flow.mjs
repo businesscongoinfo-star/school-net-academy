@@ -41,6 +41,43 @@ try {
   const portalStatus = await call('/student-portal/status', { cookie: adminCookie, expected: 200 });
   assert.equal(portalStatus.json.enabled, true);
 
+  const studentTotals = get(`SELECT COUNT(*) AS total,
+      SUM(CASE WHEN gender='F' THEN 1 ELSE 0 END) AS girls,
+      SUM(CASE WHEN gender='M' THEN 1 ELSE 0 END) AS boys,
+      SUM(CASE WHEN gender IS NULL OR trim(gender)='' THEN 1 ELSE 0 END) AS unknown
+    FROM students WHERE school_id='tnt_demo'`);
+  const studentDirectory = await call('/students', { cookie: adminCookie, expected: 200 });
+  assert.deepEqual(studentDirectory.json.directoryStats, {
+    total: studentTotals.total,
+    actifs: get("SELECT COUNT(*) AS total FROM students WHERE school_id='tnt_demo' AND status='actif'").total,
+    filles: studentTotals.girls,
+    garcons: studentTotals.boys,
+    nonRenseigne: studentTotals.unknown,
+  }, 'les totaux démographiques couvrent tous les dossiers de l’établissement, sans dépendre des filtres');
+  const girlDirectory = await call('/students?gender=F', { cookie: adminCookie, expected: 200 });
+  assert.ok(girlDirectory.json.items.every((student) => student.gender === 'F'));
+  assert.equal(girlDirectory.json.stats.total, studentTotals.girls);
+  assert.equal(girlDirectory.json.directoryStats.total, studentTotals.total);
+
+  const teacherTotals = get(`SELECT COUNT(*) AS total,
+      SUM(CASE WHEN gender='F' THEN 1 ELSE 0 END) AS women,
+      SUM(CASE WHEN gender='M' THEN 1 ELSE 0 END) AS men,
+      SUM(CASE WHEN gender IS NULL OR trim(gender)='' THEN 1 ELSE 0 END) AS unknown
+    FROM teachers WHERE school_id='tnt_demo'`);
+  const teacherDirectory = await call('/teachers', { cookie: adminCookie, expected: 200 });
+  assert.deepEqual(teacherDirectory.json.directoryStats, {
+    total: teacherTotals.total,
+    actifs: get("SELECT COUNT(*) AS total FROM teachers WHERE school_id='tnt_demo' AND status='actif'").total,
+    conge: get("SELECT COUNT(*) AS total FROM teachers WHERE school_id='tnt_demo' AND status='conge'").total,
+    femmes: teacherTotals.women,
+    hommes: teacherTotals.men,
+    nonRenseigne: teacherTotals.unknown,
+  }, 'les totaux démographiques enseignants couvrent tous les dossiers de l’établissement');
+  const menDirectory = await call('/teachers?gender=M', { cookie: adminCookie, expected: 200 });
+  assert.ok(menDirectory.json.items.every((teacher) => teacher.gender === 'M'));
+  assert.equal(menDirectory.json.items.length, teacherTotals.men);
+  assert.equal(menDirectory.json.directoryStats.total, teacherTotals.total);
+
   const imported = await call('/students/import', { method: 'POST', cookie: adminCookie, expected: 201, body: {
     rows: [{ firstName: 'Noémie', lastName: 'Importée', gender: 'F', studentType: 'etudiant', studentEmail: 'noemie.import@example.test' }],
     notify: false,
@@ -146,6 +183,10 @@ try {
   hashPassword('Parent-Flow-2026!'), stamp, stamp);
   run('UPDATE students SET guardian_user_id=? WHERE id=?', 'parent_flow', studentId);
   const parentLogin = await call('/auth/login', { method: 'POST', body: { email: 'parent.flow@example.test', password: 'Parent-Flow-2026!' }, expected: 200 });
+  const parentDirectory = await call('/students', { cookie: parentLogin.cookie, expected: 200 });
+  assert.equal(parentDirectory.json.directoryStats.total, 1,
+    'les statistiques accessibles au parent restent limitées aux enfants qui lui sont rattachés');
+  assert.equal(parentDirectory.json.directoryStats.filles, 1);
   const familyThread = await call('/messages', { method: 'POST', cookie: parentLogin.cookie, expected: 201, body: {
     subject: 'Question familiale privée', category: 'sante', studentId, body: 'Message réservé au parent et à l’établissement.',
   } });

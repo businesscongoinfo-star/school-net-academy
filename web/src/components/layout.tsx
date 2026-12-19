@@ -121,7 +121,7 @@ const ALL_ITEMS = SECTIONS.flatMap((section) => section.items);
 export function AppShell() {
   const { user, logout } = useAuth();
   const siteContentQuery = useSiteContent();
-  const secretariat = mergeContent(siteContentQuery.data).secretariat;
+  const platformContact = mergeContent(siteContentQuery.data).contact;
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const toast = useToast();
@@ -218,6 +218,16 @@ export function AppShell() {
   if (!user) return null;
 
   const role = user.role;
+  const parentHelp = role === 'parent';
+  const schoolName = user.tenant?.name ?? 'votre établissement';
+  const helpPhone = parentHelp ? user.tenant?.phone ?? null : platformContact.phone;
+  const helpEmail = parentHelp ? user.tenant?.email ?? null : platformContact.email;
+  const helpHours = parentHelp ? '' : platformContact.hours;
+  const helpButtonLabel = parentHelp ? 'Aide de l’école' : 'Aide plateforme';
+  const helpTitle = parentHelp ? 'Contacts de l’établissement' : 'Assistance de la plateforme';
+  const helpDescription = parentHelp
+    ? 'Coordonnées de l’établissement de votre enfant.'
+    : 'Contactez l’équipe de la plateforme School Net Academy.';
   const institutionMode = institutionDashboardMode(user.tenant?.institutionType, user.tenant?.kind);
   /** Un compte du personnel ne voit que les entrées de son domaine. */
   const visibleFor = (item: NavItem) => {
@@ -326,10 +336,12 @@ export function AppShell() {
               className="sidebar-help-trigger"
               onClick={() => setSecretariatOpen(true)}
               aria-haspopup="dialog"
+              aria-label={t(helpButtonLabel)}
+              title={t(helpButtonLabel)}
               aria-expanded={secretariatOpen}
             >
               <LifeBuoy size={16} />
-              <span>{t('Contacter le secrétariat')}</span>
+              <span>{t(helpButtonLabel)}</span>
             </button>
           </div>
           <div className="sidebar-user">
@@ -440,8 +452,8 @@ export function AppShell() {
         <Modal
           open={secretariatOpen}
           onClose={() => setSecretariatOpen(false)}
-          title={t('Contacts du secrétariat')}
-          description={t('Choisissez un moyen simple pour joindre le secrétariat.')}
+          title={t(helpTitle)}
+          description={t(helpDescription)}
           footer={(
             <>
               <Button variant="ghost" onClick={() => setSecretariatOpen(false)}>{t('Fermer')}</Button>
@@ -455,36 +467,39 @@ export function AppShell() {
             </>
           )}
         >
+          {parentHelp && <p className="tiny muted mb-8">{schoolName}</p>}
           <div className="secretariat-contacts">
-            {secretariat.phone && (
-              <a className="secretariat-contact-row" href={`tel:${secretariat.phone.replace(/[^0-9+]/g, '')}`}>
+            {helpPhone && (
+              <a className="secretariat-contact-row" href={`tel:${helpPhone.replace(/[^0-9+]/g, '')}`}>
                 <span className="secretariat-contact-icon"><Phone size={16} /></span>
                 <span className="secretariat-contact-copy">
-                  <span className="secretariat-contact-label">{t('Téléphone')}</span>
-                  <strong className="secretariat-contact-value">{secretariat.phone}</strong>
+                  <span className="secretariat-contact-label">{t(parentHelp ? 'Téléphone de l’école' : 'Téléphone de la plateforme')}</span>
+                  <strong className="secretariat-contact-value">{helpPhone}</strong>
                 </span>
               </a>
             )}
-            {secretariat.email && (
-              <a className="secretariat-contact-row" href={`mailto:${secretariat.email}`}>
+            {helpEmail && (
+              <a className="secretariat-contact-row" href={`mailto:${helpEmail}`}>
                 <span className="secretariat-contact-icon"><Mail size={16} /></span>
                 <span className="secretariat-contact-copy">
-                  <span className="secretariat-contact-label">{t('E-mail')}</span>
-                  <strong className="secretariat-contact-value">{secretariat.email}</strong>
+                  <span className="secretariat-contact-label">{t(parentHelp ? 'E-mail de l’école' : 'E-mail de la plateforme')}</span>
+                  <strong className="secretariat-contact-value">{helpEmail}</strong>
                 </span>
               </a>
             )}
-            {secretariat.hours && (
+            {helpHours && (
               <div className="secretariat-contact-hours">
                 <span className="secretariat-contact-icon"><Clock3 size={15} /></span>
                 <span className="secretariat-contact-copy">
                   <span className="secretariat-contact-label">{t('Horaires')}</span>
-                  <strong className="secretariat-contact-value">{secretariat.hours}</strong>
+                  <strong className="secretariat-contact-value">{helpHours}</strong>
                 </span>
               </div>
             )}
-            {!secretariat.phone && !secretariat.email && !secretariat.hours && (
-              <p className="secretariat-empty">{t('Aucun contact enregistré pour le secrétariat.')}</p>
+            {!helpPhone && !helpEmail && !helpHours && (
+              <p className="secretariat-empty">{t(parentHelp
+                ? 'Votre établissement n’a pas encore renseigné ses coordonnées. Utilisez l’assistance intégrée.'
+                : 'Les coordonnées de la plateforme ne sont pas disponibles pour le moment.')}</p>
             )}
           </div>
         </Modal>

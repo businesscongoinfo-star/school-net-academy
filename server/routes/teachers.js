@@ -150,7 +150,7 @@ const SELECT_COLUMNS = `t.*,
 
 router.get('/', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
-  const { search = '', status = '', subject = '', contract = '' } = req.query;
+  const { search = '', status = '', subject = '', contract = '', gender = '' } = req.query;
   const school = schoolScope(req.user, 't');
   const filters = [school.sql];
   const params = [...school.params];
@@ -162,6 +162,8 @@ router.get('/', asyncHandler(async (req, res) => {
   if (status) { filters.push('t.status = ?'); params.push(status); }
   if (subject) { filters.push('t.subject = ?'); params.push(subject); }
   if (contract) { filters.push('t.contract_type = ?'); params.push(contract); }
+  if (gender === 'F' || gender === 'M') { filters.push('t.gender = ?'); params.push(gender); }
+  else if (gender === 'unknown') filters.push("(t.gender IS NULL OR trim(t.gender) = '')");
 
   const rows = all(
     `SELECT ${SELECT_COLUMNS} FROM teachers t WHERE ${filters.join(' AND ')}
@@ -171,6 +173,14 @@ router.get('/', asyncHandler(async (req, res) => {
   const isAdmin = req.user.role === 'admin';
   const currency = currencyOf(schoolIdOf(req.user));
   const items = rows.map((row) => teacherPublic(row, { isAdmin, currency }));
+  const directoryStats = get(`SELECT COUNT(*) AS total,
+      COALESCE(SUM(CASE WHEN t.status='actif' THEN 1 ELSE 0 END),0) AS actifs,
+      COALESCE(SUM(CASE WHEN t.status='conge' THEN 1 ELSE 0 END),0) AS conge,
+      COALESCE(SUM(CASE WHEN t.gender='F' THEN 1 ELSE 0 END),0) AS femmes,
+      COALESCE(SUM(CASE WHEN t.gender='M' THEN 1 ELSE 0 END),0) AS hommes,
+      COALESCE(SUM(CASE WHEN t.gender IS NULL OR trim(t.gender)='' THEN 1 ELSE 0 END),0) AS nonRenseigne
+    FROM teachers t WHERE ${school.sql}`,
+  ...school.params);
 
   const payroll = isAdmin
     ? items.reduce((sum, teacher) => sum + (teacher.salaryMinor ?? 0), 0)
@@ -180,6 +190,7 @@ router.get('/', asyncHandler(async (req, res) => {
     items,
     currency,
     canManage: isAdmin,
+    directoryStats,
     stats: {
       total: items.length,
       actifs: items.filter((t) => t.status === 'actif').length,

@@ -234,7 +234,7 @@ export function nextMatricule() {
 }
 
 router.get('/', asyncHandler(async (req, res) => {
-  const { search = '', classId = '', status = '', level = '', type = '', programId = '' } = req.query;
+  const { search = '', classId = '', status = '', level = '', type = '', programId = '', gender = '' } = req.query;
   const scope = parentScope(req.user);
   const school = schoolScope(req.user);
   const filters = [scope.sql, school.sql];
@@ -250,6 +250,8 @@ router.get('/', asyncHandler(async (req, res) => {
   if (level) { filters.push('c.level = ?'); params.push(level); }
   if (type) { filters.push('s.student_type = ?'); params.push(type); }
   if (programId) { filters.push('s.program_id = ?'); params.push(programId); }
+  if (gender === 'F' || gender === 'M') { filters.push('s.gender = ?'); params.push(gender); }
+  else if (gender === 'unknown') filters.push("(s.gender IS NULL OR trim(s.gender) = '')");
 
   const term = typeof req.query.term === 'string' && req.query.term ? req.query.term : termNow();
   const items = all(
@@ -273,6 +275,15 @@ router.get('/', asyncHandler(async (req, res) => {
   );
 
   const visible = items.map((item) => redactStudent(req.user, item));
+  // Ces compteurs restent stables pendant la recherche et les filtres de liste;
+  // ils décrivent uniquement les dossiers que l'utilisateur est autorisé à voir.
+  const directoryStats = get(`SELECT COUNT(*) AS total,
+      COALESCE(SUM(CASE WHEN s.status='actif' THEN 1 ELSE 0 END),0) AS actifs,
+      COALESCE(SUM(CASE WHEN s.gender='F' THEN 1 ELSE 0 END),0) AS filles,
+      COALESCE(SUM(CASE WHEN s.gender='M' THEN 1 ELSE 0 END),0) AS garcons,
+      COALESCE(SUM(CASE WHEN s.gender IS NULL OR trim(s.gender)='' THEN 1 ELSE 0 END),0) AS nonRenseigne
+    FROM students s WHERE ${scope.sql} AND ${school.sql}`,
+  ...scope.params, ...school.params);
 
   const stats = {
     total: items.length,
@@ -283,7 +294,7 @@ router.get('/', asyncHandler(async (req, res) => {
     soldeDu: req.user.role === 'teacher' ? null : items.reduce((sum, s) => sum + Math.max(0, (s.tuitionFee ?? s.programFee ?? 0) + 25000 - s.paidTotal), 0),
   };
 
-  res.json({ items: visible, stats, term });
+  res.json({ items: visible, stats, directoryStats, term });
 }));
 
 /**

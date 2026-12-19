@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
 import { runAutomaticAbsenceJob } from '../attendanceAutomation.js';
+import { runAutomaticDunningJob } from '../financeDunning.js';
 
 const router = Router();
 
@@ -30,6 +31,21 @@ router.get('/attendance', async (req, res) => {
       ...(result.reason ? { reason: result.reason } : {}),
       ...(result.error ? { error: String(result.error).slice(0, 240) } : {}),
     });
+  } catch (error) {
+    return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
+  }
+});
+
+/** Relances impayées e-mail, cadence par facture et par établissement. Le verrou partagé empêche le minuteur Node de doubler Vercel Cron. */
+router.get('/dunning', async (req, res) => {
+  if (!isAuthorized(req)) {
+    const configured = Boolean(String(process.env.ATTENDANCE_CRON_SECRET || process.env.CRON_SECRET || '').trim());
+    return res.status(configured ? 401 : 503).json({ error: 'Tâche planifiée indisponible.' });
+  }
+  try {
+    const result = await runAutomaticDunningJob();
+    const ok = !result.error && result.saved !== false;
+    return res.status(ok ? 200 : 503).json({ ...result, ok });
   } catch (error) {
     return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
   }

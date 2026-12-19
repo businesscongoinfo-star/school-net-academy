@@ -86,6 +86,7 @@ export function Students() {
   const [classFilter, setClassFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
+  const [genderFilter, setGenderFilter] = useState('');
   const [page, setPage] = useState(1);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Student | null>(null);
@@ -109,12 +110,14 @@ export function Students() {
     enabled: isAdmin, retry: false, staleTime: 60000,
   });
 
-  const queryKey = ['students', { search, classFilter, statusFilter, typeFilter }] as const;
+  const queryKey = ['students', { search, classFilter, statusFilter, typeFilter, genderFilter }] as const;
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey,
-    queryFn: () => get<ListResponse<Student> & { stats: Record<string, number>; term: string }>(
-      `/students${qs({ search, classId: classFilter, status: statusFilter, type: typeFilter })}`,
-    ),
+    queryFn: () => get<ListResponse<Student> & {
+      stats: Record<string, number>; directoryStats: {
+        total: number; actifs: number; filles: number; garcons: number; nonRenseigne: number;
+      }; term: string;
+    }>(`/students${qs({ search, classId: classFilter, status: statusFilter, type: typeFilter, gender: genderFilter })}`),
   });
 
   const items = data?.items ?? [];
@@ -122,7 +125,7 @@ export function Students() {
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const visible = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  useEffect(() => { setPage(1); }, [search, classFilter, statusFilter, typeFilter]);
+  useEffect(() => { setPage(1); }, [search, classFilter, statusFilter, typeFilter, genderFilter]);
 
   useEffect(() => {
     if (searchParams.get('new') === '1' && canManageStudents) {
@@ -293,12 +296,12 @@ export function Students() {
   });
 
   const stats = data?.stats ?? {};
-  const genderCounts = useMemo(() => items.reduce((counts, student) => {
-    if (student.gender === 'F') counts.girls += 1;
-    else if (student.gender === 'M') counts.boys += 1;
-    return counts;
-  }, { girls: 0, boys: 0 }), [items]);
-  const hasFilters = Boolean(search || classFilter || statusFilter || typeFilter);
+  const directoryStats = data?.directoryStats ?? { total: 0, actifs: 0, filles: 0, garcons: 0, nonRenseigne: 0 };
+  const hasFilters = Boolean(search || classFilter || statusFilter || typeFilter || genderFilter);
+  function setDirectoryGender(gender = '') {
+    setSearch(''); setClassFilter(''); setStatusFilter(''); setTypeFilter('');
+    setGenderFilter(gender); setPage(1);
+  }
   const scored = items.filter((student) => student.average !== null && student.average !== undefined);
   const classAverage = scored.length
     ? scored.reduce((sum, student) => sum + (student.average ?? 0), 0) / scored.length
@@ -359,7 +362,7 @@ export function Students() {
           <>
             <Button icon={Download} onClick={exportCsv} disabled={!filtered.length}>{__snaT("Exporter")}</Button>
             {canManageStudents && <Button icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>{<StaticText source={"Importer"} />}</Button>}
-            {canManageStudents && <Button icon={Users} onClick={() => setSearch('')}>{<StaticText source={"Tout afficher"} />}</Button>}
+            {canManageStudents && <Button icon={Users} onClick={() => setDirectoryGender()}>{<StaticText source={"Tout afficher"} />}</Button>}
             {canManageStudents && <Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Nouvel élève"} />}</Button>}
           </>
         )}
@@ -368,15 +371,28 @@ export function Students() {
       {!isParent && <div className="grid grid-4">
         <StatCard
           label="Élèves au total"
-          value={stats.total ?? 0}
+          value={directoryStats.total}
           icon={Users}
           loading={isLoading}
+          onClick={() => setDirectoryGender()}
+          onClickLabel={t('Afficher tous les dossiers élèves')}
           foot={(
             <div className="stat-breakdown">
-              <span>{stats.actifs ?? 0}<StaticText source=" actifs" /></span>
+              <span>{directoryStats.actifs}<StaticText source=" actifs" /></span>
               <div className="stat-breakdown-counts" role="group" aria-label={t('Répartition des élèves par sexe')}>
-                <span><strong>{genderCounts.girls}</strong> <StaticText source="Filles" /></span>
-                <span><strong>{genderCounts.boys}</strong> <StaticText source="Garçons" /></span>
+                <button type="button" className="stat-breakdown-button" aria-pressed={genderFilter === 'F'}
+                  aria-label={t('Afficher les dossiers des filles')} onClick={() => setDirectoryGender('F')}>
+                  <strong>{directoryStats.filles}</strong> <StaticText source="Filles" />
+                </button>
+                <button type="button" className="stat-breakdown-button" aria-pressed={genderFilter === 'M'}
+                  aria-label={t('Afficher les dossiers des garçons')} onClick={() => setDirectoryGender('M')}>
+                  <strong>{directoryStats.garcons}</strong> <StaticText source="Garçons" />
+                </button>
+                {directoryStats.nonRenseigne > 0 && <button type="button" className="stat-breakdown-button"
+                  aria-pressed={genderFilter === 'unknown'} aria-label={t('Afficher les dossiers sans sexe renseigné')}
+                  onClick={() => setDirectoryGender('unknown')}>
+                  <strong>{directoryStats.nonRenseigne}</strong> <StaticText source="Non précisé" />
+                </button>}
               </div>
             </div>
           )}
@@ -394,6 +410,12 @@ export function Students() {
               <option value="">{<StaticText source={"Élèves & étudiants"} />}</option>
               <option value="eleve">{<StaticText source={"Élèves (école)"} />}</option>
               <option value="etudiant">{<StaticText source={"Étudiants (université)"} />}</option>
+            </Select>
+            <Select value={genderFilter} onChange={(event) => setGenderFilter(event.target.value)} aria-label={t('Filtrer par sexe')}>
+              <option value="">{t('Tous les sexes')}</option>
+              <option value="F">{t('Filles')}</option>
+              <option value="M">{t('Garçons')}</option>
+              <option value="unknown">{t('Non précisé')}</option>
             </Select>
             <Select value={classFilter} onChange={(event) => setClassFilter(event.target.value)} aria-label="Filtrer par classe" data-sna-i18n-aria-label={"Filtrer par classe"}>
               <option value="">{<StaticText source={"Toutes les classes"} />}</option>
@@ -427,7 +449,7 @@ export function Students() {
             title={hasFilters ? 'Aucun élève ne correspond' : isParent ? 'Aucun enfant rattaché' : 'Aucun élève inscrit'}
             description={hasFilters ? 'Essayez un autre nom, une autre classe ou réinitialisez les filtres.' : isParent ? 'Contactez le secrétariat pour associer votre compte à une fiche élève.' : 'Commencez par inscrire un premier élève pour alimenter la scolarité.'}
             action={hasFilters ? (
-              <Button onClick={() => { setSearch(''); setClassFilter(''); setStatusFilter(''); setTypeFilter(''); }}>{<StaticText source={"Réinitialiser les filtres"} />}</Button>
+              <Button onClick={() => setDirectoryGender()}>{<StaticText source={"Réinitialiser les filtres"} />}</Button>
             ) : canManageStudents ? (
               <Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Inscrire un élève"} />}</Button>
             ) : isParent ? <Link className="btn btn-primary" to="/app/messages">{<StaticText source={"Contacter l’école"} />}</Link> : undefined}

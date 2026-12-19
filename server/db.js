@@ -812,7 +812,15 @@ CREATE TABLE IF NOT EXISTS dunning_messages (
   status TEXT NOT NULL DEFAULT 'envoye',
   amount_minor INTEGER NOT NULL DEFAULT 0,
   body TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  delivery_mode TEXT NOT NULL DEFAULT 'manual',
+  scheduled_for TEXT,
+  sent_at TEXT,
+  email_status TEXT,
+  sms_status TEXT,
+  email_outbox_ids TEXT,
+  sms_outbox_ids TEXT,
+  error TEXT
 );
 
 CREATE TABLE IF NOT EXISTS cash_sessions (
@@ -836,6 +844,7 @@ CREATE TABLE IF NOT EXISTS finance_settings (
   school_id TEXT PRIMARY KEY,
   currency TEXT NOT NULL DEFAULT 'XAF',
   dunning_enabled INTEGER NOT NULL DEFAULT 1,
+  automatic_dunning_enabled INTEGER NOT NULL DEFAULT 0,
   block_reports_on_debt INTEGER NOT NULL DEFAULT 0,
   debt_threshold_minor INTEGER NOT NULL DEFAULT 0,
   installment_default INTEGER NOT NULL DEFAULT 3,
@@ -1361,6 +1370,19 @@ export function migrate() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_admissions_ref ON admissions(reference);');
   // ── Module financier : plans de frais, factures, caisse, mobile money ─────
   db.exec(FINANCE_SCHEMA);
+  // Relances : séparation du clic manuel et de la cadence automatique e-mail,
+  // avec identifiants des files pour afficher l'état réel et relancer un échec.
+  ensureColumn('finance_settings', 'automatic_dunning_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('dunning_messages', 'delivery_mode', "TEXT NOT NULL DEFAULT 'manual'");
+  ensureColumn('dunning_messages', 'scheduled_for', 'TEXT');
+  ensureColumn('dunning_messages', 'sent_at', 'TEXT');
+  ensureColumn('dunning_messages', 'email_status', 'TEXT');
+  ensureColumn('dunning_messages', 'sms_status', 'TEXT');
+  ensureColumn('dunning_messages', 'email_outbox_ids', 'TEXT');
+  ensureColumn('dunning_messages', 'sms_outbox_ids', 'TEXT');
+  ensureColumn('dunning_messages', 'error', 'TEXT');
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_dunning_mode_schedule
+    ON dunning_messages(school_id, delivery_mode, scheduled_for, created_at);`);
   // Encaissement en ligne : ouverture décidée par l'école elle-même.
   ensureColumn('finance_settings', 'online_collection', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('finance_settings', 'online_note', 'TEXT');

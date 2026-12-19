@@ -823,6 +823,9 @@ export function defaultSmsText(title, body = '') {
 export async function notifyGuardian(studentId, {
   kind, title, body, sms, link = '/app/mes-enfants', email = true, receipt = null,
   includeStudent = false, studentAccountOnly = false,
+  // Dunning notices use a fixed policy: manual = e-mail + SMS, scheduled = e-mail only.
+  // Other notification callers continue to follow each school's channel preferences.
+  channels = null, inApp = true, returnDelivery = false,
 }) {
   const student = get(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.student_email AS studentEmail,
@@ -838,7 +841,7 @@ export async function notifyGuardian(studentId, {
       WHERE s.id = ?`,
     studentId,
   );
-  if (!student) return;
+  if (!student) return returnDelivery ? { student: null, email: [], sms: [] } : undefined;
 
   // Destinataires famille : compte parent explicitement lié ou adresse du tuteur.
   const recipients = new Map();
@@ -883,20 +886,25 @@ export async function notifyGuardian(studentId, {
   }
 
   // Ne jamais deviner la famille à partir du seul parent de l'établissement.
-  recipients.forEach((recipientType, userId) => {
-    try {
-      notify({
-        userId, tenantId: student.tenantId ?? null, studentId, kind, title, body,
-        link: recipientType === 'student' ? '/espace-etudiant' : link,
-      });
-    } catch { /* la boîte in-app ne doit jamais bloquer l'action métier */ }
-  });
+  if (inApp) {
+    recipients.forEach((recipientType, userId) => {
+      try {
+        notify({
+          userId, tenantId: student.tenantId ?? null, studentId, kind, title, body,
+          link: recipientType === 'student' ? '/espace-etudiant' : link,
+        });
+      } catch { /* la boîte in-app ne doit jamais bloquer l'action métier */ }
+    });
+  }
 
-  // Chaque établissement peut choisir ses canaux par événement. WhatsApp est
-  // opt-in afin de ne pas doubler automatiquement les SMS existants.
-  const smsAllowed = channelEnabled(kind, 'sms', student.tenantId ?? null);
-  const whatsappAllowed = channelEnabled(kind, 'whatsapp', student.tenantId ?? null);
-  const emailAllowed = channelEnabled(kind, 'email', student.tenantId ?? null);
+  // En usage normal, les canaux suivent les préférences de l'établissement.
+  // Une liste `channels` n'est fournie que pour les politiques métier explicites.
+  const isAllowed = (channel) => Array.isArray(channels)
+    ? channels.includes(channel)
+    : channelEnabled(kind, channel, student.tenantId ?? null);
+  const smsAllowed = isAllowed('sms');
+  const whatsappAllowed = isAllowed('whatsapp');
+  const emailAllowed = isAllowed('email');
 
   const smsBody = String(sms ?? '').trim() || defaultSmsText(title, body);
   const phoneCandidates = [student.guardianPhone || guardianAccountPhone(
@@ -910,15 +918,21 @@ export async function notifyGuardian(studentId, {
     const key = normalizePhone(value) || value;
     if (!phones.has(key)) phones.set(key, value);
   }
+  const smsResults = [];
   if (smsBody && (smsAllowed || whatsappAllowed)) {
     const sends = [];
     for (const to of phones.values()) {
-      if (smsAllowed) sends.push(sendSms({ tenantId: student.tenantId ?? null, to, body: smsBody }).catch(() => null));
-      if (whatsappAllowed) sends.push(sendWhatsApp({ tenantId: student.tenantId ?? null, to, body: smsBody }).catch(() => null));
+      if (smsAllowed) sends.push(sendSms({ tenantId: student.tenantId ?? null, to, body: smsBody })
+        .then((result) => ({ channel: 'sms', ...result }))
+        .catch((error) => ({ channel: 'sms', status: 'echec', error: String(error?.message ?? error).slice(0, 300) })));
+      if (whatsappAllowed) sends.push(sendWhatsApp({ tenantId: student.tenantId ?? null, to, body: smsBody })
+        .then((result) => ({ channel: 'whatsapp', ...result }))
+        .catch((error) => ({ channel: 'whatsapp', status: 'echec', error: String(error?.message ?? error).slice(0, 300) })));
     }
-    await Promise.all(sends);
+    smsResults.push(...await Promise.all(sends));
   }
 
+  const emailResults = [];
   if (email && emailAllowed) {
     const studentLabel = student.studentType === 'etudiant' ? 'Étudiant' : 'Élève';
     const receiptBlocks = receipt?.number ? [
@@ -934,7 +948,7 @@ export async function notifyGuardian(studentId, {
     const appBase = (process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '');
     const parentPath = typeof link === 'string' && link.startsWith('/') && !link.startsWith('//')
       ? link : '/app/mes-enfants';
-    await Promise.all([...emails.values()].slice(0, 3).map((entry) => sendMail({
+    emailResults.push(...await Promise.all([...emails.values()].slice(0, 3).map((entry) => sendMail({
       to: entry.address,
       tenantId: student.tenantId ?? null, studentId,
       kind,
@@ -957,8 +971,10 @@ export async function notifyGuardian(studentId, {
           ? 'Vous recevez cet e-mail en tant qu’étudiant inscrit dans l’établissement.'
           : 'Vous recevez cet e-mail en tant que tuteur enregistré auprès de l’établissement.',
       }),
-    }).catch(() => null)));
+    }).then((result) => ({ ...result, to: entry.address, recipientType: entry.recipientType }))
+      .catch((error) => ({ status: 'echec', error: String(error?.message ?? error).slice(0, 300), to: entry.address, recipientType: entry.recipientType })))));
   }
+  if (returnDelivery) return { student, email: emailResults, sms: smsResults };
   return student;
 }
 

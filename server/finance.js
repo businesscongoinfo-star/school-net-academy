@@ -22,6 +22,7 @@ export function settingsOf(schoolId) {
     return {
       currency: row.currency,
       dunningEnabled: Number(row.dunning_enabled) === 1,
+      automaticDunningEnabled: Number(row.automatic_dunning_enabled ?? 0) === 1,
       blockReportsOnDebt: Number(row.block_reports_on_debt) === 1,
       debtThresholdMinor: Number(row.debt_threshold_minor) || 0,
       installmentDefault: Number(row.installment_default) || 3,
@@ -35,6 +36,7 @@ export function settingsOf(schoolId) {
   return {
     currency,
     dunningEnabled: true,
+    automaticDunningEnabled: false,
     blockReportsOnDebt: false,
     debtThresholdMinor: 0,
     installmentDefault: 3,
@@ -46,24 +48,25 @@ export function settingsOf(schoolId) {
 export function saveSettings(schoolId, patch) {
   const current = settingsOf(schoolId);
   const next = { ...current, ...patch };
+  if (!next.dunningEnabled) next.automaticDunningEnabled = false;
   const existing = get('SELECT school_id FROM finance_settings WHERE school_id = ?', schoolId);
   const ts = now();
   if (existing) {
     run(
-      `UPDATE finance_settings SET currency = ?, dunning_enabled = ?, block_reports_on_debt = ?,
+      `UPDATE finance_settings SET currency = ?, dunning_enabled = ?, automatic_dunning_enabled = ?, block_reports_on_debt = ?,
          debt_threshold_minor = ?, installment_default = ?, online_collection = ?, online_note = ?,
          updated_at = ? WHERE school_id = ?`,
-      next.currency, next.dunningEnabled ? 1 : 0, next.blockReportsOnDebt ? 1 : 0,
-      next.debtThresholdMinor, next.installmentDefault,
+      next.currency, next.dunningEnabled ? 1 : 0, next.automaticDunningEnabled ? 1 : 0,
+      next.blockReportsOnDebt ? 1 : 0, next.debtThresholdMinor, next.installmentDefault,
       next.onlineCollection ? 1 : 0, next.onlineNote ?? null, ts, schoolId,
     );
   } else {
     run(
-      `INSERT INTO finance_settings (school_id, currency, dunning_enabled, block_reports_on_debt,
-         debt_threshold_minor, installment_default, online_collection, online_note, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      schoolId, next.currency, next.dunningEnabled ? 1 : 0, next.blockReportsOnDebt ? 1 : 0,
-      next.debtThresholdMinor, next.installmentDefault,
+      `INSERT INTO finance_settings (school_id, currency, dunning_enabled, automatic_dunning_enabled,
+         block_reports_on_debt, debt_threshold_minor, installment_default, online_collection, online_note, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      schoolId, next.currency, next.dunningEnabled ? 1 : 0, next.automaticDunningEnabled ? 1 : 0,
+      next.blockReportsOnDebt ? 1 : 0, next.debtThresholdMinor, next.installmentDefault,
       next.onlineCollection ? 1 : 0, next.onlineNote ?? null, ts,
     );
   }
@@ -356,6 +359,112 @@ export function dunningCandidates(schoolId, today = new Date().toISOString().sli
   return rows
     .map((row) => ({ row, stage: stageForDate(row.due_date, today) }))
     .filter((entry) => Boolean(entry.stage));
+}
+
+function idsFromJson(value) {
+  try {
+    const items = JSON.parse(value || '[]');
+    return Array.isArray(items) ? items.filter((id) => typeof id === 'string' && id.length <= 120) : [];
+  } catch { return []; }
+}
+
+function aggregateOutboxStatus(rows, expectedCount, fallback) {
+  const statuses = rows.map((row) => String(row.status || 'echec'));
+  if (rows.length < expectedCount) statuses.push('echec');
+  if (!statuses.length) return fallback ?? 'aucun_destinataire';
+  const sent = statuses.filter((status) => status === 'envoye').length;
+  const simulated = statuses.filter((status) => status === 'simule').length;
+  const waiting = statuses.filter((status) => ['en_attente', 'envoi'].includes(status)).length;
+  const failed = statuses.filter((status) => ['echec', 'bloque_abonnement'].includes(status)).length;
+  if ((failed || waiting || simulated) && sent) return 'partiel';
+  if (failed) return statuses.every((status) => status === 'bloque_abonnement') ? 'bloque_abonnement' : 'echec';
+  if (waiting) return 'en_attente';
+  if (simulated && sent) return 'partiel';
+  if (simulated) return 'simule';
+  return statuses.every((status) => status === 'envoye') ? 'envoye' : 'echec';
+}
+
+/** Rafraîchit le statut depuis les files réellement utilisées par les transports. */
+export function refreshDunningMessage(message) {
+  if (!message) return null;
+  const emailIds = idsFromJson(message.email_outbox_ids);
+  const smsIds = idsFromJson(message.sms_outbox_ids);
+  if (!emailIds.length && !smsIds.length) return message;
+  const emailRows = emailIds.length
+    ? all(`SELECT id, status, error, sent_at FROM email_outbox WHERE id IN (${emailIds.map(() => '?').join(',')})`, ...emailIds)
+    : [];
+  const smsRows = smsIds.length
+    ? all(`SELECT id, status, error, sent_at FROM sms_outbox WHERE id IN (${smsIds.map(() => '?').join(',')})`, ...smsIds)
+    : [];
+  const emailStatus = aggregateOutboxStatus(emailRows, emailIds.length, message.email_status);
+  const smsStatus = message.delivery_mode === 'automatic'
+    ? null : aggregateOutboxStatus(smsRows, smsIds.length, message.sms_status);
+  const required = message.delivery_mode === 'automatic' ? [emailStatus] : [emailStatus, smsStatus];
+  const anyAccepted = required.includes('envoye');
+  let status = 'envoye';
+  if (required.some((value) => ['echec', 'bloque_abonnement', 'aucun_destinataire'].includes(value))) {
+    status = anyAccepted || required.includes('partiel') ? 'partiel' : 'echec';
+  } else if (required.includes('en_attente')) {
+    status = anyAccepted || required.includes('partiel') ? 'partiel' : 'en_attente';
+  } else if (required.includes('simule')) {
+    status = anyAccepted || required.includes('partiel') ? 'partiel' : 'simule';
+  } else if (required.includes('partiel')) {
+    status = 'partiel';
+  } else if (!required.every((value) => value === 'envoye')) {
+    status = 'echec';
+  }
+  const errors = [...emailRows, ...smsRows]
+    .filter((row) => row.error)
+    .map((row) => String(row.error).slice(0, 300));
+  if (emailStatus === 'aucun_destinataire') errors.push('Aucune adresse e-mail de parent exploitable.');
+  if (smsStatus === 'aucun_destinataire' && message.delivery_mode !== 'automatic') {
+    errors.push('Aucun numéro de téléphone de parent exploitable.');
+  }
+  const successfulTimes = [...emailRows, ...smsRows]
+    .filter((row) => row.status === 'envoye' && row.sent_at)
+    .map((row) => row.sent_at)
+    .sort();
+  const sentAt = status === 'envoye'
+    ? (successfulTimes.at(-1) ?? message.sent_at ?? message.created_at)
+    : null;
+  if (message.email_status !== emailStatus || message.sms_status !== smsStatus
+      || message.status !== status || message.error !== (errors.join(' · ') || null)
+      || (message.sent_at ?? null) !== (sentAt ?? null)) {
+    run(`UPDATE dunning_messages SET email_status = ?, sms_status = ?, status = ?, error = ?, sent_at = ? WHERE id = ?`,
+      emailStatus, smsStatus, status, errors.join(' · ') || null, sentAt, message.id);
+    const refreshed = get('SELECT * FROM dunning_messages WHERE id = ?', message.id);
+    return refreshed ? { ...message, ...refreshed } : {
+      ...message, email_status: emailStatus, sms_status: smsStatus, status, error: errors.join(' · ') || null, sent_at: sentAt,
+    };
+  }
+  return message;
+}
+
+/** Factures impayées à relancer par e-mail, au plus une fois tous les trois jours. */
+export function automaticDunningCandidates(schoolId, today = new Date().toISOString().slice(0, 10)) {
+  const cutoff = addDaysIso(today, -3);
+  const rows = all(
+    `${INVOICE_SELECT} WHERE i.school_id = ? AND i.status IN ('emise','partielle')
+      AND i.net_minor > i.paid_minor AND i.due_date IS NOT NULL AND i.due_date <= ?`,
+    schoolId, cutoff,
+  );
+  const candidates = [];
+  for (const row of rows) {
+    const lastRaw = get(`SELECT * FROM dunning_messages
+      WHERE invoice_id = ? AND school_id = ? AND delivery_mode = 'automatic'
+      ORDER BY COALESCE(sent_at, scheduled_for, substr(created_at, 1, 10)) DESC, created_at DESC LIMIT 1`,
+    row.id, schoolId);
+    if (lastRaw) {
+      const last = refreshDunningMessage(lastRaw);
+      // Une livraison en attente/échec doit être reprise, pas doublée par une
+      // nouvelle relance. Après succès, le délai repart de l'envoi effectif.
+      if (last.status !== 'envoye') continue;
+      const referenceDate = String(last.sent_at || last.scheduled_for || last.created_at).slice(0, 10);
+      if (today < addDaysIso(referenceDate, 3)) continue;
+    }
+    candidates.push({ row, stage: `AUTO:${today}`, scheduledFor: today });
+  }
+  return candidates;
 }
 
 /* ---------------------------------- Caisse --------------------------------- */
