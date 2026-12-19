@@ -347,7 +347,7 @@ app.use('/api/student-portal/students', requireAuth, (req, res, next) => {
 // 2 Mo maximum; la limite supérieure ne s'applique qu'à ces routes.
 app.use('/api/resource-shop/resources', express.json({ limit: '3mb' }));
 // Taille bornée, réservée au tuteur authentifié pour les images et l'audio.
-app.use('/api/learning/tutor/question', requireAuth, express.json({ limit: '4mb' }));
+app.use(['/api/learning/tutor/question', '/api/learning/tutor/transcribe'], requireAuth, express.json({ limit: '4mb' }));
 
 app.use(express.json({ limit: '1mb' }));
 

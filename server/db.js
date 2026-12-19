@@ -446,6 +446,31 @@ CREATE TABLE IF NOT EXISTS courses (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS learning_tutor_conversations (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL DEFAULT 'Nouvelle conversation',
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','ended')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  ended_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tutor_conversations_active
+  ON learning_tutor_conversations(tenant_id, user_id) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_tutor_conversations_owner
+  ON learning_tutor_conversations(tenant_id, user_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS learning_tutor_messages (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES learning_tutor_conversations(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('user','assistant')),
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tutor_messages_conversation
+  ON learning_tutor_messages(conversation_id, created_at, id);
+
 CREATE TABLE IF NOT EXISTS announcements (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
