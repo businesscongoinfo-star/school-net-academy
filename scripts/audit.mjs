@@ -1074,8 +1074,9 @@ async function main() {
 
   // ─── Présences ───────────────────────────────────────────────────────────
   await check('Présences', 'POST /api/attendance/mark', async () => {
+    const date = (await admin.ok('GET', '/api/attendance')).date;
     const json = await admin.ok('POST', '/api/attendance/mark', {
-      studentId, date: isoDate(), session: 'Matin', status: 'present',
+      studentId, date, session: 'Matin', status: 'present',
     });
     expect(json.item?.id, 'pointage non renvoyé');
   });
@@ -1083,8 +1084,9 @@ async function main() {
   await check('Présences', 'POST /api/attendance/bulk', async () => {
     const list = await admin.ok('GET', `/api/students?classId=${classId}`);
     const ids = list.items.slice(0, 5).map((s) => s.id);
+    const date = (await admin.ok('GET', '/api/attendance')).date;
     const json = await admin.ok('POST', '/api/attendance/bulk', {
-      date: isoDate(), session: 'Après-midi', status: 'present', studentIds: ids,
+      date, session: 'Après-midi', status: 'present', studentIds: ids,
     });
     expect(json.updated === ids.length, `${json.updated}/${ids.length} mises à jour`);
     return `${json.updated} élèves pointés`;

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowRight, BarChart3, BookOpen, CalendarCheck, ClipboardList,
+  ArrowRight, BarChart3, BookOpen, CalendarCheck, ChevronLeft, ChevronRight, ClipboardList,
   GraduationCap, Megaphone, ShieldCheck, Users, Wallet, Award, ArrowUpRight, Check, CalendarDays,
   Bell, CreditCard, Globe2, MessageSquare, Nfc, QrCode, ScanLine, Sparkles, Building2,
-  UserCog, Smartphone, Send, Star, Rocket, PlayCircle, Receipt, Landmark, School, Search, Menu, X, Download,
+  UserCog, Smartphone, Send, Star, Rocket, Play, Pause, PlayCircle, Receipt, Landmark, School, Search, Menu, X, Download,
 } from 'lucide-react';
 import { Logo } from '../components/logo';
 import { NewsletterForm } from '../components/newsletter-form';
@@ -270,9 +270,11 @@ export function Landing() {
                 <span lang={translation && content.hero.ctaPrimary === DEFAULT_CONTENT.hero.ctaPrimary ? language : 'fr'} dir={direction}>{translation && content.hero.ctaPrimary === DEFAULT_CONTENT.hero.ctaPrimary ? translation.primary : content.hero.ctaPrimary}</span> <ArrowRight size={17} />
               </Link>
               <a href="#tarifs" className="btn btn-lg" lang={translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? language : 'fr'} dir={direction}>{translation && content.hero.ctaSecondary === DEFAULT_CONTENT.hero.ctaSecondary ? translation.secondary : content.hero.ctaSecondary}</a>
-              {content.video.enabled && <a href="#video-presentation" className="btn btn-lg lp-video-hero-cta"><PlayCircle size={17} /> {videoCopy.watch}</a>}
             </div>
-            <a className="lp-guide-link" href="/documents/guide-school-net-academy.pdf" download><Download size={17} /> {t("Télécharger le guide de la plateforme")} <span>PDF · FR</span></a>
+            <div className="lp-hero-tools">
+              {content.video.enabled && <a href="#video-presentation" className="lp-video-inline-link"><PlayCircle size={15} /> {videoCopy.watch}</a>}
+              <a className="lp-guide-link" href="/documents/guide-school-net-academy.pdf" download><Download size={15} /> {t("Télécharger le guide de la plateforme")} <span>PDF · FR</span></a>
+            </div>
             <p className="lp-hero-link">
               {t("Vous cherchez une école pour votre enfant ?")}{' '}
               <Link to="/ecoles">{t("Parcourir les établissements")} <ArrowRight size={13} /></Link>
@@ -282,18 +284,20 @@ export function Landing() {
                 <span key={note} className="row gap-6"><Check size={13} /> {defaultText(note, DEFAULT_CONTENT.hero.notes[index])}</span>
               ))}
             </div>
-            <div className="lp-trust">
-              <span>{t("Déjà utilisé par les équipes de direction, enseignants et parents.")}</span>
-            </div>
           </div>
 
           {currentSlide && <div className={`lp-community-visual${slidePaused ? ' is-motion-paused' : ''}`}>
-            <img className="lp-community-image" src={currentSlide.src} alt={defaultText(currentSlide.alt, DEFAULT_CONTENT.illustrations.find((image) => image.src === currentSlide.src)?.alt)} fetchPriority="high" decoding="async" onError={(event) => { if (event.currentTarget.src.endsWith('/images/campus-community.webp')) event.currentTarget.src = '/images/campus-community.jpg'; }} />
+            <img className="lp-community-image" src={currentSlide.src} alt={defaultText(currentSlide.alt, DEFAULT_CONTENT.illustrations.find((image) => image.src === currentSlide.src)?.alt)} fetchPriority="high" decoding="async" onError={(event) => {
+              const image = event.currentTarget;
+              if (!image.src.endsWith('/images/campus-community.webp')) return;
+              image.src = '/images/ecoliers-campus.jpg';
+              image.alt = 'Écoliers en uniforme dans une cour d’école africaine';
+            }} />
             {slides.length > 1 && <div className="lp-community-controls" role="group" aria-label={t("Images de la communauté éducative")}>
-              <button type="button" aria-label={t("Image précédente")} onClick={() => setSlideIndex((slideIndex - 1 + slides.length) % slides.length)}>‹</button>
+              <button type="button" aria-label={t("Image précédente")} title={t("Image précédente")} onClick={() => setSlideIndex((slideIndex - 1 + slides.length) % slides.length)}><ChevronLeft size={15} aria-hidden="true" /></button>
               <span aria-live="off">{slideIndex % slides.length + 1} / {slides.length}</span>
-              <button type="button" aria-label={t("Image suivante")} onClick={() => setSlideIndex((slideIndex + 1) % slides.length)}>›</button>
-              {!reducedMotion && <button type="button" onClick={() => setSlidePaused(!slidePaused)} aria-label={t(slidePaused ? 'Reprendre le défilement des images' : 'Mettre en pause le défilement des images')}>{t(slidePaused ? 'Reprendre' : 'Pause')}</button>}
+              <button type="button" aria-label={t("Image suivante")} title={t("Image suivante")} onClick={() => setSlideIndex((slideIndex + 1) % slides.length)}><ChevronRight size={15} aria-hidden="true" /></button>
+              {!reducedMotion && <button type="button" onClick={() => setSlidePaused(!slidePaused)} aria-label={t(slidePaused ? 'Reprendre le défilement des images' : 'Mettre en pause le défilement des images')} title={t(slidePaused ? 'Reprendre le défilement des images' : 'Mettre en pause le défilement des images')}>{slidePaused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}</button>}
             </div>}
             <div className="lp-community-badge"><span><GraduationCap size={19} /></span><div><strong>{t("Ensemble pour l’éducation")}</strong><small>{t("Écoles, équipes & familles connectées")}</small></div></div>
           </div>}

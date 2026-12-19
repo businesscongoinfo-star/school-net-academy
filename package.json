@@ -24,7 +24,7 @@
     "check:i18n:pages": "node scripts/check-page-translations.mjs",
     "check:i18n:transform": "node scripts/check-static-ui-i18n.mjs",
     "check:learning": "node scripts/check-learning.mjs && node scripts/check-student-portal.mjs && node scripts/check-student-history.mjs && node scripts/check-student-flow.mjs",
-    "check:attendance": "node scripts/check-attendance-automation.mjs && node scripts/check-attendance-cron.mjs",
+    "check:attendance": "node scripts/check-attendance-automation.mjs && node scripts/check-attendance-cron.mjs && node scripts/check-teacher-attendance.mjs",
     "check:modules": "node scripts/check-modules.mjs",
     "check:query-indexes": "node scripts/check-query-indexes.mjs",
     "check:payment-integrity": "node scripts/check-payment-integrity.mjs",

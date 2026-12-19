@@ -236,6 +236,11 @@ function schoolGate(req, res, next) {
  */
 function moduleGate(code) {
   return (req, res, next) => {
+    // Les demandes personnelles et le calendrier de l’équipe ne sont pas des
+    // pointages élèves : ils restent disponibles aux membres du personnel même
+    // si le service Présences de l’établissement est désactivé.
+    const routePath = String(req.path ?? '').split('?')[0];
+    if (code === 'presences' && /^\/team(?:\/|$)/.test(routePath)) return next();
     const tenantId = req.schoolId ?? req.user?.tenantId ?? null;
     const tenant = tenantId ? dbGet('SELECT * FROM tenants WHERE id = ?', tenantId) : null;
     if (tenant && !isModuleEnabled(tenant, code)) {

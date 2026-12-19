@@ -137,6 +137,53 @@ export const DEFAULT_CONTENT = {
 };
 
 const SECTIONS = Object.keys(DEFAULT_CONTENT);
+const SOCIAL_KEYS = ['facebook', 'instagram', 'linkedin', 'youtube', 'tiktok', 'x'];
+
+function contentUrlKey(value) {
+  const source = String(value ?? '').trim();
+  if (!source) return '';
+  try {
+    const url = new URL(source, 'https://school-net.invalid');
+    url.hash = '';
+    const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
+    return url.origin === 'https://school-net.invalid'
+      ? `${path}${url.search}`
+      : `${url.protocol}//${url.host}${path}${url.search}`;
+  } catch { return source; }
+}
+
+function uniqueIllustrations(value) {
+  if (!Array.isArray(value)) return value;
+  const normalized = value.map((item) => item?.src === '/images/campus-community.jpg'
+    ? { ...item, src: '/images/campus-community.webp' } : item);
+  const seen = new Set();
+  return normalized.filter((item) => {
+    const key = contentUrlKey(item?.src);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function uniqueSocialLinks(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const seen = new Set();
+  const social = { ...value };
+  for (const key of SOCIAL_KEYS) {
+    const url = String(social[key] ?? '').trim();
+    if (!url) continue;
+    const normalized = contentUrlKey(url);
+    if (seen.has(normalized)) social[key] = '';
+    else seen.add(normalized);
+  }
+  return social;
+}
+
+function uniqueSectionValue(section, value) {
+  if (section === 'illustrations') return uniqueIllustrations(value);
+  if (section === 'social') return uniqueSocialLinks(value);
+  return value;
+}
 
 /** Contenu effectif = valeurs par défaut écrasées par ce qui a été enregistré. */
 export function readContent() {
@@ -152,6 +199,8 @@ export function readContent() {
   SECTIONS.forEach((section) => {
     if (stored[section] !== undefined) content[section] = stored[section];
   });
+  content.illustrations = uniqueIllustrations(content.illustrations);
+  content.social = uniqueSocialLinks(content.social);
   return { content, updatedAt, sections: SECTIONS };
 }
 
@@ -159,13 +208,14 @@ export function readContent() {
 export function writeSection(section, value, userId) {
   if (!SECTIONS.includes(section)) throw new Error(`Section inconnue : ${section}`);
   const ts = now();
+  const cleanValue = uniqueSectionValue(section, value);
   const existing = get('SELECT key FROM site_content WHERE key = ?', section);
   if (existing) {
     run('UPDATE site_content SET value = ?, updated_at = ?, updated_by = ? WHERE key = ?',
-      JSON.stringify(value), ts, userId ?? null, section);
+      JSON.stringify(cleanValue), ts, userId ?? null, section);
   } else {
     run('INSERT INTO site_content (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)',
-      section, JSON.stringify(value), ts, userId ?? null);
+      section, JSON.stringify(cleanValue), ts, userId ?? null);
   }
   return { section, updatedAt: ts };
 }

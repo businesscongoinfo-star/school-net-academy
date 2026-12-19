@@ -104,6 +104,11 @@ function enabledSchoolIds() {
     .map((row) => row.key.slice(SETTING_PREFIX.length));
 }
 
+function schoolClosureForDate(schoolId, date) {
+  return get(`SELECT id FROM school_calendar_events
+    WHERE school_id=? AND start_date<=? AND end_date>=? LIMIT 1`, schoolId, date, date);
+}
+
 function localClock(date, timeZone) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
     timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -263,7 +268,7 @@ export function applyDueAutomaticAbsences(at = new Date(), owner = workerId) {
       const config = attendanceAutomationConfig(schoolId);
       if (!config.enabled) continue;
       const local = localClock(instant, config.timeZone);
-      if (!local.day) continue;
+      if (!local.day || schoolClosureForDate(schoolId, local.date)) continue;
       const dueGroups = scheduledGroups(schoolId, local.day)
         .filter((group) => local.minutes >= group.startMinute + config.graceMinutes);
       for (const group of dueGroups) {

@@ -597,6 +597,59 @@ CREATE TABLE IF NOT EXISTS attendance (
   updated_at TEXT NOT NULL
 );
 
+-- Présences du personnel : un pointage d'arrivée et un de départ par jour.
+CREATE TABLE IF NOT EXISTS teacher_attendance (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  teacher_id TEXT NOT NULL REFERENCES teachers(id) ON DELETE CASCADE,
+  date TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('arrivee','depart')),
+  source TEXT NOT NULL DEFAULT 'manuel',
+  actor_id TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (school_id, teacher_id, date, action)
+);
+CREATE INDEX IF NOT EXISTS idx_teacher_attendance_date ON teacher_attendance(school_id, date, teacher_id);
+
+-- Demandes de congé ou d'absence de toute l'équipe (enseignants et personnel).
+CREATE TABLE IF NOT EXISTS personnel_leave_requests (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  teacher_id TEXT REFERENCES teachers(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('conge','absence')),
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  reason TEXT,
+  status TEXT NOT NULL DEFAULT 'en_attente'
+    CHECK (status IN ('en_attente','approuve','refuse','annule')),
+  decision_note TEXT,
+  decided_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  decided_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_personnel_leave_school_status
+  ON personnel_leave_requests(school_id, status, start_date, user_id);
+CREATE INDEX IF NOT EXISTS idx_personnel_leave_teacher_dates
+  ON personnel_leave_requests(school_id, teacher_id, start_date, end_date);
+
+-- Calendrier de fermeture : jours fériés et vacances, pris en compte par
+-- l'automatisation des absences élèves.
+CREATE TABLE IF NOT EXISTS school_calendar_events (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('ferie','vacances')),
+  title TEXT NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  description TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_school_calendar_dates ON school_calendar_events(school_id, start_date, end_date);
+
 -- Idempotence de l'appel automatique : une correction ou suppression manuelle
 -- ne doit pas recréer la même absence à chaque passage du planificateur.
 CREATE TABLE IF NOT EXISTS attendance_auto_markers (
@@ -1288,6 +1341,37 @@ function ensureColumn(table, column, definition) {
   }
 }
 
+function migrateLegacyTeacherLeaveRequests() {
+  const legacy = get("SELECT name FROM sqlite_master WHERE type='table' AND name='teacher_leave_requests'");
+  if (!legacy) return 0;
+  const columns = new Set(db.prepare('PRAGMA table_info(teacher_leave_requests)').all().map((column) => column.name));
+  const required = ['id', 'school_id', 'teacher_id', 'kind', 'start_date', 'end_date', 'reason', 'status', 'decision_note', 'decided_by', 'decided_at', 'created_at', 'updated_at'];
+  if (required.some((column) => !columns.has(column))) return 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = db.prepare(`INSERT OR IGNORE INTO personnel_leave_requests
+        (id,school_id,user_id,teacher_id,kind,start_date,end_date,reason,status,
+         decision_note,decided_by,decided_at,created_at,updated_at)
+      SELECT l.id,l.school_id,
+        COALESCE(t.user_id,(SELECT u.id FROM users u
+          WHERE u.tenant_id=l.school_id AND lower(trim(u.email))=lower(trim(t.email))
+            AND u.role IN ('teacher','staff','admin') LIMIT 1)),
+        l.teacher_id,l.kind,l.start_date,l.end_date,l.reason,l.status,l.decision_note,
+        CASE WHEN EXISTS (SELECT 1 FROM users d WHERE d.id=l.decided_by) THEN l.decided_by ELSE NULL END,
+        l.decided_at,l.created_at,l.updated_at
+      FROM teacher_leave_requests l JOIN teachers t ON t.id=l.teacher_id
+      WHERE COALESCE(t.user_id,(SELECT u.id FROM users u
+        WHERE u.tenant_id=l.school_id AND lower(trim(u.email))=lower(trim(t.email))
+          AND u.role IN ('teacher','staff','admin') LIMIT 1)) IS NOT NULL`).run();
+    db.exec('COMMIT');
+    return Number(result.changes ?? 0);
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà annulée */ }
+    console.error('[db] migration des demandes de congé enseignant ignorée :', error?.message ?? error);
+    return 0;
+  }
+}
+
 export function migrate() {
   ensureEmailCodeSchema();
   db.exec(SCHEMA);
@@ -1515,9 +1599,14 @@ export function migrate() {
     ['emergency_phone', 'TEXT'],
     ['photo_url', 'TEXT'],
     ['photo_thumb', 'TEXT'],
+    ['card_code', 'TEXT'],
+    ['card_nfc_tag', 'TEXT'],
+    ['card_issued_at', 'TEXT'],
   ]) {
     ensureColumn('teachers', column, definition);
   }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_teachers_card_code ON teachers(card_code) WHERE card_code IS NOT NULL;');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_teachers_card_nfc ON teachers(school_id, card_nfc_tag) WHERE card_nfc_tag IS NOT NULL;');
 
   ensureColumn('payments', 'invoice_id', 'TEXT');
   ensureColumn('payments', 'amount_minor', 'INTEGER');
@@ -1559,6 +1648,7 @@ export const SCHOOL_TABLES = [
   'teachers', 'classes', 'students', 'admissions', 'payments', 'courses',
   'announcements', 'grades', 'faculties', 'programs', 'course_units',
   'schedules', 'books', 'loans', 'attendance', 'attendance_auto_markers',
+  'teacher_attendance', 'personnel_leave_requests', 'school_calendar_events',
   'canteen_menus', 'canteen_subscriptions', 'canteen_servings',
   'resource_levels', 'learning_resources', 'learning_resource_levels',
   'resource_purchases', 'resource_download_tokens',
@@ -1657,6 +1747,7 @@ export function backfillSchools() {
   repairSchoolLinks();
   // Puis : chaque compte enseignant retrouve sa fiche (classes, séances, notes).
   linkTeacherAccounts();
+  migrateLegacyTeacherLeaveRequests();
   // Enfin : chaque élève retrouve le compte parent de sa famille.
   linkParentAccounts();
 }

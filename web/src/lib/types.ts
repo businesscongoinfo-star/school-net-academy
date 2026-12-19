@@ -147,6 +147,10 @@ export interface Teacher {
   emergencyPhone?: string | null;
   photo?: string | null;
   photoThumb?: string | null;
+  cardCode?: string | null;
+  cardNfcTag?: string | null;
+  cardIssuedAt?: string | null;
+  schoolName?: string | null;
   salaryMinor?: number | null;
   salary?: number | null;
   currency?: string | null;

@@ -42,6 +42,7 @@ const Units = lazy(() => import('./pages/Units').then((module) => ({ default: mo
 const Timetable = lazy(() => import('./pages/Timetable').then((module) => ({ default: module.Timetable })));
 const LibraryPage = lazy(() => import('./pages/Library').then((module) => ({ default: module.Library })));
 const Attendance = lazy(() => import('./pages/Attendance').then((module) => ({ default: module.Attendance })));
+const TeamAttendance = lazy(() => import('./pages/TeamAttendance').then((module) => ({ default: module.TeamAttendance })));
 const Cards = lazy(() => import('./pages/Cards').then((module) => ({ default: module.Cards })));
 const NotFound = lazy(() => import('./pages/NotFound').then((module) => ({ default: module.NotFound })));
 const Signup = lazy(() => import('./pages/Signup').then((module) => ({ default: module.Signup })));
@@ -92,6 +93,7 @@ const TITLES: Record<string, string> = {
   '/app/etablissements': 'Établissements',
   '/app/cantine': 'Cantine',
   '/app/presences': 'Présences',
+  '/app/presences-equipe': 'Présences du personnel',
   '/app/facultes': 'Facultés',
   '/app/residences': 'Résidences',
   '/app/filieres': 'Filières',
@@ -290,6 +292,7 @@ export function App() {
         <Route path="emploi-du-temps" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="timetable" service="emploi_du_temps"><Timetable /></RoleGate>)} />
         <Route path="bibliotheque" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="library" service="bibliotheque"><LibraryPage /></RoleGate>)} />
         <Route path="presences" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="attendance" service="presences"><Attendance /></RoleGate>)} />
+        <Route path="presences-equipe" element={page(<RoleGate roles={['admin', 'teacher', 'staff']}><TeamAttendance /></RoleGate>)} />
         <Route path="cartes" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="cards" service="presences"><Cards /></RoleGate>)} />
         <Route path="parametres" element={page(<Settings />)} />
         <Route path="abonnement" element={page(<Billing />)} />

@@ -20,6 +20,7 @@ import {
 import { ConfirmDialog, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { StaticText } from '../components/static-text';
+import { TeacherBadgeCard } from '../components/teacher-badge-card';
 
 
 const PAGE_SIZE = 10;
@@ -611,6 +612,11 @@ export function Teachers() {
                 {labelOf(TEACHER_STATUS, profile.data.teacher.status)}
               </Badge>
             </div>
+
+            {isAdmin && <TeacherBadgeCard teacher={profile.data.teacher} onUpdate={() => {
+              queryClient.invalidateQueries({ queryKey: ['teacher', profileOf] });
+              queryClient.invalidateQueries({ queryKey: ['teachers'] });
+            }} />}
 
             <div className="grid-2" style={{ gap: 16 }}>
               <div>
