@@ -18,6 +18,7 @@ import {
   syncAuthUser, updateAuthPassword, logEvent,
 } from '../supabase.js';
 import { sendMail, resetEmail, passwordChangedEmail, renderEmail } from '../mailer.js';
+import { supportContact } from '../content.js';
 import { persistNow, pullLatest } from '../persist.js';
 import { staffModulesOf, staffPermissionsOf, staffRoleLabel } from '../roles.js';
 import { studentPortalEnabled } from '../flags.js';
@@ -267,12 +268,14 @@ router.post('/forgot', asyncHandler(async (req, res) => {
   // Lien de secours uniquement hors production (développement local / démo).
   const allowLink = process.env.NODE_ENV !== 'production' || process.env.ALLOW_RESET_LINK === '1';
   if (process.env.NODE_ENV === 'production') return res.json(generic);
+  const support = supportContact();
   res.json({
     ...generic,
     delivered: results.sent,
     channels: results,
     deliveryIssue,
-    supportEmail: process.env.MAIL_REPLY_TO || 'businesscongo.inf@gmail.com',
+    supportEmail: support.email,
+    supportPhone: support.phone,
     requestId: accessRequest?.id ?? null,
     ...(allowLink ? { resetPath: `/reinitialiser?token=${token}`, expiresAt: expires } : {}),
   });

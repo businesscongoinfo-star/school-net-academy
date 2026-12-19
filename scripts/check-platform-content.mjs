@@ -110,15 +110,34 @@ try {
   }, 403);
   await api(owner, 'POST', '/api/platform/content/reset', { section: 'video' });
   assert.equal((await api('', 'GET', '/api/content')).content.video.url, before.video.url);
+  const legacyEmail = 'businesscongo.inf@gmail.com';
   await api(owner, 'PUT', '/api/platform/content', {
-    secretariat: { phone: '+242 06 512 44 18', email: 'businesscongo.inf@gmail.com', hours: 'lundi au vendredi, 7h30 – 16h00.' },
+    contact: { email: legacyEmail, phone: '+242 06 000 00 01' },
+    secretariat: { phone: '+242 06 000 00 02', email: legacyEmail, hours: 'lundi au vendredi, 7h30 – 16h00.' },
+    legal: { contactEmail: legacyEmail },
   });
-  const published = (await api(owner, 'GET', '/api/content')).content;
-  assert.equal(published.secretariat.phone, '+242 06 512 44 18');
-  assert.equal(published.secretariat.email, 'businesscongo.inf@gmail.com');
-  assert.equal(published.contact.phone, before.contact.phone, 'Le contact public a été écrasé par celui du secrétariat.');
+  const privateContacts = (await api(owner, 'GET', '/api/platform/content')).content;
+  assert.equal(privateContacts.contact.email, legacyEmail, 'Le propriétaire doit pouvoir identifier et corriger une ancienne valeur dans le CMS.');
+  const legacyPublic = (await api('', 'GET', '/api/content')).content;
+  assert.equal(legacyPublic.contact.email, '', 'Une ancienne adresse signalée incorrecte ne doit pas être exposée au public.');
+  assert.equal(legacyPublic.secretariat.email, '');
+  assert.equal(legacyPublic.legal.contactEmail, '');
+
+  await api(owner, 'PUT', '/api/platform/content', {
+    contact: { email: 'sales@example.test', phone: '+242 06 111 11 11' },
+    secretariat: { phone: '+242 06 222 22 22', email: 'support@example.test', hours: 'lundi au vendredi, 8h00 – 16h00.' },
+  });
+  const published = (await api('', 'GET', '/api/content')).content;
+  assert.equal(published.contact.email, 'sales@example.test');
+  assert.equal(published.contact.phone, '+242 06 111 11 11');
+  assert.equal(published.secretariat.phone, '+242 06 222 22 22');
+  assert.equal(published.secretariat.email, 'support@example.test');
+  await api(platformManager, 'PUT', '/api/platform/content', { contact: { phone: '+242 06 000 00 00' } }, 403);
+  await api(schoolAdmin, 'PUT', '/api/platform/content', { contact: { phone: '+242 06 000 00 00' } }, 403);
   await api(schoolAdmin, 'PUT', '/api/platform/content', { secretariat: { phone: '+242 06 000 00 00' } }, 403);
+  await api(owner, 'PUT', '/api/platform/content', { contact: { email: 'adresse-invalide' } }, 400);
   await api(owner, 'PUT', '/api/platform/content', { secretariat: { email: 'adresse-invalide' } }, 400);
+  console.log('✓ Coordonnées : contrôle propriétaire, validation, séparation CMS et masquage public des anciennes adresses vérifiés.');
 
   const originalLegal = structuredClone(before.legal);
   const legalUpdate = structuredClone(originalLegal);

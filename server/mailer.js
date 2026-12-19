@@ -8,12 +8,12 @@
  */
 import { all, get, run, now, uid } from './db.js';
 import { mailConfig, mailReady } from './settings.js';
+import { supportContact } from './content.js';
 
 const BRAND = {
   name: 'School Net Academy',
   color: '#0f766e',
   site: process.env.APP_URL || 'https://school-net-academy.vercel.app',
-  contact: process.env.MAIL_REPLY_TO || 'businesscongo.inf@gmail.com',
 };
 
 export const escapeHtml = (value = '') => String(value)
@@ -21,6 +21,7 @@ export const escapeHtml = (value = '') => String(value)
 
 /** Gabarit HTML commun (compatible clients mail : tables + styles en ligne). */
 export function renderEmail({ title, preheader = '', intro, blocks = [], cta, secondaryCta, footnote, footnoteHtml }) {
+  const contactEmail = supportContact().email;
   const blocksHtml = blocks.map((block) => {
     if (block.list) {
       return `<ul style="margin:0 0 18px;padding-left:20px;color:#334155;font-size:15px;line-height:1.7">${
@@ -64,8 +65,7 @@ export function renderEmail({ title, preheader = '', intro, blocks = [], cta, se
         <tr><td style="background:#f8fafc;padding:16px 28px;border-top:1px solid #e2e8f0">
           <p style="margin:0;color:#64748b;font-size:12px;line-height:1.6">
             ${BRAND.name} — gestion scolaire et universitaire.<br>
-            Besoin d'aide ? Répondez à cet e-mail ou écrivez à
-            <a href="mailto:${escapeHtml(BRAND.contact)}" style="color:${BRAND.color}">${escapeHtml(BRAND.contact)}</a>.
+            Besoin d'aide ? Répondez à cet e-mail.${contactEmail ? ` Vous pouvez aussi écrire à <a href="mailto:${escapeHtml(contactEmail)}" style="color:${BRAND.color}">${escapeHtml(contactEmail)}</a>.` : ''}
           </p>
         </td></tr>
       </table>
@@ -182,9 +182,26 @@ export async function verifyMailTransport() {
     if (!config.relayUrl) {
       return { ok: false, provider: 'relay', error: "Renseignez l'adresse du relais e-mail (URL HTTPS).", latencyMs: 0 };
     }
+    const testRecipient = config.replyTo || supportContact().email;
+    if (!testRecipient) {
+      // Sans adresse de réponse, une vérification en lecture seule contrôle
+      // tout de même que l'URL est publiquement accessible et ne renvoie pas
+      // une page de connexion Google, sans envoyer de message arbitraire.
+      const probe = await probeRelay(config.relayUrl);
+      if (!probe.ok) {
+        return {
+          ok: false,
+          provider: 'relay',
+          latencyMs: Date.now() - started,
+          from: config.from,
+          error: probe.error ?? 'Le relais n’a pas répondu correctement.',
+        };
+      }
+      return { ok: true, provider: 'relay', latencyMs: Date.now() - started, from: config.from, error: null };
+    }
     try {
       await sendWithRelay(config, {
-        to: config.replyTo || 'businesscongo.inf@gmail.com',
+        to: testRecipient,
         subject: 'Test du relais e-mail — School Net Academy',
         text: 'Ce message confirme que le relais e-mail de votre établissement fonctionne.',
         html: '<p>Ce message confirme que le relais e-mail de votre établissement fonctionne.</p>',
@@ -1051,4 +1068,8 @@ export function newsletterEmail({ subject, body, imageUrl, unsubscribeUrl }) {
   };
 }
 
-export const emailBrand = BRAND;
+export const emailBrand = Object.freeze({
+  ...BRAND,
+  get contact() { return supportContact().email; },
+  get phone() { return supportContact().phone; },
+});

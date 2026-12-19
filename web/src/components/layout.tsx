@@ -121,7 +121,7 @@ const ALL_ITEMS = SECTIONS.flatMap((section) => section.items);
 export function AppShell() {
   const { user, logout } = useAuth();
   const siteContentQuery = useSiteContent();
-  const platformContact = mergeContent(siteContentQuery.data).contact;
+  const platformContact = mergeContent(siteContentQuery.data).secretariat;
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const toast = useToast();

@@ -4,6 +4,7 @@
  * (table `app_settings`) et donc persistés avec l'état de l'application.
  */
 import { all, get, run, now } from './db.js';
+import { safeContactEmail, supportContact } from './content.js';
 
 export function getSetting(key, fallback = null) {
   const row = get('SELECT value FROM app_settings WHERE key = ?', key);
@@ -134,7 +135,7 @@ export function mailConfig() {
     fromAddress: sender.address,
     fromValid: sender.valid,
     fallbackFrom: fallback.from,
-    replyTo: process.env.MAIL_REPLY_TO || stored.replyTo || 'businesscongo.inf@gmail.com',
+    replyTo: safeContactEmail(stored.replyTo) || supportContact().email,
     resendApiKey: stored.apiKey || process.env.RESEND_API_KEY || '',
     smtp: {
       host: String(stored.smtpHost || process.env.SMTP_HOST || '').trim(),

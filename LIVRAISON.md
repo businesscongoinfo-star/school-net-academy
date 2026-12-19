@@ -101,7 +101,7 @@ Variables optionnelles, même principe : `SMS_API_URL` + `SMS_API_KEY` (SMS rée
 
 | Identifiant | Mot de passe |
 | --- | --- |
-| `businesscongo.inf@gmail.com` | celui que vous avez fourni |
+| Adresse configurée dans `SUPERADMIN_EMAIL` | Définie hors du dépôt |
 
 Il est créé à chaque démarrage depuis les variables Vercel `SUPERADMIN_EMAIL` /
 `SUPERADMIN_PASSWORD` (jamais présent dans le dépôt). Rôle : **propriétaire de la

@@ -193,7 +193,7 @@ d'environnement (aucune clé dans le code), audit automatisé de 140 vérificati
    par entité et `school_id` partout (recommandé pour le multi-écoles, mais migration lourde) ?
 2. **Données existantes** (238 élèves, 9 classes, paiements, 20 comptes) : à rattacher à quelle
    école ? Je propose un tenant « École de démonstration » et la conservation du compte
-   `businesscongo.inf@gmail.com` en `super_admin`.
+   défini par la configuration super-administrateur en `super_admin`.
 3. **Accès multi-écoles** : une école = un sous-domaine (`ecole-x.…`) ou un chemin (`/e/ecole-x`) ?
    Le sous-domaine est plus propre mais demande un domaine personnalisé.
 4. **Rôles actuels** : les comptes `admin` deviennent-ils tous `proprietaire_ecole`

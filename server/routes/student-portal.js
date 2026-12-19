@@ -9,6 +9,7 @@ import { issueStudentInvitation, inspectStudentInvitation, acceptStudentInvitati
 import { studentIdentity, studentPortalDocuments, studentPortalSnapshot } from '../studentPortal.js';
 import { asyncHandler, parseBody, forbidden, badRequest, notFound, conflict } from '../helpers.js';
 import { accessState, tenantOf } from '../platform.js';
+import { isModuleEnabled } from '../modules.js';
 import { STUDENT_PROFILE_TENANT_SQL } from '../institution-types.js';
 
 const router = Router();
@@ -65,7 +66,7 @@ router.get('/me', requireAuth, asyncHandler(async (req, res) => {
   if (accessState(tenantOf(req.user)).blocked) throw forbidden('Contactez votre établissement pour rétablir son accès.');
   const snapshot = studentPortalSnapshot(db, req.user.id);
   if (!snapshot) throw forbidden();
-  res.json(snapshot);
+  res.json({ ...snapshot, tutorAvailable: isModuleEnabled(tenantOf(req.user), 'cours_en_ligne') });
 }));
 
 /** Historique complet réservé à l'étudiant dont le compte actif est lié au dossier. */

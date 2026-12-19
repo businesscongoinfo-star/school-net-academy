@@ -104,7 +104,7 @@ function LegalLayout({
 
 function LegalText({ text, contactEmail }: { text: string; contactEmail: string }) {
   const parts = text.split('{contactEmail}');
-  return <>{parts.map((part, index) => <Fragment key={index}>{part}{index < parts.length - 1 && <a href={`mailto:${contactEmail}`}>{contactEmail}</a>}</Fragment>)}</>;
+  return <>{parts.map((part, index) => <Fragment key={index}>{part}{index < parts.length - 1 && (contactEmail ? <a href={`mailto:${contactEmail}`}>{contactEmail}</a> : 'le support')}</Fragment>)}</>;
 }
 
 function LegalSections({ document, contactEmail }: {

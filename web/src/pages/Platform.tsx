@@ -518,7 +518,7 @@ export function Platform() {
         {activeTab === 'payments' && (
           <PaymentsTab canConfigure={['owner', 'manager'].includes(role)} canWrite={['owner', 'manager', 'finance'].includes(role)} />
         )}
-        {activeTab === 'content' && <ContentTab canManageBrand={role === 'owner'} canManageSecretariat={role === 'owner'} canManageLegal={role === 'owner'} canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
+        {activeTab === 'content' && <ContentTab canManageBrand={role === 'owner'} canManageContacts={role === 'owner'} canManageSecretariat={role === 'owner'} canManageLegal={role === 'owner'} canWrite={['owner', 'manager', 'marketing'].includes(role)} />}
         </main>
       </div>
     </div>
@@ -3669,10 +3669,10 @@ function IntegrationsTab() {
 
   const [mailForm, setMailForm] = useState({
     provider: 'resend', from: 'School Net Academy <no-reply@school-net-academy.com>',
-    replyTo: 'businesscongo.inf@gmail.com', apiKey: '', smtpHost: '', smtpPort: '587', smtpUser: '', smtpPass: '',
+    replyTo: '', apiKey: '', smtpHost: '', smtpPort: '587', smtpUser: '', smtpPass: '',
     relayUrl: '', relaySecret: '', brevoApiKey: '',
   });
-  const [testTo, setTestTo] = useState('businesscongo.inf@gmail.com');
+  const [testTo, setTestTo] = useState('');
   const [initialised, setInitialised] = useState(false);
   const [aiForm, setAiForm] = useState({ apiKey: '', model: 'gpt-4o-mini' });
 
@@ -3690,6 +3690,7 @@ function IntegrationsTab() {
       relayUrl: String(mail.relayUrl || data.mail.relayUrl || ''),
       brevoApiKey: String(mail.brevoApiKey || ''),
     }));
+    setTestTo(String(data.mail.replyTo || ''));
     const ai = stored('ai') as Record<string, unknown>;
     setAiForm((current) => ({ ...current, model: String(ai.model || data.ai.model || current.model) }));
     setInitialised(true);

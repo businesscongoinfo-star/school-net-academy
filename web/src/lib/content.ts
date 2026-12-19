@@ -79,19 +79,19 @@ export const DEFAULT_CONTENT: SiteContent = {
     title: 'Prêt à ouvrir votre espace ?',
     text: "Créez votre établissement en 3 minutes — 7 jours d'essai gratuit, sans carte bancaire. "
       + 'Vos données réelles sont isolées, sauvegardées et exportables à tout moment.',
-    email: 'businesscongo.inf@gmail.com',
+    email: '',
     phone: '+242 06 580 82 65',
     hours: 'Le secrétariat répond du lundi au vendredi, de 7h30 à 16h00.',
     address: 'Brazzaville, République du Congo',
   },
   secretariat: {
     phone: '+242 06 512 44 18',
-    email: 'businesscongo.inf@gmail.com',
+    email: '',
     hours: 'lundi au vendredi, 7h30 – 16h00.',
   },
   legal: {
     updatedAt: '1 novembre 2026',
-    contactEmail: 'businesscongo.inf@gmail.com',
+    contactEmail: '',
     contactTitle: 'Une question ?',
     contactText: 'Notre équipe est à votre écoute pour toute demande relative à ces informations.',
     terms: {
@@ -137,6 +137,13 @@ export function useSiteContent() {
 }
 
 /** Fusion défensive : toute section manquante reprend les valeurs par défaut. */
+export function contactHref(contact: Pick<SiteContent['contact'], 'email' | 'phone'>, subject?: string): string | null {
+  const email = String(contact.email ?? '').trim();
+  if (email) return `mailto:${email}${subject ? `?subject=${encodeURIComponent(subject)}` : ''}`;
+  const phone = String(contact.phone ?? '').trim().replace(/[^0-9+]/g, '');
+  return phone ? `tel:${phone}` : null;
+}
+
 export function mergeContent(data?: ApiResponse | null): SiteContent {
   const remote = data?.content ?? {};
   return {

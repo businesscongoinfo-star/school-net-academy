@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useId } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X, AlertTriangle } from 'lucide-react';
@@ -28,20 +28,21 @@ function useEscape(active: boolean, onClose: () => void) {
 export function Modal({
   open, onClose, title, description, children, footer, wide,
 }: {
-  open: boolean; onClose: () => void; title: string; description?: string;
+  open: boolean; onClose: () => void; title: ReactNode; description?: ReactNode;
   children: ReactNode; footer?: ReactNode; wide?: boolean;
 }) {
   const language = useLanguage();
+  const titleId = useId();
   useLockScroll(open);
   useEscape(open, onClose);
   if (!open) return null;
 
   return createPortal(
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div dir={language === 'ar' ? 'rtl' : 'ltr'} className={wide ? 'modal wide' : 'modal'} role="dialog" aria-modal="true" aria-label={title}>
+      <div dir={language === 'ar' ? 'rtl' : 'ltr'} className={wide ? 'modal wide' : 'modal'} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modal-head">
           <div>
-            <h2>{title}</h2>
+            <h2 id={titleId}>{title}</h2>
             {description && <p>{description}</p>}
           </div>
           <IconButton icon={X} label={translate(language, "Fermer")} className="close" onClick={onClose} />
@@ -56,8 +57,9 @@ export function Modal({
 
 export function Drawer({
   open, onClose, children, label,
-}: { open: boolean; onClose: () => void; children: ReactNode; label: string }) {
+}: { open: boolean; onClose: () => void; children: ReactNode; label: ReactNode }) {
   const language = useLanguage();
+  const labelId = useId();
   useLockScroll(open);
   useEscape(open, onClose);
   if (!open) return null;
@@ -65,7 +67,8 @@ export function Drawer({
   return createPortal(
     <>
       <div className="drawer-overlay" onClick={onClose} />
-      <aside className="drawer" dir={language === 'ar' ? 'rtl' : 'ltr'} role="dialog" aria-modal="true" aria-label={label}>
+      <aside className="drawer" dir={language === 'ar' ? 'rtl' : 'ltr'} role="dialog" aria-modal="true" aria-labelledby={labelId}>
+        <h2 className="sr-only" id={labelId}>{label}</h2>
         {children}
       </aside>
     </>,
@@ -76,8 +79,8 @@ export function Drawer({
 export function ConfirmDialog({
   open, onClose, onConfirm, title, description, confirmLabel, loading, danger = true,
 }: {
-  open: boolean; onClose: () => void; onConfirm: () => void; title: string; description?: string;
-  confirmLabel?: string; loading?: boolean; danger?: boolean;
+  open: boolean; onClose: () => void; onConfirm: () => void; title: ReactNode; description?: ReactNode;
+  confirmLabel?: ReactNode; loading?: boolean; danger?: boolean;
 }) {
   const language = useLanguage();
   const t = (text: string) => translate(language, text);

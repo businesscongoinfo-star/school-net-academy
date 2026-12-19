@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { parseBody, asyncHandler } from '../helpers.js';
 import { aiConfig, aiReady } from '../settings.js';
+import { supportContact } from '../content.js';
 
 const router = Router();
 
@@ -70,9 +71,13 @@ function localAnswer(question) {
     if (hits > score) { score = hits; best = entry; }
   });
   if (best) return best.answer;
+  const contact = supportContact();
+  const contactText = contact.email ? ` écrivez à ${contact.email}`
+    : contact.phone ? ` appelez le ${contact.phone}` : ' contactez votre établissement';
+  const hoursText = contact.hours ? ` (${contact.hours})` : '';
   return "Je peux vous aider sur les élèves et étudiants, les paiements, les cartes scolaires (QR/NFC), "
-    + "les présences, les abonnements et la newsletter. Précisez votre question ou écrivez à "
-    + "businesscongo.inf@gmail.com : l'équipe répond du lundi au vendredi, de 7h30 à 16h00.";
+    + "les présences, les abonnements et la newsletter. Précisez votre question ou"
+    + `${contactText}${hoursText}.`;
 }
 
 router.post('/chat', asyncHandler(async (req, res) => {
