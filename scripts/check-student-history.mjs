@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 // Exercise the new history routes through Express with a fresh, isolated DB.
 process.env.NODE_ENV = 'test';
+process.env.EMAIL_CODE_TEST_BYPASS = '1';
 process.env.DB_FILE = ':memory:';
 process.env.SEED_DEMO = '0';
 process.env.STUDENT_PORTAL_PILOT = '1';

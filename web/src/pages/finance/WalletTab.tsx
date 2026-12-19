@@ -2,7 +2,7 @@ import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI }
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownToLine, ArrowRight, Banknote, Info, Landmark, RefreshCw, Wallet as WalletIcon } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, Banknote, Info, Landmark, Mail, RefreshCw, ShieldCheck, Wallet as WalletIcon } from 'lucide-react';
 import { ApiError, get, post } from '../../lib/api';
 import { Badge, Button, Card, EmptyState, Field, Input, Select, SectionHead, StatCard, TableSkeleton } from '../../components/ui';
 import { useToast } from '../../components/toast';
@@ -32,6 +32,8 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
   const { success, error: toastError } = useToast();
   const requestFormRef = useRef<HTMLDivElement>(null);
   const [form, setForm] = useState({ amount: '', recipientName: '', operator: '', destination: '', note: '' });
+  const [emailChallenge, setEmailChallenge] = useState<{ ticket: string; emailHint: string } | null>(null);
+  const [emailCode, setEmailCode] = useState('');
 
   const wallet = useQuery({
     queryKey: ['finance', 'wallet', form.operator],
@@ -57,17 +59,34 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
   const validAmount = Number.isFinite(amountMajor) && amount > 0 && Math.abs(amountMajor * factor - amount) < 0.000001;
   const fee = useMemo(() => Math.ceil((amount * (data?.payoutFeeBps ?? 0)) / 10_000), [amount, data?.payoutFeeBps]);
 
+  const withdrawalPayload = () => ({
+    amountMinor: amount,
+    method: 'mobile_money' as const,
+    recipientName: form.recipientName.trim(),
+    operator: form.operator,
+    destination: form.destination.trim(),
+    note: form.note.trim() || null,
+  });
+  const sendCode = useMutation({
+    mutationFn: () => post<{ ticket: string; emailHint: string }>('/finance/withdrawals/challenge', withdrawalPayload()),
+    onSuccess: (result) => {
+      setEmailChallenge({ ticket: result.ticket, emailHint: result.emailHint });
+      setEmailCode('');
+      success('Code de confirmation envoyé', `Saisissez le code reçu à ${result.emailHint} pour confirmer ce retrait.`);
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Envoi du code impossible.'),
+  });
   const request = useMutation({
-    mutationFn: () => post<{ withdrawal: Withdrawal; wallet: Wallet }>('/finance/withdrawals', {
-      amountMinor: amount,
-      method: 'mobile_money',
-      recipientName: form.recipientName.trim(),
-      operator: form.operator,
-      destination: form.destination.trim(),
-      note: form.note || null,
-    }),
+    mutationFn: () => {
+      if (!emailChallenge) throw new Error('Demandez d’abord un code de confirmation par e-mail.');
+      return post<{ withdrawal: Withdrawal; wallet: Wallet }>('/finance/withdrawals', {
+        ...withdrawalPayload(), ticket: emailChallenge.ticket, code: emailCode.trim(),
+      });
+    },
     onSuccess: (result) => {
       const payout = result.withdrawal;
+      setEmailChallenge(null);
+      setEmailCode('');
       if (payout.status === 'refusee') {
         toastError('Payout refusé par Monerails', payout.note ?? payout.failureCode ?? payout.reference);
         requestFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -162,23 +181,23 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
             <Field label="Montant à recevoir" hint={`Disponible estimé : ${money(data.availableMinor)} ${currency}`}>
               <Input type="number" min={policy.minMinor / factor} max={data.availableMinor / factor} step={1 / factor}
                 value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })}
-                placeholder={String(policy.minMinor / factor)} />
+                disabled={Boolean(emailChallenge)} placeholder={String(policy.minMinor / factor)} />
             </Field>
             <Field label="Opérateur bénéficiaire">
-              <Select value={form.operator} onChange={(event) => setForm({ ...form, operator: event.target.value })} disabled={!payoutOptions.length}>
+              <Select value={form.operator} onChange={(event) => setForm({ ...form, operator: event.target.value })} disabled={!payoutOptions.length || Boolean(emailChallenge)}>
                 {payoutOptions.map((item) => <option key={item.code} value={item.code}>{item.label} · {item.payoutBps / 100} %</option>)}
               </Select>
             </Field>
             <Field label="Nom du bénéficiaire" className="span-2">
-              <Input value={form.recipientName} maxLength={80} onChange={(event) => setForm({ ...form, recipientName: event.target.value })} placeholder="Nom figurant sur le compte Mobile Money" />
+              <Input value={form.recipientName} maxLength={80} disabled={Boolean(emailChallenge)} onChange={(event) => setForm({ ...form, recipientName: event.target.value })} placeholder="Nom figurant sur le compte Mobile Money" />
             </Field>
             <Field label="Numéro Mobile Money (international)" className="span-2"
               hint={wallet.data?.country?.code === 'CG' ? 'Au Congo-Brazzaville, conservez le 0 national après +242.' : undefined}>
-              <Input value={form.destination} onChange={(event) => setForm({ ...form, destination: event.target.value })}
+              <Input value={form.destination} disabled={Boolean(emailChallenge)} onChange={(event) => setForm({ ...form, destination: event.target.value })}
                 placeholder={wallet.data?.country?.code === 'CG' ? '+242 0…' : `+${wallet.data?.country?.dial ?? ''} …`} />
             </Field>
             <Field label="Note (facultatif)" className="span-2">
-              <Input value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} placeholder="Retrait de la période" />
+              <Input value={form.note} disabled={Boolean(emailChallenge)} onChange={(event) => setForm({ ...form, note: event.target.value })} placeholder="Retrait de la période" />
             </Field>
           </div>
           {amount > 0 && (
@@ -188,17 +207,49 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
               <div><span>Total débité</span><strong>{money(amount + fee)} {currency}</strong></div>
             </div>
           )}
-          <Button
-            variant="primary"
-            icon={Landmark}
-            block
-            loading={request.isPending}
-            disabled={!payoutOptions.length || !form.operator || !validAmount || amount < policy.minMinor
-              || amount > data.availableMinor || form.recipientName.trim().length < 2 || form.destination.trim().length < 6}
-            onClick={() => request.mutate()}
-          >
-            Envoyer le payout maintenant
-          </Button>
+          {emailChallenge && (
+            <div className="callout info" style={{ margin: '16px 0' }}>
+              <Mail size={16} />
+              <div className="grow">
+                <strong>Confirmez le retrait par e-mail</strong>
+                <p className="small">Un code à usage unique a été envoyé à <strong>{emailChallenge.emailHint}</strong>. Il est lié au montant, au bénéficiaire et au numéro saisis.</p>
+              </div>
+            </div>
+          )}
+          {emailChallenge && (
+            <Field label="Code de confirmation" htmlFor="withdrawal-email-code">
+              <div className="input-with-icon">
+                <ShieldCheck size={15} />
+                <Input id="withdrawal-email-code" inputMode="numeric" autoComplete="one-time-code"
+                  value={emailCode} onChange={(event) => setEmailCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="123456" maxLength={6} autoFocus />
+              </div>
+            </Field>
+          )}
+          {!emailChallenge ? (
+            <Button
+              variant="primary" icon={Mail} block loading={sendCode.isPending}
+              disabled={!payoutOptions.length || !form.operator || !validAmount || amount < policy.minMinor
+                || amount > data.availableMinor || form.recipientName.trim().length < 2 || form.destination.trim().length < 6}
+              onClick={() => sendCode.mutate()}
+            >
+              Envoyer un code de confirmation par e-mail
+            </Button>
+          ) : (
+            <div className="row gap-8 wrap">
+              <Button variant="ghost" disabled={request.isPending || sendCode.isPending} onClick={() => {
+                setEmailChallenge(null); setEmailCode('');
+              }}>Modifier les détails</Button>
+              <Button variant="secondary" icon={Mail} loading={sendCode.isPending}
+                disabled={request.isPending} onClick={() => sendCode.mutate()}>
+                Renvoyer le code
+              </Button>
+              <Button variant="primary" icon={Landmark} loading={request.isPending} disabled={emailCode.trim().length !== 6}
+                onClick={() => request.mutate()}>
+                Confirmer et envoyer le payout
+              </Button>
+            </div>
+          )}
         </Card>
 
         <Card className="wallet-card wallet-history-card">

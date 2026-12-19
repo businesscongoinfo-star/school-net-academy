@@ -28,6 +28,7 @@ import { MOBILE_MONEY_COUNTRIES, onlineCountry, parseMobileMoneyPhone } from '..
 import { familyPaymentQuote, feeOperatorsFor } from '../monerailsFees.js';
 import { createReceiptVerificationToken } from '../receiptVerification.js';
 import { userHasStaffPermission } from '../roles.js';
+import { sendEmailCode, consumeEmailCode, emailCodeTestBypassEnabled } from '../emailAuth.js';
 
 /**
  * Module 2 — paiements avancés.
@@ -97,6 +98,27 @@ function requireFinanceManager(req) {
   if (!userHasStaffPermission(req.user, 'finance.manage')) {
     throw forbidden('Votre rôle ne permet pas de gérer les paramètres et opérations financières.');
   }
+}
+
+const withdrawalRequestSchema = z.object({
+  amountMinor: z.coerce.number().int().min(1).max(1_000_000_000),
+  method: z.literal('mobile_money').default('mobile_money'),
+  recipientName: z.string().trim().min(2, 'Nom du bénéficiaire requis.').max(80),
+  operator: z.string().trim().min(2).max(32).transform((value) => value.toUpperCase()),
+  destination: z.string().trim().min(6, 'Numéro Mobile Money requis.').max(40),
+  note: z.string().trim().max(240).nullable().optional(),
+});
+
+function withdrawalCodeContext(schoolId, data) {
+  return {
+    schoolId,
+    amountMinor: data.amountMinor,
+    method: data.method,
+    recipientName: data.recipientName,
+    operator: data.operator,
+    destination: data.destination,
+    note: data.note ?? null,
+  };
 }
 
 /* ============================== PARAMÈTRES =============================== */
@@ -198,18 +220,35 @@ router.get('/wallet', asyncHandler(async (req, res) => {
   });
 }));
 
-/** Demande de retrait du solde en ligne (réservée à la direction). */
+/** Envoie le code de confirmation avant une demande de retrait. */
+router.post('/withdrawals/challenge', asyncHandler(async (req, res) => {
+  requireFinanceManager(req);
+  const data = parseBody(withdrawalRequestSchema, req.body);
+  const schoolId = schoolOf(req);
+  const challenge = await sendEmailCode({
+    req, user: req.user, purpose: 'withdrawal', tenantId: schoolId,
+    context: withdrawalCodeContext(schoolId, data),
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ emailCodeRequired: true, ...challenge });
+}));
+
+/** Demande de retrait du solde en ligne (réservée à la direction, code requis). */
 router.post('/withdrawals', asyncHandler(async (req, res) => {
   requireFinanceManager(req);
-  const data = parseBody(z.object({
-    amountMinor: z.coerce.number().int().min(1).max(1_000_000_000),
-    method: z.literal('mobile_money').default('mobile_money'),
-    recipientName: z.string().trim().min(2, 'Nom du bénéficiaire requis.').max(80),
-    operator: z.string().trim().min(2).max(32),
-    destination: z.string().trim().min(6, 'Numéro Mobile Money requis.').max(40),
-    note: z.string().max(240).nullable().optional(),
-  }), req.body);
+  const bypassEmailCode = emailCodeTestBypassEnabled();
+  const schema = bypassEmailCode ? withdrawalRequestSchema : withdrawalRequestSchema.extend({
+    ticket: z.string().min(10, 'Session de vérification invalide.'),
+    code: z.string().regex(/^\d{6}$/, 'Saisissez les 6 chiffres reçus par e-mail.'),
+  });
+  const data = parseBody(schema, req.body);
   const schoolId = schoolOf(req);
+  if (!bypassEmailCode) {
+    consumeEmailCode({
+      ticket: data.ticket, code: data.code, purpose: 'withdrawal', userId: req.user.id,
+      tenantId: schoolId, context: withdrawalCodeContext(schoolId, data),
+    });
+  }
   const withdrawal = await requestWithdrawal({
     schoolId,
     amountMinor: data.amountMinor,
@@ -225,6 +264,7 @@ router.post('/withdrawals', asyncHandler(async (req, res) => {
     after: { reference: withdrawal.reference, montant: withdrawal.amountMinor, frais: withdrawal.feeMinor,
       operator: withdrawal.operator, providerStatus: withdrawal.status, provider: withdrawal.provider },
   });
+  res.setHeader('Cache-Control', 'no-store');
   res.status(201).json({ withdrawal, wallet: walletOf(schoolId, data.operator) });
 }));
 

@@ -5,6 +5,7 @@ import path from 'node:path';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sna-student-flow-'));
 process.env.NODE_ENV = 'development';
+process.env.EMAIL_CODE_TEST_BYPASS = '1';
 process.env.DB_FILE = path.join(dir, 'school.sqlite');
 process.env.SEED_DEMO = '1';
 process.env.STUDENT_PORTAL_PILOT = '1';

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Crown, Eye, EyeOff, Lock, Mail, ShieldCheck, Smartphone, Sparkles } from 'lucide-react';
 import { useAuth } from '../lib/auth';
-import { ApiError } from '../lib/api';
+import { ApiError, get, post } from '../lib/api';
 import { Logo } from '../components/logo';
 import { Button, Field, Input } from '../components/ui';
 import { Avatar } from '../components/ui';
@@ -38,7 +38,7 @@ function homeFor(user?: { role?: string; platformRole?: string | null; tenant?: 
 }
 
 export function Login() {
-  const { user, login, loginMfa } = useAuth();
+  const { user, login, loginEmailCode, loginMfa } = useAuth();
   const language = useLanguage();
   const t = (value: string) => translate(language, value);
   const navigate = useNavigate();
@@ -63,8 +63,10 @@ export function Login() {
   // au lieu de laisser l'école tourner en boucle sur « identifiants incorrects ».
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
-  /** Étape 2 : le compte est protégé par la double authentification. */
-  const [mfa, setMfa] = useState<{ ticket: string; email: string } | null>(null);
+  /** Étape obligatoire du code e-mail, puis TOTP facultatif si le compte l'a activé. */
+  const [verification, setVerification] = useState<{
+    stage: 'email' | 'totp'; ticket: string; emailHint: string;
+  } | null>(null);
   const [code, setCode] = useState('');
 
   /** Destination demandée (lien de vérification de carte, invitation…) : on
@@ -79,6 +81,23 @@ export function Login() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, navigate]);
 
+  useEffect(() => {
+    if (searchParams.get('verification') !== 'email') return;
+    let active = true;
+    setPending('email-pending');
+    get<{ ticket: string; emailHint: string; expiresAt: string }>('/auth/email-code/pending')
+      .then((result) => {
+        if (!active) return;
+        setVerification({ stage: 'email', ticket: result.ticket, emailHint: result.emailHint });
+        setCode('');
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof ApiError ? err.message : 'Vérification impossible. Recommencez la connexion.');
+      })
+      .finally(() => { if (active) setPending(null); });
+    return () => { active = false; };
+  }, [searchParams]);
+
   async function submit(nextEmail: string, nextPassword: string, key: string) {
     setError(null);
     setErrorCode(null);
@@ -86,9 +105,14 @@ export function Login() {
     try {
       const outcome = await login(nextEmail, nextPassword);
       if (outcome.mfaRequired) {
-        setMfa({ ticket: outcome.ticket, email: outcome.email });
+        setVerification({ stage: outcome.stage, ticket: outcome.ticket, emailHint: outcome.emailHint });
         setCode('');
         setError(null);
+        if (outcome.stage === 'email') {
+          const params = new URLSearchParams({ verification: 'email' });
+          if (nextPath) params.set('next', nextPath);
+          navigate(`/connexion?${params.toString()}`, { replace: true });
+        }
         return;
       }
       navigate(nextPath && !outcome.user.platformRole ? nextPath : homeFor(outcome.user), { replace: true });
@@ -101,14 +125,41 @@ export function Login() {
   }
 
   async function submitCode() {
-    if (!mfa) return;
+    if (!verification) return;
     setError(null);
-    setPending('mfa');
+    setPending(verification.stage);
     try {
-      const account = await loginMfa(mfa.ticket, code.trim());
+      if (verification.stage === 'email') {
+        const outcome = await loginEmailCode(verification.ticket, code.trim());
+        if (outcome.mfaRequired) {
+          setVerification({ stage: outcome.stage, ticket: outcome.ticket, emailHint: outcome.emailHint });
+          setCode('');
+          return;
+        }
+        navigate(nextPath && !outcome.user.platformRole ? nextPath : homeFor(outcome.user), { replace: true });
+        return;
+      }
+      const account = await loginMfa(verification.ticket, code.trim());
       navigate(nextPath && !account.platformRole ? nextPath : homeFor(account), { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Vérification impossible. Réessayez.');
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function resendEmailCode() {
+    if (!verification || verification.stage !== 'email') return;
+    setError(null);
+    setPending('resend');
+    try {
+      const result = await post<{ ticket: string; emailHint: string; expiresAt: string }>(
+        '/auth/email-code/resend', { ticket: verification.ticket },
+      );
+      setVerification({ stage: 'email', ticket: result.ticket, emailHint: result.emailHint });
+      setCode('');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Impossible de renvoyer le code. Réessayez.');
     } finally {
       setPending(null);
     }
@@ -140,14 +191,18 @@ export function Login() {
             <ArrowLeft size={14} /> {t('Retour au site')}
           </Link>
           <div className="auth-form-eyebrow"><ShieldCheck size={14} /> {t('Espace personnel')}</div>
-          <h2 lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{mfa ? t('Vérification en deux étapes') : t('Connexion à votre espace')}</h2>
+          <h2 lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{verification
+            ? verification.stage === 'email' ? t('Vérification de votre adresse e-mail') : t('Vérification en deux étapes')
+            : t('Connexion à votre espace')}</h2>
           <p className="sub">
-            {mfa
-              ? <>{<StaticText source={"Saisissez le code à 6 chiffres de votre application d'authentification pour "} />}<strong>{mfa.email}</strong>.</>
-              : t('Heureux de vous retrouver ! Connectez-vous pour continuer.')}
+            {verification?.stage === 'email'
+              ? <>{<StaticText source={"Un code a été envoyé à "} />}<strong>{verification.emailHint}</strong>{<StaticText source={". Saisissez-le pour continuer."} />}</>
+              : verification?.stage === 'totp'
+                ? <>{<StaticText source={"Saisissez le code à 6 chiffres de votre application d'authentification pour "} />}<strong>{verification.emailHint}</strong>.</>
+                : t('Heureux de vous retrouver ! Connectez-vous pour continuer.')}
           </p>
 
-          {mfa && (
+          {verification && (
             <form
               className="stack gap-16 mt-16"
               onSubmit={(event) => { event.preventDefault(); submitCode(); }}
@@ -157,37 +212,50 @@ export function Login() {
                   {error}
                 </div>
               )}
-              <Field label={t('Code de vérification')} htmlFor="otp">
+              <Field label={verification.stage === 'email' ? t('Code reçu par e-mail') : t('Code de vérification')} htmlFor="otp">
                 <div className="input-with-icon">
-                  <Smartphone size={15} />
+                  {verification.stage === 'email' ? <Mail size={15} /> : <Smartphone size={15} />}
                   <Input
                     id="otp"
-                    inputMode="text"
+                    inputMode={verification.stage === 'email' ? 'numeric' : 'text'}
                     autoComplete="one-time-code"
                     autoFocus
-                    placeholder="123 456"
+                    placeholder={verification.stage === 'email' ? '123456' : '123 456'}
                     value={code}
-                    onChange={(event) => setCode(event.target.value)}
-                    maxLength={14}
+                    onChange={(event) => setCode(verification.stage === 'email'
+                      ? event.target.value.replace(/\D/g, '').slice(0, 6) : event.target.value)}
+                    maxLength={verification.stage === 'email' ? 6 : 14}
                     required
                   />
                 </div>
               </Field>
-              <Button type="submit" variant="primary" size="lg" block loading={pending === 'mfa'} disabled={code.trim().length < 6}>
-                {t('Valider')} <ArrowRight size={16} />
+              <Button type="submit" variant="primary" size="lg" block
+                loading={pending === verification.stage} disabled={code.trim().length < 6 || pending !== null}>
+                {verification.stage === 'email' ? t('Vérifier le code') : t('Valider')} <ArrowRight size={16} />
               </Button>
+              {verification.stage === 'email' && (
+                <button type="button" className="link-btn" onClick={resendEmailCode} disabled={pending !== null}>
+                  {pending === 'resend' ? t('Envoi en cours…') : t('Renvoyer le code par e-mail')}
+                </button>
+              )}
               <button
                 type="button"
                 className="link-btn"
-                onClick={() => { setMfa(null); setCode(''); setError(null); }}
+                onClick={() => {
+                  setVerification(null); setCode(''); setError(null);
+                  navigate(`/connexion${nextPath ? `?next=${encodeURIComponent(nextPath)}` : ''}`, { replace: true });
+                }}
+                disabled={pending !== null}
               >
                 {t('Revenir à la connexion')}
               </button>
-              <p className="tiny muted" style={{ lineHeight: 1.6 }}>{<StaticText source={"Vous avez perdu votre téléphone ? Utilisez l'un de vos "} />}<strong>{<StaticText source={"codes de secours"} />}</strong>{<StaticText source={" à la place du code à 6 chiffres. Chaque code ne sert qu'une fois."} />}</p>
+              {verification.stage === 'totp' && (
+                <p className="tiny muted" style={{ lineHeight: 1.6 }}>{<StaticText source={"Vous avez perdu votre téléphone ? Utilisez l'un de vos "} />}<strong>{<StaticText source={"codes de secours"} />}</strong>{<StaticText source={" à la place du code à 6 chiffres. Chaque code ne sert qu'une fois."} />}</p>
+              )}
             </form>
           )}
 
-          {!mfa && (<>
+          {!verification && (<>
           {expired && (
             <div className="form-alert" role="status" style={{ marginBottom: 14 }}>
               <ShieldCheck size={14} /> {t('Votre session a expiré et vous avez été déconnecté pour votre sécurité.')}{' '}

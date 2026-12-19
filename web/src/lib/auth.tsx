@@ -5,17 +5,18 @@ import { get, post, onUnauthorized, setUnauthorizedConfirmer } from './api';
 import { cacheOfflineUser, clearOfflineScope, currentOfflineScope, readOfflineUser } from './offline';
 import type { User } from './types';
 
-/** Résultat de la première étape de connexion : soit la session est ouverte,
- *  soit le compte est protégé par la double authentification (ticket 5 min). */
+/** Une connexion ne s'ouvre qu'après le code e-mail; TOTP reste une étape supplémentaire facultative. */
 export type LoginOutcome =
   | { mfaRequired: false; user: User }
-  | { mfaRequired: true; ticket: string; email: string };
+  | { mfaRequired: true; stage: 'email' | 'totp'; ticket: string; emailHint: string };
 
 interface AuthState {
   user: User | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<LoginOutcome>;
-  /** Deuxième étape : ticket + code TOTP (ou code de secours). */
+  /** Vérifie le code e-mail obligatoire envoyé après le mot de passe. */
+  loginEmailCode: (ticket: string, code: string) => Promise<LoginOutcome>;
+  /** Étape TOTP supplémentaire si l'utilisateur l'a activée. */
   loginMfa: (ticket: string, code: string) => Promise<User>;
   logout: () => Promise<void>;
   setUser: (user: User | null) => void;
@@ -112,13 +113,32 @@ export function AuthProvider({ children, initialUser = null }: { children: React
   }, [queryClient]);
 
   const login = useCallback(async (email: string, password: string): Promise<LoginOutcome> => {
-    const data = await post<{ user?: User; mfaRequired?: boolean; ticket?: string; email?: string }>(
-      '/auth/login', { email, password },
-    );
+    const data = await post<{
+      user?: User; mfaRequired?: boolean; emailCodeRequired?: boolean;
+      ticket?: string; emailHint?: string; email?: string;
+    }>('/auth/login', { email, password });
+    if (data.emailCodeRequired && data.ticket) {
+      return { mfaRequired: true, stage: 'email', ticket: data.ticket, emailHint: data.emailHint ?? 'votre adresse e-mail' };
+    }
     if (data.mfaRequired && data.ticket) {
-      return { mfaRequired: true, ticket: data.ticket, email: data.email ?? email };
+      return { mfaRequired: true, stage: 'totp', ticket: data.ticket, emailHint: data.emailHint ?? data.email ?? email };
     }
     if (!data.user) throw new Error('Réponse de connexion inattendue.');
+    queryClient.clear();
+    try { localStorage.setItem('sna.lastEmail', data.user.email); } catch { /* stockage indisponible */ }
+    await cacheOfflineUser(data.user).catch(() => null);
+    setUser(data.user);
+    return { mfaRequired: false, user: data.user };
+  }, [queryClient]);
+
+  const loginEmailCode = useCallback(async (ticket: string, code: string): Promise<LoginOutcome> => {
+    const data = await post<{
+      user?: User; mfaRequired?: boolean; ticket?: string; emailHint?: string;
+    }>('/auth/email-code/verify', { ticket, code });
+    if (data.mfaRequired && data.ticket) {
+      return { mfaRequired: true, stage: 'totp', ticket: data.ticket, emailHint: data.emailHint ?? '' };
+    }
+    if (!data.user) throw new Error('Réponse de vérification inattendue.');
     queryClient.clear();
     try { localStorage.setItem('sna.lastEmail', data.user.email); } catch { /* stockage indisponible */ }
     await cacheOfflineUser(data.user).catch(() => null);
@@ -155,8 +175,8 @@ export function AuthProvider({ children, initialUser = null }: { children: React
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, login, loginMfa, logout, setUser, refresh }),
-    [user, loading, login, loginMfa, logout, refresh],
+    () => ({ user, loading, login, loginEmailCode, loginMfa, logout, setUser, refresh }),
+    [user, loading, login, loginEmailCode, loginMfa, logout, refresh],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

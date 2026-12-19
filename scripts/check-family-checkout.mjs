@@ -240,7 +240,7 @@ await new Promise((resolve) => reservation.close(resolve));
 const dir = await mkdtemp(join(tmpdir(), 'sna-family-checkout-'));
 const secret = 'whsec_integration_test_only';
 const child = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port),
-  DB_FILE: join(dir, 'test.db'), SEED_DEMO: '1', NODE_ENV: 'development',
+  DB_FILE: join(dir, 'test.db'), SEED_DEMO: '1', NODE_ENV: 'development', EMAIL_CODE_TEST_BYPASS: '1',
   MONERAILS_API_KEY: 'mr_test_mock', MONERAILS_WEBHOOK_SECRET: '',
   MONERAILS_BASE_URL: `http://127.0.0.1:${mock.address().port}`,
   MAIL_RELAY_URL: `http://127.0.0.1:${mock.address().port}/mail`, MAIL_RELAY_SECRET: 'mail-test-secret',

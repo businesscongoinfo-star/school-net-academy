@@ -3921,11 +3921,15 @@ async function main() {
     expect(back.kpis.students === dashBefore.kpis.students, 'effectif modifié après la bascule');
     expect(back.kpis.teachers === dashBefore.kpis.teachers, 'enseignants modifiés après la bascule');
 
-    // Retrait réservé aux établissements vides.
-    if (created) await admin.ok('DELETE', `/api/schools/${created.id}`);
+    // Même un espace vide ne peut plus être supprimé sans code e-mail.
+    if (created) {
+      const refused = await admin.del(`/api/schools/${created.id}`);
+      expect(refused.status === 400, `retrait sans code accepté (${refused.status})`);
+    }
     const final = await admin.ok('GET', '/api/schools/mine');
-    expect(final.items.length === before.items.length, 'établissement de contrôle non retiré');
-    return `${before.items.length} établissement(s), bascule aller-retour sans perte`;
+    expect(final.items.length === before.items.length + 1, 'le contrôle doit confirmer la conservation de l’espace sans code');
+    expect(final.items.some((item) => item.id === created?.id), 'l’établissement vide a été supprimé sans confirmation');
+    return `${before.items.length} établissement(s), bascule aller-retour sans perte · retrait bloqué sans code`;
   });
 
   await check('Établissements', 'Un établissement rempli ou courant ne peut pas être retiré', async () => {

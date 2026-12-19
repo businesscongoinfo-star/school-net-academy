@@ -772,7 +772,7 @@ export function needsRepair() {
 
 export function resetDatabase() {
   const tables = ['attendance', 'loans', 'books', 'schedules', 'course_units', 'programs', 'faculties',
-    'grades', 'payments', 'admissions', 'courses', 'announcements', 'students',
+    'grades', 'payments', 'admissions', 'courses', 'announcements', 'email_code_challenges', 'students',
     'classes', 'teachers', 'sessions', 'users'];
   db.exec('PRAGMA foreign_keys = OFF;');
   for (const t of tables) db.exec(`DELETE FROM ${t};`);

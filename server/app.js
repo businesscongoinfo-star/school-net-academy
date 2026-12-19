@@ -390,6 +390,7 @@ app.use('/api', (req, res, next) => {
   const path = req.path;
   if (path === '/resource-shop/email-download' || path.startsWith('/resource-shop/email-download/')) return next();
   if (studentPortalEnabled() && (path === '/auth/me' || path === '/auth/logout' || path === '/auth/login'
+      || path === '/auth/mfa/verify' || path === '/auth/email-code/pending' || path.startsWith('/auth/email-code/')
       || path === '/student-portal' || path.startsWith('/student-portal/')
       || path === '/resource-shop' || path.startsWith('/resource-shop/')
       || path === '/messages' || path.startsWith('/messages/')
