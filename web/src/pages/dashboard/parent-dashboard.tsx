@@ -101,10 +101,20 @@ export function ParentDashboard() {
         title={dashboardTitle}
         subtitle={`${today.charAt(0).toUpperCase()}${today.slice(1)} · ${t(data?.term ?? 'Trimestre en cours')}`}
         actions={<div className="row gap-8 wrap">
-          <Link to="/ecoles" className="btn btn-secondary"><UserPlus size={15} /> {t('Inscrire un autre enfant')}</Link>
+          <Link to="/ecoles" className="btn btn-secondary"><UserPlus size={15} /> {t('Demander l’inscription d’un enfant')}</Link>
           <Button icon={RefreshCw} loading={isFetching} onClick={() => refetch()}>{t("Actualiser")}</Button>
         </div>}
       />
+
+      <div className="callout info" style={{ marginBottom: 16 }}>
+        <UserPlus size={17} />
+        <div>
+          <strong>{t('Ajouter un enfant à mon espace')}</strong>
+          <p className="small" style={{ margin: '4px 0 0' }}>
+            {t('Choisissez son établissement dans l’annuaire et envoyez la demande avec la même adresse e-mail que ce compte. Après acceptation et inscription par l’établissement, sa fiche sera rattachée automatiquement à votre espace, sans remplacer votre mot de passe.')}
+          </p>
+        </div>
+      </div>
 
       {shortcuts.length > 0 && (
         <Card className="card-pad dash-launchpad">

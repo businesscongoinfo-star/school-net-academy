@@ -1,4 +1,3 @@
-import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -38,7 +37,7 @@ import { datedFilename, downloadCsv } from '../lib/csv';
 import { prepareBrandingImage } from '../lib/image';
 import type {
   NewsletterCampaign, NewsletterSubscriber, PlatformOverview, PlatformStaff, PlatformTenant,
-  PlatformRole, SmsMessage, SubscriptionInvoice, TenantSummary,
+  PlatformRole, Plan, SmsMessage, SubscriptionInvoice, TenantSummary,
 } from '../lib/types';
 import { INSTITUTION_TYPE_OPTIONS, institutionTypeLabel } from '../lib/institution-types';
 import { StaticText } from '../components/static-text';
@@ -108,6 +107,36 @@ const METHODS = [
   { id: 'virement', label: 'Virement' },
   { id: 'especes', label: 'Espèces' },
 ];
+
+type PlatformCatalogResponse = { plans: Plan[] };
+
+type BulkReminderResponse = {
+  id?: string;
+  preview: boolean;
+  totalTenants: number;
+  eligibleTenants: number;
+  withoutContact: number;
+  recipients: { email: number; sms: number; both: number; emailOnly: number; smsOnly: number };
+  byAccessStatus: Record<string, number>;
+  delivery?: {
+    email: Record<string, number>;
+    sms: Record<string, number>;
+  };
+  details?: Array<{
+    tenantId: string;
+    tenantName: string;
+    accessStatus: string;
+    email: string | null;
+    sms: string | null;
+  }>;
+  detailsTruncated?: boolean;
+  createdAt?: string;
+  message: string;
+};
+
+function planPriceLabel(plan: Plan, currency: string) {
+  return formatCurrency(plan.localPrice ?? plan.priceFcfa ?? 0, plan.localCurrency ?? currency);
+}
 
 const AUDIENCES = [
   { id: 'abonnes', label: 'Tous les abonnés actifs' },
@@ -184,9 +213,8 @@ const TAB_META: Record<TabId, {
 };
 
 export function Platform() {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(language, text, values);
   const t = (value: string) => translate(language, value);
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -302,14 +330,14 @@ export function Platform() {
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder={t('Rechercher un espace…')}
-          aria-label="Rechercher un espace de la plateforme"
+          aria-label={__snaT("Rechercher un espace de la plateforme")}
         />
         {query ? (
           <button type="button" onClick={() => setQuery('')} aria-label={__snaT("Effacer la recherche")}><X size={13} /></button>
         ) : <kbd>/</kbd>}
       </label>
 
-      <nav className="plat-nav" aria-label="Sections de la plateforme">
+      <nav className="plat-nav" aria-label={__snaT("Sections de la plateforme")}>
         {visibleGroups.map((group) => (
           <div className="plat-nav-group" key={group.id}>
             <div className="plat-nav-label" title={t(group.hint)}>{t(group.label)}</div>
@@ -334,7 +362,7 @@ export function Platform() {
           </div>
         ))}
         {!visibleGroups.length && (
-          <p className="tiny muted" style={{ padding: '10px 4px' }}>Aucun espace ne correspond à « {query} ».</p>
+          <p className="tiny muted" style={{ padding: '10px 4px' }}>{<StaticText source={"Aucun espace ne correspond à « "} />}{query} ».</p>
         )}
       </nav>
 
@@ -343,7 +371,9 @@ export function Platform() {
         <div className="grow">
           <div className="small strong">{probeLabel}</div>
           <div className="tiny muted">
-            {probe?.checkedAt ? `Vérifié ${relativeTime(probe.checkedAt)}` : 'Supervision réservée aux rôles techniques'}
+            {probe?.checkedAt
+              ? `${__snaT('Vérifié')} ${relativeTime(probe.checkedAt)}`
+              : __snaT('Supervision réservée aux rôles techniques')}
           </div>
         </div>
       </div>
@@ -358,11 +388,11 @@ export function Platform() {
         <span>{t(PLATFORM_ROLE_LABEL[role])}</span>
       </div>
       {user?.tenant && (
-        <Link className="plat-icon-btn" to="/app" title="Revenir à l’espace école" aria-label="Espace école">
+        <Link className="plat-icon-btn" to="/app" title={__snaT("Revenir à l’espace école")} aria-label={__snaT("Espace école")}>
           <ExternalLink size={15} />
         </Link>
       )}
-      <Link className="plat-icon-btn" to="/plateforme/parametres" title="Mes paramètres" aria-label={__snaT("Paramètres")}>
+      <Link className="plat-icon-btn" to="/plateforme/parametres" title={__snaT("Mes paramètres")} aria-label={__snaT("Paramètres")}>
         <Settings2 size={15} />
       </Link>
       <button
@@ -380,7 +410,7 @@ export function Platform() {
   return (
     <div className="plat-page">
       <div className="plat-shell">
-      <aside className="plat-side" aria-label="Navigation de la super administration">
+      <aside className="plat-side" aria-label={__snaT("Navigation de la super administration")}>
         <div className="plat-side-head">
           <span className="plat-side-logo"><Logo compact /></span>
           <div>
@@ -393,8 +423,8 @@ export function Platform() {
       </aside>
 
       {menuOpen && (
-        <div id="platform-mobile-menu" className="plat-drawer" role="dialog" aria-modal="true" aria-label="Menu de la plateforme">
-          <button type="button" className="plat-drawer-backdrop" aria-label="Fermer le menu" data-sna-i18n-aria-label={"Fermer le menu"} onClick={() => setMenuOpen(false)} />
+        <div id="platform-mobile-menu" className="plat-drawer" role="dialog" aria-modal="true" aria-label={__snaT("Menu de la plateforme")}>
+          <button type="button" className="plat-drawer-backdrop" aria-label={__snaT("Fermer le menu")} data-sna-i18n-aria-label={"Fermer le menu"} onClick={() => setMenuOpen(false)} />
           <div className="plat-drawer-panel">
             <div className="plat-side-head">
               <span className="plat-side-logo"><Crown size={18} /></span>
@@ -414,7 +444,7 @@ export function Platform() {
 
       <main className="plat-main" dir={language === 'ar' ? 'rtl' : 'ltr'}>
         <header className="plat-topbar">
-          <button type="button" className="plat-mobile-btn" onClick={() => setMenuOpen(true)} aria-label="Ouvrir le menu" data-sna-i18n-aria-label={"Ouvrir le menu"} aria-expanded={menuOpen} aria-controls="platform-mobile-menu">
+          <button type="button" className="plat-mobile-btn" onClick={() => setMenuOpen(true)} aria-label={__snaT("Ouvrir le menu")} data-sna-i18n-aria-label={"Ouvrir le menu"} aria-expanded={menuOpen} aria-controls="platform-mobile-menu">
             <Menu size={16} />
           </button>
           <div className="plat-topbar-title">
@@ -434,13 +464,13 @@ export function Platform() {
         </header>
 
         {language !== 'fr' && <div className="app-language-notice" role="status" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{PUBLIC_COPY[language].notice}</div>}
-        <div className={`plat-hero role-${role}`} aria-label="Vos accès plateforme">
+        <div className={`plat-hero role-${role}`} aria-label={__snaT("Vos accès plateforme")}>
           {(() => { const Icon = ROLE_ICON[role]; return <span className="plat-hero-icon"><Icon size={20} /></span>; })()}
           <div className="plat-hero-text">
             <div className="plat-hero-role">
               <strong>{t(PLATFORM_ROLE_LABEL[role])}</strong>
               <span className="plat-hero-dot" aria-hidden="true">•</span>
-              <span>{allowed.length} espaces accessibles sur {TABS.length}</span>
+              <span>{allowed.length}{<StaticText source={" espaces accessibles sur "} />}{TABS.length}</span>
             </div>
             <p>{t(ROLE_MISSION[role])}</p>
           </div>
@@ -449,8 +479,8 @@ export function Platform() {
 
         {isSearching && (
           <div className="plat-search-hint">
-            <Search size={13} /> {visibleGroups.reduce((total, group) => total + group.items.length, 0)} espace(s) correspondent à « {query} »
-            <button type="button" className="link-btn" onClick={() => setQuery('')}>Effacer</button>
+            <Search size={13} /> {visibleGroups.reduce((total, group) => total + group.items.length, 0)}{<StaticText source={" espace(s) correspondent à « "} />}{query} »
+            <button type="button" className="link-btn" onClick={() => setQuery('')}>{<StaticText source={"Effacer"} />}</button>
           </div>
         )}
 
@@ -507,15 +537,15 @@ function OverviewTab({
   onNavigate: (tab: TabId) => void;
   openTickets?: number;
 }) {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
   const [target, setTarget] = useState<TenantSummary | null>(null);
 
   const extend = useMutation({
     mutationFn: (tenant: TenantSummary) => patch(`/platform/tenants/${tenant.id}`, { trialDays: 7, status: 'essai' }),
-    onSuccess: () => { success('Essai prolongé de 7 jours.'); onChanged(); },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Action impossible.'),
+    onSuccess: () => { success(__snaT('Essai prolongé de 7 jours.')); onChanged(); },
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Action impossible.'))),
   });
 
   if (loading || !data) {
@@ -577,7 +607,7 @@ function OverviewTab({
           <Card className="plat-todo">
             <div className="card-head">
               <h3>{<StaticText source={"À traiter aujourd’hui"} />}</h3>
-              <Badge tone="warning">{alerts.length} alerte{alerts.length > 1 ? 's' : ''}</Badge>
+              <Badge tone="warning">{__snaT('Alertes : {count}', { count: alerts.length })}</Badge>
             </div>
             <div className="card-body stack gap-8">
               {alerts.map((alert) => (
@@ -620,7 +650,7 @@ function OverviewTab({
             </div>
           </div>
           <div className="plat-bar" aria-hidden="true"><span style={{ width: `${conversion}%` }} /></div>
-          <p className="tiny muted">{kpis.actifs} actifs sur {base} établissement{base > 1 ? 's' : ''} suivis.</p>
+          <p className="tiny muted">{__snaT('{active} actifs sur {total} établissements suivis.', { active: kpis.actifs, total: base })}</p>
         </Card>
         <Card className="card-pad">
           <div className="plat-mini">
@@ -630,7 +660,7 @@ function OverviewTab({
               <div className="plat-mini-value">{formatCurrency(kpis.actifs ? Math.round(kpis.mrr / kpis.actifs) : 0, 'XAF')}</div>
             </div>
           </div>
-          <p className="tiny muted">MRR {formatCurrency(kpis.mrr, 'XAF')} · {formatCurrency(kpis.revenue30d, 'XAF')} encaissés sur 30 jours.</p>
+          <p className="tiny muted">{<StaticText source={"MRR "} />}{formatCurrency(kpis.mrr, 'XAF')} · {formatCurrency(kpis.revenue30d, 'XAF')}{<StaticText source={" encaissés sur 30 jours."} />}</p>
         </Card>
         <Card className="card-pad">
           <div className="plat-mini">
@@ -640,7 +670,7 @@ function OverviewTab({
               <div className="plat-mini-value">{kpis.essais}</div>
             </div>
           </div>
-          <p className="tiny muted">Prolongez de 7 jours ou convertissez en offre payante depuis la liste ci-dessous.</p>
+          <p className="tiny muted">{<StaticText source={"Prolongez de 7 jours ou convertissez en offre payante depuis la liste ci-dessous."} />}</p>
         </Card>
       </div>
 
@@ -666,14 +696,12 @@ function OverviewTab({
                       />
                     </div>
                   </div>
-                  <Badge tone={days <= 2 ? 'danger' : 'warning'}>{days} j restants</Badge>
+                  <Badge tone={days <= 2 ? 'danger' : 'warning'}>{days}{<StaticText source={" j restants"} />}</Badge>
                   <div className="row gap-6">
                     {canConvert && (
-                      <Button size="sm" variant="soft" icon={CreditCard} onClick={() => setTarget(tenant)}>Convertir</Button>
+                      <Button size="sm" variant="soft" icon={CreditCard} onClick={() => setTarget(tenant)}>{<StaticText source={"Convertir"} />}</Button>
                     )}
-                    <Button size="sm" variant="secondary" icon={CalendarClock} loading={extend.isPending} onClick={() => extend.mutate(tenant)}>
-                      +7 j
-                    </Button>
+                    <Button size="sm" variant="secondary" icon={CalendarClock} loading={extend.isPending} onClick={() => extend.mutate(tenant)}>{<StaticText source={"+7 j"} />}</Button>
                   </div>
                 </div>
               );
@@ -707,7 +735,7 @@ function OverviewTab({
       <Card>
         <div className="card-head">
           <h3>{__snaT("Équipe plateforme")}</h3>
-          <Badge tone="neutral">{data.staff.length} agents</Badge>
+          <Badge tone="neutral">{data.staff.length}{<StaticText source={" agents"} />}</Badge>
         </div>
         <div className="card-body staff-chips">
           {data.staff.map((member) => {
@@ -763,8 +791,8 @@ function TenantDrawer({
   onSubscribe: (tenant: PlatformTenant) => void;
   notify: (message: string, kind: 'success' | 'error') => void;
 }) {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const queryClient = useQueryClient();
   const [manualOpen, setManualOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -783,6 +811,13 @@ function TenantDrawer({
   const tenant = detail.data?.tenant;
   const access = tenant?.access;
   const meta = tenant ? (TENANT_STATUS[tenant.status] ?? { label: tenant.status, tone: 'neutral' as const }) : null;
+  const pricing = useQuery({
+    queryKey: ['platform', 'catalog-admin', tenant?.currency ?? 'XAF'],
+    queryFn: () => get<PlatformCatalogResponse>(`/platform/catalog/admin?currency=${encodeURIComponent(tenant?.currency ?? 'XAF')}`),
+    enabled: Boolean(tenant && ['owner', 'manager', 'finance', 'closer'].includes(role)),
+    staleTime: 60_000,
+  });
+  const manualPlanInfo = pricing.data?.plans.find((item) => item.id === manual.plan);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['platform'] });
@@ -800,7 +835,7 @@ function TenantDrawer({
       if (body.seats !== undefined || body.name !== undefined) setEditOpen(false);
       refresh();
     },
-    onError: (err) => notify(err instanceof ApiError ? err.message : 'Modification impossible.', 'error'),
+    onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Modification impossible.')), 'error'),
   });
 
   const activate = useMutation({
@@ -812,17 +847,17 @@ function TenantDrawer({
       note: manual.note || null,
     }),
     onSuccess: () => {
-      notify('Abonnement activé. La direction a été prévenue.', 'success');
+      notify(__snaT('Abonnement activé. La direction a été prévenue.'), 'success');
       setManualOpen(false);
       refresh();
     },
-    onError: (err) => notify(err instanceof ApiError ? err.message : 'Activation impossible.', 'error'),
+    onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Activation impossible.')), 'error'),
   });
 
   const remind = useMutation({
     mutationFn: () => post<{ message?: string }>(`/platform/tenants/${tenantId}/remind`),
-    onSuccess: (result) => notify(result?.message ?? 'Relance envoyée.', 'success'),
-    onError: (err) => notify(err instanceof ApiError ? err.message : 'Relance impossible.', 'error'),
+    onSuccess: (result) => notify(result?.message ?? __snaT('Relance envoyée.'), 'success'),
+    onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Relance impossible.')), 'error'),
   });
 
   const resetAccess = useMutation({
@@ -831,7 +866,7 @@ function TenantDrawer({
       setTemporary({ email: result.email, password: result.temporaryPassword });
       refresh();
     },
-    onError: (err) => notify(err instanceof ApiError ? err.message : 'Réinitialisation impossible.', 'error'),
+    onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Réinitialisation impossible.')), 'error'),
   });
 
   const openEdit = () => {
@@ -875,13 +910,13 @@ function TenantDrawer({
 
             <div className="plat-kv">
               <div><span>{__snaT("Type précis d’établissement")}</span><strong>{__snaT(institutionTypeLabel(tenant.institutionType))}</strong></div>
-              <div><span>Accès</span><strong>{access?.blocked ? 'Coupé' : 'Ouvert'}</strong></div>
+              <div><span>{<StaticText source={"Accès"} />}</span><strong>{__snaT(access?.blocked ? 'Coupé' : 'Ouvert')}</strong></div>
               <div>
-                <span>{tenant.status === 'essai' ? 'Essai' : 'Période payée'}</span>
+                <span>{__snaT(tenant.status === 'essai' ? 'Essai' : 'Période payée')}</span>
                 <strong>
                   {tenant.status === 'essai'
-                    ? (tenant.trialEndsAt ? `jusqu’au ${formatDate(tenant.trialEndsAt)}` : '—')
-                    : (tenant.paidUntil ? `jusqu’au ${formatDate(tenant.paidUntil)}` : 'sans échéance')}
+                    ? (tenant.trialEndsAt ? __snaT('Jusqu’au {date}', { date: formatDate(tenant.trialEndsAt) }) : '—')
+                    : (tenant.paidUntil ? __snaT('Jusqu’au {date}', { date: formatDate(tenant.paidUntil) }) : __snaT('Sans échéance'))}
                 </strong>
               </div>
               <div>
@@ -903,34 +938,20 @@ function TenantDrawer({
                       const { url } = await post<{ url: string }>(`/platform/tenants/${tenant.id}/impersonate`);
                       window.location.assign(url);
                     } catch (err) {
-                      notify(err instanceof ApiError ? err.message : 'Accès impossible.', 'error');
+                      notify((err instanceof ApiError ? err.message : __snaT('Accès impossible.')), 'error');
                     }
                   }}
-                >
-                  Ouvrir l’espace
-                </Button>
-                <Button variant="secondary" icon={CreditCard} onClick={() => onSubscribe(tenant)} disabled={!['owner', 'manager', 'finance', 'closer'].includes(role)}>
-                  Encaisser un abonnement
-                </Button>
-                <Button variant="primary" icon={CalendarPlus} onClick={() => setManualOpen(true)} disabled={!canManage}>
-                  Abonnement manuel
-                </Button>
+                >{<StaticText source={"Ouvrir l’espace"} />}</Button>
+                <Button variant="secondary" icon={CreditCard} onClick={() => onSubscribe(tenant)} disabled={!['owner', 'manager', 'finance', 'closer'].includes(role)}>{<StaticText source={"Encaisser un abonnement"} />}</Button>
+                <Button variant="primary" icon={CalendarPlus} onClick={() => setManualOpen(true)} disabled={!canManage}>{<StaticText source={"Abonnement manuel"} />}</Button>
                 <Button variant="secondary" icon={Send} loading={remind.isPending} onClick={() => remind.mutate()} disabled={!['owner', 'manager', 'support', 'closer'].includes(role)}>{<StaticText source={"Relancer"} />}</Button>
-                <Button variant="secondary" icon={KeyRound} onClick={() => setConfirm('reset')} disabled={!['owner', 'manager', 'support'].includes(role)}>
-                  Réinitialiser l’accès
-                </Button>
+                <Button variant="secondary" icon={KeyRound} onClick={() => setConfirm('reset')} disabled={!['owner', 'manager', 'support'].includes(role)}>{<StaticText source={"Réinitialiser l’accès"} />}</Button>
                 {tenant.status === 'suspendu' ? (
-                  <Button variant="soft" icon={Undo2} loading={saveTenant.isPending} onClick={() => saveTenant.mutate({ status: 'actif' })} disabled={!canManage}>
-                    Réactiver l’accès
-                  </Button>
+                  <Button variant="soft" icon={Undo2} loading={saveTenant.isPending} onClick={() => saveTenant.mutate({ status: 'actif' })} disabled={!canManage}>{<StaticText source={"Réactiver l’accès"} />}</Button>
                 ) : (
-                  <Button variant="secondary" icon={CircleSlash} onClick={() => setConfirm('suspend')} disabled={!canManage}>
-                    Couper l’accès
-                  </Button>
+                  <Button variant="secondary" icon={CircleSlash} onClick={() => setConfirm('suspend')} disabled={!canManage}>{<StaticText source={"Couper l’accès"} />}</Button>
                 )}
-                <Button variant="ghost" icon={Pencil} onClick={openEdit} disabled={!canManage}>
-                  Modifier les informations
-                </Button>
+                <Button variant="ghost" icon={Pencil} onClick={openEdit} disabled={!canManage}>{<StaticText source={"Modifier les informations"} />}</Button>
               </div>
             </div>
 
@@ -938,13 +959,11 @@ function TenantDrawer({
               <div className="callout success">
                 <KeyRound size={16} />
                 <div className="grow">
-                  <strong>Accès réinitialisé — {temporary.email}</strong>
-                  <p className="small">
-                    Mot de passe provisoire : <code className="mono-strong">{temporary.password}</code>
-                    <br />Transmettez-le à la direction ; il est à changer dès la première connexion.
-                  </p>
+                  <strong>{<StaticText source={"Accès réinitialisé — "} />}{temporary.email}</strong>
+                  <p className="small">{<StaticText source={"Mot de passe provisoire : "} />}<code className="mono-strong">{temporary.password}</code>
+                    <br />{<StaticText source={"Transmettez-le à la direction ; il est à changer dès la première connexion."} />}</p>
                 </div>
-                <Button size="sm" variant="secondary" icon={Copy} onClick={() => { void navigator.clipboard?.writeText(temporary.password); notify('Mot de passe copié.', 'success'); }}>{<StaticText source={"Copier"} />}</Button>
+                <Button size="sm" variant="secondary" icon={Copy} onClick={() => { void navigator.clipboard?.writeText(temporary.password); notify(__snaT('Mot de passe copié.'), 'success'); }}>{<StaticText source={"Copier"} />}</Button>
               </div>
             )}
 
@@ -955,13 +974,13 @@ function TenantDrawer({
                   <div><span>{__snaT("Nom")}</span><strong>{detail.data.owner.name}</strong></div>
                   <div><span>{<StaticText source={"E-mail"} />}</span><strong>{detail.data.owner.email}</strong></div>
                   <div><span>{__snaT("Téléphone")}</span><strong>{detail.data.owner.phone ?? tenant.phone ?? '—'}</strong></div>
-                  <div><span>Dernière connexion</span><strong>{detail.data.owner.lastLoginAt ? relativeTime(detail.data.owner.lastLoginAt) : 'jamais'}</strong></div>
+                  <div><span>{<StaticText source={"Dernière connexion"} />}</span><strong>{detail.data.owner.lastLoginAt ? relativeTime(detail.data.owner.lastLoginAt) : __snaT('Jamais')}</strong></div>
                 </div>
-              ) : <p className="small muted">Aucun compte de direction rattaché.</p>}
+              ) : <p className="small muted">{<StaticText source={"Aucun compte de direction rattaché."} />}</p>}
             </div>
 
             <div>
-              <div className="plat-drawer-title">Équipe ({detail.data?.users.length ?? 0})</div>
+              <div className="plat-drawer-title">{__snaT('Équipe : {count}', { count: detail.data?.users.length ?? 0 })}</div>
               <div className="plat-users">
                 {(detail.data?.users ?? []).slice(0, 8).map((user) => (
                   <div key={user.id} className="plat-user-row">
@@ -973,14 +992,14 @@ function TenantDrawer({
                     <Badge tone="neutral">{user.role}</Badge>
                   </div>
                 ))}
-                {!detail.data?.users.length && <p className="small muted">Aucun utilisateur.</p>}
+                {!detail.data?.users.length && <p className="small muted">{<StaticText source={"Aucun utilisateur."} />}</p>}
               </div>
             </div>
 
             <div>
-              <div className="plat-drawer-title">Historique d’abonnement</div>
+              <div className="plat-drawer-title">{<StaticText source={"Historique d’abonnement"} />}</div>
               {!detail.data?.subscriptions.length ? (
-                <p className="small muted">Aucun abonnement enregistré — l’établissement est en essai ou n’a jamais payé.</p>
+                <p className="small muted">{<StaticText source={"Aucun abonnement enregistré — l’établissement est en essai ou n’a jamais payé."} />}</p>
               ) : (
                 <div className="table-wrap">
                   <table className="table">
@@ -1009,9 +1028,9 @@ function TenantDrawer({
         onClose={() => setConfirm(null)}
         onConfirm={() => { saveTenant.mutate({ status: 'suspendu' }); setConfirm(null); }}
         loading={saveTenant.isPending}
-        title="Couper l’accès de cet établissement ?"
-        description="Tous ses utilisateurs — direction, enseignants, parents — perdent immédiatement l’accès à l’espace. Les données sont conservées et l’accès peut être rendu à tout moment."
-        confirmLabel="Couper l’accès"
+        title={__snaT("Couper l’accès de cet établissement ?")}
+        description={__snaT('Tous ses utilisateurs — direction, enseignants, parents — perdent immédiatement l’accès à l’espace. Les données sont conservées et l’accès peut être rendu à tout moment.')}
+        confirmLabel={__snaT("Couper l’accès")}
       />
 
       <ConfirmDialog
@@ -1019,23 +1038,23 @@ function TenantDrawer({
         onClose={() => setConfirm(null)}
         onConfirm={() => { resetAccess.mutate(); setConfirm(null); }}
         loading={resetAccess.isPending}
-        title="Réinitialiser l’accès du responsable ?"
-        description={`Un mot de passe provisoire sera généré pour ${detail.data?.owner?.email ?? 'le compte de direction'} et l’ancien cessera de fonctionner. Communiquez-le à la direction.`}
-        confirmLabel="Générer un mot de passe"
+        title={__snaT("Réinitialiser l’accès du responsable ?")}
+        description={__snaT('Un mot de passe provisoire sera généré pour {email} et l’ancien cessera de fonctionner. Communiquez-le à la direction.', {
+          email: detail.data?.owner?.email ?? 'le compte de direction',
+        })}
+        confirmLabel={__snaT('Générer un mot de passe')}
         danger={false}
       />
 
       <Modal
         open={manualOpen}
         onClose={() => setManualOpen(false)}
-        title="Abonnement manuel"
-        description={tenant ? `${tenant.name} · devise ${tenant.currency}` : undefined}
+        title={__snaT("Abonnement manuel")}
+        description={tenant ? __snaT('{name} · devise {currency}', { name: tenant.name, currency: tenant.currency }) : undefined}
         footer={(
           <>
             <Button variant="ghost" onClick={() => setManualOpen(false)}>{__snaT("Annuler")}</Button>
-            <Button variant="primary" icon={CalendarPlus} loading={activate.isPending} onClick={() => activate.mutate()}>
-              Activer pour {manualTermMonths} mois
-            </Button>
+            <Button variant="primary" icon={CalendarPlus} loading={activate.isPending} onClick={() => activate.mutate()}>{__snaT('Activer pour {count} mois', { count: manualTermMonths })}</Button>
           </>
         )}
       >
@@ -1049,46 +1068,54 @@ function TenantDrawer({
                   : current.plan === 'universite' ? '1' : current.months,
               }))}>
                 <option value="essentiel">{<StaticText source={"Essentiel"} />}</option>
-                <option value="pro">Pro</option>
+                <option value="pro">{<StaticText source={"Pro"} />}</option>
                 <option value="universite">{<StaticText source={"Université"} />}</option>
               </Select>
             </Field>
-            <Field label="Durée (mois)" hint={manual.plan === 'universite'
-              ? __snaT('Offre Université : engagement annuel fixe de 12 mois.')
+            <Field label={__snaT("Durée (mois)")} hint={manual.plan === 'universite'
+              ? __snaT('Offre Université : engagement annuel fixe de {count} mois.', { count: manualTermMonths })
               : __snaT('S’ajoute à la période en cours si elle n’est pas terminée.')}>
               <Select value={manual.plan === 'universite' ? '12' : manual.months}
                 disabled={manual.plan === 'universite'}
                 onChange={(event) => setManual({ ...manual, months: event.target.value })}>
-                {['1', '2', '3', '6', '12'].map((month) => <option key={month} value={month}>{month} mois</option>)}
+                {['1', '2', '3', '6', '12'].map((month) => <option key={month} value={month}>{month}{<StaticText source={" mois"} />}</option>)}
               </Select>
             </Field>
-            <Field label={__snaT("Moyen")} hint="« Offert » enregistre un montant nul (geste commercial).">
+            <Field label={__snaT("Moyen")} hint={__snaT("« Offert » enregistre un montant nul (geste commercial).")}>
               <Select value={manual.method} onChange={(event) => setManual({ ...manual, method: event.target.value })}>
                 <option value="especes">{<StaticText source={"Espèces"} />}</option>
                 <option value="virement">{<StaticText source={"Virement"} />}</option>
                 <option value="mobile_money">{<StaticText source={"Mobile Money"} />}</option>
                 <option value="carte">{<StaticText source={"Carte bancaire"} />}</option>
-                <option value="offert">Offert</option>
+                <option value="offert">{<StaticText source={"Offert"} />}</option>
               </Select>
             </Field>
-            <Field label="Montant encaissé" hint="Laissez vide pour appliquer le tarif du catalogue.">
+            <Field
+              label={__snaT("Montant encaissé")}
+              hint={manual.method === 'offert'
+                ? __snaT('Un abonnement offert sera enregistré à 0.')
+                : __snaT('Laissez vide pour appliquer le tarif du catalogue{price}{loading}.', {
+                  price: manualPlanInfo && tenant ? ` : ${planPriceLabel(manualPlanInfo, tenant.currency)}` : '',
+                  loading: pricing.isLoading ? ` (${__snaT('chargement du tarif…')})` : '',
+                })}
+            >
               <Input
                 inputMode="numeric"
-                placeholder="Automatique"
+                placeholder={__snaT("Automatique")}
                 value={manual.amount}
                 disabled={manual.method === 'offert'}
                 onChange={(event) => setManual({ ...manual, amount: event.target.value.replace(/[^\d]/g, '') })}
               />
             </Field>
           </div>
-          <Field label="Note interne (facultatif)">
-            <Input value={manual.note} onChange={(event) => setManual({ ...manual, note: event.target.value })} placeholder="Ex. : paiement reçu au bureau, reçu n°123" />
+          <Field label={__snaT("Note interne (facultatif)")}>
+            <Input value={manual.note} onChange={(event) => setManual({ ...manual, note: event.target.value })} placeholder={__snaT("Ex. : paiement reçu au bureau, reçu n°123")} />
           </Field>
           <div className="callout">
             <CalendarPlus size={16} />
             <div>
-              <strong>L’accès s’ouvre immédiatement</strong>
-              <p className="small">La direction reçoit un e-mail et une notification avec la date de fin de période.</p>
+              <strong>{<StaticText source={"L’accès s’ouvre immédiatement"} />}</strong>
+              <p className="small">{<StaticText source={"La direction reçoit un e-mail et une notification avec la date de fin de période."} />}</p>
             </div>
           </div>
         </div>
@@ -1097,7 +1124,7 @@ function TenantDrawer({
       <Modal
         open={editOpen}
         onClose={() => setEditOpen(false)}
-        title="Informations de l’établissement"
+        title={__snaT("Informations de l’établissement")}
         footer={(
           <>
             <Button variant="ghost" onClick={() => setEditOpen(false)}>{__snaT("Annuler")}</Button>
@@ -1123,14 +1150,14 @@ function TenantDrawer({
             <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
           </Field>
           <div className="grid grid-2">
-            <Field label="E-mail de contact">
+            <Field label={__snaT("E-mail de contact")}>
               <Input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} />
             </Field>
             <Field label={__snaT("Téléphone")}>
               <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
             </Field>
-            <Field label={__snaT("Ville")} hint="Affichée dans l’annuaire public.">
-              <Input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Ex. Brazzaville" data-sna-i18n-placeholder={"Ex. Brazzaville"} />
+            <Field label={__snaT("Ville")} hint={__snaT("Affichée dans l’annuaire public.")}>
+              <Input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder={__snaT("Ex. Brazzaville")} data-sna-i18n-placeholder={"Ex. Brazzaville"} />
             </Field>
             {role === 'owner' && (
               <Field
@@ -1159,7 +1186,7 @@ function TenantDrawer({
                 checked={Boolean(tenant?.publicListing)}
                 onChange={(event) => saveTenant.mutate({ publicListing: event.target.checked })}
               />
-              <span><strong>Visible dans l’annuaire public</strong> — les familles peuvent trouver l’établissement.</span>
+              <span><strong>{<StaticText source={"Visible dans l’annuaire public"} />}</strong>{<StaticText source={" — les familles peuvent trouver l’établissement."} />}</span>
             </label>
             <label className="checkbox">
               <input
@@ -1167,7 +1194,7 @@ function TenantDrawer({
                 checked={Boolean(tenant?.admissionsOpen)}
                 onChange={(event) => saveTenant.mutate({ admissionsOpen: event.target.checked })}
               />
-              <span><strong>Demandes d’inscription en ligne ouvertes</strong> — sinon le formulaire est fermé.</span>
+              <span><strong>{<StaticText source={"Demandes d’inscription en ligne ouvertes"} />}</strong>{<StaticText source={" — sinon le formulaire est fermé."} />}</span>
             </label>
           </div>
         </div>
@@ -1179,8 +1206,8 @@ function TenantDrawer({
 /* ------------------------------ Établissements ---------------------------- */
 
 function RoleWorkspace({ role, onNavigate }: { role: string; onNavigate: (tab: TabId) => void }) {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const workspace = useQuery({ queryKey: ['platform', 'workspace', role], queryFn: () => get<{ metrics: Record<string, number> }>('/platform/workspace') });
   const config: Record<string, { intro: string; metrics: [string, string][]; actions: [TabId, string][] }> = {
     support: { intro: 'Traitez les demandes, accompagnez les établissements et rétablissez leurs accès.', metrics: [['ouverts', 'Tickets ouverts'], ['enCours', 'Tickets en cours'], ['urgents', 'Tickets prioritaires'], ['acces', 'Demandes d’accès ouvertes']], actions: [['support', 'Traiter les tickets'], ['staff', 'Demandes d’accès'], ['tenants', 'Accompagner une école'], ['health', 'Vérifier les services']] },
@@ -1211,8 +1238,8 @@ function TenantLogo({ name, src, size = 42 }: { name: string; src?: string | nul
 }
 
 function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: boolean; onChanged: () => void }) {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
@@ -1228,10 +1255,10 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
   const update = useMutation({
     mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) => patch(`/platform/tenants/${id}`, body),
     onSuccess: (_result, variables) => {
-      success(variables.body.status === 'suspendu' ? 'Établissement suspendu.' : 'Établissement mis à jour.');
+      success((variables.body.status === 'suspendu' ? __snaT('Établissement suspendu.') : __snaT('Établissement mis à jour.')));
       onChanged();
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Modification impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Modification impossible.'))),
   });
 
   const remind = useMutation({
@@ -1243,30 +1270,133 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
       else toastError(result.message);
       onChanged();
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Relance impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Relance impossible.'))),
+  });
+
+  const [confirmBulkReminder, setConfirmBulkReminder] = useState(false);
+  const [bulkReminderPreview, setBulkReminderPreview] = useState<BulkReminderResponse | null>(null);
+  const [bulkReminderResult, setBulkReminderResult] = useState<BulkReminderResponse | null>(null);
+  const previewBulkReminder = useMutation({
+    mutationFn: () => post<BulkReminderResponse>('/platform/tenants/reminders/bulk', { dryRun: true }),
+    onSuccess: (result) => {
+      setBulkReminderPreview(result);
+      if (!result.eligibleTenants) {
+        success(__snaT('Aucun établissement avec un contact disponible.'));
+        return;
+      }
+      setConfirmBulkReminder(true);
+    },
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Prévisualisation impossible.'))),
+  });
+  const sendBulkReminder = useMutation({
+    mutationFn: () => post<BulkReminderResponse>('/platform/tenants/reminders/bulk', { dryRun: false }),
+    onSuccess: (result) => {
+      setBulkReminderResult(result);
+      setConfirmBulkReminder(false);
+      success(__snaT('Relance groupée traitée. Consultez les résultats ci-dessous.'));
+      onChanged();
+    },
+    onError: (err) => toastError((err instanceof ApiError
+      ? err.message
+      : __snaT('Résultat inconnu. Vérifiez les journaux e-mail et SMS avant toute nouvelle tentative.'))),
   });
 
   const items = data?.items ?? [];
+  const reminderMail = bulkReminderResult?.delivery?.email;
+  const reminderSms = bulkReminderResult?.delivery?.sms;
+  const reminderStatusLabel = (status: string | null) => {
+    if (!status) return '—';
+    const labels: Record<string, string> = {
+      envoye: 'Envoyé', en_attente: 'En attente', simule: 'Simulé',
+      echec: 'Échec', bloque_abonnement: 'Bloqué par abonnement',
+    };
+    return __snaT(labels[status] ?? status);
+  };
+  const bulkReminderDescription = bulkReminderPreview
+    ? __snaT(
+      'Cette relance va envoyer {emails} e-mail(s) et {sms} SMS à {eligible} établissement(s). {withoutContact} établissement(s) sans contact seront ignorés. Les essais, les comptes expirés et les établissements sans abonnement payé restent inclus; le SMS de relance est financé par la plateforme.',
+      {
+        emails: bulkReminderPreview.recipients.email,
+        sms: bulkReminderPreview.recipients.sms,
+        eligible: bulkReminderPreview.eligibleTenants,
+        withoutContact: bulkReminderPreview.withoutContact,
+      },
+    )
+    : undefined;
 
   return (
     <div className="stack gap-16">
+      {role === 'owner' && (
+        <Card className="card-pad">
+          <div className="row gap-12 wrap" style={{ justifyContent: 'space-between' }}>
+            <div>
+              <h3>{__snaT('Relance groupée des établissements')}</h3>
+              <p className="small muted">{__snaT('Prévisualisez puis contactez tous les établissements disposant d’un e-mail ou d’un téléphone. Les essais et abonnements non payés sont inclus; aucun message réel ne part avant votre confirmation.')}</p>
+            </div>
+            <Button
+              variant="primary"
+              icon={Send}
+              loading={previewBulkReminder.isPending || sendBulkReminder.isPending}
+              disabled={previewBulkReminder.isPending || sendBulkReminder.isPending}
+              onClick={() => { setBulkReminderResult(null); previewBulkReminder.mutate(); }}
+            >{__snaT('Préparer la relance groupée')}</Button>
+          </div>
+          {bulkReminderResult && (
+            <div className="stack gap-12 mt-12">
+              <div className="grid grid-4">
+                <StatCard label={__snaT('Établissements avec contact')} value={`${bulkReminderResult.eligibleTenants}/${bulkReminderResult.totalTenants}`} icon={Building2} />
+                <StatCard
+                  label={__snaT('E-mails : envoyés / en attente / échec')}
+                  value={`${reminderMail?.envoye ?? 0} / ${reminderMail?.en_attente ?? 0} / ${reminderMail?.echec ?? 0}`}
+                  icon={Mail}
+                />
+                <StatCard
+                  label={__snaT('SMS : envoyés / en attente / simulés / bloqués / échecs')}
+                  value={`${reminderSms?.envoye ?? 0} / ${reminderSms?.en_attente ?? 0} / ${reminderSms?.simule ?? 0} / ${reminderSms?.bloque_abonnement ?? 0} / ${reminderSms?.echec ?? 0}`}
+                  icon={MessageSquare}
+                />
+                <StatCard label={__snaT('Sans contact')} value={bulkReminderResult.withoutContact} icon={AlertTriangle} />
+              </div>
+              <details>
+                <summary className="small strong">{__snaT('Résultats par établissement')}</summary>
+                <div className="table-wrap mt-12">
+                  <table className="table">
+                    <thead><tr><th>{__snaT('Établissement')}</th><th>{__snaT('État d’accès')}</th><th>{__snaT('E-mail')}</th><th>{__snaT('SMS')}</th></tr></thead>
+                    <tbody>
+                      {(bulkReminderResult.details ?? []).map((item) => (
+                        <tr key={item.tenantId}>
+                          <td>{item.tenantName}</td>
+                          <td>{__snaT(item.accessStatus)}</td>
+                          <td>{reminderStatusLabel(item.email)}</td>
+                          <td>{reminderStatusLabel(item.sms)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {bulkReminderResult.detailsTruncated && <p className="tiny muted">{__snaT('Affichage limité aux 200 premiers établissements; les journaux conservent tous les envois.')}</p>}
+              </details>
+            </div>
+          )}
+        </Card>
+      )}
       <Card className="card-pad">
         <div className="row gap-10 wrap">
           <Input
-            placeholder="Rechercher un établissement, un pays, un e-mail…"
+            placeholder={__snaT("Rechercher un établissement, un pays, un e-mail…")}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             style={{ maxWidth: 340 }}
           />
           <Select value={status} onChange={(event) => setStatus(event.target.value)} style={{ maxWidth: 190 }}>
             <option value="">{<StaticText source={"Tous les statuts"} />}</option>
-            <option value="essai">Essai</option>
+            <option value="essai">{<StaticText source={"Essai"} />}</option>
             <option value="actif">{<StaticText source={"Actif"} />}</option>
-            <option value="expire">Expiré</option>
+            <option value="expire">{<StaticText source={"Expiré"} />}</option>
             <option value="suspendu">{<StaticText source={"Suspendu"} />}</option>
           </Select>
           <div className="grow" />
-          <Badge tone="neutral">{items.length} établissement{items.length > 1 ? 's' : ''}</Badge>
+          <Badge tone="neutral">{__snaT('Établissements : {count}', { count: items.length })}</Badge>
           <Button
             variant="secondary"
             icon={Download}
@@ -1286,9 +1416,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
               ],
             )}
           >{<StaticText source={"Exporter"} />}</Button>
-          <Button variant="primary" icon={Plus} disabled={!['owner', 'manager', 'closer'].includes(role)} onClick={() => setCreating(true)}>
-            Nouvel établissement
-          </Button>
+          <Button variant="primary" icon={Plus} disabled={!['owner', 'manager', 'closer'].includes(role)} onClick={() => setCreating(true)}>{<StaticText source={"Nouvel établissement"} />}</Button>
         </div>
         <div className="row gap-6 wrap mt-12">
           {[
@@ -1314,7 +1442,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
         {isLoading ? (
           <div className="card-body"><TableSkeleton rows={5} cols={5} /></div>
         ) : !items.length ? (
-          <div className="card-body"><EmptyState title="Aucun établissement" description="Ajustez la recherche ou invitez un nouvel établissement à s'inscrire." icon={Building2} /></div>
+          <div className="card-body"><EmptyState title={__snaT("Aucun établissement")} description={__snaT("Ajustez la recherche ou invitez un nouvel établissement à s'inscrire.")} icon={Building2} /></div>
         ) : (
           <div className="table-wrap">
             <table className="table">
@@ -1352,7 +1480,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                       <td>
                         <Badge tone={meta.tone} dot>{__snaT(meta.label)}</Badge>
                         {tenant.access?.status === 'essai' && (
-                          <div className="tiny muted">{tenant.access.daysLeft} j restants</div>
+                          <div className="tiny muted">{tenant.access.daysLeft}{<StaticText source={" j restants"} />}</div>
                         )}
                       </td>
                       <td>{tenant.plan ?? '—'}</td>
@@ -1374,7 +1502,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                                 const { url } = await post<{ url: string }>(`/platform/tenants/${tenant.id}/impersonate`);
                                 window.location.assign(url);
                               } catch (err) {
-                                toastError(err instanceof ApiError ? err.message : 'Accès impossible.');
+                                toastError((err instanceof ApiError ? err.message : __snaT('Accès impossible.')));
                               }
                             }}
                           >{<StaticText source={"Ouvrir"} />}</Button>
@@ -1407,6 +1535,18 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
         onSubscribe={(tenant) => setTarget(tenant)}
         notify={(message, kind) => (kind === 'error' ? toastError(message) : success(message))}
       />
+      {role === 'owner' && (
+        <ConfirmDialog
+          open={confirmBulkReminder}
+          onClose={() => setConfirmBulkReminder(false)}
+          onConfirm={() => sendBulkReminder.mutate()}
+          loading={sendBulkReminder.isPending}
+          title={__snaT('Confirmer la relance groupée ?')}
+          description={bulkReminderDescription}
+          confirmLabel={__snaT('Envoyer les relances')}
+          danger={false}
+        />
+      )}
 
     </div>
   );
@@ -1417,8 +1557,8 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
 function CreateTenantModal({
   open, onClose, onDone, notify,
 }: { open: boolean; onClose: () => void; onDone: () => void; notify: (message: string, kind?: 'success' | 'error') => void }) {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const [form, setForm] = useState({
     name: '', kind: 'ecole' as 'ecole' | 'universite' | 'mixte', institutionType: 'ecole',
     country: 'Congo-Brazzaville', countryCode: 'CG', currency: 'XAF', ownerName: '', email: '', phone: '', plan: 'pro',
@@ -1432,10 +1572,10 @@ function CreateTenantModal({
     }),
     onSuccess: (data) => {
       setResult({ temporaryPassword: data.temporaryPassword, email: data.owner.email, emailStatus: data.emailStatus });
-      notify('Établissement créé — communiquez le mot de passe provisoire.');
+      notify(__snaT('Établissement créé — communiquez le mot de passe provisoire.'));
       onDone();
     },
-    onError: (err) => notify(err instanceof ApiError ? err.message : 'Création impossible.', 'error'),
+    onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Création impossible.')), 'error'),
   });
 
   const currentCountry = COUNTRIES.find((entry) => entry.code === form.countryCode)
@@ -1449,17 +1589,17 @@ function CreateTenantModal({
   };
 
   return (
-    <Modal open={open} onClose={close} title={result ? 'Espace créé' : 'Créer un établissement'} wide>
+    <Modal open={open} onClose={close} title={__snaT(result ? 'Espace créé' : 'Créer un établissement')} wide>
       {result ? (
         <div className="stack gap-16">
           <div className="callout success">
             <Check size={17} />
             <div>
-              <strong>Le compte est prêt.</strong>
+              <strong>{<StaticText source={"Le compte est prêt."} />}</strong>
               <p className="small">
                 {result.emailStatus === 'envoye'
-                  ? `Les identifiants ont été envoyés à ${result.email}.`
-                  : "L'e-mail n'a pas pu partir (aucun fournisseur configuré) : transmettez ces identifiants au responsable."}
+                  ? __snaT('Les identifiants ont été envoyés à {email}.', { email: result.email })
+                  : __snaT("L'e-mail n'a pas pu partir (aucun fournisseur configuré) : transmettez ces identifiants au responsable.")}
               </p>
             </div>
           </div>
@@ -1467,7 +1607,7 @@ function CreateTenantModal({
             <div className="stack gap-8">
               <div className="row gap-8" style={{ justifyContent: 'space-between' }}>
                 <div>
-                  <div className="tiny muted">Identifiant</div>
+                  <div className="tiny muted">{<StaticText source={"Identifiant"} />}</div>
                   <div className="strong">{result.email}</div>
                 </div>
               </div>
@@ -1482,18 +1622,18 @@ function CreateTenantModal({
                   icon={copied ? Check : Copy}
                   onClick={async () => {
                     try {
-                      await navigator.clipboard.writeText(`Identifiant : ${result.email}
-Mot de passe : ${result.temporaryPassword}`);
+                      await navigator.clipboard.writeText(`${__snaT('Identifiant')} : ${result.email}
+${__snaT('Mot de passe')} : ${result.temporaryPassword}`);
                       setCopied(true);
-                    } catch { notify('Copie impossible : sélectionnez le texte.', 'error'); }
+                    } catch { notify(__snaT('Copie impossible : sélectionnez le texte.'), 'error'); }
                   }}
                 >
-                  {copied ? 'Copié' : 'Copier'}
+                  {__snaT(copied ? 'Copié' : 'Copier')}
                 </Button>
               </div>
             </div>
           </Card>
-          <p className="tiny muted">Le responsable peut modifier ce mot de passe dès sa première connexion (Paramètres → Sécurité).</p>
+          <p className="tiny muted">{<StaticText source={"Le responsable peut modifier ce mot de passe dès sa première connexion (Paramètres → Sécurité)."} />}</p>
           <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
             <Button variant="secondary" onClick={close}>{__snaT("Fermer")}</Button>
           </div>
@@ -1501,14 +1641,14 @@ Mot de passe : ${result.temporaryPassword}`);
       ) : (
         <form className="stack gap-14" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
           <Field label={__snaT("Nom de l'établissement")}>
-            <Input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Complexe scolaire Les Étoiles" />
+            <Input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder={__snaT("Complexe scolaire Les Étoiles")} />
           </Field>
           <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <Field label={__snaT("Périmètre pédagogique")}>
               <Select value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value as typeof form.kind })}>
-                <option value="ecole">École</option>
+                <option value="ecole">{<StaticText source={"École"} />}</option>
                 <option value="universite">{<StaticText source={"Université"} />}</option>
-                <option value="mixte">École + université</option>
+                <option value="mixte">{<StaticText source={"École + université"} />}</option>
               </Select>
             </Field>
             <Field label={__snaT("Pays")}>
@@ -1542,28 +1682,28 @@ Mot de passe : ${result.temporaryPassword}`);
           </Field>
           <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <Field label={__snaT("Responsable")}>
-              <Input required value={form.ownerName} onChange={(event) => setForm({ ...form, ownerName: event.target.value })} placeholder="Nom & prénom" />
+              <Input required value={form.ownerName} onChange={(event) => setForm({ ...form, ownerName: event.target.value })} placeholder={__snaT("Nom & prénom")} />
             </Field>
             <Field label={__snaT("Adresse e-mail")}>
               <Input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="direction@ecole.cg" />
             </Field>
           </div>
           <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-            <Field label={__snaT("Téléphone")} hint="Facultatif">
+            <Field label={__snaT("Téléphone")} hint={__snaT("Facultatif")}>
               <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 06 000 00 00" />
             </Field>
-            <Field label={__snaT("Offre")} hint={`Devise : ${currentCountry?.currency ?? form.currency}`}>
+            <Field label={__snaT("Offre")} hint={__snaT('Devise : {currency}', { currency: currentCountry?.currency ?? form.currency })}>
               <Select value={form.plan} onChange={(event) => setForm({ ...form, plan: event.target.value })}>
                 <option value="essentiel">{<StaticText source={"Essentiel"} />}</option>
-                <option value="pro">Pro</option>
+                <option value="pro">{<StaticText source={"Pro"} />}</option>
                 <option value="universite">{<StaticText source={"Université"} />}</option>
               </Select>
             </Field>
           </div>
-          <p className="tiny muted">Un mot de passe provisoire est généré automatiquement et envoyé au responsable.</p>
+          <p className="tiny muted">{<StaticText source={"Un mot de passe provisoire est généré automatiquement et envoyé au responsable."} />}</p>
           <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
             <Button type="button" variant="secondary" onClick={close}>{__snaT("Annuler")}</Button>
-            <Button type="submit" variant="primary" icon={Plus} loading={create.isPending}>Créer l'espace</Button>
+            <Button type="submit" variant="primary" icon={Plus} loading={create.isPending}>{<StaticText source={"Créer l'espace"} />}</Button>
           </div>
         </form>
       )}
@@ -1572,40 +1712,71 @@ Mot de passe : ${result.temporaryPassword}`);
 }
 
 function ConvertModal({ tenant, onClose, onDone }: { tenant: TenantSummary | null; onClose: () => void; onDone: () => void }) {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
   const [plan, setPlan] = useState('pro');
   const [method, setMethod] = useState('mobile_money');
   const [phone, setPhone] = useState('');
+  const catalog = useQuery({
+    queryKey: ['platform', 'catalog-admin', tenant?.currency ?? 'XAF'],
+    queryFn: () => get<PlatformCatalogResponse>(`/platform/catalog/admin?currency=${encodeURIComponent(tenant?.currency ?? 'XAF')}`),
+    enabled: Boolean(tenant),
+    staleTime: 60_000,
+  });
+  const selectedPlan = catalog.data?.plans.find((item) => item.id === plan);
 
   const activate = useMutation({
-    mutationFn: () => post(`/platform/tenants/${tenant?.id}/subscribe`, { plan, method, phone: phone || null }),
-    onSuccess: () => { success(`Abonnement ${plan} activé pour ${tenant?.name}.`); onDone(); },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Activation impossible.'),
+    mutationFn: () => {
+      if (!tenant || !selectedPlan) throw new Error('Chargez le catalogue avant d’activer une offre.');
+      if (selectedPlan.manualOnly) {
+        return post(`/platform/tenants/${tenant.id}/activate-manual`, {
+          plan, months: selectedPlan.period === 'an' ? 12 : 1,
+          method, phone: phone || null, amount: null,
+          note: 'Activation manuelle depuis la fiche établissement.',
+        });
+      }
+      return post(`/platform/tenants/${tenant.id}/subscribe`, { plan, method, phone: phone || null });
+    },
+    onSuccess: () => {
+      success((selectedPlan?.manualOnly
+        ? __snaT("Abonnement {value1} enregistré et activé manuellement pour {value2}.", { value1: selectedPlan.name ?? plan, value2: tenant?.name ?? '' })
+        : __snaT("Abonnement {value1} activé pour {value2}.", { value1: selectedPlan?.name ?? plan, value2: tenant?.name ?? '' })));
+      onDone();
+    },
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Activation impossible.'))),
   });
 
   return (
     <Modal
       open={Boolean(tenant)}
       onClose={onClose}
-      title="Activer un abonnement"
-      description={tenant ? `${tenant.name} · devise ${tenant.currency}` : undefined}
+      title={__snaT("Activer un abonnement")}
+      description={tenant ? __snaT('{name} · devise {currency}', { name: tenant.name, currency: tenant.currency }) : undefined}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>{__snaT("Annuler")}</Button>
-          <Button variant="primary" icon={ShieldCheck} loading={activate.isPending} onClick={() => activate.mutate()}>
-            Activer l'offre
+          <Button
+            variant="primary"
+            icon={ShieldCheck}
+            loading={activate.isPending}
+            disabled={!selectedPlan || catalog.isLoading}
+            onClick={() => activate.mutate()}
+          >
+            {__snaT(selectedPlan?.manualOnly ? 'Enregistrer et activer manuellement' : 'Activer l’offre')}
           </Button>
         </>
       }
     >
       <div className="stack gap-14">
         <Field label={__snaT("Offre")}>
-          <Select value={plan} onChange={(event) => setPlan(event.target.value)}>
-            <option value="essentiel">Essentiel — 15 000 FCFA / mois</option>
-            <option value="pro">Pro — 45 000 FCFA / mois</option>
-            <option value="universite">Université — 120 000 FCFA / an</option>
+          <Select value={plan} onChange={(event) => setPlan(event.target.value)} disabled={catalog.isLoading}>
+            {(catalog.data?.plans ?? []).map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} — {planPriceLabel(item, tenant?.currency ?? 'XAF')} / {__snaT(item.period === 'an' ? 'an' : 'mois')}
+                {item.manualOnly ? ` · ${__snaT('activation manuelle')}` : ''}
+              </option>
+            ))}
           </Select>
         </Field>
         <Field label={__snaT("Moyen de paiement")}>
@@ -1614,12 +1785,16 @@ function ConvertModal({ tenant, onClose, onDone }: { tenant: TenantSummary | nul
           </Select>
         </Field>
         {method === 'mobile_money' && (
-          <Field label="Numéro Mobile Money" hint="Facultatif si le client a déjà communiqué son numéro.">
+          <Field label={__snaT("Numéro Mobile Money")} hint={__snaT("Facultatif si le client a déjà communiqué son numéro.")}>
             <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
           </Field>
         )}
         <p className="tiny muted">
-          Le montant sera enregistré dans la devise de l'établissement (équivalent FCFA conservé pour les statistiques).
+          {selectedPlan?.manualOnly
+            ? __snaT('Tarif catalogue interne : {price}. L’équipe enregistre puis active l’offre annuelle manuellement.', {
+              price: planPriceLabel(selectedPlan, tenant?.currency ?? 'XAF'),
+            })
+            : __snaT('Le montant du catalogue sera enregistré dans la devise de l’établissement (équivalent FCFA conservé pour les statistiques).')}
         </p>
       </div>
     </Modal>
@@ -1629,8 +1804,8 @@ function ConvertModal({ tenant, onClose, onDone }: { tenant: TenantSummary | nul
 /* --------------------------------- Équipe -------------------------------- */
 
 function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () => void }) {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', platformRole: 'support' as PlatformRole, phone: '' });
@@ -1649,18 +1824,18 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
       name: form.name, email: form.email, platformRole: form.platformRole, phone: form.phone || null,
     }),
     onSuccess: (result) => {
-      success(`${result.member.name} a rejoint l'équipe.`);
+      success(__snaT("{value1} a rejoint l'équipe.", { value1: result.member.name }));
       setTempPassword(result.temporaryPassword ?? null);
       setForm({ name: '', email: '', platformRole: 'support', phone: '' });
       onChanged();
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Création impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Création impossible.'))),
   });
 
   const updateRole = useMutation({
     mutationFn: ({ id, platformRole }: { id: string; platformRole: PlatformRole }) => patch(`/platform/staff/${id}`, { platformRole }),
-    onSuccess: () => { success('Rôle mis à jour.'); onChanged(); },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Modification impossible.'),
+    onSuccess: () => { success(__snaT('Rôle mis à jour.')); onChanged(); },
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Modification impossible.'))),
   });
 
   /*
@@ -1670,19 +1845,19 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
   const setStatus = useMutation({
     mutationFn: ({ id, status }: { id: string; status: 'actif' | 'suspendu' }) => patch(`/platform/staff/${id}`, { status }),
     onSuccess: (_result, variables) => {
-      success(variables.status === 'suspendu' ? 'Agent suspendu' : 'Agent réactivé',
+      success((variables.status === 'suspendu' ? __snaT('Agent suspendu') : __snaT('Agent réactivé')),
         variables.status === 'suspendu'
-          ? 'Ses sessions sont fermées immédiatement ; son historique est conservé.'
-          : 'Il peut se reconnecter dès maintenant.');
+          ? __snaT('Ses sessions sont fermées immédiatement ; son historique est conservé.')
+          : __snaT('Il peut se reconnecter dès maintenant.'));
       onChanged();
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Modification impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Modification impossible.'))),
   });
 
   const remove = useMutation({
     mutationFn: (id: string) => del(`/platform/staff/${id}`),
-    onSuccess: () => { success('Agent retiré de la plateforme.'); onChanged(); },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Suppression impossible.'),
+    onSuccess: () => { success(__snaT('Agent retiré de la plateforme.')); onChanged(); },
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Suppression impossible.'))),
   });
 
   const items = data?.items ?? [];
@@ -1720,26 +1895,24 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
 
       <Card>
         <div className="card-head">
-          <h3>Agents de la plateforme</h3>
+          <h3>{<StaticText source={"Agents de la plateforme"} />}</h3>
           <div className="row gap-8">
             <Badge tone="neutral">{items.length}</Badge>
-            <Button size="sm" variant="primary" icon={UserPlus} onClick={() => { setTempPassword(null); setOpen(true); }} disabled={!canWrite}>
-              Ajouter un agent
-            </Button>
+            <Button size="sm" variant="primary" icon={UserPlus} onClick={() => { setTempPassword(null); setOpen(true); }} disabled={!canWrite}>{<StaticText source={"Ajouter un agent"} />}</Button>
           </div>
         </div>
         <div className="card-body stack gap-10">
           <div className="grid grid-3">
-            <Field label="Rechercher un agent">
+            <Field label={__snaT("Rechercher un agent")}>
               <Input
                 value={staffSearch}
                 onChange={(event) => setStaffSearch(event.target.value)}
-                placeholder="Nom ou adresse e-mail"
+                placeholder={__snaT("Nom ou adresse e-mail")}
               />
             </Field>
-            <Field label="Filtrer par rôle">
+            <Field label={__snaT("Filtrer par rôle")}>
               <Select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)}>
-                <option value="">Tous les rôles</option>
+                <option value="">{<StaticText source={"Tous les rôles"} />}</option>
                 {(Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).map((role) => (
                   <option key={role} value={role}>{__snaT(PLATFORM_ROLE_LABEL[role])}</option>
                 ))}
@@ -1748,37 +1921,35 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
             <Field label={<StaticText source={"Filtrer par statut"} />}>
               <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
                 <option value="">{<StaticText source={"Tous les statuts"} />}</option>
-                <option value="actif">Actifs</option>
-                <option value="suspendu">Suspendus</option>
+                <option value="actif">{<StaticText source={"Actifs"} />}</option>
+                <option value="suspendu">{<StaticText source={"Suspendus"} />}</option>
               </Select>
             </Field>
           </div>
           <div className="row gap-8 wrap small muted">
-            <span>{visibleItems.length} agent(s) affiché(s) sur {items.length}.</span>
+            <span>{visibleItems.length}{<StaticText source={" agent(s) affiché(s) sur "} />}{items.length}.</span>
             {(staffSearch || roleFilter || statusFilter) && (
               <Button size="sm" variant="ghost" onClick={() => {
                 setStaffSearch(''); setRoleFilter(''); setStatusFilter('');
-              }}>
-                Effacer les filtres
-              </Button>
+              }}>{<StaticText source={"Effacer les filtres"} />}</Button>
             )}
           </div>
         </div>
         {isLoading ? (
           <div className="card-body"><TableSkeleton rows={4} cols={4} /></div>
         ) : !items.length ? (
-          <div className="card-body"><EmptyState title="Aucun agent" description="Ajoutez les personnes qui accompagnent les établissements." icon={Users} /></div>
+          <div className="card-body"><EmptyState title={__snaT("Aucun agent")} description={__snaT("Ajoutez les personnes qui accompagnent les établissements.")} icon={Users} /></div>
         ) : !visibleItems.length ? (
-          <div className="card-body"><EmptyState title="Aucun agent correspondant" description="Modifiez ou effacez les filtres pour afficher d'autres agents." icon={Search} /></div>
+          <div className="card-body"><EmptyState title={__snaT("Aucun agent correspondant")} description={__snaT("Modifiez ou effacez les filtres pour afficher d'autres agents.")} icon={Search} /></div>
         ) : (
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th>Agent</th>
+                  <th>{<StaticText source={"Agent"} />}</th>
                   <th>{__snaT("Rôle")}</th>
                   <th>{__snaT("Statut")}</th>
-                  <th>Dernière connexion</th>
+                  <th>{<StaticText source={"Dernière connexion"} />}</th>
                   <th>{__snaT("Créé le")}</th>
                   <th className="right">{__snaT("Actions")}</th>
                 </tr>
@@ -1804,10 +1975,10 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
                     </td>
                     <td>
                       <Badge tone={member.status === 'suspendu' ? 'danger' : 'success'} dot>
-                        {member.status === 'suspendu' ? 'Suspendu' : 'Actif'}
+                        {__snaT(member.status === 'suspendu' ? 'Suspendu' : 'Actif')}
                       </Badge>
                     </td>
-                    <td>{member.lastLoginAt ? formatDateTime(member.lastLoginAt) : 'Jamais'}</td>
+                    <td>{member.lastLoginAt ? formatDateTime(member.lastLoginAt) : __snaT('Jamais')}</td>
                     <td>{formatDate(member.createdAt)}</td>
                     <td>
                       <div className="row gap-6" style={{ justifyContent: 'flex-end' }}>
@@ -1819,18 +1990,18 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
                           loading={setStatus.isPending && setStatus.variables?.id === member.id}
                           onClick={() => {
                             const next = member.status === 'suspendu' ? 'actif' : 'suspendu';
-                            if (next === 'suspendu' && !window.confirm(`Suspendre ${member.name} ? Ses sessions seront fermées.`)) return;
+                            if (next === 'suspendu' && !window.confirm(__snaT('Suspendre {name} ? Ses sessions seront fermées.', { name: member.name }))) return;
                             setStatus.mutate({ id: member.id, status: next });
                           }}
                         >
-                          {member.status === 'suspendu' ? 'Réactiver' : 'Suspendre'}
+                          {__snaT(member.status === 'suspendu' ? 'Réactiver' : 'Suspendre')}
                         </Button>
                         <IconButton
                           icon={Trash2}
-                          label="Retirer cet agent"
+                          label={__snaT("Retirer cet agent")}
                           tone="danger"
                           disabled={!canWrite || member.platformRole === 'owner'}
-                          onClick={() => { if (window.confirm(`Retirer ${member.name} de l'équipe ?`)) remove.mutate(member.id); }}
+                          onClick={() => { if (window.confirm(__snaT('Retirer {name} de l’équipe ?', { name: member.name }))) remove.mutate(member.id); }}
                         />
                       </div>
                     </td>
@@ -1845,21 +2016,19 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        title="Ajouter un agent"
-        description="Chaque agent dispose de son propre espace et de ses accès selon son rôle."
+        title={__snaT("Ajouter un agent")}
+        description={__snaT('Chaque agent dispose de son propre espace et de ses accès selon son rôle.')}
         footer={
           <>
             <Button variant="ghost" onClick={() => setOpen(false)}>{__snaT("Fermer")}</Button>
-            <Button variant="primary" icon={Plus} loading={create.isPending} onClick={() => create.mutate()} disabled={!form.name || !form.email}>
-              Créer le compte
-            </Button>
+            <Button variant="primary" icon={Plus} loading={create.isPending} onClick={() => create.mutate()} disabled={!form.name || !form.email}>{<StaticText source={"Créer le compte"} />}</Button>
           </>
         }
       >
         <div className="stack gap-14">
           <div className="form-grid">
             <Field label={__snaT("Nom complet")}>
-              <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Ex. Léa Mouyabi" />
+              <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder={__snaT("Ex. Léa Mouyabi")} />
             </Field>
             <Field label={__snaT("Adresse e-mail")}>
               <Input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="prenom.nom@schoolnet.academy" />
@@ -1880,8 +2049,8 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
             <div className="callout success">
               <ShieldCheck size={16} />
               <div>
-                <strong>Mot de passe temporaire : {tempPassword}</strong>
-                <p className="small">Communiquez-le à l'agent ; il pourra le changer depuis ses paramètres.</p>
+                <strong>{<StaticText source={"Mot de passe temporaire : "} />}{tempPassword}</strong>
+                <p className="small">{<StaticText source={"Communiquez-le à l'agent ; il pourra le changer depuis ses paramètres."} />}</p>
               </div>
             </div>
           )}
@@ -1894,8 +2063,8 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
 /* ------------------------------- Abonnements ------------------------------ */
 
 function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; canArchive: boolean }) {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'subscriptions'],
@@ -1908,20 +2077,20 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
   return (
     <div className="stack gap-16">
       <div className="grid grid-4">
-        <StatCard label="Paiements enregistrés" value={formatNumber(data?.stats.count ?? 0)} icon={CreditCard} />
-        <StatCard label="Encaissé (équivalent FCFA)" value={formatCurrency(data?.stats.total ?? 0, 'XAF')} icon={Wallet} tone="primary" />
-        <StatCard label="Panier moyen" value={formatCurrency(data?.stats.count ? Math.round((data.stats.total ?? 0) / data.stats.count) : 0, 'XAF')} icon={TrendingUp} />
+        <StatCard label={__snaT("Paiements enregistrés")} value={formatNumber(data?.stats.count ?? 0)} icon={CreditCard} />
+        <StatCard label={__snaT("Encaissé (équivalent FCFA)")} value={formatCurrency(data?.stats.total ?? 0, 'XAF')} icon={Wallet} tone="primary" />
+        <StatCard label={__snaT("Panier moyen")} value={formatCurrency(data?.stats.count ? Math.round((data.stats.total ?? 0) / data.stats.count) : 0, 'XAF')} icon={TrendingUp} />
       </div>
 
       <Card>
         <div className="card-head">
-          <h3>Historique des abonnements</h3>
+          <h3>{<StaticText source={"Historique des abonnements"} />}</h3>
           <Badge tone="neutral">{items.length}</Badge>
         </div>
         {isLoading ? (
           <div className="card-body"><TableSkeleton rows={5} cols={5} /></div>
         ) : !items.length ? (
-          <div className="card-body"><EmptyState title="Aucun abonnement payé" description="Les conversions d'essais apparaîtront ici." icon={CreditCard} /></div>
+          <div className="card-body"><EmptyState title={__snaT("Aucun abonnement payé")} description={__snaT("Les conversions d'essais apparaîtront ici.")} icon={CreditCard} /></div>
         ) : (
           <div className="table-wrap">
             <table className="table">
@@ -1932,7 +2101,7 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
                   <th>{__snaT("Offre")}</th>
                   <th>{__snaT("Montant")}</th>
                   <th>{__snaT("Période")}</th>
-                  <th className="right">Détail</th>
+                  <th className="right">{<StaticText source={"Détail"} />}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1965,15 +2134,15 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
       <Modal
         open={Boolean(invoice)}
         onClose={() => setInvoice(null)}
-        title={`Reçu ${invoice?.reference ?? ''}`}
-        footer={<Button variant="primary" onClick={() => { success('Reçu envoyé par e-mail au client.'); setInvoice(null); onChanged(); }}>Envoyer au client</Button>}
+        title={__snaT('Reçu {reference}', { reference: invoice?.reference ?? '' })}
+        footer={<Button variant="primary" onClick={() => { success(__snaT('Reçu envoyé par e-mail au client.')); setInvoice(null); onChanged(); }}>{<StaticText source={"Envoyer au client"} />}</Button>}
       >
         {invoice && (
           <div className="receipt">
             <div className="row gap-8"><ShieldCheck size={16} /> <strong>{<StaticText source={"School Net Academy"} />}</strong></div>
-            <p className="small muted">Brazzaville, République du Congo · service@schoolnet.academy</p>
+            <p className="small muted">{<StaticText source={"Brazzaville, République du Congo · service@schoolnet.academy"} />}</p>
             <div className="sep" />
-            <div className="receipt-line"><span>Client</span><strong>{invoice.tenantName}</strong></div>
+            <div className="receipt-line"><span>{<StaticText source={"Client"} />}</span><strong>{invoice.tenantName}</strong></div>
             <div className="receipt-line"><span>{__snaT("Offre")}</span><strong>{invoice.plan}</strong></div>
             <div className="receipt-line"><span>{__snaT("Moyen")}</span><strong>{METHODS.find((m) => m.id === invoice.method)?.label ?? invoice.method}</strong></div>
             <div className="receipt-line"><span>{__snaT("Période")}</span><strong>{formatDate(invoice.periodStart)} → {formatDate(invoice.periodEnd)}</strong></div>
@@ -1990,8 +2159,8 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
 /* ------------------------------- Newsletter ------------------------------- */
 
 function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 'success') => void }) {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const queryClient = useQueryClient();
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
@@ -2023,12 +2192,12 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
     },
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['platform'] });
-      if (result.sendError) notify('Campagne enregistrée, mais résultat de l’envoi inconnu. Vérifiez la liste et le journal avant de réessayer pour éviter les doublons.', 'error');
+      if (result.sendError) notify(__snaT('Campagne enregistrée, mais résultat de l’envoi inconnu. Vérifiez la liste et le journal avant de réessayer pour éviter les doublons.'), 'error');
       else if (result.sendResult) notify(summary(result.sendResult));
-      else notify('Campagne enregistrée en brouillon.');
+      else notify(__snaT('Campagne enregistrée en brouillon.'));
       setSubject(''); setBody(''); setImageUrl(''); setAudience('abonnes'); setCopiedFrom(null);
     },
-    onError: (err) => notify(err instanceof ApiError ? err.message : 'Enregistrement impossible.', 'error'),
+    onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Enregistrement impossible.')), 'error'),
   });
 
   const send = useMutation({
@@ -2037,7 +2206,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
       queryClient.invalidateQueries({ queryKey: ['platform'] });
       notify(summary(result));
     },
-    onError: (err) => notify(err instanceof ApiError ? err.message : 'Envoi impossible.', 'error'),
+    onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Envoi impossible.')), 'error'),
   });
 
   const relaunch = useMutation({
@@ -2054,14 +2223,14 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
     },
     onSuccess: ({ result, failed }) => {
       queryClient.invalidateQueries({ queryKey: ['platform'] });
-      if (failed) notify('Copie enregistrée, mais résultat de la relance inconnu. Vérifiez la liste et le journal avant de réessayer pour éviter les doublons.', 'error');
+      if (failed) notify(__snaT('Copie enregistrée, mais résultat de la relance inconnu. Vérifiez la liste et le journal avant de réessayer pour éviter les doublons.'), 'error');
       else if (result) notify(summary(result));
     },
-    onError: (err) => notify(err instanceof ApiError ? err.message : 'Création de la copie impossible.', 'error'),
+    onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Création de la copie impossible.')), 'error'),
   });
 
   function editCopy(campaign: NewsletterCampaign) {
-    if ((subject || body || imageUrl) && !window.confirm('Remplacer le contenu du formulaire ? Les modifications non enregistrées seront perdues.')) return;
+    if ((subject || body || imageUrl) && !window.confirm(__snaT('Remplacer le contenu du formulaire ? Les modifications non enregistrées seront perdues.'))) return;
     setSubject(campaign.subject); setBody(campaign.body); setAudience(campaign.audience);
     setImageUrl(campaign.imageUrl || ''); setCopiedFrom(campaign.subject);
   }
@@ -2075,7 +2244,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
       const uploaded = await post<{ url: string }>('/platform/content/assets', { data });
       setImageUrl(uploaded.url);
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Import impossible.', 'error');
+      notify((error instanceof Error ? error.message : __snaT('Import impossible.')), 'error');
     } finally { setUploading(false); }
   }
 
@@ -2091,14 +2260,14 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
       <div className="newsletter-intro">
         <span className="newsletter-intro-icon"><Megaphone size={19} /></span>
         <div className="newsletter-intro-copy">
-          <span className="newsletter-eyebrow">RELATION AVEC LES ÉCOLES</span>
-          <p>Créez des campagnes ciblées, suivez les envois et consultez les inscriptions à la newsletter.</p>
+          <span className="newsletter-eyebrow">{<StaticText source={"RELATION AVEC LES ÉCOLES"} />}</span>
+          <p>{<StaticText source={"Créez des campagnes ciblées, suivez les envois et consultez les inscriptions à la newsletter."} />}</p>
         </div>
         <div className="newsletter-intro-meta">
           <Badge tone={isLoading ? 'neutral' : isError ? 'warning' : 'primary'} dot>
-            {isLoading ? 'Chargement' : isError ? 'Données à vérifier' : 'Audience disponible'}
+            {__snaT(isLoading ? 'Chargement' : isError ? 'Données à vérifier' : 'Audience disponible')}
           </Badge>
-          {data && <span>{formatNumber(stats.actifs)} abonnés actifs</span>}
+          {data && <span>{formatNumber(stats.actifs)}{<StaticText source={" abonnés actifs"} />}</span>}
         </div>
       </div>
 
@@ -2106,8 +2275,8 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
         <div className="newsletter-data-warning" role="alert">
           <AlertTriangle size={17} />
           <div className="grow">
-            <strong>{data ? 'Actualisation impossible' : 'Newsletter indisponible'}</strong>
-            <span>{data ? 'Les données précédentes restent affichées.' : 'Impossible de charger les campagnes et les abonnés.'}</span>
+            <strong>{__snaT(data ? 'Actualisation impossible' : 'Newsletter indisponible')}</strong>
+            <span>{__snaT(data ? 'Les données précédentes restent affichées.' : 'Impossible de charger les campagnes et les abonnés.')}</span>
           </div>
           <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>{<StaticText source={"Réessayer"} />}</Button>
         </div>
@@ -2120,15 +2289,15 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
           icon={Mail}
           tone="primary"
           loading={isLoading}
-          foot={data ? `${formatNumber(stats.total)} contacts au total` : 'Base newsletter'}
+          foot={data ? __snaT('{count} contacts au total', { count: formatNumber(stats.total) }) : __snaT('Base newsletter')}
         />
         <StatCard
-          label="Désinscrits"
+          label={__snaT("Désinscrits")}
           value={data ? formatNumber(stats.desinscrits) : '—'}
           icon={XCircle}
           tone="amber"
           loading={isLoading}
-          foot="Ne reçoivent plus de campagnes"
+          foot={__snaT('Ne reçoivent plus de campagnes')}
         />
         <StatCard
           label={__snaT("Campagnes envoyées")}
@@ -2136,7 +2305,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
           icon={Send}
           tone="info"
           loading={isLoading}
-          foot="Parmi les 50 dernières campagnes"
+          foot={__snaT('Parmi les 50 dernières campagnes')}
         />
         <StatCard
           label={__snaT("Brouillons")}
@@ -2144,7 +2313,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
           icon={Pencil}
           tone="violet"
           loading={isLoading}
-          foot="À finaliser ou envoyer"
+          foot={__snaT('À finaliser ou envoyer')}
         />
       </div>
 
@@ -2152,14 +2321,14 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
         <Card className="newsletter-compose-card">
           <div className="card-head newsletter-compose-head">
             <div>
-              <h3>{copiedFrom ? 'Modifier une copie' : 'Nouvelle campagne'}</h3>
+              <h3>{__snaT(copiedFrom ? 'Modifier une copie' : 'Nouvelle campagne')}</h3>
               <p className="card-sub">
                 {copiedFrom
-                  ? `Copie de « ${copiedFrom} ». L’original reste inchangé ; enregistrez ou envoyez cette nouvelle campagne.`
-                  : 'Rédigez votre message, choisissez une audience et prévisualisez-le avant envoi.'}
+                  ? __snaT('Copie de « {campaign} ». L’original reste inchangé ; enregistrez ou envoyez cette nouvelle campagne.', { campaign: copiedFrom })
+                  : __snaT('Rédigez votre message, choisissez une audience et prévisualisez-le avant envoi.')}
               </p>
             </div>
-            {copiedFrom && <Badge tone="violet">Copie en préparation</Badge>}
+            {copiedFrom && <Badge tone="violet">{<StaticText source={"Copie en préparation"} />}</Badge>}
           </div>
           <div className="card-body">
             <div className="stack gap-14 newsletter-compose-fields">
@@ -2170,11 +2339,11 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                   maxLength={140}
                   required
                   onChange={(event) => setSubject(event.target.value)}
-                  placeholder="Ex. Rentrée : découvrez les cartes scolaires NFC"
+                  placeholder={__snaT("Ex. Rentrée : découvrez les cartes scolaires NFC")}
                 />
-                <span className="newsletter-character-count">{subject.length}/140 caractères</span>
+                <span className="newsletter-character-count">{subject.length}{<StaticText source={"/140 caractères"} />}</span>
               </Field>
-              <Field label={<StaticText source={"Message"} />} htmlFor="newsletter-body" required hint="Le prénom de l’établissement peut être inséré avec {{ecole}}.">
+              <Field label={<StaticText source={"Message"} />} htmlFor="newsletter-body" required hint={__snaT("Le prénom de l’établissement peut être inséré avec {{ecole}}.")}>
                 <Textarea
                   id="newsletter-body"
                   rows={7}
@@ -2182,14 +2351,14 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                   required
                   value={body}
                   onChange={(event) => setBody(event.target.value)}
-                  placeholder={"Bonjour,\n\nCette rentrée, ..."}
+                  placeholder={__snaT('Bonjour,\n\nCette rentrée, ...')}
                 />
-                <span className="newsletter-character-count">{formatNumber(body.length)}/6 000 caractères</span>
+                <span className="newsletter-character-count">{formatNumber(body.length)}{<StaticText source={"/6 000 caractères"} />}</span>
               </Field>
               <Field
-                label="Photo de la newsletter (facultative)"
+                label={__snaT("Photo de la newsletter (facultative)")}
                 htmlFor="newsletter-image"
-                hint="JPG, PNG ou WebP. Certains lecteurs de courriel bloquent les images par défaut."
+                hint={__snaT("JPG, PNG ou WebP. Certains lecteurs de courriel bloquent les images par défaut.")}
               >
                 <input
                   id="newsletter-image"
@@ -2200,10 +2369,10 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                   onChange={(event) => { void chooseImage(event.target.files?.[0]); event.target.value = ''; }}
                 />
               </Field>
-              {uploading && <p className="small muted" role="status">Préparation de la photo…</p>}
+              {uploading && <p className="small muted" role="status">{<StaticText source={"Préparation de la photo…"} />}</p>}
               {imageUrl && (
                 <div className="newsletter-image-preview">
-                  <img src={imageUrl} alt="Aperçu de la photo de la newsletter" />
+                  <img src={imageUrl} alt={__snaT("Aperçu de la photo de la newsletter")} />
                   <Button size="sm" variant="secondary" icon={Trash2} onClick={() => setImageUrl('')} disabled={uploading}>{<StaticText source={"Retirer la photo"} />}</Button>
                 </div>
               )}
@@ -2214,12 +2383,12 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
               </Field>
 
               <details className="newsletter-live-preview">
-                <summary><MailCheck size={15} /> Aperçu du message</summary>
+                <summary><MailCheck size={15} />{<StaticText source={" Aperçu du message"} />}</summary>
                 <div className="newsletter-preview-paper">
                   <div className="newsletter-preview-brand">{<StaticText source={"School Net Academy "} />}<span>{<StaticText source={"Newsletter"} />}</span></div>
-                  {imageUrl && <img src={imageUrl} alt="Illustration de la campagne" />}
-                  <h4>{subject || 'Objet de votre message'}</h4>
-                  <p>{body || 'Le contenu de votre message apparaîtra ici.'}</p>
+                  {imageUrl && <img src={imageUrl} alt={__snaT("Illustration de la campagne")} />}
+                  <h4>{subject || __snaT('Objet de votre message')}</h4>
+                  <p>{body || __snaT('Le contenu de votre message apparaîtra ici.')}</p>
                 </div>
               </details>
 
@@ -2230,18 +2399,14 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                   loading={create.isPending}
                   disabled={uploading || subject.trim().length < 3 || body.trim().length < 10}
                   onClick={() => create.mutate(false)}
-                >
-                  Enregistrer en brouillon
-                </Button>
+                >{<StaticText source={"Enregistrer en brouillon"} />}</Button>
                 <Button
                   variant="primary"
                   icon={Send}
                   loading={create.isPending}
                   disabled={uploading || subject.trim().length < 3 || body.trim().length < 10}
-                  onClick={() => { if (window.confirm("Envoyer cette campagne à l’audience sélectionnée ? Les destinataires pourront recevoir à nouveau ce message.")) create.mutate(true); }}
-                >
-                  Envoyer maintenant
-                </Button>
+                  onClick={() => { if (window.confirm(__snaT("Envoyer cette campagne à l’audience sélectionnée ? Les destinataires pourront recevoir à nouveau ce message."))) create.mutate(true); }}
+                >{<StaticText source={"Envoyer maintenant"} />}</Button>
               </div>
             </div>
           </div>
@@ -2250,8 +2415,8 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
         <Card className="newsletter-campaigns-card">
           <div className="card-head">
             <div>
-              <h3>Campagnes récentes</h3>
-              <p className="card-sub">Les 50 dernières campagnes, avec brouillons et relances.</p>
+              <h3>{<StaticText source={"Campagnes récentes"} />}</h3>
+              <p className="card-sub">{<StaticText source={"Les 50 dernières campagnes, avec brouillons et relances."} />}</p>
             </div>
             <Badge tone="neutral">{isLoading ? '… / 50' : `${formatNumber(campaigns.length)} / 50`}</Badge>
           </div>
@@ -2259,10 +2424,10 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
             <div className="card-body"><TableSkeleton rows={4} cols={3} /></div>
           ) : isError && !data ? (
             <div className="card-body">
-              <EmptyState title="Liste indisponible" description="Réessayez pour charger les campagnes." icon={AlertTriangle} action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>{<StaticText source={"Réessayer"} />}</Button>} />
+              <EmptyState title={__snaT("Liste indisponible")} description={__snaT("Réessayez pour charger les campagnes.")} icon={AlertTriangle} action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>{<StaticText source={"Réessayer"} />}</Button>} />
             </div>
           ) : !campaigns.length ? (
-            <div className="card-body"><EmptyState title="Aucune campagne" description="Créez votre première newsletter pour animer votre base." icon={Megaphone} /></div>
+            <div className="card-body"><EmptyState title={__snaT("Aucune campagne")} description={__snaT("Créez votre première newsletter pour animer votre base.")} icon={Megaphone} /></div>
           ) : (
             <div className="card-body newsletter-campaign-list">
               {campaigns.map((campaign) => (
@@ -2271,31 +2436,29 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                     <div className="newsletter-campaign-heading">
                       <h4>{campaign.subject}</h4>
                       <Badge tone={campaign.status === 'envoyee' ? 'success' : 'neutral'}>
-                        {campaign.status === 'envoyee' ? 'Envoyée' : 'Brouillon'}
+                        {__snaT(campaign.status === 'envoyee' ? 'Envoyée' : 'Brouillon')}
                       </Badge>
                     </div>
                     <p className="newsletter-campaign-excerpt">
                       {campaign.body.length > 180 ? `${campaign.body.slice(0, 180)}…` : campaign.body}
                     </p>
-                    {campaign.imageUrl && <img className="newsletter-campaign-image" src={campaign.imageUrl} alt="Photo de la campagne" loading="lazy" />}
+                    {campaign.imageUrl && <img className="newsletter-campaign-image" src={campaign.imageUrl} alt={__snaT("Photo de la campagne")} loading="lazy" />}
                     <div className="newsletter-campaign-meta">
                       <span>{campaign.status === 'envoyee'
-                        ? `${relativeTime(campaign.sentAt)} · ${formatNumber(campaign.recipients)} destinataires`
-                        : 'En attente d’envoi'}</span>
+                        ? __snaT('{time} · {count} destinataires', { time: relativeTime(campaign.sentAt), count: formatNumber(campaign.recipients) })
+                        : __snaT('En attente d’envoi')}</span>
                       <span>{__snaT(AUDIENCES.find((item) => item.id === campaign.audience)?.label ?? campaign.audience)}</span>
                     </div>
                   </div>
                   <div className="row gap-8 newsletter-actions newsletter-campaign-actions">
-                    <Button size="sm" variant="secondary" icon={Pencil} disabled={uploading || create.isPending} onClick={() => editCopy(campaign)}>
-                      Modifier une copie
-                    </Button>
+                    <Button size="sm" variant="secondary" icon={Pencil} disabled={uploading || create.isPending} onClick={() => editCopy(campaign)}>{<StaticText source={"Modifier une copie"} />}</Button>
                     {campaign.status === 'envoyee' ? (
                       <Button size="sm" variant="soft" icon={RefreshCw} loading={relaunch.isPending} disabled={relaunch.isPending || send.isPending} onClick={() => {
-                        if (window.confirm(`Relancer « ${campaign.subject} » ? Une nouvelle copie sera envoyée à l’audience actuelle, y compris aux personnes qui l’ont déjà reçue.`)) relaunch.mutate(campaign);
+                        if (window.confirm(__snaT("Relancer « {value1} » ? Une nouvelle copie sera envoyée à l’audience actuelle, y compris aux personnes qui l’ont déjà reçue.", { value1: campaign.subject }))) relaunch.mutate(campaign);
                       }}>{<StaticText source={"Relancer"} />}</Button>
                     ) : (
                       <Button size="sm" variant="soft" icon={Send} loading={send.isPending} disabled={send.isPending || relaunch.isPending} onClick={() => {
-                        if (window.confirm(`Envoyer « ${campaign.subject} » à l’audience actuelle ?`)) send.mutate(campaign.id);
+                        if (window.confirm(__snaT("Envoyer « {value1} » à l’audience actuelle ?", { value1: campaign.subject }))) send.mutate(campaign.id);
                       }}>{<StaticText source={"Envoyer"} />}</Button>
                     )}
                   </div>
@@ -2309,9 +2472,11 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
       <Card className="newsletter-subscribers-card">
         <div className="card-head">
           <div>
-            <h3>Abonnés</h3>
+            <h3>{<StaticText source={"Abonnés"} />}</h3>
             <p className="card-sub">
-              {isLoading ? 'Chargement des inscriptions…' : `${formatNumber(subscribers.length)} inscription(s) récente(s) affichée(s) (200 maximum).`}
+              {isLoading
+                ? __snaT('Chargement des inscriptions…')
+                : __snaT('Inscriptions récentes affichées : {count} (maximum 200).', { count: formatNumber(subscribers.length) })}
             </p>
           </div>
           <Badge tone="neutral">{data ? formatNumber(stats.total) : '—'}{<StaticText source={" au total"} />}</Badge>
@@ -2320,15 +2485,15 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
           <div className="card-body"><TableSkeleton rows={5} cols={5} /></div>
         ) : isError && !data ? (
           <div className="card-body">
-            <EmptyState title="Liste indisponible" description="Réessayez pour charger les abonnés." icon={AlertTriangle} action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>{<StaticText source={"Réessayer"} />}</Button>} />
+            <EmptyState title={__snaT("Liste indisponible")} description={__snaT("Réessayez pour charger les abonnés.")} icon={AlertTriangle} action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => { void refetch(); }}>{<StaticText source={"Réessayer"} />}</Button>} />
           </div>
         ) : !subscribers.length ? (
-          <div className="card-body"><EmptyState title="Pas encore d'abonné" description="Le formulaire du site alimente cette liste automatiquement." icon={Mail} /></div>
+          <div className="card-body"><EmptyState title={__snaT("Pas encore d'abonné")} description={__snaT("Le formulaire du site alimente cette liste automatiquement.")} icon={Mail} /></div>
         ) : (
           <div className="table-wrap newsletter-subscriber-table">
             <table className="table">
               <thead>
-                <tr><th>{<StaticText source={"E-mail"} />}</th><th>{__snaT("Nom")}</th><th>{__snaT("Pays")}</th><th>Source</th><th>{__snaT("Statut")}</th><th>{<StaticText source={"Inscrit le"} />}</th></tr>
+                <tr><th>{<StaticText source={"E-mail"} />}</th><th>{__snaT("Nom")}</th><th>{__snaT("Pays")}</th><th>{<StaticText source={"Source"} />}</th><th>{__snaT("Statut")}</th><th>{<StaticText source={"Inscrit le"} />}</th></tr>
               </thead>
               <tbody>
                 {subscribers.map((subscriber) => (
@@ -2359,8 +2524,8 @@ function isTwilioComplianceApprovalError(message: string | null | undefined) {
 }
 
 function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolean; canRetry: boolean; canToggleMessaging: boolean }) {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({
@@ -2451,7 +2616,7 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
       invalidate();
     },
     onError: (error) => {
-      toastError(error instanceof ApiError ? error.message : 'Modification du service de messagerie impossible.');
+      toastError((error instanceof ApiError ? error.message : __snaT('Modification du service de messagerie impossible.')));
       invalidate();
     },
   });
@@ -2470,14 +2635,12 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
     }),
     onSuccess: (result) => {
       setSmsTestError(null);
-      success(form.provider === 'device'
-        ? 'Passerelle téléphone enregistrée : recopiez le jeton dans le téléphone.'
-        : 'Passerelle SMS enregistrée.');
+      success((form.provider === 'device' ? __snaT('Passerelle téléphone enregistrée : recopiez le jeton dans le téléphone.') : __snaT('Passerelle SMS enregistrée.')));
       if (result?.deviceToken) setDeviceToken(result.deviceToken);
       setForm((current) => ({ ...current, apiKey: '', apiKeySecret: '' }));
       invalidate();
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Enregistrement impossible.'))),
   });
 
   const saveWhatsapp = useMutation({
@@ -2492,12 +2655,12 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
       contentSid: whatsappForm.contentSid || null,
     }),
     onSuccess: (result) => {
-      success('Configuration WhatsApp enregistrée.');
+      success(__snaT('Configuration WhatsApp enregistrée.'));
       setWhatsappForm((current) => ({ ...current, authToken: '', apiKeySecret: '' }));
       queryClient.setQueryData(['platform', 'integration', 'whatsapp'], result);
       invalidate();
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement WhatsApp impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Enregistrement WhatsApp impossible.'))),
   });
 
   const testWhatsapp = useMutation({
@@ -2505,12 +2668,12 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
       ok: boolean; status: string; latencyMs: number; simulated?: boolean; error?: string | null;
     }>('/platform/integration/whatsapp/test', { to: whatsappTestTo }),
     onSuccess: (result) => {
-      if (result.simulated) success('Test simulé : aucun message WhatsApp réel n’a été envoyé.');
-      else if (result.ok) success(`Message de test accepté par Twilio (${result.latencyMs} ms).`);
-      else toastError(result.error ?? 'Envoi WhatsApp impossible.');
+      if (result.simulated) success(__snaT('Test simulé : aucun message WhatsApp réel n’a été envoyé.'));
+      else if (result.ok) success(__snaT("Message de test accepté par Twilio ({value1} ms).", { value1: result.latencyMs }));
+      else toastError(result.error ?? __snaT('Envoi WhatsApp impossible.'));
       invalidate();
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test WhatsApp impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Test WhatsApp impossible.'))),
   });
 
   const test = useMutation({
@@ -2520,9 +2683,9 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
     }>('/platform/integration/sms/test', { to: testTo }),
     onMutate: () => setSmsTestError(null),
     onSuccess: (result) => {
-      if (result.simulated) success(result.message ?? 'SMS simulé : aucun SMS réel envoyé.');
-      else if (result.queued) success(result.message ?? 'SMS en file : il part au prochain passage du téléphone.');
-      else if (result.ok) success(`SMS de test remis à la passerelle (${result.latencyMs} ms).`);
+      if (result.simulated) success(result.message ?? __snaT('SMS simulé : aucun SMS réel envoyé.'));
+      else if (result.queued) success(result.message ?? __snaT('SMS en file : il part au prochain passage du téléphone.'));
+      else if (result.ok) success(__snaT("SMS de test remis à la passerelle ({value1} ms).", { value1: result.latencyMs }));
       else {
         const message = result.error ?? "Envoi impossible : vérifiez la passerelle.";
         setSmsTestError(message);
@@ -2550,9 +2713,9 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
     }>('/platform/integration/sms/verify', {}),
     onSuccess: (result) => {
       setEsmsCheck(result);
-      if (!result.ok) toastError(result.error ?? 'Vérification eSMS impossible.');
-      else if (result.routeAvailable) success('Clé eSMS valide et route +242 active. Aucun SMS envoyé.');
-      else toastError('Clé valide, mais la route +242 n’est pas active dans ce compte eSMS. Aucun SMS envoyé.');
+      if (!result.ok) toastError(result.error ?? __snaT('Vérification eSMS impossible.'));
+      else if (result.routeAvailable) success(__snaT('Clé eSMS valide et route +242 active. Aucun SMS envoyé.'));
+      else toastError(__snaT('Clé valide, mais la route +242 n’est pas active dans ce compte eSMS. Aucun SMS envoyé.'));
     },
     onError: (err) => {
       const message = err instanceof ApiError ? err.message : 'Vérification eSMS impossible.';
@@ -2566,31 +2729,31 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
     onSuccess: (result) => {
       setDeviceToken(result.deviceToken);
       setTokenCopied(false);
-      success('Nouveau jeton créé : l’ancien ne fonctionne plus. Recopiez-le dans le téléphone.');
+      success(__snaT('Nouveau jeton créé : l’ancien ne fonctionne plus. Recopiez-le dans le téléphone.'));
       invalidate();
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Génération impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Génération impossible.'))),
   });
 
   const retryOne = useMutation({
     mutationFn: (id: string) => post<{ ok: boolean; status: string }>(`/platform/sms/${id}/retry`, {}),
     onSuccess: (result) => {
-      if (result.status === 'simule') success('Simulation relancée : aucun message réel n’a été envoyé.');
-      else if (result.ok) success('Message renvoyé à la passerelle.');
-      else toastError('Nouvel échec : la passerelle n’a pas accepté le message.');
+      if (result.status === 'simule') success(__snaT('Simulation relancée : aucun message réel n’a été envoyé.'));
+      else if (result.ok) success(__snaT('Message renvoyé à la passerelle.'));
+      else toastError(__snaT('Nouvel échec : la passerelle n’a pas accepté le message.'));
       invalidate();
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Relance impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Relance impossible.'))),
   });
 
   const retryAll = useMutation({
     mutationFn: () => post<{ tentatives: number; envoye: number; echec: number; simule: number }>('/platform/sms/retry-failed', {}),
     onSuccess: (result) => {
-      if (!result.tentatives) success('Aucun SMS en échec à relancer.');
-      else success(`${result.envoye} message(s) renvoyé(s) · ${result.echec} échec(s) · ${result.simule} simulé(s).`);
+      if (!result.tentatives) success(__snaT('Aucun SMS en échec à relancer.'));
+      else success(__snaT("{value1} message(s) renvoyé(s) · {value2} échec(s) · {value3} simulé(s).", { value1: result.envoye, value2: result.echec, value3: result.simule }));
       invalidate();
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Relance impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Relance impossible.'))),
   });
 
   const items = data?.items ?? [];
@@ -2635,10 +2798,10 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
       </Card>
 
       <div className="grid grid-4">
-        <StatCard label="Messages journalisés" value={formatNumber(data?.stats.total ?? 0)} icon={MessageSquare} />
-        <StatCard label="Acceptés par l’opérateur" value={formatNumber(data?.stats.envoyes ?? 0)} icon={Send} tone="primary" />
-        <StatCard label="Simulés" value={formatNumber(data?.stats.simules ?? 0)} icon={Headphones} foot="Aucune passerelle" />
-        <StatCard label="Échecs" value={formatNumber(data?.stats.echecs ?? 0)} icon={AlertTriangle} tone={data?.stats.echecs ? 'danger' : undefined} />
+        <StatCard label={__snaT("Messages journalisés")} value={formatNumber(data?.stats.total ?? 0)} icon={MessageSquare} />
+        <StatCard label={__snaT("Acceptés par l’opérateur")} value={formatNumber(data?.stats.envoyes ?? 0)} icon={Send} tone="primary" />
+        <StatCard label={__snaT("Simulés")} value={formatNumber(data?.stats.simules ?? 0)} icon={Headphones} foot="Aucune passerelle" />
+        <StatCard label={__snaT("Échecs")} value={formatNumber(data?.stats.echecs ?? 0)} icon={AlertTriangle} tone={data?.stats.echecs ? 'danger' : undefined} />
       </div>
 
       <div className={`callout ${!messagingEnabled ? 'warning' : esmsSandbox ? 'info' : data?.configured ? '' : 'warning'}`}>
@@ -2647,16 +2810,18 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
           <strong>{!messagingEnabled
             ? __snaT('SMS et WhatsApp suspendus globalement')
             : data?.configured
-              ? esmsSandbox ? 'eSMS Africa configuré — sandbox sans livraison' : `Passerelle SMS configurée — ${data.provider}`
-              : 'Mode simulation'}</strong>
+              ? esmsSandbox
+                ? __snaT('eSMS Africa configuré — sandbox sans livraison')
+                : __snaT('Passerelle SMS configurée — {provider}', { provider: data.provider ?? '—' })
+              : __snaT('Mode simulation')}</strong>
           <p className="small">
             {!messagingEnabled
               ? __snaT('Aucun nouvel SMS ou message WhatsApp ne sera transmis. La configuration et les préférences sont conservées.')
               : data?.configured
                 ? esmsSandbox
-                  ? `La clé eSMS de test simule les messages : aucun SMS réel n’est livré. Expéditeur configuré « ${data.sender} ».`
-                  : `Les SMS sont transmis au fournisseur configuré (expéditeur « ${data.sender} »); leur livraison dépend de son statut. Secret ${data.hint ?? '—'}.`
-                : "Sans passerelle, chaque SMS est journalisé ici sans être envoyé. Renseignez un fournisseur ci-dessous pour activer les envois réels."}
+                  ? __snaT('La clé eSMS de test simule les messages : aucun SMS réel n’est livré. Expéditeur configuré « {sender} ».', { sender: data.sender })
+                  : __snaT('Les SMS sont transmis au fournisseur configuré (expéditeur « {sender} »); leur livraison dépend de son statut. Secret {secret}.', { sender: data.sender, secret: data.hint ?? '—' })
+                : __snaT("Sans passerelle, chaque SMS est journalisé ici sans être envoyé. Renseignez un fournisseur ci-dessous pour activer les envois réels.")}
           </p>
         </div>
         {canRetry && failures.length > 0 && (
@@ -2667,23 +2832,21 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
             loading={retryAll.isPending}
             disabled={!messagingEnabled}
             onClick={() => retryAll.mutate()}
-          >
-            Relancer les échecs
-          </Button>
+          >{<StaticText source={"Relancer les échecs"} />}</Button>
         )}
       </div>
 
       {canManage && (
         <Card>
           <div className="card-head">
-            <h3>Passerelle SMS</h3>
+            <h3>{<StaticText source={"Passerelle SMS"} />}</h3>
             <Badge tone={!messagingEnabled ? 'warning' : esmsSandbox ? 'info' : data?.configured ? 'success' : 'warning'} dot>
-              {!messagingEnabled ? __snaT('Arrêt global') : esmsSandbox ? 'Sandbox' : data?.configured ? 'Configurée' : 'Non configurée'}
+              {__snaT(!messagingEnabled ? 'Arrêt global' : esmsSandbox ? 'Sandbox' : data?.configured ? 'Configurée' : 'Non configurée')}
             </Badge>
           </div>
           <div className="card-body stack gap-14">
             <div className="grid grid-2">
-              <Field label="Fournisseur" hint="Brevo, eSMS Africa, Twilio et Africa's Talking sont pris en charge nativement.">
+              <Field label={__snaT("Fournisseur")} hint={__snaT("Brevo, eSMS Africa, Twilio et Africa's Talking sont pris en charge nativement.")}>
                 <Select value={form.provider} onChange={(event) => {
                   setForm((current) => ({
                     ...current,
@@ -2697,30 +2860,30 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
                   }));
                   setEsmsCheck(null);
                 }}>
-                  <option value="device">Téléphone de l’école — gratuit, sans service externe</option>
-                  <option value="esmsafrica">eSMS Africa — routes africaines, +242 à vérifier</option>
-                  <option value="brevo">Brevo — SMS transactionnel</option>
-                  <option value="webhook">Passerelle HTTP (JSON)</option>
-                  <option value="twilio">Twilio</option>
-                  <option value="africastalking">Africa's Talking</option>
+                  <option value="device">{<StaticText source={"Téléphone de l’école — gratuit, sans service externe"} />}</option>
+                  <option value="esmsafrica">{<StaticText source={"eSMS Africa — routes africaines, +242 à vérifier"} />}</option>
+                  <option value="brevo">{<StaticText source={"Brevo — SMS transactionnel"} />}</option>
+                  <option value="webhook">{<StaticText source={"Passerelle HTTP (JSON)"} />}</option>
+                  <option value="twilio">{<StaticText source={"Twilio"} />}</option>
+                  <option value="africastalking">{<StaticText source={"Africa's Talking"} />}</option>
                 </Select>
               </Field>
               <Field
-                label={form.provider === 'twilio' ? 'Expéditeur Twilio (SMS)' : 'Expéditeur affiché'}
-                hint={form.provider === 'twilio'
+                label={__snaT(form.provider === 'twilio' ? 'Expéditeur Twilio (SMS)' : 'Expéditeur affiché')}
+                hint={__snaT(form.provider === 'twilio'
                   ? 'Numéro Twilio au format international (+E.164) ou identifiant alphanumérique approuvé (11 caractères max).'
-                  : '11 caractères alphanumériques au maximum.'}
+                  : '11 caractères alphanumériques au maximum.') }
               >
                 <Input
                   value={form.sender}
                   maxLength={form.provider === 'twilio' ? 30 : 11}
-                  placeholder={form.provider === 'twilio' ? '+242… ou SchoolNet' : 'SchoolNet'}
+                  placeholder={form.provider === 'twilio' ? '+242… / SchoolNet' : 'SchoolNet'}
                   onChange={(event) => setForm({ ...form, sender: event.target.value })}
                 />
               </Field>
               {form.provider !== 'brevo' && form.provider !== 'esmsafrica' && <Field
-                label={form.provider === 'webhook' ? 'URL de la passerelle' : 'URL (facultatif)'}
-                hint={form.provider === 'webhook' ? 'POST JSON { to, from, message } avec la clé en Bearer.' : 'Laissez vide pour utiliser l’adresse officielle du fournisseur.'}
+                label={__snaT(form.provider === 'webhook' ? 'URL de la passerelle' : 'URL (facultatif)')}
+                hint={__snaT(form.provider === 'webhook' ? 'POST JSON { to, from, message } avec la clé en Bearer.' : 'Laissez vide pour utiliser l’adresse officielle du fournisseur.')}
               >
                 <Input
                   value={form.url}
@@ -2729,22 +2892,22 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
                 />
               </Field>}
               <Field
-                label={form.provider === 'brevo' ? 'Clé API Brevo'
+                label={__snaT(form.provider === 'brevo' ? 'Clé API Brevo'
                   : form.provider === 'esmsafrica' ? 'Clé API eSMS Africa'
                     : form.provider === 'webhook' ? 'Clé API'
-                      : form.provider === 'twilio' ? 'Account SID' : 'Nom d’utilisateur'}
+                      : form.provider === 'twilio' ? 'Account SID' : 'Nom d’utilisateur')}
                   hint={form.provider === 'twilio'
-                    ? 'Account SID Twilio (identifiant de compte, commence par AC).'
+                    ? __snaT('Account SID Twilio (identifiant de compte, commence par AC).')
                     : data?.provider === form.provider && data?.hint
-                      ? `Clé enregistrée : ${data.hint}`
+                      ? __snaT('Clé enregistrée : {hint}', { hint: data.hint })
                       : form.provider === 'esmsafrica'
-                        ? 'Collez une clé esms_test_ (sandbox) ou esms_live_ (production). Elle reste côté serveur.'
-                        : 'La clé est conservée côté serveur et jamais réaffichée.'}
+                        ? __snaT('Collez une clé esms_test_ (sandbox) ou esms_live_ (production). Elle reste côté serveur.')
+                        : __snaT('La clé est conservée côté serveur et jamais réaffichée.') }
               >
                 <Input
                   value={form.provider === 'webhook' || form.provider === 'brevo' || form.provider === 'esmsafrica' ? form.apiKey : form.username}
                   type={form.provider === 'webhook' || form.provider === 'brevo' || form.provider === 'esmsafrica' ? 'password' : 'text'}
-                  placeholder={form.provider === 'webhook' || form.provider === 'brevo' || form.provider === 'esmsafrica' ? '••••' : 'identifiant'}
+                  placeholder={form.provider === 'webhook' || form.provider === 'brevo' || form.provider === 'esmsafrica' ? '••••' : __snaT('identifiant')}
                   onChange={(event) => setForm(
                     form.provider === 'webhook' || form.provider === 'brevo' || form.provider === 'esmsafrica'
                       ? { ...form, apiKey: event.target.value }
@@ -2753,17 +2916,17 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
                 />
               </Field>
               {form.provider === 'twilio' && (
-                <Field label="Authentification Twilio">
+                <Field label={__snaT("Authentification Twilio")}>
                   <Select value={form.authMode} onChange={(event) => setForm({ ...form, authMode: event.target.value as 'auth_token' | 'api_key' })}>
-                    <option value="auth_token">Account SID + Auth Token</option>
-                    <option value="api_key">Account SID + API Key SID + Secret</option>
+                    <option value="auth_token">{<StaticText source={"Account SID + Auth Token"} />}</option>
+                    <option value="api_key">{<StaticText source={"Account SID + API Key SID + Secret"} />}</option>
                   </Select>
                 </Field>
               )}
               {(form.provider === 'twilio' && form.authMode === 'auth_token' || form.provider === 'africastalking') && (
                 <Field
-                  label={form.provider === 'twilio' ? 'Auth Token Twilio' : 'Clé API'}
-                  hint={form.provider === 'twilio' && data?.provider === 'twilio' && data.hint ? `Secret enregistré : ${data.hint}` : 'Secret conservé côté serveur et jamais réaffiché.'}
+                  label={__snaT(form.provider === 'twilio' ? 'Auth Token Twilio' : 'Clé API')}
+                  hint={form.provider === 'twilio' && data?.provider === 'twilio' && data.hint ? __snaT('Secret enregistré : {hint}', { hint: data.hint }) : __snaT('Secret conservé côté serveur et jamais réaffiché.')}
                 >
                   <Input
                     value={form.apiKey}
@@ -2775,10 +2938,10 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
               )}
               {form.provider === 'twilio' && form.authMode === 'api_key' && (
                 <>
-                  <Field label="API Key SID" hint="Identifiant de clé Twilio (commence par SK).">
+                  <Field label={__snaT("API Key SID")} hint={__snaT("Identifiant de clé Twilio (commence par SK).")}>
                     <Input value={form.apiKeySid} onChange={(event) => setForm({ ...form, apiKeySid: event.target.value })} />
                   </Field>
-                  <Field label="API Key Secret" hint={data?.provider === 'twilio' && data.hint ? `Secret enregistré : ${data.hint}` : 'Créé une seule fois dans Twilio; copiez-le ici. Il ne sera jamais réaffiché.'}>
+                  <Field label={__snaT("API Key Secret")} hint={data?.provider === 'twilio' && data.hint ? __snaT('Secret enregistré : {hint}', { hint: data.hint }) : __snaT('Créé une seule fois dans Twilio; copiez-le ici. Il ne sera jamais réaffiché.')}>
                     <Input value={form.apiKeySecret} type="password" placeholder={data?.provider === 'twilio' && data.hint ? data.hint : '••••'} onChange={(event) => setForm({ ...form, apiKeySecret: event.target.value })} />
                   </Field>
                 </>
@@ -2788,35 +2951,30 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
               <div className="callout info">
                 <Info size={17} />
                 <div className="grow small">
-                  <strong>Le téléphone de l’école envoie les SMS — aucun abonnement</strong>
-                  <p>
-                    Un téléphone Android avec la carte SIM de l’école interroge l’application toutes
-                    les 10 secondes, envoie les SMS par sa carte, puis confirme. Seul le forfait SMS
-                    de l’école est consommé : ni Twilio, ni agrégateur, ni carte bancaire. Le numéro
-                    affiché chez les familles est celui de l’école.
-                  </p>
+                  <strong>{<StaticText source={"Le téléphone de l’école envoie les SMS — aucun abonnement"} />}</strong>
+                  <p>{<StaticText source={"Un téléphone Android avec la carte SIM de l’école interroge l’application toutes les 10 secondes, envoie les SMS par sa carte, puis confirme. Seul le forfait SMS de l’école est consommé : ni Twilio, ni agrégateur, ni carte bancaire. Le numéro affiché chez les familles est celui de l’école."} />}</p>
                   <p className="muted row gap-8 wrap">
                     <Badge tone={data?.device?.lastSeenAt ? 'success' : 'warning'} dot>
-                      {data?.device?.lastSeenAt ? 'Téléphone vu récemment' : 'Téléphone jamais connecté'}
+                      {__snaT(data?.device?.lastSeenAt ? 'Téléphone vu récemment' : 'Téléphone jamais connecté')}
                     </Badge>
                     <span>
                       {data?.device?.lastSeenAt
-                        ? `Dernier contact : ${formatDateTime(data.device.lastSeenAt)}`
-                        : 'Démarrez le script sur le téléphone pour le premier contact.'}
+                        ? __snaT('Dernier contact : {date}', { date: formatDateTime(data.device.lastSeenAt) })
+                        : __snaT('Démarrez le script sur le téléphone pour le premier contact.') }
                     </span>
                     <span>·</span>
-                    <span>{data?.device?.waiting ?? 0} en file</span>
+                    <span>{data?.device?.waiting ?? 0}{<StaticText source={" en file"} />}</span>
                     <span>·</span>
-                    <span>{data?.device?.sending ?? 0} en cours</span>
+                    <span>{data?.device?.sending ?? 0}{<StaticText source={" en cours"} />}</span>
                     <span>·</span>
                     <span>{data?.device?.sent ?? 0}{<StaticText source={" envoyé(s)"} />}</span>
                   </p>
                   <div className="row gap-8 wrap" style={{ alignItems: 'center', marginTop: 6 }}>
                     <Button size="sm" variant="secondary" icon={RefreshCw} loading={rotateToken.isPending} onClick={() => rotateToken.mutate()}>
-                      {deviceToken ? 'Générer un autre jeton' : 'Générer le jeton d’appairage'}
+                      {__snaT(deviceToken ? 'Générer un autre jeton' : 'Générer le jeton d’appairage')}
                     </Button>
                     <span className="tiny muted">
-                      {deviceToken ? 'Jeton affiché une seule fois : recopiez-le maintenant.' : `Jeton enregistré : ${data?.device?.tokenHint ?? '—'}`}
+                      {deviceToken ? __snaT('Jeton affiché une seule fois : recopiez-le maintenant.') : __snaT('Jeton enregistré : {hint}', { hint: data?.device?.tokenHint ?? '—' })}
                     </span>
                   </div>
                   {deviceToken ? (
@@ -2830,7 +2988,7 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
                           try { await navigator.clipboard.writeText(deviceToken); setTokenCopied(true); } catch { setTokenCopied(false); }
                         }}
                       >
-                        {tokenCopied ? 'Copié' : 'Copier'}
+                        {__snaT(tokenCopied ? 'Copié' : 'Copier')}
                       </Button>
                     </div>
                   ) : null}
@@ -2842,8 +3000,8 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
               <div className="callout info">
                 <Info size={17} />
                 <div className="grow small">
-                  <strong>Brevo envoie des SMS transactionnels (sortants)</strong>
-                  <p>Créez une clé API v3 dans Brevo, ajoutez des crédits SMS et utilisez un expéditeur autorisé. Cette passerelle envoie les alertes aux familles; elle ne reçoit pas leurs réponses par SMS.</p>
+                  <strong>{<StaticText source={"Brevo envoie des SMS transactionnels (sortants)"} />}</strong>
+                  <p>{<StaticText source={"Créez une clé API v3 dans Brevo, ajoutez des crédits SMS et utilisez un expéditeur autorisé. Cette passerelle envoie les alertes aux familles; elle ne reçoit pas leurs réponses par SMS."} />}</p>
                 </div>
               </div>
             )}
@@ -2853,46 +3011,39 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
                 <div className="callout info">
                   <Info size={17} />
                   <div className="grow small">
-                    <strong>eSMS Africa pour les destinations internationales</strong>
-                    <p>
-                      La clé <code>esms_test_…</code> est une sandbox, sans livraison ni débit; la clé
-                      <code> esms_live_…</code> peut envoyer et facturer. L’expéditeur alphanumérique
-                      doit être approuvé pour chaque destination. Les numéros +242 désignent le
-                      Congo-Brazzaville; +243 désigne la RDC.
-                    </p>
-                    <p>Enregistrez d’abord une clé de test, puis vérifiez la connexion et l’état de la route +242 ci-dessous.</p>
+                    <strong>{<StaticText source={"eSMS Africa pour les destinations internationales"} />}</strong>
+                    <p>{<StaticText source={"La clé "} />}<code>{<StaticText source={"esms_test_…"} />}</code>{<StaticText source={" est une sandbox, sans livraison ni débit; la clé"} />}<code>{<StaticText source={" esms_live_…"} />}</code>{<StaticText source={" peut envoyer et facturer. L’expéditeur alphanumérique doit être approuvé pour chaque destination. Les numéros +242 désignent le Congo-Brazzaville; +243 désigne la RDC."} />}</p>
+                    <p>{<StaticText source={"Enregistrez d’abord une clé de test, puis vérifiez la connexion et l’état de la route +242 ci-dessous."} />}</p>
                   </div>
                 </div>
                 {data?.provider === 'esmsafrica' && data.mode && (
                   <div className={`callout ${data.mode === 'sandbox' ? 'info' : 'warning'}`}>
                     <Info size={17} />
                     <div className="grow small">
-                      <strong>{data.mode === 'sandbox' ? 'Mode sandbox — aucun SMS livré' : 'Mode live — envois réels et facturables'}</strong>
-                      <p>{data.mode === 'sandbox'
+                      <strong>{__snaT(data.mode === 'sandbox' ? 'Mode sandbox — aucun SMS livré' : 'Mode live — envois réels et facturables')}</strong>
+                      <p>{__snaT(data.mode === 'sandbox'
                         ? 'La clé enregistrée est une clé de test. L’API simule les envois sans joindre le destinataire.'
-                        : 'La clé enregistrée est une clé de production. Le bouton de test enverra un véritable SMS et pourra débiter votre solde.'}</p>
+                        : 'La clé enregistrée est une clé de production. Le bouton de test enverra un véritable SMS et pourra débiter votre solde.')}</p>
                     </div>
                   </div>
                 )}
                 <div className={`callout ${esmsCheck?.ok && esmsCheck.routeAvailable ? 'success' : esmsCheck && !esmsCheck.ok ? 'warning' : 'info'}`}>
                   <Info size={17} />
                   <div className="grow small">
-                    <strong>{esmsCheck
+                    <strong>{__snaT(esmsCheck
                       ? esmsCheck.ok
                         ? esmsCheck.routeAvailable ? 'Vérification réussie — route +242 active' : 'Clé valide — route +242 non active'
                         : 'Vérification eSMS Africa échouée'
-                      : 'Vérifier sans envoyer de SMS'}</strong>
+                      : 'Vérifier sans envoyer de SMS')}</strong>
                     <p>
                       {esmsCheck
                         ? esmsCheck.error ?? (esmsCheck.routeAvailable
-                          ? `${esmsCheck.countryName ?? 'Congo-Brazzaville'} (+${esmsCheck.dialCode})${esmsCheck.routeCode ? ` · route ${esmsCheck.routeCode}` : ''}${esmsCheck.pricePerSegment !== null && esmsCheck.pricePerSegment !== undefined ? ` · ${esmsCheck.pricePerSegment} ${esmsCheck.currency ?? ''} par segment` : ''}. Aucun SMS envoyé.`
-                          : `eSMS a accepté la clé, mais ne présente pas de route active vers le Congo-Brazzaville (+242). Aucun SMS envoyé.`)
-                        : 'Cette vérification lit les routes du compte eSMS avec une requête GET. Elle ne contacte aucun numéro et ne facture pas de SMS.'}
+                          ? `${esmsCheck.countryName ?? 'Congo-Brazzaville'} (+${esmsCheck.dialCode})${esmsCheck.routeCode ? ` · ${__snaT('route {code}', { code: esmsCheck.routeCode })}` : ''}${esmsCheck.pricePerSegment !== null && esmsCheck.pricePerSegment !== undefined ? ` · ${esmsCheck.pricePerSegment.toLocaleString(__snaLanguage === 'fr' ? 'fr-FR' : __snaLanguage)} ${esmsCheck.currency ?? ''} ${__snaT('par segment')}` : ''}. ${__snaT('Aucun SMS envoyé.')}`
+                          : __snaT('eSMS a accepté la clé, mais ne présente pas de route active vers le Congo-Brazzaville (+242). Aucun SMS envoyé.'))
+                        : __snaT('Cette vérification lit les routes du compte eSMS avec une requête GET. Elle ne contacte aucun numéro et ne facture pas de SMS.') }
                     </p>
                     <Button size="sm" variant="secondary" icon={RefreshCw} loading={verifyEsms.isPending}
-                      onClick={() => verifyEsms.mutate()}>
-                      Vérifier connexion et route +242 (sans envoi)
-                    </Button>
+                      onClick={() => verifyEsms.mutate()}>{<StaticText source={"Vérifier connexion et route +242 (sans envoi)"} />}</Button>
                   </div>
                 </div>
               </div>
@@ -2900,18 +3051,12 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
 
             {form.provider === 'device' ? (
               <>
-                <Field label="Nom de l’appareil" hint="Affiché dans la console (ex. « Téléphone de la direction »).">
+                <Field label={__snaT("Nom de l’appareil")} hint={__snaT("Affiché dans la console (ex. « Téléphone de la direction »).")}>
                   <Input value={form.deviceName} onChange={(event) => setForm({ ...form, deviceName: event.target.value })} />
                 </Field>
                 <details className="card-pad" style={{ border: '1px solid var(--border)', borderRadius: 12 }}>
-                  <summary className="strong" style={{ cursor: 'pointer' }}>
-                    Voir le script à installer sur le téléphone (Termux, gratuit)
-                  </summary>
-                  <p className="small muted" style={{ marginTop: 10 }}>
-                    Installez <strong>Termux</strong> et <strong>Termux:API</strong> depuis F-Droid, puis collez
-                    le script dans Termux. Laissez le téléphone branché et Termux ouvert : il enverra les SMS
-                    au fur et à mesure.
-                  </p>
+                  <summary className="strong" style={{ cursor: 'pointer' }}>{<StaticText source={"Voir le script à installer sur le téléphone (Termux, gratuit)"} />}</summary>
+                  <p className="small muted" style={{ marginTop: 10 }}>{<StaticText source={"Installez "} />}<strong>{<StaticText source={"Termux"} />}</strong>{<StaticText source={" et "} />}<strong>{<StaticText source={"Termux:API"} />}</strong>{<StaticText source={" depuis F-Droid, puis collez le script dans Termux. Laissez le téléphone branché et Termux ouvert : il enverra les SMS au fur et à mesure."} />}</p>
                   <pre style={{ maxHeight: 300, overflow: 'auto', fontSize: 11.5, padding: 12, borderRadius: 10, background: 'var(--surface-2)' }}>
                     {smsGatewayScript(typeof window !== 'undefined' ? window.location.origin : 'https://school-net-academy.onrender.com', deviceToken || 'GÉNÉREZ-D’ABORD-LE-JETON')}
                   </pre>
@@ -2922,22 +3067,18 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
                     onClick={async () => {
                       try {
                         await navigator.clipboard.writeText(smsGatewayScript(window.location.origin, deviceToken));
-                        success('Script copié.');
-                      } catch { toastError('Copie impossible : sélectionnez le texte à la main.'); }
+                        success(__snaT('Script copié.'));
+                      } catch { toastError(__snaT('Copie impossible : sélectionnez le texte à la main.')); }
                     }}
-                  >
-                    Copier le script
-                  </Button>
+                  >{<StaticText source={"Copier le script"} />}</Button>
                 </details>
               </>
             ) : null}
 
             <div className="row gap-8 wrap">
-              <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate()}>
-                Enregistrer la passerelle
-              </Button>
+              <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate()}>{<StaticText source={"Enregistrer la passerelle"} />}</Button>
               <Input
-                placeholder="Numéro de test (+242 Congo / +243 RDC)"
+                placeholder={__snaT("Numéro de test (+242 Congo / +243 RDC)")}
                 value={testTo}
                 onChange={(event) => setTestTo(event.target.value)}
                 style={{ maxWidth: 220 }}
@@ -2949,7 +3090,7 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
                 disabled={!testTo.trim() || !messagingEnabled}
                 onClick={() => test.mutate()}
               >
-                {!messagingEnabled ? __snaT('Service en pause') : esmsSandbox ? 'Simuler un envoi eSMS' : data?.configured ? 'Envoyer un vrai SMS de contrôle' : 'Envoyer un SMS de test'}
+                {__snaT(!messagingEnabled ? 'Service en pause' : esmsSandbox ? 'Simuler un envoi eSMS' : data?.configured ? 'Envoyer un vrai SMS de contrôle' : 'Envoyer un SMS de test')}
               </Button>
             </div>
             {form.provider === 'twilio' && isTwilioComplianceApprovalError(smsTestError) && (
@@ -2979,59 +3120,59 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
       {canManage && (
         <Card>
           <div className="card-head">
-            <h3>WhatsApp via Twilio</h3>
+            <h3>{<StaticText source={"WhatsApp via Twilio"} />}</h3>
             <Badge tone={!messagingEnabled ? 'warning' : whatsappData?.whatsapp.configured ? 'success' : 'warning'} dot>
-              {!messagingEnabled ? __snaT('Arrêt global') : whatsappData?.whatsapp.configured ? 'Configuré' : 'À configurer'}
+              {__snaT(!messagingEnabled ? 'Arrêt global' : whatsappData?.whatsapp.configured ? 'Configuré' : 'À configurer')}
             </Badge>
           </div>
           <div className="card-body stack gap-14">
             <div className="callout info">
               <Info size={16} />
               <div className="grow small">
-                <strong>Configuration globale pour les établissements</strong>
-                <p>Le numéro expéditeur doit être activé pour WhatsApp dans Twilio. Les destinataires doivent avoir donné leur accord; hors de la fenêtre de conversation WhatsApp, Twilio exige un modèle approuvé. Le test ci-dessous peut envoyer un vrai message et entraîner des frais.</p>
+                <strong>{<StaticText source={"Configuration globale pour les établissements"} />}</strong>
+                <p>{<StaticText source={"Le numéro expéditeur doit être activé pour WhatsApp dans Twilio. Les destinataires doivent avoir donné leur accord; hors de la fenêtre de conversation WhatsApp, Twilio exige un modèle approuvé. Le test ci-dessous peut envoyer un vrai message et entraîner des frais."} />}</p>
               </div>
             </div>
             <div className="grid grid-2">
-              <Field label="Identifiants Twilio">
+              <Field label={__snaT("Identifiants Twilio")}>
                 <Select value={whatsappForm.useSmsCredentials ? 'sms' : 'separate'} onChange={(event) => setWhatsappForm({ ...whatsappForm, useSmsCredentials: event.target.value === 'sms' })}>
-                  <option value="sms" disabled={data?.provider !== 'twilio'}>Réutiliser le compte Twilio de la passerelle SMS</option>
-                  <option value="separate">Saisir des identifiants WhatsApp séparés</option>
+                  <option value="sms" disabled={data?.provider !== 'twilio'}>{<StaticText source={"Réutiliser le compte Twilio de la passerelle SMS"} />}</option>
+                  <option value="separate">{<StaticText source={"Saisir des identifiants WhatsApp séparés"} />}</option>
                 </Select>
               </Field>
-              <Field label="Numéro WhatsApp expéditeur" hint="Format international, par exemple +242061234567; sera transmis à Twilio comme whatsapp:+242…">
+              <Field label={__snaT("Numéro WhatsApp expéditeur")} hint={__snaT("Format international, par exemple +242061234567; sera transmis à Twilio comme whatsapp:+242…")}>
                 <Input value={whatsappForm.from.replace(/^whatsapp:/i, '')} placeholder="+242…" onChange={(event) => setWhatsappForm({ ...whatsappForm, from: event.target.value })} />
               </Field>
-              <Field label="Content SID (facultatif)" hint="Pour les notifications hors fenêtre de conversation, indiquez un modèle approuvé HX… contenant la variable {{1}}; le texte de SchoolNet sera transmis en valeur.">
-                <Input value={whatsappForm.contentSid} placeholder="HX…" onChange={(event) => setWhatsappForm({ ...whatsappForm, contentSid: event.target.value })} />
+              <Field label={__snaT("Content SID (facultatif)")} hint={__snaT("Pour les notifications hors fenêtre de conversation, indiquez un modèle approuvé HX… contenant la variable {{1}}; le texte de SchoolNet sera transmis en valeur.")}>
+                <Input value={whatsappForm.contentSid} placeholder={__snaT("HX…")} onChange={(event) => setWhatsappForm({ ...whatsappForm, contentSid: event.target.value })} />
               </Field>
               {whatsappForm.useSmsCredentials ? (
                 <div className="callout info small" style={{ gridColumn: '1 / -1' }}>
                   {data?.provider === 'twilio'
-                    ? <>Identifiants partagés avec la passerelle SMS · Account SID : <strong>{data.accountSid || 'à renseigner'}</strong> · Authentification : {data.authMode === 'api_key' ? 'API Key' : 'Auth Token'}.</>
-                    : 'Choisissez Twilio comme fournisseur SMS et enregistrez ses identifiants, ou utilisez des identifiants WhatsApp séparés.'}
+                    ? <>{<StaticText source={"Identifiants partagés avec la passerelle SMS · Account SID : "} />}<strong>{data.accountSid || __snaT('à renseigner')}</strong>{<StaticText source={" · Authentification : "} />}{__snaT(data.authMode === 'api_key' ? 'API Key' : 'Auth Token')}.</>
+                    : __snaT('Choisissez Twilio comme fournisseur SMS et enregistrez ses identifiants, ou utilisez des identifiants WhatsApp séparés.')}
                 </div>
               ) : (
                 <>
-                  <Field label="Account SID" hint="Identifiant de compte Twilio, commence par AC.">
+                  <Field label={__snaT("Account SID")} hint={__snaT("Identifiant de compte Twilio, commence par AC.")}>
                     <Input value={whatsappForm.accountSid} onChange={(event) => setWhatsappForm({ ...whatsappForm, accountSid: event.target.value })} />
                   </Field>
-                  <Field label="Méthode d’authentification">
+                  <Field label={__snaT("Méthode d’authentification")}>
                     <Select value={whatsappForm.authMode} onChange={(event) => setWhatsappForm({ ...whatsappForm, authMode: event.target.value as 'auth_token' | 'api_key' })}>
-                      <option value="auth_token">Auth Token du compte</option>
-                      <option value="api_key">API Key SID + Secret</option>
+                      <option value="auth_token">{<StaticText source={"Auth Token du compte"} />}</option>
+                      <option value="api_key">{<StaticText source={"API Key SID + Secret"} />}</option>
                     </Select>
                   </Field>
                   {whatsappForm.authMode === 'auth_token' ? (
-                    <Field label="Auth Token" hint={whatsappData?.whatsapp.hint ? `Secret enregistré : ${whatsappData.whatsapp.hint}` : 'Conservé côté serveur et jamais réaffiché.'}>
+                    <Field label={__snaT("Auth Token")} hint={whatsappData?.whatsapp.hint ? __snaT('Secret enregistré : {hint}', { hint: whatsappData.whatsapp.hint }) : __snaT('Conservé côté serveur et jamais réaffiché.')}>
                       <Input type="password" value={whatsappForm.authToken} placeholder={whatsappData?.whatsapp.hint || '••••'} onChange={(event) => setWhatsappForm({ ...whatsappForm, authToken: event.target.value })} />
                     </Field>
                   ) : (
                     <>
-                      <Field label="API Key SID" hint="Identifiant de clé Twilio, commence par SK.">
+                      <Field label={__snaT("API Key SID")} hint={__snaT("Identifiant de clé Twilio, commence par SK.")}>
                         <Input value={whatsappForm.apiKeySid} onChange={(event) => setWhatsappForm({ ...whatsappForm, apiKeySid: event.target.value })} />
                       </Field>
-                      <Field label="API Key Secret" hint={whatsappData?.whatsapp.hint ? `Secret enregistré : ${whatsappData.whatsapp.hint}` : 'Créé une seule fois dans Twilio; gardé côté serveur.'}>
+                      <Field label={__snaT("API Key Secret")} hint={whatsappData?.whatsapp.hint ? __snaT('Secret enregistré : {hint}', { hint: whatsappData.whatsapp.hint }) : __snaT('Créé une seule fois dans Twilio; gardé côté serveur.')}>
                         <Input type="password" value={whatsappForm.apiKeySecret} placeholder={whatsappData?.whatsapp.hint || '••••'} onChange={(event) => setWhatsappForm({ ...whatsappForm, apiKeySecret: event.target.value })} />
                       </Field>
                     </>
@@ -3040,11 +3181,9 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
               )}
             </div>
             <div className="row gap-8 wrap">
-              <Button variant="primary" icon={Save} loading={saveWhatsapp.isPending} onClick={() => saveWhatsapp.mutate()}>
-                Enregistrer WhatsApp
-              </Button>
+              <Button variant="primary" icon={Save} loading={saveWhatsapp.isPending} onClick={() => saveWhatsapp.mutate()}>{<StaticText source={"Enregistrer WhatsApp"} />}</Button>
               <Input
-                placeholder="Numéro destinataire (+242…)"
+                placeholder={__snaT("Numéro destinataire (+242…)")}
                 value={whatsappTestTo}
                 onChange={(event) => setWhatsappTestTo(event.target.value)}
                 style={{ maxWidth: 240 }}
@@ -3056,7 +3195,7 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
                 disabled={!messagingEnabled || !whatsappTestTo.trim() || !whatsappData?.whatsapp.configured}
                 onClick={() => testWhatsapp.mutate()}
               >
-                {!messagingEnabled ? __snaT('Service en pause') : 'Envoyer un test WhatsApp (réel)'}
+                {__snaT(!messagingEnabled ? 'Service en pause' : 'Envoyer un test WhatsApp (réel)')}
               </Button>
             </div>
           </div>
@@ -3065,25 +3204,25 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
 
       <Card>
         <div className="card-head">
-          <h3>Derniers messages</h3>
+          <h3>{<StaticText source={"Derniers messages"} />}</h3>
           <Badge tone="neutral">{items.length}</Badge>
         </div>
         {isLoading ? (
           <div className="card-body"><TableSkeleton rows={5} cols={5} /></div>
         ) : !items.length ? (
-          <div className="card-body"><EmptyState title="Aucun message" description="Les SMS et WhatsApp envoyés aux familles apparaîtront ici." icon={MessageSquare} /></div>
+          <div className="card-body"><EmptyState title={__snaT("Aucun message")} description={__snaT("Les SMS et WhatsApp envoyés aux familles apparaîtront ici.")} icon={MessageSquare} /></div>
         ) : (
           <div className="table-wrap">
             <table className="table">
               <thead>
-                <tr><th>Destinataire</th><th>{<StaticText source={"Message"} />}</th><th>{__snaT("Statut")}</th><th>{__snaT("Date")}</th><th className="right">{__snaT("Action")}</th></tr>
+                <tr><th>{<StaticText source={"Destinataire"} />}</th><th>{<StaticText source={"Message"} />}</th><th>{__snaT("Statut")}</th><th>{__snaT("Date")}</th><th className="right">{__snaT("Action")}</th></tr>
               </thead>
               <tbody>
                 {items.map((message) => (
                   <tr key={message.id}>
                     <td className="strong nowrap">
                       {message.to}
-                      {message.provider === 'twilio-whatsapp' && <Badge tone="success">WhatsApp</Badge>}
+                      {message.provider === 'twilio-whatsapp' && <Badge tone="success">{<StaticText source={"WhatsApp"} />}</Badge>}
                     </td>
                     <td className="small">{message.body}</td>
                     <td>
@@ -3233,6 +3372,8 @@ function json(payload) {
 
 /** Mode d'emploi du relais maison, avec le script prêt à coller. */
 function AppsScriptRelay() {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -3245,19 +3386,13 @@ function AppsScriptRelay() {
   };
   return (
     <details className="card-pad" style={{ border: '1px solid var(--border)', borderRadius: 12 }}>
-      <summary className="strong" style={{ cursor: 'pointer' }}>
-        Voir le script du relais (Google Apps Script, gratuit)
-      </summary>
-      <p className="small muted" style={{ marginTop: 10 }}>
-        Le script utilise la boîte Google de l’établissement : 100 destinataires par jour en gratuit,
-        1 500 avec Google Workspace. Le quota se réinitialise chaque jour, sans carte bancaire et
-        sans domaine à acheter.
-      </p>
+      <summary className="strong" style={{ cursor: 'pointer' }}>{<StaticText source={"Voir le script du relais (Google Apps Script, gratuit)"} />}</summary>
+      <p className="small muted" style={{ marginTop: 10 }}>{<StaticText source={"Le script utilise la boîte Google de l’établissement : 100 destinataires par jour en gratuit, 1 500 avec Google Workspace. Le quota se réinitialise chaque jour, sans carte bancaire et sans domaine à acheter."} />}</p>
       <pre style={{ maxHeight: 320, overflow: 'auto', fontSize: 12, padding: 12, borderRadius: 10, background: 'var(--surface-2)' }}>
         {RELAY_SCRIPT}
       </pre>
       <Button size="sm" variant="secondary" icon={copied ? Check : Copy} onClick={copy}>
-        {copied ? 'Script copié' : 'Copier le script'}
+        {__snaT(copied ? 'Script copié' : 'Copier le script')}
       </Button>
     </details>
   );
@@ -3271,6 +3406,8 @@ function AppsScriptRelay() {
  * valide sur son téléphone. La clé se configure ici, sans redéploiement.
  */
 function PaymentsIntegrationCard() {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const { success, info, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({
@@ -3301,23 +3438,21 @@ function PaymentsIntegrationCard() {
       country: form.country || undefined,
     }),
     onSuccess: (result) => {
-      success(result.configured
-        ? `Monerails enregistré (${result.mode === 'live' ? 'clés réelles' : 'mode test'}).`
-        : 'Clé enregistrée, mais l’intégration reste incomplète.');
+      success((result.configured ? __snaT("Monerails enregistré ({value1}).", { value1: (result.mode === 'live' ? __snaT('clés réelles') : __snaT('mode test')) }) : __snaT('Clé enregistrée, mais l’intégration reste incomplète.')));
       setForm({ apiKey: '', webhookSecret: '', country: form.country });
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Enregistrement impossible.'))),
   });
 
   const test = useMutation({
     mutationFn: () => post<{ ok: boolean; mode?: string; latencyMs?: number; error?: string }>('/platform/integration/payments/test', {}),
     onSuccess: (result) => {
-      if (result.ok) success(`Clé Monerails validée (${result.mode === 'live' ? 'réelle' : 'test'}) en ${result.latencyMs ?? 0} ms.`);
-      else toastError(result.error ?? 'Clé Monerails refusée.');
+      if (result.ok) success(__snaT("Clé Monerails validée ({value1}) en {value2} ms.", { value1: (result.mode === 'live' ? __snaT('réelle') : __snaT('test')), value2: result.latencyMs ?? 0 }));
+      else toastError(result.error ?? __snaT('Clé Monerails refusée.'));
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Test impossible.'))),
   });
 
   // Le pays conditionne les opérateurs affichés sur la page de paiement.
@@ -3336,10 +3471,10 @@ function PaymentsIntegrationCard() {
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['platform', 'payments-integration'] });
       queryClient.invalidateQueries({ queryKey: ['platform', 'subscriptions'] });
-      if (result.activated > 0) success(`${result.activated} abonnement(s) activé(s) sur ${result.checked} paiement(s) vérifié(s).`);
+      if (result.activated > 0) success(__snaT("{value1} abonnement(s) activé(s) sur {value2} paiement(s) vérifié(s).", { value1: result.activated, value2: result.checked }));
       else info(`${result.checked} paiement(s) vérifié(s) — aucun encaissement à activer.`);
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Vérification impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Vérification impossible.'))),
   });
 
   const selfTest = useMutation({
@@ -3349,21 +3484,21 @@ function PaymentsIntegrationCard() {
       pendingTab.current = null;
       if (!result.ok) {
         if (tab) tab.close();
-        toastError(result.error ?? 'Monerails a refusé la création du lien.');
+        toastError(result.error ?? __snaT('Monerails a refusé la création du lien.'));
         return;
       }
       if (tab && result.url) {
         tab.location.href = result.url;
-        success(`Lien de paiement créé (${result.reference}) : la page s’ouvre dans l’onglet.`);
+        success(__snaT("Lien de paiement créé ({value1}) : la page s’ouvre dans l’onglet.", { value1: result.reference ?? '' }));
       } else {
         if (tab) tab.close();
-        success(`Lien de paiement créé (${result.reference}) : cliquez sur « Ouvrir la page de paiement » ci-dessous.`);
+        success(__snaT("Lien de paiement créé ({value1}) : cliquez sur « Ouvrir la page de paiement » ci-dessous.", { value1: result.reference ?? '' }));
       }
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
     onError: (err) => {
       if (pendingTab.current) { pendingTab.current.close(); pendingTab.current = null; }
-      toastError(err instanceof ApiError ? err.message : 'Création impossible.');
+      toastError((err instanceof ApiError ? err.message : __snaT('Création impossible.')));
     },
   });
 
@@ -3371,64 +3506,58 @@ function PaymentsIntegrationCard() {
     <Card>
       <div className="card-head">
         <div>
-          <h3>Paiements en ligne (Monerails)</h3>
-          <p className="small muted">
-            Mobile Money (MTN, Orange, Airtel…) et carte, dans 22 pays africains, par une seule API.
-            Le parent paie sur une page sécurisée hébergée par Monerails ; la confirmation revient par
-            webhook signé et la facture se solde toute seule.
-          </p>
+          <h3>{<StaticText source={"Paiements en ligne (Monerails)"} />}</h3>
+          <p className="small muted">{<StaticText source={"Mobile Money (MTN, Orange, Airtel…) et carte, dans 22 pays africains, par une seule API. Le parent paie sur une page sécurisée hébergée par Monerails ; la confirmation revient par webhook signé et la facture se solde toute seule."} />}</p>
         </div>
         <Badge tone={data?.configured ? 'success' : 'warning'}>
-          {isLoading ? '…' : data?.configured ? (data.mode === 'live' ? 'Actif (réel)' : 'Actif (test)') : 'Non configuré'}
+          {__snaT(isLoading ? '…' : data?.configured ? (data.mode === 'live' ? 'Actif (réel)' : 'Actif (test)') : 'Non configuré')}
         </Badge>
       </div>
       <div className="card-body stack gap-14">
         <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
           <Field
-            label="Clé API Monerails"
-            hint={data?.keyHint ? `Clé enregistrée : ${data.keyHint}` : 'Console Monerails → Developers → API keys (mr_test_… ou mr_live_…).'}
+            label={__snaT("Clé API Monerails")}
+            hint={data?.keyHint ? __snaT('Clé enregistrée : {hint}', { hint: data.keyHint }) : __snaT('Console Monerails → Developers → API keys (mr_test_… ou mr_live_…).')}
           >
             <Input
               type="password"
               value={form.apiKey}
               onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
-              placeholder="mr_live_…"
+              placeholder={__snaT("mr_live_…")}
             />
           </Field>
           <Field
-            label="Pays des paiements"
-            hint="Code ISO à 2 lettres : CG (Congo), CM, GA, CD, SN, CI… La page n’affiche que les opérateurs de ce pays."
+            label={__snaT("Pays des paiements")}
+            hint={__snaT("Code ISO à 2 lettres : CG (Congo), CM, GA, CD, SN, CI… La page n’affiche que les opérateurs de ce pays.")}
           >
             <Input
               value={form.country}
               maxLength={2}
               onChange={(event) => setForm({ ...form, country: event.target.value.toUpperCase() })}
-              placeholder="CG"
+              placeholder={__snaT("CG")}
             />
           </Field>
           <Field
-            label="Secret du webhook"
+            label={__snaT("Secret du webhook")}
             hint={data?.webhookSecretHint
-              ? `Enregistré : ${data.webhookSecretHint.length} caractères, début « ${data.webhookSecretHint.prefix}… », fin « …${data.webhookSecretHint.suffix} ». Comparez avec le secret de cet endpoint dans Monerails.`
-              : 'Fourni à la création du webhook dans Monerails (whsec_…).'}
+              ? __snaT('Enregistré : {length} caractères, début « {prefix}… », fin « …{suffix} ». Comparez avec le secret de cet endpoint dans Monerails.', {
+                length: data.webhookSecretHint.length, prefix: data.webhookSecretHint.prefix, suffix: data.webhookSecretHint.suffix,
+              })
+              : __snaT('Fourni à la création du webhook dans Monerails (whsec_…).')}
           >
             <Input
               type="password"
               value={form.webhookSecret}
               onChange={(event) => setForm({ ...form, webhookSecret: event.target.value })}
-              placeholder="whsec_…"
+              placeholder={__snaT("whsec_…")}
             />
           </Field>
         </div>
         <div className="callout info">
           <Info size={17} />
           <div className="small grow">
-            <strong>Adresse à déclarer dans Monerails</strong>
-            <p>
-              Dans la console Monerails → <em>Developers</em> → <em>Webhooks</em>, créez un endpoint avec
-              l’adresse ci-dessous et cochez les événements <em>Payments</em>. Le secret affiché à la création
-              (une seule fois) se colle dans le champ ci-dessus.
-            </p>
+            <strong>{<StaticText source={"Adresse à déclarer dans Monerails"} />}</strong>
+            <p>{<StaticText source={"Dans la console Monerails → "} />}<em>{<StaticText source={"Developers"} />}</em> → <em>{<StaticText source={"Webhooks"} />}</em>{<StaticText source={", créez un endpoint avec l’adresse ci-dessous et cochez les événements "} />}<em>{<StaticText source={"Payments"} />}</em>{<StaticText source={". Le secret affiché à la création (une seule fois) se colle dans le champ ci-dessus."} />}</p>
             <div className="row gap-8" style={{ alignItems: 'center' }}>
               <Input readOnly value={data?.webhookUrl ?? ''} style={{ fontFamily: 'monospace', fontSize: 12 }} />
               <Button
@@ -3443,32 +3572,30 @@ function PaymentsIntegrationCard() {
                   } catch { setCopied(false); }
                 }}
               >
-                {copied ? 'Copié' : 'Copier'}
+                {__snaT(copied ? 'Copié' : 'Copier')}
               </Button>
             </div>
             <p className="tiny muted">
               {data?.lastCheck
-                ? `Dernier test : ${data.lastCheck.ok ? 'réussi' : 'échec'} le ${formatDateTime(data.lastCheck.at)}${data.lastCheck.error ? ` — ${data.lastCheck.error}` : ''}`
-                : 'Aucun test effectué pour l’instant.'}
+                ? __snaT('Dernier test : {result} le {date}{error}', {
+                  result: __snaT(data.lastCheck.ok ? 'réussi' : 'échec'),
+                  date: formatDateTime(data.lastCheck.at),
+                  error: data.lastCheck.error ? ` — ${data.lastCheck.error}` : '',
+                })
+                : __snaT('Aucun test effectué pour l’instant.')}
             </p>
           </div>
         </div>
         <div className="row gap-8 wrap">
-          <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate()}>
-            Enregistrer les clés
-          </Button>
-          <Button variant="secondary" icon={ShieldCheck} loading={test.isPending} onClick={() => test.mutate()}>
-            Vérifier la connexion
-          </Button>
+          <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate()}>{<StaticText source={"Enregistrer les clés"} />}</Button>
+          <Button variant="secondary" icon={ShieldCheck} loading={test.isPending} onClick={() => test.mutate()}>{<StaticText source={"Vérifier la connexion"} />}</Button>
           <Button
             variant="secondary"
             icon={RefreshCw}
             loading={reconcile.isPending}
             disabled={!data?.configured}
             onClick={() => reconcile.mutate()}
-          >
-            Rattraper les paiements en attente
-          </Button>
+          >{<StaticText source={"Rattraper les paiements en attente"} />}</Button>
           <Button
             variant="secondary"
             icon={Copy}
@@ -3478,20 +3605,20 @@ function PaymentsIntegrationCard() {
               pendingTab.current = window.open('about:blank', '_blank');
               selfTest.mutate();
             }}
-          >
-            Tester un paiement (100 FCFA)
-          </Button>
+          >{<StaticText source={"Tester un paiement (100 FCFA)"} />}</Button>
         </div>
         {data?.lastSelfTest ? (
           <div className="callout info">
             <Info size={17} />
             <div className="small grow">
-              <strong>Dernier test : {data.lastSelfTest.reference}</strong>
-              <p>
-                Lien créé le {formatDateTime(data.lastSelfTest.at)} ({data.lastSelfTest.mode === 'live' ? 'clés réelles' : 'mode test'}).
+              <strong>{<StaticText source={"Dernier test : "} />}{data.lastSelfTest.reference}</strong>
+              <p>{<StaticText source={"Lien créé le "} />}{formatDateTime(data.lastSelfTest.at)} ({__snaT(data.lastSelfTest.mode === 'live' ? 'clés réelles' : 'mode test')}).
                 {data.lastSelfTestEvent
-                  ? ` Webhook reçu le ${formatDateTime(data.lastSelfTestEvent.at)} — ${data.lastSelfTestEvent.type}${data.lastSelfTestEvent.paid ? ' (payé)' : ''}.`
-                  : ' En attente du webhook : payez sur la page, puis rechargez cet écran.'}
+                  ? ` ${__snaT('Webhook reçu le {date} — {type}{paid}.', {
+                    date: formatDateTime(data.lastSelfTestEvent.at), type: data.lastSelfTestEvent.type,
+                    paid: data.lastSelfTestEvent.paid ? ` (${__snaT('payé')})` : '',
+                  })}`
+                  : ` ${__snaT('En attente du webhook : payez sur la page, puis rechargez cet écran.')}`}
               </p>
               {data.lastSelfTest.url ? (
                 <div className="row gap-8 wrap" style={{ alignItems: 'center', marginTop: 6 }}>
@@ -3500,9 +3627,7 @@ function PaymentsIntegrationCard() {
                     variant="primary"
                     icon={LogIn}
                     onClick={() => window.open(data.lastSelfTest?.url ?? '', '_blank', 'noopener,noreferrer')}
-                  >
-                    Ouvrir la page de paiement
-                  </Button>
+                  >{<StaticText source={"Ouvrir la page de paiement"} />}</Button>
                   <Button
                     size="sm"
                     variant="secondary"
@@ -3510,26 +3635,18 @@ function PaymentsIntegrationCard() {
                     onClick={async () => {
                       try {
                         await navigator.clipboard.writeText(data.lastSelfTest?.url ?? '');
-                        success('Lien copié : ouvrez-le sur le téléphone du parent.');
-                      } catch { toastError('Copie impossible.'); }
+                        success(__snaT('Lien copié : ouvrez-le sur le téléphone du parent.'));
+                      } catch { toastError(__snaT('Copie impossible.')); }
                     }}
                   >{<StaticText source={"Copier le lien"} />}</Button>
-                  <span className="tiny muted">
-                    Utile sur téléphone : ce lien fonctionne dans n’importe quel navigateur, sans session.
-                  </span>
+                  <span className="tiny muted">{<StaticText source={"Utile sur téléphone : ce lien fonctionne dans n’importe quel navigateur, sans session."} />}</span>
                 </div>
               ) : null}
               {!data.lastSelfTestEvent ? (
-                <p className="tiny muted">
-                  Si rien n’arrive après le paiement : vérifiez que l’URL déclarée dans Monerails
-                  (Developers → Webhooks) est bien celle ci-dessus, et que le secret du webhook est enregistré.
-                </p>
+                <p className="tiny muted">{<StaticText source={"Si rien n’arrive après le paiement : vérifiez que l’URL déclarée dans Monerails (Developers → Webhooks) est bien celle ci-dessus, et que le secret du webhook est enregistré."} />}</p>
               ) : null}
               {data.lastWebhookError ? (
-                <p className="tiny" style={{ color: 'var(--danger, #b91c1c)' }}>
-                  Dernier webhook refusé le {formatDateTime(data.lastWebhookError.at)} : {data.lastWebhookError.reason}.
-                  Recopiez le secret affiché dans Monerails (Developers → Webhooks) — ou faites-le tourner.
-                </p>
+                <p className="tiny" style={{ color: 'var(--danger, #b91c1c)' }}>{<StaticText source={"Dernier webhook refusé le "} />}{formatDateTime(data.lastWebhookError.at)} : {data.lastWebhookError.reason}{<StaticText source={". Recopiez le secret affiché dans Monerails (Developers → Webhooks) — ou faites-le tourner."} />}</p>
               ) : null}
             </div>
           </div>
@@ -3540,8 +3657,8 @@ function PaymentsIntegrationCard() {
 }
 
 function IntegrationsTab() {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const { data, isLoading, refetch } = useQuery({
@@ -3635,12 +3752,12 @@ function IntegrationsTab() {
     onSuccess: (result) => {
       const queued = (result as { flushQueued?: boolean } | undefined)?.flushQueued;
       success(
-        'Configuration e-mail enregistrée.',
-        queued ? 'Les messages en attente partent maintenant.' : undefined,
+        __snaT('Configuration e-mail enregistrée.'),
+        queued ? __snaT('Les messages en attente partent maintenant.') : undefined,
       );
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Enregistrement impossible.'))),
   });
 
   // Nettoyage d'un éventuel jeu de test sur un serveur d'essai.
@@ -3656,14 +3773,12 @@ function IntegrationsTab() {
     mutationFn: () => post<{ ok: boolean; tenants: number; users: number }>('/platform/demo/purge', {}),
     onSuccess: (result) => {
       success(
-        result.tenants
-          ? `Données de test retirées (${result.tenants} établissement(s), ${result.users} compte(s)).`
-          : 'Aucune donnée de test à retirer.',
+        (result.tenants ? __snaT("Données de test retirées ({value1} établissement(s), {value2} compte(s)).", { value1: result.tenants, value2: result.users }) : __snaT('Aucune donnée de test à retirer.')),
       );
       queryClient.invalidateQueries({ queryKey: ['platform'] });
       setPurgeOpen(false);
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Suppression impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Suppression impossible.'))),
   });
 
   const verifyMail = useMutation({
@@ -3682,16 +3797,14 @@ function IntegrationsTab() {
           : result.provider === 'brevo' ? 'clé Brevo'
           : 'Resend';
         success(
-          result.provider === 'relay'
-            ? `Relais e-mail vérifié en ${result.latencyMs} ms — un message de test vient de partir.`
-            : `Connexion ${canal} vérifiée en ${result.latencyMs} ms — les e-mails peuvent partir.`,
+          (result.provider === 'relay' ? __snaT("Relais e-mail vérifié en {value1} ms — un message de test vient de partir.", { value1: result.latencyMs }) : __snaT("Connexion {value1} vérifiée en {value2} ms — les e-mails peuvent partir.", { value1: canal, value2: result.latencyMs })),
         );
       } else {
-        toastError(result.advice || result.error || 'Vérification impossible.');
+        toastError(result.advice || result.error || __snaT('Vérification impossible.'));
       }
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Vérification impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Vérification impossible.'))),
   });
 
   const saveAi = useMutation({
@@ -3700,41 +3813,41 @@ function IntegrationsTab() {
       model: aiForm.model,
     }),
     onSuccess: () => {
-      success('Configuration OpenAI enregistrée. Testez la connexion pour vérifier sa disponibilité.');
+      success(__snaT('Configuration OpenAI enregistrée. Testez la connexion pour vérifier sa disponibilité.'));
       setAiForm({ ...aiForm, apiKey: '' });
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Enregistrement impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Enregistrement impossible.'))),
   });
 
   const testAi = useMutation({
     mutationFn: () => post<{ ok: boolean; latencyMs?: number; model?: string; answer?: string; error?: string }>('/platform/integration/ai/test', {}),
     onSuccess: (result) => {
-      if (result.ok) success(`Modèle ${result.model} opérationnel (${result.latencyMs} ms).`);
-      else toastError(result.error ?? 'Test impossible.');
+      if (result.ok) success(__snaT("Modèle {value1} opérationnel ({value2} ms).", { value1: result.model ?? '', value2: result.latencyMs ?? 0 }));
+      else toastError(result.error ?? __snaT('Test impossible.'));
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Test impossible.'))),
   });
 
   const retryEmail = useMutation({
     mutationFn: (id: string) => post<{ ok: boolean; status: string; error?: string }>(`/platform/emails/${id}/retry`, {}),
     onSuccess: (result) => {
-      if (result.status === 'envoye') success('E-mail renvoyé.');
-      else toastError(result.error ?? 'Envoi impossible : vérifiez la configuration e-mail.');
+      if (result.status === 'envoye') success(__snaT('E-mail renvoyé.'));
+      else toastError(result.error ?? __snaT('Envoi impossible : vérifiez la configuration e-mail.'));
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Relance impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Relance impossible.'))),
   });
 
   const retryFailedEmails = useMutation({
     mutationFn: () => post<{ tentatives: number; envoye: number; echec: number; en_attente: number }>('/platform/emails/retry-failed', {}),
     onSuccess: (result) => {
-      if (!result.tentatives) success('Aucun e-mail en échec à relancer.');
-      else success(`${result.envoye} e-mail(s) renvoyé(s) · ${result.echec} échec(s) · ${result.en_attente} conservé(s).`);
+      if (!result.tentatives) success(__snaT('Aucun e-mail en échec à relancer.'));
+      else success(__snaT("{value1} e-mail(s) renvoyé(s) · {value2} échec(s) · {value3} conservé(s).", { value1: result.envoye, value2: result.echec, value3: result.en_attente }));
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Relance impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Relance impossible.'))),
   });
 
   const testMail = useMutation({
@@ -3746,11 +3859,11 @@ function IntegrationsTab() {
     }>('/platform/integration/mail/test', { to: testTo });
     },
     onSuccess: (result) => {
-      if (result.status === 'envoye') success(`E-mail de test envoyé à ${testTo}.`);
-      else toastError(result.advice || result.error || "Envoi impossible : vérifiez la configuration.");
+      if (result.status === 'envoye') success(__snaT("E-mail de test envoyé à {value1}.", { value1: testTo }));
+      else toastError(result.advice || result.error || __snaT("Envoi impossible : vérifiez la configuration."));
       queryClient.invalidateQueries({ queryKey: ['platform'] });
     },
-    onError: (err) => toastError(err instanceof ApiError ? err.message : 'Test impossible.'),
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Test impossible.'))),
   });
 
   if (isLoading) {
@@ -3783,60 +3896,57 @@ function IntegrationsTab() {
           <div className="row gap-10">
             <span className={`status-dot ${supabase?.configured ? 'on' : 'off'}`} />
             <div className="grow">
-              <div className="strong">Supabase</div>
-              <div className="tiny muted">{supabase?.configured ? supabase.project : 'Non configuré'}</div>
+              <div className="strong">{<StaticText source={"Supabase"} />}</div>
+              <div className="tiny muted">{supabase?.configured ? supabase.project : __snaT('Non configuré')}</div>
             </div>
-            <Badge tone={supabase?.configured ? 'success' : 'neutral'}>{supabase?.configured ? 'Connecté' : 'Inactif'}</Badge>
+            <Badge tone={supabase?.configured ? 'success' : 'neutral'}>{__snaT(supabase?.configured ? 'Connecté' : 'Inactif')}</Badge>
           </div>
-          <p className="small muted" style={{ marginTop: 10 }}>
-            Persistance des données et envoi des e-mails de réinitialisation.
-          </p>
+          <p className="small muted" style={{ marginTop: 10 }}>{<StaticText source={"Persistance des données et envoi des e-mails de réinitialisation."} />}</p>
         </Card>
         <Card className="card-pad">
           <div className="row gap-10">
             <span className={`status-dot ${mail?.configured ? 'on' : 'off'}`} />
             <div className="grow">
-              <div className="strong">E-mails</div>
+              <div className="strong">{<StaticText source={"E-mails"} />}</div>
               <div className="tiny muted">
                 {mail?.configured
-                  ? (mail.provider === 'relay' ? 'Relais maison (HTTPS)' : mail.provider === 'resend' ? 'Resend' : 'SMTP')
-                  : 'Aucun expéditeur'}
+                  ? (mail.provider === 'relay' ? __snaT('Relais maison (HTTPS)') : mail.provider === 'resend' ? 'Resend' : 'SMTP')
+                  : __snaT('Aucun expéditeur')}
               </div>
             </div>
-            <Badge tone={mail?.configured ? 'success' : 'warning'}>{mail?.configured ? 'Actif' : 'À configurer'}</Badge>
+            <Badge tone={mail?.configured ? 'success' : 'warning'}>{__snaT(mail?.configured ? 'Actif' : 'À configurer')}</Badge>
           </div>
           <p className="small muted" style={{ marginTop: 10 }}>
-            {mail?.counts.sent ?? 0} envoyés · {mail?.counts.pending ?? 0} en attente · {mail?.counts.failed ?? 0} échecs
-          </p>
+            {mail?.counts.sent ?? 0}{<StaticText source={" envoyés · "} />}{mail?.counts.pending ?? 0}{<StaticText source={" en attente · "} />}{mail?.counts.failed ?? 0}{<StaticText source={" échecs"} />}</p>
         </Card>
         <Card className="card-pad">
           <div className="row gap-10">
             <span className={`status-dot ${persistence?.mode === 'supabase' ? 'on' : 'off'}`} />
             <div className="grow">
-              <div className="strong">Persistance</div>
-              <div className="tiny muted">{persistence?.mode === 'supabase' ? 'Supabase (durable)' : 'Locale (/tmp)'}</div>
+              <div className="strong">{<StaticText source={"Persistance"} />}</div>
+              <div className="tiny muted">{__snaT(persistence?.mode === 'supabase' ? 'Supabase (durable)' : 'Locale (/tmp)')}</div>
             </div>
             <Badge tone={persistence?.mode === 'supabase' ? 'success' : 'warning'}>
-              {persistence?.mode === 'supabase' ? 'Sauvegardé' : 'Éphémère'}
+              {__snaT(persistence?.mode === 'supabase' ? 'Sauvegardé' : 'Éphémère')}
             </Badge>
           </div>
           <p className="small muted" style={{ marginTop: 10 }}>
-            {persistence?.lastSyncAt ? `Dernière sauvegarde : ${formatDateTime(persistence.lastSyncAt)}` : 'Aucune sauvegarde encore.'}
+            {persistence?.lastSyncAt ? __snaT('Dernière sauvegarde : {date}', { date: formatDateTime(persistence.lastSyncAt) }) : __snaT('Aucune sauvegarde encore.')}
           </p>
         </Card>
         <Card className="card-pad">
           <div className="row gap-10">
             <span className={`status-dot ${data?.ai?.configured ? 'on' : 'off'}`} />
             <div className="grow">
-              <div className="strong">Assistant IA</div>
-              <div className="tiny muted">{data?.ai?.configured ? data.ai.model : 'Base locale'}</div>
+              <div className="strong">{<StaticText source={"Assistant IA"} />}</div>
+              <div className="tiny muted">{data?.ai?.configured ? data.ai.model : __snaT('Base locale')}</div>
             </div>
             <Badge tone={data?.ai?.configured ? 'success' : 'neutral'}>
-              {data?.ai?.configured ? 'OpenAI' : 'Local'}
+              {data?.ai?.configured ? 'OpenAI' : __snaT('Local')}
             </Badge>
           </div>
           <p className="small muted" style={{ marginTop: 10 }}>
-            {data?.ai?.configured ? 'OpenAI configuré pour le tuteur des établissements abonnés ; testez la connexion.' : 'Tuteur pédagogique indisponible. L’aide publique reste locale.'}
+            {__snaT(data?.ai?.configured ? 'OpenAI configuré pour le tuteur des établissements abonnés ; testez la connexion.' : 'Tuteur pédagogique indisponible. L’aide publique reste locale.')}
           </p>
         </Card>
         <Card className="card-pad">
@@ -3845,17 +3955,17 @@ function IntegrationsTab() {
             <div className="grow">
               <div className="strong">{<StaticText source={"SMS"} />}</div>
               <div className="tiny muted">
-                {data?.sms?.configured ? `Passerelle ${data.sms.provider}` : 'Mode simulation'}
+                {data?.sms?.configured ? __snaT('Passerelle {provider}', { provider: data.sms.provider ?? '—' }) : __snaT('Mode simulation')}
               </div>
             </div>
             <Badge tone={data?.sms?.configured ? 'success' : 'warning'}>
-              {data?.sms?.configured ? 'Actif' : 'À configurer'}
+              {__snaT(data?.sms?.configured ? 'Actif' : 'À configurer')}
             </Badge>
           </div>
           <p className="small muted" style={{ marginTop: 10 }}>
             {data?.sms?.configured
-              ? `Expéditeur « ${data.sms.sender} » · clé ${data.sms.hint ?? '—'}`
-              : 'Les alertes parents restent journalisées tant qu’aucune passerelle n’est enregistrée.'}
+              ? __snaT('Expéditeur « {sender} » · clé {hint}', { sender: data.sms.sender, hint: data.sms.hint ?? '—' })
+              : __snaT('Les alertes parents restent journalisées tant qu’aucune passerelle n’est enregistrée.') }
           </p>
         </Card>
       </div>
@@ -3863,10 +3973,8 @@ function IntegrationsTab() {
       <Card>
         <div className="card-head">
           <div>
-            <h3>Envoi des e-mails</h3>
-            <p className="small muted">
-              Réservations, reçus de paiement, newsletter, liens de réinitialisation : tout passe par ce fournisseur.
-            </p>
+            <h3>{<StaticText source={"Envoi des e-mails"} />}</h3>
+            <p className="small muted">{<StaticText source={"Réservations, reçus de paiement, newsletter, liens de réinitialisation : tout passe par ce fournisseur."} />}</p>
           </div>
           <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => refetch()}>{__snaT("Actualiser")}</Button>
         </div>
@@ -3875,11 +3983,11 @@ function IntegrationsTab() {
             <div className="callout warning">
               <AlertTriangle size={17} />
               <div className="grow">
-                <strong>Domaine d’expédition non exploitable</strong>
+                <strong>{<StaticText source={"Domaine d’expédition non exploitable"} />}</strong>
                 <p className="small">{senderProblem}</p>
                 {senderRecords.length > 0 && (
                   <div className="stack gap-6 mt-8">
-                    <span className="small">Enregistrements à publier chez votre hébergeur DNS :</span>
+                    <span className="small">{<StaticText source={"Enregistrements à publier chez votre hébergeur DNS :"} />}</span>
                     {senderRecords.map((record) => (
                       <div key={`${record.type}-${record.name}`} className="tiny" style={{ wordBreak: 'break-all' }}>
                         <strong>{record.type}</strong> · {record.name} → <code>{record.value}</code>
@@ -3888,26 +3996,23 @@ function IntegrationsTab() {
                     ))}
                   </div>
                 )}
-                <p className="small muted">
-                  En attendant la vérification, enregistrez un expéditeur déjà vérifié (ou passez en SMTP
-                  avec un mot de passe d’application Gmail) : les messages partent alors immédiatement.
-                  {sender?.fallbackDomain ? ` Repli automatique actuel : ${sender.fallbackDomain}.` : ''}
+                <p className="small muted">{<StaticText source={"En attendant la vérification, enregistrez un expéditeur déjà vérifié (ou passez en SMTP avec un mot de passe d’application Gmail) : les messages partent alors immédiatement."} />}{sender?.fallbackDomain ? ` ${__snaT('Repli automatique actuel : {domain}.', { domain: sender.fallbackDomain })}` : ''}
                 </p>
               </div>
             </div>
           )}
           <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-            <Field label="Fournisseur">
+            <Field label={__snaT("Fournisseur")}>
               <Select value={mailForm.provider} onChange={(event) => setMailForm({ ...mailForm, provider: event.target.value })}>
-                <option value="relay">Relais maison — gratuit, sans domaine (recommandé)</option>
-                <option value="brevo">Brevo (clé API, sans domaine)</option>
-                <option value="resend">Resend (clé API)</option>
-                <option value="smtp">SMTP (Gmail, Brevo, Mailjet…)</option>
+                <option value="relay">{<StaticText source={"Relais maison — gratuit, sans domaine (recommandé)"} />}</option>
+                <option value="brevo">{<StaticText source={"Brevo (clé API, sans domaine)"} />}</option>
+                <option value="resend">{<StaticText source={"Resend (clé API)"} />}</option>
+                <option value="smtp">{<StaticText source={"SMTP (Gmail, Brevo, Mailjet…)"} />}</option>
                 <option value="none">{<StaticText source={"Désactivé"} />}</option>
               </Select>
             </Field>
-            <Field label="Adresse d'expédition">
-              <Input value={mailForm.from} onChange={(event) => setMailForm({ ...mailForm, from: event.target.value })} placeholder="School Net Academy <no-reply@votre-domaine.com>" />
+            <Field label={__snaT("Adresse d'expédition")}>
+              <Input value={mailForm.from} onChange={(event) => setMailForm({ ...mailForm, from: event.target.value })} placeholder={__snaT("School Net Academy <no-reply@votre-domaine.com>")} />
             </Field>
           </div>
 
@@ -3916,29 +4021,20 @@ function IntegrationsTab() {
               <div className="callout info">
                 <Info size={17} />
                 <div className="small">
-                  <strong>Le relais maison : vos e-mails partent gratuitement, à tout moment</strong>
-                  <p>
-                    Aucun compte chez un fournisseur, aucun domaine à vérifier. Une petite passerelle
-                    (Google Apps Script, 20 lignes) reliée à la boîte Gmail de l’établissement reçoit
-                    un appel HTTPS et envoie le message. Tout passe par le port 443 : l’envoi fonctionne
-                    même sur un hébergement gratuit qui bloque les ports SMTP — et c’est gratuit.
-                  </p>
-                  <p className="muted">
-                    Collez l’URL <code>/exec</code> du déploiement, puis le même secret que dans
-                    le script. Les réglages saisis sont <strong>enregistrés automatiquement</strong> avant
-                    chaque test : cliquez sur <strong>Envoyer un test</strong> et lisez le résultat.
-                  </p>
+                  <strong>{<StaticText source={"Le relais maison : vos e-mails partent gratuitement, à tout moment"} />}</strong>
+                  <p>{<StaticText source={"Aucun compte chez un fournisseur, aucun domaine à vérifier. Une petite passerelle (Google Apps Script, 20 lignes) reliée à la boîte Gmail de l’établissement reçoit un appel HTTPS et envoie le message. Tout passe par le port 443 : l’envoi fonctionne même sur un hébergement gratuit qui bloque les ports SMTP — et c’est gratuit."} />}</p>
+                  <p className="muted">{<StaticText source={"Collez l’URL "} />}<code>/exec</code>{<StaticText source={" du déploiement, puis le même secret que dans le script. Les réglages saisis sont "} />}<strong>{<StaticText source={"enregistrés automatiquement"} />}</strong>{<StaticText source={" avant chaque test : cliquez sur "} />}<strong>{<StaticText source={"Envoyer un test"} />}</strong>{<StaticText source={" et lisez le résultat."} />}</p>
                 </div>
               </div>
               <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '2fr 1fr', gap: 14 }}>
-                <Field label="URL du relais (HTTPS)" hint="Google Apps Script → Déployer → Application web → URL se terminant par /exec.">
+                <Field label={__snaT("URL du relais (HTTPS)")} hint={__snaT("Google Apps Script → Déployer → Application web → URL se terminant par /exec.")}>
                   <Input
                     value={mailForm.relayUrl}
                     onChange={(event) => setMailForm({ ...mailForm, relayUrl: event.target.value })}
-                    placeholder="https://script.google.com/macros/s/…/exec"
+                    placeholder={__snaT("https://script.google.com/macros/s/…/exec")}
                   />
                 </Field>
-                <Field label="Secret partagé" hint="La même valeur que dans le script (const SECRET).">
+                <Field label={__snaT("Secret partagé")} hint={__snaT("La même valeur que dans le script (const SECRET).")}>
                   <Input
                     type="password"
                     value={mailForm.relaySecret}
@@ -3956,134 +4052,93 @@ function IntegrationsTab() {
               <div className="callout info">
                 <Info size={17} />
                 <div className="small">
-                  <strong>Brevo : aucun domaine à acheter, 300 messages par jour</strong>
-                  <p>
-                    Brevo demande deux validations, une seule fois :
-                    <strong>1.</strong> votre <strong>numéro de téléphone</strong> (bannière en haut du
-                    tableau de bord : « Vous devez vérifier votre téléphone avant d’envoyer ») ;
-                    <strong>2.</strong> une <strong>adresse d’expédition</strong> — Brevo →
-                    <em>Expéditeurs</em> → <em>Ajouter un expéditeur</em>, puis cliquez sur le lien reçu
-                    par e-mail. L’adresse saisie ci-dessus doit être exactement celle confirmée
-                    (un Gmail suffit).
-                  </p>
-                  <p className="muted">
-                    Nous utilisons l’API <strong>transactionnelle</strong> (<code>/v3/smtp/email</code>),
-                    pas les campagnes marketing : chaque identifiant part individuellement à sa famille.
-                  </p>
-                  <p className="muted">
-                    Clé API : Brevo → <em>SMTP &amp; API</em> → <em>Clés API</em> (commence par « xkeysib- »).
-                    L’envoi passe par HTTPS, donc les ports SMTP bloqués de l’hébergement gratuit
-                    ne gênent pas.
-                  </p>
+                  <strong>{<StaticText source={"Brevo : aucun domaine à acheter, 300 messages par jour"} />}</strong>
+                  <p>{<StaticText source={"Brevo demande deux validations, une seule fois :"} />}<strong>1.</strong>{<StaticText source={" votre "} />}<strong>{<StaticText source={"numéro de téléphone"} />}</strong>{<StaticText source={" (bannière en haut du tableau de bord : « Vous devez vérifier votre téléphone avant d’envoyer ») ;"} />}<strong>2.</strong>{<StaticText source={" une "} />}<strong>{<StaticText source={"adresse d’expédition"} />}</strong>{<StaticText source={" — Brevo →"} />}<em>{<StaticText source={"Expéditeurs"} />}</em> → <em>{<StaticText source={"Ajouter un expéditeur"} />}</em>{<StaticText source={", puis cliquez sur le lien reçu par e-mail. L’adresse saisie ci-dessus doit être exactement celle confirmée (un Gmail suffit)."} />}</p>
+                  <p className="muted">{<StaticText source={"Nous utilisons l’API "} />}<strong>{<StaticText source={"transactionnelle"} />}</strong> (<code>/v3/smtp/email</code>{<StaticText source={"), pas les campagnes marketing : chaque identifiant part individuellement à sa famille."} />}</p>
+                  <p className="muted">{<StaticText source={"Clé API : Brevo → "} />}<em>{<StaticText source={"SMTP & API"} />}</em> → <em>{<StaticText source={"Clés API"} />}</em>{<StaticText source={" (commence par « xkeysib- »). L’envoi passe par HTTPS, donc les ports SMTP bloqués de l’hébergement gratuit ne gênent pas."} />}</p>
                 </div>
               </div>
-              <Field label="Clé API Brevo" hint="Brevo → SMTP & API → Clés API v3.">
+              <Field label={__snaT("Clé API Brevo")} hint={__snaT("Brevo → SMTP & API → Clés API v3.")}>
                 <Input
                   type="password"
                   value={mailForm.brevoApiKey}
                   onChange={(event) => setMailForm({ ...mailForm, brevoApiKey: event.target.value })}
-                  placeholder="xkeysib-…"
+                  placeholder={__snaT("xkeysib-…")}
                 />
               </Field>
             </>
           ) : null}
 
           {mailForm.provider === 'resend' ? (
-            <Field label="Clé API Resend" hint="resend.com → API Keys (gratuit : 3 000 e-mails/mois).">
-              <Input type="password" value={mailForm.apiKey} onChange={(event) => setMailForm({ ...mailForm, apiKey: event.target.value })} placeholder="re_••••••••" />
+            <Field label={__snaT("Clé API Resend")} hint={__snaT("resend.com → API Keys (gratuit : 3 000 e-mails/mois).")}>
+              <Input type="password" value={mailForm.apiKey} onChange={(event) => setMailForm({ ...mailForm, apiKey: event.target.value })} placeholder={__snaT("re_••••••••")} />
             </Field>
           ) : mailForm.provider === 'smtp' ? (
             <>
             <div className="row gap-8 wrap">
-              <span className="small muted">Préréglages :</span>
+              <span className="small muted">{<StaticText source={"Préréglages :"} />}</span>
               <Button
                 size="sm"
                 variant="ghost"
                 onClick={() => setMailForm({ ...mailForm, smtpHost: 'smtp.gmail.com', smtpPort: '587' })}
-              >
-                Gmail
-              </Button>
+              >{<StaticText source={"Gmail"} />}</Button>
               <Button
                 size="sm"
                 variant="ghost"
                 onClick={() => setMailForm({ ...mailForm, smtpHost: 'smtp-relay.brevo.com', smtpPort: '587' })}
-              >
-                Brevo
-              </Button>
+              >{<StaticText source={"Brevo"} />}</Button>
               <Button
                 size="sm"
                 variant="ghost"
                 onClick={() => setMailForm({ ...mailForm, smtpHost: 'smtp-mail.outlook.com', smtpPort: '587' })}
-              >
-                Outlook
-              </Button>
+              >{<StaticText source={"Outlook"} />}</Button>
             </div>
             <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '2fr 1fr 2fr 2fr', gap: 14 }}>
-              <Field label="Serveur SMTP">
-                <Input value={mailForm.smtpHost} onChange={(event) => setMailForm({ ...mailForm, smtpHost: event.target.value })} placeholder="smtp.brevo.com" />
+              <Field label={__snaT("Serveur SMTP")}>
+                <Input value={mailForm.smtpHost} onChange={(event) => setMailForm({ ...mailForm, smtpHost: event.target.value })} placeholder={__snaT("smtp.brevo.com")} />
               </Field>
-              <Field label="Port">
+              <Field label={__snaT("Port")}>
                 <Input value={mailForm.smtpPort} onChange={(event) => setMailForm({ ...mailForm, smtpPort: event.target.value })} placeholder="587" />
               </Field>
-              <Field label="Utilisateur">
-                <Input value={mailForm.smtpUser} onChange={(event) => setMailForm({ ...mailForm, smtpUser: event.target.value })} placeholder="apikey@…" />
+              <Field label={__snaT("Utilisateur")}>
+                <Input value={mailForm.smtpUser} onChange={(event) => setMailForm({ ...mailForm, smtpUser: event.target.value })} placeholder={__snaT("apikey@…")} />
               </Field>
-              <Field label="Mot de passe / clé">
+              <Field label={__snaT("Mot de passe / clé")}>
                 <Input type="password" value={mailForm.smtpPass} onChange={(event) => setMailForm({ ...mailForm, smtpPass: event.target.value })} placeholder="••••••••" />
               </Field>
             </div>
             <div className="callout info">
               <Info size={17} />
               <div className="small">
-                <strong>Deux relais gratuits qui n’exigent aucun domaine</strong>
+                <strong>{<StaticText source={"Deux relais gratuits qui n’exigent aucun domaine"} />}</strong>
                 <p>
-                  <strong>Gmail</strong> — activez la validation en deux étapes, créez un « mot de passe
-                  d’application » (16 caractères), puis : serveur <code>smtp.gmail.com</code>, port
-                  <code>587</code>, utilisateur = votre adresse Gmail complète, mot de passe = ce code.
-                </p>
+                  <strong>{<StaticText source={"Gmail"} />}</strong>{<StaticText source={" — activez la validation en deux étapes, créez un « mot de passe d’application » (16 caractères), puis : serveur "} />}<code>{<StaticText source={"smtp.gmail.com"} />}</code>{<StaticText source={", port"} />}<code>587</code>{<StaticText source={", utilisateur = votre adresse Gmail complète, mot de passe = ce code."} />}</p>
                 <p>
-                  <strong>Brevo</strong> (300 e-mails/jour) — vérifiez simplement votre adresse d’expédition
-                  dans Brevo, puis : serveur <code>smtp-relay.brevo.com</code>, port <code>587</code>,
-                  utilisateur = votre e-mail de compte, mot de passe = la clé SMTP Brevo.
-                </p>
-                <p className="muted">
-                  L’adresse d’expédition ci-dessus doit être celle du compte utilisé (sinon le relais refuse
-                  le message). Après avoir enregistré, cliquez sur <strong>Vérifier la connexion</strong> :
-                  la connexion et l’authentification sont testées sans envoyer d’e-mail.
-                </p>
+                  <strong>{<StaticText source={"Brevo"} />}</strong>{<StaticText source={" (300 e-mails/jour) — vérifiez simplement votre adresse d’expédition dans Brevo, puis : serveur "} />}<code>{<StaticText source={"smtp-relay.brevo.com"} />}</code>{<StaticText source={", port "} />}<code>587</code>{<StaticText source={", utilisateur = votre e-mail de compte, mot de passe = la clé SMTP Brevo."} />}</p>
+                <p className="muted">{<StaticText source={"L’adresse d’expédition ci-dessus doit être celle du compte utilisé (sinon le relais refuse le message). Après avoir enregistré, cliquez sur "} />}<strong>{<StaticText source={"Vérifier la connexion"} />}</strong>{<StaticText source={" : la connexion et l’authentification sont testées sans envoyer d’e-mail."} />}</p>
               </div>
             </div>
             </>
           ) : null}
 
-          <Field label="Adresse de réponse" hint="Les réponses des établissements arrivent ici.">
+          <Field label={__snaT("Adresse de réponse")} hint={__snaT("Les réponses des établissements arrivent ici.")}>
             <Input value={mailForm.replyTo} onChange={(event) => setMailForm({ ...mailForm, replyTo: event.target.value })} />
           </Field>
 
           <div className="row gap-10 wrap">
-            <Button variant="primary" icon={MailCheck} loading={saveMail.isPending} onClick={guardedMail(() => saveMail.mutate())}>
-              Enregistrer la configuration
-            </Button>
-            <Button variant="secondary" icon={ShieldCheck} loading={verifyMail.isPending} onClick={guardedMail(() => verifyMail.mutate())}>
-              Vérifier la connexion
-            </Button>
+            <Button variant="primary" icon={MailCheck} loading={saveMail.isPending} onClick={guardedMail(() => saveMail.mutate())}>{<StaticText source={"Enregistrer la configuration"} />}</Button>
+            <Button variant="secondary" icon={ShieldCheck} loading={verifyMail.isPending} onClick={guardedMail(() => verifyMail.mutate())}>{<StaticText source={"Vérifier la connexion"} />}</Button>
             <div className="row gap-8" style={{ alignItems: 'center' }}>
               <Input value={testTo} onChange={(event) => setTestTo(event.target.value)} placeholder="votre@adresse.com" style={{ minWidth: 260 }} />
-              <Button variant="secondary" icon={Send} loading={testMail.isPending} onClick={guardedMail(() => testMail.mutate())}>
-                Envoyer un test
-              </Button>
+              <Button variant="secondary" icon={Send} loading={testMail.isPending} onClick={guardedMail(() => testMail.mutate())}>{<StaticText source={"Envoyer un test"} />}</Button>
             </div>
           </div>
           {!mail?.configured && (
             <div className="callout warning">
               <AlertTriangle size={17} />
               <div>
-                <strong>Aucun expéditeur configuré</strong>
-                <p className="small">
-                  Les messages (identifiants, reçus, newsletter) sont conservés en file d’attente et seront envoyés
-                  dès qu’un fournisseur sera actif. Tant que ce n’est pas le cas, aucun e-mail ne peut partir — y
-                  compris les liens de réinitialisation de mot de passe.
-                </p>
+                <strong>{<StaticText source={"Aucun expéditeur configuré"} />}</strong>
+                <p className="small">{<StaticText source={"Les messages (identifiants, reçus, newsletter) sont conservés en file d’attente et seront envoyés dès qu’un fournisseur sera actif. Tant que ce n’est pas le cas, aucun e-mail ne peut partir — y compris les liens de réinitialisation de mot de passe."} />}</p>
               </div>
             </div>
           )}
@@ -4092,26 +4147,22 @@ function IntegrationsTab() {
             <div className="callout warning">
               <AlertTriangle size={17} />
               <div className="grow">
-                <strong>{mail.counts.failed} message(s) refusé(s) par le fournisseur</strong>
+                <strong>{mail.counts.failed}{<StaticText source={" message(s) refusé(s) par le fournisseur"} />}</strong>
                 <p className="small">
                   {data?.sender?.advice
                     || mail.lastError?.message
-                    || "Vérifiez l'adresse d'expédition et la vérification du domaine chez le fournisseur."}
+                    || __snaT("Vérifiez l'adresse d'expédition et la vérification du domaine chez le fournisseur.")}
                 </p>
                 {data?.sender?.exists === false && data.sender.domain && (
                   <p className="small">
-                    <strong>{data.sender.domain}</strong> n’existe pas dans le DNS : un fournisseur ne pourra jamais
-                    le vérifier. Enregistrez ici une adresse d’un domaine que vous possédez (ou une adresse déjà
-                    vérifiée chez Resend), puis relancez les échecs ci-dessous.
-                  </p>
+                    <strong>{data.sender.domain}</strong>{<StaticText source={" n’existe pas dans le DNS : un fournisseur ne pourra jamais le vérifier. Enregistrez ici une adresse d’un domaine que vous possédez (ou une adresse déjà vérifiée chez Resend), puis relancez les échecs ci-dessous."} />}</p>
                 )}
                 <div className="row gap-8 wrap mt-8">
-                  <Button size="sm" variant="secondary" icon={RefreshCw} loading={retryFailedEmails.isPending} onClick={() => retryFailedEmails.mutate()}>
-                    Relancer les échecs
-                  </Button>
-                  <span className="tiny muted">
-                    Expéditeur actuel : <strong>{mail.from}</strong>
-                    {mail.lastSentAt ? ` · dernier envoi réussi : ${formatDateTime(mail.lastSentAt)}` : ' · aucun envoi réussi à ce jour'}
+                  <Button size="sm" variant="secondary" icon={RefreshCw} loading={retryFailedEmails.isPending} onClick={() => retryFailedEmails.mutate()}>{<StaticText source={"Relancer les échecs"} />}</Button>
+                  <span className="tiny muted">{<StaticText source={"Expéditeur actuel : "} />}<strong>{mail.from}</strong>
+                    {mail.lastSentAt
+                      ? ` · ${__snaT('Dernier envoi réussi : {date}', { date: formatDateTime(mail.lastSentAt) })}`
+                      : ` · ${__snaT('Aucun envoi réussi à ce jour')}`}
                   </span>
                 </div>
               </div>
@@ -4125,24 +4176,23 @@ function IntegrationsTab() {
       <Card>
         <div className="card-head">
           <div>
-            <h3>Assistant IA (OpenAI)</h3>
-            <p className="small muted">
-              La clé OpenAI configure le tuteur pédagogique des établissements abonnés. L’assistant public
-              utilise uniquement une base locale. Une clé enregistrée ne garantit pas que le service est disponible :
-              utilisez le bouton de test.
-            </p>
+            <h3>{<StaticText source={"Assistant IA (OpenAI)"} />}</h3>
+            <p className="small muted">{<StaticText source={"La clé OpenAI configure le tuteur pédagogique des établissements abonnés. L’assistant public utilise uniquement une base locale. Une clé enregistrée ne garantit pas que le service est disponible : utilisez le bouton de test."} />}</p>
           </div>
           <Badge tone={data?.ai?.configured ? 'success' : 'warning'}>
-            {data?.ai?.configured ? 'Clé active' : 'Aucune clé'}
+            {__snaT(data?.ai?.configured ? 'Clé active' : 'Aucune clé')}
           </Badge>
         </div>
         <div className="card-body stack gap-14">
           <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '2fr 1fr', gap: 14 }}>
             <Field
-              label="Clé API secrète (sk-…)"
+              label={__snaT("Clé API secrète (sk-…)")}
               hint={data?.ai?.hint
-                ? `Clé enregistrée : ${data.ai.hint} · source : ${data.ai.origin === 'env' ? 'variable d’environnement' : 'interface'}. Laissez vide pour la conserver.`
-                : 'platform.openai.com → API keys → « Create new secret key ». La clé complète ne s’affiche qu’une seule fois : copiez-la immédiatement.'}
+                ? __snaT('Clé enregistrée : {hint} · source : {source}. Laissez vide pour la conserver.', {
+                  hint: data.ai.hint,
+                  source: __snaT(data.ai.origin === 'env' ? 'variable d’environnement' : 'interface'),
+                })
+                : __snaT('platform.openai.com → API keys → « Create new secret key ». La clé complète ne s’affiche qu’une seule fois : copiez-la immédiatement.') }
             >
               <Input
                 type="password"
@@ -4150,32 +4200,30 @@ function IntegrationsTab() {
                 spellCheck={false}
                 value={aiForm.apiKey}
                 onChange={(event) => setAiForm({ ...aiForm, apiKey: event.target.value })}
-                placeholder={data?.ai?.configured ? 'Laisser vide pour conserver la clé actuelle' : 'sk-proj-…'}
+                placeholder={data?.ai?.configured ? __snaT('Laisser vide pour conserver la clé actuelle') : 'sk-proj-…'}
               />
             </Field>
-            <Field label="Modèle">
+            <Field label={__snaT("Modèle")}>
               <Select value={aiForm.model} onChange={(event) => setAiForm({ ...aiForm, model: event.target.value })}>
-                <option value="gpt-4o-mini">gpt-4o-mini (rapide, économique)</option>
-                <option value="gpt-4o">gpt-4o</option>
-                <option value="gpt-4.1-mini">gpt-4.1-mini</option>
-                <option value="gpt-4.1">gpt-4.1 (le plus précis)</option>
+                <option value="gpt-4o-mini">{<StaticText source={"gpt-4o-mini (rapide, économique)"} />}</option>
+                <option value="gpt-4o">{<StaticText source={"gpt-4o"} />}</option>
+                <option value="gpt-4.1-mini">{<StaticText source={"gpt-4.1-mini"} />}</option>
+                <option value="gpt-4.1">{<StaticText source={"gpt-4.1 (le plus précis)"} />}</option>
               </Select>
             </Field>
           </div>
 
           <div className="row gap-10 wrap">
-            <Button variant="primary" icon={Save} loading={saveAi.isPending} onClick={() => saveAi.mutate()}>
-              Enregistrer la clé
-            </Button>
-            <Button variant="secondary" icon={Sparkles} loading={testAi.isPending} onClick={() => testAi.mutate()}>
-              Tester l’assistant
-            </Button>
+            <Button variant="primary" icon={Save} loading={saveAi.isPending} onClick={() => saveAi.mutate()}>{<StaticText source={"Enregistrer la clé"} />}</Button>
+            <Button variant="secondary" icon={Sparkles} loading={testAi.isPending} onClick={() => testAi.mutate()}>{<StaticText source={"Tester l’assistant"} />}</Button>
             {data?.ai?.lastCheck && (
               <span className={`row gap-8 small ${data.ai.lastCheck.ok ? 'success-text' : 'error-text'}`} style={{ alignItems: 'center' }}>
                 <span className={`status-dot ${data.ai.lastCheck.ok ? 'on' : 'off'}`} />
                 {data.ai.lastCheck.ok
-                  ? `Dernier test réussi · ${data.ai.lastCheck.model} · ${data.ai.lastCheck.latencyMs} ms · ${formatDateTime(data.ai.lastCheck.at)}`
-                  : `Dernier test en échec · ${data.ai.lastCheck.error ?? 'erreur inconnue'}`}
+                  ? __snaT('Dernier test réussi · {model} · {latency} ms · {date}', {
+                    model: data.ai.lastCheck.model, latency: data.ai.lastCheck.latencyMs, date: formatDateTime(data.ai.lastCheck.at),
+                  })
+                  : __snaT('Dernier test en échec · {error}', { error: data.ai.lastCheck.error ?? __snaT('erreur inconnue') })}
               </span>
             )}
           </div>
@@ -4184,11 +4232,8 @@ function IntegrationsTab() {
             <div className="callout warning">
               <AlertTriangle size={17} />
               <div>
-                <strong>Clé OpenAI non renseignée</strong>
-                <p className="small">
-                  L’aide publique répond aux questions fréquentes depuis la base locale. Le tuteur pédagogique
-                  nécessite une clé OpenAI valide et un abonnement établissement actif.
-                </p>
+                <strong>{<StaticText source={"Clé OpenAI non renseignée"} />}</strong>
+                <p className="small">{<StaticText source={"L’aide publique répond aux questions fréquentes depuis la base locale. Le tuteur pédagogique nécessite une clé OpenAI valide et un abonnement établissement actif."} />}</p>
               </div>
             </div>
           )}
@@ -4196,12 +4241,9 @@ function IntegrationsTab() {
             <div className="callout warning">
               <KeyRound size={17} />
               <div>
-                <strong>La clé est enregistrée mais le dernier appel a échoué</strong>
+                <strong>{<StaticText source={"La clé est enregistrée mais le dernier appel a échoué"} />}</strong>
                 <p className="small">
-                  {data.ai.lastCheck.error}. Vérifiez que la clé est complète (elle commence par <code>sk-</code> et
-                  fait plus de 40 caractères), qu’elle est active et que le projet dispose d’un crédit. Une clé
-                  révoquée renvoie « 401 clé API refusée ».
-                </p>
+                  {data.ai.lastCheck.error}{<StaticText source={". Vérifiez que la clé est complète (elle commence par "} />}<code>{<StaticText source={"sk-"} />}</code>{<StaticText source={" et fait plus de 40 caractères), qu’elle est active et que le projet dispose d’un crédit. Une clé révoquée renvoie « 401 clé API refusée »."} />}</p>
               </div>
             </div>
           )}
@@ -4211,15 +4253,11 @@ function IntegrationsTab() {
       <Card>
         <div className="card-head">
           <div>
-            <h3>Données de test</h3>
-            <p className="small muted">
-              Jeu d'essai de développement (School Net Academy, groupe scolaire en essai, institut expiré).
-              Il n'est jamais créé en production et la base démarre vide ; ce bouton efface immédiatement
-              d'éventuels restes sur un serveur d'essai.
-            </p>
+            <h3>{<StaticText source={"Données de test"} />}</h3>
+            <p className="small muted">{<StaticText source={"Jeu d'essai de développement (School Net Academy, groupe scolaire en essai, institut expiré). Il n'est jamais créé en production et la base démarre vide ; ce bouton efface immédiatement d'éventuels restes sur un serveur d'essai."} />}</p>
           </div>
           <Badge tone={demo?.present ? 'warning' : 'success'}>
-            {demo?.present ? `${demo.tenants.length} établissement(s)` : 'Base propre'}
+            {demo?.present ? __snaT('Établissements de test : {count}', { count: demo.tenants.length }) : __snaT('Base propre')}
           </Badge>
         </div>
         <div className="card-body stack gap-12">
@@ -4230,25 +4268,19 @@ function IntegrationsTab() {
                   <div key={tenant.id} className="row gap-8 wrap" style={{ padding: '4px 0' }}>
                     <strong>{tenant.name}</strong>
                     <span className="muted tiny">
-                      {tenant.students} élève(s) · {tenant.classes} classe(s) · {tenant.users} compte(s)
-                    </span>
+                      {tenant.students}{<StaticText source={" élève(s) · "} />}{tenant.classes}{<StaticText source={" classe(s) · "} />}{tenant.users}{<StaticText source={" compte(s)"} />}</span>
                   </div>
                 ))}
               </div>
               <div className="row gap-8 wrap">
-                <Button variant="secondary" icon={Trash2} onClick={() => setPurgeOpen(true)}>
-                  Effacer les données de test
-                </Button>
-                <span className="tiny muted">
-                  Les établissements réels et les comptes de la plateforme ne sont jamais touchés.
-                </span>
+                <Button variant="secondary" icon={Trash2} onClick={() => setPurgeOpen(true)}>{<StaticText source={"Effacer les données de test"} />}</Button>
+                <span className="tiny muted">{<StaticText source={"Les établissements réels et les comptes de la plateforme ne sont jamais touchés."} />}</span>
               </div>
             </>
           ) : (
             <div className="row gap-8">
               <ShieldCheck size={16} style={{ color: 'var(--primary)' }} />
-              <span className="small">
-                Base propre : aucun jeu de test. Les établissements réels ne sont jamais touchés{demo?.seeding === false ? ' et aucune donnée fictive ne sera recréée' : ''}.
+              <span className="small">{__snaT('Base propre : aucun jeu de test. Les établissements réels ne sont jamais touchés')}{demo?.seeding === false ? ` ${__snaT('Aucune donnée fictive ne sera recréée')}` : ''}.
               </span>
             </div>
           )}
@@ -4257,24 +4289,23 @@ function IntegrationsTab() {
 
       <Card>
         <div className="card-head">
-          <h3>Derniers e-mails</h3>
+          <h3>{<StaticText source={"Derniers e-mails"} />}</h3>
           <div className="row gap-8">
             {(mail?.counts.failed ?? 0) > 0 && (
-              <Button size="sm" variant="secondary" icon={RefreshCw} loading={retryFailedEmails.isPending} onClick={() => retryFailedEmails.mutate()}>
-                Relancer les échecs ({mail?.counts.failed})
+              <Button size="sm" variant="secondary" icon={RefreshCw} loading={retryFailedEmails.isPending} onClick={() => retryFailedEmails.mutate()}>{<StaticText source={"Relancer les échecs ("} />}{mail?.counts.failed})
               </Button>
             )}
-            <Badge tone="neutral">{(data?.emails ?? []).length} messages</Badge>
+            <Badge tone="neutral">{(data?.emails ?? []).length}{<StaticText source={" messages"} />}</Badge>
           </div>
         </div>
         {(data?.emails ?? []).length === 0 ? (
           <div className="card-body">
-            <EmptyState title="Aucun e-mail" description="Les confirmations d'inscription, reçus et campagnes apparaîtront ici." icon={Mail} />
+            <EmptyState title={__snaT("Aucun e-mail")} description={__snaT("Les confirmations d'inscription, reçus et campagnes apparaîtront ici.")} icon={Mail} />
           </div>
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Destinataire</th><th>{__snaT("Objet")}</th><th>{__snaT("Type")}</th><th>{__snaT("Statut")}</th><th>{__snaT("Date")}</th><th className="right">{__snaT("Action")}</th></tr></thead>
+              <thead><tr><th>{<StaticText source={"Destinataire"} />}</th><th>{__snaT("Objet")}</th><th>{__snaT("Type")}</th><th>{__snaT("Statut")}</th><th>{__snaT("Date")}</th><th className="right">{__snaT("Action")}</th></tr></thead>
               <tbody>
                 {(data?.emails ?? []).map((email) => (
                   <tr key={email.id}>
@@ -4283,7 +4314,7 @@ function IntegrationsTab() {
                     <td className="small muted">{email.kind}</td>
                     <td>
                       <Badge tone={email.status === 'envoye' ? 'success' : email.status === 'echec' ? 'danger' : 'warning'}>
-                        {email.status === 'envoye' ? 'envoyé' : email.status === 'echec' ? 'échec' : 'en attente'}
+                        {__snaT(email.status === 'envoye' ? 'Envoyé' : email.status === 'echec' ? 'Échec' : 'En attente')}
                       </Badge>
                     </td>
                     <td className="small nowrap">{formatDateTime(email.createdAt)}</td>
@@ -4310,7 +4341,7 @@ function IntegrationsTab() {
         onClose={() => setPurgeOpen(false)}
         onConfirm={() => purgeDemo.mutate()}
         loading={purgeDemo.isPending}
-        title="Effacer les données de test"
+        title={__snaT("Effacer les données de test")}
         description="Les établissements fictifs (élèves, classes, paiements, notes, comptes parents) seront supprimés définitivement. Vos établissements réels ne sont pas concernés."
         confirmLabel="Effacer les données de test"
       />

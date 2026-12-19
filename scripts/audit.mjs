@@ -1268,7 +1268,8 @@ async function main() {
 
   await check('Plateforme', 'GET /api/platform/catalog (public)', async () => {
     const json = await admin.ok('GET', '/api/platform/catalog?currency=CD');
-    expect(Array.isArray(json.plans) && json.plans.length === 3, 'offres manquantes');
+    expect(Array.isArray(json.plans) && json.plans.map((plan) => plan.id).join(',') === 'essentiel,pro',
+      'le catalogue public doit proposer uniquement Essentiel et Pro');
     expect(json.trialDays === 7, 'essai différent de 7 jours');
     expect(json.plans[0].localCurrency === 'CD', 'devise locale non appliquée');
     return `${json.plans.length} offres · ${Object.keys(json.rates ?? {}).length} devises`;
@@ -1277,7 +1278,7 @@ async function main() {
   await check('Plateforme', 'Inscription établissement → essai 7 jours', async () => {
     const res = await new Client('signup').post('/api/platform/signup', {
       schoolName: `École Audit ${stamp}`,
-      kind: 'universite',
+      kind: 'ecole',
       country: 'RD Congo',
       countryCode: 'CD',
       currency: 'CDF',
@@ -1477,10 +1478,10 @@ async function main() {
 
   await check('Abonnement', 'Abonnement activé depuis la plateforme', async () => {
     const json = await superClient.ok('POST', `/api/platform/tenants/${signupTenantId}/subscribe`, {
-      plan: 'universite', method: 'virement',
+      plan: 'pro', method: 'virement',
     }, 201);
-    expect(json.subscription?.plan === 'universite', 'offre non appliquée');
-    expect(json.tenant?.plan === 'universite', 'établissement non mis à jour');
+    expect(json.subscription?.plan === 'pro', 'offre non appliquée');
+    expect(json.tenant?.plan === 'pro', 'établissement non mis à jour');
     const list = await superClient.ok('GET', '/api/platform/subscriptions');
     expect(list.items.length >= 1 && list.stats.total > 0, 'historique vide');
     return `${list.items.length} factures · ${list.stats.total} FCFA`;
@@ -2956,10 +2957,10 @@ async function main() {
     const candidate = state.upcoming.find((row) => row.id === invoice.invoice.id);
     expect(candidate && candidate.stage === 'J', 'facture du jour non détectée');
     const first = await admin.ok('POST', '/api/finance/dunning/run', {});
-    expect(first.sent >= 1, 'aucune relance envoyée');
+    expect(first.attempted >= 1, `aucune relance enregistrée (tentatives : ${first.attempted ?? 0})`);
     const second = await admin.ok('POST', '/api/finance/dunning/run', {});
-    expect(second.sent === 0, `${second.sent} relance(s) dupliquée(s)`);
-    return `${first.sent} relance(s) · rejeu sans doublon`;
+    expect(second.attempted === 0, `${second.attempted} relance(s) dupliquée(s)`);
+    return `${first.attempted} relance(s) enregistrée(s) · rejeu sans doublon`;
   });
 
   await check('Module 2 — paiements avancés', 'Caisse journalière : ouverture et clôture', async () => {

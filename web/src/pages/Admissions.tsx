@@ -1,4 +1,3 @@
-import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -46,10 +45,9 @@ const emptyForm: FormState = {
 };
 
 export function Admissions() {
-  const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
-  const t = (value: string) => translate(language, value);
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(language, text, values);
+  const t = (value: string, values?: Readonly<Record<string, string | number>>) => translate(language, value, values);
   const toast = useToast();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -152,7 +150,7 @@ export function Admissions() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admissions'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      toast.success(editing ? 'Dossier mis à jour' : 'Demande enregistrée', `${form.studentName} · ${form.level}`);
+      toast.success(t(editing ? 'Dossier mis à jour' : 'Demande enregistrée'), t('{name} · niveau {level}', { name: form.studentName, level: form.level }));
       setFormOpen(false);
     },
     onError: (error: ApiError) => setFormError(error.message),
@@ -171,10 +169,10 @@ export function Admissions() {
     },
     onError: (error: ApiError, _vars, context) => {
       context?.snapshot.forEach(([key, value]) => queryClient.setQueryData(key, value));
-      toast.error('Mise à jour impossible', error.message);
+      toast.error(t('Mise à jour impossible'), error.message);
     },
     onSuccess: (_data, vars) => {
-      toast.success('Statut mis à jour', `Le dossier est désormais « ${labelOf(ADMISSION_STATUS, vars.status)} ».`);
+      toast.success(t('Statut mis à jour'), t('Le dossier est désormais « {status} ».', { status: t(labelOf(ADMISSION_STATUS, vars.status)) }));
       setDetail(null);
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['admissions'] }),
@@ -192,9 +190,9 @@ export function Admissions() {
     },
     onError: (error: ApiError, _id, context) => {
       context?.snapshot.forEach(([key, value]) => queryClient.setQueryData(key, value));
-      toast.error('Suppression impossible', error.message);
+      toast.error(t('Suppression impossible'), error.message);
     },
-    onSuccess: () => toast.success('Dossier supprimé'),
+    onSuccess: () => toast.success(t('Dossier supprimé')),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['admissions'] });
       setToDelete(null);
@@ -214,30 +212,30 @@ export function Admissions() {
       queryClient.invalidateQueries({ queryKey: ['meta'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['finance', 'invoices'] });
-      toast.success('Élève inscrit', `${result.student.firstName} ${result.student.lastName} dispose d’une fiche et de la facture ${result.invoice.reference}.`);
+      toast.success(t('Élève inscrit'), t('{name} dispose d’une fiche et de la facture {reference}.', { name: `${result.student.firstName} ${result.student.lastName}`, reference: result.invoice.reference }));
       setToEnroll(null);
       setEnrollClass('');
       if (result.parentAccess?.credentials) {
         setParentAccess(result.parentAccess);
       } else if (result.parentAccess?.status === 'existing') {
-        toast.info('Accès parent existant', 'Le mot de passe n’a pas été remplacé. Si le parent ne peut pas se connecter, ouvrez Parents & familles, recherchez son compte et choisissez « Nouvel accès ».');
+        toast.info(t('Accès parent existant'), t('Le compte parent existant a été conservé : l’élève a été rattaché avec la même adresse e-mail. Son mot de passe et ses accès sont inchangés; ne créez pas de nouvel accès et ne réinitialisez pas le mot de passe pour ajouter un enfant.'));
       } else if (result.parentAccess?.message) {
-        toast.info('Accès parent à vérifier', result.parentAccess.message);
+        toast.info(t('Accès parent à vérifier'), result.parentAccess.message);
       }
     },
-    onError: (error: ApiError) => toast.error('Conversion impossible', error.message),
+    onError: (error: ApiError) => toast.error(t('Conversion impossible'), error.message),
   });
 
   /** Convocation au test d'admission (la famille reçoit date, heure, lieu). */
   const testMutation = useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: Record<string, unknown> }) => post(`/admissions/${id}/test`, payload),
     onSuccess: () => {
-      toast.success('Convocation envoyée', 'La famille reçoit la date, l’heure et le lieu par e-mail et SMS.');
+      toast.success(t('Convocation envoyée'), t('La famille reçoit la date, l’heure et le lieu par e-mail et SMS.'));
       setTestForm({ date: '', time: '', place: '', note: '' });
       queryClient.invalidateQueries({ queryKey: ['admissions'] });
       queryClient.invalidateQueries({ queryKey: ['admission'] });
     },
-    onError: (error: ApiError) => toast.error('Convocation impossible', error.message),
+    onError: (error: ApiError) => toast.error(t('Convocation impossible'), error.message),
   });
 
   /** Frais de test encaissés sur place ou exonérés. */
@@ -246,16 +244,16 @@ export function Admissions() {
       post(`/admissions/${id}/fee`, { status, method })
     ),
     onSuccess: () => {
-      toast.success('Frais de test mis à jour');
+      toast.success(t('Frais de test mis à jour'));
       queryClient.invalidateQueries({ queryKey: ['admissions'] });
       queryClient.invalidateQueries({ queryKey: ['admission'] });
     },
-    onError: (error: ApiError) => toast.error('Mise à jour impossible', error.message),
+    onError: (error: ApiError) => toast.error(t('Mise à jour impossible'), error.message),
   });
 
   function submit() {
     if (!form.studentName.trim() || !form.guardianName.trim()) {
-      setFormError("Le nom de l'élève et du tuteur sont obligatoires.");
+      setFormError(t("Le nom de l'élève et du tuteur sont obligatoires."));
       return;
     }
     saveMutation.mutate(form);
@@ -271,13 +269,13 @@ export function Admissions() {
       patch(`/admissions/${id}`, { status, decisionNote: decisionNote.trim() || null })
     ),
     onSuccess: () => {
-      toast.success('Décision enregistrée', 'La famille est prévenue par e-mail et SMS.');
+      toast.success(t('Décision enregistrée'), t('La famille est prévenue par e-mail et SMS.'));
       setDecisionNote('');
       setDetail(null);
       queryClient.invalidateQueries({ queryKey: ['admissions'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
-    onError: (error: ApiError) => toast.error('Décision impossible', error.message),
+    onError: (error: ApiError) => toast.error(t('Décision impossible'), error.message),
   });
 
   const selectedClass = meta.data?.classes.find((cls) => cls.id === enrollClass);
@@ -286,7 +284,7 @@ export function Admissions() {
     <>
       <PageHeader
         title={__snaT("Inscriptions")}
-        subtitle="Suivez les demandes d'admission et convertissez les dossiers acceptés."
+        subtitle={__snaT("Suivez les demandes d'admission et convertissez les dossiers acceptés.")}
         actions={canManageAdmissions ? <Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Nouvelle demande"} />}</Button> : undefined}
       />
 
@@ -294,25 +292,18 @@ export function Admissions() {
         <div className="callout note" style={{ marginBottom: 16 }}>
           <Globe2 size={17} />
           <div className="grow">
-            <strong>
-              {onlinePending} demande{onlinePending > 1 ? 's' : ''} d’inscription reçue{onlinePending > 1 ? 's' : ''} depuis l’annuaire public
-            </strong>
-            <p className="small">
-              Des familles ont trouvé votre établissement en ligne et attendent votre décision.
-              Accepter ou refuser envoie automatiquement la réponse par e-mail et SMS au parent.
-            </p>
+            <strong>{__snaT('Nouvelles demandes d’inscription en ligne : {count}', { count: onlinePending })}</strong>
+            <p className="small">{<StaticText source={"Des familles ont trouvé votre établissement en ligne et attendent votre décision. Accepter ou refuser envoie automatiquement la réponse par e-mail et SMS au parent."} />}</p>
           </div>
-          <Button size="sm" variant="secondary" icon={Eye} onClick={() => setTab('en_attente')}>
-            Examiner
-          </Button>
+          <Button size="sm" variant="secondary" icon={Eye} onClick={() => setTab('en_attente')}>{<StaticText source={"Examiner"} />}</Button>
         </div>
       )}
 
       <div className="grid grid-4">
-        <StatCard label="Demandes reçues" value={counts.tous ?? 0} icon={ClipboardList} loading={isLoading} foot={<span>Toutes périodes</span>} />
-        <StatCard label="En cours d'examen" value={(counts.en_attente ?? 0) + (counts.en_revue ?? 0)} icon={Clock} tone="amber" loading={isLoading} foot={<span>À traiter par le secrétariat</span>} />
-        <StatCard label="Acceptées" value={counts.acceptee ?? 0} icon={CheckCircle2} tone="info" loading={isLoading} foot={<span>En attente d'inscription</span>} />
-        <StatCard label="Élèves inscrits" value={counts.inscrite ?? 0} icon={UserPlus} tone="violet" loading={isLoading} foot={<span>Convertis en fiches élèves</span>} />
+        <StatCard label={__snaT("Demandes reçues")} value={counts.tous ?? 0} icon={ClipboardList} loading={isLoading} foot={<span>{<StaticText source={"Toutes périodes"} />}</span>} />
+        <StatCard label={__snaT("En cours d'examen")} value={(counts.en_attente ?? 0) + (counts.en_revue ?? 0)} icon={Clock} tone="amber" loading={isLoading} foot={<span>{<StaticText source={"À traiter par le secrétariat"} />}</span>} />
+        <StatCard label={__snaT("Acceptées")} value={counts.acceptee ?? 0} icon={CheckCircle2} tone="info" loading={isLoading} foot={<span>{<StaticText source={"En attente d'inscription"} />}</span>} />
+        <StatCard label={__snaT("Élèves inscrits")} value={counts.inscrite ?? 0} icon={UserPlus} tone="violet" loading={isLoading} foot={<span>{<StaticText source={"Convertis en fiches élèves"} />}</span>} />
       </div>
 
       <Card className="mt-16">
@@ -322,12 +313,12 @@ export function Admissions() {
             onChange={(value) => setTab(value as Tab)}
             options={TABS.map((key) => ({
               value: key,
-              label: key === 'tous' ? 'Tous' : labelOf(ADMISSION_STATUS, key),
+              label: __snaT(key === 'tous' ? 'Tous' : labelOf(ADMISSION_STATUS, key)),
               count: counts[key] ?? 0,
             }))}
           />
           <div style={{ marginLeft: 'auto' }}>
-            <SearchInput value={search} onChange={setSearch} placeholder="Candidat, référence ou tuteur…" />
+            <SearchInput value={search} onChange={setSearch} placeholder={__snaT("Candidat, référence ou tuteur…")} />
           </div>
         </div>
 
@@ -338,9 +329,9 @@ export function Admissions() {
         {!isLoading && !isError && visible.length === 0 && (
           <EmptyState
             icon={tab === 'tous' ? ClipboardList : SearchX}
-            title={tab === 'tous' ? 'Aucune demande' : 'Aucun dossier dans cette étape'}
-            description={tab === 'tous' ? 'Les demandes d’inscription déposées apparaîtront ici.' : 'Changez d’onglet ou créez une nouvelle demande.'}
-            action={canManageAdmissions && tab === 'tous' ? <Button variant="primary" icon={Plus} onClick={openCreate}>Créer une demande</Button> : undefined}
+            title={__snaT(tab === 'tous' ? 'Aucune demande' : 'Aucun dossier dans cette étape')}
+            description={__snaT(tab === 'tous' ? 'Les demandes d’inscription déposées apparaîtront ici.' : 'Changez d’onglet ou créez une nouvelle demande.')}
+            action={canManageAdmissions && tab === 'tous' ? <Button variant="primary" icon={Plus} onClick={openCreate}>{<StaticText source={"Créer une demande"} />}</Button> : undefined}
           />
         )}
 
@@ -353,7 +344,7 @@ export function Admissions() {
                     <th>{__snaT("Candidat")}</th>
                     <th>{t("Niveau")}</th>
                     <th className="hide-sm">{__snaT("Tuteur")}</th>
-                    <th className="hide-sm">Déposé</th>
+                    <th className="hide-sm">{<StaticText source={"Déposé"} />}</th>
                     <th>{t("Statut")}</th>
                     <th>{__snaT("Décision")}</th>
                   </tr>
@@ -369,14 +360,16 @@ export function Admissions() {
                             <div className="cell-sub">
                               {admission.reference} · {admission.source}
                               {admission.source === 'Annuaire public' && (
-                                <span className="pub-inline"><Globe2 size={10} /> en ligne</span>
+                                <span className="pub-inline"><Globe2 size={10} />{<StaticText source={" en ligne"} />}</span>
                               )}
                               {Boolean(admission.documentCount) && (
                                 <span className="doc-inline"><Paperclip size={10} /> {admission.documentCount}</span>
                               )}
                               {Number(admission.testFee ?? 0) > 0 && (
                                 <span className={`fee-inline ${admission.testFeeStatus ?? 'a_payer'}`}>
-                                  <Wallet size={10} /> {admission.testFeeStatus === 'paye' ? 'frais réglés' : `frais ${Number(admission.testFee).toLocaleString('fr-FR')}`}
+                                  <Wallet size={10} /> {admission.testFeeStatus === 'paye'
+                                    ? __snaT('Frais réglés')
+                                    : __snaT('Frais {amount}', { amount: Number(admission.testFee).toLocaleString(language === 'fr' ? 'fr-FR' : language) })}
                                 </span>
                               )}
                             </div>
@@ -393,25 +386,23 @@ export function Admissions() {
                         <div className="cell-sub">{relativeTime(admission.submittedAt)}</div>
                       </td>
                       <td>
-                        <Badge tone={toneOf(ADMISSION_STATUS, admission.status)} dot>{labelOf(ADMISSION_STATUS, admission.status)}</Badge>
+                        <Badge tone={toneOf(ADMISSION_STATUS, admission.status)} dot>{__snaT(labelOf(ADMISSION_STATUS, admission.status))}</Badge>
                       </td>
                       <td>
                         <div className="row gap-4">
                           {canManageAdmissions && ['en_attente', 'en_revue'].includes(admission.status) && (
                             <>
-                              <IconButton icon={CheckCircle2} label="Accepter" onClick={() => quickStatus(admission, 'acceptee')} />
-                              <IconButton icon={XCircle} label="Refuser" tone="danger" onClick={() => quickStatus(admission, 'refusee')} />
+                              <IconButton icon={CheckCircle2} label={__snaT("Accepter")} onClick={() => quickStatus(admission, 'acceptee')} />
+                              <IconButton icon={XCircle} label={__snaT("Refuser")} tone="danger" onClick={() => quickStatus(admission, 'refusee')} />
                             </>
                           )}
                           {canManageAdmissions && admission.status === 'acceptee' && (
-                            <Button size="sm" variant="soft" icon={ArrowRightLeft} onClick={() => { setToEnroll(admission); setEnrollClass(''); }}>
-                              Inscrire
-                            </Button>
+                            <Button size="sm" variant="soft" icon={ArrowRightLeft} onClick={() => { setToEnroll(admission); setEnrollClass(''); }}>{<StaticText source={"Inscrire"} />}</Button>
                           )}
                           {admission.status === 'inscrite' && (
-                            <Badge tone="violet"><CheckCircle2 size={11} /> Converti</Badge>
+                            <Badge tone="violet"><CheckCircle2 size={11} />{<StaticText source={" Converti"} />}</Badge>
                           )}
-                          <IconButton icon={Eye} label="Voir le dossier" onClick={() => { setDecisionNote(admission.decisionNote ?? ''); setDetail(admission); }} />
+                          <IconButton icon={Eye} label={__snaT("Voir le dossier")} onClick={() => { setDecisionNote(admission.decisionNote ?? ''); setDetail(admission); }} />
                           {canManageAdmissions && <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(admission)} />}
                           {canManageAdmissions && <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(admission)} />}
                         </div>
@@ -429,14 +420,14 @@ export function Admissions() {
       <Modal
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        title={editing ? 'Modifier le dossier' : 'Nouvelle demande d’inscription'}
-        description="Chaque dossier reçoit une référence unique."
+        title={__snaT(editing ? 'Modifier le dossier' : 'Nouvelle demande d’inscription')}
+        description={__snaT('Chaque dossier reçoit une référence unique.')}
         wide
         footer={(
           <>
             <Button variant="ghost" onClick={() => setFormOpen(false)}>{t("Annuler")}</Button>
             <Button variant="primary" loading={saveMutation.isPending} onClick={submit}>
-              {editing ? 'Enregistrer' : 'Enregistrer la demande'}
+              {__snaT(editing ? 'Enregistrer' : 'Enregistrer la demande')}
             </Button>
           </>
         )}
@@ -447,8 +438,8 @@ export function Admissions() {
               {formError}
             </div>
           )}
-          <Field label="Nom complet de l'élève" htmlFor="aName">
-            <Input id="aName" value={form.studentName} onChange={(event) => setForm({ ...form, studentName: event.target.value })} placeholder="Prince Okemba" />
+          <Field label={__snaT("Nom complet de l'élève")} htmlFor="aName">
+            <Input id="aName" value={form.studentName} onChange={(event) => setForm({ ...form, studentName: event.target.value })} placeholder={__snaT("Prince Okemba")} />
           </Field>
           <Field label={__snaT("Niveau souhaité")} htmlFor="aLevel">
             <Select id="aLevel" value={form.level} onChange={(event) => setForm({ ...form, level: event.target.value })}>
@@ -464,7 +455,7 @@ export function Admissions() {
               <option value="M">{<StaticText source={"Garçon"} />}</option>
             </Select>
           </Field>
-          <Field label="Nom du parent / tuteur" htmlFor="aGuardian">
+          <Field label={__snaT("Nom du parent / tuteur")} htmlFor="aGuardian">
             <Input id="aGuardian" value={form.guardianName} onChange={(event) => setForm({ ...form, guardianName: event.target.value })} />
           </Field>
           <Field label={t("Téléphone")} htmlFor="aPhone">
@@ -473,23 +464,23 @@ export function Admissions() {
           <Field label={<StaticText source={"E-mail"} />} htmlFor="aEmail">
             <Input id="aEmail" type="email" value={form.guardianEmail} onChange={(event) => setForm({ ...form, guardianEmail: event.target.value })} />
           </Field>
-          <Field label="École précédente" htmlFor="aSchool">
+          <Field label={__snaT("École précédente")} htmlFor="aSchool">
             <Input id="aSchool" value={form.previousSchool} onChange={(event) => setForm({ ...form, previousSchool: event.target.value })} />
           </Field>
-          <Field label="Source" htmlFor="aSource">
+          <Field label={__snaT("Source")} htmlFor="aSource">
             <Select id="aSource" value={form.source} onChange={(event) => setForm({ ...form, source: event.target.value })}>
               {(meta.data?.admissionSources ?? []).map((source) => <option key={source} value={source}>{source}</option>)}
             </Select>
           </Field>
-          <Field label="Statut du dossier" htmlFor="aStatus">
+          <Field label={__snaT("Statut du dossier")} htmlFor="aStatus">
             <Select id="aStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
               {Object.entries(ADMISSION_STATUS).filter(([key]) => key !== 'refuse').map(([key, value]) => (
-                <option key={key} value={key}>{value.label}</option>
+                <option key={key} value={key}>{__snaT(value.label)}</option>
               ))}
             </Select>
           </Field>
           <Field label={__snaT("Observations")} htmlFor="aNotes" className="span-2">
-            <Textarea id="aNotes" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="Pièces manquantes, entretien à planifier…" />
+            <Textarea id="aNotes" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder={__snaT("Pièces manquantes, entretien à planifier…")} />
           </Field>
         </div>
       </Modal>
@@ -497,8 +488,8 @@ export function Admissions() {
       <Modal
         open={Boolean(toEnroll)}
         onClose={() => { setToEnroll(null); setEnrollClass(''); }}
-        title="Convertir en élève inscrit"
-        description={toEnroll ? `${toEnroll.studentName} · niveau ${toEnroll.level}` : ''}
+        title={__snaT("Convertir en élève inscrit")}
+        description={toEnroll ? __snaT('{name} · niveau {level}', { name: toEnroll.studentName, level: toEnroll.level }) : ''}
         footer={(
           <>
             <Button variant="ghost" onClick={() => setToEnroll(null)}>{t("Annuler")}</Button>
@@ -508,19 +499,16 @@ export function Admissions() {
               disabled={!enrollClass}
               loading={enrollMutation.isPending}
               onClick={() => toEnroll && enrollMutation.mutate({ id: toEnroll.id, classId: enrollClass })}
-            >
-              Inscrire l'élève
-            </Button>
+            >{<StaticText source={"Inscrire l'élève"} />}</Button>
           </>
         )}
       >
-        <Field label="Classe d'affectation" hint="Le matricule et les frais d'inscription seront générés automatiquement.">
+        <Field label={__snaT("Classe d'affectation")} hint={__snaT("Le matricule et les frais d'inscription seront générés automatiquement.")}>
           <Select value={enrollClass} onChange={(event) => setEnrollClass(event.target.value)}>
-            <option value="">Choisir une classe…</option>
+            <option value="">{<StaticText source={"Choisir une classe…"} />}</option>
             {(meta.data?.classes ?? []).map((cls) => (
               <option key={cls.id} value={cls.id} disabled={cls.studentCount >= cls.capacity}>
-                {cls.name} — {cls.studentCount}/{cls.capacity} places
-              </option>
+                {cls.name} — {cls.studentCount}/{cls.capacity}{<StaticText source={" places"} />}</option>
             ))}
           </Select>
         </Field>
@@ -529,7 +517,7 @@ export function Admissions() {
             <div className="row gap-8 small">
               <School size={14} style={{ color: 'var(--primary)' }} />
               <strong>{selectedClass.name}</strong>
-              <span className="muted">· {selectedClass.capacity - selectedClass.studentCount} place(s) restante(s)</span>
+              <span className="muted">· {selectedClass.capacity - selectedClass.studentCount}{<StaticText source={" place(s) restante(s)"} />}</span>
             </div>
           </div>
         )}
@@ -542,12 +530,14 @@ export function Admissions() {
         onClose={() => setToDelete(null)}
         onConfirm={() => toDelete && deleteMutation.mutate(toDelete.id)}
         loading={deleteMutation.isPending}
-        title="Supprimer le dossier"
-        description={toDelete ? `La demande ${toDelete.reference} (${toDelete.studentName}) sera définitivement supprimée.` : ''}
-        confirmLabel="Supprimer"
+        title={__snaT("Supprimer le dossier")}
+        description={toDelete ? __snaT('La demande {reference} ({student}) sera définitivement supprimée.', {
+          reference: toDelete.reference, student: toDelete.studentName,
+        }) : ''}
+        confirmLabel={__snaT("Supprimer")}
       />
 
-      <Drawer open={Boolean(detail)} onClose={() => setDetail(null)} label="Dossier d'inscription">
+      <Drawer open={Boolean(detail)} onClose={() => setDetail(null)} label={__snaT("Dossier d’inscription")}>
         {detail && (
           <>
             <div className="drawer-head">
@@ -555,9 +545,9 @@ export function Admissions() {
               <div className="grow">
                 <div className="row gap-8 wrap">
                   <h2 style={{ fontSize: 17 }}>{detail.studentName}</h2>
-                  <Badge tone={toneOf(ADMISSION_STATUS, detail.status)} dot>{labelOf(ADMISSION_STATUS, detail.status)}</Badge>
+                  <Badge tone={toneOf(ADMISSION_STATUS, detail.status)} dot>{__snaT(labelOf(ADMISSION_STATUS, detail.status))}</Badge>
                 </div>
-                <div className="small muted mt-4">{detail.reference} · déposé {relativeTime(detail.submittedAt)}</div>
+                <div className="small muted mt-4">{detail.reference}{<StaticText source={" · déposé "} />}{relativeTime(detail.submittedAt)}</div>
               </div>
               <button className="icon-btn" onClick={() => setDetail(null)} aria-label={t("Fermer")}><span style={{ fontSize: 18 }}>×</span></button>
             </div>
@@ -567,13 +557,13 @@ export function Admissions() {
                 <div className="stack gap-10 small">
                   <div className="row"><span className="muted" style={{ width: 110 }}>{__snaT("Niveau")}</span><strong>{detail.level}</strong></div>
                   <div className="row"><span className="muted" style={{ width: 110 }}>{<StaticText source={"Naissance"} />}</span><span>{formatDate(detail.birthDate)}</span></div>
-                  <div className="row"><span className="muted" style={{ width: 110 }}>{__snaT("Sexe")}</span><span>{detail.gender === 'F' ? 'Fille' : 'Garçon'}</span></div>
-                  <div className="row"><span className="muted" style={{ width: 110 }}>École précédente</span><span>{detail.previousSchool ?? '—'}</span></div>
-                  <div className="row"><span className="muted" style={{ width: 110 }}>Source</span><span>{detail.source ?? '—'}</span></div>
+                  <div className="row"><span className="muted" style={{ width: 110 }}>{__snaT("Sexe")}</span><span>{__snaT(detail.gender === 'F' ? 'Fille' : 'Garçon')}</span></div>
+                  <div className="row"><span className="muted" style={{ width: 110 }}>{<StaticText source={"École précédente"} />}</span><span>{detail.previousSchool ?? '—'}</span></div>
+                  <div className="row"><span className="muted" style={{ width: 110 }}>{<StaticText source={"Source"} />}</span><span>{detail.source ?? '—'}</span></div>
                 </div>
               </Card>
               <Card className="card-pad">
-                <div className="label" style={{ marginBottom: 10 }}>Parent / tuteur</div>
+                <div className="label" style={{ marginBottom: 10 }}>{<StaticText source={"Parent / tuteur"} />}</div>
                 <div className="stack gap-10 small">
                   <div className="row gap-8"><strong>{detail.guardianName}</strong></div>
                   <div className="row gap-8"><Phone size={13} style={{ color: 'var(--ink-300)' }} /> {detail.guardianPhone ?? '—'}</div>
@@ -588,9 +578,7 @@ export function Admissions() {
                 </div>
                 {dossier.isLoading && <div className="small muted">{<StaticText source={"Chargement…"} />}</div>}
                 {!dossier.isLoading && (dossier.data?.documents.length ?? 0) === 0 && (
-                  <p className="small muted" style={{ margin: 0 }}>
-                    Aucune pièce jointe. La famille peut en ajouter depuis son lien de suivi.
-                  </p>
+                  <p className="small muted" style={{ margin: 0 }}>{<StaticText source={"Aucune pièce jointe. La famille peut en ajouter depuis son lien de suivi."} />}</p>
                 )}
                 <div className="stack gap-8">
                   {(dossier.data?.documents ?? []).map((doc) => (
@@ -618,26 +606,24 @@ export function Admissions() {
                   <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
                     <div className="label">{<StaticText source={"Frais de test"} />}</div>
                     <Badge tone={detail.testFeeStatus === 'paye' ? 'success' : 'warning'} dot>
-                      {detail.testFeeStatus === 'paye' ? 'Réglés'
+                      {__snaT(detail.testFeeStatus === 'paye' ? 'Réglés'
                         : detail.testFeeStatus === 'en_attente' ? 'Mobile Money en attente'
-                          : detail.testFeeStatus === 'exonere' ? 'Exonérés' : 'À régler'}
+                          : detail.testFeeStatus === 'exonere' ? 'Exonérés' : 'À régler')}
                     </Badge>
                   </div>
                   <p className="small" style={{ margin: '0 0 8px' }}>
                     <strong>{Number(detail.testFee).toLocaleString('fr-FR')}{<StaticText source={" FCFA"} />}</strong>
-                    {dossier.data?.payments.length ? ` · ${dossier.data.payments.length} demande(s) de paiement` : ''}
+                    {dossier.data?.payments.length
+                      ? ` · ${__snaT('Demandes de paiement : {count}', { count: dossier.data.payments.length })}`
+                      : ''}
                   </p>
                   {canManageAdmissions && detail.testFeeStatus !== 'paye' && detail.testFeeStatus !== 'exonere' && (
                     <div className="row gap-8 wrap">
                       <Button size="sm" variant="secondary" icon={Wallet}
                         loading={feeMutation.isPending}
-                        onClick={() => feeMutation.mutate({ id: detail.id, status: 'paye', method: 'Espèces' })}>
-                        Encaissé sur place
-                      </Button>
+                        onClick={() => feeMutation.mutate({ id: detail.id, status: 'paye', method: 'Espèces' })}>{<StaticText source={"Encaissé sur place"} />}</Button>
                       <Button size="sm" variant="ghost"
-                        onClick={() => feeMutation.mutate({ id: detail.id, status: 'exonere' })}>
-                        Exonérer
-                      </Button>
+                        onClick={() => feeMutation.mutate({ id: detail.id, status: 'exonere' })}>{<StaticText source={"Exonérer"} />}</Button>
                     </div>
                   )}
                 </Card>
@@ -650,13 +636,11 @@ export function Admissions() {
                   {detail.testDate ? (
                     <p className="small" style={{ margin: '0 0 8px' }}>
                       <CalendarClock size={13} /> {formatDate(detail.testDate)}
-                      {detail.testTime ? ` à ${detail.testTime}` : ''}
+                      {detail.testTime ? ` ${__snaT('à')} ${detail.testTime}` : ''}
                       {detail.testPlace ? ` — ${detail.testPlace}` : ''}
                     </p>
                   ) : (
-                    <p className="small muted" style={{ margin: '0 0 8px' }}>
-                      Planifiez le test : la famille reçoit la convocation par e-mail et SMS.
-                    </p>
+                    <p className="small muted" style={{ margin: '0 0 8px' }}>{<StaticText source={"Planifiez le test : la famille reçoit la convocation par e-mail et SMS."} />}</p>
                   )}
                   <div className="grid grid-2" style={{ gap: 10 }}>
                     <Field label={__snaT("Date")}>
@@ -666,11 +650,11 @@ export function Admissions() {
                       <Input type="time" value={testForm.time} onChange={(event) => setTestForm({ ...testForm, time: event.target.value })} />
                     </Field>
                   </div>
-                  <Field label="Lieu">
-                    <Input value={testForm.place} onChange={(event) => setTestForm({ ...testForm, place: event.target.value })} placeholder="Salle, campus, adresse…" />
+                  <Field label={__snaT("Lieu")}>
+                    <Input value={testForm.place} onChange={(event) => setTestForm({ ...testForm, place: event.target.value })} placeholder={__snaT("Salle, campus, adresse…")} />
                   </Field>
-                  <Field label="Consigne (facultatif)">
-                    <Input value={testForm.note} onChange={(event) => setTestForm({ ...testForm, note: event.target.value })} placeholder="Apporter un stylo, arriver 15 minutes avant…" />
+                  <Field label={__snaT("Consigne (facultatif)")}>
+                    <Input value={testForm.note} onChange={(event) => setTestForm({ ...testForm, note: event.target.value })} placeholder={__snaT("Apporter un stylo, arriver 15 minutes avant…")} />
                   </Field>
                   {canManageAdmissions && <Button
                     size="sm"
@@ -679,9 +663,7 @@ export function Admissions() {
                     loading={testMutation.isPending}
                     disabled={!testForm.date}
                     onClick={() => testMutation.mutate({ id: detail.id, payload: testForm })}
-                  >
-                    Envoyer la convocation
-                  </Button>}
+                  >{<StaticText source={"Envoyer la convocation"} />}</Button>}
                 </Card>
               )}
 
@@ -694,28 +676,24 @@ export function Admissions() {
               <div className="stack gap-8">
                 {canManageAdmissions && ['en_attente', 'en_revue'].includes(detail.status) && (
                   <>
-                    <Field label="Motif de la décision (facultatif)" hint="Transmis à la famille avec la décision.">
+                    <Field label={__snaT("Motif de la décision (facultatif)")} hint={__snaT("Transmis à la famille avec la décision.")}>
                       <Textarea
                         rows={2}
                         value={decisionNote}
                         onChange={(event) => setDecisionNote(event.target.value)}
-                        placeholder="Classe complète, dossier incomplet, test non concluant…"
+                        placeholder={__snaT("Classe complète, dossier incomplet, test non concluant…")}
                       />
                     </Field>
                     <div className="row gap-8">
-                      <Button variant="primary" icon={CheckCircle2} className="grow" loading={decide.isPending} onClick={() => decide.mutate({ id: detail.id, status: 'acceptee' })}>
-                        Accepter le dossier
-                      </Button>
+                      <Button variant="primary" icon={CheckCircle2} className="grow" loading={decide.isPending} onClick={() => decide.mutate({ id: detail.id, status: 'acceptee' })}>{<StaticText source={"Accepter le dossier"} />}</Button>
                       <Button variant="soft-danger" icon={XCircle} loading={decide.isPending} onClick={() => decide.mutate({ id: detail.id, status: 'refusee' })}>{<StaticText source={"Refuser"} />}</Button>
                     </div>
                   </>
                 )}
                 {canManageAdmissions && detail.status === 'acceptee' && (
-                  <Button variant="primary" icon={UserPlus} block onClick={() => { setToEnroll(detail); setDetail(null); setEnrollClass(''); }}>
-                    Convertir en inscription
-                  </Button>
+                  <Button variant="primary" icon={UserPlus} block onClick={() => { setToEnroll(detail); setDetail(null); setEnrollClass(''); }}>{<StaticText source={"Convertir en inscription"} />}</Button>
                 )}
-                {canManageAdmissions && <Button icon={Pencil} block onClick={() => { setDetail(null); openEdit(detail); }}>Modifier le dossier</Button>}
+                {canManageAdmissions && <Button icon={Pencil} block onClick={() => { setDetail(null); openEdit(detail); }}>{<StaticText source={"Modifier le dossier"} />}</Button>}
               </div>
             </div>
           </>
@@ -727,13 +705,19 @@ export function Admissions() {
 
 /** Les identifiants provisoires sont montrés une fois au secrétariat; le mot de passe n'est pas journalisé. */
 function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose: () => void }) {
+  const language = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(language, text, values);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const credentials = access.credentials;
   const deliveryStatus = access.emailDelivery?.status;
-  const message = credentials
-    ? `School Net Academy — espace parent\nAdresse : ${access.loginUrl}\nIdentifiant : ${credentials.email}\nMot de passe provisoire : ${credentials.password}\nChangez ce mot de passe après la première connexion.`
-    : '';
+  const message = credentials ? [
+    __snaT('School Net Academy — espace parent'),
+    __snaT('Adresse : {url}', { url: access.loginUrl }),
+    __snaT('Identifiant : {email}', { email: credentials.email }),
+    __snaT('Mot de passe provisoire : {password}', { password: credentials.password }),
+    __snaT('Changez ce mot de passe après la première connexion.'),
+  ].join('\n') : '';
 
   async function copyCredentials() {
     try {
@@ -749,12 +733,12 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
     <Modal
       open
       onClose={onClose}
-      title="Accès parent créé"
+      title={__snaT("Accès parent créé")}
       description={access.email ?? undefined}
       footer={(
         <>
           {credentials && <Button variant="secondary" icon={copied ? Check : Copy} onClick={copyCredentials}>
-            {copied ? 'Message copié' : 'Copier les identifiants'}
+            {__snaT(copied ? 'Message copié' : 'Copier les identifiants')}
           </Button>}
           <Button variant="primary" onClick={onClose}>{<StaticText source={"Terminer"} />}</Button>
         </>
@@ -764,26 +748,23 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
         <div className={`callout ${deliveryStatus === 'envoye' ? 'success' : 'warning'}`} role="status">
           <div>
             <strong>{deliveryStatus === 'envoye'
-              ? `E-mail envoyé à ${credentials?.email ?? access.email ?? 'la famille'}.`
-              : deliveryStatus === 'en_attente'
-                ? 'E-mail mis en file d’attente.'
-                : 'E-mail non confirmé.'}</strong>
-            {deliveryStatus === 'echec' && <p>{access.emailDelivery?.error ?? 'Vérifiez le fournisseur e-mail et transmettez les identifiants par un autre canal.'}</p>}
-            {deliveryStatus !== 'envoye' && <p>Le mot de passe n’est jamais conservé dans le journal des e-mails. Transmettez les identifiants affichés ici par téléphone ou WhatsApp si besoin.</p>}
+              ? translate(language, 'E-mail envoyé à {email}.', { email: credentials?.email ?? access.email ?? 'la famille' })
+              : __snaT(deliveryStatus === 'en_attente' ? 'E-mail mis en file d’attente.' : 'E-mail non confirmé.')}</strong>
+            {deliveryStatus === 'echec' && <p>{access.emailDelivery?.error ?? __snaT('Vérifiez le fournisseur e-mail et transmettez les identifiants par un autre canal.')}</p>}
+            {deliveryStatus !== 'envoye' && <p>{<StaticText source={"Le mot de passe n’est jamais conservé dans le journal des e-mails. Transmettez les identifiants affichés ici par téléphone ou WhatsApp si besoin."} />}</p>}
           </div>
         </div>
         <p className="small muted" style={{ margin: 0 }}>
-          {access.message} Le parent se connecte sur <code>{access.loginUrl}</code>, avec l’adresse du formulaire, puis retrouve ses enfants et leurs factures.
-        </p>
+          {access.message}{<StaticText source={" Le parent se connecte sur "} />}<code>{access.loginUrl}</code>{<StaticText source={", avec l’adresse du formulaire, puis retrouve ses enfants et leurs factures."} />}</p>
         {credentials && <>
-          <Field label="Identifiant (adresse e-mail)">
+          <Field label={__snaT("Identifiant (adresse e-mail)")}>
             <Input readOnly value={credentials.email} onFocus={(event) => event.currentTarget.select()} />
           </Field>
           <Field label={<StaticText source={"Mot de passe provisoire"} />}>
             <Input readOnly value={credentials.password} onFocus={(event) => event.currentTarget.select()} style={{ fontFamily: 'monospace', letterSpacing: 1 }} />
           </Field>
-          {copyError && <p className="small muted">Copie automatique indisponible. Sélectionnez les champs pour copier les identifiants.</p>}
-          <p className="small muted" style={{ margin: 0 }}>Ces identifiants ne seront plus affichés après la fermeture de cette fenêtre. Le parent pourra changer son mot de passe dans les réglages du compte.</p>
+          {copyError && <p className="small muted">{<StaticText source={"Copie automatique indisponible. Sélectionnez les champs pour copier les identifiants."} />}</p>}
+          <p className="small muted" style={{ margin: 0 }}>{<StaticText source={"Ces identifiants ne seront plus affichés après la fermeture de cette fenêtre. Le parent pourra changer son mot de passe dans les réglages du compte."} />}</p>
         </>}
       </div>
     </Modal>

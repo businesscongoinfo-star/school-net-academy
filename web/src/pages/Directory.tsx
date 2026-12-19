@@ -77,8 +77,8 @@ function Shell({ children, offlineScope }: { children: React.ReactNode; offlineS
           <Link to="/connexion" className="btn btn-ghost">{__snaT("Se connecter")}</Link>
           <Link to="/inscription" className="btn btn-primary">{<StaticText source={"Inscrire mon établissement"} />}</Link>
         </div>
-        <button className="pub-menu-toggle lp-menu-toggle" type="button" aria-expanded={menuOpen} aria-controls="pub-mobile-menu" aria-label={menuOpen ? 'Fermer le menu' : 'Ouvrir le menu'} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button>
-        {menuOpen && <nav id="pub-mobile-menu" className="lp-mobile-menu" aria-label="Navigation mobile" data-sna-i18n-aria-label={"Navigation mobile"} onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
+        <button className="pub-menu-toggle lp-menu-toggle" type="button" aria-expanded={menuOpen} aria-controls="pub-mobile-menu" aria-label={__snaT(menuOpen ? 'Fermer le menu' : 'Ouvrir le menu')} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button>
+        {menuOpen && <nav id="pub-mobile-menu" className="lp-mobile-menu" aria-label={__snaT("Navigation mobile")} data-sna-i18n-aria-label={"Navigation mobile"} onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
           <Link to="/" onClick={() => setMenuOpen(false)}>{__snaT("Accueil")}</Link>
           <Link to="/ecoles" onClick={() => setMenuOpen(false)}>{<StaticText source={"Écoles & universités"} />}</Link>
           <Link to="/connexion" onClick={() => setMenuOpen(false)}>{__snaT("Se connecter")}</Link>
@@ -141,11 +141,11 @@ export function Directory() {
           <Input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Nom de l’établissement, ville, pays…" data-sna-i18n-placeholder={"Nom de l’établissement, ville, pays…"}
-            aria-label="Rechercher un établissement" data-sna-i18n-aria-label={"Rechercher un établissement"}
+            placeholder={__snaT("Nom de l’établissement, ville, pays…")} data-sna-i18n-placeholder={"Nom de l’établissement, ville, pays…"}
+            aria-label={__snaT("Rechercher un établissement")} data-sna-i18n-aria-label={"Rechercher un établissement"}
           />
           {search && (
-            <button type="button" className="input-reveal" onClick={() => setSearch('')} aria-label="Effacer la recherche" data-sna-i18n-aria-label={"Effacer la recherche"}>
+            <button type="button" className="input-reveal" onClick={() => setSearch('')} aria-label={__snaT("Effacer la recherche")} data-sna-i18n-aria-label={"Effacer la recherche"}>
               <X size={16} />
             </button>
           )}
@@ -161,7 +161,7 @@ export function Directory() {
               className={kind === option.id ? 'chip active' : 'chip'}
               onClick={() => setKind(option.id)}
             >
-              {option.label}
+              {__snaT(option.label)}
             </button>
           ))}
         </div>
@@ -179,10 +179,10 @@ export function Directory() {
         <div className="pub-body-head">
           <h2>
             {isLoading
-              ? 'Chargement des établissements…'
+              ? __snaT('Chargement des établissements…')
               : isError
-                ? 'Annuaire momentanément indisponible'
-                : `${items.length} établissement${items.length > 1 ? 's' : ''} disponible${items.length > 1 ? 's' : ''}`}
+                ? __snaT('Annuaire momentanément indisponible')
+                : translateStaticUI(__snaLanguage, 'Établissements disponibles : {count}', { count: items.length })}
           </h2>
           {!isLoading && !isError && (
             <span className="tiny muted">{data?.open ?? 0}{<StaticText source={" ouvert(s) aux demandes d’inscription"} />}</span>
@@ -213,10 +213,10 @@ export function Directory() {
             return (
               <article key={school.id} className="pub-card">
                 <div className="pub-card-top">
-                  <span className={`pub-badge ${school.kind}`}><Icon size={15} /> {school.kindLabel}</span>
+                  <span className={`pub-badge ${school.kind}`}><Icon size={15} /> {__snaT(school.kindLabel)}</span>
                   <span className="tiny muted">{translateStaticUI(__snaLanguage, institutionTypeLabel(school.institutionType))}</span>
                   <span className={school.admissionsOpen ? 'pub-status open' : 'pub-status closed'}>
-                    {school.admissionsOpen ? 'Inscriptions ouvertes' : 'Inscriptions fermées'}
+                    {__snaT(school.admissionsOpen ? 'Inscriptions ouvertes' : 'Inscriptions fermées')}
                   </span>
                 </div>
                 <h3>{school.name}</h3>
@@ -225,7 +225,9 @@ export function Directory() {
                 </p>
                 <p className="pub-text">
                   {school.presentation
-                    ?? `Établissement référencé sur School Net Academy${school.city ? ` — ${school.city}` : ''}.`}
+                    ?? translateStaticUI(__snaLanguage, 'Établissement référencé sur School Net Academy{city}.', {
+                      city: school.city ? ` — ${school.city}` : '',
+                    })}
                 </p>
                 {hasCounts(school) ? (
                   <div className="pub-stats">
@@ -238,7 +240,7 @@ export function Directory() {
                 )}
                 <div className="pub-card-actions">
                   <Link to={`/ecoles/${school.id}`} className={school.admissionsOpen ? 'btn btn-primary' : 'btn btn-secondary'}>
-                    {school.admissionsOpen ? 'Inscrire mon enfant' : 'Voir la fiche'} <ArrowRight size={15} />
+                    {__snaT(school.admissionsOpen ? 'Inscrire mon enfant' : 'Voir la fiche')} <ArrowRight size={15} />
                   </Link>
                 </div>
               </article>
@@ -391,7 +393,7 @@ function FeePanel({
       <div className="pub-fee-head">
         <Wallet size={16} />
         <strong>{amount.toLocaleString('fr-FR')} {currency}</strong>
-        <span className={status === 'paye' ? 'pub-status open' : 'pub-status closed'}>{FEE_LABELS[status] ?? status}</span>
+        <span className={status === 'paye' ? 'pub-status open' : 'pub-status closed'}><StaticText source={FEE_LABELS[status] ?? status} /></span>
       </div>
       {note && <p className="small muted" style={{ margin: '2px 0 0' }}>{note}</p>}
       {status !== 'paye' && status !== 'exonere' && (
@@ -635,12 +637,14 @@ export function SchoolProfile() {
 
         <div className="pub-profile">
           <div className="grow">
-            <span className={`pub-badge ${school.kind}`}><Icon size={15} /> {school.kindLabel}</span>
+            <span className={`pub-badge ${school.kind}`}><Icon size={15} /> {__snaT(school.kindLabel)}</span>
             <p className="tiny muted" style={{ marginTop: 6 }}>{translateStaticUI(__snaLanguage, institutionTypeLabel(school.institutionType))}</p>
             <h1>{school.name}</h1>
             <p className="pub-place"><MapPin size={14} /> {[school.city, school.country].filter(Boolean).join(' · ')}</p>
             <p className="pub-text" style={{ marginTop: 10 }}>
-              {school.presentation ?? `Établissement utilisant School Net Academy pour la scolarité, les paiements et la communication avec les familles${school.city ? ` (${school.city})` : ''}.`}
+              {school.presentation ?? translateStaticUI(__snaLanguage,
+                'Établissement utilisant School Net Academy pour la scolarité, les paiements et la communication avec les familles{city}.',
+                { city: school.city ? ` (${school.city})` : '' })}
             </p>
             {hasCounts(school) && (
               <div className="pub-stats">
@@ -656,7 +660,7 @@ export function SchoolProfile() {
             {data?.contact.email && <a href={`mailto:${data.contact.email}`}><Mail size={14} /> {data.contact.email}</a>}
             {!data?.contact.phone && !data?.contact.email && <span className="tiny muted">{<StaticText source={"Coordonnées non publiées."} />}</span>}
             <span className={school.admissionsOpen ? 'pub-status open' : 'pub-status closed'}>
-              {school.admissionsOpen ? 'Demandes en ligne ouvertes' : 'Demandes en ligne fermées'}
+              {__snaT(school.admissionsOpen ? 'Demandes en ligne ouvertes' : 'Demandes en ligne fermées')}
             </span>
             {fee > 0 && (
               <span className="pub-fee-tag"><Wallet size={13} />{<StaticText source={" Frais de test "} />}{fee.toLocaleString('fr-FR')} {school.currency}</span>
@@ -667,16 +671,18 @@ export function SchoolProfile() {
         {done ? (
           <div className="pub-done">
             <CheckCircle2 size={26} />
-            <h2>{done.offlineQueued
+            <h2>{__snaT(done.offlineQueued
               ? 'Demande enregistrée sur cet appareil'
-              : done.duplicate ? 'Demande déjà transmise' : 'Demande transmise !'}</h2>
-            <p>{done.offlineQueued ? 'Référence locale' : __snaT('Référence')} <strong>{done.reference}</strong> — {done.message}</p>
+              : done.duplicate ? 'Demande déjà transmise' : 'Demande transmise !')}</h2>
+            <p>{done.offlineQueued ? __snaT('Référence locale') : __snaT('Référence')} <strong>{done.reference}</strong> — {done.message}</p>
             <p className="small muted">
               {done.offlineQueued
-                ? 'Attention : l’établissement n’a pas encore reçu ce dossier. Gardez cet appareil et ne videz pas les données du navigateur; le formulaire, la photo et les pièces jointes seront envoyés automatiquement au retour du réseau.'
+                ? __snaT('Attention : l’établissement n’a pas encore reçu ce dossier. Gardez cet appareil et ne videz pas les données du navigateur; le formulaire, la photo et les pièces jointes seront envoyés automatiquement au retour du réseau.')
                 : done.duplicate
-                  ? 'Aucune nouvelle demande n’a été créée : le dossier est déjà en cours d’examen.'
-                  : `L’établissement examine le dossier. La réponse et, si l’inscription est finalisée, vos accès parent seront envoyés à ${form.guardianEmail}.`}
+                  ? __snaT('Aucune nouvelle demande n’a été créée : le dossier est déjà en cours d’examen.')
+                  : translateStaticUI(__snaLanguage,
+                    'L’établissement examine le dossier. La décision sera envoyée à {email}. Si l’inscription est finalisée et que cette même adresse est utilisée pour votre compte parent, l’enfant sera rattaché à votre espace.',
+                    { email: form.guardianEmail })}
             </p>
             {(done.documents?.length ?? 0) > 0 && (
               <p className="small muted">
@@ -705,7 +711,7 @@ export function SchoolProfile() {
                   setDone(null); setForm({ ...emptyForm }); setConsent(false);
                   setPhoto(null); setDocs([]); setUploadError(null);
                 }}
-              >{<StaticText source={"Inscrire un autre enfant"} />}</button>
+              >{<StaticText source={"Demander l’inscription d’un enfant"} />}</button>
             </div>
           </div>
         ) : (
@@ -733,7 +739,7 @@ export function SchoolProfile() {
                     onChange={(event) => onPhotoPicked(event.target.files?.[0])}
                   />
                   {photo
-                    ? <img src={photo.photoThumb} alt="Photo de l’enfant" data-sna-i18n-alt={"Photo de l’enfant"} />
+                    ? <img src={photo.photoThumb} alt={__snaT("Photo de l’enfant")} data-sna-i18n-alt={"Photo de l’enfant"} />
                     : <span><Camera size={20} /><br />{<StaticText source={"Photo de l’enfant"} />}</span>}
                 </label>
                 <div className="grow">
@@ -747,12 +753,12 @@ export function SchoolProfile() {
               </div>
 
               <div className="grid grid-2" style={{ gap: 14 }}>
-                <Field label={<StaticText source={"Nom complet de l’enfant"} />} hint="Tel qu’il figurera sur le bulletin.">
+                <Field label={<StaticText source={"Nom complet de l’enfant"} />} hint={__snaT("Tel qu’il figurera sur le bulletin.")}>
                   <Input
                     required
                     value={form.studentName}
                     onChange={(event) => setForm({ ...form, studentName: event.target.value })}
-                    placeholder="Ex. Jean Mabiala" data-sna-i18n-placeholder={"Ex. Jean Mabiala"}
+                    placeholder={__snaT("Ex. Jean Mabiala")} data-sna-i18n-placeholder={"Ex. Jean Mabiala"}
                   />
                 </Field>
                 <Field label={__snaT("Date de naissance")}>
@@ -780,7 +786,7 @@ export function SchoolProfile() {
                       required
                       value={form.level}
                       onChange={(event) => setForm({ ...form, level: event.target.value })}
-                      placeholder="Ex. 6ème, 1ère année, Licence 1" data-sna-i18n-placeholder={"Ex. 6ème, 1ère année, Licence 1"}
+                      placeholder={__snaT("Ex. 6ème, 1ère année, Licence 1")} data-sna-i18n-placeholder={"Ex. 6ème, 1ère année, Licence 1"}
                     />
                   )}
                 </Field>
@@ -789,7 +795,7 @@ export function SchoolProfile() {
                     required
                     value={form.guardianName}
                     onChange={(event) => setForm({ ...form, guardianName: event.target.value })}
-                    placeholder="Ex. Clarisse Mabiala" data-sna-i18n-placeholder={"Ex. Clarisse Mabiala"}
+                    placeholder={__snaT("Ex. Clarisse Mabiala")} data-sna-i18n-placeholder={"Ex. Clarisse Mabiala"}
                   />
                 </Field>
                 <Field label={__snaT("Téléphone")}>
@@ -799,7 +805,7 @@ export function SchoolProfile() {
                     placeholder="+242 06 000 00 00"
                   />
                 </Field>
-                <Field label={<StaticText source={"E-mail du parent / tuteur"} />} required hint="Obligatoire : la décision et les accès parent provisoires seront envoyés ici si l’inscription est finalisée.">
+                <Field label={<StaticText source={"E-mail du parent / tuteur"} />} required hint={__snaT("Obligatoire : la décision et les accès parent provisoires seront envoyés ici si l’inscription est finalisée.")}>
                   <Input
                     type="email"
                     required
@@ -813,7 +819,7 @@ export function SchoolProfile() {
                   <Input
                     value={form.previousSchool}
                     onChange={(event) => setForm({ ...form, previousSchool: event.target.value })}
-                    placeholder="Ex. École Saint-Joseph" data-sna-i18n-placeholder={"Ex. École Saint-Joseph"}
+                    placeholder={__snaT("Ex. École Saint-Joseph")} data-sna-i18n-placeholder={"Ex. École Saint-Joseph"}
                   />
                 </Field>
               </div>
@@ -841,13 +847,13 @@ export function SchoolProfile() {
                                 : item
                             )))}
                           >
-                            {DOC_KINDS.map((kind) => <option key={kind.id} value={kind.id}>{kind.label}</option>)}
+                            {DOC_KINDS.map((kind) => <option key={kind.id} value={kind.id}>{__snaT(kind.label)}</option>)}
                           </Select>
                         </div>
                         <button
                           type="button"
                           className="icon-btn"
-                          aria-label="Retirer ce document" data-sna-i18n-aria-label={"Retirer ce document"}
+                          aria-label={__snaT("Retirer ce document")} data-sna-i18n-aria-label={"Retirer ce document"}
                           onClick={() => setDocs((current) => current.filter((item) => item.key !== doc.key))}
                         >
                           <X size={15} />
@@ -885,7 +891,7 @@ export function SchoolProfile() {
                   rows={3}
                   value={form.notes}
                   onChange={(event) => setForm({ ...form, notes: event.target.value })}
-                  placeholder="Frais de scolarité, transport, besoin particulier…" data-sna-i18n-placeholder={"Frais de scolarité, transport, besoin particulier…"}
+                  placeholder={__snaT("Frais de scolarité, transport, besoin particulier…")} data-sna-i18n-placeholder={"Frais de scolarité, transport, besoin particulier…"}
                 />
               </Field>
 
@@ -1056,14 +1062,14 @@ export function AdmissionTracking() {
                 {dossier.school.city ? ` (${dossier.school.city})` : ''}
               </p>
             </div>
-            <span className="pub-status open">{statusLabel}</span>
+            <span className="pub-status open">{__snaT(statusLabel)}</span>
           </div>
 
           <ol className="pub-steps">
             {STEPS.map((step, index) => (
               <li key={step.id} className={index <= current ? 'done' : ''}>
                 <span className="dot">{index <= current ? <Check size={12} /> : index + 1}</span>
-                {step.label}
+                {__snaT(step.label)}
               </li>
             ))}
           </ol>
@@ -1074,7 +1080,7 @@ export function AdmissionTracking() {
               <div>
                 <strong>{<StaticText source={"Convocation au test"} />}</strong>
                 <p className="small" style={{ margin: '2px 0 0' }}>
-                  {dossier.testDate}{dossier.testTime ? ` à ${dossier.testTime}` : ''}
+                  {dossier.testDate}{dossier.testTime ? ` ${__snaT('à')} ${dossier.testTime}` : ''}
                   {dossier.testPlace ? ` — ${dossier.testPlace}` : ''}
                   {dossier.testNote ? `. ${dossier.testNote}` : ''}
                 </p>
@@ -1131,7 +1137,7 @@ export function AdmissionTracking() {
                 multiple
                 onChange={(event) => { void onPick(event.target.files); event.currentTarget.value = ''; }}
               />
-              <Paperclip size={15} /> {addDocs.isPending ? 'Envoi…' : 'Ajouter un document'}
+              <Paperclip size={15} /> {__snaT(addDocs.isPending ? 'Envoi…' : 'Ajouter un document')}
             </label>
             {uploaded && <p className="small" style={{ color: 'var(--primary-700)', margin: 0 }}>{uploaded}</p>}
             {uploadError && <p className="form-alert"><ShieldCheck size={14} /> <span>{uploadError}</span></p>}

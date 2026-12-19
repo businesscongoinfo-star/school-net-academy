@@ -181,16 +181,17 @@ est converti en unité mineure : facteur 100 pour CDF, KES et GHS; facteur 1
 pour XAF, XOF, GNF, UGX, TZS et RWF. CDF fait exception à la convention locale
 de l'application, qui l'affiche et le conserve en unités entières.
 
-Exemple de contrôle pour l'offre Université en RDC : 120 000 XAF → 576 000 CDF
-au tarif catalogue, puis `amount: 57600000` dans la requête Checkout (centimes).
-La page hébergée doit afficher **576 000 CDF**; envoyer `576000` l'afficherait comme
-**5 760 CDF**, soit cent fois moins. La description doit indiquer les **12 mois**
-achetés, et non « 30 jours ».
+Les offres Essentiel et Pro sont les seules proposées au paiement public en
+ligne. L'offre Université reste annuelle, mais son tarif interne n'est pas publié
+dans le catalogue public et tout Checkout direct est refusé côté serveur.
+L'établissement contacte le service ; l'équipe enregistre ensuite le règlement
+convenu et active l'abonnement via l'activation manuelle. Cette activation
+conserve le terme annuel de 12 mois et utilise le prix courant du CMS.
 
-Les offres Essentiel et Pro sont mensuelles. L'offre Université est annuelle :
-120 000 FCFA paient 12 mois (le champ `months` reste à 12 pour la durée, sans
-multiplier à nouveau le tarif annuel). Pour les offres mensuelles, `months`
-multiplie à la fois le montant et la période activée.
+Les montants Essentiel et Pro viennent aussi du CMS : le catalogue public, la
+facturation et le calcul du Checkout utilisent la même valeur enregistrée. Pour
+les offres mensuelles, `months` multiplie à la fois le montant et la période
+activée; le prix annuel Université n'est jamais remultiplié par 12.
 
 Variables d'environnement équivalentes : `MONERAILS_API_KEY`,
 `MONERAILS_WEBHOOK_SECRET`, `MONERAILS_BASE_URL`.

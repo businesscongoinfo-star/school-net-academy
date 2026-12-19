@@ -150,8 +150,8 @@ try {
   /* 2. Inscription d'un établissement réel */
   const owner = new Session();
   const signup = await owner.post('/api/platform/signup', {
-    schoolName: 'Institut de Vérification',
-    kind: 'universite',
+    schoolName: 'École de Vérification',
+    kind: 'ecole',
     country: 'Congo-Brazzaville',
     countryCode: 'CG',
     currency: 'XAF',

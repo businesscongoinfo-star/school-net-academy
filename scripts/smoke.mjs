@@ -139,7 +139,7 @@ const resourceShopContext = {
 const resourceShopLevels = { items: [] };
 const resourceShopResources = { items: [] };
 const analytics = await realFetch('/api/analytics/overview');
-const noFilters = { search: '', classFilter: '', statusFilter: '', typeFilter: '' };
+const noFilters = { search: '', classFilter: '', statusFilter: '', typeFilter: '', genderFilter: '' };
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
 const seed = [
@@ -347,14 +347,24 @@ try {
 // Publication de partenaires : rendu réel sans doublons accessibles ni liens inventés.
 try {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(['site-content'], { content: { partners: [
-    { name: 'Partenaire test', description: 'Éducation', logoUrl: '', website: 'https://example.com/' },
-    { name: 'Collaborateur test', description: '', logoUrl: '', website: '' },
-  ] } });
+  client.setQueryData(['site-content'], { content: {
+    partners: [
+      { name: 'Partenaire test', description: 'Éducation', logoUrl: '', website: 'https://example.com/' },
+      { name: 'Collaborateur test', description: '', logoUrl: '', website: '' },
+    ],
+    pricing: { plans: [
+      { id: 'essentiel', name: 'Essentiel', tagline: 'Plan test', price: 15000, period: 'mois', features: ['Élèves'] },
+      { id: 'pro', name: 'Pro', tagline: 'Plan test', price: 45000, period: 'mois', features: ['Facultés'] },
+      { id: 'universite', name: 'Université', tagline: 'Interne', price: 987654321, period: 'an', manualOnly: true, features: ['PRIVATE_UNIVERSITY_PRICE_987654321'] },
+    ] },
+  } });
   const { Landing } = await vite.ssrLoadModule('/src/pages/Landing.tsx');
   const html = renderToString(React.createElement(QueryClientProvider, { client },
     React.createElement(MemoryRouter, null, React.createElement(Landing))));
   if (!html.includes('Partenaire test') || !html.includes('Ouvrir le menu') || !html.includes('ecoliers-classe.jpg') || !html.includes('aria-hidden="true"')) throw new Error('contenu ou navigation manquants');
+  if ((html.match(/class="lp-price(?: popular)?"/g) ?? []).length !== 2) throw new Error('les tarifs publics doivent afficher uniquement Essentiel et Pro');
+  if (/class="lp-price-name">Université/.test(html) || html.includes('PRIVATE_UNIVERSITY_PRICE_987654321')) throw new Error('le tarif ou les détails internes Université sont visibles');
+  if (!html.includes('Université ou institut ?') || !html.includes('Contacter le support')) throw new Error('message distinct de contact universitaire absent');
   client.setQueryData(['site-content'], { content: { illustrations: [
     { src: '/api/content/assets/11111111111111111111111111111111', alt: 'Salle de classe' },
     { src: '/api/content/assets/22222222222222222222222222222222', alt: 'Bibliothèque' },

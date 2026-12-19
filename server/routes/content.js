@@ -19,10 +19,25 @@ export const adminRouter = Router();
 
 const WRITERS = ['owner', 'manager', 'marketing'];
 
+function publicSiteContent(content) {
+  const plans = (content.pricing?.plans ?? []).map((plan, index) => {
+    const normalizedName = String(plan.name ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const isUniversity = plan.id === 'universite'
+      || normalizedName === 'universite'
+      || (plan.id == null && index === 2);
+    if (!isUniversity) return plan;
+    // Le prix Université reste disponible dans l’espace admin et côté serveur,
+    // mais n’est ni rendu ni exposé par le contenu public.
+    const { price, priceFcfa, localPrice, localCurrency, ...publicPlan } = plan;
+    return { ...publicPlan, manualOnly: true };
+  });
+  return { ...content, pricing: { ...content.pricing, plans } };
+}
+
 publicRouter.get('/', asyncHandler(async (_req, res) => {
   const { content, updatedAt } = readContent();
-  res.setHeader('Cache-Control', 'public, max-age=60');
-  res.json({ content, updatedAt });
+  res.setHeader('Cache-Control', 'public, max-age=30, must-revalidate');
+  res.json({ content: publicSiteContent(content), updatedAt });
 }));
 
 // Les images sont servies séparément : le JSON public reste léger et les
@@ -89,7 +104,9 @@ const pricingSchema = z.object({
     id: text(40).optional(),
     name: shortText(60),
     tagline: text(80),
-    price: z.coerce.number().min(0).max(100_000_000),
+    price: z.coerce.number().int().min(0).max(100_000_000),
+    period: z.enum(['mois', 'an']).optional(),
+    manualOnly: z.boolean().optional(),
     popular: z.boolean().optional(),
     features: z.array(text(120)).max(10),
   })).min(1).max(5),
