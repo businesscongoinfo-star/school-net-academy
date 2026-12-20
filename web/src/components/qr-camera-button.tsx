@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, CameraOff } from 'lucide-react';
 import { Button } from './ui';
+import { StaticText } from './static-text';
 
 type DetectedCode = { rawValue?: string };
 type Detector = { detect: (source: CanvasImageSource) => Promise<DetectedCode[]> };
@@ -13,10 +14,13 @@ declare global {
 }
 
 /** Lecteur QR par caméra intégré (Chrome Android / navigateurs exposant BarcodeDetector). */
-export function QrCameraButton({ onCode, disabled = false, label = 'Scanner le QR avec la caméra' }: {
+export function QrCameraButton({
+  onCode, disabled = false, label = 'Scanner le QR avec la caméra', hint = 'Placez le code QR dans le cadre.',
+}: {
   onCode: (value: string) => void;
   disabled?: boolean;
   label?: string;
+  hint?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
@@ -90,13 +94,13 @@ export function QrCameraButton({ onCode, disabled = false, label = 'Scanner le Q
     <div className="qr-camera-control">
       <Button variant="secondary" size="sm" icon={open ? CameraOff : Camera} disabled={disabled}
         onClick={() => { setError(''); setOpen((value) => !value); }}>
-        {open ? 'Fermer la caméra' : label}
+        {open ? <StaticText source={"Fermer la caméra"} /> : <StaticText source={label} />}
       </Button>
       {open && <div className="qr-camera-view" role="status">
         <video ref={videoRef} playsInline muted aria-label="Caméra de lecture du code QR" />
-        <span>Placez le QR enseignant dans le cadre</span>
+        <span><StaticText source={hint} /></span>
       </div>}
-      {error && <span className="tiny muted qr-camera-error" role="status">{error}</span>}
+      {error && <span className="tiny muted qr-camera-error" role="status"><StaticText source={error} /></span>}
     </div>
   );
 }
