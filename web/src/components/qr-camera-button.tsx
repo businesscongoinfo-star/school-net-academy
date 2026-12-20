@@ -3,17 +3,13 @@ import { Camera, CameraOff } from 'lucide-react';
 import { Button } from './ui';
 import { StaticText } from './static-text';
 
-type DetectedCode = { rawValue?: string };
-type Detector = { detect: (source: CanvasImageSource) => Promise<DetectedCode[]> };
-type DetectorConstructor = new (options?: { formats?: string[] }) => Detector;
+type Scanner = {
+  start: () => Promise<void>;
+  stop: () => void;
+  destroy: () => void;
+};
 
-declare global {
-  interface Window {
-    BarcodeDetector?: DetectorConstructor;
-  }
-}
-
-/** Lecteur QR par caméra intégré (Chrome Android / navigateurs exposant BarcodeDetector). */
+/** Lecteur vidéo QR : BarcodeDetector natif avec décodeur JavaScript de repli pour les mobiles. */
 export function QrCameraButton({
   onCode, disabled = false, label = 'Scanner le QR avec la caméra', hint = 'Placez le code QR dans le cadre.',
 }: {
@@ -31,8 +27,8 @@ export function QrCameraButton({
   useEffect(() => {
     if (!open) return undefined;
     let stopped = false;
-    let stream: MediaStream | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let detected = false;
+    let scanner: Scanner | null = null;
 
     async function start() {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -40,43 +36,40 @@ export function QrCameraButton({
         setOpen(false);
         return;
       }
-      const BarcodeDetector = window.BarcodeDetector;
-      if (!BarcodeDetector) {
-        setError('Le scan QR par caméra n’est pas pris en charge sur cet appareil. Utilisez la douchette ou le badge NFC.');
-        setOpen(false);
-        return;
-      }
+      const video = videoRef.current;
+      if (!video) return;
+
       try {
-        const detector = new BarcodeDetector({ formats: ['qr_code'] });
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' } }, audio: false,
+        // Chargé uniquement à l’ouverture : utilise BarcodeDetector quand il existe,
+        // sinon son worker JavaScript prend le relais (notamment sur Safari mobile).
+        const { default: QrScanner } = await import('qr-scanner');
+        if (stopped) return;
+        scanner = new QrScanner(video, (result) => {
+          if (stopped || detected) return;
+          const value = result.data.trim();
+          if (!value) return;
+          detected = true;
+          onCodeRef.current(value);
+          setOpen(false);
+        }, {
+          preferredCamera: 'environment',
+          maxScansPerSecond: 10,
+          returnDetailedScanResult: true,
         });
-        const video = videoRef.current;
-        if (!video || stopped) {
-          stream.getTracks().forEach((track) => track.stop());
+        await scanner.start();
+        if (stopped) {
+          scanner?.stop();
+          scanner?.destroy();
+          scanner = null;
           return;
         }
-        video.srcObject = stream;
-        await video.play();
         setError('');
-        const readFrame = async () => {
-          if (stopped || !video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-          try {
-            const codes = await detector.detect(video);
-            const value = codes.find((code) => code.rawValue?.trim())?.rawValue?.trim();
-            if (value) {
-              onCodeRef.current(value);
-              setOpen(false);
-              return;
-            }
-          } catch { /* aucune lecture sur cette image : continuer */ }
-          if (!stopped) timer = setTimeout(readFrame, 350);
-        };
-        void readFrame();
       } catch (cause) {
-        setError(cause instanceof Error && cause.name === 'NotAllowedError'
+        if (stopped) return;
+        const errorName = cause instanceof Error ? cause.name : '';
+        setError(errorName === 'NotAllowedError'
           ? 'Autorisez l’accès à la caméra pour scanner la carte.'
-          : 'Impossible d’ouvrir la caméra. Utilisez le code QR ou le badge NFC.');
+          : 'Impossible d’ouvrir la caméra ou de lire le QR. Vérifiez l’autorisation et réessayez.');
         setOpen(false);
       }
     }
@@ -84,8 +77,11 @@ export function QrCameraButton({
 
     return () => {
       stopped = true;
-      if (timer) clearTimeout(timer);
-      stream?.getTracks().forEach((track) => track.stop());
+      if (scanner) {
+        scanner.stop();
+        scanner.destroy();
+        scanner = null;
+      }
       if (videoRef.current) videoRef.current.srcObject = null;
     };
   }, [open]);

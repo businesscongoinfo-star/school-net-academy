@@ -26,8 +26,8 @@ type Response = {
 /**
  * Notifications automatiques des familles.
  *
- * Un établissement peut couper un canal par événement ; tout est actif par
- * défaut. L'écran montre aussi l'état réel des canaux (aucune promesse en
+ * Un établissement peut couper les canaux optionnels par événement ; les
+ * e-mails et SMS de pointage sont obligatoires. L'écran montre l'état réel des canaux (aucune promesse en
  * l'air : on indique le fournisseur, l'expéditeur et l'adresse de secours).
  */
 export function NotificationsPanel() {
@@ -87,7 +87,7 @@ export function NotificationsPanel() {
           <span className="stat-icon" style={{ flex: 'none' }}><Bell size={17} /></span>
           <div className="grow">
             <h3 style={{ fontSize: 15 }}>{<StaticText source={"Notifications automatiques des familles"} />}</h3>
-            <p className="small muted" style={{ marginTop: 4 }}>{<StaticText source={"Inscription, paiement, note, absence, candidature, annonce, bibliothèque, carte scolaire : choisissez les canaux e-mail, SMS et WhatsApp pour chaque événement. WhatsApp est désactivé par défaut."} />}</p>
+            <p className="small muted" style={{ marginTop: 4 }}>{<StaticText source={"Les e-mails et SMS de pointage (présent, absent, retard, excusé) sont toujours requis. Réglez ici les autres événements; WhatsApp est désactivé par défaut."} />}</p>
           </div>
           <Badge tone="primary">{data.events.length}{<StaticText source={" événements"} />}</Badge>
         </div>
@@ -194,6 +194,7 @@ export function NotificationsPanel() {
             </thead>
             <tbody>
               {data.events.map((event) => {
+                const requiredAttendance = event.kind === 'absence';
                 const row = matrix[event.kind] ?? { email: true, sms: true, whatsapp: false };
                 return (
                   <tr key={event.kind}>
@@ -205,22 +206,24 @@ export function NotificationsPanel() {
                       <label className="checkbox">
                         <input
                           type="checkbox"
-                          checked={row.email}
-                          disabled={!data.canEdit}
+                          checked={requiredAttendance || row.email}
+                          disabled={!data.canEdit || requiredAttendance}
                           onChange={() => toggle(event.kind, 'email')}
                         />
-                        <span className="tiny">{row.email ? 'Envoyé' : 'Coupé'}</span>
+                        <span className="tiny">{requiredAttendance
+                          ? <StaticText source={"Obligatoire"} /> : row.email ? 'Envoyé' : 'Coupé'}</span>
                       </label>
                     </td>
                     <td>
                       <label className="checkbox">
                         <input
                           type="checkbox"
-                          checked={row.sms}
-                          disabled={!data.canEdit}
+                          checked={requiredAttendance || row.sms}
+                          disabled={!data.canEdit || requiredAttendance}
                           onChange={() => toggle(event.kind, 'sms')}
                         />
-                        <span className="tiny">{row.sms ? 'Envoyé' : 'Coupé'}</span>
+                        <span className="tiny">{requiredAttendance
+                          ? <StaticText source={"Obligatoire"} /> : row.sms ? 'Envoyé' : 'Coupé'}</span>
                       </label>
                     </td>
                     <td>

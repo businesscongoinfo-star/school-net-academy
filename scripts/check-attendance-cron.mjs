@@ -6,13 +6,20 @@ process.env.SEED_DEMO = '0';
 delete process.env.STUDENT_PORTAL_ENABLED;
 process.env.STUDENT_PORTAL_PILOT = '1';
 delete process.env.VERCEL;
+for (const key of [
+  'MAIL_RELAY_URL', 'MAIL_RELAY_SECRET', 'MAIL_PROVIDER', 'RESEND_API_KEY', 'BREVO_API_KEY',
+  'SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'SMS_PROVIDER', 'SMS_API_URL', 'SMS_API_KEY', 'SMS_USERNAME',
+  'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'ESMS_SMS_API_KEY', 'ESMS_API_KEY',
+  'BREVO_SMS_API_KEY', 'SMS_DEVICE_TOKEN',
+]) delete process.env[key];
 delete process.env.ATTENDANCE_CRON_SECRET;
 delete process.env.CRON_SECRET;
 
 const { app, ready } = await import('../server/app.js');
 await ready;
-const { run, all } = await import('../server/db.js');
-const { saveNotificationSettings } = await import('../server/settings.js');
+const { run, all, get } = await import('../server/db.js');
+const { createSession, sessionCookie } = await import('../server/auth.js');
+const { saveNotificationSettings, notificationSettings } = await import('../server/settings.js');
 const { notifyAttendance, notifyStaff } = await import('../server/notify.js');
 const timestamp = new Date().toISOString();
 run(`INSERT INTO tenants(id,name,kind,institution_type,country,country_code,currency,status,created_at,updated_at)
@@ -44,7 +51,12 @@ run(`INSERT INTO student_accounts(student_id,user_id,school_id,created_at) VALUE
   'notify-student', 'notify-student-account', 'notify-school', timestamp);
 run(`INSERT INTO student_accounts(student_id,user_id,school_id,created_at) VALUES(?,?,?,?)`,
   'notify-student-suspended', 'notify-student-suspended', 'notify-school', timestamp);
+run("UPDATE students SET guardian_phone='+242061234567' WHERE id='notify-student'");
 saveNotificationSettings({ absence: { email: false, sms: false, whatsapp: false } }, 'notify-school');
+assert.equal(notificationSettings('notify-school').absence.email, true,
+  'school preferences cannot disable attendance emails');
+assert.equal(notificationSettings('notify-school').absence.sms, true,
+  'school preferences cannot disable attendance SMS');
 
 const server = app.listen(0, '127.0.0.1');
 await new Promise((resolve) => server.once('listening', resolve));
@@ -84,13 +96,88 @@ try {
   const familyRecipients = all(`SELECT user_id AS userId FROM notifications
     WHERE tenant_id='notify-school' AND kind='presence' ORDER BY user_id`).map((row) => row.userId);
   assert.deepEqual(familyRecipients, ['notify-parent', 'notify-student-account'],
-    'automatic absence alerts reach the linked parent and active university account');
+    'attendance alerts reach the linked parent and active university account');
+  const attendanceEmails = all(`SELECT to_email AS recipient FROM email_outbox
+    WHERE tenant_id='notify-school' AND student_id='notify-student' AND kind='presence'
+    ORDER BY to_email`).map((row) => row.recipient);
+  assert.deepEqual(attendanceEmails, ['notify-parent@example.test', 'notify-student-account@example.test'],
+    'pointage emails are queued for the parent and active student account even when school toggles are off');
+  const attendanceSms = all(`SELECT status,to_number AS recipient FROM sms_outbox
+    WHERE tenant_id='notify-school' ORDER BY created_at`);
+  assert.equal(attendanceSms.length, 1, 'one SMS attempt is recorded for the guardian phone');
+  assert.equal(attendanceSms[0].status, 'bloque_abonnement',
+    'the SMS attempt still obeys the paid-subscription gate');
+  assert.equal(attendanceSms[0].recipient, '+242061234567');
   await notifyAttendance({
     studentId: 'notify-student-suspended', status: 'absent', date: '2026-11-02',
     session: 'Avant-midi', schoolId: 'notify-school', includeStudent: true,
   });
   assert.equal(all(`SELECT id FROM notifications WHERE user_id='notify-student-suspended'`).length, 0,
     'an inactive student account must not receive absence notices');
+
+  const attendanceSession = createSession('notify-admin');
+  const attendanceCookie = sessionCookie(attendanceSession.token).split(';')[0];
+  async function attendanceRequest(path, method, body) {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { cookie: attendanceCookie, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    assert.equal(response.status, 200, `${method} ${path}: ${text}`);
+    return text ? JSON.parse(text) : null;
+  }
+  const outboxCounts = () => ({
+    emails: get(`SELECT COUNT(*) AS count FROM email_outbox
+      WHERE tenant_id='notify-school' AND student_id='notify-student' AND kind='presence'`)?.count ?? 0,
+    sms: get("SELECT COUNT(*) AS count FROM sms_outbox WHERE tenant_id='notify-school'")?.count ?? 0,
+  });
+  async function waitForOutbox(expected, message) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const actual = outboxCounts();
+      if (actual.emails >= expected.emails && actual.sms >= expected.sms) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.deepEqual(outboxCounts(), expected, message);
+  }
+  let expectedOutbox = outboxCounts();
+  const expectAttendanceNotice = async (message) => {
+    expectedOutbox = { emails: expectedOutbox.emails + 2, sms: expectedOutbox.sms + 1 };
+    await waitForOutbox(expectedOutbox, message);
+  };
+  const routeMark = (status) => attendanceRequest('/api/attendance/mark', 'POST', {
+    studentId: 'notify-student', date: '2026-11-02', session: 'Notification test', status,
+  });
+
+  const createdAttendance = await routeMark('present');
+  assert.equal(createdAttendance.item.status, 'present');
+  await expectAttendanceNotice('a new present movement sends email to the parent and student plus one SMS attempt');
+  await routeMark('present');
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(outboxCounts(), expectedOutbox, 're-saving an unchanged status must not send duplicate alerts');
+  await routeMark('absent');
+  await expectAttendanceNotice('changing a pointage to absent sends both required channels');
+  await attendanceRequest(`/api/attendance/${createdAttendance.item.id}`, 'PATCH', { status: 'retard' });
+  await expectAttendanceNotice('correcting a pointage to late sends both required channels');
+  await attendanceRequest(`/api/attendance/${createdAttendance.item.id}`, 'PATCH', { status: 'excuse' });
+  await expectAttendanceNotice('correcting a pointage to excused sends both required channels');
+  await attendanceRequest(`/api/attendance/${createdAttendance.item.id}`, 'DELETE');
+  await expectAttendanceNotice('deleting a pointage is reported to the family');
+
+  run("UPDATE students SET card_code='SNA-26-NTFY01' WHERE id='notify-student'");
+  const cardScan = (status) => attendanceRequest('/api/cards/scan', 'POST', {
+    code: 'SNA-26-NTFY01', status, source: 'qr',
+  });
+  const firstCardScan = await cardScan('present');
+  assert.equal(firstCardScan.attendance.status, 'present');
+  await expectAttendanceNotice('a QR card scan sends both required channels');
+  const repeatedCardScan = await cardScan('present');
+  assert.equal(repeatedCardScan.alreadyMarked, true);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(outboxCounts(), expectedOutbox, 're-scanning the same card status must not duplicate alerts');
+  const changedCardScan = await cardScan('retard');
+  assert.equal(changedCardScan.alreadyMarked, false);
+  await expectAttendanceNotice('changing the status during a QR card scan sends both required channels');
 
   await notifyStaff({
     schoolId: 'notify-school', roles: ['admin', 'teacher', 'staff'], kind: 'presence',
@@ -103,7 +190,7 @@ try {
   assert.deepEqual(staffRecipients, ['notify-admin', 'notify-attendance-staff', 'notify-teacher'],
     'attendance summaries reach active authorized staff only');
 
-  console.log('✓ Cron des absences : Bearer requis, tâche inactive sans établissement, notifications réservées au parent, au compte étudiant actif et au personnel habilité.');
+  console.log('✓ Présences : e-mail/SMS à chaque statut, correction, suppression et changement par QR; doublons évités, cron sécurisé et destinataires actifs.');
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }

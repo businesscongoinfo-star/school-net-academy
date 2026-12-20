@@ -170,8 +170,10 @@ try {
   assert.equal(notificationSettings.matrix.absence.whatsapp, false, 'WhatsApp doit être désactivé par défaut.');
   assert.equal(notificationSettings.channels.whatsapp.ready, true);
   const saved = await api(schoolAdmin, 'PUT', '/api/notifications/settings', {
-    matrix: { absence: { email: true, sms: true, whatsapp: true } },
+    matrix: { absence: { email: false, sms: false, whatsapp: true } },
   });
+  assert.equal(saved.matrix.absence.email, true, 'les e-mails de pointage restent obligatoires');
+  assert.equal(saved.matrix.absence.sms, true, 'les SMS de pointage restent obligatoires');
   assert.equal(saved.matrix.absence.whatsapp, true, 'L’établissement doit pouvoir choisir WhatsApp par événement.');
   const teamSettings = await api(schoolAdmin, 'GET', '/api/team');
   const settingsDb = new DatabaseSync(databaseFile);

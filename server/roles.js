@@ -27,16 +27,16 @@ export const STAFF_ROLES = {
   ),
   censeur: role(
     'Censeur / Préfet des études',
-    'Scolarité, classes, présences, notes et emplois du temps.',
+    'Scolarité, classes, présences, notes et emplois du temps; dérogations temporaires de frais avec motif et échéance.',
     ['students', 'classes', 'attendance', 'grades', 'timetable', 'announcements', 'cards', 'analytics'],
     'Pédagogie',
-    { permissions: ['students.manage', 'attendance.manage', 'grades.manage', 'grades.publish', 'timetable.manage'] },
+    { permissions: ['students.manage', 'attendance.manage', 'attendance.access_override', 'grades.manage', 'grades.publish', 'timetable.manage'] },
   ),
   surveillant: role(
     'Surveillant général',
-    'Présences, retards, absences et discipline au quotidien.',
+    'Présences, retards, absences et discipline; dérogations temporaires de frais avec motif et échéance.',
     ['students', 'classes', 'attendance', 'announcements'], 'Vie scolaire',
-    { permissions: ['attendance.manage'] },
+    { permissions: ['attendance.manage', 'attendance.access_override'] },
   ),
   secretaire: role(
     'Secrétaire / Scolarité',
@@ -313,6 +313,10 @@ export function moduleForPath(path) {
   // explicitement les données personnelles et réservent le pointage aux rôles
   // autorisés ; les autres routes de présence restent soumises au module.
   if (clean === 'attendance/team' || clean.startsWith('attendance/team/')) return null;
+  // Les scans/signatures de carte font partie du module Présences. Les routes
+  // de dérogation imposent leur propre permission financière ou de pointage.
+  if (clean === 'cards/scan' || /^cards\/[^/]+\/sign$/.test(clean)) return 'attendance';
+  if (/^cards\/[^/]+\/access-override$/.test(clean)) return null;
   const [first] = clean.split('/');
   if (!first) return null;
   if (ALWAYS_ALLOWED.has(first)) return null;

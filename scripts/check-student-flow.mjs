@@ -46,6 +46,8 @@ try {
   assert.ok(adminCookie);
   const portalStatus = await call('/student-portal/status', { cookie: adminCookie, expected: 200 });
   assert.equal(portalStatus.json.enabled, true);
+  assert.match(portalStatus.response.headers.get('permissions-policy') ?? '', /camera=\(self\)/,
+    'the same-origin page must be permitted to open a camera for QR scanning');
 
   const studentTotals = get(`SELECT COUNT(*) AS total,
       SUM(CASE WHEN gender='F' THEN 1 ELSE 0 END) AS girls,
@@ -227,7 +229,52 @@ try {
   const accessStaffCookie = sessionCookie(accessStaffSession.token).split(';')[0];
   await call(`/cards/${studentId}/access-override`, {
     method: 'POST', cookie: accessStaffCookie, expected: 403,
-    body: { reason: 'Le surveillant ne doit pas pouvoir déroger.', validUntil: financeToday },
+    body: { reason: 'Le personnel d’accueil ne doit pas pouvoir déroger.', validUntil: financeToday },
+  });
+
+  const attendanceStaffId = 'student-access-attendance-supervisor';
+  run(`INSERT INTO users(id,email,password_hash,name,role,tenant_id,home_tenant_id,status,staff_role,created_at,updated_at)
+    VALUES(?,?,?,'Responsable des présences','staff','tnt_demo','tnt_demo','actif','surveillant',?,?)`,
+  attendanceStaffId, 'attendance.supervisor@example.test', hashPassword('Attendance-Supervisor-2026!'), accessStaffAt, accessStaffAt);
+  const attendanceStaffSession = createSession(attendanceStaffId);
+  const attendanceStaffCookie = sessionCookie(attendanceStaffSession.token).split(';')[0];
+  const supervisorBlockedScan = await call('/cards/scan', {
+    method: 'POST', cookie: attendanceStaffCookie, expected: 200,
+    body: { code: issuedCard.json.card.cardCode, status: 'present', source: 'qr' },
+  });
+  assert.equal(supervisorBlockedScan.json.access.allowed, false);
+  assert.equal(supervisorBlockedScan.json.attendance, null,
+    'a surveillant can scan a card to identify unpaid access without recording attendance');
+  const supervisorGrant = await call(`/cards/${studentId}/access-override`, {
+    method: 'POST', cookie: attendanceStaffCookie, expected: 201,
+    body: { reason: 'Paiement annoncé, validation comptable en attente.', validUntil: financeToday },
+  });
+  assert.equal(supervisorGrant.json.access.allowed, true,
+    'the attendance role can grant a reasoned, dated temporary exception');
+  assert.equal('balanceMinor' in supervisorGrant.json.access.fees[0], false,
+    'attendance staff may handle the exception without seeing exact fee balances');
+  assert.equal('reason' in supervisorGrant.json.access.override, false,
+    'the exception reason remains visible only to management/finance');
+  const supervisorRevoke = await call(`/cards/${studentId}/access-override`, {
+    method: 'DELETE', cookie: attendanceStaffCookie, expected: 200,
+  });
+  assert.equal(supervisorRevoke.json.access.allowed, false);
+
+  const censeurId = 'student-access-censeur';
+  run(`INSERT INTO users(id,email,password_hash,name,role,tenant_id,home_tenant_id,status,staff_role,created_at,updated_at)
+    VALUES(?,?,?,'Censeur accès','staff','tnt_demo','tnt_demo','actif','censeur',?,?)`,
+  censeurId, 'censeur.access@example.test', hashPassword('Censeur-Access-2026!'), accessStaffAt, accessStaffAt);
+  const censeurSession = createSession(censeurId);
+  const censeurCookie = sessionCookie(censeurSession.token).split(';')[0];
+  const censeurGrant = await call(`/cards/${studentId}/access-override`, {
+    method: 'POST', cookie: censeurCookie, expected: 201,
+    body: { reason: 'Paiement confirmé, rapprochement en attente.', validUntil: financeToday },
+  });
+  assert.equal(censeurGrant.json.access.allowed, true, 'the censeur role is also allowed to grant a temporary exception');
+  assert.equal('balanceMinor' in censeurGrant.json.access.fees[0], false);
+  assert.equal('reason' in censeurGrant.json.access.override, false);
+  await call(`/cards/${studentId}/access-override`, {
+    method: 'DELETE', cookie: censeurCookie, expected: 200,
   });
 
   const overrideUntil = new Date(Date.parse(`${financeToday}T00:00:00.000Z`) + 7 * 86_400_000)

@@ -362,7 +362,7 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', req.path === '/activation-etudiant' ? 'no-referrer' : 'strict-origin-when-cross-origin');
   if (req.path === '/activation-etudiant') res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
   next();
 });
 

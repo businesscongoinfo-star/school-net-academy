@@ -39,7 +39,9 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
   const toast = useToast();
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const canOverrideAccess = user?.role === 'admin' || hasStaffPermission(user, 'finance.manage');
+  const canOverrideAccess = user?.role === 'admin'
+    || hasStaffPermission(user, 'finance.manage')
+    || hasStaffPermission(user, 'attendance.access_override');
   const inputRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState('');
   const [status, setStatus] = useState<Status>(defaultStatus);
@@ -304,7 +306,7 @@ function FinancialAccessNotice({ access, canOverride, pending, onGrant, onRevoke
           </Button>
         </div>
       ) : (
-        <p className="tiny muted">Enregistrez le paiement dans la section Finances, ou demandez une dérogation temporaire à la direction.</p>
+        <p className="tiny muted"><StaticText source={"Enregistrez le paiement dans la section Finances, ou demandez une dérogation temporaire à la direction, à la finance ou au responsable de pointage habilité."} /></p>
       )}
     </div>
   );

@@ -14,9 +14,11 @@
  * Tous les envois sont « best-effort » : une panne du fournisseur ne doit jamais
  * faire échouer l'action métier (paiement, note, inscription…).
  */
-import { all, get } from './db.js';
+import { waitUntil } from '@vercel/functions';
+import { all, get, isDirty } from './db.js';
 import { defaultSmsText, notify, notifyGuardian, sendSms, sendWhatsApp } from './platform.js';
 import { renderEmail, sendMail } from './mailer.js';
+import { flush } from './persist.js';
 import { channelEnabled, mailReady } from './settings.js';
 import { staffCanAccess } from './roles.js';
 import { publicAppUrl } from './env.js';
@@ -24,6 +26,30 @@ import { publicAppUrl } from './env.js';
 const APP_URL = publicAppUrl();
 const appLink = (path = '/app') => `${APP_URL}${path}`;
 const firstNameOf = (name = '') => String(name).trim().split(/\s+/)[0] || '';
+
+/** Deliver after the durable HTTP write, and keep delivery plus its outbox writes alive. */
+export function deferNotification(work, response = null) {
+  const responseFinished = response && !response.writableEnded && !response.finished
+    ? new Promise((resolve) => {
+      response.once('finish', resolve);
+      response.once('close', resolve);
+    })
+    : Promise.resolve();
+  const pending = responseFinished
+    .then(() => (typeof work === 'function' ? work() : work))
+    .catch(() => null)
+    .then(async () => {
+      // The request's write guard commits before `finish`; notification outbox
+      // rows are written afterwards, so publish them before a serverless task ends.
+      if (process.env.VERCEL && isDirty()) {
+        try { await flush(); } catch { /* the normal persistence retry can recover */ }
+      }
+    });
+  if (process.env.VERCEL) {
+    try { waitUntil(pending); return; } catch { /* laisser la tâche finir dans le processus */ }
+  }
+  void pending;
+}
 
 /** Comptes internes d'une école (direction et/ou enseignants). */
 export function staffOf(schoolId, roles = ['admin', 'teacher']) {
@@ -313,18 +339,33 @@ export async function notifyGrade({ studentId, subject, score, term, schoolId })
   }).catch(() => null);
 }
 
-/** Absence / retard pointé → tuteur prévenu. */
-export async function notifyAttendance({ studentId, status, date, session, schoolId, includeStudent = false }) {
+/** Tout changement de pointage → e-mail et SMS au tuteur, et au compte étudiant universitaire actif. */
+export async function notifyAttendance({
+  studentId, status, date, session, schoolId, includeStudent = true, localTime = null, source = null,
+}) {
   if (!studentId) return null;
-  const label = status === 'absent' ? 'absent(e)' : status === 'retard' ? 'en retard' : status;
+  const labels = {
+    present: 'présent(e)', absent: 'absent(e)', retard: 'en retard', excuse: 'excusé(e)',
+    supprime: 'supprimé',
+  };
+  const label = labels[status] ?? status;
+  const student = get('SELECT first_name AS firstName,last_name AS lastName FROM students WHERE id=?', studentId);
+  const studentName = `${student?.firstName ?? ''} ${student?.lastName ?? ''}`.trim();
+  const time = localTime ? ` à ${localTime}` : '';
+  const origin = source ? ` (pointage ${source})` : '';
+  const title = status === 'supprime' ? 'Pointage supprimé' : `Présence : ${label}`;
+  const body = status === 'supprime'
+    ? `Le pointage du ${date} (${session}) a été supprimé par l’établissement${time}${origin}.`
+    : `Le pointage de l’élève est « ${label} » le ${date} (${session})${time}${origin}. `
+      + 'Contactez l’établissement si ce statut doit être corrigé.';
+  const sms = defaultSmsText(title, `${studentName ? `${studentName} · ` : ''}${date} (${session})${time}${origin}`);
   return notifyGuardian(studentId, {
-    kind: 'presence',
-    title: `Présence : ${label}`,
-    body: `Le pointage de l’élève est « ${label} » le ${date} (${session}). Contactez l’établissement si ce statut doit être corrigé.`,
-    sms: `School Net : l’eleve est ${label} le ${date} (${session}).`,
-    link: '/app/mes-enfants',
-    includeStudent,
-    studentAccountOnly: includeStudent,
+    kind: 'presence', title, body, sms,
+    link: '/app/mes-enfants', email: true,
+    includeStudent, studentAccountOnly: includeStudent,
+    // Le pointage impose l'e-mail/SMS même si l'école les désactive; WhatsApp
+    // reste facultatif. Les contrôles plateforme (abonnement/passerelle) restent actifs.
+    channels: ['email', 'sms', ...(channelEnabled('presence', 'whatsapp', schoolId) ? ['whatsapp'] : [])],
   }).catch(() => null);
 }
 
