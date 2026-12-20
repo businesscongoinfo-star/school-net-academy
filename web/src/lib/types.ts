@@ -147,6 +147,10 @@ export interface Teacher {
   emergencyPhone?: string | null;
   photo?: string | null;
   photoThumb?: string | null;
+  cardCode?: string | null;
+  cardNfcTag?: string | null;
+  cardIssuedAt?: string | null;
+  schoolName?: string | null;
   salaryMinor?: number | null;
   salary?: number | null;
   currency?: string | null;
@@ -701,11 +705,21 @@ export interface CardsResponse {
   stats: { total: number; issued: number; missing: number; nfc: number; scansToday: number };
 }
 
+export interface StudentFeeAccess {
+  allowed: boolean;
+  status: 'a_jour' | 'impaye' | 'derogation' | 'indisponible' | string;
+  categories: ('scolarite' | 'examen')[];
+  counts: { scolarite: number; examen: number };
+  fees: { category: 'scolarite' | 'examen'; label: string; balanceMinor?: number; currency?: string }[];
+  override: { validUntil: string; reason?: string } | null;
+}
+
 export interface CardScanResult {
   card: SchoolCard;
   attendance: CardAttendance | null;
   alreadyMarked: boolean;
   previousStatus?: string | null;
+  access: StudentFeeAccess;
 }
 
 /* ------------------------------ Plateforme ------------------------------- */
@@ -752,11 +766,37 @@ export interface SubscriptionInvoice {
   createdAt: string;
 }
 
+export interface BillingInvoice {
+  id: string;
+  reference: string;
+  plan: string;
+  amount?: number | null;
+  amountFcfa?: number | null;
+  currency: string;
+  method: string;
+  status: string;
+  periodStart?: string | null;
+  periodEnd?: string | null;
+  createdAt: string;
+}
+
 export interface BillingResponse {
   tenant: TenantSummary | null;
   access: AccessState;
+  currentSubscription?: {
+    planId: string | null;
+    planName: string;
+    period: string | null;
+    features: string[];
+    reference: string | null;
+    method: string | null;
+    periodStart: string | null;
+    periodEnd: string | null;
+    daysLeft: number | null;
+  } | null;
+  teamUsage?: { used: number; limit: number; remaining: number | null; unlimited: boolean; percent: number } | null;
   plans: Plan[];
-  invoices: SubscriptionInvoice[];
+  invoices: BillingInvoice[];
   currency?: string;
   baseCurrency?: string;
   rates?: Record<string, number>;

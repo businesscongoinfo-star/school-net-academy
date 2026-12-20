@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import {
@@ -97,6 +98,16 @@ function nextEmployeeNumber(schoolId) {
   return code;
 }
 
+/** Code lisible du badge enseignant; le code n'est pas un secret d'authentification. */
+function newTeacherCardCode() {
+  const year = String(new Date().getFullYear()).slice(-2);
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const code = `TCH-${year}-${randomBytes(4).toString('hex').toUpperCase()}`;
+    if (!get('SELECT 1 AS x FROM teachers WHERE card_code = ?', code)) return code;
+  }
+  throw new Error('Impossible de générer un code de carte unique.');
+}
+
 /** Ligne SQL → objet public, avec masquage des données sensibles. */
 function teacherPublic(row, { isAdmin, currency }) {
   if (!row) return null;
@@ -131,6 +142,10 @@ function teacherPublic(row, { isAdmin, currency }) {
     emergencyPhone: row.emergency_phone ?? null,
     photo: row.photo_url ?? null,
     photoThumb: row.photo_thumb ?? null,
+    cardCode: isAdmin ? row.card_code ?? null : null,
+    cardNfcTag: isAdmin ? row.card_nfc_tag ?? null : null,
+    cardIssuedAt: row.card_issued_at ?? null,
+    schoolName: row.school_name ?? 'School Net Academy',
     // Rémunération et coordonnées bancaires : direction uniquement.
     salaryMinor: isAdmin ? salaryMinor : null,
     salary: isAdmin ? fromMinor(salaryMinor, currencyCode) : null,
@@ -146,7 +161,8 @@ function teacherPublic(row, { isAdmin, currency }) {
 
 const SELECT_COLUMNS = `t.*,
   (SELECT COUNT(*) FROM classes c WHERE c.teacher_id = t.id) AS class_count,
-  (SELECT COUNT(*) FROM courses co WHERE co.teacher_id = t.id) AS course_count`;
+  (SELECT COUNT(*) FROM courses co WHERE co.teacher_id = t.id) AS course_count,
+  (SELECT name FROM tenants school WHERE school.id = t.school_id) AS school_name`;
 
 router.get('/', asyncHandler(async (req, res) => {
   if (req.user.role === 'parent') throw forbidden();
@@ -246,14 +262,15 @@ router.post('/', asyncHandler(async (req, res) => {
   const ts = now();
   const salaryMinor = data.salary === undefined || data.salary === null ? null : toMinor(data.salary, currency);
   const employeeNumber = nextEmployeeNumber(schoolId);
+  const cardCode = newTeacherCardCode();
 
   run(
     `INSERT INTO teachers (id, first_name, last_name, email, phone, subject, status, hired_at, notes,
        school_id, employee_number, gender, birth_date, birth_place, nationality, marital_status,
        address, city, id_type, id_number, diploma, specialty, contract_type, salary_minor,
        bank_name, bank_account, emergency_name, emergency_phone, photo_url, photo_thumb,
-       created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       card_code, card_issued_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, data.firstName, data.lastName, email, data.phone ?? null, data.subject, data.status,
     data.hiredAt ?? null, data.notes ?? null, schoolId, employeeNumber,
     data.gender ?? null, data.birthDate ?? null, data.birthPlace ?? null, data.nationality ?? null,
@@ -261,7 +278,7 @@ router.post('/', asyncHandler(async (req, res) => {
     data.idNumber ?? null, data.diploma ?? null, data.specialty ?? null, data.contractType ?? null,
     salaryMinor, data.bankName ?? null, data.bankAccount ?? null, data.emergencyName ?? null,
     data.emergencyPhone ?? null, cleanPhoto(data.photo) ?? null, cleanPhoto(data.photoThumb) ?? null,
-    ts, ts,
+    cardCode, ts, ts, ts,
   );
 
   recordAudit({
@@ -282,6 +299,27 @@ router.post('/', asyncHandler(async (req, res) => {
     kind: 'enseignant',
   });
   res.status(201).json({ teacher: teacherPublic(created, { isAdmin: true, currency }) });
+}));
+
+router.post('/:id/card', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden();
+  const school = schoolScope(req.user, 't');
+  const existing = get(`SELECT ${SELECT_COLUMNS} FROM teachers t WHERE t.id = ? AND ${school.sql}`,
+    req.params.id, ...school.params);
+  if (!existing) throw notFound('Enseignant introuvable.');
+  const data = parseBody(z.object({ reissue: z.boolean().optional() }).strict(), req.body);
+  const cardCode = existing.card_code && !data.reissue ? existing.card_code : newTeacherCardCode();
+  const ts = now();
+  const issuedAt = existing.card_code && !data.reissue ? existing.card_issued_at ?? ts : ts;
+  run('UPDATE teachers SET card_code = ?, card_issued_at = ?, updated_at = ? WHERE id = ?',
+    cardCode, issuedAt, ts, existing.id);
+  recordAudit({
+    req, action: existing.card_code && data.reissue ? 'enseignant.carte.renouvelee' : 'enseignant.carte.emise',
+    entity: 'teacher', entityId: existing.id,
+    before: { cardCode: existing.card_code ?? null }, after: { cardCode },
+  });
+  const teacher = get(`SELECT ${SELECT_COLUMNS} FROM teachers t WHERE t.id = ?`, existing.id);
+  res.json({ teacher: teacherPublic(teacher, { isAdmin: true, currency: currencyOf(schoolIdOf(req.user)) }) });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {

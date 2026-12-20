@@ -192,6 +192,22 @@ export async function forceReload() {
   }
 }
 
+/**
+ * Abandonne un changement local non publié et recharge exactement le dernier
+ * instantané durable. Utilisé quand une préparation d'archive ou une suppression
+ * ne peut pas confirmer sa publication sur le stockage partagé.
+ */
+export async function restorePublishedSnapshot() {
+  if (!supabaseConfigured) return { reloaded: false, mode: 'local' };
+  try {
+    const state = await fetchState();
+    if (!state?.payload) return { reloaded: false, error: 'instantané durable introuvable' };
+    return { ...(await reloadRemote(Number(state.version ?? 0))), mode: 'supabase' };
+  } catch (error) {
+    return { reloaded: false, error: String(error?.message ?? error), mode: 'supabase' };
+  }
+}
+
 /* ------------------------- Verrou d'écriture (bail) ----------------------- */
 
 async function claimLease(timeoutMs) {
@@ -337,14 +353,19 @@ export function writeGuard() {
     const withdrawalMutation = req.method === 'POST' && /^\/api\/finance\/withdrawals(?:\/challenge)?$/.test(path);
     const closureMutation = (req.method === 'POST' && /^\/api\/schools\/[^/]+\/(closure-code|closure-request)$/.test(path))
       || (req.method === 'DELETE' && /^\/api\/schools\/[^/]+$/.test(path));
+    const tenantArchivePreparation = req.method === 'POST' && /^\/api\/platform\/tenants\/[^/]+\/archive$/.test(path);
+    const tenantDeletion = req.method === 'DELETE' && /^\/api\/platform\/tenants\/[^/]+$/.test(path);
     const impersonationMutation = req.method === 'POST'
       && /^\/api\/platform\/tenants\/[^/]+\/impersonate(?:\/confirm)?$/.test(path);
     const protectedAuth = ['/api/auth/login', '/api/auth/mfa/verify', '/api/platform/signup'].includes(path)
-      || oauthCallback || financialArchive || emailCodeMutation || withdrawalMutation || closureMutation || impersonationMutation;
-    const protectedError = financialArchive ? 'Archivage temporairement indisponible. Réessayez.'
-      : withdrawalMutation || closureMutation || impersonationMutation
-        ? 'Opération sécurisée temporairement indisponible. Réessayez dans un instant.'
-        : 'Connexion temporairement indisponible. Réessayez dans un instant.';
+      || oauthCallback || financialArchive || emailCodeMutation || withdrawalMutation || closureMutation
+      || tenantArchivePreparation || tenantDeletion || impersonationMutation;
+    const protectedError = financialArchive || tenantArchivePreparation ? 'Archivage temporairement indisponible. Réessayez.'
+      : tenantDeletion
+        ? 'Suppression sécurisée temporairement indisponible. Aucune suppression n’a été confirmée; réessayez.'
+        : withdrawalMutation || closureMutation || impersonationMutation
+          ? 'Opération sécurisée temporairement indisponible. Réessayez dans un instant.'
+          : 'Connexion temporairement indisponible. Réessayez dans un instant.';
     let ctx;
     try {
       ctx = await beginWrite();
@@ -371,7 +392,9 @@ export function writeGuard() {
     const sendPersistenceFailure = (detail) => {
       try {
         const payload = JSON.stringify({
-          error: "L'enregistrement n'a pas pu être confirmé. Vos données n'ont pas été modifiées : réessayez dans un instant.",
+          error: tenantDeletion
+            ? "La suppression n'a pas pu être confirmée dans le stockage partagé. L'archive préalable reste la copie de sécurité; actualisez et vérifiez l'état avant de réessayer."
+            : "L'enregistrement n'a pas pu être confirmé. Vos données n'ont pas été modifiées : réessayez dans un instant.",
           code: 'PERSISTANCE_NON_CONFIRMEE',
           detail: detail ? String(detail).slice(0, 300) : null,
         });

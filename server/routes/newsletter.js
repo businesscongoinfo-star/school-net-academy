@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { get, run, now, uid } from '../db.js';
 import { parseBody, asyncHandler } from '../helpers.js';
 import { sendMail, renderEmail, escapeHtml } from '../mailer.js';
+import { publicAppUrl } from '../env.js';
 import { logEvent } from '../supabase.js';
 
 const router = Router();
@@ -34,7 +35,7 @@ router.post('/subscribe', asyncHandler(async (req, res) => {
   );
   // Confirmation réelle (si un fournisseur est configuré) — l'abonnement reste
   // enregistré dans tous les cas et apparaît dans la console d'administration.
-  const origin = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+  const origin = publicAppUrl();
   const unsubscribeUrl = `${origin.replace(/\/$/, '')}/desabonnement?email=${encodeURIComponent(email)}`;
   const delivery = await sendMail({
     to: email,

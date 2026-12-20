@@ -100,11 +100,8 @@ function limitRecord(key, max, windowMs) {
 }
 
 function checkSendLimits({ userId, purpose, req }) {
-  limitRecord(sendLimitKey('user', userId, purpose), MAX_USER_SENDS, SEND_WINDOW_MS);
-  const forwarded = String(req?.headers?.['x-forwarded-for'] ?? '').split(',')[0].trim();
-  const ip = (forwarded || req?.ip || 'unknown').slice(0, 80);
-  limitRecord(sendLimitKey('ip', ip, purpose), MAX_IP_SENDS, IP_SEND_WINDOW_MS);
-
+  // Un renvoi trop rapide ne doit pas consommer les quotas de l’utilisateur ou
+  // de son IP : seule une demande effectivement autorisée est comptabilisée.
   const pending = get(`SELECT created_at FROM email_code_challenges
     WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL
     ORDER BY created_at DESC LIMIT 1`, userId, purpose);
@@ -112,6 +109,11 @@ function checkSendLimits({ userId, purpose, req }) {
   if (Number.isFinite(sentAt) && Date.now() - sentAt < RESEND_DELAY_MS) {
     throw new HttpError(429, 'Un code vient déjà d’être envoyé. Attendez 30 secondes avant de le redemander.');
   }
+
+  limitRecord(sendLimitKey('user', userId, purpose), MAX_USER_SENDS, SEND_WINDOW_MS);
+  const forwarded = String(req?.headers?.['x-forwarded-for'] ?? '').split(',')[0].trim();
+  const ip = (forwarded || req?.ip || 'unknown').slice(0, 80);
+  limitRecord(sendLimitKey('ip', ip, purpose), MAX_IP_SENDS, IP_SEND_WINDOW_MS);
 }
 
 export async function sendEmailCode({ req, user, purpose, tenantId = null, context = null }) {
@@ -178,7 +180,7 @@ export async function sendEmailCode({ req, user, purpose, tenantId = null, conte
   };
 }
 
-export function inspectEmailCodeTicket(ticket, purpose) {
+export function inspectEmailCodeTicket(ticket, purpose, { allowRecipientChange = false } = {}) {
   const payload = readEmailCodeTicket(ticket, purpose);
   if (!payload) return null;
   const challenge = get('SELECT * FROM email_code_challenges WHERE id = ? AND user_id = ?', payload.cid, payload.uid);
@@ -189,12 +191,14 @@ export function inspectEmailCodeTicket(ticket, purpose) {
       || String(challenge.tenant_id ?? '') !== String(payload.tenantId ?? '')
       || challenge.consumed_at
       || Date.parse(challenge.expires_at) <= Date.now()
-      || Number(challenge.attempts) >= MAX_CODE_ATTEMPTS
-      || challenge.recipient_hash !== recipientDigest(target.email)) return null;
+      || Number(challenge.attempts) >= MAX_CODE_ATTEMPTS) return null;
+  const recipientChanged = challenge.recipient_hash !== recipientDigest(target.email);
+  if (recipientChanged && !allowRecipientChange) return null;
   return {
     payload,
     user,
     emailHint: maskEmail(target.email),
+    recipientChanged,
     expiresAt: challenge.expires_at,
   };
 }

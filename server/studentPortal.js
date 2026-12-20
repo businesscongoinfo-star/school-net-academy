@@ -1,4 +1,5 @@
 import { STUDENT_PROFILE_TENANT_SQL } from './institution-types.js';
+import { studentFeeAccess, publicStudentFeeAccess } from './studentAccess.js';
 
 /** Lectures personnelles et ressources du portail étudiant universitaire. */
 export function createStudentPortalTables(db) {
@@ -60,13 +61,16 @@ export function studentPortalDocuments(db, student) {
 }
 
 /** Vérifier l'identité à chaque requête, y compris après changement de statut. */
-export function studentPortalSnapshot(db, userId) {
+export function studentPortalSnapshot(db, userId, { today: schoolDate = new Date().toISOString().slice(0, 10) } = {}) {
   const student = studentIdentity(db, userId);
   if (!student) return null;
-  const courses = db.prepare(`SELECT id,title,subject,level,description FROM courses
+  const financialAccess = studentFeeAccess(db, {
+    studentId: student.id, schoolId: student.school_id, today: schoolDate,
+  });
+  const courses = financialAccess.allowed ? db.prepare(`SELECT id,title,subject,level,description FROM courses
     WHERE school_id=? AND status='publie' AND trim(?) <> '' AND lower(trim(level))=lower(trim(?))
-    ORDER BY title`).all(student.school_id, student.level ?? '', student.level ?? '');
-  const lessons = db.prepare(`SELECT l.id,l.course_id AS courseId,l.title,l.kind,l.duration_minutes AS durationMinutes,
+    ORDER BY title`).all(student.school_id, student.level ?? '', student.level ?? '') : [];
+  const lessons = financialAccess.allowed ? db.prepare(`SELECT l.id,l.course_id AS courseId,l.title,l.kind,l.duration_minutes AS durationMinutes,
       l.summary,l.resource_url AS resourceUrl,l.live_at AS liveAt,l.meeting_url AS meetingUrl
     FROM course_lessons l JOIN courses c ON c.id=l.course_id AND c.school_id=l.school_id
     WHERE c.school_id=? AND c.status='publie' AND l.status='publie' AND trim(?) <> ''
@@ -85,19 +89,19 @@ export function studentPortalSnapshot(db, userId) {
       meetingUrl: safeUrl(lesson.meetingUrl),
       liveAt: liveDate && Number.isFinite(liveDate.getTime()) ? liveDate.toISOString() : null,
     };
-  });
+  }) : [];
   const announcements = db.prepare(`SELECT id,title,body,published_at AS publishedAt FROM announcements
     WHERE school_id=? AND status='publie' AND audience IN ('tous','eleves')
     ORDER BY COALESCE(published_at,created_at) DESC LIMIT 100`).all(student.school_id);
   const weekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', timeZone: 'Africa/Brazzaville' }).format(new Date());
   const today = weekday.charAt(0).toUpperCase() + weekday.slice(1);
-  const todaySchedule = db.prepare(`SELECT s.id,s.title,s.day,s.start_time AS startTime,s.end_time AS endTime,s.kind,s.room,
+  const todaySchedule = financialAccess.allowed ? db.prepare(`SELECT s.id,s.title,s.day,s.start_time AS startTime,s.end_time AS endTime,s.kind,s.room,
       c.name AS className,p.name AS programName
     FROM schedules s LEFT JOIN classes c ON c.id=s.class_id AND c.school_id=s.school_id
     LEFT JOIN programs p ON p.id=s.program_id AND p.school_id=s.school_id
     WHERE s.school_id=? AND s.day=? AND ((? IS NOT NULL AND s.program_id=?) OR (? IS NOT NULL AND s.class_id=?))
     ORDER BY s.start_time LIMIT 40`).all(student.school_id, today,
-    student.program_id ?? null, student.program_id ?? null, student.class_id ?? null, student.class_id ?? null);
+    student.program_id ?? null, student.program_id ?? null, student.class_id ?? null, student.class_id ?? null) : [];
   return {
     student: {
       id: student.id, firstName: student.first_name, lastName: student.last_name,
@@ -105,6 +109,7 @@ export function studentPortalSnapshot(db, userId) {
       studentType: student.student_type, className: student.class_name, schoolName: student.school_name,
     },
     today, todaySchedule: todaySchedule.map((row) => ({ ...row })),
+    financialAccess: publicStudentFeeAccess(financialAccess, { revealAmounts: true }),
     courses: courses.map((row) => ({ ...row })), lessons,
     documents: studentPortalDocuments(db, student), announcements: announcements.map((row) => ({ ...row })),
   };

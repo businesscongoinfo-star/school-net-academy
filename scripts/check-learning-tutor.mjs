@@ -52,12 +52,45 @@ try {
   assert.equal((await request(base + '/question', 'POST', { ...body, studentId: 'secret' }, cookie)).status, 400);
   const answer = await request(base + '/question', 'POST', body, cookie);
   assert.equal(answer.status, 200, answer.text); assert.equal(answer.data.source, 'openai'); assert.match(answer.data.reply, /étape/);
+  assert.ok(answer.data.conversationId); assert.equal(answer.data.conversation.status, 'active');
+  assert.equal(answer.data.messages.length, 2);
+  const conversationId = answer.data.conversationId;
+  const firstThread = await request(`${base}/conversations/${conversationId}`, 'GET', undefined, cookie);
+  assert.equal(firstThread.status, 200); assert.equal(firstThread.data.messages.length, 2);
+  assert.match(firstThread.data.messages[0].content, /fraction/);
+  const firstList = await request(base + '/conversations', 'GET', undefined, cookie);
+  assert.equal(firstList.data.activeId, conversationId);
+  assert.equal(firstList.data.items.find((item) => item.id === conversationId).messageCount, 2);
   const captured = (await readFile(calls, 'utf8')).trim().split('\n').map(JSON.parse);
   const sent = captured.find((item) => typeof item.messages?.[1]?.content === 'string' && item.messages[1].content.includes('fraction'));
   assert(sent);
   assert.equal(sent.messages.length, 2); assert.match(sent.messages[1].content, /fraction/); assert(!JSON.stringify(sent).includes('parent.ondongo'));
+  const followup = await request(base + '/question', 'POST', {
+    ...body, question: 'Je suis bloqué à la première étape.', conversationId,
+  }, cookie);
+  assert.equal(followup.status, 200, followup.text); assert.equal(followup.data.conversationId, conversationId);
+  const fullThread = await request(`${base}/conversations/${conversationId}`, 'GET', undefined, cookie);
+  assert.equal(fullThread.data.messages.length, 4, 'le fil conserve tous les tours précédents');
+  const contextualCalls = (await readFile(calls, 'utf8')).trim().split('\n').map(JSON.parse);
+  const contextual = contextualCalls.find((item) => item.messages?.at(-1)?.content?.includes('Je suis bloqué'));
+  assert(contextual); assert.equal(contextual.messages.length, 4);
+  assert.match(contextual.messages[1].content, /Comment calculer une fraction/);
+  assert.equal(contextual.messages[2].role, 'assistant');
+  assert.equal((await request(`${base}/conversations/${conversationId}`, 'GET', undefined, teacherLogin.cookie)).status, 404,
+    'un autre utilisateur du même établissement ne peut pas lire ce fil');
+  const ended = await request(`${base}/conversations/${conversationId}/end`, 'POST', {}, cookie);
+  assert.equal(ended.status, 200); assert.equal(ended.data.conversation.status, 'ended');
+  assert.equal((await request(base + '/question', 'POST', { ...body, conversationId }, cookie)).status, 409);
+  const resumed = await request(`${base}/conversations/${conversationId}/resume`, 'POST', {}, cookie);
+  assert.equal(resumed.status, 200); assert.equal(resumed.data.conversation.status, 'active');
+  assert.equal((await request(`${base}/conversations/${conversationId}`, 'DELETE', undefined, teacherLogin.cookie)).status, 404);
+  assert.equal((await request(`${base}/conversations/${conversationId}`, 'DELETE', undefined, cookie)).status, 200);
+  assert.equal((await request(`${base}/conversations/${conversationId}`, 'GET', undefined, cookie)).status, 404);
   const image = 'data:image/jpeg;base64,' + Buffer.from([255, 216, 255, 217]).toString('base64');
   const audio = 'data:audio/webm;base64,' + Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x01]).toString('base64');
+  const transcription = await request(base + '/transcribe', 'POST', { audio, consent: true }, teacherLogin.cookie);
+  assert.equal(transcription.status, 200, transcription.text); assert.equal(transcription.data.transcript, 'Explique les fractions');
+  assert.equal((await request(base + '/transcribe', 'POST', { audio, consent: false }, teacherLogin.cookie)).status, 400);
   assert.equal((await request(base + '/question', 'POST', { ...body, image })).status, 401);
   assert.equal((await request(base + '/question', 'POST', { ...body, image: 'https://example.org/image.jpg' }, cookie)).status, 400);
   assert.equal((await request(base + '/question', 'POST', { ...body, image: 'data:image/jpeg;base64,SGVsbG8=' }, cookie)).status, 400);
@@ -74,7 +107,7 @@ try {
   assert(mediaCalls.some((call) => typeof call.messages?.[1]?.content === 'string' && call.messages[1].content.includes('Explique les fractions')));
   const failed = await request(base + '/question', 'POST', { ...body, question: 'TEST_FAIL' }, cookie);
   assert.equal(failed.status, 503); assert(!failed.text.includes('provider sensitive detail'));
-  for (let i = 0; i < 8; i++) assert.equal((await request(base + '/question', 'POST', body, cookie)).status, 200);
+  for (let i = 0; i < 7; i++) assert.equal((await request(base + '/question', 'POST', body, cookie)).status, 200);
   assert.equal((await request(base + '/question', 'POST', body, cookie)).status, 429);
   const expired = new DatabaseSync(join(dir, 'db.sqlite'));
   expired.prepare("UPDATE tenants SET paid_until = ? WHERE id = 'tnt_demo'").run(new Date(Date.now() - 86400000).toISOString()); expired.close();

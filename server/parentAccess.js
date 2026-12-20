@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { get, now, run, uid } from './db.js';
 import { hashPassword } from './auth.js';
 import { sendMail, welcomeEmail } from './mailer.js';
+import { publicAppUrl } from './env.js';
 
 /**
  * Accès des familles à l'espace parent.
@@ -22,7 +23,7 @@ const LOGIN_PATH = '/connexion';
 const AVATAR_COLORS = ['#0f766e', '#1d4ed8', '#b45309', '#7e22ce', '#be123c', '#0369a1', '#4d7c0f'];
 
 export const loginUrl = () => {
-  const base = (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || 'https://school-net-academy.vercel.app').replace(/\/+$/, '');
+  const base = publicAppUrl();
   return `${base}${LOGIN_PATH}`;
 };
 
@@ -50,7 +51,7 @@ export function ensureParentAccess(studentId, { resetPassword = false, actorId =
       WHERE s.id = ?`,
     studentId,
   );
-  if (!student) return null;
+  if (!student || !student.schoolId || !get('SELECT id FROM tenants WHERE id = ?', student.schoolId)) return null;
 
   const email = String(student.guardianEmail ?? '').trim().toLowerCase();
   const valid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);

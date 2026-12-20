@@ -9,6 +9,7 @@
  * Aucune déclaration du navigateur n'est jamais acceptée comme un paiement.
  */
 import { run, get, now, uid, db } from './db.js';
+import { publicAppUrl } from './env.js';
 import { fromMinor, toMinor } from './money.js';
 import { familyPaymentQuote } from './monerailsFees.js';
 import { monerailsConfig, publicMonerailsCheckoutUrl } from './momo.js';
@@ -24,7 +25,6 @@ const chargeCurrencyOf = (currency) => {
   return SUPPORTED.includes(code) ? code : null;
 };
 
-const appUrl = () => (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '');
 
 /** Monerails n'accepte que 20 métadonnées au plus, toutes sous forme texte. */
 export function monerailsMetadata(values = {}) {
@@ -226,7 +226,7 @@ export async function startAdmissionCheckout({ tenant, admission, amountMinor, o
     && savedQuote.currency === currency && savedQuote.operator === String(operator).toUpperCase()
     ? savedQuote : computedQuote;
   if (!quote) return { ok: false, error: `Aucun tarif Monerails vérifié pour ${tenant?.country_code ?? 'ce pays'} / ${operator ?? 'cet opérateur'}. Le paiement en ligne est bloqué.` };
-  const base = appUrl();
+  const base = publicAppUrl();
   const token = admission.public_token;
   return startSchoolCheckout({
     tenant,

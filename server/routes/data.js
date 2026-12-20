@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { all, get, now } from '../db.js';
-import { asyncHandler, forbidden, schoolScope } from '../helpers.js';
+import { asyncHandler, forbidden, notFound } from '../helpers.js';
 import { persistenceStatus, pullLatest } from '../persist.js';
+import { collectTenantData, fingerprintTenantData } from '../tenantData.js';
 
 /**
  * Portabilité des données : export CSV des élèves et sauvegarde complète JSON.
@@ -9,29 +10,41 @@ import { persistenceStatus, pullLatest } from '../persist.js';
  */
 const router = Router();
 
-const TABLES = [
-  ['tenants', 'Établissements'],
-  ['users', 'Utilisateurs'],
-  ['teachers', 'Enseignants'],
-  ['classes', 'Classes'],
-  ['students', 'Élèves'],
-  ['admissions', 'Inscriptions'],
-  ['payments', 'Paiements'],
-  ['grades', 'Notes'],
-  ['attendance', 'Présences'],
-  ['attendance_auto_markers', 'Marques de présence automatique'],
-  ['courses', 'Cours'],
-  ['announcements', 'Annonces'],
-  ['faculties', 'Facultés'],
-  ['programs', 'Filières'],
-  ['course_units', "Unités d'enseignement"],
-  ['schedules', 'Emploi du temps'],
-  ['books', 'Ouvrages'],
-  ['loans', 'Emprunts'],
-  ['notifications', 'Notifications'],
-  ['sms_outbox', 'SMS sortants'],
-  ['newsletter_subscribers', 'Abonnés newsletter'],
-];
+const TABLE_LABELS = {
+  tenants: 'Établissements', users: 'Utilisateurs', teachers: 'Enseignants', classes: 'Classes',
+  students: 'Élèves', admissions: 'Inscriptions', payments: 'Paiements', grades: 'Notes',
+  attendance: 'Présences', attendance_auto_markers: 'Marques de présence automatique',
+  courses: 'Cours', course_lessons: 'Leçons', announcements: 'Annonces', faculties: 'Facultés',
+  programs: 'Filières', course_units: "Unités d'enseignement", schedules: 'Emploi du temps',
+  books: 'Ouvrages', loans: 'Emprunts', notifications: 'Notifications', sms_outbox: 'SMS sortants',
+  email_outbox: 'E-mails sortants', newsletter_subscribers: 'Abonnés newsletter',
+  teacher_attendance: 'Présences du personnel', personnel_leave_requests: 'Congés du personnel',
+  school_calendar_events: 'Calendrier scolaire', canteen_menus: 'Menus de cantine',
+  canteen_subscriptions: 'Abonnements cantine', canteen_servings: 'Repas servis',
+  fee_plans: 'Plans de frais', fee_plan_items: 'Échéances des plans', discounts: 'Réductions',
+  invoices: 'Factures', invoice_items: 'Lignes de facture', payment_allocations: 'Affectations de paiement',
+  receipts: 'Reçus', payment_intents: 'Intentions de paiement', dunning_messages: 'Relances',
+  cash_sessions: 'Sessions de caisse', finance_settings: 'Réglages financiers',
+  report_settings: 'Réglages des bulletins', withdrawals: 'Retraits', admission_documents: 'Documents d’inscription',
+  admission_payments: 'Paiements d’inscription', message_threads: 'Conversations',
+  message_thread_messages: 'Messages', result_publications: 'Publications de résultats',
+  subjects: 'Matières', residences: 'Résidences', residence_rooms: 'Chambres',
+  residence_assignments: 'Affectations de résidence', tenant_modules: 'Services activés',
+  tenant_module_controls: 'Réglages des services', support_tickets: 'Tickets de support',
+  support_messages: 'Messages de support', audit_log: 'Journal d’audit',
+  learning_tutor_conversations: 'Conversations du tuteur', learning_tutor_messages: 'Messages du tuteur',
+  resource_levels: 'Niveaux des ressources', learning_resources: 'Ressources pédagogiques',
+  learning_resource_levels: 'Accès aux ressources', resource_purchases: 'Achats de ressources',
+  resource_download_tokens: 'Jetons de téléchargement', client_mutations: 'Saisies synchronisées',
+  app_settings: 'Réglages propres à l’établissement', student_accounts: 'Comptes étudiants',
+  student_invitations: 'Invitations étudiantes', student_portal_documents: 'Documents du portail étudiant',
+  access_requests: 'Demandes d’accès', subscriptions: 'Abonnements plateforme',
+  platform_financial_archives: 'Archives financières liées',
+  platform_financial_archive_events: 'Historique des archives financières',
+};
+
+const tableLabel = (name) => TABLE_LABELS[name]
+  ?? name.replace(/_/g, ' ').replace(/^./, (letter) => letter.toUpperCase());
 
 /** Échappement CSV compatible Excel : séparateur « ; », BOM UTF-8. */
 const cell = (value) => {
@@ -47,11 +60,12 @@ const cell = (value) => {
  */
 router.get('/status', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
+  const schoolId = req.user.tenantId ?? req.user.tenant_id ?? null;
+  if (!schoolId) throw forbidden('Un établissement doit être sélectionné pour consulter ses sauvegardes.');
   const persistence = persistenceStatus();
   const count = (table) => {
     try {
-      return get(`SELECT COUNT(*) AS n FROM ${table} t0 WHERE ${schoolScope(req.user, 't0').sql}`,
-        ...schoolScope(req.user, 't0').params)?.n ?? 0;
+      return get(`SELECT COUNT(*) AS n FROM ${table} WHERE school_id = ?`, schoolId)?.n ?? 0;
     } catch {
       return 0;
     }
@@ -74,37 +88,18 @@ router.get('/status', asyncHandler(async (req, res) => {
 }));
 
 /**
- * Preuve d'enregistrement : ce que l'école voit est-il réellement publié sur le
- * serveur ? On renvoie les compteurs vivants, la version publiée et son heure.
+ * Preuve d'enregistrement : comparaison du contenu de toutes les tables
+ * cloisonnées, pas seulement des compteurs de quelques écrans.
  */
-const DOMAINS = [
-  ['students', 'Élèves'], ['classes', 'Classes'], ['teachers', 'Enseignants'],
-  ['users', 'Comptes'], ['payments', 'Paiements'], ['grades', 'Notes'],
-  ['attendance', 'Présences'], ['announcements', 'Annonces'],
-  ['canteen_menus', 'Menus'], ['canteen_subscriptions', 'Abonnements cantine'],
-  ['canteen_servings', 'Repas servis'],
-];
-
-/** Tables dont la colonne de rattachement n'est pas `school_id`. */
-const SCOPE_COLUMN = { users: 'tenant_id' };
-
-function schoolCounts(user) {
-  const scope = schoolScope(user, 't0');
+function schoolFingerprint(user) {
   const schoolId = user.tenantId ?? user.tenant_id ?? null;
-  const isPlatform = Boolean(user.platformRole);
-  const out = {};
-  for (const [table, label] of DOMAINS) {
-    try {
-      const column = SCOPE_COLUMN[table];
-      const rows = column && !isPlatform
-        ? (schoolId ? get(`SELECT COUNT(*) AS n FROM ${table} t0 WHERE t0.${column} = ?`, schoolId)?.n ?? 0 : 0)
-        : get(`SELECT COUNT(*) AS n FROM ${table} t0 WHERE ${scope.sql}`, ...scope.params)?.n ?? 0;
-      out[table] = { label, rows };
-    } catch {
-      out[table] = { label, rows: null };
-    }
-  }
-  return out;
+  if (!schoolId) throw forbidden('Un établissement doit être sélectionné pour vérifier ses données.');
+  const fingerprint = fingerprintTenantData(schoolId);
+  const counts = Object.fromEntries(Object.entries(fingerprint.counts).map(([table, rows]) => [table, {
+    label: table === 'users' ? 'Comptes' : tableLabel(table),
+    rows,
+  }]));
+  return { counts, hashes: fingerprint.hashes };
 }
 
 const totalOf = (counts) => Object.values(counts).reduce((sum, entry) => sum + (entry.rows ?? 0), 0);
@@ -112,7 +107,7 @@ const totalOf = (counts) => Object.values(counts).reduce((sum, entry) => sum + (
 router.get('/proof', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const persistence = persistenceStatus();
-  const counts = schoolCounts(req.user);
+  const { counts } = schoolFingerprint(req.user);
   const savedAt = persistence.version ? new Date(Number(persistence.version)).toISOString() : null;
   res.json({
     checkedAt: now(),
@@ -136,28 +131,41 @@ router.get('/proof', asyncHandler(async (req, res) => {
  */
 router.post('/reload-check', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  const before = schoolCounts(req.user);
+  const before = schoolFingerprint(req.user);
   const reload = await pullLatest({ force: true }).catch((error) => ({ error: String(error?.message ?? error) }));
-  const after = schoolCounts(req.user);
-  const changed = Object.keys(before).filter((key) => (before[key].rows ?? 0) !== (after[key].rows ?? 0));
+  const after = schoolFingerprint(req.user);
+  const keys = new Set([...Object.keys(before.counts), ...Object.keys(after.counts)]);
+  const changed = [...keys].filter((key) => (
+    (before.counts[key]?.rows ?? 0) !== (after.counts[key]?.rows ?? 0)
+    || before.hashes[key] !== after.hashes[key]
+  ));
   const persistence = persistenceStatus();
   res.json({
     checkedAt: now(),
     mode: persistence.mode,
     reloaded: Boolean(reload?.reloaded ?? reload?.mode !== 'local'),
+    reloadError: reload?.error ?? null,
     version: persistence.version,
     savedAt: persistence.version ? new Date(Number(persistence.version)).toISOString() : null,
     identical: changed.length === 0,
-    changed: changed.map((key) => ({ key, label: after[key]?.label ?? key, before: before[key]?.rows ?? 0, after: after[key]?.rows ?? 0 })),
-    counts: after,
-    total: totalOf(after),
+    changed: changed.map((key) => ({
+      key,
+      label: after.counts[key]?.label ?? before.counts[key]?.label ?? tableLabel(key),
+      before: before.counts[key]?.rows ?? 0,
+      after: after.counts[key]?.rows ?? 0,
+      contentChanged: before.hashes[key] !== after.hashes[key],
+    })),
+    counts: after.counts,
+    total: totalOf(after.counts),
     message: changed.length === 0
-      ? 'Vérifié : les données affichées sont exactement celles enregistrées sur le serveur.'
-      : "Écart détecté : certaines données affichées n'étaient pas encore publiées. Rien n'est perdu, la vérification a aligné l'affichage sur le serveur.",
+      ? 'Vérifié : le contenu des tables scolaires enregistrées correspond à l’instantané disponible sur le serveur.'
+      : "Écart détecté entre le contenu local et l’instantané serveur. Consultez les tables signalées; l’affichage courant a été comparé après rechargement.",
   });
 }));
 
 router.get('/students.csv', asyncHandler(async (req, res) => {
+  const schoolId = req.user.tenantId ?? req.user.tenant_id ?? null;
+  if (req.user.role !== 'admin' || !schoolId) throw forbidden('Un établissement doit être sélectionné pour exporter les élèves.');
   const rows = all(
     `SELECT s.matricule, s.last_name AS lastName, s.first_name AS firstName, s.gender,
             s.birth_date AS birthDate, COALESCE(c.name, p.name, '') AS classe,
@@ -165,15 +173,15 @@ router.get('/students.csv', asyncHandler(async (req, res) => {
             s.guardian_email AS guardianEmail, s.address, s.status, s.student_type AS studentType,
             s.enrolled_at AS enrolledAt,
             COALESCE((SELECT SUM(pay.amount) FROM payments pay
-                       WHERE pay.student_id = s.id AND pay.status = 'paye'), 0) AS paidTotal,
+                       WHERE pay.student_id = s.id AND pay.school_id = s.school_id AND pay.status = 'paye'), 0) AS paidTotal,
             COALESCE((SELECT ROUND(SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0), 2)
-                        FROM grades g WHERE g.student_id = s.id), NULL) AS average
+                        FROM grades g WHERE g.student_id = s.id AND g.school_id = s.school_id), NULL) AS average
        FROM students s
-       LEFT JOIN classes c ON c.id = s.class_id
-       LEFT JOIN programs p ON p.id = s.program_id
-      WHERE ${schoolScope(req.user).sql}
+       LEFT JOIN classes c ON c.id = s.class_id AND c.school_id = s.school_id
+       LEFT JOIN programs p ON p.id = s.program_id AND p.school_id = s.school_id
+      WHERE COALESCE(s.school_id, s.tenant_id) = ?
       ORDER BY s.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE`,
-    ...schoolScope(req.user).params,
+    schoolId,
   );
 
   const header = ['Matricule', 'Nom', 'Prénom', 'Sexe', 'Naissance', 'Classe', 'Tuteur',
@@ -195,45 +203,18 @@ router.get('/students.csv', asyncHandler(async (req, res) => {
 
 router.get('/backup.json', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
-  // La sauvegarde est strictement limitée à l'établissement de l'utilisateur :
-  // aucune ligne d'une autre école ne doit sortir du périmètre.
-  const school = schoolScope(req.user);
-  const TABLES_SCOPED = new Set([
-    'students', 'classes', 'payments', 'grades', 'attendance', 'attendance_auto_markers', 'courses', 'announcements',
-    'faculties', 'programs', 'course_units', 'schedules', 'books', 'loans', 'teachers', 'admissions',
-  ]);
-  const tables = {};
-  for (const [table, label] of TABLES) {
-    try {
-      if (TABLES_SCOPED.has(table)) {
-        tables[table] = {
-          label,
-          rows: all(`SELECT t0.* FROM ${table} t0 WHERE ${schoolScope(req.user, 't0').sql}`,
-            ...schoolScope(req.user, 't0').params),
-        };
-      } else if (table === 'users') {
-        tables[table] = { label, rows: all('SELECT * FROM users WHERE tenant_id = ?', req.user.tenantId ?? '') };
-      } else {
-        tables[table] = { label, rows: [] };
-      }
-    } catch {
-      tables[table] = { label, rows: [] };
-    }
-  }
-  const setting = (key) => {
-    try {
-      return get('SELECT value FROM app_settings WHERE key = ?', key)?.value ?? null;
-    } catch {
-      return null;
-    }
-  };
+  const schoolId = req.user.tenantId ?? req.user.tenant_id ?? null;
+  if (!schoolId) throw forbidden('Un établissement doit être sélectionné pour créer sa sauvegarde.');
+  const snapshot = collectTenantData(schoolId);
+  const tables = Object.fromEntries(Object.entries(snapshot.tables).map(([table, rows]) => [table, {
+    label: tableLabel(table),
+    rows,
+  }]));
+  res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Disposition',
     `attachment; filename="sauvegarde-school-net-${new Date().toISOString().slice(0, 10)}.json"`);
   res.json({
-    application: 'School Net Academy',
-    version: 2,
-    exportedAt: new Date().toISOString(),
-    tenant: setting('tenant_name') ?? null,
+    ...snapshot,
     counts: Object.fromEntries(Object.entries(tables).map(([key, value]) => [key, value.rows.length])),
     tables,
   });

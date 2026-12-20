@@ -67,6 +67,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
       { to: '/app/classes', label: 'Classes', icon: School, roles: ['admin', 'teacher', 'staff'], module: 'classes' },
       { to: '/app/enseignants', label: 'Enseignants', icon: GraduationCap, roles: ['admin', 'staff'], module: 'teachers' },
       { to: '/app/presences', label: 'Présences', icon: UserCheck, roles: ['admin', 'teacher', 'staff'], module: 'attendance', service: 'presences' },
+      { to: '/app/presences-equipe', label: 'Présences du personnel', icon: UserCheck, roles: ['admin', 'teacher', 'staff'] },
       { to: '/app/cartes', label: 'Cartes scolaires', icon: CreditCard, roles: ['admin', 'teacher', 'staff'], module: 'cards', service: 'presences' },
     ],
   },

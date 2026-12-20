@@ -1,16 +1,16 @@
 /**
- * Complète la configuration selon l'hébergeur.
- *
- * Sur Render, l'adresse publique n'est connue qu'une fois le service créé :
- * la plateforme l'expose dans `RENDER_EXTERNAL_URL`. Sans cela, les liens
- * envoyés par e-mail (relances, reçus, notifications) pointeraient encore vers
- * l'ancienne adresse Vercel.
- *
- * Ce module doit être importé **en premier** : les autres modules lisent
- * `process.env.APP_URL` au chargement.
+ * Origine publique canonique. Sur Render, `APP_URL` doit pointer vers le
+ * domaine personnalisé validé; `RENDER_EXTERNAL_URL` n'est qu'un secours si
+ * aucune origine n'a été configurée explicitement.
  */
-const external = (process.env.RENDER_EXTERNAL_URL || '').trim();
+export const DEFAULT_PUBLIC_APP_URL = 'https://www.schoolnetacademy.com';
 
+const external = (process.env.RENDER_EXTERNAL_URL || '').trim();
 if (external && !(process.env.APP_URL || '').trim()) {
   process.env.APP_URL = external.replace(/\/+$/, '');
+}
+
+export function publicAppUrl() {
+  const configured = String(process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || DEFAULT_PUBLIC_APP_URL).trim();
+  return (configured || DEFAULT_PUBLIC_APP_URL).replace(/\/+$/, '');
 }

@@ -3,15 +3,22 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ScanLine, Nfc, CheckCircle2, AlertTriangle, Loader2, Keyboard, Clock3, XCircle, ShieldCheck, Undo2,
 } from 'lucide-react';
-import { post, ApiError } from '../lib/api';
-import type { CardScanResult } from '../lib/types';
+import { del, post, ApiError } from '../lib/api';
+import type { CardScanResult, StudentFeeAccess } from '../lib/types';
 import { nfcAvailable, readNfcTag } from '../lib/nfc';
-import { Button, Input } from './ui';
+import { hasStaffPermission } from '../lib/staff-permissions';
+import { useAuth } from '../lib/auth';
+import { Button, Field, Input, Textarea } from './ui';
 import { useToast } from './toast';
 import { StaticText } from './static-text';
 
 
 type Status = 'present' | 'retard' | 'absent' | 'excuse';
+
+const localToday = () => {
+  const date = new Date();
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+};
 
 const STATUS_OPTIONS: { value: Status; label: string; icon: typeof CheckCircle2 }[] = [
   { value: 'present', label: 'Présent', icon: CheckCircle2 },
@@ -30,6 +37,8 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
 }) {
   const toast = useToast();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const canOverrideAccess = user?.role === 'admin' || hasStaffPermission(user, 'finance.manage');
   const inputRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState('');
   const [status, setStatus] = useState<Status>(defaultStatus);
@@ -51,7 +60,9 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
       const name = `${result.card.firstName} ${result.card.lastName}`;
       const statut = result.attendance?.status ?? 'present';
       const voie = variables.source === 'nfc' ? 'badge NFC' : 'carte';
-      if (statut === 'absent') {
+      if (!result.access.allowed) {
+        toast.error(`Pointage bloqué — ${name}`, 'Des frais scolaires ou d’examen restent impayés.');
+      } else if (statut === 'absent') {
         toast.info(`Absence enregistrée — ${name}`, `${result.card.matricule} · ${voie}`);
       } else if (result.alreadyMarked) {
         toast.info(`${name} était déjà pointé`, `Nouveau statut : ${label(statut)} · ${voie}`);
@@ -64,6 +75,31 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
       const message = err instanceof ApiError ? err.message : 'Pointage impossible.';
       setError(message);
       toast.error('Carte non reconnue', message);
+    },
+  });
+
+  const accessChange = useMutation({
+    mutationFn: async ({ studentId, action, reason, validUntil }: {
+      studentId: string; action: 'grant' | 'revoke'; reason?: string; validUntil?: string;
+    }) => {
+      if (action === 'revoke') return del<{ ok: boolean; access: StudentFeeAccess }>(
+        `/cards/${encodeURIComponent(studentId)}/access-override`,
+      );
+      return post<{ access: StudentFeeAccess }>(`/cards/${encodeURIComponent(studentId)}/access-override`, {
+        reason, validUntil,
+      });
+    },
+    onSuccess: ({ access }, variables) => {
+      setLast((previous) => previous ? { ...previous, access } : previous);
+      queryClient.invalidateQueries({ queryKey: ['cards'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      const granted = variables.action === 'grant';
+      toast.success(granted ? 'Dérogation appliquée' : 'Dérogation retirée', granted
+        ? `Valable jusqu’au ${access.override?.validUntil ?? '—'}.`
+        : access.allowed ? 'Les frais sont à jour.' : 'Les frais impayés bloquent de nouveau l’accès.');
+    },
+    onError: (err: unknown) => {
+      toast.error('Dérogation impossible', err instanceof ApiError ? err.message : 'Veuillez réessayer.');
     },
   });
 
@@ -182,12 +218,87 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
               {last.attendance ? last.attendance.localTime ?? heure(last.attendance.createdAt) : '—'}
             </div>
           </div>
-          <span className={`scan-badge ${last.alreadyMarked ? 'again' : ''}${last.attendance?.status === 'absent' ? ' absent' : ''}`}>
-            {last.attendance?.status === 'absent'
-              ? 'Absence enregistrée'
-              : last.alreadyMarked ? 'Déjà pointé' : `${label(last.attendance?.status)} enregistré`}
-          </span>
+          {last.access.allowed ? (
+            <span className={`scan-badge ${last.alreadyMarked ? 'again' : ''}${last.attendance?.status === 'absent' ? ' absent' : ''}`}>
+              {last.attendance?.status === 'absent'
+                ? 'Absence enregistrée'
+                : last.alreadyMarked ? 'Déjà pointé' : `${label(last.attendance?.status)} enregistré`}
+            </span>
+          ) : (
+            <span className="scan-badge blocked">Accès bloqué</span>
+          )}
         </div>
+      )}
+
+      {last && (!last.access.allowed || last.access.status === 'derogation') && (
+        <FinancialAccessNotice
+          access={last.access}
+          canOverride={canOverrideAccess}
+          pending={accessChange.isPending}
+          onGrant={(reason, validUntil) => accessChange.mutate({
+            studentId: last.card.studentId, action: 'grant', reason, validUntil,
+          })}
+          onRevoke={() => accessChange.mutate({ studentId: last.card.studentId, action: 'revoke' })}
+        />
+      )}
+    </div>
+  );
+}
+
+function FinancialAccessNotice({ access, canOverride, pending, onGrant, onRevoke }: {
+  access: StudentFeeAccess;
+  canOverride: boolean;
+  pending: boolean;
+  onGrant: (reason: string, validUntil: string) => void;
+  onRevoke: () => void;
+}) {
+  const [reason, setReason] = useState('');
+  const [validUntil, setValidUntil] = useState(localToday());
+  const financialTotal = access.fees.reduce((total, fee) => total + (fee.balanceMinor ?? 0), 0);
+  const currency = access.fees.find((fee) => fee.currency)?.currency ?? 'XAF';
+  const zeroDecimals = ['XAF', 'XOF', 'XPF', 'FCFA', 'CDF', 'JPY', 'KRW'].includes(currency.toUpperCase());
+  const total = new Intl.NumberFormat('fr-FR', {
+    minimumFractionDigits: zeroDecimals ? 0 : 2,
+    maximumFractionDigits: zeroDecimals ? 0 : 2,
+  }).format(financialTotal / (zeroDecimals ? 1 : 100));
+  const maxValidUntil = new Date(Date.parse(`${localToday()}T00:00:00.000Z`) + 30 * 86_400_000)
+    .toISOString().slice(0, 10);
+  const canGrant = canOverride && reason.trim().length >= 5 && validUntil >= localToday()
+    && validUntil <= maxValidUntil;
+
+  return (
+    <div className={`scan-access-blocked${access.allowed ? ' granted' : ''}`} role="status">
+      <strong>{access.allowed ? 'Dérogation temporaire d’accès' : 'Pointage et accès aux cours suspendus'}</strong>
+      <p>{access.allowed
+        ? `Les frais ${access.categories.map((category) => category === 'examen' ? 'd’examen' : 'de scolarité').join(' et ')} restent impayés, mais l’établissement a autorisé l’accès temporairement.`
+        : `Les frais ${access.categories.map((category) => category === 'examen' ? 'd’examen' : 'de scolarité').join(' et ')} restent impayés.`}</p>
+      {financialTotal > 0 && (
+        <p className="tiny muted">Solde concerné : {total} {currency}</p>
+      )}
+      {canOverride && access.override && (
+        <p className="tiny">Dérogation en vigueur jusqu’au {access.override.validUntil}.</p>
+      )}
+      {canOverride ? access.override ? (
+        <Button variant="danger" disabled={pending} onClick={onRevoke}>
+          {pending ? 'Mise à jour…' : 'Retirer la dérogation'}
+        </Button>
+      ) : (
+        <div className="scan-override-form">
+          <Field label="Motif de la dérogation">
+            <Textarea rows={2} maxLength={300} value={reason} disabled={pending}
+              onChange={(event) => setReason(event.target.value)} placeholder="Ex. paiement confirmé par la banque, reçu à vérifier…" />
+          </Field>
+          <Field label="Valable jusqu’au">
+            <Input type="date" min={localToday()} max={maxValidUntil} value={validUntil} disabled={pending}
+              onChange={(event) => setValidUntil(event.target.value)} />
+          </Field>
+          <Button variant="primary" disabled={!canGrant || pending}
+            onClick={() => onGrant(reason.trim(), validUntil)}>
+            {pending ? 'Enregistrement…' : 'Accorder une dérogation'}
+          </Button>
+        </div>
+      ) : (
+        <p className="tiny muted">Enregistrez le paiement dans la section Finances, ou demandez une dérogation temporaire à la direction.</p>
       )}
     </div>
   );

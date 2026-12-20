@@ -19,6 +19,7 @@ delete process.env.VERCEL;
 const { app, ready } = await import('../server/app.js');
 const { TUTOR_SYSTEM_PROMPT } = await import('../server/routes/tutor.js');
 const { get, run, now } = await import('../server/db.js');
+const { schoolLocalDate } = await import('../server/attendanceAutomation.js');
 const { hashPassword, createSession, sessionCookie } = await import('../server/auth.js');
 assert.match(TUTOR_SYSTEM_PROMPT, /ne donne jamais directement la réponse finale/i);
 assert.match(TUTOR_SYSTEM_PROMPT, /une seule étape à la fois/i);
@@ -174,6 +175,124 @@ try {
   assert.equal(scheduledLesson.meetingUrl, 'https://meet.example.test/course-room');
   assert.ok(portal.json.announcements.some((item) => item.id === announcement.json.announcement.id));
 
+  // Les soldes de scolarité et d'examen bloquent le scan, le pointage manuel,
+  // les cours du portail et le tuteur. Une dérogation auditée ouvre l'accès
+  // temporairement; le rapprochement d'un paiement clôture ensuite la dette.
+  const financeNow = now();
+  const financeToday = schoolLocalDate('tnt_demo');
+  const invoiceId = 'invoice-student-access-flow';
+  run(`INSERT INTO fee_plans(id,school_id,name,year,level,currency,total_minor,installments,status,created_at,updated_at)
+    VALUES(?,?,?,?,?,'XAF',35000,3,'actif',?,?)`,
+  'plan-student-access-flow', 'tnt_demo', 'Frais universitaires', '2026-2027', 'L1', financeNow, financeNow);
+  run(`INSERT INTO invoices(id,reference,school_id,student_id,plan_id,year,currency,gross_minor,discount_minor,net_minor,paid_minor,status,issued_at,due_date,created_at,updated_at)
+    VALUES(?,?,?,?,?,'2026-2027','XAF',35000,0,35000,5000,'partielle',?,?,?,?)`,
+  invoiceId, 'INV-STUDENT-ACCESS-FLOW', 'tnt_demo', studentId, 'plan-student-access-flow', financeNow, financeToday, financeNow, financeNow);
+  run(`INSERT INTO invoice_items(id,invoice_id,label,amount_minor,paid_minor,due_date,position)
+    VALUES(?,?,?,20000,5000,?,1)`,
+  'item-student-tuition-flow', invoiceId, 'Scolarité annuelle', financeToday);
+  run(`INSERT INTO invoice_items(id,invoice_id,label,amount_minor,paid_minor,due_date,position)
+    VALUES(?,?,?,10000,0,?,2)`,
+  'item-student-exam-flow', invoiceId, 'Frais d’examen final', financeToday);
+  run(`INSERT INTO invoice_items(id,invoice_id,label,amount_minor,paid_minor,due_date,position)
+    VALUES(?,?,?,5000,0,?,3)`,
+  'item-student-canteen-flow', invoiceId, 'Cantine facultative', financeToday);
+
+  const blockedCard = await call(`/cards/${studentId}`, { cookie: adminCookie, expected: 200 });
+  assert.equal(blockedCard.json.access.allowed, false);
+  assert.equal(blockedCard.json.access.status, 'impaye');
+  assert.deepEqual(blockedCard.json.access.categories, ['examen', 'scolarite']);
+  assert.deepEqual(blockedCard.json.access.fees.map((fee) => fee.balanceMinor), [10000, 15000]);
+  const blockedScan = await call('/cards/scan', {
+    method: 'POST', cookie: adminCookie, expected: 200,
+    body: { code: issuedCard.json.card.cardCode, status: 'present', source: 'qr' },
+  });
+  assert.equal(blockedScan.json.access.allowed, false);
+  assert.equal(blockedScan.json.attendance, null);
+  await call(`/cards/${studentId}/sign`, { method: 'POST', cookie: adminCookie, expected: 409, body: { source: 'manuel' } });
+  const blockedPortal = await call('/student-portal/me', { cookie: studentCookie, expected: 200 });
+  assert.equal(blockedPortal.json.financialAccess.status, 'impaye');
+  assert.deepEqual(blockedPortal.json.courses, []);
+  assert.deepEqual(blockedPortal.json.lessons, []);
+  assert.deepEqual(blockedPortal.json.todaySchedule, []);
+  assert.equal(blockedPortal.json.tutorAvailable, false);
+  const blockedTutor = await call('/learning/tutor/status', { cookie: studentCookie, expected: 403 });
+  assert.equal(blockedTutor.json.code, 'STUDENT_FEES_UNPAID');
+
+  const accessStaffId = 'student-access-supervisor';
+  const accessStaffAt = now();
+  run(`INSERT INTO users(id,email,password_hash,name,role,tenant_id,home_tenant_id,status,staff_role,created_at,updated_at)
+    VALUES(?,?,?,'Surveillant accès','staff','tnt_demo','tnt_demo','actif','accueil',?,?)`,
+  accessStaffId, 'access.supervisor@example.test', hashPassword('Access-Supervisor-2026!'), accessStaffAt, accessStaffAt);
+  const accessStaffSession = createSession(accessStaffId);
+  const accessStaffCookie = sessionCookie(accessStaffSession.token).split(';')[0];
+  await call(`/cards/${studentId}/access-override`, {
+    method: 'POST', cookie: accessStaffCookie, expected: 403,
+    body: { reason: 'Le surveillant ne doit pas pouvoir déroger.', validUntil: financeToday },
+  });
+
+  const overrideUntil = new Date(Date.parse(`${financeToday}T00:00:00.000Z`) + 7 * 86_400_000)
+    .toISOString().slice(0, 10);
+  const tooLongOverride = new Date(Date.parse(`${financeToday}T00:00:00.000Z`) + 31 * 86_400_000)
+    .toISOString().slice(0, 10);
+  await call(`/cards/${studentId}/access-override`, {
+    method: 'POST', cookie: adminCookie, expected: 400,
+    body: { reason: 'Dérogation de test trop longue.', validUntil: tooLongOverride },
+  });
+  const granted = await call(`/cards/${studentId}/access-override`, {
+    method: 'POST', cookie: adminCookie, expected: 201,
+    body: { reason: 'Virement reçu, rapprochement comptable en attente.', validUntil: overrideUntil },
+  });
+  assert.equal(granted.json.access.allowed, true);
+  assert.equal(granted.json.access.status, 'derogation');
+  assert.equal(granted.json.access.override.reason, 'Virement reçu, rapprochement comptable en attente.');
+  const overrideRow = get('SELECT id FROM student_access_overrides WHERE student_id=? AND revoked_at IS NULL', studentId);
+  assert.ok(get("SELECT id FROM audit_log WHERE action='eleve.derogation_acces' AND entity_id=?", overrideRow.id),
+    'chaque dérogation doit apparaître au journal d’audit');
+  const overrideScan = await call('/cards/scan', {
+    method: 'POST', cookie: adminCookie, expected: 200,
+    body: { code: issuedCard.json.card.cardCode, status: 'present', source: 'qr' },
+  });
+  assert.equal(overrideScan.json.access.allowed, true);
+  assert.ok(overrideScan.json.attendance);
+  const overriddenPortal = await call('/student-portal/me', { cookie: studentCookie, expected: 200 });
+  assert.equal(overriddenPortal.json.financialAccess.status, 'derogation');
+  assert.ok(overriddenPortal.json.courses.some((item) => item.id === courseId));
+  assert.deepEqual((await call('/learning/tutor/status', { cookie: studentCookie, expected: 200 })).json,
+    { configured: false, entitled: true });
+
+  const revoked = await call(`/cards/${studentId}/access-override`, {
+    method: 'DELETE', cookie: adminCookie, expected: 200,
+  });
+  assert.equal(revoked.json.access.allowed, false);
+  assert.equal(revoked.json.access.status, 'impaye');
+  const blockedAgain = await call('/cards/scan', {
+    method: 'POST', cookie: adminCookie, expected: 200,
+    body: { code: issuedCard.json.card.cardCode, status: 'present', source: 'qr' },
+  });
+  assert.equal(blockedAgain.json.access.allowed, false);
+  await call(`/cards/${studentId}/sign`, { method: 'POST', cookie: adminCookie, expected: 409 });
+
+  const payment = await call('/payments', {
+    method: 'POST', cookie: adminCookie, expected: 201,
+    body: { studentId, amount: 30000, type: 'Scolarité', method: 'Espèces', status: 'paye', paidAt: financeToday },
+  });
+  await call(`/finance/reconciliation/${payment.json.payment.id}`, {
+    method: 'POST', cookie: adminCookie, expected: 200, body: { invoiceId },
+  });
+  const paidCard = await call(`/cards/${studentId}`, { cookie: adminCookie, expected: 200 });
+  assert.equal(paidCard.json.access.allowed, true);
+  assert.equal(paidCard.json.access.status, 'a_jour');
+  assert.deepEqual(paidCard.json.access.fees, []);
+  const paidScan = await call('/cards/scan', {
+    method: 'POST', cookie: adminCookie, expected: 200,
+    body: { code: issuedCard.json.card.cardCode, status: 'present', source: 'qr' },
+  });
+  assert.equal(paidScan.json.access.allowed, true);
+  assert.ok(paidScan.json.attendance);
+  const paidPortal = await call('/student-portal/me', { cookie: studentCookie, expected: 200 });
+  assert.equal(paidPortal.json.financialAccess.status, 'a_jour');
+  assert.ok(paidPortal.json.courses.some((item) => item.id === courseId));
+
   // Document privé : le fichier n'est lisible qu'au titulaire du dossier.
   const pdf = Buffer.from('%PDF-1.4\nSchool Net test document\n');
   const upload = await call(`/student-portal/students/${studentId}/documents`, {
@@ -199,6 +318,15 @@ try {
   hashPassword('Parent-Flow-2026!'), stamp, stamp);
   run('UPDATE students SET guardian_user_id=? WHERE id=?', 'parent_flow', studentId);
   const parentLogin = await call('/auth/login', { method: 'POST', body: { email: 'parent.flow@example.test', password: 'Parent-Flow-2026!' }, expected: 200 });
+  run("UPDATE invoices SET paid_minor=5000,status='partielle' WHERE id=?", invoiceId);
+  run("UPDATE invoice_items SET paid_minor=CASE id WHEN 'item-student-tuition-flow' THEN 5000 ELSE 0 END WHERE invoice_id=?", invoiceId);
+  const parentBlockedCourses = await call('/courses', { cookie: parentLogin.cookie, expected: 200 });
+  assert.deepEqual(parentBlockedCourses.json.items, [], 'un enfant avec des frais impayés ne débloque pas les cours familiaux');
+  await call(`/courses/${courseId}`, { cookie: parentLogin.cookie, expected: 404 });
+  run("UPDATE invoices SET paid_minor=net_minor,status='payee' WHERE id=?", invoiceId);
+  run("UPDATE invoice_items SET paid_minor=amount_minor WHERE invoice_id=?", invoiceId);
+  const parentPaidCourses = await call('/courses', { cookie: parentLogin.cookie, expected: 200 });
+  assert.ok(parentPaidCourses.json.items.some((item) => item.id === courseId), 'le paiement enregistré rétablit les cours du parent');
   const parentDirectory = await call('/students', { cookie: parentLogin.cookie, expected: 200 });
   assert.equal(parentDirectory.json.directoryStats.total, 1,
     'les statistiques accessibles au parent restent limitées aux enfants qui lui sont rattachés');
@@ -281,7 +409,7 @@ try {
   assert.ok(schoolCard.json.card.cardCode);
   assert.ok(schoolCard.json.card.issuedAt);
 
-  console.log('✓ Parcours HTTP étudiant : inscription, invitation à usage unique, activation, cours, annonces, documents, messages, refus des anciennes API, isolement entre étudiants/établissements et parcours parent conservé.');
+  console.log('✓ Parcours étudiant : invitation et activation, refus de pointage/cours si frais dus, dérogation auditée, accès rétabli après paiement, documents/messages et cloisonnement multi-écoles.');
 } finally {
   await new Promise((resolve) => server.close(resolve));
   const { closeDatabase } = await import('../server/db.js');

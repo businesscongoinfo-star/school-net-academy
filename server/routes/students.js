@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { publicAppUrl } from '../env.js';
 import { z } from 'zod';
 import { all, get, run, now, uid, db, markDirty } from '../db.js';
 import { hashPassword, revokeAllSessions } from '../auth.js';
@@ -140,7 +141,7 @@ async function inviteUniversityStudent(studentId, schoolId, email) {
   if (pending) return null;
   const invitation = issueStudentInvitation(db, { studentId, schoolId, email: normalizedEmail });
   markDirty();
-  const base = (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || 'https://school-net-academy.onrender.com').replace(/\/+$/, '');
+  const base = publicAppUrl();
   const link = `${base}/activation-etudiant?token=${invitation.token}`;
   const student = get('SELECT first_name AS firstName,last_name AS lastName FROM students WHERE id=?', studentId);
   const school = get('SELECT name FROM tenants WHERE id=?', schoolId);

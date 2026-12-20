@@ -13,8 +13,8 @@ import { matchesLegacyCgMobileMoneyPhone, parseMobileMoneyPhone } from '../serve
 import { newsletterEmail, renderEmail, resetEmail, welcomeEmail } from '../server/mailer.js';
 
 const renderBlueprint = await readFile(new URL('../render.yaml', import.meta.url), 'utf8');
-assert.match(renderBlueprint, /key: APP_URL\s+value: https:\/\/schoolnetacademy\.com/,
-  'Render doit annoncer le domaine public utilisé pour le webhook Monerails');
+assert.match(renderBlueprint, /key: APP_URL\s+value: https:\/\/www\.schoolnetacademy\.com/,
+  'Render doit annoncer le domaine public canonique utilisé pour les paiements Monerails');
 
 assert.equal(toMonerailsMinor(72_000, 'CDF'), 7_200_000);
 assert.equal(toMonerailsMinor(216_000, 'CDF'), 21_600_000);
@@ -1292,19 +1292,20 @@ try {
   const universityTenant = universityCreatedBySupport.tenant;
   assert.equal(universityTenant.plan, 'universite');
 
-  const universityBilling = await api(cdfSignup.cookie, 'GET', '/api/platform/billing');
+  const universityOwnerCookie = await login(universityManualEmail, universityCreatedBySupport.temporaryPassword);
+  const universityBilling = await api(universityOwnerCookie, 'GET', '/api/platform/billing');
   const universityBillingPlan = universityBilling.plans.find((item) => item.id === 'universite');
   assert.equal(universityBillingPlan.manualOnly, true);
   for (const field of ['priceFcfa', 'price', 'localPrice', 'localCurrency']) {
     assert.equal(Object.hasOwn(universityBillingPlan, field), false, `la facturation publique ne divulgue pas ${field}`);
   }
   const blockedUniversityCheckout = await request('/api/platform/billing/checkout', {
-    method: 'POST', cookie: cdfSignup.cookie, body: { plan: 'universite' },
+    method: 'POST', cookie: universityOwnerCookie, body: { plan: 'universite' },
   });
   assert.equal(blockedUniversityCheckout.status, 400, blockedUniversityCheckout.text);
   assert.match(blockedUniversityCheckout.text, /sur demande|manuelle/i);
   const blockedUniversityOfflinePayment = await request('/api/platform/billing/pay', {
-    method: 'POST', cookie: cdfSignup.cookie, body: { plan: 'universite', method: 'virement' },
+    method: 'POST', cookie: universityOwnerCookie, body: { plan: 'universite', method: 'virement' },
   });
   assert.equal(blockedUniversityOfflinePayment.status, 400, blockedUniversityOfflinePayment.text);
   assert.match(blockedUniversityOfflinePayment.text, /contactez|manuellement/i);
@@ -1317,8 +1318,24 @@ try {
   await api(superAdmin, 'POST', `/api/platform/tenants/${universityTenant.id}/subscribe`,
     { plan: 'universite', method: 'virement' }, 400);
 
-  const threeMonthCheckout = await request('/api/platform/billing/checkout', {
+  const activeCheckoutCount = collectionCalls.length;
+  const duplicateRenewal = await request('/api/platform/billing/checkout', {
     method: 'POST', cookie: cdfSignup.cookie, body: { plan: 'pro', months: 3 },
+  });
+  assert.equal(duplicateRenewal.status, 409, duplicateRenewal.text);
+  assert.match(duplicateRenewal.text, /abonnement est déjà actif/i);
+  assert.equal(collectionCalls.length, activeCheckoutCount,
+    'un abonnement déjà actif ne crée aucun nouveau paiement ni achat en doublon');
+
+  const threeMonthEmail = `three-month-${subscriptionSuffix}@example.test`;
+  const threeMonthSignup = await request('/api/platform/signup', { method: 'POST', body: {
+    schoolName: `École trois mois ${subscriptionSuffix}`, kind: 'ecole', country: 'RD Congo', countryCode: 'CD', currency: 'CDF',
+    adminName: 'Direction Trois Mois', email: threeMonthEmail, password: 'three-month-12345',
+    plan: 'pro', payNow: false,
+  } });
+  assert.equal(threeMonthSignup.status, 201, threeMonthSignup.text);
+  const threeMonthCheckout = await request('/api/platform/billing/checkout', {
+    method: 'POST', cookie: threeMonthSignup.cookie, body: { plan: 'pro', months: 3 },
   });
   assert.equal(threeMonthCheckout.status, 201, threeMonthCheckout.text);
   const threeMonthCall = collectionCalls.at(-1);
@@ -1328,20 +1345,22 @@ try {
   assert.match(threeMonthCall.body.description, /3 mois/);
   const threeMonthSession = [...checkoutSessions.values()].find((item) => item.client_reference === threeMonthCheckout.json.reference);
   assert(threeMonthSession);
-  const cdfPaidUntilBeforeRenewal = cdfTenant.paid_until;
   threeMonthSession.status = 'open';
   threeMonthSession.payment_status = 'paid';
   const threeMonthConfirmation = await request(`/api/public/subscription/${encodeURIComponent(threeMonthCheckout.json.reference)}/confirm`, { method: 'POST', body: {} });
   assert.equal(threeMonthConfirmation.status, 200, threeMonthConfirmation.text);
   assert.equal(threeMonthConfirmation.json.check, 'paye');
   const renewalDb = new DatabaseSync(join(dir, 'test.db'));
+  const threeMonthTenant = renewalDb.prepare('SELECT id, paid_until FROM tenants WHERE lower(email) = lower(?)')
+    .get(threeMonthEmail);
   const renewal = renewalDb.prepare('SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1')
-    .get(cdfTenant.id);
+    .get(threeMonthTenant.id);
   assert.equal(renewal.amount, 676_800);
   assert.equal(renewal.amount_fcfa, 141_000);
-  assert.equal(renewal.period_start, cdfPaidUntilBeforeRenewal, 'la prolongation conserve le temps déjà payé');
+  assert.equal(renewal.currency, 'CDF');
   const renewalDays = (Date.parse(renewal.period_end) - Date.parse(renewal.period_start)) / 86_400_000;
-  assert(renewalDays >= 89 && renewalDays <= 93, 'les trois mois achetés prolongent effectivement l’accès de trois mois');
+  assert(renewalDays >= 89 && renewalDays <= 93, 'un paiement de trois mois ouvre bien une période de trois mois');
+  assert.equal(threeMonthTenant.paid_until, renewal.period_end);
   renewalDb.close();
 
   const manualAnnualActivation = await api(superAdmin, 'POST',
@@ -1365,8 +1384,8 @@ try {
     'l’activation manuelle ouvre bien douze mois calendaires');
   manualAnnualDb.close();
   const mrrAfterSubscriptionScenarios = (await api(superAdmin, 'GET', '/api/platform/overview')).kpis.mrr;
-  assert.equal(mrrAfterSubscriptionScenarios - mrrBeforeSubscriptionScenarios, 213_667,
-    'le MRR utilise le nouveau prix Pro et le prix annuel interne Université réparti sur 12 mois');
+  assert.equal(mrrAfterSubscriptionScenarios - mrrBeforeSubscriptionScenarios, 230_667,
+    'le MRR tient compte de l’offre Essentiel, du paiement Pro trois mois et du tarif annuel Université réparti sur 12 mois');
   console.log('✓ Abonnements : tarifs CMS synchronisés au checkout et à la facturation, Université privée sans paiement public, activation manuelle annuelle et MRR actualisé.');
 
   console.log('✓ Checkout parent : URL hébergée HTTPS vérifiée, reprise idempotente et facture rapprochée côté serveur seulement après paiement.');

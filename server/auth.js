@@ -106,6 +106,11 @@ export function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(candidate, expected);
 }
 
+/** Les jetons de récupération ne doivent jamais être stockés en clair. */
+export function digestPasswordResetToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
 /** Numéro d'époque de session : l'incrémenter invalide tous les jetons émis. */
 export function sessionEpochOf(userId) {
   return Number(get('SELECT session_epoch FROM users WHERE id = ?', userId)?.session_epoch) || 0;
@@ -263,6 +268,14 @@ export async function requireAuth(req, res, next) {
     return res.status(403).json({
       error: "Votre accès a été suspendu par la direction de l'établissement. Contactez-la pour le réactiver.",
       code: 'COMPTE_SUSPENDU',
+    });
+  }
+  // Un ancien jeton ne doit jamais rouvrir l'espace d'un établissement supprimé,
+  // même si une ligne de compte orpheline subsiste dans une copie historique.
+  if (user.tenantId && !get('SELECT id FROM tenants WHERE id = ?', user.tenantId)) {
+    return res.status(403).json({
+      error: "L'établissement lié à ce compte n'est plus disponible. Contactez l'assistance.",
+      code: 'ETABLISSEMENT_INDISPONIBLE',
     });
   }
   // Un rôle non reconnu ne doit pas hériter par défaut des droits direction.

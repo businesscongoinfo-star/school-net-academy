@@ -102,6 +102,9 @@ export function offlineScopeFor(user: User | null | undefined) {
 /** Public dossiers are isolated per school, while directory reads are global public data. */
 export function offlineScopeForPath(path: string) {
   const pathname = pathnameOf(path);
+  // Les échanges du tuteur contiennent le texte privé saisi par un élève ou sa
+  // famille : ils restent dans la base de l'établissement, pas dans le cache PWA.
+  if (pathname.startsWith('/learning/tutor/conversations')) return null;
   const admission = pathname.match(/^\/public\/schools\/([^/]+)\/admissions$/);
   if (admission) {
     try { return `public:${decodeURIComponent(admission[1])}`; } catch { return `public:${admission[1]}`; }

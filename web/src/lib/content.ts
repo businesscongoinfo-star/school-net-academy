@@ -137,6 +137,44 @@ export function useSiteContent() {
 }
 
 /** Fusion défensive : toute section manquante reprend les valeurs par défaut. */
+function contentUrlKey(value: unknown): string {
+  const source = String(value ?? '').trim();
+  if (!source) return '';
+  try {
+    const url = new URL(source, 'https://school-net.invalid');
+    url.hash = '';
+    const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
+    return url.origin === 'https://school-net.invalid'
+      ? `${path}${url.search}`
+      : `${url.protocol}//${url.host}${path}${url.search}`;
+  } catch { return source; }
+}
+
+function uniqueIllustrations(items: SiteContent['illustrations']): SiteContent['illustrations'] {
+  const normalized = items.map((item) => item?.src === '/images/campus-community.jpg'
+    ? { ...item, src: '/images/campus-community.webp' } : item);
+  const seen = new Set<string>();
+  return normalized.filter((item) => {
+    const key = contentUrlKey(item?.src);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function uniqueSocialLinks(value: SiteContent['social']): SiteContent['social'] {
+  const seen = new Set<string>();
+  const social = { ...value };
+  for (const key of Object.keys(social) as (keyof SiteContent['social'])[]) {
+    const url = social[key].trim();
+    if (!url) continue;
+    const normalized = contentUrlKey(url);
+    if (seen.has(normalized)) social[key] = '';
+    else seen.add(normalized);
+  }
+  return social;
+}
+
 export function contactHref(contact: Pick<SiteContent['contact'], 'email' | 'phone'>, subject?: string): string | null {
   const email = String(contact.email ?? '').trim();
   if (email) return `mailto:${email}${subject ? `?subject=${encodeURIComponent(subject)}` : ''}`;
@@ -148,12 +186,12 @@ export function mergeContent(data?: ApiResponse | null): SiteContent {
   const remote = data?.content ?? {};
   return {
     branding: { ...DEFAULT_CONTENT.branding, ...(remote.branding ?? {}) },
-    social: { ...DEFAULT_CONTENT.social, ...(remote.social ?? {}) },
+    social: uniqueSocialLinks({ ...DEFAULT_CONTENT.social, ...(remote.social ?? {}) }),
     video: { ...DEFAULT_CONTENT.video, ...(remote.video ?? {}) },
     hero: { ...DEFAULT_CONTENT.hero, ...(remote.hero ?? {}) },
     stats: remote.stats?.length ? remote.stats : DEFAULT_CONTENT.stats,
     partners: Array.isArray(remote.partners) ? remote.partners : DEFAULT_CONTENT.partners,
-    illustrations: Array.isArray(remote.illustrations) ? remote.illustrations : DEFAULT_CONTENT.illustrations,
+    illustrations: uniqueIllustrations(Array.isArray(remote.illustrations) ? remote.illustrations : DEFAULT_CONTENT.illustrations),
     pricing: {
       ...DEFAULT_CONTENT.pricing,
       ...(remote.pricing ?? {}),

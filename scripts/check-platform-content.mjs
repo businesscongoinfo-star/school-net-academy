@@ -65,6 +65,43 @@ try {
   assert.equal(before.video.url, '/videos/school-net-academy-presentation.mp4');
   assert.equal(before.video.enabled, true);
 
+  await api(owner, 'PUT', '/api/platform/content', {
+    illustrations: [
+      { src: '/images/ecoliers-classe.jpg', alt: 'Première description' },
+      { src: '/images/ecoliers-classe.jpg', alt: 'Copie en double' },
+    ],
+    social: {
+      facebook: 'https://social.example.test/school/',
+      instagram: 'https://social.example.test/school',
+      linkedin: 'https://social.example.test/company',
+      youtube: '', tiktok: '', x: '',
+    },
+  });
+  const deduplicatedContent = (await api('', 'GET', '/api/content')).content;
+  assert.equal(deduplicatedContent.illustrations.length, 1, 'les illustrations CMS identiques ne doivent apparaître qu’une fois');
+  assert.equal(deduplicatedContent.illustrations[0].alt, 'Première description');
+  assert.equal(deduplicatedContent.social.facebook, 'https://social.example.test/school/');
+  assert.equal(deduplicatedContent.social.instagram, '', 'un même lien social ne doit pas apparaître sous deux réseaux');
+  const contentDb = new DatabaseSync(databaseFile);
+  assert.equal(JSON.parse(contentDb.prepare("SELECT value FROM site_content WHERE key='illustrations'").get().value).length, 1,
+    'les doublons d’illustrations sont éliminés avant écriture en base');
+  contentDb.close();
+  await api(owner, 'POST', '/api/platform/content/reset', { section: 'illustrations' });
+  await api(owner, 'POST', '/api/platform/content/reset', { section: 'social' });
+  const legacyContentDb = new DatabaseSync(databaseFile);
+  legacyContentDb.prepare(`INSERT OR REPLACE INTO site_content(key,value,updated_at,updated_by)
+    VALUES('illustrations',?,?,?)`).run(JSON.stringify([
+      { src: '/images/campus-community.jpg', alt: 'Ancienne photo de bibliothèque' },
+      { src: '/images/campus-community.webp', alt: 'Copie moderne' },
+    ]), new Date().toISOString(), null);
+  legacyContentDb.close();
+  const migratedImages = (await api('', 'GET', '/api/content')).content.illustrations;
+  assert.equal(migratedImages.length, 1, 'l’ancienne variante JPEG retirée ne doit pas produire de doublon ou de lien cassé');
+  assert.equal(migratedImages[0].src, '/images/campus-community.webp');
+  assert.equal(migratedImages[0].alt, 'Ancienne photo de bibliothèque');
+  await api(owner, 'POST', '/api/platform/content/reset', { section: 'illustrations' });
+  console.log('✓ CMS public : les doublons d’illustrations/liens sociaux sont supprimés et les anciens liens JPEG sont normalisés.');
+
   const privateContent = (await api(owner, 'GET', '/api/platform/content')).content;
   const pricing = structuredClone(privateContent.pricing);
   pricing.plans.find((plan) => plan.id === 'essentiel').price = 17_000;

@@ -42,6 +42,7 @@ const Units = lazy(() => import('./pages/Units').then((module) => ({ default: mo
 const Timetable = lazy(() => import('./pages/Timetable').then((module) => ({ default: module.Timetable })));
 const LibraryPage = lazy(() => import('./pages/Library').then((module) => ({ default: module.Library })));
 const Attendance = lazy(() => import('./pages/Attendance').then((module) => ({ default: module.Attendance })));
+const TeamAttendance = lazy(() => import('./pages/TeamAttendance').then((module) => ({ default: module.TeamAttendance })));
 const Cards = lazy(() => import('./pages/Cards').then((module) => ({ default: module.Cards })));
 const NotFound = lazy(() => import('./pages/NotFound').then((module) => ({ default: module.NotFound })));
 const Signup = lazy(() => import('./pages/Signup').then((module) => ({ default: module.Signup })));
@@ -55,6 +56,7 @@ const Unsubscribe = lazy(() => import('./pages/Legal').then((module) => ({ defau
 const Terms = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Terms })));
 const Privacy = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Privacy })));
 const VerifyCard = lazy(() => import('./pages/VerifyCard').then((module) => ({ default: module.VerifyCard })));
+const VerifyTeacherCard = lazy(() => import('./pages/VerifyTeacherCard').then((module) => ({ default: module.VerifyTeacherCard })));
 const VerifyReceipt = lazy(() => import('./pages/VerifyReceipt').then((module) => ({ default: module.VerifyReceipt })));
 const Team = lazy(() => import('./pages/Team').then((module) => ({ default: module.Team })));
 const Parents = lazy(() => import('./pages/Parents').then((module) => ({ default: module.Parents })));
@@ -92,6 +94,7 @@ const TITLES: Record<string, string> = {
   '/app/etablissements': 'Établissements',
   '/app/cantine': 'Cantine',
   '/app/presences': 'Présences',
+  '/app/presences-equipe': 'Présences du personnel',
   '/app/facultes': 'Facultés',
   '/app/residences': 'Résidences',
   '/app/filieres': 'Filières',
@@ -128,6 +131,7 @@ function RouteTitle() {
   useEffect(() => {
     const label = TITLES[pathname]
       ?? (pathname.startsWith('/verifier/recu/') ? 'Vérification de reçu' : null)
+      ?? (pathname.startsWith('/verifier/enseignant/') ? 'Vérification de carte enseignant' : null)
       ?? (pathname.startsWith('/verifier/') ? 'Vérification de carte' : null)
       ?? (/^\/ecoles\/[^/]+$/.test(pathname) ? 'Fiche établissement' : null)
       ?? (/^\/dossier\/[^/]+$/.test(pathname) ? 'Suivi de mon dossier' : null);
@@ -236,6 +240,7 @@ export function App() {
       <Route path="/ecoles/:id" element={page(<SchoolProfile />)} />
       <Route path="/dossier/:token" element={page(<AdmissionTracking />)} />
       <Route path="/verifier/recu/:token" element={page(<VerifyReceipt />)} />
+      <Route path="/verifier/enseignant/:code" element={page(<VerifyTeacherCard />)} />
       <Route path="/verifier/:code" element={page(<VerifyCard />)} />
       {/* La super administration a sa propre coquille : pas de double menu. */}
       <Route
@@ -290,6 +295,7 @@ export function App() {
         <Route path="emploi-du-temps" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="timetable" service="emploi_du_temps"><Timetable /></RoleGate>)} />
         <Route path="bibliotheque" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="library" service="bibliotheque"><LibraryPage /></RoleGate>)} />
         <Route path="presences" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="attendance" service="presences"><Attendance /></RoleGate>)} />
+        <Route path="presences-equipe" element={page(<RoleGate roles={['admin', 'teacher', 'staff']}><TeamAttendance /></RoleGate>)} />
         <Route path="cartes" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="cards" service="presences"><Cards /></RoleGate>)} />
         <Route path="parametres" element={page(<Settings />)} />
         <Route path="abonnement" element={page(<Billing />)} />

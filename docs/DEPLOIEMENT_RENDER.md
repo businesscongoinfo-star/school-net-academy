@@ -23,18 +23,18 @@ l'alternative recommandée quand Vercel bloque.
    | --- | --- |
    | `SUPERADMIN_EMAIL` | votre adresse (super administration) |
    | `SUPERADMIN_PASSWORD` | un mot de passe fort, choisi par vous |
-   | `APP_URL` | `https://schoolnetacademy.com` (domaine public, retours Checkout et webhook Monerails) |
+   | `APP_URL` | `https://www.schoolnetacademy.com` (domaine public, retours Checkout et webhook Monerails) |
    | `SUPABASE_URL` | `https://sskqhiyebnlvdntmmhjb.supabase.co` (même projet que Vercel) |
    | `SUPABASE_SERVICE_ROLE_KEY` | la clé « service_role » du projet Supabase (Vercel → Settings → Environment Variables) |
 
    `SESSION_SECRET` est généré automatiquement par Render, et `SESSION_MODE=stateless`
    rend les sessions indépendantes de la base : un redémarrage ne déconnecte personne.
 3. **Déployer** — Render construit et démarre (~3 min). Le domaine canonique
-   demandé est `https://schoolnetacademy.com`. Vérifiez dans **Settings →
+   demandé est `https://www.schoolnetacademy.com`. Vérifiez dans **Settings →
    Custom Domains** qu'il est bien associé à ce service et que Render confirme
    le DNS/HTTPS : `APP_URL` ne crée pas à lui seul cette association.
    Une fois le domaine actif, déclarez dans Monerails le webhook
-   `https://schoolnetacademy.com/api/webhooks/monerails` (événements
+   `https://www.schoolnetacademy.com/api/webhooks/monerails` (événements
    `checkout.session.*`). Le Blueprint fixe `APP_URL` sur ce domaine afin que
    les retours Checkout et l'écran **Intégrations → Paiements** utilisent la
    même adresse.
@@ -63,7 +63,7 @@ un état plus ancien, voir `server/persist.js`) ; pour un environnement de test,
 préférez un identifiant distinct, par exemple `SNAPSHOT_ID=render`.
 
 Render expose aussi `RENDER_EXTERNAL_URL`, mais le Blueprint définit explicitement
-`APP_URL=https://schoolnetacademy.com` : cette valeur prend priorité pour les
+`APP_URL=https://www.schoolnetacademy.com` : cette valeur prend priorité pour les
 liens e-mail, les retours Checkout et l'adresse de webhook affichée dans
 **Intégrations → Paiements**. Le serveur n'utilise `RENDER_EXTERNAL_URL` que si
 `APP_URL` n'est pas configuré (`server/env.js`).
@@ -88,7 +88,7 @@ fichier sur disque.
 Une fois le domaine associé au service et le certificat HTTPS actif :
 
 ```bash
-curl https://schoolnetacademy.com/api/health
+curl https://www.schoolnetacademy.com/api/health
 ```
 
 - `"persistence": "supabase"` et `"snapshot": {"version": …, "error": null}`

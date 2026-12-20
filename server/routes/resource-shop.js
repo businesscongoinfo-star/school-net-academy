@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { publicAppUrl } from '../env.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, db, get, now, run, uid } from '../db.js';
@@ -235,7 +236,7 @@ function ensureOnlineCollection(schoolId) {
 }
 
 function checkoutReferenceUrl(purchase, reference) {
-  const base = (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/+$/, '');
+  const base = publicAppUrl();
   const pathPrefix = purchase.buyer_role === 'student' ? '/espace-etudiant?section=boutique' : '/app/ressources';
   return `${base}${pathPrefix}${pathPrefix.includes('?') ? '&' : '?'}paiement=retour&ref=${encodeURIComponent(reference)}`;
 }

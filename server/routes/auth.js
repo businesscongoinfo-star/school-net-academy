@@ -4,7 +4,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { all, db, get, run, now, uid } from '../db.js';
 import {
-  verifyPassword, hashPassword, createSession, destroySession, sessionCookie, clearCookie, requireAuth, parseCookies,
+  verifyPassword, hashPassword, digestPasswordResetToken, createSession, destroySession, sessionCookie, clearCookie, requireAuth, parseCookies,
   createMfaTicket, readMfaTicket, revokeAllSessions, sessionEpochOf,
 } from '../auth.js';
 import {
@@ -24,10 +24,11 @@ import {
 } from '../supabase.js';
 import { sendMail, resetEmail, passwordChangedEmail, renderEmail } from '../mailer.js';
 import { supportContact } from '../content.js';
-import { persistNow, pullLatest } from '../persist.js';
+import { persistenceMode, persistNow, pullLatest } from '../persist.js';
 import { staffModulesOf, staffPermissionsOf, staffRoleLabel } from '../roles.js';
 import { studentPortalEnabled } from '../flags.js';
 import { studentIdentity } from '../studentPortal.js';
+import { publicAppUrl } from '../env.js';
 
 const router = Router();
 
@@ -37,6 +38,36 @@ const loginSchema = z.object({
 });
 
 const UNKNOWN_USER_HASH = hashPassword(crypto.randomBytes(32).toString('hex'));
+
+function passwordResetRow(token) {
+  // L'alternative brute garde temporairement valides les liens créés par les
+  // versions précédentes, jusqu'à leur expiration, sans stocker de nouveaux jetons en clair.
+  return get('SELECT * FROM password_resets WHERE token = ? OR token = ? LIMIT 1', digestPasswordResetToken(token), token);
+}
+
+function passwordResetIsActive(row) {
+  const expiresAt = Date.parse(row?.expires_at ?? '');
+  return Boolean(row && !row.used_at && Number.isFinite(expiresAt) && expiresAt > Date.now());
+}
+
+function accessTokenExpiry(token) {
+  const payload = String(token).split('.')[1];
+  if (payload) {
+    try {
+      const expiresAt = Number(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))?.exp) * 1000;
+      if (Number.isFinite(expiresAt) && expiresAt > Date.now()) return new Date(expiresAt).toISOString();
+    } catch { /* certains fournisseurs utilisent un jeton opaque */ }
+  }
+  return new Date(Date.now() + 30 * 60 * 1000).toISOString();
+}
+
+async function persistCredentialChange() {
+  const result = await persistNow();
+  if (persistenceMode() === 'supabase' && result?.saved !== true) {
+    throw new HttpError(503, 'Le nouveau mot de passe n’a pas pu être enregistré durablement. Réessayez ou contactez le support.');
+  }
+  return result;
+}
 
 /** Les comptes d'élèves pilotés par leur parent utilisent un identifiant de
  * fiche (pas l'adresse e-mail du parent) ; les autres profils gardent l'e-mail. */
@@ -213,16 +244,16 @@ router.post('/login', asyncHandler(async (req, res) => {
 router.get('/email-code/pending', asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const ticket = parseCookies(req.headers.cookie).sna_email_login;
-  const pending = ticket ? inspectEmailCodeTicket(ticket, 'login') : null;
+  const pending = ticket ? inspectEmailCodeTicket(ticket, 'login', { allowRecipientChange: true }) : null;
   if (!pending || String(pending.user.status ?? 'actif') !== 'actif') {
     throw new HttpError(401, 'La vérification e-mail a expiré. Recommencez la connexion.');
   }
-  res.json({ emailCodeRequired: true, ticket, emailHint: pending.emailHint, expiresAt: pending.expiresAt });
+  res.json({ emailCodeRequired: true, ticket, emailHint: pending.emailHint, expiresAt: pending.expiresAt, recipientChanged: pending.recipientChanged });
 }));
 
 router.post('/email-code/resend', asyncHandler(async (req, res) => {
   const data = parseBody(z.object({ ticket: z.string().min(10) }), req.body);
-  const pending = inspectEmailCodeTicket(data.ticket, 'login');
+  const pending = inspectEmailCodeTicket(data.ticket, 'login', { allowRecipientChange: true });
   if (!pending || String(pending.user.status ?? 'actif') !== 'actif') {
     throw new HttpError(401, 'La vérification e-mail a expiré. Recommencez la connexion.');
   }
@@ -306,25 +337,50 @@ router.post('/forgot', asyncHandler(async (req, res) => {
   if (!user) { res.json(generic); return; }
 
   const origin = baseUrl(req);
-  const token = crypto.randomBytes(24).toString('hex');
+  const token = crypto.randomBytes(32).toString('base64url');
   const expires = new Date(Date.now() + 30 * 60 * 1000).toISOString();
-  run('INSERT INTO password_resets (token, user_id, expires_at, used_at, created_at) VALUES (?, ?, ?, NULL, ?)',
-    token, user.id, expires, now());
+  const createdAt = now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    run('DELETE FROM password_resets WHERE expires_at <= ?', createdAt);
+    // Le nouveau lien remplace les liens précédents encore actifs.
+    run('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL', createdAt, user.id);
+    run('INSERT INTO password_resets (token, user_id, expires_at, used_at, created_at) VALUES (?, ?, ?, NULL, ?)',
+      digestPasswordResetToken(token), user.id, expires, createdAt);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà annulée */ }
+    throw error;
+  }
 
   const localLink = `${origin}/reinitialiser?token=${token}`;
   const results = { sent: false, supabase: false, mail: false };
+  let mail = {
+    status: 'echec', provider: null,
+    error: 'La demande de récupération ne peut pas être enregistrée durablement.',
+  };
+  const persistence = persistenceMode() === 'supabase' ? await persistNow() : null;
+  const recoveryStateSaved = persistenceMode() !== 'supabase' || persistence?.saved === true;
 
-  if (supabaseAuthEnabled) {
-    const recovery = await requestPasswordRecovery(email, `${origin}/reinitialiser`);
-    results.supabase = recovery.sent;
+  if (!recoveryStateSaved) {
+    // Ne jamais envoyer un lien local dont l’empreinte n’est pas durable :
+    // après un redémarrage, ce lien pourrait être impossible à valider.
+    run('UPDATE password_resets SET used_at = ? WHERE token = ?', now(), digestPasswordResetToken(token));
+  } else {
+    if (supabaseAuthEnabled) {
+      const recovery = await requestPasswordRecovery(email, `${origin}/reinitialiser`);
+      results.supabase = recovery.sent;
+    }
+
+    mail = await sendMail({
+      to: email,
+      kind: 'reinitialisation',
+      tenantId: user.tenant_id ?? null,
+      sensitive: true,
+      ...resetEmail({ name: user.name, link: localLink, minutes: 30 }),
+    });
+    results.mail = mail.status === 'envoye';
   }
-
-  const mail = await sendMail({
-    to: email,
-    kind: 'reinitialisation',
-    ...resetEmail({ name: user.name, link: localLink, minutes: 30 }),
-  });
-  results.mail = mail.status === 'envoye';
   // Seul notre propre fournisseur prouve qu'un message est parti : Supabase
   // répond « ok » dès qu'il accepte la demande, même quand son service
   // d'e-mail intégré ne peut pas écrire au destinataire. On ne promet donc
@@ -332,7 +388,7 @@ router.post('/forgot', asyncHandler(async (req, res) => {
   results.sent = results.mail;
   const deliveryIssue = results.mail
     ? null
-    : (mail.status === 'en_attente' ? 'mail-indisponible' : 'mail-refuse');
+    : (mail.status === 'en_attente' || !mail.provider ? 'mail-indisponible' : 'mail-refuse');
 
   // Aucun e-mail parti : la demande est tracée pour que l'équipe (direction ou
   // super administration) puisse rétablir l'accès — l'utilisateur n'est jamais
@@ -369,7 +425,7 @@ router.post('/forgot', asyncHandler(async (req, res) => {
     supportEmail: support.email,
     supportPhone: support.phone,
     requestId: accessRequest?.id ?? null,
-    ...(allowLink ? { resetPath: `/reinitialiser?token=${token}`, expiresAt: expires } : {}),
+    ...(allowLink && recoveryStateSaved ? { resetPath: `/reinitialiser?token=${token}`, expiresAt: expires } : {}),
   });
 }));
 
@@ -378,16 +434,44 @@ router.post('/reset', asyncHandler(async (req, res) => {
     token: z.string().min(10, 'Lien invalide.'),
     password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères.').max(120),
   }), req.body);
-  const row = get('SELECT * FROM password_resets WHERE token = ?', data.token);
-  if (!row || row.used_at || new Date(row.expires_at).getTime() < Date.now()) {
+  const initial = passwordResetRow(data.token);
+  if (!passwordResetIsActive(initial)) {
     throw badRequest('Ce lien de réinitialisation est invalide ou expiré. Demandez-en un nouveau.');
   }
-  const { hashPassword } = await import('../auth.js');
-  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(data.password), now(), row.user_id);
-  run('UPDATE password_resets SET used_at = ? WHERE token = ?', now(), data.token);
-  run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = 'lien', updated_at = ? WHERE user_id = ? AND status = 'ouverte'",
-    now(), now(), row.user_id);
-  const owner = get('SELECT email, name FROM users WHERE id = ?', row.user_id);
+  const currentUser = get('SELECT password_hash FROM users WHERE id = ?', initial.user_id);
+  if (!currentUser) throw badRequest('Ce lien de réinitialisation est invalide ou expiré. Demandez-en un nouveau.');
+  if (verifyPassword(data.password, currentUser.password_hash)) {
+    throw badRequest('Choisissez un mot de passe différent de celui que vous utilisez actuellement.');
+  }
+  const nextHash = hashPassword(data.password);
+  const timestamp = now();
+  db.exec('BEGIN IMMEDIATE');
+  let userId = null;
+  try {
+    const row = passwordResetRow(data.token);
+    if (!passwordResetIsActive(row)) {
+      throw badRequest('Ce lien de réinitialisation est invalide ou expiré. Demandez-en un nouveau.');
+    }
+    const user = get('SELECT password_hash FROM users WHERE id = ?', row.user_id);
+    if (!user) throw badRequest('Ce lien de réinitialisation est invalide ou expiré. Demandez-en un nouveau.');
+    if (verifyPassword(data.password, user.password_hash)) {
+      throw badRequest('Choisissez un mot de passe différent de celui que vous utilisez actuellement.');
+    }
+    userId = row.user_id;
+    run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', nextHash, timestamp, userId);
+    run('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL', timestamp, userId);
+    revokeAllSessions(userId);
+    run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = 'lien', updated_at = ? WHERE user_id = ? AND status = 'ouverte'",
+      timestamp, timestamp, userId);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà annulée */ }
+    throw error;
+  }
+
+  await persistCredentialChange();
+
+  const owner = get('SELECT email, name FROM users WHERE id = ?', userId);
   if (owner) {
     await sendMail({ to: owner.email, kind: 'securite', ...passwordChangedEmail({ name: owner.name }) });
     if (supabaseAuthEnabled) {
@@ -395,8 +479,6 @@ router.post('/reset', asyncHandler(async (req, res) => {
       if (authId) await updateAuthPassword(authId, data.password);
     }
   }
-  // Le mot de passe doit survivre à l'instance : on publie avant de répondre.
-  await persistNow();
   res.json({ ok: true, message: 'Mot de passe mis à jour. Vous pouvez vous connecter.' });
 }));
 
@@ -468,20 +550,60 @@ router.post('/invitation', asyncHandler(async (req, res) => {
 router.post('/reset-supabase', asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     accessToken: z.string().min(20, 'Jeton invalide.'),
+    type: z.literal('recovery'),
     password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères.').max(120),
   }), req.body);
 
   const supaUser = await userFromAccessToken(data.accessToken);
   const email = String(supaUser?.email ?? '').toLowerCase().trim();
-  if (!email) throw badRequest('Ce lien de réinitialisation est invalide ou a expiré. Demandez-en un nouveau.');
+  if (!email || !supaUser?.id) throw badRequest('Ce lien de réinitialisation est invalide ou a expiré. Demandez-en un nouveau.');
 
   const user = get('SELECT * FROM users WHERE lower(email) = ?', email);
   if (!user) throw badRequest("Aucun compte School Net Academy n'est associé à cette adresse.");
+  if (verifyPassword(data.password, user.password_hash)) {
+    throw badRequest('Choisissez un mot de passe différent de celui que vous utilisez actuellement.');
+  }
 
-  const { hashPassword } = await import('../auth.js');
-  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(data.password), now(), user.id);
-  await setPasswordWithAccessToken(data.accessToken, data.password);
-  await updateAuthPassword(supaUser.id, data.password);
+  // Le jeton Supabase n'est pas stocké en clair non plus. Réserver son empreinte
+  // dans une transaction empêche deux requêtes concurrentes de le consommer.
+  const tokenDigest = digestPasswordResetToken(data.accessToken);
+  const reservedAt = now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (get('SELECT token FROM password_resets WHERE token = ?', tokenDigest)) {
+      throw badRequest('Ce lien de réinitialisation a déjà été utilisé. Demandez-en un nouveau.');
+    }
+    run('INSERT INTO password_resets (token, user_id, expires_at, used_at, created_at) VALUES (?, ?, ?, ?, ?)',
+      tokenDigest, user.id, accessTokenExpiry(data.accessToken), reservedAt, reservedAt);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà annulée */ }
+    throw error;
+  }
+
+  let updated = await setPasswordWithAccessToken(data.accessToken, data.password);
+  if (!updated) updated = await updateAuthPassword(supaUser.id, data.password);
+  if (!updated) {
+    run('DELETE FROM password_resets WHERE token = ? AND user_id = ? AND used_at = ?', tokenDigest, user.id, reservedAt);
+    throw new HttpError(503, 'Le service de réinitialisation n’a pas pu enregistrer votre nouveau mot de passe. Demandez un nouveau lien et réessayez.');
+  }
+
+  const timestamp = now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const currentUser = get('SELECT id FROM users WHERE id = ?', user.id);
+    if (!currentUser) throw badRequest("Aucun compte School Net Academy n'est associé à cette adresse.");
+    run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(data.password), timestamp, user.id);
+    run('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL', timestamp, user.id);
+    revokeAllSessions(user.id);
+    run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = 'supabase', updated_at = ? WHERE user_id = ? AND status = 'ouverte'",
+      timestamp, timestamp, user.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà annulée */ }
+    throw error;
+  }
+  await persistCredentialChange();
   await logEvent('password_reset', { email, channel: 'supabase' });
   res.json({ ok: true, email, message: 'Mot de passe mis à jour. Vous pouvez vous connecter.' });
 }));
@@ -515,7 +637,9 @@ const OAUTH = {
   },
 };
 
-const baseUrl = (req) => (process.env.APP_URL ?? `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+// Les liens de récupération et OAuth restent sur l'origine Render configurée,
+// sans dépendre d'un Host/Origin arbitraire transmis par le navigateur.
+const baseUrl = () => publicAppUrl();
 
 function providerConfig(provider) {
   const config = OAUTH[provider];

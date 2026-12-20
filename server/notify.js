@@ -19,8 +19,9 @@ import { defaultSmsText, notify, notifyGuardian, sendSms, sendWhatsApp } from '.
 import { renderEmail, sendMail } from './mailer.js';
 import { channelEnabled, mailReady } from './settings.js';
 import { staffCanAccess } from './roles.js';
+import { publicAppUrl } from './env.js';
 
-const APP_URL = (process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/+$/, '');
+const APP_URL = publicAppUrl();
 const appLink = (path = '/app') => `${APP_URL}${path}`;
 const firstNameOf = (name = '') => String(name).trim().split(/\s+/)[0] || '';
 

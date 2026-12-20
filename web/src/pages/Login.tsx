@@ -65,7 +65,7 @@ export function Login() {
   const [pending, setPending] = useState<string | null>(null);
   /** Étape obligatoire du code e-mail, puis TOTP facultatif si le compte l'a activé. */
   const [verification, setVerification] = useState<{
-    stage: 'email' | 'totp'; ticket: string; emailHint: string;
+    stage: 'email' | 'totp'; ticket: string; emailHint: string; recipientChanged?: boolean;
   } | null>(null);
   const [code, setCode] = useState('');
 
@@ -85,10 +85,13 @@ export function Login() {
     if (searchParams.get('verification') !== 'email') return;
     let active = true;
     setPending('email-pending');
-    get<{ ticket: string; emailHint: string; expiresAt: string }>('/auth/email-code/pending')
+    get<{ ticket: string; emailHint: string; expiresAt: string; recipientChanged?: boolean }>('/auth/email-code/pending')
       .then((result) => {
         if (!active) return;
-        setVerification({ stage: 'email', ticket: result.ticket, emailHint: result.emailHint });
+        setVerification({
+          stage: 'email', ticket: result.ticket, emailHint: result.emailHint,
+          recipientChanged: result.recipientChanged,
+        });
         setCode('');
       })
       .catch((err) => {
@@ -196,7 +199,9 @@ export function Login() {
             : t('Connexion à votre espace')}</h2>
           <p className="sub">
             {verification?.stage === 'email'
-              ? <>{<StaticText source={"Un code a été envoyé à "} />}<strong>{verification.emailHint}</strong>{<StaticText source={". Saisissez-le pour continuer."} />}</>
+              ? verification.recipientChanged
+                ? <>{<StaticText source={"L’adresse de livraison a changé. Le code précédent n’est plus valable. Renvoyez-en un à "} />}<strong>{verification.emailHint}</strong>.</>
+                : <>{<StaticText source={"Nous avons demandé l’envoi d’un code à "} />}<strong>{verification.emailHint}</strong>{<StaticText source={". Vérifiez aussi les courriers indésirables. Si le code n’arrive pas, demandez un renvoi."} />}</>
               : verification?.stage === 'totp'
                 ? <>{<StaticText source={"Saisissez le code à 6 chiffres de votre application d'authentification pour "} />}<strong>{verification.emailHint}</strong>.</>
                 : t('Heureux de vous retrouver ! Connectez-vous pour continuer.')}
@@ -230,7 +235,8 @@ export function Login() {
                 </div>
               </Field>
               <Button type="submit" variant="primary" size="lg" block
-                loading={pending === verification.stage} disabled={code.trim().length < 6 || pending !== null}>
+                loading={pending === verification.stage}
+                disabled={code.trim().length < 6 || pending !== null || (verification.stage === 'email' && verification.recipientChanged)}>
                 {verification.stage === 'email' ? t('Vérifier le code') : t('Valider')} <ArrowRight size={16} />
               </Button>
               {verification.stage === 'email' && (

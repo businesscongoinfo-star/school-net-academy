@@ -3,6 +3,7 @@
  * Exportée sans `listen()` pour pouvoir tourner en serverless (Vercel) ou en serveur Node.
  */
 import './env.js';
+import { publicAppUrl } from './env.js';
 import express from 'express';
 import compression from 'compression';
 import fs from 'node:fs';
@@ -236,6 +237,11 @@ function schoolGate(req, res, next) {
  */
 function moduleGate(code) {
   return (req, res, next) => {
+    // Les demandes personnelles et le calendrier de l’équipe ne sont pas des
+    // pointages élèves : ils restent disponibles aux membres du personnel même
+    // si le service Présences de l’établissement est désactivé.
+    const routePath = String(req.path ?? '').split('?')[0];
+    if (code === 'presences' && /^\/team(?:\/|$)/.test(routePath)) return next();
     const tenantId = req.schoolId ?? req.user?.tenantId ?? null;
     const tenant = tenantId ? dbGet('SELECT * FROM tenants WHERE id = ?', tenantId) : null;
     if (tenant && !isModuleEnabled(tenant, code)) {
@@ -347,7 +353,7 @@ app.use('/api/student-portal/students', requireAuth, (req, res, next) => {
 // 2 Mo maximum; la limite supérieure ne s'applique qu'à ces routes.
 app.use('/api/resource-shop/resources', express.json({ limit: '3mb' }));
 // Taille bornée, réservée au tuteur authentifié pour les images et l'audio.
-app.use('/api/learning/tutor/question', requireAuth, express.json({ limit: '4mb' }));
+app.use(['/api/learning/tutor/question', '/api/learning/tutor/transcribe'], requireAuth, express.json({ limit: '4mb' }));
 
 app.use(express.json({ limit: '1mb' }));
 
@@ -637,7 +643,7 @@ app.get('/api/integrations/status', requireAuth, (req, res) => {
     runtime: {
       platform: process.env.VERCEL ? 'vercel' : 'node',
       region: process.env.VERCEL_REGION ?? null,
-      url: process.env.APP_URL || null,
+      url: publicAppUrl(),
     },
     canManage: ['owner', 'manager'].includes(req.user.platformRole) || isPlatformStaff === false,
     boot: bootInfo(),

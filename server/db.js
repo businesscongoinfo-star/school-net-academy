@@ -75,6 +75,25 @@ CREATE TABLE IF NOT EXISTS tenants (
   updated_at TEXT NOT NULL
 );
 
+-- Archive complète, consultable et sans FK vers tenants : la fiche opérationnelle
+-- peut être supprimée sans entraîner la suppression de l'historique associé.
+CREATE TABLE IF NOT EXISTS tenant_archives (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL UNIQUE,
+  tenant_name TEXT NOT NULL,
+  tenant_created_at TEXT,
+  archived_at TEXT NOT NULL,
+  deleted_at TEXT,
+  deleted_by TEXT,
+  deleted_by_name TEXT,
+  status TEXT NOT NULL DEFAULT 'prepared' CHECK (status IN ('prepared','deleted')),
+  row_counts_json TEXT NOT NULL DEFAULT '{}',
+  payload_gzip TEXT NOT NULL,
+  checksum TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tenant_archives_deleted_at ON tenant_archives(deleted_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS subscriptions (
   id TEXT PRIMARY KEY,
   reference TEXT NOT NULL UNIQUE,
@@ -446,6 +465,31 @@ CREATE TABLE IF NOT EXISTS courses (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS learning_tutor_conversations (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL DEFAULT 'Nouvelle conversation',
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','ended')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  ended_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tutor_conversations_active
+  ON learning_tutor_conversations(tenant_id, user_id) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_tutor_conversations_owner
+  ON learning_tutor_conversations(tenant_id, user_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS learning_tutor_messages (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES learning_tutor_conversations(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('user','assistant')),
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tutor_messages_conversation
+  ON learning_tutor_messages(conversation_id, created_at, id);
+
 CREATE TABLE IF NOT EXISTS announcements (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
@@ -571,6 +615,59 @@ CREATE TABLE IF NOT EXISTS attendance (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+-- Présences du personnel : un pointage d'arrivée et un de départ par jour.
+CREATE TABLE IF NOT EXISTS teacher_attendance (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  teacher_id TEXT NOT NULL REFERENCES teachers(id) ON DELETE CASCADE,
+  date TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('arrivee','depart')),
+  source TEXT NOT NULL DEFAULT 'manuel',
+  actor_id TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (school_id, teacher_id, date, action)
+);
+CREATE INDEX IF NOT EXISTS idx_teacher_attendance_date ON teacher_attendance(school_id, date, teacher_id);
+
+-- Demandes de congé ou d'absence de toute l'équipe (enseignants et personnel).
+CREATE TABLE IF NOT EXISTS personnel_leave_requests (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  teacher_id TEXT REFERENCES teachers(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('conge','absence')),
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  reason TEXT,
+  status TEXT NOT NULL DEFAULT 'en_attente'
+    CHECK (status IN ('en_attente','approuve','refuse','annule')),
+  decision_note TEXT,
+  decided_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  decided_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_personnel_leave_school_status
+  ON personnel_leave_requests(school_id, status, start_date, user_id);
+CREATE INDEX IF NOT EXISTS idx_personnel_leave_teacher_dates
+  ON personnel_leave_requests(school_id, teacher_id, start_date, end_date);
+
+-- Calendrier de fermeture : jours fériés et vacances, pris en compte par
+-- l'automatisation des absences élèves.
+CREATE TABLE IF NOT EXISTS school_calendar_events (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('ferie','vacances')),
+  title TEXT NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  description TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_school_calendar_dates ON school_calendar_events(school_id, start_date, end_date);
 
 -- Idempotence de l'appel automatique : une correction ou suppression manuelle
 -- ne doit pas recréer la même absence à chaque passage du planificateur.
@@ -725,6 +822,22 @@ CREATE INDEX IF NOT EXISTS idx_support_messages_ticket ON support_messages(ticke
  * Ajouts uniquement (`IF NOT EXISTS`) : aucune table existante n'est modifiée
  * ici, les colonnes complémentaires sont ajoutées par `ensureColumn`.
  */
+const STUDENT_ACCESS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS student_access_overrides (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL,
+  valid_until TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT,
+  revoked_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_student_access_override_lookup
+  ON student_access_overrides(school_id,student_id,revoked_at,valid_until);
+`;
+
 const FINANCE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS fee_plans (
   id TEXT PRIMARY KEY,
@@ -1263,6 +1376,37 @@ function ensureColumn(table, column, definition) {
   }
 }
 
+function migrateLegacyTeacherLeaveRequests() {
+  const legacy = get("SELECT name FROM sqlite_master WHERE type='table' AND name='teacher_leave_requests'");
+  if (!legacy) return 0;
+  const columns = new Set(db.prepare('PRAGMA table_info(teacher_leave_requests)').all().map((column) => column.name));
+  const required = ['id', 'school_id', 'teacher_id', 'kind', 'start_date', 'end_date', 'reason', 'status', 'decision_note', 'decided_by', 'decided_at', 'created_at', 'updated_at'];
+  if (required.some((column) => !columns.has(column))) return 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = db.prepare(`INSERT OR IGNORE INTO personnel_leave_requests
+        (id,school_id,user_id,teacher_id,kind,start_date,end_date,reason,status,
+         decision_note,decided_by,decided_at,created_at,updated_at)
+      SELECT l.id,l.school_id,
+        COALESCE(t.user_id,(SELECT u.id FROM users u
+          WHERE u.tenant_id=l.school_id AND lower(trim(u.email))=lower(trim(t.email))
+            AND u.role IN ('teacher','staff','admin') LIMIT 1)),
+        l.teacher_id,l.kind,l.start_date,l.end_date,l.reason,l.status,l.decision_note,
+        CASE WHEN EXISTS (SELECT 1 FROM users d WHERE d.id=l.decided_by) THEN l.decided_by ELSE NULL END,
+        l.decided_at,l.created_at,l.updated_at
+      FROM teacher_leave_requests l JOIN teachers t ON t.id=l.teacher_id
+      WHERE COALESCE(t.user_id,(SELECT u.id FROM users u
+        WHERE u.tenant_id=l.school_id AND lower(trim(u.email))=lower(trim(t.email))
+          AND u.role IN ('teacher','staff','admin') LIMIT 1)) IS NOT NULL`).run();
+    db.exec('COMMIT');
+    return Number(result.changes ?? 0);
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà annulée */ }
+    console.error('[db] migration des demandes de congé enseignant ignorée :', error?.message ?? error);
+    return 0;
+  }
+}
+
 export function migrate() {
   ensureEmailCodeSchema();
   db.exec(SCHEMA);
@@ -1385,6 +1529,9 @@ export function migrate() {
   ensureColumn('sms_outbox', 'claimed_by', 'TEXT');
   // ── Boutique pédagogique : schéma prêt avant le rattachement multi-écoles ─
   createResourceShopTables(db);
+  // Dérogations de pointage élèves : la table existe avant le cloisonnement afin
+  // que le parcours standard crée son index et vérifie l'isolation par école.
+  db.exec(STUDENT_ACCESS_SCHEMA);
   // ── Multi-écoles : chaque ligne métier appartient à un établissement ──────
   backfillSchools();
   // ── Modules transverses : audit, supervision, support, activation ─────────
@@ -1490,9 +1637,14 @@ export function migrate() {
     ['emergency_phone', 'TEXT'],
     ['photo_url', 'TEXT'],
     ['photo_thumb', 'TEXT'],
+    ['card_code', 'TEXT'],
+    ['card_nfc_tag', 'TEXT'],
+    ['card_issued_at', 'TEXT'],
   ]) {
     ensureColumn('teachers', column, definition);
   }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_teachers_card_code ON teachers(card_code) WHERE card_code IS NOT NULL;');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_teachers_card_nfc ON teachers(school_id, card_nfc_tag) WHERE card_nfc_tag IS NOT NULL;');
 
   ensureColumn('payments', 'invoice_id', 'TEXT');
   ensureColumn('payments', 'amount_minor', 'INTEGER');
@@ -1534,6 +1686,7 @@ export const SCHOOL_TABLES = [
   'teachers', 'classes', 'students', 'admissions', 'payments', 'courses',
   'announcements', 'grades', 'faculties', 'programs', 'course_units',
   'schedules', 'books', 'loans', 'attendance', 'attendance_auto_markers',
+  'teacher_attendance', 'personnel_leave_requests', 'school_calendar_events', 'student_access_overrides',
   'canteen_menus', 'canteen_subscriptions', 'canteen_servings',
   'resource_levels', 'learning_resources', 'learning_resource_levels',
   'resource_purchases', 'resource_download_tokens',
@@ -1632,6 +1785,7 @@ export function backfillSchools() {
   repairSchoolLinks();
   // Puis : chaque compte enseignant retrouve sa fiche (classes, séances, notes).
   linkTeacherAccounts();
+  migrateLegacyTeacherLeaveRequests();
   // Enfin : chaque élève retrouve le compte parent de sa famille.
   linkParentAccounts();
 }

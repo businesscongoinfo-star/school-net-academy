@@ -58,7 +58,10 @@ function addSchedule(id, title, classId, programId, startTime, endTime, day = 'L
 addSchedule('schedule-morning', 'Cours du matin', 'class-main', null, '09:00', '12:00');
 addSchedule('schedule-scoped', 'Cours de filière', 'class-scoped', 'program-a', '10:00', '11:00');
 addSchedule('schedule-afternoon', 'Cours de l’après-midi', 'class-main', null, '14:00', '16:00');
+addSchedule('schedule-holiday', 'Cours un jour de fermeture', 'class-main', null, '09:00', '10:00', 'Mardi');
 addSchedule('schedule-sunday', 'Cours du dimanche', 'class-sunday', null, '09:00', '10:00', 'Dimanche');
+run(`INSERT INTO school_calendar_events(id,school_id,kind,title,start_date,end_date,created_at,updated_at)
+  VALUES('calendar-holiday','attendance-test','ferie','Jour férié','2026-11-03','2026-11-03',?,?)`, createdAt, createdAt);
 
 run(`INSERT INTO attendance(id,student_id,class_id,date,session,status,school_id,created_at,updated_at)
   VALUES('att-afternoon-present','stu-present','class-main','2026-11-02','Après-midi','present','attendance-test',?,?)`,
@@ -105,8 +108,8 @@ assert.deepEqual(afternoon.created.map((item) => item.studentId), ['stu-morning'
 assert.equal(get(`SELECT status FROM attendance WHERE id='att-afternoon-present'`).status, 'present');
 assert.equal(get(`SELECT status FROM attendance WHERE id='att-full-day-present'`).status, 'present');
 
-const unscheduledDay = applyDueAutomaticAbsences(new Date('2026-11-03T23:59:00.000Z'), 'worker-no-schedule');
-assert.equal(unscheduledDay.created.length, 0, 'no absence on a day with no scheduled course');
+const holiday = applyDueAutomaticAbsences(new Date('2026-11-03T23:59:00.000Z'), 'worker-holiday');
+assert.equal(holiday.created.length, 0, 'no automatic absence on a school holiday, even when a course is scheduled');
 assert.equal(applyDueAutomaticAbsences(new Date('2026-11-08T08:14:00.000Z'), 'worker-sunday-before').created.length, 0,
   'Sunday courses also respect the exact 15-minute threshold');
 const sunday = applyDueAutomaticAbsences(new Date('2026-11-08T08:15:00.000Z'), 'worker-sunday');

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { publicAppUrl } from '../env.js';
 import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
 import {
@@ -1624,7 +1625,7 @@ router.post('/invoices/:id/checkout-session', asyncHandler(async (req, res) => {
   if (!quote) throw badRequest(`Aucun tarif Monerails vérifié pour ${target.country || 'ce pays'} / ${data.operator}.`);
 
   const reference = intentReference();
-  const appUrl = (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '');
+  const appUrl = publicAppUrl();
   const successUrl = `${appUrl}/app/paiements?paiement=reussi&ref=${encodeURIComponent(reference)}`;
   const cancelUrl = `${appUrl}/app/paiements?paiement=annule&ref=${encodeURIComponent(reference)}`;
   const description = `${invoice.reference} · frais ${quote.principalMinor} + réseau ${quote.surchargeMinor} ${invoice.currency}`;

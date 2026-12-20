@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { publicAppUrl } from '../env.js';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { all, db, get, now, run, uid } from '../db.js';
@@ -37,7 +38,7 @@ function temporaryPassword() {
   return `${pick()}${pick()}-${digits}`;
 }
 
-const LOGIN_URL = `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/+$/, '')}/connexion`;
+const LOGIN_URL = `${publicAppUrl()}/connexion`;
 
 const staffRow = (row) => ({
   id: row.id,
@@ -274,7 +275,7 @@ router.post('/:id/access-link', asyncHandler(async (req, res) => {
      VALUES (?, ?, ?, ?, 'acces', ?, NULL, ?)`,
     token, member.id, schoolId, req.user.id, expiresAt, now(),
   );
-  const base = (process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/+$/, '');
+  const base = publicAppUrl();
   res.status(201).json({
     link: `${base}/invitation?token=${token}`,
     expiresAt,

@@ -11,14 +11,26 @@ import { createServer } from 'node:http';
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sna-email-code-'));
 const deliveries = [];
+const brevoDeliveries = [];
+let relayShouldFail = false;
 const relay = createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   let data = {};
   try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* assertion ci-dessous */ }
+  if (req.method === 'GET') {
+    res.writeHead(relayShouldFail ? 503 : 200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(relayShouldFail ? { ok: false, error: 'relais temporairement indisponible' } : { ok: true }));
+    return;
+  }
   assert.equal(req.method, 'POST', 'le relais doit recevoir un POST');
   assert.equal(req.headers.authorization, 'Bearer local-test-relay-secret');
   deliveries.push(data);
+  if (relayShouldFail) {
+    res.writeHead(503, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: 'relais temporairement indisponible' }));
+    return;
+  }
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ ok: true, id: `local-${deliveries.length}` }));
 });
@@ -34,6 +46,7 @@ Object.assign(process.env, {
   DB_FILE: path.join(tempDir, 'email-code.db'),
   DATA_DIR: tempDir,
   SEED_DEMO: '1',
+  STUDENT_PORTAL_PILOT: '1',
   SESSION_MODE: 'stateful',
   SESSION_SECRET: 'email-verification-test-secret-only',
   SUPERADMIN_EMAIL: 'superadmin@schoolnet.academy',
@@ -46,7 +59,7 @@ Object.assign(process.env, {
   NEXT_PUBLIC_SUPABASE_URL: '',
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: '',
   RESEND_API_KEY: '',
-  BREVO_API_KEY: '',
+  BREVO_API_KEY: 'local-test-brevo-key',
   SMTP_HOST: '',
   SMTP_USER: '',
   SMTP_PASS: '',
@@ -66,6 +79,16 @@ Object.assign(process.env, {
 const actualFetch = globalThis.fetch;
 globalThis.fetch = (input, options = {}) => {
   const target = String(input);
+  if (target === 'https://api.brevo.com/v3/smtp/email') {
+    assert.equal(options.headers['api-key'], 'local-test-brevo-key');
+    const data = JSON.parse(String(options.body ?? '{}'));
+    brevoDeliveries.push(data);
+    return Promise.resolve(Response.json({ messageId: `local-brevo-${brevoDeliveries.length}` }));
+  }
+  if (target === 'https://api.brevo.com/v3/account') {
+    assert.equal(options.headers['api-key'], 'local-test-brevo-key');
+    return Promise.resolve(Response.json({ email: 'local-test@schoolnet.academy' }));
+  }
   if (target === 'https://oauth2.googleapis.com/token') {
     const code = new URLSearchParams(options.body).get('code');
     return Promise.resolve(Response.json({ access_token: code }));
@@ -85,7 +108,10 @@ globalThis.fetch = (input, options = {}) => {
 let appServer;
 try {
   const { app, ready } = await import('../server/app.js');
-  const { all, get } = await import('../server/db.js');
+  const { get, run } = await import('../server/db.js');
+  const { hashPassword, authFingerprint } = await import('../server/auth.js');
+  const { maskEmail } = await import('../server/emailAuth.js');
+  const { mailerStatus, verifyMailTransport } = await import('../server/mailer.js');
   await ready;
   appServer = await new Promise((resolve) => {
     const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
@@ -118,10 +144,15 @@ try {
   }
 
   function codeFor(email, subject = 'Votre code de connexion — School Net Academy') {
-    const delivery = [...deliveries].reverse().find((item) => item.to === email && item.subject === subject);
+    const delivery = [...deliveries, ...brevoDeliveries].reverse().find((item) => {
+      const recipient = Array.isArray(item.to) ? item.to[0]?.email : item.to;
+      return recipient === email && item.subject === subject;
+    });
     assert(delivery, `aucun e-mail « ${subject} » envoyé à ${email}`);
-    const code = String(delivery.text ?? '').match(/est (\d{6})\./)?.[1]
-      ?? String(delivery.html ?? '').match(/>(\d{6})</)?.[1];
+    const text = delivery.text ?? delivery.textContent ?? '';
+    const html = delivery.html ?? delivery.htmlContent ?? '';
+    const code = String(text).match(/est (\d{6})\./)?.[1]
+      ?? String(html).match(/>(\d{6})</)?.[1];
     assert.match(code ?? '', /^\d{6}$/, 'le message local doit contenir un code à six chiffres');
     return code;
   }
@@ -209,6 +240,32 @@ try {
   // Inscription classique suivie d'une suppression vide protégée, d'une demande
   // de résiliation et d'un essai de réutilisation du code sur un autre tenant.
   const main = await verifiedSignup({ email: 'otp-direction@example.test', schoolName: 'École OTP principale' });
+
+  // Un fournisseur primaire en panne ne doit pas bloquer le code si un secours
+  // configuré fonctionne. Le test remplace Brevo par un faux endpoint local :
+  // aucune boîte réelle ne reçoit de message.
+  assert.deepEqual(mailerStatus().availableProviders, ['relay', 'brevo']);
+  relayShouldFail = true;
+  const fallbackCheck = await verifyMailTransport();
+  assert.equal(fallbackCheck.ok, true);
+  assert.equal(fallbackCheck.provider, 'brevo');
+  assert.equal(fallbackCheck.fallback, true, 'le diagnostic doit signaler que le fournisseur principal est indisponible');
+  const fallbackLogin = await call('POST', '/api/auth/login', {
+    email: 'otp-direction@example.test', password: 'MotDePasseOTP2026!',
+  });
+  relayShouldFail = false;
+  assert.equal(fallbackLogin.status, 200, fallbackLogin.raw);
+  assert.equal(fallbackLogin.json.emailCodeRequired, true, 'un relais en panne doit utiliser le fournisseur de secours');
+  const fallbackMail = get(`SELECT status, provider FROM email_outbox
+    WHERE to_email = ? AND kind = 'code-securite' ORDER BY created_at DESC LIMIT 1`, 'otp-direction@example.test');
+  assert.equal(fallbackMail?.status, 'envoye');
+  assert.equal(fallbackMail?.provider, 'brevo', 'le journal doit identifier le secours réellement utilisé');
+  const fallbackCookie = cookieFrom(fallbackLogin, 'sna_email_login');
+  const fallbackVerify = await call('POST', '/api/auth/email-code/verify', {
+    ticket: fallbackLogin.json.ticket, code: codeFor('otp-direction@example.test'),
+  }, fallbackCookie);
+  assert.equal(fallbackVerify.status, 200, fallbackVerify.raw);
+
   async function createSecondarySchool(name) {
     const result = await call('POST', '/api/schools', {
       name, kind: 'ecole', country: 'Congo', countryCode: 'CG', currency: 'XAF',
@@ -218,6 +275,110 @@ try {
   }
   const emptyTarget = await createSecondarySchool('École OTP vide');
   const otherEmptyTarget = await createSecondarySchool('École OTP autre espace');
+
+  // Les élèves qui se connectent avec un identifiant n'ont pas forcément de
+  // boîte propre : le code doit suivre l'adresse parent liée, pas l'alias du compte.
+  const parentDeliveryEmail = 'parent.delivery@example.test';
+  const parentDeliveryId = 'otp-parent-delivery';
+  const studentUserId = 'otp-student-delivery';
+  const studentId = 'otp-student-record';
+  const studentLoginId = 'ELEVE-OTP-DELIVERY-001';
+  const studentPassword = 'StudentPass2026!';
+  const createdAt = new Date().toISOString();
+  run(`INSERT INTO users (id,email,password_hash,name,role,tenant_id,home_tenant_id,status,created_at,updated_at)
+    VALUES (?,?,?,?, 'parent',?,?, 'actif',?,?)`,
+  parentDeliveryId, parentDeliveryEmail, hashPassword('ParentDeliveryPass2026!'), 'Parent de test',
+  main.tenantId, main.tenantId, createdAt, createdAt);
+  run(`INSERT INTO users (id,email,password_hash,name,role,tenant_id,home_tenant_id,status,created_at,updated_at)
+    VALUES (?,?,?,?, 'student',?,?, 'actif',?,?)`,
+  studentUserId, 'student-otp@students.schoolnet.invalid', hashPassword(studentPassword), 'Élève de test',
+  main.tenantId, main.tenantId, createdAt, createdAt);
+  run(`INSERT INTO students (id,matricule,first_name,last_name,gender,guardian_name,guardian_email,
+      guardian_user_id,status,student_type,created_at,updated_at,tenant_id,school_id,student_email)
+    VALUES (?,?,?,?, 'M',?,?,?, 'actif','eleve',?,?,?,?,NULL)`,
+  studentId, 'OTP-DELIVERY-001', 'Élève', 'Destinataire', 'Parent de test', parentDeliveryEmail,
+  parentDeliveryId, createdAt, createdAt, main.tenantId, main.tenantId);
+  run(`INSERT INTO student_accounts (student_id,user_id,school_id,login_id,created_at)
+    VALUES (?,?,?,?,?)`, studentId, studentUserId, main.tenantId, studentLoginId, createdAt);
+  const studentLogin = await call('POST', '/api/auth/login', { email: studentLoginId, password: studentPassword });
+  assert.equal(studentLogin.status, 200, studentLogin.raw);
+  assert.equal(studentLogin.json.emailCodeRequired, true);
+  assert.equal(studentLogin.json.emailHint, maskEmail(parentDeliveryEmail), 'l’interface doit montrer l’adresse de livraison réelle, masquée');
+  const studentPayload = challengePayload(studentLogin.json.ticket);
+  const studentChallenge = get('SELECT recipient_hash FROM email_code_challenges WHERE id = ?', studentPayload.cid);
+  assert(studentChallenge?.recipient_hash, 'le défi doit être lié au destinataire effectif');
+  assert(deliveries.some((item) => item.to === parentDeliveryEmail), 'le code doit arriver au parent associé à la fiche');
+  const firstStudentCode = codeFor(parentDeliveryEmail);
+  assert(!deliveries.some((item) => item.to === 'student-otp@students.schoolnet.invalid'), 'ne pas envoyer à l’alias interne sans boîte');
+  const pendingStudent = await call('GET', '/api/auth/email-code/pending', undefined,
+    cookieFrom(studentLogin, 'sna_email_login'));
+  assert.equal(pendingStudent.status, 200, pendingStudent.raw);
+  assert.equal(pendingStudent.json.emailHint, maskEmail(parentDeliveryEmail));
+
+  // Une tentative de renvoi avant 30 s ne consomme pas le quota; après l'attente,
+  // un nouveau ticket/code remplace bien l'ancien et repart vers la même adresse.
+  const tooSoonKey = authFingerprint(`email-code-send:user:${studentUserId}:login`);
+  const sendLimitBefore = Number(get('SELECT count FROM auth_attempt_limits WHERE key = ?', tooSoonKey)?.count ?? 0);
+  const tooSoonResend = await call('POST', '/api/auth/email-code/resend', {
+    ticket: studentLogin.json.ticket,
+  }, cookieFrom(studentLogin, 'sna_email_login'));
+  assert.equal(tooSoonResend.status, 429);
+  assert.equal(Number(get('SELECT count FROM auth_attempt_limits WHERE key = ?', tooSoonKey)?.count ?? 0), sendLimitBefore,
+    'un renvoi prématuré ne doit pas augmenter le quota d’envoi');
+  run('UPDATE email_code_challenges SET created_at = ? WHERE id = ?',
+    new Date(Date.now() - 31_000).toISOString(), studentPayload.cid);
+  const resentStudent = await call('POST', '/api/auth/email-code/resend', {
+    ticket: studentLogin.json.ticket,
+  }, cookieFrom(studentLogin, 'sna_email_login'));
+  assert.equal(resentStudent.status, 200, resentStudent.raw);
+  assert.equal(resentStudent.json.emailHint, maskEmail(parentDeliveryEmail));
+  assert(get('SELECT consumed_at FROM email_code_challenges WHERE id = ?', studentPayload.cid)?.consumed_at,
+    'le renvoi doit révoquer le code précédent');
+  const oldStudentCode = await call('POST', '/api/auth/email-code/verify', {
+    ticket: studentLogin.json.ticket, code: firstStudentCode,
+  }, cookieFrom(studentLogin, 'sna_email_login'));
+  assert.equal(oldStudentCode.status, 401, 'l’ancien ticket ne doit plus fonctionner après le renvoi');
+  const verifiedStudent = await call('POST', '/api/auth/email-code/verify', {
+    ticket: resentStudent.json.ticket, code: codeFor(parentDeliveryEmail),
+  }, cookieFrom(resentStudent, 'sna_email_login'));
+  assert.equal(verifiedStudent.status, 200, verifiedStudent.raw);
+  assert.equal(verifiedStudent.json.user.id, studentUserId);
+
+  // Si l'adresse liée au parent change pendant la vérification, la reprise
+  // signale le changement et autorise un nouveau code — jamais l'ancien.
+  const changedParentEmail = 'parent.changed@example.test';
+  const currentParentEmail = 'parent.current@example.test';
+  run('UPDATE users SET email = ?, updated_at = ? WHERE id = ?', changedParentEmail, new Date().toISOString(), parentDeliveryId);
+  const changedRecipientLogin = await call('POST', '/api/auth/login', {
+    email: studentLoginId, password: studentPassword,
+  });
+  assert.equal(changedRecipientLogin.status, 200, changedRecipientLogin.raw);
+  assert.equal(changedRecipientLogin.json.emailHint, maskEmail(changedParentEmail));
+  const changedRecipientPayload = challengePayload(changedRecipientLogin.json.ticket);
+  const codeBeforeAddressChange = codeFor(changedParentEmail);
+  run('UPDATE users SET email = ?, updated_at = ? WHERE id = ?', currentParentEmail, new Date().toISOString(), parentDeliveryId);
+  const changedPending = await call('GET', '/api/auth/email-code/pending', undefined,
+    cookieFrom(changedRecipientLogin, 'sna_email_login'));
+  assert.equal(changedPending.status, 200, changedPending.raw);
+  assert.equal(changedPending.json.recipientChanged, true);
+  assert.equal(changedPending.json.emailHint, maskEmail(currentParentEmail));
+  const refusedOldRecipientCode = await call('POST', '/api/auth/email-code/verify', {
+    ticket: changedRecipientLogin.json.ticket, code: codeBeforeAddressChange,
+  }, cookieFrom(changedRecipientLogin, 'sna_email_login'));
+  assert.equal(refusedOldRecipientCode.status, 401, 'un code envoyé à l’ancienne adresse ne doit plus fonctionner');
+  run('UPDATE email_code_challenges SET created_at = ? WHERE id = ?',
+    new Date(Date.now() - 31_000).toISOString(), changedRecipientPayload.cid);
+  const changedRecipientResend = await call('POST', '/api/auth/email-code/resend', {
+    ticket: changedRecipientLogin.json.ticket,
+  }, cookieFrom(changedRecipientLogin, 'sna_email_login'));
+  assert.equal(changedRecipientResend.status, 200, changedRecipientResend.raw);
+  assert.equal(changedRecipientResend.json.emailHint, maskEmail(currentParentEmail));
+  assert(deliveries.some((item) => item.to === currentParentEmail), 'le nouveau code doit aller à la nouvelle adresse liée');
+  const changedRecipientVerify = await call('POST', '/api/auth/email-code/verify', {
+    ticket: changedRecipientResend.json.ticket, code: codeFor(currentParentEmail),
+  }, cookieFrom(changedRecipientResend, 'sna_email_login'));
+  assert.equal(changedRecipientVerify.status, 200, changedRecipientVerify.raw);
+
   const closureChallenge = await call('POST', `/api/schools/${emptyTarget}/closure-code`, {
     action: 'remove-empty',
   }, main.sessionCookie);
@@ -379,7 +540,7 @@ try {
   assert.equal(impersonatedMe.status, 200, impersonatedMe.raw);
   assert.equal(impersonatedMe.json.user.id, main.userId);
 
-  console.log('Codes e-mail : connexion, inscription, OAuth, retraits, fermeture/résiliation et impersonation vérifiés.');
+  console.log('Codes e-mail : fournisseur de secours, reprise/renvoi, changement de destinataire, inscription, OAuth, retraits, fermeture/résiliation et impersonation vérifiés avec des relais simulés.');
 } finally {
   globalThis.fetch = actualFetch;
   if (appServer) await new Promise((resolve) => appServer.close(resolve));

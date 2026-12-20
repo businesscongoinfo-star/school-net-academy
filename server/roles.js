@@ -307,8 +307,13 @@ const ALWAYS_ALLOWED = new Set([
 
 /** Module exigé pour un chemin d'API, ou null si la ressource est libre. */
 export function moduleForPath(path) {
-  const clean = String(path || '').replace(/^\/api\/?/, '');
-  const [first] = clean.split(/[/?#]/);
+  const clean = String(path || '').replace(/^\/api\/?/, '').split(/[?#]/)[0].replace(/\/+$/, '');
+  // Le portail équipe donne accès aux demandes de congé personnelles et au
+  // calendrier, même aux rôles sans module Présences. Ses routes filtrent
+  // explicitement les données personnelles et réservent le pointage aux rôles
+  // autorisés ; les autres routes de présence restent soumises au module.
+  if (clean === 'attendance/team' || clean.startsWith('attendance/team/')) return null;
+  const [first] = clean.split('/');
   if (!first) return null;
   if (ALWAYS_ALLOWED.has(first)) return null;
   return MODULE_PREFIXES[first] ?? 'inconnu';

@@ -660,7 +660,8 @@ type ReloadCheck = {
   version: number | string | null;
   savedAt: string | null;
   identical: boolean;
-  changed: { key: string; label: string; before: number; after: number }[];
+  reloadError?: string | null;
+  changed: { key: string; label: string; before: number; after: number; contentChanged: boolean }[];
   counts: Record<string, ProofCount>;
   total: number;
   message: string;
@@ -795,7 +796,7 @@ function DataPanel() {
           <Button variant="primary" icon={Download} loading={busy === 'backup'} onClick={() => download('backup')}>{<StaticText source={"Télécharger la sauvegarde complète"} />}</Button>
           <Button variant="ghost" icon={Download} loading={busy === 'students'} onClick={() => download('students')}>{<StaticText source={"Exporter les élèves (CSV)"} />}</Button>
         </div>
-        <p className="tiny muted">{<StaticText source={"La sauvegarde contient uniquement les données de votre établissement : fiches, notes, paiements, présences, emploi du temps et bibliothèque."} />}</p>
+        <p className="tiny muted">{<StaticText source={"La sauvegarde réunit les données scolaires, financières, documents et réglages de votre établissement. Les mots de passe, secrets MFA, sessions, jetons d’accès, liens de paiement actifs, codes de vérification, identifiants OAuth et corps des messages sortants sont exclus par sécurité."} />}</p>
 
         <div className="callout" style={{ borderColor: 'var(--primary, #0f766e)' }}>
           <Database size={16} />
@@ -845,9 +846,12 @@ function DataPanel() {
                     )}
                   </div>
                 </div>
+                {reloadCheck.reloadError && <p className="tiny" style={{ color: 'var(--warning, #b45309)' }}>{reloadCheck.reloadError}</p>}
                 {reloadCheck.changed.length > 0 && (
                   <p className="tiny muted">
-                    {reloadCheck.changed.map((row) => `${row.label} : ${row.before} → ${row.after}`).join(' · ')}
+                    {reloadCheck.changed.map((row) => row.contentChanged && row.before === row.after
+                      ? `${row.label} : contenu différent (${row.after} lignes)`
+                      : `${row.label} : ${row.before} → ${row.after} lignes`).join(' · ')}
                   </p>
                 )}
               </div>

@@ -119,7 +119,7 @@ export function mailConfig() {
    * pour « Tout le monde ».
    */
   const brevoApiKey = String(stored.brevoApiKey || process.env.BREVO_API_KEY || '').trim();
-  const provider = stored.provider
+  const provider = String(stored.provider || process.env.MAIL_PROVIDER || '').trim().toLowerCase()
     || (relayUrl ? 'relay' : '')
     || (brevoApiKey ? 'brevo' : '')
     || (stored.smtpHost || process.env.SMTP_HOST ? 'smtp' : '')
@@ -310,14 +310,28 @@ export function aiReady() {
   return Boolean(aiConfig().apiKey);
 }
 
-/** SMTP « prêt » = hôte + identifiants (ou Resend avec clé). */
-export function mailReady() {
-  const config = mailConfig();
-  if (config.provider === 'relay') return Boolean(config.relayUrl);
-  if (config.provider === 'brevo') return Boolean(config.brevoApiKey);
-  if (config.provider === 'resend') return Boolean(config.resendApiKey);
-  if (config.provider === 'smtp') return Boolean(config.smtp.host && config.smtp.user && config.smtp.pass);
+const MAIL_PROVIDER_ORDER = ['relay', 'brevo', 'smtp', 'resend'];
+
+function mailProviderConfigured(config, provider) {
+  if (provider === 'relay') return Boolean(config.relayUrl);
+  if (provider === 'brevo') return Boolean(config.brevoApiKey);
+  if (provider === 'smtp') return Boolean(config.smtp?.host && config.smtp?.user && config.smtp?.pass);
+  if (provider === 'resend') return Boolean(config.resendApiKey);
   return false;
+}
+
+/** Fournisseurs configurés, avec le choix de l’école en premier puis les replis actifs. */
+export function mailProviderCandidates(config = mailConfig()) {
+  const selected = String(config.provider ?? '').trim().toLowerCase();
+  if (selected === 'none') return [];
+  const preferred = MAIL_PROVIDER_ORDER.includes(selected) ? selected : null;
+  return [...new Set([preferred, ...MAIL_PROVIDER_ORDER].filter(Boolean))]
+    .filter((provider) => mailProviderConfigured(config, provider));
+}
+
+/** Au moins un canal réellement configuré, même si le fournisseur principal est en panne. */
+export function mailReady() {
+  return mailProviderCandidates().length > 0;
 }
 
 /* ------------------------- Notifications familles ------------------------- */
