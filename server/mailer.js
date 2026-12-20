@@ -9,11 +9,12 @@
 import { all, get, run, now, uid } from './db.js';
 import { mailConfig, mailReady, mailProviderCandidates } from './settings.js';
 import { supportContact } from './content.js';
+import { publicAppUrl } from './env.js';
 
 const BRAND = {
   name: 'School Net Academy',
   color: '#0f766e',
-  site: process.env.APP_URL || 'https://school-net-academy.vercel.app',
+  site: publicAppUrl(),
 };
 
 export const escapeHtml = (value = '') => String(value)

@@ -10,6 +10,7 @@ import { studentIdentity, studentPortalDocuments, studentPortalSnapshot } from '
 import { asyncHandler, parseBody, forbidden, badRequest, notFound, conflict } from '../helpers.js';
 import { accessState, tenantOf } from '../platform.js';
 import { isModuleEnabled } from '../modules.js';
+import { schoolLocalDate } from '../attendanceAutomation.js';
 import { STUDENT_PROFILE_TENANT_SQL } from '../institution-types.js';
 
 const router = Router();
@@ -64,9 +65,13 @@ router.post('/activation', asyncHandler(async (req, res) => {
 router.get('/me', requireAuth, asyncHandler(async (req, res) => {
   if (req.user.role !== 'student') throw forbidden();
   if (accessState(tenantOf(req.user)).blocked) throw forbidden('Contactez votre établissement pour rétablir son accès.');
-  const snapshot = studentPortalSnapshot(db, req.user.id);
+  const schoolId = req.user.schoolId;
+  const snapshot = studentPortalSnapshot(db, req.user.id, { today: schoolLocalDate(schoolId) });
   if (!snapshot) throw forbidden();
-  res.json({ ...snapshot, tutorAvailable: isModuleEnabled(tenantOf(req.user), 'cours_en_ligne') });
+  res.json({
+    ...snapshot,
+    tutorAvailable: isModuleEnabled(tenantOf(req.user), 'cours_en_ligne') && snapshot.financialAccess.allowed,
+  });
 }));
 
 /** Historique complet réservé à l'étudiant dont le compte actif est lié au dossier. */

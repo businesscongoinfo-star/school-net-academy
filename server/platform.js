@@ -8,6 +8,7 @@ import {
 } from './settings.js';
 import { normalizeInstitutionType } from './institution-types.js';
 import { readContent } from './content.js';
+import { publicAppUrl } from './env.js';
 
 /* ------------------------------- Offres ---------------------------------- */
 
@@ -985,7 +986,7 @@ export async function notifyGuardian(studentId, {
       ...(receipt.paidAt ? [{ text: `Confirmation : ${receipt.paidAt}` }] : []),
       { text: 'Le reçu imprimable avec son QR de vérification est disponible dans votre espace parent.' },
     ] : [];
-    const appBase = (process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '');
+    const appBase = publicAppUrl();
     const parentPath = typeof link === 'string' && link.startsWith('/') && !link.startsWith('//')
       ? link : '/app/mes-enfants';
     emailResults.push(...await Promise.all([...emails.values()].slice(0, 3).map((entry) => sendMail({

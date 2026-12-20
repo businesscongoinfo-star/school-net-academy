@@ -3,6 +3,7 @@
  * Exportée sans `listen()` pour pouvoir tourner en serverless (Vercel) ou en serveur Node.
  */
 import './env.js';
+import { publicAppUrl } from './env.js';
 import express from 'express';
 import compression from 'compression';
 import fs from 'node:fs';
@@ -642,7 +643,7 @@ app.get('/api/integrations/status', requireAuth, (req, res) => {
     runtime: {
       platform: process.env.VERCEL ? 'vercel' : 'node',
       region: process.env.VERCEL_REGION ?? null,
-      url: process.env.APP_URL || null,
+      url: publicAppUrl(),
     },
     canManage: ['owner', 'manager'].includes(req.user.platformRole) || isPlatformStaff === false,
     boot: bootInfo(),

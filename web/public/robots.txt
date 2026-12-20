@@ -4,4 +4,4 @@ Disallow: /app
 Disallow: /plateforme
 Disallow: /api
 
-Sitemap: https://schoolnetacademy.com/sitemap.xml
+Sitemap: https://www.schoolnetacademy.com/sitemap.xml

@@ -30,6 +30,7 @@ const remote = {
   snapshotWrites: 0,
   failSnapshotWrites: false,
   recoveryRequests: [],
+  recoveryRedirects: [],
   tokenUpdates: [],
   adminUpdates: [],
   tokenUpdateSucceeds: true,
@@ -79,6 +80,7 @@ globalThis.fetch = (input, options = {}) => {
 
   if (pathname === '/auth/v1/recover' && method === 'POST') {
     remote.recoveryRequests.push(body.email);
+    remote.recoveryRedirects.push(url.searchParams.get('redirect_to'));
     return Promise.resolve(jsonResponse({}));
   }
   if (pathname === '/auth/v1/user' && method === 'GET') {
@@ -117,7 +119,7 @@ Object.assign(process.env, {
   SESSION_SECRET: 'password-reset-test-secret-only',
   SUPERADMIN_EMAIL: 'reset-superadmin@schoolnet.academy',
   SUPERADMIN_PASSWORD: 'ResetAdminPass2026!',
-  APP_URL: 'http://127.0.0.1',
+  APP_URL: 'https://www.schoolnetacademy.com',
   SUPABASE_URL,
   SUPABASE_SERVICE_ROLE_KEY: 'local-reset-service-key',
   SUPABASE_SECRET_KEY: '',
@@ -152,7 +154,7 @@ try {
     const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
   });
   const base = `http://127.0.0.1:${appServer.address().port}`;
-  process.env.APP_URL = base;
+  process.env.APP_URL = 'https://www.schoolnetacademy.com';
 
   const { get, run } = await import('../server/db.js');
   const { createSession, digestPasswordResetToken, hashPassword, verifyPassword } = await import('../server/auth.js');
@@ -213,6 +215,13 @@ try {
   assert.equal(row1?.token, digestPasswordResetToken(token1), 'seule l’empreinte du lien local doit être stockée');
   assert.notEqual(row1?.token, token1);
   assert.equal(remote.recoveryRequests.at(-1), email);
+  assert.equal(remote.recoveryRedirects.at(-1), 'https://www.schoolnetacademy.com/reinitialiser',
+    'la récupération Supabase doit rediriger vers le domaine Render personnalisé, jamais vers Vercel');
+  const resetDelivery = [...emailDeliveries].reverse().find((message) => message.to === email && /réinitialisation/i.test(message.subject));
+  assert(resetDelivery?.html?.includes(`https://www.schoolnetacademy.com/reinitialiser?token=${token1}`),
+    'le lien e-mail local de réinitialisation doit pointer vers schoolnetacademy.com');
+  assert(!/vercel\.app/i.test(String(resetDelivery?.html ?? '')),
+    'aucun lien de réinitialisation ne doit encore pointer vers Vercel');
   const resetMail = get(`SELECT status, html, text_body FROM email_outbox
     WHERE to_email = ? AND kind = 'reinitialisation' ORDER BY created_at DESC LIMIT 1`, email);
   assert.equal(resetMail?.status, 'envoye');

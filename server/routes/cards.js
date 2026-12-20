@@ -1,11 +1,14 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { all, get, run, now } from '../db.js';
-import { parseBody, asyncHandler, forbidden, badRequest, notFound } from '../helpers.js';
+import { all, db, get, run, now, uid } from '../db.js';
+import { parseBody, asyncHandler, forbidden, badRequest, notFound, conflict } from '../helpers.js';
 import { redactCard } from '../privacy.js';
 import { schoolScope, schoolIdOf } from '../helpers.js';
 import { brandingOf } from '../branding.js';
 import { notifyStudent } from '../notify.js';
+import { recordAudit } from '../audit.js';
+import { userHasStaffPermission } from '../roles.js';
+import { studentFeeAccess, publicStudentFeeAccess } from '../studentAccess.js';
 import { schoolLocalDate, schoolLocalTime } from '../attendanceAutomation.js';
 
 const router = Router();
@@ -51,6 +54,38 @@ const baseSelect = `SELECT s.id AS studentId, s.first_name AS firstName, s.last_
 
 function ensureStaff(req) {
   if (!['admin', 'teacher', 'staff'].includes(req.user.role)) throw forbidden();
+}
+
+function canManageAccessOverride(user) {
+  return user?.role === 'admin' || userHasStaffPermission(user, 'finance.manage');
+}
+
+function requireAccessOverridePermission(user) {
+  if (!canManageAccessOverride(user)) {
+    throw forbidden('La dérogation doit être accordée par la direction ou un responsable financier.');
+  }
+}
+
+function financialAccessFor(studentId, schoolId, user) {
+  const access = studentFeeAccess(db, {
+    studentId, schoolId, today: schoolLocalDate(schoolId),
+  });
+  return publicStudentFeeAccess(access, {
+    revealAmounts: canManageAccessOverride(user),
+    revealOverrideReason: canManageAccessOverride(user),
+  });
+}
+
+function accessBlockedMessage(access) {
+  const categories = access.categories.map((category) => category === 'examen' ? 'frais d’examen' : 'frais scolaires');
+  const detail = [...new Set(categories)].join(' et ');
+  return `Accès refusé : ${detail || 'des frais scolaires ou d’examen'} restent impayés. Enregistrez le paiement ou demandez une dérogation à la direction.`;
+}
+
+function validCalendarDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 /**
@@ -153,7 +188,11 @@ router.get('/:studentId', asyncHandler(async (req, res) => {
        FROM attendance a WHERE a.student_id = ? ORDER BY a.date DESC, a.created_at DESC LIMIT 12`,
     req.params.studentId,
   );
-  res.json({ card: redactCard(req.user, toCard(row)), history });
+  res.json({
+    card: redactCard(req.user, toCard(row)),
+    history,
+    access: financialAccessFor(row.studentId, row.schoolId ?? schoolIdOf(req.user), req.user),
+  });
 }));
 
 /** Émet (ou réémet) la carte d'un élève — le QR et le code-barres changent. */
@@ -199,6 +238,88 @@ router.patch('/:studentId/nfc', asyncHandler(async (req, res) => {
     link: '/app/cartes',
   });
   res.json({ card: toCard(get(`${baseSelect} WHERE s.id = ?`, req.params.studentId)) });
+}));
+
+/** Dérogation financière temporaire : réservée à la direction et à la finance. */
+router.post('/:studentId/access-override', asyncHandler(async (req, res) => {
+  ensureStaff(req);
+  requireAccessOverridePermission(req.user);
+  const data = parseBody(z.object({
+    reason: z.string().trim().min(5, 'Un motif précis est requis.').max(300),
+    validUntil: z.string().refine(validCalendarDate, 'Date de validité invalide.'),
+  }).strict(), req.body);
+  const school = schoolScope(req.user);
+  const student = get(`SELECT s.id,s.school_id AS schoolId FROM students s WHERE s.id=? AND ${school.sql}`,
+    req.params.studentId, ...school.params);
+  if (!student) throw notFound('Élève introuvable.');
+
+  const schoolId = schoolIdOf(req.user) ?? student.schoolId;
+  if (!schoolId) throw badRequest('Établissement de l’élève introuvable.');
+  const today = schoolLocalDate(schoolId);
+  const todayMs = Date.parse(`${today}T00:00:00.000Z`);
+  const validUntilMs = Date.parse(`${data.validUntil}T00:00:00.000Z`);
+  if (validUntilMs < todayMs) throw badRequest('La dérogation ne peut pas commencer dans le passé.');
+  if (validUntilMs > todayMs + 30 * 86_400_000) {
+    throw badRequest('Une dérogation est limitée à 30 jours. Vous pourrez la renouveler si nécessaire.');
+  }
+
+  const before = studentFeeAccess(db, { studentId: student.id, schoolId, today });
+  if (!before.fees.length) throw conflict('Aucun impayé scolaire ou d’examen ne nécessite une dérogation.');
+
+  const id = uid('sao');
+  const timestamp = now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    run(`UPDATE student_access_overrides SET revoked_at=?,revoked_by=?
+      WHERE student_id=? AND school_id=? AND revoked_at IS NULL`,
+    timestamp, req.user.id, student.id, schoolId);
+    run(`INSERT INTO student_access_overrides
+      (id,school_id,student_id,reason,valid_until,created_by,created_at,revoked_at,revoked_by)
+      VALUES(?,?,?,?,?,?,?,NULL,NULL)`,
+    id, schoolId, student.id, data.reason, data.validUntil, req.user.id, timestamp);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà annulée */ }
+    throw error;
+  }
+  recordAudit({
+    req, action: 'eleve.derogation_acces', entity: 'student_access_override', entityId: id,
+    before: { autorise: false, categories: before.categories },
+    after: { autorise: true, validUntil: data.validUntil, reason: data.reason },
+    schoolId, tenantId: schoolId,
+  });
+  const access = studentFeeAccess(db, { studentId: student.id, schoolId, today });
+  res.status(201).json({
+    access: publicStudentFeeAccess(access, { revealAmounts: true, revealOverrideReason: true }),
+  });
+}));
+
+/** Retrait immédiat d'une dérogation, même si sa date de fin est déjà passée. */
+router.delete('/:studentId/access-override', asyncHandler(async (req, res) => {
+  ensureStaff(req);
+  requireAccessOverridePermission(req.user);
+  const school = schoolScope(req.user);
+  const student = get(`SELECT s.id,s.school_id AS schoolId FROM students s WHERE s.id=? AND ${school.sql}`,
+    req.params.studentId, ...school.params);
+  if (!student) throw notFound('Élève introuvable.');
+  const schoolId = schoolIdOf(req.user) ?? student.schoolId;
+  if (!schoolId) throw badRequest('Établissement de l’élève introuvable.');
+  const override = get(`SELECT id,valid_until AS validUntil FROM student_access_overrides
+    WHERE student_id=? AND school_id=? AND revoked_at IS NULL
+    ORDER BY created_at DESC LIMIT 1`, student.id, schoolId);
+  if (!override) throw notFound('Aucune dérogation active à retirer.');
+  const timestamp = now();
+  run('UPDATE student_access_overrides SET revoked_at=?,revoked_by=? WHERE id=?',
+    timestamp, req.user.id, override.id);
+  recordAudit({
+    req, action: 'eleve.derogation_acces_retiree', entity: 'student_access_override', entityId: override.id,
+    before: { autorise: true, validUntil: override.validUntil }, after: { autorise: false },
+    schoolId, tenantId: schoolId,
+  });
+  const access = studentFeeAccess(db, {
+    studentId: student.id, schoolId, today: schoolLocalDate(schoolId),
+  });
+  res.json({ ok: true, access: publicStudentFeeAccess(access, { revealAmounts: true, revealOverrideReason: true }) });
 }));
 
 /** Pointage : enregistre la présence du jour pour un élève. */
@@ -268,16 +389,23 @@ router.post('/:studentId/sign', asyncHandler(async (req, res) => {
   const school = schoolScope(req.user);
   const card = get(`${baseSelect} WHERE s.id = ? AND ${school.sql}`, req.params.studentId, ...school.params);
   if (!card) throw notFound('Élève introuvable.');
+  const schoolId = schoolIdOf(req.user) ?? card.schoolId;
+  const access = studentFeeAccess(db, { studentId: card.studentId, schoolId, today: schoolLocalDate(schoolId) });
+  if (!access.allowed) throw conflict(accessBlockedMessage(access));
   if (!card.cardCode) issueCard(card.studentId);
   const result = signPresence(card.studentId, {
-    status: data.status ?? 'present', source: data.source ?? 'carte', schoolId: schoolIdOf(req.user),
+    status: data.status ?? 'present', source: data.source ?? 'carte', schoolId,
   });
-  notifyPassage(card.studentId, result, data.status ?? 'present', schoolIdOf(req.user));
+  notifyPassage(card.studentId, result, data.status ?? 'present', schoolId);
   res.json({
     card: toCard(get(`${baseSelect} WHERE s.id = ?`, card.studentId)),
-    attendance: result.item ? { ...result.item, localTime: schoolLocalTime(schoolIdOf(req.user)) } : null,
+    attendance: result.item ? { ...result.item, localTime: schoolLocalTime(schoolId) } : null,
     alreadyMarked: result.alreadyMarked,
     previousStatus: result.previousStatus,
+    access: publicStudentFeeAccess(access, {
+      revealAmounts: canManageAccessOverride(req.user),
+      revealOverrideReason: canManageAccessOverride(req.user),
+    }),
   });
 }));
 
@@ -312,20 +440,33 @@ router.post('/scan', asyncHandler(async (req, res) => {
   if (!found) throw notFound(`Aucune carte ne correspond à « ${code.slice(0, 40)} ».`);
 
   const row = get(`${baseSelect} WHERE s.id = ?`, found.id);
+  const schoolId = schoolIdOf(req.user) ?? row.schoolId;
+  const access = studentFeeAccess(db, {
+    studentId: row.studentId, schoolId, today: schoolLocalDate(schoolId),
+  });
+  const publicAccess = publicStudentFeeAccess(access, {
+    revealAmounts: canManageAccessOverride(req.user),
+    revealOverrideReason: canManageAccessOverride(req.user),
+  });
   if (data.preview) {
-    res.json({ card: toCard(row), attendance: null, alreadyMarked: false });
+    res.json({ card: toCard(row), attendance: null, alreadyMarked: false, access: publicAccess });
+    return;
+  }
+  if (!access.allowed) {
+    res.json({ card: toCard(row), attendance: null, alreadyMarked: false, access: publicAccess });
     return;
   }
   if (!row.cardCode) issueCard(row.studentId);
   const result = signPresence(found.id, {
-    status: data.status ?? 'present', source: data.source ?? 'carte', schoolId: schoolIdOf(req.user),
+    status: data.status ?? 'present', source: data.source ?? 'carte', schoolId,
   });
-  notifyPassage(found.id, result, data.status ?? 'present', schoolIdOf(req.user));
+  notifyPassage(found.id, result, data.status ?? 'present', schoolId);
   res.json({
     card: toCard(get(`${baseSelect} WHERE s.id = ?`, found.id)),
-    attendance: result.item ? { ...result.item, localTime: schoolLocalTime(schoolIdOf(req.user)) } : null,
+    attendance: result.item ? { ...result.item, localTime: schoolLocalTime(schoolId) } : null,
     alreadyMarked: result.alreadyMarked,
     previousStatus: result.previousStatus,
+    access: publicAccess,
   });
 }));
 

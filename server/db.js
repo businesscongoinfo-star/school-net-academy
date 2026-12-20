@@ -75,6 +75,25 @@ CREATE TABLE IF NOT EXISTS tenants (
   updated_at TEXT NOT NULL
 );
 
+-- Archive complète, consultable et sans FK vers tenants : la fiche opérationnelle
+-- peut être supprimée sans entraîner la suppression de l'historique associé.
+CREATE TABLE IF NOT EXISTS tenant_archives (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL UNIQUE,
+  tenant_name TEXT NOT NULL,
+  tenant_created_at TEXT,
+  archived_at TEXT NOT NULL,
+  deleted_at TEXT,
+  deleted_by TEXT,
+  deleted_by_name TEXT,
+  status TEXT NOT NULL DEFAULT 'prepared' CHECK (status IN ('prepared','deleted')),
+  row_counts_json TEXT NOT NULL DEFAULT '{}',
+  payload_gzip TEXT NOT NULL,
+  checksum TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tenant_archives_deleted_at ON tenant_archives(deleted_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS subscriptions (
   id TEXT PRIMARY KEY,
   reference TEXT NOT NULL UNIQUE,
@@ -803,6 +822,22 @@ CREATE INDEX IF NOT EXISTS idx_support_messages_ticket ON support_messages(ticke
  * Ajouts uniquement (`IF NOT EXISTS`) : aucune table existante n'est modifiée
  * ici, les colonnes complémentaires sont ajoutées par `ensureColumn`.
  */
+const STUDENT_ACCESS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS student_access_overrides (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL,
+  valid_until TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT,
+  revoked_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_student_access_override_lookup
+  ON student_access_overrides(school_id,student_id,revoked_at,valid_until);
+`;
+
 const FINANCE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS fee_plans (
   id TEXT PRIMARY KEY,
@@ -1494,6 +1529,9 @@ export function migrate() {
   ensureColumn('sms_outbox', 'claimed_by', 'TEXT');
   // ── Boutique pédagogique : schéma prêt avant le rattachement multi-écoles ─
   createResourceShopTables(db);
+  // Dérogations de pointage élèves : la table existe avant le cloisonnement afin
+  // que le parcours standard crée son index et vérifie l'isolation par école.
+  db.exec(STUDENT_ACCESS_SCHEMA);
   // ── Multi-écoles : chaque ligne métier appartient à un établissement ──────
   backfillSchools();
   // ── Modules transverses : audit, supervision, support, activation ─────────
@@ -1648,7 +1686,7 @@ export const SCHOOL_TABLES = [
   'teachers', 'classes', 'students', 'admissions', 'payments', 'courses',
   'announcements', 'grades', 'faculties', 'programs', 'course_units',
   'schedules', 'books', 'loans', 'attendance', 'attendance_auto_markers',
-  'teacher_attendance', 'personnel_leave_requests', 'school_calendar_events',
+  'teacher_attendance', 'personnel_leave_requests', 'school_calendar_events', 'student_access_overrides',
   'canteen_menus', 'canteen_subscriptions', 'canteen_servings',
   'resource_levels', 'learning_resources', 'learning_resource_levels',
   'resource_purchases', 'resource_download_tokens',

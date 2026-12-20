@@ -270,6 +270,14 @@ export async function requireAuth(req, res, next) {
       code: 'COMPTE_SUSPENDU',
     });
   }
+  // Un ancien jeton ne doit jamais rouvrir l'espace d'un établissement supprimé,
+  // même si une ligne de compte orpheline subsiste dans une copie historique.
+  if (user.tenantId && !get('SELECT id FROM tenants WHERE id = ?', user.tenantId)) {
+    return res.status(403).json({
+      error: "L'établissement lié à ce compte n'est plus disponible. Contactez l'assistance.",
+      code: 'ETABLISSEMENT_INDISPONIBLE',
+    });
+  }
   // Un rôle non reconnu ne doit pas hériter par défaut des droits direction.
   // Tout futur rôle étudiant nécessite une matrice d'accès explicite avant activation.
   if (user.role === 'student') {

@@ -1263,6 +1263,16 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
   const [target, setTarget] = useState<TenantSummary | null>(null);
   const [creating, setCreating] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [deletingTenant, setDeletingTenant] = useState<PlatformTenant | null>(null);
+  const [deleteConfirmation, setDeleteConfirmation] = useState('');
+  const [deleteReason, setDeleteReason] = useState('');
+  const [reviewedArchiveId, setReviewedArchiveId] = useState('');
+
+  const archiveHistory = useQuery({
+    queryKey: ['platform', 'tenant-archives'],
+    queryFn: () => get<{ total: number; items: TenantArchiveSummary[] }>('/platform/tenant-archives'),
+    enabled: role === 'owner',
+  });
 
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'tenants', search, status],
@@ -1276,6 +1286,42 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
       onChanged();
     },
     onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Modification impossible.'))),
+  });
+
+  const prepareTenantArchive = useMutation({
+    mutationFn: ({ tenant, reason }: { tenant: PlatformTenant; reason: string }) =>
+      post<{ archive: { id: string; status: string } }>(`/platform/tenants/${tenant.id}/archive`, {
+        reason: reason.trim() || undefined,
+      }),
+    onSuccess: (_result, variables) => {
+      setReviewedArchiveId('');
+      success(__snaT('Archive complète préparée. Téléchargez-la et vérifiez son contenu avant toute suppression.'), variables.tenant.name);
+      onChanged();
+    },
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Préparation de l’archive impossible. Aucune suppression n’a été effectuée.'))),
+  });
+
+  const removeTenant = useMutation({
+    mutationFn: ({ tenant, archiveId, confirmation, reason }: {
+      tenant: PlatformTenant; archiveId: string; confirmation: string; reason: string;
+    }) => del<{ archive: { id: string } }>(`/platform/tenants/${tenant.id}`, {
+      archiveId,
+      confirmation,
+      reason: reason.trim() || undefined,
+    }),
+    onSuccess: (_result, variables) => {
+      success(__snaT('Établissement supprimé et archivé.'), variables.tenant.name);
+      setDeletingTenant(null);
+      setDeleteConfirmation('');
+      setDeleteReason('');
+      setReviewedArchiveId('');
+      onChanged();
+    },
+    onError: (err) => {
+      setReviewedArchiveId('');
+      toastError((err instanceof ApiError ? err.message : __snaT('Suppression non confirmée. Vérifiez l’archive et l’état de l’établissement avant de réessayer.')));
+      onChanged();
+    },
   });
 
   const remind = useMutation({
@@ -1319,6 +1365,9 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
   });
 
   const items = data?.items ?? [];
+  const preparedArchive = deletingTenant
+    ? archiveHistory.data?.items.find((archive) => archive.tenantId === deletingTenant.id && archive.status === 'prepared') ?? null
+    : null;
   const reminderMail = bulkReminderResult?.delivery?.email;
   const reminderSms = bulkReminderResult?.delivery?.sms;
   const reminderStatusLabel = (status: string | null) => {
@@ -1525,6 +1574,29 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                           >{<StaticText source={"Ouvrir"} />}</Button>
                           <Button size="sm" variant="ghost" icon={Send} loading={remind.isPending && remind.variables?.id === tenant.id} onClick={() => remind.mutate(tenant)}>{<StaticText source={"Relancer"} />}</Button>
                           <Button size="sm" variant="soft" icon={Settings2} onClick={() => setDetailId(tenant.id)}>{<StaticText source={"Gérer"} />}</Button>
+                          {role === 'owner' && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                icon={History}
+                                loading={prepareTenantArchive.isPending && prepareTenantArchive.variables?.tenant.id === tenant.id}
+                                disabled={prepareTenantArchive.isPending}
+                                onClick={() => prepareTenantArchive.mutate({ tenant, reason: '' })}
+                              >{__snaT('Préparer archive')}</Button>
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                icon={Trash2}
+                                onClick={() => {
+                                  setDeletingTenant(tenant);
+                                  setDeleteConfirmation('');
+                                  setDeleteReason('');
+                                  setReviewedArchiveId('');
+                                }}
+                              >{__snaT('Supprimer')}</Button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1535,6 +1607,8 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
           </div>
         )}
       </Card>
+
+      {role === 'owner' && <TenantArchivesPanel />}
 
       <ConvertModal tenant={target} onClose={() => setTarget(null)} onDone={() => { onChanged(); setTarget(null); }} />
       <CreateTenantModal
@@ -1565,7 +1639,229 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
         />
       )}
 
+      {role === 'owner' && deletingTenant && (
+        <Modal
+          open
+          onClose={() => {
+            if (removeTenant.isPending || prepareTenantArchive.isPending) return;
+            setDeletingTenant(null);
+            setDeleteConfirmation('');
+            setDeleteReason('');
+            setReviewedArchiveId('');
+          }}
+          title={__snaT('Supprimer un établissement')}
+          description={__snaT('Consultez et vérifiez l’archive complète avant de confirmer cette suppression.')}
+          footer={(
+            <>
+              <Button
+                variant="ghost"
+                disabled={removeTenant.isPending || prepareTenantArchive.isPending}
+                onClick={() => {
+                  setDeletingTenant(null);
+                  setDeleteConfirmation('');
+                  setDeleteReason('');
+                  setReviewedArchiveId('');
+                }}
+              >{__snaT('Annuler')}</Button>
+              <Button
+                variant="danger"
+                icon={Trash2}
+                loading={removeTenant.isPending}
+                disabled={!preparedArchive || reviewedArchiveId !== preparedArchive.id
+                  || deleteConfirmation.trim() !== deletingTenant.name.trim()
+                  || prepareTenantArchive.isPending || archiveHistory.isLoading}
+                onClick={() => {
+                  if (!preparedArchive) return;
+                  removeTenant.mutate({
+                    tenant: deletingTenant,
+                    archiveId: preparedArchive.id,
+                    confirmation: deleteConfirmation,
+                    reason: deleteReason,
+                  });
+                }}
+              >{__snaT('Supprimer définitivement')}</Button>
+            </>
+          )}
+        >
+          <div className="stack gap-14 tenant-delete-confirmation">
+            <div className="callout" style={{ borderColor: 'var(--danger)' }}>
+              <AlertTriangle size={17} />
+              <div>
+                <strong>{deletingTenant.name}</strong>
+                <p className="small">
+                  {__snaT('Les fiches scolaires et les données opérationnelles seront retirées. Les comptes partagés avec une autre école resteront actifs.')}
+                </p>
+              </div>
+            </div>
+            {archiveHistory.isLoading ? (
+              <div className="callout"><History size={16} /><span className="small">{__snaT('Vérification de l’archive préparée…')}</span></div>
+            ) : archiveHistory.isError ? (
+              <div className="callout warning"><AlertTriangle size={16} /><span className="small">{__snaT('Impossible de vérifier l’historique des archives. Actualisez avant de continuer.')}</span></div>
+            ) : preparedArchive ? (
+              <div className="callout success tenant-delete-archive-review">
+                <ShieldCheck size={17} />
+                <div className="stack gap-8 grow">
+                  <div>
+                    <strong>{__snaT('Archive complète prête à examiner')}</strong>
+                    <p className="tiny muted">
+                      {__snaT('Préparée le')} {formatDateTime(preparedArchive.archivedAt)} · {' '}
+                      {formatNumber(Object.values(preparedArchive.rowCounts ?? {}).reduce((sum, count) => sum + Number(count || 0), 0))} {__snaT('lignes archivées')}
+                    </p>
+                  </div>
+                  <div className="row gap-8 wrap">
+                    <Button variant="secondary" size="sm" icon={Download} onClick={() => downloadTenantArchive(preparedArchive.id)}>
+                      {__snaT('Télécharger et vérifier le JSON')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={RefreshCw}
+                      loading={prepareTenantArchive.isPending}
+                      disabled={prepareTenantArchive.isPending}
+                      onClick={() => prepareTenantArchive.mutate({ tenant: deletingTenant, reason: deleteReason })}
+                    >{__snaT('Actualiser l’archive')}</Button>
+                  </div>
+                  <label className="checkbox small">
+                    <input
+                      type="checkbox"
+                      checked={reviewedArchiveId === preparedArchive.id}
+                      onChange={(event) => setReviewedArchiveId(event.target.checked ? preparedArchive.id : '')}
+                    />
+                    <span>{__snaT('J’ai téléchargé et vérifié cette archive avant suppression.')}</span>
+                  </label>
+                </div>
+              </div>
+            ) : (
+              <div className="callout warning tenant-delete-archive-review">
+                <History size={17} />
+                <div className="stack gap-8 grow">
+                  <div>
+                    <strong>{__snaT('Aucune archive préparée')}</strong>
+                    <p className="small">{__snaT('Préparez d’abord une archive complète. Elle restera consultable dans l’historique et devra être vérifiée avant toute suppression.')}</p>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    icon={History}
+                    loading={prepareTenantArchive.isPending}
+                    disabled={prepareTenantArchive.isPending}
+                    onClick={() => prepareTenantArchive.mutate({ tenant: deletingTenant, reason: deleteReason })}
+                  >{__snaT('Préparer l’archive complète')}</Button>
+                </div>
+              </div>
+            )}
+            <div className="callout">
+              <ShieldCheck size={16} />
+              <div className="small">
+                {__snaT('Les mots de passe, secrets MFA, sessions, jetons d’accès, liens de paiement actifs, codes de vérification, identifiants OAuth et corps des e-mails/SMS sortants sont exclus de l’archive.')}
+              </div>
+            </div>
+            <Field label={__snaT('Saisissez exactement le nom de l’établissement')} htmlFor="tenant-delete-confirmation">
+              <Input
+                id="tenant-delete-confirmation"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={deleteConfirmation}
+                onChange={(event) => setDeleteConfirmation(event.target.value)}
+                placeholder={deletingTenant.name}
+              />
+            </Field>
+            <Field label={__snaT('Motif (facultatif)')} htmlFor="tenant-delete-reason">
+              <Textarea
+                id="tenant-delete-reason"
+                rows={3}
+                maxLength={500}
+                value={deleteReason}
+                onChange={(event) => setDeleteReason(event.target.value)}
+                placeholder={__snaT('Ex. fermeture définitive ou établissement de test')}
+              />
+            </Field>
+          </div>
+        </Modal>
+      )}
+
     </div>
+  );
+}
+
+type TenantArchiveSummary = {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  archivedAt: string;
+  deletedAt: string | null;
+  deletedByName: string | null;
+  status: 'prepared' | 'deleted' | string;
+  rowCounts: Record<string, number>;
+};
+
+function downloadTenantArchive(archiveId: string) {
+  window.location.assign(`/api/platform/tenant-archives/${encodeURIComponent(archiveId)}/export`);
+}
+
+/** Archives privées : aucune donnée d'élève n'est chargée tant qu'on ne télécharge pas. */
+function TenantArchivesPanel() {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string) => translate(__snaLanguage, text);
+  const archives = useQuery({
+    queryKey: ['platform', 'tenant-archives'],
+    queryFn: () => get<{ total: number; items: TenantArchiveSummary[] }>('/platform/tenant-archives'),
+  });
+  const items = archives.data?.items ?? [];
+
+  return (
+    <Card className="tenant-archives-card">
+      <div className="card-head">
+        <div>
+          <h3>{__snaT('Archives et historique des établissements')}</h3>
+          <p className="card-sub">{__snaT('Vérifiez une archive préparée avant suppression; les archives des établissements supprimés restent téléchargeables ici.')}</p>
+        </div>
+        <Badge tone="neutral">{archives.data?.total ?? 0}</Badge>
+      </div>
+      {archives.isLoading ? (
+        <div className="card-body"><TableSkeleton rows={3} cols={4} /></div>
+      ) : archives.isError ? (
+        <div className="card-body"><div className="callout warning">{__snaT('Impossible de charger les archives. Actualisez la page.')}</div></div>
+      ) : !items.length ? (
+        <div className="card-body"><EmptyState title={__snaT('Aucune archive')} description={__snaT('Les archives préparées et les établissements supprimés apparaîtront ici.')} icon={History} /></div>
+      ) : (
+        <div className="tenant-archive-list">
+          {items.map((archive) => {
+            const rows = Object.values(archive.rowCounts ?? {}).reduce((sum, count) => sum + Number(count || 0), 0);
+            const summary = Object.entries(archive.rowCounts ?? {})
+              .filter(([, count]) => Number(count) > 0)
+              .slice(0, 5)
+              .map(([table, count]) => `${table.replace(/_/g, ' ')} : ${count}`)
+              .join(' · ');
+            return (
+              <article className="tenant-archive-row" key={archive.id}>
+                <div className="tenant-archive-main">
+                  <div className="row gap-8 wrap">
+                    <strong>{archive.tenantName}</strong>
+                    <Badge tone={archive.status === 'deleted' ? 'success' : 'warning'} dot>
+                      {archive.status === 'deleted' ? __snaT('Supprimé') : __snaT('Archive préparée — suppression à vérifier')}
+                    </Badge>
+                  </div>
+                  <div className="tiny muted mt-4">
+                    {archive.deletedAt
+                      ? `${__snaT('Supprimé le')} ${formatDateTime(archive.deletedAt)}`
+                      : `${__snaT('Archive créée le')} ${formatDateTime(archive.archivedAt)}`}
+                    {archive.deletedByName ? ` · ${__snaT('par')} ${archive.deletedByName}` : ''}
+                    {` · ${rows} ${__snaT('lignes archivées')}`}
+                  </div>
+                  {summary && <div className="tiny muted tenant-archive-counts">{summary}</div>}
+                </div>
+                <Button
+                  variant="secondary"
+                  icon={Download}
+                  onClick={() => downloadTenantArchive(archive.id)}
+                >{__snaT('Télécharger JSON')}</Button>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </Card>
   );
 }
 

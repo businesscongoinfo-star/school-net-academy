@@ -3,7 +3,7 @@ import { readGoogleSignup, clearGoogleSignupCookie } from '../googleSignup.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
-import { parseBody, asyncHandler, HttpError, badRequest, notFound, forbidden } from '../helpers.js';
+import { parseBody, asyncHandler, HttpError, badRequest, notFound, forbidden, conflict } from '../helpers.js';
 import { hashPassword, digestPasswordResetToken, createSession, sessionCookie, revokeAllSessions } from '../auth.js';
 import { sendEmailCode, consumeEmailCode, emailLoginCookie, emailCodeTestBypassEnabled } from '../emailAuth.js';
 import {
@@ -30,8 +30,11 @@ import {
 } from '../paymentNetwork.js';
 import { pendingWithdrawals, publicWithdrawal, decideWithdrawal } from '../wallet.js';
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
-import { persistenceStatus, persistNow } from '../persist.js';
+import { persistenceStatus, persistNow, restorePublishedSnapshot } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
+import {
+  collectTenantData, decodeTenantArchive, deleteTenantOperationalData, encodeTenantArchive,
+} from '../tenantData.js';
 import { activeTeamSeatCount } from '../teamSeats.js';
 import { notifyStaff, notifyTicketCreator } from '../notify.js';
 import { metricsSnapshot, healthProbe } from '../metrics.js';
@@ -39,6 +42,7 @@ import {
   MODULES, MODULE_CODES, modulesForTenant, setPlatformModuleOverride, moduleByCode,
 } from '../modules.js';
 import { INSTITUTION_TYPE_IDS, normalizeInstitutionType } from '../institution-types.js';
+import { publicAppUrl } from '../env.js';
 
 const router = Router();
 
@@ -59,6 +63,18 @@ function universitySupportCta() {
 
 const slug = (value) => String(value).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '').slice(0, 40);
+
+function paidSubscriptionIsActive(tenant) {
+  const end = Date.parse(String(tenant?.paid_until ?? ''));
+  return tenant?.status === 'actif' && Number.isFinite(end) && end > Date.now();
+}
+
+function preventDuplicateActivePurchase(tenant) {
+  if (paidSubscriptionIsActive(tenant)) {
+    const end = new Date(tenant.paid_until).toLocaleDateString('fr-FR');
+    throw conflict(`Votre abonnement est déjà actif jusqu’au ${end}. Consultez ses dates et les comptes utilisés dans l’espace Abonnement.`);
+  }
+}
 
 function invoiceReference() {
   const year = new Date().getFullYear();
@@ -524,6 +540,257 @@ router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer'
   });
 }));
 
+/**
+ * Archives visibles au seul propriétaire de la plateforme. Le corps métier est
+ * compressé en base; une liste ne renvoie que les métadonnées et les compteurs.
+ */
+router.get('/tenant-archives', requirePlatform('owner'), asyncHandler(async (_req, res) => {
+  const total = Number(get('SELECT COUNT(*) AS c FROM tenant_archives')?.c ?? 0);
+  const rows = all(`SELECT id, tenant_id, tenant_name, tenant_created_at, archived_at, deleted_at,
+      deleted_by, deleted_by_name, status, row_counts_json, checksum
+    FROM tenant_archives ORDER BY COALESCE(deleted_at, archived_at) DESC, id DESC LIMIT 250`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ total, items: rows.map((row) => {
+    let rowCounts = {};
+    try { rowCounts = JSON.parse(row.row_counts_json || '{}'); } catch { /* archive ancienne */ }
+    return {
+      id: row.id,
+      tenantId: row.tenant_id,
+      tenantName: row.tenant_name,
+      tenantCreatedAt: row.tenant_created_at,
+      archivedAt: row.archived_at,
+      deletedAt: row.deleted_at,
+      deletedBy: row.deleted_by,
+      deletedByName: row.deleted_by_name,
+      status: row.status,
+      rowCounts,
+      checksum: row.checksum,
+    };
+  }) });
+}));
+
+router.get('/tenant-archives/:id/export', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const archive = get('SELECT tenant_name, payload_gzip, checksum FROM tenant_archives WHERE id = ?', req.params.id);
+  if (!archive) throw notFound('Archive introuvable.');
+  const snapshot = decodeTenantArchive(archive.payload_gzip, archive.checksum);
+  const filename = slug(archive.tenant_name).replace(/\./g, '-') || 'etablissement';
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="archive-school-net-${filename}.json"`);
+  res.send(JSON.stringify(snapshot, null, 2));
+}));
+
+const tenantArchivePrepareSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
+});
+
+/**
+ * Prépare et publie une copie complète consultable avant toute suppression.
+ * L'audit et l'instantané sont capturés dans la même transaction; l'action ne
+ * retire aucune donnée opérationnelle.
+ */
+router.post('/tenants/:id/archive', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const data = parseBody(tenantArchivePrepareSchema, req.body ?? {});
+  let archiveId;
+  let archivedAt;
+  let counts;
+  let prepared;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const target = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+    if (!target) throw notFound('Établissement introuvable.');
+    const existing = get('SELECT id FROM tenant_archives WHERE tenant_id = ?', target.id);
+    archiveId = existing?.id ?? uid('arc');
+    archivedAt = now();
+    const auditId = recordAudit({
+      req,
+      action: 'ecole.archive_preparee',
+      entity: 'tenant',
+      entityId: target.id,
+      before: existing ? { archiveId, status: 'prepared' } : null,
+      after: { archiveId, status: 'prepared', reason: data.reason ?? null },
+      schoolId: target.id,
+      tenantId: target.id,
+    });
+    if (!auditId) throw new Error('Le journal d’audit n’a pas pu confirmer la préparation de l’archive.');
+
+    const snapshot = collectTenantData(target.id, { exportedAt: archivedAt, transaction: false });
+    snapshot.archive = {
+      id: archiveId,
+      tenantId: target.id,
+      tenantName: target.name,
+      status: 'prepared',
+      archivedAt,
+      deletedAt: null,
+      preparedBy: { id: req.user.id, name: req.user.name },
+      reason: data.reason ?? null,
+    };
+    counts = Object.fromEntries(Object.entries(snapshot.tables).map(([table, rows]) => [table, rows.length]));
+    prepared = encodeTenantArchive(snapshot);
+    run(`INSERT INTO tenant_archives (id, tenant_id, tenant_name, tenant_created_at, archived_at, deleted_at,
+        deleted_by, deleted_by_name, status, row_counts_json, payload_gzip, checksum, updated_at)
+      VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 'prepared', ?, ?, ?, ?)
+      ON CONFLICT(tenant_id) DO UPDATE SET
+        id = excluded.id, tenant_name = excluded.tenant_name,
+        tenant_created_at = excluded.tenant_created_at, archived_at = excluded.archived_at,
+        deleted_at = NULL, deleted_by = excluded.deleted_by, deleted_by_name = excluded.deleted_by_name,
+        status = 'prepared', row_counts_json = excluded.row_counts_json,
+        payload_gzip = excluded.payload_gzip, checksum = excluded.checksum, updated_at = excluded.updated_at`,
+    archiveId, target.id, target.name, target.created_at ?? null, archivedAt,
+    req.user.id, req.user.name, JSON.stringify(counts), prepared.payloadGzip, prepared.checksum, archivedAt);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* rien à annuler */ }
+    throw error;
+  }
+
+  const archivePersist = await persistNow();
+  const currentPersistence = persistenceStatus();
+  if (currentPersistence.mode === 'supabase' && archivePersist?.saved !== true) {
+    const restored = await restorePublishedSnapshot().catch(() => ({ reloaded: false }));
+    throw new HttpError(503, restored?.reloaded
+      ? 'L’archive n’a pas pu être confirmée sur le stockage partagé. Aucune suppression n’a été effectuée; vérifiez la persistance puis réessayez.'
+      : 'La préparation de l’archive n’a pas pu être confirmée. Aucune suppression n’a été effectuée; actualisez avant toute nouvelle action.');
+  }
+
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(201).json({
+    ok: true,
+    archive: {
+      id: archiveId,
+      tenantId: req.params.id,
+      archivedAt,
+      status: 'prepared',
+      rowCounts: counts,
+      checksum: prepared.checksum,
+    },
+    persistence: persistenceStatus().mode,
+  });
+}));
+
+const tenantDeleteSchema = z.object({
+  archiveId: z.string().trim().min(1, 'Préparez d’abord une archive consultable.').max(80),
+  confirmation: z.string().trim().min(1, 'Confirmez le nom exact de l’établissement.').max(120),
+  reason: z.string().trim().max(500).optional(),
+});
+
+/**
+ * Suppression uniquement après préparation, publication et examen explicite de
+ * l'archive. Le contenu est re-comparé sous transaction : si l'école a changé
+ * depuis l'export, il faut préparer et consulter une nouvelle archive.
+ */
+router.delete('/tenants/:id', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const data = parseBody(tenantDeleteSchema, req.body ?? {});
+  if (persistenceStatus().mode === 'supabase' && persistenceStatus().dirty) {
+    throw new HttpError(503, 'Une archive ou une écriture n’est pas confirmée dans le stockage partagé. Actualisez et vérifiez l’état avant de supprimer.');
+  }
+
+  let snapshot;
+  let counts;
+  let deletedAt;
+  let deletion;
+  let target;
+  const archiveId = data.archiveId;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    target = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+    if (!target) throw notFound('Établissement introuvable.');
+    if (data.confirmation !== String(target.name ?? '').trim()) {
+      throw badRequest('Le nom de confirmation ne correspond pas exactement à cet établissement. Aucune donnée n’a été modifiée.');
+    }
+    const storedArchive = get('SELECT * FROM tenant_archives WHERE id = ? AND tenant_id = ?', archiveId, target.id);
+    if (!storedArchive || storedArchive.status !== 'prepared') {
+      throw new HttpError(409, 'Préparez une archive complète et consultez-la avant de supprimer cet établissement.');
+    }
+
+    try {
+      snapshot = decodeTenantArchive(storedArchive.payload_gzip, storedArchive.checksum);
+    } catch {
+      throw new HttpError(409, 'L’archive préparée ne passe pas le contrôle d’intégrité. Préparez une nouvelle archive avant toute suppression.');
+    }
+    if (snapshot?.tenant?.id !== target.id || snapshot?.archive?.id !== storedArchive.id
+      || snapshot?.archive?.status !== 'prepared') {
+      throw new HttpError(409, 'L’archive ne correspond pas à cet établissement. Préparez une nouvelle archive avant toute suppression.');
+    }
+    const currentSnapshot = collectTenantData(target.id, { transaction: false });
+    if (JSON.stringify(currentSnapshot.tables) !== JSON.stringify(snapshot.tables)) {
+      throw new HttpError(409, 'Les données de l’établissement ont changé depuis la préparation de l’archive. Préparez et consultez une nouvelle archive avant suppression.');
+    }
+    try { counts = JSON.parse(storedArchive.row_counts_json || '{}'); } catch { counts = {}; }
+
+    deletion = deleteTenantOperationalData(target.id);
+    const removed = run('DELETE FROM tenants WHERE id = ?', target.id);
+    if (Number(removed.changes ?? 0) !== 1) throw new Error('Suppression de la fiche école non confirmée.');
+    deletedAt = now();
+    const auditId = recordAudit({
+      req,
+      action: 'ecole.supprimee',
+      entity: 'tenant',
+      entityId: target.id,
+      before: { name: target.name, status: target.status, plan: target.plan, kind: target.kind },
+      after: {
+        status: 'supprimee', archiveId, rowsArchived: Object.values(counts).reduce((sum, value) => sum + value, 0),
+        rowsRemoved: deletion.totalDeleted, deletedUsers: deletion.deletedUsers, retainedUsers: deletion.retainedUsers,
+      },
+      schoolId: target.id,
+      tenantId: target.id,
+    });
+    if (!auditId) throw new Error('Le journal d’audit n’a pas pu confirmer la suppression.');
+    const auditRow = get('SELECT * FROM audit_log WHERE id = ?', auditId);
+    if (auditRow) {
+      snapshot.tables.audit_log ??= [];
+      snapshot.tables.audit_log.push(auditRow);
+      snapshot.tables.audit_log.sort((a, b) => String(a.id ?? '').localeCompare(String(b.id ?? '')));
+      counts.audit_log = snapshot.tables.audit_log.length;
+    }
+    snapshot.archive = {
+      ...snapshot.archive,
+      status: 'deleted',
+      deletedAt,
+      deletedBy: { id: req.user.id, name: req.user.name },
+      reason: data.reason ?? snapshot.archive.reason ?? null,
+    };
+    const finalized = encodeTenantArchive(snapshot);
+    const updatedArchive = run(`UPDATE tenant_archives SET status = 'deleted', deleted_at = ?, deleted_by = ?,
+        deleted_by_name = ?, row_counts_json = ?, payload_gzip = ?, checksum = ?, updated_at = ?
+      WHERE id = ? AND tenant_id = ? AND status = 'prepared'`,
+    deletedAt, req.user.id, req.user.name, JSON.stringify(counts), finalized.payloadGzip,
+    finalized.checksum, deletedAt, archiveId, target.id);
+    if (Number(updatedArchive.changes ?? 0) !== 1) throw new Error('Finalisation de l’archive non confirmée.');
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* rien à annuler */ }
+    throw error;
+  }
+
+  const deletionPersist = await persistNow();
+  if (persistenceStatus().mode === 'supabase' && deletionPersist?.saved !== true) {
+    const restored = await restorePublishedSnapshot().catch(() => ({ reloaded: false }));
+    throw new HttpError(503, restored?.reloaded
+      ? 'La suppression n’a pas été confirmée. L’archive préparée et l’établissement ont été conservés; vérifiez l’état puis réessayez.'
+      : 'La suppression n’a pas pu être confirmée sur le stockage partagé. L’archive préalable est conservée; actualisez la liste avant toute nouvelle action.');
+  }
+
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    ok: true,
+    removed: target.id,
+    archive: {
+      id: archiveId,
+      tenantId: target.id,
+      tenantName: target.name,
+      deletedAt,
+      status: 'deleted',
+      rowCounts: counts,
+      checksum: get('SELECT checksum FROM tenant_archives WHERE id = ?', archiveId)?.checksum ?? null,
+    },
+    deletion,
+    persistence: persistenceStatus().mode,
+  });
+}));
+
 const tenantPatch = z.object({
   status: z.enum(['essai', 'actif', 'expire', 'suspendu']).optional(),
   plan: z.string().max(20).nullable().optional(),
@@ -737,7 +1004,7 @@ router.post('/tenants/reminders/bulk', requirePlatform('owner'), asyncHandler(as
     });
   }
 
-  const appBase = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+  const appBase = publicAppUrl();
   const delivery = {
     email: { total: 0, envoye: 0, en_attente: 0, echec: 0 },
     sms: { total: 0, envoye: 0, en_attente: 0, simule: 0, echec: 0, bloque_abonnement: 0 },
@@ -838,7 +1105,7 @@ router.post('/tenants/:id/remind', requirePlatform('owner', 'manager', 'closer',
         ],
         cta: reminder.isUniversity
           ? universitySupportCta()
-          : { label: 'Ouvrir mon espace', url: `${(process.env.APP_URL || 'https://schoolnetacademy.com').replace(/\/$/, '')}/connexion` },
+          : { label: 'Ouvrir mon espace', url: `${publicAppUrl()}/connexion` },
         footnote: 'Message envoyé par l’équipe School Net Academy.',
       }),
     });
@@ -996,7 +1263,7 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
           { text: `Montant enregistré : ${amount} ${currency} (${data.method}).` },
           { text: 'Toutes les fonctions de la plateforme sont désormais accessibles à votre équipe.' },
         ],
-        cta: { label: 'Ouvrir mon espace', url: `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/app` },
+        cta: { label: 'Ouvrir mon espace', url: `${publicAppUrl()}/app` },
         footnote: `${tenant.name} · School Net Academy`,
       }),
     }).catch(() => null);
@@ -1188,6 +1455,7 @@ router.get('/billing', asyncHandler(async (req, res) => {
   if (!tenant) {
     return res.json({
       tenant: null, access: { status: 'actif', blocked: false, daysLeft: null },
+      currentSubscription: null, teamUsage: null,
       plans: getPlanCatalog().map((plan) => catalogPlan(plan, 'XAF')), invoices: [], currency: 'XAF', rates: FX_RATES, baseCurrency: 'XAF',
     });
   }
@@ -1195,16 +1463,52 @@ router.get('/billing', asyncHandler(async (req, res) => {
     'SELECT * FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 12', tenant.id,
   );
   const currency = tenant.currency || 'XAF';
+  const access = accessState(tenant);
+  const activeSubscription = paidSubscriptionIsActive(tenant);
+  const nowMs = Date.now();
+  const paidInvoices = invoices.filter((row) => row.status === 'paye');
+  const currentInvoice = paidInvoices.find((row) => {
+    const start = Date.parse(String(row.period_start ?? ''));
+    const end = Date.parse(String(row.period_end ?? ''));
+    return Number.isFinite(start) && Number.isFinite(end) && start <= nowMs && end > nowMs;
+  }) ?? paidInvoices.find((row) => Date.parse(String(row.period_end ?? '')) === Date.parse(String(tenant.paid_until ?? '')))
+    ?? paidInvoices[0] ?? null;
+  const currentPlan = planById(currentInvoice?.plan ?? tenant.plan);
+  const seatLimit = Number(tenant.seats ?? 0);
+  const seatUsage = activeTeamSeatCount(tenant.id);
+  const teamUsage = {
+    used: seatUsage,
+    limit: seatLimit,
+    remaining: seatLimit >= 999 ? null : Math.max(0, seatLimit - seatUsage),
+    unlimited: seatLimit >= 999,
+    percent: seatLimit >= 999 || seatLimit <= 0 ? 0 : Math.min(100, Math.round((seatUsage / seatLimit) * 100)),
+  };
+  const currentSubscription = activeSubscription ? {
+    planId: currentPlan?.id ?? tenant.plan ?? null,
+    planName: currentPlan?.name ?? tenant.plan ?? 'Abonnement actif',
+    period: currentPlan?.period ?? null,
+    features: currentPlan?.features ?? [],
+    reference: currentInvoice?.reference ?? null,
+    method: currentInvoice?.method ?? null,
+    periodStart: currentInvoice?.period_start ?? null,
+    periodEnd: tenant.paid_until ?? currentInvoice?.period_end ?? null,
+    daysLeft: access.daysLeft,
+  } : null;
   res.json({
     tenant: tenantPublic(tenant),
-    access: accessState(tenant),
-    plans: getPlanCatalog().map((plan) => catalogPlan(plan, currency)),
+    access,
+    currentSubscription,
+    teamUsage,
+    // Les prix du catalogue et les montants payés ne sont pas envoyés au compte
+    // école tant qu'une période souscrite est active.
+    plans: activeSubscription ? [] : getPlanCatalog().map((plan) => catalogPlan(plan, currency)),
     currency,
     baseCurrency: 'XAF',
     rates: FX_RATES,
     invoices: invoices.map((row) => ({
-      id: row.id, reference: row.reference, plan: row.plan, amount: row.amount,
-      amountFcfa: row.amount_fcfa, currency: row.currency,
+      id: row.id, reference: row.reference, plan: row.plan,
+      ...(!activeSubscription ? { amount: row.amount, amountFcfa: row.amount_fcfa } : {}),
+      currency: row.currency,
       method: row.method, status: row.status, periodStart: row.period_start, periodEnd: row.period_end,
       createdAt: row.created_at,
     })),
@@ -1221,6 +1525,7 @@ router.post('/billing/checkout', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const tenant = req.user.tenantId ? get('SELECT * FROM tenants WHERE id = ?', req.user.tenantId) : null;
   if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
+  preventDuplicateActivePurchase(tenant);
   const data = parseBody(z.object({
     plan: z.string().min(2).max(20),
     phone: z.string().max(40).nullable().optional(),
@@ -1253,6 +1558,7 @@ router.post('/billing/pay', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const tenant = req.user.tenantId ? get('SELECT * FROM tenants WHERE id = ?', req.user.tenantId) : null;
   if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
+  preventDuplicateActivePurchase(tenant);
   const data = parseBody(paySchema, req.body);
   const plan = planById(data.plan);
   if (!plan) throw badRequest('Offre inconnue.');
@@ -1544,7 +1850,7 @@ router.post('/newsletter/:id/send', requirePlatform('manager', 'marketing'), asy
   if (!campaign) throw notFound('Campagne introuvable.');
 
   const audience = subscriberAudience(campaign.audience);
-  const base = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+  const base = publicAppUrl();
   const results = { envoye: 0, en_attente: 0, echec: 0, total: 0 };
 
   for (const subscriber of audience) {
@@ -1873,7 +2179,7 @@ router.post('/access-requests/:id/link', requirePlatform('owner', 'manager', 'su
     throw error;
   }
   await persistPasswordRecoveryState();
-  const url = `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/reinitialiser?token=${token}`;
+  const url = `${publicAppUrl()}/reinitialiser?token=${token}`;
 
   const mail = await sendMail({
     to: user.email,
@@ -1940,7 +2246,7 @@ router.post('/access-requests/:id/temp-password', requirePlatform('owner', 'mana
         { text: `Mot de passe provisoire : ${password}` },
         { text: 'Connectez-vous puis changez-le immédiatement depuis Paramètres → Sécurité.' },
       ],
-      cta: { label: 'Se connecter', url: `${(process.env.APP_URL || 'https://school-net-academy.vercel.app').replace(/\/$/, '')}/connexion` },
+      cta: { label: 'Se connecter', url: `${publicAppUrl()}/connexion` },
     }),
   }).catch((error) => ({ status: 'echec', error: String(error?.message ?? error) }));
 
@@ -2328,7 +2634,7 @@ router.get('/integration/payments', requirePlatform('owner', 'manager'), asyncHa
         hasPrefix: config.webhookSecret.startsWith('whsec_'),
       }
       : null,
-    webhookUrl: `${(process.env.APP_URL || 'https://schoolnetacademy.com').replace(/\/$/, '')}/api/webhooks/monerails`,
+    webhookUrl: `${publicAppUrl()}/api/webhooks/monerails`,
     baseUrl: config.baseUrl,
     country: config.country,
     source: stored.apiKey ? 'interface' : (process.env.MONERAILS_API_KEY ? 'environnement' : null),

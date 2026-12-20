@@ -4,6 +4,8 @@ import { aiConfig } from '../settings.js';
 import { tenantOf } from '../platform.js';
 import { studentPortalEnabled } from '../flags.js';
 import { studentIdentity } from '../studentPortal.js';
+import { studentFeeAccess } from '../studentAccess.js';
+import { schoolLocalDate } from '../attendanceAutomation.js';
 import { all, db, get, now, run, uid } from '../db.js';
 import { asyncHandler, forbidden, notFound, parseBody } from '../helpers.js';
 
@@ -31,8 +33,17 @@ Signale tes incertitudes et rappelle que l'enseignant reste la référence pour 
 router.use((req, res, next) => {
   const user = req.user;
   if (user?.role === 'student') {
-    if (!studentPortalEnabled() || !studentIdentity(db, user.id)) {
-      return res.status(403).json({ error: 'Accès interdit.' });
+    if (!studentPortalEnabled()) return res.status(403).json({ error: 'Accès interdit.' });
+    const student = studentIdentity(db, user.id);
+    if (!student) return res.status(403).json({ error: 'Accès interdit.' });
+    const access = studentFeeAccess(db, {
+      studentId: student.id, schoolId: student.school_id, today: schoolLocalDate(student.school_id),
+    });
+    if (!access.allowed) {
+      return res.status(403).json({
+        error: 'L’accès aux cours et au tuteur pédagogique est suspendu : des frais scolaires ou d’examen restent impayés. Réglez-les ou contactez votre établissement.',
+        code: 'STUDENT_FEES_UNPAID',
+      });
     }
   } else if (!['parent', 'admin', 'teacher'].includes(user?.role)) {
     return res.status(403).json({ error: 'Accès interdit.' });

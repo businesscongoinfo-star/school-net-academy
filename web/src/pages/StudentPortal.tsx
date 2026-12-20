@@ -8,7 +8,7 @@ import { StaticText } from '../components/static-text';
 import { ResourceShop } from './ResourceShop';
 import { StudentHistoryReport } from '../components/student-history-report';
 import { LearningTutor } from '../components/learning-tutor';
-import type { StudentHistoryResponse } from '../lib/types';
+import type { StudentFeeAccess, StudentHistoryResponse } from '../lib/types';
 
 
 type Snapshot = {
@@ -17,6 +17,7 @@ type Snapshot = {
     studentType: 'eleve' | 'etudiant'; className: string | null; schoolName: string | null;
   };
   today: string;
+  financialAccess: StudentFeeAccess;
   todaySchedule: { id: string; title: string; day: string; startTime: string; endTime: string; kind: string; room: string | null; className: string | null; programName: string | null }[];
   courses: { id: string; title: string; subject: string; description: string | null }[];
   lessons: { id: string; courseId: string; title: string; kind: string; durationMinutes: number; summary: string | null; resourceUrl: string | null; liveAt: string | null; meetingUrl: string | null }[];
@@ -170,6 +171,26 @@ export function StudentPortal() {
     </nav>
     {error && <p role="alert">{t(error)}</p>}
     {!data && !error && <p>{t('Chargement de votre espace…')}</p>}
+    {data && (!data.financialAccess.allowed || data.financialAccess.status === 'derogation') && <section
+      role={data.financialAccess.allowed ? 'status' : 'alert'}
+      style={{ ...panel, ...(data.financialAccess.allowed
+        ? { borderColor: '#aad8bd', background: '#f3faf6' }
+        : { borderColor: '#e7aaa3', background: '#fff7f5' }) }}>
+      <h2>{data.financialAccess.allowed ? t('Dérogation temporaire active') : t('Accès suspendu : frais impayés')}</h2>
+      <p>{data.financialAccess.allowed
+        ? t('Votre établissement a autorisé temporairement l’accès malgré les frais impayés. La dérogation est valable jusqu’au {date}.', {
+          date: data.financialAccess.override?.validUntil ?? '—',
+        })
+        : t('Des frais scolaires ou d’examen restent à régler. Vos cours, le tuteur pédagogique et le pointage par carte sont suspendus jusqu’à l’enregistrement du paiement ou à une dérogation de votre établissement.')}</p>
+      <p><strong>{t('Catégories concernées')} : </strong>{data.financialAccess.categories.map((category) => t(category === 'examen' ? 'Examens' : 'Scolarité')).join(', ')}</p>
+      {data.financialAccess.fees.some((fee) => fee.balanceMinor !== undefined) && <ul>
+        {data.financialAccess.fees.map((fee, index) => <li key={`${fee.category}-${index}`}>
+          {t(fee.label)} — {new Intl.NumberFormat(language === 'fr' ? 'fr-FR' : language).format((fee.balanceMinor ?? 0) /
+            (['XAF', 'XOF', 'XPF', 'FCFA', 'CDF', 'JPY', 'KRW'].includes((fee.currency ?? 'XAF').toUpperCase()) ? 1 : 100))} {fee.currency ?? 'XAF'}
+        </li>)}
+      </ul>}
+      {!data.financialAccess.allowed && <p>{t('Demandez à votre établissement de confirmer le paiement ou d’accorder une dérogation temporaire.')}</p>}
+    </section>}
     {data && <>
       {section === 'accueil' && <>
         <section style={{ ...panel, background: 'linear-gradient(120deg,#eaf6f1,#f7fbf9)' }}>

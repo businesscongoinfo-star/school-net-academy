@@ -56,6 +56,7 @@ const Unsubscribe = lazy(() => import('./pages/Legal').then((module) => ({ defau
 const Terms = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Terms })));
 const Privacy = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Privacy })));
 const VerifyCard = lazy(() => import('./pages/VerifyCard').then((module) => ({ default: module.VerifyCard })));
+const VerifyTeacherCard = lazy(() => import('./pages/VerifyTeacherCard').then((module) => ({ default: module.VerifyTeacherCard })));
 const VerifyReceipt = lazy(() => import('./pages/VerifyReceipt').then((module) => ({ default: module.VerifyReceipt })));
 const Team = lazy(() => import('./pages/Team').then((module) => ({ default: module.Team })));
 const Parents = lazy(() => import('./pages/Parents').then((module) => ({ default: module.Parents })));
@@ -130,6 +131,7 @@ function RouteTitle() {
   useEffect(() => {
     const label = TITLES[pathname]
       ?? (pathname.startsWith('/verifier/recu/') ? 'Vérification de reçu' : null)
+      ?? (pathname.startsWith('/verifier/enseignant/') ? 'Vérification de carte enseignant' : null)
       ?? (pathname.startsWith('/verifier/') ? 'Vérification de carte' : null)
       ?? (/^\/ecoles\/[^/]+$/.test(pathname) ? 'Fiche établissement' : null)
       ?? (/^\/dossier\/[^/]+$/.test(pathname) ? 'Suivi de mon dossier' : null);
@@ -238,6 +240,7 @@ export function App() {
       <Route path="/ecoles/:id" element={page(<SchoolProfile />)} />
       <Route path="/dossier/:token" element={page(<AdmissionTracking />)} />
       <Route path="/verifier/recu/:token" element={page(<VerifyReceipt />)} />
+      <Route path="/verifier/enseignant/:code" element={page(<VerifyTeacherCard />)} />
       <Route path="/verifier/:code" element={page(<VerifyCard />)} />
       {/* La super administration a sa propre coquille : pas de double menu. */}
       <Route

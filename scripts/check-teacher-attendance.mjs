@@ -124,6 +124,23 @@ try {
   assert.match(cardCode, /^TCH-\d{2}-[A-F0-9]{8}$/);
   assert.ok(issued.payload.teacher.cardIssuedAt);
 
+  const publicVerificationResponse = await fetch(`${baseUrl}/api/verify/teacher/${encodeURIComponent(cardCode)}`);
+  assert.equal(publicVerificationResponse.status, 200);
+  assert.equal(publicVerificationResponse.headers.get('cache-control'), 'no-store');
+  assert.match(publicVerificationResponse.headers.get('x-robots-tag') ?? '', /noindex/i);
+  const publicVerification = await publicVerificationResponse.json();
+  assert.equal(publicVerification.verified, true);
+  assert.equal(publicVerification.reason, 'valid');
+  assert.equal(publicVerification.card.name, 'Amina Mbemba');
+  assert.equal(publicVerification.card.employeeNumber, 'ENS-teacher-main');
+  assert.equal(publicVerification.school.name, 'École de test');
+  for (const sensitive of ['email', 'phone', 'address', 'salary', 'idNumber']) {
+    assert.equal(Object.hasOwn(publicVerification.card, sensitive), false, `public staff verification hides ${sensitive}`);
+  }
+  const unknownTeacherCard = await fetch(`${baseUrl}/api/verify/teacher/TCH-26-UNKNOWN`);
+  assert.equal(unknownTeacherCard.status, 404);
+  assert.equal((await unknownTeacherCard.json()).card, undefined);
+
   const selfData = await request('/attendance/team', teacher);
   assert.equal(selfData.response.status, 200, JSON.stringify(selfData.payload));
   assert.equal(selfData.payload.self.id, 'teacher-main');
@@ -177,6 +194,10 @@ try {
   assert.equal(blockedPointage.response.status, 409, 'an approved leave blocks teacher attendance for its date');
   const statusOnLeave = await request('/attendance/team', admin);
   assert.equal(statusOnLeave.payload.teachers.find((item) => item.id === 'teacher-main').status, 'conge');
+  const publicCardOnLeave = await fetch(`${baseUrl}/api/verify/teacher/${encodeURIComponent(cardCode)}`);
+  const publicCardOnLeaveBody = await publicCardOnLeave.json();
+  assert.equal(publicCardOnLeaveBody.verified, false);
+  assert.equal(publicCardOnLeaveBody.reason, 'on_leave');
 
   const staffTeamView = await request('/attendance/team', accountant);
   assert.equal(staffTeamView.response.status, 200, 'a staff member without the attendance module can still access the HR workspace');
@@ -218,7 +239,7 @@ try {
 
   const audit = get(`SELECT action FROM audit_log WHERE school_id=? AND entity_id=?`, schoolId, requestLeave.payload.id);
   assert.ok(audit, 'leave requests must be audited');
-  console.log('✓ Personnel : cartes QR, pointage enseignant et scan surveillant, unicité quotidienne, congés approuvés, calendrier et droits d’accès.');
+  console.log('✓ Personnel : vérification publique des QR enseignants, pointage enseignant et scan surveillant, unicité quotidienne, congés approuvés, calendrier et droits d’accès.');
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }

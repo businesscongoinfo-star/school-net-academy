@@ -28,6 +28,7 @@ import { persistenceMode, persistNow, pullLatest } from '../persist.js';
 import { staffModulesOf, staffPermissionsOf, staffRoleLabel } from '../roles.js';
 import { studentPortalEnabled } from '../flags.js';
 import { studentIdentity } from '../studentPortal.js';
+import { publicAppUrl } from '../env.js';
 
 const router = Router();
 
@@ -636,7 +637,9 @@ const OAUTH = {
   },
 };
 
-const baseUrl = (req) => (process.env.APP_URL ?? `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+// Les liens de récupération et OAuth restent sur l'origine Render configurée,
+// sans dépendre d'un Host/Origin arbitraire transmis par le navigateur.
+const baseUrl = () => publicAppUrl();
 
 function providerConfig(provider) {
   const config = OAUTH[provider];

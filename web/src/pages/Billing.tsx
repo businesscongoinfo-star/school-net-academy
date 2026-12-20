@@ -57,6 +57,9 @@ export function Billing() {
   const access = data?.access ?? user?.access ?? null;
   const blocked = Boolean(access?.blocked);
   const currency = data?.currency ?? data?.tenant?.currency ?? 'XAF';
+  const currentSubscription = data?.currentSubscription ?? null;
+  const hasActiveSubscription = Boolean(currentSubscription && !blocked && access?.status === 'actif');
+  const teamUsage = data?.teamUsage ?? null;
 
   useEffect(() => {
     if (!data) return;
@@ -127,7 +130,9 @@ export function Billing() {
     <div className="stack gap-20">
       <PageHeader
         title="Abonnement & facturation"
-        subtitle="Gérez votre offre et retrouvez vos reçus. Les offres Essentiel et Pro peuvent être réglées en ligne ; l’offre Université se souscrit sur demande."
+        subtitle={hasActiveSubscription
+          ? 'Consultez la période de votre abonnement, sa date d’expiration et l’utilisation des comptes inclus.'
+          : 'Gérez votre offre et retrouvez vos reçus. Les offres Essentiel et Pro peuvent être réglées en ligne ; l’offre Université se souscrit sur demande.'}
         actions={
           access && (
             <Badge tone={blocked ? 'danger' : access.status === 'essai' ? 'warning' : 'success'} dot>
@@ -162,7 +167,69 @@ export function Billing() {
         </div>
       )}
 
-      <div className="grid grid-3">
+      {hasActiveSubscription && currentSubscription && (
+        <Card className="billing-active-subscription card-pad">
+          <div className="billing-active-heading">
+            <div className="billing-active-icon"><CheckCircle2 size={20} /></div>
+            <div className="grow">
+              <div className="row gap-8 wrap">
+                <span className="eyebrow">{__snaT('Votre abonnement actuel')}</span>
+                <Badge tone="success" dot>{__snaT('Actif')}</Badge>
+              </div>
+              <h2>{currentSubscription.planName}</h2>
+              <p className="card-sub">
+                {currentSubscription.period === 'an' ? __snaT('Offre annuelle') : __snaT('Offre mensuelle')}
+                {currentSubscription.reference ? ` · ${__snaT('Référence')} ${currentSubscription.reference}` : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="billing-period-grid">
+            <div className="billing-period-item">
+              <span>{__snaT('Début de la période')}</span>
+              <strong>{currentSubscription.periodStart ? formatDate(currentSubscription.periodStart) : '—'}</strong>
+            </div>
+            <div className="billing-period-item">
+              <span>{__snaT("Date d’expiration")}</span>
+              <strong>{currentSubscription.periodEnd ? formatDate(currentSubscription.periodEnd) : '—'}</strong>
+            </div>
+            <div className="billing-period-item">
+              <span>{__snaT('Temps restant')}</span>
+              <strong>{currentSubscription.daysLeft === null ? __snaT('Sans échéance') : `${currentSubscription.daysLeft} ${__snaT('jours')}`}</strong>
+            </div>
+          </div>
+
+          {teamUsage && (
+            <div className="billing-seat-usage">
+              <div className="row gap-10 wrap">
+                <strong>{__snaT("Comptes d’équipe actifs")}</strong>
+                <span className="billing-seat-count">
+                  {teamUsage.used} / {teamUsage.unlimited ? __snaT('Illimité') : teamUsage.limit}
+                </span>
+              </div>
+              {!teamUsage.unlimited && (
+                <div className="billing-seat-track" role="progressbar" aria-valuemin={0} aria-valuemax={100}
+                  aria-valuenow={teamUsage.percent} aria-label={__snaT("Utilisation des comptes d’équipe")}>
+                  <span style={{ width: `${teamUsage.percent}%` }} />
+                </div>
+              )}
+              <p className="tiny muted">
+                {teamUsage.unlimited
+                  ? __snaT('Votre offre ne limite pas le nombre de comptes d’équipe.')
+                  : __snaT('{value1} place(s) disponible(s).', { value1: teamUsage.remaining ?? 0 })}
+              </p>
+            </div>
+          )}
+
+          {!!currentSubscription.features.length && (
+            <ul className="billing-active-features">
+              {currentSubscription.features.map((feature) => <li key={feature}><CheckCircle2 size={14} />{feature}</li>)}
+            </ul>
+          )}
+        </Card>
+      )}
+
+      {!hasActiveSubscription && <div className="grid grid-3">
         {isLoading && [0, 1, 2].map((key) => (
           <Card key={key} className="card-pad"><SkeletonLine width="60%" /><SkeletonLine width="40%" /></Card>
         ))}
@@ -197,10 +264,10 @@ export function Billing() {
             </button>
           );
         })}
-      </div>
+      </div>}
 
-      <div className="grid grid-2" style={{ alignItems: 'start' }}>
-        {manualOnly ? (
+      <div className={hasActiveSubscription ? 'stack gap-16' : 'grid grid-2'} style={{ alignItems: 'start' }}>
+        {!hasActiveSubscription && (manualOnly ? (
           <Card className="card-pad">
             <h3 className="card-title">Offre Université — sur demande</h3>
             <p className="card-sub">Aucun montant public ni paiement en ligne. Contactez notre service pour convenir de l’offre ; notre équipe enregistrera et activera l’abonnement manuellement.</p>
@@ -278,7 +345,7 @@ export function Billing() {
             <span className="tiny muted"><LockKeyhole size={12} /> {online ? 'Monerails · 3D Secure' : 'activation par notre équipe'}</span>
           </div>
           </Card>
-        )}
+        ))}
 
         <Card className="card-pad">
           <div className="row gap-8" style={{ marginBottom: 12 }}>
@@ -301,10 +368,13 @@ export function Billing() {
                     <strong>{invoice.reference}</strong>
                     <div className="tiny muted">
                       {invoice.plan} · {formatDate(invoice.createdAt)} · {METHODS.find((m) => m.id === invoice.method)?.label ?? invoice.method}
+                      {invoice.periodStart ? ` · ${formatDate(invoice.periodStart)}` : ''}
                     </div>
                   </div>
                   <div className="right">
-                    <strong>{formatCurrency(invoice.amount, invoice.currency)}</strong>
+                    {invoice.amount === undefined || invoice.amount === null
+                      ? <Badge tone={invoice.status === 'paye' ? 'success' : 'neutral'}>{invoice.status === 'paye' ? __snaT('Réglé') : __snaT('À vérifier')}</Badge>
+                      : <strong>{formatCurrency(invoice.amount, invoice.currency)}</strong>}
                     <div className="tiny muted">
                       {invoice.periodEnd ? `jusqu'au ${formatDate(invoice.periodEnd)}` : ''}
                     </div>
@@ -320,7 +390,7 @@ export function Billing() {
         <div className="row gap-12 wrap">
           <Sparkles size={17} />
           <div className="grow">
-            <strong>Besoin d'une facture ou d'un devis ?</strong>
+            <strong>{hasActiveSubscription ? __snaT('Une question sur votre abonnement ?') : __snaT("Besoin d'une facture ou d'un devis ?")}</strong>
             <p className="small muted">
               {supportHref && <a href={supportHref}>{__snaT('Contacter le support')}</a>}
               {supportContact.hours ? ` · ${supportContact.hours}` : ''}

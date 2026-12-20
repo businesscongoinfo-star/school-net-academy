@@ -45,7 +45,7 @@ services:
         sync: false
       # Domaine public canonique : utilisé pour les retours Checkout et le webhook Monerails.
       - key: APP_URL
-        value: https://schoolnetacademy.com
+        value: https://www.schoolnetacademy.com
     # --- Plan Starter ou plus : disque persistant, plus besoin de Supabase ---
     # disk:
     #   name: school-net-data

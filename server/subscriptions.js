@@ -10,6 +10,7 @@
  * l'API répond 402 et l'espace se ferme jusqu'au paiement suivant.
  */
 import { all, run, get, now, uid } from './db.js';
+import { publicAppUrl } from './env.js';
 import { convert, planById } from './platform.js';
 import { monerailsConfig, publicMonerailsCheckoutUrl } from './momo.js';
 import { toMonerailsMinor } from './monerailsFees.js';
@@ -137,7 +138,7 @@ export async function startSubscriptionCheckout({ tenant, plan, phone = null, mo
   const reference = `ABO-${uid('pay').slice(-10).toUpperCase()}`;
   const intentId = uid('pmi');
   const timestamp = now();
-  const appUrl = (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '');
+  const appUrl = publicAppUrl();
   try {
     const response = await fetch(`${config.baseUrl}/checkout/sessions`, {
       method: 'POST',

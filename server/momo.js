@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { run, get, now, uid } from './db.js';
+import { publicAppUrl } from './env.js';
 import { getSetting } from './settings.js';
 
 /**
@@ -114,7 +115,7 @@ export async function createSelfTestSession({ amount = 100, currency = 'XAF' } =
     return { ok: false, error: 'Aucune clé API Monerails enregistrée.' };
   }
   const reference = `SELFTEST-${Date.now().toString(36).toUpperCase()}`;
-  const appUrl = (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '');
+  const appUrl = publicAppUrl();
   try {
     const response = await fetch(`${settings.baseUrl}/checkout/sessions`, {
       method: 'POST',
@@ -452,7 +453,7 @@ export async function requestPayment({ provider, amountMinor, currency, referenc
   }
 
   const settings = monerailsConfig();
-  const appUrl = (process.env.APP_URL || 'https://school-net-academy.onrender.com').replace(/\/$/, '');
+  const appUrl = publicAppUrl();
   const descriptionText = String(description ?? '').slice(0, 200);
   const amount = Math.round(Number(amountMinor));
   const currencyCode = String(currency ?? '').toUpperCase();

@@ -4,6 +4,7 @@ import { asyncHandler } from '../helpers.js';
 import { brandingOf } from '../branding.js';
 import { toMinor } from '../money.js';
 import { readReceiptVerificationToken } from '../receiptVerification.js';
+import { schoolLocalDate } from '../attendanceAutomation.js';
 
 /**
  * Vérification publique d'une carte scolaire.
@@ -132,6 +133,63 @@ router.get('/receipt/:token', asyncHandler(async (req, res) => {
     school: { name: row.school_name },
     checkedAt: new Date().toISOString(),
     notice: 'Vérification d’authenticité uniquement — aucune identité familiale n’est communiquée.',
+  });
+}));
+
+/** Vérification publique d'un QR de carte professionnelle enseignant. */
+router.get('/teacher/:code', asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.set('X-Robots-Tag', 'noindex, nofollow');
+
+  const ip = (req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.ip || 'inconnu';
+  if (!throttle(ip)) {
+    return res.status(429).json({ verified: false, reason: 'throttled', message: 'Trop de vérifications. Réessayez dans quelques minutes.' });
+  }
+  const code = normalise(req.params.code).toUpperCase();
+  if (code.length < 4) return res.status(400).json({ verified: false, reason: 'invalid' });
+
+  const row = get(`SELECT t.id,t.first_name AS firstName,t.last_name AS lastName,t.subject,
+      t.employee_number AS employeeNumber,t.status,t.card_code AS cardCode,
+      t.card_issued_at AS issuedAt,t.photo_thumb AS photoThumb,t.school_id AS schoolId
+    FROM teachers t WHERE t.card_code=? LIMIT 1`, code);
+  if (!row) {
+    return res.status(404).json({
+      verified: false, reason: 'unknown',
+      message: 'Cette carte professionnelle n’est pas reconnue par un établissement.',
+    });
+  }
+
+  const today = schoolLocalDate(row.schoolId);
+  const approvedLeave = row.status !== 'parti' && get(`SELECT id FROM personnel_leave_requests
+    WHERE teacher_id=? AND school_id=? AND status='approuve' AND start_date<=? AND end_date>=? LIMIT 1`,
+  row.id, row.schoolId, today, today);
+  const reason = row.status === 'parti' ? 'inactive'
+    : row.status === 'conge' || approvedLeave ? 'on_leave'
+      : row.status === 'actif' ? 'valid' : 'inactive';
+  const thumb = typeof row.photoThumb === 'string' && row.photoThumb.length < 40_000 ? row.photoThumb : null;
+  const brand = brandingOf(row.schoolId);
+  res.json({
+    verified: reason === 'valid',
+    reason,
+    card: {
+      code: row.cardCode,
+      name: `${row.firstName} ${row.lastName}`,
+      firstName: row.firstName,
+      lastNameInitial: row.lastName?.[0] ? `${row.lastName[0]}.` : '',
+      employeeNumber: row.employeeNumber ?? null,
+      subject: row.subject ?? 'Personnel',
+      photo: thumb,
+      status: row.status,
+      issuedAt: toIsoDay(row.issuedAt),
+    },
+    school: {
+      name: brand.schoolName,
+      short: brand.schoolShort,
+      city: brand.city ?? 'Brazzaville',
+      logo: brand.logo,
+    },
+    checkedAt: new Date().toISOString(),
+    notice: 'Vérification d’authenticité uniquement — aucune coordonnée privée n’est communiquée.',
   });
 }));
 

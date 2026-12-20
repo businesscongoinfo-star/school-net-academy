@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { all, get, run, now, uid } from '../db.js';
+import { all, db, get, run, now, uid } from '../db.js';
 import { userHasStaffPermission } from '../roles.js';
+import { studentFeeAccess } from '../studentAccess.js';
+import { schoolLocalDate } from '../attendanceAutomation.js';
 import { parseBody, asyncHandler, notFound, forbidden, badRequest, conflict, schoolScope, schoolIdOf } from '../helpers.js';
 import { recordAudit } from '../audit.js';
 import { notifyCoursePublished, notifyClassParents } from '../notify.js';
@@ -36,6 +38,17 @@ function readerScope(user, alias = 'c') {
   };
 }
 
+function parentCourseLevels(user, schoolId) {
+  if (user.role !== 'parent' || !schoolId) return null;
+  const today = schoolLocalDate(schoolId);
+  const students = all(`SELECT s.id,COALESCE(NULLIF(trim(c.level),''),NULLIF(trim(s.academic_level),'')) AS level
+    FROM students s LEFT JOIN classes c ON c.id=s.class_id AND c.school_id=s.school_id
+    WHERE s.school_id=? AND s.guardian_user_id=? AND s.status='actif'`, schoolId, user.id);
+  return new Set(students.filter((student) => String(student.level ?? '').trim()
+    && studentFeeAccess(db, { studentId: student.id, schoolId, today }).allowed)
+    .map((student) => String(student.level).trim().toLocaleLowerCase()));
+}
+
 router.get('/', asyncHandler(async (req, res) => {
   const { search = '', status = '', level = '' } = req.query;
   const school = schoolScope(req.user, 'c');
@@ -52,6 +65,7 @@ router.get('/', asyncHandler(async (req, res) => {
   if (status) { filters.push('c.status = ?'); params.push(status); }
   if (level) { filters.push('c.level = ?'); params.push(level); }
 
+  const eligibleLevels = parentCourseLevels(req.user, schoolIdOf(req.user));
   const items = all(
     `SELECT c.id, c.title, c.subject, c.level, c.teacher_id AS teacherId, c.status,
             c.lessons_count AS lessonsCount, c.duration_hours AS durationHours,
@@ -76,7 +90,8 @@ router.get('/', asyncHandler(async (req, res) => {
     effectiveHours: req.user.role === 'parent'
       ? Math.round((Number(course.outlineMinutes) / 60) * 10) / 10
       : Number(course.outlineMinutes) ? Math.round((Number(course.outlineMinutes) / 60) * 10) / 10 : course.durationHours,
-  }));
+  })).filter((course) => !eligibleLevels
+    || eligibleLevels.has(String(course.level ?? '').trim().toLocaleLowerCase()));
 
   res.json({
     items,
@@ -274,6 +289,12 @@ router.get('/:id', asyncHandler(async (req, res) => {
     req.params.id, ...school.params, ...reader.params,
   );
   if (!course) throw notFound('Cours introuvable.');
+  if (req.user.role === 'parent') {
+    const eligibleLevels = parentCourseLevels(req.user, schoolIdOf(req.user));
+    if (!eligibleLevels?.has(String(course.level ?? '').trim().toLocaleLowerCase())) {
+      throw notFound('Cours introuvable.');
+    }
+  }
 
   const lessons = all(
     `SELECT * FROM course_lessons WHERE course_id = ?${req.user.role === 'parent' ? " AND status = 'publie'" : ''} ORDER BY position, rowid`,
