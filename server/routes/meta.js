@@ -136,7 +136,7 @@ router.get('/', asyncHandler(async (req, res) => {
   `, schoolId, schoolId, schoolId, schoolId, schoolId, schoolId).map((item) => item.name) : [];
   const subjects = uniqueLabels([
     ...savedSubjects,
-    ...(SCHOOL_SUBJECT_TYPE_IDS.has(institutionType) ? SCHOOL_SUBJECTS : []),
+    ...(!higherEducation && SCHOOL_SUBJECT_TYPE_IDS.has(institutionType) ? SCHOOL_SUBJECTS : []),
   ]).sort((left, right) => left.localeCompare(right, 'fr', { sensitivity: 'base' }));
   const levels = uniqueLabels(savedLevels);
   const academicLevels = uniqueLabels(savedAcademicLevels);

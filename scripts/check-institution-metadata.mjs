@@ -24,6 +24,7 @@ try {
     ['meta-school', 'ecole', 'ecole'],
     ['meta-preschool', 'ecole', 'creche'],
     ['meta-university', 'universite', 'universite'],
+    ['meta-legacy-university', 'universite', 'ecole'],
     ['meta-institute', 'ecole', 'institut'],
     ['meta-training', 'ecole', 'centre_formation'],
     ['meta-mixed', 'mixte', 'groupe_mixte'],
@@ -71,7 +72,7 @@ try {
   assert.deepEqual(preschool.subjects, [], 'une crèche ne reçoit pas un catalogue de matières scolaires par défaut');
   assert.deepEqual(preschool.levels, []);
 
-  for (const tenantId of ['meta-university', 'meta-institute', 'meta-training']) {
+  for (const tenantId of ['meta-university', 'meta-legacy-university', 'meta-institute', 'meta-training']) {
     const higher = await metadata(tenantId);
     assert.equal(higher.higherEducation, true, `${tenantId} est traité comme enseignement supérieur`);
     assert.deepEqual(higher.subjects, [], `${tenantId} commence sans matières imposées`);
