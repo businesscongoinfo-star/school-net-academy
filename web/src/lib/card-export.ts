@@ -8,6 +8,7 @@
  * archiver en PDF — sans dépendance externe.
  */
 import JsBarcode from 'jsbarcode';
+import { cardDocumentLabel, cardDocumentType, cardPersonLabel } from './card-vocabulary';
 import type { SchoolCard } from './types';
 
 export type CardSide = 'front' | 'back';
@@ -199,9 +200,9 @@ function paintCard(
     ctx.fillText(fit(ctx, schoolName, 470), pad + 104, 74);
     ctx.fillStyle = MUTED;
     ctx.font = `500 21px ${FONT}`;
-    // Le nom de la plateforme figure sous celui de l'école : la carte est un
-    // document de l'établissement, édité par School Net Academy.
-    ctx.fillText(fit(ctx, `Carte scolaire · ${platform}`, 470), pad + 104, 106);
+    // Le nom de la plateforme figure sous celui de l'établissement : la carte
+    // est émise par School Net Academy avec le vocabulaire propre à la catégorie.
+    ctx.fillText(fit(ctx, `${cardDocumentLabel(cardDocumentType(card))} · ${platform}`, 470), pad + 104, 106);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = MUTED;
@@ -244,7 +245,7 @@ function paintCard(
 
     /* ------------------------------- Identité ----------------------------- */
     const nameX = photoX + photoW + 34;
-    const kind = card.studentType === 'etudiant' ? 'Étudiant(e)' : 'Élève';
+    const kind = cardPersonLabel(cardDocumentType(card));
     const group = card.className
       ?? (card.programName ? `${card.programName}${card.academicLevel ? ` · ${card.academicLevel}` : ''}` : 'Non affecté');
 

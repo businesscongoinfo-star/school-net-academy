@@ -110,9 +110,13 @@ try {
     'une carte est émise dans la transaction de création de la fiche étudiant');
   assert.equal(created.json.card.cardCode, get('SELECT card_code FROM students WHERE id=?', studentId).card_code,
     'l’aperçu de la carte nouvellement créée est renvoyé avec l’inscription');
+  assert.equal(created.json.card.cardType, 'etudiant', 'le type de carte reflète le profil étudiant du groupe mixte');
   const universityCard = await call(`/cards/${studentId}`, { cookie: adminCookie, expected: 200 });
   assert.ok(universityCard.json.card.cardCode);
   assert.ok(universityCard.json.card.issuedAt);
+  assert.equal(universityCard.json.card.cardType, 'etudiant');
+  const publicVerification = await call(`/verify/${encodeURIComponent(universityCard.json.card.cardCode)}`, { expected: 200 });
+  assert.equal(publicVerification.json.card.cardType, 'etudiant', 'la vérification publique garde le libellé de carte choisi');
   assert.equal(created.json.studentAccess.email, 'aline.student@example.test');
   assert.equal(created.json.studentAccess.deliveryStatus, 'echec', 'absence de fournisseur mail visible pour la direction');
   const activationMail = get("SELECT subject,status,student_id,html,text_body FROM email_outbox WHERE kind='acces-etudiant' AND student_id=? ORDER BY created_at DESC LIMIT 1", created.json.student.id);
@@ -455,6 +459,7 @@ try {
   const schoolCard = await call(`/cards/${schoolStudent.json.student.id}`, { cookie: adminCookie, expected: 200 });
   assert.ok(schoolCard.json.card.cardCode);
   assert.ok(schoolCard.json.card.issuedAt);
+  assert.equal(schoolCard.json.card.cardType, 'eleve', 'le groupe mixte conserve le libellé élève pour un profil scolaire');
 
   console.log('✓ Parcours étudiant : invitation et activation, refus de pointage/cours si frais dus, dérogation auditée, accès rétabli après paiement, documents/messages et cloisonnement multi-écoles.');
 } finally {

@@ -20,9 +20,11 @@ import { CardPrintSheet } from '../components/card-print-sheet';
 import { downloadCardPng, downloadCardsPdf, renderCard } from '../lib/card-export';
 import { useDebounced } from '../lib/use-debounced';
 import { usePermissions } from '../lib/permissions';
+import { useAuth } from '../lib/auth';
 import { ScanPanel } from '../components/scan-panel';
 import { useToast } from '../components/toast';
 import { StaticText } from '../components/static-text';
+import { cardCollectionLabel, cardDocumentType } from '../lib/card-vocabulary';
 
 
 export function Cards() {
@@ -30,6 +32,7 @@ export function Cards() {
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const toast = useToast();
   const { can, isAdmin } = usePermissions();
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [classId, setClassId] = useState('');
@@ -60,6 +63,17 @@ export function Cards() {
     () => (selected ? items.find((item) => item.studentId === selected.studentId) ?? selected : null),
     [items, selected],
   );
+  const tenantVocabulary = user?.tenant ? {
+    institutionType: user.tenant.institutionType,
+    institutionKind: user.tenant.kind,
+  } : undefined;
+  const tenantVocabularyIsAmbiguous = tenantVocabulary?.institutionType === 'groupe_mixte'
+    || tenantVocabulary?.institutionKind === 'mixte';
+  const collectionSource = selectedLive ?? filtered[0]
+    ?? (tenantVocabularyIsAmbiguous ? undefined : tenantVocabulary);
+  const collectionLabel = collectionSource
+    ? cardCollectionLabel(cardDocumentType(collectionSource))
+    : 'Cartes scolaires';
 
   const selectedNfcPath = nfcLinkPurpose === 'attendance'
     ? selectedLive?.signPath ?? null
@@ -210,8 +224,8 @@ export function Cards() {
   return (
     <>
       <PageHeader
-        title={__snaT("Cartes scolaires")}
-        subtitle="Une carte par élève : QR code, code-barres et badge NFC pour signer les présences."
+        title={__snaT(collectionLabel)}
+        subtitle="Carte nominative avec QR code, code-barres et badge NFC pour signer les présences."
         actions={(
           <div className="row gap-8 wrap">
             {isAdmin && (
@@ -263,7 +277,7 @@ export function Cards() {
         <Card>
           <div className="card-head">
             <div>
-              <h3>{<StaticText source={"Élèves & étudiants"} />}</h3>
+              <h3>{<StaticText source={collectionLabel} />}</h3>
               <p className="card-sub">{filtered.length} carte(s) affichée(s)</p>
             </div>
             <Badge tone="neutral" dot>{data?.date ? formatDate(data.date) : '—'}</Badge>
@@ -300,7 +314,7 @@ export function Cards() {
               <EmptyState
                 icon={SearchX}
                 title="Aucune carte"
-                description="Aucun élève ne correspond à ces filtres. Les cartes sont créées automatiquement à l'inscription."
+                description="Aucun profil ne correspond à ces filtres. Les cartes sont créées automatiquement à l'inscription."
               />
             )}
 
@@ -495,7 +509,9 @@ export function Cards() {
         <CardPrintSheet
           cards={printing.cards}
           mode={printing.mode}
-          title={`${printing.cards[0]?.schoolName ?? ''} · cartes scolaires`.trim()}
+          title={`${printing.cards[0]?.schoolName ?? ''} · ${printing.cards[0]
+            ? __snaT(cardCollectionLabel(cardDocumentType(printing.cards[0])))
+            : __snaT('Cartes scolaires')}`.trim()}
           onDone={() => setPrinting(null)}
         />
       )}

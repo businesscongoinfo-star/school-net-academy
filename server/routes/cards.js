@@ -10,6 +10,7 @@ import { recordAudit } from '../audit.js';
 import { userHasStaffPermission } from '../roles.js';
 import { studentFeeAccess, publicStudentFeeAccess } from '../studentAccess.js';
 import { schoolLocalDate, schoolLocalTime } from '../attendanceAutomation.js';
+import { cardTypeForStudent } from '../cardTypes.js';
 
 const router = Router();
 
@@ -46,9 +47,11 @@ const baseSelect = `SELECT s.id AS studentId, s.first_name AS firstName, s.last_
        s.photo_url AS photo, s.photo_thumb AS photoThumb,
        s.guardian_name AS guardianName, s.guardian_phone AS guardianPhone,
        s.school_id AS schoolId,
+       t.institution_type AS institutionType, t.kind AS institutionKind,
        s.class_id AS classId, c.name AS className, c.level AS level,
        s.program_id AS programId, p.name AS programName
   FROM students s
+  LEFT JOIN tenants t ON t.id = s.school_id
   LEFT JOIN classes c ON c.id = s.class_id
   LEFT JOIN programs p ON p.id = s.program_id`;
 
@@ -108,6 +111,7 @@ function toCard(row, fallbackSchoolId = null) {
   const brand = brandingOf(row.schoolId ?? fallbackSchoolId);
   return {
     ...row,
+    cardType: cardTypeForStudent(row),
     cardCode: row.cardCode ?? null,
     nfcTag: row.nfcTag ?? null,
     issuedAt: row.issuedAt ?? null,

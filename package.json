@@ -38,12 +38,13 @@
     "check:password-reset": "node scripts/check-password-reset.mjs",
     "check:public-video": "node scripts/check-public-video.mjs",
     "check:frontend-performance": "node scripts/check-frontend-performance.mjs",
-    "check": "npm run typecheck && npm run check:i18n:transform && npm run check:i18n:dashboards && npm run check:i18n:courses && npm run check:attendance && npm run check:modules && npm run check:query-indexes && node scripts/check-links.mjs && npm run check:android && npm run build && npm run check:frontend-performance && npm run check:public-video && node scripts/smoke.mjs && npm run check:audit && npm run check:business-alerts && npm run check:email-verification && npm run check:password-reset && node scripts/check-family-checkout.mjs && npm run check:learning && npm run check:payment-integrity && npm run check:resource-shop && npm run check:platform-content && npm run check:school-addition-requests && npm run check:platform-reminders && node scripts/check-production.mjs && node scripts/check-schema-repair.mjs && npm run check:promotions && node scripts/check-tenant-archive.mjs && node scripts/check-durability.mjs",
+    "check": "npm run typecheck && npm run check:i18n:transform && npm run check:i18n:dashboards && npm run check:i18n:courses && npm run check:attendance && npm run check:modules && npm run check:query-indexes && node scripts/check-links.mjs && npm run check:android && npm run build && npm run check:frontend-performance && npm run check:public-video && node scripts/smoke.mjs && npm run check:audit && npm run check:business-alerts && npm run check:email-verification && npm run check:password-reset && node scripts/check-family-checkout.mjs && npm run check:learning && npm run check:payment-integrity && npm run check:resource-shop && npm run check:platform-content && npm run check:school-addition-requests && npm run check:platform-reminders && node scripts/check-production.mjs && node scripts/check-schema-repair.mjs && npm run check:promotions && node scripts/check-tenant-archive.mjs && npm run check:card-vocabulary && node scripts/check-durability.mjs",
     "check:google": "node scripts/check-google-signup.mjs",
     "check:prod": "node scripts/check-production.mjs",
     "check:promotions": "node scripts/check-promotions.mjs",
     "check:durability": "node scripts/check-durability.mjs",
     "check:tenant-archive": "node scripts/check-tenant-archive.mjs",
+    "check:card-vocabulary": "node scripts/check-card-vocabulary.mjs",
     "check:schema": "node scripts/check-schema-repair.mjs"
   },
   "engines": {

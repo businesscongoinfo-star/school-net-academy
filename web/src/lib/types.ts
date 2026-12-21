@@ -651,6 +651,8 @@ export interface AttendanceRecord {
 
 /* ------------------------- Cartes scolaires / pointage ------------------------- */
 
+export type CardDocumentType = 'eleve' | 'etudiant' | 'etudiants' | 'apprenant';
+
 export interface SchoolCard {
   studentId: string;
   firstName: string;
@@ -660,6 +662,10 @@ export interface SchoolCard {
   birthDate?: string | null;
   status: StudentStatus;
   studentType?: 'eleve' | 'etudiant' | null;
+  /** Type de libellé imprimé : élève, étudiant, étudiants d’institut ou apprenant. */
+  cardType?: CardDocumentType;
+  institutionType?: string | null;
+  institutionKind?: 'ecole' | 'universite' | 'mixte' | string | null;
   academicLevel?: string | null;
   cardCode: string | null;
   nfcTag: string | null;

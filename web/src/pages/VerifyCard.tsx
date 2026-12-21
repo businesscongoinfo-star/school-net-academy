@@ -10,6 +10,8 @@ import { post } from '../lib/api';
 import { useToast } from '../components/toast';
 import { formatDate, formatDateTime } from '../lib/format';
 import { StaticText } from '../components/static-text';
+import { cardDocumentType, cardPersonLabel } from '../lib/card-vocabulary';
+import type { CardDocumentType } from '../lib/types';
 
 
 interface VerifyResponse {
@@ -26,6 +28,7 @@ interface VerifyResponse {
     programName: string | null;
     academicLevel: string | null;
     studentType: 'eleve' | 'etudiant';
+    cardType?: CardDocumentType;
     status: string;
     schoolYear: string;
     validUntil: string;
@@ -150,7 +153,7 @@ export function VerifyCard() {
               <div className="verify-ident-text">
                 <h1>{card.name}</h1>
                 <p>
-                  {card.studentType === 'etudiant' ? 'Étudiant(e)' : 'Élève'}
+                  <StaticText source={cardPersonLabel(cardDocumentType(card))} />
                   {' · '}
                   {card.className ?? (card.programName ? `${card.programName}${card.academicLevel ? ` · ${card.academicLevel}` : ''}` : 'Non affecté')}
                 </p>

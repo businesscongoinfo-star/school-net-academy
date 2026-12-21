@@ -5,6 +5,7 @@ import { brandingOf } from '../branding.js';
 import { toMinor } from '../money.js';
 import { readReceiptVerificationToken } from '../receiptVerification.js';
 import { schoolLocalDate } from '../attendanceAutomation.js';
+import { cardTypeForStudent } from '../cardTypes.js';
 
 /**
  * Vérification publique d'une carte scolaire.
@@ -213,8 +214,10 @@ router.get('/:code', asyncHandler(async (req, res) => {
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.status,
             s.student_type AS studentType, s.card_code AS cardCode, s.card_issued_at AS issuedAt,
             s.photo_thumb AS photoThumb, s.updated_at AS updatedAt, s.school_id AS schoolId,
+            t.institution_type AS institutionType, t.kind AS institutionKind,
             c.name AS className, p.name AS programName, s.academic_level AS academicLevel
        FROM students s
+       LEFT JOIN tenants t ON t.id = s.school_id
        LEFT JOIN classes c ON c.id = s.class_id
        LEFT JOIN programs p ON p.id = s.program_id
       WHERE s.card_code = ? OR s.nfc_tag = ? OR s.matricule = ?`,
@@ -247,6 +250,7 @@ router.get('/:code', asyncHandler(async (req, res) => {
       programName: row.programName ?? null,
       academicLevel: row.academicLevel ?? null,
       studentType: row.studentType ?? 'eleve',
+      cardType: cardTypeForStudent(row),
       status: row.status,
       schoolYear: `${year}-${year + 1}`,
       validUntil: `${year + 1}-07-31`,

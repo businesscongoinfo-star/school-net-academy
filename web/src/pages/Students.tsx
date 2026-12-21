@@ -30,6 +30,7 @@ import { preparePhoto } from '../lib/image';
 import { ImportStudents } from '../components/import-students';
 import { StaticText } from '../components/static-text';
 import { StudentHistoryReport } from '../components/student-history-report';
+import { cardDocumentLabel, cardDocumentType } from '../lib/card-vocabulary';
 
 
 const PAGE_SIZE = 12;
@@ -725,7 +726,9 @@ export function Students() {
       <Modal
         open={Boolean(cardPreview)}
         onClose={() => setCardPreview(null)}
-        title="Carte scolaire créée" data-sna-i18n-title={"Carte scolaire créée"}
+        title={cardPreview
+          ? <StaticText source={`${cardDocumentLabel(cardDocumentType(cardPreview))} créée`} />
+          : <StaticText source="Carte scolaire créée" />}
         description={cardPreview ? `${cardPreview.firstName} ${cardPreview.lastName} · ${cardPreview.matricule}` : undefined}
         wide
         footer={(
