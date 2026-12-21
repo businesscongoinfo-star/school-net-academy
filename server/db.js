@@ -1527,6 +1527,8 @@ export function migrate() {
   ensureColumn('users', 'profile_photo', 'TEXT');
   ensureColumn('users', 'staff_role', 'TEXT');
   ensureColumn('users', 'status', "TEXT NOT NULL DEFAULT 'actif'");
+  // Compte d’équipe supprimé : accès neutralisé, ligne conservée pour les historiques liés.
+  ensureColumn('users', 'deleted_at', 'TEXT');
   ensureColumn('users', 'created_by', 'TEXT');
   // Les mots de passe provisoires restent limités au changement de mot de passe.
   ensureColumn('users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');

@@ -5,6 +5,51 @@ import { PLATFORM_ADMIN_TRANSLATIONS } from './platform-admin-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  // Retrait d'un compte d'équipe en conservant les références historiques
+  'Accès retiré': ['Access removed', 'Ufikiaji umeondolewa', 'تم سحب صلاحية الوصول', 'Acesso removido'],
+  'Les droits sont révoqués et l’historique reste conservé.': [
+    'Access rights have been revoked; the history is retained.',
+    'Ruhusa zimeondolewa; historia imehifadhiwa.',
+    'أُلغيت الصلاحيات مع الاحتفاظ بالسجل التاريخي.',
+    'As permissões foram revogadas e o histórico foi preservado.',
+  ],
+  'Un départ peut être suspendu ou retiré de l’équipe. Le retrait neutralise le rôle et l’accès, mais conserve les notes, présences, dossiers et traces d’audit liés à l’établissement.': [
+    'When a team member leaves, their access can be suspended or removed. Removal disables their role and sign-in while retaining the institution’s grades, attendance, records and audit trail.',
+    'Mwanatimu anapoondoka, ufikiaji wake unaweza kusimamishwa au kuondolewa. Kuondoa ufikiaji huzima jukumu na kuingia, lakini huhifadhi alama, mahudhurio, rekodi na kumbukumbu za ukaguzi za taasisi.',
+    'عند مغادرة أحد أعضاء الفريق، يمكن تعليق وصوله أو إزالته. تؤدي الإزالة إلى تعطيل دوره وتسجيل دخوله مع الاحتفاظ بدرجات المؤسسة وحضورها وسجلاتها وآثار التدقيق.',
+    'Quando um membro da equipa sai, o acesso pode ser suspenso ou removido. A remoção desativa a função e o início de sessão, mas mantém as notas, presenças, processos e registos de auditoria da instituição.',
+  ],
+  'Cette action est irréversible.': [
+    'This action cannot be undone.',
+    'Hatua hii haiwezi kutenduliwa.',
+    'لا يمكن التراجع عن هذا الإجراء.',
+    'Esta ação é irreversível.',
+  ],
+  'Le propriétaire et votre propre compte ne peuvent pas être retirés.': [
+    'The institution owner and your own account cannot be removed.',
+    'Akaunti ya mmiliki wa taasisi na akaunti yako mwenyewe haziwezi kuondolewa.',
+    'لا يمكن إزالة حساب مالك المؤسسة أو حسابك الشخصي.',
+    'A conta do proprietário da instituição e a sua própria conta não podem ser removidas.',
+  ],
+  'L’accès de connexion, le rôle et les coordonnées du compte seront neutralisés, et les sessions révoquées. Le nom historique, les notes, présences, congés, achats et traces d’audit restent conservés.': [
+    'The account’s sign-in access, role and contact details will be disabled, and its sessions revoked. The historical name, grades, attendance, leave records, purchases and audit trail will be retained.',
+    'Ufikiaji wa kuingia, jukumu na maelezo ya mawasiliano ya akaunti yatazimwa, na vipindi vyake vya kuingia vitafutwa. Jina la kihistoria, alama, mahudhurio, rekodi za likizo, manunuzi na kumbukumbu za ukaguzi vitahifadhiwa.',
+    'سيُعطّل تسجيل الدخول والدور وبيانات الاتصال الخاصة بالحساب، وستُلغى جلساته. وسيُحتفظ بالاسم التاريخي والدرجات والحضور وسجلات الإجازات والمشتريات وآثار التدقيق.',
+    'O acesso de início de sessão, a função e os contactos da conta serão desativados, e as sessões revogadas. O nome histórico, as notas, presenças, licenças, compras e registos de auditoria serão preservados.',
+  ],
+  'Pour un enseignant, la fiche historique reste en place et passe au statut « Parti ».': [
+    'For a teacher, the historical record remains and its status changes to “Departed”.',
+    'Kwa mwalimu, rekodi ya kihistoria itabaki na hali yake itabadilika kuwa “Ameondoka”.',
+    'بالنسبة إلى المعلّم، يبقى السجل التاريخي ويتغير وضعه إلى «غادر».',
+    'Para um professor, o registo histórico mantém-se e o estado passa a «Saiu».',
+  ],
+  'Retirer définitivement l’accès': [
+    'Permanently remove access',
+    'Ondoa ufikiaji kabisa',
+    'إزالة الوصول نهائياً',
+    'Remover o acesso definitivamente',
+  ],
+  'Retirer l’accès': ['Remove access', 'Ondoa ufikiaji', 'إزالة الوصول', 'Remover acesso'],
   'Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.': [
     'The temporary password must be replaced on first sign-in before accessing the portal.',
     'Nenosiri la muda lazima libadilishwe unapoingia kwa mara ya kwanza kabla ya kufikia tovuti.',

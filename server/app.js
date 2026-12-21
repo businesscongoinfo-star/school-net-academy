@@ -768,9 +768,9 @@ app.get('/api/diagnostics/self', requireAuth, (req, res) => {
       missingTables: expected.filter((table) => !tables.includes(table)),
     },
     counts: {
-      usersInTenant: count('SELECT COUNT(*) AS n FROM users WHERE tenant_id = ?', tenantId),
-      adminsInTenant: count("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ? AND role = 'admin'", tenantId),
-      staffInTenant: count("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ? AND role = 'staff'", tenantId),
+      usersInTenant: count('SELECT COUNT(*) AS n FROM users WHERE tenant_id = ? AND deleted_at IS NULL', tenantId),
+      adminsInTenant: count("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ? AND role = 'admin' AND deleted_at IS NULL", tenantId),
+      staffInTenant: count("SELECT COUNT(*) AS n FROM users WHERE tenant_id = ? AND role = 'staff' AND deleted_at IS NULL", tenantId),
       students: count('SELECT COUNT(*) AS n FROM students WHERE school_id = ?', tenantId),
       canteenMenus: count('SELECT COUNT(*) AS n FROM canteen_menus WHERE school_id = ?', tenantId),
       canteenSubscriptions: count('SELECT COUNT(*) AS n FROM canteen_subscriptions WHERE school_id = ?', tenantId),

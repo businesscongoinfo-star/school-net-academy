@@ -57,7 +57,7 @@ export function staffOf(schoolId, roles = ['admin', 'teacher']) {
   const placeholders = roles.map(() => '?').join(', ');
   return all(
       `SELECT id, name, email, role, phone, status, staff_role AS staffRole FROM users
-      WHERE tenant_id = ? AND role IN (${placeholders}) AND email IS NOT NULL`,
+      WHERE tenant_id = ? AND role IN (${placeholders}) AND deleted_at IS NULL AND email IS NOT NULL`,
     schoolId, ...roles,
   );
 }

@@ -533,7 +533,8 @@ router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer'
       return {
         ...tenantPublic(tenant),
         logoUrl: platformLogoUrl(tenant),
-        owner: get('SELECT name, email FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 1', tenant.id) ?? null,
+        owner: get(`SELECT name, email FROM users WHERE tenant_id = ? AND platform_role IS NULL
+          AND deleted_at IS NULL ORDER BY created_at LIMIT 1`, tenant.id) ?? null,
         users: activeTeamSeatCount(tenant.id),
         lastSubscription: subscription
           ? { reference: subscription.reference, amount: subscription.amount, plan: subscription.plan, createdAt: subscription.created_at, periodEnd: subscription.period_end }
@@ -1277,6 +1278,7 @@ router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finan
   const owner = tenant.owner_id ? get('SELECT id, name, email, phone, role, title, last_login_at FROM users WHERE id = ?', tenant.owner_id) : null;
   const users = all(`SELECT id, name, email, role FROM users
     WHERE tenant_id = ? AND platform_role IS NULL AND role IN ('admin','staff','teacher')
+      AND deleted_at IS NULL
     ORDER BY created_at LIMIT 50`, tenant.id);
   const counts = get(
     `SELECT (SELECT COUNT(*) FROM students WHERE COALESCE(school_id, tenant_id) = ?) AS students,

@@ -42,7 +42,7 @@ function verifyToken(token) {
 function selectUser(userId) {
   return get(
     `SELECT id, email, name, role, phone, title, avatar_color, profile_photo, platform_role, tenant_id,
-            home_tenant_id, staff_role, status, must_change_password
+            home_tenant_id, staff_role, status, must_change_password, deleted_at
        FROM users WHERE id = ?`,
     userId,
   );
@@ -237,7 +237,7 @@ export function userFromRequest(req) {
     const payload = verifyToken(token);
     if (!payload || payload.mfa || payload.ep === undefined) return null;
     const user = selectUser(payload.uid);
-    if (!user) return null;
+    if (!user || user.deleted_at) return null;
     // Révocation globale : un jeton d'une époque antérieure n'est plus valable.
     const epoch = Number(get('SELECT session_epoch FROM users WHERE id = ?', user.id)?.session_epoch) || 0;
     if (Number(payload.ep ?? 0) < epoch) return null;
@@ -247,12 +247,13 @@ export function userFromRequest(req) {
   const row = get(
     `SELECT u.id, u.email, u.name, u.role, u.phone, u.title, u.avatar_color, u.profile_photo,
             u.platform_role, u.tenant_id, u.home_tenant_id, u.staff_role, u.status,
-            u.must_change_password, s.expires_at
+            u.must_change_password, u.deleted_at, s.expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = ?`,
     token,
   );
   if (!row) return null;
+  if (row.deleted_at) { destroySession(token); return null; }
   if (new Date(row.expires_at).getTime() < Date.now()) {
     destroySession(token);
     return null;
@@ -269,7 +270,11 @@ export function sessionUserId(req) {
   const token = parseCookies(req.headers.cookie).sna_session;
   if (!token) return null;
   const payload = verifyToken(token);
-  return payload?.uid ?? null;
+  if (!payload?.uid) return null;
+  // Un profil-témoin est volontairement absent de l'authentification : ne pas
+  // tenter de le restaurer depuis un ancien instantané Supabase.
+  if (get('SELECT deleted_at FROM users WHERE id = ?', payload.uid)?.deleted_at) return null;
+  return payload.uid;
 }
 
 /**

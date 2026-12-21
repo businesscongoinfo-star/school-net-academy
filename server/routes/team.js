@@ -12,13 +12,14 @@ import {
   staffAccountRoleOf,
 } from '../roles.js';
 import { mailDeliverySummary } from '../mailer.js';
+import { recordAudit } from '../audit.js';
 
 /**
  * Équipe de l'établissement.
  *
- * La direction crée les comptes de son personnel, attribue un rôle, suspend un
- * accès et régénère un mot de passe. Aucune suppression : un membre qui quitte
- * l'école est suspendu, ses données et son historique restent en place.
+ * La direction peut suspendre un accès ou le retirer définitivement. Lors du
+ * retrait, l’identité de connexion est neutralisée, mais les lignes de l’équipe
+ * et les données métier liées restent en place pour préserver l’historique.
  *
  * Chaque membre se connecte avec sa propre adresse et arrive sur un espace
  * restreint aux domaines de son rôle (`server/roles.js`).
@@ -61,6 +62,7 @@ router.get('/', asyncHandler(async (req, res) => {
             last_login_at, created_at
        FROM users
       WHERE tenant_id = ? AND platform_role IS NULL AND role IN ('admin','staff','teacher')
+        AND deleted_at IS NULL
       ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, name COLLATE NOCASE`,
     schoolId,
   );
@@ -177,7 +179,8 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden("Seule la direction peut modifier l'équipe.");
   const schoolId = schoolIdOf(req.user);
   const member = get(`SELECT * FROM users
-    WHERE id = ? AND tenant_id = ? AND platform_role IS NULL AND role IN ('admin','staff','teacher')`,
+    WHERE id = ? AND tenant_id = ? AND platform_role IS NULL AND role IN ('admin','staff','teacher')
+      AND deleted_at IS NULL`,
   req.params.id, schoolId ?? '');
   if (!member) throw notFound('Membre introuvable dans votre établissement.');
   const tenant = get('SELECT owner_id, kind, institution_type AS institutionType FROM tenants WHERE id = ?', schoolId);
@@ -215,7 +218,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   try {
     db.exec('BEGIN IMMEDIATE');
     transactionStarted = true;
-    const current = get('SELECT status FROM users WHERE id = ? AND tenant_id = ?', member.id, schoolId);
+    const current = get('SELECT status FROM users WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL', member.id, schoolId);
     if (!current) throw notFound('Membre introuvable dans votre établissement.');
     if (data.status === 'actif' && (current.status ?? 'actif') !== 'actif') {
       assertTeamSeatAvailable(schoolId);
@@ -237,7 +240,8 @@ router.post('/:id/password', asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (req.user.role !== 'admin') throw forbidden("Seule la direction peut régénérer un accès.");
   const schoolId = schoolIdOf(req.user);
-  const member = get('SELECT * FROM users WHERE id = ? AND tenant_id = ?', req.params.id, schoolId ?? '');
+  const member = get(`SELECT * FROM users WHERE id = ? AND tenant_id = ? AND platform_role IS NULL
+    AND role IN ('admin','staff','teacher') AND deleted_at IS NULL`, req.params.id, schoolId ?? '');
   if (!member) throw notFound('Membre introuvable dans votre établissement.');
   const password = temporaryPassword();
   run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', hashPassword(password), now(), member.id);
@@ -260,7 +264,8 @@ router.post('/:id/access-link', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden("Seule la direction peut générer un lien d'accès.");
   const schoolId = schoolIdOf(req.user);
   if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
-  const member = get('SELECT * FROM users WHERE id = ? AND tenant_id = ?', req.params.id, schoolId);
+  const member = get(`SELECT * FROM users WHERE id = ? AND tenant_id = ? AND platform_role IS NULL
+    AND role IN ('admin','staff','teacher') AND deleted_at IS NULL`, req.params.id, schoolId);
   if (!member) throw notFound('Membre introuvable dans votre établissement.');
   if ((member.status ?? 'actif') !== 'actif') {
     throw badRequest("Cet accès est suspendu : réactivez-le avant de transmettre un lien.");
@@ -278,6 +283,89 @@ router.post('/:id/access-link', asyncHandler(async (req, res) => {
     expiresAt,
     member: staffRow(member),
   });
+}));
+
+
+/**
+ * Retrait définitif d'un accès d'équipe, sans supprimer les données historiques.
+ * Le compte est converti en profil-témoin non connectable : ses coordonnées et
+ * son rôle sont effacés, tandis que les références des journaux et dossiers
+ * restent stables. Les jetons d'authentification sont révoqués dans la même
+ * transaction.
+ */
+router.delete('/:id', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden("Seule la direction peut supprimer un membre de l'équipe.");
+  const schoolId = schoolIdOf(req.user);
+  if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+
+  let transactionStarted = false;
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    transactionStarted = true;
+    const member = get(`SELECT * FROM users
+      WHERE id = ? AND tenant_id = ? AND platform_role IS NULL
+        AND role IN ('admin','staff','teacher') AND deleted_at IS NULL`,
+    req.params.id, schoolId);
+    if (!member) throw notFound('Membre introuvable dans votre établissement.');
+    if (member.id === req.user.id) throw badRequest('Vous ne pouvez pas supprimer votre propre accès.');
+
+    const tenant = get('SELECT owner_id FROM tenants WHERE id = ?', schoolId);
+    if (member.id === tenant?.owner_id) {
+      throw forbidden("Le propriétaire de l'établissement ne peut pas être supprimé.");
+    }
+    if (member.role === 'admin' && !get(`SELECT id FROM users
+      WHERE tenant_id = ? AND platform_role IS NULL AND role = 'admin' AND status = 'actif'
+        AND deleted_at IS NULL AND id <> ? LIMIT 1`, schoolId, member.id)) {
+      throw conflict('Conservez au moins un accès de direction actif avant de supprimer ce membre.');
+    }
+
+    const timestamp = now();
+    const formerRole = staffRoleLabel(member.staff_role)
+      ?? (member.role === 'admin' ? 'Direction' : member.role === 'teacher' ? 'Enseignant' : 'Personnel');
+    const tombstoneEmail = `deleted+${member.id}@deleted.invalid`;
+
+    run(`UPDATE users SET email = ?, password_hash = ?, role = 'staff', phone = NULL, title = NULL,
+      avatar_color = NULL, profile_photo = NULL, staff_role = NULL, status = 'suspendu',
+      must_change_password = 1, last_login_at = NULL, mfa_secret = NULL,
+      mfa_enabled = 0, mfa_recovery = NULL, mfa_enabled_at = NULL, deleted_at = ?, updated_at = ?
+      WHERE id = ?`,
+    tombstoneEmail, hashPassword(crypto.randomBytes(32).toString('base64url')),
+    timestamp, timestamp, member.id);
+
+    // Une fiche enseignant liée devient « Parti », mais ses classes, évaluations
+    // et présences restent attachées à son identifiant historique.
+    run(`UPDATE teachers SET status = 'parti', updated_at = ?
+      WHERE user_id = ? AND school_id = ? AND status <> 'parti'`, timestamp, member.id, schoolId);
+
+    // Les preuves métier restent en place; seuls les moyens d'authentification
+    // encore utilisables et les notifications privées du compte sont retirés.
+    run('DELETE FROM access_links WHERE user_id = ?', member.id);
+    run('DELETE FROM password_resets WHERE user_id = ?', member.id);
+    run('DELETE FROM email_code_challenges WHERE user_id = ?', member.id);
+    run('DELETE FROM impersonation_tokens WHERE user_id = ?', member.id);
+    run('DELETE FROM google_identities WHERE user_id = ?', member.id);
+    run('DELETE FROM notifications WHERE user_id = ?', member.id);
+    run('UPDATE login_events SET email = NULL WHERE user_id = ?', member.id);
+    revokeAllSessions(member.id);
+
+    recordAudit({
+      req,
+      action: 'equipe.membre_supprime',
+      entity: 'team_member',
+      entityId: member.id,
+      before: { name: member.name, role: formerRole, status: member.status ?? 'actif' },
+      after: { access: 'retire', role: 'efface', historique: 'conserve' },
+      schoolId,
+      tenantId: schoolId,
+    });
+    db.exec('COMMIT');
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) db.exec('ROLLBACK');
+    throw error;
+  }
+
+  res.json({ ok: true, historyRetained: true });
 }));
 
 export default router;
