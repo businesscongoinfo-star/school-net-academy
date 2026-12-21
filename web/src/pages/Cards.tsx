@@ -225,7 +225,7 @@ export function Cards() {
     <>
       <PageHeader
         title={__snaT(collectionLabel)}
-        subtitle="Carte nominative avec QR code, code-barres et badge NFC pour signer les présences."
+        subtitle={__snaT("Carte nominative avec QR code, code-barres et badge NFC pour signer les présences.")}
         actions={(
           <div className="row gap-8 wrap">
             {isAdmin && (
@@ -314,7 +314,7 @@ export function Cards() {
               <EmptyState
                 icon={SearchX}
                 title="Aucune carte"
-                description="Aucun profil ne correspond à ces filtres. Les cartes sont créées automatiquement à l'inscription."
+                description={<StaticText source={"Aucun profil ne correspond à ces filtres. Les cartes sont créées automatiquement à l'inscription."} />}
               />
             )}
 

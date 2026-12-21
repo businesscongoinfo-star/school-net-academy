@@ -243,6 +243,18 @@ export const UI_TRANSLATIONS: Record<string, UiTranslation> = {
   'Cartes des étudiants': ['Student ID cards', 'Kadi za wanafunzi', 'بطاقات الطلاب', 'Cartões dos estudantes'],
   'Cartes d’apprenants': ['Learner ID cards', 'Kadi za wanafunzi', 'بطاقات المتعلمين', 'Cartões de formandos'],
   'Cartes scolaires': ['School cards', 'Kadi za shule', 'بطاقات مدرسية', 'Cartões escolares'],
+  'Carte nominative avec QR code, code-barres et badge NFC pour signer les présences.': [
+    'An ID card with QR code, barcode and NFC badge for attendance check-in.',
+    'Kadi ya utambulisho yenye msimbo wa QR, msimbo pau na beji ya NFC kwa kurekodi mahudhurio.',
+    'بطاقة تعريف برمز QR ورمز شريطي وشارة NFC لتسجيل الحضور.',
+    'Cartão de identificação com código QR, código de barras e crachá NFC para registar presenças.',
+  ],
+  "Aucun profil ne correspond à ces filtres. Les cartes sont créées automatiquement à l'inscription.": [
+    'No profile matches these filters. Cards are created automatically during registration.',
+    'Hakuna wasifu unaolingana na vichujio hivi. Kadi huundwa kiotomatiki wakati wa usajili.',
+    'لا يوجد ملف شخصي يطابق هذه المرشحات. تُنشأ البطاقات تلقائياً عند التسجيل.',
+    'Nenhum perfil corresponde a estes filtros. Os cartões são criados automaticamente na inscrição.',
+  ],
   'Carte d’élève créée': ['Pupil card created', 'Kadi ya mwanafunzi imeundwa', 'تم إنشاء بطاقة التلميذ', 'Cartão de aluno criado'],
   'Carte d’étudiant créée': ['Student card created', 'Kadi ya mwanafunzi imeundwa', 'تم إنشاء بطاقة الطالب', 'Cartão de estudante criado'],
   'Carte des étudiants créée': ['Student cards created', 'Kadi za wanafunzi zimeundwa', 'تم إنشاء بطاقات الطلاب', 'Cartão dos estudantes criado'],

@@ -85,4 +85,10 @@ for (const title of [
 ]) {
   assert.ok(uiTranslations.includes(`'${title}': [`), `traduction du dialogue « ${title} »`);
 }
+for (const copy of [
+  'Carte nominative avec QR code, code-barres et badge NFC pour signer les présences.',
+  "Aucun profil ne correspond à ces filtres. Les cartes sont créées automatiquement à l'inscription.",
+]) {
+  assert.ok(uiTranslations.includes(copy), `traduction du texte de la page des cartes « ${copy} »`);
+}
 console.log(`✓ Vocabulaire et traductions de carte validés (${cases.length} cas).`);
