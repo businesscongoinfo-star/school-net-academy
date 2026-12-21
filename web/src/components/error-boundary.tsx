@@ -2,6 +2,7 @@ import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw, Home } from 'lucide-react';
 import { StaticText } from './static-text';
+import { preserveAuthForNextPageExit } from '../lib/auth';
 
 
 type Props = { children: ReactNode };
@@ -34,9 +35,9 @@ export class ErrorBoundary extends Component<Props, State> {
           <p>{<StaticText source={"Cette page n'a pas pu s'afficher correctement. Vos données sont intactes : rechargez la page ou revenez au tableau de bord."} />}</p>
           <pre className="error-detail">{error.message}</pre>
           <div className="row gap-10">
-            <button className="btn btn-secondary" onClick={() => { window.location.href = '/app'; }}>
+            <button className="btn btn-secondary" onClick={() => { preserveAuthForNextPageExit(); window.location.href = '/app'; }}>
               <Home size={16} />{<StaticText source={" Tableau de bord"} />}</button>
-            <button className="btn btn-primary" onClick={() => window.location.reload()}>
+            <button className="btn btn-primary" onClick={() => { preserveAuthForNextPageExit(); window.location.reload(); }}>
               <RefreshCw size={16} />{<StaticText source={" Recharger"} />}</button>
           </div>
         </div>

@@ -5,7 +5,7 @@ import {
   ShieldCheck, Smartphone, Sparkles,
 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useAuth } from '../lib/auth';
+import { preserveAuthForNextPageExit, useAuth } from '../lib/auth';
 import { ApiError, get, post } from '../lib/api';
 import { Badge, Button, Card, EmptyState, Field, Input, PageHeader, SkeletonLine, TableSkeleton } from '../components/ui';
 import { useToast } from '../components/toast';
@@ -96,6 +96,7 @@ export function Billing() {
           '/platform/billing/checkout',
           { plan: planId, phone: phone.trim() || null },
         );
+        preserveAuthForNextPageExit();
         window.location.assign(result.url);
         return;
       } catch (err) {

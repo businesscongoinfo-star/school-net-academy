@@ -178,7 +178,16 @@ export function createSession(userId, epoch = sessionEpochOf(userId)) {
 }
 
 export function destroySession(token) {
-  if (token && !STATELESS) run('DELETE FROM sessions WHERE token = ?', token);
+  if (!token) return;
+  if (STATELESS) {
+    // En stateless, l’époque utilisateur est le mécanisme de révocation partagé
+    // entre instances. Sans cela, effacer seulement le cookie laisse le jeton
+    // utilisable jusqu’à son expiration ou sa restauration par le navigateur.
+    const payload = verifyToken(token);
+    if (payload && !payload.mfa && !payload.emailCode) revokeAllSessions(payload.uid);
+    return;
+  }
+  run('DELETE FROM sessions WHERE token = ?', token);
 }
 
 export function parseCookies(header = '') {
@@ -192,8 +201,13 @@ export function parseCookies(header = '') {
   }, {});
 }
 
-export function sessionCookie(token, maxAgeSeconds = SESSION_DAYS * 24 * 60 * 60) {
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`;
+export function sessionCookie(token, maxAgeSeconds) {
+  // Cookie de session navigateur : il disparaît à la fermeture du navigateur.
+  // `Max-Age` reste optionnel pour une éventuelle session explicitement persistante.
+  const maxAge = Number.isFinite(maxAgeSeconds)
+    ? `; Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`
+    : '';
+  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${maxAge}${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`;
 }
 
 export function clearCookie() {

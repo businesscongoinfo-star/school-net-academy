@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDownToLine, BookOpen, CheckCircle2, FileCheck2, FileText, Layers3, Mail, Pencil, Plus, RefreshCw, ShoppingBag, Wallet } from 'lucide-react';
 import { ApiError, del, get, patch, post } from '../lib/api';
-import { useAuth } from '../lib/auth';
+import { preserveAuthForNextPageExit, useAuth } from '../lib/auth';
 import { formatDate, formatNumber } from '../lib/format';
 import { useLanguage, translate } from '../lib/language';
 import { Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, StatCard, Textarea } from '../components/ui';
@@ -314,6 +314,7 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
       const checkoutUrl = safeCheckoutUrl(result.purchase?.checkoutUrl);
       if (result.ok && checkoutUrl) {
         setNotice(t('Ouverture de la page sécurisée Monerails…'));
+        preserveAuthForNextPageExit();
         window.location.assign(checkoutUrl);
       } else if (result.ok && result.purchase?.status === 'paye') {
         setNotice(t('Paiement confirmé par Monerails. Votre document est disponible dans Mes achats.'));
@@ -584,7 +585,7 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
               <div className="stack gap-8 resource-purchase-action"><strong className="resource-price">{formatMinor(resource.priceMinor, resource.currency, decimals)}</strong>
                 {resource.purchase?.status === 'paye' ? <><Badge tone="success">{t('Déjà acheté par ce compte')}</Badge><a className="btn btn-secondary" href={`/api/resource-shop/resources/${encodeURIComponent(resource.id)}/download`}><ArrowDownToLine size={16} />{t('Télécharger')}</a></>
                   : resource.purchase?.status === 'en_attente' ? <><Badge tone="warning">{t('Paiement en attente')}</Badge>
-                    {resource.purchase.checkoutUrl && <Button onClick={() => { const url = safeCheckoutUrl(resource.purchase?.checkoutUrl); if (url) window.location.assign(url); }}>{t('Reprendre le paiement')}</Button>}
+                    {resource.purchase.checkoutUrl && <Button onClick={() => { const url = safeCheckoutUrl(resource.purchase?.checkoutUrl); if (url) { preserveAuthForNextPageExit(); window.location.assign(url); } }}>{t('Reprendre le paiement')}</Button>}
                     <Button variant="ghost" loading={verifyPurchase.isPending} onClick={() => verifyPurchase.mutate(resource.purchase!.reference)}>{t('Vérifier auprès de Monerails')}</Button></>
                     : <Button variant="primary" icon={ShoppingBag} disabled={!shopContext.onlineCollection || !shopContext.paymentReady || !shopContext.operators.length || (isParent && !studentId)} loading={startPurchase.isPending && startPurchase.variables?.id === resource.id}
                       onClick={() => { setSelectedResource(resource.id); setNotice(''); setError(''); }}>
@@ -635,7 +636,7 @@ export function ResourceShop({ embedded = false }: { embedded?: boolean }) {
                       <Button size="sm" variant="ghost" icon={Mail} loading={resendEmail.isPending && resendEmail.variables === purchase.reference} onClick={() => resendEmail.mutate(purchase.reference)}>{t('Envoyer un lien')}</Button>
                     </>}
                       {purchase.status === 'en_attente' && <>
-                        {purchase.checkoutUrl && <Button size="sm" onClick={() => { const url = safeCheckoutUrl(purchase.checkoutUrl); if (url) window.location.assign(url); }}>{t('Reprendre')}</Button>}
+                        {purchase.checkoutUrl && <Button size="sm" onClick={() => { const url = safeCheckoutUrl(purchase.checkoutUrl); if (url) { preserveAuthForNextPageExit(); window.location.assign(url); } }}>{t('Reprendre')}</Button>}
                         <Button size="sm" variant="ghost" icon={CheckCircle2} loading={verifyPurchase.isPending && verifyPurchase.variables === purchase.reference} onClick={() => verifyPurchase.mutate(purchase.reference)}>{t('Vérifier')}</Button>
                         {!purchase.checkoutUrl && <Button size="sm" variant="ghost" loading={startPurchase.isPending} onClick={() => startPurchase.mutate({ id: purchase.reference, resume: true })}>{t('Récupérer la session')}</Button>}
                       </>}

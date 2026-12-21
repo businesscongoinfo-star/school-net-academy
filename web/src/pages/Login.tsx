@@ -51,8 +51,9 @@ export function Login() {
   // Message explicite quand la session a expiré (jamais une déconnexion muette).
   const [expired] = useState(() => {
     try {
-      const flag = sessionStorage.getItem('sna.sessionExpired') === '1';
-      if (flag) sessionStorage.removeItem('sna.sessionExpired');
+      const flag = sessionStorage.getItem('sna.sessionExpired') === '1'
+        || localStorage.getItem('sna.requireCredentialsOnNextVisit') === '1';
+      if (sessionStorage.getItem('sna.sessionExpired') === '1') sessionStorage.removeItem('sna.sessionExpired');
       return flag;
     } catch { return false; }
   });

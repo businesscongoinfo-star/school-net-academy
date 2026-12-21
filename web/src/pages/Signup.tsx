@@ -5,7 +5,7 @@ import {
   AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Eye, EyeOff, Globe2,
   GraduationCap, Mail, Search, School, ShieldCheck, Sparkles, Wallet,
 } from 'lucide-react';
-import { useAuth } from '../lib/auth';
+import { beginExternalAuthentication, preserveAuthForNextPageExit, useAuth } from '../lib/auth';
 import { ApiError, get, post } from '../lib/api';
 import { Logo } from '../components/logo';
 import { LanguageSelector } from '../components/language-selector';
@@ -93,6 +93,7 @@ export function Signup() {
     setError(null);
     try {
       const result = await post<{ url: string }>('/auth/oauth/google', {});
+      beginExternalAuthentication();
       window.location.assign(result.url);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Connexion Google indisponible.');
@@ -191,6 +192,7 @@ export function Signup() {
       setUser(data.user);
       if (payNow && data.checkoutUrl) {
         // Navigation complète : la page de paiement Monerails prend le relais.
+        preserveAuthForNextPageExit();
         window.location.assign(data.checkoutUrl);
         return;
       }
@@ -225,6 +227,7 @@ export function Signup() {
         return;
       }
       if (payNow && emailVerification.checkoutUrl) {
+        preserveAuthForNextPageExit();
         window.location.assign(emailVerification.checkoutUrl);
         return;
       }

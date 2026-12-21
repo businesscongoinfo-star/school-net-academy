@@ -183,6 +183,11 @@ try {
   const platformSessionCookie = platformLogin.cookies?.find((value) => value.startsWith('sna_session='));
   if (!platformSessionCookie?.includes('Secure')) ko('Cookie de session sécurisé', String(platformSessionCookie));
   else ok('Cookie de session sécurisé', 'émis après vérification OTP');
+  if (!platformSessionCookie || /(?:^|;)\s*(?:Max-Age|Expires)=/i.test(platformSessionCookie)) {
+    ko('Cookie de session temporaire', String(platformSessionCookie));
+  } else {
+    ok('Cookie de session temporaire', 'sans Max-Age ni Expires; supprimé à la fermeture du navigateur');
+  }
   const health = (await platform.get('/api/health')).json ?? {};
   const boot = health.boot ?? {};
   const counts = boot.counts ?? {};
@@ -232,9 +237,15 @@ try {
   else ko('Récupération sans divulgation de compte', 'réponses différentes');
 
   /* 3. Déconnexion puis reconnexion (le cas signalé) */
+  const previousSessionCookie = owner.cookie;
   const logout = await owner.post('/api/auth/logout');
   if (logout.status === 200) ok('Déconnexion explicite', '200');
-  else ko('Déconnexion explicite', `statut ${logout.status}`);
+  else ko('Déconnexion explicite', `statut ${logout.status} ${logout.json?.error ?? ''}`);
+  const oldSessionResponse = await fetch(`${BASE}/api/auth/me`, {
+    headers: { Cookie: previousSessionCookie },
+  });
+  if (oldSessionResponse.status === 401) ok('Ancienne session révoquée', 'le cookie conservé ne permet plus de rouvrir la session');
+  else ko('Ancienne session révoquée', `statut ${oldSessionResponse.status}`);
 
   const afterLogout = await new Session().get('/api/auth/me');
   if (afterLogout.status === 401 && /session/i.test(String(afterLogout.json?.error ?? ''))) {

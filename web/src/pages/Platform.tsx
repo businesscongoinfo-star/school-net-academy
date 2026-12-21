@@ -10,7 +10,7 @@ import {
   Power, CalendarPlus, CircleSlash, Undo2, Info,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useAuth } from '../lib/auth';
+import { preserveAuthForNextPageExit, useAuth } from '../lib/auth';
 import { ApiError, del, get, patch, post, put, qs } from '../lib/api';
 import {
   Badge, Button, Card, EmptyState, Field, IconButton, Input, Select, StatCard,
@@ -962,7 +962,10 @@ function TenantDrawer({
                   onClick={async () => {
                     try {
                       const url = await impersonationUrlForTenant(tenant.id);
-                      if (url) window.location.assign(url);
+                      if (url) {
+                        preserveAuthForNextPageExit();
+                        window.location.assign(url);
+                      }
                     } catch (err) {
                       notify((err instanceof ApiError ? err.message : __snaT('Accès impossible.')), 'error');
                     }
@@ -1671,7 +1674,10 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                             onClick={async () => {
                               try {
                                 const url = await impersonationUrlForTenant(tenant.id);
-                                if (url) window.location.assign(url);
+                                if (url) {
+                                  preserveAuthForNextPageExit();
+                                  window.location.assign(url);
+                                }
                               } catch (err) {
                                 toastError((err instanceof ApiError ? err.message : __snaT('Accès impossible.')));
                               }
@@ -1901,7 +1907,13 @@ type TenantArchiveSummary = {
 };
 
 function downloadTenantArchive(archiveId: string) {
-  window.location.assign(`/api/platform/tenant-archives/${encodeURIComponent(archiveId)}/export`);
+  const link = document.createElement('a');
+  link.href = `/api/platform/tenant-archives/${encodeURIComponent(archiveId)}/export`;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 /** Archives privées : aucune donnée d'élève n'est chargée tant qu'on ne télécharge pas. */
