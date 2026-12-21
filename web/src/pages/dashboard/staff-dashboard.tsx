@@ -34,6 +34,7 @@ const MODULES: ModuleCard[] = [
   { module: 'admissions', to: '/app/inscriptions', label: 'Inscriptions', hint: 'Demandes à traiter', icon: ClipboardList },
   { module: 'classes', to: '/app/classes', label: 'Classes', hint: 'Effectifs et niveaux', icon: School },
   { module: 'attendance', to: '/app/presences', label: 'Présences', hint: 'Appel et absences', icon: UserCheck },
+  { module: 'attendance', to: '/app/presences-equipe', label: 'Présences du personnel', hint: 'Pointage QR/NFC autorisé', icon: UserCheck, permission: 'attendance.manage' },
   { module: 'grades', to: '/app/resultats', label: 'Notes & résultats', hint: 'Saisie et bulletins', icon: Award },
   { module: 'timetable', to: '/app/emploi-du-temps', label: 'Emploi du temps', hint: 'Séances et salles', icon: CalendarDays },
   { module: 'cards', to: '/app/cartes', label: 'Cartes scolaires', hint: 'QR, code-barres, NFC', icon: CreditCard },
@@ -121,7 +122,7 @@ export function StaffDashboard() {
             )}
             <div className="dash-shortcuts">
               {available.map((entry) => (
-                <Link key={entry.module} to={entry.to} className="dash-shortcut">
+                <Link key={entry.to} to={entry.to} className="dash-shortcut">
                   <span className="dash-shortcut-icon"><entry.icon size={16} /></span>
                   <span className="grow">
                     <strong>{t(institutionNavigationLabel(institutionMode, entry.label))}</strong>

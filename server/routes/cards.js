@@ -460,6 +460,7 @@ router.post('/scan', asyncHandler(async (req, res) => {
   const result = signPresence(found.id, {
     status: data.status ?? 'present', source: data.source ?? 'carte', schoolId,
   });
+  if (!result.alreadyMarked) req.businessMovementStudentId = found.id;
   notifyPassage(found.id, result, data.status ?? 'present', schoolId, res);
   res.json({
     card: toCard(get(`${baseSelect} WHERE s.id = ?`, found.id)),

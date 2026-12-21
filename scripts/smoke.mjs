@@ -155,7 +155,7 @@ const seed = [
   [['payments', { search: '', statusFilter: '', methodFilter: '', typeFilter: '' }], payments],
   [['courses', { search: '', statusFilter: '', levelFilter: '' }], courses],
   [['announcements', { search: '' }], announcements],
-  [['results', { term: meta.currentTerm, classFilter: '' }], results],
+  [['results', { term: meta.currentTerm, academicYear: meta.currentAcademicYear, classFilter: '' }], results],
   [['residences'], residences],
   [['subjects'], subjects],
   [['notifications', 'settings'], notificationSettings],
@@ -273,7 +273,7 @@ const EXPECTATIONS = {
   Announcements: ['Annonces'],
   Messages: ['Messagerie', 'Nouvelle conversation'],
   Support: ['Assistance', 'Ouvrir un ticket'],
-  Results: ['Notes', 'bulletins', 'Exporter', 'Bulletin'],
+  Results: ['Notes', 'bulletins', 'Exporter'],
   Residences: ['Résidences', 'Nouvelle résidence'],
   Settings: ['Paramètres', 'Sécurité'],
   Faculties: ['Facultés'],
@@ -317,6 +317,8 @@ for (const [name, path] of Object.entries(pages)) {
     const suspicious = /undefined|NaN/.test(text);
     if (process.env.DUMP === name) console.log(`\n[${name}] ${text.replace(/\s+/g, ' ').slice(0, 900)}\n`);
     const missing = (EXPECTATIONS[name] ?? []).filter((needle) => !html.includes(needle));
+    // Le bouton individuel n’existe que lorsqu’un élève apparaît dans le tableau.
+    if (name === 'Results' && results.items.length > 0 && !html.includes('Bulletin')) missing.push('Bulletin');
     const status = !chars || missing.length ? '✗' : suspicious ? '⚠' : '✓';
     console.log(
       `${status} ${name.padEnd(14)} ${String(chars).padStart(6)} car.`

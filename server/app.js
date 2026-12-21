@@ -72,6 +72,7 @@ import schoolProfileRoutes from './routes/school.js';
 import schoolsRoutes from './routes/schools.js';
 import verifyRoutes from './routes/verify.js';
 import { tenantOf, accessState, ensureSuperAdmins, pruneDemoStaff } from './platform.js';
+import { businessMovementMiddleware, captureBusinessMovementContext } from './business-alerts.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, '..', 'web', 'dist');
@@ -228,6 +229,7 @@ export const bootInfo = () => bootResult;
  */
 function schoolGate(req, res, next) {
   req.schoolId = req.user?.schoolId ?? req.user?.tenantId ?? null;
+  captureBusinessMovementContext(req);
   next();
 }
 
@@ -330,6 +332,8 @@ app.use((req, res, next) => {
  * qui touche /api est sérialisée avec les autres instances.
  */
 app.use(writeGuard());
+// Les alertes métier partent à la fin de la réponse, après la barrière de persistance.
+app.use(businessMovementMiddleware);
 
 /** Webhooks opérateurs : corps brut nécessaire au calcul de la signature HMAC,
  *  donc montés avant le parseur JSON global. Aucune session requise. */

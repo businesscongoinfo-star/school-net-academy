@@ -540,6 +540,124 @@ router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer'
   });
 }));
 
+const additionRequestForPlatform = (row) => ({
+  id: row.id,
+  name: row.name,
+  kind: row.kind,
+  institutionType: normalizeInstitutionType(row.institution_type, row.kind),
+  country: row.country,
+  countryCode: row.country_code,
+  currency: row.currency,
+  city: row.city ?? null,
+  email: row.email ?? null,
+  phone: row.phone ?? null,
+  sourcePlan: row.source_plan,
+  status: row.status,
+  requesterName: row.requester_name,
+  requesterEmail: row.requester_email,
+  sourceTenantId: row.source_tenant_id,
+  sourceTenantName: row.source_tenant_name ?? null,
+  reviewNote: row.review_note ?? null,
+  reviewedByName: row.reviewed_by_name ?? null,
+  reviewedAt: row.reviewed_at ?? null,
+  createdAt: row.created_at,
+  schoolId: row.resulting_tenant_id ?? null,
+});
+
+router.get('/school-addition-requests', requirePlatform('owner', 'manager'), asyncHandler(async (_req, res) => {
+  const rows = all(`SELECT r.*, t.name AS source_tenant_name
+    FROM tenant_addition_requests r LEFT JOIN tenants t ON t.id=r.source_tenant_id
+    ORDER BY CASE r.status WHEN 'en_attente' THEN 0 ELSE 1 END, r.created_at DESC LIMIT 100`);
+  res.json({ items: rows.map(additionRequestForPlatform) });
+}));
+
+const additionDecisionSchema = z.object({
+  decision: z.enum(['approuve', 'refuse']),
+  note: z.string().trim().max(500).optional(),
+}).strict();
+const ADDITION_MAX_SCHOOLS = 12;
+
+router.patch('/school-addition-requests/:id', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const data = parseBody(additionDecisionSchema, req.body ?? {});
+  let approvedTenant = null;
+  let reviewedRequest;
+  const timestamp = now();
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const request = get('SELECT * FROM tenant_addition_requests WHERE id=?', req.params.id);
+    if (!request) throw notFound('Demande d’établissement introuvable.');
+    if (request.status !== 'en_attente') throw conflict('Cette demande a déjà été traitée.');
+    const requester = get('SELECT id,name,email,role FROM users WHERE id=?', request.requester_id);
+    if (!requester || requester.role !== 'admin') throw conflict('Le compte direction associé à cette demande n’est plus actif.');
+
+    if (data.decision === 'approuve') {
+      const source = get('SELECT * FROM tenants WHERE id=?', request.source_tenant_id);
+      if (!source || !['pro', 'universite'].includes(source.plan ?? '')) {
+        throw conflict('Le compte source n’est plus éligible au plan Pro ou Université.');
+      }
+      const owned = new Set(all('SELECT id FROM tenants WHERE owner_id=?', requester.id).map((row) => row.id));
+      if (!source.owner_id || source.owner_id === requester.id) owned.add(source.id);
+      if (owned.size >= ADDITION_MAX_SCHOOLS) throw conflict(`Le compte a atteint la limite de ${ADDITION_MAX_SCHOOLS} établissements.`);
+      if (get('SELECT id FROM tenants WHERE (owner_id=? OR id=?) AND lower(name)=lower(?) LIMIT 1',
+        requester.id, source.id, request.name)) {
+        throw conflict('Un établissement portant déjà ce nom existe pour ce compte.');
+      }
+
+      const tenantId = uid('tnt');
+      run(`INSERT INTO tenants (id,name,kind,institution_type,country,country_code,currency,email,phone,status,plan,
+          trial_ends_at,seats,owner_id,notes,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,'essai','pro',?,12,?,?,?,?)`,
+      tenantId, request.name, request.kind, normalizeInstitutionType(request.institution_type, request.kind),
+      request.country, request.country_code, request.currency,
+      request.email ?? requester.email ?? null, request.phone ?? null,
+      trialEndsAt(TRIAL_DAYS), requester.id,
+      `Créé après approbation de la demande ${request.id} par ${req.user.name} — essai de ${TRIAL_DAYS} jours`, timestamp, timestamp);
+      if (request.city) run('UPDATE tenants SET city=? WHERE id=?', request.city, tenantId);
+      approvedTenant = get('SELECT * FROM tenants WHERE id=?', tenantId);
+      run(`UPDATE tenant_addition_requests SET status='approuve',resulting_tenant_id=?,review_note=?,reviewed_by=?,
+          reviewed_by_name=?,reviewed_at=?,updated_at=? WHERE id=? AND status='en_attente'`,
+      tenantId, data.note || null, req.user.id, req.user.name, timestamp, timestamp, request.id);
+
+      const auditId = recordAudit({
+        req, action: 'plateforme.etablissement.ajout_approuve', entity: 'tenant_addition_request', entityId: request.id,
+        before: { status: 'en_attente' }, after: { status: 'approuve', tenantId, plan: approvedTenant.plan },
+        schoolId: tenantId, tenantId,
+      });
+      if (!auditId) throw new Error('Journal d’audit indisponible; la demande n’a pas été approuvée.');
+      notify({ userId: requester.id, tenantId, kind: 'bienvenue',
+        title: `Demande approuvée — ${approvedTenant.name}`,
+        body: `Votre nouvel espace est prêt. Un essai de ${TRIAL_DAYS} jours commence après validation; ouvrez-le depuis Établissements.`,
+        link: '/app/etablissements' });
+    } else {
+      run(`UPDATE tenant_addition_requests SET status='refuse',review_note=?,reviewed_by=?,reviewed_by_name=?,
+          reviewed_at=?,updated_at=? WHERE id=? AND status='en_attente'`,
+      data.note || null, req.user.id, req.user.name, timestamp, timestamp, request.id);
+      const auditId = recordAudit({
+        req, action: 'plateforme.etablissement.ajout_refuse', entity: 'tenant_addition_request', entityId: request.id,
+        before: { status: 'en_attente' }, after: { status: 'refuse', note: data.note || null },
+        schoolId: request.source_tenant_id, tenantId: request.source_tenant_id,
+      });
+      if (!auditId) throw new Error('Journal d’audit indisponible; la décision n’a pas été enregistrée.');
+      notify({ userId: requester.id, tenantId: request.source_tenant_id, kind: 'support',
+        title: `Demande non approuvée — ${request.name}`,
+        body: data.note || 'L’équipe plateforme n’a pas pu approuver cette demande.',
+        link: '/app/etablissements' });
+    }
+
+    reviewedRequest = get('SELECT * FROM tenant_addition_requests WHERE id=?', request.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà terminée */ }
+    throw error;
+  }
+
+  res.json({
+    request: additionRequestForPlatform({ ...reviewedRequest, source_tenant_name: get('SELECT name FROM tenants WHERE id=?', reviewedRequest.source_tenant_id)?.name }),
+    tenant: approvedTenant ? tenantPublic(approvedTenant) : null,
+  });
+}));
+
 /**
  * Archives visibles au seul propriétaire de la plateforme. Le corps métier est
  * compressé en base; une liste ne renvoie que les métadonnées et les compteurs.

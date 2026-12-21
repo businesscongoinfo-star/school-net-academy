@@ -13,7 +13,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
-import { asyncHandler, parseBody, badRequest, forbidden, notFound, schoolIdOf } from '../helpers.js';
+import { asyncHandler, parseBody, badRequest, conflict, forbidden, notFound, schoolIdOf } from '../helpers.js';
 import { toUser } from '../auth.js';
 import { accessState, trialEndsAt, TRIAL_DAYS, notify } from '../platform.js';
 import { sendEmailCode, consumeEmailCode } from '../emailAuth.js';
@@ -23,6 +23,7 @@ import { INSTITUTION_TYPE_IDS, normalizeInstitutionType } from '../institution-t
 const router = Router();
 
 const KINDS = ['ecole', 'universite', 'mixte'];
+const ADDITION_ELIGIBLE_PLANS = new Set(['pro', 'universite']);
 const MAX_SCHOOLS = 12;
 
 /**
@@ -121,6 +122,37 @@ function ownedSchool(req, schoolId) {
   return target;
 }
 
+function ownedSchoolCount(userId, currentTenantId) {
+  const ids = new Set(all('SELECT id FROM tenants WHERE owner_id = ?', userId).map((row) => row.id));
+  if (currentTenantId) {
+    const current = get('SELECT owner_id FROM tenants WHERE id = ?', currentTenantId);
+    if (current && (!current.owner_id || current.owner_id === userId)) ids.add(currentTenantId);
+  }
+  return ids.size;
+}
+
+function additionRequestPublic(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    institutionType: row.institution_type,
+    country: row.country,
+    countryCode: row.country_code,
+    currency: row.currency,
+    email: row.email ?? null,
+    phone: row.phone ?? null,
+    city: row.city ?? null,
+    sourcePlan: row.source_plan,
+    status: row.status,
+    schoolId: row.resulting_tenant_id ?? null,
+    reviewNote: row.review_note ?? null,
+    reviewedAt: row.reviewed_at ?? null,
+    createdAt: row.created_at,
+  };
+}
+
 function closureCodeContext(tenantId, action, reason = '') {
   return { tenantId, action, reason: action === 'request' ? String(reason ?? '').trim() : null };
 }
@@ -139,12 +171,22 @@ function supportTicketReference() {
 router.get('/mine', asyncHandler(async (req, res) => {
   const items = schoolsOf(req.user);
   const active = items.find((item) => item.active) ?? null;
+  const currentTenant = active ? get('SELECT plan FROM tenants WHERE id = ?', active.id) : null;
+  const requests = all(`SELECT * FROM tenant_addition_requests WHERE requester_id = ?
+    ORDER BY created_at DESC LIMIT 20`, req.user.id).map(additionRequestPublic);
+  const pending = requests.some((item) => item.status === 'en_attente');
+  const count = ownedSchoolCount(req.user.id, active?.id ?? null);
+  const planEligible = ADDITION_ELIGIBLE_PLANS.has(currentTenant?.plan ?? '');
   res.json({
     items,
     active: active?.id ?? null,
-    canAdd: req.user.role === 'admin' && items.filter((item) => item.owned).length < MAX_SCHOOLS,
+    canRequest: req.user.role === 'admin' && planEligible && count < MAX_SCHOOLS && !pending,
+    planEligible,
+    requestLimitReached: count >= MAX_SCHOOLS,
+    requestPending: pending,
     limit: MAX_SCHOOLS,
     total: items.length,
+    requests,
   });
 }));
 
@@ -160,43 +202,61 @@ const createSchema = z.object({
   email: z.string().email('Adresse e-mail invalide.').max(160).nullable().optional(),
 });
 
-router.post('/', asyncHandler(async (req, res) => {
+async function submitAdditionRequest(req, res) {
   requireDirection(req);
   const data = parseBody(createSchema, req.body ?? {});
-
-  const owned = all('SELECT id FROM tenants WHERE owner_id = ?', req.user.id);
-  if (owned.length >= MAX_SCHOOLS) {
+  const sourceTenantId = schoolIdOf(req.user);
+  if (!sourceTenantId) throw forbidden('Votre compte doit être rattaché à un établissement.');
+  const source = ownedSchool(req, sourceTenantId);
+  if (!ADDITION_ELIGIBLE_PLANS.has(source.plan ?? '')) {
+    throw forbidden("L’ajout d’un établissement est réservé aux comptes Pro et Université.");
+  }
+  if (ownedSchoolCount(req.user.id, sourceTenantId) >= MAX_SCHOOLS) {
     throw badRequest(`Un compte peut gérer ${MAX_SCHOOLS} établissements au maximum.`);
   }
-  const name = data.name.trim();
-  const duplicate = get(
-    'SELECT id FROM tenants WHERE owner_id = ? AND lower(name) = ?',
-    req.user.id, name.toLowerCase(),
-  );
-  if (duplicate) throw badRequest('Vous avez déjà un établissement portant ce nom.');
-
-  const id = uid('tnt');
-  const ts = now();
-  run(
-    `INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, email, phone, status, plan,
-       trial_ends_at, seats, owner_id, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'essai', 'pro', ?, 12, ?, ?, ?, ?)`,
-    id, name, data.kind, normalizeInstitutionType(data.institutionType, data.kind),
-    data.country.trim(), data.countryCode.toUpperCase(), data.currency.toUpperCase(),
-    data.email ? data.email.toLowerCase().trim() : (req.user.email ?? null), data.phone ?? null,
-    trialEndsAt(TRIAL_DAYS), req.user.id,
-    `Établissement ajouté par ${req.user.name} — essai de ${TRIAL_DAYS} jours`,
-    ts, ts,
-  );
-  if (data.city) {
-    try { run('UPDATE tenants SET city = ? WHERE id = ?', data.city.trim(), id); } catch { /* colonne absente */ }
+  if (get("SELECT id FROM tenant_addition_requests WHERE requester_id=? AND status='en_attente' LIMIT 1", req.user.id)) {
+    throw conflict('Une demande d’ajout est déjà en attente de validation.');
   }
 
-  // Le compte reste sur son établissement courant : rien ne disparaît de son
-  // écran tant qu'il n'a pas explicitement ouvert le nouveau.
-  const created = schoolsOf(req.user).find((item) => item.id === id);
-  res.status(201).json({ school: created ?? null, activeBefore: schoolIdOf(req.user) });
-}));
+  const name = data.name.trim();
+  const duplicate = get(`SELECT id FROM tenants WHERE (owner_id=? OR id=?) AND lower(name)=lower(?) LIMIT 1`,
+    req.user.id, sourceTenantId, name);
+  if (duplicate) throw badRequest('Vous gérez déjà un établissement portant ce nom.');
+  const duplicateRequest = get(`SELECT id FROM tenant_addition_requests WHERE requester_id=?
+    AND lower(name)=lower(?) AND status IN ('en_attente','approuve') LIMIT 1`, req.user.id, name);
+  if (duplicateRequest) throw badRequest('Une demande portant déjà ce nom existe.');
+
+  const id = uid('sar');
+  const ts = now();
+  run(`INSERT INTO tenant_addition_requests (id,requester_id,requester_name,requester_email,source_tenant_id,source_plan,
+      name,kind,institution_type,country,country_code,currency,email,phone,city,status,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'en_attente',?,?)`,
+  id, req.user.id, req.user.name, req.user.email ?? null, source.id, source.plan,
+  name, data.kind, normalizeInstitutionType(data.institutionType, data.kind), data.country.trim(),
+  data.countryCode.toUpperCase(), data.currency.toUpperCase(), data.email ? data.email.toLowerCase().trim() : (req.user.email ?? null),
+  data.phone?.trim() || null, data.city?.trim() || null, ts, ts);
+
+  recordAudit({
+    req, action: 'etablissement.ajout_demande', entity: 'tenant_addition_request', entityId: id,
+    after: { name, sourceTenantId: source.id, sourcePlan: source.plan },
+    schoolId: source.id, tenantId: source.id,
+  });
+  for (const agent of all("SELECT id FROM users WHERE platform_role IN ('owner','manager') LIMIT 50")) {
+    try {
+      notify({ userId: agent.id, tenantId: source.id, kind: 'support',
+        title: `Nouvelle demande d’établissement — ${name}`,
+        body: `${req.user.name} · ${source.name}`,
+        link: '/plateforme?tab=tenants' });
+    } catch { /* la notification interne ne bloque pas la demande */ }
+  }
+  const created = get('SELECT * FROM tenant_addition_requests WHERE id=?', id);
+  res.status(201).json({ request: additionRequestPublic(created), message: 'Demande transmise pour validation. Aucun nouvel espace ni envoi SMS n’a été créé.' });
+}
+
+// Les deux chemins historiques/nouveaux passent par la demande : aucun client
+// ne peut créer directement un tenant et contourner la validation plateforme.
+router.post('/', asyncHandler(submitAdditionRequest));
+router.post('/requests', asyncHandler(submitAdditionRequest));
 
 router.post('/:id/activate', asyncHandler(async (req, res) => {
   requireDirection(req);

@@ -134,6 +134,15 @@ type BulkReminderResponse = {
   message: string;
 };
 
+type SchoolAdditionRequest = {
+  id: string; name: string; kind: string; institutionType: string;
+  country: string; countryCode: string; currency: string; city: string | null;
+  email: string | null; phone: string | null; sourcePlan: string; status: 'en_attente' | 'approuve' | 'refuse';
+  requesterName: string; requesterEmail: string | null; sourceTenantId: string; sourceTenantName: string | null;
+  reviewNote: string | null; reviewedByName: string | null; reviewedAt: string | null;
+  createdAt: string; schoolId: string | null;
+};
+
 function planPriceLabel(plan: Plan, currency: string) {
   return formatCurrency(plan.localPrice ?? plan.priceFcfa ?? 0, plan.localCurrency ?? currency);
 }
@@ -1254,6 +1263,101 @@ function TenantLogo({ name, src, size = 42 }: { name: string; src?: string | nul
   );
 }
 
+function SchoolAdditionRequestsPanel({ onChanged }: { onChanged: () => void }) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const { success, error: toastError } = useToast();
+  const queryClient = useQueryClient();
+  const [decisionTarget, setDecisionTarget] = useState<{ request: SchoolAdditionRequest; decision: 'approuve' | 'refuse' } | null>(null);
+  const requests = useQuery({
+    queryKey: ['platform', 'school-addition-requests'],
+    queryFn: () => get<{ items: SchoolAdditionRequest[] }>('/platform/school-addition-requests'),
+  });
+  const decide = useMutation({
+    mutationFn: (value: { id: string; decision: 'approuve' | 'refuse' }) =>
+      patch<{ request: SchoolAdditionRequest; tenant: PlatformTenant | null }>(
+        `/platform/school-addition-requests/${encodeURIComponent(value.id)}`,
+        { decision: value.decision },
+      ),
+    onSuccess: (_result, variables) => {
+      success(variables.decision === 'approuve'
+        ? __snaT('Demande approuvée : le nouvel espace Pro a été créé.')
+        : __snaT('Demande refusée. La direction sera informée dans l’application.'));
+      setDecisionTarget(null);
+      queryClient.invalidateQueries({ queryKey: ['platform', 'school-addition-requests'] });
+      onChanged();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Impossible de traiter cette demande.')),
+  });
+  const items = requests.data?.items ?? [];
+  const pendingCount = items.filter((item) => item.status === 'en_attente').length;
+
+  return (
+    <>
+      <Card>
+        <div className="card-head">
+          <div>
+            <h3>{__snaT('Demandes d’ajout d’établissement')}</h3>
+            <p className="card-sub">{__snaT('Aucun espace ni SMS n’est créé tant qu’une demande n’est pas validée.')}</p>
+          </div>
+          <Badge tone={pendingCount ? 'warning' : 'neutral'}>{__snaT('En attente : {count}', { count: pendingCount })}</Badge>
+        </div>
+        <div className="card-body">
+          {requests.isLoading ? <TableSkeleton rows={2} cols={4} /> : requests.isError ? (
+            <div className="callout warning">{__snaT('Impossible de charger les demandes. Actualisez la page.')}</div>
+          ) : !items.length ? (
+            <p className="small muted">{__snaT('Aucune demande d’établissement.')}</p>
+          ) : (
+            <div className="stack gap-10">
+              {items.map((item) => (
+                <div key={item.id} className="row gap-12 wrap" style={{ justifyContent: 'space-between', alignItems: 'flex-start', padding: '12px 0', borderTop: '1px solid var(--line)' }}>
+                  <div className="grow" style={{ minWidth: 190 }}>
+                    <div className="row gap-8 wrap" style={{ alignItems: 'center' }}>
+                      <strong>{item.name}</strong>
+                      <Badge tone={item.status === 'en_attente' ? 'warning' : item.status === 'approuve' ? 'success' : 'danger'}>
+                        {__snaT(item.status === 'en_attente' ? 'En attente' : item.status === 'approuve' ? 'Approuvée' : 'Refusée')}
+                      </Badge>
+                    </div>
+                    <div className="small muted mt-4">{item.requesterName} · {item.requesterEmail ?? '—'} · {item.sourceTenantName ?? item.sourceTenantId}</div>
+                    <div className="tiny muted mt-4">{institutionTypeLabel(item.institutionType)} · {item.country} · {item.currency} · {item.sourcePlan} · {formatDate(item.createdAt)}</div>
+                    <div className="tiny muted mt-4">{item.email ?? '—'}{item.phone ? ` · ${item.phone}` : ''}{item.city ? ` · ${item.city}` : ''}</div>
+                    {item.reviewNote && <div className="tiny muted mt-4">{__snaT('Note de décision :')} {item.reviewNote}</div>}
+                    {item.schoolId && <div className="tiny muted mt-4">{__snaT('Espace créé')} · {item.schoolId}</div>}
+                  </div>
+                  {item.status === 'en_attente' && (
+                    <div className="row gap-8 wrap">
+                      <Button size="sm" variant="primary" icon={Check} disabled={decide.isPending}
+                        onClick={() => setDecisionTarget({ request: item, decision: 'approuve' })}>
+                        {__snaT('Approuver et créer')}
+                      </Button>
+                      <Button size="sm" variant="danger" icon={XCircle} disabled={decide.isPending}
+                        onClick={() => setDecisionTarget({ request: item, decision: 'refuse' })}>
+                        {__snaT('Refuser')}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Card>
+      <ConfirmDialog
+        open={Boolean(decisionTarget)}
+        onClose={() => setDecisionTarget(null)}
+        onConfirm={() => decisionTarget && decide.mutate({ id: decisionTarget.request.id, decision: decisionTarget.decision })}
+        loading={decide.isPending}
+        title={decisionTarget?.decision === 'approuve' ? __snaT('Approuver la demande ?') : __snaT('Refuser la demande ?')}
+        description={decisionTarget?.decision === 'approuve'
+          ? __snaT('Un espace Pro vide sera créé pour {name}, rattaché à la direction, avec un essai de 7 jours. Aucun SMS ne sera envoyé.', { name: decisionTarget.request.name })
+          : __snaT('La demande de {name} sera clôturée et la direction recevra une notification.', { name: decisionTarget?.request.name ?? '' })}
+        confirmLabel={decisionTarget?.decision === 'approuve' ? __snaT('Approuver et créer') : __snaT('Refuser la demande')}
+        danger={decisionTarget?.decision !== 'approuve'}
+      />
+    </>
+  );
+}
+
 function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: boolean; onChanged: () => void }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
@@ -1392,6 +1496,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
 
   return (
     <div className="stack gap-16">
+      {['owner', 'manager'].includes(role) && <SchoolAdditionRequestsPanel onChanged={onChanged} />}
       {role === 'owner' && (
         <Card className="card-pad">
           <div className="row gap-12 wrap" style={{ justifyContent: 'space-between' }}>

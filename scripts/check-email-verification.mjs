@@ -267,11 +267,16 @@ try {
   assert.equal(fallbackVerify.status, 200, fallbackVerify.raw);
 
   async function createSecondarySchool(name) {
-    const result = await call('POST', '/api/schools', {
-      name, kind: 'ecole', country: 'Congo', countryCode: 'CG', currency: 'XAF',
-    }, main.sessionCookie);
-    assert.equal(result.status, 201, result.raw);
-    return result.json.school.id;
+    // Ces établissements sont des fixtures déjà approuvées : ce test porte sur
+    // le cloisonnement des tickets e-mail entre espaces, pas sur la demande
+    // d’ajout (couverte par check:school-addition-requests.mjs).
+    const id = `tnt_otp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const timestamp = new Date().toISOString();
+    run(`INSERT INTO tenants (id,name,kind,institution_type,country,country_code,currency,status,plan,
+        trial_ends_at,seats,owner_id,created_at,updated_at)
+      VALUES (?,?, 'ecole','ecole','Congo','CG','XAF','essai','pro',?,12,?,?,?)`,
+    id, name, new Date(Date.now() + 7 * 24 * 60 * 60_000).toISOString(), main.userId, timestamp, timestamp);
+    return id;
   }
   const emptyTarget = await createSecondarySchool('École OTP vide');
   const otherEmptyTarget = await createSecondarySchool('École OTP autre espace');

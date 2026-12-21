@@ -545,7 +545,10 @@ router.post('/mark', asyncHandler(async (req, res) => {
 
   if (mutationId) {
     const prior = findClientMutation({ schoolId, actorId, mutationId });
-    if (prior) return replayAttendanceMutation(prior, operation, res);
+    if (prior) {
+      req.businessMovementSkip = true;
+      return replayAttendanceMutation(prior, operation, res);
+    }
   }
 
   const school = schoolScope(req.user);
@@ -553,6 +556,9 @@ router.post('/mark', asyncHandler(async (req, res) => {
   const ts = now();
   let item;
   let previousStatus = null;
+  let previousNote = null;
+  let previousSession = null;
+  let hadExisting = false;
   let suppressAbsentNotification = false;
   let replayRecord = null;
   const studentId = data.studentId;
@@ -574,15 +580,18 @@ router.post('/mark', asyncHandler(async (req, res) => {
         suppressAbsentNotification = data.status === 'absent' && dismissed.alreadyNotified;
       }
       let existing = get(
-        'SELECT id, status FROM attendance WHERE student_id = ? AND date = ? AND school_id = ? AND COALESCE(session, ?) = ?',
+        'SELECT id, status, note, session FROM attendance WHERE student_id = ? AND date = ? AND school_id = ? AND COALESCE(session, ?) = ?',
         studentId, data.date, schoolId, session, session,
       );
       const marker = automaticMarkerForSession(schoolId, studentId, data.date, session);
       if (!existing && marker?.attendanceId) {
-        existing = get('SELECT id,status FROM attendance WHERE id=? AND student_id=? AND school_id=?',
+        existing = get('SELECT id,status,note,session FROM attendance WHERE id=? AND student_id=? AND school_id=?',
           marker.attendanceId, studentId, schoolId);
       }
+      hadExisting = Boolean(existing);
       previousStatus = existing?.status ?? null;
+      previousNote = existing?.note ?? null;
+      previousSession = existing?.session ?? null;
 
       if (existing) {
         run('UPDATE attendance SET status = ?, note = ?, session = ?, updated_at = ? WHERE id = ?',
@@ -611,7 +620,14 @@ router.post('/mark', asyncHandler(async (req, res) => {
     throw error;
   }
 
-  if (replayRecord) return replayAttendanceMutation(replayRecord, operation, res);
+  if (replayRecord) {
+    req.businessMovementSkip = true;
+    return replayAttendanceMutation(replayRecord, operation, res);
+  }
+  if (hadExisting && data.status === previousStatus && (data.note ?? null) === previousNote
+      && (previousSession === null || previousSession === session)) {
+    req.businessMovementSkip = true;
+  }
   if (data.status !== previousStatus
       && !(data.status === 'absent' && suppressAbsentNotification)) {
     deferNotification(() => notifyAttendance({
@@ -637,7 +653,10 @@ router.post('/bulk', asyncHandler(async (req, res) => {
   const operation = 'attendance.bulk';
   if (mutationId) {
     const prior = findClientMutation({ schoolId, actorId, mutationId });
-    if (prior) return replayAttendanceMutation(prior, operation, res);
+    if (prior) {
+      req.businessMovementSkip = true;
+      return replayAttendanceMutation(prior, operation, res);
+    }
   }
 
   const session = data.session || 'Journée';
@@ -645,6 +664,7 @@ router.post('/bulk', asyncHandler(async (req, res) => {
   const school = schoolScope(req.user);
   const studentIds = [...new Set(data.studentIds)];
   let updated = 0;
+  let businessChanged = false;
   const toNotify = [];
   let responseBody;
   let replayRecord = null;
@@ -666,15 +686,17 @@ router.post('/bulk', asyncHandler(async (req, res) => {
           suppressAbsentNotification = data.status === 'absent' && dismissed.alreadyNotified;
         }
         let existing = get(
-          'SELECT id, status FROM attendance WHERE student_id = ? AND date = ? AND school_id = ? AND COALESCE(session, ?) = ?',
+          'SELECT id, status, note, session FROM attendance WHERE student_id = ? AND date = ? AND school_id = ? AND COALESCE(session, ?) = ?',
           studentId, data.date, schoolId, session, session,
         );
         const marker = automaticMarkerForSession(schoolId, studentId, data.date, session);
         if (!existing && marker?.attendanceId) {
-          existing = get('SELECT id,status FROM attendance WHERE id=? AND student_id=? AND school_id=?',
+          existing = get('SELECT id,status,note,session FROM attendance WHERE id=? AND student_id=? AND school_id=?',
             marker.attendanceId, studentId, schoolId);
         }
         const previousStatus = existing?.status ?? null;
+        if (!existing || data.status !== previousStatus || (existing.note ?? null) !== null
+            || (existing.session !== null && existing.session !== session)) businessChanged = true;
         if (existing) {
           run('UPDATE attendance SET status = ?, note = NULL, session = ?, updated_at = ? WHERE id = ?',
             data.status, session, ts, existing.id);
@@ -705,7 +727,11 @@ router.post('/bulk', asyncHandler(async (req, res) => {
     throw error;
   }
 
-  if (replayRecord) return replayAttendanceMutation(replayRecord, operation, res);
+  if (replayRecord) {
+    req.businessMovementSkip = true;
+    return replayAttendanceMutation(replayRecord, operation, res);
+  }
+  if (!businessChanged) req.businessMovementSkip = true;
   if (toNotify.length) {
     deferNotification(async () => {
       for (let i = 0; i < toNotify.length; i += 8) {

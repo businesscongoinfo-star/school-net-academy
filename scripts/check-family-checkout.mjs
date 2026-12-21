@@ -238,6 +238,11 @@ await new Promise((resolve) => reservation.listen(0, '127.0.0.1', resolve));
 const port = reservation.address().port;
 await new Promise((resolve) => reservation.close(resolve));
 const dir = await mkdtemp(join(tmpdir(), 'sna-family-checkout-'));
+function openTestDb() {
+  const database = new DatabaseSync(join(dir, 'test.db'));
+  database.exec('PRAGMA busy_timeout=5000');
+  return database;
+}
 const secret = 'whsec_integration_test_only';
 const child = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port),
   DB_FILE: join(dir, 'test.db'), SEED_DEMO: '1', NODE_ENV: 'development', EMAIL_CODE_TEST_BYPASS: '1',
@@ -288,12 +293,16 @@ try {
   }, 201);
   assert.equal(platformCreated.tenant.kind, 'universite');
   assert.equal(platformCreated.tenant.institutionType, 'institut');
-  const schoolCreated = await api(admin, 'POST', '/api/schools', {
+  const schoolRequest = await api(admin, 'POST', '/api/schools/requests', {
     name: `Garderie multi-école ${typeSuffix}`, kind: 'ecole', institutionType: 'garderie',
     country: 'Congo', countryCode: 'CG', currency: 'XAF', city: 'Brazzaville',
   }, 201);
-  assert.equal(schoolCreated.school.kind, 'ecole');
-  assert.equal(schoolCreated.school.institutionType, 'garderie');
+  assert.equal(schoolRequest.request.status, 'en_attente');
+  assert.equal(schoolRequest.request.schoolId, null, 'le nouvel espace doit attendre une décision plateforme');
+  const schoolCreated = await api(superAdmin, 'PATCH',
+    `/api/platform/school-addition-requests/${schoolRequest.request.id}`, { decision: 'approuve' });
+  assert.equal(schoolCreated.tenant.kind, 'ecole');
+  assert.equal(schoolCreated.tenant.institutionType, 'garderie');
   const children = await api(parent, 'GET', '/api/students');
   const students = await api(admin, 'GET', '/api/students');
   assert(students.items.length >= 2, 'au moins deux élèves de démonstration requis');
@@ -415,7 +424,7 @@ try {
   paidCollection.next_action = null;
   const confirmed = await api(parent, 'POST', `/api/finance/family/payment-intents/${reference}/confirm`, {});
   assert.equal(confirmed.state, 'paye', 'la vérification API rapproche une collecte réussie');
-  const legacyPhoneDb = new DatabaseSync(join(dir, 'test.db'));
+  const legacyPhoneDb = openTestDb();
   legacyPhoneDb.prepare('UPDATE payment_intents SET msisdn = ? WHERE reference = ?').run('24261234567', reference);
   legacyPhoneDb.close();
   assert.equal((await collectionWebhook(4315, 'XAF', '24261234567')).status, 200,
@@ -709,7 +718,7 @@ try {
     method: 'POST', cookie: admin, body: { classId: familyClass.class.id },
   });
   assert.equal(duplicateEnrollment.status, 409, 'une reprise de conversion ne doit pas créer une nouvelle facture');
-  const conversionDb = new DatabaseSync(join(dir, 'test.db'));
+  const conversionDb = openTestDb();
   const legacyPaymentCount = conversionDb.prepare('SELECT COUNT(*) AS count FROM payments WHERE student_id = ?').get(firstEnrollment.student.id).count;
   conversionDb.close();
   assert.equal(legacyPaymentCount, 0, 'les frais d’inscription ne doivent pas être recréés comme paiement legacy');
@@ -720,7 +729,7 @@ try {
   assert(welcome.html.includes('https://school-net-academy.test/connexion'), 'l’e-mail doit pointer sur l’URL de connexion');
   const provisionalPassword = welcome.text.match(/sna-[0-9a-f]{8}/i)?.[0];
   assert(provisionalPassword, 'le courriel contient le mot de passe provisoire');
-  const mailDb = new DatabaseSync(join(dir, 'test.db'));
+  const mailDb = openTestDb();
   const credentialLog = mailDb.prepare("SELECT html, text_body FROM email_outbox WHERE kind = 'acces-parent' AND lower(to_email) = lower(?) ORDER BY created_at DESC LIMIT 1").get(familyEmail);
   assert(credentialLog, 'le statut du courriel parent doit être journalisé');
   assert.equal(credentialLog.html, null, 'le mot de passe ne doit pas être stocké dans le journal e-mail');
@@ -851,7 +860,7 @@ try {
   assert.equal(failedDeliveryEnrollment.parentAccess.emailDelivery.status, 'echec', 'un relais en erreur ne doit pas être annoncé comme envoyé');
   assert.match(failedDeliveryEnrollment.parentAccess.emailDelivery.error, /Relais 503/);
   assert(failedDeliveryEnrollment.parentAccess.credentials?.password, 'les identifiants restent visibles à la direction si le courriel échoue');
-  const failedMailDb = new DatabaseSync(join(dir, 'test.db'));
+  const failedMailDb = openTestDb();
   const failedCredentialLog = failedMailDb.prepare("SELECT status, html, text_body FROM email_outbox WHERE kind = 'acces-parent' AND lower(to_email) = lower(?) ORDER BY created_at DESC LIMIT 1").get(failedEmail);
   assert.equal(failedCredentialLog.status, 'echec');
   assert.equal(failedCredentialLog.html, null);
@@ -882,7 +891,7 @@ try {
   }, 201);
   assert.equal(enrollmentCheckout.intent.collectionStatus, 'pending');
   assert.equal(enrollmentCheckout.intent.checkoutUrl, undefined);
-  const pendingNotificationDb = new DatabaseSync(join(dir, 'test.db'));
+  const pendingNotificationDb = openTestDb();
   const pendingStudentContact = pendingNotificationDb.prepare('SELECT school_id,guardian_phone FROM students WHERE id=?')
     .get(firstEnrollment.student.id);
   assert.equal(pendingNotificationDb.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE student_id=? AND kind='paiement'")
@@ -899,7 +908,7 @@ try {
   const confirmedEnrollmentPayment = await api(family, 'POST',
     `/api/finance/family/payment-intents/${enrollmentCheckout.intent.reference}/confirm`, {});
   assert.equal(confirmedEnrollmentPayment.state, 'paye');
-  const paidNotificationDb = new DatabaseSync(join(dir, 'test.db'));
+  const paidNotificationDb = openTestDb();
   const paymentMailRows = paidNotificationDb.prepare("SELECT to_email,subject,status FROM email_outbox WHERE student_id=? AND kind='paiement'")
     .all(firstEnrollment.student.id);
   assert.equal(paymentMailRows.length, 1, 'la première confirmation envoie un seul e-mail de paiement à la famille');
@@ -919,7 +928,7 @@ try {
   const replayedEnrollmentPayment = await api(family, 'POST',
     `/api/finance/family/payment-intents/${enrollmentCheckout.intent.reference}/confirm`, {});
   assert.equal(replayedEnrollmentPayment.state, 'paye');
-  const retryNotificationDb = new DatabaseSync(join(dir, 'test.db'));
+  const retryNotificationDb = openTestDb();
   assert.equal(retryNotificationDb.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE student_id=? AND kind='paiement'")
     .get(firstEnrollment.student.id).count, 1, 'une reprise ne redouble pas l’e-mail de paiement');
   assert.equal(retryNotificationDb.prepare("SELECT COUNT(*) AS count FROM sms_outbox WHERE tenant_id=? AND to_number=? AND lower(body) LIKE '%paiement de%'")
@@ -937,7 +946,7 @@ try {
     msisdn: '+242061234567',
   }, 201);
   assert.match(legacyCheckout.intent.checkoutUrl, /^https:\/\//);
-  const legacyDb = new DatabaseSync(join(dir, 'test.db'));
+  const legacyDb = openTestDb();
   const legacyIntentRow = legacyDb.prepare('SELECT payload FROM payment_intents WHERE reference = ?')
     .get(legacyCheckout.intent.reference);
   const legacyPayload = JSON.parse(legacyIntentRow.payload);
@@ -966,7 +975,7 @@ try {
   const retiredPayload = { paymentFlow: 'retired-momo', principalMinor: 1000, operator: 'MTN',
     collectionStatus: 'requires_otp', checkoutUrl: 'https://old-provider.example/pay',
     nextAction: { type: 'redirect', url: 'https://old-provider.example/pay', message: 'ancienne page' } };
-  const retiredIntentDb = new DatabaseSync(join(dir, 'test.db'));
+  const retiredIntentDb = openTestDb();
   retiredIntentDb.prepare(`UPDATE payment_intents SET provider = ?, external_ref = NULL, payload = ?,
     status = 'en_attente', confirmed_at = NULL WHERE reference = ?`)
     .run('momo', JSON.stringify(retiredPayload), legacyCheckout.intent.reference);
@@ -996,7 +1005,7 @@ try {
   assert.equal(closedLegacyIntent.state, 'echec');
   assert.equal(closedLegacyIntent.legacyAbandoned, true);
   assert.match(closedLegacyIntent.message, /aucun paiement n’a été enregistré/i);
-  const closedLegacyDb = new DatabaseSync(join(dir, 'test.db'));
+  const closedLegacyDb = openTestDb();
   const closedLegacyRow = closedLegacyDb.prepare('SELECT id, provider, status, payload FROM payment_intents WHERE reference = ?')
     .get(legacyCheckout.intent.reference);
   assert.equal(closedLegacyRow.provider, 'momo');
@@ -1186,7 +1195,7 @@ try {
     method: 'POST', cookie: cdfSignup.cookie, body: { plan: 'pro', method: 'virement' },
   });
   assert.equal(offlineProPayment.status, 202, offlineProPayment.text);
-  const billingTicketDb = new DatabaseSync(join(dir, 'test.db'));
+  const billingTicketDb = openTestDb();
   const billingTicket = billingTicketDb.prepare('SELECT subject FROM support_tickets WHERE id = ?')
     .get(offlineProPayment.json.ticketId);
   const billingMessage = billingTicketDb.prepare('SELECT body FROM support_messages WHERE ticket_id = ?')
@@ -1240,7 +1249,7 @@ try {
   });
   assert.equal(duplicateCdfWebhook.status, 200, 'metadata.client_reference et les montants dans payment sont rapprochés');
   assert.equal(duplicateCdfWebhook.json.alreadyConfirmed, true, 'un webhook valide rejoué reste idempotent');
-  const cdfDb = new DatabaseSync(join(dir, 'test.db'));
+  const cdfDb = openTestDb();
   const cdfTenant = cdfDb.prepare('SELECT id, paid_until FROM tenants WHERE lower(email) = lower(?)')
     .get(`cdf.subscription.${subscriptionSuffix}@example.test`);
   const cdfSub = cdfDb.prepare('SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ?')
@@ -1311,7 +1320,7 @@ try {
   assert.match(blockedUniversityOfflinePayment.text, /contactez|manuellement/i);
   assert.equal(collectionCalls.length, collectionCountBeforeUniversitySignup,
     'aucun flux public de paiement Université ne contacte le prestataire');
-  const universityDb = new DatabaseSync(join(dir, 'test.db'));
+  const universityDb = openTestDb();
   assert.equal(universityDb.prepare('SELECT 1 FROM tenants WHERE lower(email) = lower(?)').get(deniedUniversityEmail), undefined,
     'le refus public ne crée ni compte ni espace Université');
   universityDb.close();
@@ -1350,7 +1359,7 @@ try {
   const threeMonthConfirmation = await request(`/api/public/subscription/${encodeURIComponent(threeMonthCheckout.json.reference)}/confirm`, { method: 'POST', body: {} });
   assert.equal(threeMonthConfirmation.status, 200, threeMonthConfirmation.text);
   assert.equal(threeMonthConfirmation.json.check, 'paye');
-  const renewalDb = new DatabaseSync(join(dir, 'test.db'));
+  const renewalDb = openTestDb();
   const threeMonthTenant = renewalDb.prepare('SELECT id, paid_until FROM tenants WHERE lower(email) = lower(?)')
     .get(threeMonthEmail);
   const renewal = renewalDb.prepare('SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1')
@@ -1371,7 +1380,7 @@ try {
   assert.equal(manualAnnualActivation.subscription.amount, 9_600_000,
     'l’activation manuelle convertit le tarif interne de 2 000 000 FCFA en CDF');
   assert.equal(manualAnnualActivation.subscription.currency, 'CDF');
-  const manualAnnualDb = new DatabaseSync(join(dir, 'test.db'));
+  const manualAnnualDb = openTestDb();
   const manualAnnualSubscription = manualAnnualDb.prepare(
     'SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1',
   ).get(universityTenant.id);

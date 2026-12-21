@@ -83,6 +83,11 @@ await new Promise((resolve) => reservation.listen(0, '127.0.0.1', resolve));
 const port = reservation.address().port;
 await new Promise((resolve) => reservation.close(resolve));
 const dir = await mkdtemp(join(tmpdir(), 'sna-resource-shop-'));
+function openTestDatabase() {
+  const db = new DatabaseSync(join(dir, 'test.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  return db;
+}
 const child = spawn(process.execPath, ['server/index.js'], {
   env: {
     ...process.env,
@@ -164,7 +169,7 @@ try {
   // Le renouvellement est déjà actif dans le fixture, mais on fixe une échéance
   // future pour rendre le test indépendant de la date de régénération des données.
   {
-    const db = new DatabaseSync(join(dir, 'test.db'));
+    const db = openTestDatabase();
     db.prepare("UPDATE tenants SET paid_until=? WHERE id='tnt_demo'")
       .run(new Date(Date.now() + 86_400_000).toISOString());
     db.close();
@@ -187,7 +192,7 @@ try {
   const invitationToken = new URL(createdStudent.studentAccess.link, base).searchParams.get('token');
   assert.equal(invitationToken?.length, 64);
   {
-    const db = new DatabaseSync(join(dir, 'test.db'));
+    const db = openTestDatabase();
     const parentId = db.prepare("SELECT id FROM users WHERE lower(email)=lower(?)").get('parent.ondongo@schoolnet.academy')?.id;
     assert(parentId, 'Compte parent de démonstration absent.');
     db.prepare('UPDATE students SET guardian_user_id=? WHERE id=?').run(parentId, studentId);
@@ -243,7 +248,7 @@ try {
   assert.equal(parentSession.metadata, undefined,
     'le Checkout boutique omet metadata pour éviter le rejet du fournisseur; client_reference identifie la session');
   {
-    const db = new DatabaseSync(join(dir, 'test.db'));
+    const db = openTestDatabase();
     const rawPayload = db.prepare('SELECT payload FROM payment_intents WHERE reference=?')
       .get(parentCheckout.purchase.reference)?.payload;
     db.close();
@@ -301,7 +306,7 @@ try {
   assert.equal((await fileRequest(privatePath, student)).status, 404);
 
   const emailRow = (() => {
-    const db = new DatabaseSync(join(dir, 'test.db'));
+    const db = openTestDatabase();
     const row = db.prepare("SELECT status,html,text_body FROM email_outbox WHERE kind='ressource-pedagogique' ORDER BY created_at DESC LIMIT 1").get();
     db.close(); return row;
   })();

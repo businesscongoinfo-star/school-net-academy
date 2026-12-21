@@ -94,6 +94,35 @@ CREATE TABLE IF NOT EXISTS tenant_archives (
 );
 CREATE INDEX IF NOT EXISTS idx_tenant_archives_deleted_at ON tenant_archives(deleted_at DESC, id DESC);
 
+-- Une demande n'ouvre aucun espace : le tenant n'est créé qu'après une décision plateforme.
+CREATE TABLE IF NOT EXISTS tenant_addition_requests (
+  id TEXT PRIMARY KEY,
+  requester_id TEXT NOT NULL,
+  requester_name TEXT NOT NULL,
+  requester_email TEXT,
+  source_tenant_id TEXT NOT NULL,
+  source_plan TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  institution_type TEXT NOT NULL,
+  country TEXT NOT NULL,
+  country_code TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  email TEXT,
+  phone TEXT,
+  city TEXT,
+  status TEXT NOT NULL DEFAULT 'en_attente' CHECK (status IN ('en_attente','approuve','refuse')),
+  resulting_tenant_id TEXT,
+  review_note TEXT,
+  reviewed_by TEXT,
+  reviewed_by_name TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  reviewed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tenant_addition_requests_status ON tenant_addition_requests(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tenant_addition_requests_owner ON tenant_addition_requests(requester_id, status, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS subscriptions (
   id TEXT PRIMARY KEY,
   reference TEXT NOT NULL UNIQUE,
