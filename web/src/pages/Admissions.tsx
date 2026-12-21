@@ -38,7 +38,7 @@ type ParentAccess = {
 };
 
 const emptyForm: FormState = {
-  studentName: '', birthDate: '', gender: 'F', level: '6ème', guardianName: '',
+  studentName: '', birthDate: '', gender: 'F', level: '', guardianName: '',
   guardianPhone: '', guardianEmail: '', previousSchool: '', status: 'en_attente', source: 'Site web', notes: '',
 };
 
@@ -66,6 +66,8 @@ export function Admissions() {
   const [testForm, setTestForm] = useState({ date: '', time: '', place: '', note: '' });
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
+  const higherEducation = meta.data?.higherEducation === true;
+  const levelOptions = [...new Set([form.level, ...(meta.data?.levels ?? [])].filter(Boolean))];
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admissions', { search }],
@@ -152,6 +154,7 @@ export function Admissions() {
     ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admissions'] });
+      queryClient.invalidateQueries({ queryKey: ['meta'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       toast.success(t(editing ? 'Dossier mis à jour' : 'Demande enregistrée'), t('{name} · niveau {level}', { name: form.studentName, level: form.level }));
       setFormOpen(false);
@@ -198,6 +201,7 @@ export function Admissions() {
     onSuccess: () => toast.success(t('Dossier supprimé')),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['admissions'] });
+      queryClient.invalidateQueries({ queryKey: ['meta'] });
       setToDelete(null);
     },
   });
@@ -261,6 +265,10 @@ export function Admissions() {
   function submit() {
     if (!form.studentName.trim() || !form.guardianName.trim()) {
       setFormError(t("Le nom de l'élève et du tuteur sont obligatoires."));
+      return;
+    }
+    if (!form.level.trim()) {
+      setFormError(t('Indiquez un niveau ou un parcours.'));
       return;
     }
     saveMutation.mutate(form);
@@ -449,9 +457,12 @@ export function Admissions() {
             <Input id="aName" value={form.studentName} onChange={(event) => setForm({ ...form, studentName: event.target.value })} placeholder={__snaT("Prince Okemba")} />
           </Field>
           <Field label={__snaT("Niveau souhaité")} htmlFor="aLevel">
-            <Select id="aLevel" value={form.level} onChange={(event) => setForm({ ...form, level: event.target.value })}>
-              {(meta.data?.levels ?? []).map((level) => <option key={level} value={level}>{level}</option>)}
-            </Select>
+            <Input id="aLevel" list="admission-level-options" maxLength={30} value={form.level}
+              onChange={(event) => setForm({ ...form, level: event.target.value })}
+              placeholder={higherEducation ? 'Niveau ou parcours souhaité' : 'Niveau ou classe souhaité'} />
+            <datalist id="admission-level-options">
+              {levelOptions.map((level) => <option key={level} value={level} />)}
+            </datalist>
           </Field>
           <Field label={t("Date de naissance")} htmlFor="aBirth">
             <Input id="aBirth" type="date" value={form.birthDate} onChange={(event) => setForm({ ...form, birthDate: event.target.value })} />

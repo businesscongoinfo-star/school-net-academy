@@ -7,7 +7,7 @@ import {
   Download, Camera, X, BadgeCheck, Wallet, FileText, MapPin, HeartPulse, Eye, Briefcase,
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
-import type { Course, Teacher } from '../lib/types';
+import type { Course, Meta, Teacher } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { TEACHER_STATUS, labelOf, toneOf } from '../lib/labels';
 import { colorFor, formatDate, formatMoney } from '../lib/format';
@@ -51,7 +51,7 @@ type FormState = {
 };
 
 const emptyForm: FormState = {
-  firstName: '', lastName: '', email: '', phone: '', subject: 'Mathématiques', specialty: '',
+  firstName: '', lastName: '', email: '', phone: '', subject: '', specialty: '',
   status: 'actif', hiredAt: new Date().toISOString().slice(0, 10), notes: '',
   gender: '', birthDate: '', birthPlace: '', nationality: 'Congolaise', maritalStatus: '',
   address: '', city: '', idType: '', idNumber: '', diploma: '', contractType: 'CDI', salary: '',
@@ -136,6 +136,9 @@ export function Teachers() {
   const [photoBusy, setPhotoBusy] = useState(false);
   const photoInput = useRef<HTMLInputElement>(null);
 
+  const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
+  const higherEducation = meta.data?.higherEducation === true;
+  const subjectOptions = [...new Set([form.subject, ...(meta.data?.subjects ?? [])].filter(Boolean))];
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['teachers', { search, statusFilter, contractFilter, genderFilter }],
     queryFn: () => get<{
@@ -174,7 +177,10 @@ export function Teachers() {
 
   function openCreate() {
     setEditing(null);
-    setForm(emptyForm);
+    const defaultSubject = higherEducation
+      ? meta.data?.subjects[0] ?? ''
+      : meta.data?.subjects.includes('Mathématiques') ? 'Mathématiques' : meta.data?.subjects[0] ?? '';
+    setForm({ ...emptyForm, subject: defaultSubject });
     setFormError(null);
     setFormOpen(true);
   }
@@ -224,6 +230,7 @@ export function Teachers() {
       toast.success('Enseignant retiré');
       setToDelete(null);
       queryClient.invalidateQueries({ queryKey: ['teachers'] });
+      queryClient.invalidateQueries({ queryKey: ['meta'] });
     },
     onError: (error: ApiError) => toast.error('Suppression impossible', error.message),
   });
@@ -559,7 +566,12 @@ export function Teachers() {
 
           <div className="span-2"><div className="section-head"><h2>Poste &amp; compétences</h2></div></div>
           <Field label={t("Matière principale")} htmlFor="tSubject">
-            <Input id="tSubject" value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })} placeholder="Mathématiques" data-sna-i18n-placeholder={"Mathématiques"} />
+            <Input id="tSubject" list="teacher-subject-options" value={form.subject}
+              onChange={(event) => setForm({ ...form, subject: event.target.value })}
+              placeholder={higherEducation ? 'Matière ou domaine d’enseignement' : 'Matière enseignée'} />
+            <datalist id="teacher-subject-options">
+              {subjectOptions.map((subject) => <option key={subject} value={subject} />)}
+            </datalist>
           </Field>
           <Field label={t("Spécialité / mention")} htmlFor="tSpecialty">
             <Input id="tSpecialty" value={form.specialty} onChange={(event) => setForm({ ...form, specialty: event.target.value })} placeholder="Analyse, algèbre…" />

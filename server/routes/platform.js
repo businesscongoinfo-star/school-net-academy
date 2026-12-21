@@ -41,7 +41,9 @@ import { metricsSnapshot, healthProbe } from '../metrics.js';
 import {
   MODULES, MODULE_CODES, modulesForTenant, setPlatformModuleOverride, moduleByCode,
 } from '../modules.js';
-import { INSTITUTION_TYPE_IDS, normalizeInstitutionType } from '../institution-types.js';
+import {
+  INSTITUTION_TYPE_IDS, isHigherEducationInstitution, normalizeInstitutionType,
+} from '../institution-types.js';
 import { publicAppUrl } from '../env.js';
 
 const router = Router();
@@ -190,8 +192,8 @@ router.post('/signup', asyncHandler(async (req, res) => {
   const plan = planById(data.plan ?? 'pro');
   if (!plan) throw badRequest('Offre inconnue.');
   const institutionType = normalizeInstitutionType(data.institutionType, data.kind);
-  if (plan.manualOnly || data.kind === 'universite' || institutionType === 'universite') {
-    throw badRequest('Les établissements universitaires ouvrent leur compte auprès du support. Aucun compte ni paiement universitaire ne peut être créé depuis ce parcours public.');
+  if (plan.manualOnly || isHigherEducationInstitution({ kind: data.kind, institutionType })) {
+    throw badRequest('Les établissements d’enseignement supérieur (universités, instituts et centres de formation) ouvrent leur compte auprès du support. Aucun compte ni paiement universitaire ne peut être créé depuis ce parcours public.');
   }
 
   const tenantId = uid('tnt');

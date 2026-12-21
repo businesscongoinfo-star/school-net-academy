@@ -1289,6 +1289,21 @@ try {
   } });
   assert.equal(universityPlanSpoof.status, 400, universityPlanSpoof.text,
     'le type universitaire est refusé même si un plan public Essentiel/Pro est forcé dans la requête');
+  for (const [institutionType, label] of [
+    ['institut', 'institut'], ['centre_formation', 'centre de formation'],
+  ]) {
+    const higherEducationSignup = await request('/api/platform/signup', { method: 'POST', body: {
+      schoolName: `${label} public ${subscriptionSuffix}`, kind: 'ecole', institutionType,
+      country: 'Congo-Brazzaville', countryCode: 'CG', currency: 'XAF',
+      adminName: 'Direction Enseignement Supérieur',
+      email: `${institutionType}-${universityCdfSuffix}@example.test`, password: 'higher-education-12345',
+      plan: 'pro', payNow: true,
+    } });
+    assert.equal(higherEducationSignup.status, 400, higherEducationSignup.text,
+      `un type supérieur (${institutionType}) ne peut pas contourner le parcours d’ouverture support`);
+    assert.match(higherEducationSignup.text, /support|supérieur/i);
+    assert.equal(higherEducationSignup.cookie, '', 'aucune session n’est créée pour un type supérieur refusé');
+  }
   assert.equal(collectionCalls.length, collectionCountBeforeUniversitySignup,
     'aucun compte universitaire ni paiement public n’est créé depuis le parcours public');
   // Le support ouvre l’espace via l’interface interne, sans paiement public.

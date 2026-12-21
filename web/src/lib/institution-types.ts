@@ -14,6 +14,14 @@ export type InstitutionType = typeof INSTITUTION_TYPE_OPTIONS[number]['id'];
 export type InstitutionKind = 'ecole' | 'universite' | 'mixte';
 export type InstitutionDashboardMode = 'early_childhood' | 'school' | 'university' | 'institute' | 'training' | 'mixed';
 
+export const HIGHER_EDUCATION_INSTITUTION_TYPES = Object.freeze([
+  'universite', 'institut', 'centre_formation',
+] as const);
+
+export function isHigherEducationInstitutionType(value?: string | null): boolean {
+  return HIGHER_EDUCATION_INSTITUTION_TYPES.includes(value as typeof HIGHER_EDUCATION_INSTITUTION_TYPES[number]);
+}
+
 export const DEFAULT_INSTITUTION_TYPE_BY_KIND: Record<InstitutionKind, InstitutionType> = {
   ecole: 'ecole',
   universite: 'universite',

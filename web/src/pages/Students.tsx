@@ -104,6 +104,10 @@ export function Students() {
   const [importOpen, setImportOpen] = useState(false);
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
+  const higherEducation = meta.data?.higherEducation === true;
+  const academicLevelOptions = [...new Set([
+    ...(meta.data?.academicLevels ?? []), ...(meta.data?.levels ?? []), form.academicLevel,
+  ].filter(Boolean))];
   const studentPortalStatus = useQuery({
     queryKey: ['student-portal-status'], queryFn: () => get<{ enabled: boolean }>('/student-portal/status'),
     enabled: isAdmin, retry: false, staleTime: 60000,
@@ -149,7 +153,7 @@ export function Students() {
 
   function openCreate() {
     setEditing(null);
-    setForm(emptyForm);
+    setForm({ ...emptyForm, studentType: higherEducation ? 'etudiant' : 'eleve' });
     setPhotoDirty(false);
     setFormError(null);
     setFormOpen(true);
@@ -289,6 +293,7 @@ export function Students() {
     onSuccess: () => toast.success('Fiche supprimée', 'L’élève et son historique ont été retirés.'),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['meta'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       setToDelete(null);
     },
@@ -628,14 +633,14 @@ export function Students() {
           <Field label={t("Date de naissance")} htmlFor="birthDate">
             <Input id="birthDate" type="date" value={form.birthDate} onChange={(event) => setForm({ ...form, birthDate: event.target.value })} />
           </Field>
-          <Field label={t("Profil")} htmlFor="studentType" hint="École (classe) ou université (filière).">
+          <Field label={t("Profil")} htmlFor="studentType" hint={higherEducation ? 'Profil étudiant, apprenant ou stagiaire selon votre organisation.' : 'École (classe) ou université (filière).'}>
             <Select
               id="studentType"
               value={form.studentType}
               onChange={(event) => setForm({ ...form, studentType: event.target.value as 'eleve' | 'etudiant' })}
             >
-              <option value="eleve">{<StaticText source={"Élève — école"} />}</option>
-              <option value="etudiant">{<StaticText source={"Étudiant — université"} />}</option>
+              <option value="eleve">{higherEducation ? 'Élève' : <StaticText source={"Élève — école"} />}</option>
+              <option value="etudiant">{higherEducation ? 'Étudiant / apprenant' : <StaticText source={"Étudiant — université"} />}</option>
             </Select>
           </Field>
           {form.studentType === 'eleve' ? (
@@ -657,13 +662,13 @@ export function Students() {
                   ))}
                 </Select>
               </Field>
-              <Field label={t("Niveau")} htmlFor="academicLevel">
-                <Select id="academicLevel" value={form.academicLevel} onChange={(event) => setForm({ ...form, academicLevel: event.target.value })}>
-                  <option value="">{<StaticText source={"Non défini"} />}</option>
-                  {(meta.data?.academicLevels ?? ['L1', 'L2', 'L3', 'M1', 'M2']).map((level) => (
-                    <option key={level} value={level}>{level}</option>
-                  ))}
-                </Select>
+              <Field label={t("Niveau ou parcours")} htmlFor="academicLevel">
+                <Input id="academicLevel" list="student-academic-level-options" maxLength={30}
+                  value={form.academicLevel} onChange={(event) => setForm({ ...form, academicLevel: event.target.value })}
+                  placeholder={higherEducation ? 'Niveau défini par votre établissement' : 'Saisir le niveau'} />
+                <datalist id="student-academic-level-options">
+                  {academicLevelOptions.map((level) => <option key={level} value={level} />)}
+                </datalist>
               </Field>
               {studentPortalStatus.data?.enabled && <Field label={<StaticText source={"E-mail personnel de l’étudiant"} />} htmlFor="studentEmail" hint="Un lien d’activation unique lui sera envoyé après l’inscription.">
                 <Input id="studentEmail" type="email" maxLength={160} value={form.studentEmail} onChange={(event) => setForm({ ...form, studentEmail: event.target.value })} placeholder="etudiant@exemple.cg" />

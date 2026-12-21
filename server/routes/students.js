@@ -217,7 +217,7 @@ const studentSchema = z.object({
   status: z.enum(['actif', 'suspendu', 'diplome', 'parti']).default('actif'),
   studentType: z.enum(['eleve', 'etudiant']).default('eleve'),
   programId: z.string().nullable().optional(),
-  academicLevel: z.string().max(10).nullable().optional(),
+  academicLevel: z.string().trim().max(30).nullable().optional(),
   notes: z.string().max(600).nullable().optional(),
   matricule: z.string().max(40).optional(),
   // Photo : data URL JPEG/PNG produite par le navigateur (≤ 400 ko) ou URL externe.

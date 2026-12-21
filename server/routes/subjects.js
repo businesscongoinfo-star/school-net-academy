@@ -17,7 +17,7 @@ const schema = z.object({
   code: z.string().max(20).nullable().optional(),
   coefficient: z.coerce.number().int().min(1, 'Coefficient entre 1 et 10.').max(10).default(1),
   credits: z.coerce.number().int().min(0).max(60).default(0),
-  level: z.string().max(20).nullable().optional(),
+  level: z.string().trim().max(30).nullable().optional(),
   active: z.coerce.boolean().optional(),
 });
 

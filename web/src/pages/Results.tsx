@@ -229,7 +229,7 @@ export function Results() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [bulletin, setBulletin] = useState<ResultRow | null>(null);
   const [catalogueOpen, setCatalogueOpen] = useState(false);
-  const [newSubject, setNewSubject] = useState({ name: '', coefficient: '1', credits: '0' });
+  const [newSubject, setNewSubject] = useState({ name: '', level: '', coefficient: '1', credits: '0' });
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
   const activeTerm = term || meta.data?.currentTerm || '';
@@ -272,6 +272,11 @@ export function Results() {
   }, [data, search]);
 
   const subjects = data?.subjects ?? [];
+  const subjectOptions = [...new Set([...(meta.data?.subjects ?? []), ...subjects, form?.subject ?? ''])]
+    .filter(Boolean).sort((left, right) => left.localeCompare(right, 'fr', { sensitivity: 'base' }));
+  const academicLevelOptions = [...new Set([
+    ...(meta.data?.academicLevels ?? []), ...(meta.data?.levels ?? []), newSubject.level,
+  ].filter(Boolean))];
   const stats = data?.stats;
   const choiceFor = (item: PromotionItem): PromotionChoice => promotionChoices[item.studentId] ?? ({
     decision: item.suggestedDecision === 'pending' ? '' : item.suggestedDecision,
@@ -308,6 +313,7 @@ export function Results() {
     queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     queryClient.invalidateQueries({ queryKey: ['students'] });
     queryClient.invalidateQueries({ queryKey: ['subjects'] });
+    queryClient.invalidateQueries({ queryKey: ['meta'] });
     queryClient.invalidateQueries({ queryKey: ['promotions'] });
   };
 
@@ -365,12 +371,13 @@ export function Results() {
 
   const createSubject = useMutation({
     mutationFn: () => post('/subjects', {
-      name: newSubject.name, coefficient: Number(newSubject.coefficient || 1), credits: Number(newSubject.credits || 0),
+      name: newSubject.name, level: newSubject.level.trim() || null,
+      coefficient: Number(newSubject.coefficient || 1), credits: Number(newSubject.credits || 0),
     }),
     onSuccess: () => {
       invalidateAll();
       toast.success('Matière ajoutée', newSubject.name);
-      setNewSubject({ name: '', coefficient: '1', credits: '0' });
+      setNewSubject({ name: '', level: '', coefficient: '1', credits: '0' });
     },
     onError: (error: ApiError) => toast.error('Ajout impossible', error.message),
   });
@@ -391,8 +398,11 @@ export function Results() {
   });
 
   function openCreate(studentId = '', subject = '') {
+    const initialSubject = subject || (meta.data?.higherEducation
+      ? subjectOptions[0] ?? ''
+      : subjectOptions.includes('Mathématiques') ? 'Mathématiques' : subjectOptions[0] ?? '');
     setForm({
-      id: null, studentId, subject: subject || subjects[0] || 'Mathématiques',
+      id: null, studentId, subject: initialSubject,
       term: activeTerm, academicYear: activeAcademicYear,
       score: '', coefficient: '1', kind: 'devoir', comment: '',
     });
@@ -409,6 +419,7 @@ export function Results() {
   function submit() {
     if (!form) return;
     if (!form.studentId) { setFormError('Sélectionnez un élève.'); return; }
+    if (form.subject.trim().length < 2) { setFormError('Indiquez une matière ou un domaine d’enseignement.'); return; }
     const score = Number(form.score);
     if (Number.isNaN(score) || score < 0 || score > 20) { setFormError('La note doit être comprise entre 0 et 20.'); return; }
     saveMutation.mutate(form);
@@ -667,20 +678,25 @@ export function Results() {
                                     <option value="graduated">Diplômer</option>
                                   </Select>
                                   {choice.decision === 'promoted' && item.studentType === 'etudiant' && (
-                                    <Select
-                                      value={choice.targetAcademicLevel}
-                                      disabled={!item.canDecide || closePromotionMutation.isPending}
-                                      onChange={(event) => setPromotionChoices((current) => ({
-                                        ...current,
-                                        [item.studentId]: { ...choice, targetAcademicLevel: event.target.value },
-                                      }))}
-                                      aria-label={`Niveau suivant pour ${item.studentName}`}
-                                    >
-                                      <option value="">Choisir le niveau suivant</option>
-                                      {[...new Set([...(meta.data?.academicLevels ?? []), item.targetAcademicLevel ?? ''].filter(Boolean))].map((level) => (
-                                        <option key={level} value={level}>{level}</option>
-                                      ))}
-                                    </Select>
+                                    <>
+                                      <Input
+                                        list={`promotion-level-options-${item.studentId}`}
+                                        value={choice.targetAcademicLevel}
+                                        maxLength={30}
+                                        disabled={!item.canDecide || closePromotionMutation.isPending}
+                                        onChange={(event) => setPromotionChoices((current) => ({
+                                          ...current,
+                                          [item.studentId]: { ...choice, targetAcademicLevel: event.target.value },
+                                        }))}
+                                        aria-label={`Niveau suivant pour ${item.studentName}`}
+                                        placeholder="Saisir le niveau suivant"
+                                      />
+                                      <datalist id={`promotion-level-options-${item.studentId}`}>
+                                        {[...new Set([...academicLevelOptions, item.targetAcademicLevel ?? '', choice.targetAcademicLevel].filter(Boolean))].map((level) => (
+                                          <option key={level} value={level} />
+                                        ))}
+                                      </datalist>
+                                    </>
                                   )}
                                   {choice.decision === 'promoted' && item.studentType !== 'etudiant' && (
                                     <Select
@@ -1060,9 +1076,12 @@ export function Results() {
               </Select>
             </Field>
             <Field label={t("Matière")} htmlFor="gSubject">
-              <Select id="gSubject" value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })}>
-                {(meta.data?.subjects ?? subjects).map((subject) => <option key={subject} value={subject}>{subject}</option>)}
-              </Select>
+              <Input id="gSubject" list="grade-subject-options" value={form.subject}
+                onChange={(event) => setForm({ ...form, subject: event.target.value })}
+                placeholder={meta.data?.higherEducation ? 'Saisir une matière ou un domaine' : 'Matière'} />
+              <datalist id="grade-subject-options">
+                {subjectOptions.map((subject) => <option key={subject} value={subject} />)}
+              </datalist>
             </Field>
             <Field label={t("Période")} htmlFor="gTerm">
               <Select id="gTerm" value={form.term} onChange={(event) => setForm({ ...form, term: event.target.value })}>
@@ -1162,7 +1181,15 @@ export function Results() {
 
         <div className="row gap-8 wrap mt-16" style={{ alignItems: 'flex-end' }}>
           <Field label="Nouvelle matière" htmlFor="newSubject">
-            <Input id="newSubject" value={newSubject.name} onChange={(event) => setNewSubject({ ...newSubject, name: event.target.value })} placeholder="Sciences économiques" />
+            <Input id="newSubject" value={newSubject.name} onChange={(event) => setNewSubject({ ...newSubject, name: event.target.value })} placeholder={meta.data?.higherEducation ? 'Matière ou domaine' : 'Sciences économiques'} />
+          </Field>
+          <Field label="Niveau (facultatif)" htmlFor="newSubjectLevel">
+            <Input id="newSubjectLevel" list="subject-level-options" maxLength={30} value={newSubject.level}
+              onChange={(event) => setNewSubject({ ...newSubject, level: event.target.value })}
+              placeholder={meta.data?.higherEducation ? 'Niveau ou parcours' : 'Tous niveaux'} />
+            <datalist id="subject-level-options">
+              {academicLevelOptions.map((level) => <option key={level} value={level} />)}
+            </datalist>
           </Field>
           <Field label="Coefficient" htmlFor="newCoef">
             <Input id="newCoef" type="number" min={1} max={10} value={newSubject.coefficient} onChange={(event) => setNewSubject({ ...newSubject, coefficient: event.target.value })} />

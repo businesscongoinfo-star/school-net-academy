@@ -16,7 +16,9 @@ import { Button, Field, Input, Select } from '../components/ui';
 import { useToast } from '../components/toast';
 import { COUNTRIES, countryByCode, convertFromFcfa, formatCurrency } from '../lib/countries';
 import type { CatalogResponse, Plan, User } from '../lib/types';
-import { INSTITUTION_TYPE_OPTIONS, type InstitutionType } from '../lib/institution-types';
+import {
+  INSTITUTION_TYPE_OPTIONS, isHigherEducationInstitutionType, type InstitutionType,
+} from '../lib/institution-types';
 import { StaticText } from '../components/static-text';
 
 
@@ -119,7 +121,7 @@ export function Signup() {
   const plans: Plan[] = (catalog?.plans ?? []).filter((plan) =>
     ['essentiel', 'pro'].includes(plan.id) && !plan.manualOnly);
   const selectedPlan = plans.find((plan) => plan.id === planId) ?? null;
-  const universitySignup = kind === 'universite' || institutionType === 'universite';
+  const higherEducationSignup = kind === 'universite' || isHigherEducationInstitutionType(institutionType);
 
   useEffect(() => {
     if (!catalog) return;
@@ -132,7 +134,7 @@ export function Signup() {
   }, [catalog, plans, searchParams, selectedPlan]);
 
   const canNext = step === 0
-    ? schoolName.trim().length >= 3 && !universitySignup
+    ? schoolName.trim().length >= 3 && !higherEducationSignup
     : step === 2
       ? Boolean(selectedPlan)
       : true;
@@ -140,8 +142,8 @@ export function Signup() {
   async function submit() {
     setError(null);
     if (googleLoading) return;
-    if (universitySignup) {
-      setError(t('Les comptes universitaires sont ouverts par le support. Contactez notre équipe pour démarrer la procédure.'));
+    if (higherEducationSignup) {
+      setError(t('Les établissements d’enseignement supérieur (universités, instituts et centres de formation) sont ouverts par le support. Contactez notre équipe pour démarrer la procédure.'));
       setStep(0);
       return;
     }
@@ -413,12 +415,12 @@ export function Signup() {
                   ))}
                 </div>
               </div>
-              {universitySignup && (
+              {higherEducationSignup && (
                 <div className="callout">
                   <GraduationCap size={17} />
                   <div className="grow">
-                    <strong>{t('Université ou institut ?')}</strong>
-                    <p className="small">{t('Les comptes universitaires sont ouverts par le support et activés manuellement. Aucun tarif ni paiement public n’est proposé.')}</p>
+                    <strong>{t('Établissement d’enseignement supérieur ?')}</strong>
+                    <p className="small">{t('Les comptes d’universités, d’instituts et de centres de formation sont ouverts par le support et activés manuellement. Aucun tarif ni paiement public n’est proposé.')}</p>
                     {supportHref && <a className="link-inline" href={supportHref}>
                       {t('Contacter le support')}
                     </a>}

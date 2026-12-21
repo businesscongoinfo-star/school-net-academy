@@ -286,6 +286,9 @@ export interface Meta {
   }[];
   subjects: string[];
   levels: string[];
+  institutionType?: string;
+  kind?: string;
+  higherEducation?: boolean;
   terms: string[];
   currentTerm: string;
   currentAcademicYear: string;

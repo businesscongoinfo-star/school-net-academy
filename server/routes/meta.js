@@ -5,13 +5,38 @@ import { userCanAccessStaffModule, userHasStaffPermission } from '../roles.js';
 import { enabledModuleCodesForUser } from '../modules.js';
 import { currentAcademicYear } from '../promotions.js';
 import { reportProfileFor } from '../reportProfiles.js';
+import { isHigherEducationInstitution, normalizeInstitutionType } from '../institution-types.js';
 
 const router = Router();
+
+const SCHOOL_SUBJECTS = [
+  'Mathématiques', 'Français', 'Anglais', 'Physique-Chimie', 'SVT', 'Histoire-Géographie',
+  'Informatique', 'Philosophie', 'Éducation civique', 'EPS',
+];
+const SCHOOL_SUBJECT_TYPE_IDS = new Set(['ecole', 'college', 'lycee', 'groupe_mixte']);
+
+function uniqueLabels(values) {
+  const seen = new Set();
+  return values.map((value) => String(value ?? '').trim())
+    .filter((value) => {
+      const key = value.toLocaleLowerCase();
+      if (!value || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
 
 router.get('/', asyncHandler(async (req, res) => {
   const user = req.user;
   const scope = parentScope(user);
   const schoolId = schoolIdOf(user);
+  const institution = schoolId
+    ? get('SELECT kind, institution_type FROM tenants WHERE id = ?', schoolId)
+    : null;
+  const institutionType = institution
+    ? normalizeInstitutionType(institution.institution_type, institution.kind)
+    : 'ecole';
+  const higherEducation = isHigherEducationInstitution(institution);
   const profile = reportProfileFor(schoolId);
   const periodCount = Math.max(1, Math.min(12, Number(profile.howManyPeriods) || 3));
   const terms = Array.from({ length: periodCount }, (_, index) => `${profile.periodLabel} ${index + 1}`);
@@ -84,17 +109,47 @@ router.get('/', asyncHandler(async (req, res) => {
     ...sq('p').params,
   ).map((item) => ({ ...item, tuitionFee: canViewFees ? item.tuitionFee : null })) : [];
 
-  const subjects = all(`SELECT DISTINCT t.subject FROM teachers t WHERE ${sq('t').sql} ORDER BY t.subject`,
-    ...sq('t').params).map((r) => r.subject);
+  // Matières et niveaux sont des suggestions, jamais une liste de validation.
+  // Les niveaux n'ont aucun jeu de valeurs imposé : l'établissement les crée
+  // librement et les réutilise ensuite depuis ses propres données.
+  const savedSubjects = schoolId ? all(`
+    SELECT subject AS name FROM teachers WHERE school_id = ? AND trim(COALESCE(subject, '')) <> ''
+    UNION SELECT name FROM subjects WHERE school_id = ? AND active = 1 AND trim(COALESCE(name, '')) <> ''
+    UNION SELECT subject AS name FROM courses WHERE school_id = ? AND trim(COALESCE(subject, '')) <> ''
+    UNION SELECT subject AS name FROM grades WHERE school_id = ? AND trim(COALESCE(subject, '')) <> ''
+  `, schoolId, schoolId, schoolId, schoolId).map((item) => item.name) : [];
+  const savedLevels = schoolId ? all(`
+    SELECT level AS name FROM classes WHERE school_id = ? AND trim(COALESCE(level, '')) <> ''
+    UNION SELECT level AS name FROM courses WHERE school_id = ? AND trim(COALESCE(level, '')) <> ''
+    UNION SELECT academic_level AS name FROM students WHERE school_id = ? AND trim(COALESCE(academic_level, '')) <> ''
+    UNION SELECT level AS name FROM admissions WHERE school_id = ? AND trim(COALESCE(level, '')) <> ''
+    UNION SELECT level AS name FROM subjects WHERE school_id = ? AND active = 1 AND trim(COALESCE(level, '')) <> ''
+    UNION SELECT target_academic_level AS name FROM student_promotions WHERE school_id = ? AND trim(COALESCE(target_academic_level, '')) <> ''
+  `, schoolId, schoolId, schoolId, schoolId, schoolId, schoolId).map((item) => item.name) : [];
+  const savedAcademicLevels = schoolId ? all(`
+    SELECT academic_level AS name FROM students WHERE school_id = ? AND trim(COALESCE(academic_level, '')) <> ''
+    UNION SELECT source_academic_level AS name FROM student_promotions WHERE school_id = ? AND trim(COALESCE(source_academic_level, '')) <> ''
+    UNION SELECT target_academic_level AS name FROM student_promotions WHERE school_id = ? AND trim(COALESCE(target_academic_level, '')) <> ''
+    UNION SELECT level AS name FROM courses WHERE school_id = ? AND trim(COALESCE(level, '')) <> ''
+    UNION SELECT level AS name FROM subjects WHERE school_id = ? AND active = 1 AND trim(COALESCE(level, '')) <> ''
+    UNION SELECT level AS name FROM admissions WHERE school_id = ? AND trim(COALESCE(level, '')) <> ''
+  `, schoolId, schoolId, schoolId, schoolId, schoolId, schoolId).map((item) => item.name) : [];
+  const subjects = uniqueLabels([
+    ...savedSubjects,
+    ...(SCHOOL_SUBJECT_TYPE_IDS.has(institutionType) ? SCHOOL_SUBJECTS : []),
+  ]).sort((left, right) => left.localeCompare(right, 'fr', { sensitivity: 'base' }));
+  const levels = uniqueLabels(savedLevels);
+  const academicLevels = uniqueLabels(savedAcademicLevels);
 
   res.json({
     classes,
     teachers,
     students,
-    subjects: [...new Set([...subjects,
-      'Mathématiques', 'Français', 'Anglais', 'Physique-Chimie', 'SVT', 'Histoire-Géographie',
-      'Informatique', 'Philosophie', 'Éducation civique', 'EPS'])].sort(),
-    levels: ['6ème', '5ème', '4ème', '3ème', '2nde', '1ère', 'Terminale'],
+    institutionType,
+    kind: institution?.kind ?? 'ecole',
+    higherEducation,
+    subjects,
+    levels,
     terms,
     currentTerm,
     currentAcademicYear: currentAcademicYear(),
@@ -104,7 +159,7 @@ router.get('/', asyncHandler(async (req, res) => {
     faculties,
     programs,
     degrees: ['Licence', 'Master', 'Doctorat', 'BTS', 'Certificat'],
-    academicLevels: ['L1', 'L2', 'L3', 'M1', 'M2', 'D1', 'D2'],
+    academicLevels,
     days: ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'],
     attendanceSessions: ['Journée', 'Avant-midi', 'Après-midi', 'Soir', '08:00', '10:00', '14:00'],
     scheduleKinds: ['Cours', 'TD', 'TP', 'Examen', 'Soutenance'],
