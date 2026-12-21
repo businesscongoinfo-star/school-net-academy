@@ -528,8 +528,11 @@ function auditDescriptor(event) {
     return { module: 'courses', label: 'Ressource pédagogique', entity: event.entity ?? 'learning_resource', classScoped: false };
   }
   if (/^ecole\./i.test(action)) {
+    // Preparing an archive is a platform operation, not a school movement:
+    // its own outbound alert would add a tenant-scoped email after the snapshot
+    // and make that just-prepared archive fail the deletion integrity check.
     const allowed = new Set([
-      'ecole.activation_manuelle', 'ecole.archive_preparee',
+      'ecole.activation_manuelle',
       'ecole.modules', 'ecole.supprimee', 'ecole.maj', 'ecole.actif', 'ecole.suspendu',
     ]);
     if (!allowed.has(action)) return null;

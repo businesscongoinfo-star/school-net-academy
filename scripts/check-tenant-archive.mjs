@@ -22,6 +22,15 @@ process.env.SUPABASE_SECRET_KEY = '';
 process.env.SUPABASE_PUBLISHABLE_KEY = '';
 process.env.NEXT_PUBLIC_SUPABASE_URL = '';
 process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = '';
+process.env.MAIL_RELAY_URL = '';
+process.env.MAIL_RELAY_SECRET = '';
+process.env.MAIL_PROVIDER = 'none';
+process.env.RESEND_API_KEY = '';
+process.env.BREVO_API_KEY = '';
+process.env.SMTP_HOST = '';
+process.env.SMTP_PORT = '';
+process.env.SMTP_USER = '';
+process.env.SMTP_PASS = '';
 
 let server = null;
 let closeDatabase = () => {};
@@ -42,6 +51,7 @@ try {
   const { ensureParentAccess } = await import('../server/parentAccess.js');
   const { issueStudentInvitation, inspectStudentInvitation } = await import('../server/studentInvitation.js');
   const { default: platformRoutes } = await import('../server/routes/platform.js');
+  const { businessMovementMiddleware } = await import('../server/business-alerts.js');
   const { default: dataRoutes } = await import('../server/routes/data.js');
   const { default: studentPortalRoutes } = await import('../server/routes/student-portal.js');
   migrate();
@@ -228,6 +238,7 @@ try {
     }
     next();
   });
+  app.use(businessMovementMiddleware);
   app.use('/api/platform', platformRoutes);
   app.use('/api/export', dataRoutes);
   app.use('/api/student-portal', studentPortalRoutes);
@@ -310,6 +321,9 @@ try {
   assert(preparedDownload.status === 200 && preparedDownload.data?.archive?.status === 'prepared'
     && preparedDownload.data?.tables?.students?.some((student) => student.id === 'student_target'),
   'Le contenu complet est téléchargeable et consultable avant suppression');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert(!get("SELECT id FROM email_outbox WHERE tenant_id = ? AND kind = 'mouvement-etablissement'", targetId),
+    'La préparation d’archive ne crée pas d’e-mail qui rendrait immédiatement l’archive obsolète');
   const deniedDelete = await request(`/tenants/${targetId}`, {
     method: 'DELETE', role: 'manager',
     body: { archiveId: preparation.data.archive.id, confirmation: 'École cible' },
