@@ -6,6 +6,7 @@ import { useAuth } from './lib/auth';
 import { hasStaffModule, hasStaffPermission } from './lib/staff-permissions';
 import { get } from './lib/api';
 import { useLanguage, translate } from './lib/language';
+import { supabaseRecoveryRedirect } from './lib/supabase-recovery.mjs';
 import { AppShell } from './components/layout';
 import { StaticI18nAttributes } from './components/static-i18n-attributes';
 import { ErrorBoundary } from './components/error-boundary';
@@ -231,6 +232,10 @@ function RoleGate({ roles, module, service, permission, children }: { roles: str
 export function App() {
   // Recalcule aussi les dates des pages ouvertes lors d'un changement de langue.
   useLanguage();
+  const location = useLocation();
+  const recoveryRedirect = supabaseRecoveryRedirect(location);
+  if (recoveryRedirect) return <Navigate to={recoveryRedirect} replace />;
+
   return (
     <ErrorBoundary>
       <StaticI18nAttributes />

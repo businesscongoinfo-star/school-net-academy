@@ -1076,15 +1076,32 @@ export function welcomeEmail({ name, tenantName, email, temporaryPassword, login
 }
 
 export function resetEmail({ name, link, minutes = 30 }) {
+  const duration = Math.min(1440, Math.max(1, Math.floor(Number(minutes) || 30)));
+  const recipientName = String(name ?? '').trim();
+  const greeting = recipientName ? `Bonjour ${recipientName},` : 'Bonjour,';
+  const expiryCard = `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;background:#f0fdfa;border:1px solid #ccfbf1;border-radius:12px">
+      <tr>
+        <td width="82" align="center" valign="middle" style="width:82px;padding:16px 8px">
+          <span style="display:inline-block;padding:9px 10px;border-radius:9px;background:#ccfbf1;color:#0f766e;font-size:12px;font-weight:700;letter-spacing:.04em">${duration} MIN</span>
+        </td>
+        <td valign="middle" style="padding:16px 16px 16px 4px;color:#334155;font-size:14px;line-height:1.6">
+          <strong style="color:#0f172a;font-size:14px">Un lien privé, à usage unique</strong><br>
+          Il expire dans ${duration} minutes. Si vous ne l’avez pas demandé, ignorez ce message.
+        </td>
+      </tr>
+    </table>
+  `.trim();
+
   return {
     subject: 'Réinitialisation de votre mot de passe — School Net Academy',
     html: renderEmail({
-      title: 'Réinitialiser votre mot de passe',
-      preheader: 'Lien valable 30 minutes, à usage unique.',
-      intro: `Bonjour ${name || ''}, nous avons reçu une demande de réinitialisation du mot de passe associé à votre compte.`,
-      blocks: [{ text: `Ce lien est valable ${minutes} minutes et ne peut être utilisé qu’une seule fois.` }],
-      cta: { label: 'Choisir un nouveau mot de passe', url: link, fallbackUrl: link },
-      footnote: 'Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail : votre mot de passe reste inchangé.',
+      title: 'Sécurisons votre compte',
+      preheader: `Votre lien sécurisé expire dans ${duration} minutes.`,
+      intro: `${greeting} nous avons reçu une demande pour choisir un nouveau mot de passe associé à votre compte School Net Academy.`,
+      blocks: [{ html: expiryCard }],
+      cta: { label: 'Créer mon nouveau mot de passe', url: link, fallbackUrl: link },
+      footnote: 'Votre mot de passe ne change pas tant que le lien n’est pas utilisé. Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail et contactez notre assistance en cas de doute.',
     }),
   };
 }

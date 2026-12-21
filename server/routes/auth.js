@@ -304,11 +304,10 @@ router.get('/me', requireAuth, (req, res) => {
 });
 
 /**
- * Mot de passe oublié — envoi d'un e-mail réel.
- *  1. Supabase Auth envoie son e-mail de récupération (fonctionne sans SMTP propre,
- *     quota du service intégré).
- *  2. Si un fournisseur e-mail est configuré (Resend/SMTP), on envoie aussi notre
- *     gabarit de marque avec un jeton maison (30 min, usage unique).
+ * Mot de passe oublié — envoi d'un lien à usage unique.
+ *  1. Envoi prioritaire de notre e-mail de marque avec un jeton local (30 min).
+ *  2. Supabase Auth n'envoie son lien qu'en secours si le fournisseur de marque
+ *     n'a pas confirmé la livraison, afin d'éviter les deux e-mails concurrents.
  * Le lien n'est JAMAIS renvoyé dans la réponse HTTP en production.
  */
 router.post('/forgot', asyncHandler(async (req, res) => {
@@ -352,11 +351,6 @@ router.post('/forgot', asyncHandler(async (req, res) => {
     // après un redémarrage, ce lien pourrait être impossible à valider.
     run('UPDATE password_resets SET used_at = ? WHERE token = ?', now(), digestPasswordResetToken(token));
   } else {
-    if (supabaseAuthEnabled) {
-      const recovery = await requestPasswordRecovery(email, `${origin}/reinitialiser`);
-      results.supabase = recovery.sent;
-    }
-
     mail = await sendMail({
       to: email,
       kind: 'reinitialisation',
@@ -365,6 +359,13 @@ router.post('/forgot', asyncHandler(async (req, res) => {
       ...resetEmail({ name: user.name, link: localLink, minutes: 30 }),
     });
     results.mail = mail.status === 'envoye';
+
+    // Préférer l'e-mail School Net Academy. L'e-mail Supabase sert uniquement
+    // de secours si le relais de marque n'a pas confirmé l'envoi.
+    if (!results.mail && supabaseAuthEnabled) {
+      const recovery = await requestPasswordRecovery(email, `${origin}/reinitialiser`);
+      results.supabase = recovery.sent;
+    }
   }
   // Seul notre propre fournisseur prouve qu'un message est parti : Supabase
   // répond « ok » dès qu'il accepte la demande, même quand son service

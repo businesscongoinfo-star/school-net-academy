@@ -9,6 +9,7 @@ import { LanguageSelector } from '../components/language-selector';
 import { PUBLIC_COPY } from '../lib/public-languages';
 import { Button, Field, Input } from '../components/ui';
 import { contactHref, mergeContent, useSiteContent } from '../lib/content';
+import { readSupabaseRecoveryTokens } from '../lib/supabase-recovery.mjs';
 
 function AuthFrame({ title, subtitle, children, showBackLink = true }: { title: string; subtitle: string; children: React.ReactNode; showBackLink?: boolean }) {
   const __snaLanguage = useLanguageForStaticUI();
@@ -128,25 +129,13 @@ export function ForgotPassword() {
   );
 }
 
-/** Supabase renvoie les jetons dans le fragment (#access_token=…) après le clic. */
-function readSupabaseTokens() {
-  if (typeof window === 'undefined') return { accessToken: '', type: '', error: '' };
-  const raw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : window.location.hash;
-  const hash = new URLSearchParams(raw);
-  const query = new URLSearchParams(window.location.search);
-  const accessToken = hash.get('access_token') ?? '';
-  const type = hash.get('type') ?? '';
-  const error = hash.get('error_description') ?? query.get('error_description') ?? '';
-  return { accessToken, type, error };
-}
-
 export function ResetPassword() {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const token = params.get('token') ?? '';
-  const [supabase] = useState(readSupabaseTokens);
+  const [supabase] = useState(() => readSupabaseRecoveryTokens(window.location));
   const accessToken = supabase.accessToken;
   useEffect(() => {
     if (accessToken || supabase.type || supabase.error) {
