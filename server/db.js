@@ -454,6 +454,20 @@ CREATE TABLE IF NOT EXISTS promotion_settings (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS promotion_paths (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  source_level TEXT NOT NULL,
+  target_level TEXT,
+  graduates INTEGER NOT NULL DEFAULT 0 CHECK (graduates IN (0, 1)),
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  UNIQUE (school_id, source_level),
+  CHECK ((graduates = 1 AND target_level IS NULL)
+      OR (graduates = 0 AND target_level IS NOT NULL AND trim(target_level) <> '')),
+  CHECK (target_level IS NULL OR target_level <> source_level)
+);
+
 CREATE TABLE IF NOT EXISTS promotion_closures (
   id TEXT PRIMARY KEY,
   school_id TEXT NOT NULL,
@@ -1779,7 +1793,7 @@ export function migrate() {
  * table listée possède bien une colonne `school_id` indexée.
  */
 export const SCHOOL_TABLES = [
-  'teachers', 'classes', 'students', 'student_promotions', 'promotion_settings', 'promotion_closures',
+  'teachers', 'classes', 'students', 'student_promotions', 'promotion_settings', 'promotion_paths', 'promotion_closures',
   'admissions', 'payments', 'courses',
   'announcements', 'grades', 'faculties', 'programs', 'course_units',
   'schedules', 'books', 'loans', 'attendance', 'attendance_auto_markers',

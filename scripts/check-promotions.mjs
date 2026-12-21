@@ -18,7 +18,7 @@ process.env.DB_FILE = path.join(temp, 'school-net.db');
 
 const { migrate, run, get, all, closeDatabase } = await import('../server/db.js');
 const {
-  academicYearRange, academicYearForDate, promotionResult, schoolLevelProgression,
+  academicYearRange, academicYearForDate, promotionResult,
   termPeriodIndex, universityLevelProgression,
 } = await import('../server/promotions.js');
 
@@ -49,17 +49,17 @@ try {
     assert.equal(promotionResult(9.99, { scale: 20, passing: 10 }).decision, 'repeat');
     assert.equal(promotionResult(12, { scale: 100, passing: 60 }).decision, 'promoted');
   });
-  check('school and university level sequences', () => {
-    assert.deepEqual(schoolLevelProgression('6ème A'), { sourceLevel: '6ème', targetLevel: '5ème', graduates: false });
-    assert.deepEqual(schoolLevelProgression('Terminale C'), { sourceLevel: 'Terminale', targetLevel: null, graduates: true });
+  check('university progression follows the configured degree; custom tracks stay unresolved', () => {
+    assert.deepEqual(universityLevelProgression('L1', 'Licence'), { sourceLevel: 'L1', targetLevel: 'L2', graduates: false });
     assert.deepEqual(universityLevelProgression('L2', 'Licence'), { sourceLevel: 'L2', targetLevel: 'L3', graduates: false });
     assert.deepEqual(universityLevelProgression('M2', 'Master'), { sourceLevel: 'M2', targetLevel: null, graduates: true });
     assert.equal(universityLevelProgression('L2', 'Certificat'), null);
+    assert.equal(universityLevelProgression('LD', 'Licence'), null);
   });
 
   migrate();
   const ts = '2026-06-01T12:00:00.000Z';
-  const schoolIds = ['promotion-auto-test', 'promotion-manual-test'];
+  const schoolIds = ['promotion-auto-test', 'promotion-manual-test', 'promotion-configured-test'];
   for (const id of schoolIds) {
     run(`INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, status, plan, seats, created_at, updated_at)
          VALUES (?, ?, 'ecole', 'ecole', 'Congo', 'CG', 'XAF', 'actif', 'pro', 100, ?, ?)`,
@@ -103,6 +103,13 @@ try {
   makeStudent('manual-student', schoolIds[1], 'Direction', 'manual-alpha');
   [12, 13, 12].forEach((score, index) => makeGrade(`manual-t${index + 1}`, schoolIds[1], 'manual-student', `Trimestre ${index + 1}`, score));
 
+  makeClass('configured-5e', schoolIds[2], 'Groupe 5e', '5e');
+  makeClass('configured-6e', schoolIds[2], 'Groupe 6e', '6e');
+  makeStudent('configured-pass', schoolIds[2], 'Parcours personnalisé', 'configured-5e');
+  makeStudent('configured-grad', schoolIds[2], 'Parcours diplômant', 'configured-6e');
+  [14, 13, 15].forEach((score, index) => makeGrade(`configured-pass-t${index + 1}`, schoolIds[2], 'configured-pass', `Trimestre ${index + 1}`, score));
+  [14, 15, 16].forEach((score, index) => makeGrade(`configured-grad-t${index + 1}`, schoolIds[2], 'configured-grad', `Trimestre ${index + 1}`, score));
+
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -127,6 +134,10 @@ try {
   };
 
   await checkAsync('automatic mode refuses an incomplete annual record and reveals only its school', async () => {
+    const paths = await request('/promotions/paths', {
+      method: 'PUT', body: { paths: [{ sourceLevel: '6ème', targetLevel: '5ème', graduates: false }] },
+    });
+    assert.equal(paths.status, 200, paths.body.error);
     const mode = await request('/promotions/settings', { method: 'PATCH', body: { mode: 'automatic' } });
     assert.equal(mode.status, 200);
     const result = await request('/promotions?academicYear=2025-2026');
@@ -169,6 +180,48 @@ try {
     assert.equal(lockedGrade.status, 400);
   });
 
+  await checkAsync('a school-specific pathway sends a successful 5e student to its configured 6e and stays tenant-scoped', async () => {
+    const schoolId = schoolIds[2];
+    const mode = await request('/promotions/settings', { schoolId, method: 'PATCH', body: { mode: 'automatic' } });
+    assert.equal(mode.status, 200);
+    const before = await request('/promotions?academicYear=2025-2026', { schoolId });
+    const beforeItem = before.body.items.find((item) => item.studentId === 'configured-pass');
+    assert.equal(beforeItem.state, 'blocked');
+    assert.match(beforeItem.reason, /Parcours automatique non configuré/);
+
+    const invalidPath = await request('/promotions/paths', {
+      schoolId, method: 'PUT', body: { paths: [{ sourceLevel: '5e', targetLevel: 'Niveau absent', graduates: false }] },
+    });
+    assert.equal(invalidPath.status, 400);
+
+    const configuredPaths = [
+      { sourceLevel: '5e', targetLevel: '6e', graduates: false },
+      { sourceLevel: '6e', targetLevel: null, graduates: true },
+    ];
+    const saved = await request('/promotions/paths', { schoolId, method: 'PUT', body: { paths: configuredPaths } });
+    assert.equal(saved.status, 200, saved.body.error);
+    assert.deepEqual(saved.body.paths, configuredPaths);
+    const preview = await request('/promotions?academicYear=2025-2026', { schoolId });
+    const item = preview.body.items.find((row) => row.studentId === 'configured-pass');
+    const graduate = preview.body.items.find((row) => row.studentId === 'configured-grad');
+    assert.equal(item.suggestedDecision, 'promoted');
+    assert.equal(item.targetLevel, '6e');
+    assert.equal(item.targetClassId, 'configured-6e');
+    assert.equal(item.canPromoteAutomatically, true);
+    assert.equal(graduate.suggestedDecision, 'graduated');
+    assert.equal(graduate.targetLevel, null);
+    assert.equal(graduate.canPromoteAutomatically, true);
+    assert.deepEqual(preview.body.paths, configuredPaths);
+
+    const closed = await request('/promotions/close', { schoolId, method: 'POST', body: { academicYear: '2025-2026' } });
+    assert.equal(closed.status, 200, closed.body.error);
+    assert.equal(get('SELECT class_id AS classId FROM students WHERE id = ?', 'configured-pass').classId, 'configured-6e');
+    assert.equal(get('SELECT status FROM students WHERE id = ?', 'configured-grad').status, 'diplome');
+    assert.equal(get('SELECT target_level AS targetLevel FROM student_promotions WHERE student_id = ?', 'configured-pass').targetLevel, '6e');
+    const otherSchool = await request('/promotions?academicYear=2025-2026', { schoolId: schoolIds[1] });
+    assert.deepEqual(otherSchool.body.paths, []);
+  });
+
   await checkAsync('manual mode supports custom levels, rejects a cross-school destination, and applies the director choice', async () => {
     const preview = await request('/promotions?academicYear=2025-2026', { schoolId: schoolIds[1] });
     assert.equal(preview.status, 200);
@@ -196,7 +249,11 @@ try {
   });
 
   const tableIsolated = all('SELECT school_id AS schoolId FROM student_promotions').every((row) => schoolIds.includes(row.schoolId));
-  check('promotion decision records carry a school boundary', () => assert.equal(tableIsolated, true));
+  const pathsIsolated = all('SELECT school_id AS schoolId FROM promotion_paths').every((row) => schoolIds.includes(row.schoolId));
+  check('promotion decisions and configured paths carry a school boundary', () => {
+    assert.equal(tableIsolated, true);
+    assert.equal(pathsIsolated, true);
+  });
 } finally {
   if (server) await new Promise((resolve) => server.close(resolve));
   closeDatabase();

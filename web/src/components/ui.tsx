@@ -134,8 +134,8 @@ export function Badge({ tone = 'neutral', children, dot }: { tone?: Tone; childr
 
 /* ---------------------------------- Card --------------------------------- */
 
-export function Card({ className, style, children }: { className?: string; style?: CSSProperties; children: ReactNode }) {
-  return <div className={clsx('card', className)} style={style}>{children}</div>;
+export function Card({ id, className, style, children }: { id?: string; className?: string; style?: CSSProperties; children: ReactNode }) {
+  return <div id={id} className={clsx('card', className)} style={style}>{children}</div>;
 }
 
 export function SectionHead({ title, action }: { title: ReactNode; action?: ReactNode }) {

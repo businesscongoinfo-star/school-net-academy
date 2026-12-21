@@ -851,4 +851,20 @@ export const FOCUSED_PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
     'طلبات الدفع: {count}',
     'Pedidos de pagamento: {count}',
   ],
+  'Parcours automatiques par niveau': [
+    'Automatic progression by level',
+    'Mpangilio wa kupanda kiotomatiki kwa kiwango',
+    'الانتقال التلقائي حسب المستوى',
+    'Progressão automática por nível',
+  ],
+  'Configurez les transitions utilisées par le calcul automatique. Sans règle, une promotion automatique est bloquée pour ce niveau; les décisions manuelles restent possibles.': [
+    'Configure the transitions used for automatic decisions. Without a rule, automatic promotion is blocked for this level; manual decisions remain available.',
+    'Sanidi hatua zinazotumiwa kwa maamuzi ya kiotomatiki. Bila kanuni, kupandishwa kiotomatiki kwa kiwango hiki huzuiwa; maamuzi ya mikono bado yanawezekana.',
+    'اضبط الانتقالات المستخدمة للقرارات التلقائية. من دون قاعدة، يتوقف الترفيع التلقائي لهذا المستوى؛ وتظل القرارات اليدوية متاحة.',
+    'Configure as transições usadas nas decisões automáticas. Sem uma regra, a progressão automática deste nível é bloqueada; as decisões manuais continuam disponíveis.',
+  ],
+  'Enregistrer le parcours': ['Save progression path', 'Hifadhi mpangilio wa kupanda', 'حفظ مسار التقدم', 'Guardar percurso'],
+  'Destination': ['Destination', 'Unakoelekea', 'الوجهة', 'Destino'],
+  'Non configuré': ['Not configured', 'Haijasanidiwa', 'غير مُعدّ', 'Não configurado'],
+  'Diplômer à ce niveau': ['Graduate at this level', 'Hitimu katika kiwango hiki', 'التخرج في هذا المستوى', 'Concluir neste nível'],
 };

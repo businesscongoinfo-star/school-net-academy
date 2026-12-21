@@ -568,6 +568,8 @@ export const DASHBOARD_TRANSLATIONS: Record<string, DashboardTranslation> = {
   'Repas & cantine': ['Meals & canteen', 'Milo na kantini', 'الوجبات والمقصف', 'Refeições e cantina'],
   'Reste à régler · {type}': ['Remaining due · {type}', 'Salio la kulipa · {type}', 'المبلغ المتبقي للدفع · {type}', 'Valor por pagar · {type}'],
   'Saisir et suivre les résultats': ['Enter and track results', 'Weka na ufuatilie matokeo', 'أدخل النتائج وتابعها', 'Registar e acompanhar os resultados'],
+  'Délibérations & passages annuels': ['Annual reviews & progression', 'Majadiliano ya mwaka na uamuzi wa kupandishwa', 'المداولات السنوية وقرارات الانتقال', 'Deliberações anuais e decisões de progressão'],
+  'Clôture, promotion, redoublement ou diplôme': ['Annual closing, promotion, repetition or graduation', 'Kufunga mwaka, kupandishwa, kurudia au kuhitimu', 'إقفال العام والترقية أو الإعادة أو التخرج', 'Fecho anual, progressão, repetição ou conclusão'],
   'Semestres et crédits': ['Semesters and credits', 'Mihula na mikopo', 'الفصول الدراسية والاعتمادات', 'Semestres e créditos'],
   'Suivez l’accueil des enfants, les groupes, les présences, les repas et les échanges avec les familles.': ['Track childcare, groups, attendance, meals and communication with families.', 'Fuatilia mapokezi ya watoto, vikundi, mahudhurio, milo na mawasiliano na familia.', 'تابع استقبال الأطفال والمجموعات والحضور والوجبات والتواصل مع الأسر.', 'Acompanhe o acolhimento das crianças, os grupos, as presenças, as refeições e a comunicação com as famílias.'],
   'Suivre la journée des enfants': ['Follow the children’s day', 'Fuatilia siku ya watoto', 'تابع يوم الأطفال', 'Acompanhar o dia das crianças'],

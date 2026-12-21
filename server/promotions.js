@@ -2,51 +2,13 @@
  * Annual progression helpers shared by the deliberation API and its tests.
  *
  * Period marks are stored on 20. Promotion uses the establishment's bulletin
- * scale and passing threshold. Unknown/custom levels are deliberately left for
- * the director to resolve rather than guessed by the automatic workflow.
+ * scale and passing threshold. School-level transitions are configured per
+ * institution; unknown university tracks remain manual rather than guessed.
  */
 import { toScale } from './reportProfiles.js';
 
 const stripMarks = (value) => String(value ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
 const compact = (value) => stripMarks(value).toLowerCase().replace(/[^a-z0-9]/g, '');
-
-const SCHOOL_LEVELS = [
-  'Petite section', 'Moyenne section', 'Grande section',
-  'CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2',
-  '6ème', '5ème', '4ème', '3ème', '2nde', '1ère', 'Terminale',
-];
-const SCHOOL_LEVEL_ALIASES = new Map([
-  ['petitesection', 'Petite section'], ['ps', 'Petite section'],
-  ['moyennesection', 'Moyenne section'], ['ms', 'Moyenne section'],
-  ['grandesection', 'Grande section'], ['gs', 'Grande section'],
-  ['cp', 'CP1'], ['cp1', 'CP1'], ['cp2', 'CP2'],
-  ['ce1', 'CE1'], ['ce2', 'CE2'], ['cm1', 'CM1'], ['cm2', 'CM2'],
-  ['6e', '6ème'], ['6eme', '6ème'], ['sixieme', '6ème'],
-  ['5e', '5ème'], ['5eme', '5ème'], ['cinquieme', '5ème'],
-  ['4e', '4ème'], ['4eme', '4ème'], ['quatrieme', '4ème'],
-  ['3e', '3ème'], ['3eme', '3ème'], ['troisieme', '3ème'],
-  ['2nde', '2nde'], ['2de', '2nde'], ['2nd', '2nde'], ['seconde', '2nde'],
-  ['1ere', '1ère'], ['premiere', '1ère'],
-  ['terminale', 'Terminale'], ['term', 'Terminale'],
-]);
-const SCHOOL_LEVEL_NEXT = new Map(SCHOOL_LEVELS.map((level, index) => [level, SCHOOL_LEVELS[index + 1] ?? null]));
-const SCHOOL_LEVEL_MATCHERS = [...SCHOOL_LEVEL_ALIASES.entries()]
-  .sort(([left], [right]) => right.length - left.length);
-
-function normalizedSchoolLevel(value) {
-  const key = compact(value);
-  for (const [alias, canonical] of SCHOOL_LEVEL_MATCHERS) {
-    if (key === alias || key.startsWith(alias)) return canonical;
-  }
-  return null;
-}
-
-export function schoolLevelProgression(level) {
-  const sourceLevel = normalizedSchoolLevel(level);
-  if (!sourceLevel) return null;
-  const targetLevel = SCHOOL_LEVEL_NEXT.get(sourceLevel) ?? null;
-  return { sourceLevel, targetLevel, graduates: targetLevel === null };
-}
 
 const UNIVERSITY_ALIASES = new Map([
   ['l1', 'L1'], ['licence1', 'L1'], ['l2', 'L2'], ['licence2', 'L2'],

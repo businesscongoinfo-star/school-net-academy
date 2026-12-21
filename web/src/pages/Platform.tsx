@@ -582,10 +582,18 @@ function OverviewTab({
   const base = kpis.actifs + kpis.essais;
   const conversion = base ? Math.round((kpis.actifs / base) * 100) : 0;
   const quickLinks: { id: TabId; label: string; icon: typeof Building2 }[] = [
-    { id: 'tenants', label: 'Gérer les établissements', icon: Building2 },
-    { id: 'subscriptions', label: 'Suivre les abonnements', icon: CreditCard },
-    { id: 'newsletter', label: 'Envoyer une campagne', icon: Megaphone },
-    { id: 'integrations', label: 'Intégrations & clés', icon: Wifi },
+    { id: 'tenants', label: 'Établissements', icon: Building2 },
+    { id: 'modules', label: 'Services par établissement', icon: Layers },
+    { id: 'subscriptions', label: 'Abonnements', icon: CreditCard },
+    { id: 'payments', label: 'Paiements & pays', icon: Wallet },
+    { id: 'support', label: 'Support', icon: Headphones },
+    { id: 'audit', label: 'Journal d’audit', icon: History },
+    { id: 'health', label: 'Santé technique', icon: Activity },
+    { id: 'staff', label: 'Équipe plateforme', icon: Users },
+    { id: 'newsletter', label: 'Newsletter', icon: Megaphone },
+    { id: 'sms', label: 'SMS & WhatsApp', icon: MessageSquare },
+    { id: 'integrations', label: 'Intégrations', icon: Wifi },
+    { id: 'content', label: 'Site public', icon: Globe2 },
   ];
 
   return (

@@ -11,7 +11,7 @@ import { fromMinor } from '../money.js';
 import { notifyGrade, notifyStudent } from '../notify.js';
 import { userCanAccessStaffModule, userHasStaffPermission } from '../roles.js';
 import { enabledModuleCodesForUser } from '../modules.js';
-import { academicYearForDate, academicYearRange, currentAcademicYear, promotionResult, schoolLevelProgression, termPeriodIndex, universityLevelProgression } from '../promotions.js';
+import { academicYearForDate, academicYearRange, currentAcademicYear, promotionResult, termPeriodIndex, universityLevelProgression } from '../promotions.js';
 import {
   EVALUATION_KINDS, groupResults, subjectStats, ranksOf, subjectCatalog, attendanceSummary,
   mentionOf, decisionOf, round2, catalogEntry,
@@ -159,6 +159,14 @@ function promotionContext({ schoolId, academicYear, classId = null, mode = 'manu
     schoolId,
   ).map((item) => ({ ...item, capacity: Number(item.capacity) || 0, activeStudents: Number(item.activeStudents) || 0 }));
   const classesById = new Map(classRows.map((item) => [item.id, item]));
+  const classLevels = [...new Set(classRows.map((item) => String(item.level ?? '').trim()).filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right, 'fr'));
+  const paths = all(
+    `SELECT source_level AS sourceLevel, target_level AS targetLevel, graduates
+       FROM promotion_paths WHERE school_id = ? ORDER BY source_level COLLATE NOCASE`,
+    schoolId,
+  ).map((item) => ({ ...item, graduates: Boolean(item.graduates) }));
+  const pathsBySourceLevel = new Map(paths.map((item) => [item.sourceLevel, item]));
   const movements = new Map();
 
   for (const student of roster) {
@@ -169,9 +177,17 @@ function promotionContext({ schoolId, academicYear, classId = null, mode = 'manu
       present: [], missing: Array.from({ length: periods }, (_, index) => index + 1), unmapped: [], required: Array.from({ length: periods }, (_, index) => index + 1),
     };
     const complete = average !== null && periodsForStudent.missing.length === 0 && periodsForStudent.unmapped.length === 0;
+    const currentLevel = String(student.classLevel ?? '').trim();
+    const configuredPath = student.studentType === 'etudiant' ? null : pathsBySourceLevel.get(currentLevel);
     const progression = student.studentType === 'etudiant'
       ? universityLevelProgression(student.academicLevel, student.programDegree)
-      : schoolLevelProgression(student.classLevel);
+      : configuredPath
+        ? {
+          sourceLevel: currentLevel,
+          targetLevel: configuredPath.targetLevel,
+          graduates: configuredPath.graduates,
+        }
+        : null;
     const movement = {
       progression,
       targetClass: null,
@@ -183,7 +199,7 @@ function promotionContext({ schoolId, academicYear, classId = null, mode = 'manu
     };
     if (mode === 'automatic' && complete && result.decision === 'promoted' && !progression) {
       movement.state = 'blocked';
-      movement.reason = 'Niveau actuel non reconnu : la progression automatique est impossible.';
+      movement.reason = 'Parcours automatique non configuré pour ce niveau ou ce diplôme.';
     }
     movements.set(student.id, movement);
   }
@@ -201,7 +217,7 @@ function promotionContext({ schoolId, academicYear, classId = null, mode = 'manu
   for (const student of orderedForSeat) {
     const movement = movements.get(student.id);
     const candidates = classRows
-      .filter((item) => schoolLevelProgression(item.level)?.sourceLevel === movement.progression.targetLevel)
+      .filter((item) => String(item.level ?? '').trim() === movement.progression.targetLevel)
       .sort((left, right) => (occupancy.get(left.id) ?? 0) - (occupancy.get(right.id) ?? 0)
         || left.name.localeCompare(right.name, 'fr'));
     const available = candidates.find((item) => item.capacity <= 0
@@ -251,7 +267,7 @@ function promotionContext({ schoolId, academicYear, classId = null, mode = 'manu
       : movement.targetClass;
     const sourceLevel = previous?.sourceLevel ?? student.classLevel ?? student.academicLevel ?? null;
     const targetLevel = previous?.targetLevel ?? (suggestedDecision === 'repeat'
-      ? sourceLevel : movement.progression?.targetLevel ?? sourceLevel);
+      ? sourceLevel : suggestedDecision === 'graduated' ? null : movement.progression?.targetLevel ?? sourceLevel);
     const complete = average !== null && movement.periods.missing.length === 0 && movement.periods.unmapped.length === 0;
     return {
       studentId: student.id,
@@ -277,7 +293,8 @@ function promotionContext({ schoolId, academicYear, classId = null, mode = 'manu
         ? student.className ?? null : destinationClass?.name ?? null),
       targetLevel,
       targetAcademicLevel: previous?.targetAcademicLevel ?? (student.studentType === 'etudiant'
-        ? (suggestedDecision === 'repeat' ? student.academicLevel : movement.progression?.targetLevel ?? student.academicLevel)
+        ? (suggestedDecision === 'repeat' ? student.academicLevel
+          : suggestedDecision === 'graduated' ? null : movement.progression?.targetLevel ?? student.academicLevel)
         : student.academicLevel),
       canDecide: !previous && complete,
       canPromoteAutomatically: mode === 'automatic' && !previous && complete && movement.state === 'ready',
@@ -296,7 +313,7 @@ function promotionContext({ schoolId, academicYear, classId = null, mode = 'manu
     blocked: items.filter((item) => item.state === 'blocked').length,
     finalized: items.filter((item) => item.state === 'finalized').length,
   };
-  return { range, profile, periods, termLabels: annual.labels, items, classes: classRows, stats };
+  return { range, profile, periods, termLabels: annual.labels, items, classes: classRows, classLevels, paths, stats };
 }
 
 function withPromotionTransaction(action) {
@@ -353,6 +370,8 @@ router.get('/promotions', asyncHandler(async (req, res) => {
       periodLabel: context.profile.periodLabel,
     },
     classes: context.classes,
+    classLevels: context.classLevels,
+    paths: context.paths,
     items: context.items,
     stats: context.stats,
   });
@@ -375,6 +394,56 @@ router.patch('/promotions/settings', asyncHandler(async (req, res) => {
     after: { mode: data.mode },
   });
   res.json({ settings: promotionSettingsFor(schoolId) });
+}));
+
+router.put('/promotions/paths', asyncHandler(async (req, res) => {
+  requirePromotionManager(req.user);
+  const data = parseBody(z.object({
+    paths: z.array(z.object({
+      sourceLevel: z.string().trim().min(1).max(80),
+      targetLevel: z.string().trim().max(80).nullable().optional(),
+      graduates: z.boolean().default(false),
+    })).max(500),
+  }), req.body ?? {});
+  const schoolId = schoolIdOf(req.user);
+  const levels = new Set(all(
+    `SELECT DISTINCT trim(level) AS level FROM classes
+      WHERE school_id = ? AND trim(COALESCE(level, '')) <> ''`,
+    schoolId,
+  ).map((item) => String(item.level ?? '')));
+  const seen = new Set();
+  const paths = data.paths.map((item) => {
+    const targetLevel = item.graduates ? null : String(item.targetLevel ?? '').trim();
+    if (seen.has(item.sourceLevel)) throw badRequest(`Le niveau source ${item.sourceLevel} est configuré plusieurs fois.`);
+    seen.add(item.sourceLevel);
+    if (!levels.has(item.sourceLevel)) throw badRequest(`Le niveau source ${item.sourceLevel} n'existe pas dans cet établissement.`);
+    if (item.graduates && item.targetLevel) throw badRequest(`Un niveau diplômant ne peut pas avoir de classe de destination.`);
+    if (!item.graduates && !targetLevel) throw badRequest(`Choisissez un niveau de destination ou marquez ${item.sourceLevel} comme diplômant.`);
+    if (targetLevel && targetLevel === item.sourceLevel) throw badRequest(`Le niveau de destination doit être différent de ${item.sourceLevel}.`);
+    if (targetLevel && !levels.has(targetLevel)) throw badRequest(`Le niveau de destination ${targetLevel} n'existe pas dans cet établissement.`);
+    return { sourceLevel: item.sourceLevel, targetLevel, graduates: item.graduates };
+  });
+  const before = all(
+    `SELECT source_level AS sourceLevel, target_level AS targetLevel, graduates
+       FROM promotion_paths WHERE school_id = ? ORDER BY source_level COLLATE NOCASE`,
+    schoolId,
+  ).map((item) => ({ ...item, graduates: Boolean(item.graduates) }));
+  const updatedAt = now();
+  withPromotionTransaction(() => {
+    run('DELETE FROM promotion_paths WHERE school_id = ?', schoolId);
+    for (const item of paths) {
+      run(
+        `INSERT INTO promotion_paths (id, school_id, source_level, target_level, graduates, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        uid('pp'), schoolId, item.sourceLevel, item.targetLevel, item.graduates ? 1 : 0, req.user.id, updatedAt,
+      );
+    }
+  });
+  recordAudit({
+    req, action: 'passage.parcours_modifie', entity: 'promotion_paths', entityId: schoolId,
+    before, after: paths,
+  });
+  res.json({ paths });
 }));
 
 router.post('/promotions/close', asyncHandler(async (req, res) => {

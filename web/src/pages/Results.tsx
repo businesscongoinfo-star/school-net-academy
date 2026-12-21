@@ -6,7 +6,7 @@ import {
   Award, Users, TrendingUp, Plus, Trash2, SearchX, AlertTriangle, Pencil, Download, FileText, Printer,
   BookOpen, Layers, ClipboardCheck, Info, BookMarked, Megaphone, CheckCircle2,
 } from 'lucide-react';
-import { del, get, patch, post, qs, ApiError } from '../lib/api';
+import { del, get, patch, post, put, qs, ApiError } from '../lib/api';
 import type { Meta } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { hasStaffPermission } from '../lib/staff-permissions';
@@ -23,6 +23,7 @@ import JsBarcode from 'jsbarcode';
 import { useToast } from '../components/toast';
 import { useIsolatedPrint } from '../lib/print';
 import { StaticText } from '../components/static-text';
+import { useLocation } from 'react-router-dom';
 
 
 /* --------------------------------- Types --------------------------------- */
@@ -79,6 +80,8 @@ type PromotionData = {
   years: string[]; periods: number; termLabels: string[];
   profile: { country: string; scale: number; passing: number; periodLabel: string };
   classes: { id: string; name: string; level: string; capacity: number; activeStudents: number }[];
+  classLevels: string[];
+  paths: { sourceLevel: string; targetLevel: string | null; graduates: boolean }[];
   items: PromotionItem[];
   stats: { total: number; ready: number; promoted: number; repeat: number; graduated: number; pending: number; blocked: number; finalized: number };
 };
@@ -167,6 +170,8 @@ function VerifyMark({ url, code }: { url: string; code: string }) {
   );
 }
 
+const PROMOTION_GRADUATION = '__graduates__';
+
 const currentSchoolYear = () => {
   const date = new Date();
   const start = date.getMonth() >= 8 ? date.getFullYear() : date.getFullYear() - 1;
@@ -198,6 +203,7 @@ const scaleValue = (value: number | null | undefined, scale: number) => {
 };
 
 export function Results() {
+  const location = useLocation();
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
@@ -217,6 +223,7 @@ export function Results() {
   const [selectedAcademicYear, setSelectedAcademicYear] = useState('');
   const [promotionYear, setPromotionYear] = useState('');
   const [promotionChoices, setPromotionChoices] = useState<Record<string, PromotionChoice>>({});
+  const [promotionPathDrafts, setPromotionPathDrafts] = useState<Record<string, string>>({});
   const [confirmPromotionClose, setConfirmPromotionClose] = useState(false);
   const [classFilter, setClassFilter] = useState('');
   const [search, setSearch] = useState('');
@@ -284,6 +291,20 @@ export function Results() {
     targetAcademicLevel: item.suggestedDecision === 'promoted' && item.targetAcademicLevel !== item.academicLevel
       ? item.targetAcademicLevel ?? '' : '',
   });
+  const promotionPathValueFor = (sourceLevel: string) => {
+    if (Object.prototype.hasOwnProperty.call(promotionPathDrafts, sourceLevel)) return promotionPathDrafts[sourceLevel];
+    const path = promotions.data?.paths.find((item) => item.sourceLevel === sourceLevel);
+    return path ? path.graduates ? PROMOTION_GRADUATION : path.targetLevel ?? '' : '';
+  };
+  const promotionPathsToSave = (promotions.data?.classLevels ?? []).flatMap((sourceLevel) => {
+    const target = promotionPathValueFor(sourceLevel);
+    if (!target) return [];
+    return [{
+      sourceLevel,
+      targetLevel: target === PROMOTION_GRADUATION ? null : target,
+      graduates: target === PROMOTION_GRADUATION,
+    }];
+  });
   const canClosePromotion = Boolean(promotions.data?.items.length)
     && !promotions.data?.closure
     && (promotions.data?.settings.mode === 'automatic'
@@ -305,6 +326,13 @@ export function Results() {
 
   useEffect(() => { setPage(1); }, [activeTerm, activeAcademicYear, classFilter, search]);
   useEffect(() => { setPromotionChoices({}); }, [activePromotionYear]);
+  useEffect(() => {
+    if (location.hash !== '#promotion-deliberation' || !canPublishGrades) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById('promotion-deliberation')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [location.hash, canPublishGrades]);
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ['results'] });
@@ -480,6 +508,20 @@ export function Results() {
     onError: (error) => toast.error('Modification impossible', error instanceof ApiError ? error.message : 'Réessayez.'),
   });
 
+  const promotionPathsMutation = useMutation({
+    mutationFn: (paths: { sourceLevel: string; targetLevel: string | null; graduates: boolean }[]) => (
+      put<{ paths: { sourceLevel: string; targetLevel: string | null; graduates: boolean }[] }>(
+        '/grades/promotions/paths', { paths },
+      )
+    ),
+    onSuccess: () => {
+      setPromotionPathDrafts({});
+      toast.success('Parcours de l’établissement enregistrés');
+      queryClient.invalidateQueries({ queryKey: ['promotions'] });
+    },
+    onError: (error) => toast.error('Enregistrement impossible', error instanceof ApiError ? error.message : 'Réessayez.'),
+  });
+
   const closePromotionMutation = useMutation({
     mutationFn: () => {
       const data = promotions.data;
@@ -552,7 +594,7 @@ export function Results() {
       </div>
 
       {canPublishGrades && (
-        <Card className="mt-16 card-pad">
+        <Card id="promotion-deliberation" className="mt-16 card-pad" style={{ scrollMarginTop: 96 }}>
           <div className="row gap-12 wrap" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
               <h2 style={{ margin: 0, fontSize: 18 }}>Passage de classe & délibération annuelle</h2>
@@ -587,6 +629,48 @@ export function Results() {
               </Button>
             </div>
           </div>
+
+          {promotions.data && promotions.data.classLevels.length > 0 && (
+            <div className="mt-16" style={{ borderTop: '1px solid var(--line)', paddingTop: 16 }}>
+              <div className="row gap-12 wrap" style={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
+                <div className="grow">
+                  <h3 style={{ margin: 0, fontSize: 16 }}>{t('Parcours automatiques par niveau')}</h3>
+                  <p className="small muted mt-4">{t('Configurez les transitions utilisées par le calcul automatique. Sans règle, une promotion automatique est bloquée pour ce niveau; les décisions manuelles restent possibles.')}</p>
+                </div>
+                <Button
+                  icon={CheckCircle2}
+                  loading={promotionPathsMutation.isPending}
+                  disabled={!Object.keys(promotionPathDrafts).length || promotionPathsMutation.isPending}
+                  onClick={() => promotionPathsMutation.mutate(promotionPathsToSave)}
+                >
+                  {t('Enregistrer le parcours')}
+                </Button>
+              </div>
+              <div className="grid grid-2 mt-12">
+                {promotions.data.classLevels.map((sourceLevel, index) => {
+                  const fieldId = `promotion-path-${index}`;
+                  return (
+                    <Field key={sourceLevel} htmlFor={fieldId} label={<span>{sourceLevel} → {t('Destination')}</span>}>
+                      <Select
+                        id={fieldId}
+                        value={promotionPathValueFor(sourceLevel)}
+                        onChange={(event) => setPromotionPathDrafts((current) => ({
+                          ...current, [sourceLevel]: event.target.value,
+                        }))}
+                        aria-label={`${sourceLevel} → ${t('Destination')}`}
+                      >
+                        <option value="">{t('Non configuré')}</option>
+                        {promotions.data.classLevels.filter((level) => level !== sourceLevel).map((targetLevel) => (
+                          <option key={targetLevel} value={targetLevel}>{targetLevel}</option>
+                        ))}
+                        <option value={PROMOTION_GRADUATION}>{t('Diplômer à ce niveau')}</option>
+                      </Select>
+                    </Field>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {promotions.isLoading && <div className="mt-16"><TableSkeleton rows={4} cols={5} /></div>}
           {promotions.isError && (
