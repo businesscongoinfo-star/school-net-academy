@@ -68,7 +68,7 @@ export function Login() {
   // au lieu de laisser l'école tourner en boucle sur « identifiants incorrects ».
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
-  /** Étape obligatoire du code e-mail, puis TOTP facultatif si le compte l'a activé. */
+  /** TOTP pour la connexion; l'étape e-mail reste limitée à une inscription en cours. */
   const [verification, setVerification] = useState<{
     stage: 'email' | 'totp'; ticket: string; emailHint: string; recipientChanged?: boolean;
   } | null>(null);
@@ -87,15 +87,21 @@ export function Login() {
   }, [user, navigate]);
 
   useEffect(() => {
-    if (searchParams.get('verification') !== 'email') return;
+    const stage = searchParams.get('verification');
+    if (stage !== 'email' && stage !== 'totp') return;
     let active = true;
-    setPending('email-pending');
-    get<{ ticket: string; emailHint: string; expiresAt: string; recipientChanged?: boolean }>('/auth/email-code/pending')
+    setPending(stage === 'email' ? 'email-pending' : 'totp-pending');
+    const pendingStep = stage === 'totp'
+      ? get<{ ticket: string; emailHint: string; expiresAt?: string; recipientChanged?: boolean }>('/auth/mfa/pending')
+      : get<{ ticket: string; emailHint: string; expiresAt?: string; recipientChanged?: boolean }>('/auth/email-code/pending');
+    pendingStep
       .then((result) => {
         if (!active) return;
         setVerification({
-          stage: 'email', ticket: result.ticket, emailHint: result.emailHint,
-          recipientChanged: result.recipientChanged,
+          stage,
+          ticket: result.ticket,
+          emailHint: result.emailHint,
+          recipientChanged: stage === 'email' ? result.recipientChanged : undefined,
         });
         setCode('');
       })
@@ -116,11 +122,6 @@ export function Login() {
         setVerification({ stage: outcome.stage, ticket: outcome.ticket, emailHint: outcome.emailHint });
         setCode('');
         setError(null);
-        if (outcome.stage === 'email') {
-          const params = new URLSearchParams({ verification: 'email' });
-          if (nextPath) params.set('next', nextPath);
-          navigate(`/connexion?${params.toString()}`, { replace: true });
-        }
         return;
       }
       navigate(nextPath && !outcome.user.platformRole ? nextPath : homeFor(outcome.user), { replace: true });

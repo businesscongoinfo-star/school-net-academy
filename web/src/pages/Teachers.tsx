@@ -40,6 +40,14 @@ const MARITAL: { value: NonNullable<Teacher['maritalStatus']>; label: string }[]
   { value: 'veuf', label: 'Veuf / veuve' },
 ];
 
+type TeacherSaveResponse = {
+  access?: {
+    active: boolean;
+    mustChangePassword: boolean;
+    delivery?: { emailStatus?: string; smsStatus?: string };
+  };
+};
+
 type FormState = {
   firstName: string; lastName: string; email: string; phone: string;
   subject: string; specialty: string; status: string; hiredAt: string; notes: string;
@@ -208,17 +216,41 @@ export function Teachers() {
 
   const saveMutation = useMutation({
     mutationFn: (payload: ReturnType<typeof payloadOf>) => (
-      editing ? patch(`/teachers/${editing.id}`, payload) : post('/teachers', payload)
+      editing
+        ? patch<TeacherSaveResponse>(`/teachers/${editing.id}`, payload)
+        : post<TeacherSaveResponse>('/teachers', payload)
     ),
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['teachers'] });
       queryClient.invalidateQueries({ queryKey: ['teacher'] });
       queryClient.invalidateQueries({ queryKey: ['meta'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      toast.success(
-        editing ? 'Fiche enseignant mise à jour' : 'Enseignant enregistré',
-        `${form.firstName} ${form.lastName} · ${form.subject}`,
-      );
+      if (editing) {
+        toast.success('Fiche enseignant mise à jour', `${form.firstName} ${form.lastName} · ${form.subject}`);
+      } else {
+        const emailStatus = result?.access?.delivery?.emailStatus ?? 'echec';
+        const smsStatus = result?.access?.delivery?.smsStatus ?? 'echec';
+        const deliveryLabel = (status: string) => status === 'envoye' ? 'envoyé'
+          : status === 'simule' ? 'non livré (simulation)'
+            : status === 'bloque_abonnement' ? 'bloqué par l’abonnement'
+              : status === 'en_attente' ? 'en attente' : 'échec';
+        if (result?.access?.active === false) {
+          toast.info(
+            'Fiche enseignant enregistrée · accès suspendu',
+            'Le statut « Parti » suspend la connexion. Les identifiants ne fonctionneront qu’après réactivation de l’accès.',
+          );
+        } else if (emailStatus === 'envoye' && smsStatus === 'envoye') {
+          toast.success(
+            'Enseignant enregistré et accès créé',
+            'Les identifiants provisoires ont été envoyés par e-mail et SMS. Le mot de passe devra être changé à la première connexion.',
+          );
+        } else {
+          toast.info(
+            'Fiche et accès enseignant créés',
+            `E-mail : ${deliveryLabel(emailStatus)} · SMS : ${deliveryLabel(smsStatus)}. Vérifiez la configuration des envois avant de régénérer l’accès depuis Équipe.`,
+          );
+        }
+      }
       setFormOpen(false);
     },
     onError: (error: ApiError) => setFormError(error.message),
@@ -238,6 +270,10 @@ export function Teachers() {
   function submit() {
     if (!form.firstName.trim() || !form.lastName.trim() || !form.email.trim()) {
       setFormError('Prénom, nom et e-mail sont obligatoires.');
+      return;
+    }
+    if (!editing && !form.phone.trim()) {
+      setFormError('Un numéro de téléphone est requis pour envoyer les identifiants par SMS.');
       return;
     }
     if (!form.subject.trim()) {
@@ -462,9 +498,13 @@ export function Teachers() {
         onClose={() => setFormOpen(false)}
         wide
         title={editing ? 'Modifier un enseignant' : 'Nouvel enseignant'}
-        description={canManageSensitive
-          ? "Données RH, pièce d'identité, rémunération, contacts d'urgence et photo."
-          : 'Les champs RH autorisés sont modifiables; les pièces d’identité et données financières restent masquées.'}
+        description={editing
+          ? canManageSensitive
+            ? "Données RH, pièce d'identité, rémunération, contacts d'urgence et photo."
+            : 'Les champs RH autorisés sont modifiables; les pièces d’identité et données financières restent masquées.'
+          : `${canManageSensitive
+            ? "Données RH, pièce d'identité, rémunération, contacts d'urgence et photo."
+            : 'Les champs RH autorisés sont modifiables; les pièces d’identité et données financières restent masquées.'} Un accès provisoire sera créé et envoyé par e-mail et SMS; le téléphone est requis. Le mot de passe devra être changé à la première connexion.`}
         footer={(
           <>
             <Button variant="ghost" onClick={() => setFormOpen(false)}>{t("Annuler")}</Button>
@@ -554,8 +594,9 @@ export function Teachers() {
           <Field label={t("Adresse e-mail")} htmlFor="tEmail">
             <Input id="tEmail" type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="prenom.nom@schoolnet.academy" />
           </Field>
-          <Field label={t("Téléphone")} htmlFor="tPhone">
-            <Input id="tPhone" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 06 000 00 00" />
+          <Field label={t(editing ? "Téléphone" : "Téléphone (requis pour le SMS)")} htmlFor="tPhone">
+            <Input id="tPhone" value={form.phone} required={!editing}
+              onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
           <Field label={t("Adresse")} htmlFor="tAddress">
             <Input id="tAddress" value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="12 rue des Écoles" />

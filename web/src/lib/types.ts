@@ -45,6 +45,7 @@ export interface User {
   staffModules?: string[] | null;
   staffPermissions?: string[] | null;
   status?: 'actif' | 'suspendu';
+  mustChangePassword?: boolean;
 }
 
 export type StudentStatus = 'actif' | 'suspendu' | 'diplome' | 'parti';
@@ -891,6 +892,7 @@ export interface SmsMessage {
   id: string;
   to: string;
   body: string;
+  sensitive?: boolean;
   status: 'envoye' | 'simule' | 'echec' | string;
   provider?: string | null;
   error?: string | null;

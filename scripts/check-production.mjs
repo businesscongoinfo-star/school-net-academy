@@ -180,9 +180,11 @@ try {
   const platform = new Session();
   const platformLoginStart = await platform.post('/api/auth/login', { email: 'superadmin@verification.cg', password: 'SuperAdminVerif2026!' });
   const platformLogin = await verifyEmailChallenge(platform, platformLoginStart, 'superadmin@verification.cg');
+  if (platformLogin.json?.emailCodeRequired) ko('Connexion sans code e-mail', 'un administrateur ne doit pas recevoir un OTP avant la session');
+  else ok('Connexion sans code e-mail', 'compte administrateur');
   const platformSessionCookie = platformLogin.cookies?.find((value) => value.startsWith('sna_session='));
   if (!platformSessionCookie?.includes('Secure')) ko('Cookie de session sécurisé', String(platformSessionCookie));
-  else ok('Cookie de session sécurisé', 'émis après vérification OTP');
+  else ok('Cookie de session sécurisé', 'émis immédiatement après le mot de passe');
   if (!platformSessionCookie || /(?:^|;)\s*(?:Max-Age|Expires)=/i.test(platformSessionCookie)) {
     ko('Cookie de session temporaire', String(platformSessionCookie));
   } else {
@@ -219,8 +221,8 @@ try {
       && owner.cookie.startsWith('sna_session=')) ok('Session après inscription', 'aucune session avant OTP · /auth/me → 200 après');
   else ko('Session après inscription', `avant ${beforeCode.status} · après ${signupVerify.status}`);
 
-  // Une connexion avec MFA passe d'abord par l'e-mail; le ticket TOTP seul ne
-  // doit jamais valoir une session stateless.
+  // Une connexion avec MFA passe directement au TOTP, sans étape e-mail;
+  // le ticket TOTP seul ne doit jamais valoir une session stateless.
   const setup = await owner.post('/api/auth/mfa/setup');
   const enable = await owner.post('/api/auth/mfa/enable', { code: totp(setup.json.secret) });
   const mfaClient = new Session();
@@ -257,7 +259,7 @@ try {
   const again = new Session();
   const loginStart = await again.post('/api/auth/login', { email: EMAIL, password: PASSWORD });
   const login = await verifyEmailChallenge(again, loginStart, EMAIL);
-  if (login.status === 200 && login.json?.user?.email === EMAIL) ok('Reconnexion', 'code e-mail confirmé');
+  if (login.status === 200 && login.json?.user?.email === EMAIL) ok('Reconnexion', 'mot de passe puis session directe');
   else ko('Reconnexion', `statut ${login.status} ${login.json?.error ?? ''}`);
 
   /* 4. Redémarrage complet : le compte et la session doivent survivre */
@@ -275,7 +277,7 @@ try {
   const reloginClient = new Session();
   const reloginStart = await reloginClient.post('/api/auth/login', { email: EMAIL, password: PASSWORD });
   const relogin = await verifyEmailChallenge(reloginClient, reloginStart, EMAIL);
-  if (relogin.status === 200) ok('Compte retrouvé après redémarrage', 'connexion après code e-mail');
+  if (relogin.status === 200) ok('Compte retrouvé après redémarrage', 'connexion sans code e-mail');
   else ko('Compte retrouvé après redémarrage', `statut ${relogin.status} ${relogin.json?.error ?? ''}`);
 
   const health2 = (await platformAgain.get('/api/health')).json ?? {};

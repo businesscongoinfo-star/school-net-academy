@@ -145,8 +145,8 @@ try {
   run(`INSERT INTO email_outbox (id, to_email, subject, kind, status, created_at, html, text_body, tenant_id, student_id)
     VALUES ('email_target', 'parent@example.test', 'Suivi', 'accuse_inscription', 'envoye', ?, '<a>/dossier/secret</a>', 'https://school.test/dossier/secret', ?, 'student_target')`,
   createdAt, targetId);
-  run(`INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, created_at)
-    VALUES ('sms_target', ?, '+242060000000', 'Code privé: 123456', 'envoye', ?)`, targetId, createdAt);
+  run(`INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, body_encrypted, status, created_at)
+    VALUES ('sms_target', ?, '+242060000000', 'Contenu sensible masqué', 1, 'encrypted-sms-secret', 'envoye', ?)`, targetId, createdAt);
   run(`INSERT INTO payment_intents (id, reference, school_id, provider, amount_minor, currency, status, payload, created_at, updated_at)
     VALUES ('intent_target', 'INT-TARGET', ?, 'monerails', 100, 'XAF', 'en_attente', ?, ?, ?)`,
   targetId, JSON.stringify({
@@ -201,7 +201,7 @@ try {
   assert(snapshot.tables.email_outbox?.some((row) => row.id === 'email_target')
     && snapshot.tables.email_outbox.every((row) => !('html' in row) && !('text_body' in row))
     && snapshot.tables.sms_outbox?.some((row) => row.id === 'sms_target')
-    && snapshot.tables.sms_outbox.every((row) => !('body' in row)),
+    && snapshot.tables.sms_outbox.every((row) => !('body' in row) && !('body_encrypted' in row)),
   'Les journaux de livraison sont conservés sans le corps des e-mails et SMS');
   assert(snapshot.tables.notifications?.find((row) => row.id === 'notification_target')?.link === null,
     'Les liens de notification qui contiennent un jeton de suivi sont neutralisés');

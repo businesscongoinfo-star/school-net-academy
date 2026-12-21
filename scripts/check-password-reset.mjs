@@ -169,7 +169,10 @@ try {
     const raw = await response.text();
     let parsed = null;
     try { parsed = raw ? JSON.parse(raw) : null; } catch { /* include raw in assertion */ }
-    return { status: response.status, json: parsed, raw };
+    return {
+      status: response.status, json: parsed, raw,
+      cookies: response.headers.getSetCookie?.() ?? [],
+    };
   }
 
   const userId = 'local-password-reset-user';
@@ -256,19 +259,21 @@ try {
   const replay = await call('/api/auth/reset', { token: token2, password: 'AnotherResetPass2026!' });
   assert.equal(replay.status, 400, 'un lien ne doit fonctionner qu’une seule fois');
 
-  // Vérification de l'accès retrouvé : le nouveau mot de passe franchit l'étape
-  // OTP, puis le code local simulé ouvre bien la session.
+  // Vérification de l'accès retrouvé : après la réinitialisation, le nouveau
+  // mot de passe ouvre directement une session, sans code e-mail de connexion.
+  const connectionMailCount = emailDeliveries.filter((message) => message.to === email
+    && /code de connexion/i.test(message.subject)).length;
   const login = await call('/api/auth/login', { email, password: newPassword });
   assert.equal(login.status, 200, login.raw);
-  assert.equal(login.json.emailCodeRequired, true);
-  const loginMail = [...emailDeliveries].reverse().find((message) => message.to === email && /code de connexion/i.test(message.subject));
-  assert(loginMail, 'le code e-mail de connexion doit être envoyé après la réinitialisation');
-  const code = String(loginMail.text ?? '').match(/est (\d{6})\./)?.[1]
-    ?? String(loginMail.html ?? '').match(/>(\d{6})</)?.[1];
-  assert.match(code ?? '', /^\d{6}$/);
-  const verified = await call('/api/auth/email-code/verify', { ticket: login.json.ticket, code });
-  assert.equal(verified.status, 200, verified.raw);
-  assert.equal(verified.json.user.email, email);
+  assert.equal(login.json.emailCodeRequired, undefined);
+  assert.equal(login.json.user.email, email);
+  const loginSession = login.cookies.find((value) => value.startsWith('sna_session='));
+  assert(loginSession, 'la session doit être émise immédiatement après le mot de passe');
+  assert.equal(emailDeliveries.filter((message) => message.to === email
+    && /code de connexion/i.test(message.subject)).length, connectionMailCount,
+  'aucun code e-mail ne doit être envoyé à la connexion');
+  const authenticated = await actualFetch(`${base}/api/auth/me`, { headers: { Cookie: loginSession.split(';')[0] } });
+  assert.equal(authenticated.status, 200, await authenticated.text());
 
   // La récupération Supabase exige un lien de type recovery, ne modifie jamais
   // la base locale si les deux écritures distantes échouent et reste à usage unique.

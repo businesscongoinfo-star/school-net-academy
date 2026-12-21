@@ -37,7 +37,7 @@ const PAGE_SIZE = 12;
 
 /**
  * Accès parent renvoyé par l'API lors d'une inscription : identifiants créés
- * une seule fois, à transmettre à la famille (et envoyés par e-mail).
+ * une seule fois, envoyés par e-mail et SMS quand les coordonnées et services le permettent.
  */
 type ParentAccess = {
   status: 'created' | 'reset' | 'existing' | 'no-email' | 'other-role' | 'other-school';
@@ -45,7 +45,8 @@ type ParentAccess = {
   name: string | null;
   credentials: { email: string; password: string; name: string; mustChange: boolean; loginUrl: string } | null;
   loginUrl: string;
-  emailDelivery?: { status: 'envoye' | 'en_attente' | 'echec'; provider: string | null; error: string | null } | null;
+  emailDelivery?: { status: string; provider: string | null; error: string | null } | null;
+  smsDelivery?: { status: string; provider: string | null; error: string | null } | null;
   message: string | null;
 };
 
@@ -54,7 +55,7 @@ type StudentInvitation = {
   deliveryStatus?: 'envoye' | 'en_attente' | 'echec'; deliveryError?: string | null;
 };
 
-type ChildAccessCredentials = { loginId: string; password: string; loginUrl: string };
+type ChildAccessCredentials = { loginId: string; password: string; mustChange: boolean; loginUrl: string };
 
 type FormState = {
   firstName: string; lastName: string; gender: 'F' | 'M'; birthDate: string; classId: string;
@@ -1062,12 +1063,15 @@ function InfoRow({ icon: Icon, label, value }: { icon: typeof Phone; label: stri
  * de l'établissement n'est pas encore actif.
  */
 function ParentAccessModal({ access, onClose, hasPendingCard }: { access: ParentAccess; onClose: () => void; hasPendingCard: boolean }) {
+  const language = useLanguage();
+  const __snaT = (text: string) => translate(language, text);
   const toast = useToast();
   const [copied, setCopied] = useState<string | null>(null);
   const credentials = access.credentials;
   const deliveryStatus = access.emailDelivery?.status;
+  const smsDeliveryStatus = access.smsDelivery?.status;
   const text = credentials
-    ? `School Net Academy — espace parent\nAdresse : ${access.loginUrl}\nIdentifiant : ${credentials.email}\nMot de passe provisoire : ${credentials.password}\nChangez ce mot de passe à la première connexion.`
+    ? `School Net Academy — espace parent\nAdresse : ${access.loginUrl}\nIdentifiant : ${credentials.email}\nMot de passe provisoire : ${credentials.password}\n${__snaT('Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.')}`
     : '';
 
   async function copy(label: string, value: string) {
@@ -1132,14 +1136,31 @@ function ParentAccessModal({ access, onClose, hasPendingCard }: { access: Parent
             <div className={`callout ${deliveryStatus === 'envoye' ? 'success' : 'warning'}`}>
               <div className="small">
                 <strong>{deliveryStatus === 'envoye'
-                  ? `E-mail de bienvenue envoyé à ${credentials.email}.`
+                  ? translate(language, 'E-mail de bienvenue envoyé à {email}.', { email: credentials.email })
                   : deliveryStatus === 'en_attente'
-                    ? `E-mail en attente pour ${credentials.email}.`
-                    : 'E-mail non confirmé : remettez les identifiants au parent par un autre canal.'}</strong>
-                {deliveryStatus === 'echec' && <p>{access.emailDelivery?.error ?? 'Vérifiez le fournisseur e-mail et transmettez les identifiants par téléphone ou WhatsApp.'}</p>}
-                <p>{<StaticText source={"Ces identifiants ne seront plus affichés après fermeture. Le mot de passe n’est pas conservé dans le journal e-mail. Le parent peut le modifier dans les réglages du compte."} />}</p>
+                    ? translate(language, 'E-mail en attente pour {email}.', { email: credentials.email })
+                    : __snaT('E-mail non confirmé : remettez les identifiants au parent par un autre canal.')}</strong>
+                {deliveryStatus === 'echec' && <p>{access.emailDelivery?.error ?? __snaT('Vérifiez le fournisseur e-mail et transmettez les identifiants par téléphone ou WhatsApp.')}</p>}
               </div>
             </div>
+            <div className={`callout ${smsDeliveryStatus === 'envoye' ? 'success' : smsDeliveryStatus === 'en_attente' ? 'info' : 'warning'}`}>
+              <div className="small">
+                <strong>{smsDeliveryStatus === 'envoye'
+                  ? __snaT('SMS des identifiants accepté par la passerelle.')
+                  : smsDeliveryStatus === 'en_attente'
+                    ? __snaT('SMS confidentiel chiffré en attente sur le téléphone de l’établissement.')
+                    : smsDeliveryStatus === 'bloque_abonnement'
+                      ? __snaT('SMS bloqué : un abonnement payé et actif est requis.')
+                      : smsDeliveryStatus === 'simule'
+                        ? __snaT('SMS non envoyé : la passerelle SMS n’est pas configurée ou le service est en pause.')
+                        : smsDeliveryStatus === 'non_envoye'
+                          ? __snaT('SMS non envoyé : aucun numéro de téléphone parent n’est renseigné.')
+                          : __snaT('SMS non confirmé : vérifiez le numéro et la passerelle.')}</strong>
+                {access.smsDelivery?.error && <p>{access.smsDelivery.error}</p>}
+                <p><StaticText source="Le SMS contenant le mot de passe n’est jamais conservé en clair dans le journal des messages." /></p>
+              </div>
+            </div>
+            <p className="small muted"><StaticText source="Ces identifiants ne seront plus affichés après fermeture. Le parent peut modifier son mot de passe dans les réglages du compte." /></p>
           </>
         ) : (
           <p className="small muted">{<StaticText source={"Aucun nouvel identifiant n’a été généré : la famille possède déjà un compte et son mot de passe reste inchangé. Utilisez « Nouveau mot de passe » pour le régénérer."} />}</p>
@@ -1472,6 +1493,7 @@ function ParentChildAccount({
       {credentials && <div className="callout success stack gap-8 mt-16">
         <div>
           <strong>Identifiants prêts à transmettre</strong>
+          <p className="tiny"><StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." /></p>
           <p className="tiny">Conservez ces informations et remettez-les à l’enfant en privé. Le mot de passe ne sera plus affiché après fermeture de cette fiche.</p>
         </div>
         <div className="stack gap-6">

@@ -71,6 +71,7 @@ const directCollectionCalls = [];
 const directCollections = new Map();
 const collectionAuthorizations = [];
 const mailCalls = [];
+const smsCalls = [];
 const checkoutSessions = new Map();
 const payoutCalls = [];
 const payouts = new Map();
@@ -84,6 +85,7 @@ let invalidNextCheckoutUrl = false;
 let untrustedNextCheckoutUrl = false;
 let wrapNextCheckoutResponse = false;
 let failingMailRecipient = null;
+let failingSmsRecipient = null;
 let createdCheckoutSessions = 0;
 let createdCollections = 0;
 const mock = createServer(async (req, res) => {
@@ -131,6 +133,17 @@ const mock = createServer(async (req, res) => {
   let raw = ''; for await (const chunk of req) raw += chunk;
   const body = JSON.parse(raw || '{}');
   const authorizeMatch = req.url.match(/^\/collections\/([^/]+)\/authorize$/);
+  if (req.method === 'POST' && req.url === '/sms') {
+    smsCalls.push(body);
+    if (body.to === failingSmsRecipient) {
+      res.writeHead(503);
+      res.end(JSON.stringify({ ok: false, message: `Relais SMS indisponible. ${body.message ?? ''}` }));
+      return;
+    }
+    res.writeHead(200);
+    res.end(JSON.stringify({ ok: true, id: `sms-${smsCalls.length}` }));
+    return;
+  }
   if (req.method === 'POST' && authorizeMatch) {
     collectionAuthorizations.push({ id: decodeURIComponent(authorizeMatch[1]), body });
     const collection = directCollections.get(decodeURIComponent(authorizeMatch[1]));
@@ -249,6 +262,7 @@ const child = spawn(process.execPath, ['server/index.js'], { env: { ...process.e
   MONERAILS_API_KEY: 'mr_test_mock', MONERAILS_WEBHOOK_SECRET: '',
   MONERAILS_BASE_URL: `http://127.0.0.1:${mock.address().port}`,
   MAIL_RELAY_URL: `http://127.0.0.1:${mock.address().port}/mail`, MAIL_RELAY_SECRET: 'mail-test-secret',
+  SMS_PROVIDER: 'webhook', SMS_API_URL: `http://127.0.0.1:${mock.address().port}/sms`, SMS_API_KEY: 'sms-test-secret',
   APP_URL: 'https://school-net-academy.test',
   SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '',
   SUPERADMIN_EMAIL: 'superadmin@schoolnet.academy', SUPERADMIN_PASSWORD: 'demo1234' }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -262,15 +276,47 @@ try {
   async function request(path, { method = 'GET', body, cookie, headers = {} } = {}) {
     const response = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}), ...headers }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
     const text = await response.text(); let json; try { json = JSON.parse(text); } catch { json = {}; }
-    return { status: response.status, json, cookie: response.headers.getSetCookie().map((c) => c.split(';')[0]).join('; '), text };
+    return { status: response.status, json, cookie: response.headers.getSetCookie().map((c) => c.split(';')[0]).join('; '), text, headers: response.headers };
   }
   async function login(email, password = 'demo1234') {
     const result = await request('/api/auth/login', { method: 'POST', body: { email, password } });
-    assert.equal(result.status, 200, result.text); return result.cookie;
+    assert.equal(result.status, 200, result.text);
+    assert.match(result.headers.get('cache-control') ?? '', /no-store/i, 'les réponses de connexion ne sont pas mises en cache');
+    return result.cookie;
   }
   async function api(cookie, method, path, body, status = 200) {
     const result = await request(path, { method, body, cookie });
-    assert.equal(result.status, status, result.text); return result.json;
+    assert.equal(result.status, status, result.text);
+    const exposedPassword = result.json?.parentAccess?.credentials?.password
+      ?? result.json?.credentials?.password
+      ?? result.json?.temporaryPassword;
+    if (exposedPassword) {
+      assert.match(result.headers.get('cache-control') ?? '', /no-store/i,
+        `la réponse ${method} ${path} contient des identifiants et doit être no-store`);
+    }
+    return result.json;
+  }
+  async function completeTemporaryPasswordChange(email, temporaryPassword, newPassword) {
+    const cookie = await login(email, temporaryPassword);
+    const pending = await request('/api/auth/me', { cookie });
+    assert.equal(pending.status, 200, pending.text);
+    assert.equal(pending.json.user.mustChangePassword, true, 'le compte signale son mot de passe provisoire');
+    assert.match(pending.headers.get('cache-control') ?? '', /no-store/i, 'le profil authentifié ne doit pas être mis en cache');
+    const blocked = await request('/api/students', { cookie });
+    assert.equal(blocked.status, 403, blocked.text);
+    assert.equal(blocked.json.code, 'MUST_CHANGE_PASSWORD', 'le serveur bloque les autres API avant le changement');
+    const unchanged = await request('/api/auth/password', { method: 'POST', cookie, body: {
+      currentPassword: temporaryPassword, newPassword: temporaryPassword,
+    } });
+    assert.equal(unchanged.status, 400, 'le mot de passe provisoire ne peut pas être conservé');
+    const changed = await request('/api/auth/password', { method: 'POST', cookie, body: {
+      currentPassword: temporaryPassword, newPassword,
+    } });
+    assert.equal(changed.status, 200, changed.text);
+    const confirmed = await request('/api/auth/me', { cookie });
+    assert.equal(confirmed.status, 200, confirmed.text);
+    assert.equal(confirmed.json.user.mustChangePassword, false, 'le changement retire le verrou serveur');
+    return cookie;
   }
   // Une devise non intégrée ne doit pas être remplacée silencieusement par XAF.
   const unsupported = await request('/api/platform/signup', { method: 'POST', body: {
@@ -285,6 +331,17 @@ try {
   const admin = await login('direction@schoolnet.academy');
   const parent = await login('parent.ondongo@schoolnet.academy');
   const superAdmin = await login('superadmin@schoolnet.academy');
+  const smsAccessDb = openTestDb();
+  const smsTenantId = smsAccessDb.prepare("SELECT tenant_id FROM users WHERE lower(email)='direction@schoolnet.academy'").get()?.tenant_id;
+  assert(smsTenantId, 'Le compte de direction doit être rattaché à une école de test.');
+  const paidFrom = new Date(Date.now() - 60_000).toISOString();
+  const paidUntil = new Date(Date.now() + 30 * 86_400_000).toISOString();
+  smsAccessDb.prepare("UPDATE tenants SET status='actif', paid_until=? WHERE id=?").run(paidUntil, smsTenantId);
+  smsAccessDb.prepare(`INSERT INTO subscriptions
+    (id, reference, tenant_id, plan, amount, currency, method, status, period_start, period_end, created_at)
+    VALUES (?, ?, ?, 'pro', 10000, 'XAF', 'test', 'paye', ?, ?, ?)`)
+    .run(`sms-test-${Date.now()}`, `SMS-TEST-${Date.now()}`, smsTenantId, paidFrom, paidUntil, new Date().toISOString());
+  smsAccessDb.close();
   const typeSuffix = String(Date.now());
   const platformCreated = await api(superAdmin, 'POST', '/api/platform/tenants', {
     name: `Institut plateforme ${typeSuffix}`, kind: 'universite', institutionType: 'institut',
@@ -293,6 +350,12 @@ try {
   }, 201);
   assert.equal(platformCreated.tenant.kind, 'universite');
   assert.equal(platformCreated.tenant.institutionType, 'institut');
+  const platformOwnerPassword = `platform-owner-${typeSuffix}`;
+  const platformOwnerSession = await completeTemporaryPasswordChange(
+    platformCreated.owner.email, platformCreated.temporaryPassword, platformOwnerPassword,
+  );
+  assert.equal((await api(platformOwnerSession, 'GET', '/api/students')).items.length, 0,
+    'le propriétaire créé par la plateforme doit remplacer son mot de passe provisoire avant l’accès normal');
   const schoolRequest = await api(admin, 'POST', '/api/schools/requests', {
     name: `Garderie multi-école ${typeSuffix}`, kind: 'ecole', institutionType: 'garderie',
     country: 'Congo', countryCode: 'CG', currency: 'XAF', city: 'Brazzaville',
@@ -688,6 +751,51 @@ try {
   const familyClass = await api(admin, 'POST', '/api/classes', {
     name: `Famille ${unique}`, level: 'CP1', capacity: 20, tuitionFee: 0,
   }, 201);
+  const directParentEmail = `student.signup.${unique}@example.test`;
+  const directStudentRequest = {
+    firstName: `Inscription directe ${unique}`, lastName: 'Famille', gender: 'F', classId: familyClass.class.id,
+    guardianName: 'Parent Inscription', guardianPhone: '+242069112233', guardianEmail: directParentEmail,
+    clientMutationId: `direct-parent-${unique}`,
+  };
+  const directStudent = await api(admin, 'POST', '/api/students', directStudentRequest, 201);
+  assert.equal(directStudent.parentAccess.status, 'created');
+  assert.equal(directStudent.parentAccess.emailDelivery.status, 'envoye');
+  assert.equal(directStudent.parentAccess.smsDelivery.status, 'envoye');
+  const directCredentialsSms = smsCalls.find((message) => message.to === '+242069112233'
+    && String(message.message).includes(directParentEmail));
+  assert(directCredentialsSms?.message.includes(directStudent.parentAccess.credentials.password),
+    'la création directe d’un élève envoie aussi les identifiants parent par SMS');
+  assert.equal(directStudent.parentAccess.credentials.mustChange, true);
+  const directSmsCount = smsCalls.filter((message) => message.to === '+242069112233'
+    && String(message.message).includes(directParentEmail)).length;
+  const replayedDirectStudent = await api(admin, 'POST', '/api/students', directStudentRequest, 200);
+  assert.equal(replayedDirectStudent.replayed, true);
+  assert.equal(replayedDirectStudent.parentAccess.credentials, null, 'une reprise ne réexpose pas le mot de passe provisoire');
+  assert.equal(smsCalls.filter((message) => message.to === '+242069112233'
+    && String(message.message).includes(directParentEmail)).length, directSmsCount,
+  'la reprise idempotente ne renvoie pas un SMS d’identifiants supplémentaire');
+  const directPermanentPassword = `direct-parent-${unique}`;
+  const directParentSession = await completeTemporaryPasswordChange(
+    directParentEmail, directStudent.parentAccess.credentials.password, directPermanentPassword,
+  );
+  const directParentChildren = await api(directParentSession, 'GET', '/api/students');
+  assert.deepEqual(directParentChildren.items.map((student) => student.id), [directStudent.student.id],
+    'le nouveau compte parent peut immédiatement consulter les données de son enfant');
+  const directReset = await api(admin, 'POST', `/api/students/${directStudent.student.id}/parent-access`, { reset: true });
+  assert.equal(directReset.parentAccess.smsDelivery.status, 'envoye');
+  assert.notEqual(directReset.parentAccess.credentials.password, directStudent.parentAccess.credentials.password);
+  assert([401, 403].includes((await request('/api/students', { cookie: directParentSession })).status),
+    'la réinitialisation depuis la fiche élève révoque la session parent précédente');
+  assert.equal(directReset.parentAccess.credentials.mustChange, true);
+  const directResetPermanentPassword = `direct-reset-${unique}`;
+  const directResetSession = await completeTemporaryPasswordChange(
+    directParentEmail, directReset.parentAccess.credentials.password, directResetPermanentPassword,
+  );
+  assert.equal((await api(directResetSession, 'GET', '/api/students')).items.length, 1);
+  const directResetSms = smsCalls.filter((message) => message.to === '+242069112233'
+    && String(message.message).includes(directParentEmail)).at(-1);
+  assert(directResetSms?.message.includes(directReset.parentAccess.credentials.password));
+
   const firstApplication = await request(admissionPath, { method: 'POST', body: {
     studentName: firstName, level: 'CP1', guardianName: 'Parent Parcours',
     guardianEmail: familyEmail, guardianPhone: '+242061234567', consent: true,
@@ -711,13 +819,17 @@ try {
   assert.equal(firstEnrollment.parentAccess.status, 'created');
   assert.equal(firstEnrollment.parentAccess.credentials.email, familyEmail);
   assert.equal(firstEnrollment.parentAccess.emailDelivery.status, 'envoye');
+  assert.equal(firstEnrollment.parentAccess.smsDelivery.status, 'envoye');
   assert.equal(firstEnrollment.parentAccess.loginUrl, 'https://school-net-academy.test/connexion');
   assert.equal(firstEnrollment.invoice.itemLabel, "Frais d'inscription");
   assert.equal(firstEnrollment.invoice.balance, 25000);
+  const admissionCredentialSmsCount = smsCalls.filter((message) => String(message.message).includes(familyEmail)).length;
   const duplicateEnrollment = await request(`/api/admissions/${firstAdmission.id}/enroll`, {
     method: 'POST', cookie: admin, body: { classId: familyClass.class.id },
   });
   assert.equal(duplicateEnrollment.status, 409, 'une reprise de conversion ne doit pas créer une nouvelle facture');
+  assert.equal(smsCalls.filter((message) => String(message.message).includes(familyEmail)).length, admissionCredentialSmsCount,
+    'une conversion rejouée ne renvoie pas un second SMS d’identifiants');
   const conversionDb = openTestDb();
   const legacyPaymentCount = conversionDb.prepare('SELECT COUNT(*) AS count FROM payments WHERE student_id = ?').get(firstEnrollment.student.id).count;
   conversionDb.close();
@@ -729,12 +841,33 @@ try {
   assert(welcome.html.includes('https://school-net-academy.test/connexion'), 'l’e-mail doit pointer sur l’URL de connexion');
   const provisionalPassword = welcome.text.match(/sna-[0-9a-f]{8}/i)?.[0];
   assert(provisionalPassword, 'le courriel contient le mot de passe provisoire');
+  assert.equal(firstEnrollment.parentAccess.credentials.password, provisionalPassword);
+  assert.equal(firstEnrollment.parentAccess.credentials.mustChange, true);
+  const initialCredentialSms = smsCalls.find((message) => message.to === '+242061234567'
+    && String(message.message).includes(familyEmail));
+  assert(initialCredentialSms, 'un SMS doit être envoyé automatiquement au téléphone du tuteur');
+  assert(initialCredentialSms.message.includes(provisionalPassword), 'le SMS contient le mot de passe provisoire reçu par e-mail');
+  assert(initialCredentialSms.message.includes('https://school-net-academy.test/connexion'), 'le SMS contient la page de connexion');
+  const smsDb = openTestDb();
+  const credentialSmsLog = smsDb.prepare(`SELECT status, provider, body, sensitive, body_encrypted, error
+    FROM sms_outbox WHERE tenant_id = ? AND to_number = ? AND sensitive = 1 ORDER BY created_at DESC LIMIT 1`)
+    .get(smsTenantId, '+242061234567');
+  assert.equal(credentialSmsLog?.status, 'envoye');
+  assert.equal(credentialSmsLog?.provider, 'webhook');
+  assert.equal(credentialSmsLog?.body, 'Contenu sensible masqué');
+  assert.equal(credentialSmsLog?.sensitive, 1);
+  assert.equal(credentialSmsLog?.body_encrypted, null, 'un SMS direct ne conserve pas de copie chiffrée inutile');
+  assert.equal(credentialSmsLog?.error, null);
+  smsDb.close();
   const mailDb = openTestDb();
   const credentialLog = mailDb.prepare("SELECT html, text_body FROM email_outbox WHERE kind = 'acces-parent' AND lower(to_email) = lower(?) ORDER BY created_at DESC LIMIT 1").get(familyEmail);
   assert(credentialLog, 'le statut du courriel parent doit être journalisé');
   assert.equal(credentialLog.html, null, 'le mot de passe ne doit pas être stocké dans le journal e-mail');
   assert.equal(credentialLog.text_body, null, 'le mot de passe ne doit pas être stocké dans le texte du journal');
   mailDb.close();
+  const firstFamilyPassword = `family-first-${unique}`;
+  const firstFamilySession = await completeTemporaryPasswordChange(familyEmail, provisionalPassword, firstFamilyPassword);
+  assert.equal((await api(firstFamilySession, 'GET', '/api/students')).items.length, 1);
 
   const secondName = `Enfant B ${unique}`;
   const siblingApplication = await request(admissionPath, { method: 'POST', body: {
@@ -780,7 +913,8 @@ try {
   assert(managedFamily, 'la direction retrouve le compte parent de son établissement');
   assert.deepEqual(new Set(managedFamily.children.map((child) => child.id)), new Set([firstEnrollment.student.id, secondEnrollment.student.id]));
   assert.equal(parentsForSchool.summary.children, parentsForSchool.items.reduce((sum, item) => sum + item.children.length, 0));
-  const parentDeniedManagement = await request('/api/parents', { cookie: await login(familyEmail, provisionalPassword) });
+  const priorFamilySession = await login(familyEmail, firstFamilyPassword);
+  const parentDeniedManagement = await request('/api/parents', { cookie: priorFamilySession });
   assert.equal(parentDeniedManagement.status, 403, 'un parent ne peut pas ouvrir l’espace de gestion réservé à la direction');
   const existingParentLink = await api(admin, 'POST', '/api/parents', {
     name: 'Parent Parcours', email: familyEmail, phone: '+242061234567',
@@ -790,13 +924,24 @@ try {
   assert.equal(existingParentLink.parentAccess.credentials, null, 'le rattachement d’un compte existant conserve son mot de passe');
   const rotatedParentAccess = await api(admin, 'POST', `/api/parents/${managedFamily.id}/reset-password`);
   assert.equal(rotatedParentAccess.parentAccess.emailDelivery.status, 'envoye');
+  assert.equal(rotatedParentAccess.parentAccess.smsDelivery.status, 'envoye');
   assert(rotatedParentAccess.parentAccess.credentials.password);
   assert.notEqual(rotatedParentAccess.parentAccess.credentials.password, provisionalPassword);
-  const staleParentLogin = await request('/api/auth/login', { method: 'POST', body: { email: familyEmail, password: provisionalPassword } });
+  const resetCredentialSms = smsCalls.filter((message) => message.to === '+242061234567'
+    && String(message.message).includes(familyEmail)).at(-1);
+  assert(resetCredentialSms?.message.includes(rotatedParentAccess.parentAccess.credentials.password),
+    'les nouveaux identifiants sont transmis par SMS lors de la réinitialisation');
+  const expiredFamilySession = await request('/api/students', { cookie: priorFamilySession });
+  assert([401, 403].includes(expiredFamilySession.status), 'la réinitialisation révoque aussi les sessions parent déjà ouvertes');
+  const staleParentLogin = await request('/api/auth/login', { method: 'POST', body: { email: familyEmail, password: firstFamilyPassword } });
   assert.equal(staleParentLogin.status, 401, 'la réinitialisation invalide l’ancien mot de passe');
-  const usableParentPassword = rotatedParentAccess.parentAccess.credentials.password;
+  assert.equal(rotatedParentAccess.parentAccess.credentials.mustChange, true);
+  const usableParentPassword = `family-after-reset-${unique}`;
   assert.equal(accessEmails().length, 2, 'un nouvel accès n’est envoyé que sur demande de la direction');
-  const managedChildrenAfterReset = await api(await login(familyEmail, usableParentPassword), 'GET', '/api/students');
+  const rotatedFamilySession = await completeTemporaryPasswordChange(
+    familyEmail, rotatedParentAccess.parentAccess.credentials.password, usableParentPassword,
+  );
+  const managedChildrenAfterReset = await api(rotatedFamilySession, 'GET', '/api/students');
   assert.deepEqual(new Set(managedChildrenAfterReset.items.map((student) => student.id)), new Set([firstEnrollment.student.id, secondEnrollment.student.id]));
 
   // Création manuelle depuis l’espace Parents : sélection explicite de deux
@@ -818,8 +963,14 @@ try {
   assert.equal(createdManualParent.created, true);
   assert.equal(createdManualParent.linkedChildren, 2);
   assert.equal(createdManualParent.parentAccess.emailDelivery.status, 'envoye');
+  assert.equal(createdManualParent.parentAccess.smsDelivery.status, 'envoye');
   const manualPassword = createdManualParent.parentAccess.credentials.password;
-  const manualParent = await login(manualParentEmail, manualPassword);
+  const manualCredentialSms = smsCalls.find((message) => message.to === '+242069876543'
+    && String(message.message).includes(manualParentEmail));
+  assert(manualCredentialSms?.message.includes(manualPassword), 'l’accès parent créé par la direction est aussi transmis par SMS');
+  assert.equal(createdManualParent.parentAccess.credentials.mustChange, true);
+  const manualPermanentPassword = `manual-parent-${unique}`;
+  const manualParent = await completeTemporaryPasswordChange(manualParentEmail, manualPassword, manualPermanentPassword);
   const manualChildren = await api(manualParent, 'GET', '/api/students');
   assert.deepEqual(new Set(manualChildren.items.map((student) => student.id)), new Set([unassignedA.student.id, unassignedB.student.id]),
     'le nouveau parent ne voit que les enfants choisis et associés');
@@ -835,19 +986,21 @@ try {
   assert.equal(suspended.parent.status, 'suspendu');
   const suspendedSession = await request('/api/students', { cookie: manualParent });
   assert([401, 403].includes(suspendedSession.status), 'la suspension coupe immédiatement une session parent déjà ouverte');
-  const suspendedLogin = await request('/api/auth/login', { method: 'POST', body: { email: manualParentEmail, password: manualPassword } });
+  const suspendedLogin = await request('/api/auth/login', { method: 'POST', body: { email: manualParentEmail, password: manualPermanentPassword } });
   assert.equal(suspendedLogin.status, 403, 'un parent suspendu ne peut plus ouvrir de session');
   const reactivated = await api(admin, 'PATCH', `/api/parents/${manualParentRow.id}`, { status: 'actif' });
   assert.equal(reactivated.parent.status, 'actif');
-  const reactivatedParent = await login(manualParentEmail, manualPassword);
+  const reactivatedParent = await login(manualParentEmail, manualPermanentPassword);
   assert.equal((await api(reactivatedParent, 'GET', '/api/students')).items.length, 2);
 
   const failedEmail = `delivery.fail.${unique}@example.test`;
+  const failedPhone = '+242069887766';
   failingMailRecipient = failedEmail;
+  failingSmsRecipient = failedPhone;
   const failedName = `Enfant Email KO ${unique}`;
   const failedApplication = await request(admissionPath, { method: 'POST', body: {
     studentName: failedName, level: 'CP1', guardianName: 'Parent Envoi',
-    guardianEmail: failedEmail, guardianPhone: '+242061234567', consent: true,
+    guardianEmail: failedEmail, guardianPhone: failedPhone, consent: true,
     clientMutationId: 'family-enrollment-email-failure-001',
   } });
   assert.equal(failedApplication.status, 201, failedApplication.text);
@@ -858,15 +1011,30 @@ try {
     classId: familyClass.class.id,
   }, 201);
   assert.equal(failedDeliveryEnrollment.parentAccess.emailDelivery.status, 'echec', 'un relais en erreur ne doit pas être annoncé comme envoyé');
-  assert.match(failedDeliveryEnrollment.parentAccess.emailDelivery.error, /Relais 503/);
-  assert(failedDeliveryEnrollment.parentAccess.credentials?.password, 'les identifiants restent visibles à la direction si le courriel échoue');
+  assert.match(failedDeliveryEnrollment.parentAccess.emailDelivery.error, /Échec de livraison du message confidentiel/);
+  assert(!failedDeliveryEnrollment.parentAccess.emailDelivery.error.includes(failedDeliveryEnrollment.parentAccess.credentials.password),
+    'le détail d’erreur e-mail ne doit jamais conserver le mot de passe provisoire');
+  assert.equal(failedDeliveryEnrollment.parentAccess.smsDelivery.status, 'echec', 'un relais SMS en erreur est signalé sans bloquer l’inscription');
+  assert(failedDeliveryEnrollment.parentAccess.credentials?.password, 'les identifiants restent visibles à la direction si un canal échoue');
+  assert(!failedDeliveryEnrollment.parentAccess.smsDelivery.error.includes(failedDeliveryEnrollment.parentAccess.credentials.password),
+    'le message de panne SMS ne révèle jamais le mot de passe');
   const failedMailDb = openTestDb();
   const failedCredentialLog = failedMailDb.prepare("SELECT status, html, text_body FROM email_outbox WHERE kind = 'acces-parent' AND lower(to_email) = lower(?) ORDER BY created_at DESC LIMIT 1").get(failedEmail);
   assert.equal(failedCredentialLog.status, 'echec');
   assert.equal(failedCredentialLog.html, null);
   assert.equal(failedCredentialLog.text_body, null);
+  const failedSmsLog = failedMailDb.prepare(`SELECT status, body, sensitive, body_encrypted, error
+    FROM sms_outbox WHERE tenant_id = ? AND to_number = ? AND sensitive = 1 ORDER BY created_at DESC LIMIT 1`)
+    .get(smsTenantId, failedPhone);
+  assert.equal(failedSmsLog.status, 'echec');
+  assert.equal(failedSmsLog.body, 'Contenu sensible masqué');
+  assert.equal(failedSmsLog.sensitive, 1);
+  assert.equal(failedSmsLog.body_encrypted, null);
+  assert(!String(failedSmsLog.error).includes(failedDeliveryEnrollment.parentAccess.credentials.password),
+    'une réponse fournisseur qui réémet le message reste expurgée du journal');
   failedMailDb.close();
   failingMailRecipient = null;
+  failingSmsRecipient = null;
 
   const family = await login(familyEmail, usableParentPassword);
   const familyChildren = await api(family, 'GET', '/api/students');
@@ -1316,7 +1484,10 @@ try {
   const universityTenant = universityCreatedBySupport.tenant;
   assert.equal(universityTenant.plan, 'universite');
 
-  const universityOwnerCookie = await login(universityManualEmail, universityCreatedBySupport.temporaryPassword);
+  const universityOwnerPassword = `university-owner-${subscriptionSuffix}`;
+  const universityOwnerCookie = await completeTemporaryPasswordChange(
+    universityManualEmail, universityCreatedBySupport.temporaryPassword, universityOwnerPassword,
+  );
   const universityBilling = await api(universityOwnerCookie, 'GET', '/api/platform/billing');
   const universityBillingPlan = universityBilling.plans.find((item) => item.id === 'universite');
   assert.equal(universityBillingPlan.manualOnly, true);

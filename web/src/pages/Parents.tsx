@@ -66,6 +66,7 @@ type ParentAccess = {
   credentials: ParentCredentials | null;
   loginUrl: string;
   emailDelivery: { status: string; provider: string | null; error: string | null } | null;
+  smsDelivery?: { status: string; provider: string | null; error: string | null } | null;
   message: string | null;
 };
 
@@ -97,7 +98,7 @@ function credentialMessage(credentials: ParentCredentials, school: string, langu
     t('Mot de passe provisoire : {password}', { password: credentials.password }),
     t('Connexion : {url}', { url: credentials.loginUrl ?? `${window.location.origin}/connexion` }),
     '',
-    t('Conservez ces informations et changez votre mot de passe après la première connexion.'),
+    t('Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.'),
   ].join('\n');
 }
 
@@ -127,6 +128,7 @@ export function Parents() {
   const [formError, setFormError] = useState<string | null>(null);
   const [credentials, setCredentials] = useState<ParentCredentials | null>(null);
   const [delivery, setDelivery] = useState<ParentAccess['emailDelivery']>(null);
+  const [smsDelivery, setSmsDelivery] = useState<NonNullable<ParentAccess['smsDelivery']> | null>(null);
   const [copied, setCopied] = useState(false);
   const [linkingParent, setLinkingParent] = useState<ParentAccount | null>(null);
   const [editingParent, setEditingParent] = useState<ParentAccount | null>(null);
@@ -175,9 +177,12 @@ export function Parents() {
       if (result.parentAccess?.credentials) {
         setCredentials({ ...result.parentAccess.credentials, phone: result.parent.phone });
         setDelivery(result.parentAccess.emailDelivery);
+        setSmsDelivery(result.parentAccess.smsDelivery ?? null);
         setCopied(false);
       } else {
         setCredentials(null);
+        setDelivery(null);
+        setSmsDelivery(null);
         toast.success(t('Rattachement validé'), t('{count} enfant(s) lié(s) au compte parent existant.', { count: result.linkedChildren }));
       }
       queryClient.invalidateQueries({ queryKey: ['parents'] });
@@ -237,9 +242,10 @@ export function Parents() {
     onSuccess: (result) => {
       setCredentials(result.parentAccess.credentials);
       setDelivery(result.parentAccess.emailDelivery);
+      setSmsDelivery(result.parentAccess.smsDelivery ?? null);
       setCopied(false);
       queryClient.invalidateQueries({ queryKey: ['parents'] });
-      toast.success(t('Nouvel accès généré'), t('Le mot de passe précédent est remplacé. Transmettez ces identifiants au parent.'));
+      toast.success(t('Nouvel accès généré'), t('Le mot de passe précédent est remplacé. Consultez les statuts e-mail et SMS ci-dessus.'));
     },
     onError: (error: ApiError) => toast.error(t('Réinitialisation impossible'), error.message),
   });
@@ -329,28 +335,41 @@ export function Parents() {
       />
 
       {credentials && (
-        <Card className="card-pad" style={{ marginBottom: 16, borderColor: delivery?.status === 'echec' ? 'var(--warning, #f59e0b)' : undefined }}>
+        <Card className="card-pad" style={{ marginBottom: 16, borderColor: delivery?.status === 'echec' || ['echec', 'non_envoye', 'bloque_abonnement'].includes(smsDelivery?.status ?? '') ? 'var(--warning, #f59e0b)' : undefined }}>
           <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
             <span className="empty-icon" style={{ margin: 0 }}><KeyRound size={18} /></span>
             <div className="grow" style={{ minWidth: 220 }}>
               <strong>{<StaticText source={"Identifiants parents — affichés une seule fois"} />}</strong>
               <p className="small muted" style={{ marginTop: 4 }}>
                 {delivery?.status === 'envoye'
-                  ? t('Un courriel de bienvenue a été accepté par le service d’envoi. Remettez aussi les identifiants au parent si nécessaire.')
-                  : delivery?.status === 'echec'
-                    ? t('L’e-mail n’a pas été envoyé. Transmettez ces identifiants par WhatsApp ou en main propre.')
-                    : t('Transmettez ces identifiants au parent. Il pourra consulter uniquement les enfants qui lui sont rattachés.')}
+                  ? t('E-mail de bienvenue accepté par le service d’envoi.')
+                  : delivery?.status === 'en_attente'
+                    ? t('E-mail en attente de traitement.')
+                    : t('L’e-mail n’a pas été confirmé. Vérifiez le canal ou remettez l’accès au parent.')}
+                {' '}{smsDelivery?.status === 'envoye'
+                  ? t('SMS des identifiants accepté par la passerelle.')
+                  : smsDelivery?.status === 'en_attente'
+                    ? t('SMS confidentiel chiffré en attente sur le téléphone de l’établissement.')
+                    : smsDelivery?.status === 'bloque_abonnement'
+                      ? t('SMS bloqué : un abonnement payé et actif est requis.')
+                      : smsDelivery?.status === 'simule'
+                        ? t('SMS non envoyé : la passerelle SMS n’est pas configurée ou le service est en pause.')
+                        : smsDelivery?.status === 'non_envoye'
+                          ? t('SMS non envoyé : aucun numéro de téléphone parent n’est renseigné.')
+                          : t('SMS non confirmé : vérifiez le numéro et la passerelle.')}
               </p>
               <div className="row gap-8" style={{ marginTop: 10, flexWrap: 'wrap' }}>
                 <span className="pill-soft"><Mail size={13} /> {credentials.email}</span>
                 <span className="pill-soft"><KeyRound size={13} /> {credentials.password}</span>
               </div>
-              {delivery?.error && <p className="tiny muted" style={{ marginTop: 6 }}>{<StaticText source={"Détail d’envoi : "} />}{delivery.error}</p>}
+              {delivery?.error && <p className="tiny muted" style={{ marginTop: 6 }}><StaticText source="Détail e-mail :" />{' '}{delivery.error}</p>}
+              {smsDelivery?.error && <p className="tiny muted" style={{ marginTop: 6 }}><StaticText source="Détail SMS :" />{' '}{smsDelivery.error}</p>}
+              <p className="tiny muted"><StaticText source="Le mot de passe n’est pas conservé en clair dans le journal SMS." /></p>
             </div>
             <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
               <Button icon={copied ? Check : Copy} onClick={copyCredentials}>{t(copied ? 'Copié' : 'Copier le message')}</Button>
               <Button icon={MessageCircle} variant="ghost" onClick={() => window.open(whatsappUrl(credentialText, credentials.phone), '_blank', 'noopener')}>{<StaticText source={"WhatsApp"} />}</Button>
-              <Button variant="ghost" onClick={() => { setCredentials(null); setDelivery(null); }}>{t('Fermer')}</Button>
+              <Button variant="ghost" onClick={() => { setCredentials(null); setDelivery(null); setSmsDelivery(null); }}>{t('Fermer')}</Button>
             </div>
           </div>
         </Card>

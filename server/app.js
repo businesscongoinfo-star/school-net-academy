@@ -400,8 +400,9 @@ app.use('/api', (req, res, next) => {
   const path = req.path;
   if (path === '/auth/logout') return next();
   if (path === '/resource-shop/email-download' || path.startsWith('/resource-shop/email-download/')) return next();
-  if (studentPortalEnabled() && (path === '/auth/me' || path === '/auth/login'
-      || path === '/auth/mfa/verify' || path === '/auth/email-code/pending' || path.startsWith('/auth/email-code/')
+  if (studentPortalEnabled() && (path === '/auth/me' || path === '/auth/login' || path === '/auth/password'
+      || path === '/auth/mfa/verify' || path === '/auth/mfa/pending'
+      || path === '/auth/email-code/pending' || path.startsWith('/auth/email-code/')
       || path === '/student-portal' || path.startsWith('/student-portal/')
       || path === '/resource-shop' || path.startsWith('/resource-shop/')
       || path === '/messages' || path.startsWith('/messages/')
@@ -858,6 +859,12 @@ app.use('/api/canteen', requireAuth, schoolGate, tenantGate, moduleGate('cantine
 // (catalogue, inscription d'un établissement) et des routes réservées à l'équipe.
 app.use('/api/platform', (req, res, next) => {
   const user = userFromRequest(req);
+  if (user?.mustChangePassword) {
+    return res.status(403).json({
+      error: 'Votre mot de passe provisoire doit être remplacé avant d’accéder à l’application.',
+      code: 'MUST_CHANGE_PASSWORD',
+    });
+  }
   if (user) req.user = user;
   next();
 }, platformRoutes);

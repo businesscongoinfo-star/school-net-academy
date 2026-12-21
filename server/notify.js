@@ -88,7 +88,7 @@ function schoolName(schoolId) {
 export async function emailTo({
   to, name = '', title, body = '', ctaPath = null, ctaLabel = 'Ouvrir mon espace',
   secondaryCtaPath = null, secondaryCtaLabel = 'Voir le justificatif',
-  footnote = null, kind = 'transactionnel', blocks = [], sensitive = false,
+  footnote = null, kind = 'transactionnel', blocks = [], sensitive = false, tenantId = null,
 }) {
   if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(to))) return null;
   const content = [
@@ -98,6 +98,7 @@ export async function emailTo({
   return sendMail({
     to,
     kind,
+    tenantId,
     sensitive,
     subject: title,
     html: renderEmail({
@@ -161,6 +162,43 @@ export async function notifyTeacher(teacher, { title, body, sms = '', kind = 'en
   }
   await Promise.all(tasks);
   return { email, phone };
+}
+
+/** Envoie l'accès provisoire d'un nouvel enseignant sans conserver le secret. */
+export async function notifyTeacherCredentials(teacher, { password }) {
+  if (!teacher || !password) return { emailStatus: 'echec', smsStatus: 'echec' };
+  const email = String(teacher.email ?? '').trim();
+  const phone = String(teacher.phone ?? '').trim();
+  const name = `${teacher.first_name ?? ''} ${teacher.last_name ?? ''}`.trim();
+  const tenantId = teacher.school_id ?? null;
+  const tenant = schoolName(tenantId);
+  const emailTask = emailTo({
+    to: email,
+    tenantId,
+    name,
+    title: `Bienvenue : votre accès enseignant — ${tenant}`,
+    kind: 'acces-enseignant',
+    sensitive: true,
+    ctaPath: '/connexion',
+    ctaLabel: 'Se connecter à School Net Academy',
+    footnote: 'Ces identifiants sont confidentiels. Changez le mot de passe provisoire dès votre première connexion.',
+    blocks: [
+      { text: `Votre compte enseignant pour ${tenant} a été créé.` },
+      { text: `Identifiant : ${email}` },
+      { text: `Mot de passe provisoire : ${password}` },
+      { text: 'Le remplacement du mot de passe est obligatoire à la première connexion, avant l’accès au portail.' },
+    ],
+  }).catch(() => null);
+  const smsText = `School Net Academy — accès enseignant. Identifiant : ${email}. `
+    + `Mot de passe provisoire : ${password}. Connexion : ${appLink('/connexion')}. `
+    + 'Changez-le dès la première connexion.';
+  const smsTask = phone
+    ? sendSms({ tenantId, to: phone, body: smsText, sensitive: true }).catch(() => null)
+    : Promise.resolve(null);
+  const [emailResult, smsResult] = await Promise.all([emailTask, smsTask]);
+  const deliveryStatus = (result) => ['envoye', 'simule', 'en_attente', 'bloque_abonnement', 'echec']
+    .includes(String(result?.status ?? '')) ? result.status : 'echec';
+  return { emailStatus: deliveryStatus(emailResult), smsStatus: deliveryStatus(smsResult) };
 }
 
 /** E-mail + SMS au tuteur d'un dossier d'admission (pas encore élève). */

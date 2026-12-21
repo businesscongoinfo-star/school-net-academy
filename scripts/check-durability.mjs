@@ -58,16 +58,13 @@ function namedCookie(cookies, name) {
   return (cookies ?? []).find((value) => value.startsWith(`${name}=`))?.split(';')[0] ?? null;
 }
 
-async function loginWithEmailCode(port, email, password) {
-  const start = await api(port, '/api/auth/login', { method: 'POST', body: { email, password } });
-  if (start.status !== 200) throw new Error(`connexion ${email} → ${start.status} ${JSON.stringify(start.data)}`);
-  if (!start.data?.emailCodeRequired) return start;
-  const ticketCookie = namedCookie(start.cookies, 'sna_email_login');
-  const verified = await api(port, '/api/auth/email-code/verify', {
-    method: 'POST', body: { ticket: start.data.ticket, code: verificationCode(email) }, cookie: ticketCookie,
-  });
-  if (verified.status !== 200) throw new Error(`vérification connexion ${email} → ${verified.status} ${JSON.stringify(verified.data)}`);
-  return verified;
+async function loginWithPassword(port, email, password) {
+  const login = await api(port, '/api/auth/login', { method: 'POST', body: { email, password } });
+  if (login.status !== 200) throw new Error(`connexion ${email} → ${login.status} ${JSON.stringify(login.data)}`);
+  if (login.data?.emailCodeRequired) {
+    throw new Error('la connexion ne doit plus dépendre d’un code e-mail');
+  }
+  return login;
 }
 
 function log(message) { console.log(message); }
@@ -191,7 +188,7 @@ async function main() {
   launch('B', 3622);
   await waitFor('http://127.0.0.1:3621/api/health');
   await waitFor('http://127.0.0.1:3622/api/health');
-  const superLogin = await loginWithEmailCode(3621, 'super@example.org', 'SuperSecret123!');
+  const superLogin = await loginWithPassword(3621, 'super@example.org', 'SuperSecret123!');
   const superA = sessionCookie(superLogin.cookies);
   const superB = superA; // session stateless partagée par les deux instances
   const healthA = (await api(3621, '/api/health', { cookie: superA })).data;
@@ -256,7 +253,7 @@ async function main() {
 
   const teacher = await need('enseignant', '/api/teachers', {
     firstName: 'Aline', lastName: 'Ngoma', email: `aline.ngoma.${Date.now()}@ecole-test.cg`,
-    subject: 'Mathématiques', status: 'actif',
+    phone: '+242061234567', subject: 'Mathématiques', status: 'actif',
   });
   if (teacher?.teacher?.id) ok('enseignant créé', 'Aline Ngoma');
 
@@ -289,7 +286,7 @@ async function main() {
   }
 
   // --- Connexion sur l'AUTRE instance (état périmé, jamais mise à jour) ------
-  const loginB = await loginWithEmailCode(3622, email, password);
+  const loginB = await loginWithPassword(3622, email, password);
   if (loginB.status === 200) ok('connexion sur l’autre instance', 'compte reconnu');
   else ko('connexion sur l’autre instance', `HTTP ${loginB.status} ${JSON.stringify(loginB.data).slice(0, 200)}`);
 
@@ -320,7 +317,7 @@ async function main() {
   const healthC0 = (await api(3623, '/api/health', { cookie: superC })).data;
   if (healthC0.boot?.restored?.restored) ok('instantané restauré', `${healthC0.boot.restored.bytes} octets`);
   else ko('instantané restauré', JSON.stringify(healthC0.boot?.restored));
-  const loginC = await loginWithEmailCode(3623, email, password);
+  const loginC = await loginWithPassword(3623, email, password);
   if (loginC.status === 200) ok('connexion après redémarrage', 'compte toujours présent');
   else ko('connexion après redémarrage', `HTTP ${loginC.status} ${JSON.stringify(loginC.data).slice(0, 200)}`);
 

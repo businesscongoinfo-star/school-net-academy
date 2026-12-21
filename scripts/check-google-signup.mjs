@@ -37,6 +37,7 @@ globalThis.fetch = (url, options = {}) => {
 };
 const { app, ready } = await import('../server/app.js');
 const { run } = await import('../server/db.js');
+const { generateSecret } = await import('../server/totp.js');
 await ready;
 const server = await new Promise((resolve) => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -86,11 +87,21 @@ try {
   const login = await oauth('new');
   assert.equal(login.status, 302);
   assert.ok(firstCookie(login, 'sna_session'), 'connexion avec sujet lié');
-  run('UPDATE users SET mfa_enabled = 1 WHERE id = ?', result.user.id);
-  assert.equal((await oauth('new')).status, 403, 'MFA ne doit pas être contournée');
-  run("UPDATE users SET mfa_enabled = 0, status = 'suspendu' WHERE id = ?", result.user.id);
+  const mfaSecret = generateSecret();
+  run('UPDATE users SET mfa_enabled = 1, mfa_secret = ? WHERE id = ?', mfaSecret, result.user.id);
+  const mfaLogin = await oauth('new');
+  assert.equal(mfaLogin.status, 302);
+  assert.equal(new URL(mfaLogin.headers.get('location'), base).pathname
+    + new URL(mfaLogin.headers.get('location'), base).search, '/connexion?verification=totp');
+  assert.ok(firstCookie(mfaLogin, 'sna_mfa_login'), 'OAuth conserve une étape TOTP distincte');
+  assert.equal(firstCookie(mfaLogin, 'sna_session'), undefined, 'la session ne doit pas être ouverte avant le TOTP');
+  const mfaPending = await call('/api/auth/mfa/pending', { headers: { Cookie: firstCookie(mfaLogin, 'sna_mfa_login') } });
+  assert.equal(mfaPending.status, 200, 'le ticket TOTP OAuth doit pouvoir être repris après redirection');
+  const mfaPendingBody = await mfaPending.json();
+  assert.equal(mfaPendingBody.ticket.length > 10, true);
+  run("UPDATE users SET mfa_enabled = 0, mfa_secret = NULL, status = 'suspendu' WHERE id = ?", result.user.id);
   assert.equal((await oauth('new')).status, 403, 'compte suspendu');
-  console.log('Google simulé : preuve, expiration, consentement, création, identité liée et connexion OK.');
+  console.log('Google simulé : preuve, expiration, consentement, création, identité liée, connexion directe et 2FA TOTP OK.');
 } finally {
   await new Promise((resolve) => server.close(resolve));
   fs.rmSync(dir, { recursive: true, force: true });

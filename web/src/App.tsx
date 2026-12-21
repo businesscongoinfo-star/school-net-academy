@@ -51,6 +51,7 @@ const Billing = lazy(() => import('./pages/Billing').then((module) => ({ default
 const Platform = lazy(() => import('./pages/Platform').then((module) => ({ default: module.Platform })));
 const ForgotPassword = lazy(() => import('./pages/Password').then((module) => ({ default: module.ForgotPassword })));
 const ResetPassword = lazy(() => import('./pages/Password').then((module) => ({ default: module.ResetPassword })));
+const ForcedPasswordChange = lazy(() => import('./pages/Password').then((module) => ({ default: module.ForcedPasswordChange })));
 const Invitation = lazy(() => import('./pages/Invitation').then((module) => ({ default: module.Invitation })));
 const Unsubscribe = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Unsubscribe })));
 const Terms = lazy(() => import('./pages/Legal').then((module) => ({ default: module.Terms })));
@@ -117,6 +118,7 @@ const TITLES: Record<string, string> = {
   '/ecoles': 'Écoles & universités',
   '/mot-de-passe-oublie': 'Mot de passe oublié',
   '/reinitialiser': 'Nouveau mot de passe',
+  '/changer-mot-de-passe': 'Nouveau mot de passe',
   '/invitation': 'Lien d’accès',
   '/desabonnement': 'Désabonnement',
   '/conditions': "Conditions d'utilisation",
@@ -162,7 +164,17 @@ function RequireAuth({ children }: { children: ReactNode }) {
     const requestedPath = `${location.pathname}${location.search}${location.hash}`;
     return <Navigate to={`/connexion?next=${encodeURIComponent(requestedPath)}`} replace />;
   }
+  if (user.mustChangePassword) return <Navigate to="/changer-mot-de-passe" replace />;
   if (user.role === 'student') return <Navigate to="/espace-etudiant" replace />;
+  return <>{children}</>;
+}
+
+/** L'accès provisoire n'ouvre que l'écran de remplacement du mot de passe. */
+function PasswordChangeGate({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) return <Splash />;
+  if (!user) return <Navigate to="/connexion" replace />;
+  if (!user.mustChangePassword) return <Navigate to="/app" replace />;
   return <>{children}</>;
 }
 
@@ -180,6 +192,7 @@ function PlatformGate({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <Splash />;
   if (!user) return <Navigate to="/connexion" replace />;
+  if (user.mustChangePassword) return <Navigate to="/changer-mot-de-passe" replace />;
   if (!user.platformRole) return <Navigate to="/app" replace />;
   return <>{children}</>;
 }
@@ -230,6 +243,7 @@ export function App() {
       <Route path="/paiement/annule" element={page(<PaymentReturn cancelled />)} />
       <Route path="/mot-de-passe-oublie" element={page(<ForgotPassword />)} />
       <Route path="/reinitialiser" element={page(<ResetPassword />)} />
+      <Route path="/changer-mot-de-passe" element={<PasswordChangeGate>{page(<ForcedPasswordChange />)}</PasswordChangeGate>} />
       <Route path="/invitation" element={page(<Invitation />)} />
       <Route path="/activation-etudiant" element={page(<StudentActivation />)} />
       <Route path="/espace-etudiant" element={page(<StudentPortal />)} />

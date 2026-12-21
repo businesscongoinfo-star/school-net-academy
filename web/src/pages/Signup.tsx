@@ -225,7 +225,7 @@ export function Signup() {
     try {
       const outcome = await loginEmailCode(emailVerification.ticket, emailCode.trim());
       if (outcome.mfaRequired) {
-        navigate(`/connexion?verification=email`, { replace: true });
+        navigate(`/connexion?verification=totp`, { replace: true });
         return;
       }
       if (payNow && emailVerification.checkoutUrl) {

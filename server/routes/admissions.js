@@ -7,12 +7,20 @@ import {
 } from '../helpers.js';
 import { notifyApplicant, notifyStaff } from '../notify.js';
 import { nextMatricule } from './students.js';
-import { emailParentCredentials, ensureParentAccess, parentAccessSummary } from '../parentAccess.js';
+import {
+  emailParentCredentials, ensureParentAccess, parentAccessSummary, smsParentCredentials,
+} from '../parentAccess.js';
 import { createInvoice, invoicePublic, settingsOf } from '../finance.js';
 import { toMinor } from '../money.js';
 import { userCanAccessStaffModule, userHasStaffPermission } from '../roles.js';
 
 const router = Router();
+
+// Certains parcours renvoient exceptionnellement un nouveau mot de passe provisoire.
+router.use((_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
 
 function admissionPermissions(user) {
   const canManage = userHasStaffPermission(user, 'admissions.manage');
@@ -488,6 +496,7 @@ router.delete('/:id', asyncHandler(async (req, res) => {
 
 /** Transforme un dossier accepté en élève inscrit. */
 router.post('/:id/enroll', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   requireAdmissionsManager(req.user);
   const permissions = admissionPermissions(req.user);
   const school = schoolScope(req.user, 'a');
@@ -572,8 +581,12 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
   }
 
   let emailDelivery = null;
+  let smsDelivery = null;
   if (access?.credentials) {
-    emailDelivery = await emailParentCredentials(access, `${firstName} ${lastName}`);
+    [emailDelivery, smsDelivery] = await Promise.all([
+      emailParentCredentials(access, `${firstName} ${lastName}`),
+      smsParentCredentials(access),
+    ]);
   } else if (admission.guardian_email || admission.guardian_phone) {
     const existingParent = access?.status === 'existing';
     void notifyApplicant(admission, {
@@ -598,7 +611,7 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
     canManage: permissions.canManage,
     canViewFinance: permissions.canViewFinance,
     canManageFees: permissions.canManageFees,
-    parentAccess: parentAccessSummary(access, emailDelivery),
+    parentAccess: parentAccessSummary(access, emailDelivery, smsDelivery),
   });
 }));
 

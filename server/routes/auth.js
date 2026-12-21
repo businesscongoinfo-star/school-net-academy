@@ -5,11 +5,10 @@ import { z } from 'zod';
 import { all, db, get, run, now, uid } from '../db.js';
 import {
   verifyPassword, hashPassword, digestPasswordResetToken, createSession, destroySession, sessionCookie, clearCookie, requireAuth, parseCookies,
-  createMfaTicket, readMfaTicket, revokeAllSessions, sessionEpochOf,
+  createMfaTicket, readMfaTicket, revokeAllSessions, sessionEpochOf, mfaLoginCookie, clearMfaLoginCookie,
 } from '../auth.js';
 import {
   sendEmailCode, consumeEmailCode, inspectEmailCodeTicket, clearEmailCodeSendLimit,
-  emailDeliveryTarget, maskEmail, emailCodeTestBypassEnabled,
   emailLoginCookie, clearEmailLoginCookie,
 } from '../emailAuth.js';
 import {
@@ -133,14 +132,15 @@ async function securityAlert(user, { title, body }) {
   }).catch(() => null);
 }
 
-async function completeLogin(user, req, res, { method = 'mot de passe + code e-mail', recoveryLeft } = {}) {
+async function completeLogin(user, req, res, { method = 'mot de passe', recoveryLeft } = {}) {
+  res.setHeader('Cache-Control', 'no-store');
   run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
   recordLogin(user, req, 'succes', method);
   if (supabaseAuthEnabled && !isParentManagedStudent(user.id)) {
     logEvent('login', { email: user.email, platform: process.env.VERCEL ? 'vercel' : 'node' });
   }
   const { token, expiresAt } = createSession(user.id);
-  res.setHeader('Set-Cookie', [sessionCookie(token), clearEmailLoginCookie()]);
+  res.setHeader('Set-Cookie', [sessionCookie(token), clearEmailLoginCookie(), clearMfaLoginCookie()]);
   const tenant = tenantOf(user) ? tenantPublic(tenantOf(user)) : null;
   res.json({
     user: {
@@ -151,11 +151,27 @@ async function completeLogin(user, req, res, { method = 'mot de passe + code e-m
       staffRoleLabel: user.staff_role ? staffRoleLabel(user.staff_role) : null,
       staffModules: user.staff_role ? staffModulesOf(user.staff_role) : null,
       staffPermissions: user.staff_role ? staffPermissionsOf(user.staff_role) : null,
+      mustChangePassword: Number(user.must_change_password) === 1,
       tenant,
     },
     access: accessState(tenant ? tenantOf(user) : null),
     expiresAt,
     recoveryLeft,
+  });
+}
+
+function startMfaLogin(user, req, res, source = 'mot de passe') {
+  const ticket = createMfaTicket(user.id, source);
+  const sourceLabel = source === 'Google' ? 'Google' : source === 'inscription' ? 'inscription confirmée' : 'mot de passe';
+  recordLogin(user, req, 'mfa_attente', `${sourceLabel} + TOTP requis`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Set-Cookie', [mfaLoginCookie(ticket), clearEmailLoginCookie()]);
+  res.json({
+    mfaRequired: true,
+    ticket,
+    email: user.email,
+    emailHint: user.email,
+    message: 'Saisissez le code à 6 chiffres de votre application d’authentification.',
   });
 }
 
@@ -205,40 +221,14 @@ router.post('/login', asyncHandler(async (req, res) => {
     syncAuthUser({ email: user.email, password, name: user.name }).catch(() => {});
   }
 
-  // Bypass explicite limité aux bancs d'intégration non-production historiques.
-  // L'environnement de production ne peut jamais l'activer.
-  if (emailCodeTestBypassEnabled()) {
-    if (Number(user.mfa_enabled) === 1) {
-      recordLogin(user, req, 'mfa_attente', 'mot de passe + TOTP (test)');
-      res.json({
-        mfaRequired: true,
-        ticket: createMfaTicket(user.id),
-        email: user.email,
-        message: 'Saisissez le code à 6 chiffres de votre application d’authentification.',
-      });
-      return;
-    }
-    await completeLogin(user, req, res, { method: 'mot de passe (test)' });
+  // La 2FA facultative reste entièrement indépendante de l'e-mail. Les comptes
+  // qui l'ont activée doivent valider TOTP; les autres ouvrent leur session
+  // immédiatement après le mot de passe, même si le fournisseur e-mail est en panne.
+  if (Number(user.mfa_enabled) === 1) {
+    startMfaLogin(user, req, res);
     return;
   }
-
-  let challenge;
-  try {
-    challenge = await sendEmailCode({ req, user, purpose: 'login', tenantId: tenantOf(user)?.id ?? null });
-  } catch (error) {
-    recordLogin(user, req, 'echec', 'code e-mail non envoyé');
-    throw error;
-  }
-  recordLogin(user, req, 'mfa_attente', 'mot de passe + code e-mail');
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Set-Cookie', emailLoginCookie(challenge.ticket));
-  res.json({
-    emailCodeRequired: true,
-    ticket: challenge.ticket,
-    emailHint: challenge.emailHint,
-    expiresAt: challenge.expiresAt,
-    message: 'Saisissez le code à 6 chiffres envoyé par e-mail.',
-  });
+  await completeLogin(user, req, res, { method: 'mot de passe' });
 }));
 
 router.get('/email-code/pending', asyncHandler(async (req, res) => {
@@ -285,30 +275,25 @@ router.post('/email-code/verify', asyncHandler(async (req, res) => {
     throw new HttpError(403, 'La fiche scolaire ou l’accès individuel est suspendu. Contactez votre parent ou votre établissement.');
   }
   clearEmailCodeSendLimit(user.id, 'login');
-  res.setHeader('Cache-Control', 'no-store');
   if (Number(user.mfa_enabled) === 1) {
-    recordLogin(user, req, 'mfa_attente', 'mot de passe + e-mail; code TOTP requis');
-    res.setHeader('Set-Cookie', clearEmailLoginCookie());
-    res.json({
-      mfaRequired: true,
-      ticket: createMfaTicket(user.id),
-      emailHint: maskEmail(emailDeliveryTarget(user)?.email),
-      message: 'Vérification e-mail réussie. Saisissez maintenant votre code TOTP.',
-    });
+    // Ce parcours ne concerne que la confirmation d'inscription en attente;
+    // les nouvelles connexions n'émettent plus de code e-mail.
+    startMfaLogin(user, req, res, 'inscription');
     return;
   }
-  await completeLogin(user, req, res);
+  await completeLogin(user, req, res, { method: 'adresse d’inscription confirmée' });
 }));
 
 router.post('/logout', (req, res) => {
   const cookie = req.headers.cookie ?? '';
   const match = cookie.match(/sna_session=([^;]+)/);
   if (match) destroySession(decodeURIComponent(match[1]));
-  res.setHeader('Set-Cookie', [clearCookie(), clearEmailLoginCookie()]);
+  res.setHeader('Set-Cookie', [clearCookie(), clearEmailLoginCookie(), clearMfaLoginCookie()]);
   res.json({ ok: true });
 });
 
 router.get('/me', requireAuth, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const { token, ...user } = req.user;
   void token;
   const tenant = user.tenantId ? tenantOf(user) : null;
@@ -458,7 +443,7 @@ router.post('/reset', asyncHandler(async (req, res) => {
       throw badRequest('Choisissez un mot de passe différent de celui que vous utilisez actuellement.');
     }
     userId = row.user_id;
-    run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', nextHash, timestamp, userId);
+    run('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', nextHash, timestamp, userId);
     run('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL', timestamp, userId);
     revokeAllSessions(userId);
     run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = 'lien', updated_at = ? WHERE user_id = ? AND status = 'ouverte'",
@@ -534,7 +519,7 @@ router.post('/invitation', asyncHandler(async (req, res) => {
     throw forbidden("Cet accès est suspendu. Contactez la direction de votre établissement.");
   }
   const { hashPassword } = await import('../auth.js');
-  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(data.password), now(), user.id);
+  run('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', hashPassword(data.password), now(), user.id);
   run('UPDATE access_links SET used_at = ? WHERE token = ?', now(), data.token);
   run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = 'lien-acces', updated_at = ? WHERE user_id = ? AND status = 'ouverte'",
     now(), now(), user.id);
@@ -593,7 +578,7 @@ router.post('/reset-supabase', asyncHandler(async (req, res) => {
   try {
     const currentUser = get('SELECT id FROM users WHERE id = ?', user.id);
     if (!currentUser) throw badRequest("Aucun compte School Net Academy n'est associé à cette adresse.");
-    run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(data.password), timestamp, user.id);
+    run('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', hashPassword(data.password), timestamp, user.id);
     run('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL', timestamp, user.id);
     revokeAllSessions(user.id);
     run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = 'supabase', updated_at = ? WHERE user_id = ? AND status = 'ouverte'",
@@ -832,26 +817,21 @@ router.get('/oauth/:provider/callback', asyncHandler(async (req, res) => {
       return;
     }
     if (String(user.status ?? 'actif') !== 'actif') { res.status(403).send(page('Ce compte est suspendu. Contactez votre établissement.')); return; }
-    if (emailCodeTestBypassEnabled()) {
-      if (Number(user.mfa_enabled) === 1) {
-        res.status(403).send(page('La double authentification est active : connectez-vous avec votre mot de passe et votre code de sécurité.'));
-        return;
-      }
-      run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
-      recordLogin(user, req, 'succes', 'Google (test)');
-      const session = createSession(user.id);
-      res.setHeader('Set-Cookie', [sessionCookie(session.token), clearGoogleSignupCookie(), 'sna_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + (process.env.NODE_ENV === 'production' ? '; Secure' : '')]);
-      res.redirect(`${baseUrl(req)}/app`);
+    const clearOAuthCookie = 'sna_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'
+      + (process.env.NODE_ENV === 'production' ? '; Secure' : '');
+    if (Number(user.mfa_enabled) === 1) {
+      const ticket = createMfaTicket(user.id, 'Google');
+      recordLogin(user, req, 'mfa_attente', 'Google + TOTP requis');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Set-Cookie', [mfaLoginCookie(ticket), clearEmailLoginCookie(), clearGoogleSignupCookie(), clearOAuthCookie]);
+      res.redirect(`${baseUrl(req)}/connexion?verification=totp`);
       return;
     }
-    const challenge = await sendEmailCode({ req, user, purpose: 'login', tenantId: user.tenant_id ?? null }).catch(() => null);
-    if (!challenge) {
-      res.status(503).send(page('Le code de sécurité n’a pas pu être envoyé. Aucun accès n’a été ouvert. Réessayez plus tard ou connectez-vous avec votre mot de passe.'));
-      return;
-    }
-    recordLogin(user, req, 'mfa_attente', 'Google + code e-mail');
-    res.setHeader('Set-Cookie', [emailLoginCookie(challenge.ticket), clearGoogleSignupCookie(), 'sna_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + (process.env.NODE_ENV === 'production' ? '; Secure' : '')]);
-    res.redirect(`${baseUrl(req)}/connexion?verification=email`);
+    run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
+    recordLogin(user, req, 'succes', 'Google');
+    const session = createSession(user.id);
+    res.setHeader('Set-Cookie', [sessionCookie(session.token), clearEmailLoginCookie(), clearMfaLoginCookie(), clearGoogleSignupCookie(), clearOAuthCookie]);
+    res.redirect(`${baseUrl(req)}/app`);
   } catch (error) {
     res.status(502).send(page('Connexion impossible ou adresse non vérifiée. Réessayez ou utilisez votre mot de passe.'));
   }
@@ -909,6 +889,7 @@ router.put('/profile/photo', requireAuth, asyncHandler(async (req, res) => {
 }));
 
 router.post('/password', requireAuth, asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const data = parseBody(z.object({
     currentPassword: z.string().min(1, 'Mot de passe actuel requis.'),
     newPassword: z.string().min(8, 'Le nouveau mot de passe doit contenir au moins 8 caractères.'),
@@ -918,13 +899,16 @@ router.post('/password', requireAuth, asyncHandler(async (req, res) => {
   if (!verifyPassword(data.currentPassword, row.password_hash)) {
     throw badRequest('Le mot de passe actuel est incorrect.');
   }
+  if (data.newPassword === data.currentPassword) {
+    throw badRequest('Choisissez un mot de passe différent de votre mot de passe actuel.');
+  }
   const { hashPassword } = await import('../auth.js');
-  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(data.newPassword), now(), req.user.id);
+  run('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', hashPassword(data.newPassword), now(), req.user.id);
   if (supabaseAuthEnabled) {
     const authId = await syncAuthUser({ email: req.user.email, password: data.newPassword, name: req.user.name }).catch(() => null);
-    if (!authId) await updateAuthPassword(authId, data.newPassword);
+    if (authId) await updateAuthPassword(authId, data.newPassword);
   }
-  await persistNow();
+  await persistCredentialChange();
   await sendMail({ to: req.user.email, kind: 'securite', ...passwordChangedEmail({ name: req.user.name }) });
   res.json({ ok: true });
 }));
@@ -1014,6 +998,26 @@ router.post('/mfa/recovery', requireAuth, asyncHandler(async (req, res) => {
   res.json({ ok: true, recoveryCodes: codes });
 }));
 
+/** Restaure l'étape TOTP après le retour OAuth (ticket conservé en cookie HttpOnly). */
+router.get('/mfa/pending', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ticket = parseCookies(req.headers.cookie).sna_mfa_login;
+  const payload = ticket ? readMfaTicket(ticket) : null;
+  const user = payload ? get('SELECT * FROM users WHERE id = ?', payload.uid) : null;
+  if (!user || Number(user.mfa_enabled) !== 1 || String(user.status ?? 'actif') !== 'actif') {
+    throw new HttpError(401, 'La vérification en deux étapes a expiré. Recommencez la connexion.');
+  }
+  if (user.role === 'student' && isParentManagedStudent(user.id)
+      && (!studentPortalEnabled() || !studentIdentity(db, user.id))) {
+    throw new HttpError(403, 'La fiche scolaire ou l’accès individuel est suspendu. Contactez votre parent ou votre établissement.');
+  }
+  res.json({
+    mfaRequired: true,
+    ticket,
+    emailHint: user.email,
+  });
+}));
+
 /** Deuxième étape de connexion : ticket (5 min) + code TOTP ou code de secours. */
 router.post('/mfa/verify', asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
@@ -1024,6 +1028,10 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
   if (!payload) throw new HttpError(401, 'Session de connexion expirée. Recommencez la connexion.');
   const user = get('SELECT * FROM users WHERE id = ?', payload.uid);
   if (!user || Number(user.mfa_enabled) !== 1 || String(user.status ?? 'actif') !== 'actif') throw new HttpError(401, 'Compte introuvable, suspendu ou 2FA désactivée.');
+  if (user.role === 'student' && isParentManagedStudent(user.id)
+      && (!studentPortalEnabled() || !studentIdentity(db, user.id))) {
+    throw new HttpError(403, 'La fiche scolaire ou l’accès individuel est suspendu. Contactez votre parent ou votre établissement.');
+  }
   const limit = limitKey('mfa', user.id);
   const attempt = getAttempts(limit, 10 * 60 * 1000);
   if (attempt.count >= 8) throw new HttpError(429, 'Trop de tentatives de code. Réessayez dans quelques minutes.');
@@ -1044,8 +1052,10 @@ router.post('/mfa/verify', asyncHandler(async (req, res) => {
     run('UPDATE users SET mfa_recovery = ? WHERE id = ?', JSON.stringify(remaining), user.id);
   }
   res.setHeader('Cache-Control', 'no-store');
+  const source = payload.source === 'Google' ? 'Google'
+    : payload.source === 'inscription' ? 'adresse d’inscription confirmée' : 'mot de passe';
   await completeLogin(user, req, res, {
-    method: remaining ? 'mot de passe + e-mail + code de secours' : 'mot de passe + e-mail + TOTP',
+    method: `${source} + ${remaining ? 'code de secours' : 'TOTP'}`,
     recoveryLeft: remaining ? remaining.length : undefined,
   });
 }));

@@ -5,16 +5,16 @@ import { get, post, onUnauthorized, setUnauthorizedConfirmer } from './api';
 import { cacheOfflineUser, clearOfflineScope, currentOfflineScope, readOfflineUser } from './offline';
 import type { User } from './types';
 
-/** Une connexion ne s'ouvre qu'après le code e-mail; TOTP reste une étape supplémentaire facultative. */
+/** Le mot de passe ouvre la session; seul le TOTP configuré par l'utilisateur ajoute une étape. */
 export type LoginOutcome =
   | { mfaRequired: false; user: User }
-  | { mfaRequired: true; stage: 'email' | 'totp'; ticket: string; emailHint: string };
+  | { mfaRequired: true; stage: 'totp'; ticket: string; emailHint: string };
 
 interface AuthState {
   user: User | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<LoginOutcome>;
-  /** Vérifie le code e-mail obligatoire envoyé après le mot de passe. */
+  /** Termine une confirmation e-mail d'inscription déjà en attente; pas utilisée pour une nouvelle connexion. */
   loginEmailCode: (ticket: string, code: string) => Promise<LoginOutcome>;
   /** Étape TOTP supplémentaire si l'utilisateur l'a activée. */
   loginMfa: (ticket: string, code: string) => Promise<User>;
@@ -262,12 +262,8 @@ export function AuthProvider({ children, initialUser = null }: { children: React
 
   const login = useCallback(async (email: string, password: string): Promise<LoginOutcome> => {
     const data = await post<{
-      user?: User; mfaRequired?: boolean; emailCodeRequired?: boolean;
-      ticket?: string; emailHint?: string; email?: string;
+      user?: User; mfaRequired?: boolean; ticket?: string; emailHint?: string; email?: string;
     }>('/auth/login', { email, password });
-    if (data.emailCodeRequired && data.ticket) {
-      return { mfaRequired: true, stage: 'email', ticket: data.ticket, emailHint: data.emailHint ?? 'votre adresse e-mail' };
-    }
     if (data.mfaRequired && data.ticket) {
       return { mfaRequired: true, stage: 'totp', ticket: data.ticket, emailHint: data.emailHint ?? data.email ?? email };
     }

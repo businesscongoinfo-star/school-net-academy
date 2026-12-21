@@ -389,7 +389,7 @@ try {
   // Les écoles expirées ou suspendues peuvent être arrêtées plus tôt par les
   // routes métier; on exerce directement le point central d'envoi SMS.
   process.env.DB_FILE = databaseFile;
-  const { sendSms } = await import('../server/platform.js');
+  const { ackSms, claimSms, sendSms } = await import('../server/platform.js');
   for (const testCase of [
     {
       name: 'periode-expiree',
@@ -426,6 +426,55 @@ try {
     provider: 'device', deviceName: 'Téléphone test abonnement',
   });
   assert(deviceConfig.deviceToken, 'Le jeton de test du téléphone doit être créé.');
+  const sensitiveBody = 'School Net Academy — Identifiant: parent@example.test; mot de passe provisoire: Sna-ABCD-2345.';
+  const sensitiveQueued = await sendSms({
+    tenantId: schoolId,
+    to: student.guardianPhone,
+    body: sensitiveBody,
+    sensitive: true,
+  });
+  assert.equal(sensitiveQueued.status, 'en_attente');
+  const encryptedDb = new DatabaseSync(databaseFile);
+  const encryptedRow = encryptedDb.prepare(`SELECT body, sensitive, body_encrypted, sensitive_expires_at
+    FROM sms_outbox WHERE id = ?`).get(sensitiveQueued.id);
+  encryptedDb.close();
+  assert.equal(encryptedRow.body, 'Contenu sensible masqué');
+  assert.equal(encryptedRow.sensitive, 1);
+  assert.match(encryptedRow.body_encrypted, /^v1:/, 'le message en file est chiffré avec AES-GCM');
+  assert(!encryptedRow.body_encrypted.includes('parent@example.test')
+    && !encryptedRow.body_encrypted.includes('Sna-ABCD-2345'), 'la charge utile chiffrée ne révèle ni e-mail ni mot de passe');
+  assert(encryptedRow.sensitive_expires_at, 'la charge utile sensible doit expirer automatiquement');
+  const sensitiveClaim = claimSms({ limit: 10, device: 'test parent credentials' })
+    .find((message) => message.id === sensitiveQueued.id);
+  assert.equal(sensitiveClaim?.body, sensitiveBody, 'la passerelle autorisée déchiffre le SMS uniquement au retrait');
+  ackSms(sensitiveQueued.id, { status: 'envoye' });
+  const deliveredDb = new DatabaseSync(databaseFile);
+  const deliveredSensitive = deliveredDb.prepare('SELECT status, body, body_encrypted, sensitive_expires_at FROM sms_outbox WHERE id = ?')
+    .get(sensitiveQueued.id);
+  deliveredDb.close();
+  assert.equal(deliveredSensitive.status, 'envoye');
+  assert.equal(deliveredSensitive.body, 'Contenu sensible masqué');
+  assert.equal(deliveredSensitive.body_encrypted, null, 'la charge utile chiffrée est supprimée après confirmation');
+  assert.equal(deliveredSensitive.sensitive_expires_at, null);
+  const sensitiveRetry = await api(owner, 'POST', `/api/platform/sms/${sensitiveQueued.id}/retry`, {});
+  assert.equal(sensitiveRetry.ok, false, 'un mot de passe confidentiel n’est jamais relancé depuis le journal');
+  assert.match(sensitiveRetry.error, /Réinitialisez les identifiants/);
+
+  const expiringSensitive = await sendSms({
+    tenantId: schoolId, to: student.guardianPhone, body: 'Secret qui doit expirer.', sensitive: true,
+  });
+  const expiryDb = new DatabaseSync(databaseFile);
+  expiryDb.prepare('UPDATE sms_outbox SET sensitive_expires_at = ? WHERE id = ?')
+    .run(dateInPast(1), expiringSensitive.id);
+  expiryDb.close();
+  const expiredClaim = claimSms({ limit: 10, device: 'test expired credentials' });
+  assert(!expiredClaim.some((message) => message.id === expiringSensitive.id), 'un SMS confidentiel expiré n’est jamais remis à la passerelle');
+  const expiredDb = new DatabaseSync(databaseFile);
+  const expiredRow = expiredDb.prepare('SELECT status, body_encrypted FROM sms_outbox WHERE id = ?').get(expiringSensitive.id);
+  expiredDb.close();
+  assert.equal(expiredRow.status, 'echec');
+  assert.equal(expiredRow.body_encrypted, null);
+
   const queuedResult = await sendSms({
     tenantId: schoolId,
     to: student.guardianPhone,

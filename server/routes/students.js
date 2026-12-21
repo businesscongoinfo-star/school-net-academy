@@ -9,7 +9,7 @@ import { accessState, notifyGuardian } from '../platform.js';
 import { notifyStudent } from '../notify.js';
 import { recordAudit } from '../audit.js';
 import {
-  emailParentCredentials, ensureParentAccess, parentAccessSummary,
+  emailParentCredentials, ensureParentAccess, parentAccessSummary, smsParentCredentials,
 } from '../parentAccess.js';
 import { redactCard, redactStudent } from '../privacy.js';
 import { studentPortalEnabled } from '../flags.js';
@@ -625,6 +625,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
 
 /** Le parent ouvre un compte individuel lié à la fiche scolaire de son enfant. */
 router.post('/:id/child-access', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   parseBody(z.object({}).strict(), req.body);
   let student = parentChildStudent(req, req.params.id);
   requireChildAccessFeature(student);
@@ -642,8 +643,8 @@ router.post('/:id/child-access', asyncHandler(async (req, res) => {
       throw conflict('Cet identifiant est déjà attribué. Contactez le secrétariat pour vérifier le matricule.');
     }
     const emailAlias = `child+${userId}@students.schoolnet.invalid`;
-    run(`INSERT INTO users(id,email,password_hash,name,role,tenant_id,home_tenant_id,status,created_at,updated_at,created_by)
-      VALUES(?,?,?,?,'student',?,?,'actif',?,?,?)`,
+    run(`INSERT INTO users(id,email,password_hash,name,role,tenant_id,home_tenant_id,status,created_at,updated_at,created_by,must_change_password)
+      VALUES(?,?,?,?,'student',?,?,'actif',?,?,?,1)`,
     userId, emailAlias, hashPassword(password), `${student.firstName} ${student.lastName}`.trim(),
     student.school_id, student.school_id, timestamp, timestamp, req.user.id);
     run(`INSERT INTO student_accounts(student_id,user_id,school_id,login_id,created_at)
@@ -660,7 +661,7 @@ router.post('/:id/child-access', asyncHandler(async (req, res) => {
   });
   res.status(201).json({
     childAccess: childAccessState(student),
-    credentials: { loginId, password, loginUrl: '/connexion' },
+    credentials: { loginId, password, mustChange: true, loginUrl: '/connexion' },
   });
 }));
 
@@ -699,6 +700,7 @@ router.patch('/:id/child-access', asyncHandler(async (req, res) => {
 
 /** Réinitialisation pilotée par le parent : mot de passe affiché une seule fois. */
 router.post('/:id/child-access/reset-password', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   parseBody(z.object({}).strict(), req.body);
   const student = parentChildStudent(req, req.params.id);
   requireChildAccessFeature(student);
@@ -710,7 +712,7 @@ router.post('/:id/child-access/reset-password', asyncHandler(async (req, res) =>
   const password = temporaryChildPassword();
   db.exec('BEGIN IMMEDIATE');
   try {
-    run(`UPDATE users SET password_hash=?,updated_at=? WHERE id=? AND role='student' AND tenant_id=?`,
+    run(`UPDATE users SET password_hash=?,must_change_password=1,updated_at=? WHERE id=? AND role='student' AND tenant_id=?`,
       hashPassword(password), now(), account.user_id, student.school_id);
     revokeAllSessions(account.user_id);
     db.exec('COMMIT');
@@ -725,7 +727,7 @@ router.post('/:id/child-access/reset-password', asyncHandler(async (req, res) =>
   });
   res.json({
     childAccess: childAccessState(student),
-    credentials: { loginId: account.login_id, password, loginUrl: '/connexion' },
+    credentials: { loginId: account.login_id, password, mustChange: true, loginUrl: '/connexion' },
   });
 }));
 
@@ -950,7 +952,12 @@ router.post('/import', asyncHandler(async (req, res) => {
     const access = ensureParentAccess(student.id, { actorId: req.user.id });
     if (!access?.credentials) continue;
     accountsOpened += 1;
-    if (created.length <= 50) await emailParentCredentials(access, `${student.firstName} ${student.lastName}`).catch(() => null);
+    if (created.length <= 50) {
+      await Promise.all([
+        emailParentCredentials(access, `${student.firstName} ${student.lastName}`).catch(() => null),
+        smsParentCredentials(access).catch(() => null),
+      ]);
+    }
   }
 
   if (notify && created.length <= 50) {
@@ -1047,6 +1054,7 @@ async function replayStudentMutation(record, req, res) {
 }
 
 router.post('/', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   requireStudentManager(req.user);
   const data = parseBody(studentSchema, req.body);
   data.photo = cleanPhoto(data.photo);
@@ -1112,10 +1120,16 @@ router.post('/', asyncHandler(async (req, res) => {
 
   let studentAccess = null;
   let emailDelivery = null;
+  let smsDelivery = null;
   if (data.studentType === 'etudiant') {
     if (data.status === 'actif') studentAccess = await inviteUniversityStudent(id, schoolId, data.studentEmail);
   } else {
-    if (access?.credentials) emailDelivery = await emailParentCredentials(access, `${data.firstName} ${data.lastName}`);
+    if (access?.credentials) {
+      [emailDelivery, smsDelivery] = await Promise.all([
+        emailParentCredentials(access, `${data.firstName} ${data.lastName}`),
+        smsParentCredentials(access),
+      ]);
+    }
     notifyGuardian(id, {
       kind: 'inscription',
       title: `Nouvelle inscription : ${data.firstName} ${data.lastName}`,
@@ -1125,10 +1139,11 @@ router.post('/', asyncHandler(async (req, res) => {
   }
   const created = get('SELECT * FROM students WHERE id = ?', id);
   const card = redactCard(req.user, cardForStudent(id, schoolId));
-  res.status(201).json({ student: created, card, parentAccess: parentAccessSummary(access, emailDelivery), studentAccess });
+  res.status(201).json({ student: created, card, parentAccess: parentAccessSummary(access, emailDelivery, smsDelivery), studentAccess });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   requireStudentManager(req.user);
   const school = schoolScope(req.user);
   const existing = get(`SELECT * FROM students s WHERE s.id = ? AND ${school.sql}`, req.params.id, ...school.params);
@@ -1222,23 +1237,30 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   let access = null;
   let studentAccess = null;
   let emailDelivery = null;
+  let smsDelivery = null;
   if (updated.student_type === 'etudiant') {
     if (updated.status === 'actif' && updated.student_email) {
       studentAccess = await inviteUniversityStudent(req.params.id, schoolIdOf(req.user), updated.student_email);
     }
   } else if (emailChanged || (!existing.guardian_user_id && updated.guardian_email)) {
     access = ensureParentAccess(req.params.id, { actorId: req.user.id });
-    if (access?.credentials) emailDelivery = await emailParentCredentials(access, `${updated.first_name} ${updated.last_name}`);
+    if (access?.credentials) {
+      [emailDelivery, smsDelivery] = await Promise.all([
+        emailParentCredentials(access, `${updated.first_name} ${updated.last_name}`),
+        smsParentCredentials(access),
+      ]);
+    }
   }
-  res.json({ student: updated, parentAccess: parentAccessSummary(access, emailDelivery), studentAccess });
+  res.json({ student: updated, parentAccess: parentAccessSummary(access, emailDelivery, smsDelivery), studentAccess });
 }));
 
 /**
  * Accès parent d'un élève : création, rattachement, ou nouveau mot de passe
- * provisoire. La direction récupère les identifiants une seule fois et peut les
- * renvoyer par e-mail au tuteur.
+ * provisoire. La direction récupère les identifiants une seule fois; ils sont
+ * transmis par e-mail et SMS si les coordonnées et services sont disponibles.
  */
 router.post('/:id/parent-access', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   if (req.user.role !== 'admin') throw forbidden("Seule la direction peut ouvrir un accès parent.");
   const school = schoolScope(req.user);
   const student = get(
@@ -1260,10 +1282,15 @@ router.post('/:id/parent-access', asyncHandler(async (req, res) => {
   if (access.status === 'no-email') {
     throw badRequest("Renseignez d'abord l'e-mail du tuteur sur la fiche de l'élève.");
   }
-  const emailDelivery = access.credentials
-    ? await emailParentCredentials(access, `${student.firstName} ${student.lastName}`)
-    : null;
-  res.json({ parentAccess: parentAccessSummary(access, emailDelivery), studentId: req.params.id });
+  let emailDelivery = null;
+  let smsDelivery = null;
+  if (access.credentials) {
+    [emailDelivery, smsDelivery] = await Promise.all([
+      emailParentCredentials(access, `${student.firstName} ${student.lastName}`),
+      smsParentCredentials(access),
+    ]);
+  }
+  res.json({ parentAccess: parentAccessSummary(access, emailDelivery, smsDelivery), studentId: req.params.id });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {

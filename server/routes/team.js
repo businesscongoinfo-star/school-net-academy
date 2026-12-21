@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { all, db, get, now, run, uid } from '../db.js';
 import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, schoolIdOf } from '../helpers.js';
 import { hashPassword, revokeAllSessions } from '../auth.js';
+import { temporaryPassword } from '../credentials.js';
 import { activeTeamSeatCount, assertTeamSeatAvailable, teamSeatLimit } from '../teamSeats.js';
 import {
   STAFF_ROLES, staffRoleCatalog, staffRoleLabel, staffModulesOf, staffPermissionsOf,
@@ -29,14 +30,6 @@ router.use((req, res, next) => {
 });
 
 const AVATAR_COLORS = ['#0f766e', '#1d4ed8', '#b45309', '#7e22ce', '#be123c', '#0369a1', '#4d7c0f'];
-
-/** Mot de passe provisoire lisible : trois mots simples et quatre chiffres. */
-function temporaryPassword() {
-  const syllables = ['kolo', 'mabe', 'sanzi', 'toko', 'linga', 'batu', 'mwinda', 'nzela', 'sika', 'mayi'];
-  const pick = () => syllables[crypto.randomInt(syllables.length)];
-  const digits = String(crypto.randomInt(1000, 9999));
-  return `${pick()}${pick()}-${digits}`;
-}
 
 const LOGIN_URL = `${publicAppUrl()}/connexion`;
 
@@ -114,6 +107,7 @@ const createSchema = z.object({
 
 /** Création d'un membre : renvoie une seule fois les identifiants d'accès. */
 router.post('/', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   if (req.user.role !== 'admin') throw forbidden("Seule la direction peut créer des accès.");
   const schoolId = schoolIdOf(req.user);
   if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
@@ -123,6 +117,7 @@ router.post('/', asyncHandler(async (req, res) => {
   const email = data.email.toLowerCase().trim();
   const ts = now();
   const password = data.password?.trim() || temporaryPassword();
+  const mustChange = !data.password?.trim();
   const accountRole = staffAccountRoleOf(role);
   const id = uid('usr');
   let transactionStarted = false;
@@ -138,12 +133,12 @@ router.post('/', asyncHandler(async (req, res) => {
     run(
       `INSERT INTO users (id, email, password_hash, name, role, phone, title, avatar_color,
                           platform_role, tenant_id, created_at, updated_at,
-                          staff_role, status, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'actif', ?)`,
+                          staff_role, status, created_by, must_change_password)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'actif', ?, ?)`,
       id, email, hashPassword(password), data.name.trim(), accountRole,
       data.phone?.trim() || null, data.title?.trim() || staffRoleLabel(role),
       AVATAR_COLORS[crypto.randomInt(AVATAR_COLORS.length)],
-      schoolId, ts, ts, role, req.user.id,
+      schoolId, ts, ts, role, req.user.id, Number(mustChange),
     );
     db.exec('COMMIT');
     transactionStarted = false;
@@ -155,7 +150,7 @@ router.post('/', asyncHandler(async (req, res) => {
   res.status(201).json({
     member: staffRow(get('SELECT * FROM users WHERE id = ?', id)),
     // Affiché une seule fois à la direction : à transmettre au membre.
-    credentials: { email, password, name: data.name.trim(), mustChange: !data.password, loginUrl: LOGIN_URL },
+    credentials: { email, password, name: data.name.trim(), mustChange, loginUrl: LOGIN_URL },
   });
 }));
 
@@ -239,12 +234,13 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
 /** Nouveau mot de passe provisoire, affiché une seule fois. */
 router.post('/:id/password', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   if (req.user.role !== 'admin') throw forbidden("Seule la direction peut régénérer un accès.");
   const schoolId = schoolIdOf(req.user);
   const member = get('SELECT * FROM users WHERE id = ? AND tenant_id = ?', req.params.id, schoolId ?? '');
   if (!member) throw notFound('Membre introuvable dans votre établissement.');
   const password = temporaryPassword();
-  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(password), now(), member.id);
+  run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', hashPassword(password), now(), member.id);
   revokeAllSessions(member.id);
   res.json({
     member: staffRow(get('SELECT * FROM users WHERE id = ?', member.id)),
@@ -260,6 +256,7 @@ router.post('/:id/password', asyncHandler(async (req, res) => {
  * recommandé quand l'e-mail ne part pas — le lien se transmet par WhatsApp.
  */
 router.post('/:id/access-link', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   if (req.user.role !== 'admin') throw forbidden("Seule la direction peut générer un lien d'accès.");
   const schoolId = schoolIdOf(req.user);
   if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");

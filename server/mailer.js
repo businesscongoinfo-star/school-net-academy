@@ -2,9 +2,9 @@
  * Service e-mail : envoi réel via Resend ou SMTP (Gmail, Brevo, Mailjet…),
  * journalisation dans `email_outbox` et gabarits aux couleurs de School Net Academy.
  *
- * Sans fournisseur configuré, les messages sont conservés en file (« en_attente »)
- * et visibles dans la console d'administration — rien n'est perdu, et l'envoi
- * peut être relancé après configuration.
+ * Sans fournisseur configuré, les messages non sensibles restent en file
+ * (« en_attente »). Les identifiants et liens secrets sont écartés plutôt que
+ * conservés sans protection, et doivent être régénérés après configuration.
  */
 import { all, get, run, now, uid } from './db.js';
 import { mailConfig, mailReady, mailProviderCandidates } from './settings.js';
@@ -778,7 +778,7 @@ async function sendWithSmtp(config, message) {
 }
 
 let pruned = false;
-let parentCredentialsPruned = false;
+let temporaryCredentialsPruned = false;
 
 const isTransient = (error) => {
   const text = String(error?.message ?? error);
@@ -892,7 +892,8 @@ async function deliver(config, message) {
 /**
  * Envoie un e-mail et journalise le résultat.
  * Le contenu ordinaire est conservé pour les relances ; les messages marqués
- * sensibles (liens d'activation) ne gardent jamais leur HTML ni leur texte.
+ * sensibles (liens ou identifiants provisoires) ne gardent jamais leur HTML,
+ * leur texte ni le détail d'une erreur fournisseur susceptible de les révéler.
  * Les erreurs passagères (429, 5xx, réseau) sont retentées une fois.
  */
 export async function sendMail({ to, subject, html, text = '', kind = 'transactionnel', tenantId = null, studentId = null, sensitive = false }) {
@@ -919,13 +920,13 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
       new Date(Date.now() - 30 * 86_400_000).toISOString(), new Date(Date.now() - 30 * 86_400_000).toISOString());
     } catch { /* purge non bloquante */ }
   }
-  // Les anciennes versions conservaient parfois le mot de passe provisoire des
-  // parents dans l'historique. Effacer ce contenu lors du premier envoi, puis
-  // ne garder que le statut d'acheminement et l'adresse du destinataire.
-  if (!parentCredentialsPruned) {
-    parentCredentialsPruned = true;
+  // Les anciennes versions conservaient parfois des mots de passe provisoires
+  // dans l'historique. Effacer ce contenu parent/enseignant au premier envoi,
+  // puis ne garder que le statut d'acheminement et l'adresse du destinataire.
+  if (!temporaryCredentialsPruned) {
+    temporaryCredentialsPruned = true;
     try {
-      run("UPDATE email_outbox SET html = NULL, text_body = NULL WHERE kind = 'acces-parent' AND (html IS NOT NULL OR text_body IS NOT NULL)");
+      run("UPDATE email_outbox SET html = NULL, text_body = NULL WHERE kind IN ('acces-parent', 'acces-enseignant') AND (html IS NOT NULL OR text_body IS NOT NULL)");
     } catch { /* purge de sécurité non bloquante */ }
   }
 
@@ -952,7 +953,9 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
         sent.provider, now(), attempt, id);
       return { status: 'envoye', provider: sent.provider, id };
     } catch (error) {
-      lastError = String(error?.message ?? error).slice(0, 400);
+      lastError = sensitive
+        ? 'Échec de livraison du message confidentiel. Générez un nouveau lien ou un nouvel accès avant toute nouvelle tentative.'
+        : String(error?.message ?? error).slice(0, 400);
       if (!isTransient(error) || attempt === 2) break;
       await new Promise((resolve) => setTimeout(resolve, 600));
     }
@@ -973,8 +976,10 @@ export async function resendEmail(row) {
       ? 'Lien de sécurité non conservé. Créez un nouveau lien depuis la fiche de l’étudiant.'
       : row.kind === 'acces-parent'
         ? 'Mot de passe provisoire non conservé pour protéger le compte. Générez un nouveau mot de passe depuis la fiche de l’élève.'
-        : 'Contenu non conservé (message antérieur à la mise à jour) : renvoyez l’action d’origine.';
-    const status = ['acces-etudiant', 'acces-parent'].includes(row.kind) ? 'echec' : 'en_attente';
+        : row.kind === 'acces-enseignant'
+          ? 'Mot de passe provisoire non conservé pour protéger le compte. Générez un nouvel accès depuis Équipe.'
+          : 'Contenu non conservé (message antérieur à la mise à jour) : renvoyez l’action d’origine.';
+    const status = ['acces-etudiant', 'acces-parent', 'acces-enseignant'].includes(row.kind) ? 'echec' : 'en_attente';
     run('UPDATE email_outbox SET status = ?, error = ? WHERE id = ?', status, error, row.id);
     return { status, error };
   }
@@ -1053,8 +1058,10 @@ export function welcomeEmail({ name, tenantName, email, temporaryPassword, login
     { text: `Votre espace ${tenantName} est prêt sur School Net Academy.` },
   ];
   if (email) blocks.push({ text: `Identifiant : ${email}` });
-  if (temporaryPassword) blocks.push({ text: `Mot de passe provisoire : ${temporaryPassword}` });
-  blocks.push({ text: 'Pensez à modifier ce mot de passe dès votre première connexion.' });
+  if (temporaryPassword) {
+    blocks.push({ text: `Mot de passe provisoire : ${temporaryPassword}` });
+    blocks.push({ text: 'Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.' });
+  }
   return {
     subject: `Votre accès School Net Academy — ${tenantName}`,
     html: renderEmail({

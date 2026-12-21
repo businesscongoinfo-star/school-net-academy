@@ -136,6 +136,17 @@ try {
   const childLogin = await login(credentials.loginId, credentials.password);
   const childCookie = childLogin.cookie;
   assert.equal(childLogin.json.user.role, 'student');
+  assert.equal(childLogin.json.user.mustChangePassword, true);
+  assert.equal(credentials.mustChange, true);
+  const blockedPortal = await call('/student-portal/me', { cookie: childCookie, expected: 403 });
+  assert.equal(blockedPortal.json.code, 'MUST_CHANGE_PASSWORD');
+  const childPermanentPassword = `Child.First.Login-${Date.now()}!`;
+  await call('/auth/password', { method: 'POST', cookie: childCookie, body: {
+    currentPassword: credentials.password, newPassword: childPermanentPassword,
+  }, expected: 200 });
+  const changedChild = await call('/auth/me', { cookie: childCookie, expected: 200 });
+  assert.equal(changedChild.json.user.mustChangePassword, false);
+  await login(credentials.loginId, credentials.password, 401);
   const portal = await call('/student-portal/me', { cookie: childCookie, expected: 200 });
   assert.equal(portal.json.student.id, 'child-access-one');
   assert.equal(portal.json.student.studentType, 'eleve');
@@ -153,7 +164,7 @@ try {
   assert.equal(suspended.json.childAccess.enabled, false);
   assert.equal(suspended.json.childAccess.status, 'suspendu');
   await call('/student-portal/me', { cookie: childCookie, expected: 401 });
-  await login(credentials.loginId, credentials.password, 403);
+  await login(credentials.loginId, childPermanentPassword, 403);
   await call('/students/child-access-one/child-access', {
     method: 'PATCH', cookie: otherParentCookie, body: { enabled: true }, expected: 404,
   });
@@ -162,7 +173,7 @@ try {
     method: 'PATCH', cookie: parentCookie, body: { enabled: true }, expected: 200,
   });
   assert.equal(restored.json.childAccess.enabled, true);
-  const restoredLogin = await login(credentials.loginId, credentials.password);
+  const restoredLogin = await login(credentials.loginId, childPermanentPassword);
   assert.equal(restoredLogin.json.user.role, 'student');
 
   const reset = await call('/students/child-access-one/child-access/reset-password', {
@@ -174,6 +185,15 @@ try {
   await login(credentials.loginId, credentials.password, 401);
   const resetLogin = await login(reset.json.credentials.loginId, reset.json.credentials.password);
   assert.equal(resetLogin.json.user.role, 'student');
+  assert.equal(resetLogin.json.user.mustChangePassword, true);
+  assert.equal(reset.json.credentials.mustChange, true);
+  const blockedAfterReset = await call('/student-portal/me', { cookie: resetLogin.cookie, expected: 403 });
+  assert.equal(blockedAfterReset.json.code, 'MUST_CHANGE_PASSWORD');
+  const resetPermanentPassword = `Child.After.Reset-${Date.now()}!`;
+  await call('/auth/password', { method: 'POST', cookie: resetLogin.cookie, body: {
+    currentPassword: reset.json.credentials.password, newPassword: resetPermanentPassword,
+  }, expected: 200 });
+  assert.equal((await call('/auth/me', { cookie: resetLogin.cookie, expected: 200 })).json.user.mustChangePassword, false);
   assert.equal((await call('/student-portal/me', { cookie: resetLogin.cookie, expected: 200 })).json.student.id,
     'child-access-one');
 
@@ -191,7 +211,7 @@ try {
   const inactiveDetail = await call('/students/child-access-one', { cookie: parentCookie, expected: 200 });
   assert.equal(inactiveDetail.json.childAccess.enabled, false);
   assert.equal(inactiveDetail.json.childAccess.status, 'fiche_inactive');
-  await login(credentials.loginId, reset.json.credentials.password, 403);
+  await login(credentials.loginId, resetPermanentPassword, 403);
   await call('/students/child-access-one/child-access', {
     method: 'PATCH', cookie: parentCookie, body: { enabled: true }, expected: 400,
   });
@@ -199,11 +219,11 @@ try {
   const returnedDetail = await call('/students/child-access-one', { cookie: parentCookie, expected: 200 });
   assert.equal(returnedDetail.json.childAccess.status, 'suspendu',
     'la réactivation du dossier scolaire ne réactive pas seule le compte enfant');
-  await login(credentials.loginId, reset.json.credentials.password, 403);
+  await login(credentials.loginId, resetPermanentPassword, 403);
   await call('/students/child-access-one/child-access', {
     method: 'PATCH', cookie: parentCookie, body: { enabled: true }, expected: 200,
   });
-  const parentReenabled = await login(credentials.loginId, reset.json.credentials.password);
+  const parentReenabled = await login(credentials.loginId, resetPermanentPassword);
   assert.equal(parentReenabled.json.user.role, 'student');
 
   console.log('✓ Accès individuel enfant : identifiant distinct, liaison fiche/école, contrôle parent, révocation, reset et refus des accès croisés.');

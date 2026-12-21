@@ -179,6 +179,9 @@ CREATE TABLE IF NOT EXISTS sms_outbox (
   tenant_id TEXT,
   to_number TEXT NOT NULL,
   body TEXT NOT NULL,
+  sensitive INTEGER NOT NULL DEFAULT 0,
+  body_encrypted TEXT,
+  sensitive_expires_at TEXT,
   status TEXT NOT NULL DEFAULT 'simule',
   provider TEXT,
   error TEXT,
@@ -295,7 +298,8 @@ const USERS_TABLE = `CREATE TABLE IF NOT EXISTS users (
   updated_at TEXT NOT NULL,
   staff_role TEXT,
   status TEXT NOT NULL DEFAULT 'actif',
-  created_by TEXT
+  created_by TEXT,
+  must_change_password INTEGER NOT NULL DEFAULT 0
 );`;
 
 const EMAIL_CODE_SCHEMA = `
@@ -1524,6 +1528,8 @@ export function migrate() {
   ensureColumn('users', 'staff_role', 'TEXT');
   ensureColumn('users', 'status', "TEXT NOT NULL DEFAULT 'actif'");
   ensureColumn('users', 'created_by', 'TEXT');
+  // Les mots de passe provisoires restent limités au changement de mot de passe.
+  ensureColumn('users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
   // Établissement d'origine du compte : il reste connu même quand la direction
   // ouvre un autre de ses établissements (`tenant_id` suit alors le point de vue).
   ensureColumn('users', 'home_tenant_id', 'TEXT');
@@ -1615,6 +1621,9 @@ export function migrate() {
    */
   ensureColumn('sms_outbox', 'claimed_at', 'TEXT');
   ensureColumn('sms_outbox', 'claimed_by', 'TEXT');
+  ensureColumn('sms_outbox', 'sensitive', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('sms_outbox', 'body_encrypted', 'TEXT');
+  ensureColumn('sms_outbox', 'sensitive_expires_at', 'TEXT');
   // ── Boutique pédagogique : schéma prêt avant le rattachement multi-écoles ─
   createResourceShopTables(db);
   // Dérogations de pointage élèves : la table existe avant le cloisonnement afin

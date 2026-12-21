@@ -5,7 +5,7 @@ import { all, db, get, now, run, uid } from '../db.js';
 import { hashPassword, revokeAllSessions } from '../auth.js';
 import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, schoolIdOf } from '../helpers.js';
 import {
-  emailParentCredentials, loginUrl, parentAccessSummary, temporaryParentPassword,
+  emailParentCredentials, loginUrl, parentAccessSummary, smsParentCredentials, temporaryParentPassword,
 } from '../parentAccess.js';
 
 const router = Router();
@@ -40,7 +40,11 @@ function childrenOf(parentId, tenantId) {
 
 function parentRecord(parentId, tenantId) {
   const row = get(
-    `SELECT u.id, u.name, u.email, u.phone, u.status, u.last_login_at AS lastLoginAt,
+    `SELECT u.id, u.name, u.email,
+            COALESCE(NULLIF(u.phone, ''), (SELECT NULLIF(trim(s.guardian_phone), '') FROM students s
+              WHERE s.school_id = u.tenant_id AND s.guardian_user_id = u.id
+                AND s.student_type = 'eleve' ORDER BY s.created_at LIMIT 1)) AS phone,
+            u.status, u.last_login_at AS lastLoginAt,
             u.created_at AS createdAt,
             (SELECT e.status FROM email_outbox e
               WHERE e.kind = 'acces-parent' AND e.tenant_id = u.tenant_id
@@ -193,6 +197,7 @@ const parentCreateSchema = z.object({
 });
 
 router.post('/', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const tenantId = schoolId(req);
   const data = parseBody(parentCreateSchema, req.body);
   const studentIds = [...new Set(data.studentIds)];
@@ -219,8 +224,8 @@ router.post('/', asyncHandler(async (req, res) => {
       const id = uid('usr');
       run(
         `INSERT INTO users (id, email, password_hash, name, role, phone, avatar_color,
-                            tenant_id, created_at, updated_at, status, created_by)
-         VALUES (?, ?, ?, ?, 'parent', ?, ?, ?, ?, ?, 'actif', ?)`,
+                            tenant_id, created_at, updated_at, status, created_by, must_change_password)
+         VALUES (?, ?, ?, ?, 'parent', ?, ?, ?, ?, ?, 'actif', ?, 1)`,
         id, email, hashPassword(password), data.name, data.phone ?? null,
         AVATAR_COLORS[crypto.randomInt(AVATAR_COLORS.length)], tenantId, ts, ts, req.user.id,
       );
@@ -250,12 +255,16 @@ router.post('/', asyncHandler(async (req, res) => {
       student: {
         id: selectedStudents[0].id, schoolId: tenantId, schoolName: tenant?.name ?? null,
         guardianEmail: email, guardianName: data.name,
+        guardianPhone: selectedStudents[0].guardianPhone || data.phone || null,
       },
       credentials: { email, password, name: data.name, mustChange: true, loginUrl: loginUrl() },
     };
     const childrenLabel = selectedStudents.map((student) => `${student.firstName} ${student.lastName}`).join(', ');
-    const emailDelivery = await emailParentCredentials(access, childrenLabel);
-    parentAccess = parentAccessSummary(access, emailDelivery);
+    const [emailDelivery, smsDelivery] = await Promise.all([
+      emailParentCredentials(access, childrenLabel),
+      smsParentCredentials(access),
+    ]);
+    parentAccess = parentAccessSummary(access, emailDelivery, smsDelivery);
   } else {
     const access = {
       status: 'existing', user: { ...parent, role: 'parent' },
@@ -333,28 +342,37 @@ router.post('/:id/children', asyncHandler(async (req, res) => {
 }));
 
 router.post('/:id/reset-password', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const tenantId = schoolId(req);
   const parent = get("SELECT * FROM users WHERE id = ? AND tenant_id = ? AND role = 'parent'", req.params.id, tenantId);
   if (!parent) throw notFound('Compte parent introuvable dans votre établissement.');
   if (parent.status === 'suspendu') throw badRequest('Réactivez le compte parent avant de générer un nouvel accès.');
   const password = temporaryParentPassword();
-  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(password), now(), parent.id);
+  run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', hashPassword(password), now(), parent.id);
   revokeAllSessions(parent.id);
   const tenant = get('SELECT name FROM tenants WHERE id = ?', tenantId);
   const student = get(
-    `SELECT id, first_name AS firstName, last_name AS lastName FROM students
+    `SELECT id, first_name AS firstName, last_name AS lastName,
+            guardian_phone AS guardianPhone FROM students
       WHERE school_id = ? AND guardian_user_id = ? AND student_type = 'eleve'
       ORDER BY last_name, first_name LIMIT 1`,
     tenantId, parent.id,
   );
   const access = {
     status: 'reset',
-    user: { id: parent.id, email: parent.email, name: parent.name, role: 'parent' },
-    student: { id: student?.id ?? null, schoolId: tenantId, schoolName: tenant?.name ?? null },
+    user: { id: parent.id, email: parent.email, name: parent.name, phone: parent.phone ?? null, role: 'parent' },
+    student: {
+      id: student?.id ?? null, schoolId: tenantId, schoolName: tenant?.name ?? null,
+      guardianPhone: student?.guardianPhone ?? parent.phone ?? null,
+    },
     credentials: { email: parent.email, password, name: parent.name, mustChange: true, loginUrl: loginUrl() },
   };
-  const emailDelivery = await emailParentCredentials(access, student ? `${student.firstName} ${student.lastName}` : 'votre espace parent');
-  res.json({ parent: parentRecord(parent.id, tenantId), parentAccess: parentAccessSummary(access, emailDelivery) });
+  const studentLabel = student ? `${student.firstName} ${student.lastName}` : 'votre espace parent';
+  const [emailDelivery, smsDelivery] = await Promise.all([
+    emailParentCredentials(access, studentLabel),
+    smsParentCredentials(access),
+  ]);
+  res.json({ parent: parentRecord(parent.id, tenantId), parentAccess: parentAccessSummary(access, emailDelivery, smsDelivery) });
 }));
 
 export default router;

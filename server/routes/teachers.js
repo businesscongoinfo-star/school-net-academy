@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { all, get, run, now, uid } from '../db.js';
+import { all, db, get, run, now, uid } from '../db.js';
+import { hashPassword, revokeAllSessions } from '../auth.js';
+import { temporaryPassword } from '../credentials.js';
+import { assertTeamSeatAvailable } from '../teamSeats.js';
 import {
   parseBody, asyncHandler, notFound, conflict, forbidden, badRequest, schoolScope, schoolIdOf,
 } from '../helpers.js';
@@ -9,7 +12,7 @@ import { recordAudit } from '../audit.js';
 import { toMinor, fromMinor } from '../money.js';
 import { userCanAccessStaffModule, userHasStaffPermission } from '../roles.js';
 import { cleanPhoto } from './students.js';
-import { notifyTeacher } from '../notify.js';
+import { notifyTeacher, notifyTeacherCredentials } from '../notify.js';
 
 /**
  * Enseignants — fiche complète.
@@ -25,11 +28,11 @@ import { notifyTeacher } from '../notify.js';
 const router = Router();
 
 const schema = z.object({
-  firstName: z.string().min(2, 'Prénom requis.').max(60),
-  lastName: z.string().min(2, 'Nom requis.').max(60),
-  email: z.string().min(5, 'E-mail requis.').max(160),
+  firstName: z.string().trim().min(2, 'Prénom requis.').max(60),
+  lastName: z.string().trim().min(2, 'Nom requis.').max(60),
+  email: z.string().trim().email('Adresse e-mail valide requise pour créer l’accès.').max(160),
   phone: z.string().max(40).nullable().optional(),
-  subject: z.string().min(2, 'Matière requise.').max(60),
+  subject: z.string().trim().min(2, 'Matière requise.').max(60),
   status: z.enum(['actif', 'conge', 'parti']).default('actif'),
   hiredAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date attendue au format AAAA-MM-JJ.').nullable().optional(),
   notes: z.string().max(1200).nullable().optional(),
@@ -308,57 +311,94 @@ router.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 router.post('/', asyncHandler(async (req, res) => {
-  const { isAdmin, canManage, canViewHR } = teacherPermissions(req.user);
+  res.setHeader('Cache-Control', 'no-store');
+  const { canManage } = teacherPermissions(req.user);
   if (!canManage) throw forbidden();
   const data = parseTeacherBody(req.user, req.body);
   const schoolId = schoolIdOf(req.user);
-  const currency = currencyOf(schoolId);
-  const email = data.email.toLowerCase();
-  if (get('SELECT id FROM teachers WHERE school_id = ? AND lower(email) = ?', schoolId, email)) {
-    throw conflict('Un enseignant utilise déjà cette adresse e-mail.');
+  if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+  const phone = String(data.phone ?? '').trim();
+  const phoneDigits = phone.replace(/\D/g, '');
+  if (!/^[+\d().\s-]+$/.test(phone) || phoneDigits.length < 8 || phoneDigits.length > 15) {
+    throw badRequest('Un numéro de téléphone valide est requis pour envoyer les identifiants par SMS.');
   }
-
+  const currency = currencyOf(schoolId);
+  const email = data.email.trim().toLowerCase();
+  const firstName = data.firstName.trim();
+  const lastName = data.lastName.trim();
+  const subject = data.subject.trim();
   const id = uid('tch');
+  const userId = uid('usr');
   const ts = now();
+  const password = temporaryPassword();
+  const passwordHash = hashPassword(password);
+  const accountStatus = data.status === 'parti' ? 'suspendu' : 'actif';
   const salaryMinor = data.salary === undefined || data.salary === null ? null : toMinor(data.salary, currency);
-  const employeeNumber = nextEmployeeNumber(schoolId);
-  const cardCode = newTeacherCardCode();
+  let employeeNumber;
+  let transactionStarted = false;
 
-  run(
-    `INSERT INTO teachers (id, first_name, last_name, email, phone, subject, status, hired_at, notes,
-       school_id, employee_number, gender, birth_date, birth_place, nationality, marital_status,
+  try {
+    // Profil et accès sont créés ensemble : aucune fiche ne reste sans compte,
+    // et deux demandes concurrentes ne peuvent pas créer un compte en double.
+    db.exec('BEGIN IMMEDIATE');
+    transactionStarted = true;
+    if (get('SELECT id FROM teachers WHERE school_id = ? AND lower(trim(email)) = ?', schoolId, email)) {
+      throw conflict('Un enseignant utilise déjà cette adresse e-mail.');
+    }
+    if (get('SELECT id FROM users WHERE lower(trim(email)) = ?', email)) {
+      throw conflict('Cette adresse est déjà associée à un compte School Net Academy. Aucun nouvel accès n’a été créé.');
+    }
+    if (accountStatus === 'actif') assertTeamSeatAvailable(schoolId);
+    employeeNumber = nextEmployeeNumber(schoolId);
+    const cardCode = newTeacherCardCode();
+
+    run(
+      `INSERT INTO teachers (id, first_name, last_name, email, phone, subject, status, hired_at, notes,
+       school_id, user_id, employee_number, gender, birth_date, birth_place, nationality, marital_status,
        address, city, id_type, id_number, diploma, specialty, contract_type, salary_minor,
        bank_name, bank_account, emergency_name, emergency_phone, photo_url, photo_thumb,
        card_code, card_issued_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id, data.firstName, data.lastName, email, data.phone ?? null, data.subject, data.status,
-    data.hiredAt ?? null, data.notes ?? null, schoolId, employeeNumber,
-    data.gender ?? null, data.birthDate ?? null, data.birthPlace ?? null, data.nationality ?? null,
-    data.maritalStatus ?? null, data.address ?? null, data.city ?? null, data.idType ?? null,
-    data.idNumber ?? null, data.diploma ?? null, data.specialty ?? null, data.contractType ?? null,
-    salaryMinor, data.bankName ?? null, data.bankAccount ?? null, data.emergencyName ?? null,
-    data.emergencyPhone ?? null, cleanPhoto(data.photo) ?? null, cleanPhoto(data.photoThumb) ?? null,
-    cardCode, ts, ts, ts,
-  );
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, firstName, lastName, email, phone, subject, data.status,
+      data.hiredAt ?? null, data.notes ?? null, schoolId, userId, employeeNumber,
+      data.gender ?? null, data.birthDate ?? null, data.birthPlace ?? null, data.nationality ?? null,
+      data.maritalStatus ?? null, data.address ?? null, data.city ?? null, data.idType ?? null,
+      data.idNumber ?? null, data.diploma ?? null, data.specialty ?? null, data.contractType ?? null,
+      salaryMinor, data.bankName ?? null, data.bankAccount ?? null, data.emergencyName ?? null,
+      data.emergencyPhone ?? null, cleanPhoto(data.photo) ?? null, cleanPhoto(data.photoThumb) ?? null,
+      cardCode, ts, ts, ts,
+    );
 
-  recordAudit({
-    req, action: 'enseignant.cree', entity: 'teacher', entityId: id,
-    after: {
-      nom: `${data.firstName} ${data.lastName}`, matricule: employeeNumber, matiere: data.subject,
-      contrat: data.contractType ?? null, salaireMinor: salaryMinor,
-    },
-  });
+    run(
+      `INSERT INTO users (id, email, password_hash, name, role, phone, title, avatar_color,
+                          platform_role, tenant_id, created_at, updated_at,
+                          staff_role, status, created_by, must_change_password)
+       VALUES (?, ?, ?, ?, 'teacher', ?, 'Enseignant', '#0f766e', NULL, ?, ?, ?, 'enseignant', ?, ?, 1)`,
+      userId, email, passwordHash, `${firstName} ${lastName}`, phone,
+      schoolId, ts, ts, accountStatus, req.user.id,
+    );
+
+    recordAudit({
+      req, action: 'enseignant.cree', entity: 'teacher', entityId: id,
+      after: {
+        nom: `${firstName} ${lastName}`, matricule: employeeNumber, matiere: subject,
+        contrat: data.contractType ?? null, salaireMinor: salaryMinor, compteAccesCree: true,
+      },
+    });
+    db.exec('COMMIT');
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) db.exec('ROLLBACK');
+    throw error;
+  }
 
   const created = get(`SELECT ${SELECT_COLUMNS} FROM teachers t WHERE t.id = ?`, id);
-  // Accueil du nouvel enseignant : e-mail + SMS avec son matricule.
-  void notifyTeacher(created, {
-    title: 'Bienvenue dans l’équipe pédagogique',
-    body: `Votre fiche enseignant a été créée (matricule ${employeeNumber}, matière ${data.subject}). `
-      + 'La direction peut la compléter à tout moment : identité, contrat, rémunération et photo.',
-    sms: `School Net : bienvenue ! Votre matricule enseignant est ${employeeNumber}.`,
-    kind: 'enseignant',
+  let delivery = { emailStatus: 'echec', smsStatus: 'echec' };
+  try { delivery = await notifyTeacherCredentials(created, { password }); } catch { /* la fiche et le compte restent créés */ }
+  res.status(201).json({
+    teacher: teacherPublic(created, { ...teacherPermissions(req.user), currency }),
+    access: { active: accountStatus === 'actif', mustChangePassword: true, delivery },
   });
-  res.status(201).json({ teacher: teacherPublic(created, { ...teacherPermissions(req.user), currency }) });
 }));
 
 router.post('/:id/card', asyncHandler(async (req, res) => {
@@ -417,6 +457,16 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   fields.push('updated_at = ?');
   params.push(now(), existing.id);
   run(`UPDATE teachers SET ${fields.join(', ')} WHERE id = ?`, ...params);
+  if (data.status === 'parti' && existing.user_id) {
+    const linkedAccount = get(
+      "SELECT id FROM users WHERE id = ? AND tenant_id = ? AND role = 'teacher'",
+      existing.user_id, schoolId,
+    );
+    if (linkedAccount) {
+      run("UPDATE users SET status = 'suspendu', updated_at = ? WHERE id = ?", now(), linkedAccount.id);
+      revokeAllSessions(linkedAccount.id);
+    }
+  }
 
   const updated = get(`SELECT ${SELECT_COLUMNS} FROM teachers t WHERE t.id = ?`, existing.id);
   recordAudit({
@@ -453,14 +503,39 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   const cls = get(`SELECT COUNT(*) AS c FROM classes c WHERE c.teacher_id = ? AND ${classScope.sql}`,
     req.params.id, ...classScope.params).c;
   if (cls > 0) throw conflict(`Cet enseignant est titulaire de ${cls} classe(s). Désignez un remplaçant d'abord.`);
-  run('DELETE FROM teachers WHERE id = ?', req.params.id);
-  recordAudit({
-    req, action: 'enseignant.supprime', entity: 'teacher', entityId: existing.id,
-    before: {
-      nom: `${existing.first_name} ${existing.last_name}`,
-      matricule: existing.employee_number, matiere: existing.subject,
-    },
-  });
+  let transactionStarted = false;
+  let suspendedAccountId = null;
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    transactionStarted = true;
+    if (existing.user_id) {
+      const linkedAccount = get(
+        "SELECT id FROM users WHERE id = ? AND tenant_id = ? AND role = 'teacher'",
+        existing.user_id, existing.school_id,
+      );
+      const otherProfiles = linkedAccount
+        ? Number(get('SELECT COUNT(*) AS count FROM teachers WHERE user_id = ? AND id <> ?', linkedAccount.id, existing.id)?.count ?? 0)
+        : 0;
+      if (linkedAccount && otherProfiles === 0) {
+        run("UPDATE users SET status = 'suspendu', updated_at = ? WHERE id = ?", now(), linkedAccount.id);
+        suspendedAccountId = linkedAccount.id;
+      }
+    }
+    run('DELETE FROM teachers WHERE id = ?', req.params.id);
+    recordAudit({
+      req, action: 'enseignant.supprime', entity: 'teacher', entityId: existing.id,
+      before: {
+        nom: `${existing.first_name} ${existing.last_name}`,
+        matricule: existing.employee_number, matiere: existing.subject,
+      },
+    });
+    db.exec('COMMIT');
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) db.exec('ROLLBACK');
+    throw error;
+  }
+  if (suspendedAccountId) revokeAllSessions(suspendedAccountId);
   res.json({ ok: true });
 }));
 

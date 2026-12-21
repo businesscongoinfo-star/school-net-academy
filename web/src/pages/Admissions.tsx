@@ -34,7 +34,8 @@ type ParentAccess = {
   status: 'created' | 'reset' | 'existing' | 'no-email' | 'other-role' | 'other-school';
   email: string | null; name: string | null; loginUrl: string; message: string | null;
   credentials: { email: string; password: string; name: string; mustChange: boolean; loginUrl: string } | null;
-  emailDelivery: { status: 'envoye' | 'en_attente' | 'echec'; provider: string | null; error: string | null } | null;
+  emailDelivery: { status: string; provider: string | null; error: string | null } | null;
+  smsDelivery?: { status: string; provider: string | null; error: string | null } | null;
 };
 
 const emptyForm: FormState = {
@@ -729,6 +730,7 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
   const [copyError, setCopyError] = useState(false);
   const credentials = access.credentials;
   const deliveryStatus = access.emailDelivery?.status;
+  const smsDeliveryStatus = access.smsDelivery?.status;
   const message = credentials ? [
     __snaT('School Net Academy — espace parent'),
     __snaT('Adresse : {url}', { url: access.loginUrl }),
@@ -769,7 +771,23 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
               ? translate(language, 'E-mail envoyé à {email}.', { email: credentials?.email ?? access.email ?? 'la famille' })
               : __snaT(deliveryStatus === 'en_attente' ? 'E-mail mis en file d’attente.' : 'E-mail non confirmé.')}</strong>
             {deliveryStatus === 'echec' && <p>{access.emailDelivery?.error ?? __snaT('Vérifiez le fournisseur e-mail et transmettez les identifiants par un autre canal.')}</p>}
-            {deliveryStatus !== 'envoye' && <p>{<StaticText source={"Le mot de passe n’est jamais conservé dans le journal des e-mails. Transmettez les identifiants affichés ici par téléphone ou WhatsApp si besoin."} />}</p>}
+          </div>
+        </div>
+        <div className={`callout ${smsDeliveryStatus === 'envoye' ? 'success' : smsDeliveryStatus === 'en_attente' ? 'info' : 'warning'}`} role="status">
+          <div>
+            <strong>{__snaT(smsDeliveryStatus === 'envoye'
+              ? 'SMS des identifiants accepté par la passerelle.'
+              : smsDeliveryStatus === 'en_attente'
+                ? 'SMS confidentiel chiffré en attente sur le téléphone de l’établissement.'
+                : smsDeliveryStatus === 'bloque_abonnement'
+                  ? 'SMS bloqué : un abonnement payé et actif est requis.'
+                  : smsDeliveryStatus === 'simule'
+                    ? 'SMS non envoyé : la passerelle SMS n’est pas configurée ou le service est en pause.'
+                    : smsDeliveryStatus === 'non_envoye'
+                      ? 'SMS non envoyé : aucun numéro de téléphone parent n’est renseigné.'
+                      : 'SMS non confirmé : vérifiez le numéro et la passerelle.')}</strong>
+            {access.smsDelivery?.error && <p>{access.smsDelivery.error}</p>}
+            <p><StaticText source="Le SMS contenant le mot de passe n’est jamais conservé en clair dans le journal des messages." /></p>
           </div>
         </div>
         <p className="small muted" style={{ margin: 0 }}>
@@ -782,7 +800,7 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
             <Input readOnly value={credentials.password} onFocus={(event) => event.currentTarget.select()} style={{ fontFamily: 'monospace', letterSpacing: 1 }} />
           </Field>
           {copyError && <p className="small muted">{<StaticText source={"Copie automatique indisponible. Sélectionnez les champs pour copier les identifiants."} />}</p>}
-          <p className="small muted" style={{ margin: 0 }}>{<StaticText source={"Ces identifiants ne seront plus affichés après la fermeture de cette fenêtre. Le parent pourra changer son mot de passe dans les réglages du compte."} />}</p>
+          <p className="small muted" style={{ margin: 0 }}>{<StaticText source={"Ces identifiants ne seront plus affichés après la fermeture de cette fenêtre. Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail."} />}</p>
         </>}
       </div>
     </Modal>

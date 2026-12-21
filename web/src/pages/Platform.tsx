@@ -998,7 +998,7 @@ function TenantDrawer({
                 <div className="grow">
                   <strong>{<StaticText source={"Accès réinitialisé — "} />}{temporary.email}</strong>
                   <p className="small">{<StaticText source={"Mot de passe provisoire : "} />}<code className="mono-strong">{temporary.password}</code>
-                    <br />{<StaticText source={"Transmettez-le à la direction ; il est à changer dès la première connexion."} />}</p>
+                    <br />{<StaticText source={"Transmettez-le à la direction ; le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail."} />}</p>
                 </div>
                 <Button size="sm" variant="secondary" icon={Copy} onClick={() => { void navigator.clipboard?.writeText(temporary.password); notify(__snaT('Mot de passe copié.'), 'success'); }}>{<StaticText source={"Copier"} />}</Button>
               </div>
@@ -2071,7 +2071,7 @@ ${__snaT('Mot de passe')} : ${result.temporaryPassword}`);
               </div>
             </div>
           </Card>
-          <p className="tiny muted">{<StaticText source={"Le responsable peut modifier ce mot de passe dès sa première connexion (Paramètres → Sécurité)."} />}</p>
+          <p className="tiny muted"><StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." /></p>
           <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
             <Button variant="secondary" onClick={close}>{__snaT("Fermer")}</Button>
           </div>
@@ -2488,7 +2488,7 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
               <ShieldCheck size={16} />
               <div>
                 <strong>{<StaticText source={"Mot de passe temporaire : "} />}{tempPassword}</strong>
-                <p className="small">{<StaticText source={"Communiquez-le à l'agent ; il pourra le changer depuis ses paramètres."} />}</p>
+                <p className="small"><StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." /></p>
               </div>
             </div>
           )}
@@ -3662,7 +3662,7 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
                       {message.to}
                       {message.provider === 'twilio-whatsapp' && <Badge tone="success">{<StaticText source={"WhatsApp"} />}</Badge>}
                     </td>
-                    <td className="small">{message.body}</td>
+                    <td className="small">{message.sensitive ? __snaT('Identifiants parent — contenu masqué') : message.body}</td>
                     <td>
                       <Badge tone={message.status === 'envoye' ? 'success' : message.status === 'echec' ? 'danger' : message.status === 'bloque_abonnement' ? 'warning' : message.status === 'en_attente' || message.status === 'envoi' ? 'info' : 'neutral'}>
                         {message.status === 'bloque_abonnement'
@@ -3672,10 +3672,13 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
                       {message.error && message.status !== 'envoye' && (
                         <div className="tiny muted" style={{ maxWidth: 220 }}>{message.error}</div>
                       )}
+                      {message.sensitive && (
+                        <div className="tiny muted" style={{ maxWidth: 220 }}>{__snaT('Contenu confidentiel non conservé; réinitialisez les identifiants pour générer un nouvel envoi.')}</div>
+                      )}
                     </td>
                     <td className="small nowrap">{formatDateTime(message.createdAt)}</td>
                     <td className="right">
-                      {message.status !== 'envoye' && message.status !== 'bloque_abonnement' && canRetry && (
+                      {!message.sensitive && message.status !== 'envoye' && message.status !== 'bloque_abonnement' && canRetry && (
                         <Button
                           size="sm"
                           variant="ghost"
