@@ -42,6 +42,8 @@ const emptyForm: FormState = {
   studentName: '', birthDate: '', gender: 'F', level: '', guardianName: '',
   guardianPhone: '', guardianEmail: '', previousSchool: '', status: 'en_attente', source: 'Site web', notes: '',
 };
+const hasValidGuardianEmail = (value?: string | null) =>
+  /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(value ?? '').trim());
 
 export function Admissions() {
   const language = useLanguage();
@@ -480,7 +482,11 @@ export function Admissions() {
           <Field label={t("Téléphone")} htmlFor="aPhone">
             <Input id="aPhone" value={form.guardianPhone} onChange={(event) => setForm({ ...form, guardianPhone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
-          <Field label={<StaticText source={"E-mail"} />} htmlFor="aEmail">
+          <Field
+            label={<StaticText source={"E-mail"} />}
+            htmlFor="aEmail"
+            hint={t('Obligatoire pour finaliser l’inscription et ouvrir l’espace parent.')}
+          >
             <Input id="aEmail" type="email" value={form.guardianEmail} onChange={(event) => setForm({ ...form, guardianEmail: event.target.value })} />
           </Field>
           <Field label={__snaT("École précédente")} htmlFor="aSchool">
@@ -515,7 +521,7 @@ export function Admissions() {
             <Button
               variant="primary"
               icon={UserPlus}
-              disabled={!enrollClass}
+              disabled={!enrollClass || !hasValidGuardianEmail(toEnroll?.guardianEmail)}
               loading={enrollMutation.isPending}
               onClick={() => toEnroll && enrollMutation.mutate({ id: toEnroll.id, classId: enrollClass })}
             >{<StaticText source={"Inscrire l'élève"} />}</Button>
@@ -531,6 +537,20 @@ export function Admissions() {
             ))}
           </Select>
         </Field>
+        {toEnroll && !hasValidGuardianEmail(toEnroll.guardianEmail) && (
+          <div className="callout note mt-12">
+            <AlertTriangle size={17} />
+            <div className="grow">
+              <strong>{t('E-mail du tuteur requis')}</strong>
+              <p className="small">{t('Une adresse e-mail valide est nécessaire pour créer l’accès parent et envoyer ses identifiants.')}</p>
+              <Button size="sm" variant="secondary" onClick={() => {
+                const admission = toEnroll;
+                setToEnroll(null);
+                openEdit(admission);
+              }}>{t('Modifier le dossier')}</Button>
+            </div>
+          </div>
+        )}
         {selectedClass && (
           <div className="mt-16" style={{ background: 'var(--primary-softer)', border: '1px solid #cfe8e2', borderRadius: 10, padding: 12 }}>
             <div className="row gap-8 small">

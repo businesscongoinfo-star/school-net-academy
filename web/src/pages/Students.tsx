@@ -240,6 +240,12 @@ export function Students() {
         // La modification peut également renouveler un accès : garder son
         // dialogue prioritaire sur la carte éventuelle de la fiche.
         if (result.parentAccess?.credentials) setParentAccess(result.parentAccess);
+        else if (result.parentAccess?.message) {
+          toast.info(
+            result.parentAccess.status === 'existing' ? 'Accès parent conservé' : 'Accès parent à vérifier',
+            result.parentAccess.message,
+          );
+        }
         if (result.studentAccess) setStudentInvitation({
           ...result.studentAccess,
           link: `${window.location.origin}${result.studentAccess.link}`,
@@ -267,6 +273,12 @@ export function Students() {
       // Le compte est ouvert à l'inscription : afficher ses identifiants ou le
       // lien une seule fois, puis montrer l'aperçu de carte à la fermeture.
       if (result.parentAccess?.credentials) setParentAccess(result.parentAccess);
+      else if (result.parentAccess?.message) {
+        toast.info(
+          result.parentAccess.status === 'existing' ? 'Accès parent conservé' : 'Accès parent à vérifier',
+          result.parentAccess.message,
+        );
+      }
       if (result.studentAccess) setStudentInvitation({
         ...result.studentAccess,
         link: `${window.location.origin}${result.studentAccess.link}`,
@@ -315,6 +327,14 @@ export function Students() {
   function submit() {
     if (!form.firstName.trim() || !form.lastName.trim()) {
       setFormError('Le prénom et le nom sont obligatoires.');
+      return;
+    }
+    if (!editing && form.studentType === 'eleve' && !form.guardianEmail.trim()) {
+      setFormError('L’e-mail du tuteur est obligatoire pour créer automatiquement son compte parent.');
+      return;
+    }
+    if (!editing && form.studentType === 'eleve' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.guardianEmail.trim())) {
+      setFormError('Saisissez une adresse e-mail valide pour le tuteur.');
       return;
     }
     setFormError(null);
@@ -689,8 +709,19 @@ export function Students() {
           <Field label={t("Téléphone du tuteur")} htmlFor="guardianPhone">
             <Input id="guardianPhone" value={form.guardianPhone} onChange={(event) => setForm({ ...form, guardianPhone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
-          <Field label={t("E-mail du tuteur")} htmlFor="guardianEmail">
-            <Input id="guardianEmail" type="email" value={form.guardianEmail} onChange={(event) => setForm({ ...form, guardianEmail: event.target.value })} placeholder="parent@exemple.cg" />
+          <Field
+            label={t("E-mail du tuteur")}
+            htmlFor="guardianEmail"
+            hint={form.studentType === 'eleve' ? t('Obligatoire pour créer automatiquement le compte parent et envoyer les identifiants. Le SMS part si un téléphone est renseigné.') : undefined}
+          >
+            <Input
+              id="guardianEmail"
+              type="email"
+              required={!editing && form.studentType === 'eleve'}
+              value={form.guardianEmail}
+              onChange={(event) => setForm({ ...form, guardianEmail: event.target.value })}
+              placeholder="parent@exemple.cg"
+            />
           </Field>
           <Field label={__snaT("Adresse")} htmlFor="address">
             <Input id="address" value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="Bacongo, Brazzaville" />

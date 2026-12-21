@@ -200,6 +200,7 @@ async function inviteUniversityStudent(studentId, schoolId, email) {
   };
 }
 
+const guardianEmailSchema = z.string().trim().email('Adresse e-mail invalide.').max(160);
 const studentEmailSchema = z.string().trim().max(160).nullable().optional()
   .refine((value) => !value || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value), 'Adresse étudiante invalide.');
 
@@ -835,6 +836,26 @@ router.post('/import', asyncHandler(async (req, res) => {
     const row = parsed.data;
     const studentEmail = String(row.studentEmail ?? '').trim().toLowerCase();
     const university = String(row.studentType ?? '').trim().toLowerCase() === 'etudiant';
+    const guardianEmail = String(row.guardianEmail ?? '').trim().toLowerCase();
+    if (guardianEmail) {
+      const validatedGuardianEmail = guardianEmailSchema.safeParse(guardianEmail);
+      if (!validatedGuardianEmail.success) {
+        skipped.push({
+          line, name: `${row.firstName} ${row.lastName}`,
+          reason: 'Adresse e-mail du tuteur invalide.',
+        });
+        return;
+      }
+      row.guardianEmail = validatedGuardianEmail.data;
+    } else if (!university) {
+      skipped.push({
+        line, name: `${row.firstName} ${row.lastName}`,
+        reason: 'Adresse e-mail du tuteur obligatoire pour créer son accès parent.',
+      });
+      return;
+    } else {
+      row.guardianEmail = '';
+    }
     if (university && studentEmail) {
       if (seenStudentEmails.has(studentEmail)) {
         skipped.push({ line, name: `${row.firstName} ${row.lastName}`, reason: 'Adresse étudiante en double dans le fichier.' });
@@ -904,6 +925,7 @@ router.post('/import', asyncHandler(async (req, res) => {
   }
 
   const created = [];
+  const createdRecords = [];
   const ts = now();
   const today = new Date().toISOString().slice(0, 10);
   const insert = (row) => {
@@ -922,6 +944,7 @@ router.post('/import', asyncHandler(async (req, res) => {
     const stored = get(`SELECT id, matricule, first_name AS firstName, last_name AS lastName,
       student_type AS studentType, student_email AS studentEmail, status FROM students WHERE id = ?`, id);
     created.push(stored);
+    createdRecords.push({ student: stored, row });
     return stored;
   };
 
@@ -935,13 +958,19 @@ router.post('/import', asyncHandler(async (req, res) => {
   }
 
   /*
-   * Chaque élève importé ouvre aussi l'accès de sa famille. Les identifiants ne
-   * sont envoyés par e-mail que pour un lot raisonnable, afin de ne pas vider
-   * le quota du jour sur un fichier de rentrée.
+   * Chaque élève importé reçoit un accès parent quand son adresse est valide.
+   * Les identifiants sont envoyés pour chaque nouveau compte, y compris dans
+   * les imports de rentrée; les envois sont bornés en parallèle et leurs
+   * résultats sont résumés sans jamais renvoyer de mot de passe.
    */
   let accountsOpened = 0;
   let studentInvitations = 0;
-  for (const student of created) {
+  const credentialDelivery = {
+    emailSent: 0, emailFailed: 0, smsSent: 0, smsFailed: 0, smsNotSent: 0,
+  };
+  const parentAccessIssues = [];
+  const parentAccessJobs = [];
+  for (const { student, row } of createdRecords) {
     if (student.studentType === 'etudiant') {
       if (created.length <= 50 && student.status === 'actif' && student.studentEmail) {
         const invitation = await inviteUniversityStudent(student.id, schoolIdOf(req.user), student.studentEmail);
@@ -950,13 +979,48 @@ router.post('/import', asyncHandler(async (req, res) => {
       continue;
     }
     const access = ensureParentAccess(student.id, { actorId: req.user.id });
-    if (!access?.credentials) continue;
+    if (!access) {
+      parentAccessIssues.push({ line: row.line, name: `${student.firstName} ${student.lastName}`, status: 'unavailable' });
+      continue;
+    }
+    if (!access.credentials) {
+      if (['no-email', 'other-role', 'other-school'].includes(access.status)) {
+        parentAccessIssues.push({ line: row.line, name: `${student.firstName} ${student.lastName}`, status: access.status });
+      }
+      continue;
+    }
     accountsOpened += 1;
-    if (created.length <= 50) {
-      await Promise.all([
+    parentAccessJobs.push({ student, row, access });
+  }
+
+  const deliveryConcurrency = 8;
+  for (let start = 0; start < parentAccessJobs.length; start += deliveryConcurrency) {
+    const batch = parentAccessJobs.slice(start, start + deliveryConcurrency);
+    const deliveries = await Promise.all(batch.map(async ({ student, row, access }) => {
+      const [emailDelivery, smsDelivery] = await Promise.all([
         emailParentCredentials(access, `${student.firstName} ${student.lastName}`).catch(() => null),
         smsParentCredentials(access).catch(() => null),
       ]);
+      return { student, row, emailDelivery, smsDelivery };
+    }));
+    for (const { student, row, emailDelivery, smsDelivery } of deliveries) {
+      if (emailDelivery?.status === 'envoye') credentialDelivery.emailSent += 1;
+      else credentialDelivery.emailFailed += 1;
+      if (smsDelivery?.status === 'envoye') credentialDelivery.smsSent += 1;
+      else if (smsDelivery?.status === 'non_envoye') credentialDelivery.smsNotSent += 1;
+      else credentialDelivery.smsFailed += 1;
+
+      if (emailDelivery?.status !== 'envoye' || !['envoye', 'non_envoye'].includes(smsDelivery?.status ?? '')) {
+        parentAccessIssues.push({
+          line: row.line,
+          name: `${student.firstName} ${student.lastName}`,
+          status: 'delivery-failed',
+          emailStatus: emailDelivery?.status ?? 'echec',
+          emailError: emailDelivery?.error ?? null,
+          smsStatus: smsDelivery?.status ?? 'echec',
+          smsError: smsDelivery?.error ?? null,
+        });
+      }
     }
   }
 
@@ -979,6 +1043,8 @@ router.post('/import', asyncHandler(async (req, res) => {
     skipped,
     accountsOpened,
     studentInvitations,
+    credentialDelivery,
+    parentAccessIssues,
     students: created.slice(0, 50),
   });
 }));
@@ -1057,6 +1123,19 @@ router.post('/', asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   requireStudentManager(req.user);
   const data = parseBody(studentSchema, req.body);
+  const rawGuardianEmail = String(data.guardianEmail ?? '').trim();
+  if (!rawGuardianEmail && data.studentType !== 'etudiant') {
+    throw badRequest('L’e-mail du tuteur est obligatoire pour créer son accès parent et lui envoyer ses identifiants.');
+  }
+  if (rawGuardianEmail) {
+    const validatedGuardianEmail = guardianEmailSchema.safeParse(rawGuardianEmail);
+    if (!validatedGuardianEmail.success) {
+      throw badRequest('L’e-mail du tuteur est invalide. Vérifiez-le avant de créer l’accès parent.');
+    }
+    data.guardianEmail = validatedGuardianEmail.data.toLowerCase();
+  } else {
+    data.guardianEmail = null;
+  }
   data.photo = cleanPhoto(data.photo);
   data.photoThumb = cleanPhoto(data.photoThumb);
   const mutationId = normalizeClientMutationId(data.clientMutationId);
@@ -1149,6 +1228,16 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   const existing = get(`SELECT * FROM students s WHERE s.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Élève introuvable.');
   const data = parseBody(studentPatchSchema, req.body);
+  if (data.guardianEmail !== undefined) {
+    const guardianEmail = String(data.guardianEmail ?? '').trim();
+    if (guardianEmail) {
+      const validatedGuardianEmail = guardianEmailSchema.safeParse(guardianEmail);
+      if (!validatedGuardianEmail.success) throw badRequest('Adresse e-mail du tuteur invalide.');
+      data.guardianEmail = validatedGuardianEmail.data.toLowerCase();
+    } else {
+      data.guardianEmail = null;
+    }
+  }
   if (data.photo !== undefined) data.photo = cleanPhoto(data.photo);
   if (data.photoThumb !== undefined) data.photoThumb = cleanPhoto(data.photoThumb);
   const nextStudentType = data.studentType ?? existing.student_type;

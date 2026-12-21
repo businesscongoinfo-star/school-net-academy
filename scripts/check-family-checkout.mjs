@@ -758,6 +758,16 @@ try {
     guardianName: 'Parent Inscription', guardianPhone: '+242069112233', guardianEmail: directParentEmail,
     clientMutationId: `direct-parent-${unique}`,
   };
+  const missingParentEmail = await request('/api/students', {
+    method: 'POST', cookie: admin, body: { ...directStudentRequest, guardianEmail: '' },
+  });
+  assert.equal(missingParentEmail.status, 400, missingParentEmail.text);
+  assert.match(missingParentEmail.json.error, /e-mail du tuteur est obligatoire/i);
+  const invalidParentEmail = await request('/api/students', {
+    method: 'POST', cookie: admin, body: { ...directStudentRequest, guardianEmail: 'adresse-invalide' },
+  });
+  assert.equal(invalidParentEmail.status, 400);
+  assert.match(invalidParentEmail.json.error, /e-mail du tuteur est invalide/i);
   const directStudent = await api(admin, 'POST', '/api/students', directStudentRequest, 201);
   assert.equal(directStudent.parentAccess.status, 'created');
   assert.equal(directStudent.parentAccess.emailDelivery.status, 'envoye');
@@ -807,6 +817,36 @@ try {
     const result = await api(admin, 'GET', `/api/admissions?search=${encodeURIComponent(studentName)}`);
     return result.items.find((item) => item.studentName === studentName);
   };
+  const noEmailAdmissionName = `Admission sans e-mail ${unique}`;
+  const noEmailAdmissionResponse = await api(admin, 'POST', '/api/admissions', {
+    studentName: noEmailAdmissionName, level: 'CP1', guardianName: 'Parent Admission',
+    guardianPhone: '', guardianEmail: '',
+  }, 201);
+  const noEmailAdmission = noEmailAdmissionResponse.admission;
+  await api(admin, 'PATCH', `/api/admissions/${noEmailAdmission.id}`, { status: 'acceptee' });
+  const noEmailConversion = await request(`/api/admissions/${noEmailAdmission.id}/enroll`, {
+    method: 'POST', cookie: admin, body: { classId: familyClass.class.id },
+  });
+  assert.equal(noEmailConversion.status, 400, 'une conversion d’admission sans adresse parent doit être refusée');
+  assert.match(noEmailConversion.json.error, /e-mail du tuteur est obligatoire/i);
+  const noEmailAdmissionNameParts = noEmailAdmissionName.split(/\s+/);
+  const noEmailVerifyDb = openTestDb();
+  const noEmailStudentCount = noEmailVerifyDb.prepare(`SELECT COUNT(*) AS count FROM students
+    WHERE school_id=? AND lower(first_name)=lower(?) AND lower(last_name)=lower(?)`)
+    .get(smsTenantId, noEmailAdmissionNameParts[0], noEmailAdmissionNameParts.slice(1).join(' ')).count;
+  noEmailVerifyDb.close();
+  assert.equal(noEmailStudentCount, 0, 'le refus ne laisse ni fiche élève ni accès partiel');
+  const repairedAdmissionEmail = `admission.emailonly.${unique}@example.test`;
+  await api(admin, 'PATCH', `/api/admissions/${noEmailAdmission.id}`, { guardianEmail: repairedAdmissionEmail });
+  const emailOnlyEnrollment = await api(admin, 'POST', `/api/admissions/${noEmailAdmission.id}/enroll`, {
+    classId: familyClass.class.id,
+  }, 201);
+  assert.equal(emailOnlyEnrollment.parentAccess.emailDelivery.status, 'envoye');
+  assert.equal(emailOnlyEnrollment.parentAccess.smsDelivery.status, 'non_envoye');
+  assert.equal(emailOnlyEnrollment.parentAccess.credentials.email, repairedAdmissionEmail);
+  assert.equal(smsCalls.filter((message) => String(message.message).includes(repairedAdmissionEmail)).length, 0,
+    'la conversion sans numéro n’envoie aucun SMS d’identifiants');
+
   const firstAdmission = await findApplication(firstName);
   assert(firstAdmission, 'le dossier public doit être visible par l’établissement');
   const prematureEnrollment = await request(`/api/admissions/${firstAdmission.id}/enroll`, {
@@ -945,17 +985,110 @@ try {
   const managedChildrenAfterReset = await api(rotatedFamilySession, 'GET', '/api/students');
   assert.deepEqual(new Set(managedChildrenAfterReset.items.map((student) => student.id)), new Set([firstEnrollment.student.id, secondEnrollment.student.id]));
 
-  // Création manuelle depuis l’espace Parents : sélection explicite de deux
-  // élèves sans adresse parent, remise des accès, connexion, suspension et reprise.
+  const emailOnly = `email.only.${unique}@example.test`;
+  const emailOnlyStudent = await api(admin, 'POST', '/api/students', {
+    firstName: `Inscription sans SMS ${unique}`, lastName: 'Famille', gender: 'F',
+    guardianName: 'Parent E-mail', guardianEmail: emailOnly,
+  }, 201);
+  assert.equal(emailOnlyStudent.parentAccess.emailDelivery.status, 'envoye');
+  assert.equal(emailOnlyStudent.parentAccess.smsDelivery.status, 'non_envoye');
+  assert.equal(emailOnlyStudent.parentAccess.credentials.mustChange, true);
+  assert.equal(smsCalls.filter((message) => String(message.message).includes(emailOnly)).length, 0,
+    'aucun SMS d’identifiants n’est envoyé sans numéro de téléphone');
+  const emailOnlyCredential = mailCalls.find((mail) => mail.to === emailOnly
+    && mail.subject.startsWith('Votre accès School Net Academy'));
+  assert(emailOnlyCredential?.html.includes('https://school-net-academy.test/connexion'),
+    'l’e-mail seul contient le lien officiel de connexion');
+
+  const importEmail = `import.parent.${unique}@example.test`;
+  const importRows = [
+    { firstName: `Importé ${unique}`, lastName: 'Parent', gender: 'M', studentType: 'eleve',
+      guardianName: 'Parent Import', guardianEmail: importEmail, guardianPhone: '' },
+    { firstName: `Sans adresse ${unique}`, lastName: 'Parent', gender: 'F', studentType: 'eleve',
+      guardianName: 'Parent Sans Adresse', guardianEmail: '' },
+    { firstName: `Adresse invalide ${unique}`, lastName: 'Parent', gender: 'F', studentType: 'eleve',
+      guardianName: 'Parent Invalide', guardianEmail: 'pas-une-adresse' },
+  ];
+  const importPreview = await api(admin, 'POST', '/api/students/import', {
+    rows: importRows, dryRun: true, notify: false,
+  });
+  assert.equal(importPreview.ready, 1);
+  assert.equal(importPreview.skipped.length, 2);
+  assert.match(importPreview.skipped[0].reason, /e-mail du tuteur obligatoire/i);
+  assert.match(importPreview.skipped[1].reason, /adresse e-mail du tuteur invalide/i);
+  assert.equal(importPreview.created, 0);
+  const importedFamily = await api(admin, 'POST', '/api/students/import', {
+    rows: importRows, notify: false,
+  }, 201);
+  assert.equal(importedFamily.created, 1);
+  assert.equal(importedFamily.accountsOpened, 1);
+  assert.deepEqual(importedFamily.credentialDelivery, {
+    emailSent: 1, emailFailed: 0, smsSent: 0, smsFailed: 0, smsNotSent: 1,
+  });
+  assert.equal(importedFamily.parentAccessIssues.length, 0);
+  assert.equal(smsCalls.filter((message) => String(message.message).includes(importEmail)).length, 0,
+    'l’import CSV n’envoie aucun SMS d’identifiants sans téléphone');
+  assert(mailCalls.some((mail) => mail.to === importEmail
+    && mail.subject.startsWith('Votre accès School Net Academy')),
+  'l’import CSV envoie automatiquement les identifiants par e-mail');
+
+  const failedImportEmail = `import.delivery.fail.${unique}@example.test`;
+  const failedImportPhone = '+242069876599';
+  failingMailRecipient = failedImportEmail;
+  failingSmsRecipient = failedImportPhone;
+  const failedImport = await api(admin, 'POST', '/api/students/import', {
+    rows: [{ firstName: `Échec import ${unique}`, lastName: 'Parent', gender: 'F',
+      guardianEmail: failedImportEmail, guardianPhone: failedImportPhone }],
+    notify: false,
+  }, 201);
+  assert.deepEqual(failedImport.credentialDelivery, {
+    emailSent: 0, emailFailed: 1, smsSent: 0, smsFailed: 1, smsNotSent: 0,
+  });
+  const failedImportIssue = failedImport.parentAccessIssues[0];
+  assert.equal(failedImportIssue.status, 'delivery-failed');
+  assert.equal(failedImportIssue.emailStatus, 'echec');
+  assert.equal(failedImportIssue.smsStatus, 'echec');
+  assert.match(failedImportIssue.emailError, /message confidentiel/i);
+  const failedImportSms = smsCalls.find((message) => message.to === failedImportPhone
+    && String(message.message).includes(failedImportEmail));
+  const failedImportPassword = String(failedImportSms?.message ?? '').match(/Mot de passe provisoire : (\S+)/)?.[1];
+  assert(failedImportPassword, 'le SMS simulé contient les identifiants temporaires');
+  assert(!JSON.stringify(failedImport).includes(failedImportPassword),
+    'l’import ne renvoie jamais le mot de passe provisoire dans son résultat');
+  const failedImportDb = openTestDb();
+  const failedImportMailLog = failedImportDb.prepare(`SELECT html,text_body FROM email_outbox
+    WHERE kind='acces-parent' AND lower(to_email)=lower(?) ORDER BY created_at DESC LIMIT 1`)
+    .get(failedImportEmail);
+  assert.equal(failedImportMailLog.html, null);
+  assert.equal(failedImportMailLog.text_body, null);
+  const failedImportSmsLog = failedImportDb.prepare(`SELECT body,error FROM sms_outbox
+    WHERE tenant_id=? AND to_number=? AND sensitive=1 ORDER BY created_at DESC LIMIT 1`)
+    .get(smsTenantId, failedImportPhone);
+  assert.equal(failedImportSmsLog.body, 'Contenu sensible masqué');
+  assert(!JSON.stringify(failedImportIssue).includes(failedImportPassword));
+  failedImportDb.close();
+  failingMailRecipient = null;
+  failingSmsRecipient = null;
+
+  // Le parcours Parents sait encore rattacher des dossiers historiques sans
+  // adresse; le flux d’inscription scolaire, lui, exige l’e-mail avant l’accès.
   const unassignedA = await api(admin, 'POST', '/api/students', {
     firstName: `Orphelin A ${unique}`, lastName: 'Famille', gender: 'F', classId: familyClass.class.id,
-    guardianName: 'Parent Manuel', guardianPhone: '+242069876543', guardianEmail: null,
+    studentType: 'etudiant',
   }, 201);
   const unassignedB = await api(admin, 'POST', '/api/students', {
     firstName: `Orphelin B ${unique}`, lastName: 'Famille', gender: 'M', classId: familyClass.class.id,
-    guardianName: 'Parent Manuel', guardianPhone: '+242069876543', guardianEmail: null,
+    studentType: 'etudiant',
   }, 201);
-  assert.equal(unassignedA.parentAccess.status, 'no-email');
+  assert.equal(unassignedA.parentAccess, null);
+  assert.equal(unassignedB.parentAccess, null);
+  const legacyStudentDb = openTestDb();
+  for (const student of [unassignedA.student, unassignedB.student]) {
+    legacyStudentDb.prepare(`UPDATE students SET student_type='eleve', guardian_name='Parent Manuel',
+      guardian_phone='+242069876543', guardian_email=NULL WHERE id=? AND school_id=?`)
+      .run(student.id, smsTenantId);
+  }
+  legacyStudentDb.close();
   const manualParentEmail = `manual.parent.${unique}@example.test`;
   const createdManualParent = await api(admin, 'POST', '/api/parents', {
     name: 'Parent Manuel', email: manualParentEmail, phone: '+242069876543',

@@ -261,6 +261,7 @@ async function main() {
   for (const [firstName, lastName, gender] of [['Merveille', 'Ondongo', 'F'], ['Jason', 'Mabiala', 'M'], ['Sarah', 'Loemba', 'F']]) {
     const student = await need(`élève ${firstName}`, '/api/students', {
       firstName, lastName, gender, classId, guardianName: 'Tuteur Test', guardianPhone: '+242 06 000 00 00',
+      guardianEmail: `durability.${firstName.toLowerCase()}.${Date.now()}@example.test`,
     });
     const id = student?.student?.id ?? null;
     if (id) studentIds.push(id);

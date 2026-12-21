@@ -1009,6 +1009,14 @@ export interface ImportResult {
   ready: number;
   created: number;
   skipped: { line: number; name: string; reason: string }[];
+  credentialDelivery?: {
+    emailSent: number; emailFailed: number; smsSent: number; smsFailed: number; smsNotSent: number;
+  };
+  parentAccessIssues?: {
+    line: number; name: string; status: string;
+    emailStatus?: string; emailError?: string | null;
+    smsStatus?: string; smsError?: string | null;
+  }[];
   preview?: ImportPreviewRow[];
   students?: { id: string; matricule: string; firstName: string; lastName: string }[];
 }

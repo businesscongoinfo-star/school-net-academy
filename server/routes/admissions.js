@@ -79,6 +79,7 @@ function admissionPublic(row, permissions = { canViewFinance: false }) {
 }
 
 const STATUSES = ['en_attente', 'en_revue', 'acceptee', 'refusee', 'inscrite'];
+const guardianEmailSchema = z.string().trim().email('Adresse e-mail du tuteur invalide.').max(160);
 
 const schema = z.object({
   studentName: z.string().min(3, "Nom de l'élève requis.").max(120),
@@ -94,6 +95,10 @@ const schema = z.object({
   notes: z.string().max(600).nullable().optional(),
   decisionNote: z.string().trim().max(400).nullable().optional(),
 });
+const patchSchema = schema.extend({
+  gender: z.enum(['F', 'M']).optional(),
+  status: z.enum(STATUSES).optional(),
+}).partial();
 
 router.get('/', asyncHandler(async (req, res) => {
   requireAdmissionsViewer(req.user);
@@ -251,7 +256,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   const school = schoolScope(req.user, 'a');
   const existing = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Dossier introuvable.');
-  const data = parseBody(schema.partial(), req.body);
+  const data = parseBody(patchSchema, req.body);
   const map = {
     studentName: 'student_name', birthDate: 'birth_date', gender: 'gender', level: 'level',
     guardianName: 'guardian_name', guardianPhone: 'guardian_phone', guardianEmail: 'guardian_email',
@@ -521,6 +526,16 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
     if (admission.status === 'inscrite') throw conflict('Ce dossier a déjà été converti en inscription.');
     if (admission.status !== 'acceptee') throw badRequest('Acceptez le dossier avant de finaliser l’inscription.');
 
+    const rawGuardianEmail = String(admission.guardian_email ?? '').trim();
+    if (!rawGuardianEmail) {
+      throw badRequest('L’e-mail du tuteur est obligatoire pour finaliser l’inscription et créer son accès parent.');
+    }
+    const validatedGuardianEmail = guardianEmailSchema.safeParse(rawGuardianEmail);
+    if (!validatedGuardianEmail.success) {
+      throw badRequest('L’e-mail du tuteur est invalide. Corrigez-le dans le dossier avant la conversion.');
+    }
+    admission.guardian_email = validatedGuardianEmail.data.toLowerCase();
+
     const target = get(`SELECT * FROM classes c WHERE c.id = ? AND ${classScope.sql}`, classId, ...classScope.params);
     if (!target) throw badRequest('Classe introuvable.');
     const count = get("SELECT COUNT(*) AS c FROM students WHERE class_id = ? AND school_id = ? AND status = 'actif'", classId, schoolId).c;
@@ -566,8 +581,8 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
       });
     }
 
-    run("UPDATE admissions SET status = 'inscrite', decision_at = ?, updated_at = ? WHERE id = ? AND school_id = ?",
-      ts, ts, admission.id, schoolId);
+    run("UPDATE admissions SET status = 'inscrite', guardian_email = ?, decision_at = ?, updated_at = ? WHERE id = ? AND school_id = ?",
+      admission.guardian_email, ts, ts, admission.id, schoolId);
 
     // Un parent existant garde son mot de passe; seul un nouveau compte reçoit
     // des identifiants provisoires. Les frères/sœurs de la même école sont liés.

@@ -334,7 +334,7 @@ async function main() {
   await check('Élèves', 'POST /api/students (création)', async () => {
     const json = await admin.ok('POST', '/api/students', {
       firstName: 'Audit', lastName: 'Testeur', gender: 'M', classId,
-      guardianName: 'Parent Audit', guardianPhone: '+242 06 000 00 00',
+      guardianName: 'Parent Audit', guardianPhone: '+242 06 000 00 00', guardianEmail: 'audit.student.parent@example.test',
     }, 201);
     createdStudent = json.student ?? json.item ?? json;
     expect(createdStudent?.id, 'identifiant manquant');
@@ -352,7 +352,7 @@ async function main() {
     const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     const photo = `data:image/png;base64,${pixel}`;
     const created = await admin.ok('POST', '/api/students', {
-      firstName: 'Photo', lastName: 'Audit', gender: 'F',
+      firstName: 'Photo', lastName: 'Audit', gender: 'F', guardianEmail: 'audit.photo.parent@example.test',
       photo, photoThumb: photo,
     }, 201);
     const id = (created.student ?? created.item ?? created).id;
@@ -523,7 +523,8 @@ async function main() {
   await check('Admissions', 'POST /api/admissions', async () => {
     const json = await admin.ok('POST', '/api/admissions', {
       studentName: 'Candidate Audit', level: '6ème', gender: 'F',
-      guardianName: 'Tuteur Audit', guardianPhone: '+242 06 222 22 22', source: 'Audit',
+      guardianName: 'Tuteur Audit', guardianPhone: '+242 06 222 22 22',
+      guardianEmail: 'audit.admission.parent@example.test', source: 'Audit',
     }, 201);
     admission = json.admission ?? json.item ?? json;
     expect(admission?.id, 'identifiant manquant');
@@ -2302,15 +2303,13 @@ async function main() {
     return 'ancien rattachement supprimé';
   });
 
-  await check('Espace parent', 'Élève sans e-mail du tuteur : refus explicite', async () => {
-    const res = await tenantClient.ok('POST', '/api/students', {
+  await check('Espace parent', 'Inscription sans e-mail du tuteur refusée', async () => {
+    const res = await tenantClient.post('/api/students', {
       firstName: 'Sans', lastName: 'Contact', gender: 'M',
-    }, 201);
-    expect(res.parentAccess?.status === 'no-email', `statut ${res.parentAccess?.status}`);
-    const forced = await tenantClient.post(`/api/students/${res.student.id}/parent-access`, {});
-    expect(forced.status === 400, `accès ouvert sans adresse (${forced.status})`);
-    expect(/e-mail/i.test(forced.json?.error ?? ''), 'message peu explicite');
-    return (forced.json?.error ?? '').slice(0, 60);
+    });
+    expect(res.status === 400, `inscription sans adresse acceptée (${res.status})`);
+    expect(/e-mail du tuteur est obligatoire/i.test(res.json?.error ?? ''), 'message peu explicite');
+    return (res.json?.error ?? '').slice(0, 80);
   });
 
   await check('Espace parent', 'Relais e-mail maison exposé dans les réglages', async () => {
@@ -2747,8 +2746,10 @@ async function main() {
   await check('Import & export', 'Simulation d’import CSV puis import réel', async () => {
     const stamp = Date.now().toString().slice(-6);
     const rows = [
-      { firstName: 'Audit', lastName: `Import${stamp}`, className: '6ème A', birthDate: '12/05/2010', gender: 'M' },
-      { firstName: 'Audit', lastName: `Sans${stamp}`, className: 'Classe inexistante' },
+      { firstName: 'Audit', lastName: `Import${stamp}`, className: '6ème A', birthDate: '12/05/2010', gender: 'M',
+        guardianEmail: `audit.import.${stamp}.1@example.test` },
+      { firstName: 'Audit', lastName: `Sans${stamp}`, className: 'Classe inexistante',
+        guardianEmail: `audit.import.${stamp}.2@example.test` },
     ];
     const dry = await admin.ok('POST', '/api/students/import', { rows, dryRun: true });
     expect(dry.dryRun === true, 'mode simulation ignoré');
@@ -4110,7 +4111,7 @@ async function main() {
     // pouvoir être rejoué sans dépendre d'un état laissé par la veille.
     const created = await admin.ok('POST', '/api/students', {
       firstName: 'Cantine', lastName: `Audit${Date.now() % 100000}`, gender: 'F',
-      guardianName: 'Tuteur Cantine', guardianPhone: '+242 06 222 33 44',
+      guardianName: 'Tuteur Cantine', guardianPhone: '+242 06 222 33 44', guardianEmail: 'audit.canteen.parent@example.test',
     }, 201);
     canteenStudentId = (created.student ?? created.item ?? created)?.id ?? null;
     expect(canteenStudentId, 'élève de cantine non créé');

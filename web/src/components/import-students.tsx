@@ -14,7 +14,7 @@ import { StaticText } from './static-text';
  * Colonnes reconnues (français ou anglais) : prénom, nom, sexe, naissance,
  * classe, tuteur, téléphone, e-mail, adresse, statut, type.
  */
-const REQUIRED_HINT = 'Colonnes : Prénom ; Nom ; Sexe ; Naissance ; Classe ; Tuteur ; Téléphone ; E-mail tuteur ; E-mail étudiant (optionnel)';
+const REQUIRED_HINT = 'Colonnes : Prénom ; Nom ; Sexe ; Naissance ; Classe ; Tuteur ; Téléphone ; E-mail tuteur (obligatoire pour les élèves, facultatif pour les étudiants) ; E-mail étudiant (optionnel)';
 
 const ALIASES: Record<string, string> = {
   prenom: 'firstName', 'prénom': 'firstName', firstname: 'firstName', 'first name': 'firstName',
@@ -25,6 +25,7 @@ const ALIASES: Record<string, string> = {
   tuteur: 'guardianName', 'nom du tuteur': 'guardianName', parent: 'guardianName', guardian: 'guardianName',
   telephone: 'guardianPhone', 'téléphone': 'guardianPhone', tel: 'guardianPhone', phone: 'guardianPhone',
   email: 'guardianEmail', mail: 'guardianEmail', 'e-mail': 'guardianEmail',
+  'email tuteur': 'guardianEmail', 'e-mail tuteur': 'guardianEmail', 'guardian email': 'guardianEmail',
   'email étudiant': 'studentEmail', 'e-mail étudiant': 'studentEmail', 'student email': 'studentEmail', studentemail: 'studentEmail',
   adresse: 'address', address: 'address',
   statut: 'status', status: 'status',
@@ -112,10 +113,25 @@ export function ImportStudents({ open, onClose, onDone }: {
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['students'] });
       queryClient.invalidateQueries({ queryKey: ['meta'] });
+      const delivery = data.credentialDelivery;
+      const summary = [
+        data.skipped.length ? `${data.skipped.length} ligne(s) ignorée(s)` : '',
+        delivery?.emailSent ? `${delivery.emailSent} accès parent envoyé(s) par e-mail` : '',
+        delivery?.smsSent ? `${delivery.smsSent} SMS d’identifiants envoyé(s)` : '',
+      ].filter(Boolean).join(' · ');
       toast.success(
         `${data.created} élève(s) importé(s)`,
-        data.skipped.length ? `${data.skipped.length} ligne(s) ignorée(s) — cartes scolaires émises.` : 'Cartes scolaires (QR + NFC) émises automatiquement.',
+        summary || 'Cartes scolaires (QR + NFC) émises automatiquement.',
       );
+      const failedEmails = delivery?.emailFailed ?? 0;
+      const failedSms = delivery?.smsFailed ?? 0;
+      const accessConflicts = (data.parentAccessIssues ?? []).filter((issue) => issue.status !== 'delivery-failed').length;
+      if (failedEmails || failedSms || accessConflicts) {
+        toast.error(
+          'Accès parent à vérifier',
+          `${failedEmails} e-mail(s), ${failedSms} SMS et ${accessConflicts} compte(s) à corriger. Réinitialisez l’accès concerné après vérification des coordonnées.`,
+        );
+      }
       onDone?.(data);
       close();
     },
@@ -197,7 +213,7 @@ export function ImportStudents({ open, onClose, onDone }: {
             rows={6}
             value={text}
             onChange={(event) => { setText(event.target.value); setFileName(null); setPreview(null); }}
-            placeholder={'Prénom;Nom;Sexe;Naissance;Classe;Tuteur;Téléphone\nAya;Mbemba;F;12/05/2010;6ème A;Rodrigue Mbemba;+242 06 000 00 00'}
+            placeholder={'Prénom;Nom;Sexe;Naissance;Classe;Tuteur;Téléphone;E-mail tuteur;E-mail étudiant\nAya;Mbemba;F;12/05/2010;6ème A;Rodrigue Mbemba;+242 06 000 00 00;parent@example.cg;'}
           />
         </Field>
 
