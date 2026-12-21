@@ -26,7 +26,7 @@ type FormState = {
 };
 
 const emptyForm: FormState = {
-  name: '', level: '6ème', room: '', teacherId: '', capacity: '35', tuitionFee: '150000', schedule: '08:00 — 12:00',
+  name: '', level: '', room: '', teacherId: '', capacity: '35', tuitionFee: '150000', schedule: '08:00 — 12:00',
 };
 
 export function Classes() {
@@ -49,6 +49,8 @@ export function Classes() {
   const [detail, setDetail] = useState<ClassRoom | null>(null);
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
+  const higherEducation = meta.data?.higherEducation === true;
+  const levelOptions = [...new Set([form.level, ...(meta.data?.levels ?? [])].filter(Boolean))];
   const { data, isLoading, refetch, isError } = useQuery({
     queryKey: ['classes'],
     queryFn: () => get<{ items: ClassRoom[]; stats: Record<string, number> }>('/classes'),
@@ -111,6 +113,10 @@ export function Classes() {
       setFormError('Le nom de la classe est obligatoire.');
       return;
     }
+    if (!form.level.trim()) {
+      setFormError('Indiquez un niveau ou un parcours.');
+      return;
+    }
     saveMutation.mutate({ ...form, teacherId: form.teacherId || '' });
   }
 
@@ -126,7 +132,7 @@ export function Classes() {
         <StatCard label={t("Classes ouvertes")} value={data?.stats.total ?? 0} icon={School} loading={isLoading} foot={<span>{data?.stats.students ?? 0} élèves affectés</span>} />
         <StatCard label={t("Places disponibles")} value={data?.stats.places ?? 0} icon={DoorOpen} tone="info" loading={isLoading} foot={<span>Capacité restante</span>} />
         <StatCard label={<StaticText source={"Recouvrement"} />} value={formatMoney(data?.stats.collected, true)} icon={Wallet} tone="amber" loading={isLoading} foot={<span>Tous paiements confondus</span>} />
-        <StatCard label={t("Niveaux")} value={new Set(items.map((cls) => cls.level)).size} icon={GraduationCap} tone="violet" loading={isLoading} foot={<span>De la 6ème à la Terminale</span>} />
+        <StatCard label={t("Niveaux")} value={new Set(items.map((cls) => cls.level)).size} icon={GraduationCap} tone="violet" loading={isLoading} foot={<span>{higherEducation ? 'Niveaux définis par l’établissement' : 'Niveaux personnalisés'}</span>} />
       </div>
 
       <div className="row gap-10 wrap mt-16">
@@ -232,14 +238,15 @@ export function Classes() {
             </div>
           )}
           <Field label={t("Nom de la classe")} htmlFor="className">
-            <Input id="className" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="6ème A" />
+            <Input id="className" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Ex. Groupe A" />
           </Field>
-          <Field label={t("Niveau")} htmlFor="classLevel">
-            <Select id="classLevel" value={form.level} onChange={(event) => setForm({ ...form, level: event.target.value })}>
-              {(meta.data?.levels ?? ['6ème', '5ème', '4ème', '3ème', '2nde', '1ère', 'Terminale']).map((level) => (
-                <option key={level} value={level}>{level}</option>
-              ))}
-            </Select>
+          <Field label={t("Niveau")} htmlFor="classLevel" hint="Saisissez le niveau ou le parcours utilisé par votre établissement.">
+            <Input id="classLevel" list="class-level-options" maxLength={30} value={form.level}
+              onChange={(event) => setForm({ ...form, level: event.target.value })}
+              placeholder="Niveau ou parcours" />
+            <datalist id="class-level-options">
+              {levelOptions.map((level) => <option key={level} value={level} />)}
+            </datalist>
           </Field>
           <Field label={t("Salle")} htmlFor="classRoom">
             <Input id="classRoom" value={form.room} onChange={(event) => setForm({ ...form, room: event.target.value })} placeholder="Salle 101" data-sna-i18n-placeholder={"Salle 101"} />

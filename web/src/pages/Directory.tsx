@@ -8,6 +8,7 @@ import {
   Search, School, Send, ShieldCheck, Smartphone, Users, Wallet, X, Menu,
 } from 'lucide-react';
 import { ApiError, get, post, qs } from '../lib/api';
+import { preserveAuthForNextNavigation } from '../lib/auth';
 import { isOfflineQueued, publicAdmissionScope, publicDossierScope } from '../lib/offline';
 import { OfflineStatus } from '../components/offline-status';
 import { Logo } from '../components/logo';
@@ -376,6 +377,7 @@ function FeePanel({
     onSuccess: (result) => {
       // Paiement réel : la page Monerails prend le relais (Mobile Money ou carte).
       if (result.checkoutUrl) {
+        preserveAuthForNextNavigation();
         window.location.assign(result.checkoutUrl);
         return;
       }

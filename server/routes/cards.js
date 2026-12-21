@@ -5,11 +5,12 @@ import { parseBody, asyncHandler, forbidden, badRequest, notFound, conflict } fr
 import { redactCard } from '../privacy.js';
 import { schoolScope, schoolIdOf } from '../helpers.js';
 import { brandingOf } from '../branding.js';
-import { notifyStudent } from '../notify.js';
+import { deferNotification, notifyAttendance, notifyStudent } from '../notify.js';
 import { recordAudit } from '../audit.js';
 import { userHasStaffPermission } from '../roles.js';
 import { studentFeeAccess, publicStudentFeeAccess } from '../studentAccess.js';
 import { schoolLocalDate, schoolLocalTime } from '../attendanceAutomation.js';
+import { cardTypeForStudent } from '../cardTypes.js';
 
 const router = Router();
 
@@ -46,9 +47,11 @@ const baseSelect = `SELECT s.id AS studentId, s.first_name AS firstName, s.last_
        s.photo_url AS photo, s.photo_thumb AS photoThumb,
        s.guardian_name AS guardianName, s.guardian_phone AS guardianPhone,
        s.school_id AS schoolId,
+       t.institution_type AS institutionType, t.kind AS institutionKind,
        s.class_id AS classId, c.name AS className, c.level AS level,
        s.program_id AS programId, p.name AS programName
   FROM students s
+  LEFT JOIN tenants t ON t.id = s.school_id
   LEFT JOIN classes c ON c.id = s.class_id
   LEFT JOIN programs p ON p.id = s.program_id`;
 
@@ -57,12 +60,18 @@ function ensureStaff(req) {
 }
 
 function canManageAccessOverride(user) {
+  return user?.role === 'admin'
+    || userHasStaffPermission(user, 'finance.manage')
+    || userHasStaffPermission(user, 'attendance.access_override');
+}
+
+function canRevealFeeAmounts(user) {
   return user?.role === 'admin' || userHasStaffPermission(user, 'finance.manage');
 }
 
 function requireAccessOverridePermission(user) {
   if (!canManageAccessOverride(user)) {
-    throw forbidden('La dérogation doit être accordée par la direction ou un responsable financier.');
+    throw forbidden('La dérogation est réservée à la direction, à la finance et au rôle de pointage habilité.');
   }
 }
 
@@ -71,15 +80,15 @@ function financialAccessFor(studentId, schoolId, user) {
     studentId, schoolId, today: schoolLocalDate(schoolId),
   });
   return publicStudentFeeAccess(access, {
-    revealAmounts: canManageAccessOverride(user),
-    revealOverrideReason: canManageAccessOverride(user),
+    revealAmounts: canRevealFeeAmounts(user),
+    revealOverrideReason: canRevealFeeAmounts(user),
   });
 }
 
 function accessBlockedMessage(access) {
   const categories = access.categories.map((category) => category === 'examen' ? 'frais d’examen' : 'frais scolaires');
   const detail = [...new Set(categories)].join(' et ');
-  return `Accès refusé : ${detail || 'des frais scolaires ou d’examen'} restent impayés. Enregistrez le paiement ou demandez une dérogation à la direction.`;
+  return `Accès refusé : ${detail || 'des frais scolaires ou d’examen'} restent impayés. Enregistrez le paiement ou demandez une dérogation à la direction, à la finance ou au responsable de pointage habilité.`;
 }
 
 function validCalendarDate(value) {
@@ -102,6 +111,7 @@ function toCard(row, fallbackSchoolId = null) {
   const brand = brandingOf(row.schoolId ?? fallbackSchoolId);
   return {
     ...row,
+    cardType: cardTypeForStudent(row),
     cardCode: row.cardCode ?? null,
     nfcTag: row.nfcTag ?? null,
     issuedAt: row.issuedAt ?? null,
@@ -240,7 +250,7 @@ router.patch('/:studentId/nfc', asyncHandler(async (req, res) => {
   res.json({ card: toCard(get(`${baseSelect} WHERE s.id = ?`, req.params.studentId)) });
 }));
 
-/** Dérogation financière temporaire : réservée à la direction et à la finance. */
+/** Dérogation financière temporaire : direction, finance ou personnel de pointage habilité. */
 router.post('/:studentId/access-override', asyncHandler(async (req, res) => {
   ensureStaff(req);
   requireAccessOverridePermission(req.user);
@@ -290,7 +300,9 @@ router.post('/:studentId/access-override', asyncHandler(async (req, res) => {
   });
   const access = studentFeeAccess(db, { studentId: student.id, schoolId, today });
   res.status(201).json({
-    access: publicStudentFeeAccess(access, { revealAmounts: true, revealOverrideReason: true }),
+    access: publicStudentFeeAccess(access, {
+      revealAmounts: canRevealFeeAmounts(req.user), revealOverrideReason: canRevealFeeAmounts(req.user),
+    }),
   });
 }));
 
@@ -319,7 +331,9 @@ router.delete('/:studentId/access-override', asyncHandler(async (req, res) => {
   const access = studentFeeAccess(db, {
     studentId: student.id, schoolId, today: schoolLocalDate(schoolId),
   });
-  res.json({ ok: true, access: publicStudentFeeAccess(access, { revealAmounts: true, revealOverrideReason: true }) });
+  res.json({ ok: true, access: publicStudentFeeAccess(access, {
+    revealAmounts: canRevealFeeAmounts(req.user), revealOverrideReason: canRevealFeeAmounts(req.user),
+  }) });
 }));
 
 /** Pointage : enregistre la présence du jour pour un élève. */
@@ -352,31 +366,21 @@ function signPresence(studentId, { status = 'present', source = 'carte', schoolI
        FROM attendance a WHERE a.student_id = ? AND a.date = ? AND COALESCE(a.session, ?) = ?`,
     studentId, date, session, session,
   );
-  return { item, alreadyMarked: Boolean(existing), previousStatus: existing?.status ?? null };
+  return {
+    item,
+    alreadyMarked: Boolean(existing && existing.status === status),
+    previousStatus: existing?.status ?? null,
+  };
 }
 
-/**
- * Mouvement constaté par la carte (arrivée, sortie, cantine, absence) :
- * le parent reçoit un e-mail immédiat, sauf si le statut était déjà le même.
- */
-function notifyPassage(studentId, result, status, schoolId) {
+/** Un changement de statut par carte déclenche le même e-mail/SMS obligatoire que le pointage manuel. */
+function notifyPassage(studentId, result, status, schoolId, response) {
   if (!result || result.alreadyMarked) return;
-  const labels = {
-    present: 'arrivé(e) à l’établissement',
-    retard: 'arrivé(e) en retard',
-    absent: 'signalé(e) absent(e)',
-    excuse: 'excusé(e) pour la journée',
-  };
-  const label = labels[status] ?? `pointé(e) ${status}`;
-  const heure = schoolLocalTime(schoolId);
-  void notifyStudent(studentId, {
-    kind: 'presence',
-    title: `Pointage : ${label}`,
-    body: `Votre enfant a été ${label} aujourd’hui à ${heure} (pointage par carte). `
-      + 'Retrouvez le détail des présences dans votre espace parent.',
-    sms: `School Net : votre enfant est ${label} a ${heure}.`,
-    link: '/app/presences',
-  });
+  deferNotification(() => notifyAttendance({
+    studentId, status, date: result.item.date,
+    session: result.item.session ?? 'Journée', schoolId,
+    localTime: schoolLocalTime(schoolId), source: 'carte',
+  }), response);
 }
 
 /** Signature de présence depuis la carte (bouton « Signer la présence »). */
@@ -396,15 +400,15 @@ router.post('/:studentId/sign', asyncHandler(async (req, res) => {
   const result = signPresence(card.studentId, {
     status: data.status ?? 'present', source: data.source ?? 'carte', schoolId,
   });
-  notifyPassage(card.studentId, result, data.status ?? 'present', schoolId);
+  notifyPassage(card.studentId, result, data.status ?? 'present', schoolId, res);
   res.json({
     card: toCard(get(`${baseSelect} WHERE s.id = ?`, card.studentId)),
     attendance: result.item ? { ...result.item, localTime: schoolLocalTime(schoolId) } : null,
     alreadyMarked: result.alreadyMarked,
     previousStatus: result.previousStatus,
     access: publicStudentFeeAccess(access, {
-      revealAmounts: canManageAccessOverride(req.user),
-      revealOverrideReason: canManageAccessOverride(req.user),
+      revealAmounts: canRevealFeeAmounts(req.user),
+      revealOverrideReason: canRevealFeeAmounts(req.user),
     }),
   });
 }));
@@ -445,8 +449,8 @@ router.post('/scan', asyncHandler(async (req, res) => {
     studentId: row.studentId, schoolId, today: schoolLocalDate(schoolId),
   });
   const publicAccess = publicStudentFeeAccess(access, {
-    revealAmounts: canManageAccessOverride(req.user),
-    revealOverrideReason: canManageAccessOverride(req.user),
+    revealAmounts: canRevealFeeAmounts(req.user),
+    revealOverrideReason: canRevealFeeAmounts(req.user),
   });
   if (data.preview) {
     res.json({ card: toCard(row), attendance: null, alreadyMarked: false, access: publicAccess });
@@ -460,7 +464,8 @@ router.post('/scan', asyncHandler(async (req, res) => {
   const result = signPresence(found.id, {
     status: data.status ?? 'present', source: data.source ?? 'carte', schoolId,
   });
-  notifyPassage(found.id, result, data.status ?? 'present', schoolId);
+  if (!result.alreadyMarked) req.businessMovementStudentId = found.id;
+  notifyPassage(found.id, result, data.status ?? 'present', schoolId, res);
   res.json({
     card: toCard(get(`${baseSelect} WHERE s.id = ?`, found.id)),
     attendance: result.item ? { ...result.item, localTime: schoolLocalTime(schoolId) } : null,

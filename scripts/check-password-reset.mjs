@@ -11,14 +11,18 @@ import { createServer } from 'node:http';
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sna-password-reset-'));
 const emailDeliveries = [];
+let relayFailureStatus = 0;
 const relay = createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   let message = {};
   try { message = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* test assertion below */ }
   emailDeliveries.push(message);
-  res.writeHead(200, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ ok: true, id: `local-reset-${emailDeliveries.length}` }));
+  const status = relayFailureStatus || 200;
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(status >= 400
+    ? { error: 'simulated password-reset delivery failure' }
+    : { ok: true, id: `local-reset-${emailDeliveries.length}` }));
 });
 await new Promise((resolve, reject) => {
   relay.once('error', reject);
@@ -148,6 +152,29 @@ Object.assign(process.env, {
 
 let appServer;
 try {
+  // Le callback de Supabase peut revenir à la racine avec les jetons en
+  // fragment : la navigation doit conserver ces valeurs en ouvrant le formulaire.
+  const { supabaseRecoveryRedirect, readSupabaseRecoveryTokens } = await import('../web/src/lib/supabase-recovery.mjs');
+  const callbackHash = '#access_token=test-recovery-token&type=recovery&token_type=bearer';
+  assert.equal(supabaseRecoveryRedirect({ pathname: '/', search: '', hash: callbackHash }),
+    `/reinitialiser${callbackHash}`);
+  assert.equal(supabaseRecoveryRedirect({ pathname: '/mot-de-passe-oublie', search: '', hash: callbackHash }),
+    `/reinitialiser${callbackHash}`);
+  assert.equal(supabaseRecoveryRedirect({ pathname: '/reinitialiser', search: '', hash: callbackHash }), null,
+    'le callback ne doit pas créer de boucle sur le formulaire');
+  assert.equal(supabaseRecoveryRedirect({ pathname: '/', search: '?utm_source=mail', hash: '' }), null,
+    'une visite ordinaire du site ne doit pas être redirigée');
+  const expiredQuery = '?error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired';
+  assert.equal(supabaseRecoveryRedirect({ pathname: '/', search: expiredQuery, hash: '' }), null,
+    'une confirmation d’inscription expirée ne doit pas être détournée vers le formulaire de mot de passe');
+  assert.equal(supabaseRecoveryRedirect({ pathname: '/', search: `${expiredQuery}&type=recovery`, hash: '' }),
+    `/reinitialiser${expiredQuery}&type=recovery`);
+  assert.deepEqual(readSupabaseRecoveryTokens({ search: '', hash: callbackHash }), {
+    accessToken: 'test-recovery-token', type: 'recovery', error: '',
+  });
+  assert.equal(readSupabaseRecoveryTokens({ search: expiredQuery, hash: '' }).error,
+    'Ce lien de réinitialisation est invalide ou expiré. Demandez-en un nouveau.');
+
   const { app, ready } = await import('../server/app.js');
   await ready;
   appServer = await new Promise((resolve) => {
@@ -169,7 +196,10 @@ try {
     const raw = await response.text();
     let parsed = null;
     try { parsed = raw ? JSON.parse(raw) : null; } catch { /* include raw in assertion */ }
-    return { status: response.status, json: parsed, raw };
+    return {
+      status: response.status, json: parsed, raw,
+      cookies: response.headers.getSetCookie?.() ?? [],
+    };
   }
 
   const userId = 'local-password-reset-user';
@@ -208,18 +238,22 @@ try {
   const firstForgot = await call('/api/auth/forgot', { email });
   assert.equal(firstForgot.status, 200, firstForgot.raw);
   assert.equal(firstForgot.json.channels.mail, true);
-  assert.equal(firstForgot.json.channels.supabase, true);
+  assert.equal(firstForgot.json.channels.supabase, false,
+    'ne pas envoyer simultanément le message Supabase générique quand le courriel de marque est livré');
+  assert.equal(remote.recoveryRequests.length, recoveriesBeforeUnavailableSnapshot,
+    'le lien Supabase doit rester un secours si la livraison de marque échoue');
   const token1 = new URL(firstForgot.json.resetPath, base).searchParams.get('token');
   assert.match(token1 ?? '', /^[A-Za-z0-9_-]{40,}$/);
   const row1 = get('SELECT * FROM password_resets WHERE user_id = ? ORDER BY created_at DESC LIMIT 1', userId);
   assert.equal(row1?.token, digestPasswordResetToken(token1), 'seule l’empreinte du lien local doit être stockée');
   assert.notEqual(row1?.token, token1);
-  assert.equal(remote.recoveryRequests.at(-1), email);
-  assert.equal(remote.recoveryRedirects.at(-1), 'https://www.schoolnetacademy.com/reinitialiser',
-    'la récupération Supabase doit rediriger vers le domaine Render personnalisé, jamais vers Vercel');
   const resetDelivery = [...emailDeliveries].reverse().find((message) => message.to === email && /réinitialisation/i.test(message.subject));
   assert(resetDelivery?.html?.includes(`https://www.schoolnetacademy.com/reinitialiser?token=${token1}`),
     'le lien e-mail local de réinitialisation doit pointer vers schoolnetacademy.com');
+  assert(resetDelivery?.html?.includes('Sécurisons votre compte')
+    && resetDelivery?.html?.includes('Un lien privé, à usage unique')
+    && resetDelivery?.html?.includes('Créer mon nouveau mot de passe'),
+  'le courriel préféré doit présenter un gabarit de marque soigné avec un bouton clair');
   assert(!/vercel\.app/i.test(String(resetDelivery?.html ?? '')),
     'aucun lien de réinitialisation ne doit encore pointer vers Vercel');
   const resetMail = get(`SELECT status, html, text_body FROM email_outbox
@@ -256,19 +290,33 @@ try {
   const replay = await call('/api/auth/reset', { token: token2, password: 'AnotherResetPass2026!' });
   assert.equal(replay.status, 400, 'un lien ne doit fonctionner qu’une seule fois');
 
-  // Vérification de l'accès retrouvé : le nouveau mot de passe franchit l'étape
-  // OTP, puis le code local simulé ouvre bien la session.
+  // Vérification de l'accès retrouvé : après la réinitialisation, le nouveau
+  // mot de passe ouvre directement une session, sans code e-mail de connexion.
+  const connectionMailCount = emailDeliveries.filter((message) => message.to === email
+    && /code de connexion/i.test(message.subject)).length;
   const login = await call('/api/auth/login', { email, password: newPassword });
   assert.equal(login.status, 200, login.raw);
-  assert.equal(login.json.emailCodeRequired, true);
-  const loginMail = [...emailDeliveries].reverse().find((message) => message.to === email && /code de connexion/i.test(message.subject));
-  assert(loginMail, 'le code e-mail de connexion doit être envoyé après la réinitialisation');
-  const code = String(loginMail.text ?? '').match(/est (\d{6})\./)?.[1]
-    ?? String(loginMail.html ?? '').match(/>(\d{6})</)?.[1];
-  assert.match(code ?? '', /^\d{6}$/);
-  const verified = await call('/api/auth/email-code/verify', { ticket: login.json.ticket, code });
-  assert.equal(verified.status, 200, verified.raw);
-  assert.equal(verified.json.user.email, email);
+  assert.equal(login.json.emailCodeRequired, undefined);
+  assert.equal(login.json.user.email, email);
+  const loginSession = login.cookies.find((value) => value.startsWith('sna_session='));
+  assert(loginSession, 'la session doit être émise immédiatement après le mot de passe');
+  assert.equal(emailDeliveries.filter((message) => message.to === email
+    && /code de connexion/i.test(message.subject)).length, connectionMailCount,
+  'aucun code e-mail ne doit être envoyé à la connexion');
+  const authenticated = await actualFetch(`${base}/api/auth/me`, { headers: { Cookie: loginSession.split(';')[0] } });
+  assert.equal(authenticated.status, 200, await authenticated.text());
+
+  // Si le fournisseur de marque échoue, conserver le parcours de secours Supabase.
+  const recoveriesBeforeFallback = remote.recoveryRequests.length;
+  relayFailureStatus = 503;
+  const fallbackForgot = await call('/api/auth/forgot', { email });
+  relayFailureStatus = 0;
+  assert.equal(fallbackForgot.status, 200, fallbackForgot.raw);
+  assert.equal(fallbackForgot.json.channels.mail, false);
+  assert.equal(fallbackForgot.json.channels.supabase, true);
+  assert.equal(remote.recoveryRequests.length, recoveriesBeforeFallback + 1);
+  assert.equal(remote.recoveryRedirects.at(-1), 'https://www.schoolnetacademy.com/reinitialiser',
+    'le lien Supabase de secours doit demander la route de réinitialisation du domaine public');
 
   // La récupération Supabase exige un lien de type recovery, ne modifie jamais
   // la base locale si les deux écritures distantes échouent et reste à usage unique.

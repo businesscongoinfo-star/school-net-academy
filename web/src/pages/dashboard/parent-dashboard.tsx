@@ -2,7 +2,7 @@ import { useLanguage, translate } from '../../lib/language';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
-  ArrowRight, Award, Bell, CalendarClock, Clock, Megaphone, RefreshCw, Users, Wallet, AlertTriangle,
+  ArrowRight, Award, BarChart3, Bell, Bot, CalendarClock, Clock, Megaphone, RefreshCw, ShoppingBag, Users, Wallet, AlertTriangle,
   BookOpen, UserCheck, LifeBuoy, MessagesSquare, UserPlus,
 } from 'lucide-react';
 import { get } from '../../lib/api';
@@ -35,6 +35,9 @@ const SHORTCUTS = [
   { to: '/app/annonces', label: 'Annonces', hint: 'Messages de l’école', icon: Megaphone },
   { to: '/app/messages', label: 'Écrire à l’école', hint: 'Support, sécurité, scolarité', icon: MessagesSquare },
   { to: '/app/assistance', label: 'Assistance', hint: 'Support école & plateforme', icon: LifeBuoy },
+  { to: '/app/ressources', label: 'Ressources scolaires', hint: 'Documents et supports de cours', icon: ShoppingBag },
+  { to: '/app/tuteur', label: 'Assistant pédagogique', hint: 'Aide aux devoirs et révisions', icon: Bot },
+  { to: '/app/rapports', label: 'Rapports', hint: 'Analyses et tendances', icon: BarChart3 },
 ];
 
 function greeting() {

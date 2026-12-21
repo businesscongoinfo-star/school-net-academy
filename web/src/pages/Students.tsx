@@ -30,13 +30,14 @@ import { preparePhoto } from '../lib/image';
 import { ImportStudents } from '../components/import-students';
 import { StaticText } from '../components/static-text';
 import { StudentHistoryReport } from '../components/student-history-report';
+import { cardDocumentLabel, cardDocumentType } from '../lib/card-vocabulary';
 
 
 const PAGE_SIZE = 12;
 
 /**
  * Accès parent renvoyé par l'API lors d'une inscription : identifiants créés
- * une seule fois, à transmettre à la famille (et envoyés par e-mail).
+ * une seule fois, envoyés par e-mail et SMS quand les coordonnées et services le permettent.
  */
 type ParentAccess = {
   status: 'created' | 'reset' | 'existing' | 'no-email' | 'other-role' | 'other-school';
@@ -44,7 +45,8 @@ type ParentAccess = {
   name: string | null;
   credentials: { email: string; password: string; name: string; mustChange: boolean; loginUrl: string } | null;
   loginUrl: string;
-  emailDelivery?: { status: 'envoye' | 'en_attente' | 'echec'; provider: string | null; error: string | null } | null;
+  emailDelivery?: { status: string; provider: string | null; error: string | null } | null;
+  smsDelivery?: { status: string; provider: string | null; error: string | null } | null;
   message: string | null;
 };
 
@@ -53,7 +55,7 @@ type StudentInvitation = {
   deliveryStatus?: 'envoye' | 'en_attente' | 'echec'; deliveryError?: string | null;
 };
 
-type ChildAccessCredentials = { loginId: string; password: string; loginUrl: string };
+type ChildAccessCredentials = { loginId: string; password: string; mustChange: boolean; loginUrl: string };
 
 type FormState = {
   firstName: string; lastName: string; gender: 'F' | 'M'; birthDate: string; classId: string;
@@ -103,6 +105,10 @@ export function Students() {
   const [importOpen, setImportOpen] = useState(false);
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
+  const higherEducation = meta.data?.higherEducation === true;
+  const academicLevelOptions = [...new Set([
+    ...(meta.data?.academicLevels ?? []), ...(meta.data?.levels ?? []), form.academicLevel,
+  ].filter(Boolean))];
   const studentPortalStatus = useQuery({
     queryKey: ['student-portal-status'], queryFn: () => get<{ enabled: boolean }>('/student-portal/status'),
     enabled: isAdmin, retry: false, staleTime: 60000,
@@ -148,7 +154,7 @@ export function Students() {
 
   function openCreate() {
     setEditing(null);
-    setForm(emptyForm);
+    setForm({ ...emptyForm, studentType: higherEducation ? 'etudiant' : 'eleve' });
     setPhotoDirty(false);
     setFormError(null);
     setFormOpen(true);
@@ -234,6 +240,12 @@ export function Students() {
         // La modification peut également renouveler un accès : garder son
         // dialogue prioritaire sur la carte éventuelle de la fiche.
         if (result.parentAccess?.credentials) setParentAccess(result.parentAccess);
+        else if (result.parentAccess?.message) {
+          toast.info(
+            result.parentAccess.status === 'existing' ? 'Accès parent conservé' : 'Accès parent à vérifier',
+            result.parentAccess.message,
+          );
+        }
         if (result.studentAccess) setStudentInvitation({
           ...result.studentAccess,
           link: `${window.location.origin}${result.studentAccess.link}`,
@@ -261,6 +273,12 @@ export function Students() {
       // Le compte est ouvert à l'inscription : afficher ses identifiants ou le
       // lien une seule fois, puis montrer l'aperçu de carte à la fermeture.
       if (result.parentAccess?.credentials) setParentAccess(result.parentAccess);
+      else if (result.parentAccess?.message) {
+        toast.info(
+          result.parentAccess.status === 'existing' ? 'Accès parent conservé' : 'Accès parent à vérifier',
+          result.parentAccess.message,
+        );
+      }
       if (result.studentAccess) setStudentInvitation({
         ...result.studentAccess,
         link: `${window.location.origin}${result.studentAccess.link}`,
@@ -288,6 +306,7 @@ export function Students() {
     onSuccess: () => toast.success('Fiche supprimée', 'L’élève et son historique ont été retirés.'),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['meta'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       setToDelete(null);
     },
@@ -308,6 +327,14 @@ export function Students() {
   function submit() {
     if (!form.firstName.trim() || !form.lastName.trim()) {
       setFormError('Le prénom et le nom sont obligatoires.');
+      return;
+    }
+    if (!editing && form.studentType === 'eleve' && !form.guardianEmail.trim()) {
+      setFormError('L’e-mail du tuteur est obligatoire pour créer automatiquement son compte parent.');
+      return;
+    }
+    if (!editing && form.studentType === 'eleve' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.guardianEmail.trim())) {
+      setFormError('Saisissez une adresse e-mail valide pour le tuteur.');
       return;
     }
     setFormError(null);
@@ -627,14 +654,14 @@ export function Students() {
           <Field label={t("Date de naissance")} htmlFor="birthDate">
             <Input id="birthDate" type="date" value={form.birthDate} onChange={(event) => setForm({ ...form, birthDate: event.target.value })} />
           </Field>
-          <Field label={t("Profil")} htmlFor="studentType" hint="École (classe) ou université (filière).">
+          <Field label={t("Profil")} htmlFor="studentType" hint={higherEducation ? 'Profil étudiant, apprenant ou stagiaire selon votre organisation.' : 'École (classe) ou université (filière).'}>
             <Select
               id="studentType"
               value={form.studentType}
               onChange={(event) => setForm({ ...form, studentType: event.target.value as 'eleve' | 'etudiant' })}
             >
-              <option value="eleve">{<StaticText source={"Élève — école"} />}</option>
-              <option value="etudiant">{<StaticText source={"Étudiant — université"} />}</option>
+              <option value="eleve">{higherEducation ? 'Élève' : <StaticText source={"Élève — école"} />}</option>
+              <option value="etudiant">{higherEducation ? 'Étudiant / apprenant' : <StaticText source={"Étudiant — université"} />}</option>
             </Select>
           </Field>
           {form.studentType === 'eleve' ? (
@@ -656,13 +683,13 @@ export function Students() {
                   ))}
                 </Select>
               </Field>
-              <Field label={t("Niveau")} htmlFor="academicLevel">
-                <Select id="academicLevel" value={form.academicLevel} onChange={(event) => setForm({ ...form, academicLevel: event.target.value })}>
-                  <option value="">{<StaticText source={"Non défini"} />}</option>
-                  {(meta.data?.academicLevels ?? ['L1', 'L2', 'L3', 'M1', 'M2']).map((level) => (
-                    <option key={level} value={level}>{level}</option>
-                  ))}
-                </Select>
+              <Field label={t("Niveau ou parcours")} htmlFor="academicLevel">
+                <Input id="academicLevel" list="student-academic-level-options" maxLength={30}
+                  value={form.academicLevel} onChange={(event) => setForm({ ...form, academicLevel: event.target.value })}
+                  placeholder={higherEducation ? 'Niveau défini par votre établissement' : 'Saisir le niveau'} />
+                <datalist id="student-academic-level-options">
+                  {academicLevelOptions.map((level) => <option key={level} value={level} />)}
+                </datalist>
               </Field>
               {studentPortalStatus.data?.enabled && <Field label={<StaticText source={"E-mail personnel de l’étudiant"} />} htmlFor="studentEmail" hint="Un lien d’activation unique lui sera envoyé après l’inscription.">
                 <Input id="studentEmail" type="email" maxLength={160} value={form.studentEmail} onChange={(event) => setForm({ ...form, studentEmail: event.target.value })} placeholder="etudiant@exemple.cg" />
@@ -682,8 +709,19 @@ export function Students() {
           <Field label={t("Téléphone du tuteur")} htmlFor="guardianPhone">
             <Input id="guardianPhone" value={form.guardianPhone} onChange={(event) => setForm({ ...form, guardianPhone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
-          <Field label={t("E-mail du tuteur")} htmlFor="guardianEmail">
-            <Input id="guardianEmail" type="email" value={form.guardianEmail} onChange={(event) => setForm({ ...form, guardianEmail: event.target.value })} placeholder="parent@exemple.cg" />
+          <Field
+            label={t("E-mail du tuteur")}
+            htmlFor="guardianEmail"
+            hint={form.studentType === 'eleve' ? t('Obligatoire pour créer automatiquement le compte parent et envoyer les identifiants. Le SMS part si un téléphone est renseigné.') : undefined}
+          >
+            <Input
+              id="guardianEmail"
+              type="email"
+              required={!editing && form.studentType === 'eleve'}
+              value={form.guardianEmail}
+              onChange={(event) => setForm({ ...form, guardianEmail: event.target.value })}
+              placeholder="parent@exemple.cg"
+            />
           </Field>
           <Field label={__snaT("Adresse")} htmlFor="address">
             <Input id="address" value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="Bacongo, Brazzaville" />
@@ -725,7 +763,9 @@ export function Students() {
       <Modal
         open={Boolean(cardPreview)}
         onClose={() => setCardPreview(null)}
-        title="Carte scolaire créée" data-sna-i18n-title={"Carte scolaire créée"}
+        title={cardPreview
+          ? <StaticText source={`${cardDocumentLabel(cardDocumentType(cardPreview))} créée`} />
+          : <StaticText source="Carte scolaire créée" />}
         description={cardPreview ? `${cardPreview.firstName} ${cardPreview.lastName} · ${cardPreview.matricule}` : undefined}
         wide
         footer={(
@@ -1054,12 +1094,15 @@ function InfoRow({ icon: Icon, label, value }: { icon: typeof Phone; label: stri
  * de l'établissement n'est pas encore actif.
  */
 function ParentAccessModal({ access, onClose, hasPendingCard }: { access: ParentAccess; onClose: () => void; hasPendingCard: boolean }) {
+  const language = useLanguage();
+  const __snaT = (text: string) => translate(language, text);
   const toast = useToast();
   const [copied, setCopied] = useState<string | null>(null);
   const credentials = access.credentials;
   const deliveryStatus = access.emailDelivery?.status;
+  const smsDeliveryStatus = access.smsDelivery?.status;
   const text = credentials
-    ? `School Net Academy — espace parent\nAdresse : ${access.loginUrl}\nIdentifiant : ${credentials.email}\nMot de passe provisoire : ${credentials.password}\nChangez ce mot de passe à la première connexion.`
+    ? `School Net Academy — espace parent\nAdresse : ${access.loginUrl}\nIdentifiant : ${credentials.email}\nMot de passe provisoire : ${credentials.password}\n${__snaT('Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.')}`
     : '';
 
   async function copy(label: string, value: string) {
@@ -1124,14 +1167,31 @@ function ParentAccessModal({ access, onClose, hasPendingCard }: { access: Parent
             <div className={`callout ${deliveryStatus === 'envoye' ? 'success' : 'warning'}`}>
               <div className="small">
                 <strong>{deliveryStatus === 'envoye'
-                  ? `E-mail de bienvenue envoyé à ${credentials.email}.`
+                  ? translate(language, 'E-mail de bienvenue envoyé à {email}.', { email: credentials.email })
                   : deliveryStatus === 'en_attente'
-                    ? `E-mail en attente pour ${credentials.email}.`
-                    : 'E-mail non confirmé : remettez les identifiants au parent par un autre canal.'}</strong>
-                {deliveryStatus === 'echec' && <p>{access.emailDelivery?.error ?? 'Vérifiez le fournisseur e-mail et transmettez les identifiants par téléphone ou WhatsApp.'}</p>}
-                <p>{<StaticText source={"Ces identifiants ne seront plus affichés après fermeture. Le mot de passe n’est pas conservé dans le journal e-mail. Le parent peut le modifier dans les réglages du compte."} />}</p>
+                    ? translate(language, 'E-mail en attente pour {email}.', { email: credentials.email })
+                    : __snaT('E-mail non confirmé : remettez les identifiants au parent par un autre canal.')}</strong>
+                {deliveryStatus === 'echec' && <p>{access.emailDelivery?.error ?? __snaT('Vérifiez le fournisseur e-mail et transmettez les identifiants par téléphone ou WhatsApp.')}</p>}
               </div>
             </div>
+            <div className={`callout ${smsDeliveryStatus === 'envoye' ? 'success' : smsDeliveryStatus === 'en_attente' ? 'info' : 'warning'}`}>
+              <div className="small">
+                <strong>{smsDeliveryStatus === 'envoye'
+                  ? __snaT('SMS des identifiants accepté par la passerelle.')
+                  : smsDeliveryStatus === 'en_attente'
+                    ? __snaT('SMS confidentiel chiffré en attente sur le téléphone de l’établissement.')
+                    : smsDeliveryStatus === 'bloque_abonnement'
+                      ? __snaT('SMS bloqué : un abonnement payé et actif est requis.')
+                      : smsDeliveryStatus === 'simule'
+                        ? __snaT('SMS non envoyé : la passerelle SMS n’est pas configurée ou le service est en pause.')
+                        : smsDeliveryStatus === 'non_envoye'
+                          ? __snaT('SMS non envoyé : aucun numéro de téléphone parent n’est renseigné.')
+                          : __snaT('SMS non confirmé : vérifiez le numéro et la passerelle.')}</strong>
+                {access.smsDelivery?.error && <p>{access.smsDelivery.error}</p>}
+                <p><StaticText source="Le SMS contenant le mot de passe n’est jamais conservé en clair dans le journal des messages." /></p>
+              </div>
+            </div>
+            <p className="small muted"><StaticText source="Ces identifiants ne seront plus affichés après fermeture. Le parent peut modifier son mot de passe dans les réglages du compte." /></p>
           </>
         ) : (
           <p className="small muted">{<StaticText source={"Aucun nouvel identifiant n’a été généré : la famille possède déjà un compte et son mot de passe reste inchangé. Utilisez « Nouveau mot de passe » pour le régénérer."} />}</p>
@@ -1464,6 +1524,7 @@ function ParentChildAccount({
       {credentials && <div className="callout success stack gap-8 mt-16">
         <div>
           <strong>Identifiants prêts à transmettre</strong>
+          <p className="tiny"><StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." /></p>
           <p className="tiny">Conservez ces informations et remettez-les à l’enfant en privé. Le mot de passe ne sera plus affiché après fermeture de cette fiche.</p>
         </div>
         <div className="stack gap-6">

@@ -14,6 +14,11 @@ const port = reservation.address().port;
 await new Promise((resolve) => reservation.close(resolve));
 const dir = await mkdtemp(join(tmpdir(), 'sna-platform-content-'));
 const databaseFile = join(dir, 'test.db');
+function openTestDatabase() {
+  const db = new DatabaseSync(databaseFile);
+  db.exec('PRAGMA busy_timeout=5000');
+  return db;
+}
 const child = spawn(process.execPath, ['server/index.js'], {
   env: {
     ...process.env, PORT: String(port), DB_FILE: databaseFile, SEED_DEMO: '1', NODE_ENV: 'development', EMAIL_CODE_TEST_BYPASS: '1', MODULES_ENFORCE: '0',
@@ -82,13 +87,13 @@ try {
   assert.equal(deduplicatedContent.illustrations[0].alt, 'Première description');
   assert.equal(deduplicatedContent.social.facebook, 'https://social.example.test/school/');
   assert.equal(deduplicatedContent.social.instagram, '', 'un même lien social ne doit pas apparaître sous deux réseaux');
-  const contentDb = new DatabaseSync(databaseFile);
+  const contentDb = openTestDatabase();
   assert.equal(JSON.parse(contentDb.prepare("SELECT value FROM site_content WHERE key='illustrations'").get().value).length, 1,
     'les doublons d’illustrations sont éliminés avant écriture en base');
   contentDb.close();
   await api(owner, 'POST', '/api/platform/content/reset', { section: 'illustrations' });
   await api(owner, 'POST', '/api/platform/content/reset', { section: 'social' });
-  const legacyContentDb = new DatabaseSync(databaseFile);
+  const legacyContentDb = openTestDatabase();
   legacyContentDb.prepare(`INSERT OR REPLACE INTO site_content(key,value,updated_at,updated_by)
     VALUES('illustrations',?,?,?)`).run(JSON.stringify([
       { src: '/images/campus-community.jpg', alt: 'Ancienne photo de bibliothèque' },
@@ -251,7 +256,7 @@ try {
   console.log('✓ Sièges équipe : modification réservée au super-administrateur, création/réactivation plafonnées côté serveur.');
 
   const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-  const db = new DatabaseSync(databaseFile);
+  const db = openTestDatabase();
   const tenant = db.prepare('SELECT id FROM tenants ORDER BY created_at LIMIT 1').get();
   assert(tenant?.id, 'Aucun établissement de démonstration.');
   db.prepare('UPDATE tenants SET logo_url = ?, updated_at = ? WHERE id = ?').run(image, new Date().toISOString(), tenant.id);

@@ -44,7 +44,8 @@ assert(welcomeHtml.includes('test&lt;script&gt;@example.test'));
 assert(welcomeHtml.includes('&lt;b&gt;&amp;secret'));
 assert(!welcomeHtml.includes('<script>'), 'les valeurs dynamiques du courriel ne peuvent pas injecter de balisage');
 const resetHtml = resetEmail({ name: 'Direction', link: 'https://school-net-academy.test/reinitialiser?token=secret' }).html;
-assert(resetHtml.includes('Ce lien est valable 30 minutes'));
+assert(resetHtml.includes('Un lien privé, à usage unique'));
+assert(resetHtml.includes('30 MIN'));
 assert(!resetHtml.includes('&lt;strong&gt;'));
 const escapedTemplate = renderEmail({ title: 'Test', intro: '<img src=x>', blocks: [{ list: ['<script>bad()</script>'] }], footnote: '<b>texte</b>' });
 assert(escapedTemplate.includes('&lt;img src=x&gt;'));
@@ -71,6 +72,7 @@ const directCollectionCalls = [];
 const directCollections = new Map();
 const collectionAuthorizations = [];
 const mailCalls = [];
+const smsCalls = [];
 const checkoutSessions = new Map();
 const payoutCalls = [];
 const payouts = new Map();
@@ -84,6 +86,7 @@ let invalidNextCheckoutUrl = false;
 let untrustedNextCheckoutUrl = false;
 let wrapNextCheckoutResponse = false;
 let failingMailRecipient = null;
+let failingSmsRecipient = null;
 let createdCheckoutSessions = 0;
 let createdCollections = 0;
 const mock = createServer(async (req, res) => {
@@ -131,6 +134,17 @@ const mock = createServer(async (req, res) => {
   let raw = ''; for await (const chunk of req) raw += chunk;
   const body = JSON.parse(raw || '{}');
   const authorizeMatch = req.url.match(/^\/collections\/([^/]+)\/authorize$/);
+  if (req.method === 'POST' && req.url === '/sms') {
+    smsCalls.push(body);
+    if (body.to === failingSmsRecipient) {
+      res.writeHead(503);
+      res.end(JSON.stringify({ ok: false, message: `Relais SMS indisponible. ${body.message ?? ''}` }));
+      return;
+    }
+    res.writeHead(200);
+    res.end(JSON.stringify({ ok: true, id: `sms-${smsCalls.length}` }));
+    return;
+  }
   if (req.method === 'POST' && authorizeMatch) {
     collectionAuthorizations.push({ id: decodeURIComponent(authorizeMatch[1]), body });
     const collection = directCollections.get(decodeURIComponent(authorizeMatch[1]));
@@ -238,12 +252,18 @@ await new Promise((resolve) => reservation.listen(0, '127.0.0.1', resolve));
 const port = reservation.address().port;
 await new Promise((resolve) => reservation.close(resolve));
 const dir = await mkdtemp(join(tmpdir(), 'sna-family-checkout-'));
+function openTestDb() {
+  const database = new DatabaseSync(join(dir, 'test.db'));
+  database.exec('PRAGMA busy_timeout=5000');
+  return database;
+}
 const secret = 'whsec_integration_test_only';
 const child = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port),
   DB_FILE: join(dir, 'test.db'), SEED_DEMO: '1', NODE_ENV: 'development', EMAIL_CODE_TEST_BYPASS: '1',
   MONERAILS_API_KEY: 'mr_test_mock', MONERAILS_WEBHOOK_SECRET: '',
   MONERAILS_BASE_URL: `http://127.0.0.1:${mock.address().port}`,
   MAIL_RELAY_URL: `http://127.0.0.1:${mock.address().port}/mail`, MAIL_RELAY_SECRET: 'mail-test-secret',
+  SMS_PROVIDER: 'webhook', SMS_API_URL: `http://127.0.0.1:${mock.address().port}/sms`, SMS_API_KEY: 'sms-test-secret',
   APP_URL: 'https://school-net-academy.test',
   SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '',
   SUPERADMIN_EMAIL: 'superadmin@schoolnet.academy', SUPERADMIN_PASSWORD: 'demo1234' }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -257,15 +277,47 @@ try {
   async function request(path, { method = 'GET', body, cookie, headers = {} } = {}) {
     const response = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}), ...headers }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
     const text = await response.text(); let json; try { json = JSON.parse(text); } catch { json = {}; }
-    return { status: response.status, json, cookie: response.headers.getSetCookie().map((c) => c.split(';')[0]).join('; '), text };
+    return { status: response.status, json, cookie: response.headers.getSetCookie().map((c) => c.split(';')[0]).join('; '), text, headers: response.headers };
   }
   async function login(email, password = 'demo1234') {
     const result = await request('/api/auth/login', { method: 'POST', body: { email, password } });
-    assert.equal(result.status, 200, result.text); return result.cookie;
+    assert.equal(result.status, 200, result.text);
+    assert.match(result.headers.get('cache-control') ?? '', /no-store/i, 'les réponses de connexion ne sont pas mises en cache');
+    return result.cookie;
   }
   async function api(cookie, method, path, body, status = 200) {
     const result = await request(path, { method, body, cookie });
-    assert.equal(result.status, status, result.text); return result.json;
+    assert.equal(result.status, status, result.text);
+    const exposedPassword = result.json?.parentAccess?.credentials?.password
+      ?? result.json?.credentials?.password
+      ?? result.json?.temporaryPassword;
+    if (exposedPassword) {
+      assert.match(result.headers.get('cache-control') ?? '', /no-store/i,
+        `la réponse ${method} ${path} contient des identifiants et doit être no-store`);
+    }
+    return result.json;
+  }
+  async function completeTemporaryPasswordChange(email, temporaryPassword, newPassword) {
+    const cookie = await login(email, temporaryPassword);
+    const pending = await request('/api/auth/me', { cookie });
+    assert.equal(pending.status, 200, pending.text);
+    assert.equal(pending.json.user.mustChangePassword, true, 'le compte signale son mot de passe provisoire');
+    assert.match(pending.headers.get('cache-control') ?? '', /no-store/i, 'le profil authentifié ne doit pas être mis en cache');
+    const blocked = await request('/api/students', { cookie });
+    assert.equal(blocked.status, 403, blocked.text);
+    assert.equal(blocked.json.code, 'MUST_CHANGE_PASSWORD', 'le serveur bloque les autres API avant le changement');
+    const unchanged = await request('/api/auth/password', { method: 'POST', cookie, body: {
+      currentPassword: temporaryPassword, newPassword: temporaryPassword,
+    } });
+    assert.equal(unchanged.status, 400, 'le mot de passe provisoire ne peut pas être conservé');
+    const changed = await request('/api/auth/password', { method: 'POST', cookie, body: {
+      currentPassword: temporaryPassword, newPassword,
+    } });
+    assert.equal(changed.status, 200, changed.text);
+    const confirmed = await request('/api/auth/me', { cookie });
+    assert.equal(confirmed.status, 200, confirmed.text);
+    assert.equal(confirmed.json.user.mustChangePassword, false, 'le changement retire le verrou serveur');
+    return cookie;
   }
   // Une devise non intégrée ne doit pas être remplacée silencieusement par XAF.
   const unsupported = await request('/api/platform/signup', { method: 'POST', body: {
@@ -280,6 +332,17 @@ try {
   const admin = await login('direction@schoolnet.academy');
   const parent = await login('parent.ondongo@schoolnet.academy');
   const superAdmin = await login('superadmin@schoolnet.academy');
+  const smsAccessDb = openTestDb();
+  const smsTenantId = smsAccessDb.prepare("SELECT tenant_id FROM users WHERE lower(email)='direction@schoolnet.academy'").get()?.tenant_id;
+  assert(smsTenantId, 'Le compte de direction doit être rattaché à une école de test.');
+  const paidFrom = new Date(Date.now() - 60_000).toISOString();
+  const paidUntil = new Date(Date.now() + 30 * 86_400_000).toISOString();
+  smsAccessDb.prepare("UPDATE tenants SET status='actif', paid_until=? WHERE id=?").run(paidUntil, smsTenantId);
+  smsAccessDb.prepare(`INSERT INTO subscriptions
+    (id, reference, tenant_id, plan, amount, currency, method, status, period_start, period_end, created_at)
+    VALUES (?, ?, ?, 'pro', 10000, 'XAF', 'test', 'paye', ?, ?, ?)`)
+    .run(`sms-test-${Date.now()}`, `SMS-TEST-${Date.now()}`, smsTenantId, paidFrom, paidUntil, new Date().toISOString());
+  smsAccessDb.close();
   const typeSuffix = String(Date.now());
   const platformCreated = await api(superAdmin, 'POST', '/api/platform/tenants', {
     name: `Institut plateforme ${typeSuffix}`, kind: 'universite', institutionType: 'institut',
@@ -288,12 +351,22 @@ try {
   }, 201);
   assert.equal(platformCreated.tenant.kind, 'universite');
   assert.equal(platformCreated.tenant.institutionType, 'institut');
-  const schoolCreated = await api(admin, 'POST', '/api/schools', {
+  const platformOwnerPassword = `platform-owner-${typeSuffix}`;
+  const platformOwnerSession = await completeTemporaryPasswordChange(
+    platformCreated.owner.email, platformCreated.temporaryPassword, platformOwnerPassword,
+  );
+  assert.equal((await api(platformOwnerSession, 'GET', '/api/students')).items.length, 0,
+    'le propriétaire créé par la plateforme doit remplacer son mot de passe provisoire avant l’accès normal');
+  const schoolRequest = await api(admin, 'POST', '/api/schools/requests', {
     name: `Garderie multi-école ${typeSuffix}`, kind: 'ecole', institutionType: 'garderie',
     country: 'Congo', countryCode: 'CG', currency: 'XAF', city: 'Brazzaville',
   }, 201);
-  assert.equal(schoolCreated.school.kind, 'ecole');
-  assert.equal(schoolCreated.school.institutionType, 'garderie');
+  assert.equal(schoolRequest.request.status, 'en_attente');
+  assert.equal(schoolRequest.request.schoolId, null, 'le nouvel espace doit attendre une décision plateforme');
+  const schoolCreated = await api(superAdmin, 'PATCH',
+    `/api/platform/school-addition-requests/${schoolRequest.request.id}`, { decision: 'approuve' });
+  assert.equal(schoolCreated.tenant.kind, 'ecole');
+  assert.equal(schoolCreated.tenant.institutionType, 'garderie');
   const children = await api(parent, 'GET', '/api/students');
   const students = await api(admin, 'GET', '/api/students');
   assert(students.items.length >= 2, 'au moins deux élèves de démonstration requis');
@@ -415,7 +488,7 @@ try {
   paidCollection.next_action = null;
   const confirmed = await api(parent, 'POST', `/api/finance/family/payment-intents/${reference}/confirm`, {});
   assert.equal(confirmed.state, 'paye', 'la vérification API rapproche une collecte réussie');
-  const legacyPhoneDb = new DatabaseSync(join(dir, 'test.db'));
+  const legacyPhoneDb = openTestDb();
   legacyPhoneDb.prepare('UPDATE payment_intents SET msisdn = ? WHERE reference = ?').run('24261234567', reference);
   legacyPhoneDb.close();
   assert.equal((await collectionWebhook(4315, 'XAF', '24261234567')).status, 200,
@@ -679,6 +752,61 @@ try {
   const familyClass = await api(admin, 'POST', '/api/classes', {
     name: `Famille ${unique}`, level: 'CP1', capacity: 20, tuitionFee: 0,
   }, 201);
+  const directParentEmail = `student.signup.${unique}@example.test`;
+  const directStudentRequest = {
+    firstName: `Inscription directe ${unique}`, lastName: 'Famille', gender: 'F', classId: familyClass.class.id,
+    guardianName: 'Parent Inscription', guardianPhone: '+242069112233', guardianEmail: directParentEmail,
+    clientMutationId: `direct-parent-${unique}`,
+  };
+  const missingParentEmail = await request('/api/students', {
+    method: 'POST', cookie: admin, body: { ...directStudentRequest, guardianEmail: '' },
+  });
+  assert.equal(missingParentEmail.status, 400, missingParentEmail.text);
+  assert.match(missingParentEmail.json.error, /e-mail du tuteur est obligatoire/i);
+  const invalidParentEmail = await request('/api/students', {
+    method: 'POST', cookie: admin, body: { ...directStudentRequest, guardianEmail: 'adresse-invalide' },
+  });
+  assert.equal(invalidParentEmail.status, 400);
+  assert.match(invalidParentEmail.json.error, /e-mail du tuteur est invalide/i);
+  const directStudent = await api(admin, 'POST', '/api/students', directStudentRequest, 201);
+  assert.equal(directStudent.parentAccess.status, 'created');
+  assert.equal(directStudent.parentAccess.emailDelivery.status, 'envoye');
+  assert.equal(directStudent.parentAccess.smsDelivery.status, 'envoye');
+  const directCredentialsSms = smsCalls.find((message) => message.to === '+242069112233'
+    && String(message.message).includes(directParentEmail));
+  assert(directCredentialsSms?.message.includes(directStudent.parentAccess.credentials.password),
+    'la création directe d’un élève envoie aussi les identifiants parent par SMS');
+  assert.equal(directStudent.parentAccess.credentials.mustChange, true);
+  const directSmsCount = smsCalls.filter((message) => message.to === '+242069112233'
+    && String(message.message).includes(directParentEmail)).length;
+  const replayedDirectStudent = await api(admin, 'POST', '/api/students', directStudentRequest, 200);
+  assert.equal(replayedDirectStudent.replayed, true);
+  assert.equal(replayedDirectStudent.parentAccess.credentials, null, 'une reprise ne réexpose pas le mot de passe provisoire');
+  assert.equal(smsCalls.filter((message) => message.to === '+242069112233'
+    && String(message.message).includes(directParentEmail)).length, directSmsCount,
+  'la reprise idempotente ne renvoie pas un SMS d’identifiants supplémentaire');
+  const directPermanentPassword = `direct-parent-${unique}`;
+  const directParentSession = await completeTemporaryPasswordChange(
+    directParentEmail, directStudent.parentAccess.credentials.password, directPermanentPassword,
+  );
+  const directParentChildren = await api(directParentSession, 'GET', '/api/students');
+  assert.deepEqual(directParentChildren.items.map((student) => student.id), [directStudent.student.id],
+    'le nouveau compte parent peut immédiatement consulter les données de son enfant');
+  const directReset = await api(admin, 'POST', `/api/students/${directStudent.student.id}/parent-access`, { reset: true });
+  assert.equal(directReset.parentAccess.smsDelivery.status, 'envoye');
+  assert.notEqual(directReset.parentAccess.credentials.password, directStudent.parentAccess.credentials.password);
+  assert([401, 403].includes((await request('/api/students', { cookie: directParentSession })).status),
+    'la réinitialisation depuis la fiche élève révoque la session parent précédente');
+  assert.equal(directReset.parentAccess.credentials.mustChange, true);
+  const directResetPermanentPassword = `direct-reset-${unique}`;
+  const directResetSession = await completeTemporaryPasswordChange(
+    directParentEmail, directReset.parentAccess.credentials.password, directResetPermanentPassword,
+  );
+  assert.equal((await api(directResetSession, 'GET', '/api/students')).items.length, 1);
+  const directResetSms = smsCalls.filter((message) => message.to === '+242069112233'
+    && String(message.message).includes(directParentEmail)).at(-1);
+  assert(directResetSms?.message.includes(directReset.parentAccess.credentials.password));
+
   const firstApplication = await request(admissionPath, { method: 'POST', body: {
     studentName: firstName, level: 'CP1', guardianName: 'Parent Parcours',
     guardianEmail: familyEmail, guardianPhone: '+242061234567', consent: true,
@@ -689,6 +817,36 @@ try {
     const result = await api(admin, 'GET', `/api/admissions?search=${encodeURIComponent(studentName)}`);
     return result.items.find((item) => item.studentName === studentName);
   };
+  const noEmailAdmissionName = `Admission sans e-mail ${unique}`;
+  const noEmailAdmissionResponse = await api(admin, 'POST', '/api/admissions', {
+    studentName: noEmailAdmissionName, level: 'CP1', guardianName: 'Parent Admission',
+    guardianPhone: '', guardianEmail: '',
+  }, 201);
+  const noEmailAdmission = noEmailAdmissionResponse.admission;
+  await api(admin, 'PATCH', `/api/admissions/${noEmailAdmission.id}`, { status: 'acceptee' });
+  const noEmailConversion = await request(`/api/admissions/${noEmailAdmission.id}/enroll`, {
+    method: 'POST', cookie: admin, body: { classId: familyClass.class.id },
+  });
+  assert.equal(noEmailConversion.status, 400, 'une conversion d’admission sans adresse parent doit être refusée');
+  assert.match(noEmailConversion.json.error, /e-mail du tuteur est obligatoire/i);
+  const noEmailAdmissionNameParts = noEmailAdmissionName.split(/\s+/);
+  const noEmailVerifyDb = openTestDb();
+  const noEmailStudentCount = noEmailVerifyDb.prepare(`SELECT COUNT(*) AS count FROM students
+    WHERE school_id=? AND lower(first_name)=lower(?) AND lower(last_name)=lower(?)`)
+    .get(smsTenantId, noEmailAdmissionNameParts[0], noEmailAdmissionNameParts.slice(1).join(' ')).count;
+  noEmailVerifyDb.close();
+  assert.equal(noEmailStudentCount, 0, 'le refus ne laisse ni fiche élève ni accès partiel');
+  const repairedAdmissionEmail = `admission.emailonly.${unique}@example.test`;
+  await api(admin, 'PATCH', `/api/admissions/${noEmailAdmission.id}`, { guardianEmail: repairedAdmissionEmail });
+  const emailOnlyEnrollment = await api(admin, 'POST', `/api/admissions/${noEmailAdmission.id}/enroll`, {
+    classId: familyClass.class.id,
+  }, 201);
+  assert.equal(emailOnlyEnrollment.parentAccess.emailDelivery.status, 'envoye');
+  assert.equal(emailOnlyEnrollment.parentAccess.smsDelivery.status, 'non_envoye');
+  assert.equal(emailOnlyEnrollment.parentAccess.credentials.email, repairedAdmissionEmail);
+  assert.equal(smsCalls.filter((message) => String(message.message).includes(repairedAdmissionEmail)).length, 0,
+    'la conversion sans numéro n’envoie aucun SMS d’identifiants');
+
   const firstAdmission = await findApplication(firstName);
   assert(firstAdmission, 'le dossier public doit être visible par l’établissement');
   const prematureEnrollment = await request(`/api/admissions/${firstAdmission.id}/enroll`, {
@@ -702,14 +860,18 @@ try {
   assert.equal(firstEnrollment.parentAccess.status, 'created');
   assert.equal(firstEnrollment.parentAccess.credentials.email, familyEmail);
   assert.equal(firstEnrollment.parentAccess.emailDelivery.status, 'envoye');
+  assert.equal(firstEnrollment.parentAccess.smsDelivery.status, 'envoye');
   assert.equal(firstEnrollment.parentAccess.loginUrl, 'https://school-net-academy.test/connexion');
   assert.equal(firstEnrollment.invoice.itemLabel, "Frais d'inscription");
   assert.equal(firstEnrollment.invoice.balance, 25000);
+  const admissionCredentialSmsCount = smsCalls.filter((message) => String(message.message).includes(familyEmail)).length;
   const duplicateEnrollment = await request(`/api/admissions/${firstAdmission.id}/enroll`, {
     method: 'POST', cookie: admin, body: { classId: familyClass.class.id },
   });
   assert.equal(duplicateEnrollment.status, 409, 'une reprise de conversion ne doit pas créer une nouvelle facture');
-  const conversionDb = new DatabaseSync(join(dir, 'test.db'));
+  assert.equal(smsCalls.filter((message) => String(message.message).includes(familyEmail)).length, admissionCredentialSmsCount,
+    'une conversion rejouée ne renvoie pas un second SMS d’identifiants');
+  const conversionDb = openTestDb();
   const legacyPaymentCount = conversionDb.prepare('SELECT COUNT(*) AS count FROM payments WHERE student_id = ?').get(firstEnrollment.student.id).count;
   conversionDb.close();
   assert.equal(legacyPaymentCount, 0, 'les frais d’inscription ne doivent pas être recréés comme paiement legacy');
@@ -720,12 +882,33 @@ try {
   assert(welcome.html.includes('https://school-net-academy.test/connexion'), 'l’e-mail doit pointer sur l’URL de connexion');
   const provisionalPassword = welcome.text.match(/sna-[0-9a-f]{8}/i)?.[0];
   assert(provisionalPassword, 'le courriel contient le mot de passe provisoire');
-  const mailDb = new DatabaseSync(join(dir, 'test.db'));
+  assert.equal(firstEnrollment.parentAccess.credentials.password, provisionalPassword);
+  assert.equal(firstEnrollment.parentAccess.credentials.mustChange, true);
+  const initialCredentialSms = smsCalls.find((message) => message.to === '+242061234567'
+    && String(message.message).includes(familyEmail));
+  assert(initialCredentialSms, 'un SMS doit être envoyé automatiquement au téléphone du tuteur');
+  assert(initialCredentialSms.message.includes(provisionalPassword), 'le SMS contient le mot de passe provisoire reçu par e-mail');
+  assert(initialCredentialSms.message.includes('https://school-net-academy.test/connexion'), 'le SMS contient la page de connexion');
+  const smsDb = openTestDb();
+  const credentialSmsLog = smsDb.prepare(`SELECT status, provider, body, sensitive, body_encrypted, error
+    FROM sms_outbox WHERE tenant_id = ? AND to_number = ? AND sensitive = 1 ORDER BY created_at DESC LIMIT 1`)
+    .get(smsTenantId, '+242061234567');
+  assert.equal(credentialSmsLog?.status, 'envoye');
+  assert.equal(credentialSmsLog?.provider, 'webhook');
+  assert.equal(credentialSmsLog?.body, 'Contenu sensible masqué');
+  assert.equal(credentialSmsLog?.sensitive, 1);
+  assert.equal(credentialSmsLog?.body_encrypted, null, 'un SMS direct ne conserve pas de copie chiffrée inutile');
+  assert.equal(credentialSmsLog?.error, null);
+  smsDb.close();
+  const mailDb = openTestDb();
   const credentialLog = mailDb.prepare("SELECT html, text_body FROM email_outbox WHERE kind = 'acces-parent' AND lower(to_email) = lower(?) ORDER BY created_at DESC LIMIT 1").get(familyEmail);
   assert(credentialLog, 'le statut du courriel parent doit être journalisé');
   assert.equal(credentialLog.html, null, 'le mot de passe ne doit pas être stocké dans le journal e-mail');
   assert.equal(credentialLog.text_body, null, 'le mot de passe ne doit pas être stocké dans le texte du journal');
   mailDb.close();
+  const firstFamilyPassword = `family-first-${unique}`;
+  const firstFamilySession = await completeTemporaryPasswordChange(familyEmail, provisionalPassword, firstFamilyPassword);
+  assert.equal((await api(firstFamilySession, 'GET', '/api/students')).items.length, 1);
 
   const secondName = `Enfant B ${unique}`;
   const siblingApplication = await request(admissionPath, { method: 'POST', body: {
@@ -771,7 +954,8 @@ try {
   assert(managedFamily, 'la direction retrouve le compte parent de son établissement');
   assert.deepEqual(new Set(managedFamily.children.map((child) => child.id)), new Set([firstEnrollment.student.id, secondEnrollment.student.id]));
   assert.equal(parentsForSchool.summary.children, parentsForSchool.items.reduce((sum, item) => sum + item.children.length, 0));
-  const parentDeniedManagement = await request('/api/parents', { cookie: await login(familyEmail, provisionalPassword) });
+  const priorFamilySession = await login(familyEmail, firstFamilyPassword);
+  const parentDeniedManagement = await request('/api/parents', { cookie: priorFamilySession });
   assert.equal(parentDeniedManagement.status, 403, 'un parent ne peut pas ouvrir l’espace de gestion réservé à la direction');
   const existingParentLink = await api(admin, 'POST', '/api/parents', {
     name: 'Parent Parcours', email: familyEmail, phone: '+242061234567',
@@ -781,26 +965,130 @@ try {
   assert.equal(existingParentLink.parentAccess.credentials, null, 'le rattachement d’un compte existant conserve son mot de passe');
   const rotatedParentAccess = await api(admin, 'POST', `/api/parents/${managedFamily.id}/reset-password`);
   assert.equal(rotatedParentAccess.parentAccess.emailDelivery.status, 'envoye');
+  assert.equal(rotatedParentAccess.parentAccess.smsDelivery.status, 'envoye');
   assert(rotatedParentAccess.parentAccess.credentials.password);
   assert.notEqual(rotatedParentAccess.parentAccess.credentials.password, provisionalPassword);
-  const staleParentLogin = await request('/api/auth/login', { method: 'POST', body: { email: familyEmail, password: provisionalPassword } });
+  const resetCredentialSms = smsCalls.filter((message) => message.to === '+242061234567'
+    && String(message.message).includes(familyEmail)).at(-1);
+  assert(resetCredentialSms?.message.includes(rotatedParentAccess.parentAccess.credentials.password),
+    'les nouveaux identifiants sont transmis par SMS lors de la réinitialisation');
+  const expiredFamilySession = await request('/api/students', { cookie: priorFamilySession });
+  assert([401, 403].includes(expiredFamilySession.status), 'la réinitialisation révoque aussi les sessions parent déjà ouvertes');
+  const staleParentLogin = await request('/api/auth/login', { method: 'POST', body: { email: familyEmail, password: firstFamilyPassword } });
   assert.equal(staleParentLogin.status, 401, 'la réinitialisation invalide l’ancien mot de passe');
-  const usableParentPassword = rotatedParentAccess.parentAccess.credentials.password;
+  assert.equal(rotatedParentAccess.parentAccess.credentials.mustChange, true);
+  const usableParentPassword = `family-after-reset-${unique}`;
   assert.equal(accessEmails().length, 2, 'un nouvel accès n’est envoyé que sur demande de la direction');
-  const managedChildrenAfterReset = await api(await login(familyEmail, usableParentPassword), 'GET', '/api/students');
+  const rotatedFamilySession = await completeTemporaryPasswordChange(
+    familyEmail, rotatedParentAccess.parentAccess.credentials.password, usableParentPassword,
+  );
+  const managedChildrenAfterReset = await api(rotatedFamilySession, 'GET', '/api/students');
   assert.deepEqual(new Set(managedChildrenAfterReset.items.map((student) => student.id)), new Set([firstEnrollment.student.id, secondEnrollment.student.id]));
 
-  // Création manuelle depuis l’espace Parents : sélection explicite de deux
-  // élèves sans adresse parent, remise des accès, connexion, suspension et reprise.
+  const emailOnly = `email.only.${unique}@example.test`;
+  const emailOnlyStudent = await api(admin, 'POST', '/api/students', {
+    firstName: `Inscription sans SMS ${unique}`, lastName: 'Famille', gender: 'F',
+    guardianName: 'Parent E-mail', guardianEmail: emailOnly,
+  }, 201);
+  assert.equal(emailOnlyStudent.parentAccess.emailDelivery.status, 'envoye');
+  assert.equal(emailOnlyStudent.parentAccess.smsDelivery.status, 'non_envoye');
+  assert.equal(emailOnlyStudent.parentAccess.credentials.mustChange, true);
+  assert.equal(smsCalls.filter((message) => String(message.message).includes(emailOnly)).length, 0,
+    'aucun SMS d’identifiants n’est envoyé sans numéro de téléphone');
+  const emailOnlyCredential = mailCalls.find((mail) => mail.to === emailOnly
+    && mail.subject.startsWith('Votre accès School Net Academy'));
+  assert(emailOnlyCredential?.html.includes('https://school-net-academy.test/connexion'),
+    'l’e-mail seul contient le lien officiel de connexion');
+
+  const importEmail = `import.parent.${unique}@example.test`;
+  const importRows = [
+    { firstName: `Importé ${unique}`, lastName: 'Parent', gender: 'M', studentType: 'eleve',
+      guardianName: 'Parent Import', guardianEmail: importEmail, guardianPhone: '' },
+    { firstName: `Sans adresse ${unique}`, lastName: 'Parent', gender: 'F', studentType: 'eleve',
+      guardianName: 'Parent Sans Adresse', guardianEmail: '' },
+    { firstName: `Adresse invalide ${unique}`, lastName: 'Parent', gender: 'F', studentType: 'eleve',
+      guardianName: 'Parent Invalide', guardianEmail: 'pas-une-adresse' },
+  ];
+  const importPreview = await api(admin, 'POST', '/api/students/import', {
+    rows: importRows, dryRun: true, notify: false,
+  });
+  assert.equal(importPreview.ready, 1);
+  assert.equal(importPreview.skipped.length, 2);
+  assert.match(importPreview.skipped[0].reason, /e-mail du tuteur obligatoire/i);
+  assert.match(importPreview.skipped[1].reason, /adresse e-mail du tuteur invalide/i);
+  assert.equal(importPreview.created, 0);
+  const importedFamily = await api(admin, 'POST', '/api/students/import', {
+    rows: importRows, notify: false,
+  }, 201);
+  assert.equal(importedFamily.created, 1);
+  assert.equal(importedFamily.accountsOpened, 1);
+  assert.deepEqual(importedFamily.credentialDelivery, {
+    emailSent: 1, emailFailed: 0, smsSent: 0, smsFailed: 0, smsNotSent: 1,
+  });
+  assert.equal(importedFamily.parentAccessIssues.length, 0);
+  assert.equal(smsCalls.filter((message) => String(message.message).includes(importEmail)).length, 0,
+    'l’import CSV n’envoie aucun SMS d’identifiants sans téléphone');
+  assert(mailCalls.some((mail) => mail.to === importEmail
+    && mail.subject.startsWith('Votre accès School Net Academy')),
+  'l’import CSV envoie automatiquement les identifiants par e-mail');
+
+  const failedImportEmail = `import.delivery.fail.${unique}@example.test`;
+  const failedImportPhone = '+242069876599';
+  failingMailRecipient = failedImportEmail;
+  failingSmsRecipient = failedImportPhone;
+  const failedImport = await api(admin, 'POST', '/api/students/import', {
+    rows: [{ firstName: `Échec import ${unique}`, lastName: 'Parent', gender: 'F',
+      guardianEmail: failedImportEmail, guardianPhone: failedImportPhone }],
+    notify: false,
+  }, 201);
+  assert.deepEqual(failedImport.credentialDelivery, {
+    emailSent: 0, emailFailed: 1, smsSent: 0, smsFailed: 1, smsNotSent: 0,
+  });
+  const failedImportIssue = failedImport.parentAccessIssues[0];
+  assert.equal(failedImportIssue.status, 'delivery-failed');
+  assert.equal(failedImportIssue.emailStatus, 'echec');
+  assert.equal(failedImportIssue.smsStatus, 'echec');
+  assert.match(failedImportIssue.emailError, /message confidentiel/i);
+  const failedImportSms = smsCalls.find((message) => message.to === failedImportPhone
+    && String(message.message).includes(failedImportEmail));
+  const failedImportPassword = String(failedImportSms?.message ?? '').match(/Mot de passe provisoire : (\S+)/)?.[1];
+  assert(failedImportPassword, 'le SMS simulé contient les identifiants temporaires');
+  assert(!JSON.stringify(failedImport).includes(failedImportPassword),
+    'l’import ne renvoie jamais le mot de passe provisoire dans son résultat');
+  const failedImportDb = openTestDb();
+  const failedImportMailLog = failedImportDb.prepare(`SELECT html,text_body FROM email_outbox
+    WHERE kind='acces-parent' AND lower(to_email)=lower(?) ORDER BY created_at DESC LIMIT 1`)
+    .get(failedImportEmail);
+  assert.equal(failedImportMailLog.html, null);
+  assert.equal(failedImportMailLog.text_body, null);
+  const failedImportSmsLog = failedImportDb.prepare(`SELECT body,error FROM sms_outbox
+    WHERE tenant_id=? AND to_number=? AND sensitive=1 ORDER BY created_at DESC LIMIT 1`)
+    .get(smsTenantId, failedImportPhone);
+  assert.equal(failedImportSmsLog.body, 'Contenu sensible masqué');
+  assert(!JSON.stringify(failedImportIssue).includes(failedImportPassword));
+  failedImportDb.close();
+  failingMailRecipient = null;
+  failingSmsRecipient = null;
+
+  // Le parcours Parents sait encore rattacher des dossiers historiques sans
+  // adresse; le flux d’inscription scolaire, lui, exige l’e-mail avant l’accès.
   const unassignedA = await api(admin, 'POST', '/api/students', {
     firstName: `Orphelin A ${unique}`, lastName: 'Famille', gender: 'F', classId: familyClass.class.id,
-    guardianName: 'Parent Manuel', guardianPhone: '+242069876543', guardianEmail: null,
+    studentType: 'etudiant',
   }, 201);
   const unassignedB = await api(admin, 'POST', '/api/students', {
     firstName: `Orphelin B ${unique}`, lastName: 'Famille', gender: 'M', classId: familyClass.class.id,
-    guardianName: 'Parent Manuel', guardianPhone: '+242069876543', guardianEmail: null,
+    studentType: 'etudiant',
   }, 201);
-  assert.equal(unassignedA.parentAccess.status, 'no-email');
+  assert.equal(unassignedA.parentAccess, null);
+  assert.equal(unassignedB.parentAccess, null);
+  const legacyStudentDb = openTestDb();
+  for (const student of [unassignedA.student, unassignedB.student]) {
+    legacyStudentDb.prepare(`UPDATE students SET student_type='eleve', guardian_name='Parent Manuel',
+      guardian_phone='+242069876543', guardian_email=NULL WHERE id=? AND school_id=?`)
+      .run(student.id, smsTenantId);
+  }
+  legacyStudentDb.close();
   const manualParentEmail = `manual.parent.${unique}@example.test`;
   const createdManualParent = await api(admin, 'POST', '/api/parents', {
     name: 'Parent Manuel', email: manualParentEmail, phone: '+242069876543',
@@ -809,8 +1097,14 @@ try {
   assert.equal(createdManualParent.created, true);
   assert.equal(createdManualParent.linkedChildren, 2);
   assert.equal(createdManualParent.parentAccess.emailDelivery.status, 'envoye');
+  assert.equal(createdManualParent.parentAccess.smsDelivery.status, 'envoye');
   const manualPassword = createdManualParent.parentAccess.credentials.password;
-  const manualParent = await login(manualParentEmail, manualPassword);
+  const manualCredentialSms = smsCalls.find((message) => message.to === '+242069876543'
+    && String(message.message).includes(manualParentEmail));
+  assert(manualCredentialSms?.message.includes(manualPassword), 'l’accès parent créé par la direction est aussi transmis par SMS');
+  assert.equal(createdManualParent.parentAccess.credentials.mustChange, true);
+  const manualPermanentPassword = `manual-parent-${unique}`;
+  const manualParent = await completeTemporaryPasswordChange(manualParentEmail, manualPassword, manualPermanentPassword);
   const manualChildren = await api(manualParent, 'GET', '/api/students');
   assert.deepEqual(new Set(manualChildren.items.map((student) => student.id)), new Set([unassignedA.student.id, unassignedB.student.id]),
     'le nouveau parent ne voit que les enfants choisis et associés');
@@ -826,19 +1120,21 @@ try {
   assert.equal(suspended.parent.status, 'suspendu');
   const suspendedSession = await request('/api/students', { cookie: manualParent });
   assert([401, 403].includes(suspendedSession.status), 'la suspension coupe immédiatement une session parent déjà ouverte');
-  const suspendedLogin = await request('/api/auth/login', { method: 'POST', body: { email: manualParentEmail, password: manualPassword } });
+  const suspendedLogin = await request('/api/auth/login', { method: 'POST', body: { email: manualParentEmail, password: manualPermanentPassword } });
   assert.equal(suspendedLogin.status, 403, 'un parent suspendu ne peut plus ouvrir de session');
   const reactivated = await api(admin, 'PATCH', `/api/parents/${manualParentRow.id}`, { status: 'actif' });
   assert.equal(reactivated.parent.status, 'actif');
-  const reactivatedParent = await login(manualParentEmail, manualPassword);
+  const reactivatedParent = await login(manualParentEmail, manualPermanentPassword);
   assert.equal((await api(reactivatedParent, 'GET', '/api/students')).items.length, 2);
 
   const failedEmail = `delivery.fail.${unique}@example.test`;
+  const failedPhone = '+242069887766';
   failingMailRecipient = failedEmail;
+  failingSmsRecipient = failedPhone;
   const failedName = `Enfant Email KO ${unique}`;
   const failedApplication = await request(admissionPath, { method: 'POST', body: {
     studentName: failedName, level: 'CP1', guardianName: 'Parent Envoi',
-    guardianEmail: failedEmail, guardianPhone: '+242061234567', consent: true,
+    guardianEmail: failedEmail, guardianPhone: failedPhone, consent: true,
     clientMutationId: 'family-enrollment-email-failure-001',
   } });
   assert.equal(failedApplication.status, 201, failedApplication.text);
@@ -849,15 +1145,30 @@ try {
     classId: familyClass.class.id,
   }, 201);
   assert.equal(failedDeliveryEnrollment.parentAccess.emailDelivery.status, 'echec', 'un relais en erreur ne doit pas être annoncé comme envoyé');
-  assert.match(failedDeliveryEnrollment.parentAccess.emailDelivery.error, /Relais 503/);
-  assert(failedDeliveryEnrollment.parentAccess.credentials?.password, 'les identifiants restent visibles à la direction si le courriel échoue');
-  const failedMailDb = new DatabaseSync(join(dir, 'test.db'));
+  assert.match(failedDeliveryEnrollment.parentAccess.emailDelivery.error, /Échec de livraison du message confidentiel/);
+  assert(!failedDeliveryEnrollment.parentAccess.emailDelivery.error.includes(failedDeliveryEnrollment.parentAccess.credentials.password),
+    'le détail d’erreur e-mail ne doit jamais conserver le mot de passe provisoire');
+  assert.equal(failedDeliveryEnrollment.parentAccess.smsDelivery.status, 'echec', 'un relais SMS en erreur est signalé sans bloquer l’inscription');
+  assert(failedDeliveryEnrollment.parentAccess.credentials?.password, 'les identifiants restent visibles à la direction si un canal échoue');
+  assert(!failedDeliveryEnrollment.parentAccess.smsDelivery.error.includes(failedDeliveryEnrollment.parentAccess.credentials.password),
+    'le message de panne SMS ne révèle jamais le mot de passe');
+  const failedMailDb = openTestDb();
   const failedCredentialLog = failedMailDb.prepare("SELECT status, html, text_body FROM email_outbox WHERE kind = 'acces-parent' AND lower(to_email) = lower(?) ORDER BY created_at DESC LIMIT 1").get(failedEmail);
   assert.equal(failedCredentialLog.status, 'echec');
   assert.equal(failedCredentialLog.html, null);
   assert.equal(failedCredentialLog.text_body, null);
+  const failedSmsLog = failedMailDb.prepare(`SELECT status, body, sensitive, body_encrypted, error
+    FROM sms_outbox WHERE tenant_id = ? AND to_number = ? AND sensitive = 1 ORDER BY created_at DESC LIMIT 1`)
+    .get(smsTenantId, failedPhone);
+  assert.equal(failedSmsLog.status, 'echec');
+  assert.equal(failedSmsLog.body, 'Contenu sensible masqué');
+  assert.equal(failedSmsLog.sensitive, 1);
+  assert.equal(failedSmsLog.body_encrypted, null);
+  assert(!String(failedSmsLog.error).includes(failedDeliveryEnrollment.parentAccess.credentials.password),
+    'une réponse fournisseur qui réémet le message reste expurgée du journal');
   failedMailDb.close();
   failingMailRecipient = null;
+  failingSmsRecipient = null;
 
   const family = await login(familyEmail, usableParentPassword);
   const familyChildren = await api(family, 'GET', '/api/students');
@@ -882,7 +1193,7 @@ try {
   }, 201);
   assert.equal(enrollmentCheckout.intent.collectionStatus, 'pending');
   assert.equal(enrollmentCheckout.intent.checkoutUrl, undefined);
-  const pendingNotificationDb = new DatabaseSync(join(dir, 'test.db'));
+  const pendingNotificationDb = openTestDb();
   const pendingStudentContact = pendingNotificationDb.prepare('SELECT school_id,guardian_phone FROM students WHERE id=?')
     .get(firstEnrollment.student.id);
   assert.equal(pendingNotificationDb.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE student_id=? AND kind='paiement'")
@@ -899,7 +1210,7 @@ try {
   const confirmedEnrollmentPayment = await api(family, 'POST',
     `/api/finance/family/payment-intents/${enrollmentCheckout.intent.reference}/confirm`, {});
   assert.equal(confirmedEnrollmentPayment.state, 'paye');
-  const paidNotificationDb = new DatabaseSync(join(dir, 'test.db'));
+  const paidNotificationDb = openTestDb();
   const paymentMailRows = paidNotificationDb.prepare("SELECT to_email,subject,status FROM email_outbox WHERE student_id=? AND kind='paiement'")
     .all(firstEnrollment.student.id);
   assert.equal(paymentMailRows.length, 1, 'la première confirmation envoie un seul e-mail de paiement à la famille');
@@ -919,7 +1230,7 @@ try {
   const replayedEnrollmentPayment = await api(family, 'POST',
     `/api/finance/family/payment-intents/${enrollmentCheckout.intent.reference}/confirm`, {});
   assert.equal(replayedEnrollmentPayment.state, 'paye');
-  const retryNotificationDb = new DatabaseSync(join(dir, 'test.db'));
+  const retryNotificationDb = openTestDb();
   assert.equal(retryNotificationDb.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE student_id=? AND kind='paiement'")
     .get(firstEnrollment.student.id).count, 1, 'une reprise ne redouble pas l’e-mail de paiement');
   assert.equal(retryNotificationDb.prepare("SELECT COUNT(*) AS count FROM sms_outbox WHERE tenant_id=? AND to_number=? AND lower(body) LIKE '%paiement de%'")
@@ -937,7 +1248,7 @@ try {
     msisdn: '+242061234567',
   }, 201);
   assert.match(legacyCheckout.intent.checkoutUrl, /^https:\/\//);
-  const legacyDb = new DatabaseSync(join(dir, 'test.db'));
+  const legacyDb = openTestDb();
   const legacyIntentRow = legacyDb.prepare('SELECT payload FROM payment_intents WHERE reference = ?')
     .get(legacyCheckout.intent.reference);
   const legacyPayload = JSON.parse(legacyIntentRow.payload);
@@ -966,7 +1277,7 @@ try {
   const retiredPayload = { paymentFlow: 'retired-momo', principalMinor: 1000, operator: 'MTN',
     collectionStatus: 'requires_otp', checkoutUrl: 'https://old-provider.example/pay',
     nextAction: { type: 'redirect', url: 'https://old-provider.example/pay', message: 'ancienne page' } };
-  const retiredIntentDb = new DatabaseSync(join(dir, 'test.db'));
+  const retiredIntentDb = openTestDb();
   retiredIntentDb.prepare(`UPDATE payment_intents SET provider = ?, external_ref = NULL, payload = ?,
     status = 'en_attente', confirmed_at = NULL WHERE reference = ?`)
     .run('momo', JSON.stringify(retiredPayload), legacyCheckout.intent.reference);
@@ -996,7 +1307,7 @@ try {
   assert.equal(closedLegacyIntent.state, 'echec');
   assert.equal(closedLegacyIntent.legacyAbandoned, true);
   assert.match(closedLegacyIntent.message, /aucun paiement n’a été enregistré/i);
-  const closedLegacyDb = new DatabaseSync(join(dir, 'test.db'));
+  const closedLegacyDb = openTestDb();
   const closedLegacyRow = closedLegacyDb.prepare('SELECT id, provider, status, payload FROM payment_intents WHERE reference = ?')
     .get(legacyCheckout.intent.reference);
   assert.equal(closedLegacyRow.provider, 'momo');
@@ -1186,7 +1497,7 @@ try {
     method: 'POST', cookie: cdfSignup.cookie, body: { plan: 'pro', method: 'virement' },
   });
   assert.equal(offlineProPayment.status, 202, offlineProPayment.text);
-  const billingTicketDb = new DatabaseSync(join(dir, 'test.db'));
+  const billingTicketDb = openTestDb();
   const billingTicket = billingTicketDb.prepare('SELECT subject FROM support_tickets WHERE id = ?')
     .get(offlineProPayment.json.ticketId);
   const billingMessage = billingTicketDb.prepare('SELECT body FROM support_messages WHERE ticket_id = ?')
@@ -1240,7 +1551,7 @@ try {
   });
   assert.equal(duplicateCdfWebhook.status, 200, 'metadata.client_reference et les montants dans payment sont rapprochés');
   assert.equal(duplicateCdfWebhook.json.alreadyConfirmed, true, 'un webhook valide rejoué reste idempotent');
-  const cdfDb = new DatabaseSync(join(dir, 'test.db'));
+  const cdfDb = openTestDb();
   const cdfTenant = cdfDb.prepare('SELECT id, paid_until FROM tenants WHERE lower(email) = lower(?)')
     .get(`cdf.subscription.${subscriptionSuffix}@example.test`);
   const cdfSub = cdfDb.prepare('SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ?')
@@ -1280,6 +1591,21 @@ try {
   } });
   assert.equal(universityPlanSpoof.status, 400, universityPlanSpoof.text,
     'le type universitaire est refusé même si un plan public Essentiel/Pro est forcé dans la requête');
+  for (const [institutionType, label] of [
+    ['institut', 'institut'], ['centre_formation', 'centre de formation'],
+  ]) {
+    const higherEducationSignup = await request('/api/platform/signup', { method: 'POST', body: {
+      schoolName: `${label} public ${subscriptionSuffix}`, kind: 'ecole', institutionType,
+      country: 'Congo-Brazzaville', countryCode: 'CG', currency: 'XAF',
+      adminName: 'Direction Enseignement Supérieur',
+      email: `${institutionType}-${universityCdfSuffix}@example.test`, password: 'higher-education-12345',
+      plan: 'pro', payNow: true,
+    } });
+    assert.equal(higherEducationSignup.status, 400, higherEducationSignup.text,
+      `un type supérieur (${institutionType}) ne peut pas contourner le parcours d’ouverture support`);
+    assert.match(higherEducationSignup.text, /support|supérieur/i);
+    assert.equal(higherEducationSignup.cookie, '', 'aucune session n’est créée pour un type supérieur refusé');
+  }
   assert.equal(collectionCalls.length, collectionCountBeforeUniversitySignup,
     'aucun compte universitaire ni paiement public n’est créé depuis le parcours public');
   // Le support ouvre l’espace via l’interface interne, sans paiement public.
@@ -1292,7 +1618,10 @@ try {
   const universityTenant = universityCreatedBySupport.tenant;
   assert.equal(universityTenant.plan, 'universite');
 
-  const universityOwnerCookie = await login(universityManualEmail, universityCreatedBySupport.temporaryPassword);
+  const universityOwnerPassword = `university-owner-${subscriptionSuffix}`;
+  const universityOwnerCookie = await completeTemporaryPasswordChange(
+    universityManualEmail, universityCreatedBySupport.temporaryPassword, universityOwnerPassword,
+  );
   const universityBilling = await api(universityOwnerCookie, 'GET', '/api/platform/billing');
   const universityBillingPlan = universityBilling.plans.find((item) => item.id === 'universite');
   assert.equal(universityBillingPlan.manualOnly, true);
@@ -1311,7 +1640,7 @@ try {
   assert.match(blockedUniversityOfflinePayment.text, /contactez|manuellement/i);
   assert.equal(collectionCalls.length, collectionCountBeforeUniversitySignup,
     'aucun flux public de paiement Université ne contacte le prestataire');
-  const universityDb = new DatabaseSync(join(dir, 'test.db'));
+  const universityDb = openTestDb();
   assert.equal(universityDb.prepare('SELECT 1 FROM tenants WHERE lower(email) = lower(?)').get(deniedUniversityEmail), undefined,
     'le refus public ne crée ni compte ni espace Université');
   universityDb.close();
@@ -1350,7 +1679,7 @@ try {
   const threeMonthConfirmation = await request(`/api/public/subscription/${encodeURIComponent(threeMonthCheckout.json.reference)}/confirm`, { method: 'POST', body: {} });
   assert.equal(threeMonthConfirmation.status, 200, threeMonthConfirmation.text);
   assert.equal(threeMonthConfirmation.json.check, 'paye');
-  const renewalDb = new DatabaseSync(join(dir, 'test.db'));
+  const renewalDb = openTestDb();
   const threeMonthTenant = renewalDb.prepare('SELECT id, paid_until FROM tenants WHERE lower(email) = lower(?)')
     .get(threeMonthEmail);
   const renewal = renewalDb.prepare('SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1')
@@ -1371,7 +1700,7 @@ try {
   assert.equal(manualAnnualActivation.subscription.amount, 9_600_000,
     'l’activation manuelle convertit le tarif interne de 2 000 000 FCFA en CDF');
   assert.equal(manualAnnualActivation.subscription.currency, 'CDF');
-  const manualAnnualDb = new DatabaseSync(join(dir, 'test.db'));
+  const manualAnnualDb = openTestDb();
   const manualAnnualSubscription = manualAnnualDb.prepare(
     'SELECT amount, amount_fcfa, currency, period_start, period_end FROM subscriptions WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1',
   ).get(universityTenant.id);

@@ -11,6 +11,7 @@ import { useAuth } from '../lib/auth';
 import { Button, Field, Input, Textarea } from './ui';
 import { useToast } from './toast';
 import { StaticText } from './static-text';
+import { QrCameraButton } from './qr-camera-button';
 
 
 type Status = 'present' | 'retard' | 'absent' | 'excuse';
@@ -38,7 +39,9 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
   const toast = useToast();
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const canOverrideAccess = user?.role === 'admin' || hasStaffPermission(user, 'finance.manage');
+  const canOverrideAccess = user?.role === 'admin'
+    || hasStaffPermission(user, 'finance.manage')
+    || hasStaffPermission(user, 'attendance.access_override');
   const inputRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState('');
   const [status, setStatus] = useState<Status>(defaultStatus);
@@ -120,7 +123,7 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
     }
   }
 
-  function submit(raw: string, source: 'barcode' | 'manuel') {
+  function submit(raw: string, source: 'qr' | 'barcode' | 'manuel') {
     const value = raw.trim();
     if (!value) return;
     scan.mutate({ code: value, source });
@@ -186,6 +189,11 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
           onClick={() => submit(code, 'barcode')}
           disabled={scan.isPending || !code.trim()}
         >{<StaticText source={"Signer"} />}</Button>
+        <QrCameraButton
+          label="Scanner le QR de la carte élève avec la caméra"
+          onCode={(value) => submit(value, 'qr')}
+          disabled={scan.isPending}
+        />
         {nfcAvailable() && (
           <Button variant="secondary" icon={nfcBusy ? Loader2 : Nfc} onClick={startNfc} disabled={nfcBusy || scan.isPending}>
             {nfcBusy ? 'Approchez la carte…' : 'Badge NFC'}
@@ -298,7 +306,7 @@ function FinancialAccessNotice({ access, canOverride, pending, onGrant, onRevoke
           </Button>
         </div>
       ) : (
-        <p className="tiny muted">Enregistrez le paiement dans la section Finances, ou demandez une dérogation temporaire à la direction.</p>
+        <p className="tiny muted"><StaticText source={"Enregistrez le paiement dans la section Finances, ou demandez une dérogation temporaire à la direction, à la finance ou au responsable de pointage habilité."} /></p>
       )}
     </div>
   );

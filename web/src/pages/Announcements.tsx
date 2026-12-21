@@ -13,7 +13,6 @@ import {
 } from '../components/ui';
 import { ConfirmDialog, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
-import { useAuth } from '../lib/auth';
 import { StaticText } from '../components/static-text';
 
 
@@ -23,10 +22,8 @@ const emptyForm: FormState = { title: '', body: '', audience: 'tous', status: 'p
 export function Announcements() {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
-  const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const isAdmin = user?.role === 'admin';
 
   const [search, setSearch] = useState('');
   const searchTerm = useDebounced(search.trim());
@@ -41,6 +38,8 @@ export function Announcements() {
     queryKey: ['announcements', { search: searchTerm }],
     queryFn: () => get<{ items: Announcement[]; canManage: boolean; stats: Record<string, number> }>(`/announcements${qs({ search: searchTerm })}`),
   });
+
+  const canManage = Boolean(data?.canManage);
 
   const items = useMemo(() => data?.items ?? [], [data]);
   const filtered = useMemo(() => (
@@ -150,11 +149,11 @@ export function Announcements() {
     <>
       <PageHeader
         title={__snaT("Annonces")}
-        subtitle={isAdmin ? 'Communiquez avec les parents, les enseignants et les élèves.' : 'Les communications de l’école qui vous concernent.'}
-        actions={isAdmin ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle annonce</Button> : undefined}
+        subtitle={canManage ? 'Communiquez avec les parents, les enseignants et les élèves.' : 'Les communications de l’école qui vous concernent.'}
+        actions={canManage ? <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvelle annonce</Button> : undefined}
       />
 
-      {isAdmin && (
+      {canManage && (
         <div className="grid grid-3">
           <StatCard label={__snaT("Annonces")} value={stats.total ?? 0} icon={Megaphone} loading={isLoading} foot={<span>Toutes audiences</span>} />
           <StatCard label="Publiées" value={stats.publies ?? 0} icon={Send} tone="info" loading={isLoading} foot={<span>Visibles par les destinataires</span>} />
@@ -163,7 +162,7 @@ export function Announcements() {
       )}
 
       <div className="row gap-10 wrap mt-16">
-        {isAdmin && (
+        {canManage && (
           <Tabs
             value={filter}
             onChange={setFilter}
@@ -188,8 +187,8 @@ export function Announcements() {
           <EmptyState
             icon={search || filter !== 'toutes' ? SearchX : Megaphone}
             title={search || filter !== 'toutes' ? 'Aucune annonce trouvée' : 'Aucune annonce'}
-            description={search || filter !== 'toutes' ? 'Essayez un autre mot-clé ou un autre onglet.' : isAdmin ? 'Publiez une première annonce pour informer les familles.' : 'Les communications de l’école apparaîtront ici.'}
-            action={isAdmin && !search && filter === 'toutes' ? <Button variant="primary" icon={Plus} onClick={openCreate}>Écrire une annonce</Button> : undefined}
+            description={search || filter !== 'toutes' ? 'Essayez un autre mot-clé ou un autre onglet.' : canManage ? 'Publiez une première annonce pour informer les familles.' : 'Les communications de l’école apparaîtront ici.'}
+            action={canManage && !search && filter === 'toutes' ? <Button variant="primary" icon={Plus} onClick={openCreate}>Écrire une annonce</Button> : undefined}
           />
         </Card>
       )}
@@ -218,7 +217,7 @@ export function Announcements() {
                   </div>
                 </div>
               </div>
-              {isAdmin && (
+              {canManage && (
                 <div className="row gap-4">
                   <IconButton
                     icon={announcement.status === 'publie' ? EyeOff : Send}

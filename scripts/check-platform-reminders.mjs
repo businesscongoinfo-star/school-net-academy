@@ -113,7 +113,7 @@ try {
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { /* inclus dans l'erreur d'assertion */ }
     const setCookies = response.headers.getSetCookie().map((value) => value.split(';')[0]);
-    return { status: response.status, text, data, cookie: setCookies.join('; ') };
+    return { status: response.status, text, data, cookie: setCookies.join('; '), headers: response.headers };
   }
   async function api(cookie, method, path, body, expectedStatus = 200) {
     const response = await request(method, path, body, cookie);
@@ -128,10 +128,72 @@ try {
   }
 
   const owner = await login('owner@example.test', 'test-superadmin-password');
-  await api(owner, 'POST', '/api/platform/staff', {
+
+  const generatedStaff = await request('POST', '/api/platform/staff', {
+    name: 'Agent provisoire test', email: `generated.${Date.now()}@example.test`, platformRole: 'support',
+  }, owner);
+  assert.equal(generatedStaff.status, 201, generatedStaff.text);
+  assert(generatedStaff.data.temporaryPassword, 'Un agent sans mot de passe fourni doit recevoir un secret temporaire.');
+  assert.match(generatedStaff.headers.get('cache-control') ?? '', /no-store/i,
+    'la création plateforme ne doit pas mettre en cache le mot de passe généré');
+  const generatedLogin = await request('POST', '/api/auth/login', {
+    email: generatedStaff.data.member.email, password: generatedStaff.data.temporaryPassword,
+  });
+  assert.equal(generatedLogin.status, 200, generatedLogin.text);
+  assert.equal(generatedLogin.data.user.mustChangePassword, true,
+    'un agent créé avec un mot de passe généré doit le remplacer à sa première connexion');
+  assert.match(generatedLogin.headers.get('cache-control') ?? '', /no-store/i);
+  const blockedBeforeChange = await request('GET', '/api/platform/workspace', undefined, generatedLogin.cookie);
+  assert.equal(blockedBeforeChange.status, 403);
+  assert.equal(blockedBeforeChange.data.code, 'MUST_CHANGE_PASSWORD');
+  const firstPermanentPassword = 'generated-agent-personal-password';
+  const firstChange = await request('POST', '/api/auth/password', {
+    currentPassword: generatedStaff.data.temporaryPassword, newPassword: firstPermanentPassword,
+  }, generatedLogin.cookie);
+  assert.equal(firstChange.status, 200, firstChange.text);
+  assert.match(firstChange.headers.get('cache-control') ?? '', /no-store/i);
+  const unlockedProfile = await request('GET', '/api/auth/me', undefined, generatedLogin.cookie);
+  assert.equal(unlockedProfile.data.user.mustChangePassword, false);
+  assert.equal((await request('GET', '/api/platform/workspace', undefined, generatedLogin.cookie)).status, 200);
+
+  const replacementPassword = 'administrator-replaced-agent-password';
+  const replaced = await request('PATCH', `/api/platform/staff/${generatedStaff.data.member.id}`,
+    { password: replacementPassword }, owner);
+  assert.equal(replaced.status, 200, replaced.text);
+  assert.match(replaced.headers.get('cache-control') ?? '', /no-store/i);
+  assert.equal((await request('GET', '/api/platform/workspace', undefined, generatedLogin.cookie)).status, 401,
+    'le remplacement administrateur doit révoquer la session déjà ouverte');
+  const stalePasswordLogin = await request('POST', '/api/auth/login', {
+    email: generatedStaff.data.member.email, password: firstPermanentPassword,
+  });
+  assert.equal(stalePasswordLogin.status, 401, 'le remplacement invalide aussi l’ancien mot de passe');
+  const replacementLogin = await request('POST', '/api/auth/login', {
+    email: generatedStaff.data.member.email, password: replacementPassword,
+  });
+  assert.equal(replacementLogin.status, 200, replacementLogin.text);
+  assert.equal(replacementLogin.data.user.mustChangePassword, true,
+    'un mot de passe imposé par l’administrateur redevient provisoire');
+  const blockedAfterReplacement = await request('GET', '/api/platform/workspace', undefined, replacementLogin.cookie);
+  assert.equal(blockedAfterReplacement.status, 403);
+  assert.equal(blockedAfterReplacement.data.code, 'MUST_CHANGE_PASSWORD');
+  const afterResetPassword = 'generated-agent-after-reset-password';
+  assert.equal((await request('POST', '/api/auth/password', {
+    currentPassword: replacementPassword, newPassword: afterResetPassword,
+  }, replacementLogin.cookie)).status, 200);
+  assert.equal((await request('GET', '/api/auth/me', undefined, replacementLogin.cookie)).data.user.mustChangePassword, false);
+
+  const explicitStaff = await request('POST', '/api/platform/staff', {
     name: 'Gestionnaire test', email: 'manager@example.test', platformRole: 'manager', password: 'manager-test-password',
-  }, 201);
-  const manager = await login('manager@example.test', 'manager-test-password');
+  }, owner);
+  assert.equal(explicitStaff.status, 201, explicitStaff.text);
+  assert.match(explicitStaff.headers.get('cache-control') ?? '', /no-store/i);
+  const explicitLogin = await request('POST', '/api/auth/login', {
+    email: 'manager@example.test', password: 'manager-test-password',
+  });
+  assert.equal(explicitLogin.status, 200, explicitLogin.text);
+  assert.equal(explicitLogin.data.user.mustChangePassword, false,
+    'un mot de passe choisi explicitement à la création ne doit pas être traité comme temporaire');
+  const manager = explicitLogin.cookie;
   calls.email.length = 0;
   calls.sms.length = 0;
 
@@ -227,6 +289,7 @@ try {
   assert.equal(tenantSms.status, 'bloque_abonnement', 'Le SMS métier impayé doit toujours être bloqué.');
   assert.equal(calls.sms.length, smsCallsBeforeTenantGate, 'Le SMS métier bloqué ne doit pas atteindre la passerelle.');
 
+  console.log('✓ Accès plateforme : mot de passe provisoire remplacé, API verrouillée avant changement, réinitialisation avec sessions révoquées, mot de passe fourni explicitement non forcé.');
   console.log('✓ Relance groupée : aperçu sans envoi, owner-only, contacts e-mail/SMS de repli, essais/impayés inclus, résultats et journaux vérifiés via relais locaux.');
   console.log('✓ Garde-fou SMS métier inchangé : un tenant sans abonnement payé reste bloqué hors campagne plateforme.');
 } finally {

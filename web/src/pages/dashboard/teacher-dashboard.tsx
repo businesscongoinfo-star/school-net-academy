@@ -30,6 +30,7 @@ import {
  */
 
 const SHORTCUTS = [
+  { to: '/app/presences-equipe', label: 'Mon pointage', hint: 'Signer mon arrivée ou mon départ · QR/NFC', icon: Clock },
   { to: '/app/presences', label: 'Faire l’appel', hint: 'Pointer la séance', icon: UserCheck },
   { to: '/app/resultats', label: 'Notes & bulletins', hint: 'Saisir les notes', icon: Award },
   { to: '/app/cours', label: 'Mes cours', hint: 'Contenus en ligne', icon: BookOpen },
@@ -39,6 +40,7 @@ const SHORTCUTS = [
 ];
 
 const ACADEMIC_SHORTCUTS = [
+  { to: '/app/presences-equipe', label: 'Mon pointage', hint: 'Signer mon arrivée ou mon départ · QR/NFC', icon: Clock },
   { to: '/app/unites', label: "Mes unités d'enseignement", hint: 'Modules, semestres et crédits', icon: BookOpen },
   { to: '/app/filieres', label: 'Mes programmes', hint: 'Étudiants et parcours suivis', icon: GraduationCap },
   { to: '/app/emploi-du-temps', label: 'Planning académique', hint: 'Cours, TD, TP et examens', icon: CalendarClock },

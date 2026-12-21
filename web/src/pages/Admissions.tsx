@@ -2,8 +2,6 @@ import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { useAuth } from '../lib/auth';
-import { hasStaffPermission } from '../lib/staff-permissions';
 import {
   Plus, Pencil, Trash2, ClipboardList, CheckCircle2, XCircle, ArrowRightLeft, SearchX,
   Phone, Mail, School, Clock, AlertTriangle, UserPlus, Eye,
@@ -36,13 +34,16 @@ type ParentAccess = {
   status: 'created' | 'reset' | 'existing' | 'no-email' | 'other-role' | 'other-school';
   email: string | null; name: string | null; loginUrl: string; message: string | null;
   credentials: { email: string; password: string; name: string; mustChange: boolean; loginUrl: string } | null;
-  emailDelivery: { status: 'envoye' | 'en_attente' | 'echec'; provider: string | null; error: string | null } | null;
+  emailDelivery: { status: string; provider: string | null; error: string | null } | null;
+  smsDelivery?: { status: string; provider: string | null; error: string | null } | null;
 };
 
 const emptyForm: FormState = {
-  studentName: '', birthDate: '', gender: 'F', level: '6ème', guardianName: '',
+  studentName: '', birthDate: '', gender: 'F', level: '', guardianName: '',
   guardianPhone: '', guardianEmail: '', previousSchool: '', status: 'en_attente', source: 'Site web', notes: '',
 };
+const hasValidGuardianEmail = (value?: string | null) =>
+  /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(value ?? '').trim());
 
 export function Admissions() {
   const language = useLanguage();
@@ -51,8 +52,6 @@ export function Admissions() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user } = useAuth();
-  const canManageAdmissions = hasStaffPermission(user, 'admissions.manage');
 
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<Tab>('tous');
@@ -70,22 +69,31 @@ export function Admissions() {
   const [testForm, setTestForm] = useState({ date: '', time: '', place: '', note: '' });
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
+  const higherEducation = meta.data?.higherEducation === true;
+  const levelOptions = [...new Set([form.level, ...(meta.data?.levels ?? [])].filter(Boolean))];
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admissions', { search }],
-    queryFn: () => get<{ items: Admission[]; stats: Record<string, number> }>(`/admissions${qs({ search })}`),
+    queryFn: () => get<{
+      items: Admission[]; stats: Record<string, number>;
+      canManage: boolean; canViewFinance: boolean; canManageFees: boolean;
+    }>(`/admissions${qs({ search })}`),
     // Les demandes déposées en ligne arrivent en direct : la file se rafraîchit
     // toute seule, sans que le secrétariat recharge la page.
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   });
+  const canManageAdmissions = data?.canManage ?? false;
+  const canViewFinance = data?.canViewFinance ?? false;
+  const canManageFees = data?.canManageFees ?? false;
 
   /** Dossier ouvert : pièces jointes, frais de test et paiements. */
   const dossier = useQuery({
     queryKey: ['admission', detail?.id],
-    queryFn: () => get<{ admission: Admission; documents: AdmissionDocument[]; payments: AdmissionPayment[] }>(
-      `/admissions/${detail?.id}`,
-    ),
+    queryFn: () => get<{
+      admission: Admission; documents: AdmissionDocument[]; payments: AdmissionPayment[];
+      canManage: boolean; canViewFinance: boolean; canManageFees: boolean;
+    }>(`/admissions/${detail?.id}`),
     enabled: Boolean(detail?.id),
   });
 
@@ -149,6 +157,7 @@ export function Admissions() {
     ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admissions'] });
+      queryClient.invalidateQueries({ queryKey: ['meta'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       toast.success(t(editing ? 'Dossier mis à jour' : 'Demande enregistrée'), t('{name} · niveau {level}', { name: form.studentName, level: form.level }));
       setFormOpen(false);
@@ -195,6 +204,7 @@ export function Admissions() {
     onSuccess: () => toast.success(t('Dossier supprimé')),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['admissions'] });
+      queryClient.invalidateQueries({ queryKey: ['meta'] });
       setToDelete(null);
     },
   });
@@ -202,7 +212,8 @@ export function Admissions() {
   const enrollMutation = useMutation({
     mutationFn: ({ id, classId }: { id: string; classId: string }) => post<{
       student: { id: string; firstName: string; lastName: string };
-      invoice: { id: string; reference: string; balance: number; currency: string };
+      invoice: { id: string; reference: string; balance?: number; currency?: string } | null;
+      canViewFinance: boolean; canManageFees: boolean;
       parentAccess: ParentAccess | null;
     }>(`/admissions/${id}/enroll`, { classId }),
     onSuccess: (result) => {
@@ -212,7 +223,10 @@ export function Admissions() {
       queryClient.invalidateQueries({ queryKey: ['meta'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['finance', 'invoices'] });
-      toast.success(t('Élève inscrit'), t('{name} dispose d’une fiche et de la facture {reference}.', { name: `${result.student.firstName} ${result.student.lastName}`, reference: result.invoice.reference }));
+      const studentName = `${result.student.firstName} ${result.student.lastName}`;
+      toast.success(t('Élève inscrit'), result.invoice
+        ? t('{name} dispose d’une fiche et de la facture {reference}.', { name: studentName, reference: result.invoice.reference })
+        : t('{name} dispose d’une fiche. La facture devra être émise par le service financier.', { name: studentName }));
       setToEnroll(null);
       setEnrollClass('');
       if (result.parentAccess?.credentials) {
@@ -254,6 +268,10 @@ export function Admissions() {
   function submit() {
     if (!form.studentName.trim() || !form.guardianName.trim()) {
       setFormError(t("Le nom de l'élève et du tuteur sont obligatoires."));
+      return;
+    }
+    if (!form.level.trim()) {
+      setFormError(t('Indiquez un niveau ou un parcours.'));
       return;
     }
     saveMutation.mutate(form);
@@ -365,7 +383,7 @@ export function Admissions() {
                               {Boolean(admission.documentCount) && (
                                 <span className="doc-inline"><Paperclip size={10} /> {admission.documentCount}</span>
                               )}
-                              {Number(admission.testFee ?? 0) > 0 && (
+                              {canViewFinance && Number(admission.testFee ?? 0) > 0 && (
                                 <span className={`fee-inline ${admission.testFeeStatus ?? 'a_payer'}`}>
                                   <Wallet size={10} /> {admission.testFeeStatus === 'paye'
                                     ? __snaT('Frais réglés')
@@ -442,9 +460,12 @@ export function Admissions() {
             <Input id="aName" value={form.studentName} onChange={(event) => setForm({ ...form, studentName: event.target.value })} placeholder={__snaT("Prince Okemba")} />
           </Field>
           <Field label={__snaT("Niveau souhaité")} htmlFor="aLevel">
-            <Select id="aLevel" value={form.level} onChange={(event) => setForm({ ...form, level: event.target.value })}>
-              {(meta.data?.levels ?? []).map((level) => <option key={level} value={level}>{level}</option>)}
-            </Select>
+            <Input id="aLevel" list="admission-level-options" maxLength={30} value={form.level}
+              onChange={(event) => setForm({ ...form, level: event.target.value })}
+              placeholder={higherEducation ? 'Niveau ou parcours souhaité' : 'Niveau ou classe souhaité'} />
+            <datalist id="admission-level-options">
+              {levelOptions.map((level) => <option key={level} value={level} />)}
+            </datalist>
           </Field>
           <Field label={t("Date de naissance")} htmlFor="aBirth">
             <Input id="aBirth" type="date" value={form.birthDate} onChange={(event) => setForm({ ...form, birthDate: event.target.value })} />
@@ -461,7 +482,11 @@ export function Admissions() {
           <Field label={t("Téléphone")} htmlFor="aPhone">
             <Input id="aPhone" value={form.guardianPhone} onChange={(event) => setForm({ ...form, guardianPhone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
-          <Field label={<StaticText source={"E-mail"} />} htmlFor="aEmail">
+          <Field
+            label={<StaticText source={"E-mail"} />}
+            htmlFor="aEmail"
+            hint={t('Obligatoire pour finaliser l’inscription et ouvrir l’espace parent.')}
+          >
             <Input id="aEmail" type="email" value={form.guardianEmail} onChange={(event) => setForm({ ...form, guardianEmail: event.target.value })} />
           </Field>
           <Field label={__snaT("École précédente")} htmlFor="aSchool">
@@ -496,7 +521,7 @@ export function Admissions() {
             <Button
               variant="primary"
               icon={UserPlus}
-              disabled={!enrollClass}
+              disabled={!enrollClass || !hasValidGuardianEmail(toEnroll?.guardianEmail)}
               loading={enrollMutation.isPending}
               onClick={() => toEnroll && enrollMutation.mutate({ id: toEnroll.id, classId: enrollClass })}
             >{<StaticText source={"Inscrire l'élève"} />}</Button>
@@ -512,6 +537,20 @@ export function Admissions() {
             ))}
           </Select>
         </Field>
+        {toEnroll && !hasValidGuardianEmail(toEnroll.guardianEmail) && (
+          <div className="callout note mt-12">
+            <AlertTriangle size={17} />
+            <div className="grow">
+              <strong>{t('E-mail du tuteur requis')}</strong>
+              <p className="small">{t('Une adresse e-mail valide est nécessaire pour créer l’accès parent et envoyer ses identifiants.')}</p>
+              <Button size="sm" variant="secondary" onClick={() => {
+                const admission = toEnroll;
+                setToEnroll(null);
+                openEdit(admission);
+              }}>{t('Modifier le dossier')}</Button>
+            </div>
+          </div>
+        )}
         {selectedClass && (
           <div className="mt-16" style={{ background: 'var(--primary-softer)', border: '1px solid #cfe8e2', borderRadius: 10, padding: 12 }}>
             <div className="row gap-8 small">
@@ -601,7 +640,7 @@ export function Admissions() {
               </Card>
 
               {/* Frais de test */}
-              {Number(detail.testFee ?? 0) > 0 && (
+              {canViewFinance && Number(detail.testFee ?? 0) > 0 && (
                 <Card className="card-pad">
                   <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
                     <div className="label">{<StaticText source={"Frais de test"} />}</div>
@@ -617,7 +656,7 @@ export function Admissions() {
                       ? ` · ${__snaT('Demandes de paiement : {count}', { count: dossier.data.payments.length })}`
                       : ''}
                   </p>
-                  {canManageAdmissions && detail.testFeeStatus !== 'paye' && detail.testFeeStatus !== 'exonere' && (
+                  {canManageFees && detail.testFeeStatus !== 'paye' && detail.testFeeStatus !== 'exonere' && (
                     <div className="row gap-8 wrap">
                       <Button size="sm" variant="secondary" icon={Wallet}
                         loading={feeMutation.isPending}
@@ -711,6 +750,7 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
   const [copyError, setCopyError] = useState(false);
   const credentials = access.credentials;
   const deliveryStatus = access.emailDelivery?.status;
+  const smsDeliveryStatus = access.smsDelivery?.status;
   const message = credentials ? [
     __snaT('School Net Academy — espace parent'),
     __snaT('Adresse : {url}', { url: access.loginUrl }),
@@ -751,7 +791,23 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
               ? translate(language, 'E-mail envoyé à {email}.', { email: credentials?.email ?? access.email ?? 'la famille' })
               : __snaT(deliveryStatus === 'en_attente' ? 'E-mail mis en file d’attente.' : 'E-mail non confirmé.')}</strong>
             {deliveryStatus === 'echec' && <p>{access.emailDelivery?.error ?? __snaT('Vérifiez le fournisseur e-mail et transmettez les identifiants par un autre canal.')}</p>}
-            {deliveryStatus !== 'envoye' && <p>{<StaticText source={"Le mot de passe n’est jamais conservé dans le journal des e-mails. Transmettez les identifiants affichés ici par téléphone ou WhatsApp si besoin."} />}</p>}
+          </div>
+        </div>
+        <div className={`callout ${smsDeliveryStatus === 'envoye' ? 'success' : smsDeliveryStatus === 'en_attente' ? 'info' : 'warning'}`} role="status">
+          <div>
+            <strong>{__snaT(smsDeliveryStatus === 'envoye'
+              ? 'SMS des identifiants accepté par la passerelle.'
+              : smsDeliveryStatus === 'en_attente'
+                ? 'SMS confidentiel chiffré en attente sur le téléphone de l’établissement.'
+                : smsDeliveryStatus === 'bloque_abonnement'
+                  ? 'SMS bloqué : un abonnement payé et actif est requis.'
+                  : smsDeliveryStatus === 'simule'
+                    ? 'SMS non envoyé : la passerelle SMS n’est pas configurée ou le service est en pause.'
+                    : smsDeliveryStatus === 'non_envoye'
+                      ? 'SMS non envoyé : aucun numéro de téléphone parent n’est renseigné.'
+                      : 'SMS non confirmé : vérifiez le numéro et la passerelle.')}</strong>
+            {access.smsDelivery?.error && <p>{access.smsDelivery.error}</p>}
+            <p><StaticText source="Le SMS contenant le mot de passe n’est jamais conservé en clair dans le journal des messages." /></p>
           </div>
         </div>
         <p className="small muted" style={{ margin: 0 }}>
@@ -764,7 +820,7 @@ function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose:
             <Input readOnly value={credentials.password} onFocus={(event) => event.currentTarget.select()} style={{ fontFamily: 'monospace', letterSpacing: 1 }} />
           </Field>
           {copyError && <p className="small muted">{<StaticText source={"Copie automatique indisponible. Sélectionnez les champs pour copier les identifiants."} />}</p>}
-          <p className="small muted" style={{ margin: 0 }}>{<StaticText source={"Ces identifiants ne seront plus affichés après la fermeture de cette fenêtre. Le parent pourra changer son mot de passe dans les réglages du compte."} />}</p>
+          <p className="small muted" style={{ margin: 0 }}>{<StaticText source={"Ces identifiants ne seront plus affichés après la fermeture de cette fenêtre. Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail."} />}</p>
         </>}
       </div>
     </Modal>

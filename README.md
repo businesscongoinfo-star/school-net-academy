@@ -448,9 +448,9 @@ via la même couche `server/db.js`, ou déployer sur un serveur Node avec volume
 - **Codes de secours** : 10 codes à usage unique générés à l'activation, stockés hachés
   (SHA-256) et utilisables à la place du code à 6 chiffres. Régénération possible avec
   le mot de passe du compte ; fichier `.txt` téléchargeable pour conservation hors ligne.
-- **Connexion en deux étapes** : le mot de passe seul renvoie un ticket signé valable
-  5 minutes (`{ mfaRequired: true, ticket }`), la session n'est créée qu'après
-  validation du code TOTP ou d'un code de secours.
+- **Connexion sans code e-mail obligatoire** : le mot de passe ouvre directement
+  la session. Si la 2FA TOTP est activée, un ticket signé valable 5 minutes est
+  demandé et la session n'est créée qu'après validation du TOTP ou d'un code de secours.
 - **Révocation globale** : chaque compte porte une `session_epoch` ; `POST /api/auth/sessions/revoke-all`
   invalide instantanément tous les autres jetons (appareil perdu, fuite de cookie).
 - **Journal des connexions** : table `login_events` (succès, échec, étape 2FA, IP, agent),

@@ -45,6 +45,7 @@ export interface User {
   staffModules?: string[] | null;
   staffPermissions?: string[] | null;
   status?: 'actif' | 'suspendu';
+  mustChangePassword?: boolean;
 }
 
 export type StudentStatus = 'actif' | 'suspendu' | 'diplome' | 'parti';
@@ -130,7 +131,7 @@ export interface Teacher {
   birthPlace?: string | null;
   nationality?: string | null;
   maritalStatus?: 'celibataire' | 'marie' | 'divorce' | 'veuf' | null;
-  email: string;
+  email: string | null;
   phone?: string | null;
   address?: string | null;
   city?: string | null;
@@ -156,8 +157,8 @@ export interface Teacher {
   currency?: string | null;
   bankName?: string | null;
   bankAccount?: string | null;
-  classCount?: number;
-  courseCount?: number;
+  classCount?: number | null;
+  courseCount?: number | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -182,8 +183,9 @@ export interface Admission {
   photoThumb?: string | null;
   publicToken?: string | null;
   documentCount?: number;
-  testFee?: number;
-  testFeeStatus?: 'non_requis' | 'a_payer' | 'en_attente' | 'paye' | 'exonere';
+  testFee?: number | null;
+  testFeeStatus?: 'non_requis' | 'a_payer' | 'en_attente' | 'paye' | 'exonere' | null;
+  testFeeMethod?: string | null;
   testDate?: string | null;
   testTime?: string | null;
   testPlace?: string | null;
@@ -267,6 +269,7 @@ export interface Grade {
   studentName?: string;
   subject: string;
   term: string;
+  academicYear?: string | null;
   score: number;
   coefficient: number;
   comment?: string | null;
@@ -284,8 +287,12 @@ export interface Meta {
   }[];
   subjects: string[];
   levels: string[];
+  institutionType?: string;
+  kind?: string;
+  higherEducation?: boolean;
   terms: string[];
   currentTerm: string;
+  currentAcademicYear: string;
   paymentTypes: string[];
   paymentMethods: string[];
   admissionSources: string[];
@@ -648,6 +655,8 @@ export interface AttendanceRecord {
 
 /* ------------------------- Cartes scolaires / pointage ------------------------- */
 
+export type CardDocumentType = 'eleve' | 'etudiant' | 'etudiants' | 'apprenant';
+
 export interface SchoolCard {
   studentId: string;
   firstName: string;
@@ -657,6 +666,10 @@ export interface SchoolCard {
   birthDate?: string | null;
   status: StudentStatus;
   studentType?: 'eleve' | 'etudiant' | null;
+  /** Type de libellé imprimé : élève, étudiant, étudiants d’institut ou apprenant. */
+  cardType?: CardDocumentType;
+  institutionType?: string | null;
+  institutionKind?: 'ecole' | 'universite' | 'mixte' | string | null;
   academicLevel?: string | null;
   cardCode: string | null;
   nfcTag: string | null;
@@ -879,6 +892,7 @@ export interface SmsMessage {
   id: string;
   to: string;
   body: string;
+  sensitive?: boolean;
   status: 'envoye' | 'simule' | 'echec' | string;
   provider?: string | null;
   error?: string | null;
@@ -891,8 +905,8 @@ export interface SmsMessage {
 export interface AnalyticsSeriesPoint {
   month: string;
   key: string;
-  encaisse: number;
-  inscriptions: number;
+  encaisse: number | null;
+  inscriptions: number | null;
   presence: number | null;
 }
 
@@ -905,9 +919,9 @@ export interface AnalyticsClassRow {
   moyenne: number | null;
   presence: number | null;
   recouvrement: number | null;
-  encaisse: number;
-  du: number;
-  facture: number;
+  encaisse: number | null;
+  du: number | null;
+  facture: number | null;
 }
 
 export interface RiskStudent {
@@ -920,9 +934,9 @@ export interface RiskStudent {
   score: number;
   level: 'critique' | 'eleve' | 'moyen' | 'faible';
   reasons: string[];
-  absences: number;
-  retards: number;
-  outstanding: number;
+  absences: number | null;
+  retards: number | null;
+  outstanding: number | null;
   average: number | null;
 }
 
@@ -936,13 +950,20 @@ export interface AnalyticsOverview {
   generatedAt: string;
   term: string;
   period: { from: string; to: string; days: number };
+  permissions: {
+    canViewFinance: boolean;
+    canViewAttendance: boolean;
+    canViewGrades: boolean;
+    canViewStudents: boolean;
+    canViewGuardianContacts: boolean;
+  };
   kpis: {
-    effectif: number; actifs: number; nouveaux: number;
-    presence: number; presences: number; pointages: number; absences: number; retards: number;
-    recouvrement: number; encaisse: number; attente: number; retard: number; impayes: number;
-    attendu: number; transactions: number;
-    moyenne: number | null; elevesNotes: number; reussite: number;
-    risques: number; risquesCritiques: number;
+    effectif: number | null; actifs: number | null; nouveaux: number | null;
+    presence: number | null; presences: number | null; pointages: number | null; absences: number | null; retards: number | null;
+    recouvrement: number | null; encaisse: number | null; attente: number | null; retard: number | null; impayes: number | null;
+    attendu: number | null; transactions: number | null;
+    moyenne: number | null; elevesNotes: number | null; reussite: number | null;
+    risques: number | null; risquesCritiques: number | null;
   };
   series: AnalyticsSeriesPoint[];
   classes: AnalyticsClassRow[];
@@ -988,6 +1009,14 @@ export interface ImportResult {
   ready: number;
   created: number;
   skipped: { line: number; name: string; reason: string }[];
+  credentialDelivery?: {
+    emailSent: number; emailFailed: number; smsSent: number; smsFailed: number; smsNotSent: number;
+  };
+  parentAccessIssues?: {
+    line: number; name: string; status: string;
+    emailStatus?: string; emailError?: string | null;
+    smsStatus?: string; smsError?: string | null;
+  }[];
   preview?: ImportPreviewRow[];
   students?: { id: string; matricule: string; firstName: string; lastName: string }[];
 }

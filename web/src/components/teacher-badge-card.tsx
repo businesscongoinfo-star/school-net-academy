@@ -183,7 +183,7 @@ export function TeacherBadgeCard({ teacher, compact = false, onUpdate }: {
   return <Card className="teacher-badge-card card-pad">
     <div className="section-head"><h2><CreditCard size={16} /> Carte enseignant</h2></div>
     {card}
-    <div className="row gap-8 wrap mt-12">
+    <div className="row gap-8 wrap mt-12 teacher-badge-actions-desktop">
       {onUpdate && <Button variant={teacher.cardCode ? 'secondary' : 'primary'} icon={teacher.cardCode ? RefreshCw : CreditCard}
         loading={issuing} onClick={() => issueCard(Boolean(teacher.cardCode))}>
         {teacher.cardCode ? 'Renouveler la carte' : 'Émettre la carte'}
@@ -195,7 +195,24 @@ export function TeacherBadgeCard({ teacher, compact = false, onUpdate }: {
       {teacher.cardCode && nfcAvailable() && <Button variant="ghost" size="sm" icon={Nfc} loading={writingNfc}
         onClick={writeNfcCard}>Écrire le badge NFC</Button>}
     </div>
-    {teacher.cardIssuedAt && <p className="small muted mt-8">Émise le {new Date(teacher.cardIssuedAt).toLocaleDateString('fr-FR')}</p>}
-    {teacher.cardNfcTag && <p className="small muted mt-4">Tag NFC configuré · code {teacher.cardNfcTag}</p>}
+    <div className="teacher-badge-actions-mobile">
+      {onUpdate && <Button variant={teacher.cardCode ? 'secondary' : 'primary'} icon={teacher.cardCode ? RefreshCw : CreditCard}
+        loading={issuing} onClick={() => issueCard(Boolean(teacher.cardCode))}>
+        {teacher.cardCode ? 'Renouveler la carte' : 'Émettre la carte'}
+      </Button>}
+      <details className="teacher-badge-more-actions">
+        <summary>Impression, export et NFC</summary>
+        <div className="teacher-badge-mobile-tools">
+          <Button size="sm" variant="secondary" icon={Printer} disabled={!teacher.cardCode} loading={printing} onClick={printCard}>Imprimer</Button>
+          <Button size="sm" variant="secondary" icon={Download} disabled={!teacher.cardCode} loading={exporting === 'png'} onClick={downloadCardImage}>Enregistrer PNG</Button>
+          <Button size="sm" variant="ghost" icon={FileDown} disabled={!teacher.cardCode} loading={exporting === 'pdf'} onClick={downloadCardPdf}>Télécharger PDF</Button>
+          {teacher.cardCode && <Button size="sm" variant="ghost" icon={Download} onClick={downloadQr}>Télécharger le QR</Button>}
+          {teacher.cardCode && nfcAvailable() && <Button size="sm" variant="ghost" icon={Nfc} loading={writingNfc}
+            onClick={writeNfcCard}>Écrire le badge NFC</Button>}
+        </div>
+      </details>
+    </div>
+    {teacher.cardIssuedAt && <p className="small muted mt-8 teacher-badge-metadata">Émise le {new Date(teacher.cardIssuedAt).toLocaleDateString('fr-FR')}</p>}
+    {teacher.cardNfcTag && <p className="small muted mt-4 teacher-badge-metadata">Tag NFC configuré · code {teacher.cardNfcTag}</p>}
   </Card>;
 }

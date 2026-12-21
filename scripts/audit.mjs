@@ -92,6 +92,28 @@ async function login(role) {
   return client;
 }
 
+/** Première connexion d'un compte remis avec un mot de passe provisoire. */
+async function loginWithTemporaryPassword(client, email, password) {
+  const session = await client.post('/api/auth/login', { email, password });
+  if (session.status !== 200) return { ...session, password };
+  expect(session.json?.user?.mustChangePassword === true,
+    `le compte ${email} reçoit un mot de passe provisoire mais n’impose pas son remplacement`);
+  expect(/no-store/i.test(session.headers.get('cache-control') ?? ''),
+    'la réponse de connexion contenant l’indicateur de mot de passe provisoire doit être no-store');
+  const blocked = await client.get('/api/auth/logins');
+  expect(blocked.status === 403 && blocked.json?.code === 'MUST_CHANGE_PASSWORD',
+    'un compte provisoire doit rester bloqué jusqu’au remplacement du mot de passe');
+  const nextPassword = `Audit-First-${Date.now()}-${Math.random().toString(36).slice(2, 8)}!`;
+  const changed = await client.post('/api/auth/password', { currentPassword: password, newPassword: nextPassword });
+  expect(changed.status === 200, `remplacement du mot de passe provisoire → ${changed.status}`);
+  expect(/no-store/i.test(changed.headers.get('cache-control') ?? ''),
+    'la réponse de changement de mot de passe doit être no-store');
+  const profile = await client.get('/api/auth/me');
+  expect(profile.status === 200 && profile.json?.user?.mustChangePassword === false,
+    'le changement retire le verrou de connexion');
+  return { ...session, password: nextPassword };
+}
+
 const isoDate = (offsetDays = 0) =>
   new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10);
 
@@ -312,7 +334,7 @@ async function main() {
   await check('Élèves', 'POST /api/students (création)', async () => {
     const json = await admin.ok('POST', '/api/students', {
       firstName: 'Audit', lastName: 'Testeur', gender: 'M', classId,
-      guardianName: 'Parent Audit', guardianPhone: '+242 06 000 00 00',
+      guardianName: 'Parent Audit', guardianPhone: '+242 06 000 00 00', guardianEmail: 'audit.student.parent@example.test',
     }, 201);
     createdStudent = json.student ?? json.item ?? json;
     expect(createdStudent?.id, 'identifiant manquant');
@@ -330,7 +352,7 @@ async function main() {
     const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     const photo = `data:image/png;base64,${pixel}`;
     const created = await admin.ok('POST', '/api/students', {
-      firstName: 'Photo', lastName: 'Audit', gender: 'F',
+      firstName: 'Photo', lastName: 'Audit', gender: 'F', guardianEmail: 'audit.photo.parent@example.test',
       photo, photoThumb: photo,
     }, 201);
     const id = (created.student ?? created.item ?? created).id;
@@ -478,12 +500,8 @@ async function main() {
     expect(Number((patched.teacher ?? patched).salary) === 350000, 'salaire non modifiable');
 
     if (teacher) {
-      const list = await teacher.ok('GET', '/api/teachers');
-      const seen = (list.items ?? []).find((item) => item.id === profile.id);
-      expect(seen, 'enseignant absent de l’annuaire');
-      expect(seen.salary == null, 'salaire exposé à un enseignant');
-      expect(seen.bankAccount == null, 'compte bancaire exposé');
-      expect(seen.idNumber == null, 'pièce d’identité exposée');
+      const denied = await teacher.get('/api/teachers');
+      expect(denied.status === 403, `annuaire accessible à un enseignant (${denied.status})`);
     }
 
     await admin.ok('DELETE', `/api/teachers/${profile.id}`);
@@ -505,7 +523,8 @@ async function main() {
   await check('Admissions', 'POST /api/admissions', async () => {
     const json = await admin.ok('POST', '/api/admissions', {
       studentName: 'Candidate Audit', level: '6ème', gender: 'F',
-      guardianName: 'Tuteur Audit', guardianPhone: '+242 06 222 22 22', source: 'Audit',
+      guardianName: 'Tuteur Audit', guardianPhone: '+242 06 222 22 22',
+      guardianEmail: 'audit.admission.parent@example.test', source: 'Audit',
     }, 201);
     admission = json.admission ?? json.item ?? json;
     expect(admission?.id, 'identifiant manquant');
@@ -1111,8 +1130,17 @@ async function main() {
     const json = await admin.ok('GET', '/api/cards');
     expect(Array.isArray(json.items) && json.items.length > 0, 'liste vide');
     expect(json.stats && typeof json.stats.issued === 'number', 'statistiques manquantes');
-    const withCode = json.items.find((item) => item.cardCode);
-    expect(withCode, 'aucune carte émise');
+    let withCode = null;
+    for (const item of json.items.filter((row) => row.cardCode)) {
+      // Le pointage est justement bloqué par les impayés si aucune dérogation
+      // n'existe : choisir un dossier éligible plutôt que le premier matricule.
+      const detail = await admin.get(`/api/cards/${item.studentId}`);
+      if (detail.status === 200 && detail.json?.access?.allowed) {
+        withCode = item;
+        break;
+      }
+    }
+    expect(withCode, 'aucune carte émise avec accès au pointage');
     cardCode = withCode.cardCode;
     cardStudentId = withCode.studentId;
     return `${json.items.length} cartes · ${json.stats.issued} émises · ${json.stats.nfc} NFC`;
@@ -1323,7 +1351,7 @@ async function main() {
     const member = await superClient.ok('POST', '/api/platform/staff', { name: 'Marketing test', email, platformRole: 'marketing' }, 201);
     try {
       const marketing = new Client('marketing-social');
-      const session = await marketing.post('/api/auth/login', { email, password: member.temporaryPassword });
+      const session = await loginWithTemporaryPassword(marketing, email, member.temporaryPassword);
       expect(session.status === 200, 'connexion marketing impossible');
       const refused = await marketing.put('/api/platform/content', { social });
       expect(refused.status === 403, `modification ouverte à marketing : ${refused.status}`);
@@ -1376,7 +1404,7 @@ async function main() {
     const password = created.temporaryPassword;
     expect(password, 'mot de passe temporaire absent');
     const agent = new Client('agent');
-    const session = await agent.post('/api/auth/login', { email: `agent.${stamp}@schoolnet.academy`, password });
+    const session = await loginWithTemporaryPassword(agent, `agent.${stamp}@schoolnet.academy`, password);
     expect(session.status === 200, `connexion agent → ${session.status}`);
     expect(session.json.user.platformRole === 'support', 'rôle non appliqué');
     agent.cookie = session.headers.get('set-cookie').split(';')[0];
@@ -1404,7 +1432,7 @@ async function main() {
       const created = await superClient.ok('POST', '/api/platform/staff', { name: `Audit ${role}`, email, platformRole: role }, 201);
       try {
         const agent = new Client(role);
-        const session = await agent.post('/api/auth/login', { email, password: created.temporaryPassword });
+        const session = await loginWithTemporaryPassword(agent, email, created.temporaryPassword);
         expect(session.status === 200, `${role} connexion ${session.status}`);
         const workspace = await agent.get('/api/platform/workspace');
         expect(workspace.status === 200 && workspace.json.role === role, `${role} espace ${workspace.status}`);
@@ -1507,7 +1535,7 @@ async function main() {
     const agent = await superClient.ok('POST', '/api/platform/staff', { name: 'Finance Audit', email, platformRole: 'finance' }, 201);
     try {
       const finance = new Client('finance-archive');
-      const session = await finance.post('/api/auth/login', { email, password: agent.temporaryPassword });
+      const session = await loginWithTemporaryPassword(finance, email, agent.temporaryPassword);
       expect(session.status === 200, 'connexion finance impossible');
       expect((await finance.get('/api/platform/financial-records?kind=school_payment')).status === 403, 'données scolaires visibles par finance');
       expect((await finance.post(`${subPath}/archive`, { reason: 'Test rôle financier' })).status === 403, 'finance peut archiver');
@@ -1536,7 +1564,7 @@ async function main() {
       const managerStaff = await superClient.ok('POST', '/api/platform/staff', { name: 'Manager Audit', email: managerEmail, platformRole: 'manager' }, 201);
       try {
         const manager = new Client('manager-archive');
-        const logged = await manager.post('/api/auth/login', { email: managerEmail, password: managerStaff.temporaryPassword });
+        const logged = await loginWithTemporaryPassword(manager, managerEmail, managerStaff.temporaryPassword);
         expect(logged.status === 200, 'connexion gestionnaire impossible');
         expect((await manager.get('/api/platform/financial-archive-history')).status === 403, 'historique propriétaire ouvert au gestionnaire');
         expect((await manager.post(`${schoolPath}/restore`, { reason: 'Tentative non autorisée' })).status === 403, 'gestionnaire peut rétablir');
@@ -1871,7 +1899,7 @@ async function main() {
       }, 201);
       try {
         const support = new Client('sms-support');
-        const session = await support.post('/api/auth/login', { email: supportEmail, password: supportMember.temporaryPassword });
+        const session = await loginWithTemporaryPassword(support, supportEmail, supportMember.temporaryPassword);
         expect(session.status === 200, `connexion support SMS → ${session.status}`);
         support.cookie = session.headers.get('set-cookie').split(';')[0];
         expect((await support.get('/api/platform/sms')).status === 200, 'support ne peut pas lire le journal SMS');
@@ -1887,7 +1915,7 @@ async function main() {
       }, 201);
       try {
         const finance = new Client('sms-finance');
-        const session = await finance.post('/api/auth/login', { email: financeEmail, password: financeMember.temporaryPassword });
+        const session = await loginWithTemporaryPassword(finance, financeEmail, financeMember.temporaryPassword);
         expect(session.status === 200, `connexion finance SMS → ${session.status}`);
         finance.cookie = session.headers.get('set-cookie').split(';')[0];
         expect((await finance.get('/api/platform/sms')).status === 200, 'finance ne peut pas lire le journal SMS');
@@ -2108,13 +2136,11 @@ async function main() {
     const json = res.json;
     expect(/^Sna-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(json.temporaryPassword ?? ''), 'mot de passe provisoire non généré');
     createdTenantId = json.tenant.id;
-    const login = await new Client('tenant').post('/api/auth/login', {
-      email: `audit.${tag.toLowerCase()}@schoolnet.academy`, password: json.temporaryPassword,
-    });
+    tenantClient = new Client('tenant');
+    const login = await loginWithTemporaryPassword(tenantClient,
+      `audit.${tag.toLowerCase()}@schoolnet.academy`, json.temporaryPassword);
     expect(login.status === 200, 'connexion avec le mot de passe provisoire impossible');
     expect(login.json.user.tenant?.id === createdTenantId, 'établissement non rattaché');
-    tenantClient = new Client('tenant');
-    tenantClient.cookie = login.headers.get('set-cookie').split(';')[0];
     return `${json.tenant.name} · ${json.temporaryPassword}`;
   });
 
@@ -2139,11 +2165,22 @@ async function main() {
     const dash = await tenantClient.ok('GET', '/api/dashboard');
     expect(dash.kpis?.students === 0 && dash.kpis?.collected === 0, 'indicateurs non cloisonnés');
     const backup = await tenantClient.ok('GET', '/api/export/backup.json');
+    const allowedEmptyTenantTables = new Set([
+      'users', 'tenants', 'app_settings', 'tenant_modules', 'tenant_module_controls',
+      'notifications', 'audit_log',
+    ]);
     const total = Object.entries(backup.counts ?? {})
-      .filter(([table]) => table !== 'users')
+      .filter(([table]) => !allowedEmptyTenantTables.has(table))
       .reduce((sum, [, count]) => sum + count, 0);
-    expect(total === 0, `sauvegarde contenant ${total} ligne(s) d’autres écoles`);
-    return `KPI à zéro · sauvegarde ${total} ligne(s)`;
+    expect(total === 0, `sauvegarde contenant ${total} ligne(s) métier inattendue(s)`);
+    const tenantId = backup.tenant?.id;
+    expect(tenantId, 'établissement absent de la sauvegarde');
+    const foreignRows = Object.entries(backup.tables ?? {}).flatMap(([table, payload]) =>
+      (payload.rows ?? []).filter((row) => ['school_id', 'tenant_id'].some((column) => (
+        row[column] != null && String(row[column]) !== String(tenantId)
+      ))).map(() => table));
+    expect(foreignRows.length === 0, `sauvegarde contenant des lignes liées à un autre établissement : ${foreignRows.slice(0, 5).join(', ')}`);
+    return `KPI à zéro · sauvegarde sans donnée inter-école`;
   });
 
   await check('Cloisonnement multi-écoles', 'Fiche et carte d’un élève d’une autre école → 404', async () => {
@@ -2192,7 +2229,7 @@ async function main() {
     expect(access.credentials.email === parentEmail, 'identifiant différent de l’e-mail du tuteur');
 
     const account = new Client('parent-auto');
-    const login = await account.post('/api/auth/login', { email: parentEmail, password: access.credentials.password });
+    const login = await loginWithTemporaryPassword(account, parentEmail, access.credentials.password);
     expect(login.status === 200, `connexion parent → ${login.status}`);
     expect(login.json.user?.role === 'parent', `rôle ${login.json.user?.role}`);
     account.cookie = login.headers.get('set-cookie').split(';')[0];
@@ -2229,9 +2266,8 @@ async function main() {
       email: `papa.${stamp}@ecole-audit.cg`, password: first,
     });
     expect(oldLogin.status === 401, `ancien mot de passe encore valide (${oldLogin.status})`);
-    const newLogin = await new Client('parent-new').post('/api/auth/login', {
-      email: `papa.${stamp}@ecole-audit.cg`, password: second,
-    });
+    const newLogin = await loginWithTemporaryPassword(new Client('parent-new'),
+      `papa.${stamp}@ecole-audit.cg`, second);
     expect(newLogin.status === 200, `nouveau mot de passe refusé (${newLogin.status})`);
     return 'ancien refusé, nouveau accepté';
   });
@@ -2267,15 +2303,13 @@ async function main() {
     return 'ancien rattachement supprimé';
   });
 
-  await check('Espace parent', 'Élève sans e-mail du tuteur : refus explicite', async () => {
-    const res = await tenantClient.ok('POST', '/api/students', {
+  await check('Espace parent', 'Inscription sans e-mail du tuteur refusée', async () => {
+    const res = await tenantClient.post('/api/students', {
       firstName: 'Sans', lastName: 'Contact', gender: 'M',
-    }, 201);
-    expect(res.parentAccess?.status === 'no-email', `statut ${res.parentAccess?.status}`);
-    const forced = await tenantClient.post(`/api/students/${res.student.id}/parent-access`, {});
-    expect(forced.status === 400, `accès ouvert sans adresse (${forced.status})`);
-    expect(/e-mail/i.test(forced.json?.error ?? ''), 'message peu explicite');
-    return (forced.json?.error ?? '').slice(0, 60);
+    });
+    expect(res.status === 400, `inscription sans adresse acceptée (${res.status})`);
+    expect(/e-mail du tuteur est obligatoire/i.test(res.json?.error ?? ''), 'message peu explicite');
+    return (res.json?.error ?? '').slice(0, 80);
   });
 
   await check('Espace parent', 'Relais e-mail maison exposé dans les réglages', async () => {
@@ -2388,11 +2422,12 @@ async function main() {
     const created = await superClient.ok('POST', '/api/platform/staff', {
       name: 'Agent Audit', email, platformRole: 'support', phone: '+242 06 000 00 00',
     }, 201);
-    const password = created.temporaryPassword;
+    let password = created.temporaryPassword;
     expect(password, 'mot de passe provisoire absent');
     const agentClient = new Client('agent-audit');
-    const first = await agentClient.post('/api/auth/login', { email, password });
+    const first = await loginWithTemporaryPassword(agentClient, email, password);
     expect(first.status === 200, `connexion impossible (${first.status})`);
+    password = first.password;
 
     const suspended = await superClient.ok('PATCH', `/api/platform/staff/${created.member.id}`, { status: 'suspendu' });
     expect(suspended.status === 'suspendu' || suspended.ok === true, 'suspension non appliquée');
@@ -2557,7 +2592,7 @@ async function main() {
       name: 'Marketing Audit', email, platformRole: 'marketing',
     }, 201);
     const agent = new Client('marketing-audit');
-    const login = await agent.post('/api/auth/login', { email, password: created.temporaryPassword });
+    const login = await loginWithTemporaryPassword(agent, email, created.temporaryPassword);
     expect(login.status === 200, `connexion agent impossible (${login.status})`);
     agent.cookie = login.headers.get('set-cookie').split(';')[0];
     const tenants = await agent.get('/api/platform/tenants');
@@ -2580,7 +2615,7 @@ async function main() {
       name: 'Finance Audit', email, platformRole: 'finance',
     }, 201);
     const agent = new Client('finance-audit');
-    const login = await agent.post('/api/auth/login', { email, password: created.temporaryPassword });
+    const login = await loginWithTemporaryPassword(agent, email, created.temporaryPassword);
     expect(login.status === 200, `connexion agent impossible (${login.status})`);
     agent.cookie = login.headers.get('set-cookie').split(';')[0];
     const subscriptions = await agent.get('/api/platform/subscriptions');
@@ -2711,8 +2746,10 @@ async function main() {
   await check('Import & export', 'Simulation d’import CSV puis import réel', async () => {
     const stamp = Date.now().toString().slice(-6);
     const rows = [
-      { firstName: 'Audit', lastName: `Import${stamp}`, className: '6ème A', birthDate: '12/05/2010', gender: 'M' },
-      { firstName: 'Audit', lastName: `Sans${stamp}`, className: 'Classe inexistante' },
+      { firstName: 'Audit', lastName: `Import${stamp}`, className: '6ème A', birthDate: '12/05/2010', gender: 'M',
+        guardianEmail: `audit.import.${stamp}.1@example.test` },
+      { firstName: 'Audit', lastName: `Sans${stamp}`, className: 'Classe inexistante',
+        guardianEmail: `audit.import.${stamp}.2@example.test` },
     ];
     const dry = await admin.ok('POST', '/api/students/import', { rows, dryRun: true });
     expect(dry.dryRun === true, 'mode simulation ignoré');
@@ -2806,6 +2843,11 @@ async function main() {
     for (const field of ['guardian_name', 'guardian_phone', 'guardian_email', 'guardian_user_id', 'birth_date', 'address', 'notes']) {
       expect(detail.student?.[field] == null, `${field} exposé dans la fiche individuelle`);
     }
+    const report = await teacher.ok('GET', `/api/grades/report/${first.id}`);
+    expect(report.student?.birthDate == null, 'date de naissance exposée dans le bulletin');
+    expect(report.student?.gender == null, 'sexe exposé dans le bulletin');
+    expect(report.student?.address == null, 'adresse exposée dans le bulletin');
+    expect(report.finance == null, 'données financières exposées dans le bulletin');
     expect(list.stats?.soldeDu == null, 'solde financier agrégé exposé à un enseignant');
     expect((detail.payments ?? []).length === 0, 'paiements exposés à un enseignant');
     expect((detail.grades ?? []).length >= 0, 'résultats inattendus');
@@ -3150,12 +3192,12 @@ async function main() {
     const json = await admin.ok('GET', '/api/notifications/settings');
     expect(Array.isArray(json.events) && json.events.length >= 8, 'événements manquants');
     expect(json.matrix?.paiement, 'matrice incomplète');
-    const previous = json.matrix.absence;
+    const previous = json.matrix.paiement;
     const saved = await admin.ok('PUT', '/api/notifications/settings', {
-      matrix: { absence: { email: !previous.email, sms: previous.sms } },
+      matrix: { paiement: { email: !previous.email, sms: previous.sms } },
     });
-    expect(saved.matrix.absence.email === !previous.email, 'bascule non enregistrée');
-    await admin.ok('PUT', '/api/notifications/settings', { matrix: { absence: previous } });
+    expect(saved.matrix.paiement.email === !previous.email, 'bascule non enregistrée');
+    await admin.ok('PUT', '/api/notifications/settings', { matrix: { paiement: previous } });
     return `${json.events.length} événements · canaux ${json.channels.email.ready ? 'e-mail prêt' : 'e-mail à configurer'}`;
   });
 
@@ -3241,16 +3283,25 @@ async function main() {
   });
 
   await check('Familles prévenues par e-mail', 'Carte réémise puis scannée → e-mail au tuteur', async () => {
+    const before = await admin.ok('GET', `/api/students/${familyStudent.id}/family-notifications`);
+    const previousIds = new Set((before.emails ?? []).map((mail) => mail.id));
     const issued = await admin.ok('POST', `/api/cards/${familyStudent.id}/issue`);
     const code = issued.card?.cardCode ?? issued.card?.code;
     expect(code, 'code de carte absent');
+    const issuedFeed = await waitForFamily(admin, familyStudent.id,
+      (data) => (data.emails ?? []).some((mail) => !previousIds.has(mail.id) && /carte/i.test(mail.subject)));
+    const issuedMail = (issuedFeed?.emails ?? []).find((mail) => !previousIds.has(mail.id) && /carte/i.test(mail.subject));
+    expect(issuedMail, 'aucun e-mail de réémission de carte');
+
     const scan = await admin.ok('POST', '/api/cards/scan', { code, status: 'present', source: 'qr' });
     expect(scan.attendance?.id, 'pointage non enregistré');
     const feed = await waitForFamily(admin, familyStudent.id,
-      (data) => (data.emails ?? []).filter((mail) => /carte|pointage/i.test(mail.subject)).length >= 2);
-    const matches = feed.emails.filter((mail) => /carte|pointage/i.test(mail.subject));
-    expect(matches.length >= 2, `e-mails carte/pointage : ${matches.length}`);
-    return `${matches.length} e-mails (émission + passage)`;
+      (data) => (data.emails ?? []).some((mail) => !previousIds.has(mail.id)
+        && mail.id !== issuedMail.id && /présence/i.test(mail.subject)));
+    const passageMail = (feed?.emails ?? []).find((mail) => !previousIds.has(mail.id)
+      && mail.id !== issuedMail.id && /présence/i.test(mail.subject));
+    expect(passageMail, 'aucun e-mail de pointage');
+    return '2 e-mails distincts · émission de la carte et pointage';
   });
 
   await check('Familles prévenues par e-mail', 'Prêt de bibliothèque → e-mail au tuteur', async () => {
@@ -3425,15 +3476,20 @@ async function main() {
     }, 201);
     expect(paid.status === 'en_attente', `statut paiement: ${paid.status}`);
 
+    const manualSettlement = await admin.post(`/api/admissions/${publicComplete.id}/fee`, {
+      status: 'paye', method: 'Espèces',
+    });
+    expect(manualSettlement.status === 409, `paiement en attente marqué payé (${manualSettlement.status})`);
+
     const test = await admin.ok('POST', `/api/admissions/${publicComplete.id}/test`, {
-      date: '2026-12-15', time: '09:00', place: 'Campus de Bacongo', note: 'Apporter un stylo.', feeStatus: 'paye',
+      date: '2026-12-15', time: '09:00', place: 'Campus de Bacongo', note: 'Apporter un stylo.',
     });
     expect(test.admission.test_date === '2026-12-15', 'date de test absente');
-    expect(test.admission.test_fee_status === 'paye', 'frais non marqués réglés');
+    expect(test.admission.test_fee_status === 'en_attente', 'l’état du paiement en attente a été modifié');
 
     const suivi = await visitor.ok('GET', `/api/public/admissions/${publicComplete.token}`);
     expect(suivi.dossier.testDate === '2026-12-15', 'convocation invisible pour la famille');
-    expect(suivi.dossier.testFeeStatus === 'paye', 'frais non réglés côté famille');
+    expect(suivi.dossier.testFeeStatus === 'en_attente', 'paiement en attente incohérent côté famille');
 
     const refused = await admin.ok('PATCH', `/api/admissions/${publicComplete.id}`, {
       status: 'refusee', decisionNote: 'Classe complète cette année.',
@@ -3441,7 +3497,7 @@ async function main() {
     expect(refused.admission.decision_note === 'Classe complète cette année.', 'motif non enregistré');
     const after = await visitor.ok('GET', `/api/public/admissions/${publicComplete.token}`);
     expect(after.dossier.status === 'refusee', 'décision invisible pour la famille');
-    return 'momo en attente → encaissé · convocation · refus motivé';
+    return 'Mobile Money en attente protégé · convocation · refus motivé';
   });
 
   await check('Annuaire public', 'Demande refusée sans consentement', async () => {
@@ -3889,54 +3945,43 @@ async function main() {
     return `${health.scope.schools} école(s) · 0 ligne orpheline`;
   });
 
-  await check('Établissements', 'Ajouter un établissement sans rien perdre', async () => {
+  await check('Établissements', 'Demander un établissement sans rien perdre', async () => {
     const before = await admin.ok('GET', '/api/schools/mine');
     expect(before.items.length >= 1, 'aucun établissement rattaché au compte de direction');
+    expect(before.planEligible === true, 'le plan de démonstration doit être Pro ou Université');
     const activeBefore = before.items.find((item) => item.active);
     expect(activeBefore, 'aucun établissement courant');
     expect(Number.isFinite(activeBefore.counts.students), 'compteurs absents');
-    // Photographie de référence : effectifs et personnel de l'établissement courant.
+    // Photographie de référence : effectifs et personnel de l’établissement courant.
     const dashBefore = await admin.ok('GET', '/api/dashboard');
 
-    let created = null;
-    try {
-      const res = await admin.ok('POST', '/api/schools', {
-        name: `Établissement de contrôle ${Date.now()}`,
-        kind: 'ecole', country: 'Congo', countryCode: 'CG', currency: 'XAF', city: 'Brazzaville',
-      }, 201);
-      created = res.school;
-      expect(created?.id, 'établissement non créé');
-      expect(created.active === false, 'le nouvel établissement ne doit pas devenir courant');
+    const res = await admin.ok('POST', '/api/schools/requests', {
+      name: `Établissement de contrôle ${Date.now()}`,
+      kind: 'ecole', country: 'Congo', countryCode: 'CG', currency: 'XAF', city: 'Brazzaville',
+    }, 201);
+    const request = res.request;
+    expect(request?.id && request.status === 'en_attente', 'la demande n’est pas restée en attente');
+    expect(request.schoolId === null, 'une demande en attente ne doit pas être liée à un tenant');
+    expect(/Aucun nouvel espace ni envoi SMS/.test(res.message), 'le message doit confirmer l’absence de tenant et de SMS');
 
-      const after = await admin.ok('GET', '/api/schools/mine');
-      expect(after.items.length === before.items.length + 1, 'le nouvel établissement n’apparaît pas');
-      expect(after.active === activeBefore.id, 'l’établissement courant a changé sans action');
+    const after = await admin.ok('GET', '/api/schools/mine');
+    expect(after.items.length === before.items.length, 'un tenant a été créé avant l’approbation');
+    expect(after.active === activeBefore.id, 'l’établissement courant a changé sans action');
+    expect(after.requestPending === true, 'la demande en attente n’est pas exposée à la direction');
+    expect(after.requests.some((item) => item.id === request.id && item.status === 'en_attente'), 'la demande n’apparaît pas dans le suivi');
+    const duplicate = await admin.post('/api/schools/requests', {
+      name: `Demande concurrente ${Date.now()}`,
+      kind: 'ecole', country: 'Congo', countryCode: 'CG', currency: 'XAF',
+    });
+    expect(duplicate.status === 409, `une deuxième demande a été acceptée (${duplicate.status})`);
 
-      // Bascule : on ne voit que le nouvel espace, puis on revient et tout est là.
-      const switched = await admin.ok('POST', `/api/schools/${created.id}/activate`);
-      expect(switched.user?.tenantId === created.id, 'bascule non prise en compte');
-      const empty = await admin.ok('GET', '/api/dashboard');
-      expect(empty.school?.id === created.id, 'tableau de bord sur le mauvais établissement');
-      expect(empty.kpis.students === 0 && empty.kpis.teachers === 0, 'le nouvel espace devrait être vide');
-    } finally {
-      // Retour garanti sur l'établissement d'origine, même si un contrôle échoue.
-      await admin.ok('POST', `/api/schools/${activeBefore.id}/activate`);
-    }
-
-    const back = await admin.ok('GET', '/api/dashboard');
-    expect(back.school?.id === activeBefore.id, 'retour impossible sur l’établissement d’origine');
-    expect(back.kpis.students === dashBefore.kpis.students, 'effectif modifié après la bascule');
-    expect(back.kpis.teachers === dashBefore.kpis.teachers, 'enseignants modifiés après la bascule');
-
-    // Même un espace vide ne peut plus être supprimé sans code e-mail.
-    if (created) {
-      const refused = await admin.del(`/api/schools/${created.id}`);
-      expect(refused.status === 400, `retrait sans code accepté (${refused.status})`);
-    }
+    const dashboard = await admin.ok('GET', '/api/dashboard');
+    expect(dashboard.school?.id === activeBefore.id, 'l’établissement courant a changé');
+    expect(dashboard.kpis.students === dashBefore.kpis.students, 'l’effectif a été modifié');
+    expect(dashboard.kpis.teachers === dashBefore.kpis.teachers, 'les enseignants ont été modifiés');
     const final = await admin.ok('GET', '/api/schools/mine');
-    expect(final.items.length === before.items.length + 1, 'le contrôle doit confirmer la conservation de l’espace sans code');
-    expect(final.items.some((item) => item.id === created?.id), 'l’établissement vide a été supprimé sans confirmation');
-    return `${before.items.length} établissement(s), bascule aller-retour sans perte · retrait bloqué sans code`;
+    expect(final.items.length === before.items.length, 'une demande non approuvée a créé un espace');
+    return `${before.items.length} établissement(s), demande en attente sans tenant/SMS, données d’origine inchangées`;
   });
 
   await check('Établissements', 'Un établissement rempli ou courant ne peut pas être retiré', async () => {
@@ -3988,8 +4033,9 @@ async function main() {
 
   await check('Équipe & rôles', 'Le membre se connecte dans son espace', async () => {
     staffClient = new Client('comptable');
-    const res = await staffClient.post('/api/auth/login', { email: staffEmail, password: staffPassword });
+    const res = await loginWithTemporaryPassword(staffClient, staffEmail, staffPassword);
     expect(res.status === 200, `connexion → ${res.status}`);
+    staffPassword = res.password;
     expect(res.json.user.role === 'staff', 'rôle non transmis au client');
     expect((res.json.user.staffModules ?? []).includes('finance'), 'modules non transmis au client');
     return `${res.json.user.staffRoleLabel} · ${(res.json.user.staffModules ?? []).length} domaine(s)`;
@@ -4050,8 +4096,9 @@ async function main() {
     const json = await admin.ok('POST', `/api/team/${staffId}/password`, {});
     staffPassword = json.credentials.password;
     expect(staffPassword && staffPassword.length >= 8, 'mot de passe non renvoyé');
-    const login = await new Client('comptable').post('/api/auth/login', { email: staffEmail, password: staffPassword });
+    const login = await loginWithTemporaryPassword(new Client('comptable'), staffEmail, staffPassword);
     expect(login.status === 200, `connexion avec le nouveau mot de passe → ${login.status}`);
+    staffPassword = login.password;
     return 'nouveau mot de passe opérationnel';
   });
 
@@ -4064,7 +4111,7 @@ async function main() {
     // pouvoir être rejoué sans dépendre d'un état laissé par la veille.
     const created = await admin.ok('POST', '/api/students', {
       firstName: 'Cantine', lastName: `Audit${Date.now() % 100000}`, gender: 'F',
-      guardianName: 'Tuteur Cantine', guardianPhone: '+242 06 222 33 44',
+      guardianName: 'Tuteur Cantine', guardianPhone: '+242 06 222 33 44', guardianEmail: 'audit.canteen.parent@example.test',
     }, 201);
     canteenStudentId = (created.student ?? created.item ?? created)?.id ?? null;
     expect(canteenStudentId, 'élève de cantine non créé');
@@ -4135,9 +4182,8 @@ async function main() {
       staffRole: 'cantinier',
     }, 201);
     const client = new Client('cantinier');
-    const loginResponse = await client.post('/api/auth/login', {
-      email: created.credentials.email, password: created.credentials.password,
-    });
+    const loginResponse = await loginWithTemporaryPassword(client,
+      created.credentials.email, created.credentials.password);
     expect(loginResponse.status === 200, `connexion → ${loginResponse.status}`);
     expect(loginResponse.json?.user?.staffPermissions?.includes('canteen.manage'), 'permission canteen.manage absente du compte cantinier');
     const canteen = await client.get('/api/canteen/overview');

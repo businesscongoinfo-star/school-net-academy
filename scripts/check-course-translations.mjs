@@ -111,6 +111,7 @@ for (const key of [
   'Accueil', 'Mes cours', 'Documents', 'Messages', 'Annonces', 'En cours', 'Clôturé',
   'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche',
   'Champ obligatoire manquant.', 'Valeur invalide.', 'Position',
+  'Niveau ou parcours', 'Matière ou domaine d’enseignement', 'Matière enseignée', 'Classe ou niveau',
   'Titre du cours requis.', 'Titre de la leçon requis.', 'Matière requise.', 'Niveau requis.',
   'Utilisez un lien HTTPS valide.', 'Date de séance invalide.',
   'Une séance en direct doit avoir une date et un lien HTTPS.', 'Aucune modification fournie.',

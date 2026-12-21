@@ -337,15 +337,15 @@ export function mailReady() {
 /* ------------------------- Notifications familles ------------------------- */
 
 /**
- * Événements qui préviennent les familles. E-mail et SMS restent actifs par
- * défaut pour conserver le comportement existant; WhatsApp doit être activé
+ * Événements qui préviennent les familles. E-mail et SMS de pointage sont
+ * obligatoires; les autres restent actifs par défaut. WhatsApp doit être activé
  * explicitement par l'établissement afin d'éviter les doublons et frais inattendus.
  */
 export const FAMILY_EVENTS = [
   { kind: 'inscription', label: 'Inscription / nouvelle fiche élève', description: 'Confirmation et carte scolaire.' },
   { kind: 'paiement', label: 'Paiement enregistré', description: 'Montant, référence et reçu.' },
   { kind: 'note', label: 'Note saisie ou modifiée', description: 'Nouvelle note et moyenne de la matière.' },
-  { kind: 'absence', label: 'Absence ou retard', description: 'Signalement de vie scolaire.' },
+  { kind: 'absence', label: 'Pointage et présence', description: 'Chaque création ou correction — présent, absent, retard ou excusé — y compris par carte. E-mail et SMS obligatoires.' },
   { kind: 'admission', label: 'Candidature et décision', description: 'Dossier reçu, convocation, décision.' },
   { kind: 'annonce', label: 'Annonce de l’établissement', description: 'Communication collective.' },
   { kind: 'bibliotheque', label: 'Prêt de bibliothèque', description: 'Emprunt et retour.' },
@@ -374,9 +374,10 @@ export function notificationSettings(tenantId = null) {
   const matrix = {};
   for (const event of FAMILY_EVENTS) {
     const entry = stored[event.kind] || {};
+    const attendanceEvent = event.kind === 'absence';
     matrix[event.kind] = {
-      email: entry.email !== false,
-      sms: entry.sms !== false,
+      email: attendanceEvent ? true : entry.email !== false,
+      sms: attendanceEvent ? true : entry.sms !== false,
       whatsapp: entry.whatsapp === true,
     };
   }
@@ -390,12 +391,14 @@ export function saveNotificationSettings(patch = {}, tenantId = null) {
   for (const [kind, value] of Object.entries(patch)) {
     if (!current[kind] && !NOTIFY_DEFAULTS[kind]) continue;
     const previous = current[kind] ?? NOTIFY_DEFAULTS[kind];
+    const attendanceEvent = kind === 'absence';
     current[kind] = {
-      email: typeof value?.email === 'boolean' ? value.email : previous.email !== false,
-      sms: typeof value?.sms === 'boolean' ? value.sms : previous.sms !== false,
+      email: attendanceEvent || (typeof value?.email === 'boolean' ? value.email : previous.email !== false),
+      sms: attendanceEvent || (typeof value?.sms === 'boolean' ? value.sms : previous.sms !== false),
       whatsapp: typeof value?.whatsapp === 'boolean' ? value.whatsapp : previous.whatsapp === true,
     };
   }
+  current.absence = { ...NOTIFY_DEFAULTS.absence, ...(current.absence ?? {}), email: true, sms: true };
   setSetting(storageKey, current);
   return notificationSettings(tenantId);
 }

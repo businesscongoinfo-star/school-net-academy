@@ -28,7 +28,7 @@ type FormState = {
 };
 
 const emptyForm: FormState = {
-  title: '', subject: 'Mathématiques', level: '6ème', teacherId: '', status: 'brouillon',
+  title: '', subject: '', level: '', teacherId: '', status: 'brouillon',
   lessonsCount: '0', durationHours: '0', description: '', color: PALETTE[0],
 };
 
@@ -122,6 +122,11 @@ export function Courses() {
   const [editingLesson, setEditingLesson] = useState<CourseLesson | null>(null);
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
+  const higherEducation = meta.data?.higherEducation === true;
+  const subjectOptions = [...new Set([form.subject, ...(meta.data?.subjects ?? [])].filter(Boolean))];
+  const levelOptions = [...new Set([form.level, ...(meta.data?.levels ?? [])].filter(Boolean))];
+  const subjectPlaceholder = higherEducation ? 'Matière ou domaine d’enseignement' : 'Matière enseignée';
+  const courseLevelPlaceholder = higherEducation ? 'Niveau ou parcours' : 'Classe ou niveau';
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['courses', { search: searchTerm, statusFilter, levelFilter }],
     queryFn: () => get<{ items: Course[]; canManage: boolean; stats: Record<string, number> }>(
@@ -226,7 +231,10 @@ export function Courses() {
 
   function openCreate() {
     setEditing(null);
-    setForm(emptyForm);
+    const defaultSubject = higherEducation || !meta.data
+      ? meta.data?.subjects[0] ?? ''
+      : meta.data?.subjects.includes('Mathématiques') ? 'Mathématiques' : meta.data?.subjects[0] ?? '';
+    setForm({ ...emptyForm, subject: defaultSubject, level: '' });
     setFormError(null);
     setFormOpen(true);
   }
@@ -254,6 +262,7 @@ export function Courses() {
     ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['courses'] });
+      queryClient.invalidateQueries({ queryKey: ['meta'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       toast.success(__snaT(editing ? 'Cours mis à jour' : 'Cours créé'), form.title);
       setFormOpen(false);
@@ -303,6 +312,7 @@ export function Courses() {
     onSuccess: () => toast.success(__snaT('Cours supprimé')),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['courses'] });
+      queryClient.invalidateQueries({ queryKey: ['meta'] });
       setToDelete(null);
     },
   });
@@ -310,6 +320,14 @@ export function Courses() {
   function submit() {
     if (form.title.trim().length < 4) {
       setFormError(__snaT('Le titre doit contenir au moins 4 caractères.'));
+      return;
+    }
+    if (form.subject.trim().length < 2) {
+      setFormError(__snaT('Indiquez une matière ou un domaine d’enseignement.'));
+      return;
+    }
+    if (!form.level.trim()) {
+      setFormError(__snaT('Indiquez un niveau ou un parcours.'));
       return;
     }
     saveMutation.mutate({ ...form, teacherId: form.teacherId || '' });
@@ -435,17 +453,23 @@ export function Courses() {
             </div>
           )}
           <Field label={__snaT('Titre du cours')} htmlFor="cTitle" className="span-2">
-            <Input id="cTitle" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder={__snaT('Mathématiques — Fonctions et dérivées')} />
+            <Input id="cTitle" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder={__snaT('Titre du cours')} />
           </Field>
           <Field label={__snaT("Matière")} htmlFor="cSubject">
-            <Select id="cSubject" value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })}>
-              {(meta.data?.subjects ?? []).map((subject) => <option key={subject} value={subject}>{__snaT(subject)}</option>)}
-            </Select>
+            <Input id="cSubject" list="course-subject-options" maxLength={60} value={form.subject}
+              onChange={(event) => setForm({ ...form, subject: event.target.value })}
+              placeholder={__snaT(subjectPlaceholder)} />
+            <datalist id="course-subject-options">
+              {subjectOptions.map((subject) => <option key={subject} value={subject} />)}
+            </datalist>
           </Field>
-          <Field label={__snaT("Niveau")} htmlFor="cLevel">
-            <Select id="cLevel" value={form.level} onChange={(event) => setForm({ ...form, level: event.target.value })}>
-              {(meta.data?.levels ?? []).map((level) => <option key={level} value={level}>{__snaT(level)}</option>)}
-            </Select>
+          <Field label={__snaT("Niveau ou parcours")} htmlFor="cLevel">
+            <Input id="cLevel" list="course-level-options" maxLength={30} value={form.level}
+              onChange={(event) => setForm({ ...form, level: event.target.value })}
+              placeholder={__snaT(courseLevelPlaceholder)} />
+            <datalist id="course-level-options">
+              {levelOptions.map((level) => <option key={level} value={level} />)}
+            </datalist>
           </Field>
           <Field label={__snaT("Enseignant")} htmlFor="cTeacher">
             <Select id="cTeacher" value={form.teacherId} onChange={(event) => setForm({ ...form, teacherId: event.target.value })}>

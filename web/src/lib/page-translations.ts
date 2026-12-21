@@ -5,6 +5,168 @@ import { PLATFORM_ADMIN_TRANSLATIONS } from './platform-admin-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  'Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.': [
+    'The temporary password must be replaced on first sign-in before accessing the portal.',
+    'Nenosiri la muda lazima libadilishwe unapoingia kwa mara ya kwanza kabla ya kufikia tovuti.',
+    'يجب استبدال كلمة المرور المؤقتة عند تسجيل الدخول لأول مرة قبل الوصول إلى البوابة.',
+    'A palavra-passe provisória deve ser substituída no primeiro início de sessão antes de aceder ao portal.',
+  ],
+  'Le nouveau mot de passe doit contenir au moins 8 caractères.': [
+    'The new password must contain at least 8 characters.',
+    'Nenosiri jipya lazima liwe na angalau herufi 8.',
+    'يجب أن تتكون كلمة المرور الجديدة من 8 أحرف على الأقل.',
+    'A nova palavra-passe deve conter pelo menos 8 caracteres.',
+  ],
+  'Avant d’accéder à votre espace, choisissez un mot de passe personnel.': [
+    'Before accessing your workspace, choose a personal password.',
+    'Kabla ya kufikia nafasi yako, chagua nenosiri lako binafsi.',
+    'قبل الوصول إلى مساحة عملك، اختر كلمة مرور شخصية.',
+    'Antes de aceder à sua área, escolha uma palavra-passe pessoal.',
+  ],
+  'Votre mot de passe provisoire doit être remplacé avant l’accès à votre espace.': [
+    'Your temporary password must be replaced before you can access your workspace.',
+    'Nenosiri lako la muda lazima libadilishwe kabla ya kufikia nafasi yako.',
+    'يجب استبدال كلمة المرور المؤقتة قبل الوصول إلى مساحة عملك.',
+    'A sua palavra-passe provisória deve ser substituída antes de aceder à sua área.',
+  ],
+  'Le nouveau mot de passe doit être différent du mot de passe actuel.': [
+    'The new password must be different from the current password.',
+    'Nenosiri jipya lazima liwe tofauti na nenosiri la sasa.',
+    'يجب أن تختلف كلمة المرور الجديدة عن كلمة المرور الحالية.',
+    'A nova palavra-passe deve ser diferente da palavra-passe atual.',
+  ],
+  'Le mot de passe provisoire n’a pas été remplacé. Actualisez la page et réessayez.': [
+    'The temporary password was not replaced. Refresh the page and try again.',
+    'Nenosiri la muda halikubadilishwa. Onyesha upya ukurasa na ujaribu tena.',
+    'لم يتم استبدال كلمة المرور المؤقتة. حدّث الصفحة وحاول مرة أخرى.',
+    'A palavra-passe provisória não foi substituída. Atualize a página e tente novamente.',
+  ],
+  'Mise à jour impossible. Réessayez.': [
+    'Update failed. Please try again.',
+    'Imeshindikana kusasisha. Tafadhali jaribu tena.',
+    'تعذّر التحديث. يُرجى المحاولة مرة أخرى.',
+    'Não foi possível atualizar. Tente novamente.',
+  ],
+  'SMS des identifiants accepté par la passerelle.': [
+    'Credential SMS accepted by the gateway.',
+    'SMS ya kitambulisho imekubaliwa na lango la kutuma.',
+    'تم قبول رسالة بيانات الدخول عبر البوابة.',
+    'SMS das credenciais aceite pelo gateway.',
+  ],
+  'SMS confidentiel chiffré en attente sur le téléphone de l’établissement.': [
+    "Encrypted confidential SMS queued on the institution's phone.",
+    'SMS ya siri iliyosimbwa inasubiri kwenye simu ya taasisi.',
+    'رسالة نصية سرية مشفّرة بانتظار الإرسال من هاتف المؤسسة.',
+    'SMS confidencial encriptado em fila no telefone da instituição.',
+  ],
+  'SMS bloqué : un abonnement payé et actif est requis.': [
+    'SMS blocked: an active paid subscription is required.',
+    'SMS imezuiwa: usajili unaolipiwa na unaotumika unahitajika.',
+    'تم حظر الرسالة النصية: يلزم اشتراك مدفوع وفعّال.',
+    'SMS bloqueado: é necessária uma assinatura paga e ativa.',
+  ],
+  'SMS non envoyé : la passerelle SMS n’est pas configurée ou le service est en pause.': [
+    'SMS not sent: the SMS gateway is not configured or the service is paused.',
+    'SMS haikutumwa: lango la SMS halijasanidiwa au huduma imesitishwa.',
+    'لم تُرسل الرسالة النصية: لم تُعدّ بوابة الرسائل أو أن الخدمة متوقفة مؤقتاً.',
+    'SMS não enviado: o gateway SMS não está configurado ou o serviço está em pausa.',
+  ],
+  'SMS non envoyé : aucun numéro de téléphone parent n’est renseigné.': [
+    'SMS not sent: no parent phone number is on file.',
+    'SMS haikutumwa: hakuna nambari ya simu ya mzazi iliyorekodiwa.',
+    'لم تُرسل الرسالة النصية: لا يوجد رقم هاتف لولي الأمر مسجّل.',
+    'SMS não enviado: não há número de telefone do encarregado registado.',
+  ],
+  'SMS non confirmé : vérifiez le numéro et la passerelle.': [
+    'SMS not confirmed: check the number and gateway.',
+    'SMS haijathibitishwa: angalia nambari na lango la kutuma.',
+    'لم يتم تأكيد الرسالة النصية: تحقّق من الرقم والبوابة.',
+    'SMS não confirmado: verifique o número e o gateway.',
+  ],
+  'Le SMS contenant le mot de passe n’est jamais conservé en clair dans le journal des messages.': [
+    'The SMS containing the password is never stored in plaintext in the message log.',
+    'SMS yenye nenosiri haihifadhiwi kamwe bila usimbaji fiche kwenye kumbukumbu ya ujumbe.',
+    'لا تُحفظ الرسالة النصية التي تحتوي على كلمة المرور بصيغة غير مشفّرة في سجل الرسائل.',
+    'O SMS com a palavra-passe nunca é guardado em texto simples no registo de mensagens.',
+  ],
+  'Ces identifiants ne seront plus affichés après fermeture. Le parent peut modifier son mot de passe dans les réglages du compte.': [
+    'These credentials will no longer be shown after this window closes. The parent can change the password in account settings.',
+    'Kitambulisho hiki hakitaonyeshwa tena baada ya dirisha hili kufungwa. Mzazi anaweza kubadilisha nenosiri kwenye mipangilio ya akaunti.',
+    'لن تظهر بيانات الدخول مجدداً بعد إغلاق هذه النافذة. يمكن لولي الأمر تغيير كلمة المرور من إعدادات الحساب.',
+    'Estas credenciais deixarão de ser exibidas quando esta janela fechar. O encarregado pode alterar a palavra-passe nas definições da conta.',
+  ],
+  'E-mail de bienvenue envoyé à {email}.': [
+    'Welcome email sent to {email}.',
+    'Barua pepe ya ukaribisho imetumwa kwa {email}.',
+    'تم إرسال رسالة الترحيب الإلكترونية إلى {email}.',
+    'E-mail de boas-vindas enviado para {email}.',
+  ],
+  'E-mail en attente pour {email}.': [
+    'Email queued for {email}.',
+    'Barua pepe inasubiri kutumwa kwa {email}.',
+    'البريد الإلكتروني بانتظار الإرسال إلى {email}.',
+    'E-mail em fila para {email}.',
+  ],
+  'E-mail non confirmé : remettez les identifiants au parent par un autre canal.': [
+    'Email not confirmed: provide the credentials to the parent through another channel.',
+    'Barua pepe haijathibitishwa: mpe mzazi kitambulisho kupitia njia nyingine.',
+    'لم يتم تأكيد البريد الإلكتروني: سلّم بيانات الدخول إلى ولي الأمر عبر قناة أخرى.',
+    'E-mail não confirmado: entregue as credenciais ao encarregado por outro canal.',
+  ],
+  'Vérifiez le fournisseur e-mail et transmettez les identifiants par téléphone ou WhatsApp.': [
+    'Check the email provider and share the credentials by phone or WhatsApp.',
+    'Angalia mtoa huduma wa barua pepe na utume kitambulisho kwa simu au WhatsApp.',
+    'تحقّق من مزوّد البريد الإلكتروني وأرسل بيانات الدخول عبر الهاتف أو واتساب.',
+    'Verifique o fornecedor de e-mail e partilhe as credenciais por telefone ou WhatsApp.',
+  ],
+  'Identifiants parent — contenu masqué': [
+    'Parent credentials — content hidden',
+    'Kitambulisho cha mzazi — maudhui yamefichwa',
+    'بيانات دخول ولي الأمر — المحتوى مخفي',
+    'Credenciais do encarregado — conteúdo oculto',
+  ],
+  'Contenu confidentiel non conservé; réinitialisez les identifiants pour générer un nouvel envoi.': [
+    'Confidential content is not retained; reset the credentials to generate a new send.',
+    'Maudhui ya siri hayahifadhiwi; weka upya kitambulisho ili kuunda utumaji mpya.',
+    'لا يُحتفظ بالمحتوى السري؛ أعد تعيين بيانات الدخول لإنشاء عملية إرسال جديدة.',
+    'O conteúdo confidencial não é guardado; redefina as credenciais para gerar um novo envio.',
+  ],
+  'E-mail de bienvenue accepté par le service d’envoi.': [
+    'Welcome email accepted by the sending service.',
+    'Barua pepe ya ukaribisho imekubaliwa na huduma ya utumaji.',
+    'قبلت خدمة الإرسال رسالة الترحيب الإلكترونية.',
+    'E-mail de boas-vindas aceite pelo serviço de envio.',
+  ],
+  'E-mail en attente de traitement.': [
+    'Email queued for processing.',
+    'Barua pepe inasubiri kushughulikiwa.',
+    'البريد الإلكتروني بانتظار المعالجة.',
+    'E-mail em fila para processamento.',
+  ],
+  'L’e-mail n’a pas été confirmé. Vérifiez le canal ou remettez l’accès au parent.': [
+    'Email delivery was not confirmed. Check the channel or provide the access details to the parent.',
+    'Utumaji wa barua pepe haujathibitishwa. Angalia njia au mpe mzazi taarifa za kuingia.',
+    'لم يتم تأكيد إرسال البريد الإلكتروني. تحقّق من القناة أو سلّم بيانات الدخول إلى ولي الأمر.',
+    'O envio do e-mail não foi confirmado. Verifique o canal ou entregue os dados de acesso ao encarregado.',
+  ],
+  'Détail e-mail :': [
+    'Email detail:', 'Maelezo ya barua pepe:', 'تفاصيل البريد الإلكتروني:', 'Detalhe do e-mail:',
+  ],
+  'Détail SMS :': [
+    'SMS detail:', 'Maelezo ya SMS:', 'تفاصيل الرسالة النصية:', 'Detalhe do SMS:',
+  ],
+  'Le mot de passe n’est pas conservé en clair dans le journal SMS.': [
+    'The password is not stored in plaintext in the SMS log.',
+    'Nenosiri halihifadhiwi bila usimbaji fiche kwenye kumbukumbu ya SMS.',
+    'لا تُحفظ كلمة المرور بصيغة غير مشفّرة في سجل الرسائل النصية.',
+    'A palavra-passe não é guardada em texto simples no registo de SMS.',
+  ],
+  'Le mot de passe précédent est remplacé. Consultez les statuts e-mail et SMS ci-dessus.': [
+    'The previous password has been replaced. Check the email and SMS statuses above.',
+    'Nenosiri la awali limebadilishwa. Angalia hali za barua pepe na SMS hapo juu.',
+    'تم استبدال كلمة المرور السابقة. راجع حالتي البريد الإلكتروني والرسائل النصية أعلاه.',
+    'A palavra-passe anterior foi substituída. Consulte acima os estados do e-mail e do SMS.',
+  ],
   'Sous-titres': ['Subtitles', 'Manukuu', 'الترجمة النصية', 'Legendas'],
   'Ex. Complexe scolaire La Grâce': [
     'e.g. La Grâce School Complex', 'Mf. Shule ya La Grâce', 'مثال: مجمع لا غراس المدرسي', 'Ex.: Complexo Escolar La Grâce',

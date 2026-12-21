@@ -41,7 +41,9 @@ import { metricsSnapshot, healthProbe } from '../metrics.js';
 import {
   MODULES, MODULE_CODES, modulesForTenant, setPlatformModuleOverride, moduleByCode,
 } from '../modules.js';
-import { INSTITUTION_TYPE_IDS, normalizeInstitutionType } from '../institution-types.js';
+import {
+  INSTITUTION_TYPE_IDS, isHigherEducationInstitution, normalizeInstitutionType,
+} from '../institution-types.js';
 import { publicAppUrl } from '../env.js';
 
 const router = Router();
@@ -190,8 +192,8 @@ router.post('/signup', asyncHandler(async (req, res) => {
   const plan = planById(data.plan ?? 'pro');
   if (!plan) throw badRequest('Offre inconnue.');
   const institutionType = normalizeInstitutionType(data.institutionType, data.kind);
-  if (plan.manualOnly || data.kind === 'universite' || institutionType === 'universite') {
-    throw badRequest('Les établissements universitaires ouvrent leur compte auprès du support. Aucun compte ni paiement universitaire ne peut être créé depuis ce parcours public.');
+  if (plan.manualOnly || isHigherEducationInstitution({ kind: data.kind, institutionType })) {
+    throw badRequest('Les établissements d’enseignement supérieur (universités, instituts et centres de formation) ouvrent leur compte auprès du support. Aucun compte ni paiement universitaire ne peut être créé depuis ce parcours public.');
   }
 
   const tenantId = uid('tnt');
@@ -332,6 +334,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
  * e-mail au client quand un fournisseur est configuré.
  */
 router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const data = parseBody(z.object({
     name: z.string().min(3, "Nom de l'établissement requis.").max(120),
     kind: z.enum(['ecole', 'universite', 'mixte']).default('ecole'),
@@ -368,8 +371,8 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
   );
   run(
     `INSERT INTO users (id, email, password_hash, name, role, phone, title, avatar_color, platform_role,
-       tenant_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'admin', ?, 'Direction', '#0f766e', NULL, ?, ?, ?)`,
+       tenant_id, created_at, updated_at, must_change_password)
+     VALUES (?, ?, ?, ?, 'admin', ?, 'Direction', '#0f766e', NULL, ?, ?, ?, 1)`,
     userId, email, hashPassword(password), data.ownerName.trim(), data.phone ?? null, tenantId, ts, ts,
   );
   run('UPDATE tenants SET owner_id = ? WHERE id = ?', userId, tenantId);
@@ -421,7 +424,7 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
     owner: { id: userId, email, name: data.ownerName.trim() },
     temporaryPassword: password,
     emailStatus: emailResult.status,
-    message: `Espace créé. Mot de passe provisoire : ${password}`,
+    message: `Espace créé. Mot de passe provisoire : ${password}. Il doit être remplacé lors de la première connexion, avant l’accès au portail.`,
   });
 }));
 
@@ -537,6 +540,124 @@ router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer'
           : null,
       };
     }),
+  });
+}));
+
+const additionRequestForPlatform = (row) => ({
+  id: row.id,
+  name: row.name,
+  kind: row.kind,
+  institutionType: normalizeInstitutionType(row.institution_type, row.kind),
+  country: row.country,
+  countryCode: row.country_code,
+  currency: row.currency,
+  city: row.city ?? null,
+  email: row.email ?? null,
+  phone: row.phone ?? null,
+  sourcePlan: row.source_plan,
+  status: row.status,
+  requesterName: row.requester_name,
+  requesterEmail: row.requester_email,
+  sourceTenantId: row.source_tenant_id,
+  sourceTenantName: row.source_tenant_name ?? null,
+  reviewNote: row.review_note ?? null,
+  reviewedByName: row.reviewed_by_name ?? null,
+  reviewedAt: row.reviewed_at ?? null,
+  createdAt: row.created_at,
+  schoolId: row.resulting_tenant_id ?? null,
+});
+
+router.get('/school-addition-requests', requirePlatform('owner', 'manager'), asyncHandler(async (_req, res) => {
+  const rows = all(`SELECT r.*, t.name AS source_tenant_name
+    FROM tenant_addition_requests r LEFT JOIN tenants t ON t.id=r.source_tenant_id
+    ORDER BY CASE r.status WHEN 'en_attente' THEN 0 ELSE 1 END, r.created_at DESC LIMIT 100`);
+  res.json({ items: rows.map(additionRequestForPlatform) });
+}));
+
+const additionDecisionSchema = z.object({
+  decision: z.enum(['approuve', 'refuse']),
+  note: z.string().trim().max(500).optional(),
+}).strict();
+const ADDITION_MAX_SCHOOLS = 12;
+
+router.patch('/school-addition-requests/:id', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const data = parseBody(additionDecisionSchema, req.body ?? {});
+  let approvedTenant = null;
+  let reviewedRequest;
+  const timestamp = now();
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const request = get('SELECT * FROM tenant_addition_requests WHERE id=?', req.params.id);
+    if (!request) throw notFound('Demande d’établissement introuvable.');
+    if (request.status !== 'en_attente') throw conflict('Cette demande a déjà été traitée.');
+    const requester = get('SELECT id,name,email,role FROM users WHERE id=?', request.requester_id);
+    if (!requester || requester.role !== 'admin') throw conflict('Le compte direction associé à cette demande n’est plus actif.');
+
+    if (data.decision === 'approuve') {
+      const source = get('SELECT * FROM tenants WHERE id=?', request.source_tenant_id);
+      if (!source || !['pro', 'universite'].includes(source.plan ?? '')) {
+        throw conflict('Le compte source n’est plus éligible au plan Pro ou Université.');
+      }
+      const owned = new Set(all('SELECT id FROM tenants WHERE owner_id=?', requester.id).map((row) => row.id));
+      if (!source.owner_id || source.owner_id === requester.id) owned.add(source.id);
+      if (owned.size >= ADDITION_MAX_SCHOOLS) throw conflict(`Le compte a atteint la limite de ${ADDITION_MAX_SCHOOLS} établissements.`);
+      if (get('SELECT id FROM tenants WHERE (owner_id=? OR id=?) AND lower(name)=lower(?) LIMIT 1',
+        requester.id, source.id, request.name)) {
+        throw conflict('Un établissement portant déjà ce nom existe pour ce compte.');
+      }
+
+      const tenantId = uid('tnt');
+      run(`INSERT INTO tenants (id,name,kind,institution_type,country,country_code,currency,email,phone,status,plan,
+          trial_ends_at,seats,owner_id,notes,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,'essai','pro',?,12,?,?,?,?)`,
+      tenantId, request.name, request.kind, normalizeInstitutionType(request.institution_type, request.kind),
+      request.country, request.country_code, request.currency,
+      request.email ?? requester.email ?? null, request.phone ?? null,
+      trialEndsAt(TRIAL_DAYS), requester.id,
+      `Créé après approbation de la demande ${request.id} par ${req.user.name} — essai de ${TRIAL_DAYS} jours`, timestamp, timestamp);
+      if (request.city) run('UPDATE tenants SET city=? WHERE id=?', request.city, tenantId);
+      approvedTenant = get('SELECT * FROM tenants WHERE id=?', tenantId);
+      run(`UPDATE tenant_addition_requests SET status='approuve',resulting_tenant_id=?,review_note=?,reviewed_by=?,
+          reviewed_by_name=?,reviewed_at=?,updated_at=? WHERE id=? AND status='en_attente'`,
+      tenantId, data.note || null, req.user.id, req.user.name, timestamp, timestamp, request.id);
+
+      const auditId = recordAudit({
+        req, action: 'plateforme.etablissement.ajout_approuve', entity: 'tenant_addition_request', entityId: request.id,
+        before: { status: 'en_attente' }, after: { status: 'approuve', tenantId, plan: approvedTenant.plan },
+        schoolId: tenantId, tenantId,
+      });
+      if (!auditId) throw new Error('Journal d’audit indisponible; la demande n’a pas été approuvée.');
+      notify({ userId: requester.id, tenantId, kind: 'bienvenue',
+        title: `Demande approuvée — ${approvedTenant.name}`,
+        body: `Votre nouvel espace est prêt. Un essai de ${TRIAL_DAYS} jours commence après validation; ouvrez-le depuis Établissements.`,
+        link: '/app/etablissements' });
+    } else {
+      run(`UPDATE tenant_addition_requests SET status='refuse',review_note=?,reviewed_by=?,reviewed_by_name=?,
+          reviewed_at=?,updated_at=? WHERE id=? AND status='en_attente'`,
+      data.note || null, req.user.id, req.user.name, timestamp, timestamp, request.id);
+      const auditId = recordAudit({
+        req, action: 'plateforme.etablissement.ajout_refuse', entity: 'tenant_addition_request', entityId: request.id,
+        before: { status: 'en_attente' }, after: { status: 'refuse', note: data.note || null },
+        schoolId: request.source_tenant_id, tenantId: request.source_tenant_id,
+      });
+      if (!auditId) throw new Error('Journal d’audit indisponible; la décision n’a pas été enregistrée.');
+      notify({ userId: requester.id, tenantId: request.source_tenant_id, kind: 'support',
+        title: `Demande non approuvée — ${request.name}`,
+        body: data.note || 'L’équipe plateforme n’a pas pu approuver cette demande.',
+        link: '/app/etablissements' });
+    }
+
+    reviewedRequest = get('SELECT * FROM tenant_addition_requests WHERE id=?', request.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà terminée */ }
+    throw error;
+  }
+
+  res.json({
+    request: additionRequestForPlatform({ ...reviewedRequest, source_tenant_name: get('SELECT name FROM tenants WHERE id=?', reviewedRequest.source_tenant_id)?.name }),
+    tenant: approvedTenant ? tenantPublic(approvedTenant) : null,
   });
 }));
 
@@ -1279,6 +1400,7 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
 
 /** Réinitialise l'accès du responsable : mot de passe provisoire + e-mail. */
 router.post('/tenants/:id/owner/access', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
   const owner = tenant.owner_id
@@ -1288,7 +1410,7 @@ router.post('/tenants/:id/owner/access', requirePlatform('owner', 'manager', 'su
 
   const temporaryPassword = `sna-${crypto.randomBytes(4).toString('hex')}`;
   const updatedAt = now();
-  run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(temporaryPassword), updatedAt, owner.id);
+  run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', hashPassword(temporaryPassword), updatedAt, owner.id);
   revokeAllSessions(owner.id);
   run('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL', updatedAt, owner.id);
   recordAudit({
@@ -1315,7 +1437,7 @@ router.post('/tenants/:id/owner/access', requirePlatform('owner', 'manager', 'su
     email: owner.email,
     temporaryPassword,
     mail: sent?.status ?? 'echec',
-    message: `Accès réinitialisé pour ${owner.email}. Transmettez le mot de passe provisoire à la direction.`,
+    message: `Accès réinitialisé pour ${owner.email}. Transmettez le mot de passe provisoire à la direction et indiquez qu’il doit être remplacé lors de la première connexion, avant l’accès au portail.`,
   });
 }));
 
@@ -1709,6 +1831,7 @@ router.get('/staff', requirePlatform('manager', 'support'), asyncHandler(async (
 }));
 
 router.post('/staff', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const data = parseBody(staffSchema, req.body);
   const email = data.email.toLowerCase().trim();
   if (get('SELECT id FROM users WHERE lower(email) = ?', email)) throw badRequest('Cette adresse est déjà utilisée.');
@@ -1717,15 +1840,18 @@ router.post('/staff', requirePlatform('manager'), asyncHandler(async (req, res) 
   const password = data.password ?? `agent.${Math.random().toString(36).slice(2, 10)}`;
   run(
     `INSERT INTO users (id, email, password_hash, name, role, phone, title, avatar_color, platform_role,
-       tenant_id, created_at, updated_at, status)
-     VALUES (?, ?, ?, ?, 'admin', ?, ?, ?, ?, NULL, ?, ?, 'actif')`,
+       tenant_id, created_at, updated_at, status, must_change_password)
+     VALUES (?, ?, ?, ?, 'admin', ?, ?, ?, ?, NULL, ?, ?, 'actif', ?)`,
     id, email, hashPassword(password), data.name.trim(), data.phone ?? null,
     PLATFORM_ROLES[data.platformRole]?.label ?? 'Agent', '#0f766e', data.platformRole, ts, ts,
+    Number(!data.password),
   );
   notify({
     userId: id, tenantId: null, kind: 'equipe',
     title: 'Bienvenue dans l’équipe School Net Academy',
-    body: `Votre accès ${PLATFORM_ROLES[data.platformRole]?.label ?? ''} est actif. Pensez à changer votre mot de passe.`,
+    body: data.password
+      ? `Votre accès ${PLATFORM_ROLES[data.platformRole]?.label ?? ''} est actif. Le mot de passe choisi lors de sa création peut être modifié dans vos paramètres.`
+      : `Votre accès ${PLATFORM_ROLES[data.platformRole]?.label ?? ''} est actif. Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.`,
     link: '/plateforme',
   });
   const emailResult = await sendMail({
@@ -1751,6 +1877,7 @@ router.post('/staff', requirePlatform('manager'), asyncHandler(async (req, res) 
 }));
 
 router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const member = get('SELECT * FROM users WHERE id = ? AND platform_role IS NOT NULL', req.params.id);
   if (!member) throw notFound('Membre introuvable.');
   const data = parseBody(z.object({
@@ -1765,7 +1892,10 @@ router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, 
   if (data.name) { fields.push('name = ?'); params.push(data.name); }
   if (data.platformRole) { fields.push('platform_role = ?', 'title = ?'); params.push(data.platformRole, PLATFORM_ROLES[data.platformRole].label); }
   if (data.phone !== undefined) { fields.push('phone = ?'); params.push(data.phone); }
-  if (data.password) { fields.push('password_hash = ?'); params.push(hashPassword(data.password)); }
+  if (data.password) {
+    fields.push('password_hash = ?', 'must_change_password = ?');
+    params.push(hashPassword(data.password), 1);
+  }
   if (data.status) {
     if (member.platform_role === 'owner' && data.status === 'suspendu') {
       throw badRequest('Le propriétaire de la plateforme ne peut pas être suspendu.');
@@ -1777,8 +1907,8 @@ router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, 
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
   run(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, ...params);
-  // Une suspension coupe immédiatement les sessions ouvertes : un agent qui
-  // quitte l'équipe ne doit pas garder l'accès jusqu'à l'expiration du cookie.
+  // Une suspension ou un remplacement de mot de passe coupe immédiatement les sessions ouvertes.
+  if (data.password) revokeAllSessions(req.params.id);
   if (data.status === 'suspendu') {
     revokeAllSessions(req.params.id);
     void logEvent('platform_staff_suspended', { staffId: req.params.id, by: req.user.id });
@@ -2208,6 +2338,7 @@ router.post('/access-requests/:id/link', requirePlatform('owner', 'manager', 'su
 
 /** Définit un mot de passe temporaire et le renvoie une seule fois. */
 router.post('/access-requests/:id/temp-password', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const request = get('SELECT * FROM access_requests WHERE id = ?', req.params.id);
   if (!request) throw notFound("Demande d'accès introuvable.");
   if (request.status !== 'ouverte') throw badRequest('Cette demande est déjà traitée.');
@@ -2221,7 +2352,7 @@ router.post('/access-requests/:id/temp-password', requirePlatform('owner', 'mana
     if (!get("SELECT id FROM access_requests WHERE id = ? AND status = 'ouverte'", request.id)) {
       throw badRequest('Cette demande a déjà été traitée.');
     }
-    run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', hashPassword(password), timestamp, user.id);
+    run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', hashPassword(password), timestamp, user.id);
     revokeAllSessions(user.id);
     run("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL", timestamp, user.id);
     run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = ?, note = ?, updated_at = ? WHERE id = ?",
@@ -2244,7 +2375,7 @@ router.post('/access-requests/:id/temp-password', requirePlatform('owner', 'mana
       intro: `Bonjour ${user.name || ''}, l’équipe School Net Academy a réinitialisé votre mot de passe.`,
       blocks: [
         { text: `Mot de passe provisoire : ${password}` },
-        { text: 'Connectez-vous puis changez-le immédiatement depuis Paramètres → Sécurité.' },
+        { text: 'Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.' },
       ],
       cta: { label: 'Se connecter', url: `${publicAppUrl()}/connexion` },
     }),
@@ -2357,7 +2488,8 @@ router.put('/integration/messaging-service', requirePlatform('owner'), asyncHand
     saveOutboundMessagingEnabled(enabled);
     if (!enabled) {
       const cancelled = run(
-        `UPDATE sms_outbox SET status = 'simule', error = ?
+        `UPDATE sms_outbox SET status = 'simule', error = ?, body_encrypted = NULL,
+           sensitive_expires_at = NULL, claimed_at = NULL, claimed_by = NULL
           WHERE provider = 'device' AND status IN ('en_attente', 'envoi')`,
         'Annulé : la messagerie SMS/WhatsApp a été suspendue; ce message ne sera pas envoyé après réactivation.',
       );
@@ -2814,8 +2946,9 @@ router.get('/sms', requirePlatform('manager', 'support', 'finance', 'owner'), as
   res.json({
     messagingEnabled: outboundMessagingEnabled(),
     items: rows.map((row) => ({
-      id: row.id, to: row.to_number, body: row.body, status: row.status,
-      provider: row.provider, error: row.error, createdAt: row.created_at, sentAt: row.sent_at,
+      id: row.id, to: row.to_number, body: row.body, sensitive: Number(row.sensitive) === 1,
+      status: row.status, provider: row.provider, error: row.error,
+      createdAt: row.created_at, sentAt: row.sent_at,
     })),
     stats: {
       total: stats?.total ?? 0, envoyes: stats?.envoyes ?? 0,

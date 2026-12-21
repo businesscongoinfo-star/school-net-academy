@@ -21,6 +21,18 @@ export const STUDENT_PROFILE_TYPE_IDS = Object.freeze([
   'universite', 'institut', 'centre_formation', 'groupe_mixte',
 ]);
 
+export const HIGHER_EDUCATION_TYPE_IDS = Object.freeze([
+  'universite', 'institut', 'centre_formation',
+]);
+
+/** Les établissements supérieurs définissent eux-mêmes leurs matières et niveaux. */
+export function isHigherEducationInstitution(institution) {
+  if (!institution) return false;
+  const kind = String(institution.kind ?? '').trim();
+  const type = normalizeInstitutionType(institution.institution_type ?? institution.institutionType, kind);
+  return kind === 'universite' || HIGHER_EDUCATION_TYPE_IDS.includes(type);
+}
+
 /** Expression SQL commune aux portails et invitations d'étudiants. */
 export const STUDENT_PROFILE_TENANT_SQL = "(t.kind IN ('universite','mixte') OR t.institution_type IN ('universite','institut','centre_formation','groupe_mixte'))";
 

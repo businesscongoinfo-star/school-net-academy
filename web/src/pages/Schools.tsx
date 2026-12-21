@@ -2,7 +2,7 @@ import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI }
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Building2, Plus, CheckCircle2, ArrowRightLeft, Trash2, GraduationCap, Users, Wallet, Info, ExternalLink, Mail, ShieldCheck,
+  Building2, Plus, CheckCircle2, ArrowRightLeft, Trash2, GraduationCap, Users, Wallet, Info, ExternalLink, Mail, ShieldCheck, Clock3, XCircle,
 } from 'lucide-react';
 import { del, get, post, ApiError } from '../lib/api';
 import {
@@ -33,10 +33,20 @@ type School = {
   counts: { students: number; classes: number; teachers: number; payments: number };
 };
 
+type SchoolAdditionRequest = {
+  id: string; name: string; kind: string; institutionType: string; country: string;
+  countryCode: string; currency: string; sourcePlan: string; status: 'en_attente' | 'approuve' | 'refuse';
+  schoolId: string | null; reviewNote: string | null; reviewedAt: string | null; createdAt: string;
+};
+
 type SchoolsResponse = {
   items: School[];
   active: string | null;
-  canAdd: boolean;
+  canRequest: boolean;
+  planEligible: boolean;
+  requestLimitReached: boolean;
+  requestPending: boolean;
+  requests: SchoolAdditionRequest[];
   limit: number;
   total: number;
 };
@@ -96,7 +106,7 @@ export function Schools() {
   });
 
   const create = useMutation({
-    mutationFn: () => post<{ school: School | null }>('/schools', {
+    mutationFn: () => post<{ request: SchoolAdditionRequest; message: string }>('/schools/requests', {
       ...form,
       city: form.city.trim() || null,
       phone: form.phone.trim() || null,
@@ -106,9 +116,9 @@ export function Schools() {
       setAdding(false);
       setForm(emptyForm);
       await queryClient.invalidateQueries({ queryKey: ['schools', 'mine'] });
-      toast.success(`${data.school?.name ?? 'Établissement'} est créé. Ouvrez-le pour y travailler.`);
+      toast.success('Demande transmise', data.message);
     },
-    onError: (error) => toast.error(error instanceof ApiError ? error.message : "La création de l'établissement a échoué."),
+    onError: (error) => toast.error(error instanceof ApiError ? error.message : "La demande d'établissement a échoué."),
   });
 
   function beginClosure(action: 'request' | 'remove-empty', school: School) {
@@ -171,6 +181,7 @@ export function Schools() {
   }
 
   const items = schools.data?.items ?? [];
+  const requests = schools.data?.requests ?? [];
   const totals = items.reduce(
     (acc, item) => ({
       students: acc.students + item.counts.students,
@@ -186,11 +197,35 @@ export function Schools() {
         title={__snaT("Établissements")}
         subtitle="Les établissements gérés par votre compte, avec leurs effectifs réels."
         actions={isAdmin && (
-          <Button variant="primary" icon={Plus} onClick={() => setAdding(true)} disabled={!schools.data?.canAdd}>
-            Ajouter un établissement
+          <Button variant="primary" icon={Plus} onClick={() => setAdding(true)} disabled={!schools.data?.canRequest}>
+            Demander un établissement
           </Button>
         )}
       />
+
+      {isAdmin && schools.data && !schools.data.planEligible && (
+        <Card className="card-pad" style={{ marginBottom: 16 }}>
+          <div className="row gap-10" style={{ alignItems: 'flex-start' }}>
+            <Info size={16} style={{ marginTop: 2 }} />
+            <p className="small muted" style={{ margin: 0 }}>
+              La demande d’un établissement supplémentaire est réservée aux comptes <strong>Pro</strong> et <strong>Université</strong>. Consultez Abonnement pour vérifier votre offre.
+            </p>
+          </div>
+        </Card>
+      )}
+      {isAdmin && schools.data?.requestPending && (
+        <Card className="card-pad" style={{ marginBottom: 16 }}>
+          <div className="row gap-10" style={{ alignItems: 'flex-start' }}>
+            <Clock3 size={16} style={{ marginTop: 2 }} />
+            <p className="small muted" style={{ margin: 0 }}>Une demande d’ajout est en attente. Aucun espace n’est créé et aucun SMS n’est déclenché avant validation.</p>
+          </div>
+        </Card>
+      )}
+      {isAdmin && schools.data?.requestLimitReached && (
+        <Card className="card-pad" style={{ marginBottom: 16 }}>
+          <p className="small muted" style={{ margin: 0 }}>La limite de {schools.data.limit} établissements rattachés à un compte est atteinte.</p>
+        </Card>
+      )}
 
       {items.length > 1 && (
         <div className="stats-grid" style={{ marginBottom: 16 }}>
@@ -279,13 +314,34 @@ export function Schools() {
             </Card>
           )}
 
+          {requests.length > 0 && (
+            <Card className="card-pad">
+              <div className="section-head"><h2>Demandes d’ajout</h2></div>
+              <div className="stack gap-10">
+                {requests.map((request) => (
+                  <div key={request.id} className="row gap-10 wrap" style={{ justifyContent: 'space-between', padding: '10px 0', borderTop: '1px solid var(--line)' }}>
+                    <div className="grow" style={{ minWidth: 180 }}>
+                      <strong>{request.name}</strong>
+                      <div className="tiny muted">{institutionTypeLabel(request.institutionType)} · {request.country} · {new Date(request.createdAt).toLocaleDateString('fr-FR')}</div>
+                      {request.reviewNote && <div className="tiny muted">Réponse : {request.reviewNote}</div>}
+                    </div>
+                    <div className="row gap-8 wrap">
+                      {request.status === 'en_attente' ? <Badge tone="warning"><Clock3 size={12} /> En attente</Badge>
+                        : request.status === 'approuve' ? <Badge tone="success"><CheckCircle2 size={12} /> Approuvée</Badge>
+                          : <Badge tone="danger"><XCircle size={12} /> Refusée</Badge>}
+                      {request.schoolId && <Button size="sm" variant="secondary" onClick={() => open.mutate(request.schoolId!)}>Ouvrir l’établissement</Button>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
           <Card className="card-pad">
             <div className="row gap-10" style={{ alignItems: 'flex-start' }}>
               <Info size={16} style={{ marginTop: 2 }} />
               <p className="small muted" style={{ margin: 0 }}>
-                Ajouter un établissement crée un espace <strong>vide</strong> : rien n'est copié ni supprimé.
-                Chaque établissement garde ses élèves, ses classes, son personnel et ses paiements.
-                Vous pouvez revenir à tout moment sur votre établissement d'origine depuis cette page.
+                Chaque établissement garde ses propres élèves, classes, personnel et paiements. Les espaces supplémentaires sont créés seulement après validation de l’équipe plateforme; rien n’est copié depuis votre établissement actuel.
               </p>
             </div>
           </Card>
@@ -295,13 +351,13 @@ export function Schools() {
       <Modal
         open={adding}
         onClose={() => setAdding(false)}
-        title="Ajouter un établissement"
-        description="Un nouvel espace, rattaché à votre compte, avec son propre personnel et ses propres élèves."
+        title="Demander un établissement"
+        description="Votre demande sera examinée par l’équipe plateforme. Aucun espace ni envoi SMS n’est créé avant validation."
         footer={(
           <>
             <Button variant="ghost" onClick={() => setAdding(false)}>{__snaT("Annuler")}</Button>
             <Button variant="primary" icon={Plus} loading={create.isPending} onClick={() => create.mutate()}>
-              Créer l'établissement
+              Envoyer la demande
             </Button>
           </>
         )}

@@ -7,7 +7,7 @@ import { ApiError, get, post } from '../../lib/api';
 import { Badge, Button, Card, Field, Input, Select } from '../../components/ui';
 import type { Invoice } from './types';
 import { MonerailsCoverage } from '../../components/monerails-coverage';
-import { useAuth } from '../../lib/auth';
+import { preserveAuthForNextNavigation, useAuth } from '../../lib/auth';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { StaticText } from '../../components/static-text';
 import { formatReceiptAmount, ReceiptDocument, type ReceiptDocumentData } from '../../components/ReceiptDocument';
@@ -142,6 +142,7 @@ export function FamilyInvoices() {
         else popup.close();
         pendingCheckoutWindow.current = null;
       } else if (openNextActionAfterVerify.current && result.state === 'en_attente' && redirectUrl) {
+        preserveAuthForNextNavigation();
         window.location.assign(redirectUrl);
       }
       openNextActionAfterVerify.current = false;
@@ -187,6 +188,7 @@ export function FamilyInvoices() {
       const hostedUrl = verifiedMonerailsCheckoutUrl(intent.checkoutUrl);
       if (hostedUrl) {
         setMessage(`${intent.reference} : ouverture de la page sécurisée Monerails…`);
+        preserveAuthForNextNavigation();
         window.location.assign(hostedUrl);
         return;
       }

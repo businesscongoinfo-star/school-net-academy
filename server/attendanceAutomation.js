@@ -9,7 +9,9 @@ const MAX_MARKS_PER_GROUP = 300;
 const MAX_MARKS_PER_JOB = 2_000;
 const NOTIFICATION_BATCH = 8;
 const CLAIM_TIMEOUT_MS = 5 * 60_000;
-const GRACE_MINUTES = 15;
+const DEFAULT_GRACE_MINUTES = 15;
+const MIN_GRACE_MINUTES = 0;
+const MAX_GRACE_MINUTES = 120;
 
 const PREFERRED_TIME_ZONE_BY_COUNTRY = {
   CG: 'Africa/Brazzaville', CD: 'Africa/Kinshasa', CM: 'Africa/Douala',
@@ -61,15 +63,19 @@ function rawSetting(schoolId) {
 }
 
 export function attendanceAutomationConfig(schoolId) {
-  if (!schoolId) return { enabled: false, graceMinutes: 15, timeZone: 'Africa/Brazzaville' };
+  if (!schoolId) return { enabled: false, graceMinutes: DEFAULT_GRACE_MINUTES, timeZone: 'Africa/Brazzaville' };
   const saved = rawSetting(schoolId);
   const { timeZones } = attendanceTimeZoneOptions(schoolId);
+  const savedGraceMinutes = saved.graceMinutes;
+  const graceMinutes = Number.isInteger(savedGraceMinutes)
+      && savedGraceMinutes >= MIN_GRACE_MINUTES && savedGraceMinutes <= MAX_GRACE_MINUTES
+    ? savedGraceMinutes : DEFAULT_GRACE_MINUTES;
   const timeZone = typeof saved.timeZone === 'string'
       && validTimeZone(saved.timeZone) && timeZones.includes(saved.timeZone)
     ? saved.timeZone : defaultTimeZone(schoolId);
   return {
     enabled: saved.enabled === true,
-    graceMinutes: GRACE_MINUTES,
+    graceMinutes,
     timeZone,
   };
 }
@@ -78,8 +84,9 @@ export function saveAttendanceAutomationConfig(schoolId, value = {}) {
   if (!schoolId) throw new Error('Établissement requis.');
   if (typeof value.enabled !== 'boolean') throw new Error('Le statut d’activation est invalide.');
   const graceMinutes = Number(value.graceMinutes);
-  if (graceMinutes !== GRACE_MINUTES) {
-    throw new Error(`Le délai de tolérance est fixé à ${GRACE_MINUTES} minutes.`);
+  if (!Number.isInteger(graceMinutes)
+      || graceMinutes < MIN_GRACE_MINUTES || graceMinutes > MAX_GRACE_MINUTES) {
+    throw new Error(`Le délai de tolérance doit être compris entre ${MIN_GRACE_MINUTES} et ${MAX_GRACE_MINUTES} minutes.`);
   }
   const timeZone = String(value.timeZone ?? '').trim();
   const { countryCode, timeZones } = attendanceTimeZoneOptions(schoolId);
@@ -250,7 +257,7 @@ function candidatesForGroup(schoolId, date, group) {
 
 /**
  * Crée les absences arrivées à échéance à partir de l'emploi du temps réel.
- * Le délai part du début prévu (15 minutes par défaut), jamais de la fin du cours.
+ * Le délai configurable part du début prévu (15 minutes par défaut), jamais de la fin du cours.
  * Aucun élève n'est marqué absent les jours sans séance planifiée; une présence
  * « Journée » ou un pointage correspondant à la période bloque l'automatisation.
  */

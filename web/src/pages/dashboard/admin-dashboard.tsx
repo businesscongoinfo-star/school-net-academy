@@ -45,10 +45,15 @@ const ADMIN_SHORTCUTS: Shortcut[] = [
   { to: '/app/inscriptions', label: 'Admissions', hint: 'Dossiers en attente', icon: ClipboardList },
   { to: '/app/classes', label: 'Classes', hint: 'Effectifs et niveaux', icon: School },
   { to: '/app/emploi-du-temps', label: 'Emploi du temps', hint: 'Séances et salles', icon: CalendarClock },
+  { to: '/app/resultats#promotion-deliberation', label: 'Délibérations & passages annuels', hint: 'Clôture, promotion, redoublement ou diplôme', icon: Award },
   { to: '/app/cartes', label: 'Cartes scolaires', hint: 'QR, code-barres, NFC', icon: CreditCard },
   { to: '/app/messages', label: 'Messagerie', hint: 'Familles et sécurité', icon: MessagesSquare },
   { to: '/app/assistance', label: 'Assistance', hint: 'Tickets et support', icon: LifeBuoy },
   { to: '/app/rapports', label: 'Rapports', hint: 'Analyses et risques', icon: BarChart3 },
+  { to: '/app/presences-equipe', label: 'Présences du personnel', hint: 'Arrivées et départs · QR/NFC', icon: Clock },
+  { to: '/app/enseignants', label: 'Enseignants', hint: 'Profils, cartes et affectations', icon: GraduationCap },
+  { to: '/app/equipe', label: 'Équipe & accès', hint: 'Comptes et autorisations', icon: Users },
+  { to: '/app/etablissements', label: 'Établissements', hint: 'Espaces et demandes', icon: Building2 },
 ];
 
 const EARLY_CHILDHOOD_SHORTCUTS: Shortcut[] = [
@@ -59,10 +64,12 @@ const EARLY_CHILDHOOD_SHORTCUTS: Shortcut[] = [
   { to: '/app/paiements-avances', label: 'Frais et factures', hint: 'Échéances et reçus', icon: Wallet },
   { to: '/app/cantine', label: 'Repas & cantine', hint: 'Menus et repas servis', icon: Building2 },
   { to: '/app/messages', label: 'Familles', hint: 'Échanges et informations', icon: MessagesSquare },
+  { to: '/app/presences-equipe', label: 'Présences du personnel', hint: 'Arrivées et départs · QR/NFC', icon: Clock },
 ];
 
 const MIXED_ADMIN_SHORTCUTS: Shortcut[] = [
-  ...ADMIN_SHORTCUTS.slice(0, 6),
+  ...ADMIN_SHORTCUTS.slice(0, 7),
+  { to: '/app/presences-equipe', label: 'Présences du personnel', hint: 'Arrivées et départs · QR/NFC', icon: Clock },
   { to: '/app/facultes', label: 'Facultés', hint: 'Organisation universitaire', icon: Building2 },
   { to: '/app/filieres', label: 'Filières', hint: 'Programmes et diplômes', icon: Layers },
   { to: '/app/unites', label: "Unités d'enseignement", hint: 'Semestres et crédits', icon: BookOpen },

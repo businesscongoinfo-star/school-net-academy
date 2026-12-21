@@ -4,6 +4,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import JsBarcode from 'jsbarcode';
 import { GraduationCap, Lock, ShieldCheck } from 'lucide-react';
 import type { SchoolCard } from '../lib/types';
+import { cardDocumentLabel, cardDocumentType, cardPersonLabel } from '../lib/card-vocabulary';
 import { MASK, usePermissions } from '../lib/permissions';
 import { StaticText } from './static-text';
 
@@ -36,7 +37,8 @@ export function StudentIdCard({
   const initials = `${card.firstName?.[0] ?? ''}${card.lastName?.[0] ?? ''}`.toUpperCase();
   const group = card.className
     ?? (card.programName ? `${card.programName}${card.academicLevel ? ` · ${card.academicLevel}` : ''}` : 'Non affecté');
-  const kind = card.studentType === 'etudiant' ? 'Étudiant(e)' : 'Élève';
+  const documentType = cardDocumentType(card);
+  const kind = cardPersonLabel(documentType);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const verifyUrl = card.cardCode ? `${origin}/verifier/${encodeURIComponent(card.cardCode)}` : origin;
@@ -121,7 +123,7 @@ export function StudentIdCard({
             : <span className="idc-mark"><GraduationCap size="1.3em" /></span>}
           <span className="idc-brand-text">
             <span className="idc-school" title={card.schoolName}>{card.schoolName}</span>
-            <span className="idc-kind">{<StaticText source={"Carte scolaire · "} />}{card.platformName ?? 'School Net Academy'}
+            <span className="idc-kind"><StaticText source={cardDocumentLabel(documentType)} />{' · '}{card.platformName ?? 'School Net Academy'}
             </span>
           </span>
         </div>
@@ -140,7 +142,7 @@ export function StudentIdCard({
 
         <div className="idc-fields">
           <div className="idc-name" title={fullName}>{fullName}</div>
-          <div className="idc-role" title={`${kind} · ${group}`}>{kind} · {group}</div>
+          <div className="idc-role" title={`${kind} · ${group}`}><StaticText source={kind} /> · {group}</div>
 
           <dl className="idc-lines">
             <Field label={<StaticText source={"Matricule"} />} value={card.matricule} mono />

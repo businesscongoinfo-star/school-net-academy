@@ -49,6 +49,11 @@ function toJson(value) {
   return text.length > MAX_JSON ? `${text.slice(0, MAX_JSON)}…` : text;
 }
 
+function valueFromAuditJson(text) {
+  if (!text) return null;
+  try { return JSON.parse(text); } catch { return text; }
+}
+
 /** Adresse réelle du client (derrière le proxy Vercel). */
 export function clientIp(req) {
   const header = req?.headers?.['x-forwarded-for'];
@@ -80,6 +85,11 @@ export function recordAudit({
   const id = uid('aud');
   const resolvedSchool = schoolId ?? req?.schoolId ?? user?.schoolId ?? null;
   const resolvedTenant = tenantId ?? user?.tenantId ?? resolvedSchool ?? null;
+  const actionText = String(action).slice(0, 80);
+  const entityText = entity ? String(entity).slice(0, 60) : null;
+  const entityIdText = entityId ? String(entityId).slice(0, 80) : null;
+  const beforeJson = toJson(before);
+  const afterJson = toJson(after);
   try {
     run(
       `INSERT INTO audit_log (id, tenant_id, school_id, user_id, user_name, user_role, action,
@@ -91,11 +101,11 @@ export function recordAudit({
       user?.id ?? null,
       user?.name ?? 'Système',
       user?.platformRole ? `plateforme:${user.platformRole}` : (user?.role ?? null),
-      String(action).slice(0, 80),
-      entity ? String(entity).slice(0, 60) : null,
-      entityId ? String(entityId).slice(0, 80) : null,
-      toJson(before),
-      toJson(after),
+      actionText,
+      entityText,
+      entityIdText,
+      beforeJson,
+      afterJson,
       clientIp(req),
       String(req?.headers?.['user-agent'] ?? '').slice(0, 240) || null,
       now(),
@@ -103,6 +113,16 @@ export function recordAudit({
   } catch {
     // Le journal ne doit jamais faire échouer l'action métier.
     return null;
+  }
+  if (req) {
+    if (!Array.isArray(req.businessAuditEvents)) req.businessAuditEvents = [];
+    if (req.businessAuditEvents.length < 100) {
+      req.businessAuditEvents.push({
+        id, action: actionText, entity: entityText, entityId: entityIdText,
+        schoolId: resolvedSchool, tenantId: resolvedTenant,
+        before: valueFromAuditJson(beforeJson), after: valueFromAuditJson(afterJson),
+      });
+    }
   }
   return id;
 }

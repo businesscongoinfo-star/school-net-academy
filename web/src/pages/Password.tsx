@@ -3,13 +3,15 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, KeyRound, Mail, ShieldCheck } from 'lucide-react';
 import { ApiError, post } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { Logo } from '../components/logo';
 import { LanguageSelector } from '../components/language-selector';
 import { PUBLIC_COPY } from '../lib/public-languages';
 import { Button, Field, Input } from '../components/ui';
 import { contactHref, mergeContent, useSiteContent } from '../lib/content';
+import { readSupabaseRecoveryTokens } from '../lib/supabase-recovery.mjs';
 
-function AuthFrame({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
+function AuthFrame({ title, subtitle, children, showBackLink = true }: { title: string; subtitle: string; children: React.ReactNode; showBackLink?: boolean }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   return (
@@ -32,9 +34,11 @@ function AuthFrame({ title, subtitle, children }: { title: string; subtitle: str
         <div className="auth-form">
           <LanguageSelector />
           {__snaLanguage !== 'fr' && <p className="app-language-notice" role="status" lang={__snaLanguage} dir={__snaLanguage === 'ar' ? 'rtl' : 'ltr'}>{PUBLIC_COPY[__snaLanguage].notice}</p>}
-          <Link to="/connexion" className="row gap-6 small muted" style={{ marginBottom: 18 }}>
-            <ArrowLeft size={14} /> {__snaT("Retour à la connexion")}
-          </Link>
+          {showBackLink && (
+            <Link to="/connexion" className="row gap-6 small muted" style={{ marginBottom: 18 }}>
+              <ArrowLeft size={14} /> {__snaT("Retour à la connexion")}
+            </Link>
+          )}
           <h2>{title}</h2>
           <p className="sub">{subtitle}</p>
           <div style={{ marginTop: 22 }}>{children}</div>
@@ -125,25 +129,13 @@ export function ForgotPassword() {
   );
 }
 
-/** Supabase renvoie les jetons dans le fragment (#access_token=…) après le clic. */
-function readSupabaseTokens() {
-  if (typeof window === 'undefined') return { accessToken: '', type: '', error: '' };
-  const raw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : window.location.hash;
-  const hash = new URLSearchParams(raw);
-  const query = new URLSearchParams(window.location.search);
-  const accessToken = hash.get('access_token') ?? '';
-  const type = hash.get('type') ?? '';
-  const error = hash.get('error_description') ?? query.get('error_description') ?? '';
-  return { accessToken, type, error };
-}
-
 export function ResetPassword() {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const token = params.get('token') ?? '';
-  const [supabase] = useState(readSupabaseTokens);
+  const [supabase] = useState(() => readSupabaseRecoveryTokens(window.location));
   const accessToken = supabase.accessToken;
   useEffect(() => {
     if (accessToken || supabase.type || supabase.error) {
@@ -216,6 +208,95 @@ export function ResetPassword() {
           </Button>
         </form>
       )}
+    </AuthFrame>
+  );
+}
+
+/** Première connexion d'un compte dont l'accès provisoire doit être remplacé. */
+export function ForcedPasswordChange() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const navigate = useNavigate();
+  const { refresh, setUser } = useAuth();
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    if (newPassword.length < 8) return setError(__snaT('Le nouveau mot de passe doit contenir au moins 8 caractères.'));
+    if (newPassword === currentPassword) return setError(__snaT('Le nouveau mot de passe doit être différent du mot de passe actuel.'));
+    if (newPassword !== confirm) return setError(__snaT('Les deux mots de passe ne correspondent pas.'));
+    setPending(true);
+    try {
+      await post('/auth/password', { currentPassword, newPassword });
+      const updatedUser = await refresh();
+      if (updatedUser?.mustChangePassword) {
+        throw new Error(__snaT('Le mot de passe provisoire n’a pas été remplacé. Actualisez la page et réessayez.'));
+      }
+      if (!updatedUser) setUser((user) => user ? { ...user, mustChangePassword: false } : user);
+      navigate('/app', { replace: true });
+    } catch (submitError) {
+      setError(submitError instanceof ApiError ? submitError.message : __snaT('Mise à jour impossible. Réessayez.'));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <AuthFrame
+      title={__snaT('Nouveau mot de passe')}
+      subtitle={__snaT('Avant d’accéder à votre espace, choisissez un mot de passe personnel.')}
+      showBackLink={false}
+    >
+      <div className="stack gap-16">
+        <div className="callout info">
+          <ShieldCheck size={17} />
+          <p className="small">{__snaT('Votre mot de passe provisoire doit être remplacé avant l’accès à votre espace.')}</p>
+        </div>
+        <form onSubmit={submit} className="stack gap-16">
+          <Field htmlFor="temporary-password-current" label={__snaT('Mot de passe actuel')}>
+            <Input
+              id="temporary-password-current"
+              type="password"
+              autoComplete="current-password"
+              required
+              autoFocus
+              value={currentPassword}
+              onChange={(event) => setCurrentPassword(event.target.value)}
+            />
+          </Field>
+          <Field htmlFor="temporary-password-new" label={__snaT('Nouveau mot de passe')}>
+            <Input
+              id="temporary-password-new"
+              type="password"
+              autoComplete="new-password"
+              minLength={8}
+              maxLength={120}
+              required
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+            />
+          </Field>
+          <Field htmlFor="temporary-password-confirm" label={__snaT('Confirmer le mot de passe')}>
+            <Input
+              id="temporary-password-confirm"
+              type="password"
+              autoComplete="new-password"
+              required
+              value={confirm}
+              onChange={(event) => setConfirm(event.target.value)}
+            />
+          </Field>
+          {error && <p className="error-text" role="alert">{error}</p>}
+          <Button type="submit" variant="primary" block icon={KeyRound} loading={pending}>
+            {__snaT('Enregistrer le mot de passe')}
+          </Button>
+        </form>
+      </div>
     </AuthFrame>
   );
 }

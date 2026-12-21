@@ -164,7 +164,7 @@ export function Team() {
       `Mot de passe provisoire : ${credentials.password}`,
       `Connexion : ${login}`,
       '',
-      'Conservez ces informations et changez le mot de passe après la première connexion.',
+      __snaT('Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.'),
     ].join('\n');
   }
 
@@ -331,7 +331,8 @@ export function Team() {
               <strong>Identifiants d'accès — affichés une seule fois</strong>
               <p className="small muted" style={{ marginTop: 4 }}>
                 Le membre se connecte sur la page de connexion avec cette adresse et ce mot de passe,
-                puis arrive directement dans son espace. Demandez-lui de changer son mot de passe.
+                puis arrive directement dans son espace.{' '}
+                <StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." />
               </p>
               <div className="row gap-8" style={{ marginTop: 10, flexWrap: 'wrap' }}>
                 <span className="pill-soft"><Mail size={13} /> {credentials.email}</span>

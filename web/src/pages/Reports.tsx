@@ -50,6 +50,16 @@ export function Reports() {
 
   const kpis = data?.kpis;
   const risk = data?.risk ?? [];
+  const canViewFinance = data?.permissions.canViewFinance ?? false;
+  const canViewAttendance = data?.permissions.canViewAttendance ?? false;
+  const canViewGrades = data?.permissions.canViewGrades ?? false;
+  const canViewStudents = data?.permissions.canViewStudents ?? false;
+  const canViewGuardianContacts = data?.permissions.canViewGuardianContacts ?? false;
+  const availableRiskSignals = [
+    canViewAttendance ? 'assiduité' : null,
+    canViewFinance ? 'frais' : null,
+    canViewGrades ? 'résultats' : null,
+  ].filter(Boolean).join(', ');
 
   /* Recherche rapide : le filtre s'applique instantanément, sans nouvel appel
      réseau — la liste des élèves à accompagner est déjà chargée. */
@@ -83,20 +93,25 @@ export function Reports() {
       toast.info('Aucun élève à risque à exporter.');
       return;
     }
-    downloadCsv(datedFilename('eleves-a-risque'), risk, [
-      { header: 'Matricule', value: (row) => row.matricule },
-      { header: 'Élève', value: (row) => row.name },
-      { header: 'Classe', value: (row) => row.className },
-      { header: 'Score de risque', value: (row) => row.score },
-      { header: 'Niveau', value: (row) => RISK_LABEL[row.level] },
-      { header: 'Absences (90 j)', value: (row) => row.absences },
-      { header: 'Retards (90 j)', value: (row) => row.retards },
-      { header: 'Impayé (FCFA)', value: (row) => Math.round(row.outstanding) },
-      { header: 'Moyenne', value: (row) => row.average ?? '' },
-      { header: 'Tuteur', value: (row) => row.guardianName ?? '' },
-      { header: 'Téléphone', value: (row) => row.guardianPhone ?? '' },
-      { header: 'Motifs', value: (row) => row.reasons.join(' · ') },
-    ]);
+    const columns = [
+      { header: 'Matricule', value: (row: RiskStudent) => row.matricule },
+      { header: 'Élève', value: (row: RiskStudent) => row.name },
+      { header: 'Classe', value: (row: RiskStudent) => row.className },
+      { header: 'Score de risque', value: (row: RiskStudent) => row.score },
+      { header: 'Niveau', value: (row: RiskStudent) => RISK_LABEL[row.level] },
+      ...(canViewAttendance ? [
+        { header: 'Absences (90 j)', value: (row: RiskStudent) => row.absences ?? '' },
+        { header: 'Retards (90 j)', value: (row: RiskStudent) => row.retards ?? '' },
+      ] : []),
+      ...(canViewFinance ? [{ header: 'Impayé (FCFA)', value: (row: RiskStudent) => row.outstanding ?? '' }] : []),
+      ...(canViewGrades ? [{ header: 'Moyenne', value: (row: RiskStudent) => row.average ?? '' }] : []),
+      ...(canViewGuardianContacts ? [
+        { header: 'Tuteur', value: (row: RiskStudent) => row.guardianName ?? '' },
+        { header: 'Téléphone', value: (row: RiskStudent) => row.guardianPhone ?? '' },
+      ] : []),
+      { header: 'Motifs', value: (row: RiskStudent) => row.reasons.join(' · ') },
+    ];
+    downloadCsv(datedFilename('eleves-a-risque'), risk, columns);
     toast.success(`${risk.length} élève(s) exporté(s)`, 'Fichier CSV prêt à être partagé avec l’équipe.');
   };
 
@@ -198,26 +213,26 @@ export function Reports() {
       </div>
 
       <div className="grid grid-4 gap-16">
-        <StatCard
+        {canViewStudents && <StatCard
           label={<StaticText source={"Effectif actif"} />} icon={Users} tone="primary" loading={isLoading}
           value={formatNumber(kpis?.actifs ?? 0)}
           foot={<span className="small muted">{formatNumber(kpis?.effectif ?? 0)}{<StaticText source={" fiches · +"} />}{kpis?.nouveaux ?? 0}{<StaticText source={" sur 30 j"} />}</span>}
-        />
-        <StatCard
+        />}
+        {canViewAttendance && <StatCard
           label={__snaT("Taux de présence")} icon={UserCheck} tone="info" loading={isLoading}
           value={`${kpis?.presence ?? 0} %`}
           foot={<span className="small muted">{formatNumber(kpis?.presences ?? 0)}{<StaticText source={" présences · "} />}{formatNumber(kpis?.absences ?? 0)}{<StaticText source={" absences"} />}</span>}
-        />
-        <StatCard
+        />}
+        {canViewFinance && <StatCard
           label={<StaticText source={"Recouvrement"} />} icon={Wallet} tone="amber" loading={isLoading}
           value={`${kpis?.recouvrement ?? 0} %`}
           foot={<span className="small muted">{formatMoney(kpis?.encaisse ?? 0)}{<StaticText source={" encaissés · "} />}{formatMoney(kpis?.impayes ?? 0)}{<StaticText source={" dus"} />}</span>}
-        />
-        <StatCard
+        />}
+        {canViewGrades && <StatCard
           label={__snaT("Moyenne générale")} icon={GraduationCap} tone="violet" loading={isLoading}
           value={formatAverage(kpis?.moyenne ?? null)}
           foot={<span className="small muted">{kpis?.reussite ?? 0} % ≥ 10/20 · {formatNumber(kpis?.elevesNotes ?? 0)}{<StaticText source={" élèves notés"} />}</span>}
-        />
+        />}
       </div>
 
       {insights.length > 0 && (
@@ -238,17 +253,17 @@ export function Reports() {
         </div>
       )}
 
-      <div className="grid grid-2 gap-16 mt-16">
-        <Card>
+      {(canViewFinance || canViewAttendance) && <div className="grid grid-2 gap-16 mt-16">
+        {canViewFinance && <Card>
           <div className="card-body">
             <SectionHead
               title={<StaticText source={"Encaissements (6 mois)"} />}
               action={<span className="small muted">{formatMoney(kpis?.encaisse ?? 0)}{<StaticText source={" au total"} />}</span>}
             />
-            {isLoading ? <TableSkeleton rows={3} cols={2} /> : <RevenueChart data={series.map((row) => ({ month: row.month, total: row.encaisse }))} />}
+            {isLoading ? <TableSkeleton rows={3} cols={2} /> : <RevenueChart data={series.map((row) => ({ month: row.month, total: row.encaisse ?? 0 }))} />}
           </div>
-        </Card>
-        <Card>
+        </Card>}
+        {canViewAttendance && <Card>
           <div className="card-body">
             <SectionHead
               title={<StaticText source={"Assiduité mensuelle"} />}
@@ -256,20 +271,26 @@ export function Reports() {
             />
             {isLoading ? <TableSkeleton rows={3} cols={2} /> : <PresenceChart data={series.map((row) => ({ month: row.month, presence: row.presence }))} />}
           </div>
-        </Card>
-      </div>
+        </Card>}
+      </div>}
 
-      <div className="grid grid-2 gap-16 mt-16">
+      {canViewStudents && <div className="grid grid-2 gap-16 mt-16">
         <Card>
           <div className="card-body">
-            <SectionHead title={__snaT("Classes")} action={<Link className="link-arrow small" to="/app/classes">{__snaT("Toutes les classes")} <ArrowRight size={13} /></Link>} />
+            <SectionHead title={__snaT("Classes")} action={!isParent ? <Link className="link-arrow small" to="/app/classes">{__snaT("Toutes les classes")} <ArrowRight size={13} /></Link> : undefined} />
             {isLoading ? <TableSkeleton rows={5} cols={4} /> : classes.length === 0 ? (
               <EmptyState icon={BarChart3} title={__snaT("Aucune classe")} description={<StaticText source={"Créez des classes pour suivre leur performance."} />} />
             ) : (
               <div className="table-wrap">
                 <table className="table">
                   <thead>
-                    <tr><th>{__snaT("Classe")}</th><th>{__snaT("Effectif")}</th><th>{__snaT("Moyenne")}</th><th>{<StaticText source={"Présence"} />}</th><th>{<StaticText source={"Recouvrement"} />}</th></tr>
+                    <tr>
+                      <th>{__snaT("Classe")}</th>
+                      <th>{__snaT("Effectif")}</th>
+                      {canViewGrades && <th>{__snaT("Moyenne")}</th>}
+                      {canViewAttendance && <th>{<StaticText source={"Présence"} />}</th>}
+                      {canViewFinance && <th>{<StaticText source={"Recouvrement"} />}</th>}
+                    </tr>
                   </thead>
                   <tbody>
                     {classes.slice(0, 8).map((klass) => (
@@ -279,16 +300,16 @@ export function Reports() {
                           <div className="small muted">{klass.level}</div>
                         </td>
                         <td className="num">{klass.actifs}</td>
-                        <td className="num">{formatAverage(klass.moyenne)}</td>
-                        <td>{klass.presence === null ? <span className="muted">—</span> : <Badge tone={klass.presence >= 90 ? 'success' : klass.presence >= 75 ? 'warning' : 'danger'}>{klass.presence} %</Badge>}</td>
-                        <td style={{ minWidth: 120 }}>
+                        {canViewGrades && <td className="num">{formatAverage(klass.moyenne)}</td>}
+                        {canViewAttendance && <td>{klass.presence === null ? <span className="muted">—</span> : <Badge tone={klass.presence >= 90 ? 'success' : klass.presence >= 75 ? 'warning' : 'danger'}>{klass.presence} %</Badge>}</td>}
+                        {canViewFinance && <td style={{ minWidth: 120 }}>
                           {klass.recouvrement === null ? <span className="muted small">—</span> : (
                             <div className="stack gap-4">
                               <ProgressBar value={klass.recouvrement} tone={klass.recouvrement >= 80 ? 'primary' : klass.recouvrement >= 60 ? 'amber' : 'danger'} />
                               <span className="small muted">{klass.recouvrement} %</span>
                             </div>
                           )}
-                        </td>
+                        </td>}
                       </tr>
                     ))}
                   </tbody>
@@ -300,10 +321,12 @@ export function Reports() {
 
         <Card>
           <div className="card-body">
-            <SectionHead title={<StaticText source={"Répartition des risques"} />} action={<Badge tone="warning">{kpis?.risques ?? 0}{<StaticText source={" élèves suivis"} />}</Badge>} />
-            {isLoading ? <TableSkeleton rows={3} cols={2} /> : <RiskBars data={(data?.distribution ?? []).map((row) => ({ label: row.label, count: row.count, tone: row.tone }))} />}
+            <SectionHead title={<StaticText source={"Répartition des risques"} />} action={availableRiskSignals ? <Badge tone="warning">{kpis?.risques ?? 0}{<StaticText source={" élèves suivis"} />}</Badge> : undefined} />
+            {!availableRiskSignals ? (
+              <EmptyState icon={Target} title={<StaticText source={"Analyse indisponible"} />} description={<StaticText source={"Aucun indicateur de risque n’est accessible à votre profil."} />} />
+            ) : isLoading ? <TableSkeleton rows={3} cols={2} /> : <RiskBars data={(data?.distribution ?? []).map((row) => ({ label: row.label, count: row.count, tone: row.tone }))} />}
             <div className="stack gap-8 mt-12">
-              <div className="row gap-8 small muted"><TrendingUp size={14} />{<StaticText source={" Score calculé sur les absences, retards, impayés et moyennes."} />}</div>
+              {availableRiskSignals && <div className="row gap-8 small muted"><TrendingUp size={14} /><StaticText source="Score calculé à partir des données accessibles :" /> {availableRiskSignals}.</div>}
               {data?.bestClass && (
                 <div className="row gap-8 small muted">
                   <Target size={14} />{<StaticText source={" Meilleure classe : "} />}<strong>{data.bestClass.name}</strong> ({formatAverage(data.bestClass.moyenne)})
@@ -312,9 +335,9 @@ export function Reports() {
             </div>
           </div>
         </Card>
-      </div>
+      </div>}
 
-      <Card className="mt-16">
+      {canViewStudents && <Card className="mt-16">
         <div className="card-body">
           <SectionHead
             title={<StaticText source={"Élèves à accompagner"} />}
@@ -330,7 +353,7 @@ export function Reports() {
               <SearchInput
                 value={search}
                 onChange={setSearch}
-                placeholder="Rechercher un élève, un matricule, un tuteur…" data-sna-i18n-placeholder={"Rechercher un élève, un matricule, un tuteur…"}
+                placeholder={canViewGuardianContacts ? "Rechercher un élève, un matricule, un tuteur…" : "Rechercher un élève, un matricule…"} data-sna-i18n-placeholder={canViewGuardianContacts ? "Rechercher un élève, un matricule, un tuteur…" : "Rechercher un élève, un matricule…"}
               />
               <Select value={riskClass} onChange={(event) => setRiskClass(event.target.value)} aria-label={__snaT("Classe")}>
                 <option value="">{<StaticText source={"Toutes les classes"} />}</option>
@@ -345,11 +368,17 @@ export function Reports() {
               )}
             </div>
           )}
-          {isLoading ? <TableSkeleton rows={6} cols={6} /> : risk.length === 0 ? (
+          {isLoading ? <TableSkeleton rows={6} cols={6} /> : !availableRiskSignals ? (
+            <EmptyState
+              icon={Target}
+              title={<StaticText source={"Analyse indisponible"} />}
+              description={<StaticText source={"Aucun indicateur de risque n’est accessible à votre profil."} />}
+            />
+          ) : risk.length === 0 ? (
             <EmptyState
               icon={Target}
               title={<StaticText source={"Aucun signal d'alerte"} />}
-              description={<StaticText source={"Tous les élèves sont suivis : aucune absence répétée, aucun impayé significatif."} />}
+              description={<><StaticText source={"Aucun risque détecté à partir des indicateurs accessibles : "} />{availableRiskSignals}.</>}
             />
           ) : riskFiltered.length === 0 ? (
             <EmptyState
@@ -364,7 +393,10 @@ export function Reports() {
                 <thead>
                   <tr>
                     <th>{__snaT("Élève")}</th><th>{__snaT("Classe")}</th><th>{<StaticText source={"Score"} />}</th><th>{<StaticText source={"Motifs"} />}</th>
-                    <th>{<StaticText source={"Impayé"} />}</th><th>{__snaT("Moyenne")}</th><th>{__snaT("Tuteur")}</th><th className="no-print" />
+                    {canViewFinance && <th>{<StaticText source={"Impayé"} />}</th>}
+                    {canViewGrades && <th>{__snaT("Moyenne")}</th>}
+                    {canViewGuardianContacts && <th>{__snaT("Tuteur")}</th>}
+                    {!isParent && canViewAttendance && <th className="no-print" />}
                   </tr>
                 </thead>
                 <tbody>
@@ -382,19 +414,19 @@ export function Reports() {
                         </div>
                       </td>
                       <td className="small muted" style={{ maxWidth: 220 }}>{row.reasons.join(' · ') || '—'}</td>
-                      <td className="num small">{row.outstanding > 0 ? formatMoney(row.outstanding) : '—'}</td>
-                      <td className="num small">{formatAverage(row.average)}</td>
-                      <td className="small">
+                      {canViewFinance && <td className="num small">{row.outstanding !== null && row.outstanding > 0 ? formatMoney(row.outstanding) : '—'}</td>}
+                      {canViewGrades && <td className="num small">{formatAverage(row.average)}</td>}
+                      {canViewGuardianContacts && <td className="small">
                         {row.guardianName ?? '—'}
                         {row.guardianPhone && (
                           <a className="small muted row gap-4" href={`tel:${row.guardianPhone.replace(/\s/g, '')}`} style={{ marginTop: 2 }}>
                             <Phone size={11} /> {row.guardianPhone}
                           </a>
                         )}
-                      </td>
-                      <td className="no-print">
+                      </td>}
+                      {!isParent && canViewAttendance && <td className="no-print">
                         <Link className="btn btn-ghost btn-sm" to={`/app/presences?student=${row.studentId}`}>{<StaticText source={"Suivre"} />}</Link>
-                      </td>
+                      </td>}
                     </tr>
                   ))}
                 </tbody>
@@ -412,18 +444,18 @@ export function Reports() {
             </div>
           )}
         </div>
-      </Card>
+      </Card>}
 
-      {!isParent && (
+      {!isParent && (canViewFinance || canViewAttendance || canViewGrades) && (
         <Card className="mt-16">
           <div className="card-body row gap-16 wrap" style={{ alignItems: 'center' }}>
             <div className="grow">
               <div className="card-title">{<StaticText source={"Aller plus loin"} />}</div>
               <p className="small muted" style={{ margin: '4px 0 0' }}>{<StaticText source={"Relancez les familles en retard depuis Paiements, notez les présences par scan et partagez les résultats d’un trimestre."} />}</p>
             </div>
-            <Link className="btn btn-primary" to="/app/paiements">{__snaT("Paiements")} <ArrowRight size={14} /></Link>
-            <Link className="btn btn-secondary" to="/app/presences">{__snaT("Présences")}</Link>
-            <Link className="btn btn-secondary" to="/app/resultats">{__snaT("Résultats")}</Link>
+            {canViewFinance && <Link className="btn btn-primary" to="/app/paiements">{__snaT("Paiements")} <ArrowRight size={14} /></Link>}
+            {canViewAttendance && <Link className="btn btn-secondary" to="/app/presences">{__snaT("Présences")}</Link>}
+            {canViewGrades && <Link className="btn btn-secondary" to="/app/resultats">{__snaT("Résultats")}</Link>}
           </div>
         </Card>
       )}

@@ -52,7 +52,7 @@ import searchRoutes from './routes/search.js';
 import dataRoutes from './routes/data.js';
 import teamRoutes from './routes/team.js';
 import canteenRoutes from './routes/canteen.js';
-import { moduleForPath, staffCanAccess } from './roles.js';
+import { moduleForPath, userCanAccessStaffModule } from './roles.js';
 import { enabledModuleCodesForUser, isModuleEnabled, modulesForTenant } from './modules.js';
 import moduleRoutes, { auditRouter } from './routes/modules.js';
 import supportRoutes from './routes/support.js';
@@ -72,6 +72,7 @@ import schoolProfileRoutes from './routes/school.js';
 import schoolsRoutes from './routes/schools.js';
 import verifyRoutes from './routes/verify.js';
 import { tenantOf, accessState, ensureSuperAdmins, pruneDemoStaff } from './platform.js';
+import { businessMovementMiddleware, captureBusinessMovementContext } from './business-alerts.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, '..', 'web', 'dist');
@@ -228,6 +229,7 @@ export const bootInfo = () => bootResult;
  */
 function schoolGate(req, res, next) {
   req.schoolId = req.user?.schoolId ?? req.user?.tenantId ?? null;
+  captureBusinessMovementContext(req);
   next();
 }
 
@@ -261,10 +263,10 @@ function moduleGate(code) {
  */
 function staffGate(req, res, next) {
   const user = req.user;
-  if (!user || (user.role !== 'staff' && !(user.role === 'teacher' && user.staffRole))) return next();
+  if (!user || (user.role !== 'staff' && user.role !== 'teacher')) return next();
   const module = moduleForPath(req.originalUrl || req.url);
   if (!module) return next();
-  if (!staffCanAccess(user.staffRole, module)) {
+  if (!userCanAccessStaffModule(user, module)) {
     return res.status(403).json({
       error: `Votre rôle (${user.staffRoleLabel ?? 'personnel'}) ne donne pas accès à ce domaine. Contactez la direction pour une évolution de votre accès.`,
       code: 'ACCES_MODULE_REFUSE',
@@ -330,6 +332,8 @@ app.use((req, res, next) => {
  * qui touche /api est sérialisée avec les autres instances.
  */
 app.use(writeGuard());
+// Les alertes métier partent à la fin de la réponse, après la barrière de persistance.
+app.use(businessMovementMiddleware);
 
 /** Webhooks opérateurs : corps brut nécessaire au calcul de la signature HMAC,
  *  donc montés avant le parseur JSON global. Aucune session requise. */
@@ -362,7 +366,7 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', req.path === '/activation-etudiant' ? 'no-referrer' : 'strict-origin-when-cross-origin');
   if (req.path === '/activation-etudiant') res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
   next();
 });
 
@@ -394,9 +398,11 @@ app.use('/api', (req, res, next) => {
   const user = userFromRequest(req);
   if (user?.role !== 'student') return next();
   const path = req.path;
+  if (path === '/auth/logout') return next();
   if (path === '/resource-shop/email-download' || path.startsWith('/resource-shop/email-download/')) return next();
-  if (studentPortalEnabled() && (path === '/auth/me' || path === '/auth/logout' || path === '/auth/login'
-      || path === '/auth/mfa/verify' || path === '/auth/email-code/pending' || path.startsWith('/auth/email-code/')
+  if (studentPortalEnabled() && (path === '/auth/me' || path === '/auth/login' || path === '/auth/password'
+      || path === '/auth/mfa/verify' || path === '/auth/mfa/pending'
+      || path === '/auth/email-code/pending' || path.startsWith('/auth/email-code/')
       || path === '/student-portal' || path.startsWith('/student-portal/')
       || path === '/resource-shop' || path.startsWith('/resource-shop/')
       || path === '/messages' || path.startsWith('/messages/')
@@ -853,6 +859,12 @@ app.use('/api/canteen', requireAuth, schoolGate, tenantGate, moduleGate('cantine
 // (catalogue, inscription d'un établissement) et des routes réservées à l'équipe.
 app.use('/api/platform', (req, res, next) => {
   const user = userFromRequest(req);
+  if (user?.mustChangePassword) {
+    return res.status(403).json({
+      error: 'Votre mot de passe provisoire doit être remplacé avant d’accéder à l’application.',
+      code: 'MUST_CHANGE_PASSWORD',
+    });
+  }
   if (user) req.user = user;
   next();
 }, platformRoutes);

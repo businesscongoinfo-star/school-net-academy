@@ -10,7 +10,7 @@ import {
   Power, CalendarPlus, CircleSlash, Undo2, Info,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useAuth } from '../lib/auth';
+import { preserveAuthForNextNavigation, useAuth } from '../lib/auth';
 import { ApiError, del, get, patch, post, put, qs } from '../lib/api';
 import {
   Badge, Button, Card, EmptyState, Field, IconButton, Input, Select, StatCard,
@@ -132,6 +132,15 @@ type BulkReminderResponse = {
   detailsTruncated?: boolean;
   createdAt?: string;
   message: string;
+};
+
+type SchoolAdditionRequest = {
+  id: string; name: string; kind: string; institutionType: string;
+  country: string; countryCode: string; currency: string; city: string | null;
+  email: string | null; phone: string | null; sourcePlan: string; status: 'en_attente' | 'approuve' | 'refuse';
+  requesterName: string; requesterEmail: string | null; sourceTenantId: string; sourceTenantName: string | null;
+  reviewNote: string | null; reviewedByName: string | null; reviewedAt: string | null;
+  createdAt: string; schoolId: string | null;
 };
 
 function planPriceLabel(plan: Plan, currency: string) {
@@ -573,10 +582,18 @@ function OverviewTab({
   const base = kpis.actifs + kpis.essais;
   const conversion = base ? Math.round((kpis.actifs / base) * 100) : 0;
   const quickLinks: { id: TabId; label: string; icon: typeof Building2 }[] = [
-    { id: 'tenants', label: 'Gérer les établissements', icon: Building2 },
-    { id: 'subscriptions', label: 'Suivre les abonnements', icon: CreditCard },
-    { id: 'newsletter', label: 'Envoyer une campagne', icon: Megaphone },
-    { id: 'integrations', label: 'Intégrations & clés', icon: Wifi },
+    { id: 'tenants', label: 'Établissements', icon: Building2 },
+    { id: 'modules', label: 'Services par établissement', icon: Layers },
+    { id: 'subscriptions', label: 'Abonnements', icon: CreditCard },
+    { id: 'payments', label: 'Paiements & pays', icon: Wallet },
+    { id: 'support', label: 'Support', icon: Headphones },
+    { id: 'audit', label: 'Journal d’audit', icon: History },
+    { id: 'health', label: 'Santé technique', icon: Activity },
+    { id: 'staff', label: 'Équipe plateforme', icon: Users },
+    { id: 'newsletter', label: 'Newsletter', icon: Megaphone },
+    { id: 'sms', label: 'SMS & WhatsApp', icon: MessageSquare },
+    { id: 'integrations', label: 'Intégrations', icon: Wifi },
+    { id: 'content', label: 'Site public', icon: Globe2 },
   ];
 
   return (
@@ -953,7 +970,10 @@ function TenantDrawer({
                   onClick={async () => {
                     try {
                       const url = await impersonationUrlForTenant(tenant.id);
-                      if (url) window.location.assign(url);
+                      if (url) {
+                        preserveAuthForNextNavigation();
+                        window.location.assign(url);
+                      }
                     } catch (err) {
                       notify((err instanceof ApiError ? err.message : __snaT('Accès impossible.')), 'error');
                     }
@@ -978,7 +998,7 @@ function TenantDrawer({
                 <div className="grow">
                   <strong>{<StaticText source={"Accès réinitialisé — "} />}{temporary.email}</strong>
                   <p className="small">{<StaticText source={"Mot de passe provisoire : "} />}<code className="mono-strong">{temporary.password}</code>
-                    <br />{<StaticText source={"Transmettez-le à la direction ; il est à changer dès la première connexion."} />}</p>
+                    <br />{<StaticText source={"Transmettez-le à la direction ; le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail."} />}</p>
                 </div>
                 <Button size="sm" variant="secondary" icon={Copy} onClick={() => { void navigator.clipboard?.writeText(temporary.password); notify(__snaT('Mot de passe copié.'), 'success'); }}>{<StaticText source={"Copier"} />}</Button>
               </div>
@@ -1254,6 +1274,101 @@ function TenantLogo({ name, src, size = 42 }: { name: string; src?: string | nul
   );
 }
 
+function SchoolAdditionRequestsPanel({ onChanged }: { onChanged: () => void }) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const { success, error: toastError } = useToast();
+  const queryClient = useQueryClient();
+  const [decisionTarget, setDecisionTarget] = useState<{ request: SchoolAdditionRequest; decision: 'approuve' | 'refuse' } | null>(null);
+  const requests = useQuery({
+    queryKey: ['platform', 'school-addition-requests'],
+    queryFn: () => get<{ items: SchoolAdditionRequest[] }>('/platform/school-addition-requests'),
+  });
+  const decide = useMutation({
+    mutationFn: (value: { id: string; decision: 'approuve' | 'refuse' }) =>
+      patch<{ request: SchoolAdditionRequest; tenant: PlatformTenant | null }>(
+        `/platform/school-addition-requests/${encodeURIComponent(value.id)}`,
+        { decision: value.decision },
+      ),
+    onSuccess: (_result, variables) => {
+      success(variables.decision === 'approuve'
+        ? __snaT('Demande approuvée : le nouvel espace Pro a été créé.')
+        : __snaT('Demande refusée. La direction sera informée dans l’application.'));
+      setDecisionTarget(null);
+      queryClient.invalidateQueries({ queryKey: ['platform', 'school-addition-requests'] });
+      onChanged();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Impossible de traiter cette demande.')),
+  });
+  const items = requests.data?.items ?? [];
+  const pendingCount = items.filter((item) => item.status === 'en_attente').length;
+
+  return (
+    <>
+      <Card>
+        <div className="card-head">
+          <div>
+            <h3>{__snaT('Demandes d’ajout d’établissement')}</h3>
+            <p className="card-sub">{__snaT('Aucun espace ni SMS n’est créé tant qu’une demande n’est pas validée.')}</p>
+          </div>
+          <Badge tone={pendingCount ? 'warning' : 'neutral'}>{__snaT('En attente : {count}', { count: pendingCount })}</Badge>
+        </div>
+        <div className="card-body">
+          {requests.isLoading ? <TableSkeleton rows={2} cols={4} /> : requests.isError ? (
+            <div className="callout warning">{__snaT('Impossible de charger les demandes. Actualisez la page.')}</div>
+          ) : !items.length ? (
+            <p className="small muted">{__snaT('Aucune demande d’établissement.')}</p>
+          ) : (
+            <div className="stack gap-10">
+              {items.map((item) => (
+                <div key={item.id} className="row gap-12 wrap" style={{ justifyContent: 'space-between', alignItems: 'flex-start', padding: '12px 0', borderTop: '1px solid var(--line)' }}>
+                  <div className="grow" style={{ minWidth: 190 }}>
+                    <div className="row gap-8 wrap" style={{ alignItems: 'center' }}>
+                      <strong>{item.name}</strong>
+                      <Badge tone={item.status === 'en_attente' ? 'warning' : item.status === 'approuve' ? 'success' : 'danger'}>
+                        {__snaT(item.status === 'en_attente' ? 'En attente' : item.status === 'approuve' ? 'Approuvée' : 'Refusée')}
+                      </Badge>
+                    </div>
+                    <div className="small muted mt-4">{item.requesterName} · {item.requesterEmail ?? '—'} · {item.sourceTenantName ?? item.sourceTenantId}</div>
+                    <div className="tiny muted mt-4">{institutionTypeLabel(item.institutionType)} · {item.country} · {item.currency} · {item.sourcePlan} · {formatDate(item.createdAt)}</div>
+                    <div className="tiny muted mt-4">{item.email ?? '—'}{item.phone ? ` · ${item.phone}` : ''}{item.city ? ` · ${item.city}` : ''}</div>
+                    {item.reviewNote && <div className="tiny muted mt-4">{__snaT('Note de décision :')} {item.reviewNote}</div>}
+                    {item.schoolId && <div className="tiny muted mt-4">{__snaT('Espace créé')} · {item.schoolId}</div>}
+                  </div>
+                  {item.status === 'en_attente' && (
+                    <div className="row gap-8 wrap">
+                      <Button size="sm" variant="primary" icon={Check} disabled={decide.isPending}
+                        onClick={() => setDecisionTarget({ request: item, decision: 'approuve' })}>
+                        {__snaT('Approuver et créer')}
+                      </Button>
+                      <Button size="sm" variant="danger" icon={XCircle} disabled={decide.isPending}
+                        onClick={() => setDecisionTarget({ request: item, decision: 'refuse' })}>
+                        {__snaT('Refuser')}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Card>
+      <ConfirmDialog
+        open={Boolean(decisionTarget)}
+        onClose={() => setDecisionTarget(null)}
+        onConfirm={() => decisionTarget && decide.mutate({ id: decisionTarget.request.id, decision: decisionTarget.decision })}
+        loading={decide.isPending}
+        title={decisionTarget?.decision === 'approuve' ? __snaT('Approuver la demande ?') : __snaT('Refuser la demande ?')}
+        description={decisionTarget?.decision === 'approuve'
+          ? __snaT('Un espace Pro vide sera créé pour {name}, rattaché à la direction, avec un essai de 7 jours. Aucun SMS ne sera envoyé.', { name: decisionTarget.request.name })
+          : __snaT('La demande de {name} sera clôturée et la direction recevra une notification.', { name: decisionTarget?.request.name ?? '' })}
+        confirmLabel={decisionTarget?.decision === 'approuve' ? __snaT('Approuver et créer') : __snaT('Refuser la demande')}
+        danger={decisionTarget?.decision !== 'approuve'}
+      />
+    </>
+  );
+}
+
 function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: boolean; onChanged: () => void }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
@@ -1392,6 +1507,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
 
   return (
     <div className="stack gap-16">
+      {['owner', 'manager'].includes(role) && <SchoolAdditionRequestsPanel onChanged={onChanged} />}
       {role === 'owner' && (
         <Card className="card-pad">
           <div className="row gap-12 wrap" style={{ justifyContent: 'space-between' }}>
@@ -1566,7 +1682,10 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                             onClick={async () => {
                               try {
                                 const url = await impersonationUrlForTenant(tenant.id);
-                                if (url) window.location.assign(url);
+                                if (url) {
+                                  preserveAuthForNextNavigation();
+                                  window.location.assign(url);
+                                }
                               } catch (err) {
                                 toastError((err instanceof ApiError ? err.message : __snaT('Accès impossible.')));
                               }
@@ -1796,7 +1915,13 @@ type TenantArchiveSummary = {
 };
 
 function downloadTenantArchive(archiveId: string) {
-  window.location.assign(`/api/platform/tenant-archives/${encodeURIComponent(archiveId)}/export`);
+  const link = document.createElement('a');
+  link.href = `/api/platform/tenant-archives/${encodeURIComponent(archiveId)}/export`;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 /** Archives privées : aucune donnée d'élève n'est chargée tant qu'on ne télécharge pas. */
@@ -1946,7 +2071,7 @@ ${__snaT('Mot de passe')} : ${result.temporaryPassword}`);
               </div>
             </div>
           </Card>
-          <p className="tiny muted">{<StaticText source={"Le responsable peut modifier ce mot de passe dès sa première connexion (Paramètres → Sécurité)."} />}</p>
+          <p className="tiny muted"><StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." /></p>
           <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
             <Button variant="secondary" onClick={close}>{__snaT("Fermer")}</Button>
           </div>
@@ -2363,7 +2488,7 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
               <ShieldCheck size={16} />
               <div>
                 <strong>{<StaticText source={"Mot de passe temporaire : "} />}{tempPassword}</strong>
-                <p className="small">{<StaticText source={"Communiquez-le à l'agent ; il pourra le changer depuis ses paramètres."} />}</p>
+                <p className="small"><StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." /></p>
               </div>
             </div>
           )}
@@ -3537,7 +3662,7 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
                       {message.to}
                       {message.provider === 'twilio-whatsapp' && <Badge tone="success">{<StaticText source={"WhatsApp"} />}</Badge>}
                     </td>
-                    <td className="small">{message.body}</td>
+                    <td className="small">{message.sensitive ? __snaT('Identifiants parent — contenu masqué') : message.body}</td>
                     <td>
                       <Badge tone={message.status === 'envoye' ? 'success' : message.status === 'echec' ? 'danger' : message.status === 'bloque_abonnement' ? 'warning' : message.status === 'en_attente' || message.status === 'envoi' ? 'info' : 'neutral'}>
                         {message.status === 'bloque_abonnement'
@@ -3547,10 +3672,13 @@ function SmsTab({ canManage, canRetry, canToggleMessaging }: { canManage: boolea
                       {message.error && message.status !== 'envoye' && (
                         <div className="tiny muted" style={{ maxWidth: 220 }}>{message.error}</div>
                       )}
+                      {message.sensitive && (
+                        <div className="tiny muted" style={{ maxWidth: 220 }}>{__snaT('Contenu confidentiel non conservé; réinitialisez les identifiants pour générer un nouvel envoi.')}</div>
+                      )}
                     </td>
                     <td className="small nowrap">{formatDateTime(message.createdAt)}</td>
                     <td className="right">
-                      {message.status !== 'envoye' && message.status !== 'bloque_abonnement' && canRetry && (
+                      {!message.sensitive && message.status !== 'envoye' && message.status !== 'bloque_abonnement' && canRetry && (
                         <Button
                           size="sm"
                           variant="ghost"

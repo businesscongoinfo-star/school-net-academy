@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { get, run, now } from './db.js';
 import { pullLatest } from './persist.js';
-import { moduleForPath, staffCanAccess, staffModulesOf, staffPermissionsOf, staffRoleLabel } from './roles.js';
+import { moduleForPath, staffModulesOf, staffPermissionsOf, staffRoleLabel, userCanAccessStaffModule } from './roles.js';
 import { studentPortalEnabled } from './flags.js';
 import { studentIdentity } from './studentPortal.js';
 import { db } from './db.js';
@@ -42,7 +42,7 @@ function verifyToken(token) {
 function selectUser(userId) {
   return get(
     `SELECT id, email, name, role, phone, title, avatar_color, profile_photo, platform_role, tenant_id,
-            home_tenant_id, staff_role, status
+            home_tenant_id, staff_role, status, must_change_password
        FROM users WHERE id = ?`,
     userId,
   );
@@ -88,6 +88,7 @@ export function toUser(row) {
     staffModules: staffRole ? staffModulesOf(staffRole) : null,
     staffPermissions: staffRole ? staffPermissionsOf(staffRole) : null,
     status: row.status ?? 'actif',
+    mustChangePassword: Number(row.must_change_password) === 1,
   };
 }
 
@@ -123,9 +124,16 @@ export function revokeAllSessions(userId) {
   return sessionEpochOf(userId);
 }
 
-/** Ticket court (5 min) entre le mot de passe accepté et la validation du 2FA. */
-export function createMfaTicket(userId) {
-  return signToken({ uid: userId, mfa: true, ep: sessionEpochOf(userId), exp: Date.now() + 5 * 60 * 1000 });
+/** Ticket court (5 min) entre l'authentification primaire et la validation du TOTP. */
+export function createMfaTicket(userId, source = 'mot de passe') {
+  const allowedSources = new Set(['mot de passe', 'Google', 'inscription']);
+  return signToken({
+    uid: userId,
+    mfa: true,
+    source: allowedSources.has(source) ? source : 'mot de passe',
+    ep: sessionEpochOf(userId),
+    exp: Date.now() + 5 * 60 * 1000,
+  });
 }
 
 export function readMfaTicket(ticket) {
@@ -178,7 +186,14 @@ export function createSession(userId, epoch = sessionEpochOf(userId)) {
 }
 
 export function destroySession(token) {
-  if (token && !STATELESS) run('DELETE FROM sessions WHERE token = ?', token);
+  if (!token) return;
+  if (STATELESS) {
+    // L’époque partagée révoque aussi un jeton stateless déjà copié par le navigateur.
+    const payload = verifyToken(token);
+    if (payload && !payload.mfa && !payload.emailCode) revokeAllSessions(payload.uid);
+    return;
+  }
+  run('DELETE FROM sessions WHERE token = ?', token);
 }
 
 export function parseCookies(header = '') {
@@ -192,12 +207,26 @@ export function parseCookies(header = '') {
   }, {});
 }
 
-export function sessionCookie(token, maxAgeSeconds = SESSION_DAYS * 24 * 60 * 60) {
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`;
+export function sessionCookie(token, maxAgeSeconds) {
+  // Cookie de session navigateur : il disparaît à la fermeture du navigateur.
+  // `Max-Age` reste optionnel pour une éventuelle session explicitement persistante.
+  const maxAge = Number.isFinite(maxAgeSeconds)
+    ? `; Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`
+    : '';
+  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${maxAge}${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`;
 }
 
 export function clearCookie() {
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`;
+}
+
+const MFA_LOGIN_COOKIE = 'sna_mfa_login';
+export function mfaLoginCookie(ticket) {
+  return `${MFA_LOGIN_COOKIE}=${encodeURIComponent(ticket)}; Path=/api/auth/mfa; HttpOnly; SameSite=Lax; Max-Age=300${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`;
+}
+
+export function clearMfaLoginCookie() {
+  return `${MFA_LOGIN_COOKIE}=; Path=/api/auth/mfa; HttpOnly; SameSite=Lax; Max-Age=0${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`;
 }
 
 export function userFromRequest(req) {
@@ -217,7 +246,8 @@ export function userFromRequest(req) {
 
   const row = get(
     `SELECT u.id, u.email, u.name, u.role, u.phone, u.title, u.avatar_color, u.profile_photo,
-            u.platform_role, u.tenant_id, u.home_tenant_id, u.staff_role, u.status, s.expires_at
+            u.platform_role, u.tenant_id, u.home_tenant_id, u.staff_role, u.status,
+            u.must_change_password, s.expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = ?`,
     token,
@@ -278,6 +308,23 @@ export async function requireAuth(req, res, next) {
       code: 'ETABLISSEMENT_INDISPONIBLE',
     });
   }
+  // Un mot de passe provisoire n'ouvre qu'aux routes de lecture d'état et de
+  // changement du mot de passe. Le contrôle côté serveur reste effectif même
+  // si le client ignore l'indicateur ou tente une API directement.
+  if (user.mustChangePassword) {
+    const paths = [req.originalUrl, req.url, `${req.baseUrl ?? ''}${req.url ?? ''}`]
+      .filter(Boolean).map((value) => String(value).split('?')[0]);
+    const allowed = paths.some((candidate) => candidate === '/api/auth/me'
+      || candidate === '/api/auth/password'
+      || candidate === '/auth/me'
+      || candidate === '/auth/password');
+    if (!allowed) {
+      return res.status(403).json({
+        error: 'Votre mot de passe provisoire doit être remplacé avant d’accéder à l’application.',
+        code: 'MUST_CHANGE_PASSWORD',
+      });
+    }
+  }
   // Un rôle non reconnu ne doit pas hériter par défaut des droits direction.
   // Tout futur rôle étudiant nécessite une matrice d'accès explicite avant activation.
   if (user.role === 'student') {
@@ -287,6 +334,7 @@ export async function requireAuth(req, res, next) {
       .filter(Boolean).map((value) => String(value).split('?')[0]);
     const hasPath = (path) => paths.some((candidate) => candidate === path || candidate.startsWith(`${path}/`));
     const studentEndpoint = hasPath('/api/auth/me')
+      || hasPath('/api/auth/password')
       || hasPath('/api/student-portal')
       || hasPath('/api/resource-shop')
       || hasPath('/api/messages')
@@ -299,9 +347,9 @@ export async function requireAuth(req, res, next) {
   }
   // Personnel non direction : seuls les domaines de son rôle sont ouverts.
   // Le contrôle est fait ici, une fois, pour toutes les routes authentifiées.
-  if (user.role === 'staff' || (user.role === 'teacher' && user.staffRole)) {
+  if (user.role === 'staff' || user.role === 'teacher') {
     const module = moduleForPath(req.originalUrl || req.url);
-    if (module && !staffCanAccess(user.staffRole, module)) {
+    if (module && !userCanAccessStaffModule(user, module)) {
       return res.status(403).json({
         error: `Votre rôle (${user.staffRoleLabel ?? 'personnel'}) ne donne pas accès à ce domaine. La direction peut l'élargir depuis Équipe.`,
         code: 'ACCES_MODULE_REFUSE',

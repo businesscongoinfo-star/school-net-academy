@@ -27,20 +27,58 @@ export const TEACHER_RESTRICTED_SCOPES = ['personal', 'contact', 'guardian', 'fi
 
 const isTeacher = (user) => user?.role === 'teacher';
 
-export function redactStudent(user, student) {
+export function redactStudent(user, student, permissions = {}) {
   if (!student) return student;
   const out = { ...student };
+  const isAdmin = user?.role === 'admin';
+  const isParent = user?.role === 'parent';
+  const canViewPersonal = permissions.canViewPersonal ?? (isAdmin || isParent);
+  const canViewContacts = permissions.canViewContacts ?? (isAdmin || isParent);
+  const canViewHealth = permissions.canViewHealth ?? (isAdmin || isParent);
+  const canViewFinance = permissions.canViewFinance ?? (isAdmin || isParent);
+  const canViewGrades = permissions.canViewGrades ?? (isAdmin || isParent || isTeacher(user));
+  const restrictedFields = new Set();
+  const redact = (fields) => {
+    for (const field of fields) {
+      if (field in out) {
+        out[field] = null;
+        restrictedFields.add(field);
+      }
+    }
+  };
+
+  if (!canViewPersonal) redact(['gender', 'birthDate', 'birth_date', 'address']);
+  if (!canViewContacts) redact([
+    'guardianName', 'guardianPhone', 'guardianEmail', 'guardianUserId',
+    'guardian_name', 'guardian_phone', 'guardian_email', 'guardian_user_id',
+  ]);
+  if (!canViewHealth) redact(['notes']);
+  if (!canViewFinance) redact(['tuitionFee', 'programFee', 'paidTotal', 'outstanding', 'annualFee']);
+  if (!canViewGrades) redact(['average']);
+
   // L'adresse personnelle de l'étudiant n'est jamais une donnée familiale.
-  if (user?.role !== 'admin' && !isTeacher(user)) {
+  if (!isAdmin) {
     delete out.studentEmail;
     delete out.student_email;
   }
-  if (!isTeacher(user)) return out;
-  for (const field of TEACHER_HIDDEN_STUDENT) {
-    if (field in out) out[field] = null;
+  if (isTeacher(user)) {
+    for (const field of TEACHER_HIDDEN_STUDENT) {
+      if (field in out) {
+        out[field] = null;
+        restrictedFields.add(field);
+      }
+    }
+    out.restrictedFields = TEACHER_HIDDEN_STUDENT;
   }
-  out.restrictedFields = TEACHER_HIDDEN_STUDENT;
-  out.restrictedScopes = TEACHER_RESTRICTED_SCOPES;
+  if (restrictedFields.size) {
+    out.restrictedScopes = [...new Set([
+      ...(!canViewPersonal ? ['personal'] : []),
+      ...(!canViewContacts ? ['contact', 'guardian'] : []),
+      ...(!canViewHealth ? ['health'] : []),
+      ...(!canViewFinance ? ['finance'] : []),
+      ...(!canViewGrades ? ['academics'] : []),
+    ])];
+  }
   return out;
 }
 

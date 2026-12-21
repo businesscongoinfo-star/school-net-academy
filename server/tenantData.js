@@ -26,7 +26,7 @@ const REDACTED_COLUMNS = {
   email_outbox: ['html', 'text_body'],
   payment_intents: ['payload.*'],
   resource_download_tokens: ['token_hash'],
-  sms_outbox: ['body'],
+  sms_outbox: ['body', 'body_encrypted'],
   student_invitations: ['token_hash'],
 };
 

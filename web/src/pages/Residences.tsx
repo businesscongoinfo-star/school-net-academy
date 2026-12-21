@@ -6,8 +6,6 @@ import {
   LogOut, Phone, MapPin, ArrowRight, Home,
 } from 'lucide-react';
 import { del, get, patch, post, ApiError } from '../lib/api';
-import { useAuth } from '../lib/auth';
-import { hasStaffPermission } from '../lib/staff-permissions';
 import { formatMoney, formatDate } from '../lib/format';
 import {
   Badge, Button, Card, EmptyState, Field, IconButton, Input, PageHeader, ProgressBar, SearchInput, Select,
@@ -25,10 +23,10 @@ type Resident = {
 
 type Residence = {
   id: string; name: string; kind: string; gender: string; address: string | null; city: string | null;
-  monthlyFee: number; currency: string; managerName: string | null; managerPhone: string | null;
+  monthlyFee: number | null; currency: string; managerName: string | null; managerPhone: string | null;
   note: string | null; active: boolean;
   rooms: number; beds: number; occupied: number; freeBeds: number; occupancyRate: number;
-  monthlyRevenue: number; residents: Resident[];
+  monthlyRevenue: number | null; residents: Resident[];
 };
 
 type Room = {
@@ -55,10 +53,8 @@ const GENDER_LABEL: Record<string, string> = { mixte: 'Mixte', filles: 'Filles',
 export function Residences() {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
-  const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const canManageResidences = hasStaffPermission(user, 'residences.manage');
 
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -80,12 +76,25 @@ export function Residences() {
 
   const list = useQuery({
     queryKey: ['residences'],
-    queryFn: () => get<{ items: Residence[]; stats: Record<string, number>; kinds: { id: string; label: string }[] }>('/residences'),
+    queryFn: () => get<{
+      items: Residence[];
+      stats: Record<string, number | null>;
+      kinds: { id: string; label: string }[];
+      canManage: boolean;
+      canViewFinance: boolean;
+      canManageFees: boolean;
+    }>('/residences'),
   });
+  const canManageResidences = list.data?.canManage ?? false;
+  const canViewFinance = list.data?.canViewFinance ?? false;
+  const canManageFees = list.data?.canManageFees ?? false;
 
   const detail = useQuery({
     queryKey: ['residence', selectedId],
-    queryFn: () => get<{ residence: Residence; rooms: Room[] }>(`/residences/${selectedId}`),
+    queryFn: () => get<{
+      residence: Residence; rooms: Room[]; canManage: boolean;
+      canViewFinance: boolean; canManageFees: boolean;
+    }>(`/residences/${selectedId}`),
     enabled: Boolean(selectedId),
   });
 
@@ -105,9 +114,13 @@ export function Residences() {
   };
 
   const saveMutation = useMutation({
-    mutationFn: (payload: ResidenceForm) => (editing
-      ? patch(`/residences/${editing.id}`, { ...payload, monthlyFee: Number(payload.monthlyFee || 0) })
-      : post('/residences', { ...payload, monthlyFee: Number(payload.monthlyFee || 0) })),
+    mutationFn: (payload: ResidenceForm) => {
+      const { monthlyFee, ...details } = payload;
+      const finance = canManageFees ? { monthlyFee: Number(monthlyFee || 0) } : {};
+      return editing
+        ? patch(`/residences/${editing.id}`, { ...details, ...finance })
+        : post('/residences', { ...details, ...finance });
+    },
     onSuccess: () => {
       invalidate();
       toast.success(editing ? 'Résidence mise à jour' : 'Résidence créée', form.name);
@@ -128,11 +141,14 @@ export function Residences() {
   });
 
   const roomMutation = useMutation({
-    mutationFn: () => post(`/residences/${selectedId}/rooms`, {
-      ...roomForm,
-      capacity: Number(roomForm.capacity || 1),
-      monthlyFee: roomForm.monthlyFee ? Number(roomForm.monthlyFee) : null,
-    }),
+    mutationFn: () => {
+      const { monthlyFee, ...details } = roomForm;
+      return post(`/residences/${selectedId}/rooms`, {
+        ...details,
+        capacity: Number(roomForm.capacity || 1),
+        ...(canManageFees ? { monthlyFee: monthlyFee ? Number(monthlyFee) : null } : {}),
+      });
+    },
     onSuccess: () => {
       invalidate();
       toast.success('Chambre ajoutée', `${roomForm.name} est disponible.`);
@@ -143,11 +159,14 @@ export function Residences() {
   });
 
   const assignMutation = useMutation({
-    mutationFn: () => post(`/residences/${selectedId}/assignments`, {
-      ...assignForm,
-      checkIn: assignForm.checkIn || undefined,
-      monthlyFee: assignForm.monthlyFee ? Number(assignForm.monthlyFee) : null,
-    }),
+    mutationFn: () => {
+      const { monthlyFee, ...details } = assignForm;
+      return post(`/residences/${selectedId}/assignments`, {
+        ...details,
+        checkIn: assignForm.checkIn || undefined,
+        ...(canManageFees ? { monthlyFee: monthlyFee ? Number(monthlyFee) : null } : {}),
+      });
+    },
     onSuccess: () => {
       invalidate();
       toast.success('Étudiant hébergé', 'Le lit est désormais occupé.');
@@ -218,7 +237,9 @@ export function Residences() {
         <StatCard label={<StaticText source={"Résidences"} />} value={stats.residences ?? 0} icon={Building2} loading={list.isLoading} foot={<span>{stats.beds ?? 0} lits au total</span>} />
         <StatCard label="Lits occupés" value={stats.occupied ?? 0} icon={BedDouble} tone="info" loading={list.isLoading} foot={<span>{stats.freeBeds ?? 0} lits libres</span>} />
         <StatCard label="Taux d'occupation" value={`${stats.occupancyRate ?? 0} %`} icon={DoorOpen} tone="amber" loading={list.isLoading} foot={<span>{stats.housedStudents ?? 0} étudiants hébergés</span>} />
-        <StatCard label="Loyers mensuels" value={formatMoney(stats.monthlyRevenue ?? 0, true)} icon={Wallet} tone="violet" loading={list.isLoading} foot={<span>{stats.waitingStudents ?? 0} étudiants en attente</span>} />
+        {canViewFinance
+          ? <StatCard label="Loyers mensuels" value={formatMoney(stats.monthlyRevenue ?? 0, true)} icon={Wallet} tone="violet" loading={list.isLoading} foot={<span>{stats.waitingStudents ?? 0} étudiants en attente</span>} />
+          : <StatCard label="Étudiants en attente" value={stats.waitingStudents ?? 0} icon={Users} tone="violet" loading={list.isLoading} foot={<span>{stats.housedStudents ?? 0} déjà hébergés</span>} />}
       </div>
 
       <div className="row gap-10 wrap mt-16">
@@ -286,7 +307,8 @@ export function Residences() {
                 </div>
                 <ProgressBar value={residence.occupancyRate} tone={residence.occupancyRate >= 95 ? 'danger' : residence.occupancyRate >= 75 ? 'amber' : 'primary'} />
                 <div className="small muted mt-4">
-                  {residence.rooms} chambre(s) · {formatMoney(residence.monthlyFee, true)} / mois · {formatMoney(residence.monthlyRevenue, true)} encaissables
+                  {residence.rooms} chambre(s)
+                  {canViewFinance && <> · {formatMoney(residence.monthlyFee ?? 0, true)} / mois · {formatMoney(residence.monthlyRevenue ?? 0, true)} encaissables</>}
                 </div>
               </div>
 
@@ -303,7 +325,9 @@ export function Residences() {
         open={Boolean(selectedId)}
         onClose={() => setSelectedId(null)}
         title={current?.name ?? 'Résidence'}
-        description={current ? `${current.rooms} chambre(s) · ${current.occupied}/${current.beds} lits occupés · ${formatMoney(current.monthlyRevenue, true)} / mois` : undefined}
+        description={current
+          ? `${current.rooms} chambre(s) · ${current.occupied}/${current.beds} lits occupés${canViewFinance ? ` · ${formatMoney(current.monthlyRevenue ?? 0, true)} / mois` : ''}`
+          : undefined}
         wide
         footer={(
           <>
@@ -339,9 +363,10 @@ export function Residences() {
                       </Badge>
                       {room.status === 'travaux' && <Badge tone="warning">Travaux</Badge>}
                     </div>
-                    <div className="small muted mt-4">
-                      {room.floor ? `Étage ${room.floor} · ` : ''}{formatMoney(room.monthlyFee ?? 0, true)} / mois
-                    </div>
+                    {(room.floor || canViewFinance) && <div className="small muted mt-4">
+                      {room.floor ? `Étage ${room.floor}` : ''}{room.floor && canViewFinance ? ' · ' : ''}
+                      {canViewFinance && `${formatMoney(room.monthlyFee ?? 0, true)} / mois`}
+                    </div>}
                   </div>
                 </div>
                 {room.occupants.length === 0 && <div className="small muted mt-10">Chambre libre.</div>}
@@ -381,7 +406,9 @@ export function Residences() {
         open={formOpen}
         onClose={() => setFormOpen(false)}
         title={editing ? 'Modifier la résidence' : 'Nouvelle résidence'}
-        description="Un bâtiment peut accueillir plusieurs chambres ; le tarif mensuel sert de valeur par défaut."
+        description={canManageFees
+          ? 'Un bâtiment peut accueillir plusieurs chambres ; le tarif mensuel sert de valeur par défaut.'
+          : 'Définissez les bâtiments et l’accueil des étudiants. Les tarifs restent réservés au service financier.'}
         footer={(
           <>
             <Button variant="ghost" onClick={() => setFormOpen(false)}>{__snaT("Annuler")}</Button>
@@ -415,9 +442,9 @@ export function Residences() {
           <Field label={__snaT("Ville")} htmlFor="resCity">
             <Input id="resCity" value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Brazzaville" />
           </Field>
-          <Field label="Loyer mensuel (FCFA)" htmlFor="resFee">
+          {canManageFees && <Field label="Loyer mensuel (FCFA)" htmlFor="resFee">
             <Input id="resFee" type="number" min={0} step={500} value={form.monthlyFee} onChange={(event) => setForm({ ...form, monthlyFee: event.target.value })} placeholder="25000" />
-          </Field>
+          </Field>}
           <Field label={__snaT("Responsable")} htmlFor="resManager">
             <Input id="resManager" value={form.managerName} onChange={(event) => setForm({ ...form, managerName: event.target.value })} placeholder="Nom du gestionnaire" />
           </Field>
@@ -463,9 +490,9 @@ export function Residences() {
           <Field label="Nombre de lits" htmlFor="roomCapacity">
             <Input id="roomCapacity" type="number" min={1} max={20} value={roomForm.capacity} onChange={(event) => setRoomForm({ ...roomForm, capacity: event.target.value })} />
           </Field>
-          <Field label="Loyer spécifique (optionnel)" htmlFor="roomFee">
+          {canManageFees && <Field label="Loyer spécifique (optionnel)" htmlFor="roomFee">
             <Input id="roomFee" type="number" min={0} step={500} value={roomForm.monthlyFee} onChange={(event) => setRoomForm({ ...roomForm, monthlyFee: event.target.value })} placeholder="Hérite du loyer de la résidence" />
-          </Field>
+          </Field>}
         </div>
       </Modal>
 
@@ -516,9 +543,9 @@ export function Residences() {
           <Field label="Date d'entrée" htmlFor="assignDate">
             <Input id="assignDate" type="date" value={assignForm.checkIn} onChange={(event) => setAssignForm({ ...assignForm, checkIn: event.target.value })} />
           </Field>
-          <Field label="Loyer appliqué (optionnel)" htmlFor="assignFee">
+          {canManageFees && <Field label="Loyer appliqué (optionnel)" htmlFor="assignFee">
             <Input id="assignFee" type="number" min={0} step={500} value={assignForm.monthlyFee} onChange={(event) => setAssignForm({ ...assignForm, monthlyFee: event.target.value })} placeholder="Loyer de la chambre" />
-          </Field>
+          </Field>}
           <Field label={__snaT("Note")} htmlFor="assignNote" className="span-2">
             <Input id="assignNote" value={assignForm.note} onChange={(event) => setAssignForm({ ...assignForm, note: event.target.value })} placeholder="Caution versée, régime particulier…" />
           </Field>

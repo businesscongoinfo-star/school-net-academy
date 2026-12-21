@@ -1,3 +1,4 @@
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { all, get, run, now, uid } from './db.js';
 import { demoSeedAllowed } from './demo.js';
 import { HttpError } from './helpers.js';
@@ -357,6 +358,46 @@ function smsRequest(config, to, body, idempotencyKey = '') {
 const TRANSIENT = (status) => status === 429 || status >= 500;
 const OUTBOUND_MESSAGING_PAUSED_ERROR = 'Les envois SMS et WhatsApp sont suspendus par le super-administrateur.';
 const SMS_SUBSCRIPTION_REQUIRED_ERROR = 'SMS non envoyé : un abonnement payé et actif est requis pour cet établissement.';
+const SENSITIVE_SMS_PLACEHOLDER = 'Contenu sensible masqué';
+const SENSITIVE_SMS_TTL_MS = 30 * 60 * 1000;
+
+/** Clé dérivée de la clé de session, avec domaine distinct pour cette file. */
+function sensitiveSmsEncryptionKey() {
+  const secret = String(process.env.SESSION_SECRET
+    || (process.env.NODE_ENV === 'production' ? '' : 'school-net-academy-stateless-secret')).trim();
+  if (!secret) throw new Error('SESSION_SECRET manquant.');
+  return Buffer.from(hkdfSync(
+    'sha256', Buffer.from(secret), Buffer.from('school-net-academy'),
+    Buffer.from('sms-outbox-sensitive-v1'), 32,
+  ));
+}
+
+function sensitiveSmsAad(id, tenantId) {
+  return Buffer.from(JSON.stringify([String(id), tenantId == null ? null : String(tenantId)]));
+}
+
+/** Seuls les SMS différés par le téléphone de l'école sont chiffrés au repos. */
+function encryptSensitiveSmsBody(body, { id, tenantId }) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', sensitiveSmsEncryptionKey(), iv);
+  cipher.setAAD(sensitiveSmsAad(id, tenantId));
+  const ciphertext = Buffer.concat([cipher.update(String(body), 'utf8'), cipher.final()]);
+  return `v1:${iv.toString('base64url')}:${cipher.getAuthTag().toString('base64url')}:${ciphertext.toString('base64url')}`;
+}
+
+function decryptSensitiveSmsBody(envelope, { id, tenantId }) {
+  const [version, ivText, tagText, ciphertextText] = String(envelope ?? '').split(':');
+  if (version !== 'v1' || !ivText || !tagText || !ciphertextText) throw new Error('Enveloppe SMS invalide.');
+  const decipher = createDecipheriv(
+    'aes-256-gcm', sensitiveSmsEncryptionKey(), Buffer.from(ivText, 'base64url'),
+  );
+  decipher.setAAD(sensitiveSmsAad(id, tenantId));
+  decipher.setAuthTag(Buffer.from(tagText, 'base64url'));
+  return Buffer.concat([
+    decipher.update(Buffer.from(ciphertextText, 'base64url')),
+    decipher.final(),
+  ]).toString('utf8');
+}
 
 /**
  * Les SMS envoyés pour le compte d'une école sont réservés à un abonnement
@@ -384,7 +425,8 @@ export function hasActivePaidSubscription(tenantId) {
 function markSmsBlockedForSubscription(id) {
   run(
     `UPDATE sms_outbox SET status = 'bloque_abonnement', provider = 'subscription-gate',
-       error = ?, sent_at = NULL, claimed_at = NULL, claimed_by = NULL WHERE id = ?`,
+       error = ?, sent_at = NULL, claimed_at = NULL, claimed_by = NULL,
+       body_encrypted = NULL, sensitive_expires_at = NULL WHERE id = ?`,
     SMS_SUBSCRIPTION_REQUIRED_ERROR, id,
   );
   return {
@@ -587,27 +629,30 @@ export async function sendPlatformSms(options) {
   return sendSmsWithScope(options, 'platform');
 }
 
-async function sendSmsWithScope({ tenantId = null, to, body }, scope) {
+async function sendSmsWithScope({ tenantId = null, to, body, sensitive = false }, scope) {
   if (!to || !body) return null;
   const id = uid('sms');
   const createdAt = now();
   const target = normalizePhone(to);
+  const messageBody = String(body);
+  const recordedBody = sensitive ? SENSITIVE_SMS_PLACEHOLDER : messageBody;
+  const sensitiveFlag = sensitive ? 1 : 0;
   const config = smsConfig();
 
   if (!outboundMessagingEnabled()) {
     run(
-      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
-       VALUES (?, ?, ?, ?, 'simule', 'messaging-paused', ?, ?, NULL)`,
-      id, tenantId, target || String(to), body, OUTBOUND_MESSAGING_PAUSED_ERROR, createdAt,
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at)
+       VALUES (?, ?, ?, ?, ?, 'simule', 'messaging-paused', ?, ?, NULL)`,
+      id, tenantId, target || String(to), recordedBody, sensitiveFlag, OUTBOUND_MESSAGING_PAUSED_ERROR, createdAt,
     );
     return { id, status: 'simule', provider: 'messaging-paused', error: OUTBOUND_MESSAGING_PAUSED_ERROR, disabled: true };
   }
 
   if (scope === 'tenant' && !hasActivePaidSubscription(tenantId)) {
     run(
-      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
-       VALUES (?, ?, ?, ?, 'bloque_abonnement', 'subscription-gate', ?, ?, NULL)`,
-      id, tenantId, target || String(to), body, SMS_SUBSCRIPTION_REQUIRED_ERROR, createdAt,
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at)
+       VALUES (?, ?, ?, ?, ?, 'bloque_abonnement', 'subscription-gate', ?, ?, NULL)`,
+      id, tenantId, target || String(to), recordedBody, sensitiveFlag, SMS_SUBSCRIPTION_REQUIRED_ERROR, createdAt,
     );
     return {
       id, status: 'bloque_abonnement', provider: 'subscription-gate',
@@ -616,37 +661,59 @@ async function sendSmsWithScope({ tenantId = null, to, body }, scope) {
   }
 
   if (!smsReady()) {
+    const error = sensitive ? 'Aucune passerelle SMS configurée : aucun identifiant n’a été envoyé par SMS.' : null;
     run(
-      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
-       VALUES (?, ?, ?, ?, 'simule', 'journal', NULL, ?, NULL)`,
-      id, tenantId, target || String(to), body, createdAt,
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at)
+       VALUES (?, ?, ?, ?, ?, 'simule', 'journal', ?, ?, NULL)`,
+      id, tenantId, target || String(to), recordedBody, sensitiveFlag, error, createdAt,
     );
-    return { id, status: 'simule' };
+    return { id, status: 'simule', provider: 'journal', error };
   }
 
   /*
    * Passerelle « téléphone de l'école » : le message attend que le téléphone
-   * vienne le chercher (quelques secondes en général). Il n'est pas « simulé » :
-   * il partira dès que l'appareil est en ligne, sans service payant.
+   * vienne le chercher. Les identifiants ne sont jamais écrits en clair dans
+   * la base; la charge utile est chiffrée et expire après trente minutes.
    */
   if (config.provider === 'device') {
+    let encryptedBody = null;
+    if (sensitive) {
+      try {
+        encryptedBody = encryptSensitiveSmsBody(messageBody, { id, tenantId });
+      } catch {
+        const error = 'Impossible de sécuriser ce SMS pour la passerelle téléphone. Réinitialisez les identifiants après vérification de SESSION_SECRET.';
+        run(
+          `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at)
+           VALUES (?, ?, ?, ?, 1, 'echec', 'device', ?, ?, NULL)`,
+          id, tenantId, target || String(to), recordedBody, error, createdAt,
+        );
+        return { id, status: 'echec', provider: 'device', error };
+      }
+    }
+    const expiresAt = sensitive ? new Date(Date.now() + SENSITIVE_SMS_TTL_MS).toISOString() : null;
     run(
-      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
-       VALUES (?, ?, ?, ?, 'en_attente', 'device', NULL, ?, NULL)`,
-      id, tenantId, target || String(to), body, createdAt,
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, body_encrypted, sensitive_expires_at,
+                               status, provider, error, created_at, sent_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'en_attente', 'device', NULL, ?, NULL)`,
+      id, tenantId, target || String(to), recordedBody, sensitiveFlag, encryptedBody, expiresAt, createdAt,
     );
     return { id, status: 'en_attente', provider: 'device' };
   }
 
-  const result = await dispatchSms(config, target, body, id);
+  const result = await dispatchSms(config, target, messageBody, id);
   const status = result.ok ? (result.simulated ? 'simule' : 'envoye') : 'echec';
+  // Les réponses des fournisseurs sont non fiables et peuvent parfois reprendre
+  // le contenu envoyé : ne jamais stocker leur texte avec des identifiants.
+  const error = sensitive && result.error
+    ? 'Échec de livraison du SMS confidentiel. Réinitialisez l’accès avant toute nouvelle tentative.'
+    : result.error;
   run(
-    `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id, tenantId, target, body, status, config.provider,
-    result.ok ? null : result.error, createdAt, status === 'envoye' ? now() : null,
+    `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, tenantId, target, recordedBody, sensitiveFlag, status, config.provider,
+    error ?? null, createdAt, status === 'envoye' ? now() : null,
   );
-  return { id, status, provider: config.provider, error: result.error, simulated: result.simulated === true };
+  return { id, status, provider: config.provider, error: error ?? null, simulated: result.simulated === true };
 }
 
 /** Envoie ou journalise un message WhatsApp via la configuration globale Twilio. */
@@ -689,6 +756,13 @@ export async function sendWhatsApp({ tenantId = null, to, body }) {
 /** Relance un SMS déjà journalisé (échec ou simulation), sur la même ligne. */
 export async function resendSms(row) {
   if (!row) return null;
+  if (Number(row.sensitive) === 1 || row.body_encrypted) {
+    return {
+      id: row.id, status: 'echec', provider: row.provider,
+      error: 'Le contenu confidentiel n’est pas conservé pour une relance. Réinitialisez les identifiants afin d’en générer et transmettre de nouveaux.',
+      sensitive: true,
+    };
+  }
   if (!outboundMessagingEnabled()) {
     return { id: row.id, status: row.status, provider: row.provider, error: OUTBOUND_MESSAGING_PAUSED_ERROR, disabled: true };
   }
@@ -763,9 +837,17 @@ export function claimSms({ limit = 10, device = 'téléphone' } = {}) {
       WHERE status = 'envoi' AND (claimed_at IS NULL OR claimed_at < ?)`,
     stale,
   );
+  const expiredAt = now();
+  run(
+    `UPDATE sms_outbox SET status = 'echec', error = ?, body_encrypted = NULL,
+       sensitive_expires_at = NULL, claimed_at = NULL, claimed_by = NULL
+      WHERE provider = 'device' AND sensitive = 1 AND status IN ('en_attente', 'envoi')
+        AND sensitive_expires_at IS NOT NULL AND sensitive_expires_at <= ?`,
+    'SMS confidentiel expiré sans remise à la passerelle. Réinitialisez les identifiants.', expiredAt,
+  );
   const rows = all(
-    `SELECT id, tenant_id, to_number, body, created_at FROM sms_outbox
-      WHERE status = 'en_attente' AND provider = 'device'
+    `SELECT id, tenant_id, to_number, body, sensitive, body_encrypted, created_at
+       FROM sms_outbox WHERE status = 'en_attente' AND provider = 'device'
       ORDER BY created_at LIMIT ?`,
     Math.max(1, Math.min(50, Number(limit) || 10)),
   );
@@ -780,21 +862,38 @@ export function claimSms({ limit = 10, device = 'téléphone' } = {}) {
       "UPDATE sms_outbox SET status = 'envoi', claimed_at = ?, claimed_by = ? WHERE id = ? AND status = 'en_attente'",
       claimedAt, String(device).slice(0, 60), row.id,
     );
-    if (Number(claimed?.changes ?? 0) > 0) {
-      messages.push({ id: row.id, to: row.to_number, body: row.body, createdAt: row.created_at });
+    if (Number(claimed?.changes ?? 0) <= 0) continue;
+    let body = row.body;
+    if (Number(row.sensitive) === 1) {
+      try {
+        if (!row.body_encrypted) throw new Error('Charge utile absente.');
+        body = decryptSensitiveSmsBody(row.body_encrypted, { id: row.id, tenantId: row.tenant_id });
+      } catch {
+        run(
+          `UPDATE sms_outbox SET status = 'echec', error = ?, body_encrypted = NULL,
+             sensitive_expires_at = NULL, claimed_at = NULL, claimed_by = NULL WHERE id = ?`,
+          'SMS confidentiel illisible; aucun contenu n’a été remis. Réinitialisez les identifiants.', row.id,
+        );
+        continue;
+      }
     }
+    messages.push({ id: row.id, to: row.to_number, body, createdAt: row.created_at });
   }
   return messages;
 }
 
 /** Confirmation d'envoi par le téléphone. */
 export function ackSms(id, { status, error = null } = {}) {
-  const row = get('SELECT id FROM sms_outbox WHERE id = ?', id);
+  const row = get('SELECT id, sensitive FROM sms_outbox WHERE id = ?', id);
   if (!row) return null;
   const sent = status === 'envoye';
+  const deliveryError = sent ? null : Number(row.sensitive) === 1
+    ? 'Le téléphone n’a pas confirmé la remise du SMS confidentiel. Réinitialisez les identifiants.'
+    : String(error ?? 'refusé par le téléphone').slice(0, 300);
   run(
-    "UPDATE sms_outbox SET status = ?, error = ?, sent_at = ? WHERE id = ?",
-    sent ? 'envoye' : 'echec', sent ? null : String(error ?? 'refusé par le téléphone').slice(0, 300),
+    `UPDATE sms_outbox SET status = ?, error = ?, sent_at = ?, body_encrypted = NULL,
+       sensitive_expires_at = NULL, claimed_at = NULL, claimed_by = NULL WHERE id = ?`,
+    sent ? 'envoye' : 'echec', deliveryError,
     sent ? now() : null, id,
   );
   return { id, status: sent ? 'envoye' : 'echec' };

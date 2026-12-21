@@ -73,15 +73,33 @@ assert.deepEqual(timeZonesForCountry('CG'), ['Africa/Brazzaville'], 'Congo schoo
 assert.equal(attendanceTimeZoneOptions('attendance-test').countryCode, 'CG');
 assert.equal(attendanceAutomationConfig('attendance-test').timeZone, 'Africa/Brazzaville',
   'the default timezone follows the school country');
+assert.equal(attendanceAutomationConfig('attendance-test').graceMinutes, 15,
+  'the configurable delay defaults to fifteen minutes for existing schools');
 assert.throws(() => saveAttendanceAutomationConfig('attendance-test', {
   enabled: true, graceMinutes: 15, timeZone: 'Pacific/Kiritimati',
 }), /correspondant au pays/);
 saveAttendanceAutomationConfig('attendance-test', {
   enabled: true, graceMinutes: 15, timeZone: 'Africa/Brazzaville',
 });
+saveAttendanceAutomationConfig('attendance-test', {
+  enabled: true, graceMinutes: 7, timeZone: 'Africa/Brazzaville',
+});
+assert.equal(attendanceAutomationConfig('attendance-test').graceMinutes, 7,
+  'each school can persist its own delay after the scheduled class start');
+saveAttendanceAutomationConfig('attendance-test', {
+  enabled: true, graceMinutes: 0, timeZone: 'Africa/Brazzaville',
+});
+assert.equal(attendanceAutomationConfig('attendance-test').graceMinutes, 0,
+  'a school can choose to apply the threshold at the scheduled start');
+saveAttendanceAutomationConfig('attendance-test', {
+  enabled: true, graceMinutes: 15, timeZone: 'Africa/Brazzaville',
+});
 assert.throws(() => saveAttendanceAutomationConfig('attendance-test', {
-  enabled: true, graceMinutes: 14, timeZone: 'Africa/Brazzaville',
-}), /fixé à 15 minutes/);
+  enabled: true, graceMinutes: 121, timeZone: 'Africa/Brazzaville',
+}), /compris entre 0 et 120/);
+assert.throws(() => saveAttendanceAutomationConfig('attendance-test', {
+  enabled: true, graceMinutes: 1.5, timeZone: 'Africa/Brazzaville',
+}), /compris entre 0 et 120/);
 
 const beforeGrace = applyDueAutomaticAbsences(new Date('2026-11-02T08:14:00.000Z'), 'worker-before');
 assert.equal(beforeGrace.created.length, 0, 'do not mark before the 15-minute grace period in school time');
@@ -118,6 +136,22 @@ assert.deepEqual(sunday.created.map((item) => item.studentId), ['stu-sunday'],
 assert.equal(attendancePeriodForSession('Après-midi'), 'Après-midi');
 assert.equal(attendancePeriodForSession('14:00'), 'Après-midi');
 assert.equal(isFullDayAttendanceSession('Journée'), true);
+
+addStudent('stu-custom-grace', 'class-main');
+for (const studentId of ['stu-morning', 'stu-present', 'stu-full-day']) {
+  run(`INSERT INTO attendance(id,student_id,class_id,date,session,status,school_id,created_at,updated_at)
+    VALUES(?,?, 'class-main','2026-11-09','Avant-midi','present','attendance-test',?,?)`,
+  `att-custom-grace-${studentId}`, studentId, createdAt, createdAt);
+}
+saveAttendanceAutomationConfig('attendance-test', {
+  enabled: true, graceMinutes: 5, timeZone: 'Africa/Brazzaville',
+});
+assert.equal(attendanceAutomationConfig('attendance-test').graceMinutes, 5);
+assert.equal(applyDueAutomaticAbsences(new Date('2026-11-09T08:04:00.000Z'), 'worker-custom-before').created.length, 0,
+  'a five-minute school setting still waits until the configured threshold');
+const customGrace = applyDueAutomaticAbsences(new Date('2026-11-09T08:05:00.000Z'), 'worker-custom');
+assert.deepEqual(customGrace.created.map((item) => item.studentId), ['stu-custom-grace'],
+  'an absent student is recorded exactly at the school-configured five-minute threshold');
 
 run("UPDATE tenants SET country='Kiribati', country_code='KI', currency='AUD' WHERE id='attendance-test'");
 assert.equal(timeZonesForCountry('KI').includes('Pacific/Kiritimati'), true,

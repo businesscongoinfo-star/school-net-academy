@@ -56,7 +56,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
     items: [
       { to: '/app', label: 'Tableau de bord', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent', 'staff'] },
       { to: '/app/messages', label: 'Messagerie', icon: MessagesSquare, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'announcements', service: 'communication' },
-      { to: '/app/rapports', label: 'Rapports & analyses', icon: BarChart3, roles: ['admin', 'teacher', 'staff'], module: 'analytics', service: 'analytique' },
+      { to: '/app/rapports', label: 'Rapports & analyses', icon: BarChart3, roles: ['admin', 'teacher', 'staff', 'parent'], module: 'analytics', service: 'analytique' },
     ],
   },
   {

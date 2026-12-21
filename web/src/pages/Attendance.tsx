@@ -41,7 +41,7 @@ export function Attendance() {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
   const language = useLanguage();
-  const t = (value: string) => translate(language, value);
+  const t = (value: string, values?: Readonly<Record<string, string | number>>) => translate(language, value, values);
   const { user } = useAuth();
   const canManageAttendance = user?.role === 'teacher'
     || hasStaffPermission(user, 'attendance.manage');
@@ -58,6 +58,7 @@ export function Attendance() {
   const [search, setSearch] = useState('');
   const [overrides, setOverrides] = useState<Record<string, Status>>({});
   const [autoEnabled, setAutoEnabled] = useState(false);
+  const [autoGraceMinutes, setAutoGraceMinutes] = useState(15);
   const [autoTimeZone, setAutoTimeZone] = useState('Africa/Brazzaville');
 
   const { data: meta } = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
@@ -70,13 +71,17 @@ export function Attendance() {
   useEffect(() => {
     if (!autoConfig?.config) return;
     setAutoEnabled(autoConfig.config.enabled);
+    setAutoGraceMinutes(autoConfig.config.graceMinutes);
     setAutoTimeZone(autoConfig.config.timeZone);
   }, [autoConfig]);
   const saveAutoConfig = useMutation({
     mutationFn: () => put<{ ok: boolean } & AttendanceAutomationResponse>(
-      '/attendance/automation', { enabled: autoEnabled, graceMinutes: 15, timeZone: autoTimeZone },
+      '/attendance/automation', { enabled: autoEnabled, graceMinutes: autoGraceMinutes, timeZone: autoTimeZone },
     ),
     onSuccess: async ({ config, countryCode, timeZones }) => {
+      setAutoEnabled(config.enabled);
+      setAutoGraceMinutes(config.graceMinutes);
+      setAutoTimeZone(config.timeZone);
       queryClient.setQueryData<AttendanceAutomationResponse>(['attendance', 'automation'], {
         config, countryCode, timeZones,
       });
@@ -241,13 +246,34 @@ export function Attendance() {
           <div className="row gap-12 wrap" style={{ alignItems: 'flex-end' }}>
             <div className="grow" style={{ minWidth: 220 }}>
               <strong>{<StaticText source={"Absences automatiques"} />}</strong>
-              <p className="small muted mt-4">{<StaticText source={"Les inscrits sans pointage sont marqués absents 15 minutes après le début prévu d’une séance."} />}</p>
+              <p className="small muted mt-4">{<StaticText source={"Les élèves sans pointage sont automatiquement marqués absents au seuil choisi après le début prévu de chaque cours."} />}</p>
               <label className="row gap-8 mt-8" style={{ width: 'fit-content', cursor: 'pointer' }}>
                 <input type="checkbox" checked={autoEnabled} onChange={(event) => setAutoEnabled(event.target.checked)} />
                 <span className="small">{<StaticText source={"Activer pour cet établissement"} />}</span>
               </label>
             </div>
-            <div className="small muted"><StaticText source={"Délai fixe : 15 minutes après le début prévu."} /></div>
+            <Field
+              label={t("Délai après le début prévu de chaque cours (minutes)")}
+              hint={t("Choisissez de 0 à 120 minutes. À 0, le seuil correspond à l’heure de début prévue; le contrôle s’exécute chaque minute.")}
+              error={!Number.isInteger(autoGraceMinutes) || autoGraceMinutes < 0 || autoGraceMinutes > 120
+                ? t("Le délai doit être un nombre entier entre 0 et 120.") : undefined}
+              htmlFor="attendance-auto-grace-minutes"
+              className="mb-0"
+            >
+              <Input
+                id="attendance-auto-grace-minutes"
+                type="number"
+                min={0}
+                max={120}
+                step={1}
+                inputMode="numeric"
+                value={Number.isFinite(autoGraceMinutes) ? autoGraceMinutes : ''}
+                onChange={(event) => setAutoGraceMinutes(event.currentTarget.value === ''
+                  ? Number.NaN : event.currentTarget.valueAsNumber)}
+                disabled={autoLoading}
+                style={{ width: 150 }}
+              />
+            </Field>
             <Field
               label={t("Fuseau horaire de l’établissement")}
               hint={autoConfig?.countryCode
@@ -267,14 +293,15 @@ export function Attendance() {
               </Select>
             </Field>
             <Button icon={Save} loading={saveAutoConfig.isPending}
-              disabled={autoLoading || !autoConfig?.timeZones.includes(autoTimeZone)}
+              disabled={autoLoading || !Number.isInteger(autoGraceMinutes) || autoGraceMinutes < 0 || autoGraceMinutes > 120
+                || !autoConfig?.timeZones.includes(autoTimeZone)}
               onClick={() => saveAutoConfig.mutate()}>{<StaticText source={"Enregistrer"} />}</Button>
           </div>
           <div className="tiny muted mt-8">
             {autoConfig?.config.enabled
               ? <StaticText source={"La règle tourne chaque minute. Les jours sans cours planifié ne génèrent aucun pointage."} />
               : <StaticText source={"Désactivée jusqu’à son activation par la direction."} />}
-            {autoConfig?.config && ` · ${autoConfig.config.graceMinutes} min · ${autoConfig.config.timeZone}`}
+            {autoConfig?.config && ` · ${Number.isFinite(autoGraceMinutes) ? `${autoGraceMinutes} min` : '— min'} · ${autoTimeZone}`}
             {' · '}{<StaticText source={"Les dates de présence et les scans NFC utilisent aussi ce fuseau."} />}
           </div>
         </Card>

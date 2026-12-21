@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useAuth } from './auth';
-import type { Role } from './types';
+import type { Role, User } from './types';
 
 /**
  * Cloisonnement des données par profil.
@@ -80,10 +80,24 @@ export interface Permissions {
 export const MASK = '•••';
 
 /** Version synchrone, utilisable dans les helpers et les tests. */
-export function permissionsFor(role: Role | null | undefined): Permissions {
+export function permissionsFor(role: Role | null | undefined, user?: User | null): Permissions {
   const safeRole: Role = role ?? 'parent';
-  const visible = scopesFor(safeRole);
-  const can = (scope: DataScope) => visible.includes(scope);
+  const visibleSet = new Set(scopesFor(safeRole));
+  if ((safeRole === 'staff' || safeRole === 'teacher') && user) {
+    const staffPermissions = new Set(user.staffPermissions ?? []);
+    const staffModules = new Set(user.staffModules ?? []);
+    if (staffPermissions.has('*') || staffPermissions.has('students.manage')) {
+      visibleSet.add('personal');
+      visibleSet.add('contact');
+      visibleSet.add('guardian');
+    }
+    if (staffPermissions.has('*') || staffPermissions.has('finance.manage') || staffModules.has('finance')) {
+      visibleSet.add('finance');
+    }
+    if (staffModules.has('*') || staffModules.has('grades')) visibleSet.add('academics');
+  }
+  const visible = ALL_SCOPES.filter((scope) => visibleSet.has(scope));
+  const can = (scope: DataScope) => visibleSet.has(scope);
   return {
     role: safeRole,
     isAdmin: safeRole === 'admin',
@@ -103,5 +117,5 @@ export function permissionsFor(role: Role | null | undefined): Permissions {
 export function usePermissions(): Permissions {
   const { user } = useAuth();
   const role = user?.role;
-  return useMemo(() => permissionsFor(role), [role]);
+  return useMemo(() => permissionsFor(role, user), [role, user]);
 }
