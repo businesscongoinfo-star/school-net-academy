@@ -180,9 +180,7 @@ export function createSession(userId, epoch = sessionEpochOf(userId)) {
 export function destroySession(token) {
   if (!token) return;
   if (STATELESS) {
-    // En stateless, l’époque utilisateur est le mécanisme de révocation partagé
-    // entre instances. Sans cela, effacer seulement le cookie laisse le jeton
-    // utilisable jusqu’à son expiration ou sa restauration par le navigateur.
+    // L’époque partagée révoque aussi un jeton stateless déjà copié par le navigateur.
     const payload = verifyToken(token);
     if (payload && !payload.mfa && !payload.emailCode) revokeAllSessions(payload.uid);
     return;

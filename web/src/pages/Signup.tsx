@@ -5,7 +5,7 @@ import {
   AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Eye, EyeOff, Globe2,
   GraduationCap, Mail, Search, School, ShieldCheck, Sparkles, Wallet,
 } from 'lucide-react';
-import { beginExternalAuthentication, preserveAuthForNextPageExit, useAuth } from '../lib/auth';
+import { beginExternalAuthentication, preserveAuthForNextNavigation, useAuth } from '../lib/auth';
 import { ApiError, get, post } from '../lib/api';
 import { Logo } from '../components/logo';
 import { LanguageSelector } from '../components/language-selector';
@@ -192,7 +192,7 @@ export function Signup() {
       setUser(data.user);
       if (payNow && data.checkoutUrl) {
         // Navigation complète : la page de paiement Monerails prend le relais.
-        preserveAuthForNextPageExit();
+        preserveAuthForNextNavigation();
         window.location.assign(data.checkoutUrl);
         return;
       }
@@ -227,7 +227,7 @@ export function Signup() {
         return;
       }
       if (payNow && emailVerification.checkoutUrl) {
-        preserveAuthForNextPageExit();
+        preserveAuthForNextNavigation();
         window.location.assign(emailVerification.checkoutUrl);
         return;
       }

@@ -51,10 +51,14 @@ export function Login() {
   // Message explicite quand la session a expiré (jamais une déconnexion muette).
   const [expired] = useState(() => {
     try {
-      const flag = sessionStorage.getItem('sna.sessionExpired') === '1'
-        || localStorage.getItem('sna.requireCredentialsOnNextVisit') === '1';
-      if (sessionStorage.getItem('sna.sessionExpired') === '1') sessionStorage.removeItem('sna.sessionExpired');
-      return flag;
+      const sessionExpired = sessionStorage.getItem('sna.sessionExpired') === '1';
+      const navigationType = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type;
+      const expectedNavigation = sessionStorage.getItem('sna.preserveAuthOnNextNavigation') === '1';
+      const closedTabNeedsLogin = localStorage.getItem('sna.requireCredentialsOnNextVisit') === '1'
+        && !expectedNavigation
+        && !(navigationType === 'reload' && sessionStorage.getItem('sna.authenticatedTab') === '1');
+      if (sessionExpired) sessionStorage.removeItem('sna.sessionExpired');
+      return sessionExpired || closedTabNeedsLogin;
     } catch { return false; }
   });
   const [password, setPassword] = useState('');

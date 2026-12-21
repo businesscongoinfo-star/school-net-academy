@@ -10,7 +10,7 @@ import {
   Power, CalendarPlus, CircleSlash, Undo2, Info,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { preserveAuthForNextPageExit, useAuth } from '../lib/auth';
+import { preserveAuthForNextNavigation, useAuth } from '../lib/auth';
 import { ApiError, del, get, patch, post, put, qs } from '../lib/api';
 import {
   Badge, Button, Card, EmptyState, Field, IconButton, Input, Select, StatCard,
@@ -963,7 +963,7 @@ function TenantDrawer({
                     try {
                       const url = await impersonationUrlForTenant(tenant.id);
                       if (url) {
-                        preserveAuthForNextPageExit();
+                        preserveAuthForNextNavigation();
                         window.location.assign(url);
                       }
                     } catch (err) {
@@ -1675,7 +1675,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                               try {
                                 const url = await impersonationUrlForTenant(tenant.id);
                                 if (url) {
-                                  preserveAuthForNextPageExit();
+                                  preserveAuthForNextNavigation();
                                   window.location.assign(url);
                                 }
                               } catch (err) {
