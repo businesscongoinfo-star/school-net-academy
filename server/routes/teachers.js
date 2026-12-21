@@ -7,6 +7,7 @@ import {
 } from '../helpers.js';
 import { recordAudit } from '../audit.js';
 import { toMinor, fromMinor } from '../money.js';
+import { userCanAccessStaffModule, userHasStaffPermission } from '../roles.js';
 import { cleanPhoto } from './students.js';
 import { notifyTeacher } from '../notify.js';
 
@@ -77,6 +78,39 @@ const COLUMNS = {
   photo: 'photo_url', photoThumb: 'photo_thumb',
 };
 
+// RH peut gérer les éléments de dossier nécessaires au poste, mais jamais les
+// identifiants officiels, les rémunérations ou les coordonnées bancaires.
+const hrSchema = schema.omit({
+  idType: true, idNumber: true, salary: true, bankName: true, bankAccount: true,
+});
+const HR_RESTRICTED_FIELDS = ['idType', 'idNumber', 'salary', 'bankName', 'bankAccount'];
+
+function teacherPermissions(user) {
+  const isAdmin = user?.role === 'admin';
+  const canManage = isAdmin || userHasStaffPermission(user, 'teachers.hr_manage');
+  const canViewHR = isAdmin || canManage || userHasStaffPermission(user, 'teachers.hr_view');
+  const canViewClasses = userCanAccessStaffModule(user, 'classes')
+    || userCanAccessStaffModule(user, 'timetable');
+  const canViewCourses = userCanAccessStaffModule(user, 'courses')
+    || userCanAccessStaffModule(user, 'university');
+  return { isAdmin, canManage, canViewHR, canViewClasses, canViewCourses };
+}
+
+function requireTeacherDirectoryAccess(user) {
+  if (!userCanAccessStaffModule(user, 'teachers')) {
+    throw forbidden('Votre rôle ne permet pas de consulter l’annuaire du personnel enseignant.');
+  }
+}
+
+function parseTeacherBody(user, body, partial = false) {
+  const { isAdmin } = teacherPermissions(user);
+  if (!isAdmin && HR_RESTRICTED_FIELDS.some((field) => Object.hasOwn(body ?? {}, field))) {
+    throw forbidden('Les pièces d’identité et les données financières sont réservées à la direction.');
+  }
+  const base = isAdmin ? schema : hrSchema;
+  return parseBody(partial ? base.partial() : base, body);
+}
+
 /** Devise de l'école (les rémunérations sont stockées en unités mineures). */
 const currencyOf = (schoolId) =>
   get('SELECT currency FROM tenants WHERE id = ?', schoolId)?.currency ?? 'XAF';
@@ -109,42 +143,43 @@ function newTeacherCardCode() {
 }
 
 /** Ligne SQL → objet public, avec masquage des données sensibles. */
-function teacherPublic(row, { isAdmin, currency }) {
+function teacherPublic(row, { isAdmin, canViewHR = isAdmin, canViewClasses = false, canViewCourses = false, currency }) {
   if (!row) return null;
   const currencyCode = row.school_currency || currency || 'XAF';
   const salaryMinor = Number(row.salary_minor) || 0;
   return {
     id: row.id,
-    employeeNumber: row.employee_number ?? null,
+    employeeNumber: canViewHR ? row.employee_number ?? null : null,
     firstName: row.first_name,
     lastName: row.last_name,
     fullName: `${row.first_name} ${row.last_name}`,
-    gender: row.gender ?? null,
-    birthDate: row.birth_date ?? null,
-    birthPlace: row.birth_place ?? null,
-    nationality: row.nationality ?? null,
-    maritalStatus: row.marital_status ?? null,
-    email: row.email,
-    phone: row.phone ?? null,
-    address: row.address ?? null,
-    city: row.city ?? null,
+    // Les profils non-RH voient l’annuaire professionnel minimal uniquement.
+    gender: canViewHR ? row.gender ?? null : null,
+    birthDate: canViewHR ? row.birth_date ?? null : null,
+    birthPlace: canViewHR ? row.birth_place ?? null : null,
+    nationality: canViewHR ? row.nationality ?? null : null,
+    maritalStatus: canViewHR ? row.marital_status ?? null : null,
+    email: canViewHR ? row.email : null,
+    phone: canViewHR ? row.phone ?? null : null,
+    address: canViewHR ? row.address ?? null : null,
+    city: canViewHR ? row.city ?? null : null,
     subject: row.subject,
     specialty: row.specialty ?? null,
-    diploma: row.diploma ?? null,
-    idType: row.id_type ?? null,
-    // Pièce d'identité : direction uniquement.
+    diploma: canViewHR ? row.diploma ?? null : null,
+    // La pièce complète et ses métadonnées officielles restent direction uniquement.
+    idType: isAdmin ? row.id_type ?? null : null,
     idNumber: isAdmin ? row.id_number ?? null : null,
-    contractType: row.contract_type ?? null,
+    contractType: canViewHR ? row.contract_type ?? null : null,
     status: row.status,
-    hiredAt: row.hired_at ?? null,
-    notes: row.notes ?? null,
-    emergencyName: row.emergency_name ?? null,
-    emergencyPhone: row.emergency_phone ?? null,
-    photo: row.photo_url ?? null,
-    photoThumb: row.photo_thumb ?? null,
+    hiredAt: canViewHR ? row.hired_at ?? null : null,
+    notes: canViewHR ? row.notes ?? null : null,
+    emergencyName: canViewHR ? row.emergency_name ?? null : null,
+    emergencyPhone: canViewHR ? row.emergency_phone ?? null : null,
+    photo: canViewHR ? row.photo_url ?? null : null,
+    photoThumb: canViewHR ? row.photo_thumb ?? null : null,
     cardCode: isAdmin ? row.card_code ?? null : null,
     cardNfcTag: isAdmin ? row.card_nfc_tag ?? null : null,
-    cardIssuedAt: row.card_issued_at ?? null,
+    cardIssuedAt: isAdmin ? row.card_issued_at ?? null : null,
     schoolName: row.school_name ?? 'School Net Academy',
     // Rémunération et coordonnées bancaires : direction uniquement.
     salaryMinor: isAdmin ? salaryMinor : null,
@@ -152,44 +187,49 @@ function teacherPublic(row, { isAdmin, currency }) {
     currency: isAdmin ? currencyCode : null,
     bankName: isAdmin ? row.bank_name ?? null : null,
     bankAccount: isAdmin ? row.bank_account ?? null : null,
-    classCount: Number(row.class_count) || 0,
-    courseCount: Number(row.course_count) || 0,
+    classCount: canViewClasses ? Number(row.class_count) || 0 : null,
+    courseCount: canViewCourses ? Number(row.course_count) || 0 : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
 const SELECT_COLUMNS = `t.*,
-  (SELECT COUNT(*) FROM classes c WHERE c.teacher_id = t.id) AS class_count,
-  (SELECT COUNT(*) FROM courses co WHERE co.teacher_id = t.id) AS course_count,
+  (SELECT COUNT(*) FROM classes c WHERE c.teacher_id = t.id AND c.school_id = t.school_id) AS class_count,
+  (SELECT COUNT(*) FROM courses co WHERE co.teacher_id = t.id AND co.school_id = t.school_id) AS course_count,
   (SELECT name FROM tenants school WHERE school.id = t.school_id) AS school_name`;
 
 router.get('/', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  requireTeacherDirectoryAccess(req.user);
   const { search = '', status = '', subject = '', contract = '', gender = '' } = req.query;
+  const { isAdmin, canManage, canViewHR } = teacherPermissions(req.user);
   const school = schoolScope(req.user, 't');
   const filters = [school.sql];
   const params = [...school.params];
   if (search) {
-    filters.push('(t.first_name LIKE ? OR t.last_name LIKE ? OR t.email LIKE ? OR t.employee_number LIKE ? OR t.phone LIKE ?)');
+    filters.push(canViewHR
+      ? '(t.first_name LIKE ? OR t.last_name LIKE ? OR t.subject LIKE ? OR t.email LIKE ? OR t.employee_number LIKE ? OR t.phone LIKE ?)'
+      : '(t.first_name LIKE ? OR t.last_name LIKE ? OR t.subject LIKE ?)');
     const q = `%${search}%`;
-    params.push(q, q, q, q, q);
+    params.push(...(canViewHR ? [q, q, q, q, q, q] : [q, q, q]));
   }
   if (status) { filters.push('t.status = ?'); params.push(status); }
   if (subject) { filters.push('t.subject = ?'); params.push(subject); }
-  if (contract) { filters.push('t.contract_type = ?'); params.push(contract); }
-  if (gender === 'F' || gender === 'M') { filters.push('t.gender = ?'); params.push(gender); }
-  else if (gender === 'unknown') filters.push("(t.gender IS NULL OR trim(t.gender) = '')");
+  if (canViewHR && contract) { filters.push('t.contract_type = ?'); params.push(contract); }
+  if (canViewHR && (gender === 'F' || gender === 'M')) { filters.push('t.gender = ?'); params.push(gender); }
+  else if (canViewHR && gender === 'unknown') filters.push("(t.gender IS NULL OR trim(t.gender) = '')");
 
   const rows = all(
     `SELECT ${SELECT_COLUMNS} FROM teachers t WHERE ${filters.join(' AND ')}
       ORDER BY t.last_name COLLATE NOCASE, t.first_name COLLATE NOCASE`,
     ...params,
   );
-  const isAdmin = req.user.role === 'admin';
   const currency = currencyOf(schoolIdOf(req.user));
-  const items = rows.map((row) => teacherPublic(row, { isAdmin, currency }));
-  const directoryStats = get(`SELECT COUNT(*) AS total,
+  const { canViewClasses, canViewCourses } = teacherPermissions(req.user);
+  const items = rows.map((row) => teacherPublic(row, {
+    isAdmin, canViewHR, canViewClasses, canViewCourses, currency,
+  }));
+  const totals = get(`SELECT COUNT(*) AS total,
       COALESCE(SUM(CASE WHEN t.status='actif' THEN 1 ELSE 0 END),0) AS actifs,
       COALESCE(SUM(CASE WHEN t.status='conge' THEN 1 ELSE 0 END),0) AS conge,
       COALESCE(SUM(CASE WHEN t.gender='F' THEN 1 ELSE 0 END),0) AS femmes,
@@ -197,6 +237,10 @@ router.get('/', asyncHandler(async (req, res) => {
       COALESCE(SUM(CASE WHEN t.gender IS NULL OR trim(t.gender)='' THEN 1 ELSE 0 END),0) AS nonRenseigne
     FROM teachers t WHERE ${school.sql}`,
   ...school.params);
+  const directoryStats = {
+    total: totals.total, actifs: totals.actifs, conge: totals.conge,
+    ...(canViewHR ? { femmes: totals.femmes, hommes: totals.hommes, nonRenseigne: totals.nonRenseigne } : {}),
+  };
 
   const payroll = isAdmin
     ? items.reduce((sum, teacher) => sum + (teacher.salaryMinor ?? 0), 0)
@@ -205,7 +249,12 @@ router.get('/', asyncHandler(async (req, res) => {
   res.json({
     items,
     currency,
-    canManage: isAdmin,
+    canManage,
+    canViewHR,
+    canManageSensitive: isAdmin,
+    canDelete: isAdmin,
+    canViewClasses,
+    canViewCourses,
     directoryStats,
     stats: {
       total: items.length,
@@ -223,34 +272,45 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 router.get('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  requireTeacherDirectoryAccess(req.user);
   const school = schoolScope(req.user, 't');
   const row = get(`SELECT ${SELECT_COLUMNS} FROM teachers t WHERE t.id = ? AND ${school.sql}`,
     req.params.id, ...school.params);
   if (!row) throw notFound('Enseignant introuvable.');
   const currency = currencyOf(schoolIdOf(req.user));
 
-  const classes = all(
-    'SELECT id, name, level, room, capacity FROM classes WHERE teacher_id = ? ORDER BY name',
-    row.id,
-  );
-  const courses = all(
+  const permissions = teacherPermissions(req.user);
+  const classScope = schoolScope(req.user, 'c');
+  const courseScope = schoolScope(req.user, 'c');
+  const classes = permissions.canViewClasses ? all(
+    `SELECT c.id, c.name, c.level, c.room, c.capacity
+       FROM classes c WHERE c.teacher_id = ? AND ${classScope.sql} ORDER BY c.name`,
+    row.id, ...classScope.params,
+  ) : [];
+  const courses = permissions.canViewCourses ? all(
     `SELECT c.id, c.title, c.subject, c.level, c.status, c.lessons_count AS lessonsCount,
             c.enrolled_count AS enrolledCount
-       FROM courses c WHERE c.teacher_id = ? ORDER BY c.updated_at DESC`,
-    row.id,
-  );
+       FROM courses c WHERE c.teacher_id = ? AND ${courseScope.sql} ORDER BY c.updated_at DESC`,
+    row.id, ...courseScope.params,
+  ) : [];
 
   res.json({
-    teacher: teacherPublic(row, { isAdmin: req.user.role === 'admin', currency }),
+    teacher: teacherPublic(row, { ...permissions, currency }),
     classes,
     courses,
+    canManage: permissions.canManage,
+    canViewHR: permissions.canViewHR,
+    canManageSensitive: permissions.isAdmin,
+    canDelete: permissions.isAdmin,
+    canViewClasses: permissions.canViewClasses,
+    canViewCourses: permissions.canViewCourses,
   });
 }));
 
 router.post('/', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
-  const data = parseBody(schema, req.body);
+  const { isAdmin, canManage, canViewHR } = teacherPermissions(req.user);
+  if (!canManage) throw forbidden();
+  const data = parseTeacherBody(req.user, req.body);
   const schoolId = schoolIdOf(req.user);
   const currency = currencyOf(schoolId);
   const email = data.email.toLowerCase();
@@ -298,7 +358,7 @@ router.post('/', asyncHandler(async (req, res) => {
     sms: `School Net : bienvenue ! Votre matricule enseignant est ${employeeNumber}.`,
     kind: 'enseignant',
   });
-  res.status(201).json({ teacher: teacherPublic(created, { isAdmin: true, currency }) });
+  res.status(201).json({ teacher: teacherPublic(created, { ...teacherPermissions(req.user), currency }) });
 }));
 
 router.post('/:id/card', asyncHandler(async (req, res) => {
@@ -323,13 +383,14 @@ router.post('/:id/card', asyncHandler(async (req, res) => {
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  const { isAdmin, canManage, canViewHR } = teacherPermissions(req.user);
+  if (!canManage) throw forbidden();
   const school = schoolScope(req.user, 't');
   const existing = get(`SELECT ${SELECT_COLUMNS} FROM teachers t WHERE t.id = ? AND ${school.sql}`,
     req.params.id, ...school.params);
   if (!existing) throw notFound('Enseignant introuvable.');
 
-  const data = parseBody(schema.partial(), req.body);
+  const data = parseTeacherBody(req.user, req.body, true);
   const schoolId = schoolIdOf(req.user);
   const currency = currencyOf(schoolId);
 
@@ -379,7 +440,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
         : { title: 'Votre statut est mis à jour', body: 'Votre statut est de nouveau « En poste ». Bonne reprise !', sms: 'School Net : statut mis a jour (en poste).' };
     void notifyTeacher(updated, { ...message, kind: 'enseignant' });
   }
-  res.json({ teacher: teacherPublic(updated, { isAdmin: true, currency }) });
+  res.json({ teacher: teacherPublic(updated, { ...teacherPermissions(req.user), currency }) });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
@@ -388,7 +449,9 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   const existing = get(`SELECT t.* FROM teachers t WHERE t.id = ? AND ${school.sql}`,
     req.params.id, ...school.params);
   if (!existing) throw notFound('Enseignant introuvable.');
-  const cls = get('SELECT COUNT(*) AS c FROM classes WHERE teacher_id = ?', req.params.id).c;
+  const classScope = schoolScope(req.user, 'c');
+  const cls = get(`SELECT COUNT(*) AS c FROM classes c WHERE c.teacher_id = ? AND ${classScope.sql}`,
+    req.params.id, ...classScope.params).c;
   if (cls > 0) throw conflict(`Cet enseignant est titulaire de ${cls} classe(s). Désignez un remplaçant d'abord.`);
   run('DELETE FROM teachers WHERE id = ?', req.params.id);
   recordAudit({

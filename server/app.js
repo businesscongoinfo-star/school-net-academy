@@ -52,7 +52,7 @@ import searchRoutes from './routes/search.js';
 import dataRoutes from './routes/data.js';
 import teamRoutes from './routes/team.js';
 import canteenRoutes from './routes/canteen.js';
-import { moduleForPath, staffCanAccess } from './roles.js';
+import { moduleForPath, userCanAccessStaffModule } from './roles.js';
 import { enabledModuleCodesForUser, isModuleEnabled, modulesForTenant } from './modules.js';
 import moduleRoutes, { auditRouter } from './routes/modules.js';
 import supportRoutes from './routes/support.js';
@@ -261,10 +261,10 @@ function moduleGate(code) {
  */
 function staffGate(req, res, next) {
   const user = req.user;
-  if (!user || (user.role !== 'staff' && !(user.role === 'teacher' && user.staffRole))) return next();
+  if (!user || (user.role !== 'staff' && user.role !== 'teacher')) return next();
   const module = moduleForPath(req.originalUrl || req.url);
   if (!module) return next();
-  if (!staffCanAccess(user.staffRole, module)) {
+  if (!userCanAccessStaffModule(user, module)) {
     return res.status(403).json({
       error: `Votre rôle (${user.staffRoleLabel ?? 'personnel'}) ne donne pas accès à ce domaine. Contactez la direction pour une évolution de votre accès.`,
       code: 'ACCES_MODULE_REFUSE',

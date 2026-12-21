@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { get, run, now } from './db.js';
 import { pullLatest } from './persist.js';
-import { moduleForPath, staffCanAccess, staffModulesOf, staffPermissionsOf, staffRoleLabel } from './roles.js';
+import { moduleForPath, staffModulesOf, staffPermissionsOf, staffRoleLabel, userCanAccessStaffModule } from './roles.js';
 import { studentPortalEnabled } from './flags.js';
 import { studentIdentity } from './studentPortal.js';
 import { db } from './db.js';
@@ -299,9 +299,9 @@ export async function requireAuth(req, res, next) {
   }
   // Personnel non direction : seuls les domaines de son rôle sont ouverts.
   // Le contrôle est fait ici, une fois, pour toutes les routes authentifiées.
-  if (user.role === 'staff' || (user.role === 'teacher' && user.staffRole)) {
+  if (user.role === 'staff' || user.role === 'teacher') {
     const module = moduleForPath(req.originalUrl || req.url);
-    if (module && !staffCanAccess(user.staffRole, module)) {
+    if (module && !userCanAccessStaffModule(user, module)) {
       return res.status(403).json({
         error: `Votre rôle (${user.staffRoleLabel ?? 'personnel'}) ne donne pas accès à ce domaine. La direction peut l'élargir depuis Équipe.`,
         code: 'ACCES_MODULE_REFUSE',

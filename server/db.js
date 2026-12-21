@@ -392,6 +392,50 @@ CREATE TABLE IF NOT EXISTS students (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS student_promotions (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  academic_year TEXT NOT NULL,
+  source_class_id TEXT,
+  target_class_id TEXT,
+  source_level TEXT,
+  target_level TEXT,
+  source_program_id TEXT,
+  source_academic_level TEXT,
+  target_academic_level TEXT,
+  average REAL,
+  average_on_scale REAL,
+  scale INTEGER NOT NULL DEFAULT 20,
+  passing_threshold REAL NOT NULL,
+  decision TEXT NOT NULL CHECK (decision IN ('promoted', 'repeat', 'graduated')),
+  method TEXT NOT NULL CHECK (method IN ('automatic', 'manual')),
+  reason TEXT,
+  decided_by TEXT,
+  decided_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (school_id, student_id, academic_year)
+);
+
+CREATE TABLE IF NOT EXISTS promotion_settings (
+  school_id TEXT PRIMARY KEY,
+  mode TEXT NOT NULL DEFAULT 'manual' CHECK (mode IN ('automatic', 'manual')),
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS promotion_closures (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  academic_year TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('automatic', 'manual')),
+  student_count INTEGER NOT NULL DEFAULT 0,
+  closed_by TEXT,
+  closed_at TEXT NOT NULL,
+  UNIQUE (school_id, academic_year)
+);
+
 CREATE TABLE IF NOT EXISTS admissions (
   id TEXT PRIMARY KEY,
   reference TEXT NOT NULL UNIQUE,
@@ -1126,6 +1170,7 @@ CREATE TABLE IF NOT EXISTS result_publications (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
   term TEXT NOT NULL,
+  academic_year TEXT,
   class_id TEXT,
   class_name TEXT,
   title TEXT NOT NULL,
@@ -1555,10 +1600,32 @@ export function migrate() {
   ensureColumn('grades', 'kind', "TEXT NOT NULL DEFAULT 'devoir'");
   ensureColumn('grades', 'subject_id', 'TEXT');
   ensureColumn('grades', 'weight', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('grades', 'academic_year', 'TEXT');
+  // Une note appartient à une année scolaire, indépendamment du trimestre.
+  // Les lignes historiques reprennent l'année scolaire de leur date d'évaluation;
+  // une date manquante ou illisible reste non attribuée au lieu d'être devinée.
+  db.exec(`UPDATE grades
+      SET academic_year = CASE
+        WHEN CAST(strftime('%m', COALESCE(NULLIF(evaluated_at, ''), created_at)) AS INTEGER) >= 9
+          THEN printf('%04d-%04d', CAST(strftime('%Y', COALESCE(NULLIF(evaluated_at, ''), created_at)) AS INTEGER), CAST(strftime('%Y', COALESCE(NULLIF(evaluated_at, ''), created_at)) AS INTEGER) + 1)
+        ELSE printf('%04d-%04d', CAST(strftime('%Y', COALESCE(NULLIF(evaluated_at, ''), created_at)) AS INTEGER) - 1, CAST(strftime('%Y', COALESCE(NULLIF(evaluated_at, ''), created_at)) AS INTEGER))
+      END
+    WHERE (academic_year IS NULL OR academic_year = '')
+      AND strftime('%Y', COALESCE(NULLIF(evaluated_at, ''), created_at)) IS NOT NULL;`);
   db.exec('CREATE INDEX IF NOT EXISTS idx_grades_student_term ON grades(student_id, term);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_grades_school_term ON grades(school_id, term);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_grades_school_year ON grades(school_id, academic_year, student_id);');
   // ── Messagerie école ↔ familles et publications de résultats ─────────────
   db.exec(MESSAGING_SCHEMA);
+  ensureColumn('result_publications', 'academic_year', 'TEXT');
+  db.exec(`UPDATE result_publications
+      SET academic_year = CASE
+        WHEN CAST(strftime('%m', published_at) AS INTEGER) >= 9
+          THEN printf('%04d-%04d', CAST(strftime('%Y', published_at) AS INTEGER), CAST(strftime('%Y', published_at) AS INTEGER) + 1)
+        ELSE printf('%04d-%04d', CAST(strftime('%Y', published_at) AS INTEGER) - 1, CAST(strftime('%Y', published_at) AS INTEGER))
+      END
+    WHERE (academic_year IS NULL OR academic_year = '') AND strftime('%Y', published_at) IS NOT NULL;`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_result_publications_year ON result_publications(tenant_id, academic_year, term, published_at);');
   // ── Dossiers d'inscription en ligne : pièces jointes, frais, convocation ──
   db.exec(ADMISSION_SCHEMA);
   db.exec(CLIENT_MUTATIONS_SCHEMA);
@@ -1683,7 +1750,8 @@ export function migrate() {
  * table listée possède bien une colonne `school_id` indexée.
  */
 export const SCHOOL_TABLES = [
-  'teachers', 'classes', 'students', 'admissions', 'payments', 'courses',
+  'teachers', 'classes', 'students', 'student_promotions', 'promotion_settings', 'promotion_closures',
+  'admissions', 'payments', 'courses',
   'announcements', 'grades', 'faculties', 'programs', 'course_units',
   'schedules', 'books', 'loans', 'attendance', 'attendance_auto_markers',
   'teacher_attendance', 'personnel_leave_requests', 'school_calendar_events', 'student_access_overrides',

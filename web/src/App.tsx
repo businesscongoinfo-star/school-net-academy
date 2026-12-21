@@ -269,7 +269,7 @@ export function App() {
         )}
       >
         <Route index element={page(<StaffLanding />)} />
-        <Route path="rapports" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="analytics" service="analytique"><Reports /></RoleGate>)} />
+        <Route path="rapports" element={page(<RoleGate roles={['admin', 'teacher', 'staff', 'parent']} module="analytics" service="analytique"><Reports /></RoleGate>)} />
         <Route path="eleves" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="students"><Students /></RoleGate>)} />
         <Route path="mes-enfants" element={page(<RoleGate roles={['parent']}><Students /></RoleGate>)} />
         <Route path="classes" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="classes"><Classes /></RoleGate>)} />

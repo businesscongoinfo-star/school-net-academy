@@ -29,7 +29,7 @@ import { StaticText } from '../components/static-text';
 
 type Evaluation = {
   id: string | null; score: number; coefficient: number; kind: string; kindLabel: string;
-  evaluatedAt: string | null; comment: string | null;
+  evaluatedAt: string | null; academicYear?: string | null; comment: string | null;
 };
 
 type SubjectEntry = {
@@ -48,6 +48,8 @@ type ResultRow = {
 
 type ResultsResponse = {
   term: string;
+  academicYear: string;
+  academicYears: string[];
   items: ResultRow[];
   subjects: string[];
   kinds: { id: string; label: string }[];
@@ -56,6 +58,34 @@ type ResultsResponse = {
     eleves: number; moyenne: number | null; reussite: number; meilleure: number | null;
     evaluations?: number; bulletinsBloques?: number; blocageActif?: boolean;
   };
+};
+
+type PromotionDecision = 'promoted' | 'repeat' | 'graduated';
+type PromotionItem = {
+  studentId: string; studentName: string; matricule: string; studentType: string;
+  classId: string | null; className: string | null; sourceLevel: string | null;
+  programId: string | null; academicLevel: string | null; programDegree: string | null;
+  average: number | null; averageOnScale: number | null; scale: number; threshold: number;
+  periods: { present: number[]; missing: number[]; unmapped: string[]; required: number[] };
+  suggestedDecision: PromotionDecision | 'pending'; decision: PromotionDecision | null;
+  state: 'ready' | 'blocked' | 'pending' | 'finalized';
+  targetClassId: string | null; targetClassName: string | null; targetLevel: string | null;
+  targetAcademicLevel: string | null; canDecide: boolean; canPromoteAutomatically: boolean;
+  reason: string | null; method: 'automatic' | 'manual' | null; decidedAt: string | null;
+};
+type PromotionData = {
+  academicYear: string; settings: { mode: 'automatic' | 'manual'; updatedAt: string | null };
+  closure: { academicYear: string; mode: 'automatic' | 'manual'; studentCount: number; closedAt: string } | null;
+  years: string[]; periods: number; termLabels: string[];
+  profile: { country: string; scale: number; passing: number; periodLabel: string };
+  classes: { id: string; name: string; level: string; capacity: number; activeStudents: number }[];
+  items: PromotionItem[];
+  stats: { total: number; ready: number; promoted: number; repeat: number; graduated: number; pending: number; blocked: number; finalized: number };
+};
+type PromotionChoice = {
+  decision: PromotionDecision | '';
+  targetClassId: string;
+  targetAcademicLevel: string;
 };
 
 type ReportLine = {
@@ -86,7 +116,7 @@ type Report = {
   };
   student: {
     id: string; name: string; matricule: string; className: string | null; level: string | null;
-    birthDate?: string | null; photo?: string | null; cardCode?: string | null; address?: string | null;
+    birthDate?: string | null; gender?: string | null; photo?: string | null; cardCode?: string | null; address?: string | null;
   };
   lines: ReportLine[];
   general: {
@@ -95,11 +125,11 @@ type Report = {
     successRate: number; credits: number; creditsValidated: number; university: boolean;
     scale?: number; passing?: number; averageOnScale?: number | null; classAverageOnScale?: number | null;
   };
-  attendance: { absences: number; retards: number; excuses: number };
+  attendance: { absences: number; retards: number; excuses: number } | null;
   finance: {
     balanceMinor: number; dueDate?: string | null; blocked: boolean; blockActive: boolean;
     balance?: number; currency?: string;
-  };
+  } | null;
   generatedAt: string;
 };
 
@@ -109,7 +139,7 @@ type Subject = {
 };
 
 type GradeForm = {
-  id: string | null; studentId: string; subject: string; term: string;
+  id: string | null; studentId: string; subject: string; term: string; academicYear: string;
   score: string; coefficient: string; kind: string; comment: string;
 };
 
@@ -136,6 +166,20 @@ function VerifyMark({ url, code }: { url: string; code: string }) {
     </div>
   );
 }
+
+const currentSchoolYear = () => {
+  const date = new Date();
+  const start = date.getMonth() >= 8 ? date.getFullYear() : date.getFullYear() - 1;
+  return `${start}-${start + 1}`;
+};
+const previousSchoolYear = (year: string) => {
+  const start = Number(year.slice(0, 4));
+  return Number.isInteger(start) ? `${start - 1}-${start}` : '';
+};
+const yearLabel = (year: string) => year.replace('-', '–');
+const decisionLabel = (decision: PromotionDecision | 'pending' | null) => ({
+  promoted: 'Passage en classe supérieure', repeat: 'Redoublement', graduated: 'Diplômé(e)', pending: 'En attente',
+}[decision ?? 'pending']);
 
 const KIND_TONE: Record<string, 'primary' | 'info' | 'violet' | 'warning' | 'neutral' | 'success'> = {
   devoir: 'primary', composition: 'info', examen: 'violet', oral: 'warning', tp: 'success', participation: 'neutral',
@@ -170,6 +214,10 @@ export function Results() {
   const isParent = user?.role === 'parent';
 
   const [term, setTerm] = useState('');
+  const [selectedAcademicYear, setSelectedAcademicYear] = useState('');
+  const [promotionYear, setPromotionYear] = useState('');
+  const [promotionChoices, setPromotionChoices] = useState<Record<string, PromotionChoice>>({});
+  const [confirmPromotionClose, setConfirmPromotionClose] = useState(false);
   const [classFilter, setClassFilter] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -185,18 +233,30 @@ export function Results() {
 
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
   const activeTerm = term || meta.data?.currentTerm || '';
+  const activeAcademicYear = selectedAcademicYear || meta.data?.currentAcademicYear || currentSchoolYear();
+  const activePromotionYear = promotionYear || activeAcademicYear;
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['results', { term: activeTerm, classFilter }],
-    queryFn: () => get<ResultsResponse>(`/grades/results${qs({ term: activeTerm, classId: classFilter })}`),
-    enabled: Boolean(activeTerm),
+    queryKey: ['results', { term: activeTerm, academicYear: activeAcademicYear, classFilter }],
+    queryFn: () => get<ResultsResponse>(`/grades/results${qs({ term: activeTerm, academicYear: activeAcademicYear, classId: classFilter })}`),
+    enabled: Boolean(activeTerm && activeAcademicYear),
   });
 
   const report = useQuery({
-    queryKey: ['report', bulletin?.studentId, activeTerm],
-    queryFn: () => get<Report>(`/grades/report/${bulletin?.studentId}${qs({ term: activeTerm })}`),
+    queryKey: ['report', bulletin?.studentId, activeTerm, activeAcademicYear],
+    queryFn: () => get<Report>(`/grades/report/${bulletin?.studentId}${qs({ term: activeTerm, academicYear: activeAcademicYear })}`),
     enabled: Boolean(bulletin?.studentId),
   });
+
+  const promotions = useQuery({
+    queryKey: ['promotions', activePromotionYear],
+    queryFn: () => get<PromotionData>(`/grades/promotions${qs({ academicYear: activePromotionYear })}`),
+    enabled: canPublishGrades && Boolean(activePromotionYear),
+  });
+  const academicYearOptions = [...new Set([
+    activeAcademicYear, previousSchoolYear(activeAcademicYear),
+    ...(data?.academicYears ?? []),
+  ].filter(Boolean))].sort((left, right) => right.localeCompare(left));
 
   const catalogue = useQuery({
     queryKey: ['subjects'],
@@ -213,6 +273,23 @@ export function Results() {
 
   const subjects = data?.subjects ?? [];
   const stats = data?.stats;
+  const choiceFor = (item: PromotionItem): PromotionChoice => promotionChoices[item.studentId] ?? ({
+    decision: item.suggestedDecision === 'pending' ? '' : item.suggestedDecision,
+    targetClassId: item.suggestedDecision === 'promoted' ? item.targetClassId ?? '' : '',
+    targetAcademicLevel: item.suggestedDecision === 'promoted' && item.targetAcademicLevel !== item.academicLevel
+      ? item.targetAcademicLevel ?? '' : '',
+  });
+  const canClosePromotion = Boolean(promotions.data?.items.length)
+    && !promotions.data?.closure
+    && (promotions.data?.settings.mode === 'automatic'
+      ? promotions.data.items.every((item) => item.canPromoteAutomatically)
+      : promotions.data?.items.every((item) => {
+        const choice = choiceFor(item);
+        return item.canDecide && Boolean(choice.decision)
+          && (choice.decision !== 'promoted' || (item.studentType === 'etudiant'
+            ? Boolean(choice.targetAcademicLevel.trim()) && choice.targetAcademicLevel !== item.academicLevel
+            : Boolean(choice.targetClassId) && choice.targetClassId !== item.classId));
+      }));
   const kinds = data?.kinds ?? [
     { id: 'devoir', label: 'Devoir' }, { id: 'composition', label: 'Composition' },
     { id: 'examen', label: 'Examen' }, { id: 'oral', label: 'Oral' }, { id: 'tp', label: 'Travaux pratiques' },
@@ -221,7 +298,8 @@ export function Results() {
   const pageSize = 15;
   const visibleRows = rows.slice((page - 1) * pageSize, page * pageSize);
 
-  useEffect(() => { setPage(1); }, [activeTerm, classFilter, search]);
+  useEffect(() => { setPage(1); }, [activeTerm, activeAcademicYear, classFilter, search]);
+  useEffect(() => { setPromotionChoices({}); }, [activePromotionYear]);
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ['results'] });
@@ -230,11 +308,13 @@ export function Results() {
     queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     queryClient.invalidateQueries({ queryKey: ['students'] });
     queryClient.invalidateQueries({ queryKey: ['subjects'] });
+    queryClient.invalidateQueries({ queryKey: ['promotions'] });
   };
 
   const gradePayload = (payload: GradeForm) => ({
     studentId: payload.studentId, subject: payload.subject, term: payload.term,
-    score: payload.score, coefficient: payload.coefficient, kind: payload.kind, comment: payload.comment,
+    academicYear: payload.academicYear, score: payload.score,
+    coefficient: payload.coefficient, kind: payload.kind, comment: payload.comment,
   });
 
   const saveMutation = useMutation({
@@ -252,7 +332,8 @@ export function Results() {
   const quickAdd = useMutation({
     mutationFn: (payload: { studentId: string; subject: string; score: string; coefficient: string; kind: string; comment: string }) => post('/grades', {
       studentId: payload.studentId, subject: payload.subject, term: activeTerm,
-      score: payload.score, coefficient: payload.coefficient, kind: payload.kind, comment: payload.comment,
+      academicYear: activeAcademicYear, score: payload.score, coefficient: payload.coefficient,
+      kind: payload.kind, comment: payload.comment,
     }),
     onSuccess: () => {
       invalidateAll();
@@ -312,7 +393,8 @@ export function Results() {
   function openCreate(studentId = '', subject = '') {
     setForm({
       id: null, studentId, subject: subject || subjects[0] || 'Mathématiques',
-      term: activeTerm, score: '', coefficient: '1', kind: 'devoir', comment: '',
+      term: activeTerm, academicYear: activeAcademicYear,
+      score: '', coefficient: '1', kind: 'devoir', comment: '',
     });
     setFormError(null);
   }
@@ -334,7 +416,7 @@ export function Results() {
 
   const studentName = (studentId: string) => meta.data?.students.find((student) => student.id === studentId)?.name ?? '';
   const school = meta.data?.school?.name ?? 'School Net Academy';
-  const periodLabel = `Année scolaire ${new Date().getMonth() >= 8 ? new Date().getFullYear() : new Date().getFullYear() - 1}–${new Date().getMonth() >= 8 ? new Date().getFullYear() + 1 : new Date().getFullYear()}`;
+  const periodLabel = `Année scolaire ${yearLabel(activeAcademicYear)}`;
 
   function exportCsv() {
     const columns = [
@@ -357,16 +439,16 @@ export function Results() {
   const publications = useQuery({
     queryKey: ['publications'],
     queryFn: () => get<{
-      items: { id: string; term: string; className: string | null; title: string; recipients: number; publishedAt: string }[];
+      items: { id: string; term: string; academicYear: string | null; className: string | null; title: string; recipients: number; publishedAt: string }[];
       children: { studentId: string; name: string; term: string; average: number | null; rank: number | null; classSize: number }[];
     }>('/grades/publications'),
     staleTime: 60_000,
   });
 
   const publish = useMutation({
-    mutationFn: () => post<{ notified: number; skipped: number; total: number; publication: { term: string } }>(
+    mutationFn: () => post<{ notified: number; skipped: number; total: number; publication: { term: string; academicYear: string } }>(
       '/grades/publish',
-      { term: activeTerm, classId: classFilter || null },
+      { term: activeTerm, academicYear: activeAcademicYear, classId: classFilter || null },
     ),
     onSuccess: (result) => {
       toast.success(
@@ -378,7 +460,50 @@ export function Results() {
     onError: (error) => toast.error('Publication impossible', error instanceof ApiError ? error.message : 'Réessayez.'),
   });
 
-  const lastPublication = (publications.data?.items ?? []).find((item) => item.term === activeTerm) ?? null;
+  const promotionSettingsMutation = useMutation({
+    mutationFn: (mode: 'automatic' | 'manual') => patch('/grades/promotions/settings', { mode }),
+    onSuccess: () => {
+      toast.success('Mode de passage mis à jour');
+      queryClient.invalidateQueries({ queryKey: ['promotions'] });
+    },
+    onError: (error) => toast.error('Modification impossible', error instanceof ApiError ? error.message : 'Réessayez.'),
+  });
+
+  const closePromotionMutation = useMutation({
+    mutationFn: () => {
+      const data = promotions.data;
+      if (!data) throw new Error('Les résultats annuels ne sont pas chargés.');
+      const payload = data.settings.mode === 'manual'
+        ? {
+          academicYear: activePromotionYear,
+          decisions: data.items.map((item) => {
+            const choice = choiceFor(item);
+            return {
+              studentId: item.studentId,
+              decision: choice.decision,
+              targetClassId: choice.targetClassId || null,
+              targetAcademicLevel: choice.targetAcademicLevel || null,
+            };
+          }),
+        }
+        : { academicYear: activePromotionYear };
+      return post<{ closure: { academicYear: string; mode: 'automatic' | 'manual'; studentCount: number; closedAt: string } }>(
+        '/grades/promotions/close', payload,
+      );
+    },
+    onSuccess: (result) => {
+      setConfirmPromotionClose(false);
+      toast.success('Année scolaire clôturée', `${result.closure.studentCount} décision(s) enregistrée(s).`);
+      queryClient.invalidateQueries({ queryKey: ['promotions'] });
+      queryClient.invalidateQueries({ queryKey: ['results'] });
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['meta'] });
+    },
+    onError: (error) => toast.error('Clôture impossible', error instanceof Error ? error.message : 'Réessayez.'),
+  });
+
+  const lastPublication = (publications.data?.items ?? []).find((item) => item.term === activeTerm
+    && item.academicYear === activeAcademicYear) ?? null;
   const myChildren = publications.data?.children ?? [];
 
   const detailRow = detail?.row ?? null;
@@ -414,6 +539,189 @@ export function Results() {
         <StatCard label={t("Taux de réussite")} value={`${stats?.reussite ?? 0}%`} icon={TrendingUp} tone="info" loading={isLoading} foot={<span>Moyenne ≥ 10/20</span>} />
         <StatCard label={t("Évaluations saisies")} value={stats?.evaluations ?? 0} icon={ClipboardCheck} tone="amber" loading={isLoading} foot={<span>{subjects.length} matière(s) notée(s)</span>} />
       </div>
+
+      {canPublishGrades && (
+        <Card className="mt-16 card-pad">
+          <div className="row gap-12 wrap" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 18 }}>Passage de classe & délibération annuelle</h2>
+              <div className="small muted mt-4">
+                Les moyennes finales sont calculées à partir de toutes les périodes de l’année scolaire sélectionnée.
+                Une clôture explicite est requise avant toute promotion.
+              </div>
+            </div>
+            <div className="row gap-8 wrap" style={{ alignItems: 'center' }}>
+              <Select value={activePromotionYear} onChange={(event) => setPromotionYear(event.target.value)} aria-label="Année à délibérer">
+                {(promotions.data?.years ?? [activePromotionYear]).map((item) => (
+                  <option key={item} value={item}>{yearLabel(item)}</option>
+                ))}
+              </Select>
+              <Select
+                value={promotions.data?.settings.mode ?? 'manual'}
+                disabled={!promotions.data || promotionSettingsMutation.isPending}
+                onChange={(event) => promotionSettingsMutation.mutate(event.target.value as 'automatic' | 'manual')}
+                aria-label="Mode de passage"
+              >
+                <option value="manual">Décisions manuelles</option>
+                <option value="automatic">Automatique à la clôture</option>
+              </Select>
+              <Button
+                variant="primary"
+                icon={CheckCircle2}
+                loading={closePromotionMutation.isPending}
+                disabled={!canClosePromotion || closePromotionMutation.isPending}
+                onClick={() => setConfirmPromotionClose(true)}
+              >
+                Clôturer et enregistrer
+              </Button>
+            </div>
+          </div>
+
+          {promotions.isLoading && <div className="mt-16"><TableSkeleton rows={4} cols={5} /></div>}
+          {promotions.isError && (
+            <div className="form-alert mt-16">Impossible de charger les décisions de passage. Vérifiez les permissions puis réessayez.</div>
+          )}
+          {promotions.data && (
+            <>
+              <div className="grid grid-4 mt-16">
+                <StatCard label="Élèves concernés" value={promotions.data.stats.total} icon={Users} />
+                <StatCard label="Prêts à délibérer" value={promotions.data.stats.ready} icon={CheckCircle2} tone="info" />
+                <StatCard label="À vérifier" value={promotions.data.stats.blocked + promotions.data.stats.pending} icon={AlertTriangle} tone="amber" />
+                <StatCard label="Décisions enregistrées" value={promotions.data.stats.finalized} icon={Award} tone="violet" />
+              </div>
+              <div className="small muted mt-12">
+                Mode actuel : <strong>{promotions.data.settings.mode === 'automatic' ? 'automatique à la clôture' : 'manuel par la direction'}</strong>
+                {' · '}Seuil de réussite : <strong>{promotions.data.profile.passing}/{promotions.data.profile.scale}</strong>
+                {' · '}{promotions.data.periods} période(s) attendue(s)
+                {promotions.data.termLabels.length ? ` · Notes trouvées : ${promotions.data.termLabels.join(', ')}` : ' · Aucune note annuelle'}
+              </div>
+              {promotions.data.closure && (
+                <div className="form-alert ok mt-12">
+                  Année {yearLabel(promotions.data.closure.academicYear)} clôturée le {formatDate(promotions.data.closure.closedAt)}
+                  {' · '}{promotions.data.closure.studentCount} décision(s), mode {promotions.data.closure.mode === 'automatic' ? 'automatique' : 'manuel'}.
+                  {' '}Les décisions sont définitives et les notes de cette année sont verrouillées.
+                </div>
+              )}
+              {promotions.data.items.length === 0 ? (
+                <EmptyState icon={Users} title="Aucun élève actif" description="Aucun élève n’est actuellement concerné par cette année scolaire." />
+              ) : (
+                <div className="table-wrap mt-12">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Élève</th>
+                        <th>Classe actuelle</th>
+                        <th>Moyenne annuelle</th>
+                        <th>Résultat proposé</th>
+                        <th>Décision / destination</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {promotions.data.items.map((item) => {
+                        const choice = choiceFor(item);
+                        const isClosed = Boolean(promotions.data?.closure);
+                        return (
+                          <tr key={item.studentId}>
+                            <td>
+                              <div className="strong">{item.studentName}</div>
+                              <div className="tiny muted">{item.matricule}</div>
+                            </td>
+                            <td>
+                              <div>{item.className ?? item.sourceLevel ?? 'Sans classe'}</div>
+                              <div className="tiny muted">{item.sourceLevel ?? item.academicLevel ?? 'Niveau non défini'}</div>
+                            </td>
+                            <td>
+                              <div>{fmt(item.average)}/20</div>
+                              <div className="tiny muted">{fmt(item.averageOnScale)}/{item.scale} · seuil {item.threshold}</div>
+                              <div className="tiny muted">
+                                Périodes : {item.periods.present.join(', ') || '—'}/{item.periods.required.join(', ')}
+                              </div>
+                            </td>
+                            <td>
+                              <Badge tone={item.state === 'finalized' ? 'success' : item.state === 'ready' ? 'info' : item.state === 'pending' ? 'neutral' : 'warning'}>
+                                {item.state === 'finalized' ? decisionLabel(item.decision) : decisionLabel(item.suggestedDecision)}
+                              </Badge>
+                              <div className="tiny muted mt-4">
+                                {item.state === 'finalized'
+                                  ? `${item.method === 'automatic' ? 'Automatique' : 'Manuelle'} · ${item.decidedAt ? formatDate(item.decidedAt) : ''}`
+                                  : item.reason ?? (item.suggestedDecision === 'promoted'
+                                    ? `Destination suggérée : ${item.targetClassName ?? item.targetAcademicLevel ?? item.targetLevel ?? 'à choisir'}`
+                                    : 'Résultats annuels complets.')}
+                              </div>
+                            </td>
+                            <td>
+                              {promotions.data.settings.mode === 'manual' && !isClosed ? (
+                                <div className="stack gap-6" style={{ minWidth: 190 }}>
+                                  <Select
+                                    value={choice.decision}
+                                    disabled={!item.canDecide || closePromotionMutation.isPending}
+                                    onChange={(event) => setPromotionChoices((current) => ({
+                                      ...current,
+                                      [item.studentId]: { ...choice, decision: event.target.value as PromotionChoice['decision'] },
+                                    }))}
+                                    aria-label={`Décision pour ${item.studentName}`}
+                                  >
+                                    <option value="">Choisir une décision</option>
+                                    <option value="promoted">Passer / promouvoir</option>
+                                    <option value="repeat">Redoubler</option>
+                                    <option value="graduated">Diplômer</option>
+                                  </Select>
+                                  {choice.decision === 'promoted' && item.studentType === 'etudiant' && (
+                                    <Select
+                                      value={choice.targetAcademicLevel}
+                                      disabled={!item.canDecide || closePromotionMutation.isPending}
+                                      onChange={(event) => setPromotionChoices((current) => ({
+                                        ...current,
+                                        [item.studentId]: { ...choice, targetAcademicLevel: event.target.value },
+                                      }))}
+                                      aria-label={`Niveau suivant pour ${item.studentName}`}
+                                    >
+                                      <option value="">Choisir le niveau suivant</option>
+                                      {[...new Set([...(meta.data?.academicLevels ?? []), item.targetAcademicLevel ?? ''].filter(Boolean))].map((level) => (
+                                        <option key={level} value={level}>{level}</option>
+                                      ))}
+                                    </Select>
+                                  )}
+                                  {choice.decision === 'promoted' && item.studentType !== 'etudiant' && (
+                                    <Select
+                                      value={choice.targetClassId}
+                                      disabled={!item.canDecide || closePromotionMutation.isPending}
+                                      onChange={(event) => setPromotionChoices((current) => ({
+                                        ...current,
+                                        [item.studentId]: { ...choice, targetClassId: event.target.value },
+                                      }))}
+                                      aria-label={`Classe de destination pour ${item.studentName}`}
+                                    >
+                                      <option value="">Choisir la classe suivante</option>
+                                      {promotions.data.classes.filter((room) => room.id !== item.classId).map((room) => (
+                                        <option key={room.id} value={room.id}>{room.name} · {room.level}</option>
+                                      ))}
+                                    </Select>
+                                  )}
+                                </div>
+                              ) : isClosed ? (
+                                <div>
+                                  <div className="strong">{decisionLabel(item.decision)}</div>
+                                  <div className="tiny muted">{item.targetClassName ?? item.targetAcademicLevel ?? item.targetLevel ?? '—'}</div>
+                                </div>
+                              ) : (
+                                <div>
+                                  <div className="strong">{decisionLabel(item.suggestedDecision)}</div>
+                                  <div className="tiny muted">{item.targetClassName ?? item.targetAcademicLevel ?? item.targetLevel ?? '—'}</div>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+        </Card>
+      )}
 
       {(stats?.bulletinsBloques ?? 0) > 0 && (
         <Card className="mt-16 card-pad" style={{ borderColor: 'var(--warning)', background: 'var(--warning-soft, #fff8e6)' }}>
@@ -483,6 +791,9 @@ export function Results() {
             options={(meta.data?.terms ?? ['Trimestre 1', 'Trimestre 2', 'Trimestre 3']).map((item) => ({ value: item, label: item }))}
           />
           <div className="filter-bar" style={{ marginLeft: 'auto' }}>
+            <Select value={activeAcademicYear} onChange={(event) => setSelectedAcademicYear(event.target.value)} aria-label="Année scolaire">
+              {academicYearOptions.map((item) => <option key={item} value={item}>{yearLabel(item)}</option>)}
+            </Select>
             <Select value={classFilter} onChange={(event) => setClassFilter(event.target.value)} aria-label={t("Classe")}>
               <option value="">{<StaticText source={"Toutes les classes"} />}</option>
               {(meta.data?.classes ?? []).map((cls) => <option key={cls.id} value={cls.id}>{cls.name}</option>)}
@@ -645,7 +956,8 @@ export function Results() {
                               onClick={() => {
                                 setForm({
                                   id: evaluation.id, studentId: detail.row.studentId, subject: detail.subject,
-                                  term: activeTerm, score: String(evaluation.score),
+                                  term: activeTerm, academicYear: evaluation.academicYear ?? activeAcademicYear,
+                                  score: String(evaluation.score),
                                   coefficient: String(evaluation.coefficient), kind: evaluation.kind,
                                   comment: evaluation.comment ?? '',
                                 });
@@ -755,6 +1067,11 @@ export function Results() {
             <Field label={t("Période")} htmlFor="gTerm">
               <Select id="gTerm" value={form.term} onChange={(event) => setForm({ ...form, term: event.target.value })}>
                 {(meta.data?.terms ?? []).map((item) => <option key={item} value={item}>{item}</option>)}
+              </Select>
+            </Field>
+            <Field label="Année scolaire" htmlFor="gAcademicYear">
+              <Select id="gAcademicYear" value={form.academicYear} onChange={(event) => setForm({ ...form, academicYear: event.target.value })}>
+                {academicYearOptions.map((item) => <option key={item} value={item}>{yearLabel(item)}</option>)}
               </Select>
             </Field>
             <Field label={t("Type d’évaluation")} htmlFor="gKind">
@@ -917,7 +1234,7 @@ export function Results() {
           };
           return (
           <div className="bulletin" id="bulletin">
-            {report.data.finance.blocked && (
+            {report.data.finance?.blocked && (
               <div className="form-alert" style={{ marginBottom: 14 }}>
                 <AlertTriangle size={14} /> Bulletin bloqué : solde impayé de{' '}
                 {formatMoney(report.data.finance.balance ?? report.data.finance.balanceMinor)}.
@@ -1030,9 +1347,11 @@ export function Results() {
             </div>
 
             <div className="bulletin-summary">
-              <div>Absences <b>{report.data.attendance.absences}</b></div>
-              <div>{<StaticText source={"Retards "} />}<b>{report.data.attendance.retards}</b></div>
-              <div>Absences excusées <b>{report.data.attendance.excuses}</b></div>
+              {report.data.attendance && <>
+                <div>Absences <b>{report.data.attendance.absences}</b></div>
+                <div>{<StaticText source={"Retards "} />}<b>{report.data.attendance.retards}</b></div>
+                <div>Absences excusées <b>{report.data.attendance.excuses}</b></div>
+              </>}
               <div>Taux de réussite de la classe <b>{report.data.general.successRate} %</b></div>
             </div>
 
@@ -1061,6 +1380,17 @@ export function Results() {
         title="Supprimer la note"
         description={toDelete ? `${toDelete.label} sera retirée du bulletin.` : ''}
         confirmLabel="Supprimer"
+      />
+      <ConfirmDialog
+        open={confirmPromotionClose}
+        onClose={() => setConfirmPromotionClose(false)}
+        onConfirm={() => closePromotionMutation.mutate()}
+        loading={closePromotionMutation.isPending}
+        title="Clôturer l’année scolaire ?"
+        description={promotions.data?.settings.mode === 'automatic'
+          ? `Les ${promotions.data?.items.length ?? 0} décisions seront calculées avec les moyennes annuelles, puis les classes des élèves admis seront mises à jour. Cette clôture est définitive.`
+          : `Les décisions manuelles préparées pour ${yearLabel(activePromotionYear)} seront enregistrées et les affectations appliquées. Cette clôture est définitive.`}
+        confirmLabel="Confirmer la clôture"
       />
     </>
   );

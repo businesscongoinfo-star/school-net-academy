@@ -17,7 +17,8 @@ import { issueStudentInvitation } from '../studentInvitation.js';
 import { findClientMutation, clientMutationId as normalizeClientMutationId, saveClientMutation } from '../clientMutations.js';
 import { renderEmail, sendMail } from '../mailer.js';
 import { supportsStudentProfiles } from '../institution-types.js';
-import { staffCanAccess, userHasStaffPermission } from '../roles.js';
+import { staffCanAccess, userCanAccessStaffModule, userHasStaffPermission } from '../roles.js';
+import { enabledModuleCodesForUser } from '../modules.js';
 
 const router = Router();
 
@@ -98,13 +99,45 @@ function temporaryChildPassword() {
   return `SNA-${uid().toUpperCase()}`;
 }
 
-function historyPermissions(user) {
+function studentPermissions(user) {
   const parent = user?.role === 'parent';
-  const canViewDocuments = user?.role === 'admin' || parent
-    || (user?.role === 'staff' && staffCanAccess(user.staffRole, 'students'));
-  const canViewFinance = user?.role === 'admin' || parent
-    || (user?.role === 'staff' && staffCanAccess(user.staffRole, 'finance'));
-  return { canViewDocuments, canViewFinance };
+  const admin = user?.role === 'admin';
+  const services = enabledModuleCodesForUser(user);
+  const canManageStudents = userHasStaffPermission(user, 'students.manage');
+  return {
+    canViewStudents: parent || userCanAccessStaffModule(user, 'students'),
+    canViewPersonal: admin || parent || canManageStudents,
+    canViewContacts: admin || parent || canManageStudents,
+    canViewHealth: admin || parent,
+    canViewGrades: services.has('notes')
+      && (admin || parent || userCanAccessStaffModule(user, 'grades')),
+    canViewAttendance: services.has('presences')
+      && (admin || parent || userCanAccessStaffModule(user, 'attendance')),
+    canViewFinance: services.has('paiements')
+      && (admin || parent || userCanAccessStaffModule(user, 'finance')
+        || userHasStaffPermission(user, 'finance.manage')),
+    canViewDocuments: admin || parent
+      || (user?.role === 'staff' && staffCanAccess(user.staffRole, 'students')),
+  };
+}
+
+function historyPermissions(user) {
+  const permissions = studentPermissions(user);
+  return {
+    canViewDocuments: permissions.canViewDocuments,
+    canViewFinance: permissions.canViewFinance,
+    canViewGrades: permissions.canViewGrades,
+    canViewAttendance: permissions.canViewAttendance,
+    canViewPersonal: permissions.canViewPersonal,
+    canViewContacts: permissions.canViewContacts,
+    canViewHealth: permissions.canViewHealth,
+  };
+}
+
+function requireStudentReader(user) {
+  if (!studentPermissions(user).canViewStudents) {
+    throw forbidden('Votre rôle ne permet pas de consulter les dossiers des élèves ou étudiants.');
+  }
 }
 
 function studentDocumentInventory(studentId, schoolId) {
@@ -235,6 +268,8 @@ export function nextMatricule() {
 }
 
 router.get('/', asyncHandler(async (req, res) => {
+  requireStudentReader(req.user);
+  const permissions = studentPermissions(req.user);
   const { search = '', classId = '', status = '', level = '', type = '', programId = '', gender = '' } = req.query;
   const scope = parentScope(req.user);
   const school = schoolScope(req.user);
@@ -242,47 +277,69 @@ router.get('/', asyncHandler(async (req, res) => {
   const params = [...scope.params, ...school.params];
 
   if (search) {
-    filters.push('(s.first_name LIKE ? OR s.last_name LIKE ? OR s.matricule LIKE ? OR s.guardian_name LIKE ?)');
+    const searchFields = permissions.canViewContacts
+      ? '(s.first_name LIKE ? OR s.last_name LIKE ? OR s.matricule LIKE ? OR s.guardian_name LIKE ?)'
+      : '(s.first_name LIKE ? OR s.last_name LIKE ? OR s.matricule LIKE ?)';
+    filters.push(searchFields);
     const q = `%${search}%`;
-    params.push(q, q, q, q);
+    params.push(...(permissions.canViewContacts ? [q, q, q, q] : [q, q, q]));
   }
   if (classId) { filters.push('s.class_id = ?'); params.push(classId); }
   if (status) { filters.push('s.status = ?'); params.push(status); }
   if (level) { filters.push('c.level = ?'); params.push(level); }
   if (type) { filters.push('s.student_type = ?'); params.push(type); }
   if (programId) { filters.push('s.program_id = ?'); params.push(programId); }
-  if (gender === 'F' || gender === 'M') { filters.push('s.gender = ?'); params.push(gender); }
-  else if (gender === 'unknown') filters.push("(s.gender IS NULL OR trim(s.gender) = '')");
+  if (permissions.canViewPersonal && (gender === 'F' || gender === 'M')) {
+    filters.push('s.gender = ?'); params.push(gender);
+  } else if (permissions.canViewPersonal && gender === 'unknown') {
+    filters.push("(s.gender IS NULL OR trim(s.gender) = '')");
+  }
 
   const term = typeof req.query.term === 'string' && req.query.term ? req.query.term : termNow();
+  const personalColumns = permissions.canViewPersonal
+    ? 's.gender, s.birth_date AS birthDate, s.address,'
+    : 'NULL AS gender, NULL AS birthDate, NULL AS address,';
+  const contactColumns = permissions.canViewContacts
+    ? 's.guardian_name AS guardianName, s.guardian_phone AS guardianPhone, s.guardian_email AS guardianEmail,'
+    : 'NULL AS guardianName, NULL AS guardianPhone, NULL AS guardianEmail,';
+  const emailColumn = req.user.role === 'admin' ? 's.student_email AS studentEmail,' : 'NULL AS studentEmail,';
+  const healthColumn = permissions.canViewHealth ? 's.notes,' : 'NULL AS notes,';
+  const financeColumns = permissions.canViewFinance
+    ? `c.tuition_fee AS tuitionFee, p.tuition_fee AS programFee,
+       COALESCE((SELECT SUM(pay.amount) FROM payments pay
+                  WHERE pay.student_id = s.id AND pay.school_id = s.school_id AND pay.status = 'paye'), 0) AS paidTotal,`
+    : 'NULL AS tuitionFee, NULL AS programFee, NULL AS paidTotal,';
+  const averageColumn = permissions.canViewGrades
+    ? `(SELECT ROUND(SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0), 2)
+         FROM grades g WHERE g.student_id = s.id AND g.school_id = s.school_id AND g.term = ?) AS average`
+    : 'NULL AS average';
   const items = all(
-    `SELECT s.id, s.matricule, s.first_name AS firstName, s.last_name AS lastName, s.gender,
-            s.birth_date AS birthDate, s.class_id AS classId, s.guardian_name AS guardianName,
-            s.guardian_phone AS guardianPhone, s.guardian_email AS guardianEmail,
-            s.student_email AS studentEmail, s.address,
-            s.status, s.enrolled_at AS enrolledAt, s.notes, s.created_at AS createdAt,
+    `SELECT s.id, s.matricule, s.first_name AS firstName, s.last_name AS lastName,
+            ${personalColumns} s.class_id AS classId, ${contactColumns}
+            ${emailColumn} s.status, s.enrolled_at AS enrolledAt, ${healthColumn} s.created_at AS createdAt,
             s.student_type AS studentType, s.program_id AS programId, s.academic_level AS academicLevel,
             s.photo_thumb AS photoThumb,
-            c.name AS className, c.level, c.tuition_fee AS tuitionFee,
-            p.name AS programName, p.tuition_fee AS programFee,
-            COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.student_id = s.id AND p.status = 'paye'), 0) AS paidTotal,
-            COALESCE((SELECT ROUND(SUM(g.score * g.coefficient) * 1.0 / NULLIF(SUM(g.coefficient), 0), 2)
-                        FROM grades g WHERE g.student_id = s.id AND g.term = ?), NULL) AS average
-       FROM students s LEFT JOIN classes c ON c.id = s.class_id
-       LEFT JOIN programs p ON p.id = s.program_id
+            c.name AS className, c.level, ${financeColumns}
+            p.name AS programName, ${averageColumn}
+       FROM students s
+       LEFT JOIN classes c ON c.id = s.class_id AND c.school_id = s.school_id
+       LEFT JOIN programs p ON p.id = s.program_id AND p.school_id = s.school_id
       WHERE ${filters.join(' AND ')}
       ORDER BY s.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE`,
-    term, ...params,
+    ...(permissions.canViewGrades ? [term] : []), ...params,
   );
 
-  const visible = items.map((item) => redactStudent(req.user, item));
+  const visible = items.map((item) => redactStudent(req.user, item, permissions));
   // Ces compteurs restent stables pendant la recherche et les filtres de liste;
   // ils décrivent uniquement les dossiers que l'utilisateur est autorisé à voir.
+  const genderStatColumns = permissions.canViewPersonal
+    ? `COALESCE(SUM(CASE WHEN s.gender='F' THEN 1 ELSE 0 END),0) AS filles,
+       COALESCE(SUM(CASE WHEN s.gender='M' THEN 1 ELSE 0 END),0) AS garcons,
+       COALESCE(SUM(CASE WHEN s.gender IS NULL OR trim(s.gender)='' THEN 1 ELSE 0 END),0) AS nonRenseigne`
+    : 'NULL AS filles, NULL AS garcons, NULL AS nonRenseigne';
   const directoryStats = get(`SELECT COUNT(*) AS total,
       COALESCE(SUM(CASE WHEN s.status='actif' THEN 1 ELSE 0 END),0) AS actifs,
-      COALESCE(SUM(CASE WHEN s.gender='F' THEN 1 ELSE 0 END),0) AS filles,
-      COALESCE(SUM(CASE WHEN s.gender='M' THEN 1 ELSE 0 END),0) AS garcons,
-      COALESCE(SUM(CASE WHEN s.gender IS NULL OR trim(s.gender)='' THEN 1 ELSE 0 END),0) AS nonRenseigne
+      ${genderStatColumns}
     FROM students s WHERE ${scope.sql} AND ${school.sql}`,
   ...scope.params, ...school.params);
 
@@ -292,10 +349,13 @@ router.get('/', asyncHandler(async (req, res) => {
     eleves: items.filter((s) => s.studentType !== 'etudiant').length,
     etudiants: items.filter((s) => s.studentType === 'etudiant').length,
     nouveaux: items.filter((s) => s.enrolledAt && s.enrolledAt > new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)).length,
-    soldeDu: req.user.role === 'teacher' ? null : items.reduce((sum, s) => sum + Math.max(0, (s.tuitionFee ?? s.programFee ?? 0) + 25000 - s.paidTotal), 0),
+    soldeDu: permissions.canViewFinance
+      ? items.reduce((sum, student) => sum + Math.max(0,
+        (student.tuitionFee ?? student.programFee ?? 0) + 25000 - (Number(student.paidTotal) || 0)), 0)
+      : null,
   };
 
-  res.json({ items: visible, stats, directoryStats, term });
+  res.json({ items: visible, stats, directoryStats, term, permissions: historyPermissions(req.user) });
 }));
 
 /**
@@ -362,6 +422,7 @@ router.get('/:id/family-notifications', asyncHandler(async (req, res) => {
 
 /** Dossier longitudinal complet (identité, scolarité, notes, présences, finances et pièces). */
 router.get('/:id/history', asyncHandler(async (req, res) => {
+  requireStudentReader(req.user);
   const family = parentScope(req.user);
   const school = schoolScope(req.user);
   const student = get(`SELECT s.id, s.matricule, s.first_name AS firstName, s.last_name AS lastName,
@@ -384,21 +445,21 @@ router.get('/:id/history', asyncHandler(async (req, res) => {
   if (!student) throw notFound('Élève ou étudiant introuvable.');
 
   const permissions = historyPermissions(req.user);
-  const grades = all(`SELECT g.id, g.subject, g.term, g.score, g.max_score AS maxScore,
+  const grades = permissions.canViewGrades ? all(`SELECT g.id, g.subject, g.term, g.score, g.max_score AS maxScore,
       g.coefficient, g.kind, g.weight, g.evaluated_at AS evaluatedAt, g.comment,
       t.first_name || ' ' || t.last_name AS teacherName
     FROM grades g LEFT JOIN teachers t ON t.id = g.teacher_id AND t.school_id = g.school_id
     WHERE g.student_id = ? AND g.school_id = ?
     ORDER BY COALESCE(g.evaluated_at, g.created_at) DESC, g.term, g.subject COLLATE NOCASE`,
-  student.id, student.schoolId);
-  const attendance = all(`SELECT a.id, a.date, a.session, a.status, a.note,
+  student.id, student.schoolId) : [];
+  const attendance = permissions.canViewAttendance ? all(`SELECT a.id, a.date, a.session, a.status, a.note,
       a.created_at AS createdAt, c.name AS className, p.name AS programName
     FROM attendance a
     LEFT JOIN classes c ON c.id = a.class_id AND c.school_id = a.school_id
     LEFT JOIN programs p ON p.id = a.program_id AND p.school_id = a.school_id
     WHERE a.student_id = ? AND a.school_id = ?
     ORDER BY a.date DESC, a.created_at DESC, a.session`,
-  student.id, student.schoolId);
+  student.id, student.schoolId) : [];
   const payments = permissions.canViewFinance ? all(`SELECT id, reference, amount, currency, type,
       method, status, paid_at AS paidAt, due_date AS dueDate, term, note, created_at AS createdAt
     FROM payments WHERE student_id = ? AND school_id = ?
@@ -411,14 +472,7 @@ router.get('/:id/history', asyncHandler(async (req, res) => {
   const annualFee = (student.tuitionFee ?? student.programFee ?? 0) + 25000;
   const visibleStudent = redactStudent(req.user, {
     ...student, paidTotal, outstanding, annualFee,
-  });
-  if (!permissions.canViewFinance) {
-    visibleStudent.paidTotal = null;
-    visibleStudent.outstanding = null;
-    visibleStudent.annualFee = null;
-    visibleStudent.tuitionFee = null;
-    visibleStudent.programFee = null;
-  }
+  }, permissions);
 
   res.set('Cache-Control', 'no-store');
   res.json({
@@ -446,14 +500,15 @@ router.get('/:id/history', asyncHandler(async (req, res) => {
 
 /** Document source consultable séparément; le rapport n'intègre que son inventaire. */
 router.get('/:id/documents/:documentId', asyncHandler(async (req, res) => {
-  if (req.user.role === 'teacher') throw forbidden('Les documents personnels sont réservés à la direction et à la famille autorisée.');
+  if (!historyPermissions(req.user).canViewDocuments) {
+    throw forbidden('Les documents personnels sont réservés à la direction, au personnel habilité et à la famille autorisée.');
+  }
   const family = parentScope(req.user);
   const school = schoolScope(req.user);
   const student = get(`SELECT s.id, COALESCE(s.school_id, s.tenant_id) AS schoolId
     FROM students s WHERE s.id = ? AND ${family.sql} AND ${school.sql}`,
   req.params.id, ...family.params, ...school.params);
   if (!student) throw notFound('Document introuvable.');
-  if (!historyPermissions(req.user).canViewDocuments) throw forbidden();
 
   let document = null;
   const admissionDocument = get(`SELECT d.file_name AS fileName, d.mime, d.data
@@ -486,38 +541,44 @@ router.get('/:id/documents/:documentId', asyncHandler(async (req, res) => {
 }));
 
 router.get('/:id', asyncHandler(async (req, res) => {
+  requireStudentReader(req.user);
+  const permissions = historyPermissions(req.user);
   const scope = parentScope(req.user);
   const school = schoolScope(req.user);
+  const feeColumns = permissions.canViewFinance
+    ? 'c.tuition_fee AS tuitionFee, p.tuition_fee AS programFee,'
+    : 'NULL AS tuitionFee, NULL AS programFee,';
   const student = get(
     `SELECT s.photo_url AS photo, s.photo_thumb AS photoThumb, s.*, s.student_type AS studentType,
-            s.student_email AS studentEmail, c.name AS className, c.level, c.tuition_fee AS tuitionFee,
-            p.name AS programName, p.degree, p.tuition_fee AS programFee, f.name AS facultyName,
+            s.student_email AS studentEmail, c.name AS className, c.level, ${feeColumns}
+            p.name AS programName, p.degree, f.name AS facultyName,
             school_tenant.name AS schoolName, t.first_name || ' ' || t.last_name AS mainTeacher
        FROM students s
-       LEFT JOIN classes c ON c.id = s.class_id
-       LEFT JOIN programs p ON p.id = s.program_id
-       LEFT JOIN faculties f ON f.id = p.faculty_id
-       LEFT JOIN tenants school_tenant ON school_tenant.id=s.school_id
-       LEFT JOIN teachers t ON t.id = c.teacher_id
+       LEFT JOIN classes c ON c.id = s.class_id AND c.school_id = s.school_id
+       LEFT JOIN programs p ON p.id = s.program_id AND p.school_id = s.school_id
+       LEFT JOIN faculties f ON f.id = p.faculty_id AND f.school_id = p.school_id
+       LEFT JOIN tenants school_tenant ON school_tenant.id = s.school_id
+       LEFT JOIN teachers t ON t.id = c.teacher_id AND t.school_id = c.school_id
       WHERE s.id = ? AND ${scope.sql} AND ${school.sql}`,
     req.params.id, ...scope.params, ...school.params,
   );
   if (!student) throw notFound('Élève introuvable.');
 
-  const payments = all(
+  const payments = permissions.canViewFinance ? all(
     `SELECT id, reference, amount, currency, type, method, status, paid_at AS paidAt,
             due_date AS dueDate, term, note
-       FROM payments WHERE student_id = ? ORDER BY COALESCE(paid_at, due_date) DESC LIMIT 50`,
-    student.id,
-  );
-  const grades = all(
+       FROM payments WHERE student_id = ? AND school_id = ?
+      ORDER BY COALESCE(paid_at, due_date) DESC LIMIT 50`,
+    student.id, student.school_id,
+  ) : [];
+  const grades = permissions.canViewGrades ? all(
     `SELECT g.id, g.subject, g.term, g.score, g.max_score AS maxScore, g.coefficient,
             g.evaluated_at AS evaluatedAt, g.comment,
             t.first_name || ' ' || t.last_name AS teacherName
-       FROM grades g LEFT JOIN teachers t ON t.id = g.teacher_id
-      WHERE g.student_id = ? ORDER BY g.term DESC, g.subject`,
-    student.id,
-  );
+       FROM grades g LEFT JOIN teachers t ON t.id = g.teacher_id AND t.school_id = g.school_id
+      WHERE g.student_id = ? AND g.school_id = ? ORDER BY g.term DESC, g.subject`,
+    student.id, student.school_id,
+  ) : [];
   const paidTotal = payments.filter((p) => p.status === 'paye').reduce((s, p) => s + p.amount, 0);
   const outstanding = payments.filter((p) => p.status === 'en_attente' || p.status === 'retard')
     .reduce((s, p) => s + p.amount, 0);
@@ -553,11 +614,11 @@ router.get('/:id', asyncHandler(async (req, res) => {
       paidTotal,
       outstanding,
       annualFee: (student.tuitionFee ?? student.programFee ?? 0) + 25000,
-    }),
-    // Les écritures financières ne sortent jamais pour un profil enseignant.
-    payments: req.user.role === 'teacher' ? [] : payments,
+    }, permissions),
+    payments,
     grades,
     averages,
+    permissions,
     ...(childAccess ? { childAccess } : {}),
   });
 }));

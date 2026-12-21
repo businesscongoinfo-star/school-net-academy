@@ -30,7 +30,7 @@ type Entry = SearchItem & { group: string; icon: typeof Users };
 const PAGES: { title: string; subtitle: string; href: string; icon: typeof Users; roles: string[]; module?: string }[] = [
   { title: 'Tableau de bord', subtitle: 'Vue d’ensemble', href: '/app', icon: LayoutDashboard, roles: ['admin', 'teacher', 'parent', 'staff'] },
   { title: 'Messagerie', subtitle: 'Écrire à l’école, support et sécurité', href: '/app/messages', icon: MessagesSquare, roles: ['admin', 'teacher', 'parent', 'staff'] },
-  { title: 'Rapports & analyses', subtitle: 'Indicateurs et risques', href: '/app/rapports', icon: Search, roles: ['admin', 'teacher'] },
+  { title: 'Rapports & analyses', subtitle: 'Indicateurs et risques', href: '/app/rapports', icon: Search, roles: ['admin', 'teacher', 'staff', 'parent'], module: 'analytics' },
   { title: 'Élèves', subtitle: 'Fiches, import et export', href: '/app/eleves', icon: Users, roles: ['admin', 'teacher'] },
   { title: 'Classes', subtitle: 'Effectifs et niveaux', href: '/app/classes', icon: School, roles: ['admin', 'teacher'] },
   { title: 'Enseignants', subtitle: 'Équipe pédagogique', href: '/app/enseignants', icon: GraduationCap, roles: ['admin'] },

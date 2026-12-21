@@ -160,9 +160,54 @@ export const STAFF_ROLES = {
   ),
   gestionnaire_residences: role(
     'Gestionnaire des résidences universitaires',
-    'Suit les bâtiments, chambres, affectations, occupations et résidents du campus.',
+    'Suit les bâtiments, chambres, affectations, occupations et résidents du campus, sans accès aux tarifs.',
     ['residences', 'students'], 'Résidences universitaires',
     { permissions: ['residences.manage'] },
+  ),
+
+  // Fonctions universitaires courantes. Chaque nouveau rôle reste un compte
+  // personnel : il ne reçoit ni accès financier ni privilège de direction par
+  // défaut. Les permissions portent sur les seules opérations nécessaires.
+  secretaire_general: role(
+    'Secrétaire général / Secrétaire générale',
+    'Coordonne la scolarité, les admissions et les communications administratives, sans accès à la caisse ni à l’équipe.',
+    ['university', 'students', 'classes', 'admissions', 'announcements'], 'Administration universitaire',
+    { permissions: ['students.manage', 'admissions.manage', 'announcements.manage'] },
+  ),
+  responsable_admissions: role(
+    'Responsable des admissions',
+    'Instruit les candidatures, convoque les candidats et finalise leur inscription; les frais restent réservés à la finance.',
+    ['admissions', 'university', 'classes'], 'Admissions',
+    { permissions: ['admissions.manage'] },
+  ),
+  responsable_rh: role(
+    'Responsable des ressources humaines',
+    'Gère les fiches et informations RH autorisées. Rémunérations, coordonnées bancaires, pièces d’identité et cartes restent masquées.',
+    ['teachers'], 'Ressources humaines',
+    { permissions: ['teachers.hr_view', 'teachers.hr_manage'] },
+  ),
+  responsable_informatique: role(
+    'Responsable informatique / DSI',
+    'Ouvre et suit ses demandes d’assistance technique; aucun accès aux comptes, paramètres système ou données métier.',
+    ['support'], 'Assistance technique',
+  ),
+  chef_departement: role(
+    'Chef / Cheffe de département',
+    'Consulte les étudiants et la structure académique; gère les unités d’enseignement et les emplois du temps, sans publier les résultats.',
+    ['university', 'students', 'classes', 'grades', 'timetable'], 'Pédagogie universitaire',
+    { permissions: ['university.units.manage', 'timetable.manage'] },
+  ),
+  responsable_vie_etudiante: role(
+    'Responsable de la vie étudiante',
+    'Suit les étudiants et les résidences en lecture seule, et publie les informations de vie étudiante sans accès aux frais.',
+    ['students', 'residences', 'announcements'], 'Vie étudiante',
+    { permissions: ['announcements.manage'] },
+  ),
+  responsable_laboratoires: role(
+    'Responsable des laboratoires',
+    'Gère les unités d’enseignement et les séances de travaux pratiques dans les emplois du temps; l’inventaire du matériel n’est pas couvert par ce volet.',
+    ['university', 'timetable'], 'Laboratoires & travaux pratiques',
+    { permissions: ['university.units.manage', 'timetable.manage'] },
   ),
 };
 
@@ -173,9 +218,14 @@ const SCHOOL_ROLE_CODES = [
   'bibliothecaire', 'cantinier', 'infirmier', 'logistique', 'accueil', 'examens',
 ];
 const UNIVERSITY_ROLE_CODES = [
+  // Conserver d’abord les onze codes historiques : ils restent disponibles et
+  // leurs comptes existants ne changent pas de rôle.
   'recteur', 'vice_recteur', 'doyen', 'secretaire_academique', 'responsable_scolarite',
   'responsable_examens_universitaires', 'gestionnaire_programmes', 'enseignant_chercheur',
   'comptable_universitaire', 'bibliothecaire_universitaire', 'gestionnaire_residences',
+  // Fonctions universitaires courantes également proposées aux groupes mixtes.
+  'secretaire_general', 'responsable_admissions', 'responsable_rh', 'responsable_informatique',
+  'chef_departement', 'responsable_vie_etudiante', 'responsable_laboratoires',
 ];
 
 function institutionRoleCodes(institution = null) {
@@ -250,6 +300,22 @@ export function staffModulesForServices(staffRole, enabledServices) {
 export function staffCanAccess(staffRole, module) {
   const modules = staffModulesOf(staffRole);
   return modules.includes('*') || modules.includes(module);
+}
+
+const LEGACY_TEACHER_MODULES = [
+  'students', 'classes', 'attendance', 'grades', 'courses', 'timetable', 'library', 'announcements',
+];
+
+/** Domaine accessible à un compte; conserve le périmètre historique des enseignants sans fiche de poste. */
+export function userCanAccessStaffModule(user, module) {
+  if (user?.role === 'admin') return true;
+  if (user?.role === 'staff') return staffCanAccess(user.staffRole, module);
+  if (user?.role === 'teacher') {
+    return user.staffRole
+      ? staffCanAccess(user.staffRole, module)
+      : LEGACY_TEACHER_MODULES.includes(module);
+  }
+  return false;
 }
 
 /** Catalogue de rôles adapté au type d'établissement. */

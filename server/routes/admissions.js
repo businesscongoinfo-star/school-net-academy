@@ -10,14 +10,64 @@ import { nextMatricule } from './students.js';
 import { emailParentCredentials, ensureParentAccess, parentAccessSummary } from '../parentAccess.js';
 import { createInvoice, invoicePublic, settingsOf } from '../finance.js';
 import { toMinor } from '../money.js';
-import { userHasStaffPermission } from '../roles.js';
+import { userCanAccessStaffModule, userHasStaffPermission } from '../roles.js';
 
 const router = Router();
 
+function admissionPermissions(user) {
+  const canManage = userHasStaffPermission(user, 'admissions.manage');
+  const canManageFees = userHasStaffPermission(user, 'admissions.finance_manage')
+    || userHasStaffPermission(user, 'finance.manage');
+  const canViewFinance = canManageFees
+    || userHasStaffPermission(user, 'admissions.finance_view');
+  return { canManage, canViewFinance, canManageFees };
+}
+
+function requireAdmissionsViewer(user) {
+  if (!userCanAccessStaffModule(user, 'admissions')) {
+    throw forbidden('Votre rôle ne permet pas de consulter les dossiers d’admission.');
+  }
+}
+
 function requireAdmissionsManager(user) {
-  if (!userHasStaffPermission(user, 'admissions.manage')) {
+  if (!admissionPermissions(user).canManage) {
     throw forbidden('Votre rôle ne permet pas de gérer les dossiers d’admission.');
   }
+}
+
+function requireAdmissionFinanceManager(user) {
+  if (!admissionPermissions(user).canManageFees) {
+    throw forbidden('La gestion des frais d’admission est réservée au service financier.');
+  }
+}
+
+function admissionPublic(row, permissions = { canViewFinance: false }) {
+  const output = { ...row };
+  if (!permissions.canViewFinance) {
+    for (const field of ['test_fee', 'test_fee_status', 'test_fee_method', 'test_fee_paid_at', 'test_fee_currency']) {
+      delete output[field];
+    }
+  }
+  return {
+    ...output,
+    studentName: row.student_name ?? row.studentName,
+    birthDate: row.birth_date ?? row.birthDate,
+    guardianName: row.guardian_name ?? row.guardianName,
+    guardianPhone: row.guardian_phone ?? row.guardianPhone,
+    guardianEmail: row.guardian_email ?? row.guardianEmail,
+    previousSchool: row.previous_school ?? row.previousSchool,
+    submittedAt: row.submitted_at ?? row.submittedAt,
+    decisionAt: row.decision_at ?? row.decisionAt,
+    photoThumb: row.photo_thumb ?? row.photoThumb,
+    testFee: permissions.canViewFinance ? row.test_fee ?? row.testFee ?? null : null,
+    testFeeStatus: permissions.canViewFinance ? row.test_fee_status ?? row.testFeeStatus ?? null : null,
+    testFeeMethod: permissions.canViewFinance ? row.test_fee_method ?? row.testFeeMethod ?? null : null,
+    testDate: row.test_date ?? row.testDate,
+    testTime: row.test_time ?? row.testTime,
+    testPlace: row.test_place ?? row.testPlace,
+    testNote: row.test_note ?? row.testNote,
+    decisionNote: row.decision_note ?? row.decisionNote,
+  };
 }
 
 const STATUSES = ['en_attente', 'en_revue', 'acceptee', 'refusee', 'inscrite'];
@@ -35,13 +85,12 @@ const schema = z.object({
   source: z.string().max(60).nullable().optional(),
   notes: z.string().max(600).nullable().optional(),
   decisionNote: z.string().trim().max(400).nullable().optional(),
-  testFeeStatus: z.enum(['a_payer', 'en_attente', 'paye', 'exonere']).optional(),
-  testFeeMethod: z.string().trim().max(40).nullable().optional(),
 });
 
 router.get('/', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  requireAdmissionsViewer(req.user);
   const { search = '', status = '' } = req.query;
+  const permissions = admissionPermissions(req.user);
   const school = schoolScope(req.user, 'a');
   const filters = [school.sql];
   const params = [...school.params];
@@ -52,15 +101,19 @@ router.get('/', asyncHandler(async (req, res) => {
   }
   if (status) { filters.push('a.status = ?'); params.push(status); }
 
+  const feeColumns = permissions.canViewFinance
+    ? 'a.test_fee AS testFee, a.test_fee_status AS testFeeStatus'
+    : 'NULL AS testFee, NULL AS testFeeStatus';
   const items = all(
     `SELECT a.id, a.reference, a.student_name AS studentName, a.birth_date AS birthDate, a.gender,
             a.level, a.guardian_name AS guardianName, a.guardian_phone AS guardianPhone,
             a.guardian_email AS guardianEmail, a.previous_school AS previousSchool, a.status,
             a.source, a.submitted_at AS submittedAt, a.decision_at AS decisionAt, a.notes,
             a.photo_thumb AS photoThumb, a.public_token AS publicToken,
-            a.test_fee AS testFee, a.test_fee_status AS testFeeStatus, a.test_date AS testDate,
+            ${feeColumns}, a.test_date AS testDate,
             a.test_time AS testTime, a.test_place AS testPlace, a.decision_note AS decisionNote,
-            (SELECT COUNT(*) FROM admission_documents d WHERE d.admission_id = a.id) AS documentCount
+            (SELECT COUNT(*) FROM admission_documents d WHERE d.admission_id = a.id
+               AND COALESCE(d.school_id, a.school_id) = a.school_id) AS documentCount
        FROM admissions a WHERE ${filters.join(' AND ')}
       ORDER BY a.submitted_at DESC`,
     ...params,
@@ -73,6 +126,9 @@ router.get('/', asyncHandler(async (req, res) => {
 
   res.json({
     items,
+    canManage: permissions.canManage,
+    canViewFinance: permissions.canViewFinance,
+    canManageFees: permissions.canManageFees,
     stats: {
       ...stats,
       total: items.length,
@@ -84,59 +140,43 @@ router.get('/', asyncHandler(async (req, res) => {
 
 /** Dossier complet : identité, pièces jointes, frais de test, convocation. */
 router.get('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  requireAdmissionsViewer(req.user);
+  const permissions = admissionPermissions(req.user);
   const school = schoolScope(req.user, 'a');
   const admission = get(`SELECT a.* FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!admission) throw notFound('Dossier introuvable.');
 
   const documents = all(
-    `SELECT id, kind, label, file_name AS fileName, mime, size, created_at AS createdAt
-       FROM admission_documents WHERE admission_id = ? ORDER BY created_at`,
-    admission.id,
+    `SELECT d.id, d.kind, d.label, d.file_name AS fileName, d.mime, d.size, d.created_at AS createdAt
+       FROM admission_documents d
+      WHERE d.admission_id = ? AND COALESCE(d.school_id, ?) = ? ORDER BY d.created_at`,
+    admission.id, admission.school_id, admission.school_id,
   );
-  const payments = all(
+  const payments = permissions.canViewFinance ? all(
     `SELECT reference, amount, currency, method, provider, phone, status,
             created_at AS createdAt, confirmed_at AS confirmedAt
-       FROM admission_payments WHERE admission_id = ? ORDER BY created_at DESC`,
-    admission.id,
-  );
+       FROM admission_payments WHERE admission_id = ? AND COALESCE(school_id, ?) = ? ORDER BY created_at DESC`,
+    admission.id, admission.school_id, admission.school_id,
+  ) : [];
 
   res.json({
-    admission: {
-      ...admission,
-      studentName: admission.student_name,
-      birthDate: admission.birth_date,
-      guardianName: admission.guardian_name,
-      guardianPhone: admission.guardian_phone,
-      guardianEmail: admission.guardian_email,
-      previousSchool: admission.previous_school,
-      submittedAt: admission.submitted_at,
-      decisionAt: admission.decision_at,
-      photoThumb: admission.photo_thumb,
-      photo: admission.photo_url,
-      publicToken: admission.public_token,
-      testFee: admission.test_fee,
-      testFeeStatus: admission.test_fee_status,
-      testFeeMethod: admission.test_fee_method,
-      testDate: admission.test_date,
-      testTime: admission.test_time,
-      testPlace: admission.test_place,
-      testNote: admission.test_note,
-      decisionNote: admission.decision_note,
-    },
+    admission: admissionPublic({ ...admission, photo: admission.photo_url }, permissions),
     documents,
     payments,
+    canManage: permissions.canManage,
+    canViewFinance: permissions.canViewFinance,
+    canManageFees: permissions.canManageFees,
   });
 }));
 
 /** Pièce jointe d'un dossier : réservée à l'établissement. */
 router.get('/:id/documents/:documentId', asyncHandler(async (req, res) => {
-  if (req.user.role === 'parent') throw forbidden();
+  requireAdmissionsViewer(req.user);
   const school = schoolScope(req.user, 'a');
   const row = get(
     `SELECT d.* FROM admission_documents d
        JOIN admissions a ON a.id = d.admission_id
-      WHERE d.id = ? AND a.id = ? AND ${school.sql}`,
+      WHERE d.id = ? AND a.id = ? AND COALESCE(d.school_id, a.school_id) = a.school_id AND ${school.sql}`,
     req.params.documentId, req.params.id, ...school.params,
   );
   if (!row) throw notFound('Pièce introuvable.');
@@ -150,6 +190,7 @@ router.get('/:id/documents/:documentId', asyncHandler(async (req, res) => {
 
 router.post('/', asyncHandler(async (req, res) => {
   requireAdmissionsManager(req.user);
+  const permissions = admissionPermissions(req.user);
   const data = parseBody(schema, req.body);
   const id = uid('adm');
   const { createdAt, updatedAt } = stamp();
@@ -164,7 +205,7 @@ router.post('/', asyncHandler(async (req, res) => {
     data.previousSchool ?? null, data.status, data.source ?? 'Site web', now(),
     isDecided ? now() : null, data.notes ?? null, schoolIdOf(req.user), createdAt, updatedAt,
   );
-  const createdAdmission = get('SELECT * FROM admissions WHERE id = ?', id);
+  const createdAdmission = get('SELECT * FROM admissions WHERE id = ? AND school_id = ?', id, schoolIdOf(req.user));
   // La direction est prévenue de chaque nouveau dossier (in-app + e-mail).
   void notifyStaff({
     schoolId: schoolIdOf(req.user),
@@ -183,11 +224,22 @@ router.post('/', asyncHandler(async (req, res) => {
       sms: `School Net : dossier ${createdAdmission.reference} recu pour ${createdAdmission.student_name}.`,
     });
   }
-  res.status(201).json({ admission: createdAdmission });
+  res.status(201).json({
+    admission: admissionPublic(createdAdmission, permissions),
+    canManage: permissions.canManage,
+    canViewFinance: permissions.canViewFinance,
+    canManageFees: permissions.canManageFees,
+  });
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
   requireAdmissionsManager(req.user);
+  const permissions = admissionPermissions(req.user);
+  const directFeeFields = ['testFee', 'testFeeStatus', 'testFeeMethod', 'test_fee', 'test_fee_status', 'test_fee_method'];
+  if (directFeeFields.some((field) => Object.hasOwn(req.body ?? {}, field))) {
+    if (!permissions.canManageFees) requireAdmissionFinanceManager(req.user);
+    throw badRequest('Les frais de test se gèrent via l’action financière dédiée.');
+  }
   const school = schoolScope(req.user, 'a');
   const existing = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Dossier introuvable.');
@@ -196,7 +248,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     studentName: 'student_name', birthDate: 'birth_date', gender: 'gender', level: 'level',
     guardianName: 'guardian_name', guardianPhone: 'guardian_phone', guardianEmail: 'guardian_email',
     previousSchool: 'previous_school', status: 'status', source: 'source', notes: 'notes',
-    decisionNote: 'decision_note', testFeeStatus: 'test_fee_status', testFeeMethod: 'test_fee_method',
+    decisionNote: 'decision_note',
   };
   const fields = [];
   const params = [];
@@ -210,15 +262,16 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     fields.push('decision_at = ?');
     params.push(['acceptee', 'refusee', 'inscrite'].includes(data.status) ? now() : null);
   }
-  if (data.testFeeStatus === 'paye' && existing.test_fee_status !== 'paye') {
-    fields.push('test_fee_paid_at = ?');
-    params.push(now());
-  }
   if (!fields.length) throw badRequest('Aucune modification fournie.');
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
-  run(`UPDATE admissions SET ${fields.join(', ')} WHERE id = ?`, ...params);
-  const updated = get('SELECT * FROM admissions WHERE id = ?', req.params.id);
+  if (schoolIdOf(req.user)) {
+    params.push(schoolIdOf(req.user));
+    run(`UPDATE admissions SET ${fields.join(', ')} WHERE id = ? AND school_id = ?`, ...params);
+  } else {
+    run(`UPDATE admissions SET ${fields.join(', ')} WHERE id = ?`, ...params);
+  }
+  const updated = get(`SELECT a.* FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (data.status && data.status !== existing.status) {
     const decision = {
       acceptee: {
@@ -246,12 +299,22 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     }[data.status];
     if (decision) void notifyApplicant(updated, decision);
   }
-  res.json({ admission: updated });
+  res.json({
+    admission: admissionPublic(updated, permissions),
+    canManage: permissions.canManage,
+    canViewFinance: permissions.canViewFinance,
+    canManageFees: permissions.canManageFees,
+  });
 }));
 
 /** Convocation au test d'admission : la famille reçoit date, heure et lieu. */
 router.post('/:id/test', asyncHandler(async (req, res) => {
   requireAdmissionsManager(req.user);
+  const permissions = admissionPermissions(req.user);
+  if (Object.hasOwn(req.body ?? {}, 'feeStatus')) {
+    if (!permissions.canManageFees) requireAdmissionFinanceManager(req.user);
+    throw badRequest('Le statut financier se met à jour via l’action financière dédiée.');
+  }
   const school = schoolScope(req.user, 'a');
   const admission = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!admission) throw notFound('Dossier introuvable.');
@@ -261,23 +324,20 @@ router.post('/:id/test', asyncHandler(async (req, res) => {
     time: z.string().trim().max(10).nullable().optional(),
     place: z.string().trim().max(160).nullable().optional(),
     note: z.string().trim().max(400).nullable().optional(),
-    feeStatus: z.enum(['a_payer', 'paye', 'exonere']).nullable().optional(),
   }), req.body);
 
   const ts = now();
   const fields = ['test_date = ?', 'test_time = ?', 'test_place = ?', 'test_note = ?', 'updated_at = ?'];
   const params = [data.date, data.time ?? null, data.place ?? null, data.note ?? null, ts];
-  if (data.feeStatus) {
-    fields.push('test_fee_status = ?');
-    params.push(data.feeStatus);
-    if (data.feeStatus === 'paye') {
-      fields.push('test_fee_paid_at = ?');
-      params.push(ts);
-    }
+  if (schoolIdOf(req.user)) {
+    params.push(admission.id, schoolIdOf(req.user));
+    run(`UPDATE admissions SET ${fields.join(', ')} WHERE id = ? AND school_id = ?`, ...params);
+  } else {
+    run(`UPDATE admissions SET ${fields.join(', ')} WHERE id = ?`, ...params, admission.id);
   }
-  run(`UPDATE admissions SET ${fields.join(', ')} WHERE id = ?`, ...params, admission.id);
 
-  const updated = get('SELECT * FROM admissions WHERE id = ?', admission.id);
+  const updated = get(`SELECT a.* FROM admissions a WHERE a.id = ? AND ${school.sql}`,
+    admission.id, ...school.params);
   void notifyApplicant(updated, {
     title: 'Convocation au test d’admission',
     body: `${updated.student_name} est convoqué(e) le ${data.date}${data.time ? ` à ${data.time}` : ''}`
@@ -290,65 +350,146 @@ router.post('/:id/test', asyncHandler(async (req, res) => {
     sms: `School Net : ${updated.student_name} convoque(e) le ${data.date}${data.time ? ` ${data.time}` : ''}. Dossier ${updated.reference}.`,
   });
 
-  res.json({ admission: updated });
+  res.json({
+    admission: admissionPublic(updated, permissions),
+    canManage: permissions.canManage,
+    canViewFinance: permissions.canViewFinance,
+    canManageFees: permissions.canManageFees,
+  });
 }));
 
 /** Frais de test encaissés sur place (ou exonération) par l'établissement. */
 router.post('/:id/fee', asyncHandler(async (req, res) => {
   requireAdmissionsManager(req.user);
+  requireAdmissionFinanceManager(req.user);
+  const permissions = admissionPermissions(req.user);
   const school = schoolScope(req.user, 'a');
-  const admission = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
-  if (!admission) throw notFound('Dossier introuvable.');
-
   const data = parseBody(z.object({
     status: z.enum(['paye', 'exonere', 'a_payer']),
     method: z.string().trim().max(40).nullable().optional(),
-  }), req.body);
+  }).strict(), req.body);
 
+  let admission;
+  let updated;
+  let shouldNotify = false;
   const ts = now();
-  run(
-    'UPDATE admissions SET test_fee_status = ?, test_fee_method = COALESCE(?, test_fee_method), test_fee_paid_at = ?, updated_at = ? WHERE id = ?',
-    data.status, data.method ?? null, data.status === 'paye' ? ts : null, ts, admission.id,
-  );
-  if (data.status === 'paye') {
-    run(
-      `INSERT INTO admission_payments (id, admission_id, school_id, reference, amount, currency, method, status, created_at, confirmed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'paye', ?, ?)`,
-      uid('adp'), admission.id, admission.school_id, makeReference('FRT', 'admission_payments'),
-      Number(admission.test_fee ?? 0), 'FCFA', data.method ?? 'Espèces', ts, ts,
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    admission = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
+    if (!admission) throw notFound('Dossier introuvable.');
+
+    const paidPayment = get(
+      `SELECT id, method, confirmed_at AS confirmedAt FROM admission_payments
+        WHERE admission_id = ? AND COALESCE(school_id, ?) = ? AND status = 'paye'
+        ORDER BY created_at LIMIT 1`,
+      admission.id, admission.school_id, admission.school_id,
     );
+    if (data.status === 'paye') {
+      if (admission.test_fee_status === 'paye' || paidPayment) {
+        if (admission.test_fee_status !== 'paye') {
+          run(
+            'UPDATE admissions SET test_fee_status = ?, test_fee_method = COALESCE(?, ?), test_fee_paid_at = COALESCE(?, ?), updated_at = ? WHERE id = ? AND school_id = ?',
+            'paye', data.method ?? null, paidPayment?.method ?? null, paidPayment?.confirmedAt ?? null, ts,
+            ts, admission.id, admission.school_id,
+          );
+        }
+        updated = get(`SELECT a.* FROM admissions a WHERE a.id = ? AND ${school.sql}`, admission.id, ...school.params);
+        db.exec('COMMIT');
+        res.json({
+          admission: admissionPublic(updated, permissions),
+          canManage: permissions.canManage,
+          canViewFinance: permissions.canViewFinance,
+          canManageFees: permissions.canManageFees,
+          alreadyRecorded: true,
+        });
+        return;
+      }
+      if (Number(admission.test_fee ?? 0) <= 0) {
+        throw badRequest('Aucun frais de test positif n’est configuré pour ce dossier.');
+      }
+      if (admission.test_fee_status === 'exonere') {
+        throw conflict('Les frais ont été exonérés. Réactivez-les en statut « à payer » avant tout encaissement.');
+      }
+    } else if (admission.test_fee_status === 'paye' || paidPayment) {
+      throw conflict('Ces frais sont déjà enregistrés comme réglés; utilisez une procédure de remboursement plutôt qu’une réouverture.');
+    }
+
+    const pendingPayment = get(
+      `SELECT id FROM admission_payments
+        WHERE admission_id = ? AND COALESCE(school_id, ?) = ? AND status = 'en_attente'
+        ORDER BY created_at LIMIT 1`,
+      admission.id, admission.school_id, admission.school_id,
+    );
+    if (pendingPayment) {
+      throw conflict('Une demande de paiement est encore en attente. Attendez sa confirmation avant de modifier le statut des frais.');
+    }
+
+    run(
+      `UPDATE admissions SET test_fee_status = ?, test_fee_method = COALESCE(?, test_fee_method),
+         test_fee_paid_at = ?, updated_at = ? WHERE id = ? AND school_id = ?`,
+      data.status, data.method ?? null, data.status === 'paye' ? ts : null, ts, admission.id, admission.school_id,
+    );
+    if (data.status === 'paye') {
+      run(
+        `INSERT INTO admission_payments (id, admission_id, school_id, reference, amount, currency, method, status, created_at, confirmed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'paye', ?, ?)`,
+        uid('adp'), admission.id, admission.school_id, makeReference('FRT', 'admission_payments'),
+        Number(admission.test_fee), admission.test_fee_currency ?? settingsOf(admission.school_id).currency,
+        data.method ?? 'Espèces', ts, ts,
+      );
+    }
+    updated = get(`SELECT a.* FROM admissions a WHERE a.id = ? AND ${school.sql}`, admission.id, ...school.params);
+    shouldNotify = data.status !== 'a_payer';
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
 
-  const updated = get('SELECT * FROM admissions WHERE id = ?', admission.id);
-  if (data.status !== 'a_payer') {
+  if (shouldNotify) {
     void notifyApplicant(updated, {
       title: data.status === 'paye' ? 'Frais de test réglés' : 'Frais de test exonérés',
       body: data.status === 'paye'
-        ? `Les frais de test de ${updated.student_name} (${updated.test_fee} FCFA) sont bien enregistrés. `
+        ? `Les frais de test de ${updated.student_name} (${updated.test_fee} ${updated.test_fee_currency ?? 'FCFA'}) sont bien enregistrés. `
           + 'Merci, vous pouvez vous présenter au test.'
         : `L’établissement n’attend pas de frais de test pour le dossier de ${updated.student_name}.`,
       sms: `School Net : frais de test ${updated.reference} ${data.status === 'paye' ? 'regles' : 'exoneres'}.`,
     });
   }
 
-  res.json({ admission: updated });
+  res.json({
+    admission: admissionPublic(updated, permissions),
+    canManage: permissions.canManage,
+    canViewFinance: permissions.canViewFinance,
+    canManageFees: permissions.canManageFees,
+    alreadyRecorded: false,
+  });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
   requireAdmissionsManager(req.user);
   const school = schoolScope(req.user, 'a');
-  if (!get(`SELECT id FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
-    throw notFound('Dossier introuvable.');
+  const admission = get(`SELECT a.* FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
+  if (!admission) throw notFound('Dossier introuvable.');
+  const paymentHistory = get(
+    'SELECT COUNT(*) AS total FROM admission_payments WHERE admission_id = ? AND COALESCE(school_id, ?) = ?',
+    admission.id, admission.school_id, admission.school_id,
+  );
+  if (Number(paymentHistory?.total ?? 0) > 0 || admission.test_fee_status === 'paye') {
+    throw conflict('Ce dossier possède un historique financier. Il ne peut pas être supprimé afin de préserver le registre des paiements.');
   }
-  run('DELETE FROM admission_documents WHERE admission_id = ?', req.params.id);
-  run('DELETE FROM admission_payments WHERE admission_id = ?', req.params.id);
-  run('DELETE FROM admissions WHERE id = ?', req.params.id);
+  run(
+    'DELETE FROM admission_documents WHERE admission_id = ? AND COALESCE(school_id, ?) = ?',
+    admission.id, admission.school_id, admission.school_id,
+  );
+  run('DELETE FROM admissions WHERE id = ? AND school_id = ?', admission.id, admission.school_id);
   res.json({ ok: true });
 }));
 
 /** Transforme un dossier accepté en élève inscrit. */
 router.post('/:id/enroll', asyncHandler(async (req, res) => {
   requireAdmissionsManager(req.user);
+  const permissions = admissionPermissions(req.user);
   const school = schoolScope(req.user, 'a');
   const classScope = schoolScope(req.user, 'c');
   const { classId } = parseBody(z.object({ classId: z.string().min(1, 'Classe requise.') }), req.body);
@@ -373,7 +514,7 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
 
     const target = get(`SELECT * FROM classes c WHERE c.id = ? AND ${classScope.sql}`, classId, ...classScope.params);
     if (!target) throw badRequest('Classe introuvable.');
-    const count = get("SELECT COUNT(*) AS c FROM students WHERE class_id = ? AND status = 'actif'", classId).c;
+    const count = get("SELECT COUNT(*) AS c FROM students WHERE class_id = ? AND school_id = ? AND status = 'actif'", classId, schoolId).c;
     if (count >= target.capacity) throw conflict(`La classe ${target.name} est complète (${target.capacity} places).`);
 
     const names = admission.student_name.trim().split(/\s+/);
@@ -396,28 +537,34 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
     );
 
     // Les pièces jointes du dossier restent rattachées à l'élève créé.
-    run('UPDATE admission_documents SET student_id = ? WHERE admission_id = ?', studentId, admission.id);
+    run(
+      'UPDATE admission_documents SET student_id = ?, school_id = COALESCE(school_id, ?) WHERE admission_id = ? AND COALESCE(school_id, ?) = ?',
+      studentId, schoolId, admission.id, schoolId, schoolId,
+    );
 
-    // Une facture de scolarité standard rend l'échéance immédiatement visible
-    // et payable depuis l'espace famille (contrairement à l'ancien paiement libre).
-    const currency = settingsOf(schoolId).currency;
-    const dueDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
-    invoice = createInvoice({
-      schoolId,
-      studentId,
-      year: String(year),
-      firstDueDate: dueDate,
-      customItems: [{ label: "Frais d'inscription", amountMinor: toMinor(25_000, currency), dueDate }],
-      notes: `Frais d'inscription — à encaisser · dossier ${admission.reference}`,
-    });
+    // La facture fixe d’inscription est émise uniquement si le rôle a le droit
+    // financier; la conversion du dossier reste possible pour le secrétariat.
+    if (permissions.canManageFees) {
+      const currency = settingsOf(schoolId).currency;
+      const dueDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+      invoice = createInvoice({
+        schoolId,
+        studentId,
+        year: String(year),
+        firstDueDate: dueDate,
+        customItems: [{ label: "Frais d'inscription", amountMinor: toMinor(25_000, currency), dueDate }],
+        notes: `Frais d'inscription — à encaisser · dossier ${admission.reference}`,
+      });
+    }
 
-    run("UPDATE admissions SET status = 'inscrite', decision_at = ?, updated_at = ? WHERE id = ?", ts, ts, admission.id);
+    run("UPDATE admissions SET status = 'inscrite', decision_at = ?, updated_at = ? WHERE id = ? AND school_id = ?",
+      ts, ts, admission.id, schoolId);
 
     // Un parent existant garde son mot de passe; seul un nouveau compte reçoit
     // des identifiants provisoires. Les frères/sœurs de la même école sont liés.
     access = ensureParentAccess(studentId, { actorId: req.user.id });
-    student = get('SELECT id, matricule, first_name AS firstName, last_name AS lastName FROM students WHERE id = ?', studentId);
-    admission = get('SELECT * FROM admissions WHERE id = ?', admission.id);
+    student = get('SELECT id, matricule, first_name AS firstName, last_name AS lastName FROM students WHERE id = ? AND school_id = ?', studentId, schoolId);
+    admission = get(`SELECT a.* FROM admissions a WHERE a.id = ? AND ${school.sql}`, admission.id, ...school.params);
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -441,10 +588,16 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
     });
   }
 
+  const publicInvoice = invoice ? invoicePublic(invoice) : null;
   res.status(201).json({
     student,
-    admission,
-    invoice: invoicePublic(invoice),
+    admission: admissionPublic(admission, permissions),
+    invoice: permissions.canViewFinance
+      ? publicInvoice
+      : publicInvoice ? { id: publicInvoice.id, reference: publicInvoice.reference } : null,
+    canManage: permissions.canManage,
+    canViewFinance: permissions.canViewFinance,
+    canManageFees: permissions.canManageFees,
     parentAccess: parentAccessSummary(access, emailDelivery),
   });
 }));

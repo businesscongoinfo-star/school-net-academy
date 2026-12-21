@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import { parseBody, asyncHandler, notFound, forbidden, badRequest, schoolScope, schoolIdOf } from '../helpers.js';
 import { notifyAnnouncement } from '../notify.js';
+import { userHasStaffPermission } from '../roles.js';
 
 const router = Router();
 
@@ -13,7 +14,14 @@ const schema = z.object({
   status: z.enum(['publie', 'brouillon']).default('publie'),
 });
 
-const AUDIENCE_FOR_ROLE = { parent: ['tous', 'parents'], teacher: ['tous', 'enseignants'], admin: null };
+const AUDIENCE_FOR_ROLE = {
+  parent: ['tous', 'parents'],
+  teacher: ['tous', 'enseignants'],
+  staff: ['tous', 'enseignants'],
+};
+
+const canManageAnnouncements = (user) => user?.role === 'admin'
+  || userHasStaffPermission(user, 'announcements.manage');
 
 router.get('/', asyncHandler(async (req, res) => {
   const { search = '', status = '' } = req.query;
@@ -25,12 +33,15 @@ router.get('/', asyncHandler(async (req, res) => {
     const q = `%${search}%`;
     params.push(q, q);
   }
-  if (status && req.user.role !== 'parent') { filters.push('a.status = ?'); params.push(status); }
+  const canManage = canManageAnnouncements(req.user);
+  if (status && canManage) { filters.push('a.status = ?'); params.push(status); }
 
-  const allowed = AUDIENCE_FOR_ROLE[req.user.role];
+  const allowed = canManage ? null : AUDIENCE_FOR_ROLE[req.user.role];
   if (allowed) {
     filters.push(`a.status = 'publie' AND a.audience IN (${allowed.map(() => '?').join(',')})`);
     params.push(...allowed);
+  } else if (!canManage) {
+    filters.push("a.status = 'publie'");
   }
 
   const items = all(
@@ -44,7 +55,7 @@ router.get('/', asyncHandler(async (req, res) => {
 
   res.json({
     items,
-    canManage: req.user.role === 'admin',
+    canManage,
     stats: {
       total: items.length,
       publies: items.filter((a) => a.status === 'publie').length,
@@ -54,7 +65,7 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 router.post('/', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  if (!canManageAnnouncements(req.user)) throw forbidden();
   const data = parseBody(schema, req.body);
   const id = uid('ann');
   const ts = now();
@@ -73,7 +84,7 @@ router.post('/', asyncHandler(async (req, res) => {
 }));
 
 router.patch('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  if (!canManageAnnouncements(req.user)) throw forbidden();
   const school = schoolScope(req.user, 'a');
   const existing = get(`SELECT * FROM announcements a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Annonce introuvable.');
@@ -98,7 +109,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
-  if (req.user.role !== 'admin') throw forbidden();
+  if (!canManageAnnouncements(req.user)) throw forbidden();
   const school = schoolScope(req.user, 'a');
   if (!get(`SELECT id FROM announcements a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params)) {
     throw notFound('Annonce introuvable.');

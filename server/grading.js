@@ -106,7 +106,8 @@ export function groupResults(rows, catalog) {
     entry.evaluations.push({
       id: row.id ?? null, score: Number(row.score), coefficient: weight,
       kind: row.kind ?? 'devoir', kindLabel: kindLabel(row.kind),
-      evaluatedAt: row.evaluatedAt ?? null, comment: row.comment ?? null,
+      evaluatedAt: row.evaluatedAt ?? null, academicYear: row.academicYear ?? null,
+      comment: row.comment ?? null,
     });
   }
 

@@ -478,12 +478,8 @@ async function main() {
     expect(Number((patched.teacher ?? patched).salary) === 350000, 'salaire non modifiable');
 
     if (teacher) {
-      const list = await teacher.ok('GET', '/api/teachers');
-      const seen = (list.items ?? []).find((item) => item.id === profile.id);
-      expect(seen, 'enseignant absent de l’annuaire');
-      expect(seen.salary == null, 'salaire exposé à un enseignant');
-      expect(seen.bankAccount == null, 'compte bancaire exposé');
-      expect(seen.idNumber == null, 'pièce d’identité exposée');
+      const denied = await teacher.get('/api/teachers');
+      expect(denied.status === 403, `annuaire accessible à un enseignant (${denied.status})`);
     }
 
     await admin.ok('DELETE', `/api/teachers/${profile.id}`);
@@ -1111,8 +1107,17 @@ async function main() {
     const json = await admin.ok('GET', '/api/cards');
     expect(Array.isArray(json.items) && json.items.length > 0, 'liste vide');
     expect(json.stats && typeof json.stats.issued === 'number', 'statistiques manquantes');
-    const withCode = json.items.find((item) => item.cardCode);
-    expect(withCode, 'aucune carte émise');
+    let withCode = null;
+    for (const item of json.items.filter((row) => row.cardCode)) {
+      // Le pointage est justement bloqué par les impayés si aucune dérogation
+      // n'existe : choisir un dossier éligible plutôt que le premier matricule.
+      const detail = await admin.get(`/api/cards/${item.studentId}`);
+      if (detail.status === 200 && detail.json?.access?.allowed) {
+        withCode = item;
+        break;
+      }
+    }
+    expect(withCode, 'aucune carte émise avec accès au pointage');
     cardCode = withCode.cardCode;
     cardStudentId = withCode.studentId;
     return `${json.items.length} cartes · ${json.stats.issued} émises · ${json.stats.nfc} NFC`;
@@ -2139,11 +2144,22 @@ async function main() {
     const dash = await tenantClient.ok('GET', '/api/dashboard');
     expect(dash.kpis?.students === 0 && dash.kpis?.collected === 0, 'indicateurs non cloisonnés');
     const backup = await tenantClient.ok('GET', '/api/export/backup.json');
+    const allowedEmptyTenantTables = new Set([
+      'users', 'tenants', 'app_settings', 'tenant_modules', 'tenant_module_controls',
+      'notifications', 'audit_log',
+    ]);
     const total = Object.entries(backup.counts ?? {})
-      .filter(([table]) => table !== 'users')
+      .filter(([table]) => !allowedEmptyTenantTables.has(table))
       .reduce((sum, [, count]) => sum + count, 0);
-    expect(total === 0, `sauvegarde contenant ${total} ligne(s) d’autres écoles`);
-    return `KPI à zéro · sauvegarde ${total} ligne(s)`;
+    expect(total === 0, `sauvegarde contenant ${total} ligne(s) métier inattendue(s)`);
+    const tenantId = backup.tenant?.id;
+    expect(tenantId, 'établissement absent de la sauvegarde');
+    const foreignRows = Object.entries(backup.tables ?? {}).flatMap(([table, payload]) =>
+      (payload.rows ?? []).filter((row) => ['school_id', 'tenant_id'].some((column) => (
+        row[column] != null && String(row[column]) !== String(tenantId)
+      ))).map(() => table));
+    expect(foreignRows.length === 0, `sauvegarde contenant des lignes liées à un autre établissement : ${foreignRows.slice(0, 5).join(', ')}`);
+    return `KPI à zéro · sauvegarde sans donnée inter-école`;
   });
 
   await check('Cloisonnement multi-écoles', 'Fiche et carte d’un élève d’une autre école → 404', async () => {
@@ -2806,6 +2822,11 @@ async function main() {
     for (const field of ['guardian_name', 'guardian_phone', 'guardian_email', 'guardian_user_id', 'birth_date', 'address', 'notes']) {
       expect(detail.student?.[field] == null, `${field} exposé dans la fiche individuelle`);
     }
+    const report = await teacher.ok('GET', `/api/grades/report/${first.id}`);
+    expect(report.student?.birthDate == null, 'date de naissance exposée dans le bulletin');
+    expect(report.student?.gender == null, 'sexe exposé dans le bulletin');
+    expect(report.student?.address == null, 'adresse exposée dans le bulletin');
+    expect(report.finance == null, 'données financières exposées dans le bulletin');
     expect(list.stats?.soldeDu == null, 'solde financier agrégé exposé à un enseignant');
     expect((detail.payments ?? []).length === 0, 'paiements exposés à un enseignant');
     expect((detail.grades ?? []).length >= 0, 'résultats inattendus');
@@ -3150,12 +3171,12 @@ async function main() {
     const json = await admin.ok('GET', '/api/notifications/settings');
     expect(Array.isArray(json.events) && json.events.length >= 8, 'événements manquants');
     expect(json.matrix?.paiement, 'matrice incomplète');
-    const previous = json.matrix.absence;
+    const previous = json.matrix.paiement;
     const saved = await admin.ok('PUT', '/api/notifications/settings', {
-      matrix: { absence: { email: !previous.email, sms: previous.sms } },
+      matrix: { paiement: { email: !previous.email, sms: previous.sms } },
     });
-    expect(saved.matrix.absence.email === !previous.email, 'bascule non enregistrée');
-    await admin.ok('PUT', '/api/notifications/settings', { matrix: { absence: previous } });
+    expect(saved.matrix.paiement.email === !previous.email, 'bascule non enregistrée');
+    await admin.ok('PUT', '/api/notifications/settings', { matrix: { paiement: previous } });
     return `${json.events.length} événements · canaux ${json.channels.email.ready ? 'e-mail prêt' : 'e-mail à configurer'}`;
   });
 
@@ -3241,16 +3262,25 @@ async function main() {
   });
 
   await check('Familles prévenues par e-mail', 'Carte réémise puis scannée → e-mail au tuteur', async () => {
+    const before = await admin.ok('GET', `/api/students/${familyStudent.id}/family-notifications`);
+    const previousIds = new Set((before.emails ?? []).map((mail) => mail.id));
     const issued = await admin.ok('POST', `/api/cards/${familyStudent.id}/issue`);
     const code = issued.card?.cardCode ?? issued.card?.code;
     expect(code, 'code de carte absent');
+    const issuedFeed = await waitForFamily(admin, familyStudent.id,
+      (data) => (data.emails ?? []).some((mail) => !previousIds.has(mail.id) && /carte/i.test(mail.subject)));
+    const issuedMail = (issuedFeed?.emails ?? []).find((mail) => !previousIds.has(mail.id) && /carte/i.test(mail.subject));
+    expect(issuedMail, 'aucun e-mail de réémission de carte');
+
     const scan = await admin.ok('POST', '/api/cards/scan', { code, status: 'present', source: 'qr' });
     expect(scan.attendance?.id, 'pointage non enregistré');
     const feed = await waitForFamily(admin, familyStudent.id,
-      (data) => (data.emails ?? []).filter((mail) => /carte|pointage/i.test(mail.subject)).length >= 2);
-    const matches = feed.emails.filter((mail) => /carte|pointage/i.test(mail.subject));
-    expect(matches.length >= 2, `e-mails carte/pointage : ${matches.length}`);
-    return `${matches.length} e-mails (émission + passage)`;
+      (data) => (data.emails ?? []).some((mail) => !previousIds.has(mail.id)
+        && mail.id !== issuedMail.id && /présence/i.test(mail.subject)));
+    const passageMail = (feed?.emails ?? []).find((mail) => !previousIds.has(mail.id)
+      && mail.id !== issuedMail.id && /présence/i.test(mail.subject));
+    expect(passageMail, 'aucun e-mail de pointage');
+    return '2 e-mails distincts · émission de la carte et pointage';
   });
 
   await check('Familles prévenues par e-mail', 'Prêt de bibliothèque → e-mail au tuteur', async () => {
@@ -3425,15 +3455,20 @@ async function main() {
     }, 201);
     expect(paid.status === 'en_attente', `statut paiement: ${paid.status}`);
 
+    const manualSettlement = await admin.post(`/api/admissions/${publicComplete.id}/fee`, {
+      status: 'paye', method: 'Espèces',
+    });
+    expect(manualSettlement.status === 409, `paiement en attente marqué payé (${manualSettlement.status})`);
+
     const test = await admin.ok('POST', `/api/admissions/${publicComplete.id}/test`, {
-      date: '2026-12-15', time: '09:00', place: 'Campus de Bacongo', note: 'Apporter un stylo.', feeStatus: 'paye',
+      date: '2026-12-15', time: '09:00', place: 'Campus de Bacongo', note: 'Apporter un stylo.',
     });
     expect(test.admission.test_date === '2026-12-15', 'date de test absente');
-    expect(test.admission.test_fee_status === 'paye', 'frais non marqués réglés');
+    expect(test.admission.test_fee_status === 'en_attente', 'l’état du paiement en attente a été modifié');
 
     const suivi = await visitor.ok('GET', `/api/public/admissions/${publicComplete.token}`);
     expect(suivi.dossier.testDate === '2026-12-15', 'convocation invisible pour la famille');
-    expect(suivi.dossier.testFeeStatus === 'paye', 'frais non réglés côté famille');
+    expect(suivi.dossier.testFeeStatus === 'en_attente', 'paiement en attente incohérent côté famille');
 
     const refused = await admin.ok('PATCH', `/api/admissions/${publicComplete.id}`, {
       status: 'refusee', decisionNote: 'Classe complète cette année.',
@@ -3441,7 +3476,7 @@ async function main() {
     expect(refused.admission.decision_note === 'Classe complète cette année.', 'motif non enregistré');
     const after = await visitor.ok('GET', `/api/public/admissions/${publicComplete.token}`);
     expect(after.dossier.status === 'refusee', 'décision invisible pour la famille');
-    return 'momo en attente → encaissé · convocation · refus motivé';
+    return 'Mobile Money en attente protégé · convocation · refus motivé';
   });
 
   await check('Annuaire public', 'Demande refusée sans consentement', async () => {

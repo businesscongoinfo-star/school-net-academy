@@ -1,56 +1,88 @@
 import { Router } from 'express';
 import { all, get } from '../db.js';
-import { asyncHandler, parentScope, termNow, schoolScope } from '../helpers.js';
+import { asyncHandler, parentScope, schoolIdOf, schoolScope } from '../helpers.js';
+import { userCanAccessStaffModule, userHasStaffPermission } from '../roles.js';
+import { enabledModuleCodesForUser } from '../modules.js';
+import { currentAcademicYear } from '../promotions.js';
+import { reportProfileFor } from '../reportProfiles.js';
 
 const router = Router();
 
 router.get('/', asyncHandler(async (req, res) => {
   const user = req.user;
   const scope = parentScope(user);
-  const school = schoolScope(user);
+  const schoolId = schoolIdOf(user);
+  const profile = reportProfileFor(schoolId);
+  const periodCount = Math.max(1, Math.min(12, Number(profile.howManyPeriods) || 3));
+  const terms = Array.from({ length: periodCount }, (_, index) => `${profile.periodLabel} ${index + 1}`);
+  const date = new Date();
+  const relativeMonth = (date.getMonth() - 8 + 12) % 12;
+  const currentPeriod = periodCount === 3
+    ? (date.getMonth() >= 8 ? 1 : date.getMonth() <= 2 ? 2 : 3)
+    : Math.min(periodCount, Math.floor(relativeMonth * periodCount / 12) + 1);
+  const currentTerm = `${profile.periodLabel} ${currentPeriod}`;
   const sq = (alias) => schoolScope(user, alias);
+  const services = enabledModuleCodesForUser(user);
+  const canViewClasses = user.role === 'parent' || userCanAccessStaffModule(user, 'classes')
+    || userCanAccessStaffModule(user, 'students') || userCanAccessStaffModule(user, 'timetable');
+  const canViewStudents = user.role === 'parent' || userCanAccessStaffModule(user, 'students');
+  const canViewTeachers = userCanAccessStaffModule(user, 'teachers')
+    || userCanAccessStaffModule(user, 'timetable') || userCanAccessStaffModule(user, 'courses')
+    || userCanAccessStaffModule(user, 'university');
+  const canViewUniversity = userCanAccessStaffModule(user, 'university') && services.has('universite');
+  const canViewFees = user.role === 'parent' || userHasStaffPermission(user, 'finance.manage');
 
-  const classes = all(
-    `SELECT c.id, c.name, c.level, c.capacity, c.tuition_fee AS tuitionFee,
-            (SELECT COUNT(*) FROM students s WHERE s.class_id = c.id AND s.status = 'actif') AS studentCount
-       FROM classes c WHERE ${sq('c').sql}
+  const classSchool = sq('c');
+  const parentClassScope = parentScope(user, 's');
+  const parentClassFilter = user.role === 'parent'
+    ? `AND EXISTS (SELECT 1 FROM students s WHERE s.class_id = c.id AND s.school_id = c.school_id AND ${parentClassScope.sql})`
+    : '';
+  const studentCountColumn = canViewStudents && user.role !== 'parent'
+    ? "(SELECT COUNT(*) FROM students s WHERE s.class_id = c.id AND s.school_id = c.school_id AND s.status = 'actif') AS studentCount"
+    : 'NULL AS studentCount';
+  const classes = canViewClasses ? all(
+    `SELECT c.id, c.name, c.level, c.capacity, c.tuition_fee AS tuitionFee, ${studentCountColumn}
+       FROM classes c WHERE ${classSchool.sql} ${parentClassFilter}
       ORDER BY c.name COLLATE NOCASE`,
-    ...sq('c').params,
-  );
+    ...classSchool.params, ...(user.role === 'parent' ? parentClassScope.params : []),
+  ).map((item) => ({ ...item, tuitionFee: canViewFees ? item.tuitionFee : null })) : [];
+  const studentSchool = sq('s');
+  const programStudentCountColumn = canViewStudents && user.role !== 'parent'
+    ? "(SELECT COUNT(*) FROM students s WHERE s.program_id = p.id AND s.school_id = p.school_id AND s.status = 'actif') AS studentCount"
+    : 'NULL AS studentCount';
 
-  const teachers = user.role === 'parent' ? [] : all(
+  const teachers = canViewTeachers ? all(
     `SELECT id, first_name || ' ' || last_name AS name, subject, status
        FROM teachers t WHERE t.status = 'actif' AND ${sq('t').sql}
       ORDER BY t.last_name COLLATE NOCASE`,
     ...sq('t').params,
-  );
+  ) : [];
 
-  const students = all(
+  const students = canViewStudents ? all(
     `SELECT s.id, s.first_name || ' ' || s.last_name AS name, s.matricule,
             s.class_id AS classId, c.name AS className, s.status,
             s.student_type AS studentType, s.program_id AS programId,
             s.academic_level AS academicLevel, p.name AS programName
        FROM students s
-       LEFT JOIN classes c ON c.id = s.class_id
-       LEFT JOIN programs p ON p.id = s.program_id
-      WHERE ${scope.sql} AND ${school.sql}
+       LEFT JOIN classes c ON c.id = s.class_id AND c.school_id = s.school_id
+       LEFT JOIN programs p ON p.id = s.program_id AND p.school_id = s.school_id
+       WHERE ${scope.sql} AND ${studentSchool.sql}
       ORDER BY s.last_name COLLATE NOCASE`,
-    ...scope.params, ...school.params,
-  );
+    ...scope.params, ...studentSchool.params,
+  ) : [];
 
-  const faculties = user.role === 'parent' ? [] : all(
+  const faculties = canViewUniversity ? all(
     `SELECT id, name, code FROM faculties f WHERE ${sq('f').sql} ORDER BY f.name COLLATE NOCASE`,
     ...sq('f').params,
-  );
-  const programs = user.role === 'parent' ? [] : all(
+  ) : [];
+  const programs = canViewUniversity ? all(
     `SELECT p.id, p.name, p.code, p.degree, p.faculty_id AS facultyId, p.tuition_fee AS tuitionFee,
-            p.total_credits AS totalCredits, f.name AS facultyName,
-            (SELECT COUNT(*) FROM students s WHERE s.program_id = p.id AND s.status = 'actif') AS studentCount
-       FROM programs p LEFT JOIN faculties f ON f.id = p.faculty_id
+            p.total_credits AS totalCredits, f.name AS facultyName, ${programStudentCountColumn}
+       FROM programs p LEFT JOIN faculties f ON f.id = p.faculty_id AND f.school_id = p.school_id
       WHERE ${sq('p').sql}
       ORDER BY p.name COLLATE NOCASE`,
     ...sq('p').params,
-  );
+  ).map((item) => ({ ...item, tuitionFee: canViewFees ? item.tuitionFee : null })) : [];
 
   const subjects = all(`SELECT DISTINCT t.subject FROM teachers t WHERE ${sq('t').sql} ORDER BY t.subject`,
     ...sq('t').params).map((r) => r.subject);
@@ -63,8 +95,9 @@ router.get('/', asyncHandler(async (req, res) => {
       'Mathématiques', 'Français', 'Anglais', 'Physique-Chimie', 'SVT', 'Histoire-Géographie',
       'Informatique', 'Philosophie', 'Éducation civique', 'EPS'])].sort(),
     levels: ['6ème', '5ème', '4ème', '3ème', '2nde', '1ère', 'Terminale'],
-    terms: ['Trimestre 1', 'Trimestre 2', 'Trimestre 3'],
-    currentTerm: termNow(),
+    terms,
+    currentTerm,
+    currentAcademicYear: currentAcademicYear(),
     paymentTypes: ['Scolarité', 'Inscription', 'Cantine', 'Transport', "Frais d'examen"],
     paymentMethods: ['Mobile Money', 'Espèces', 'Virement bancaire', 'Chèque'],
     admissionSources: ['Site web', 'Formulaire papier', 'Recommandation', 'Visite sur place'],
@@ -75,7 +108,7 @@ router.get('/', asyncHandler(async (req, res) => {
     days: ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'],
     attendanceSessions: ['Journée', 'Avant-midi', 'Après-midi', 'Soir', '08:00', '10:00', '14:00'],
     scheduleKinds: ['Cours', 'TD', 'TP', 'Examen', 'Soutenance'],
-    school: get("SELECT name, title FROM users WHERE role = 'admin' LIMIT 1") ?? null,
+    school: get("SELECT name, title FROM users WHERE role = 'admin' AND tenant_id = ? LIMIT 1", schoolIdOf(user)) ?? null,
   });
 }));
 

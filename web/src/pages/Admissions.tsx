@@ -2,8 +2,6 @@ import { useLanguage, translate } from '../lib/language';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { useAuth } from '../lib/auth';
-import { hasStaffPermission } from '../lib/staff-permissions';
 import {
   Plus, Pencil, Trash2, ClipboardList, CheckCircle2, XCircle, ArrowRightLeft, SearchX,
   Phone, Mail, School, Clock, AlertTriangle, UserPlus, Eye,
@@ -51,8 +49,6 @@ export function Admissions() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user } = useAuth();
-  const canManageAdmissions = hasStaffPermission(user, 'admissions.manage');
 
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<Tab>('tous');
@@ -73,19 +69,26 @@ export function Admissions() {
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admissions', { search }],
-    queryFn: () => get<{ items: Admission[]; stats: Record<string, number> }>(`/admissions${qs({ search })}`),
+    queryFn: () => get<{
+      items: Admission[]; stats: Record<string, number>;
+      canManage: boolean; canViewFinance: boolean; canManageFees: boolean;
+    }>(`/admissions${qs({ search })}`),
     // Les demandes déposées en ligne arrivent en direct : la file se rafraîchit
     // toute seule, sans que le secrétariat recharge la page.
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   });
+  const canManageAdmissions = data?.canManage ?? false;
+  const canViewFinance = data?.canViewFinance ?? false;
+  const canManageFees = data?.canManageFees ?? false;
 
   /** Dossier ouvert : pièces jointes, frais de test et paiements. */
   const dossier = useQuery({
     queryKey: ['admission', detail?.id],
-    queryFn: () => get<{ admission: Admission; documents: AdmissionDocument[]; payments: AdmissionPayment[] }>(
-      `/admissions/${detail?.id}`,
-    ),
+    queryFn: () => get<{
+      admission: Admission; documents: AdmissionDocument[]; payments: AdmissionPayment[];
+      canManage: boolean; canViewFinance: boolean; canManageFees: boolean;
+    }>(`/admissions/${detail?.id}`),
     enabled: Boolean(detail?.id),
   });
 
@@ -202,7 +205,8 @@ export function Admissions() {
   const enrollMutation = useMutation({
     mutationFn: ({ id, classId }: { id: string; classId: string }) => post<{
       student: { id: string; firstName: string; lastName: string };
-      invoice: { id: string; reference: string; balance: number; currency: string };
+      invoice: { id: string; reference: string; balance?: number; currency?: string } | null;
+      canViewFinance: boolean; canManageFees: boolean;
       parentAccess: ParentAccess | null;
     }>(`/admissions/${id}/enroll`, { classId }),
     onSuccess: (result) => {
@@ -212,7 +216,10 @@ export function Admissions() {
       queryClient.invalidateQueries({ queryKey: ['meta'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['finance', 'invoices'] });
-      toast.success(t('Élève inscrit'), t('{name} dispose d’une fiche et de la facture {reference}.', { name: `${result.student.firstName} ${result.student.lastName}`, reference: result.invoice.reference }));
+      const studentName = `${result.student.firstName} ${result.student.lastName}`;
+      toast.success(t('Élève inscrit'), result.invoice
+        ? t('{name} dispose d’une fiche et de la facture {reference}.', { name: studentName, reference: result.invoice.reference })
+        : t('{name} dispose d’une fiche. La facture devra être émise par le service financier.', { name: studentName }));
       setToEnroll(null);
       setEnrollClass('');
       if (result.parentAccess?.credentials) {
@@ -365,7 +372,7 @@ export function Admissions() {
                               {Boolean(admission.documentCount) && (
                                 <span className="doc-inline"><Paperclip size={10} /> {admission.documentCount}</span>
                               )}
-                              {Number(admission.testFee ?? 0) > 0 && (
+                              {canViewFinance && Number(admission.testFee ?? 0) > 0 && (
                                 <span className={`fee-inline ${admission.testFeeStatus ?? 'a_payer'}`}>
                                   <Wallet size={10} /> {admission.testFeeStatus === 'paye'
                                     ? __snaT('Frais réglés')
@@ -601,7 +608,7 @@ export function Admissions() {
               </Card>
 
               {/* Frais de test */}
-              {Number(detail.testFee ?? 0) > 0 && (
+              {canViewFinance && Number(detail.testFee ?? 0) > 0 && (
                 <Card className="card-pad">
                   <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
                     <div className="label">{<StaticText source={"Frais de test"} />}</div>
@@ -617,7 +624,7 @@ export function Admissions() {
                       ? ` · ${__snaT('Demandes de paiement : {count}', { count: dossier.data.payments.length })}`
                       : ''}
                   </p>
-                  {canManageAdmissions && detail.testFeeStatus !== 'paye' && detail.testFeeStatus !== 'exonere' && (
+                  {canManageFees && detail.testFeeStatus !== 'paye' && detail.testFeeStatus !== 'exonere' && (
                     <div className="row gap-8 wrap">
                       <Button size="sm" variant="secondary" icon={Wallet}
                         loading={feeMutation.isPending}

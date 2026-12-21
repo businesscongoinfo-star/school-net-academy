@@ -60,7 +60,7 @@ const emptyForm: FormState = {
 
 function toForm(teacher: Teacher): FormState {
   return {
-    firstName: teacher.firstName, lastName: teacher.lastName, email: teacher.email,
+    firstName: teacher.firstName, lastName: teacher.lastName, email: teacher.email ?? '',
     phone: teacher.phone ?? '', subject: teacher.subject, specialty: teacher.specialty ?? '',
     status: teacher.status, hiredAt: teacher.hiredAt ?? '', notes: teacher.notes ?? '',
     gender: teacher.gender ?? '', birthDate: teacher.birthDate ?? '',
@@ -76,9 +76,9 @@ function toForm(teacher: Teacher): FormState {
 }
 
 /** Envoie uniquement les champs non vides pour ne pas effacer une donnée existante. */
-function payloadOf(form: FormState) {
+function payloadOf(form: FormState, canManageSensitive: boolean) {
   const clean = (value: string) => (value.trim() ? value.trim() : null);
-  return {
+  const base = {
     firstName: form.firstName.trim(),
     lastName: form.lastName.trim(),
     email: form.email.trim(),
@@ -95,18 +95,21 @@ function payloadOf(form: FormState) {
     maritalStatus: form.maritalStatus || null,
     address: clean(form.address),
     city: clean(form.city),
-    idType: form.idType || null,
-    idNumber: clean(form.idNumber),
     diploma: clean(form.diploma),
     contractType: form.contractType || null,
-    salary: form.salary === '' ? null : Number(form.salary),
-    bankName: clean(form.bankName),
-    bankAccount: clean(form.bankAccount),
     emergencyName: clean(form.emergencyName),
     emergencyPhone: clean(form.emergencyPhone),
     photo: form.photo,
     photoThumb: form.photoThumb,
   };
+  return canManageSensitive ? {
+    ...base,
+    idType: form.idType || null,
+    idNumber: clean(form.idNumber),
+    salary: form.salary === '' ? null : Number(form.salary),
+    bankName: clean(form.bankName),
+    bankAccount: clean(form.bankAccount),
+  } : base;
 }
 
 export function Teachers() {
@@ -136,18 +139,31 @@ export function Teachers() {
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['teachers', { search, statusFilter, contractFilter, genderFilter }],
     queryFn: () => get<{
-      items: Teacher[]; currency: string; canManage: boolean;
+      items: Teacher[]; currency: string; canManage: boolean; canViewHR: boolean;
+      canManageSensitive: boolean; canDelete: boolean; canViewClasses: boolean; canViewCourses: boolean;
       stats: Record<string, number | null>;
-      directoryStats: { total: number; actifs: number; conge: number; femmes: number; hommes: number; nonRenseigne: number };
+      directoryStats: { total: number; actifs: number; conge: number; femmes?: number; hommes?: number; nonRenseigne?: number };
     }>(`/teachers${qs({ search, status: statusFilter, contract: contractFilter, gender: genderFilter })}`),
   });
 
   const profile = useQuery({
     queryKey: ['teacher', profileOf],
-    queryFn: () => get<{ teacher: Teacher; classes: { id: string; name: string; level: string; room?: string | null; capacity: number }[]; courses: Course[] }>(`/teachers/${profileOf}`),
+    queryFn: () => get<{
+      teacher: Teacher;
+      classes: { id: string; name: string; level: string; room?: string | null; capacity: number }[];
+      courses: Course[];
+      canManage: boolean; canViewHR: boolean; canManageSensitive: boolean; canDelete: boolean;
+      canViewClasses: boolean; canViewCourses: boolean;
+    }>(`/teachers/${profileOf}`),
     enabled: Boolean(profileOf),
   });
 
+  const canManage = data?.canManage ?? isAdmin;
+  const canViewHR = data?.canViewHR ?? isAdmin;
+  const canManageSensitive = data?.canManageSensitive ?? isAdmin;
+  const canDelete = data?.canDelete ?? isAdmin;
+  const canViewClasses = data?.canViewClasses ?? false;
+  const canViewCourses = data?.canViewCourses ?? false;
   const items = useMemo(() => data?.items ?? [], [data]);
   const visible = items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const currency = data?.currency ?? 'XAF';
@@ -221,29 +237,32 @@ export function Teachers() {
       setFormError('Indiquez la matière principale.');
       return;
     }
-    saveMutation.mutate(payloadOf(form));
+    saveMutation.mutate(payloadOf(form, canManageSensitive));
   }
 
   function exportCsv() {
-    const count = downloadCsv(datedFilename('enseignants'), items, [
-      { header: 'Matricule', value: (t) => t.employeeNumber ?? '' },
-      { header: 'Nom', value: (t) => t.lastName },
-      { header: 'Prénom', value: (t) => t.firstName },
-      { header: 'Sexe', value: (t) => t.gender ?? '' },
-      { header: 'Naissance', value: (t) => t.birthDate ?? '' },
-      { header: 'Nationalité', value: (t) => t.nationality ?? '' },
-      { header: 'Matière', value: (t) => t.subject },
-      { header: 'Diplôme', value: (t) => t.diploma ?? '' },
-      { header: 'Contrat', value: (t) => t.contractType ?? '' },
-      { header: 'Statut', value: (t) => labelOf(TEACHER_STATUS, t.status) },
-      { header: 'E-mail', value: (t) => t.email },
-      { header: 'Téléphone', value: (t) => t.phone ?? '' },
-      { header: 'Ville', value: (t) => t.city ?? '' },
-      { header: 'Embauche', value: (t) => t.hiredAt ?? '' },
-      ...(isAdmin ? [{ header: `Salaire (${currency})`, value: (t: Teacher) => t.salary ?? '' }] : []),
-      { header: 'Classes', value: (t) => t.classCount ?? 0 },
-      { header: 'Cours', value: (t) => t.courseCount ?? 0 },
-    ]);
+    const columns = [
+      { header: 'Nom', value: (teacher: Teacher) => teacher.lastName },
+      { header: 'Prénom', value: (teacher: Teacher) => teacher.firstName },
+      { header: 'Matière', value: (teacher: Teacher) => teacher.subject },
+      { header: 'Statut', value: (teacher: Teacher) => labelOf(TEACHER_STATUS, teacher.status) },
+      ...(canViewHR ? [
+        { header: 'Matricule', value: (teacher: Teacher) => teacher.employeeNumber ?? '' },
+        { header: 'Sexe', value: (teacher: Teacher) => teacher.gender ?? '' },
+        { header: 'Naissance', value: (teacher: Teacher) => teacher.birthDate ?? '' },
+        { header: 'Nationalité', value: (teacher: Teacher) => teacher.nationality ?? '' },
+        { header: 'Diplôme', value: (teacher: Teacher) => teacher.diploma ?? '' },
+        { header: 'Contrat', value: (teacher: Teacher) => teacher.contractType ?? '' },
+        { header: 'E-mail', value: (teacher: Teacher) => teacher.email },
+        { header: 'Téléphone', value: (teacher: Teacher) => teacher.phone ?? '' },
+        { header: 'Ville', value: (teacher: Teacher) => teacher.city ?? '' },
+        { header: 'Embauche', value: (teacher: Teacher) => teacher.hiredAt ?? '' },
+      ] : []),
+      ...(canManageSensitive ? [{ header: `Salaire (${currency})`, value: (teacher: Teacher) => teacher.salary ?? '' }] : []),
+      ...(canViewClasses ? [{ header: 'Classes', value: (teacher: Teacher) => teacher.classCount ?? 0 }] : []),
+      ...(canViewCourses ? [{ header: 'Cours', value: (teacher: Teacher) => teacher.courseCount ?? 0 }] : []),
+    ];
+    const count = downloadCsv(datedFilename('enseignants'), items, columns);
     toast.success('Export CSV prêt', `${count} enseignant(s) exporté(s).`);
   }
 
@@ -251,11 +270,15 @@ export function Teachers() {
     <>
       <PageHeader
         title={t("Enseignants")}
-        subtitle="Fiche complète : identité, contrat, rémunération, photo et affectations."
-        actions={isAdmin ? (
+        subtitle={canManageSensitive
+          ? 'Fiche complète : données RH, rémunération et affectations.'
+          : canViewHR
+            ? 'Gestion des dossiers RH autorisés. Les pièces d’identité et les données financières restent réservées à la direction.'
+            : 'Annuaire professionnel limité aux informations autorisées par votre rôle.'}
+        actions={canManage || canViewHR ? (
           <>
-            <Button icon={Download} onClick={exportCsv} disabled={!items.length}>{__snaT("Exporter")}</Button>
-            <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvel enseignant</Button>
+            {canViewHR && <Button icon={Download} onClick={exportCsv} disabled={!items.length}>{__snaT("Exporter")}</Button>}
+            {canManage && <Button variant="primary" icon={Plus} onClick={openCreate}>Nouvel enseignant</Button>}
           </>
         ) : undefined}
       />
@@ -268,62 +291,64 @@ export function Teachers() {
           loading={isLoading}
           onClick={() => setDirectoryGender()}
           onClickLabel={t('Afficher tous les dossiers enseignants')}
-          foot={(
+          foot={canViewHR ? (
             <div className="stat-breakdown">
               <span>{directoryStats.actifs} en poste · {directoryStats.conge} en congé</span>
               <div className="stat-breakdown-counts" role="group" aria-label={t('Répartition des enseignants par sexe')}>
                 <button type="button" className="stat-breakdown-button" aria-pressed={genderFilter === 'F'}
                   aria-label={t('Afficher les dossiers des enseignantes')} onClick={() => setDirectoryGender('F')}>
-                  <strong>{directoryStats.femmes}</strong> <StaticText source="Femmes" />
+                  <strong>{directoryStats.femmes ?? 0}</strong> <StaticText source="Femmes" />
                 </button>
                 <button type="button" className="stat-breakdown-button" aria-pressed={genderFilter === 'M'}
                   aria-label={t('Afficher les dossiers des enseignants hommes')} onClick={() => setDirectoryGender('M')}>
-                  <strong>{directoryStats.hommes}</strong> <StaticText source="Hommes" />
+                  <strong>{directoryStats.hommes ?? 0}</strong> <StaticText source="Hommes" />
                 </button>
-                {directoryStats.nonRenseigne > 0 && <button type="button" className="stat-breakdown-button"
+                {(directoryStats.nonRenseigne ?? 0) > 0 && <button type="button" className="stat-breakdown-button"
                   aria-pressed={genderFilter === 'unknown'} aria-label={t('Afficher les dossiers sans sexe renseigné')}
                   onClick={() => setDirectoryGender('unknown')}>
                   <strong>{directoryStats.nonRenseigne}</strong> <StaticText source="Non précisé" />
                 </button>}
               </div>
             </div>
-          )}
+          ) : <span>{directoryStats.actifs} en poste · {directoryStats.conge} en congé</span>}
         />
         <StatCard label="Matières couvertes" value={data?.stats.matieres ?? 0} icon={BookOpen} tone="info"
-          loading={isLoading} foot={<span>{data?.stats.contrats ?? 0} contrats renseignés</span>} />
-        <StatCard label="Fiches avec photo" value={data?.stats.avecPhoto ?? 0} icon={Camera} tone="violet"
-          loading={isLoading} foot={<span>Badges et trombinoscope</span>} />
+          loading={isLoading} foot={<span>{canViewHR ? `${data?.stats.contrats ?? 0} contrats renseignés` : 'Répertoire pédagogique'}</span>} />
+        {canViewHR && <StatCard label="Fiches avec photo" value={data?.stats.avecPhoto ?? 0} icon={Camera} tone="violet"
+          loading={isLoading} foot={<span>Badges et trombinoscope</span>} />}
         <StatCard
-          label={isAdmin ? 'Masse salariale' : 'Classes titulaires'}
-          value={isAdmin
+          label={canManageSensitive ? 'Masse salariale' : canViewClasses ? 'Classes titulaires' : 'Enseignants listés'}
+          value={canManageSensitive
             ? (data?.stats.masseSalarialeMinor != null ? formatMoney(Number(data.stats.masseSalarialeMinor)) : '—')
-            : items.reduce((sum, teacher) => sum + (teacher.classCount ?? 0), 0)}
-          icon={isAdmin ? Wallet : Users}
+            : canViewClasses
+              ? items.reduce((sum, teacher) => sum + (teacher.classCount ?? 0), 0)
+              : items.length}
+          icon={canManageSensitive ? Wallet : canViewClasses ? Users : GraduationCap}
           tone="amber"
           loading={isLoading}
-          foot={<span>{isAdmin ? 'Somme des salaires mensuels' : 'Affectations actives'}</span>}
+          foot={<span>{canManageSensitive ? 'Somme des salaires mensuels' : canViewClasses ? 'Affectations accessibles' : 'Annuaire autorisé'}</span>}
         />
       </div>
 
       <Card className="mt-16">
         <div className="table-toolbar">
           <SearchInput value={search} onChange={(value) => { setSearch(value); setPage(1); }}
-            placeholder="Nom, e-mail, matricule, téléphone…" />
+            placeholder={canViewHR ? 'Nom, e-mail, matricule, téléphone…' : 'Nom ou matière…'} />
           <div className="filter-bar" style={{ marginLeft: 'auto' }}>
-            <Select value={genderFilter} onChange={(event) => { setGenderFilter(event.target.value); setPage(1); }}
+            {canViewHR && <Select value={genderFilter} onChange={(event) => { setGenderFilter(event.target.value); setPage(1); }}
               aria-label={t('Filtrer par sexe')}>
               <option value="">{t('Tous les sexes')}</option>
               <option value="F">{t('Femmes')}</option>
               <option value="M">{t('Hommes')}</option>
               <option value="unknown">{t('Non précisé')}</option>
-            </Select>
-            <Select value={contractFilter} onChange={(event) => { setContractFilter(event.target.value); setPage(1); }}
+            </Select>}
+            {canViewHR && <Select value={contractFilter} onChange={(event) => { setContractFilter(event.target.value); setPage(1); }}
               aria-label="Filtrer par contrat">
               <option value="">Tous les contrats</option>
               {CONTRACTS.map((contract) => (
                 <option key={contract.value} value={contract.value}>{contract.label}</option>
               ))}
-            </Select>
+            </Select>}
             <Select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }}
               aria-label="Filtrer par statut" data-sna-i18n-aria-label={"Filtrer par statut"}>
               <option value="">{<StaticText source={"Tous les statuts"} />}</option>
@@ -344,8 +369,12 @@ export function Teachers() {
             title={search || statusFilter || contractFilter || genderFilter ? 'Aucun enseignant trouvé' : 'Aucun enseignant enregistré'}
             description={search || statusFilter || contractFilter || genderFilter
               ? 'Ajustez la recherche ou les filtres.'
-              : "Créez la fiche d'un enseignant : état civil, pièce d'identité, diplôme, contrat, salaire et photo."}
-            action={isAdmin && !search && !statusFilter && !contractFilter && !genderFilter
+              : canManage
+                ? canManageSensitive
+                  ? "Créez la fiche d'un enseignant et complétez les informations de direction nécessaires."
+                  : "Créez ou mettez à jour les champs RH autorisés de l'enseignant."
+                : 'Aucun dossier enseignant ne correspond à votre périmètre.'}
+            action={canManage && !search && !statusFilter && !contractFilter && !genderFilter
               ? <Button variant="primary" icon={Plus} onClick={openCreate}>Ajouter un enseignant</Button> : undefined}
           />
         )}
@@ -358,8 +387,9 @@ export function Teachers() {
                   <tr>
                     <th>{t("Enseignant")}</th>
                     <th>{__snaT("Matière")}</th>
-                    <th className="hide-sm">{__snaT("Contact")}</th>
-                    <th className="hide-sm">Contrat</th>
+                    {canViewHR && <th className="hide-sm">{__snaT("Contact")}</th>}
+                    {canViewHR && <th className="hide-sm">Contrat</th>}
+                    {(canViewClasses || canViewCourses) && <th className="hide-sm">Affectations</th>}
                     <th>{t("Statut")}</th>
                     <th aria-label={t("Actions")} />
                   </tr>
@@ -375,34 +405,38 @@ export function Teachers() {
                             <button type="button" className="link" onClick={() => setProfileOf(teacher.id)}>
                               {teacher.firstName} {teacher.lastName}
                             </button>
-                            <div className="cell-sub">
+                            {canViewHR && <div className="cell-sub">
                               {teacher.employeeNumber ?? 'Sans matricule'} · depuis {formatDate(teacher.hiredAt)}
-                            </div>
+                            </div>}
                           </div>
                         </div>
                       </td>
                       <td>
                         <Badge tone="primary">{t(teacher.subject)}</Badge>
-                        {teacher.diploma && <div className="cell-sub mt-4">{teacher.diploma}</div>}
+                        {canViewHR && teacher.diploma && <div className="cell-sub mt-4">{teacher.diploma}</div>}
                       </td>
-                      <td className="hide-sm">
-                        <div className="row gap-6 small"><Mail size={12} style={{ color: 'var(--ink-300)' }} /> {teacher.email}</div>
+                      {canViewHR && <td className="hide-sm">
+                        <div className="row gap-6 small"><Mail size={12} style={{ color: 'var(--ink-300)' }} /> {teacher.email ?? '—'}</div>
                         <div className="row gap-6 cell-sub mt-4"><Phone size={11} /> {teacher.phone ?? '—'}</div>
-                      </td>
-                      <td className="hide-sm">
+                      </td>}
+                      {canViewHR && <td className="hide-sm">
                         {teacher.contractType
                           ? <Badge tone="neutral">{CONTRACTS.find((c) => c.value === teacher.contractType)?.label ?? teacher.contractType}</Badge>
                           : <span className="cell-sub">—</span>}
-                        <div className="cell-sub mt-4">{teacher.classCount ?? 0} classe(s) · {teacher.courseCount ?? 0} cours</div>
-                      </td>
+                      </td>}
+                      {(canViewClasses || canViewCourses) && <td className="hide-sm">
+                        {canViewClasses && <span>{teacher.classCount ?? 0} classe(s)</span>}
+                        {canViewClasses && canViewCourses && ' · '}
+                        {canViewCourses && <span>{teacher.courseCount ?? 0} cours</span>}
+                      </td>}
                       <td>
                         <Badge tone={toneOf(TEACHER_STATUS, teacher.status)} dot>{labelOf(TEACHER_STATUS, teacher.status)}</Badge>
                       </td>
                       <td>
                         <div className="actions">
                           <IconButton icon={Eye} label="Voir la fiche" onClick={() => setProfileOf(teacher.id)} />
-                          {isAdmin && <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(teacher)} />}
-                          {isAdmin && <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(teacher)} />}
+                          {canManage && <IconButton icon={Pencil} label={t("Modifier")} onClick={() => openEdit(teacher)} />}
+                          {canDelete && <IconButton icon={Trash2} label={t("Supprimer")} tone="danger" onClick={() => setToDelete(teacher)} />}
                         </div>
                       </td>
                     </tr>
@@ -421,7 +455,9 @@ export function Teachers() {
         onClose={() => setFormOpen(false)}
         wide
         title={editing ? 'Modifier un enseignant' : 'Nouvel enseignant'}
-        description="Identité complète, pièce d'identité, diplôme, contrat, rémunération, contact d'urgence et photo."
+        description={canManageSensitive
+          ? "Données RH, pièce d'identité, rémunération, contacts d'urgence et photo."
+          : 'Les champs RH autorisés sont modifiables; les pièces d’identité et données financières restent masquées.'}
         footer={(
           <>
             <Button variant="ghost" onClick={() => setFormOpen(false)}>{t("Annuler")}</Button>
@@ -491,19 +527,21 @@ export function Teachers() {
           <Field label={t("Nationalité")} htmlFor="tNationality">
             <Input id="tNationality" value={form.nationality} onChange={(event) => setForm({ ...form, nationality: event.target.value })} />
           </Field>
-          <Field label={t("Pièce d'identité")} htmlFor="tIdType">
-            <Select id="tIdType" value={form.idType} onChange={(event) => setForm({ ...form, idType: event.target.value })}>
-              <option value="">{<StaticText source={"Aucune"} />}</option>
-              <option value="CNI">Carte nationale d'identité</option>
-              <option value="passeport">Passeport</option>
-              <option value="permis">Permis de conduire</option>
-              <option value="autre">{<StaticText source={"Autre"} />}</option>
-            </Select>
-          </Field>
-          <Field label={t("Numéro de la pièce")} htmlFor="tIdNumber">
-            <Input id="tIdNumber" value={form.idNumber} onChange={(event) => setForm({ ...form, idNumber: event.target.value })}
-              placeholder="Visible uniquement par la direction" />
-          </Field>
+          {canManageSensitive && <>
+            <Field label={t("Pièce d'identité")} htmlFor="tIdType">
+              <Select id="tIdType" value={form.idType} onChange={(event) => setForm({ ...form, idType: event.target.value })}>
+                <option value="">{<StaticText source={"Aucune"} />}</option>
+                <option value="CNI">Carte nationale d'identité</option>
+                <option value="passeport">Passeport</option>
+                <option value="permis">Permis de conduire</option>
+                <option value="autre">{<StaticText source={"Autre"} />}</option>
+              </Select>
+            </Field>
+            <Field label={t("Numéro de la pièce")} htmlFor="tIdNumber">
+              <Input id="tIdNumber" value={form.idNumber} onChange={(event) => setForm({ ...form, idNumber: event.target.value })}
+                placeholder="Visible uniquement par la direction" />
+            </Field>
+          </>}
 
           <div className="span-2"><div className="section-head"><h2>Coordonnées</h2></div></div>
           <Field label={t("Adresse e-mail")} htmlFor="tEmail">
@@ -544,7 +582,7 @@ export function Teachers() {
             </Select>
           </Field>
 
-          {isAdmin && (
+          {canManageSensitive && (
             <>
               <div className="span-2"><div className="section-head"><h2>Rémunération &amp; banque</h2></div></div>
               <Field label={`Salaire mensuel (${currency})`} htmlFor="tSalary">
@@ -586,12 +624,12 @@ export function Teachers() {
         wide
         title={profile.data ? `${profile.data.teacher.firstName} ${profile.data.teacher.lastName}` : 'Fiche enseignant'}
         description={profile.data
-          ? `${profile.data.teacher.employeeNumber ?? 'sans matricule'} · ${t(profile.data.teacher.subject)}`
+          ? `${profile.data.canViewHR ? `${profile.data.teacher.employeeNumber ?? 'sans matricule'} · ` : ''}${t(profile.data.teacher.subject)}`
           : undefined}
         footer={(
           <>
             <Button variant="ghost" onClick={() => setProfileOf(null)}>{t("Fermer")}</Button>
-            {isAdmin && profile.data && (
+            {profile.data?.canManage && (
               <Button variant="primary" icon={Pencil} onClick={() => { const teacher = profile.data!.teacher; setProfileOf(null); openEdit(teacher); }}>{<StaticText source={"Modifier la fiche"} />}</Button>
             )}
           </>
@@ -605,20 +643,22 @@ export function Teachers() {
               <Avatar size="lg" name={`${profile.data.teacher.firstName} ${profile.data.teacher.lastName}`}
                 src={profile.data.teacher.photo} color={colorFor(profile.data.teacher.id)} />
               <div className="grow">
-                <div className="cell-main">{profile.data.teacher.email}</div>
-                <div className="cell-sub">{profile.data.teacher.phone ?? 'Téléphone non renseigné'} · {profile.data.teacher.city ?? '—'}</div>
+                {profile.data.canViewHR ? <>
+                  <div className="cell-main">{profile.data.teacher.email ?? '—'}</div>
+                  <div className="cell-sub">{profile.data.teacher.phone ?? 'Téléphone non renseigné'} · {profile.data.teacher.city ?? '—'}</div>
+                </> : <div className="cell-main">{t(profile.data.teacher.subject)}</div>}
               </div>
               <Badge tone={toneOf(TEACHER_STATUS, profile.data.teacher.status)} dot>
                 {labelOf(TEACHER_STATUS, profile.data.teacher.status)}
               </Badge>
             </div>
 
-            {isAdmin && <TeacherBadgeCard teacher={profile.data.teacher} onUpdate={() => {
+            {profile.data.canManageSensitive && <TeacherBadgeCard teacher={profile.data.teacher} onUpdate={() => {
               queryClient.invalidateQueries({ queryKey: ['teacher', profileOf] });
               queryClient.invalidateQueries({ queryKey: ['teachers'] });
             }} />}
 
-            <div className="grid-2" style={{ gap: 16 }}>
+            {profile.data.canViewHR && <div className="grid-2" style={{ gap: 16 }}>
               <div>
                 <div className="section-head"><h2><BadgeCheck size={14} /> Identité</h2></div>
                 <ul className="stack-8" style={{ listStyle: 'none', padding: 0, fontSize: 12.8, lineHeight: 1.8 }}>
@@ -630,16 +670,16 @@ export function Teachers() {
                 </ul>
               </div>
               <div>
-                <div className="section-head"><h2><FileText size={14} /> Pièce &amp; diplôme</h2></div>
+                <div className="section-head"><h2><FileText size={14} /> Diplôme &amp; contrat</h2></div>
                 <ul className="stack-8" style={{ listStyle: 'none', padding: 0, fontSize: 12.8, lineHeight: 1.8 }}>
-                  <li>Pièce : <strong>{profile.data.teacher.idType ?? '—'}</strong> {profile.data.teacher.idNumber ?? ''}</li>
+                  {profile.data.canManageSensitive && <li>Pièce : <strong>{profile.data.teacher.idType ?? '—'}</strong> {profile.data.teacher.idNumber ?? ''}</li>}
                   <li>Diplôme : <strong>{profile.data.teacher.diploma ?? '—'}</strong></li>
                   <li>Spécialité : <strong>{profile.data.teacher.specialty ?? '—'}</strong></li>
                   <li><Briefcase size={12} /> Contrat : <strong>{profile.data.teacher.contractType ?? '—'}</strong></li>
                   <li>Embauche : <strong>{formatDate(profile.data.teacher.hiredAt)}</strong></li>
                 </ul>
               </div>
-              {isAdmin && (
+              {profile.data.canManageSensitive && (
                 <div>
                   <div className="section-head"><h2><Wallet size={14} /> Rémunération</h2></div>
                   <ul className="stack-8" style={{ listStyle: 'none', padding: 0, fontSize: 12.8, lineHeight: 1.8 }}>
@@ -656,21 +696,23 @@ export function Teachers() {
                   <li>Téléphone : <strong>{profile.data.teacher.emergencyPhone ?? '—'}</strong></li>
                 </ul>
               </div>
-            </div>
+            </div>}
 
-            <div className="section-head mt-16"><h2>Affectations</h2></div>
-            {!profile.data.classes.length && !profile.data.courses.length ? (
-              <p className="muted-xs">Aucune classe ni cours affecté pour l'instant.</p>
-            ) : (
-              <div className="row gap-8 wrap">
-                {profile.data.classes.map((classe) => (
-                  <Badge key={classe.id} tone="info">{classe.name} · {classe.capacity} places</Badge>
-                ))}
-                {profile.data.courses.map((course) => (
-                  <Badge key={course.id} tone="violet">{course.title}</Badge>
-                ))}
-              </div>
-            )}
+            {(profile.data.canViewClasses || profile.data.canViewCourses) && <>
+              <div className="section-head mt-16"><h2>Affectations</h2></div>
+              {!profile.data.classes.length && !profile.data.courses.length ? (
+                <p className="muted-xs">Aucune classe ni cours affecté pour l'instant.</p>
+              ) : (
+                <div className="row gap-8 wrap">
+                  {profile.data.canViewClasses && profile.data.classes.map((classe) => (
+                    <Badge key={classe.id} tone="info">{classe.name} · {classe.capacity} places</Badge>
+                  ))}
+                  {profile.data.canViewCourses && profile.data.courses.map((course) => (
+                    <Badge key={course.id} tone="violet">{course.title}</Badge>
+                  ))}
+                </div>
+              )}
+            </>}
 
             {profile.data.teacher.notes && (
               <>
