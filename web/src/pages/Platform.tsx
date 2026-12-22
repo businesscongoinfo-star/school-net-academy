@@ -5,7 +5,7 @@ import {
   Building2, CalendarClock, CreditCard, Crown, DollarSign, Headphones, Mail, Megaphone,
   MessageSquare, Pencil, Plus, RefreshCw, Send, ShieldCheck, Target, Trash2, TrendingUp,
   UserPlus, Users, Wallet, Wifi, XCircle, Copy, Check, MailCheck, AlertTriangle, LogIn,
-  Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign, Globe2, Eye,
+  Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign, Globe2, Eye, Monitor,
   Search, X, Menu, ChevronRight, CalendarDays, Download, LogOut, Settings2, ExternalLink,
   Power, CalendarPlus, CircleSlash, Undo2, Info,
 } from 'lucide-react';
@@ -23,6 +23,7 @@ import { useToast } from '../components/toast';
 import { ModulesTab } from './platform/ModulesTab';
 import { HealthTab } from './platform/HealthTab';
 import { PageViewsTab } from './platform/PageViewsTab';
+import { PublicSitePreviewTab } from './platform/PublicSitePreviewTab';
 import { SupportTab } from './platform/SupportTab';
 import { AuditTab } from './platform/AuditTab';
 import { ContentTab } from './platform/ContentTab';
@@ -44,7 +45,7 @@ import { INSTITUTION_TYPE_OPTIONS, institutionTypeLabel } from '../lib/instituti
 import { StaticText } from '../components/static-text';
 
 
-type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'views' | 'support' | 'audit'
+type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'views' | 'preview' | 'support' | 'audit'
   | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments';
 
 const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
@@ -53,6 +54,7 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'modules', label: 'Services par établissement', icon: Layers },
   { id: 'health', label: 'Santé technique', icon: Activity },
   { id: 'views', label: 'Vues du site', icon: Eye },
+  { id: 'preview', label: 'Aperçu public', icon: Monitor },
   { id: 'support', label: 'Support', icon: Headphones },
   { id: 'audit', label: 'Journal d’audit', icon: History },
   { id: 'staff', label: 'Équipe plateforme', icon: Users },
@@ -65,7 +67,7 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
 ];
 
 const ROLE_CAPS: Record<PlatformRole, TabId[]> = {
-  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
+  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
   manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
   support: ['overview', 'tenants', 'health', 'support', 'staff', 'sms'],
   finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms', 'payments'],
@@ -220,7 +222,11 @@ const TAB_META: Record<TabId, {
   },
   views: {
     label: 'Vues du site', title: 'Vues du site', group: 'systeme', icon: Eye,
-    subtitle: 'Totaux agrégés des ouvertures de pages publiques et des espaces connectés.',
+    subtitle: 'Totaux agrégés des seules pages publiques de contenu.',
+  },
+  preview: {
+    label: 'Aperçu public', title: 'Aperçu du site public', group: 'systeme', icon: Monitor,
+    subtitle: 'Visualisez l’expérience réelle d’un visiteur public sans quitter la super administration.',
   },
   audit: {
     label: 'Journal d’audit', title: 'Journal d’audit', group: 'systeme', icon: History,
@@ -531,6 +537,7 @@ export function Platform() {
         {activeTab === 'modules' && <ModulesTab canWrite={['manager', 'owner'].includes(role)} />}
         {activeTab === 'health' && <HealthTab />}
         {activeTab === 'views' && role === 'owner' && <PageViewsTab />}
+        {activeTab === 'preview' && role === 'owner' && <PublicSitePreviewTab />}
         {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
         {activeTab === 'audit' && <AuditTab />}
         {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} onChanged={invalidate} />}

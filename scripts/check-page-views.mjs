@@ -7,6 +7,26 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { isPublicContentPage, shouldCountPublicView } from '../web/src/lib/page-view-scope.mjs';
+
+for (const pathname of ['/', '/inscription', '/ecoles', '/ecoles/ecole-demo', '/conditions', '/confidentialite']) {
+  assert.equal(isPublicContentPage(pathname), true, `${pathname} doit être une page publique de contenu`);
+}
+for (const pathname of [
+  '/connexion', '/mot-de-passe-oublie', '/reinitialiser', '/invitation', '/activation-etudiant',
+  '/espace-etudiant', '/paiement/succes', '/paiement/annule', '/dossier/abc', '/verifier/abc',
+  '/app/paiements', '/plateforme', '/autre-page',
+]) {
+  assert.equal(isPublicContentPage(pathname), false, `${pathname} ne doit pas entrer dans les vues publiques`);
+}
+assert.equal(shouldCountPublicView('/', null, false), true);
+assert.equal(shouldCountPublicView('/', { role: 'admin' }, false), true,
+  'une direction reste comptée si elle ouvre une page publique');
+assert.equal(shouldCountPublicView('/', null, true), false, 'attendre le chargement du rôle avant de compter');
+for (const platformRole of ['owner', 'manager', 'support', 'finance', 'marketing', 'closer']) {
+  assert.equal(shouldCountPublicView('/', { platformRole }, false), false,
+    `les visites du rôle plateforme ${platformRole} doivent être exclues`);
+}
 
 const reservation = createServer();
 await new Promise((resolve, reject) => {

@@ -6,6 +6,7 @@ import { useAuth } from './lib/auth';
 import { hasStaffModule, hasStaffPermission } from './lib/staff-permissions';
 import { get } from './lib/api';
 import { useLanguage, translate } from './lib/language';
+import { shouldCountPublicView } from './lib/page-view-scope.mjs';
 import { supabaseRecoveryRedirect } from './lib/supabase-recovery.mjs';
 import { AppShell } from './components/layout';
 import { StaticI18nAttributes } from './components/static-i18n-attributes';
@@ -84,10 +85,12 @@ function Splash() {
 
 let lastPageViewLocationKey: string | null = null;
 
-/** Tracks one anonymous view per router navigation, without sending its URL. */
+/** Counts public content views only; platform staff are filtered in memory. */
 function PageViewTracker() {
-  const { key } = useLocation();
+  const { key, pathname } = useLocation();
+  const { user, loading } = useAuth();
   useEffect(() => {
+    if (window.self !== window.top || !shouldCountPublicView(pathname, user, loading)) return;
     const locationKey = key || 'default';
     if (lastPageViewLocationKey === locationKey) return;
     lastPageViewLocationKey = locationKey;
@@ -99,7 +102,7 @@ function PageViewTracker() {
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
     }).catch(() => undefined);
-  }, [key]);
+  }, [key, pathname, loading, user?.platformRole]);
   return null;
 }
 

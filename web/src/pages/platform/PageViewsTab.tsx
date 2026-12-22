@@ -168,7 +168,7 @@ export function PageViewsTab() {
       <Card className="card-pad stack gap-6">
         <SectionHead title="Mesure respectueuse de la vie privée" />
         <p className="small muted" style={{ margin: 0 }}>
-          <StaticText source="Une ouverture de page compte comme une vue. Les totaux sont agrégés en UTC par jour, semaine et mois. Le compteur ne conserve aucune URL ni contenu consulté, aucune identité de compte, aucun cookie de suivi ni adresse IP ; les visiteurs uniques ne sont pas estimés." />
+          <StaticText source="Une ouverture d’une page publique de présentation, de l’annuaire ou d’inscription compte comme une vue. Les pages de connexion ou de récupération de compte, d’invitation, d’activation, de vérification et de paiement, ainsi que les autres parcours et espaces connectés, sont exclues. Les comptes de l’équipe plateforme connectés ne sont pas comptés. Les totaux UTC sont agrégés par jour, semaine et mois. Le compteur n’enregistre pas les URL ou contenus consultés, les identités de compte, les cookies de suivi ni les adresses IP; les visiteurs uniques ne sont pas estimés." />
         </p>
       </Card>
     </div>

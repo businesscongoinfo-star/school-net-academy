@@ -135,7 +135,7 @@ const legalDocumentSchema = z.object({
   sections: z.array(z.object({
     heading: z.string().trim().min(1).max(140),
     body: z.string().trim().min(1).max(2400),
-  }).strict()).min(1).max(13),
+  }).strict()).min(1).max(14),
 }).strict();
 const legalSchema = z.object({
   updatedAt: z.string().trim().min(1).max(40),
