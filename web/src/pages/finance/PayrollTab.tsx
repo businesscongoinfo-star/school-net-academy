@@ -2,7 +2,7 @@ import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI }
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Banknote, CheckCircle2, Clock3, Mail, RefreshCw, Save, ShieldCheck, Smartphone, UsersRound,
+  Banknote, CheckCircle2, Clock3, Mail, RefreshCw, Save, Search, ShieldCheck, Smartphone, UsersRound,
 } from 'lucide-react';
 import { ApiError, get, post, put } from '../../lib/api';
 import { Badge, Button, Card, EmptyState, Field, Input, Select, SectionHead, StatCard, TableSkeleton } from '../../components/ui';
@@ -405,8 +405,18 @@ export function PayrollTab() {
   }
 
   return (
-    <div className="stack-16">
-      <div className="m-card-note" style={{ display: 'flex', alignItems: 'flex-start', gap: 9 }}>
+    <div className="stack-16 payroll-workspace">
+      <header className="payroll-hero">
+        <div className="payroll-hero-main">
+          <span className="payroll-hero-icon"><UsersRound size={23} /></span>
+          <div className="payroll-hero-copy">
+            <h2><StaticText source="Paie du personnel" /></h2>
+            <p><StaticText source="Préparez et suivez les paiements de votre équipe." /></p>
+          </div>
+        </div>
+        <div className="payroll-hero-confirm"><ShieldCheck size={17} /><span><StaticText source="Confirmation explicite requise" /></span></div>
+      </header>
+      <div className="m-card-note payroll-policy-note">
         <ShieldCheck size={17} />
         <span><StaticText source="Aucune paie automatique ni périodicité n’est activée. Chaque lot reste un brouillon jusqu’à votre confirmation explicite. Les coordonnées de versement sont chiffrées au repos." /></span>
       </div>
@@ -414,11 +424,11 @@ export function PayrollTab() {
       {team.isLoading ? <TableSkeleton rows={5} /> : team.isError ? (
         <Card><EmptyState icon={RefreshCw} title={<StaticText source="Équipe de paie indisponible" />} description={team.error instanceof ApiError ? team.error.message : t('Impossible de charger les membres du personnel.')} action={<Button icon={RefreshCw} onClick={() => team.refetch()}><StaticText source="Réessayer" /></Button>} /></Card>
       ) : (
-        <div className="grid-2" style={{ alignItems: 'start' }}>
+        <div className="grid payroll-columns">
           <div className="stack-16">
-            <Card>
+            <Card className="payroll-panel payroll-preparation">
               <SectionHead title={<StaticText source="Préparer un lot" />} action={<UsersRound size={16} />} />
-              <div className="form-grid">
+              <div className="form-grid payroll-form-grid">
                 <Field label={<StaticText source="Période ou libellé de paie" />} className="span-2" hint={<StaticText source="Saisissez librement la période. Aucun calendrier mensuel n’est imposé." />}>
                   <Input value={period} onChange={(event) => setPeriod(event.target.value)} maxLength={40} placeholder={t('Saisir un libellé libre')} />
                 </Field>
@@ -428,10 +438,12 @@ export function PayrollTab() {
                     <option value="external">{t('Fonds externes — paiement suivi manuellement')}</option>
                   </Select>
                 </Field>
-                <div className="span-2" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <div className="payroll-kpis span-2">
                   <StatCard label={<StaticText source="Sélectionnés" />} value={String(selectedCount)} icon={UsersRound} />
                   <StatCard label={<StaticText source="Total du brouillon" />} value={money(selectedTotal, currency, decimals)} icon={Banknote} />
-                  {fundingSource === 'wallet' && <StatCard label={<StaticText source="Solde retirable estimé" />} value={money(team.data?.wallet.availableMinor ?? 0, currency, decimals)} icon={Smartphone} tone="info" />}
+                  {fundingSource === 'wallet'
+                    ? <StatCard label={<StaticText source="Solde retirable estimé" />} value={money(team.data?.wallet.availableMinor ?? 0, currency, decimals)} icon={Smartphone} tone="info" />
+                    : <StatCard label={<StaticText source="Source de financement" />} value={t('Fonds externes')} icon={Banknote} tone="amber" />}
                 </div>
                 {fundingSource === 'wallet' && !team.data?.monerailsConfigured && (
                   <div className="form-alert span-2"><StaticText source="Monerails n’est pas configuré (clé API et secret webhook requis). Le brouillon peut être préparé, mais aucun payout ne pourra être confirmé." /></div>
@@ -441,13 +453,19 @@ export function PayrollTab() {
                 )}
               </div>
 
-              <div className="row gap-8" style={{ justifyContent: 'space-between', margin: '18px 0 10px', flexWrap: 'wrap' }}>
-                <strong><StaticText source="Bénéficiaires" /></strong>
-                <Input value={employeeQuery} onChange={(event) => setEmployeeQuery(event.target.value)} placeholder={t('Rechercher dans l’équipe…')} style={{ maxWidth: 260 }} />
+              <div className="payroll-beneficiary-toolbar">
+                <div className="payroll-beneficiary-title">
+                  <strong><StaticText source="Bénéficiaires" /></strong>
+                  <Badge tone="neutral">{selectedCount}</Badge>
+                </div>
+                <div className="search payroll-search">
+                  <Search size={15} aria-hidden="true" />
+                  <Input value={employeeQuery} onChange={(event) => setEmployeeQuery(event.target.value)} placeholder={t('Rechercher dans l’équipe…')} aria-label={t('Rechercher dans l’équipe…')} />
+                </div>
               </div>
               {employees.length === 0 ? <EmptyState icon={UsersRound} title={<StaticText source="Aucun membre actif" />} description={<StaticText source="Ajoutez ou réactivez un enseignant, un membre du personnel ou un responsable dans l’équipe de l’établissement." />} /> : (
-                <div className="table-wrap">
-                  <table className="table">
+                <div className="table-wrap payroll-table-wrap">
+                  <table className="table payroll-table">
                     <thead><tr>
                       <th aria-label={t('Sélection')} />
                       <th><StaticText source="Membre" /></th>
@@ -501,31 +519,39 @@ export function PayrollTab() {
                   </table>
                 </div>
               )}
-              <div className="row gap-8" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
+              <div className="payroll-create-footer">
+                <span className="muted-xs">{selectedCount} <StaticText source="bénéficiaire(s)" /></span>
                 <Button variant="primary" icon={UsersRound} loading={createRun.isPending} disabled={!canCreate}
                   onClick={() => createRun.mutate()}><StaticText source="Préparer le brouillon" /></Button>
               </div>
             </Card>
 
-            <Card>
+            <Card className="payroll-panel payroll-history">
               <SectionHead title={<StaticText source="Historique des lots" />} action={<Button size="sm" icon={RefreshCw} onClick={() => runs.refetch()} disabled={runs.isFetching}><StaticText source="Actualiser" /></Button>} />
               {runs.isLoading ? <TableSkeleton rows={3} /> : (runs.data?.items.length ?? 0) === 0 ? (
                 <EmptyState icon={Banknote} title={<StaticText source="Aucun lot de paie" />} description={<StaticText source="Les brouillons et paiements confirmés apparaîtront ici." />} />
               ) : (
-                <div className="stack-8">
+                <div className="payroll-run-list">
                   {runs.data?.items.map((run) => {
                     const runStatus = RUN_STATUS[run.status] ?? RUN_STATUS.draft;
+                    const selectedRun = selectedRunId === run.id;
                     return (
-                      <button key={run.id} type="button" className={`list-row ${selectedRunId === run.id ? 'active' : ''}`}
-                        onClick={() => { setSelectedRunId(run.id); setChallenge(null); setRefreshErrors([]); }}
-                        style={{ textAlign: 'left', width: '100%', background: selectedRunId === run.id ? 'var(--surface-2)' : undefined }}>
-                        <span style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <strong>{run.period}</strong>
-                          <span className="muted-xs">{run.fundingSource === 'wallet' ? t('Solde école') : t('Fonds externes')} · {run.itemCount} {t('bénéficiaire(s)')} · {formatDateTime(run.createdAt)}</span>
-                        </span>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <strong>{money(run.totalMinor, run.currency, decimals)}</strong>
+                      <button key={run.id} type="button" className={`payroll-run-card ${selectedRun ? 'is-selected' : ''}`}
+                        aria-pressed={selectedRun}
+                        onClick={() => { setSelectedRunId(run.id); setChallenge(null); setRefreshErrors([]); }}>
+                        <span className="payroll-run-card-top">
+                          <span className="payroll-run-card-title">
+                            <span className="payroll-run-mark"><Banknote size={15} /></span>
+                            <span className="payroll-run-copy">
+                              <strong>{run.period}</strong>
+                              <small>{run.fundingSource === 'wallet' ? t('Solde école') : t('Fonds externes')}</small>
+                            </span>
+                          </span>
                           <Badge tone={runStatus.tone}>{t(runStatus.label)}</Badge>
+                        </span>
+                        <span className="payroll-run-card-bottom">
+                          <span>{run.itemCount} {t('bénéficiaire(s)')} · {formatDateTime(run.createdAt)}</span>
+                          <strong>{money(run.totalMinor, run.currency, decimals)}</strong>
                         </span>
                       </button>
                     );
@@ -535,20 +561,22 @@ export function PayrollTab() {
             </Card>
           </div>
 
-          <Card>
+          <Card className="payroll-panel payroll-review">
             <SectionHead title={<StaticText source="Vérification et suivi" />} action={<ShieldCheck size={16} />} />
             {detail.isLoading ? <TableSkeleton rows={5} /> : !selectedRunId || !currentRun ? (
               <EmptyState icon={ShieldCheck} title={<StaticText source="Sélectionnez un lot" />} description={<StaticText source="Préparez un brouillon ou ouvrez un lot de l’historique pour vérifier ses lignes." />} />
             ) : (
               <div className="stack-16">
-                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+                <div className="row payroll-detail-head">
                   <div>
-                    <h3 style={{ margin: 0 }}>{currentRun.period}</h3>
+                    <h3>{currentRun.period}</h3>
                     <div className="muted-xs" style={{ marginTop: 4 }}>{currentRun.fundingSource === 'wallet' ? t('Solde retirable de l’établissement') : t('Fonds externes')} · {formatDateTime(currentRun.createdAt)}</div>
                   </div>
                   <Badge tone={status.tone}>{t(status.label)}</Badge>
                 </div>
-                <StatCard label={<StaticText source="Total du lot" />} value={money(currentRun.totalMinor, currentRun.currency, decimals)} icon={Banknote} />
+                <div className="payroll-detail-total">
+                  <StatCard label={<StaticText source="Total du lot" />} value={money(currentRun.totalMinor, currentRun.currency, decimals)} icon={Banknote} />
+                </div>
 
                 {currentRun.status === 'draft' && readiness && (
                   <div className={readiness.ready ? 'm-card-note' : 'form-alert'}>

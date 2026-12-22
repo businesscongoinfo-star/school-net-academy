@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Parcours paie tenant-scoped : code e-mail, plafonds, paiements simulés et suivi externe. */
+/** Parcours paie tenant-scoped : comptable et direction autorisés séparément, code e-mail, paiements simulés et suivi externe. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -183,6 +183,8 @@ try {
   const teacher = addUser({ id: teacherId, schoolId, email: 'teacher-payroll@schoolnet.academy', name: 'Mireille Enseignante', role: 'teacher', staffRole: 'enseignant' });
   const staffId = 'payroll-staff';
   const staff = addUser({ id: staffId, schoolId, email: 'staff-payroll@schoolnet.academy', name: 'Comptable Paie', role: 'staff', staffRole: 'comptable' });
+  const cashierId = 'payroll-cashier';
+  const cashier = addUser({ id: cashierId, schoolId, email: 'cashier-payroll@schoolnet.academy', name: 'Caissière Paie', role: 'staff', staffRole: 'caissier' });
   const parentId = 'payroll-parent';
   addUser({ id: parentId, schoolId, email: 'parent-payroll@schoolnet.academy', name: 'Parent Test', role: 'parent' });
   const timestamp = now();
@@ -201,10 +203,18 @@ try {
   assert.ok(listedKeys.includes(`user:${ownerId}`), 'direction incluse');
   assert.ok(listedKeys.includes(`user:${teacherId}`), 'enseignant inclus');
   assert.ok(listedKeys.includes(`user:${staffId}`), 'personnel inclus');
+  assert.ok(listedKeys.includes(`user:${cashierId}`), 'le caissier reste un bénéficiaire potentiel');
   assert.ok(!listedKeys.some((key) => key.includes(parentId)), 'parent exclu');
   assert.equal(team.json.employees.find((item) => item.employeeKey === `user:${teacherId}`).baseAmountMinor, 120000,
     'le salaire enseignant existant sert de montant indicatif modifiable');
+  await request(staff, 'GET', '/api/finance/payroll/team', undefined, 200);
   await request(teacher, 'GET', '/api/finance/payroll/team', undefined, 403);
+  await request(cashier, 'GET', '/api/finance/payroll/team', undefined, 403);
+  await request(cashier, 'POST', '/api/finance/payroll/runs', {
+    period: 'Accès caissier interdit', fundingSource: 'external', employees: [
+      { employeeKey: `user:${staffId}`, amountMinor: 1000, method: 'cash' },
+    ],
+  }, 403);
 
   const teacherProfile = await saveProfile(owner, `user:${teacherId}`, {
     baseAmountMinor: 120000, mobileMoneyOperator: 'MTN', mobileMoneyPhone: '+242060123456',
@@ -220,7 +230,7 @@ try {
   assert.ok(!savedProfile.mobile_money_phone_encrypted.includes('+242060123456'));
   assert.ok(!savedProfile.bank_account_encrypted.includes('CG-TEST-TEACHER-7777'));
 
-  await saveProfile(owner, `user:${staffId}`, {
+  await saveProfile(staff, `user:${staffId}`, {
     baseAmountMinor: 85000, mobileMoneyOperator: 'MTN', mobileMoneyPhone: '+242060123457',
     bankName: null, bankAccount: null,
   });
@@ -268,7 +278,7 @@ try {
       VALUES ('payroll-wallet-credit','PAYROLL-CREDIT',?,'monerails',?,'XAF','paye',?,?,?,?)`,
   schoolId, totalOnline,
   JSON.stringify({ principalMinor: totalOnline, providerFee: { collectionNetMinor: totalOnline } }), timestamp, timestamp, timestamp);
-  const walletDraft = await request(owner, 'POST', '/api/finance/payroll/runs', {
+  const walletDraft = await request(staff, 'POST', '/api/finance/payroll/runs', {
     period: 'Prime spéciale novembre 2026', fundingSource: 'wallet', employees: [
       { employeeKey: `user:${ownerId}`, amountMinor: 30000, method: 'mobile_money' },
       { employeeKey: `user:${teacherId}`, amountMinor: 25000, method: 'mobile_money' },
@@ -278,14 +288,26 @@ try {
   const walletRun = walletDraft.json.run;
   assert.equal(walletDraft.json.readiness.ready, true);
   assert.equal(walletRun.items.length, 3, 'la direction, l’enseignant et le personnel sont admissibles');
-  const firstConfirmation = await confirmationCode(owner, walletRun.id);
-  const firstPayout = await request(owner, 'POST', `/api/finance/payroll/runs/${walletRun.id}/confirm`, {
+  await request(staff, 'POST', `/api/finance/payroll/runs/${walletRun.id}/confirm`, { confirmed: true }, 400);
+  assert.equal(payouts.length, 0, 'aucun payout ne part sans code de confirmation e-mail');
+  assert.equal(get('SELECT status FROM payroll_runs WHERE school_id=? AND id=?', schoolId, walletRun.id)?.status, 'draft');
+  const firstConfirmation = await confirmationCode(staff, walletRun.id);
+  const wrongConfirmation = {
+    ...firstConfirmation,
+    code: firstConfirmation.code === '000000' ? '000001' : '000000',
+  };
+  await request(staff, 'POST', `/api/finance/payroll/runs/${walletRun.id}/confirm`, {
+    confirmed: true, ...wrongConfirmation,
+  }, 401);
+  assert.equal(payouts.length, 0, 'un code incorrect ne déclenche aucun transfert');
+  assert.equal(get('SELECT status FROM payroll_runs WHERE school_id=? AND id=?', schoolId, walletRun.id)?.status, 'draft');
+  const firstPayout = await request(staff, 'POST', `/api/finance/payroll/runs/${walletRun.id}/confirm`, {
     confirmed: true, ...firstConfirmation,
   }, 200);
   assert.equal(firstPayout.json.item.status, 'paid');
   let result = firstPayout.json;
   while (result.remainingAuthorized > 0) {
-    result = (await request(owner, 'POST', `/api/finance/payroll/runs/${walletRun.id}/process-next`, {
+    result = (await request(staff, 'POST', `/api/finance/payroll/runs/${walletRun.id}/process-next`, {
       confirmed: true,
     }, 200)).json;
   }
@@ -300,6 +322,20 @@ try {
   schoolId, walletRun.id);
   assert.match(payoutHistory?.destination ?? '', /^•••• \d{4}$/, 'l’historique des retraits masque aussi les numéros de paie');
 
+  const adminWalletDraft = await request(owner, 'POST', '/api/finance/payroll/runs', {
+    period: 'Rappel administratif décembre 2026', fundingSource: 'wallet', employees: [
+      { employeeKey: `user:${ownerId}`, amountMinor: 5000, method: 'mobile_money' },
+    ],
+  }, 201);
+  assert.equal(adminWalletDraft.json.readiness.ready, true);
+  const adminWalletConfirmation = await confirmationCode(owner, adminWalletDraft.json.run.id);
+  const adminWalletPayout = await request(owner, 'POST', `/api/finance/payroll/runs/${adminWalletDraft.json.run.id}/confirm`, {
+    confirmed: true, ...adminWalletConfirmation,
+  }, 200);
+  assert.equal(adminWalletPayout.json.item.status, 'paid');
+  assert.equal(adminWalletPayout.json.run.status, 'paid');
+  assert.equal(payouts.length, 4, 'la direction peut aussi valider un payout simulé autorisé');
+
   const duplicate = await request(owner, 'POST', '/api/finance/payroll/runs', {
     period: 'Prime spéciale novembre 2026', fundingSource: 'wallet', employees: [
       { employeeKey: `user:${ownerId}`, amountMinor: 30000, method: 'mobile_money' },
@@ -311,10 +347,22 @@ try {
     'GET', '/api/finance/payroll/team', undefined, 403);
   assert.equal(parentAccess.status, 403);
   assert.ok(get('SELECT status FROM payroll_runs WHERE school_id=? AND id=?', schoolId, walletRun.id));
+  const adminAudit = get(`SELECT user_id FROM audit_log WHERE school_id=? AND action='finance.paie.lot_confirme' AND entity_id=?`,
+    schoolId, externalRun.id);
+  const managerAudit = get(`SELECT user_id FROM audit_log WHERE school_id=? AND action='finance.paie.lot_confirme' AND entity_id=?`,
+    schoolId, walletRun.id);
+  const adminWalletAudit = get(`SELECT user_id FROM audit_log WHERE school_id=? AND action='finance.paie.lot_confirme' AND entity_id=?`,
+    schoolId, adminWalletDraft.json.run.id);
+  const externalPaymentAudit = get(`SELECT user_id FROM audit_log WHERE school_id=? AND action='finance.paie.paiement_externe_confirme' AND entity_id=?`,
+    schoolId, bankItem.id);
+  assert.equal(adminAudit?.user_id, ownerId, 'la validation administrative du lot externe est attribuée à la direction');
+  assert.equal(managerAudit?.user_id, staffId, 'la validation Mobile Money est attribuée au gestionnaire financier');
+  assert.equal(adminWalletAudit?.user_id, ownerId, 'la validation du payout administratif est auditée par la direction');
+  assert.equal(externalPaymentAudit?.user_id, ownerId, 'la confirmation de paiement manuel est auditée par son auteur');
   assert.equal(get('SELECT COUNT(*) AS n FROM payroll_items WHERE school_id=? AND teacher_id=?', schoolId, teacherRecordId)?.n, 2,
     'les références enseignant restent liées aux fiches de l’établissement');
 
-  console.log('✓ Paie : permissions, équipe payable, chiffrement, lots externes, confirmation e-mail, payouts simulés idempotents et isolation tenant.');
+  console.log('✓ Paie : validations séparées direction/comptable, refus caissier, codes incorrects sans transfert, paiements externes manuels, payouts Monerails simulés et isolation tenant.');
 } finally {
   if (appServer) await new Promise((resolve) => appServer.close(resolve));
   await new Promise((resolve) => relay.close(resolve));

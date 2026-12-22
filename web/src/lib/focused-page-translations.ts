@@ -986,4 +986,6 @@ export const FOCUSED_PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
   "Équipe de paie indisponible": ['Payroll team unavailable', 'Timu ya malipo haipatikani', 'فريق الرواتب غير متاح', 'Equipa salarial indisponível'],
   "État": ['Status', 'Hali', 'الحالة', 'Estado'],
   "Paie du personnel": ['Staff payroll', 'Malipo ya wafanyakazi', 'رواتب الموظفين', 'Folha salarial da equipa'],
+  "Préparez et suivez les paiements de votre équipe.": ['Prepare and track your team’s payments.', 'Andaa na ufuatilie malipo ya timu yako.', 'جهّز مدفوعات فريقك وتابعها.', 'Prepare e acompanhe os pagamentos da sua equipa.'],
+  "Confirmation explicite requise": ['Explicit confirmation required', 'Uthibitisho wa wazi unahitajika', 'التأكيد الصريح مطلوب', 'É necessária confirmação explícita'],
 };
