@@ -585,6 +585,8 @@ CREATE TABLE IF NOT EXISTS announcements (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   body TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'annonce'
+    CHECK (category IN ('annonce','communique')),
   audience TEXT NOT NULL DEFAULT 'tous'
     CHECK (audience IN ('tous','parents','enseignants','eleves')),
   status TEXT NOT NULL DEFAULT 'publie' CHECK (status IN ('publie','brouillon')),
@@ -867,6 +869,13 @@ CREATE TABLE IF NOT EXISTS platform_metrics (
   updated_at TEXT NOT NULL
 );
 
+-- Repli local de développement uniquement ; les vues de production sont
+-- enregistrées dans page_view_daily_counts via le stockage partagé Supabase.
+CREATE TABLE IF NOT EXISTS page_view_counts (
+  day TEXT PRIMARY KEY,
+  views INTEGER NOT NULL DEFAULT 0 CHECK (views >= 0)
+);
+
 CREATE TABLE IF NOT EXISTS support_tickets (
   id TEXT PRIMARY KEY,
   reference TEXT NOT NULL UNIQUE,
@@ -1090,7 +1099,8 @@ CREATE TABLE IF NOT EXISTS finance_settings (
 CREATE TABLE IF NOT EXISTS report_settings (
   school_id TEXT PRIMARY KEY,
   country_code TEXT,
-  scale INTEGER NOT NULL DEFAULT 20,
+  scale REAL NOT NULL DEFAULT 20,
+  passing_score REAL,
   period_label TEXT,
   periods INTEGER NOT NULL DEFAULT 3,
   ministry TEXT,
@@ -1527,6 +1537,8 @@ export function migrate() {
   ensureColumn('users', 'profile_photo', 'TEXT');
   ensureColumn('users', 'staff_role', 'TEXT');
   ensureColumn('users', 'status', "TEXT NOT NULL DEFAULT 'actif'");
+  // Compte d’équipe supprimé : accès neutralisé, ligne conservée pour les historiques liés.
+  ensureColumn('users', 'deleted_at', 'TEXT');
   ensureColumn('users', 'created_by', 'TEXT');
   // Les mots de passe provisoires restent limités au changement de mot de passe.
   ensureColumn('users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
@@ -1543,6 +1555,8 @@ export function migrate() {
   ensureColumn('students', 'card_code', 'TEXT');
   ensureColumn('students', 'nfc_tag', 'TEXT');
   ensureColumn('students', 'card_issued_at', 'TEXT');
+  ensureColumn('students', 'card_valid_from', 'TEXT');
+  ensureColumn('students', 'card_valid_until', 'TEXT');
   // Photo d'identité (image compressée côté navigateur, stockée en data URL)
   ensureColumn('students', 'photo_url', 'TEXT');
   ensureColumn('students', 'photo_thumb', 'TEXT');
@@ -1603,6 +1617,7 @@ export function migrate() {
   ensureColumn('email_outbox', 'html', 'TEXT');
   ensureColumn('email_outbox', 'text_body', 'TEXT');
   ensureColumn('email_outbox', 'attempts', 'INTEGER DEFAULT 0');
+  ensureColumn('email_outbox', 'next_attempt_at', 'TEXT');
   // Les anciens messages restent non attribués : pas de rapprochement par adresse.
   ensureColumn('email_outbox', 'tenant_id', 'TEXT');
   ensureColumn('email_outbox', 'student_id', 'TEXT');
@@ -1621,9 +1636,12 @@ export function migrate() {
    */
   ensureColumn('sms_outbox', 'claimed_at', 'TEXT');
   ensureColumn('sms_outbox', 'claimed_by', 'TEXT');
+  ensureColumn('sms_outbox', 'recipient_type', "TEXT NOT NULL DEFAULT 'other'");
+  ensureColumn('sms_outbox', 'notification_kind', 'TEXT');
   ensureColumn('sms_outbox', 'sensitive', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('sms_outbox', 'body_encrypted', 'TEXT');
   ensureColumn('sms_outbox', 'sensitive_expires_at', 'TEXT');
+  ensureColumn('announcements', 'category', "TEXT NOT NULL DEFAULT 'annonce'");
   // ── Boutique pédagogique : schéma prêt avant le rattachement multi-écoles ─
   createResourceShopTables(db);
   // Dérogations de pointage élèves : la table existe avant le cloisonnement afin
@@ -1705,6 +1723,7 @@ export function migrate() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_admissions_ref ON admissions(reference);');
   // ── Module financier : plans de frais, factures, caisse, mobile money ─────
   db.exec(FINANCE_SCHEMA);
+  ensureColumn('report_settings', 'passing_score', 'REAL');
   // Relances : séparation du clic manuel et de la cadence automatique e-mail,
   // avec identifiants des files pour afficher l'état réel et relancer un échec.
   ensureColumn('finance_settings', 'automatic_dunning_enabled', 'INTEGER NOT NULL DEFAULT 0');
@@ -1730,6 +1749,7 @@ export function migrate() {
     'CREATE INDEX IF NOT EXISTS idx_teachers_school ON teachers(school_id, status)',
     'CREATE INDEX IF NOT EXISTS idx_payments_school ON payments(school_id, created_at)',
     'CREATE INDEX IF NOT EXISTS idx_email_outbox_status ON email_outbox(status, created_at)',
+    'CREATE INDEX IF NOT EXISTS idx_email_outbox_due ON email_outbox(status, next_attempt_at, created_at)',
   ]) {
     try { db.exec(`${index};`); } catch { /* colonne absente sur une base très ancienne */ }
   }
@@ -1868,6 +1888,7 @@ export function backfillSchools() {
     ensureColumn(table, 'school_id', 'TEXT');
   }
   ensureColumn('students', 'school_id', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_schedules_school_day ON schedules(school_id, day);');
 
   // École par défaut : uniquement là où les données de test sont autorisées.
   // En production, la base démarre réellement vide — aucune reprise silencieuse

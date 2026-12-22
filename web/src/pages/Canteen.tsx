@@ -252,7 +252,7 @@ export function Canteen() {
                   <div className="grow">
                     <div className="row gap-8">
                       <strong>{menu.title}</strong>
-                      <Badge tone="primary">{MEAL_LABEL[menu.meal] ?? menu.meal}</Badge>
+                      <Badge tone="primary">{__snaT(MEAL_LABEL[menu.meal] ?? menu.meal)}</Badge>
                     </div>
                     {menu.description && <p className="small muted">{menu.description}</p>}
                     <div className="tiny muted" style={{ marginTop: 4 }}>
@@ -296,7 +296,7 @@ export function Canteen() {
                   <div key={row.id} className="row gap-10" style={{ justifyContent: 'space-between' }}>
                     <div>
                       <strong className="small">{row.firstName} {row.lastName}</strong>
-                      <div className="tiny muted">{row.matricule} · {MEAL_LABEL[row.meal] ?? row.meal}</div>
+                      <div className="tiny muted">{row.matricule} · {__snaT(MEAL_LABEL[row.meal] ?? row.meal)}</div>
                     </div>
                     <span className="pill-soft tiny">{formatCurrency(row.price)}</span>
                   </div>
@@ -349,7 +349,7 @@ export function Canteen() {
                       <div className="tiny muted">{row.matricule}{row.classe ? ` · ${row.classe}` : ''}</div>
                     </td>
                     <td>
-                      <Badge tone="neutral">{PLAN_LABEL[row.plan] ?? row.plan}</Badge>
+                      <Badge tone="neutral">{__snaT(PLAN_LABEL[row.plan] ?? row.plan)}</Badge>
                       <div className="tiny muted">{row.mealsPerWeek} repas / semaine</div>
                     </td>
                     <td>{formatCurrency(row.price)}</td>
@@ -412,7 +412,7 @@ export function Canteen() {
             <Field label="Service">
               <Select value={menuForm.meal} onChange={(event) => setMenuForm({ ...menuForm, meal: event.target.value })}>
                 {(data?.meals ?? []).map((meal) => (
-                  <option key={meal.id} value={meal.id}>{meal.label}</option>
+                  <option key={meal.id} value={meal.id}>{MEAL_LABEL[meal.id] ? __snaT(MEAL_LABEL[meal.id]) : meal.label}</option>
                 ))}
               </Select>
             </Field>
@@ -471,7 +471,7 @@ export function Canteen() {
             <Field label="Formule">
               <Select value={subForm.plan} onChange={(event) => setSubForm({ ...subForm, plan: event.target.value })}>
                 {(data?.plans ?? []).map((plan) => (
-                  <option key={plan.id} value={plan.id}>{plan.label}</option>
+                  <option key={plan.id} value={plan.id}>{PLAN_LABEL[plan.id] ? __snaT(PLAN_LABEL[plan.id]) : plan.label}</option>
                 ))}
               </Select>
             </Field>

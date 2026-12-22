@@ -232,7 +232,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
             <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
               <option value="">{<StaticText source={"Tous les statuts"} />}</option>
               {Object.entries(INVOICE_STATUS).map(([value, meta]) => (
-                <option key={value} value={value}>{meta.label}</option>
+                <option key={value} value={value}>{__snaT(meta.label)}</option>
               ))}
             </Select>
             <Button variant={overdueOnly ? 'primary' : 'secondary'} onClick={() => setOverdueOnly((value) => !value)}>{<StaticText source={"En retard"} />}</Button>
@@ -290,7 +290,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
                       <td className="num">{formatCurrency(row.balance, row.currency)}</td>
                       <td>{formatDate(row.dueDate)}</td>
                       <td>
-                        <Badge tone={late ? 'danger' : meta.tone}>{late ? 'En retard' : meta.label}</Badge>
+                        <Badge tone={late ? 'danger' : meta.tone}>{__snaT(late ? 'En retard' : meta.label)}</Badge>
                       </td>
                       <td className="num">
                         <div className="row gap-6" style={{ justifyContent: 'flex-end' }}>
@@ -515,7 +515,7 @@ export function OverviewTab({ stats, currency }: { stats?: InvoiceStats; currenc
           <Field label={__snaT("Moyen de paiement")} htmlFor="payMethod">
             <Select id="payMethod" value={payForm.method}
               onChange={(event) => setPayForm({ ...payForm, method: event.target.value })}>
-              {METHODS.map((method) => <option key={method} value={method}>{method}</option>)}
+              {METHODS.map((method) => <option key={method} value={method}>{__snaT(method)}</option>)}
             </Select>
           </Field>
           <Field label="Date d’encaissement" htmlFor="payDate">

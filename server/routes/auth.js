@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { googleSignupCookie, clearGoogleSignupCookie, readGoogleSignup } from '../googleSignup.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, db, get, run, now, uid } from '../db.js';
@@ -28,6 +27,7 @@ import { staffModulesOf, staffPermissionsOf, staffRoleLabel } from '../roles.js'
 import { studentPortalEnabled } from '../flags.js';
 import { studentIdentity } from '../studentPortal.js';
 import { publicAppUrl } from '../env.js';
+import { deferSuperAdminAlert } from '../superadmin-alerts.js';
 
 const router = Router();
 
@@ -200,6 +200,14 @@ router.post('/login', asyncHandler(async (req, res) => {
     if (!user) verifyPassword(password, UNKNOWN_USER_HASH);
     recordLogin(user ?? { email: key }, req, 'echec', 'identifiants');
     failedAttempt(limit, record);
+    if (user && Number(record.count) < 8 && Number(record.count) + 1 >= 8) {
+      deferSuperAdminAlert({
+        eventKey: `login-lockout:${user.id}:${Date.now()}`,
+        title: 'Verrouillage temporaire après échecs de connexion',
+        body: `Le compte ${user.email} a atteint huit tentatives de connexion échouées. Les nouvelles tentatives sont temporairement bloquées pendant cinq minutes.`,
+        tenantId: user.tenant_id ?? null,
+      }, res);
+    }
     throw new HttpError(401, 'Adresse e-mail ou mot de passe incorrect.');
   }
   if (String(user.status ?? 'actif') !== 'actif') {
@@ -777,12 +785,17 @@ async function fetchProfile(provider, config, code, req) {
 router.get('/oauth/:provider/callback', asyncHandler(async (req, res) => {
   const provider = String(req.params.provider);
   const config = providerConfig(provider);
-  const page = (message) => `<!doctype html><meta charset="utf-8"><title>Connexion…</title>
-    <body style="font-family:system-ui;padding:48px;max-width:520px;margin:auto">
-      <h1 style="font-size:20px">Connexion sociale</h1><p>${message}</p>
-      <p><a href="/connexion">Retour à la connexion</a></p>
-      <script>setTimeout(function(){location.href='/connexion'},3500)</script>
-    </body>`;
+  const page = (message, { signup = false } = {}) => {
+    const destination = signup ? '/inscription' : '/connexion';
+    const linkLabel = signup ? 'Créer un compte avec e-mail' : 'Retour à la connexion';
+    const autoRedirect = signup ? '' : '<script>setTimeout(function(){location.href=\'/connexion\'},3500)</script>';
+    return `<!doctype html><meta charset="utf-8"><title>Connexion…</title>
+      <body style="font-family:system-ui;padding:48px;max-width:520px;margin:auto">
+        <h1 style="font-size:20px">Connexion sociale</h1><p>${message}</p>
+        <p><a href="${destination}">${linkLabel}</a></p>
+        ${autoRedirect}
+      </body>`;
+  };
 
   if (!config?.clientId) {
     res.status(501).send(page(`${config?.label ?? 'Ce fournisseur'} n'est pas configuré sur cette installation.`));
@@ -805,49 +818,43 @@ router.get('/oauth/:provider/callback', asyncHandler(async (req, res) => {
   try {
     const profile = await fetchProfile(provider, config, String(req.query.code), req);
     // Ne jamais rattacher un compte existant par correspondance d'e-mail : seul
-    // le sujet Google immuable enregistré lors de l'inscription est accepté.
+    // un sujet Google déjà lié à un compte School Net peut ouvrir une session.
     const identity = get('SELECT user_id FROM google_identities WHERE subject = ?', profile.sub);
     const user = identity ? get('SELECT * FROM users WHERE id = ?', identity.user_id) : null;
+    const clearOAuthCookie = 'sna_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'
+      + (process.env.NODE_ENV === 'production' ? '; Secure' : '');
     if (!user) {
       if (get('SELECT id FROM users WHERE lower(email) = ?', profile.email)) {
+        res.setHeader('Set-Cookie', clearOAuthCookie);
         res.status(403).send(page('Un compte existe déjà avec cette adresse. Connectez-vous avec votre mot de passe ; le rattachement Google des comptes existants n’est pas encore disponible.'));
         return;
       }
-      res.setHeader('Set-Cookie', [googleSignupCookie(profile), 'sna_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + (process.env.NODE_ENV === 'production' ? '; Secure' : '')]);
-      res.redirect('/inscription?social=google');
+      res.setHeader('Set-Cookie', clearOAuthCookie);
+      res.status(403).send(page('Aucun compte School Net n’est lié à ce compte Google. La création de compte par Google n’est plus disponible ; utilisez le formulaire classique avec votre adresse e-mail et un mot de passe.', { signup: true }));
       return;
     }
-    if (String(user.status ?? 'actif') !== 'actif') { res.status(403).send(page('Ce compte est suspendu. Contactez votre établissement.')); return; }
-    const clearOAuthCookie = 'sna_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'
-      + (process.env.NODE_ENV === 'production' ? '; Secure' : '');
+    if (String(user.status ?? 'actif') !== 'actif') {
+      res.setHeader('Set-Cookie', clearOAuthCookie);
+      res.status(403).send(page('Ce compte est suspendu. Contactez votre établissement.'));
+      return;
+    }
     if (Number(user.mfa_enabled) === 1) {
       const ticket = createMfaTicket(user.id, 'Google');
       recordLogin(user, req, 'mfa_attente', 'Google + TOTP requis');
       res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Set-Cookie', [mfaLoginCookie(ticket), clearEmailLoginCookie(), clearGoogleSignupCookie(), clearOAuthCookie]);
+      res.setHeader('Set-Cookie', [mfaLoginCookie(ticket), clearEmailLoginCookie(), clearOAuthCookie]);
       res.redirect(`${baseUrl(req)}/connexion?verification=totp`);
       return;
     }
     run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
     recordLogin(user, req, 'succes', 'Google');
     const session = createSession(user.id);
-    res.setHeader('Set-Cookie', [sessionCookie(session.token), clearEmailLoginCookie(), clearMfaLoginCookie(), clearGoogleSignupCookie(), clearOAuthCookie]);
+    res.setHeader('Set-Cookie', [sessionCookie(session.token), clearEmailLoginCookie(), clearMfaLoginCookie(), clearOAuthCookie]);
     res.redirect(`${baseUrl(req)}/app`);
   } catch (error) {
     res.status(502).send(page('Connexion impossible ou adresse non vérifiée. Réessayez ou utilisez votre mot de passe.'));
   }
 }));
-
-router.get('/google-signup', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  const profile = readGoogleSignup(req);
-  res.json({ profile: profile ? { email: profile.email, name: profile.name || '' } : null });
-});
-
-router.post('/google-signup/cancel', (req, res) => {
-  res.setHeader('Set-Cookie', clearGoogleSignupCookie());
-  res.json({ ok: true });
-});
 
 router.patch('/profile', requireAuth, asyncHandler(async (req, res) => {
   const data = parseBody(z.object({

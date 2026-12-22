@@ -219,12 +219,12 @@ export function Support() {
                       <div className="tiny muted">
                         {item.reference}
                         {!isParent && item.requesterName ? ` · ${item.requesterName}` : ''}
-                        {' · '}{CATEGORIES.find((c) => c.id === item.category)?.label ?? item.category}
+                        {' · '}{__snaT(CATEGORIES.find((c) => c.id === item.category)?.label ?? item.category)}
                         {' · '}{item.messageCount} message{item.messageCount > 1 ? 's' : ''}
                       </div>
                     </div>
                     <div className="stack gap-4 right">
-                      <Badge tone={status.tone} dot>{status.label}</Badge>
+                      <Badge tone={status.tone} dot>{__snaT(status.label)}</Badge>
                       <span className="tiny muted">{relativeTime(item.updatedAt)}</span>
                     </div>
                   </button>
@@ -259,7 +259,7 @@ export function Support() {
                   </div>
                 </div>
                 <Badge tone={(STATUS[ticket.status] ?? { tone: 'neutral' as Tone }).tone} dot>
-                  {(STATUS[ticket.status] ?? { label: ticket.status }).label}
+                  {__snaT((STATUS[ticket.status] ?? { label: ticket.status }).label)}
                 </Badge>
               </div>
               <div className="card-body stack gap-12">
@@ -268,7 +268,7 @@ export function Support() {
                     <div className="support-msg-head">
                       <strong>{message.authorName}</strong>
                       <span className="tiny muted">
-                        {AUTHOR_KIND_LABEL[message.authorKind] ?? 'Établissement'}
+                        {__snaT(AUTHOR_KIND_LABEL[message.authorKind] ?? 'Établissement')}
                         {' · '}{formatDateTime(message.createdAt)}
                       </span>
                     </div>
@@ -337,14 +337,14 @@ export function Support() {
             <Field label={__snaT("Catégorie")}>
               <Select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
                 {CATEGORIES.map((category) => (
-                  <option key={category.id} value={category.id}>{category.label}</option>
+                  <option key={category.id} value={category.id}>{__snaT(category.label)}</option>
                 ))}
               </Select>
             </Field>
             <Field label={__snaT("Priorité")}>
               <Select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })}>
                 {PRIORITIES.map((priority) => (
-                  <option key={priority.id} value={priority.id}>{priority.label}</option>
+                  <option key={priority.id} value={priority.id}>{__snaT(priority.label)}</option>
                 ))}
               </Select>
             </Field>

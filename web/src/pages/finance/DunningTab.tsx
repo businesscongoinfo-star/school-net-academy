@@ -195,8 +195,8 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
                 <tbody>
                   {dunning.data.sent.slice(0, 20).map((row) => {
                     const status = DUNNING_STATUS[row.status] ?? { label: row.status, tone: 'neutral' as const };
-                    const emailStatus = row.emailStatus ? DUNNING_CHANNEL_STATUS[row.emailStatus] ?? row.emailStatus : '—';
-                    const smsStatus = row.smsStatus ? DUNNING_CHANNEL_STATUS[row.smsStatus] ?? row.smsStatus : '—';
+                    const emailStatus = row.emailStatus ? __snaT(DUNNING_CHANNEL_STATUS[row.emailStatus] ?? row.emailStatus) : '—';
+                    const smsStatus = row.smsStatus ? __snaT(DUNNING_CHANNEL_STATUS[row.smsStatus] ?? row.smsStatus) : '—';
                     return (
                       <tr key={row.id}>
                         <td>{row.invoiceReference}</td>
@@ -204,7 +204,7 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
                         <td><Badge tone="neutral">{row.deliveryMode === 'automatic' ? 'Automatique · 3 jours' : row.stage}</Badge></td>
                         <td>{emailStatus}</td>
                         <td>{row.deliveryMode === 'automatic' ? 'non envoyé' : smsStatus}</td>
-                        <td><Badge tone={status.tone}>{status.label}</Badge></td>
+                        <td><Badge tone={status.tone}>{__snaT(status.label)}</Badge></td>
                         <td className="muted-xs" style={{ maxWidth: 340 }}>{row.body}</td>
                         <td>{formatDateTime(row.sentAt ?? row.createdAt)}</td>
                         <td className="num">
@@ -262,7 +262,7 @@ export function DunningTab({ settings }: { settings: FinanceSettings | null }) {
                       <td>{intent.msisdn ?? '—'}</td>
                       <td>{intent.studentName ?? '—'}</td>
                       <td className="num">{formatMoney(intent.amount)}</td>
-                      <td><Badge tone={meta.tone}>{meta.label}</Badge></td>
+                      <td><Badge tone={meta.tone}>{__snaT(meta.label)}</Badge></td>
                       <td>{formatDateTime(intent.createdAt)}</td>
                       <td className="num">
                         {intent.status === 'en_attente' && intent.provider === 'monerails' && (

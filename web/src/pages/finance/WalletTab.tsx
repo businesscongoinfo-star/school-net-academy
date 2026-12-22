@@ -264,7 +264,7 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
                       <div className="wallet-withdrawal-reference">{item.reference} · {formatDateTime(item.createdAt)}</div>
                     </div>
                     <Badge tone={STATUS[item.status]?.tone ?? 'neutral'}>
-                      {item.provider === 'monerails' && item.status === 'demandee' ? 'En cours' : STATUS[item.status]?.label ?? item.status}
+                      {__snaT(item.provider === 'monerails' && item.status === 'demandee' ? 'En cours' : STATUS[item.status]?.label ?? item.status)}
                     </Badge>
                   </div>
                   <div className="wallet-withdrawal-recipient">

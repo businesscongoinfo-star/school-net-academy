@@ -22,7 +22,7 @@ type Snapshot = {
   courses: { id: string; title: string; subject: string; description: string | null }[];
   lessons: { id: string; courseId: string; title: string; kind: string; durationMinutes: number; summary: string | null; resourceUrl: string | null; liveAt: string | null; meetingUrl: string | null }[];
   documents: { id: string; title: string; kind: string; fileName: string; mime: string; size: number; createdAt: string; source?: 'admission' | 'portail_etudiant'; url?: string }[];
-  announcements: { id: string; title: string; body: string; publishedAt: string | null }[];
+  announcements: { id: string; title: string; body: string; category?: 'annonce' | 'communique'; publishedAt: string | null }[];
   tutorAvailable: boolean;
 };
 type StudentThread = { id: string; subject: string; status: 'ouvert' | 'ferme'; lastMessagePreview: string | null; lastMessageAt: string | null; messageCount: number };
@@ -213,7 +213,7 @@ export function StudentPortal() {
           </article>)}
           {!data.todaySchedule.length && <p>{t('Aucune séance planifiée aujourd’hui.')}</p>}
           <h2>{t('Annonces récentes')}</h2>
-          {data.announcements.slice(0, 3).map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4eae8', paddingTop: 12, marginTop: 12 }}><h3>{item.title}</h3><p>{item.body}</p></article>)}
+          {data.announcements.slice(0, 3).map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4eae8', paddingTop: 12, marginTop: 12 }}><span style={{ display: 'inline-block', color: '#176b5b', background: '#e9f5f1', borderRadius: 999, padding: '3px 8px', fontSize: 12 }}>{t(item.category === 'communique' ? 'Communiqué' : 'Annonce')}</span><h3>{item.title}</h3><p>{item.body}</p></article>)}
           {!data.announcements.length && <p>{t('Aucune annonce publiée pour le moment.')}</p>}
           <button type="button" className="btn btn-secondary" onClick={() => setPage('messages')}>{t('Contacter mon établissement')}</button>
         </section>
@@ -278,7 +278,7 @@ export function StudentPortal() {
       </section>}
       {section === 'annonces' && <section style={panel}><h1>{t('Annonces de mon établissement')}</h1>
         {!data.announcements.length && <p>{t('Aucune annonce publiée pour le moment.')}</p>}
-        {data.announcements.map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4eae8', paddingTop: 12, marginTop: 12 }}><h2>{item.title}</h2><p style={{ whiteSpace: 'pre-wrap' }}>{item.body}</p></article>)}
+        {data.announcements.map((item) => <article key={item.id} style={{ borderTop: '1px solid #e4eae8', paddingTop: 12, marginTop: 12 }}><span style={{ display: 'inline-block', color: '#176b5b', background: '#e9f5f1', borderRadius: 999, padding: '3px 8px', fontSize: 12 }}>{t(item.category === 'communique' ? 'Communiqué' : 'Annonce')}</span><h2>{item.title}</h2><p style={{ whiteSpace: 'pre-wrap' }}>{item.body}</p></article>)}
       </section>}
     </>}
     {compose && <div role="dialog" aria-modal="true" aria-labelledby="student-compose-title" style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#10231f88', display: 'grid', placeItems: 'center', padding: 16 }}>

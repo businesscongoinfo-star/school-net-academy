@@ -113,9 +113,17 @@ function LegalSections({ document, contactEmail }: {
   return (
     <>
       <p><LegalText text={document.intro} contactEmail={contactEmail} /></p>
+      <nav className="legal-toc" aria-label="Sommaire" data-sna-i18n-aria-label="Sommaire">
+        <h2 className="legal-toc-heading"><StaticText source="Sommaire" /></h2>
+        <ol>
+          {document.sections.map((section, index) => (
+            <li key={`toc-${index}`}><a href={`#legal-section-${index + 1}`}>{section.heading}</a></li>
+          ))}
+        </ol>
+      </nav>
       {document.sections.map((section, index) => (
         <section key={`${section.heading}-${index}`}>
-          <h3>{section.heading}</h3>
+          <h2 id={`legal-section-${index + 1}`} tabIndex={-1}>{section.heading}</h2>
           <p><LegalText text={section.body} contactEmail={contactEmail} /></p>
         </section>
       ))}

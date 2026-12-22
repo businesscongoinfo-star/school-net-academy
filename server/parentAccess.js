@@ -183,6 +183,8 @@ export async function smsParentCredentials(access) {
       to: phone,
       body,
       sensitive: true,
+      recipientType: 'parent',
+      notificationKind: 'parent_credentials',
     });
     return {
       status: result?.status ?? 'echec',

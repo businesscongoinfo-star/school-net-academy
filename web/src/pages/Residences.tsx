@@ -283,8 +283,8 @@ export function Residences() {
                     {!residence.active && <Badge tone="neutral">Fermée</Badge>}
                   </div>
                   <div className="row gap-8 mt-6 wrap">
-                    <Badge tone="primary">{KIND_LABEL[residence.kind] ?? residence.kind}</Badge>
-                    <Badge tone={residence.gender === 'mixte' ? 'info' : 'violet'}>{GENDER_LABEL[residence.gender] ?? residence.gender}</Badge>
+                    <Badge tone="primary">{__snaT(KIND_LABEL[residence.kind] ?? residence.kind)}</Badge>
+                    <Badge tone={residence.gender === 'mixte' ? 'info' : 'violet'}>{__snaT(GENDER_LABEL[residence.gender] ?? residence.gender)}</Badge>
                   </div>
                 </div>
                 {canManageResidences && (

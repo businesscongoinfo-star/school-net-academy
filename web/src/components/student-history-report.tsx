@@ -28,10 +28,16 @@ export function StudentHistoryReport({ data, isLoading, isError, onRetry }: {
   const { student, schooling, grades, attendance, payments, documents, permissions } = data;
   const printReport = () => {
     document.body.classList.add('printing-student-record');
-    const cleanup = () => document.body.classList.remove('printing-student-record');
-    window.addEventListener('afterprint', cleanup, { once: true });
+    let fallback: number | undefined;
+    const cleanup = () => {
+      document.body.classList.remove('printing-student-record');
+      window.removeEventListener('afterprint', cleanup);
+      if (fallback !== undefined) window.clearTimeout(fallback);
+    };
+    window.addEventListener('afterprint', cleanup);
+    // Certains navigateurs mobiles omettent `afterprint` après le dialogue natif.
+    fallback = window.setTimeout(cleanup, 120_000);
     window.print();
-    window.setTimeout(cleanup, 45_000);
   };
 
   return <div className="student-history-print stack gap-12">
@@ -71,7 +77,7 @@ export function StudentHistoryReport({ data, isLoading, isError, onRetry }: {
         <div><span>{student.studentType === 'etudiant' ? 'Niveau universitaire' : 'Niveau'}</span><strong>{schooling.level ?? '—'}</strong></div>
         {schooling.facultyName && <div><span>{<StaticText source={"Faculté"} />}</span><strong>{schooling.facultyName}</strong></div>}
         {schooling.degree && <div><span>{<StaticText source={"Diplôme préparé"} />}</span><strong>{schooling.degree}</strong></div>}
-        <div><span>{<StaticText source={"Statut du dossier"} />}</span><strong>{labelOf(STUDENT_STATUS, schooling.status)}</strong></div>
+        <div><span>{<StaticText source={"Statut du dossier"} />}</span><strong>{<StaticText source={labelOf(STUDENT_STATUS, schooling.status)} />}</strong></div>
         <div><span>{<StaticText source={"Inscrit le"} />}</span><strong>{formatDate(schooling.enrolledAt, true)}</strong></div>
         {permissions.canViewFinance && <div><span>{<StaticText source={"Frais annuels estimés"} />}</span><strong>{formatHistoryMoney(schooling.annualFee, schooling.currency)}</strong></div>}
       </div>
@@ -93,7 +99,7 @@ export function StudentHistoryReport({ data, isLoading, isError, onRetry }: {
       {attendance.length ? <div className="table-wrap"><table className="table student-history-table"><thead><tr>
         <th>{<StaticText source={"Date"} />}</th><th>{<StaticText source={"Séance"} />}</th><th>{<StaticText source={"Statut"} />}</th><th>{<StaticText source={"Classe / filière"} />}</th><th>{<StaticText source={"Note"} />}</th>
       </tr></thead><tbody>{attendance.map((record) => <tr key={record.id}>
-        <td>{formatDate(record.date)}</td><td>{record.session || 'Journée'}</td><td>{labelOf(ATTENDANCE_STATUS, record.status)}</td>
+        <td>{formatDate(record.date)}</td><td>{record.session || 'Journée'}</td><td>{<StaticText source={labelOf(ATTENDANCE_STATUS, record.status)} />}</td>
         <td>{record.className ?? record.programName ?? '—'}</td><td>{record.note ?? '—'}</td>
       </tr>)}</tbody></table></div> : <p className="small muted">{<StaticText source={"Aucun pointage enregistré."} />}</p>}
     </section>
@@ -106,10 +112,13 @@ export function StudentHistoryReport({ data, isLoading, isError, onRetry }: {
       </div>}
       {permissions.canViewFinance ? (payments.length ? <div className="table-wrap"><table className="table student-history-table"><thead><tr>
         <th>{<StaticText source={"Référence"} />}</th><th>{<StaticText source={"Objet / période"} />}</th><th>{<StaticText source={"Méthode"} />}</th><th>{<StaticText source={"Statut"} />}</th><th>{<StaticText source={"Date"} />}</th><th>{<StaticText source={"Montant"} />}</th>
-      </tr></thead><tbody>{payments.map((payment) => <tr key={payment.id}>
-        <td>{payment.reference}</td><td>{payment.type}{payment.term ? ` · ${payment.term}` : ''}</td><td>{payment.method}</td>
-        <td>{PAYMENT_STATUS[payment.status]?.label ?? payment.status}</td><td>{formatDate(payment.paidAt ?? payment.dueDate ?? payment.createdAt)}</td><td>{formatHistoryMoney(payment.amount, payment.currency ?? schooling.currency)}</td>
-      </tr>)}</tbody></table></div> : <p className="small muted">{<StaticText source={"Aucun paiement enregistré."} />}</p>)
+      </tr></thead><tbody>{payments.map((payment) => {
+        const paymentStatusLabel = PAYMENT_STATUS[payment.status]?.label;
+        return <tr key={payment.id}>
+          <td>{payment.reference}</td><td>{payment.type}{payment.term ? ` · ${payment.term}` : ''}</td><td>{payment.method}</td>
+          <td>{paymentStatusLabel ? <StaticText source={paymentStatusLabel} /> : payment.status}</td><td>{formatDate(payment.paidAt ?? payment.dueDate ?? payment.createdAt)}</td><td>{formatHistoryMoney(payment.amount, payment.currency ?? schooling.currency)}</td>
+        </tr>;
+      })}</tbody></table></div> : <p className="small muted">{<StaticText source={"Aucun paiement enregistré."} />}</p>)
         : <p className="small muted">{<StaticText source={"Les données financières sont réservées aux profils autorisés."} />}</p>}
     </section>
 

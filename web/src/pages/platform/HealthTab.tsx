@@ -6,6 +6,7 @@ import {
 } from '../../components/ui';
 import { formatNumber, relativeTime } from '../../lib/format';
 import type { MonitorResponse } from '../../lib/types';
+import { StaticText } from '../../components/static-text';
 
 const toneOf = (status: 'ok' | 'attention' | 'ko') =>
   (status === 'ok' ? 'success' : status === 'attention' ? 'warning' : 'danger') as
@@ -40,7 +41,7 @@ export function HealthTab() {
     <div className="stack gap-20">
       <div className="row gap-12 wrap" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
         <div className="row gap-8" style={{ alignItems: 'center' }}>
-          <Badge tone={toneOf(probe.status)} dot>{labelOf(probe.status)}</Badge>
+          <Badge tone={toneOf(probe.status)} dot><StaticText source={labelOf(probe.status)} /></Badge>
           <span className="small muted">
             Vérifié {relativeTime(probe.checkedAt)} · en ligne depuis {metrics.uptime}
             {isFetching ? ' · actualisation…' : ''}

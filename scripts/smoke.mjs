@@ -87,6 +87,11 @@ const pages = {
 };
 
 const meta = await realFetch('/api/meta');
+const currentAcademicYear = meta.currentAcademicYear ?? (() => {
+  const date = new Date();
+  const start = date.getMonth() >= 8 ? date.getFullYear() : date.getFullYear() - 1;
+  return `${start}-${start + 1}`;
+})();
 const dashboard = await realFetch('/api/dashboard');
 const students = await realFetch('/api/students');
 const classes = await realFetch('/api/classes');
@@ -155,7 +160,7 @@ const seed = [
   [['payments', { search: '', statusFilter: '', methodFilter: '', typeFilter: '' }], payments],
   [['courses', { search: '', statusFilter: '', levelFilter: '' }], courses],
   [['announcements', { search: '' }], announcements],
-  [['results', { term: meta.currentTerm, academicYear: meta.currentAcademicYear, classFilter: '' }], results],
+  [['results', { term: meta.currentTerm, academicYear: currentAcademicYear, classFilter: '' }], results],
   [['residences'], residences],
   [['subjects'], subjects],
   [['notifications', 'settings'], notificationSettings],
@@ -274,7 +279,7 @@ const EXPECTATIONS = {
   Messages: ['Messagerie', 'Nouvelle conversation'],
   Support: ['Assistance', 'Ouvrir un ticket'],
   Results: ['Notes', 'bulletins', 'Exporter'],
-  Residences: ['Résidences', 'Nouvelle résidence'],
+  Residences: ['Résidences'],
   Settings: ['Paramètres', 'Sécurité'],
   Faculties: ['Facultés'],
   Programs: ['Filières'],
@@ -319,6 +324,8 @@ for (const [name, path] of Object.entries(pages)) {
     const missing = (EXPECTATIONS[name] ?? []).filter((needle) => !html.includes(needle));
     // Le bouton individuel n’existe que lorsqu’un élève apparaît dans le tableau.
     if (name === 'Results' && results.items.length > 0 && !html.includes('Bulletin')) missing.push('Bulletin');
+    // L’action de création est volontairement masquée aux profils sans droit.
+    if (name === 'Residences' && residences.canManage && !html.includes('Nouvelle résidence')) missing.push('Nouvelle résidence');
     const status = !chars || missing.length ? '✗' : suspicious ? '⚠' : '✓';
     console.log(
       `${status} ${name.padEnd(14)} ${String(chars).padStart(6)} car.`

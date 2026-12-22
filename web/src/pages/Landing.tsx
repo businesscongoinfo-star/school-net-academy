@@ -207,8 +207,30 @@ export function Landing() {
     const timer = window.setInterval(() => { if (!document.hidden) setSlideIndex((index) => (index + 1) % slides.length); }, 6000);
     return () => window.clearInterval(timer);
   }, [slides.length, slidePaused, reducedMotion]);
+  useEffect(() => {
+    const root = document.querySelector<HTMLElement>('.lp');
+    const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (!root || motionPreference.matches || !('IntersectionObserver' in window)) return;
+    const targets = Array.from(root.querySelectorAll<HTMLElement>('[data-lp-reveal]'));
+    if (!targets.length) return;
+    root.classList.add('lp-motion-ready');
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add('is-revealed');
+        observer.unobserve(entry.target);
+      });
+    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+    targets.forEach((target) => observer.observe(target));
+    return () => {
+      observer.disconnect();
+      root.classList.remove('lp-motion-ready');
+      targets.forEach((target) => target.classList.remove('is-revealed'));
+    };
+  }, [reducedMotion]);
   return (
     <div className="lp">
+      <a className="lp-skip-link" href="#lp-main">{t('Passer au contenu principal')}</a>
       <header className="lp-nav">
         <Link to="/" className="row gap-10">
           <Logo />
@@ -240,6 +262,7 @@ export function Landing() {
         </nav>}
       </header>
 
+      <main id="lp-main" tabIndex={-1}>
       {translation && <div className="lp-language-notice" role="status" lang={language} dir={direction}>{translation.notice}</div>}
 
       {content.banner.enabled && content.banner.text && (
@@ -313,7 +336,28 @@ export function Landing() {
         ))}
       </section>
 
-      {content.video.enabled && <section className="lp-section lp-video-section" dir={direction} id="video-presentation" aria-labelledby="lp-video-title" lang={language}>
+      <section className="lp-section" dir={direction} id="fonctionnalites" lang={language} data-lp-reveal>
+        <div className="lp-section-inner">
+          <div className="lp-section-head">
+            <div className="lp-eyebrow-sm">{t("Fonctionnalités")}</div>
+            <h2 lang={language} dir={direction}>{t("Tout ce dont l'école a besoin, sans tableur ni cahier.")}</h2>
+            <p>
+              {t("Une plateforme unique pour la direction, le secrétariat, les enseignants et les familles — avec les bons accès pour chacun.")}
+            </p>
+          </div>
+          <div className="lp-features" dir={direction}>
+            {FEATURES.map((feature) => (
+              <div className="lp-feature" key={feature.title}>
+                <span className="ic"><feature.icon size={19} /></span>
+                <h3 lang={language} dir={direction}>{t(feature.title)}</h3>
+                <p lang={language} dir={direction}>{t(feature.text)}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {content.video.enabled && <section className="lp-section lp-video-section" dir={direction} id="video-presentation" aria-labelledby="lp-video-title" lang={language} data-lp-reveal>
         <div className="lp-section-inner">
           <div className="lp-video-heading">
             <div>
@@ -356,72 +400,7 @@ export function Landing() {
         </div>
       </section>}
 
-      <section className="lp-coverage" dir={direction} aria-labelledby="lp-coverage-title">
-        <div className="lp-section-inner">
-          <div className="lp-coverage-head">
-            <div>
-              <div className="lp-eyebrow-sm">{t('Paiements en ligne')}</div>
-              <h2 id="lp-coverage-title">{t('Des solutions adaptées à votre pays')}</h2>
-              <p>{t("Exemples de réseaux")} : {PAYMENT_NETWORKS.join(' · ')}.</p>
-            </div>
-            {!reducedMotion && <button className="lp-coverage-pause" type="button" aria-pressed={paymentsPaused} onClick={() => setPaymentsPaused(!paymentsPaused)}>
-              {t(paymentsPaused ? 'Reprendre le défilement' : 'Mettre en pause')}
-            </button>}
-          </div>
-          <div className="lp-coverage-viewport" tabIndex={0} aria-label={t("Pays annoncés par Monerails, liste défilante")}>
-            <div className={`lp-coverage-track${paymentsPaused || reducedMotion ? '' : ' is-moving'}`}>
-              {[0, 1].map((copy) => <div className="lp-coverage-group" key={copy} aria-hidden={copy === 1 ? true : undefined}>
-                {PAYMENT_COUNTRIES.map(([code, country]) => <span className="lp-coverage-country" key={code}><Globe2 size={15} aria-hidden="true" /> {language === 'fr' ? country : regionNames?.of(code) ?? country}</span>)}
-              </div>)}
-            </div>
-          </div>
-          <p className="lp-coverage-note">{t('Pays annoncés par Monerails. Réseaux et paiement en ligne selon le pays, l’établissement et l’activation du prestataire ; couverture à confirmer avant utilisation.')}</p>
-        </div>
-      </section>
-
-      <section className="lp-partners" dir={direction} id="partenaires" aria-labelledby="partners-title">
-        <div className="lp-section-inner">
-          <div className="lp-partners-heading"><div><div className="lp-eyebrow-sm">{t('Construire ensemble')}</div>
-            <h2 id="partners-title">{t('Nos partenaires & collaborateurs')}</h2></div>
-            <p>{t('À leurs côtés, nous accompagnons la communauté éducative.')}</p></div>
-          {content.partners.length > 0 ? <div className="lp-partners-viewport" tabIndex={0} aria-label={t("Liste des partenaires, défilement horizontal")}>
-            <div className={`lp-partners-track${content.partners.length > 1 ? ' is-moving' : ''}`}>
-              {[0, ...(content.partners.length > 1 ? [1] : [])].map((copy) => <div className="lp-partners-group" key={copy} aria-hidden={copy === 1 ? true : undefined}>
-                {content.partners.map((partner, index) => {
-                  const card = <><span className="lp-partner-logo">{partner.logoUrl ? <img src={partner.logoUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" /> : <span aria-hidden="true">{partner.name.slice(0, 1).toUpperCase()}</span>}</span>
-                    <span><strong>{partner.name}</strong>{partner.description && <small dir="auto">{translatePublicCms(partner.description, language)}</small>}</span></>;
-                  return partner.website
-                    ? <a className="lp-partner" href={partner.website} key={index} target="_blank" rel="noopener noreferrer" tabIndex={copy ? -1 : undefined}>{card}<ArrowUpRight size={15} aria-hidden="true" /></a>
-                    : <div className="lp-partner" key={index}>{card}</div>;
-                })}
-              </div>)}
-            </div>
-          </div> : <div className="lp-partners-empty"><span>{t('Vous souhaitez contribuer à l’éducation à nos côtés ?')}</span><a href="#contact">{t("Devenir partenaire")} <ArrowRight size={15} /></a></div>}
-        </div>
-      </section>
-
-      <section className="lp-section" dir={direction} id="fonctionnalites" lang={language}>
-        <div className="lp-section-inner">
-          <div className="lp-section-head">
-            <div className="lp-eyebrow-sm">{t("Fonctionnalités")}</div>
-            <h2 lang={language} dir={direction}>{t("Tout ce dont l'école a besoin, sans tableur ni cahier.")}</h2>
-            <p>
-              {t("Une plateforme unique pour la direction, le secrétariat, les enseignants et les familles — avec les bons accès pour chacun.")}
-            </p>
-          </div>
-          <div className="lp-features" dir={direction}>
-            {FEATURES.map((feature) => (
-              <div className="lp-feature" key={feature.title}>
-                <span className="ic"><feature.icon size={19} /></span>
-                <h3 lang={language} dir={direction}>{t(feature.title)}</h3>
-                <p lang={language} dir={direction}>{t(feature.text)}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section className="lp-section" dir={direction} id="modules" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }} lang={language}>
+      <section className="lp-section" dir={direction} id="modules" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }} lang={language} data-lp-reveal>
         <div className="lp-section-inner">
           <div className="lp-section-head">
             <div className="lp-eyebrow-sm" lang={language} dir={direction}>{t("Modules inclus")}</div>
@@ -449,7 +428,7 @@ export function Landing() {
         </div>
       </section>
 
-      <section className="lp-section" dir={direction} id="admissions" lang={language}>
+      <section className="lp-section" dir={direction} id="admissions" lang={language} data-lp-reveal>
         <div className="lp-section-inner lp-split">
           <div>
             <div className="lp-eyebrow-sm">{t("Admissions")}</div>
@@ -496,7 +475,7 @@ export function Landing() {
       </section>
 
 
-      <section className="lp-section" dir={direction} id="paiements" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }} lang={language}>
+      <section className="lp-section" dir={direction} id="paiements" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }} lang={language} data-lp-reveal>
         <div className="lp-section-inner lp-split">
           <div>
             <div className="lp-eyebrow-sm">{t("Paiements avancés")}</div>
@@ -556,7 +535,7 @@ export function Landing() {
         </div>
       </section>
 
-      <section className="lp-section lp-showcase" dir={direction} id="nouveautes" lang={language}>
+      <section className="lp-section lp-showcase" dir={direction} id="nouveautes" lang={language} data-lp-reveal>
         <div className="lp-section-inner">
           <div className="lp-section-head">
             <div className="lp-eyebrow-sm">{t("Nouveautés de la rentrée")}</div>
@@ -649,7 +628,7 @@ export function Landing() {
         </div>
       </section>
 
-      <section className="lp-section lp-platform-section" dir={direction} lang={language}>
+      <section className="lp-section lp-platform-section" dir={direction} lang={language} data-lp-reveal>
         <div className="lp-section-inner lp-split">
           <div>
             <div className="lp-eyebrow-sm">{t("Super administration")}</div>
@@ -697,7 +676,7 @@ export function Landing() {
       </section>
 
       {/* Les familles trouvent ici l'école de leur enfant */}
-      <section className="lp-section lp-familles" dir={direction} id="etablissements" lang={language}>
+      <section className="lp-section lp-familles" dir={direction} id="etablissements" lang={language} data-lp-reveal>
         <div className="lp-section-inner lp-split">
           <div>
             <div className="lp-eyebrow-sm">{t("Pour les familles")}</div>
@@ -752,7 +731,51 @@ export function Landing() {
         </div>
       </section>
 
-      <section className="lp-section" dir={direction} id="tarifs" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }}>
+      <section className="lp-coverage" dir={direction} aria-labelledby="lp-coverage-title" data-lp-reveal>
+        <div className="lp-section-inner">
+          <div className="lp-coverage-head">
+            <div>
+              <div className="lp-eyebrow-sm">{t('Paiements en ligne')}</div>
+              <h2 id="lp-coverage-title">{t('Des solutions adaptées à votre pays')}</h2>
+              <p>{t("Exemples de réseaux")} : {PAYMENT_NETWORKS.join(' · ')}.</p>
+            </div>
+            {!reducedMotion && <button className="lp-coverage-pause" type="button" aria-pressed={paymentsPaused} onClick={() => setPaymentsPaused(!paymentsPaused)}>
+              {t(paymentsPaused ? 'Reprendre le défilement' : 'Mettre en pause')}
+            </button>}
+          </div>
+          <div className="lp-coverage-viewport" tabIndex={0} aria-label={t("Pays annoncés par Monerails, liste défilante")}>
+            <div className={`lp-coverage-track${paymentsPaused || reducedMotion ? '' : ' is-moving'}`}>
+              {[0, 1].map((copy) => <div className="lp-coverage-group" key={copy} aria-hidden={copy === 1 ? true : undefined}>
+                {PAYMENT_COUNTRIES.map(([code, country]) => <span className="lp-coverage-country" key={code}><Globe2 size={15} aria-hidden="true" /> {language === 'fr' ? country : regionNames?.of(code) ?? country}</span>)}
+              </div>)}
+            </div>
+          </div>
+          <p className="lp-coverage-note">{t('Pays annoncés par Monerails. Réseaux et paiement en ligne selon le pays, l’établissement et l’activation du prestataire ; couverture à confirmer avant utilisation.')}</p>
+        </div>
+      </section>
+
+      <section className="lp-partners" dir={direction} id="partenaires" aria-labelledby="partners-title" data-lp-reveal>
+        <div className="lp-section-inner">
+          <div className="lp-partners-heading"><div><div className="lp-eyebrow-sm">{t('Construire ensemble')}</div>
+            <h2 id="partners-title">{t('Nos partenaires & collaborateurs')}</h2></div>
+            <p>{t('À leurs côtés, nous accompagnons la communauté éducative.')}</p></div>
+          {content.partners.length > 0 ? <div className="lp-partners-viewport" tabIndex={0} aria-label={t("Liste des partenaires, défilement horizontal")}>
+            <div className={`lp-partners-track${content.partners.length > 1 ? ' is-moving' : ''}`}>
+              {[0, ...(content.partners.length > 1 ? [1] : [])].map((copy) => <div className="lp-partners-group" key={copy} aria-hidden={copy === 1 ? true : undefined}>
+                {content.partners.map((partner, index) => {
+                  const card = <><span className="lp-partner-logo">{partner.logoUrl ? <img src={partner.logoUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" /> : <span aria-hidden="true">{partner.name.slice(0, 1).toUpperCase()}</span>}</span>
+                    <span><strong>{partner.name}</strong>{partner.description && <small dir="auto">{translatePublicCms(partner.description, language)}</small>}</span></>;
+                  return partner.website
+                    ? <a className="lp-partner" href={partner.website} key={index} target="_blank" rel="noopener noreferrer" tabIndex={copy ? -1 : undefined}>{card}<ArrowUpRight size={15} aria-hidden="true" /></a>
+                    : <div className="lp-partner" key={index}>{card}</div>;
+                })}
+              </div>)}
+            </div>
+          </div> : <div className="lp-partners-empty"><span>{t('Vous souhaitez contribuer à l’éducation à nos côtés ?')}</span><a href="#contact">{t("Devenir partenaire")} <ArrowRight size={15} /></a></div>}
+        </div>
+      </section>
+
+      <section className="lp-section" dir={direction} id="tarifs" style={{ background: '#fff', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }} data-lp-reveal>
         <div className="lp-section-inner">
           <div className="lp-section-head">
             <div className="lp-eyebrow-sm">{t("Tarifs")}</div>
@@ -799,7 +822,7 @@ export function Landing() {
         </div>
       </section>
 
-      <section className="lp-section lp-newsletter-section" dir={direction} id="newsletter">
+      <section className="lp-section lp-newsletter-section" dir={direction} id="newsletter" data-lp-reveal>
         <div className="lp-section-inner lp-newsletter-card">
           <div className="grow">
             <div className="lp-eyebrow-sm">{t("Newsletter")}</div>
@@ -816,7 +839,7 @@ export function Landing() {
         </div>
       </section>
 
-      <section className="lp-cta" dir={direction} id="contact">
+      <section className="lp-cta" dir={direction} id="contact" data-lp-reveal>
         <div style={{ position: 'relative', zIndex: 1 }}>
           <h2>{defaultText(content.contact.title, DEFAULT_CONTENT.contact.title)}</h2>
           <p>{defaultText(content.contact.text, DEFAULT_CONTENT.contact.text)}</p>
@@ -833,6 +856,7 @@ export function Landing() {
           </a>}
         </div>
       </section>
+      </main>
 
       <footer className="lp-footer" dir={direction}>
         <div className="row gap-10">

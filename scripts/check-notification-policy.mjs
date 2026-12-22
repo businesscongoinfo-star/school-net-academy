@@ -1,0 +1,545 @@
+#!/usr/bin/env node
+/**
+ * Vérifie la politique SMS parentale, la diffusion annonce/communiqué et les
+ * alertes superadmin sur une base temporaire. Les seuls relais sont locaux.
+ */
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { EventEmitter } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const tempDir = await mkdtemp(join(tmpdir(), 'sna-notification-policy-'));
+const mailCalls = [];
+let transientRelayShouldFail = true;
+const mailRelay = createServer(async (req, res) => {
+  let raw = '';
+  for await (const chunk of req) raw += chunk;
+  let message = {};
+  try { message = JSON.parse(raw); } catch { /* l'assertion avalera la réponse */ }
+  mailCalls.push(message);
+  const transientFailure = message.to === 'retry-mail@example.test' && transientRelayShouldFail;
+  const permanentFailure = message.to === 'failed@example.test';
+  const failed = transientFailure || permanentFailure;
+  res.writeHead(failed ? (transientFailure ? 503 : 422) : 200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(failed
+    ? { ok: false, error: transientFailure ? 'Panne temporaire du relais local.' : 'Refus permanent simulé.' }
+    : { ok: true, id: `local-mail-${mailCalls.length}` }));
+});
+await new Promise((resolve, reject) => {
+  mailRelay.once('error', reject);
+  mailRelay.listen(0, '127.0.0.1', resolve);
+});
+
+Object.assign(process.env, {
+  NODE_ENV: 'test',
+  DATA_DIR: tempDir,
+  DB_FILE: join(tempDir, 'notification-policy.db'),
+  SEED_DEMO: '0',
+  SESSION_MODE: 'stateful',
+  SESSION_SECRET: 'notification-policy-local-test-session-secret',
+  APP_URL: 'https://school-net-academy.test',
+  SUPERADMIN_EMAIL: 'owner@example.test',
+  SUPERADMIN_EMAIL_ALIASES: '',
+  SUPERADMIN_PASSWORD: 'NotificationPolicySuperAdmin2026!',
+  SUPERADMIN_NAME: 'Super-administration de test',
+  CRON_SECRET: 'notification-policy-cron-secret',
+  MAIL_PROVIDER: 'relay',
+  MAIL_RELAY_URL: `http://127.0.0.1:${mailRelay.address().port}/mail`,
+  MAIL_RELAY_SECRET: 'local-notification-policy-secret',
+  MAIL_FROM: 'School Net Academy <no-reply@example.test>',
+  MAIL_REPLY_TO: 'support@example.test',
+  RESEND_API_KEY: '',
+  BREVO_API_KEY: '',
+  SMTP_HOST: '',
+  SMTP_USER: '',
+  SMTP_PASS: '',
+  SMS_PROVIDER: 'none',
+  SMS_API_URL: '',
+  SMS_API_KEY: '',
+  SMS_SENDER: 'SchoolNet',
+  BREVO_SMS_API_KEY: '',
+  ESMS_SMS_API_KEY: '',
+  ESMS_API_KEY: '',
+  TWILIO_ACCOUNT_SID: '',
+  TWILIO_AUTH_TOKEN: '',
+  TWILIO_API_KEY_SID: '',
+  TWILIO_API_KEY_SECRET: '',
+  TWILIO_WHATSAPP_ACCOUNT_SID: '',
+  TWILIO_WHATSAPP_AUTH_TOKEN: '',
+});
+delete process.env.VERCEL;
+delete process.env.RENDER;
+
+let closeDatabase = () => {};
+let appServer = null;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const settle = async () => {
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+};
+async function waitUntil(predicate, message, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await sleep(10);
+  }
+  assert.ok(predicate(), message);
+}
+
+class FakeResponse extends EventEmitter {
+  writableEnded = false;
+  finished = false;
+  finish() {
+    this.writableEnded = true;
+    this.finished = true;
+    this.emit('finish');
+  }
+}
+
+try {
+  const db = await import('../server/db.js');
+  closeDatabase = db.closeDatabase;
+  db.migrate();
+  const { all, get, now, run, uid } = db;
+  const settings = await import('../server/settings.js');
+  const platform = await import('../server/platform.js');
+  const notifications = await import('../server/notify.js');
+  const alerts = await import('../server/superadmin-alerts.js');
+
+  const future = new Date(Date.now() + 45 * 86_400_000).toISOString();
+  const past = new Date(Date.now() - 2 * 86_400_000).toISOString();
+  const timestamp = now();
+  function addTenant(id, { status = 'actif', trialEndsAt = null, paidUntil = future } = {}) {
+    run(`INSERT INTO tenants (id,name,kind,institution_type,country,country_code,currency,status,plan,
+          trial_ends_at,seats,created_at,updated_at,paid_until)
+        VALUES (?,?,'ecole','ecole','Congo','CG','XAF',?,'essentiel',?,10,?,?,?)`,
+    id, `Établissement ${id}`, status, trialEndsAt, timestamp, timestamp, paidUntil);
+  }
+  function addSubscription(tenantId) {
+    run(`INSERT INTO subscriptions (id,reference,tenant_id,plan,amount,amount_fcfa,currency,method,status,
+          period_start,period_end,created_at)
+        VALUES (?,?,?,'essentiel',15000,15000,'XAF','manuel','paye',?,?,?)`,
+    uid('sub'), `SUB-TEST-${tenantId}`, tenantId,
+    new Date(Date.now() - 86_400_000).toISOString(), future, timestamp);
+  }
+  function addUser({ id, email, name, role, phone = null, tenantId, platformRole = null }) {
+    run(`INSERT INTO users (id,email,password_hash,name,role,phone,tenant_id,platform_role,status,created_at,updated_at)
+        VALUES (?,?,'test-hash',?,?,?,?,?,'actif',?,?)`,
+    id, email, name, role, phone, tenantId ?? null, platformRole, timestamp, timestamp);
+  }
+  function emailRows(kind = null) {
+    return kind
+      ? all('SELECT * FROM email_outbox WHERE kind = ? ORDER BY rowid', kind)
+      : all('SELECT * FROM email_outbox ORDER BY rowid');
+  }
+  function smsRows() { return all('SELECT * FROM sms_outbox ORDER BY rowid'); }
+
+  addTenant('school-a');
+  addSubscription('school-a');
+  addTenant('school-b');
+  addSubscription('school-b');
+  addUser({ id: 'parent-a', email: 'parent@example.test', name: 'Parent Test', role: 'parent', phone: '+24206000001', tenantId: 'school-a' });
+  addUser({ id: 'staff-a', email: 'staff@example.test', name: 'Personnel Test', role: 'staff', phone: '+24206000002', tenantId: 'school-a' });
+  run(`INSERT INTO students (id,matricule,first_name,last_name,gender,status,guardian_name,guardian_phone,
+        guardian_email,school_id,tenant_id,created_at,updated_at)
+      VALUES ('student-a','POLICY-001','Élève','Test','F','actif','Parent Test','+24206000001',
+        'parent@example.test','school-a','school-a',?,?)`, timestamp, timestamp);
+
+  const defaults = settings.notificationSettings('school-a');
+  for (const [kind, entry] of Object.entries(defaults)) {
+    assert.equal(entry.email, true, `l’e-mail doit rester actif pour ${kind}`);
+    assert.equal(entry.whatsapp, false, `WhatsApp doit être désactivé par défaut pour ${kind}`);
+  }
+  for (const kind of ['absence', 'paiement', 'annonce', 'communique']) {
+    assert.equal(settings.familySmsEnabled(kind, 'school-a'), true, `catégorie SMS autorisée : ${kind}`);
+  }
+  assert.equal(settings.familySmsEnabled('presence', 'school-a'), true, 'presence doit se normaliser vers absence');
+  assert.equal(settings.familySmsEnabled('inscription', 'school-a'), false, 'inscription ne fait pas partie des catégories SMS autorisées');
+  assert.equal(settings.familySmsEnabled('message', 'school-a'), false, 'message ne fait pas partie des catégories SMS autorisées');
+  assert.equal(settings.parentSmsDeliveryEnabled('school-a'), true, 'le réglage SMS de l’école est activé par défaut');
+
+  const matrix = settings.saveNotificationSettings({
+    paiement: { email: false, sms: false, whatsapp: true },
+    inscription: { email: false, sms: true, whatsapp: false },
+    message: { email: false, sms: true, whatsapp: false },
+  }, 'school-a');
+  assert.equal(matrix.paiement.email, true, 'l’e-mail ne peut pas être désactivé');
+  assert.equal(matrix.paiement.sms, false, 'la préférence SMS par événement reste modifiable');
+  assert.equal(settings.familySmsEnabled('relance', 'school-a'), false,
+    'une relance financière doit respecter la préférence SMS des paiements');
+  assert.equal(matrix.paiement.whatsapp, true, 'WhatsApp peut être activé explicitement');
+  assert.equal(matrix.inscription.sms, false, 'une catégorie non autorisée ne peut pas réactiver les SMS');
+  assert.equal(matrix.message.sms, false, 'une réponse de messagerie ne peut pas réactiver les SMS');
+  assert.equal(settings.notificationSettings('school-b').paiement.sms, true, 'les préférences sont isolées par établissement');
+  assert.equal(settings.parentSmsDeliveryEnabled('school-b'), true, 'l’interrupteur général est isolé par établissement');
+  settings.saveNotificationSettings({ annonce: { sms: true, whatsapp: false }, communique: { sms: false, whatsapp: false } }, 'school-a');
+  settings.saveParentSmsDeliveryEnabled('school-a', true);
+
+  const beforeAnnouncements = smsRows().length;
+  await notifications.notifyAnnouncement({
+    schoolId: 'school-a',
+    announcement: { id: 'ann-a', title: 'Annonce de test', body: 'Une information destinée aux familles.', category: 'annonce', audience: 'parents' },
+  });
+  const announcementSms = smsRows().slice(beforeAnnouncements);
+  assert.equal(announcementSms.length, 1, 'l’annonce autorisée doit tenter un SMS parent');
+  assert.equal(announcementSms[0].recipient_type, 'parent');
+  assert.equal(announcementSms[0].notification_kind, 'annonce');
+  assert.equal(announcementSms[0].provider, 'journal', 'aucune passerelle SMS réelle ne doit être appelée par le test');
+  const announcementEmail = emailRows().find((row) => row.subject === 'Annonce : Annonce de test');
+  assert.equal(announcementEmail?.status, 'envoye', 'l’annonce parentale doit aussi être envoyée par e-mail');
+
+  const beforeNoticeSms = smsRows().length;
+  await notifications.notifyAnnouncement({
+    schoolId: 'school-a',
+    announcement: { id: 'comm-a', title: 'Communiqué de test', body: 'Une information officielle destinée aux familles.', category: 'communique', audience: 'parents' },
+  });
+  assert.equal(smsRows().length, beforeNoticeSms, 'le communiqué suit sa propre préférence SMS');
+  assert.ok(emailRows().some((row) => row.subject === 'Communiqué : Communiqué de test' && row.status === 'envoye'),
+    'le communiqué est distinct dans l’e-mail envoyé');
+
+  settings.saveNotificationSettings({ message: { email: false, sms: false, whatsapp: false } }, 'school-a');
+  const blockedWhatsapp = await platform.sendWhatsApp({
+    tenantId: 'school-a', to: '+24206000001', body: 'WhatsApp parent non autorisé',
+    recipientType: 'parent', notificationKind: 'message',
+  });
+  assert.equal(blockedWhatsapp.provider, 'school-whatsapp-policy', 'WhatsApp reste bloqué même si un producteur appelle directement le transport');
+  const emailBeforeGuardian = emailRows().length;
+  await platform.notifyGuardian('student-a', {
+    kind: 'message', title: 'Réponse de test', body: 'Une réponse destinée à la famille.',
+    channels: [], email: false, inApp: false,
+  });
+  const guardianEmails = emailRows().slice(emailBeforeGuardian);
+  assert.equal(guardianEmails.length, 1, 'notifyGuardian ignore l’ancien opt-out e-mail et envoie toujours aux parents');
+  assert.equal(guardianEmails[0].to_email, 'parent@example.test');
+  assert.equal(guardianEmails[0].status, 'envoye');
+
+  settings.saveNotificationSettings({ paiement: { sms: true, whatsapp: false }, absence: { sms: true, whatsapp: false } }, 'school-a');
+  settings.saveParentSmsDeliveryEnabled('school-a', false);
+  assert.equal(settings.familySmsEnabled('paiement', 'school-a'), false, 'l’interrupteur général bloque toutes les catégories SMS parentales');
+  const blockedByMaster = await platform.sendSms({
+    tenantId: 'school-a', to: '+24206000001', body: 'SMS suspendu',
+    recipientType: 'parent', notificationKind: 'absence',
+  });
+  assert.equal(blockedByMaster.provider, 'school-policy');
+  assert.equal(blockedByMaster.status, 'simule');
+
+  const sensitive = await platform.sendSms({
+    tenantId: 'school-a', to: '+24206000001', body: 'Identifiants confidentiels',
+    sensitive: true, recipientType: 'parent', notificationKind: 'parent_credentials',
+  });
+  assert.notEqual(sensitive.provider, 'school-policy', 'les SMS transactionnels sensibles sont exemptés de l’interrupteur');
+  const sensitiveRow = get('SELECT * FROM sms_outbox WHERE id = ?', sensitive.id);
+  assert.equal(sensitiveRow.sensitive, 1);
+  assert.notEqual(sensitiveRow.body, 'Identifiants confidentiels', 'le contenu sensible ne doit pas être conservé en clair');
+
+  const staffSms = await platform.sendSms({
+    tenantId: 'school-a', to: '+24206000002', body: 'SMS au personnel', recipientType: 'staff',
+  });
+  assert.equal(staffSms.provider, 'journal', 'l’interrupteur parental ne bloque pas le personnel');
+
+  settings.saveParentSmsDeliveryEnabled('school-a', true);
+  const inferredParent = await platform.sendSms({
+    tenantId: 'school-a', to: '+24206000001', body: 'Réponse non autorisée par SMS', notificationKind: 'message',
+  });
+  assert.equal(inferredParent.provider, 'school-policy', 'un numéro parental est classifié même sans type explicite');
+  const inferredRow = get('SELECT * FROM sms_outbox WHERE id = ?', inferredParent.id);
+  assert.equal(inferredRow.recipient_type, 'parent');
+  assert.equal(inferredRow.notification_kind, 'message');
+
+  settings.saveNotificationSettings({ absence: { sms: true, whatsapp: false } }, 'school-a');
+  const allowedAttendance = await platform.sendSms({
+    tenantId: 'school-a', to: '+24206000001', body: 'Présence autorisée',
+    recipientType: 'parent', notificationKind: 'absence',
+  });
+  assert.equal(allowedAttendance.provider, 'journal', 'une catégorie autorisée passe la politique scolaire');
+
+  settings.saveParentSmsDeliveryEnabled('school-a', false);
+  const retryId = uid('sms');
+  run(`INSERT INTO sms_outbox (id,tenant_id,to_number,body,status,provider,error,created_at,recipient_type,notification_kind)
+      VALUES (?,?,?,'relance de test','echec','webhook','test',?,'parent','paiement')`,
+  retryId, 'school-a', '+24206000001', now());
+  const blockedRetry = await platform.resendSms(get('SELECT * FROM sms_outbox WHERE id = ?', retryId));
+  assert.equal(blockedRetry.disabled, true, 'une relance SMS parentale respecte l’interrupteur courant');
+  assert.equal(blockedRetry.provider, 'school-policy');
+
+  const pendingDeviceId = uid('sms');
+  run(`INSERT INTO sms_outbox (id,tenant_id,to_number,body,status,provider,created_at,recipient_type,notification_kind)
+      VALUES (?,?,?,'file de test','en_attente','device',?,'parent','message')`,
+  pendingDeviceId, 'school-a', '+24206000001', now());
+  const claimed = platform.claimSms({ limit: 10, device: 'notification-policy-test' });
+  assert.equal(claimed.some((message) => message.id === pendingDeviceId), false, 'la reprise téléphone ne remet pas un SMS parental interdit');
+  const blockedDeviceRow = get('SELECT * FROM sms_outbox WHERE id = ?', pendingDeviceId);
+  assert.equal(blockedDeviceRow.status, 'simule');
+  assert.equal(blockedDeviceRow.provider, 'school-policy');
+
+  const blockedWhatsappId = uid('wa');
+  run(`INSERT INTO sms_outbox (id,tenant_id,to_number,body,status,provider,error,created_at,recipient_type,notification_kind)
+      VALUES (?,?,?,'WhatsApp désactivé','echec','twilio-whatsapp','test',?,'parent','communique')`,
+  blockedWhatsappId, 'school-a', '+24206000001', now());
+  const blockedWhatsappRetry = await platform.resendSms(get('SELECT * FROM sms_outbox WHERE id = ?', blockedWhatsappId));
+  assert.equal(blockedWhatsappRetry.provider, 'school-whatsapp-policy', 'une relance WhatsApp parentale respecte son opt-in par catégorie');
+  assert.equal(blockedWhatsappRetry.disabled, true);
+
+  settings.saveNotificationSettings({ annonce: { sms: true, whatsapp: true } }, 'school-a');
+  const directWhatsApp = await platform.sendWhatsApp({
+    tenantId: 'school-a', to: '+24206000001', body: 'WhatsApp explicitement autorisé',
+    recipientType: 'parent', notificationKind: 'annonce',
+  });
+  assert.equal(directWhatsApp.provider, 'twilio-whatsapp');
+  const directWhatsAppRow = get('SELECT * FROM sms_outbox WHERE id = ?', directWhatsApp.id);
+  assert.equal(directWhatsAppRow.recipient_type, 'parent');
+  assert.equal(directWhatsAppRow.notification_kind, 'annonce');
+  const whatsappId = uid('wa');
+  run(`INSERT INTO sms_outbox (id,tenant_id,to_number,body,status,provider,error,created_at,recipient_type,notification_kind)
+      VALUES (?,?,?,'WhatsApp autorisé','echec','twilio-whatsapp','test',?,'parent','annonce')`,
+  whatsappId, 'school-a', '+24206000001', now());
+  const whatsappRetry = await platform.resendSms(get('SELECT * FROM sms_outbox WHERE id = ?', whatsappId));
+  assert.equal(whatsappRetry.provider, 'twilio-whatsapp', 'la politique SMS générale ne doit pas bloquer une relance WhatsApp opt-in');
+  assert.equal(whatsappRetry.status, 'simule', 'le test ne contacte aucune passerelle WhatsApp réelle');
+
+  const suspensionBefore = emailRows('alerte-superadmin').length;
+  const response = new FakeResponse();
+  alerts.deferUserSuspensionAlert({
+    user: { id: 'suspended-user', name: 'Compte test', email: 'suspended@example.test' },
+    tenantId: 'school-a', reason: 'vérification de la suspension', response,
+  });
+  await settle();
+  assert.equal(emailRows('alerte-superadmin').length, suspensionBefore, 'l’alerte attend la fin de la réponse HTTP');
+  response.finish();
+  await waitUntil(() => {
+    const rows = emailRows('alerte-superadmin');
+    return rows.length === suspensionBefore + 1 && rows.at(-1)?.status === 'envoye';
+  }, 'alerte de suspension absente ou non livrée');
+  const suspensionMail = emailRows('alerte-superadmin').at(-1);
+  assert.equal(suspensionMail.to_email, 'owner@example.test');
+  assert.equal(suspensionMail.status, 'envoye');
+  assert.match(suspensionMail.subject, /Suspension/);
+  assert.match(suspensionMail.text_body, /suspended@example\.test/);
+  assert.match(suspensionMail.text_body, /Établissement school-a/);
+
+  const paymentBefore = emailRows('alerte-superadmin').length;
+  alerts.deferConfirmedFeePayment({
+    tenantId: 'school-a', reference: 'PAY-POLICY-001', amount: 1250, currency: 'XAF',
+    studentName: 'Élève Test', source: 'paiement confirmé de test',
+  });
+  await waitUntil(() => {
+    const rows = emailRows('alerte-superadmin');
+    return rows.length === paymentBefore + 1 && rows.at(-1)?.status === 'envoye';
+  }, 'alerte de paiement confirmé absente ou non livrée');
+  assert.equal(emailRows('alerte-superadmin').at(-1).subject, 'Paiement confirmé');
+  assert.match(emailRows('alerte-superadmin').at(-1).text_body, /PAY-POLICY-001/);
+
+  const { activateFromIntent } = await import('../server/subscriptions.js');
+  addTenant('school-subscription', { status: 'essai', trialEndsAt: future, paidUntil: null });
+  const intentId = uid('pmi');
+  run(`INSERT INTO payment_intents (id,reference,school_id,provider,amount_minor,currency,status,payload,created_at,updated_at)
+      VALUES (?,'ABO-POLICY-001','school-subscription','monerails',15000,'XAF','en_attente',?,?,?)`,
+  intentId, JSON.stringify({ kind: 'subscription', planId: 'essentiel', months: 1, amountFcfa: 15000, amountLocal: 15000 }), timestamp, timestamp);
+  const subscriptionBefore = emailRows('alerte-superadmin').length;
+  const activated = activateFromIntent(get('SELECT * FROM payment_intents WHERE id = ?', intentId));
+  assert.equal(activated.ok, true);
+  await waitUntil(() => {
+    const rows = emailRows('alerte-superadmin');
+    return rows.length === subscriptionBefore + 1 && rows.at(-1)?.status === 'envoye';
+  }, 'paiement d’abonnement confirmé non signalé ou non livré');
+  const duplicate = activateFromIntent(get('SELECT * FROM payment_intents WHERE id = ?', intentId));
+  assert.equal(duplicate.alreadyConfirmed, true);
+  await settle();
+  assert.equal(emailRows('alerte-superadmin').length, subscriptionBefore + 1, 'un webhook rejoué ne double pas l’alerte abonnement');
+  assert.match(emailRows('alerte-superadmin').at(-1).text_body, /abonnement confirmé par paiement en ligne/);
+
+  addTenant('trial-expired', { status: 'essai', trialEndsAt: past, paidUntil: null });
+  addTenant('subscription-expired', { status: 'actif', trialEndsAt: null, paidUntil: past });
+  const expiryBefore = emailRows('alerte-superadmin').length;
+  const expiry = await alerts.runSchoolExpiryAlerts();
+  assert.equal(expiry.checked, 2);
+  assert.equal(expiry.alerted, 2);
+  assert.equal(expiry.skipped, 0);
+  assert.equal(emailRows('alerte-superadmin').length, expiryBefore + 2);
+  const expiryAgain = await alerts.runSchoolExpiryAlerts();
+  assert.equal(expiryAgain.alerted, 0);
+  assert.equal(expiryAgain.skipped, 2, 'les échéances déjà signalées ne sont pas renvoyées');
+  assert.equal(emailRows('alerte-superadmin').length, expiryBefore + 2);
+
+  process.env.SUPERADMIN_EMAIL = 'failed@example.test';
+  const mailFailureTenant = 'trial-mail-failure';
+  addTenant(mailFailureTenant, { status: 'essai', trialEndsAt: past, paidUntil: null });
+  const failedExpiry = await alerts.runSchoolExpiryAlerts();
+  assert.equal(failedExpiry.alerted, 0, 'un e-mail refusé ne doit pas être compté comme une alerte envoyée');
+  assert.equal(failedExpiry.skipped, failedExpiry.checked);
+  assert.equal(get('SELECT 1 AS present FROM app_settings WHERE key LIKE ?', `superadmin_school_expiry:${mailFailureTenant}:%`), null,
+    'un échec e-mail libère le marqueur pour permettre une nouvelle tentative');
+  const failedCalls = mailCalls.filter((message) => message.to === 'failed@example.test').length;
+  await alerts.runSchoolExpiryAlerts();
+  assert.equal(mailCalls.filter((message) => message.to === 'failed@example.test').length, failedCalls + 1,
+    'l’échec d’acheminement peut être repris au prochain passage du job');
+
+  process.env.SUPERADMIN_EMAIL = 'owner@example.test';
+  process.env.SUPERADMIN_EMAIL_ALIASES = 'failed@example.test';
+  const mixedDelivery = await alerts.alertSuperAdmins({ title: 'Test de livraison mixte', body: 'Test.' });
+  assert.deepEqual(mixedDelivery, { sent: 1, queued: 0, failed: 1, skipped: false },
+    'les résultats comptent les livraisons, files et échecs séparément');
+  process.env.SUPERADMIN_EMAIL = '';
+  process.env.SUPERADMIN_EMAIL_ALIASES = '';
+  addTenant('trial-no-recipient', { status: 'essai', trialEndsAt: past, paidUntil: null });
+  const noRecipient = await alerts.runSchoolExpiryAlerts();
+  assert.ok(noRecipient.checked >= 1);
+  assert.equal(noRecipient.skipped, noRecipient.checked);
+  assert.equal(get('SELECT 1 AS present FROM app_settings WHERE key LIKE ?', 'superadmin_school_expiry:trial-no-recipient:%'), null,
+    'l’absence de destinataire ne consomme pas le marqueur d’échéance');
+
+  process.env.SUPERADMIN_EMAIL = 'owner@example.test';
+  process.env.SUPERADMIN_EMAIL_ALIASES = '';
+  const appModule = await import('../server/app.js');
+  await appModule.ready;
+  const { hashPassword } = await import('../server/auth.js');
+  addUser({
+    id: 'lockout-user', email: 'lockout@example.test', name: 'Compte verrouillé',
+    role: 'admin', tenantId: 'school-a',
+  });
+  run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword('Correct-Login-Password-2026!'), 'lockout-user');
+  appServer = appModule.app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => appServer.once('listening', resolve));
+  const api = `http://127.0.0.1:${appServer.address().port}`;
+  const login = async () => fetch(`${api}/api/auth/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'lockout@example.test', password: 'Wrong-Login-Password-2026!' }),
+  });
+  const lockoutBefore = emailRows('alerte-superadmin').filter((row) => /Verrouillage/.test(row.subject)).length;
+  for (let attempt = 1; attempt <= 7; attempt += 1) {
+    const result = await login();
+    assert.equal(result.status, 401, `échec ${attempt} attendu avant le verrouillage`);
+  }
+  assert.equal(emailRows('alerte-superadmin').filter((row) => /Verrouillage/.test(row.subject)).length, lockoutBefore,
+    'aucune alerte n’est émise avant le seuil de huit échecs');
+  const eighthAttempt = await login();
+  assert.equal(eighthAttempt.status, 401, 'la huitième tentative échouée déclenche la limite de connexion');
+  await waitUntil(() => emailRows('alerte-superadmin').filter((row) => /Verrouillage/.test(row.subject)).length === lockoutBefore + 1,
+    'le seuil de verrouillage n’a pas alerté la super-administration');
+  const locked = await login();
+  assert.equal(locked.status, 429, 'les tentatives suivantes sont verrouillées pendant cinq minutes');
+  assert.equal(emailRows('alerte-superadmin').filter((row) => /Verrouillage/.test(row.subject)).length, lockoutBefore + 1,
+    'le verrouillage ne produit qu’une alerte au franchissement du seuil');
+
+  // Sans fournisseur, les e-mails du personnel doivent être conservés en file
+  // (pas supprimés silencieusement parce que mailReady() est faux).
+  addUser({ id: 'notify-admin-queue', email: 'admin-queue@example.test', name: 'Direction en file', role: 'admin', tenantId: 'school-a' });
+  addUser({ id: 'notify-teacher-queue', email: 'teacher-queue@example.test', name: 'Enseignant en file', role: 'teacher', tenantId: 'school-a' });
+  process.env.MAIL_PROVIDER = 'none';
+  const callsBeforeQueue = mailCalls.length;
+  const beforeStaffQueue = emailRows().length;
+  const staffRecipients = await notifications.notifyStaff({
+    schoolId: 'school-a', title: 'Notification à mettre en file', body: 'Test sans fournisseur.', kind: 'test-notification',
+  });
+  assert.equal(staffRecipients, 3);
+  const staffQueue = emailRows().slice(beforeStaffQueue);
+  assert.equal(staffQueue.length, 3, 'chaque direction/enseignant doit créer une entrée de file');
+  assert.deepEqual(new Set(staffQueue.map((item) => item.to_email)), new Set([
+    'admin-queue@example.test', 'teacher-queue@example.test', 'lockout@example.test',
+  ]));
+  assert(staffQueue.every((item) => item.status === 'en_attente'), 'les e-mails sans fournisseur restent en attente');
+  assert.equal(mailCalls.length, callsBeforeQueue, 'le test sans fournisseur ne doit pas appeler le relais local');
+
+  const beforeAnnouncementQueue = emailRows().length;
+  await notifications.notifyAnnouncement({
+    schoolId: 'school-a',
+    announcement: { id: 'announcement-queue', title: 'Annonce en file', body: 'Relais à rétablir.', category: 'annonce', audience: 'enseignants' },
+  });
+  const announcementQueue = emailRows().slice(beforeAnnouncementQueue);
+  assert.equal(announcementQueue.length, 1, 'l’annonce à l’équipe doit aussi être conservée sans fournisseur');
+  assert.equal(announcementQueue[0].to_email, 'teacher-queue@example.test');
+  assert.equal(announcementQueue[0].status, 'en_attente');
+
+  process.env.MAIL_PROVIDER = 'relay';
+  const { flushMailQueue, sendMail } = await import('../server/mailer.js');
+  await flushMailQueue({ limit: 40 });
+  for (const queued of [...staffQueue, ...announcementQueue]) {
+    assert.equal(get('SELECT status FROM email_outbox WHERE id = ?', queued.id)?.status, 'envoye',
+      'la file du personnel doit être vidée après rétablissement du relais');
+  }
+
+  const permanentFailure = await sendMail({
+    to: 'failed@example.test', subject: 'Refus permanent de test', html: '<p>contenu local</p>', kind: 'retry-test',
+  });
+  assert.equal(permanentFailure.status, 'echec');
+  const permanentRow = get('SELECT attempts, next_attempt_at FROM email_outbox WHERE id = ?', permanentFailure.id);
+  assert.equal(permanentRow.attempts, 1, 'un refus permanent ne doit pas être retenté immédiatement');
+  assert.equal(permanentRow.next_attempt_at, null, 'un refus permanent ne doit pas entrer dans la reprise automatique');
+
+  const temporaryFailure = await sendMail({
+    to: 'retry-mail@example.test', subject: 'Panne temporaire de test', html: '<p>contenu local</p>', kind: 'retry-test',
+  });
+  assert.equal(temporaryFailure.status, 'echec');
+  const temporaryRow = get('SELECT attempts, next_attempt_at FROM email_outbox WHERE id = ?', temporaryFailure.id);
+  assert.equal(temporaryRow.attempts, 2, 'la panne temporaire garde le nombre de tentatives immédiates');
+  assert.ok(temporaryRow.next_attempt_at, 'la panne temporaire doit programmer une reprise');
+  const callsBeforeNotDueFlush = mailCalls.length;
+  const notDue = await flushMailQueue({ limit: 40 });
+  assert.equal(notDue.tentatives, 0, 'le worker attend l’échéance programmée');
+  assert.equal(mailCalls.length, callsBeforeNotDueFlush, 'aucun message n’est renvoyé avant sa prochaine échéance');
+
+  run('UPDATE email_outbox SET next_attempt_at = ? WHERE id = ?',
+    new Date(Date.now() - 1_000).toISOString(), temporaryFailure.id);
+  transientRelayShouldFail = false;
+  const recovered = await flushMailQueue({ limit: 40 });
+  assert.equal(recovered.tentatives, 1);
+  assert.equal(recovered.envoye, 1);
+  const recoveredRow = get('SELECT status, attempts, next_attempt_at FROM email_outbox WHERE id = ?', temporaryFailure.id);
+  assert.equal(recoveredRow.status, 'envoye');
+  assert.equal(recoveredRow.attempts, 3);
+  assert.equal(recoveredRow.next_attempt_at, null);
+  assert.equal(mailCalls.filter((message) => message.to === 'retry-mail@example.test').length, 3,
+    'deux appels temporaires initiaux et un seul appel après rétablissement');
+
+  const expiredId = uid('mail');
+  run(`INSERT INTO email_outbox
+      (id,to_email,subject,kind,status,created_at,html,text_body,attempts)
+      VALUES (?, 'expired@example.test', 'Old queued message', 'retry-test', 'en_attente', ?, '<p>old</p>', 'old body', 0)`,
+  expiredId, new Date(Date.now() - 31 * 86_400_000).toISOString());
+  await flushMailQueue({ limit: 40 });
+  const expiredRow = get('SELECT status, error, html, text_body, next_attempt_at FROM email_outbox WHERE id = ?', expiredId);
+  assert.equal(expiredRow.status, 'echec', 'un message trop ancien reste visible comme échec, pas en attente silencieuse');
+  assert.match(expiredRow.error, /Contenu expiré/);
+  assert.equal(expiredRow.html, null);
+  assert.equal(expiredRow.text_body, null);
+  assert.equal(expiredRow.next_attempt_at, null);
+
+  const textOnlyId = uid('mail');
+  run(`INSERT INTO email_outbox
+      (id,to_email,subject,kind,status,created_at,text_body,attempts)
+      VALUES (?, 'text-only@example.test', 'Text-only queued message', 'retry-test', 'en_attente', ?, 'local body', 0)`,
+  textOnlyId, now());
+  const textOnlyFlush = await flushMailQueue({ limit: 40 });
+  assert.equal(textOnlyFlush.envoye, 1, 'une ancienne ligne en texte brut reste relançable');
+  assert.equal(get('SELECT status FROM email_outbox WHERE id = ?', textOnlyId)?.status, 'envoye');
+  assert.equal(mailCalls.find((message) => message.to === 'text-only@example.test')?.text, 'local body');
+
+  const noContentId = uid('mail');
+  run(`INSERT INTO email_outbox
+      (id,to_email,subject,kind,status,created_at,attempts)
+      VALUES (?, 'empty-body@example.test', 'Empty queued message', 'retry-test', 'en_attente', ?, 0)`,
+  noContentId, now());
+  await flushMailQueue({ limit: 40 });
+  const noContentRow = get('SELECT status, error FROM email_outbox WHERE id = ?', noContentId);
+  assert.equal(noContentRow.status, 'echec', 'une ligne sans contenu ne reste pas bloquée silencieusement en attente');
+  assert.match(noContentRow.error, /Contenu non conservé/);
+
+  const unauthenticatedCron = await fetch(`${api}/api/cron/mail`);
+  assert.equal(unauthenticatedCron.status, 401, 'le vidage de la file doit être protégé par le secret de cron');
+  const authorizedCron = await fetch(`${api}/api/cron/mail`, {
+    headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` },
+  });
+  assert.equal(authorizedCron.status, 200);
+  assert.equal((await authorizedCron.json()).ok, true);
+
+  console.log('✓ politique SMS parentale, e-mails obligatoires, annonces/communiqués et alertes superadmin');
+  console.log('✓ file e-mail : reprises temporaires planifiées, erreurs permanentes visibles et contenu expiré signalé');
+  console.log('✓ tâche planifiée de reprise e-mail authentifiée');
+} finally {
+  if (appServer) await new Promise((resolve) => appServer.close(resolve));
+  closeDatabase();
+  await new Promise((resolve) => mailRelay.close(resolve));
+  await rm(tempDir, { recursive: true, force: true });
+}

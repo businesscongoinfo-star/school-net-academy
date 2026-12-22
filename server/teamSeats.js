@@ -7,7 +7,8 @@ const TEAM_ACCOUNT_ROLES = "role IN ('admin', 'staff', 'teacher') AND platform_r
 export function activeTeamSeatCount(tenantId) {
   const row = get(
     `SELECT COUNT(*) AS count FROM users
-      WHERE tenant_id = ? AND ${TEAM_ACCOUNT_ROLES} AND COALESCE(status, 'actif') = 'actif'`,
+      WHERE tenant_id = ? AND ${TEAM_ACCOUNT_ROLES} AND deleted_at IS NULL
+        AND COALESCE(status, 'actif') = 'actif'`,
     tenantId,
   );
   return Number(row?.count ?? 0);

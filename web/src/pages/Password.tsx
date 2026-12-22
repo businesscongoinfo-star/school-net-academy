@@ -135,7 +135,9 @@ export function ResetPassword() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const token = params.get('token') ?? '';
-  const [supabase] = useState(() => readSupabaseRecoveryTokens(window.location));
+  const [supabase] = useState(() => typeof window === 'undefined'
+    ? { accessToken: '', type: '', error: '' }
+    : readSupabaseRecoveryTokens(window.location));
   const accessToken = supabase.accessToken;
   useEffect(() => {
     if (accessToken || supabase.type || supabase.error) {

@@ -10,6 +10,7 @@ delete process.env.STUDENT_PORTAL_PILOT;
 delete process.env.VERCEL;
 
 const { migrate, run, get } = await import('../server/db.js');
+const { setSetting } = await import('../server/settings.js');
 const {
   applyDueAutomaticAbsences,
   attendancePeriodForSession,
@@ -73,11 +74,27 @@ assert.deepEqual(timeZonesForCountry('CG'), ['Africa/Brazzaville'], 'Congo schoo
 assert.equal(attendanceTimeZoneOptions('attendance-test').countryCode, 'CG');
 assert.equal(attendanceAutomationConfig('attendance-test').timeZone, 'Africa/Brazzaville',
   'the default timezone follows the school country');
-assert.equal(attendanceAutomationConfig('attendance-test').graceMinutes, 15,
-  'the configurable delay defaults to fifteen minutes for existing schools');
+assert.equal(attendanceAutomationConfig('attendance-test').enabled, true,
+  'automatic absences are enabled for schools with a timetable by default');
+assert.equal(attendanceAutomationConfig('attendance-test').graceMinutes, 0,
+  'the default threshold is the scheduled course start');
+setSetting('attendance_automation:attendance-test', {
+  enabled: false, graceMinutes: 15, timeZone: 'Africa/Brazzaville',
+});
+assert.equal(attendanceAutomationConfig('attendance-test').enabled, true,
+  'legacy opt-in settings are migrated to the new automatic default');
+assert.equal(attendanceAutomationConfig('attendance-test').graceMinutes, 0,
+  'legacy settings use the new exact-start threshold');
 assert.throws(() => saveAttendanceAutomationConfig('attendance-test', {
   enabled: true, graceMinutes: 15, timeZone: 'Pacific/Kiritimati',
 }), /correspondant au pays/);
+const justBeforeDefaultStart = applyDueAutomaticAbsences(new Date('2026-11-16T07:59:00.000Z'), 'worker-default-before');
+assert.equal(justBeforeDefaultStart.created.length, 0, 'do not mark before the scheduled start');
+const defaultStart = applyDueAutomaticAbsences(new Date('2026-11-16T08:00:00.000Z'), 'worker-default-start');
+assert.deepEqual(defaultStart.created.map((item) => item.studentId), ['stu-full-day', 'stu-morning', 'stu-present'],
+  'without a saved setup, the schedule automatically marks unpointed active students absent at course start');
+assert.ok(defaultStart.created.every((item) => item.session === 'Avant-midi'));
+assert.equal(get(`SELECT status FROM attendance WHERE id=?`, defaultStart.created[0].attendanceId)?.status, 'absent');
 saveAttendanceAutomationConfig('attendance-test', {
   enabled: true, graceMinutes: 15, timeZone: 'Africa/Brazzaville',
 });
@@ -152,6 +169,14 @@ assert.equal(applyDueAutomaticAbsences(new Date('2026-11-09T08:04:00.000Z'), 'wo
 const customGrace = applyDueAutomaticAbsences(new Date('2026-11-09T08:05:00.000Z'), 'worker-custom');
 assert.deepEqual(customGrace.created.map((item) => item.studentId), ['stu-custom-grace'],
   'an absent student is recorded exactly at the school-configured five-minute threshold');
+
+saveAttendanceAutomationConfig('attendance-test', {
+  enabled: false, graceMinutes: 0, timeZone: 'Africa/Brazzaville',
+});
+assert.equal(attendanceAutomationConfig('attendance-test').enabled, false,
+  'a current, explicit school setting can still disable automatic absences');
+assert.equal(applyDueAutomaticAbsences(new Date('2026-11-30T08:00:00.000Z'), 'worker-disabled').created.length, 0,
+  'the scheduler respects a deliberate opt-out even when a scheduled course is due');
 
 run("UPDATE tenants SET country='Kiribati', country_code='KI', currency='AUD' WHERE id='attendance-test'");
 assert.equal(timeZonesForCountry('KI').includes('Pacific/Kiritimati'), true,

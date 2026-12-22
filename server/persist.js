@@ -345,6 +345,9 @@ export function writeGuard() {
   const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
   return async function durableWrites(req, res, next) {
     const path = String(req.path || req.url || '');
+    // Le compteur n'accepte aucune donnée de requête; son incrément est atomique
+    // directement dans Supabase et ne doit pas sérialiser les pages visitées.
+    if (req.method === 'POST' && path === '/api/page-views') return next();
     const oauthCallback = req.method === 'GET' && path === '/api/auth/oauth/google/callback';
     if (!supabaseConfigured || (!MUTATING.has(req.method) && !oauthCallback) || !path.startsWith('/api')) return next();
 

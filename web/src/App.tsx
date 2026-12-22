@@ -6,6 +6,7 @@ import { useAuth } from './lib/auth';
 import { hasStaffModule, hasStaffPermission } from './lib/staff-permissions';
 import { get } from './lib/api';
 import { useLanguage, translate } from './lib/language';
+import { shouldCountPublicView } from './lib/page-view-scope.mjs';
 import { supabaseRecoveryRedirect } from './lib/supabase-recovery.mjs';
 import { AppShell } from './components/layout';
 import { StaticI18nAttributes } from './components/static-i18n-attributes';
@@ -80,6 +81,29 @@ function Splash() {
       </div>
     </div>
   );
+}
+
+let lastPageViewLocationKey: string | null = null;
+
+/** Counts public content views only; platform staff are filtered in memory. */
+function PageViewTracker() {
+  const { key, pathname } = useLocation();
+  const { user, loading } = useAuth();
+  useEffect(() => {
+    if (window.self !== window.top || !shouldCountPublicView(pathname, user, loading)) return;
+    const locationKey = key || 'default';
+    if (lastPageViewLocationKey === locationKey) return;
+    lastPageViewLocationKey = locationKey;
+    void fetch('/api/page-views', {
+      method: 'POST',
+      credentials: 'omit',
+      keepalive: true,
+      referrerPolicy: 'no-referrer',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }).catch(() => undefined);
+  }, [key, pathname, loading, user?.platformRole]);
+  return null;
 }
 
 const TITLES: Record<string, string> = {
@@ -239,6 +263,7 @@ export function App() {
   return (
     <ErrorBoundary>
       <StaticI18nAttributes />
+      <PageViewTracker />
       <RouteTitle />
       <Routes>
       <Route path="/" element={<Landing />} />

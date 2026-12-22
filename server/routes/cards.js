@@ -11,6 +11,7 @@ import { userHasStaffPermission } from '../roles.js';
 import { studentFeeAccess, publicStudentFeeAccess } from '../studentAccess.js';
 import { schoolLocalDate, schoolLocalTime } from '../attendanceAutomation.js';
 import { cardTypeForStudent } from '../cardTypes.js';
+import { cardDatesFor, cardDateStatus, defaultCardDates } from '../cardValidity.js';
 
 const router = Router();
 
@@ -31,12 +32,15 @@ export function newCardCode() {
 }
 
 export function issueCard(studentId) {
-  const student = get('SELECT id, card_code FROM students WHERE id = ?', studentId);
+  const student = get('SELECT id, card_code AS cardCode, school_id AS schoolId FROM students WHERE id = ?', studentId);
   if (!student) return null;
-  const code = student.card_code || newCardCode();
+  const code = student.cardCode || newCardCode();
   const ts = now();
-  run('UPDATE students SET card_code = ?, card_issued_at = COALESCE(card_issued_at, ?), updated_at = ? WHERE id = ?',
-    code, ts, ts, studentId);
+  const defaults = defaultCardDates(schoolLocalDate(student.schoolId));
+  run(`UPDATE students SET card_code = ?, card_issued_at = COALESCE(card_issued_at, ?),
+       card_valid_from = COALESCE(card_valid_from, ?), card_valid_until = COALESCE(card_valid_until, ?),
+       updated_at = ? WHERE id = ?`,
+  code, ts, defaults.validFrom, defaults.validUntil, ts, studentId);
   return code;
 }
 
@@ -44,6 +48,7 @@ const baseSelect = `SELECT s.id AS studentId, s.first_name AS firstName, s.last_
        s.matricule, s.gender, s.birth_date AS birthDate, s.status, s.student_type AS studentType,
        s.academic_level AS academicLevel,
        s.card_code AS cardCode, s.nfc_tag AS nfcTag, s.card_issued_at AS issuedAt,
+       s.card_valid_from AS cardValidFrom, s.card_valid_until AS cardValidUntil,
        s.photo_url AS photo, s.photo_thumb AS photoThumb,
        s.guardian_name AS guardianName, s.guardian_phone AS guardianPhone,
        s.school_id AS schoolId,
@@ -91,6 +96,15 @@ function accessBlockedMessage(access) {
   return `Accès refusé : ${detail || 'des frais scolaires ou d’examen'} restent impayés. Enregistrez le paiement ou demandez une dérogation à la direction, à la finance ou au responsable de pointage habilité.`;
 }
 
+function requireCurrentCardValidity(card, schoolId) {
+  const today = schoolLocalDate(schoolId);
+  const dates = cardDatesFor(card, today);
+  const status = cardDateStatus(dates, today);
+  if (status === 'not-yet-valid') throw conflict(`Cette carte sera valide à partir du ${dates.validFrom}.`);
+  if (status === 'expired') throw conflict(`Cette carte a expiré le ${dates.validUntil}. Demandez à la direction de la renouveler.`);
+  return dates;
+}
+
 function validCalendarDate(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
@@ -104,17 +118,23 @@ function validCalendarDate(value) {
  * logo, sa signature et son cachet sur `tenants`. Une carte créée avant que
  * l'école ne dépose son logo reste lisible (initiales et nom de la plateforme).
  */
-function toCard(row, fallbackSchoolId = null) {
+function toCard(row, fallbackSchoolId = null, todayOverride = null) {
   if (!row) return null;
-  const year = new Date().getFullYear();
+  const schoolId = row.schoolId ?? fallbackSchoolId;
+  const today = todayOverride ?? schoolLocalDate(schoolId);
+  const year = Number(today.slice(0, 4)) || new Date().getFullYear();
   const birthYear = row.birthDate ? Number(String(row.birthDate).slice(0, 4)) : null;
-  const brand = brandingOf(row.schoolId ?? fallbackSchoolId);
+  const dates = cardDatesFor(row, today);
+  const brand = brandingOf(schoolId);
   return {
     ...row,
     cardType: cardTypeForStudent(row),
     cardCode: row.cardCode ?? null,
     nfcTag: row.nfcTag ?? null,
     issuedAt: row.issuedAt ?? null,
+    validFrom: dates.validFrom,
+    validUntil: dates.validUntil,
+    validityStatus: cardDateStatus(dates, today),
     schoolName: brand.schoolName,
     schoolShort: brand.schoolShort,
     city: brand.city ?? 'Brazzaville',
@@ -126,7 +146,6 @@ function toCard(row, fallbackSchoolId = null) {
     platformName: brand.platformName,
     platformShort: brand.platformShort,
     schoolYear: `${year}-${year + 1}`,
-    validUntil: `${year + 1}-07-31`,
     age: birthYear ? year - birthYear : null,
     // QR code : page publique de vérification (utilisable par tout personnel,
     // même sans compte). Le pointage reste possible depuis cette page.
@@ -162,7 +181,7 @@ router.get('/', asyncHandler(async (req, res) => {
   if (state === 'nfc') filters.push('s.nfc_tag IS NOT NULL');
 
   const rows = all(`${baseSelect} WHERE ${filters.join(' AND ')} ORDER BY s.last_name COLLATE NOCASE, s.first_name`, ...params);
-  const items = rows.map((row) => redactCard(req.user, toCard(row, schoolIdOf(req.user))));
+  const items = rows.map((row) => redactCard(req.user, toCard(row, schoolIdOf(req.user), localDate)));
   const totals = get(`SELECT COUNT(*) AS total,
       SUM(CASE WHEN card_code IS NOT NULL THEN 1 ELSE 0 END) AS issued,
       SUM(CASE WHEN nfc_tag IS NOT NULL THEN 1 ELSE 0 END) AS nfc
@@ -209,11 +228,16 @@ router.get('/:studentId', asyncHandler(async (req, res) => {
 router.post('/:studentId/issue', asyncHandler(async (req, res) => {
   ensureStaff(req);
   const school = schoolScope(req.user);
-  const row = get(`SELECT id FROM students s WHERE s.id = ? AND ${school.sql}`, req.params.studentId, ...school.params);
+  const row = get(`SELECT s.id, s.school_id AS schoolId FROM students s WHERE s.id = ? AND ${school.sql}`,
+    req.params.studentId, ...school.params);
   if (!row) throw notFound('Élève introuvable.');
   const code = newCardCode();
   const ts = now();
-  run('UPDATE students SET card_code = ?, card_issued_at = ?, updated_at = ? WHERE id = ?', code, ts, ts, req.params.studentId);
+  const defaults = defaultCardDates(schoolLocalDate(row.schoolId));
+  run(`UPDATE students SET card_code = ?, card_issued_at = ?,
+       card_valid_from = COALESCE(card_valid_from, ?), card_valid_until = COALESCE(card_valid_until, ?),
+       updated_at = ? WHERE id = ?`,
+  code, ts, defaults.validFrom, defaults.validUntil, ts, req.params.studentId);
   void notifyStudent(req.params.studentId, {
     kind: 'carte',
     title: 'Nouvelle carte scolaire',
@@ -221,6 +245,35 @@ router.post('/:studentId/issue', asyncHandler(async (req, res) => {
     sms: `School Net Academy : nouvelle carte scolaire emise (${code}). L'ancienne n'est plus valable.`,
   });
   res.json({ card: toCard(get(`${baseSelect} WHERE s.id = ?`, req.params.studentId)) });
+}));
+
+/** Seule la direction peut définir la période pendant laquelle la carte est valide. */
+router.patch('/:studentId/validity', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden('Seule la direction peut modifier les dates de validité des cartes.');
+  const data = parseBody(z.object({
+    validFrom: z.string().refine(validCalendarDate, 'Date de début invalide.'),
+    validUntil: z.string().refine(validCalendarDate, 'Date d’expiration invalide.'),
+  }).strict(), req.body);
+  if (data.validFrom > data.validUntil) throw badRequest('La date de début doit précéder la date d’expiration.');
+
+  const school = schoolScope(req.user);
+  const student = get(`SELECT s.id, s.school_id AS schoolId, s.card_code AS cardCode,
+      s.card_issued_at AS issuedAt, s.card_valid_from AS cardValidFrom,
+      s.card_valid_until AS cardValidUntil
+    FROM students s WHERE s.id = ? AND ${school.sql}`,
+  req.params.studentId, ...school.params);
+  if (!student) throw notFound('Élève introuvable.');
+  if (!student.cardCode) throw conflict('Émettez d’abord la carte avant de régler sa période de validité.');
+
+  const today = schoolLocalDate(student.schoolId);
+  const before = cardDatesFor(student, today);
+  run('UPDATE students SET card_valid_from = ?, card_valid_until = ?, updated_at = ? WHERE id = ?',
+    data.validFrom, data.validUntil, now(), student.id);
+  recordAudit({
+    req, action: 'carte.validite.modifiee', entity: 'student_card', entityId: student.id,
+    before, after: { validFrom: data.validFrom, validUntil: data.validUntil },
+  });
+  res.json({ card: toCard(get(`${baseSelect} WHERE s.id = ?`, student.id)) });
 }));
 
 /** Associe (ou retire) le badge NFC physique. */
@@ -397,6 +450,8 @@ router.post('/:studentId/sign', asyncHandler(async (req, res) => {
   const access = studentFeeAccess(db, { studentId: card.studentId, schoolId, today: schoolLocalDate(schoolId) });
   if (!access.allowed) throw conflict(accessBlockedMessage(access));
   if (!card.cardCode) issueCard(card.studentId);
+  const currentCard = get(`${baseSelect} WHERE s.id = ?`, card.studentId);
+  requireCurrentCardValidity(currentCard, schoolId);
   const result = signPresence(card.studentId, {
     status: data.status ?? 'present', source: data.source ?? 'carte', schoolId,
   });
@@ -461,6 +516,8 @@ router.post('/scan', asyncHandler(async (req, res) => {
     return;
   }
   if (!row.cardCode) issueCard(row.studentId);
+  const currentCard = get(`${baseSelect} WHERE s.id = ?`, row.studentId);
+  requireCurrentCardValidity(currentCard, schoolId);
   const result = signPresence(found.id, {
     status: data.status ?? 'present', source: data.source ?? 'carte', schoolId,
   });

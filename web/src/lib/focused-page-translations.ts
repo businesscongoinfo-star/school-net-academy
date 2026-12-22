@@ -94,6 +94,7 @@ export const FOCUSED_PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
   ],
   'Adresse e-mail concernée': ['Email address', 'Anwani ya barua pepe', 'عنوان البريد الإلكتروني', 'Endereço de e-mail'],
   'Autres informations légales': ['Other legal information', 'Taarifa nyingine za kisheria', 'معلومات قانونية أخرى', 'Outras informações legais'],
+  'Sommaire': ['Contents', 'Yaliyomo', 'المحتويات', 'Índice'],
   "Conditions d'utilisation": ['Terms of use', 'Masharti ya matumizi', 'شروط الاستخدام', 'Termos de utilização'],
   'Confirmer le désabonnement': ['Confirm unsubscribe', 'Thibitisha kujiondoa', 'تأكيد إلغاء الاشتراك', 'Confirmar o cancelamento da subscrição'],
   'Dernière mise à jour :': ['Last updated:', 'Ilisasishwa mwisho:', 'آخر تحديث:', 'Última atualização:'],

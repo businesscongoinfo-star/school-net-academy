@@ -16,8 +16,13 @@ import { useToast } from '../components/toast';
 import { StaticText } from '../components/static-text';
 
 
-type FormState = { title: string; body: string; audience: string; status: string };
-const emptyForm: FormState = { title: '', body: '', audience: 'tous', status: 'publie' };
+type AnnouncementCategory = 'annonce' | 'communique';
+type FormState = { title: string; body: string; category: AnnouncementCategory; audience: string; status: string };
+const CATEGORY_LABEL: Record<AnnouncementCategory, string> = {
+  annonce: 'Annonce',
+  communique: 'Communiqué',
+};
+const emptyForm: FormState = { title: '', body: '', category: 'annonce', audience: 'tous', status: 'publie' };
 
 export function Announcements() {
   const __snaLanguage = useLanguageForStaticUI();
@@ -64,6 +69,7 @@ export function Announcements() {
     setForm({
       title: announcement.title,
       body: announcement.body,
+      category: announcement.category ?? 'annonce',
       audience: announcement.audience,
       status: 'brouillon',
     });
@@ -77,6 +83,7 @@ export function Announcements() {
     setForm({
       title: announcement.title,
       body: announcement.body,
+      category: announcement.category ?? 'annonce',
       audience: announcement.audience,
       status: announcement.status,
     });
@@ -204,7 +211,8 @@ export function Announcements() {
                 <div>
                   <h3 style={{ fontSize: 14.5 }}>{announcement.title}</h3>
                   <div className="row gap-8 wrap mt-4">
-                    <Badge tone={toneOf(AUDIENCE, announcement.audience)}><Users size={11} /> {labelOf(AUDIENCE, announcement.audience)}</Badge>
+                    <Badge tone="primary">{__snaT(CATEGORY_LABEL[announcement.category ?? 'annonce'] ?? 'Annonce')}</Badge>
+                    <Badge tone={toneOf(AUDIENCE, announcement.audience)}><Users size={11} /> {__snaT(labelOf(AUDIENCE, announcement.audience))}</Badge>
                     <Badge tone={announcement.status === 'publie' ? 'success' : 'warning'}>
                       {announcement.status === 'publie' ? 'Publiée' : 'Brouillon'}
                     </Badge>
@@ -268,6 +276,12 @@ export function Announcements() {
             <Textarea id="anBody" rows={6} value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} placeholder="Détaillez l'information à communiquer…" />
           </Field>
           <div className="form-grid">
+            <Field label={__snaT("Type de communication")} htmlFor="anCategory">
+              <Select id="anCategory" value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value as AnnouncementCategory })}>
+                <option value="annonce">{__snaT("Annonce")}</option>
+                <option value="communique">{__snaT("Communiqué")}</option>
+              </Select>
+            </Field>
             <Field label={__snaT("Audience")} htmlFor="anAudience">
               <Select id="anAudience" value={form.audience} onChange={(event) => setForm({ ...form, audience: event.target.value })}>
                 {Object.entries(AUDIENCE).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}

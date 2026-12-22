@@ -9,6 +9,7 @@ import { mailReady } from './settings.js';
 import { flushMailQueue } from './mailer.js';
 import { runAutomaticAbsenceJob } from './attendanceAutomation.js';
 import { runAutomaticDunningJob } from './financeDunning.js';
+import { runSchoolExpiryAlerts } from './superadmin-alerts.js';
 
 /*
  * Un envoi de notification ou une intégration qui échoue ne doit jamais arrêter
@@ -25,10 +26,27 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`  Données   : ${process.env.DB_FILE || 'data/school-net.db'}`);
   console.log(`  Persistance : ${persistenceMode()}`);
   /*
-   * Après un redémarrage, les messages restés en file (canal indisponible la
-   * veille, redéploiement) repartent seuls dès qu'un fournisseur est actif.
+   * Reprise périodique des e-mails ordinaires : un incident temporaire du
+   * fournisseur ne doit pas laisser la file figée jusqu'au prochain déploiement.
+   * Le worker ne journalise que des nombres, jamais les destinataires ni le contenu.
    */
-  if (mailReady()) setTimeout(() => { flushMailQueue({ limit: 20 }).catch(() => null); }, 3_000);
+  let mailQueueRunning = false;
+  const runMailQueue = async () => {
+    if (mailQueueRunning || !mailReady()) return;
+    mailQueueRunning = true;
+    try {
+      const result = await flushMailQueue({ limit: 40 });
+      if (result.saved === false) console.warn('[email-queue] reprise reportée : persistance ou verrou indisponible.');
+      if (result.echec) console.warn(`[email-queue] ${result.echec} message(s) à reprendre`);
+    } catch {
+      console.error('[email-queue] Reprise e-mail indisponible.');
+    } finally {
+      mailQueueRunning = false;
+    }
+  };
+  if (mailReady()) setTimeout(() => { void runMailQueue(); }, 3_000).unref?.();
+  const mailQueueTimer = setInterval(() => { void runMailQueue(); }, 60_000);
+  mailQueueTimer.unref?.();
   let attendanceJobRunning = false;
   const runAttendance = async () => {
     if (attendanceJobRunning) return;
@@ -43,8 +61,9 @@ const server = app.listen(PORT, '0.0.0.0', () => {
       attendanceJobRunning = false;
     }
   };
-  // Le planificateur ne crée aucune absence tant qu'une direction n'a pas
-  // activé l'option par établissement. Il suit les horaires locaux scolaires.
+  // La règle est active par défaut pour les établissements ayant un emploi du
+  // temps; la direction peut ensuite la désactiver ou ajuster son délai. Les
+  // heures sont évaluées dans le fuseau local de chaque établissement.
   const attendanceTimer = setInterval(() => { void runAttendance(); }, 60_000);
   attendanceTimer.unref?.();
   setTimeout(() => { void runAttendance(); }, 5_000).unref?.();
@@ -69,6 +88,23 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   const dunningTimer = setInterval(() => { void runDunning(); }, 60 * 60_000);
   dunningTimer.unref?.();
   setTimeout(() => { void runDunning(); }, 8_000).unref?.();
+
+  let schoolExpiryJobRunning = false;
+  const runSchoolExpiries = async () => {
+    if (schoolExpiryJobRunning) return;
+    schoolExpiryJobRunning = true;
+    try {
+      const result = await runSchoolExpiryAlerts();
+      if (result.alerted) console.log(`[platform] ${result.alerted} alerte(s) d’expiration d’établissement envoyée(s)`);
+    } catch (error) {
+      console.error('[platform] alertes d’expiration :', error?.message ?? error);
+    } finally {
+      schoolExpiryJobRunning = false;
+    }
+  };
+  const schoolExpiryTimer = setInterval(() => { void runSchoolExpiries(); }, 60 * 60_000);
+  schoolExpiryTimer.unref?.();
+  setTimeout(() => { void runSchoolExpiries(); }, 10_000).unref?.();
 });
 
 const shutdown = async () => {

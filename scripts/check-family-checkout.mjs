@@ -10,7 +10,6 @@ import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { familyPaymentQuote, feeOperatorsFor, maxPayoutAmountFromBalance, toMonerailsMinor } from '../server/monerailsFees.js';
 import { matchesLegacyCgMobileMoneyPhone, parseMobileMoneyPhone } from '../server/countries.js';
-import { newsletterEmail, renderEmail, resetEmail, welcomeEmail } from '../server/mailer.js';
 
 const renderBlueprint = await readFile(new URL('../render.yaml', import.meta.url), 'utf8');
 assert.match(renderBlueprint, /key: APP_URL\s+value: https:\/\/www\.schoolnetacademy\.com/,
@@ -37,6 +36,14 @@ assert.equal(matchesLegacyCgMobileMoneyPhone('+242222123456', '24222123456'), fa
   'la compatibilité historique ne transforme pas un numéro fixe en numéro mobile');
 console.log('✓ Congo-Brazzaville : zéro national conservé, numéro tronqué rejeté, rapprochement des anciennes collectes préservé.');
 
+// Le rendu d’e-mail lit les réglages de contact : utiliser un schéma temporaire
+// plutôt que dépendre d’une base locale déjà migrée dans le répertoire du clone.
+const templateDir = await mkdtemp(join(tmpdir(), 'sna-family-mail-template-'));
+process.env.DB_FILE = join(templateDir, 'template.db');
+const templateDatabase = await import('../server/db.js');
+templateDatabase.migrate();
+const { newsletterEmail, renderEmail, resetEmail, welcomeEmail } = await import('../server/mailer.js');
+
 const welcomeHtml = welcomeEmail({ name: '<img src=x>', tenantName: 'École <script>alert(1)</script>',
   email: 'test<script>@example.test', temporaryPassword: '<b>&secret' }).html;
 assert(welcomeHtml.includes('École &lt;script&gt;alert(1)&lt;/script&gt;'));
@@ -58,6 +65,8 @@ assert(newsletterHtml.includes('Se désinscrire'));
 assert(newsletterHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
 assert(!newsletterHtml.includes('<script>'), 'le corps HTML de la newsletter reste du texte échappé');
 console.log('✓ Gabarits e-mail : texte brut échappé, liens HTML explicites uniquement.');
+templateDatabase.closeDatabase();
+await rm(templateDir, { recursive: true, force: true });
 
 const mtnQuote = familyPaymentQuote({ principalMinor: 4000, country: 'CG', currency: 'XAF', operator: 'MTN' });
 assert.equal(mtnQuote.totalMinor, 4315);

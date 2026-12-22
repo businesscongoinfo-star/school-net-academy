@@ -255,6 +255,7 @@ export interface Announcement {
   id: string;
   title: string;
   body: string;
+  category: 'annonce' | 'communique';
   audience: 'tous' | 'parents' | 'enseignants' | 'eleves';
   status: 'publie' | 'brouillon';
   publishedAt?: string | null;
@@ -360,7 +361,7 @@ export interface DashboardData {
     type: string; studentName: string; studentId: string; className?: string | null;
   }[];
   topClasses: { id: string; name: string; level: string; studentCount: number; collected: number }[];
-  announcements: { id: string; title: string; body: string; audience: string; publishedAt?: string | null; authorName?: string | null }[];
+  announcements: { id: string; title: string; body: string; category?: 'annonce' | 'communique'; audience: string; publishedAt?: string | null; authorName?: string | null }[];
 }
 
 /* --------------------- Tableaux de bord par métier ---------------------- */
@@ -372,7 +373,7 @@ export interface DashboardSession {
 }
 
 export interface DashboardAnnouncement {
-  id: string; title: string; body: string; audience?: string; publishedAt?: string | null;
+  id: string; title: string; body: string; category?: 'annonce' | 'communique'; audience?: string; publishedAt?: string | null;
   createdAt?: string; authorName?: string | null;
 }
 
@@ -674,6 +675,9 @@ export interface SchoolCard {
   cardCode: string | null;
   nfcTag: string | null;
   issuedAt: string | null;
+  validFrom: string;
+  validUntil: string;
+  validityStatus?: 'valid' | 'expired' | 'not-yet-valid';
   guardianName?: string | null;
   guardianPhone?: string | null;
   classId?: string | null;
@@ -695,7 +699,6 @@ export interface SchoolCard {
   platformShort?: string;
   city: string;
   schoolYear: string;
-  validUntil: string;
   scanPath: string | null;
   signPath?: string | null;
   photo?: string | null;

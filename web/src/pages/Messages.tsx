@@ -58,10 +58,17 @@ const ROLE_LABEL: Record<string, string> = {
 const CATEGORY_TONE: Record<string, 'info' | 'warning' | 'danger' | 'success' | 'neutral'> = {
   support: 'info', scolarite: 'neutral', securite: 'danger', sante: 'warning', paiement: 'success', autre: 'neutral',
 };
+const CATEGORY_LABEL: Record<string, string> = {
+  support: 'Support de l’école', scolarite: 'Scolarité', securite: 'Sécurité',
+  sante: 'Santé', paiement: 'Paiement', autre: 'Autre demande',
+};
 
 export function Messages() {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const categoryLabel = (id: string, fallback: string) => CATEGORY_LABEL[id]
+    ? __snaT(CATEGORY_LABEL[id])
+    : fallback;
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -214,7 +221,7 @@ export function Messages() {
                     <span className="thread-subject">{item.subject}</span>
                     {unread > 0 && <Badge tone="info" dot>{unread}</Badge>}
                   </div>
-                  <div className="muted-xs">{item.categoryLabel} · {item.createdByName ?? 'Famille'}{item.studentName ? ` · ${item.studentName}` : ''}</div>
+                  <div className="muted-xs">{categoryLabel(item.category, item.categoryLabel)} · {item.createdByName ?? 'Famille'}{item.studentName ? ` · ${item.studentName}` : ''}</div>
                   <div className="thread-preview">{item.lastMessagePreview}</div>
                   <div className="tiny muted">{formatDateTime(item.lastMessageAt ?? item.createdAt)}</div>
                 </button>
@@ -234,14 +241,14 @@ export function Messages() {
                 <div>
                   <h3>{current.subject}</h3>
                   <p className="card-sub">
-                    {current.categoryLabel}
+                    {categoryLabel(current.category, current.categoryLabel)}
                     {current.studentName && ` · ${current.studentName}`}
                     {current.createdByName && ` · ouvert par ${current.createdByName}`}
                     {current.status === 'ferme' && ' · clôturée'}
                   </p>
                 </div>
                 <div className="row gap-8">
-                  <Badge tone={CATEGORY_TONE[current.category] ?? 'neutral'}>{current.categoryLabel}</Badge>
+                  <Badge tone={CATEGORY_TONE[current.category] ?? 'neutral'}>{categoryLabel(current.category, current.categoryLabel)}</Badge>
                   {thread.data?.canClose && (
                     <Button variant="ghost" icon={CheckCheck} onClick={() => close.mutate()}>Clôturer</Button>
                   )}
@@ -252,7 +259,7 @@ export function Messages() {
                 {messages.map((message) => (
                   <div key={message.id} className={clsx('bubble', message.mine ? 'bubble-mine' : 'bubble-theirs')}>
                     <div className="bubble-meta">
-                      {message.authorName ?? '—'} · {ROLE_LABEL[message.authorRole] ?? message.authorRole} · {formatDateTime(message.createdAt)}
+                      {message.authorName ?? '—'} · {__snaT(ROLE_LABEL[message.authorRole] ?? message.authorRole)} · {formatDateTime(message.createdAt)}
                     </div>
                     <div className="bubble-body">{message.body}</div>
                   </div>
@@ -316,7 +323,7 @@ export function Messages() {
           <Field label="Sujet">
             <Select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
               {categories.map((category) => (
-                <option key={category.id} value={category.id}>{category.label}</option>
+                <option key={category.id} value={category.id}>{categoryLabel(category.id, category.label)}</option>
               ))}
             </Select>
           </Field>

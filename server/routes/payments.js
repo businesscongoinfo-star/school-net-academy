@@ -10,6 +10,7 @@ import { recordAudit } from '../audit.js';
 import { nextReceiptNumber } from '../finance.js';
 import { toMinor } from '../money.js';
 import { userHasStaffPermission } from '../roles.js';
+import { deferConfirmedFeePayment } from '../superadmin-alerts.js';
 
 const router = Router();
 
@@ -159,6 +160,10 @@ router.post('/', asyncHandler(async (req, res) => {
         method: data.method, paidAt: created.paid_at,
       },
     }).catch(() => undefined);
+    deferConfirmedFeePayment({
+      tenantId: schoolId, reference: receiptNumber, amount: created.amount,
+      currency: created.currency || 'XAF', source: `paiement ${created.type} confirmé`, response: res,
+    });
   }
   res.status(201).json({ payment: created });
 }));
@@ -322,6 +327,10 @@ router.patch('/:id', asyncHandler(async (req, res) => {
         method: updated.method, paidAt: updated.paid_at,
       },
     }).catch(() => undefined);
+    deferConfirmedFeePayment({
+      tenantId: schoolIdOf(req.user), reference: receiptNumber, amount: updated.amount,
+      currency: updated.currency || 'XAF', source: `paiement ${updated.type} confirmé`, response: res,
+    });
   }
   res.json({ payment: updated });
 }));

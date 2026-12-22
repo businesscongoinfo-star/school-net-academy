@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword } from './auth.js';
 import { sendMail, renderEmail } from './mailer.js';
 import {
   smsConfig, smsReady, whatsappConfig, whatsappReady, outboundMessagingEnabled, channelEnabled,
+  familySmsEnabled,
 } from './settings.js';
 import { normalizeInstitutionType } from './institution-types.js';
 import { readContent } from './content.js';
@@ -357,6 +358,8 @@ function smsRequest(config, to, body, idempotencyKey = '') {
 
 const TRANSIENT = (status) => status === 429 || status >= 500;
 const OUTBOUND_MESSAGING_PAUSED_ERROR = 'Les envois SMS et WhatsApp sont suspendus par le super-administrateur.';
+const FAMILY_SMS_POLICY_ERROR = 'SMS parent non envoyé : interrupteur de l’établissement désactivé ou catégorie non autorisée.';
+const FAMILY_WHATSAPP_POLICY_ERROR = 'WhatsApp parent non envoyé : catégorie non autorisée pour cet établissement.';
 const SMS_SUBSCRIPTION_REQUIRED_ERROR = 'SMS non envoyé : un abonnement payé et actif est requis pour cet établissement.';
 const SENSITIVE_SMS_PLACEHOLDER = 'Contenu sensible masqué';
 const SENSITIVE_SMS_TTL_MS = 30 * 60 * 1000;
@@ -624,12 +627,33 @@ export async function sendSms(options) {
   return sendSmsWithScope(options, 'tenant');
 }
 
+function parentContactMatches(tenantId, phone) {
+  if (!tenantId || !phone) return false;
+  const candidate = normalizePhone(phone);
+  if (!candidate) return false;
+  const contacts = all(`SELECT phone FROM users
+      WHERE tenant_id = ? AND role = 'parent' AND phone IS NOT NULL AND trim(phone) <> ''
+    UNION
+    SELECT guardian_phone AS phone FROM students
+      WHERE COALESCE(school_id, tenant_id) = ? AND guardian_phone IS NOT NULL AND trim(guardian_phone) <> ''`,
+  tenantId, tenantId);
+  return contacts.some((entry) => normalizePhone(entry.phone) === candidate);
+}
+
+function isParentSmsOutboxRow(row) {
+  if (row?.recipient_type === 'parent') return true;
+  if (['staff', 'student'].includes(row?.recipient_type)) return false;
+  return parentContactMatches(row?.tenant_id ?? row?.tenantId ?? null, row?.to_number ?? row?.to ?? null);
+}
+
 /** Envoi plateforme réservé aux routes internes d'administration. */
 export async function sendPlatformSms(options) {
   return sendSmsWithScope(options, 'platform');
 }
 
-async function sendSmsWithScope({ tenantId = null, to, body, sensitive = false }, scope) {
+async function sendSmsWithScope({
+  tenantId = null, to, body, sensitive = false, recipientType = 'other', notificationKind = null,
+}, scope) {
   if (!to || !body) return null;
   const id = uid('sms');
   const createdAt = now();
@@ -638,21 +662,30 @@ async function sendSmsWithScope({ tenantId = null, to, body, sensitive = false }
   const recordedBody = sensitive ? SENSITIVE_SMS_PLACEHOLDER : messageBody;
   const sensitiveFlag = sensitive ? 1 : 0;
   const config = smsConfig();
+  const inferredParent = scope === 'tenant' && recipientType === 'other' && !sensitive
+    && parentContactMatches(tenantId, to);
+  const effectiveRecipientType = inferredParent ? 'parent' : recipientType;
+  const familyPolicyBlocked = scope === 'tenant' && effectiveRecipientType === 'parent' && !sensitive
+    && !familySmsEnabled(notificationKind, tenantId);
+  const outboxMetadata = 'recipient_type, notification_kind';
+  const metadataValues = [effectiveRecipientType, notificationKind];
 
   if (!outboundMessagingEnabled()) {
     run(
-      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at)
-       VALUES (?, ?, ?, ?, ?, 'simule', 'messaging-paused', ?, ?, NULL)`,
-      id, tenantId, target || String(to), recordedBody, sensitiveFlag, OUTBOUND_MESSAGING_PAUSED_ERROR, createdAt,
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at,
+                               ${outboxMetadata})
+       VALUES (?, ?, ?, ?, ?, 'simule', 'messaging-paused', ?, ?, NULL, ?, ?)`,
+      id, tenantId, target || String(to), recordedBody, sensitiveFlag, OUTBOUND_MESSAGING_PAUSED_ERROR, createdAt, ...metadataValues,
     );
     return { id, status: 'simule', provider: 'messaging-paused', error: OUTBOUND_MESSAGING_PAUSED_ERROR, disabled: true };
   }
 
   if (scope === 'tenant' && !hasActivePaidSubscription(tenantId)) {
     run(
-      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at)
-       VALUES (?, ?, ?, ?, ?, 'bloque_abonnement', 'subscription-gate', ?, ?, NULL)`,
-      id, tenantId, target || String(to), recordedBody, sensitiveFlag, SMS_SUBSCRIPTION_REQUIRED_ERROR, createdAt,
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at,
+                               ${outboxMetadata})
+       VALUES (?, ?, ?, ?, ?, 'bloque_abonnement', 'subscription-gate', ?, ?, NULL, ?, ?)`,
+      id, tenantId, target || String(to), recordedBody, sensitiveFlag, SMS_SUBSCRIPTION_REQUIRED_ERROR, createdAt, ...metadataValues,
     );
     return {
       id, status: 'bloque_abonnement', provider: 'subscription-gate',
@@ -660,12 +693,23 @@ async function sendSmsWithScope({ tenantId = null, to, body, sensitive = false }
     };
   }
 
+  if (familyPolicyBlocked) {
+    run(
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at,
+                               ${outboxMetadata})
+       VALUES (?, ?, ?, ?, ?, 'simule', 'school-policy', ?, ?, NULL, ?, ?)`,
+      id, tenantId, target || String(to), recordedBody, sensitiveFlag, FAMILY_SMS_POLICY_ERROR, createdAt, ...metadataValues,
+    );
+    return { id, status: 'simule', provider: 'school-policy', error: FAMILY_SMS_POLICY_ERROR, disabled: true };
+  }
+
   if (!smsReady()) {
     const error = sensitive ? 'Aucune passerelle SMS configurée : aucun identifiant n’a été envoyé par SMS.' : null;
     run(
-      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at)
-       VALUES (?, ?, ?, ?, ?, 'simule', 'journal', ?, ?, NULL)`,
-      id, tenantId, target || String(to), recordedBody, sensitiveFlag, error, createdAt,
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at,
+                               ${outboxMetadata})
+       VALUES (?, ?, ?, ?, ?, 'simule', 'journal', ?, ?, NULL, ?, ?)`,
+      id, tenantId, target || String(to), recordedBody, sensitiveFlag, error, createdAt, ...metadataValues,
     );
     return { id, status: 'simule', provider: 'journal', error };
   }
@@ -683,9 +727,10 @@ async function sendSmsWithScope({ tenantId = null, to, body, sensitive = false }
       } catch {
         const error = 'Impossible de sécuriser ce SMS pour la passerelle téléphone. Réinitialisez les identifiants après vérification de SESSION_SECRET.';
         run(
-          `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at)
-           VALUES (?, ?, ?, ?, 1, 'echec', 'device', ?, ?, NULL)`,
-          id, tenantId, target || String(to), recordedBody, error, createdAt,
+          `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at,
+                                   ${outboxMetadata})
+           VALUES (?, ?, ?, ?, 1, 'echec', 'device', ?, ?, NULL, ?, ?)`,
+          id, tenantId, target || String(to), recordedBody, error, createdAt, ...metadataValues,
         );
         return { id, status: 'echec', provider: 'device', error };
       }
@@ -693,9 +738,9 @@ async function sendSmsWithScope({ tenantId = null, to, body, sensitive = false }
     const expiresAt = sensitive ? new Date(Date.now() + SENSITIVE_SMS_TTL_MS).toISOString() : null;
     run(
       `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, body_encrypted, sensitive_expires_at,
-                               status, provider, error, created_at, sent_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'en_attente', 'device', NULL, ?, NULL)`,
-      id, tenantId, target || String(to), recordedBody, sensitiveFlag, encryptedBody, expiresAt, createdAt,
+                               status, provider, error, created_at, sent_at, ${outboxMetadata})
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'en_attente', 'device', NULL, ?, NULL, ?, ?)`,
+      id, tenantId, target || String(to), recordedBody, sensitiveFlag, encryptedBody, expiresAt, createdAt, ...metadataValues,
     );
     return { id, status: 'en_attente', provider: 'device' };
   }
@@ -708,47 +753,61 @@ async function sendSmsWithScope({ tenantId = null, to, body, sensitive = false }
     ? 'Échec de livraison du SMS confidentiel. Réinitialisez l’accès avant toute nouvelle tentative.'
     : result.error;
   run(
-    `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at,
+                             ${outboxMetadata})
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, tenantId, target, recordedBody, sensitiveFlag, status, config.provider,
-    error ?? null, createdAt, status === 'envoye' ? now() : null,
+    error ?? null, createdAt, status === 'envoye' ? now() : null, ...metadataValues,
   );
   return { id, status, provider: config.provider, error: error ?? null, simulated: result.simulated === true };
 }
 
 /** Envoie ou journalise un message WhatsApp via la configuration globale Twilio. */
-export async function sendWhatsApp({ tenantId = null, to, body }) {
+export async function sendWhatsApp({
+  tenantId = null, to, body, recipientType = 'other', notificationKind = null,
+}) {
   if (!to || !body) return null;
   const id = uid('wa');
   const createdAt = now();
   const target = normalizePhone(to);
-  const config = whatsappConfig();
+  const inferredParent = recipientType === 'other' && parentContactMatches(tenantId, to);
+  const effectiveRecipientType = inferredParent ? 'parent' : recipientType;
+  const familyPolicyBlocked = effectiveRecipientType === 'parent'
+    && !channelEnabled(notificationKind, 'whatsapp', tenantId);
+  const metadata = 'recipient_type, notification_kind';
+  const metadataValues = [effectiveRecipientType, notificationKind];
+  const recordBlocked = (provider, error) => run(
+    `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at, ${metadata})
+     VALUES (?, ?, ?, ?, 'simule', ?, ?, ?, NULL, ?, ?)`,
+    id, tenantId, target || String(to), body, provider, error, createdAt, ...metadataValues,
+  );
 
+  if (familyPolicyBlocked) {
+    recordBlocked('school-whatsapp-policy', FAMILY_WHATSAPP_POLICY_ERROR);
+    return { id, status: 'simule', provider: 'school-whatsapp-policy', error: FAMILY_WHATSAPP_POLICY_ERROR, disabled: true };
+  }
   if (!outboundMessagingEnabled()) {
-    run(
-      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
-       VALUES (?, ?, ?, ?, 'simule', 'twilio-whatsapp', ?, ?, NULL)`,
-      id, tenantId, target || String(to), body, OUTBOUND_MESSAGING_PAUSED_ERROR, createdAt,
-    );
+    recordBlocked('twilio-whatsapp', OUTBOUND_MESSAGING_PAUSED_ERROR);
     return { id, status: 'simule', provider: 'twilio-whatsapp', error: OUTBOUND_MESSAGING_PAUSED_ERROR, disabled: true };
   }
 
+  const outboxMetadata = 'recipient_type, notification_kind';
   if (!whatsappReady()) {
     run(
-      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
-       VALUES (?, ?, ?, ?, 'simule', 'twilio-whatsapp', NULL, ?, NULL)`,
-      id, tenantId, target || String(to), body, createdAt,
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at, ${outboxMetadata})
+       VALUES (?, ?, ?, ?, 'simule', 'twilio-whatsapp', NULL, ?, NULL, ?, ?)`,
+      id, tenantId, target || String(to), body, createdAt, ...metadataValues,
     );
     return { id, status: 'simule', provider: 'twilio-whatsapp', simulated: true };
   }
 
-  const result = await dispatchWhatsApp(config, target, body);
+  const result = await dispatchWhatsApp(whatsappConfig(), target, body);
   const status = result.ok ? 'envoye' : 'echec';
   run(
-    `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at)
-     VALUES (?, ?, ?, ?, ?, 'twilio-whatsapp', ?, ?, ?)`,
+    `INSERT INTO sms_outbox (id, tenant_id, to_number, body, status, provider, error, created_at, sent_at, ${outboxMetadata})
+     VALUES (?, ?, ?, ?, ?, 'twilio-whatsapp', ?, ?, ?, ?, ?)`,
     id, tenantId, target, body, status, result.ok ? null : result.error,
-    createdAt, status === 'envoye' ? now() : null,
+    createdAt, status === 'envoye' ? now() : null, ...metadataValues,
   );
   return { id, status, provider: 'twilio-whatsapp', error: result.error, sid: result.sid ?? null };
 }
@@ -756,6 +815,8 @@ export async function sendWhatsApp({ tenantId = null, to, body }) {
 /** Relance un SMS déjà journalisé (échec ou simulation), sur la même ligne. */
 export async function resendSms(row) {
   if (!row) return null;
+  const whatsappOutbox = ['twilio-whatsapp', 'school-whatsapp-policy'].includes(row.provider);
+  const tenantId = row.tenant_id ?? row.tenantId ?? null;
   if (Number(row.sensitive) === 1 || row.body_encrypted) {
     return {
       id: row.id, status: 'echec', provider: row.provider,
@@ -769,10 +830,24 @@ export async function resendSms(row) {
   if (row.status === 'bloque_abonnement') {
     return { id: row.id, status: row.status, provider: row.provider, error: row.error ?? SMS_SUBSCRIPTION_REQUIRED_ERROR, blockedBySubscription: true };
   }
-  if (row.provider !== 'twilio-whatsapp' && !hasActivePaidSubscription(row.tenant_id ?? row.tenantId ?? null)) {
+  if (!whatsappOutbox && !hasActivePaidSubscription(tenantId)) {
     return markSmsBlockedForSubscription(row.id);
   }
-  if (row.provider === 'twilio-whatsapp') {
+  if (!whatsappOutbox && isParentSmsOutboxRow(row)
+      && !familySmsEnabled(row.notification_kind, tenantId)) {
+    return {
+      id: row.id, status: row.status, provider: 'school-policy',
+      error: FAMILY_SMS_POLICY_ERROR, disabled: true,
+    };
+  }
+  if (whatsappOutbox && isParentSmsOutboxRow(row)
+      && !channelEnabled(row.notification_kind, 'whatsapp', tenantId)) {
+    return {
+      id: row.id, status: row.status, provider: 'school-whatsapp-policy',
+      error: FAMILY_WHATSAPP_POLICY_ERROR, disabled: true,
+    };
+  }
+  if (whatsappOutbox) {
     if (!whatsappReady()) {
       run("UPDATE sms_outbox SET status = 'simule', provider = 'twilio-whatsapp', error = 'Aucune passerelle WhatsApp configurée.' WHERE id = ?", row.id);
       return { id: row.id, status: 'simule', provider: 'twilio-whatsapp' };
@@ -846,7 +921,8 @@ export function claimSms({ limit = 10, device = 'téléphone' } = {}) {
     'SMS confidentiel expiré sans remise à la passerelle. Réinitialisez les identifiants.', expiredAt,
   );
   const rows = all(
-    `SELECT id, tenant_id, to_number, body, sensitive, body_encrypted, created_at
+    `SELECT id, tenant_id, to_number, body, sensitive, body_encrypted, created_at,
+            recipient_type, notification_kind
        FROM sms_outbox WHERE status = 'en_attente' AND provider = 'device'
       ORDER BY created_at LIMIT ?`,
     Math.max(1, Math.min(50, Number(limit) || 10)),
@@ -854,6 +930,15 @@ export function claimSms({ limit = 10, device = 'téléphone' } = {}) {
   const claimedAt = now();
   const messages = [];
   for (const row of rows) {
+    if (isParentSmsOutboxRow(row) && Number(row.sensitive) !== 1
+        && !familySmsEnabled(row.notification_kind, row.tenant_id)) {
+      run(
+        `UPDATE sms_outbox SET status = 'simule', provider = 'school-policy', error = ?, sent_at = NULL,
+            claimed_at = NULL, claimed_by = NULL WHERE id = ? AND status = 'en_attente'`,
+        FAMILY_SMS_POLICY_ERROR, row.id,
+      );
+      continue;
+    }
     if (!hasActivePaidSubscription(row.tenant_id)) {
       markSmsBlockedForSubscription(row.id);
       continue;
@@ -961,7 +1046,7 @@ export function defaultSmsText(title, body = '') {
  * encore de compte sur la plateforme.
  */
 export async function notifyGuardian(studentId, {
-  kind, title, body, sms, link = '/app/mes-enfants', email = true, receipt = null,
+  kind, title, body, sms, smsKind = null, link = '/app/mes-enfants', receipt = null,
   includeStudent = false, studentAccountOnly = false,
   // Dunning notices use a fixed policy: manual = e-mail + SMS, scheduled = e-mail only.
   // Other notification callers continue to follow each school's channel preferences.
@@ -1044,28 +1129,37 @@ export async function notifyGuardian(studentId, {
     : channelEnabled(kind, channel, student.tenantId ?? null);
   const smsAllowed = isAllowed('sms');
   const whatsappAllowed = isAllowed('whatsapp');
-  const emailAllowed = isAllowed('email');
+  const emailAllowed = true;
 
   const smsBody = String(sms ?? '').trim() || defaultSmsText(title, body);
-  const phoneCandidates = [student.guardianPhone || guardianAccountPhone(
-    [...recipients].filter(([, recipientType]) => recipientType === 'parent').map(([userId]) => userId),
-  )];
-  if (shouldNotifyStudent) phoneCandidates.push(studentAccount?.phone);
+  const phoneCandidates = [{
+    value: student.guardianPhone || guardianAccountPhone(
+      [...recipients].filter(([, recipientType]) => recipientType === 'parent').map(([userId]) => userId),
+    ),
+    recipientType: 'parent',
+  }];
+  if (shouldNotifyStudent) phoneCandidates.push({ value: studentAccount?.phone, recipientType: 'student' });
   const phones = new Map();
   for (const candidate of phoneCandidates) {
-    const value = String(candidate ?? '').trim();
+    const value = String(candidate.value ?? '').trim();
     if (!value) continue;
     const key = normalizePhone(value) || value;
-    if (!phones.has(key)) phones.set(key, value);
+    if (!phones.has(key)) phones.set(key, { phone: value, recipientType: candidate.recipientType });
   }
   const smsResults = [];
   if (smsBody && (smsAllowed || whatsappAllowed)) {
     const sends = [];
-    for (const to of phones.values()) {
-      if (smsAllowed) sends.push(sendSms({ tenantId: student.tenantId ?? null, to, body: smsBody })
+    for (const { phone, recipientType } of phones.values()) {
+      if (smsAllowed) sends.push(sendSms({
+        tenantId: student.tenantId ?? null, to: phone, body: smsBody,
+        recipientType, notificationKind: recipientType === 'parent' ? (smsKind ?? kind) : null,
+      })
         .then((result) => ({ channel: 'sms', ...result }))
         .catch((error) => ({ channel: 'sms', status: 'echec', error: String(error?.message ?? error).slice(0, 300) })));
-      if (whatsappAllowed) sends.push(sendWhatsApp({ tenantId: student.tenantId ?? null, to, body: smsBody })
+      if (whatsappAllowed) sends.push(sendWhatsApp({
+        tenantId: student.tenantId ?? null, to: phone, body: smsBody,
+        recipientType, notificationKind: recipientType === 'parent' ? (smsKind ?? kind) : null,
+      })
         .then((result) => ({ channel: 'whatsapp', ...result }))
         .catch((error) => ({ channel: 'whatsapp', status: 'echec', error: String(error?.message ?? error).slice(0, 300) })));
     }
@@ -1073,7 +1167,7 @@ export async function notifyGuardian(studentId, {
   }
 
   const emailResults = [];
-  if (email && emailAllowed) {
+  if (emailAllowed) {
     const studentLabel = student.studentType === 'etudiant' ? 'Étudiant' : 'Élève';
     const receiptBlocks = receipt?.number ? [
       { text: `Reçu officiel — code-barres Code 128 : ${receipt.number}` },

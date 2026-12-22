@@ -268,7 +268,7 @@ function FacultyDrawer({ faculty, onClose }: { faculty: Faculty | null; onClose:
                   {program.unitCount} UE · {program.studentCount} étudiant(s) · {formatMoney(program.tuitionFee)} / an
                 </div>
               </div>
-              <Badge tone={toneOf(PROGRAM_STATUS, program.status)}>{labelOf(PROGRAM_STATUS, program.status)}</Badge>
+              <Badge tone={toneOf(PROGRAM_STATUS, program.status)}><StaticText source={labelOf(PROGRAM_STATUS, program.status)} /></Badge>
             </div>
             <div className="row gap-16 mt-8 tiny muted">
               <span className="row gap-4"><GraduationCap size={12} /> {program.durationYears} ans</span>

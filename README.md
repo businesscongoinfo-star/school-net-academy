@@ -430,6 +430,10 @@ L'application tourne sur Vercel en **serverless** : <https://school-net-academy.
 
 Le cron Vercel appelle `/api/cron/attendance` chaque minute; le plan Vercel utilisé doit autoriser cette fréquence (sinon, utilisez le planificateur Node/Render). Définissez `CRON_SECRET` dans les variables d’environnement Vercel (ou `ATTENDANCE_CRON_SECRET`) pour que l’appel Bearer soit autorisé. Le processus Node/Render exécute aussi le même travail toutes les minutes. Si les deux déploiements doivent traiter **les mêmes données**, ils doivent utiliser le même projet Supabase et le même `SNAPSHOT_ID`, avec la migration Supabase du bail `app_locks` appliquée; le bail partagé et les marqueurs rendent le traitement idempotent. Avec des instantanés différents, les déploiements sont des environnements indépendants. Sans persistance partagée, ne comptez pas sur le cron Vercel pour traiter les données du serveur Render.
 
+#### Reprise des courriels non livrés
+
+`/api/cron/mail` utilise le même `CRON_SECRET` et tourne chaque minute sur Vercel; le plan doit autoriser cette fréquence. Le serveur Node (Render) reprend aussi sa file chaque minute. Si les deux exécutent sur le même instantané Supabase, la migration du bail partagé `app_locks` doit être appliquée. Les erreurs temporaires sont retentées avec un délai progressif, jusqu’à huit tentatives automatiques. Les refus permanents et les messages sans contenu conservé restent visibles en échec et peuvent demander une nouvelle action manuelle. Le contenu ordinaire est conservé au plus 30 jours; les codes et liens d’authentification ne sont jamais archivés pour être renvoyés et doivent être régénérés après un échec. Une réponse positive du fournisseur signifie qu’il a accepté l’envoi, pas que le message est arrivé dans la boîte de réception.
+
 **Limite connue** : le système de fichiers serverless est éphémère et propre à chaque instance.
 La base SQLite est donc recréée (vide en production, ou remplie avec le jeu de test local) à chaque
 démarrage à froid, et les écritures peuvent ne pas être conservées d'une instance à l'autre. Pour une

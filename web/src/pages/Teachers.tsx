@@ -288,7 +288,7 @@ export function Teachers() {
       { header: 'Nom', value: (teacher: Teacher) => teacher.lastName },
       { header: 'Prénom', value: (teacher: Teacher) => teacher.firstName },
       { header: 'Matière', value: (teacher: Teacher) => teacher.subject },
-      { header: 'Statut', value: (teacher: Teacher) => labelOf(TEACHER_STATUS, teacher.status) },
+      { header: 'Statut', value: (teacher: Teacher) => __snaT(labelOf(TEACHER_STATUS, teacher.status)) },
       ...(canViewHR ? [
         { header: 'Matricule', value: (teacher: Teacher) => teacher.employeeNumber ?? '' },
         { header: 'Sexe', value: (teacher: Teacher) => teacher.gender ?? '' },
@@ -389,13 +389,13 @@ export function Teachers() {
               aria-label="Filtrer par contrat">
               <option value="">Tous les contrats</option>
               {CONTRACTS.map((contract) => (
-                <option key={contract.value} value={contract.value}>{contract.label}</option>
+                <option key={contract.value} value={contract.value}>{__snaT(contract.label)}</option>
               ))}
             </Select>}
             <Select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }}
               aria-label="Filtrer par statut" data-sna-i18n-aria-label={"Filtrer par statut"}>
               <option value="">{<StaticText source={"Tous les statuts"} />}</option>
-              {Object.entries(TEACHER_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
+              {Object.entries(TEACHER_STATUS).map(([key, value]) => <option key={key} value={key}>{__snaT(value.label)}</option>)}
             </Select>
           </div>
         </div>
@@ -473,7 +473,7 @@ export function Teachers() {
                         {canViewCourses && <span>{teacher.courseCount ?? 0} cours</span>}
                       </td>}
                       <td>
-                        <Badge tone={toneOf(TEACHER_STATUS, teacher.status)} dot>{labelOf(TEACHER_STATUS, teacher.status)}</Badge>
+                        <Badge tone={toneOf(TEACHER_STATUS, teacher.status)} dot><StaticText source={labelOf(TEACHER_STATUS, teacher.status)} /></Badge>
                       </td>
                       <td>
                         <div className="actions">
@@ -562,7 +562,7 @@ export function Teachers() {
           <Field label={t("Situation familiale")} htmlFor="tMarital">
             <Select id="tMarital" value={form.maritalStatus} onChange={(event) => setForm({ ...form, maritalStatus: event.target.value })}>
               <option value="">Non précisée</option>
-              {MARITAL.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+              {MARITAL.map((item) => <option key={item.value} value={item.value}>{__snaT(item.label)}</option>)}
             </Select>
           </Field>
           <Field label={t("Date de naissance")} htmlFor="tBirth">
@@ -626,12 +626,12 @@ export function Teachers() {
           <Field label={t("Type de contrat")} htmlFor="tContract">
             <Select id="tContract" value={form.contractType} onChange={(event) => setForm({ ...form, contractType: event.target.value })}>
               <option value="">{<StaticText source={"Non précisé"} />}</option>
-              {CONTRACTS.map((contract) => <option key={contract.value} value={contract.value}>{contract.label}</option>)}
+              {CONTRACTS.map((contract) => <option key={contract.value} value={contract.value}>{__snaT(contract.label)}</option>)}
             </Select>
           </Field>
           <Field label={t("Statut")} htmlFor="tStatus">
             <Select id="tStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-              {Object.entries(TEACHER_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
+              {Object.entries(TEACHER_STATUS).map(([key, value]) => <option key={key} value={key}>{__snaT(value.label)}</option>)}
             </Select>
           </Field>
 
@@ -702,7 +702,7 @@ export function Teachers() {
                 </> : <div className="cell-main">{t(profile.data.teacher.subject)}</div>}
               </div>
               <Badge tone={toneOf(TEACHER_STATUS, profile.data.teacher.status)} dot>
-                {labelOf(TEACHER_STATUS, profile.data.teacher.status)}
+                {<StaticText source={labelOf(TEACHER_STATUS, profile.data.teacher.status)} />}
               </Badge>
             </div>
 

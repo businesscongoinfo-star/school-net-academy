@@ -314,7 +314,7 @@ router.post('/question', asyncHandler(async (req, res) => {
       WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC`, conversation.id) : [];
     const promptText = `Langue de réponse : ${data.language}.\nQuestion : ${question}${transcript ? `\n\nTranscription du message vocal : ${transcript}` : ''}`;
     const currentMessage = { role: 'user', content: image
-      ? [{ type: 'text', text: promptText }, { type: 'image_url', image_url: { url: image, detail: 'low' } }]
+      ? [{ type: 'text', text: promptText }, { type: 'image_url', image_url: { url: image, detail: 'high' } }]
       : promptText };
     const response = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',

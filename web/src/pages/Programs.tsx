@@ -214,7 +214,7 @@ export function Programs() {
                     </td>
                     <td className="hide-sm">{program.studentCount}</td>
                     <td className="hide-sm nowrap">{formatMoney(program.tuitionFee, true)}</td>
-                    <td><Badge tone={toneOf(PROGRAM_STATUS, program.status)} dot>{labelOf(PROGRAM_STATUS, program.status)}</Badge></td>
+                    <td><Badge tone={toneOf(PROGRAM_STATUS, program.status)} dot><StaticText source={labelOf(PROGRAM_STATUS, program.status)} /></Badge></td>
                     <td onClick={(event) => event.stopPropagation()}>
                       <div className="actions" style={{ opacity: 1 }}>
                         {canManageUniversity && <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(program)} />}

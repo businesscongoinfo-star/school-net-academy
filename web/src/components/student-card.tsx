@@ -152,7 +152,7 @@ export function StudentIdCard({
               locked={!can('personal')}
             />
             <Field label={<StaticText source={"Carte"} />} value={card.cardCode ?? 'à émettre'} locked={!can('badge')} mono />
-            <Field label={<StaticText source={"Valide"} />} value={formatShort(card.validUntil)} />
+            <Field label={<StaticText source={"Validité"} />} value={formatValidity(card.validFrom, card.validUntil)} />
           </dl>
         </div>
 
@@ -202,6 +202,16 @@ function formatShort(value: string) {
   const date = new Date(`${value.slice(0, 10)}T00:00:00`);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(date);
+}
+
+function formatValidity(validFrom: string, validUntil: string) {
+  const compact = (value: string) => {
+    const date = new Date(`${value.slice(0, 10)}T00:00:00`);
+    return Number.isNaN(date.getTime())
+      ? value
+      : new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' }).format(date);
+  };
+  return `${compact(validFrom)}–${compact(validUntil)}`;
 }
 
 function shortHost(origin: string) {

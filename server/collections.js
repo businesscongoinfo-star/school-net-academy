@@ -17,6 +17,7 @@ import { collectionTarget } from './paymentNetwork.js';
 import { sendSms, sendWhatsApp } from './platform.js';
 import { notifyStaff, emailTo } from './notify.js';
 import { channelEnabled } from './settings.js';
+import { deferConfirmedFeePayment } from './superadmin-alerts.js';
 
 /** Devises intégrées : ne jamais remplacer une devise sans convertir le montant. */
 const SUPPORTED = ['XAF', 'XOF', 'GNF', 'CDF', 'KES', 'GHS', 'UGX', 'TZS', 'RWF'];
@@ -329,6 +330,11 @@ export function confirmSchoolCollection(intent, providerObject = null) {
   }
 
   const schoolAmount = fromMinor(principalMinor, currency);
+  deferConfirmedFeePayment({
+    tenantId: admission.school_id, reference: intent.reference,
+    amount: schoolAmount, currency, studentName: admission.student_name,
+    source: 'frais d’inscription confirmés en ligne',
+  });
   notifyStaff({
     schoolId: admission.school_id,
     roles: ['admin'],
@@ -339,9 +345,15 @@ export function confirmSchoolCollection(intent, providerObject = null) {
   }).catch(() => null);
   if (admission.guardian_phone) {
     const message = `SchoolNet : frais d'inscription de ${admission.student_name} bien recus (${schoolAmount} ${currency}).`;
-    sendSms({ tenantId: admission.school_id, to: admission.guardian_phone, body: message }).catch(() => null);
+    sendSms({
+      tenantId: admission.school_id, to: admission.guardian_phone, body: message,
+      recipientType: 'parent', notificationKind: 'paiement',
+    }).catch(() => null);
     if (channelEnabled('paiement', 'whatsapp', admission.school_id)) {
-      sendWhatsApp({ tenantId: admission.school_id, to: admission.guardian_phone, body: message }).catch(() => null);
+      sendWhatsApp({
+        tenantId: admission.school_id, to: admission.guardian_phone, body: message,
+        recipientType: 'parent', notificationKind: 'paiement',
+      }).catch(() => null);
     }
   }
   if (admission.guardian_email) {

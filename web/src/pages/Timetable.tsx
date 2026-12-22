@@ -225,7 +225,7 @@ export function Timetable() {
                         >
                           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
                             <span className="tt-time">{item.startTime} · {item.endTime}</span>
-                            <Badge tone={toneOf(SCHEDULE_KIND, item.kind)}>{labelOf(SCHEDULE_KIND, item.kind)}</Badge>
+                            <Badge tone={toneOf(SCHEDULE_KIND, item.kind)}><StaticText source={labelOf(SCHEDULE_KIND, item.kind)} /></Badge>
                           </div>
                           <div className="tt-title">{item.title}</div>
                           <div className="tt-meta">

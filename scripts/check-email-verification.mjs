@@ -95,12 +95,13 @@ globalThis.fetch = (input, options = {}) => {
   }
   if (target === 'https://www.googleapis.com/oauth2/v3/userinfo') {
     const code = options.headers.Authorization.replace('Bearer ', '');
-    return Promise.resolve(Response.json({
-      sub: 'email-code-google-subject',
-      email: 'email-code-google@example.test',
-      email_verified: code !== 'unverified',
-      name: 'Direction Google OTP',
-    }));
+    const profiles = {
+      'new-google-user': { sub: 'new-google-subject', email: 'new-google@example.test', email_verified: true },
+      'existing-google-email': { sub: 'unlinked-google-subject', email: 'otp-direction@example.test', email_verified: true },
+      'linked-google-user': { sub: 'email-code-google-subject', email: 'email-code-google@example.test', email_verified: true },
+      unverified: { sub: 'unverified-google-subject', email: 'unverified@example.test', email_verified: false },
+    };
+    return Promise.resolve(Response.json({ ...profiles[code], name: 'Direction Google OTP' }));
   }
   return actualFetch(input, options);
 };
@@ -143,6 +144,15 @@ try {
     return JSON.parse(Buffer.from(ticket.split('.')[0], 'base64url').toString('utf8'));
   }
 
+  async function waitFor(predicate, message, timeoutMs = 3000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(predicate(), message);
+  }
+
   function codeFor(email, subject = 'Votre code de connexion — School Net Academy') {
     const delivery = [...deliveries, ...brevoDeliveries].reverse().find((item) => {
       const recipient = Array.isArray(item.to) ? item.to[0]?.email : item.to;
@@ -168,7 +178,6 @@ try {
       email,
       password: 'MotDePasseOTP2026!',
       plan: 'pro',
-      accepted: true,
     });
     assert.equal(signup.status, 201, signup.raw);
     assert.equal(signup.json.emailCodeRequired, true, 'l’inscription doit demander une confirmation e-mail');
@@ -262,6 +271,16 @@ try {
   // Inscription classique suivie d'une suppression vide protégée, d'une demande
   // de résiliation et d'un essai de réutilisation du code sur un autre tenant.
   const main = await verifiedSignup({ email: 'otp-direction@example.test', schoolName: 'École OTP principale' });
+  await waitFor(() => deliveries.some((item) => item.to === 'superadmin@schoolnet.academy'
+    && item.subject === 'Nouvel établissement inscrit'),
+  'le superadmin doit recevoir l’alerte e-mail de nouvelle inscription');
+  const establishmentAlert = [...deliveries].reverse().find((item) => item.to === 'superadmin@schoolnet.academy'
+    && item.subject === 'Nouvel établissement inscrit');
+  const establishmentAlertText = `${establishmentAlert?.text ?? ''} ${establishmentAlert?.html ?? ''}`;
+  assert.match(establishmentAlertText, /École OTP principale/);
+  assert.match(establishmentAlertText, /vérifiée|confirmée/i);
+  assert.doesNotMatch(establishmentAlertText, /otp-direction@example\.test|MotDePasseOTP2026!|sna-[0-9a-f]{8}/i,
+    'l’alerte au superadmin ne doit contenir aucun identifiant ni mot de passe');
 
   // Si le relais primaire est indisponible, le fournisseur de secours doit
   // toujours livrer le code de confirmation d'inscription. Les deux endpoints
@@ -275,7 +294,7 @@ try {
   const fallbackSignup = await call('POST', '/api/platform/signup', {
     schoolName: 'École OTP relais de secours', kind: 'ecole', country: 'Congo', countryCode: 'CG',
     currency: 'XAF', adminName: 'Direction OTP relais', email: 'otp-fallback@example.test',
-    password: 'MotDePasseOTP2026!', plan: 'pro', accepted: true,
+    password: 'MotDePasseOTP2026!', plan: 'pro',
   });
   relayShouldFail = false;
   assert.equal(fallbackSignup.status, 201, fallbackSignup.raw);
@@ -415,8 +434,8 @@ try {
   const restoreTenant = await call('POST', `/api/schools/${main.tenantId}/activate`, {}, main.sessionCookie);
   assert.equal(restoreTenant.status, 200, restoreTenant.raw);
 
-  // Une inscription Google conserve la confirmation d'adresse (ce parcours
-  // distinct sera décidé séparément); une connexion OAuth ne demande plus d'OTP e-mail.
+  // Une identité Google non liée ne peut plus s'inscrire; les identités déjà
+  // associées gardent la connexion OAuth sans code e-mail supplémentaire.
   async function googleCallback(code) {
     const start = await call('POST', '/api/auth/oauth/google', {});
     assert.equal(start.status, 200, start.raw);
@@ -425,30 +444,24 @@ try {
     assert(oauthCookie);
     return call('GET', `/api/auth/oauth/google/callback?code=${code}&state=${state}`, undefined, oauthCookie);
   }
-  const googleSignupRedirect = await googleCallback('new-google-user');
-  assert.equal(googleSignupRedirect.status, 302, googleSignupRedirect.raw);
-  assert.equal(new URL(googleSignupRedirect.response.headers.get('location'), base).pathname
-    + new URL(googleSignupRedirect.response.headers.get('location'), base).search, '/inscription?social=google');
-  const googleSignupCookie = cookieFrom(googleSignupRedirect, 'sna_google_signup');
-  assert(googleSignupCookie);
-  const googleSignup = await call('POST', '/api/platform/signup', {
-    schoolName: 'École OTP Google', kind: 'ecole', country: 'Congo', countryCode: 'CG', currency: 'XAF',
-    adminName: 'Direction Google OTP', email: 'adresse-ignoree@example.test', password: 'MotDePasseOTP2026!',
-    googleSignup: true, accepted: true, plan: 'pro',
-  }, googleSignupCookie);
-  assert.equal(googleSignup.status, 201, googleSignup.raw);
-  assert.equal(googleSignup.json.emailCodeRequired, true);
-  assert.equal('user' in googleSignup.json, false);
-  const googleCode = codeFor('email-code-google@example.test');
-  const googleVerify = await call('POST', '/api/auth/email-code/verify', {
-    ticket: googleSignup.json.ticket, code: googleCode,
-  }, cookieFrom(googleSignup, 'sna_email_login'));
-  assert.equal(googleVerify.status, 200, googleVerify.raw);
-  assert.equal(googleVerify.json.user.email, 'email-code-google@example.test');
+  const userCountBeforeGoogle = Number(get('SELECT COUNT(*) AS count FROM users')?.count ?? 0);
+  const unlinkedGoogle = await googleCallback('new-google-user');
+  assert.equal(unlinkedGoogle.status, 403, unlinkedGoogle.raw);
+  assert.match(unlinkedGoogle.raw, /création de compte par Google n’est plus disponible/);
+  assert.match(unlinkedGoogle.raw, /href="\/inscription"/);
+  assert.equal(cookieFrom(unlinkedGoogle, 'sna_google_signup'), null);
+  assert.equal(Number(get('SELECT COUNT(*) AS count FROM users')?.count ?? 0), userCountBeforeGoogle,
+    'un retour OAuth non lié ne doit pas créer de compte');
+  const existingGoogleEmail = await googleCallback('existing-google-email');
+  assert.equal(existingGoogleEmail.status, 403, 'une adresse existante ne doit pas être rattachée automatiquement');
+  assert.match(existingGoogleEmail.raw, /rattachement Google des comptes existants n’est pas encore disponible/);
+  assert.equal((await call('GET', '/api/auth/google-signup')).status, 404, 'l’endpoint de pré-inscription Google est supprimé');
 
+  run('INSERT INTO google_identities (subject, user_id, created_at) VALUES (?, ?, ?)',
+    'email-code-google-subject', main.userId, new Date().toISOString());
   const googleCodeMailCount = [...deliveries, ...brevoDeliveries].filter((item) => {
     const recipient = Array.isArray(item.to) ? item.to[0]?.email : item.to;
-    return recipient === 'email-code-google@example.test' && /code de connexion/i.test(String(item.subject ?? ''));
+    return recipient === 'otp-direction@example.test' && /code de connexion/i.test(String(item.subject ?? ''));
   }).length;
   const oauthLogin = await googleCallback('linked-google-user');
   assert.equal(oauthLogin.status, 302, oauthLogin.raw);
@@ -457,13 +470,13 @@ try {
   assert(oauthSession, 'OAuth doit ouvrir directement la session si TOTP n’est pas activée');
   const oauthMe = await call('GET', '/api/auth/me', undefined, oauthSession);
   assert.equal(oauthMe.status, 200, oauthMe.raw);
-  assert.equal(oauthMe.json.user.email, 'email-code-google@example.test');
+  assert.equal(oauthMe.json.user.email, 'otp-direction@example.test');
   assert.equal([...deliveries, ...brevoDeliveries].filter((item) => {
     const recipient = Array.isArray(item.to) ? item.to[0]?.email : item.to;
-    return recipient === 'email-code-google@example.test' && /code de connexion/i.test(String(item.subject ?? ''));
+    return recipient === 'otp-direction@example.test' && /code de connexion/i.test(String(item.subject ?? ''));
   }).length, googleCodeMailCount, 'OAuth ne doit pas envoyer de code e-mail avant la session');
 
-  const googleUserId = googleVerify.json.user.id;
+  const googleUserId = main.userId;
   const googleSecret = generateSecret();
   run('UPDATE users SET mfa_enabled = 1, mfa_secret = ?, mfa_recovery = ? WHERE id = ?',
     googleSecret, '[]', googleUserId);

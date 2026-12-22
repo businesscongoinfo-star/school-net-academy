@@ -11,9 +11,19 @@ type Event = { kind: string; label: string; description: string };
 type Channel = { ready: boolean; provider: string | null } & Record<string, unknown>;
 type Matrix = Record<string, { email: boolean; sms: boolean; whatsapp: boolean }>;
 
+const FAMILY_SMS_EVENTS = new Set(['absence', 'paiement', 'annonce', 'communique']);
+const FIXED_EVENT_COPY: Record<string, { label: string; description: string }> = {
+  annonce: { label: 'Annonce de l’établissement', description: 'Communication collective.' },
+  communique: {
+    label: 'Communiqué de l’établissement',
+    description: 'Information officielle adressée aux familles.',
+  },
+};
+
 type Response = {
   events: Event[];
   matrix: Matrix;
+  parentSmsEnabled: boolean;
   channels: {
     email: Channel & { from: string; fromValid: boolean; fallbackFrom: string | null; smtp: { host: string; port: number; user: string } };
     sms: Channel & { sender: string; configured?: boolean; serviceEnabled?: boolean; subscriptionActive?: boolean };
@@ -26,9 +36,9 @@ type Response = {
 /**
  * Notifications automatiques des familles.
  *
- * Un établissement peut couper les canaux optionnels par événement ; les
- * e-mails et SMS de pointage sont obligatoires. L'écran montre l'état réel des canaux (aucune promesse en
- * l'air : on indique le fournisseur, l'expéditeur et l'adresse de secours).
+ * Les e-mails aux parents restent activés pour tous les événements. L'école
+ * contrôle les SMS parentaux au moyen d'un interrupteur général et des catégories
+ * autorisées; le personnel et les SMS confidentiels d'identifiants restent hors de ce contrôle.
  */
 export function NotificationsPanel() {
   const toast = useToast();
@@ -38,15 +48,21 @@ export function NotificationsPanel() {
     queryFn: () => get<Response>('/notifications/settings'),
   });
   const [matrix, setMatrix] = useState<Matrix>({});
+  const [parentSmsEnabled, setParentSmsEnabled] = useState(true);
   const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
-    if (data?.matrix && !dirty) setMatrix(data.matrix);
+    if (data?.matrix && !dirty) {
+      setMatrix(data.matrix);
+      setParentSmsEnabled(data.parentSmsEnabled !== false);
+    }
   }, [data, dirty]);
 
   const save = useMutation({
-    mutationFn: () => put('/notifications/settings', { matrix }),
-    onSuccess: () => {
+    mutationFn: () => put<{ matrix: Matrix; parentSmsEnabled: boolean }>('/notifications/settings', { matrix, parentSmsEnabled }),
+    onSuccess: (saved) => {
+      setMatrix(saved.matrix);
+      setParentSmsEnabled(saved.parentSmsEnabled !== false);
       setDirty(false);
       queryClient.invalidateQueries({ queryKey: ['notifications', 'settings'] });
       toast.success('Notifications enregistrées', 'Les prochains envois suivent ces réglages.');
@@ -66,12 +82,17 @@ export function NotificationsPanel() {
     );
   }
 
-  const toggle = (kind: string, channel: 'email' | 'sms' | 'whatsapp') => {
+  const toggle = (kind: string, channel: 'sms' | 'whatsapp') => {
     setDirty(true);
     setMatrix((current) => ({
       ...current,
       [kind]: { ...current[kind], [channel]: !current[kind]?.[channel] },
     }));
+  };
+
+  const toggleParentSms = () => {
+    setDirty(true);
+    setParentSmsEnabled((current) => !current);
   };
 
   const email = data.channels.email;
@@ -87,9 +108,34 @@ export function NotificationsPanel() {
           <span className="stat-icon" style={{ flex: 'none' }}><Bell size={17} /></span>
           <div className="grow">
             <h3 style={{ fontSize: 15 }}>{<StaticText source={"Notifications automatiques des familles"} />}</h3>
-            <p className="small muted" style={{ marginTop: 4 }}>{<StaticText source={"Les e-mails et SMS de pointage (présent, absent, retard, excusé) sont toujours requis. Réglez ici les autres événements; WhatsApp est désactivé par défaut."} />}</p>
+            <p className="small muted" style={{ marginTop: 4 }}>{<StaticText source={"Les parents reçoivent un e-mail pour tous les événements. Les SMS sont limités aux catégories autorisées et WhatsApp reste désactivé par défaut."} />}</p>
           </div>
           <Badge tone="primary">{data.events.length}{<StaticText source={" événements"} />}</Badge>
+        </div>
+      </Card>
+
+      <Card className="card-pad">
+        <div className="row gap-12" style={{ alignItems: 'flex-start' }}>
+          <span className="stat-icon" style={{ flex: 'none' }}><MessageSquare size={17} /></span>
+          <div className="grow">
+            <h3 style={{ fontSize: 14 }}>{<StaticText source={"Envoi des SMS aux parents"} />}</h3>
+            <p className="small muted" style={{ marginTop: 4 }}>
+              {<StaticText source={"L’administrateur de l’établissement peut suspendre ou reprendre manuellement les SMS de notification destinés aux parents."} />}
+            </p>
+            <p className="tiny muted" style={{ marginTop: 6 }}>
+              {<StaticText source={"Ce réglage ne concerne pas les SMS au personnel ni les SMS transactionnels d’identifiants parent."} />}
+            </p>
+          </div>
+          <label className="checkbox" style={{ flex: 'none' }}>
+            <input
+              type="checkbox"
+              checked={parentSmsEnabled}
+              disabled={!data.canEdit}
+              onChange={toggleParentSms}
+            />
+            <span className="tiny">{parentSmsEnabled
+              ? <StaticText source={"Activés"} /> : <StaticText source={"Suspendus"} />}</span>
+          </label>
         </div>
       </Card>
 
@@ -195,35 +241,41 @@ export function NotificationsPanel() {
             <tbody>
               {data.events.map((event) => {
                 const requiredAttendance = event.kind === 'absence';
-                const row = matrix[event.kind] ?? { email: true, sms: true, whatsapp: false };
+                const smsAuthorized = FAMILY_SMS_EVENTS.has(event.kind);
+                const row = matrix[event.kind] ?? {
+                  email: true, sms: smsAuthorized, whatsapp: false,
+                };
+                const eventCopy = FIXED_EVENT_COPY[event.kind];
+                const smsEnabled = smsAuthorized && (requiredAttendance || row.sms);
                 return (
                   <tr key={event.kind}>
                     <td>
-                      <div className="cell-main">{event.label}</div>
-                      <div className="cell-sub">{event.description}</div>
+                      <div className="cell-main">{eventCopy
+                        ? <StaticText source={eventCopy.label} /> : event.label}</div>
+                      <div className="cell-sub">{eventCopy
+                        ? <StaticText source={eventCopy.description} /> : event.description}</div>
                     </td>
                     <td>
                       <label className="checkbox">
-                        <input
-                          type="checkbox"
-                          checked={requiredAttendance || row.email}
-                          disabled={!data.canEdit || requiredAttendance}
-                          onChange={() => toggle(event.kind, 'email')}
-                        />
-                        <span className="tiny">{requiredAttendance
-                          ? <StaticText source={"Obligatoire"} /> : row.email ? 'Envoyé' : 'Coupé'}</span>
+                        <input type="checkbox" checked disabled />
+                        <span className="tiny"><StaticText source={"Toujours envoyé"} /></span>
                       </label>
                     </td>
                     <td>
                       <label className="checkbox">
                         <input
                           type="checkbox"
-                          checked={requiredAttendance || row.sms}
-                          disabled={!data.canEdit || requiredAttendance}
+                          checked={smsEnabled}
+                          disabled={!data.canEdit || !smsAuthorized || requiredAttendance}
                           onChange={() => toggle(event.kind, 'sms')}
                         />
-                        <span className="tiny">{requiredAttendance
-                          ? <StaticText source={"Obligatoire"} /> : row.sms ? 'Envoyé' : 'Coupé'}</span>
+                        <span className="tiny">{!smsAuthorized
+                          ? <StaticText source={"Non autorisé"} />
+                          : requiredAttendance
+                            ? <StaticText source={"Géré par l’interrupteur général"} />
+                            : !parentSmsEnabled
+                              ? <StaticText source={"Suspendu par l’interrupteur général"} />
+                              : row.sms ? <StaticText source={"Activé"} /> : <StaticText source={"Coupé"} />}</span>
                       </label>
                     </td>
                     <td>
@@ -234,7 +286,8 @@ export function NotificationsPanel() {
                           disabled={!data.canEdit}
                           onChange={() => toggle(event.kind, 'whatsapp')}
                         />
-                        <span className="tiny">{row.whatsapp ? 'Envoyé' : 'Coupé'}</span>
+                        <span className="tiny">{row.whatsapp
+                          ? <StaticText source={"Activé"} /> : <StaticText source={"Coupé"} />}</span>
                       </label>
                     </td>
                   </tr>

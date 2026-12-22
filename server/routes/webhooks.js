@@ -369,7 +369,11 @@ router.post(
         }
         const phone = owner?.phone || activated.tenant.phone;
         if (phone) {
-          sendSms({ tenantId: activated.tenant.id, to: phone, body: `SchoolNet : abonnement active jusqu'au ${String(activated.tenant.paid_until ?? '').slice(0, 10)}. Merci !` }).catch(() => null);
+          sendSms({
+            tenantId: activated.tenant.id, to: phone,
+            body: `SchoolNet : abonnement active jusqu'au ${String(activated.tenant.paid_until ?? '').slice(0, 10)}. Merci !`,
+            recipientType: 'staff',
+          }).catch(() => null);
         }
         recordAudit({
           req, action: 'abonnement.paiement_en_ligne', entity: 'subscription', entityId: activated.subscription?.id ?? null,

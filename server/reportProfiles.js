@@ -1,35 +1,24 @@
 /**
  * Modèles de bulletin par pays.
  *
- * Un bulletin n'est pas universel : l'en-tête officiel (ministère), l'échelle
- * de notation (/20 ou /10), le découpage de l'année (trimestres, semestres,
- * périodes), les mentions et les signatures changent d'un pays à l'autre.
- * Chaque établissement travaille avec le modèle de son pays, et la direction
- * peut ajuster l'échelle, le libellé de période et l'en-tête depuis
- * *Paramètres → Bulletin*.
+ * Profils de départ pour les bulletins. Ils ne certifient pas une conformité
+ * officielle : chaque établissement doit vérifier les usages et les textes
+ * applicables auprès de son autorité, puis ajuster son modèle dans
+ * *Paramètres → Bulletin*. Les pays sans profil dédié reçoivent une base neutre
+ * et personnalisable, sans ministère ni convention nationale supposés.
  *
- * Les valeurs stockées en base (`report_settings`) sont prioritaires sur le
- * modèle du pays : un établissement peut donc garder ses propres usages.
+ * Les valeurs stockées en base (`report_settings`) sont prioritaires sur les
+ * valeurs préconfigurées.
  */
 import { get, run, now } from './db.js';
 
-/** Mentions usuelles sur une échelle ramenée sur 20. */
+/** Mentions génériques de départ sur une échelle de 20, entièrement ajustables. */
 const MENTIONS_20 = [
   { min: 18, label: 'Excellent' },
   { min: 16, label: 'Très bien' },
   { min: 14, label: 'Bien' },
   { min: 12, label: 'Assez bien' },
   { min: 10, label: 'Passable' },
-  { min: 0, label: 'Insuffisant' },
-];
-
-/** Mention « très bien » à partir de 9/10 dans les pays qui notent sur 10. */
-const MENTIONS_10 = [
-  { min: 9, label: 'Excellent' },
-  { min: 8, label: 'Très bien' },
-  { min: 7, label: 'Bien' },
-  { min: 6, label: 'Assez bien' },
-  { min: 5, label: 'Passable' },
   { min: 0, label: 'Insuffisant' },
 ];
 
@@ -148,9 +137,33 @@ export const COUNTRY_PROFILES = {
 };
 
 export const DEFAULT_PROFILE = country(
-  'ZZ', 'Établissement', 'Enseignement général',
+  'ZZ', 'Établissement', '',
   { periodLabel: 'Période', periods: 3 },
 );
+
+function countryLabel(code, fallback = '') {
+  try {
+    const label = new Intl.DisplayNames(['fr'], { type: 'region' }).of(code);
+    if (label && label !== code) return label;
+  } catch { /* le code ISO reste un libellé acceptable */ }
+  return fallback || code;
+}
+
+function genericCountryProfile(codeOrName) {
+  const value = String(codeOrName ?? '').trim();
+  const code = /^[A-Za-z]{2}$/.test(value) ? value.toUpperCase() : DEFAULT_PROFILE.code;
+  const name = code !== DEFAULT_PROFILE.code ? countryLabel(code, value) : value || DEFAULT_PROFILE.country;
+  return {
+    ...DEFAULT_PROFILE,
+    code,
+    country: name,
+    ministry: '',
+    division: '',
+    headings: { ...DEFAULT_PROFILE.headings },
+    signatures: [...DEFAULT_PROFILE.signatures],
+    mentions: [...MENTIONS_20],
+  };
+}
 
 /** Retrouve un modèle par code ISO (« CG ») ou par nom (« Congo-Brazzaville »). */
 export function countryProfile(codeOrName) {
@@ -163,7 +176,27 @@ export function countryProfile(codeOrName) {
     (profile) => profile.country.toLowerCase() === normalized
       || normalized.includes(profile.country.toLowerCase().slice(0, 12)),
   );
-  return found ?? DEFAULT_PROFILE;
+  return found ?? genericCountryProfile(value);
+}
+
+/** Ajuste les seuils et mentions d’un modèle à l’échelle choisie. */
+export function reportProfileAtScale(model, requestedScale, passingScore) {
+  const modelScale = Number(model?.scale) > 0 ? Number(model.scale) : 20;
+  const scale = Number(requestedScale) > 0 ? Number(requestedScale) : modelScale;
+  const mentions = (model?.mentions ?? MENTIONS_20).map((entry) => ({
+    ...entry,
+    min: Math.round((Number(entry.min) * scale / modelScale) * 100) / 100,
+  }));
+  const configuredPassing = Number(model?.passing);
+  const defaultBasePassing = Number.isFinite(configuredPassing) ? configuredPassing : modelScale / 2;
+  const defaultPassing = Math.round((defaultBasePassing * scale / modelScale) * 100) / 100;
+  const suppliedPassing = passingScore === null || passingScore === undefined ? Number.NaN : Number(passingScore);
+  return {
+    ...model,
+    scale,
+    passing: Number.isFinite(suppliedPassing) ? suppliedPassing : defaultPassing,
+    mentions,
+  };
 }
 
 /** Modèle effectif d'un établissement : pays + réglages enregistrés. */
@@ -176,31 +209,33 @@ export function reportProfileFor(schoolId, { countryCode, country } = {}) {
     tenantCountry = tenantCountry || tenant?.country;
   }
   const stored = (schoolId && get('SELECT * FROM report_settings WHERE school_id = ?', schoolId)) || null;
-  const model = countryProfile(stored?.country_code || tenantCode || tenantCountry);
-  const scale = Number(stored?.scale || model.scale);
-  const mentions = scale === 10 ? MENTIONS_10 : model.mentions;
+  const selectedCountry = stored?.country_code || tenantCode || tenantCountry;
+  const model = countryProfile(selectedCountry);
+  const scale = Number(stored?.scale) > 0 ? Number(stored.scale) : Number(model.scale) || 20;
+  const scaled = reportProfileAtScale(model, scale, stored?.passing_score);
 
   return {
-    ...model,
+    ...scaled,
     code: model.code,
     country: model.country === DEFAULT_PROFILE.country ? (tenantCountry || model.country) : model.country,
-    ministry: String(stored?.ministry || model.ministry),
-    division: String(stored?.division || model.division || ''),
-    scale,
-    passing: scale === 20 ? 10 : scale === 10 ? 5 : Math.round(scale / 2),
+    ministry: stored?.ministry === null || stored?.ministry === undefined
+      ? String(model.ministry || '') : String(stored.ministry),
+    division: stored?.division === null || stored?.division === undefined
+      ? String(model.division || '') : String(stored.division),
     periodLabel: String(stored?.period_label || model.periodLabel),
     howManyPeriods: Number(stored?.periods || model.periods),
-    mentions,
-    from: stored ? 'établissement' : 'pays',
+    from: stored ? 'établissement' : (COUNTRY_PROFILES[model.code] ? 'pays' : 'base'),
+    usesGenericBase: !COUNTRY_PROFILES[model.code],
     editable: Boolean(schoolId),
   };
 }
 
-/** Convertit une note sur 20 vers l'échelle du bulletin. */
+/** Convertit une note stockée sur 20 vers n'importe quelle échelle positive. */
 export function toScale(value20, scale) {
   if (value20 === null || value20 === undefined || Number.isNaN(Number(value20))) return null;
-  const factor = Number(scale) === 20 ? 1 : Number(scale) === 10 ? 0.5 : Number(scale) === 100 ? 5 : 1;
-  return Math.round(Number(value20) * factor * 100) / 100;
+  const targetScale = Number(scale);
+  if (!Number.isFinite(targetScale) || targetScale <= 0) return null;
+  return Math.round((Number(value20) * targetScale / 20) * 100) / 100;
 }
 
 /** Mention selon l'échelle et les seuils du modèle. */
@@ -229,23 +264,35 @@ export function reportSettingsOf(schoolId) {
 
 export function saveReportSettings(schoolId, payload = {}) {
   const current = reportSettingsOf(schoolId);
+  const tenant = get('SELECT country_code AS countryCode, country FROM tenants WHERE id = ?', schoolId);
+  const countryCode = String(payload.countryCode ?? current?.country_code ?? tenant?.countryCode ?? '').toUpperCase().slice(0, 2) || null;
+  const model = countryProfile(countryCode || tenant?.country);
+  const scale = Number(payload.scale ?? current?.scale ?? model.scale);
+  const defaultPassing = reportProfileAtScale(model, scale).passing;
+  const storedPassing = current?.passing_score === null || current?.passing_score === undefined
+    ? Number.NaN : Number(current.passing_score);
+  const requestedPassing = payload.passingScore === undefined ? storedPassing : Number(payload.passingScore);
   const next = {
-    country_code: String(payload.countryCode ?? current?.country_code ?? '').toUpperCase().slice(0, 2) || null,
-    scale: Number(payload.scale ?? current?.scale ?? 20),
-    period_label: String(payload.periodLabel ?? current?.period_label ?? '').slice(0, 24) || null,
+    country_code: countryCode,
+    scale,
+    passing_score: Number.isFinite(requestedPassing) ? requestedPassing : defaultPassing,
+    period_label: payload.periodLabel === null ? null
+      : String(payload.periodLabel ?? current?.period_label ?? '').slice(0, 24) || null,
     periods: Number(payload.periods ?? current?.periods ?? 3),
-    ministry: String(payload.ministry ?? current?.ministry ?? '').slice(0, 220) || null,
-    division: String(payload.division ?? current?.division ?? '').slice(0, 160) || null,
+    ministry: payload.ministry === null ? ''
+      : payload.ministry !== undefined ? String(payload.ministry).slice(0, 220) : (current?.ministry ?? null),
+    division: payload.division === null ? ''
+      : payload.division !== undefined ? String(payload.division).slice(0, 160) : (current?.division ?? null),
     updated_at: now(),
   };
   run(
-    `INSERT INTO report_settings (school_id, country_code, scale, period_label, periods, ministry, division, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO report_settings (school_id, country_code, scale, passing_score, period_label, periods, ministry, division, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(school_id) DO UPDATE SET
-       country_code = excluded.country_code, scale = excluded.scale, period_label = excluded.period_label,
-       periods = excluded.periods, ministry = excluded.ministry, division = excluded.division,
-       updated_at = excluded.updated_at`,
-    schoolId, next.country_code, next.scale, next.period_label, next.periods,
+       country_code = excluded.country_code, scale = excluded.scale, passing_score = excluded.passing_score,
+       period_label = excluded.period_label, periods = excluded.periods, ministry = excluded.ministry,
+       division = excluded.division, updated_at = excluded.updated_at`,
+    schoolId, next.country_code, next.scale, next.passing_score, next.period_label, next.periods,
     next.ministry, next.division, next.updated_at,
   );
   return reportSettingsOf(schoolId);

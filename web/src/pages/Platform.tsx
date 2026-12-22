@@ -5,7 +5,7 @@ import {
   Building2, CalendarClock, CreditCard, Crown, DollarSign, Headphones, Mail, Megaphone,
   MessageSquare, Pencil, Plus, RefreshCw, Send, ShieldCheck, Target, Trash2, TrendingUp,
   UserPlus, Users, Wallet, Wifi, XCircle, Copy, Check, MailCheck, AlertTriangle, LogIn,
-  Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign, Globe2,
+  Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign, Globe2, Eye, Monitor,
   Search, X, Menu, ChevronRight, CalendarDays, Download, LogOut, Settings2, ExternalLink,
   Power, CalendarPlus, CircleSlash, Undo2, Info,
 } from 'lucide-react';
@@ -22,6 +22,8 @@ import { NotificationsBell } from '../components/notifications-bell';
 import { useToast } from '../components/toast';
 import { ModulesTab } from './platform/ModulesTab';
 import { HealthTab } from './platform/HealthTab';
+import { PageViewsTab } from './platform/PageViewsTab';
+import { PublicSitePreviewTab } from './platform/PublicSitePreviewTab';
 import { SupportTab } from './platform/SupportTab';
 import { AuditTab } from './platform/AuditTab';
 import { ContentTab } from './platform/ContentTab';
@@ -43,7 +45,7 @@ import { INSTITUTION_TYPE_OPTIONS, institutionTypeLabel } from '../lib/instituti
 import { StaticText } from '../components/static-text';
 
 
-type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'support' | 'audit'
+type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'views' | 'preview' | 'support' | 'audit'
   | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments';
 
 const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
@@ -51,6 +53,8 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'tenants', label: 'Établissements', icon: Building2 },
   { id: 'modules', label: 'Services par établissement', icon: Layers },
   { id: 'health', label: 'Santé technique', icon: Activity },
+  { id: 'views', label: 'Vues du site', icon: Eye },
+  { id: 'preview', label: 'Aperçu public', icon: Monitor },
   { id: 'support', label: 'Support', icon: Headphones },
   { id: 'audit', label: 'Journal d’audit', icon: History },
   { id: 'staff', label: 'Équipe plateforme', icon: Users },
@@ -63,7 +67,7 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
 ];
 
 const ROLE_CAPS: Record<PlatformRole, TabId[]> = {
-  owner: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
+  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
   manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
   support: ['overview', 'tenants', 'health', 'support', 'staff', 'sms'],
   finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms', 'payments'],
@@ -215,6 +219,14 @@ const TAB_META: Record<TabId, {
   health: {
     label: 'Santé technique', title: 'Santé technique', group: 'systeme', icon: Activity,
     subtitle: 'Disponibilité, latence et budgets de performance de la plateforme.',
+  },
+  views: {
+    label: 'Vues du site', title: 'Vues du site', group: 'systeme', icon: Eye,
+    subtitle: 'Totaux agrégés des seules pages publiques de contenu.',
+  },
+  preview: {
+    label: 'Aperçu public', title: 'Aperçu du site public', group: 'systeme', icon: Monitor,
+    subtitle: 'Visualisez l’expérience réelle d’un visiteur public sans quitter la super administration.',
   },
   audit: {
     label: 'Journal d’audit', title: 'Journal d’audit', group: 'systeme', icon: History,
@@ -524,6 +536,8 @@ export function Platform() {
         {activeTab === 'tenants' && <TenantsTab role={role} canManage={['manager', 'finance', 'owner'].includes(role)} onChanged={invalidate} />}
         {activeTab === 'modules' && <ModulesTab canWrite={['manager', 'owner'].includes(role)} />}
         {activeTab === 'health' && <HealthTab />}
+        {activeTab === 'views' && role === 'owner' && <PageViewsTab />}
+        {activeTab === 'preview' && role === 'owner' && <PublicSitePreviewTab />}
         {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
         {activeTab === 'audit' && <AuditTab />}
         {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} onChanged={invalidate} />}
@@ -565,6 +579,10 @@ function OverviewTab({
 }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const methodLabel = (id: string) => {
+    const label = METHODS.find((method) => method.id === id)?.label;
+    return label ? __snaT(label) : id;
+  };
   const { success, error: toastError } = useToast();
   const [target, setTarget] = useState<TenantSummary | null>(null);
 
@@ -758,7 +776,7 @@ function OverviewTab({
                 </div>
                 <div className="right">
                   <strong>{formatCurrency(invoice.amount, invoice.currency)}</strong>
-                  <div className="tiny muted">{METHODS.find((m) => m.id === invoice.method)?.label ?? invoice.method}</div>
+                  <div className="tiny muted">{methodLabel(invoice.method)}</div>
                 </div>
               </div>
             ))}
@@ -780,7 +798,7 @@ function OverviewTab({
                 <span className="staff-chip-icon"><Icon size={14} /></span>
                 <div>
                   <strong>{member.name}</strong>
-                  <div className="tiny muted">{PLATFORM_ROLE_LABEL[memberRole] ?? memberRole}</div>
+                  <div className="tiny muted">{__snaT(PLATFORM_ROLE_LABEL[memberRole] ?? memberRole)}</div>
                 </div>
               </div>
             );
@@ -1047,7 +1065,7 @@ function TenantDrawer({
                           <td className="small strong nowrap">{subscription.reference}</td>
                           <td className="small">{subscription.plan}</td>
                           <td className="small nowrap">{formatCurrency(subscription.amount, subscription.currency)}</td>
-                          <td className="small">{__snaT(PAY_METHOD_LABEL[subscription.method] ?? subscription.method)}</td>
+                          <td className="small">{PAY_METHOD_LABEL[subscription.method] ? __snaT(PAY_METHOD_LABEL[subscription.method]) : subscription.method}</td>
                           <td className="small nowrap">{formatDate(subscription.periodStart)} → {formatDate(subscription.periodEnd)}</td>
                         </tr>
                       ))}
@@ -1372,6 +1390,10 @@ function SchoolAdditionRequestsPanel({ onChanged }: { onChanged: () => void }) {
 function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: boolean; onChanged: () => void }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const tenantStatusLabel = (status: string) => {
+    const label = TENANT_STATUS[status]?.label;
+    return label ? __snaT(label) : status;
+  };
   const { success, error: toastError } = useToast();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
@@ -1491,7 +1513,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
       envoye: 'Envoyé', en_attente: 'En attente', simule: 'Simulé',
       echec: 'Échec', bloque_abonnement: 'Bloqué par abonnement',
     };
-    return __snaT(labels[status] ?? status);
+    return labels[status] ? __snaT(labels[status]) : status;
   };
   const bulkReminderDescription = bulkReminderPreview
     ? __snaT(
@@ -1590,7 +1612,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                 { header: 'Nom', value: (tenant: PlatformTenant) => tenant.name },
                 { header: 'Pays', value: (tenant: PlatformTenant) => tenant.country },
                 { header: 'Devise', value: (tenant: PlatformTenant) => tenant.currency },
-                { header: 'Statut', value: (tenant: PlatformTenant) => TENANT_STATUS[tenant.status]?.label ?? tenant.status },
+                { header: 'Statut', value: (tenant: PlatformTenant) => tenantStatusLabel(tenant.status) },
                 { header: 'Offre', value: (tenant: PlatformTenant) => tenant.plan ?? '' },
                 { header: __snaT('Comptes d’équipe actifs'), value: (tenant: PlatformTenant) => tenant.users ?? 0 },
                 { header: 'Contact', value: (tenant: PlatformTenant) => tenant.owner?.email ?? tenant.email ?? '' },
@@ -1660,7 +1682,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
                         <div className="tiny muted">{tenant.currency}</div>
                       </td>
                       <td>
-                        <Badge tone={meta.tone} dot>{__snaT(meta.label)}</Badge>
+                        <Badge tone={meta.tone} dot>{tenantStatusLabel(tenant.status)}</Badge>
                         {tenant.access?.status === 'essai' && (
                           <div className="tiny muted">{tenant.access.daysLeft}{<StaticText source={" j restants"} />}</div>
                         )}
@@ -2503,6 +2525,10 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
 function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; canArchive: boolean }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const methodLabel = (id: string) => {
+    const label = METHODS.find((method) => method.id === id)?.label;
+    return label ? __snaT(label) : id;
+  };
   const { success, error: toastError } = useToast();
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'subscriptions'],
@@ -2582,7 +2608,7 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
             <div className="sep" />
             <div className="receipt-line"><span>{<StaticText source={"Client"} />}</span><strong>{invoice.tenantName}</strong></div>
             <div className="receipt-line"><span>{__snaT("Offre")}</span><strong>{invoice.plan}</strong></div>
-            <div className="receipt-line"><span>{__snaT("Moyen")}</span><strong>{METHODS.find((m) => m.id === invoice.method)?.label ?? invoice.method}</strong></div>
+            <div className="receipt-line"><span>{__snaT("Moyen")}</span><strong>{methodLabel(invoice.method)}</strong></div>
             <div className="receipt-line"><span>{__snaT("Période")}</span><strong>{formatDate(invoice.periodStart)} → {formatDate(invoice.periodEnd)}</strong></div>
             <div className="receipt-line"><span>{__snaT("Statut")}</span><Badge tone="success">{invoice.status}</Badge></div>
             <div className="sep" />
@@ -2599,6 +2625,10 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
 function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 'success') => void }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const audienceLabel = (id: string) => {
+    const label = AUDIENCES.find((item) => item.id === id)?.label;
+    return label ? __snaT(label) : id;
+  };
   const queryClient = useQueryClient();
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
@@ -2885,7 +2915,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                       <span>{campaign.status === 'envoyee'
                         ? __snaT('{time} · {count} destinataires', { time: relativeTime(campaign.sentAt), count: formatNumber(campaign.recipients) })
                         : __snaT('En attente d’envoi')}</span>
-                      <span>{__snaT(AUDIENCES.find((item) => item.id === campaign.audience)?.label ?? campaign.audience)}</span>
+                      <span>{audienceLabel(campaign.audience)}</span>
                     </div>
                   </div>
                   <div className="row gap-8 newsletter-actions newsletter-campaign-actions">
@@ -3721,7 +3751,7 @@ type IntegrationsPayload = {
   };
   persistence: { mode: string; version: number | null; lastSyncAt: string | null; lastError: string | null };
   sms: { configured: boolean; provider: string | null; sender: string; hint: string | null; source: string | null };
-  emails: { id: string; to: string; subject: string; kind: string; status: string; provider: string | null; error: string | null; createdAt: string; sentAt: string | null; attempts?: number }[];
+  emails: { id: string; to: string; subject: string; kind: string; status: string; provider: string | null; error: string | null; createdAt: string; sentAt: string | null; attempts?: number; nextAttemptAt?: string | null }[];
   ai: {
     configured: boolean; model: string; origin: string | null; hint: string | null;
     lastCheck: { ok: boolean; at: string; model: string; latencyMs: number; error: string | null } | null;
@@ -4776,6 +4806,16 @@ function IntegrationsTab() {
                       <Badge tone={email.status === 'envoye' ? 'success' : email.status === 'echec' ? 'danger' : 'warning'}>
                         {__snaT(email.status === 'envoye' ? 'Envoyé' : email.status === 'echec' ? 'Échec' : 'En attente')}
                       </Badge>
+                      {email.status !== 'envoye' && email.attempts ? (
+                        <div className="small muted" style={{ marginTop: 4 }}>
+                          {__snaT('Tentatives : {value1}', { value1: email.attempts })}
+                        </div>
+                      ) : null}
+                      {email.nextAttemptAt ? (
+                        <div className="small muted" style={{ marginTop: 4 }}>
+                          {__snaT('Nouvelle tentative : {value1}', { value1: formatDateTime(email.nextAttemptAt) })}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="small nowrap">{formatDateTime(email.createdAt)}</td>
                     <td className="right">

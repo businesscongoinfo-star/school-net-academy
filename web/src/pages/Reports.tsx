@@ -50,11 +50,11 @@ export function Reports() {
 
   const kpis = data?.kpis;
   const risk = data?.risk ?? [];
-  const canViewFinance = data?.permissions.canViewFinance ?? false;
-  const canViewAttendance = data?.permissions.canViewAttendance ?? false;
-  const canViewGrades = data?.permissions.canViewGrades ?? false;
-  const canViewStudents = data?.permissions.canViewStudents ?? false;
-  const canViewGuardianContacts = data?.permissions.canViewGuardianContacts ?? false;
+  const canViewFinance = data?.permissions?.canViewFinance ?? false;
+  const canViewAttendance = data?.permissions?.canViewAttendance ?? false;
+  const canViewGrades = data?.permissions?.canViewGrades ?? false;
+  const canViewStudents = data?.permissions?.canViewStudents ?? false;
+  const canViewGuardianContacts = data?.permissions?.canViewGuardianContacts ?? false;
   const availableRiskSignals = [
     canViewAttendance ? 'assiduité' : null,
     canViewFinance ? 'frais' : null,
@@ -98,7 +98,7 @@ export function Reports() {
       { header: 'Élève', value: (row: RiskStudent) => row.name },
       { header: 'Classe', value: (row: RiskStudent) => row.className },
       { header: 'Score de risque', value: (row: RiskStudent) => row.score },
-      { header: 'Niveau', value: (row: RiskStudent) => RISK_LABEL[row.level] },
+      { header: 'Niveau', value: (row: RiskStudent) => __snaT(RISK_LABEL[row.level]) },
       ...(canViewAttendance ? [
         { header: 'Absences (90 j)', value: (row: RiskStudent) => row.absences ?? '' },
         { header: 'Retards (90 j)', value: (row: RiskStudent) => row.retards ?? '' },
@@ -152,8 +152,16 @@ export function Reports() {
   const printReport = () => {
     const root = document.documentElement;
     root.classList.add('report-print-mode');
-    const cleanup = () => root.classList.remove('report-print-mode');
-    window.addEventListener('afterprint', cleanup, { once: true });
+    let fallback: number | undefined;
+    const cleanup = () => {
+      root.classList.remove('report-print-mode');
+      window.removeEventListener('afterprint', cleanup);
+      if (fallback !== undefined) window.clearTimeout(fallback);
+    };
+    window.addEventListener('afterprint', cleanup);
+    // Certains navigateurs mobiles omettent `afterprint`; rétablir l’interface
+    // après une fenêtre généreuse évite de laisser l’état d’impression actif.
+    fallback = window.setTimeout(cleanup, 120_000);
     window.print();
   };
 
@@ -361,7 +369,7 @@ export function Reports() {
               </Select>
               <Select value={riskLevel} onChange={(event) => setRiskLevel(event.target.value)} aria-label="Niveau de risque" data-sna-i18n-aria-label={"Niveau de risque"}>
                 <option value="">{<StaticText source={"Tous les niveaux"} />}</option>
-                {Object.entries(RISK_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                {Object.entries(RISK_LABEL).map(([key, label]) => <option key={key} value={key}>{__snaT(label)}</option>)}
               </Select>
               {hasRiskFilters && (
                 <Button variant="ghost" onClick={() => { setSearch(''); setRiskClass(''); setRiskLevel(''); }}>{<StaticText source={"Réinitialiser"} />}</Button>
@@ -410,7 +418,7 @@ export function Reports() {
                       <td>
                         <div className="row gap-8" style={{ alignItems: 'center' }}>
                           <strong className="num" style={{ width: 26 }}>{row.score}</strong>
-                          <Badge tone={RISK_TONE[row.level]}>{RISK_LABEL[row.level]}</Badge>
+                          <Badge tone={RISK_TONE[row.level]}>{__snaT(RISK_LABEL[row.level])}</Badge>
                         </div>
                       </td>
                       <td className="small muted" style={{ maxWidth: 220 }}>{row.reasons.join(' · ') || '—'}</td>

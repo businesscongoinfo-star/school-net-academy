@@ -8,18 +8,18 @@ import { useCallback, useEffect, useState } from 'react';
  * document ouvert (bulletin, reçu…) — jamais la page qui se trouve derrière.
  * Le rendu doit être appliqué **avant** `window.print()`, d'où le délai.
  */
-export function useIsolatedPrint(delay = 150): () => void {
+export function useIsolatedPrint(delay = 150, bodyClass = 'printing-document'): () => void {
   const [printing, setPrinting] = useState(false);
 
   useEffect(() => {
     if (!printing) return;
     const body = document.body;
-    body.classList.add('printing-document');
+    body.classList.add(bodyClass);
     let finished = false;
     const finish = () => {
       if (finished) return;
       finished = true;
-      body.classList.remove('printing-document');
+      body.classList.remove(bodyClass);
       setPrinting(false);
     };
     window.addEventListener('afterprint', finish);
@@ -30,9 +30,9 @@ export function useIsolatedPrint(delay = 150): () => void {
       window.clearTimeout(open);
       window.clearTimeout(guard);
       window.removeEventListener('afterprint', finish);
-      body.classList.remove('printing-document');
+      body.classList.remove(bodyClass);
     };
-  }, [printing, delay]);
+  }, [printing, delay, bodyClass]);
 
   return useCallback(() => setPrinting(true), []);
 }

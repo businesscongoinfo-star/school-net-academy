@@ -128,8 +128,12 @@ export async function notifyThreadMessage({ thread, message, from, schoolId }) {
     const phone = (thread.student_id
       ? get('SELECT guardian_phone AS phone FROM students WHERE id = ?', thread.student_id)?.phone
       : null) || phoneForUser(parents[0]);
-    if (phone && smsAllowed) await sendSms({ tenantId, to: phone, body: sms }).catch(() => null);
-    if (phone && whatsappAllowed) await sendWhatsApp({ tenantId, to: phone, body: sms }).catch(() => null);
+    if (phone && smsAllowed) await sendSms({
+      tenantId, to: phone, body: sms, recipientType: 'parent', notificationKind: 'message',
+    }).catch(() => null);
+    if (phone && whatsappAllowed) await sendWhatsApp({
+      tenantId, to: phone, body: sms, recipientType: 'parent', notificationKind: 'message',
+    }).catch(() => null);
   }
   // Fil créé par un parent sans élève rattaché (ou autre compte auteur) :
   // on répond aussi directement au compte qui a ouvert le fil (in-app, e-mail et SMS).
@@ -148,8 +152,16 @@ export async function notifyThreadMessage({ thread, message, from, schoolId }) {
       }
       if ((smsAllowed || whatsappAllowed) && sms) {
         const phone = phoneForUser(author);
-        if (phone && smsAllowed) await sendSms({ tenantId, to: phone, body: sms }).catch(() => null);
-        if (phone && whatsappAllowed) await sendWhatsApp({ tenantId, to: phone, body: sms }).catch(() => null);
+        if (phone && smsAllowed) await sendSms({
+          tenantId, to: phone, body: sms,
+          recipientType: author.role === 'parent' ? 'parent' : 'staff',
+          notificationKind: author.role === 'parent' ? 'message' : null,
+        }).catch(() => null);
+        if (phone && whatsappAllowed) await sendWhatsApp({
+          tenantId, to: phone, body: sms,
+          recipientType: author.role === 'parent' ? 'parent' : 'staff',
+          notificationKind: author.role === 'parent' ? 'message' : null,
+        }).catch(() => null);
       }
     }
   }

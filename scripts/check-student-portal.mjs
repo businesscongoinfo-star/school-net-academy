@@ -13,7 +13,7 @@ db.exec(`CREATE TABLE users(id TEXT,role TEXT,status TEXT,tenant_id TEXT);
  CREATE TABLE student_accounts(student_id TEXT,user_id TEXT,school_id TEXT,login_id TEXT);
  CREATE TABLE courses(id TEXT,school_id TEXT,title TEXT,subject TEXT,level TEXT,description TEXT,status TEXT);
  CREATE TABLE course_lessons(id TEXT,course_id TEXT,school_id TEXT,title TEXT,kind TEXT,duration_minutes INTEGER,summary TEXT,resource_url TEXT,status TEXT,position INTEGER,live_at TEXT,meeting_url TEXT);
- CREATE TABLE announcements(id TEXT,school_id TEXT,title TEXT,body TEXT,published_at TEXT,created_at TEXT,status TEXT,audience TEXT);
+ CREATE TABLE announcements(id TEXT,school_id TEXT,title TEXT,body TEXT,category TEXT,published_at TEXT,created_at TEXT,status TEXT,audience TEXT);
  CREATE TABLE student_portal_documents(id TEXT,student_id TEXT,school_id TEXT,title TEXT,kind TEXT,file_name TEXT,mime TEXT,size INTEGER,created_at TEXT);
  CREATE TABLE fee_plans(id TEXT,school_id TEXT,name TEXT);
  CREATE TABLE invoices(id TEXT,reference TEXT,currency TEXT,net_minor INTEGER,paid_minor INTEGER,status TEXT,due_date TEXT,notes TEXT,plan_id TEXT,student_id TEXT,school_id TEXT,created_at TEXT);
@@ -34,7 +34,7 @@ db.exec(`CREATE TABLE users(id TEXT,role TEXT,status TEXT,tenant_id TEXT);
  ('l4','other','u2','Other','lecon',20,'','https://example.test','publie',1,NULL,NULL),
  ('l5','c1','u1','Live','live',45,'Live summary',NULL,'publie',4,'2027-01-01T10:30:00.000Z','https://meet.google.com/test'),
  ('l6','c1','u1','Unsafe meeting','live',45,'',NULL,'publie',5,'2027-01-01T11:30:00.000Z','javascript:alert(1)');
- INSERT INTO announcements VALUES ('all','u1','All','OK',NULL,'2026','publie','tous'),('students','u1','Students','OK',NULL,'2026','publie','eleves'),('parents','u1','Parents','secret',NULL,'2026','publie','parents'),('draft','u1','Draft','secret',NULL,'2026','brouillon','eleves'),('other','u2','Other','secret',NULL,'2026','publie','eleves');
+ INSERT INTO announcements VALUES ('all','u1','All','OK','annonce',NULL,'2026','publie','tous'),('students','u1','Students','OK','annonce',NULL,'2026','publie','eleves'),('parents','u1','Parents','secret','annonce',NULL,'2026','publie','parents'),('draft','u1','Draft','secret','annonce',NULL,'2026','brouillon','eleves'),('other','u2','Other','secret','annonce',NULL,'2026','publie','eleves');
  INSERT INTO student_portal_documents VALUES ('doc-a','sa','u1','Relevé','releve','releve.pdf','application/pdf',100,'2026-01-01'),('doc-b','sb','u1','Autre','autre','autre.pdf','application/pdf',200,'2026-01-01');`);
 db.prepare('INSERT INTO schedules VALUES(?,?,?,?,?,?,?,?,?,?)').run('schedule-a','u1',today,'p1',null,'Cours de programme','09:00','10:00','Cours','A-1');
 db.prepare('INSERT INTO schedules VALUES(?,?,?,?,?,?,?,?,?,?)').run('schedule-b','u1',today,'p2',null,'Cours privé','10:00','11:00','TD','B-2');

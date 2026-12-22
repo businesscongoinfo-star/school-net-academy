@@ -10,6 +10,7 @@ const router = Router();
 const schema = z.object({
   title: z.string().min(4, "Titre de l'annonce requis.").max(160),
   body: z.string().min(10, 'Le message doit contenir au moins 10 caractères.').max(4000),
+  category: z.enum(['annonce', 'communique']).default('annonce'),
   audience: z.enum(['tous', 'parents', 'enseignants', 'eleves']).default('tous'),
   status: z.enum(['publie', 'brouillon']).default('publie'),
 });
@@ -45,7 +46,7 @@ router.get('/', asyncHandler(async (req, res) => {
   }
 
   const items = all(
-    `SELECT a.id, a.title, a.body, a.audience, a.status, a.published_at AS publishedAt,
+    `SELECT a.id, a.title, a.body, a.category, a.audience, a.status, a.published_at AS publishedAt,
             a.created_at AS createdAt, u.name AS authorName, u.avatar_color AS authorColor
        FROM announcements a LEFT JOIN users u ON u.id = a.author_id
       WHERE ${filters.join(' AND ')}
@@ -70,10 +71,10 @@ router.post('/', asyncHandler(async (req, res) => {
   const id = uid('ann');
   const ts = now();
   run(
-    `INSERT INTO announcements (id, title, body, audience, status, author_id, published_at,
+    `INSERT INTO announcements (id, title, body, category, audience, status, author_id, published_at,
        school_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id, data.title, data.body, data.audience, data.status, req.user.id,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, data.title, data.body, data.category, data.audience, data.status, req.user.id,
     data.status === 'publie' ? ts : null, schoolIdOf(req.user), ts, ts,
   );
   const created = get('SELECT * FROM announcements WHERE id = ?', id);
@@ -91,7 +92,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   const data = parseBody(schema.partial(), req.body);
   const fields = [];
   const params = [];
-  for (const key of ['title', 'body', 'audience', 'status']) {
+  for (const key of ['title', 'body', 'category', 'audience', 'status']) {
     if (data[key] !== undefined) { fields.push(`${key} = ?`); params.push(data[key]); }
   }
   if (data.status === 'publie' && !existing.published_at) { fields.push('published_at = ?'); params.push(now()); }

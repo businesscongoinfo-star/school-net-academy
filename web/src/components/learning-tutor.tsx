@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertCircle, ArrowUp, Bot, Check, Clock3, ImagePlus, Mic, Plus, ShieldCheck, Square, Trash2,
+  AlertCircle, ArrowUp, Bot, Check, Clock3, ImagePlus, Mic, Plus, ShieldCheck, Square, Trash2, Volume2, VolumeX,
 } from 'lucide-react';
 import { ApiError, del, get, post } from '../lib/api';
 import { useLanguage } from '../lib/language';
@@ -10,39 +10,39 @@ import { Button, Card } from './ui';
 
 const copy = {
   fr: {
-    title: 'Assistant pédagogique', you: 'Vous', modelLabel: 'Tuteur IA', attachmentPrompt: 'Aidez-moi à comprendre cette image.', endedNote: 'Le fil est conservé jusqu’à sa suppression.', subtitle: 'Un tuteur IA qui vous accompagne pas à pas.', privacy: 'Vos messages et les réponses sont conservés dans votre espace et transmis à OpenAI pour garder le contexte de la discussion. La dictée vocale est écrite dans le champ; si la dictée du navigateur n’est pas disponible, le court enregistrement est transmis à OpenAI uniquement pour transcription, puis n’est pas conservé. Aucun dossier scolaire n’est ajouté automatiquement. Évitez les noms, coordonnées, notes et informations confidentielles. Vous pouvez supprimer un échange à tout moment.', consent: 'J’accepte que mes messages et le contexte soient transmis à OpenAI et enregistrés dans mon espace, ainsi que l’envoi de ma voix à OpenAI uniquement si la transcription du navigateur n’est pas disponible.', conversations: 'Vos conversations', newChat: 'Nouvelle conversation', newChatShort: 'Nouveau chat', emptyHistory: 'Vos échanges récents apparaîtront ici.', welcome: 'Que souhaitez-vous apprendre ?', welcomeText: 'Posez une question, dictez-la ou joignez une image. Je m’appuierai sur le contexte de cette conversation jusqu’à ce que vous la terminiez.', label: 'Votre message', placeholder: 'Écrivez ou dictez votre question…', send: 'Envoyer', sending: 'Réponse en cours…', end: 'Terminer', resume: 'Reprendre cette discussion', ended: 'Conversation terminée', active: 'En cours', noMessages: 'La discussion commence ici. Choisissez une idée ou écrivez votre question.', suggestions: [
+    title: 'Assistant pédagogique', you: 'Vous', modelLabel: 'Tuteur IA', attachmentPrompt: 'Aidez-moi à comprendre l’exercice sur cette photo, étape par étape.', endedNote: 'Le fil est conservé jusqu’à sa suppression.', subtitle: 'Un tuteur IA qui vous accompagne pas à pas.', privacy: 'Vos messages et les réponses sont conservés dans votre espace et transmis à OpenAI pour garder le contexte de la discussion. La dictée vocale est écrite dans le champ; si la dictée du navigateur n’est pas disponible, le court enregistrement est transmis à OpenAI uniquement pour transcription, puis n’est pas conservé. Le texte transcrit n’est enregistré dans la conversation que si vous envoyez le message. Aucun dossier scolaire n’est ajouté automatiquement. Évitez les noms, coordonnées, notes et informations confidentielles. Les photos que vous joignez sont transmises à OpenAI avec votre question et ne sont pas conservées dans l’historique. Vous pouvez supprimer un échange à tout moment.', consent: 'J’accepte que mes messages et le contexte soient transmis à OpenAI et enregistrés dans mon espace, que les photos jointes soient transmises à OpenAI sans être conservées dans l’historique, et l’envoi de ma voix à OpenAI uniquement si la transcription du navigateur n’est pas disponible.', conversations: 'Vos conversations', newChat: 'Nouvelle conversation', newChatShort: 'Nouveau chat', emptyHistory: 'Vos échanges récents apparaîtront ici.', welcome: 'Que souhaitez-vous apprendre ?', welcomeText: 'Posez une question, dictez-la ou joignez une image. Je m’appuierai sur le contexte de cette conversation jusqu’à ce que vous la terminiez.', label: 'Votre message', placeholder: 'Écrivez ou dictez votre question…', send: 'Envoyer', sending: 'Réponse en cours…', end: 'Terminer', resume: 'Reprendre cette discussion', ended: 'Conversation terminée', active: 'En cours', noMessages: 'La discussion commence ici. Choisissez une idée ou écrivez votre question.', suggestions: [
       { label: 'Comprendre une notion', prompt: 'Explique-moi une notion pas à pas : ' },
       { label: 'Débloquer un exercice', prompt: 'Aide-moi à démarrer cet exercice sans me donner la réponse : ' },
       { label: 'Réviser un cours', prompt: 'Aide-moi à réviser ce sujet avec quelques questions : ' },
-    ], dictate: 'Dicter à voix haute', recordVoice: 'Enregistrer un vocal', stopVoice: 'Arrêter', listening: 'Je vous écoute — vos paroles apparaissent dans le champ.', browserSpeech: 'La dictée est convertie en texte par votre navigateur.', recording: 'Enregistrement en cours · 60 s maximum', transcribing: 'Transcription du vocal…', photo: 'Ajouter une image', photoReady: 'Image prête (utilisée pour cette réponse, non conservée)', audioReady: 'Vocal prêt à être transcrit', remove: 'Retirer', voiceError: 'Le microphone ou la transcription est indisponible. Vérifiez les autorisations et réessayez.', acceptFirst: 'Acceptez d’abord le partage et l’enregistrement de cette conversation.', consentRequired: 'Cochez la case de consentement avant d’envoyer un message.', retry: 'Une erreur est survenue. Votre texte est conservé; vous pouvez réessayer.', unavailable: 'Le tuteur pédagogique est indisponible ou n’a pas encore été configuré.', paid: 'Le tuteur IA est réservé aux établissements disposant d’un abonnement actif. Contactez votre direction.', configured: 'Les conversations sont enregistrées automatiquement dans votre espace.', saved: 'Enregistré', delete: 'Supprimer la conversation', deleteConfirm: 'Supprimer définitivement cet échange et tous ses messages ?', deleteError: 'Impossible de supprimer cette conversation.', endError: 'Impossible de terminer cette conversation.', resumeError: 'Impossible de reprendre cette conversation.', historyError: 'Impossible de charger l’historique.', attachmentError: 'Impossible de lire cette pièce jointe.', recent: 'Récent', sendingVoice: 'Transcription en cours…', deleteTitle: 'Supprimer', sendHint: 'Entrée pour envoyer · Maj + Entrée pour aller à la ligne',
+    ], listenReply: 'Écouter la réponse', listenInstructions: 'Écouter les consignes', stopReading: 'Arrêter la lecture', speechUnavailable: 'La lecture vocale n’est pas disponible dans ce navigateur.', speechError: 'La lecture a été interrompue. Appuyez de nouveau pour réessayer.', voiceHelp: 'Pour parler, touchez le microphone et dictez votre question. Vous pouvez aussi joindre une photo. Touchez la flèche pour envoyer.', dictate: 'Dicter à voix haute', recordVoice: 'Enregistrer un vocal', stopVoice: 'Arrêter', listening: 'Je vous écoute — vos paroles apparaissent dans le champ.', browserSpeech: 'La dictée est convertie en texte par votre navigateur.', recording: 'Enregistrement en cours · 60 s maximum', transcribing: 'Transcription du vocal…', photo: 'Ajouter une photo', photoReady: 'Photo prête — jointe au prochain message, non conservée.', photoTooLarge: 'Photo trop volumineuse ou trop détaillée. Choisissez un fichier de moins de 20 Mo ou une image plus petite.', photoFormatError: 'Format non pris en charge. Essayez JPG, PNG, WebP, AVIF ou HEIC/HEIF si votre appareil peut les lire.', audioReady: 'Vocal prêt à être transcrit', remove: 'Retirer', voiceError: 'Le microphone ou la transcription est indisponible. Vérifiez les autorisations et réessayez.', acceptFirst: 'Acceptez d’abord le partage et l’enregistrement de cette conversation.', consentRequired: 'Cochez la case de consentement avant d’envoyer un message.', retry: 'Une erreur est survenue. Votre texte est conservé; vous pouvez réessayer.', unavailable: 'Le tuteur pédagogique est indisponible ou n’a pas encore été configuré.', paid: 'Le tuteur IA est réservé aux établissements disposant d’un abonnement actif. Contactez votre direction.', configured: 'Les conversations sont enregistrées automatiquement dans votre espace.', saved: 'Enregistré', delete: 'Supprimer la conversation', deleteConfirm: 'Supprimer définitivement cet échange et tous ses messages ?', deleteError: 'Impossible de supprimer cette conversation.', endError: 'Impossible de terminer cette conversation.', resumeError: 'Impossible de reprendre cette conversation.', historyError: 'Impossible de charger l’historique.', attachmentError: 'Impossible de préparer cette photo. Réessayez avec une image plus nette ou plus petite.', recent: 'Récent', sendingVoice: 'Transcription en cours…', deleteTitle: 'Supprimer', sendHint: 'Entrée pour envoyer · Maj + Entrée pour aller à la ligne',
   },
   en: {
-    title: 'Learning assistant', you: 'You', modelLabel: 'AI tutor', attachmentPrompt: 'Help me understand this image.', endedNote: 'This conversation is saved until you delete it.', subtitle: 'An AI tutor that guides you step by step.', privacy: 'Your messages and replies are saved in your account and sent to OpenAI so the conversation keeps its context. Dictation appears in the text box; if browser dictation is unavailable, a short recording is sent to OpenAI only for transcription and is not kept. School records are never added automatically. Avoid names, contact details, grades and confidential information. You can delete a conversation at any time.', consent: 'I agree to send my messages and context to OpenAI and save them in my account; if browser dictation is unavailable, a voice recording may be sent to OpenAI only for transcription.', conversations: 'Your conversations', newChat: 'New conversation', newChatShort: 'New chat', emptyHistory: 'Recent chats will appear here.', welcome: 'What would you like to learn?', welcomeText: 'Ask a question, dictate it or attach an image. I will use this conversation’s context until you end it.', label: 'Your message', placeholder: 'Write or dictate your question…', send: 'Send', sending: 'Thinking…', end: 'End chat', resume: 'Resume this conversation', ended: 'Conversation ended', active: 'In progress', noMessages: 'Your conversation starts here. Choose a suggestion or write your question.', suggestions: [
+    title: 'Learning assistant', you: 'You', modelLabel: 'AI tutor', attachmentPrompt: 'Help me understand the exercise in this photo, step by step.', endedNote: 'This conversation is saved until you delete it.', subtitle: 'An AI tutor that guides you step by step.', privacy: 'Your messages and replies are saved in your account and sent to OpenAI so the conversation keeps its context. Dictation appears in the text box; if browser dictation is unavailable, a short recording is sent to OpenAI only for transcription and is not kept. The transcript is saved in the conversation only if you send the message. School records are never added automatically. Avoid names, contact details, grades and confidential information. Photos you attach are sent to OpenAI with your question and are not saved in your conversation history. You can delete a conversation at any time.', consent: 'I agree that my messages and conversation context can be sent to OpenAI and saved in my account; that photos I attach can be sent to OpenAI without being saved in conversation history; and that a voice recording may be sent to OpenAI only if browser dictation is unavailable.', conversations: 'Your conversations', newChat: 'New conversation', newChatShort: 'New chat', emptyHistory: 'Recent chats will appear here.', welcome: 'What would you like to learn?', welcomeText: 'Ask a question, dictate it or attach an image. I will use this conversation’s context until you end it.', label: 'Your message', placeholder: 'Write or dictate your question…', send: 'Send', sending: 'Thinking…', end: 'End chat', resume: 'Resume this conversation', ended: 'Conversation ended', active: 'In progress', noMessages: 'Your conversation starts here. Choose a suggestion or write your question.', suggestions: [
       { label: 'Understand a concept', prompt: 'Explain this concept step by step: ' },
       { label: 'Get unstuck', prompt: 'Help me start this exercise without giving me the answer: ' },
       { label: 'Review a lesson', prompt: 'Help me review this topic with a few questions: ' },
-    ], dictate: 'Dictate by voice', recordVoice: 'Record a voice note', stopVoice: 'Stop', listening: 'Listening — your words appear in the text box.', browserSpeech: 'Dictation is converted to text by your browser.', recording: 'Recording · 60 seconds maximum', transcribing: 'Transcribing voice note…', photo: 'Add an image', photoReady: 'Image ready (used for this reply, not stored)', audioReady: 'Voice note ready to transcribe', remove: 'Remove', voiceError: 'The microphone or transcription is unavailable. Check permissions and try again.', acceptFirst: 'Please accept conversation sharing and storage first.', consentRequired: 'Check the consent box before sending a message.', retry: 'Something went wrong. Your text is kept so you can try again.', unavailable: 'The learning tutor is unavailable or has not been configured.', paid: 'The AI tutor requires an active school subscription. Contact your school.', configured: 'Conversations are saved automatically in your account.', saved: 'Saved', delete: 'Delete conversation', deleteConfirm: 'Permanently delete this conversation and all its messages?', deleteError: 'Could not delete this conversation.', endError: 'Could not end this conversation.', resumeError: 'Could not resume this conversation.', historyError: 'Could not load conversation history.', attachmentError: 'Could not read this attachment.', recent: 'Recent', sendingVoice: 'Transcribing…', deleteTitle: 'Delete', sendHint: 'Enter to send · Shift + Enter for a new line',
+    ], listenReply: 'Listen to the answer', listenInstructions: 'Listen to instructions', stopReading: 'Stop reading', speechUnavailable: 'Read-aloud is not available in this browser.', speechError: 'Playback stopped. Tap again to try once more.', voiceHelp: 'Tap the microphone and speak your question. You can also attach a photo. Tap the arrow to send.', dictate: 'Dictate by voice', recordVoice: 'Record a voice note', stopVoice: 'Stop', listening: 'Listening — your words appear in the text box.', browserSpeech: 'Dictation is converted to text by your browser.', recording: 'Recording · 60 seconds maximum', transcribing: 'Transcribing voice note…', photo: 'Add a photo', photoReady: 'Photo ready — attached to your next message, not saved in history.', photoTooLarge: 'Photo is too large or too high-resolution. Choose a file under 20 MB or a smaller image.', photoFormatError: 'Unsupported format. Try JPG, PNG, WebP, AVIF or HEIC/HEIF if your device can open them.', audioReady: 'Voice note ready to transcribe', remove: 'Remove', voiceError: 'The microphone or transcription is unavailable. Check permissions and try again.', acceptFirst: 'Please accept conversation sharing and storage first.', consentRequired: 'Check the consent box before sending a message.', retry: 'Something went wrong. Your text is kept so you can try again.', unavailable: 'The learning tutor is unavailable or has not been configured.', paid: 'The AI tutor requires an active school subscription. Contact your school.', configured: 'Conversations are saved automatically in your account.', saved: 'Saved', delete: 'Delete conversation', deleteConfirm: 'Permanently delete this conversation and all its messages?', deleteError: 'Could not delete this conversation.', endError: 'Could not end this conversation.', resumeError: 'Could not resume this conversation.', historyError: 'Could not load conversation history.', attachmentError: 'Could not prepare this photo. Try again with a clearer or smaller image.', recent: 'Recent', sendingVoice: 'Transcribing…', deleteTitle: 'Delete', sendHint: 'Enter to send · Shift + Enter for a new line',
   },
   sw: {
-    title: 'Msaidizi wa masomo', you: 'Wewe', modelLabel: 'Mwalimu wa AI', attachmentPrompt: 'Nisaidie kuelewa picha hii.', endedNote: 'Mazungumzo haya yamehifadhiwa hadi uyafute.', subtitle: 'Mwalimu wa AI anayekuongoza hatua kwa hatua.', privacy: 'Ujumbe na majibu huhifadhiwa kwenye akaunti yako na kutumwa kwa OpenAI ili mazungumzo yakumbuke muktadha. Matamshi huandikwa kwenye kisanduku; ikiwa matamshi ya kivinjari hayapatikani, rekodi fupi hutumwa kwa OpenAI kwa unakili tu na haijahifadhiwa. Taarifa za shule haziongezwi moja kwa moja. Epuka majina, mawasiliano, alama na taarifa za siri. Unaweza kufuta mazungumzo wakati wowote.', consent: 'Ninakubali ujumbe na muktadha vitumwe kwa OpenAI na vihifadhiwe kwenye akaunti yangu; ikiwa matamshi ya kivinjari hayapatikani, sauti inaweza kutumwa kwa OpenAI kwa unakili tu.', conversations: 'Mazungumzo yako', newChat: 'Mazungumzo mapya', newChatShort: 'Mazungumzo mapya', emptyHistory: 'Mazungumzo yako ya hivi karibuni yataonekana hapa.', welcome: 'Ungependa kujifunza nini?', welcomeText: 'Uliza swali, litamke au ongeza picha. Nitatumia muktadha huu hadi umalize mazungumzo.', label: 'Ujumbe wako', placeholder: 'Andika au tamka swali lako…', send: 'Tuma', sending: 'Ninafikiria…', end: 'Maliza', resume: 'Endelea na mazungumzo haya', ended: 'Mazungumzo yameisha', active: 'Inaendelea', noMessages: 'Mazungumzo yanaanzia hapa. Chagua wazo au andika swali lako.', suggestions: [
+    title: 'Msaidizi wa masomo', you: 'Wewe', modelLabel: 'Mwalimu wa AI', attachmentPrompt: 'Nisaidie kuelewa zoezi lililo kwenye picha hii hatua kwa hatua.', endedNote: 'Mazungumzo haya yamehifadhiwa hadi uyafute.', subtitle: 'Mwalimu wa AI anayekuongoza hatua kwa hatua.', privacy: 'Ujumbe na majibu huhifadhiwa kwenye akaunti yako na kutumwa kwa OpenAI ili mazungumzo yakumbuke muktadha. Matamshi huandikwa kwenye kisanduku; ikiwa matamshi ya kivinjari hayapatikani, rekodi fupi hutumwa kwa OpenAI kwa unakili tu na haijahifadhiwa. Maandishi yaliyotambuliwa huhifadhiwa kwenye mazungumzo tu ukituma ujumbe. Taarifa za shule haziongezwi moja kwa moja. Epuka majina, mawasiliano, alama na taarifa za siri. Picha unazoongeza hutumwa kwa OpenAI pamoja na swali lako na hazihifadhiwi kwenye historia ya mazungumzo. Unaweza kufuta mazungumzo wakati wowote.', consent: 'Ninakubali ujumbe na muktadha wa mazungumzo vitumwe kwa OpenAI na vihifadhiwe kwenye akaunti yangu; picha ninazoongeza zitumwe kwa OpenAI bila kuhifadhiwa kwenye historia; na sauti yangu itumwe kwa OpenAI kwa unakili tu ikiwa matamshi ya kivinjari hayapatikani.', conversations: 'Mazungumzo yako', newChat: 'Mazungumzo mapya', newChatShort: 'Mazungumzo mapya', emptyHistory: 'Mazungumzo yako ya hivi karibuni yataonekana hapa.', welcome: 'Ungependa kujifunza nini?', welcomeText: 'Uliza swali, litamke au ongeza picha. Nitatumia muktadha huu hadi umalize mazungumzo.', label: 'Ujumbe wako', placeholder: 'Andika au tamka swali lako…', send: 'Tuma', sending: 'Ninafikiria…', end: 'Maliza', resume: 'Endelea na mazungumzo haya', ended: 'Mazungumzo yameisha', active: 'Inaendelea', noMessages: 'Mazungumzo yanaanzia hapa. Chagua wazo au andika swali lako.', suggestions: [
       { label: 'Elewa dhana', prompt: 'Nieleze dhana hii hatua kwa hatua: ' },
       { label: 'Pata mwanzo', prompt: 'Nisaidie kuanza zoezi hili bila kunipa jibu: ' },
       { label: 'Rudia somo', prompt: 'Nisaidie kurudia mada hii kwa maswali machache: ' },
-    ], dictate: 'Tamka swali', recordVoice: 'Rekodi ujumbe wa sauti', stopVoice: 'Simamisha', listening: 'Ninasikiliza — maneno yako yanaonekana kwenye kisanduku.', browserSpeech: 'Matamshi yanabadilishwa kuwa maandishi na kivinjari chako.', recording: 'Inarekodi · sekunde 60 upeo', transcribing: 'Inanakili sauti…', photo: 'Ongeza picha', photoReady: 'Picha tayari (itatumika kwa jibu hili tu)', audioReady: 'Sauti tayari kunakiliwa', remove: 'Ondoa', voiceError: 'Kipaza sauti au unakili haupatikani. Angalia ruhusa ujaribu tena.', acceptFirst: 'Kubali kushiriki na kuhifadhi mazungumzo kwanza.', consentRequired: 'Weka alama ya ridhaa kabla ya kutuma ujumbe.', retry: 'Hitilafu imetokea. Ujumbe wako umehifadhiwa ili ujaribu tena.', unavailable: 'Msaidizi wa masomo hapatikani au hajas sanidiwa.', paid: 'Msaidizi wa AI unahitaji usajili wa shule ulio hai. Wasiliana na shule.', configured: 'Mazungumzo huhifadhiwa kiotomatiki kwenye akaunti yako.', saved: 'Imehifadhiwa', delete: 'Futa mazungumzo', deleteConfirm: 'Futa mazungumzo haya na ujumbe wake kabisa?', deleteError: 'Imeshindikana kufuta mazungumzo.', endError: 'Imeshindikana kumaliza mazungumzo.', resumeError: 'Imeshindikana kuendelea na mazungumzo.', historyError: 'Imeshindikana kupakia historia.', attachmentError: 'Imeshindikana kusoma kiambatisho.', recent: 'Hivi karibuni', sendingVoice: 'Inanakili…', deleteTitle: 'Futa', sendHint: 'Enter kutuma · Shift + Enter kwenda mstari mpya',
+    ], listenReply: 'Sikiliza jibu', listenInstructions: 'Sikiliza maelekezo', stopReading: 'Simamisha usomaji', speechUnavailable: 'Usomaji wa sauti haupatikani kwenye kivinjari hiki.', speechError: 'Usomaji umesimama. Gusa tena ili kujaribu.', voiceHelp: 'Gusa maikrofoni na useme swali lako. Unaweza pia kuongeza picha. Gusa mshale kutuma.', dictate: 'Tamka swali', recordVoice: 'Rekodi ujumbe wa sauti', stopVoice: 'Simamisha', listening: 'Ninasikiliza — maneno yako yanaonekana kwenye kisanduku.', browserSpeech: 'Matamshi yanabadilishwa kuwa maandishi na kivinjari chako.', recording: 'Inarekodi · sekunde 60 upeo', transcribing: 'Inanakili sauti…', photo: 'Ongeza picha', photoReady: 'Picha iko tayari — itatumwa pamoja na ujumbe unaofuata, lakini haitahifadhiwa kwenye historia.', photoTooLarge: 'Picha ni kubwa au ina ubora wa juu sana. Chagua faili ya chini ya MB 20 au picha ndogo zaidi.', photoFormatError: 'Muundo huu hautumiki. Jaribu JPG, PNG, WebP, AVIF au HEIC/HEIF ikiwa kifaa chako kinaweza kuisoma.', audioReady: 'Sauti tayari kunakiliwa', remove: 'Ondoa', voiceError: 'Kipaza sauti au unakili haupatikani. Angalia ruhusa ujaribu tena.', acceptFirst: 'Kubali kushiriki na kuhifadhi mazungumzo kwanza.', consentRequired: 'Weka alama ya ridhaa kabla ya kutuma ujumbe.', retry: 'Hitilafu imetokea. Ujumbe wako umehifadhiwa ili ujaribu tena.', unavailable: 'Msaidizi wa masomo hapatikani au hajas sanidiwa.', paid: 'Msaidizi wa AI unahitaji usajili wa shule ulio hai. Wasiliana na shule.', configured: 'Mazungumzo huhifadhiwa kiotomatiki kwenye akaunti yako.', saved: 'Imehifadhiwa', delete: 'Futa mazungumzo', deleteConfirm: 'Futa mazungumzo haya na ujumbe wake kabisa?', deleteError: 'Imeshindikana kufuta mazungumzo.', endError: 'Imeshindikana kumaliza mazungumzo.', resumeError: 'Imeshindikana kuendelea na mazungumzo.', historyError: 'Imeshindikana kupakia historia.', attachmentError: 'Picha haikuweza kutayarishwa. Jaribu picha iliyo wazi zaidi au ndogo.', recent: 'Hivi karibuni', sendingVoice: 'Inanakili…', deleteTitle: 'Futa', sendHint: 'Enter kutuma · Shift + Enter kwenda mstari mpya',
   },
   ar: {
-    title: 'المساعد التعليمي', you: 'أنت', modelLabel: 'مدرّس ذكي', attachmentPrompt: 'ساعدني على فهم هذه الصورة.', endedNote: 'ستبقى المحادثة محفوظة حتى تحذفها.', subtitle: 'مدرّس ذكاء اصطناعي يرافقك خطوة بخطوة.', privacy: 'تُحفظ رسائلك وإجابات المساعد في حسابك وتُرسل إلى OpenAI للحفاظ على سياق المحادثة. يظهر الإملاء في حقل النص؛ وإذا لم يتوفر إملاء المتصفح، يُرسل تسجيل قصير إلى OpenAI للتحويل إلى نص فقط ولا يُحتفظ به. ولا تُضاف سجلات المدرسة تلقائياً. تجنب الأسماء وبيانات الاتصال والدرجات والمعلومات السرية. يمكنك حذف المحادثة في أي وقت.', consent: 'أوافق على إرسال رسائلي وسياق المحادثة إلى OpenAI وحفظها في حسابي؛ وإذا لم يتوفر إملاء المتصفح، فقد يُرسل الصوت إلى OpenAI للتحويل إلى نص فقط.', conversations: 'محادثاتك', newChat: 'محادثة جديدة', newChatShort: 'جديد', emptyHistory: 'ستظهر المحادثات الأخيرة هنا.', welcome: 'ماذا تريد أن تتعلم؟', welcomeText: 'اكتب سؤالك أو أمْلِه أو أرفق صورة. سأحافظ على سياق هذه المحادثة حتى تنهيها.', label: 'رسالتك', placeholder: 'اكتب سؤالك أو أمْلِه…', send: 'إرسال', sending: 'جارٍ التفكير…', end: 'إنهاء المحادثة', resume: 'متابعة هذه المحادثة', ended: 'انتهت المحادثة', active: 'جارية', noMessages: 'تبدأ المحادثة هنا. اختر فكرة أو اكتب سؤالك.', suggestions: [
+    title: 'المساعد التعليمي', you: 'أنت', modelLabel: 'مدرّس ذكي', attachmentPrompt: 'ساعدني على فهم التمرين في هذه الصورة خطوة بخطوة.', endedNote: 'ستبقى المحادثة محفوظة حتى تحذفها.', subtitle: 'مدرّس ذكاء اصطناعي يرافقك خطوة بخطوة.', privacy: 'تُحفظ رسائلك وإجابات المساعد في حسابك وتُرسل إلى OpenAI للحفاظ على سياق المحادثة. يظهر الإملاء في حقل النص؛ وإذا لم يتوفر إملاء المتصفح، يُرسل تسجيل قصير إلى OpenAI للتحويل إلى نص فقط ولا يُحتفظ به. ولا يُحفظ النص المستخرج في المحادثة إلا إذا أرسلت الرسالة. ولا تُضاف سجلات المدرسة تلقائياً. تجنب الأسماء وبيانات الاتصال والدرجات والمعلومات السرية. تُرسل الصور التي ترفقها إلى OpenAI مع سؤالك ولا تُحفظ في سجل المحادثة. يمكنك حذف المحادثة في أي وقت.', consent: 'أوافق على إرسال رسائلي وسياق المحادثة إلى OpenAI وحفظهما في حسابي؛ وإرسال الصور التي أرفقها إلى OpenAI دون حفظها في سجل المحادثة؛ وإرسال تسجيل صوتي إلى OpenAI للتحويل إلى نص فقط إذا لم يتوفر الإملاء في المتصفح.', conversations: 'محادثاتك', newChat: 'محادثة جديدة', newChatShort: 'جديد', emptyHistory: 'ستظهر المحادثات الأخيرة هنا.', welcome: 'ماذا تريد أن تتعلم؟', welcomeText: 'اكتب سؤالك أو أمْلِه أو أرفق صورة. سأحافظ على سياق هذه المحادثة حتى تنهيها.', label: 'رسالتك', placeholder: 'اكتب سؤالك أو أمْلِه…', send: 'إرسال', sending: 'جارٍ التفكير…', end: 'إنهاء المحادثة', resume: 'متابعة هذه المحادثة', ended: 'انتهت المحادثة', active: 'جارية', noMessages: 'تبدأ المحادثة هنا. اختر فكرة أو اكتب سؤالك.', suggestions: [
       { label: 'فهم مفهوم', prompt: 'اشرح لي هذا المفهوم خطوة بخطوة: ' },
       { label: 'ابدأ الحل', prompt: 'ساعدني على البدء دون إعطائي الإجابة: ' },
       { label: 'مراجعة درس', prompt: 'ساعدني على مراجعة هذا الموضوع ببعض الأسئلة: ' },
-    ], dictate: 'الإملاء الصوتي', recordVoice: 'تسجيل صوتي', stopVoice: 'إيقاف', listening: 'أستمع إليك — تظهر كلماتك في الحقل.', browserSpeech: 'يحوّل المتصفح كلامك إلى نص.', recording: 'جارٍ التسجيل · ٦٠ ثانية كحد أقصى', transcribing: 'جارٍ تحويل الصوت إلى نص…', photo: 'إضافة صورة', photoReady: 'الصورة جاهزة (تُستخدم لهذه الإجابة ولا تُحفظ)', audioReady: 'التسجيل جاهز للتحويل إلى نص', remove: 'إزالة', voiceError: 'الميكروفون أو تحويل الصوت غير متاح. تحقق من الإذن وحاول مرة أخرى.', acceptFirst: 'وافق أولاً على مشاركة المحادثة وحفظها.', consentRequired: 'حدد مربع الموافقة قبل إرسال الرسالة.', retry: 'حدث خطأ. تم الاحتفاظ بنصك لتتمكن من إعادة المحاولة.', unavailable: 'المساعد التعليمي غير متاح أو لم تتم تهيئته.', paid: 'يتطلب المساعد اشتراكاً مدرسياً فعالاً. تواصل مع الإدارة.', configured: 'تُحفظ المحادثات تلقائياً في حسابك.', saved: 'محفوظ', delete: 'حذف المحادثة', deleteConfirm: 'هل تريد حذف هذه المحادثة وجميع رسائلها نهائياً؟', deleteError: 'تعذر حذف المحادثة.', endError: 'تعذر إنهاء المحادثة.', resumeError: 'تعذر استئناف المحادثة.', historyError: 'تعذر تحميل المحادثات.', attachmentError: 'تعذرت قراءة المرفق.', recent: 'الأخيرة', sendingVoice: 'جارٍ تحويل الصوت…', deleteTitle: 'حذف', sendHint: 'Enter للإرسال · Shift + Enter لسطر جديد',
+    ], listenReply: 'استمع إلى الإجابة', listenInstructions: 'استمع إلى التعليمات', stopReading: 'إيقاف القراءة', speechUnavailable: 'القراءة الصوتية غير متاحة في هذا المتصفح.', speechError: 'توقفت القراءة. اضغط مرة أخرى للمحاولة.', voiceHelp: 'اضغط على الميكروفون وتحدث لطرح سؤالك. يمكنك أيضاً إرفاق صورة. اضغط على السهم للإرسال.', dictate: 'الإملاء الصوتي', recordVoice: 'تسجيل صوتي', stopVoice: 'إيقاف', listening: 'أستمع إليك — تظهر كلماتك في الحقل.', browserSpeech: 'يحوّل المتصفح كلامك إلى نص.', recording: 'جارٍ التسجيل · ٦٠ ثانية كحد أقصى', transcribing: 'جارٍ تحويل الصوت إلى نص…', photo: 'إضافة صورة', photoReady: 'الصورة جاهزة — ستُرفق برسالتك التالية ولن تُحفظ في سجل المحادثة.', photoTooLarge: 'الصورة كبيرة جداً أو عالية الدقة. اختر ملفاً أصغر من 20 ميغابايت أو صورة أصغر.', photoFormatError: 'هذا التنسيق غير مدعوم. جرّب JPG أو PNG أو WebP أو AVIF أو HEIC/HEIF إذا كان جهازك يستطيع قراءتها.', audioReady: 'التسجيل جاهز للتحويل إلى نص', remove: 'إزالة', voiceError: 'الميكروفون أو تحويل الصوت غير متاح. تحقق من الإذن وحاول مرة أخرى.', acceptFirst: 'وافق أولاً على مشاركة المحادثة وحفظها.', consentRequired: 'حدد مربع الموافقة قبل إرسال الرسالة.', retry: 'حدث خطأ. تم الاحتفاظ بنصك لتتمكن من إعادة المحاولة.', unavailable: 'المساعد التعليمي غير متاح أو لم تتم تهيئته.', paid: 'يتطلب المساعد اشتراكاً مدرسياً فعالاً. تواصل مع الإدارة.', configured: 'تُحفظ المحادثات تلقائياً في حسابك.', saved: 'محفوظ', delete: 'حذف المحادثة', deleteConfirm: 'هل تريد حذف هذه المحادثة وجميع رسائلها نهائياً؟', deleteError: 'تعذر حذف المحادثة.', endError: 'تعذر إنهاء المحادثة.', resumeError: 'تعذر استئناف المحادثة.', historyError: 'تعذر تحميل المحادثات.', attachmentError: 'تعذّر تجهيز الصورة. جرّب صورة أوضح أو أصغر.', recent: 'الأخيرة', sendingVoice: 'جارٍ تحويل الصوت…', deleteTitle: 'حذف', sendHint: 'Enter للإرسال · Shift + Enter لسطر جديد',
   },
   pt: {
-    title: 'Assistente pedagógico', you: 'Você', modelLabel: 'Tutor de IA', attachmentPrompt: 'Ajude-me a compreender esta imagem.', endedNote: 'A conversa fica guardada até a apagar.', subtitle: 'Um tutor de IA que o orienta passo a passo.', privacy: 'As suas mensagens e respostas ficam guardadas na sua conta e são enviadas à OpenAI para manter o contexto. A voz é transcrita no campo; se o ditado do navegador não estiver disponível, uma gravação curta é enviada à OpenAI apenas para transcrição e não é guardada. Nenhum registo escolar é adicionado automaticamente. Evite nomes, contactos, notas e informações confidenciais. Pode apagar uma conversa a qualquer momento.', consent: 'Aceito que as minhas mensagens e o contexto sejam enviados à OpenAI e guardados na minha conta; se o ditado do navegador não estiver disponível, a voz poderá ser enviada à OpenAI apenas para transcrição.', conversations: 'As suas conversas', newChat: 'Nova conversa', newChatShort: 'Nova conversa', emptyHistory: 'As conversas recentes aparecerão aqui.', welcome: 'O que gostaria de aprender?', welcomeText: 'Faça uma pergunta, dite-a ou anexe uma imagem. Vou usar o contexto desta conversa até a terminar.', label: 'A sua mensagem', placeholder: 'Escreva ou dite a sua pergunta…', send: 'Enviar', sending: 'A preparar resposta…', end: 'Terminar conversa', resume: 'Retomar esta conversa', ended: 'Conversa terminada', active: 'Em curso', noMessages: 'A conversa começa aqui. Escolha uma ideia ou escreva a sua pergunta.', suggestions: [
+    title: 'Assistente pedagógico', you: 'Você', modelLabel: 'Tutor de IA', attachmentPrompt: 'Ajude-me a compreender o exercício nesta fotografia, passo a passo.', endedNote: 'A conversa fica guardada até a apagar.', subtitle: 'Um tutor de IA que o orienta passo a passo.', privacy: 'As suas mensagens e respostas ficam guardadas na sua conta e são enviadas à OpenAI para manter o contexto. A voz é transcrita no campo; se o ditado do navegador não estiver disponível, uma gravação curta é enviada à OpenAI apenas para transcrição e não é guardada. O texto transcrito só fica guardado na conversa se enviar a mensagem. Nenhum registo escolar é adicionado automaticamente. Evite nomes, contactos, notas e informações confidenciais. As fotografias que anexar são enviadas à OpenAI com a sua pergunta e não ficam guardadas no histórico. Pode apagar uma conversa a qualquer momento.', consent: 'Aceito que as minhas mensagens e o contexto sejam enviados à OpenAI e guardados na minha conta; que as fotografias anexadas sejam enviadas à OpenAI sem ficarem guardadas no histórico; e que a minha voz seja enviada à OpenAI apenas para transcrição se o ditado do navegador não estiver disponível.', conversations: 'As suas conversas', newChat: 'Nova conversa', newChatShort: 'Nova conversa', emptyHistory: 'As conversas recentes aparecerão aqui.', welcome: 'O que gostaria de aprender?', welcomeText: 'Faça uma pergunta, dite-a ou anexe uma imagem. Vou usar o contexto desta conversa até a terminar.', label: 'A sua mensagem', placeholder: 'Escreva ou dite a sua pergunta…', send: 'Enviar', sending: 'A preparar resposta…', end: 'Terminar conversa', resume: 'Retomar esta conversa', ended: 'Conversa terminada', active: 'Em curso', noMessages: 'A conversa começa aqui. Escolha uma ideia ou escreva a sua pergunta.', suggestions: [
       { label: 'Compreender um conceito', prompt: 'Explique-me este conceito passo a passo: ' },
       { label: 'Desbloquear um exercício', prompt: 'Ajude-me a começar sem me dar a resposta: ' },
       { label: 'Rever uma aula', prompt: 'Ajude-me a rever este tema com algumas perguntas: ' },
-    ], dictate: 'Ditado por voz', recordVoice: 'Gravar áudio', stopVoice: 'Parar', listening: 'Estou a ouvir — as palavras aparecem no campo.', browserSpeech: 'O navegador converte a fala em texto.', recording: 'A gravar · máximo 60 s', transcribing: 'A transcrever áudio…', photo: 'Adicionar imagem', photoReady: 'Imagem pronta (usada nesta resposta, não guardada)', audioReady: 'Áudio pronto para transcrição', remove: 'Remover', voiceError: 'O microfone ou a transcrição não está disponível. Verifique as permissões e tente novamente.', acceptFirst: 'Aceite primeiro a partilha e o armazenamento da conversa.', consentRequired: 'Marque a caixa de consentimento antes de enviar.', retry: 'Ocorreu um erro. O seu texto foi mantido para tentar novamente.', unavailable: 'O assistente pedagógico está indisponível ou não foi configurado.', paid: 'O tutor de IA requer uma subscrição institucional ativa. Contacte a direção.', configured: 'As conversas são guardadas automaticamente na sua conta.', saved: 'Guardado', delete: 'Apagar conversa', deleteConfirm: 'Apagar definitivamente esta conversa e todas as mensagens?', deleteError: 'Não foi possível apagar a conversa.', endError: 'Não foi possível terminar a conversa.', resumeError: 'Não foi possível retomar a conversa.', historyError: 'Não foi possível carregar o histórico.', attachmentError: 'Não foi possível ler o anexo.', recent: 'Recentes', sendingVoice: 'A transcrever…', deleteTitle: 'Apagar', sendHint: 'Enter para enviar · Shift + Enter para nova linha',
+    ], listenReply: 'Ouvir a resposta', listenInstructions: 'Ouvir as instruções', stopReading: 'Parar a leitura', speechUnavailable: 'A leitura em voz alta não está disponível neste navegador.', speechError: 'A leitura parou. Toque novamente para tentar.', voiceHelp: 'Toque no microfone e diga a sua pergunta. Também pode anexar uma fotografia. Toque na seta para enviar.', dictate: 'Ditado por voz', recordVoice: 'Gravar áudio', stopVoice: 'Parar', listening: 'Estou a ouvir — as palavras aparecem no campo.', browserSpeech: 'O navegador converte a fala em texto.', recording: 'A gravar · máximo 60 s', transcribing: 'A transcrever áudio…', photo: 'Adicionar fotografia', photoReady: 'Fotografia pronta — será anexada à próxima mensagem e não ficará guardada no histórico.', photoTooLarge: 'A fotografia é demasiado grande ou tem resolução elevada. Escolha um ficheiro com menos de 20 MB ou uma imagem mais pequena.', photoFormatError: 'Formato não suportado. Experimente JPG, PNG, WebP, AVIF ou HEIC/HEIF se o seu dispositivo os conseguir abrir.', audioReady: 'Áudio pronto para transcrição', remove: 'Remover', voiceError: 'O microfone ou a transcrição não está disponível. Verifique as permissões e tente novamente.', acceptFirst: 'Aceite primeiro a partilha e o armazenamento da conversa.', consentRequired: 'Marque a caixa de consentimento antes de enviar.', retry: 'Ocorreu um erro. O seu texto foi mantido para tentar novamente.', unavailable: 'O assistente pedagógico está indisponível ou não foi configurado.', paid: 'O tutor de IA requer uma subscrição institucional ativa. Contacte a direção.', configured: 'As conversas são guardadas automaticamente na sua conta.', saved: 'Guardado', delete: 'Apagar conversa', deleteConfirm: 'Apagar definitivamente esta conversa e todas as mensagens?', deleteError: 'Não foi possível apagar a conversa.', endError: 'Não foi possível terminar a conversa.', resumeError: 'Não foi possível retomar a conversa.', historyError: 'Não foi possível carregar o histórico.', attachmentError: 'Não foi possível preparar a fotografia. Tente uma imagem mais nítida ou mais pequena.', recent: 'Recentes', sendingVoice: 'A transcrever…', deleteTitle: 'Apagar', sendHint: 'Enter para enviar · Shift + Enter para nova linha',
   },
 } as const;
 
@@ -78,22 +78,74 @@ function dataUrl(blob: Blob): Promise<string> {
   });
 }
 
-async function preparePhoto(file: File): Promise<string> {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 8_000_000) throw new Error('image');
-  const bitmap = await createImageBitmap(file);
+type DecodedPhoto = { source: CanvasImageSource; width: number; height: number; release: () => void };
+
+async function decodePhoto(file: File): Promise<DecodedPhoto> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      return { source: bitmap, width: bitmap.width, height: bitmap.height, release: () => bitmap.close() };
+    } catch { /* Safari/older browsers may need the object-URL decoder below. */ }
+  }
+  const objectUrl = URL.createObjectURL(file);
+  const image = new Image();
   try {
-    if (!bitmap.width || !bitmap.height || bitmap.width * bitmap.height > 40_000_000) throw new Error('size');
-    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('canvas');
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error('image')), 'image/jpeg', 0.8));
-    if (blob.size > 2_000_000) throw new Error('size');
-    return dataUrl(blob);
-  } finally { bitmap.close(); }
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error('format'));
+      image.src = objectUrl;
+    });
+    return { source: image, width: image.naturalWidth, height: image.naturalHeight, release: () => URL.revokeObjectURL(objectUrl) };
+  } catch (error) {
+    URL.revokeObjectURL(objectUrl);
+    throw error;
+  }
+}
+
+async function preparePhoto(file: File): Promise<string> {
+  const supportedType = /^image\/(?:jpe?g|pjpeg|png|x-png|webp|avif|heic(?:-sequence)?|heif(?:-sequence)?)$/i;
+  if (file.type && !supportedType.test(file.type)) throw new Error('format');
+  if (!file.size || file.size > 20_000_000) throw new Error('size');
+  const decoded = await decodePhoto(file);
+  try {
+    if (!decoded.width || !decoded.height || decoded.width * decoded.height > 50_000_000) throw new Error('size');
+    for (let maxEdge = 1800; maxEdge >= 600; maxEdge = Math.floor(maxEdge * 0.82)) {
+      const scale = Math.min(1, maxEdge / Math.max(decoded.width, decoded.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(decoded.width * scale));
+      canvas.height = Math.max(1, Math.round(decoded.height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('canvas');
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
+      for (const quality of [0.82, 0.72, 0.62]) {
+        const blob = await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob((value) => value ? resolve(value) : reject(new Error('canvas')), 'image/jpeg', quality));
+        if (blob.size <= 1_900_000) return dataUrl(blob);
+      }
+    }
+    throw new Error('size');
+  } finally { decoded.release(); }
+}
+
+function speechText(content: string) {
+  return content
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s*/gm, '')
+    .replace(/^\s*(?:[-+*]\s+|\d+[.)]\s+)/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/_([^_\n]+)_/g, '$1')
+    .replace(/`[^`]*`/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 8000);
 }
 
 function appendTranscript(existing: string, transcript: string) {
@@ -190,6 +242,13 @@ function MessageContent({ content, markdown }: { content: string; markdown: bool
 export function LearningTutor() {
   const language = useLanguage();
   const t = copy[language];
+  const speechSupported = typeof window !== 'undefined'
+    && typeof window.speechSynthesis !== 'undefined'
+    && typeof SpeechSynthesisUtterance !== 'undefined';
+  const instructionSpeech = [
+    t.welcome, t.welcomeText, t.voiceHelp, t.privacy, t.consent,
+    ...t.suggestions.map((suggestion) => `${suggestion.label}. ${suggestion.prompt}`),
+  ].join('. ');
   const queryClient = useQueryClient();
   const status = useQuery({ queryKey: ['learning', 'tutor-status'], queryFn: () => get<{ configured: boolean; entitled: boolean }>('/learning/tutor/status'), retry: false });
   const conversations = useQuery<ConversationList>({
@@ -217,9 +276,13 @@ export function LearningTutor() {
   const [pending, setPending] = useState(false);
   const [sendingText, setSendingText] = useState('');
   const [error, setError] = useState('');
+  const [speechError, setSpeechError] = useState('');
+  const [speakingKey, setSpeakingKey] = useState<string | null>(null);
   const [actionPending, setActionPending] = useState(false);
+  const speechPlaybackId = useRef(0);
   const speechRecognition = useRef<SpeechRecognitionLike | null>(null);
   const dictationActive = useRef(false);
+  const fallbackToRecorder = useRef(false);
   const dictationBase = useRef('');
   const dictationFinal = useRef('');
   const speechRestartTimer = useRef<number | null>(null);
@@ -239,10 +302,57 @@ export function LearningTutor() {
   const ended = selectedConversation?.status === 'ended';
   const isBusy = pending || preparing || recording || dictating || actionPending || thread.isFetching;
 
+  function stopSpeaking() {
+    speechPlaybackId.current += 1;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch { /* speech service unavailable */ }
+    }
+    setSpeechError('');
+    setSpeakingKey(null);
+  }
+
+  function speak(content: string, key: string) {
+    if (!speechSupported) { setSpeechError(t.speechUnavailable); return; }
+    const text = speechText(content);
+    if (!text) return;
+    const playbackId = ++speechPlaybackId.current;
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = SPEECH_LANG[language] ?? language;
+      utterance.rate = 0.9;
+      const matchingVoice = window.speechSynthesis.getVoices().find((voice) =>
+        voice.lang.toLowerCase().startsWith(utterance.lang.toLowerCase().split('-')[0]));
+      if (matchingVoice) utterance.voice = matchingVoice;
+      const finish = () => {
+        if (mounted.current && speechPlaybackId.current === playbackId) setSpeakingKey(null);
+      };
+      utterance.onend = finish;
+      utterance.onerror = () => {
+        if (mounted.current && speechPlaybackId.current === playbackId) {
+          setSpeechError(t.speechError);
+          setSpeakingKey(null);
+        }
+      };
+      setSpeechError('');
+      setSpeakingKey(key);
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      if (mounted.current && speechPlaybackId.current === playbackId) {
+        setSpeechError(t.speechError);
+        setSpeakingKey(null);
+      }
+    }
+  }
+
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      speechPlaybackId.current += 1;
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try { window.speechSynthesis.cancel(); } catch { /* speech service unavailable */ }
+      }
       if (speechRestartTimer.current !== null) window.clearTimeout(speechRestartTimer.current);
       if (recorderTimer.current !== null) window.clearTimeout(recorderTimer.current);
       dictationActive.current = false;
@@ -259,6 +369,7 @@ export function LearningTutor() {
 
   async function selectPhoto(file: File | undefined) {
     if (!file) return;
+    stopSpeaking();
     setMediaError(false);
     setError('');
     setAttachment(null);
@@ -266,8 +377,11 @@ export function LearningTutor() {
     try {
       const data = await preparePhoto(file);
       if (mounted.current) setAttachment({ kind: 'image', data });
-    } catch {
-      if (mounted.current) setError(t.attachmentError);
+    } catch (reason) {
+      if (mounted.current) {
+        const message = reason instanceof Error ? reason.message : '';
+        setError(message === 'size' ? t.photoTooLarge : message === 'format' ? t.photoFormatError : t.attachmentError);
+      }
     } finally {
       if (mounted.current) setPreparing(false);
     }
@@ -297,6 +411,7 @@ export function LearningTutor() {
     }
     setError('');
     setMediaError(false);
+    stopSpeaking();
     setAttachment(null);
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') throw new Error('unsupported');
@@ -335,9 +450,11 @@ export function LearningTutor() {
     if (!speechCtor) { void startRecording(); return; }
     setError('');
     setMediaError(false);
+    stopSpeaking();
     setAttachment(null);
     dictationBase.current = question.trim() ? `${question.trim()} ` : '';
     dictationFinal.current = '';
+    fallbackToRecorder.current = false;
     dictationActive.current = true;
     const recognition = new speechCtor();
     recognition.lang = SPEECH_LANG[language] ?? language;
@@ -359,9 +476,22 @@ export function LearningTutor() {
     recognition.onerror = (event) => {
       if (event.error === 'no-speech' || event.error === 'aborted') return;
       dictationActive.current = false;
-      if (mounted.current) setMediaError(true);
+      fallbackToRecorder.current = ['network', 'language-not-supported', 'service-not-allowed', 'not-allowed'].includes(event.error);
+      if (mounted.current && !fallbackToRecorder.current) setMediaError(true);
     };
     recognition.onend = () => {
+      if (fallbackToRecorder.current) {
+        fallbackToRecorder.current = false;
+        if (speechRecognition.current === recognition) speechRecognition.current = null;
+        if (mounted.current) {
+          setQuestion(`${dictationBase.current}${dictationFinal.current}`.slice(0, 1800));
+          setVoiceMessage('');
+          setDictating(false);
+          setMediaError(false);
+          window.setTimeout(() => { if (mounted.current) void startRecording(); }, 0);
+        }
+        return;
+      }
       if (dictationActive.current && speechRecognition.current === recognition) {
         speechRestartTimer.current = window.setTimeout(() => {
           try { recognition.start(); } catch { dictationActive.current = false; }
@@ -387,6 +517,7 @@ export function LearningTutor() {
   }
 
   function stopVoice() {
+    fallbackToRecorder.current = false;
     if (dictationActive.current) {
       dictationActive.current = false;
       if (speechRestartTimer.current !== null) window.clearTimeout(speechRestartTimer.current);
@@ -401,6 +532,7 @@ export function LearningTutor() {
     if (isBusy) return;
     setActionPending(true);
     setError('');
+    stopSpeaking();
     stopVoice();
     try {
       const result = await post<{ conversation: Conversation }>('/learning/tutor/conversations', {});
@@ -418,6 +550,7 @@ export function LearningTutor() {
     if (!conversationId || isBusy) return;
     setActionPending(true);
     setError('');
+    stopSpeaking();
     try {
       await post(`/learning/tutor/conversations/${encodeURIComponent(conversationId)}/end`, {});
       await Promise.all([
@@ -432,6 +565,7 @@ export function LearningTutor() {
     if (!conversationId || isBusy) return;
     setActionPending(true);
     setError('');
+    stopSpeaking();
     try {
       await post(`/learning/tutor/conversations/${encodeURIComponent(conversationId)}/resume`, {});
       await Promise.all([
@@ -447,6 +581,7 @@ export function LearningTutor() {
     const nextActive = items.find((item) => item.id !== conversationId && item.status === 'active')?.id ?? '';
     setActionPending(true);
     setError('');
+    stopSpeaking();
     try {
       await del(`/learning/tutor/conversations/${encodeURIComponent(conversationId)}`);
       queryClient.removeQueries({ queryKey: threadKey(conversationId) });
@@ -460,6 +595,7 @@ export function LearningTutor() {
     event.preventDefault();
     if (!consent) { setError(t.consentRequired); return; }
     if (isBusy || ended || (!attachment && question.trim().length < 2)) return;
+    stopSpeaking();
     setPending(true);
     setError('');
     const prompt = question.trim().length >= 2 ? question.trim() : t.attachmentPrompt;
@@ -538,7 +674,7 @@ export function LearningTutor() {
               {items.map((item) => (
                 <button key={item.id} type="button"
                   className={`learning-tutor-history-item${item.id === conversationId ? ' is-selected' : ''}`}
-                  onClick={() => { if (item.id !== conversationId) { setSelectedId(item.id); setQuestion(''); setAttachment(null); setVoiceMessage(''); setError(''); } }} disabled={isBusy}>
+                  onClick={() => { if (item.id !== conversationId) { stopSpeaking(); setSelectedId(item.id); setQuestion(''); setAttachment(null); setVoiceMessage(''); setError(''); } }} disabled={isBusy}>
                   <span className="learning-tutor-history-icon"><Bot size={15} /></span>
                   <span className="learning-tutor-history-copy"><strong>{item.title || t.newChatShort}</strong>
                     <small>{item.status === 'active' ? t.active : formatTime(item.updatedAt, language)} · {item.messageCount}</small></span>
@@ -570,9 +706,17 @@ export function LearningTutor() {
                 <span className="learning-tutor-welcome-icon"><Bot size={27} /></span>
                 <h3>{t.welcome}</h3>
                 <p>{t.welcomeText}</p>
+                <button className="learning-tutor-speak-button" type="button"
+                  title={speechSupported ? t.listenInstructions : t.speechUnavailable}
+                  aria-label={!speechSupported ? t.speechUnavailable : speakingKey === 'instructions' ? t.stopReading : t.listenInstructions}
+                  aria-pressed={speakingKey === 'instructions'}
+                  onClick={() => speakingKey === 'instructions' ? stopSpeaking() : speak(instructionSpeech, 'instructions')}>
+                  {speakingKey === 'instructions' ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
+                  <span>{speakingKey === 'instructions' ? t.stopReading : t.listenInstructions}</span>
+                </button>
                 {!ended && <div className="learning-tutor-suggestions">
                   {t.suggestions.map((suggestion) => <button type="button" key={suggestion.label}
-                    onClick={() => { setQuestion(suggestion.prompt); composer.current?.focus(); }}>
+                    onClick={() => { stopSpeaking(); setQuestion(suggestion.prompt); composer.current?.focus(); }}>
                     <strong>{suggestion.label}</strong><span>{suggestion.prompt}</span>
                   </button>)}
                 </div>}
@@ -584,6 +728,17 @@ export function LearningTutor() {
                 <div className="learning-tutor-message-body">
                   <div className="learning-tutor-message-meta"><strong>{message.role === 'assistant' ? t.title : t.you}</strong><time>{formatTime(message.createdAt, language)}</time></div>
                   <MessageContent content={message.content} markdown={message.role === 'assistant'} />
+                  {message.role === 'assistant' && (() => {
+                    const key = `message-${message.id}`;
+                    const active = speakingKey === key;
+                    return <button className="learning-tutor-speak-button" type="button"
+                      title={speechSupported ? (active ? t.stopReading : t.listenReply) : t.speechUnavailable}
+                      aria-label={!speechSupported ? t.speechUnavailable : active ? t.stopReading : t.listenReply} aria-pressed={active}
+                      onClick={() => active ? stopSpeaking() : speak(message.content, key)}>
+                      {active ? <VolumeX size={15} aria-hidden="true" /> : <Volume2 size={15} aria-hidden="true" />}
+                      <span>{active ? t.stopReading : t.listenReply}</span>
+                    </button>;
+                  })()}
                 </div>
               </article>
             ))}
@@ -593,6 +748,7 @@ export function LearningTutor() {
             </>}
             {voiceMessage && dictating && <p className="learning-tutor-voice-preview">{voiceMessage}</p>}
             {error && <p className="learning-tutor-error" role="alert"><AlertCircle size={15} /> {error}</p>}
+            {speechError && <p className="learning-tutor-speech-error" role="status"><VolumeX size={15} /> {speechError}</p>}
             {ended && <p className="learning-tutor-ended-note"><Check size={15} /> {t.ended}. {t.endedNote}</p>}
           </div>
 
@@ -611,7 +767,7 @@ export function LearningTutor() {
               <div className="learning-tutor-input-frame">
                 <label className="learning-tutor-file-button" title={t.photo}>
                   <ImagePlus size={18} /><span className="sr-only">{t.photo}</span>
-                  <input type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={isBusy || ended}
+                  <input type="file" accept="image/*" hidden disabled={isBusy || ended}
                     onChange={(event) => { void selectPhoto(event.target.files?.[0]); event.target.value = ''; }} />
                 </label>
                 {dictating || recording ? (

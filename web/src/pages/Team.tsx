@@ -3,9 +3,9 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   UserPlus, ShieldCheck, KeyRound, UserX, UserCheck, Copy, Check, Users, Search,
-  Mail, Crown, Info, RefreshCw, MessageCircle, Link2,
+  Mail, Crown, Info, RefreshCw, MessageCircle, Link2, Trash2,
 } from 'lucide-react';
-import { get, patch, post, ApiError } from '../lib/api';
+import { del, get, patch, post, ApiError } from '../lib/api';
 import { relativeTime } from '../lib/format';
 import {
   Avatar, Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, StatCard, TableSkeleton,
@@ -19,9 +19,9 @@ import { StaticText } from '../components/static-text';
 /**
  * Équipe de l'établissement.
  *
- * La direction (et elle seule) crée les accès de son personnel, choisit le rôle
- * de chacun, suspend un départ et régénère un mot de passe. Chaque membre se
- * connecte ensuite avec sa propre adresse et n'ouvre que son espace.
+ * La direction crée les accès de son personnel, choisit le rôle de chacun,
+ * suspend ou retire un départ, et régénère un mot de passe. Le retrait neutralise
+ * le compte sans effacer les historiques scolaires qui lui sont rattachés.
  */
 type Member = {
   id: string; name: string; email: string; phone: string | null; title: string | null;
@@ -93,6 +93,7 @@ export function Team() {
   const [credentials, setCredentials] = useState<Credentials | null>(null);
   const [copied, setCopied] = useState(false);
   const [accessLink, setAccessLink] = useState<{ member: Member; link: string; expiresAt: string } | null>(null);
+  const [toDelete, setToDelete] = useState<Member | null>(null);
 
   const { data, isLoading, isError, error: queryError, refetch, isFetching } = useQuery({
     queryKey: ['team'],
@@ -139,6 +140,16 @@ export function Team() {
       toast.success('Membre mis à jour', 'Le changement prend effet immédiatement.');
     },
     onError: (error: ApiError) => toast.error('Modification impossible', error.message),
+  });
+
+  const deleteMember = useMutation({
+    mutationFn: (id: string) => del<{ ok: boolean; historyRetained: boolean }>(`/team/${id}`),
+    onSuccess: () => {
+      setToDelete(null);
+      queryClient.invalidateQueries({ queryKey: ['team'] });
+      toast.success(__snaT('Accès retiré'), __snaT('Les droits sont révoqués et l’historique reste conservé.'));
+    },
+    onError: (error: ApiError) => toast.error('Suppression impossible', error.message),
   });
 
   const resetPassword = useMutation({
@@ -434,7 +445,7 @@ export function Team() {
                     <th>Membre</th>
                     <th>{__snaT("Rôle")}</th>
                     <th>Accès</th>
-                    <th style={{ width: 150 }}>{__snaT("Actions")}</th>
+                    <th style={{ width: 220 }}>{__snaT("Actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -471,8 +482,8 @@ export function Team() {
                         {member.modules && member.modules.length > 0 && (
                           <div className="tiny muted" style={{ marginTop: 4, maxWidth: 240 }}>
                             {member.modules.includes('*')
-                              ? 'Tous les domaines'
-                              : member.modules.slice(0, 4).map((code) => MODULE_LABEL[code] ?? code).join(' · ')}
+                              ? __snaT('Tous les domaines')
+                              : member.modules.slice(0, 4).map((code) => __snaT(MODULE_LABEL[code] ?? code)).join(' · ')}
                           </div>
                         )}
                       </td>
@@ -525,6 +536,15 @@ export function Team() {
                                 Réactiver
                               </Button>
                             )}
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              icon={Trash2}
+                              disabled={member.isOwner || member.id === user?.id || deleteMember.isPending}
+                              onClick={() => setToDelete(member)}
+                            >
+                              <StaticText source="Supprimer" />
+                            </Button>
                           </div>
                         )}
                       </td>
@@ -536,8 +556,7 @@ export function Team() {
           )}
           <div className="card-body">
             <p className="tiny muted">
-              Un membre qui quitte l'école est <strong>suspendu</strong>, jamais supprimé : son historique
-              (notes, présences, encaissements) reste attaché à l'établissement.
+              <StaticText source="Un départ peut être suspendu ou retiré de l’équipe. Le retrait neutralise le rôle et l’accès, mais conserve les notes, présences, dossiers et traces d’audit liés à l’établissement." />
             </p>
           </div>
         </Card>
@@ -558,7 +577,7 @@ export function Team() {
                   <p className="tiny muted">{role.description}</p>
                   <div className="row gap-6" style={{ flexWrap: 'wrap', marginTop: 4 }}>
                     {role.modules.slice(0, 8).map((code) => (
-                      <span key={code} className="pill-soft tiny">{MODULE_LABEL[code] ?? code}</span>
+                      <span key={code} className="pill-soft tiny">{__snaT(MODULE_LABEL[code] ?? code)}</span>
                     ))}
                   </div>
                 </div>
@@ -625,7 +644,7 @@ export function Team() {
                 <p className="small">{selectedRole.description}</p>
                 <div className="row gap-6" style={{ flexWrap: 'wrap', marginTop: 6 }}>
                   {selectedRole.modules.map((code) => (
-                    <span key={code} className="pill-soft tiny">{MODULE_LABEL[code] ?? code}</span>
+                    <span key={code} className="pill-soft tiny">{__snaT(MODULE_LABEL[code] ?? code)}</span>
                   ))}
                 </div>
               </div>
@@ -636,6 +655,42 @@ export function Team() {
             L'e-mail de bienvenue part automatiquement si l'envoi est configuré ; les identifiants
             s'affichent de toute façon à l'écran, une seule fois.
           </p>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(toDelete)}
+        onClose={() => { if (!deleteMember.isPending) setToDelete(null); }}
+        title={<StaticText source="Retirer définitivement l’accès" />}
+        description={toDelete ? `${toDelete.name} — ${toDelete.staffRoleLabel}` : undefined}
+        footer={(
+          <>
+            <Button variant="ghost" disabled={deleteMember.isPending} onClick={() => setToDelete(null)}><StaticText source="Annuler" /></Button>
+            <Button
+              variant="danger"
+              icon={Trash2}
+              loading={deleteMember.isPending}
+              onClick={() => { if (toDelete) deleteMember.mutate(toDelete.id); }}
+            >
+              <StaticText source="Retirer l’accès" />
+            </Button>
+          </>
+        )}
+      >
+        <div className="callout" style={{ borderColor: 'var(--danger)' }}>
+          <Info size={16} />
+          <div>
+            <strong><StaticText source="Cette action est irréversible." /></strong>
+            <p className="small">
+              <StaticText source="L’accès de connexion, le rôle et les coordonnées du compte seront neutralisés, et les sessions révoquées. Le nom historique, les notes, présences, congés, achats et traces d’audit restent conservés." />
+            </p>
+            <p className="small">
+              <StaticText source="Pour un enseignant, la fiche historique reste en place et passe au statut « Parti »." />
+            </p>
+            <p className="tiny muted">
+              <StaticText source="Le propriétaire et votre propre compte ne peuvent pas être retirés." />
+            </p>
+          </div>
         </div>
       </Modal>
     </>

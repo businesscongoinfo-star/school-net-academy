@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { readGoogleSignup, clearGoogleSignupCookie } from '../googleSignup.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
@@ -38,6 +37,7 @@ import {
 import { activeTeamSeatCount } from '../teamSeats.js';
 import { notifyStaff, notifyTicketCreator } from '../notify.js';
 import { metricsSnapshot, healthProbe } from '../metrics.js';
+import { pageViewTotals } from '../page-views.js';
 import {
   MODULES, MODULE_CODES, modulesForTenant, setPlatformModuleOverride, moduleByCode,
 } from '../modules.js';
@@ -45,6 +45,9 @@ import {
   INSTITUTION_TYPE_IDS, isHigherEducationInstitution, normalizeInstitutionType,
 } from '../institution-types.js';
 import { publicAppUrl } from '../env.js';
+import {
+  deferSuperAdminAlert, deferUserSuspensionAlert, deferSchoolStatusAlert, deferConfirmedFeePayment,
+} from '../superadmin-alerts.js';
 
 const router = Router();
 
@@ -169,8 +172,6 @@ const signupSchema = z.object({
   adminName: z.string().min(3, 'Votre nom est requis.').max(80),
   email: z.string().email('Adresse e-mail invalide.').max(160),
   password: z.string().max(120).optional(),
-  googleSignup: z.boolean().optional(),
-  accepted: z.boolean().optional(),
   phone: z.string().max(40).nullable().optional(),
   plan: z.string().max(20).optional(),
   newsletter: z.boolean().optional(),
@@ -180,11 +181,8 @@ const signupSchema = z.object({
 
 router.post('/signup', asyncHandler(async (req, res) => {
   const data = parseBody(signupSchema, req.body);
-  const profile = data.googleSignup ? readGoogleSignup(req) : null;
-  if (data.googleSignup && (!profile || data.accepted !== true)) throw badRequest('Inscription Google expirée ou conditions non acceptées. Recommencez avec Google.');
   if (!data.password || data.password.length < 8) throw badRequest('Le mot de passe doit contenir au moins 8 caractères.');
-  const email = profile ? profile.email : data.email.toLowerCase().trim();
-  if (profile && get('SELECT user_id FROM google_identities WHERE subject = ?', profile.sub)) throw badRequest('Ce compte Google est déjà lié. Connectez-vous.');
+  const email = data.email.toLowerCase().trim();
   if (get('SELECT id FROM users WHERE lower(email) = ?', email)) {
     throw badRequest('Un compte existe déjà avec cette adresse. Connectez-vous plutôt.');
   }
@@ -216,7 +214,6 @@ router.post('/signup', asyncHandler(async (req, res) => {
     userId, email, hashPassword(data.password), data.adminName.trim(), data.phone ?? null,
     'Direction', tenantId, ts, ts,
   );
-  if (profile) run('INSERT INTO google_identities (subject, user_id, created_at) VALUES (?, ?, ?)', profile.sub, userId, ts);
   run('UPDATE tenants SET owner_id = ? WHERE id = ?', userId, tenantId);
 
   if (data.newsletter) {
@@ -282,13 +279,28 @@ router.post('/signup', asyncHandler(async (req, res) => {
     phone: data.phone ?? null, title: 'Direction', avatarColor: '#0f766e',
     platformRole: null, tenant: tenantPublic(tenant), access: accessState(tenant),
   };
+  const queueNewEstablishmentAlert = () => deferSuperAdminAlert({
+    eventKey: `tenant-signup:${tenantId}`,
+    title: 'Nouvel établissement inscrit',
+    body: [
+      `Établissement : ${data.schoolName.trim()}`,
+      `Responsable déclaré : ${data.adminName.trim()}`,
+      `Pays : ${data.country} (${data.countryCode.toUpperCase()})`,
+      `Offre demandée : ${plan?.name ?? plan?.id ?? 'pro'}`,
+      `Référence : ${tenantId}`,
+      'L’adresse du responsable doit être confirmée avant l’ouverture de sa session.',
+      'Aucun identifiant de connexion ni mot de passe n’est inclus dans cette alerte.',
+    ].join('\n'),
+    tenantId,
+  }, res);
 
   // L'inscription ne délivre pas encore de session : l'adresse doit être
   // confirmée par le même code à usage unique que pour une connexion normale.
   // Le bypass n'est activable que dans les bancs d'intégration non-production.
   if (emailCodeTestBypassEnabled()) {
     const { token, expiresAt } = createSession(userId);
-    res.setHeader('Set-Cookie', [sessionCookie(token), clearGoogleSignupCookie()]);
+    res.setHeader('Set-Cookie', sessionCookie(token));
+    queueNewEstablishmentAlert();
     res.status(201).json({
       checkoutUrl: checkout?.ok ? checkout.url : null,
       checkoutReference: checkout?.ok ? checkout.reference : null,
@@ -310,7 +322,8 @@ router.post('/signup', asyncHandler(async (req, res) => {
   });
   await persistNow();
   res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Set-Cookie', [emailLoginCookie(challenge.ticket), clearGoogleSignupCookie()]);
+  res.setHeader('Set-Cookie', emailLoginCookie(challenge.ticket));
+  queueNewEstablishmentAlert();
   res.status(201).json({
     emailCodeRequired: true,
     ticket: challenge.ticket,
@@ -428,6 +441,13 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
   });
 }));
 
+/* ------------------------------- Vues du site --------------------------- */
+
+router.get('/page-views', requirePlatform('owner'), asyncHandler(async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(await pageViewTotals());
+}));
+
 /* ------------------------------- Vue d'ensemble -------------------------- */
 
 router.get('/overview', requirePlatform('manager'), asyncHandler(async (req, res) => {
@@ -533,7 +553,8 @@ router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer'
       return {
         ...tenantPublic(tenant),
         logoUrl: platformLogoUrl(tenant),
-        owner: get('SELECT name, email FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 1', tenant.id) ?? null,
+        owner: get(`SELECT name, email FROM users WHERE tenant_id = ? AND platform_role IS NULL
+          AND deleted_at IS NULL ORDER BY created_at LIMIT 1`, tenant.id) ?? null,
         users: activeTeamSeatCount(tenant.id),
         lastSubscription: subscription
           ? { reference: subscription.reference, amount: subscription.amount, plan: subscription.plan, createdAt: subscription.created_at, periodEnd: subscription.period_end }
@@ -975,6 +996,9 @@ router.patch('/tenants/:id', requirePlatform('owner', 'manager', 'finance'), asy
     tenantId: updated.id,
   });
 
+  if (data.status && data.status !== before.status) {
+    deferSchoolStatusAlert({ tenant: updated, status: data.status, response: res });
+  }
   if (data.status === 'actif') {
     const owner = get('SELECT id FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 1', req.params.id);
     notify({
@@ -1277,6 +1301,7 @@ router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finan
   const owner = tenant.owner_id ? get('SELECT id, name, email, phone, role, title, last_login_at FROM users WHERE id = ?', tenant.owner_id) : null;
   const users = all(`SELECT id, name, email, role FROM users
     WHERE tenant_id = ? AND platform_role IS NULL AND role IN ('admin','staff','teacher')
+      AND deleted_at IS NULL
     ORDER BY created_at LIMIT 50`, tenant.id);
   const counts = get(
     `SELECT (SELECT COUNT(*) FROM students WHERE COALESCE(school_id, tenant_id) = ?) AS students,
@@ -1340,11 +1365,12 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
   const amount = data.method === 'offert' ? 0 : Math.round(data.amount ?? convert(amountFcfa, currency));
 
   const id = uid('sub');
+  const reference = invoiceReference();
   run(
     `INSERT INTO subscriptions (id, reference, tenant_id, plan, amount, amount_fcfa, currency, method,
        status, period_start, period_end, payer_phone, note, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paye', ?, ?, ?, ?, ?)`,
-    id, invoiceReference(), tenant.id, plan.id, amount, amountFcfa,
+    id, reference, tenant.id, plan.id, amount, amountFcfa,
     currency, data.method, base.toISOString(), end.toISOString(), data.phone ?? null,
     data.note ?? `${data.method === 'offert' ? 'Offert' : 'Encaissement manuel'} — ${plan.name} · ${termMonths} mois`,
     now(),
@@ -1353,6 +1379,10 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
     "UPDATE tenants SET status = 'actif', plan = ?, seats = ?, paid_until = ?, updated_at = ? WHERE id = ?",
     plan.id, plan.seats, end.toISOString(), now(), tenant.id,
   );
+  if (amount > 0) deferConfirmedFeePayment({
+    tenantId: tenant.id, reference, amount, currency,
+    source: `abonnement confirmé manuellement (${data.method})`, response: res,
+  });
 
   recordAudit({
     req, action: 'ecole.activation_manuelle', entity: 'tenant', entityId: tenant.id,
@@ -1450,6 +1480,11 @@ router.post('/tenants/:id/subscribe', requirePlatform('manager', 'finance', 'clo
   if (plan.manualOnly) throw badRequest('L’offre Université doit être enregistrée via l’activation manuelle.');
   if (data.method === 'mobile_money' && !data.phone) throw badRequest('Numéro Mobile Money requis.');
   const invoice = activateSubscription({ tenant, plan, method: data.method, phone: data.phone });
+  if (Number(invoice.amount) > 0) deferConfirmedFeePayment({
+    tenantId: tenant.id, reference: invoice.reference,
+    amount: invoice.amount, currency: invoice.currency,
+    source: `abonnement confirmé manuellement (${data.method})`, response: res,
+  });
   const owner = get('SELECT id FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 1', tenant.id);
   notify({
     userId: owner?.id, tenantId: tenant.id, kind: 'paiement',
@@ -1912,6 +1947,9 @@ router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, 
   if (data.status === 'suspendu') {
     revokeAllSessions(req.params.id);
     void logEvent('platform_staff_suspended', { staffId: req.params.id, by: req.user.id });
+    if (member.status !== 'suspendu') deferUserSuspensionAlert({
+      user: member, reason: 'suspension par la super-administration', response: res,
+    });
   }
   if (data.status === 'actif') void logEvent('platform_staff_reactivated', { staffId: req.params.id, by: req.user.id });
   res.json({ ok: true, status: data.status ?? null });
