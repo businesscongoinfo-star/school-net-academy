@@ -16,6 +16,10 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/cron/mail",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/cron/dunning",
       "schedule": "0 6 * * *"
     }

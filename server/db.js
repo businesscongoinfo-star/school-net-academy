@@ -1617,6 +1617,7 @@ export function migrate() {
   ensureColumn('email_outbox', 'html', 'TEXT');
   ensureColumn('email_outbox', 'text_body', 'TEXT');
   ensureColumn('email_outbox', 'attempts', 'INTEGER DEFAULT 0');
+  ensureColumn('email_outbox', 'next_attempt_at', 'TEXT');
   // Les anciens messages restent non attribués : pas de rapprochement par adresse.
   ensureColumn('email_outbox', 'tenant_id', 'TEXT');
   ensureColumn('email_outbox', 'student_id', 'TEXT');
@@ -1748,6 +1749,7 @@ export function migrate() {
     'CREATE INDEX IF NOT EXISTS idx_teachers_school ON teachers(school_id, status)',
     'CREATE INDEX IF NOT EXISTS idx_payments_school ON payments(school_id, created_at)',
     'CREATE INDEX IF NOT EXISTS idx_email_outbox_status ON email_outbox(status, created_at)',
+    'CREATE INDEX IF NOT EXISTS idx_email_outbox_due ON email_outbox(status, next_attempt_at, created_at)',
   ]) {
     try { db.exec(`${index};`); } catch { /* colonne absente sur une base très ancienne */ }
   }

@@ -3751,7 +3751,7 @@ type IntegrationsPayload = {
   };
   persistence: { mode: string; version: number | null; lastSyncAt: string | null; lastError: string | null };
   sms: { configured: boolean; provider: string | null; sender: string; hint: string | null; source: string | null };
-  emails: { id: string; to: string; subject: string; kind: string; status: string; provider: string | null; error: string | null; createdAt: string; sentAt: string | null; attempts?: number }[];
+  emails: { id: string; to: string; subject: string; kind: string; status: string; provider: string | null; error: string | null; createdAt: string; sentAt: string | null; attempts?: number; nextAttemptAt?: string | null }[];
   ai: {
     configured: boolean; model: string; origin: string | null; hint: string | null;
     lastCheck: { ok: boolean; at: string; model: string; latencyMs: number; error: string | null } | null;
@@ -4806,6 +4806,16 @@ function IntegrationsTab() {
                       <Badge tone={email.status === 'envoye' ? 'success' : email.status === 'echec' ? 'danger' : 'warning'}>
                         {__snaT(email.status === 'envoye' ? 'Envoyé' : email.status === 'echec' ? 'Échec' : 'En attente')}
                       </Badge>
+                      {email.status !== 'envoye' && email.attempts ? (
+                        <div className="small muted" style={{ marginTop: 4 }}>
+                          {__snaT('Tentatives : {value1}', { value1: email.attempts })}
+                        </div>
+                      ) : null}
+                      {email.nextAttemptAt ? (
+                        <div className="small muted" style={{ marginTop: 4 }}>
+                          {__snaT('Nouvelle tentative : {value1}', { value1: formatDateTime(email.nextAttemptAt) })}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="small nowrap">{formatDateTime(email.createdAt)}</td>
                     <td className="right">

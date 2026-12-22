@@ -12,16 +12,19 @@ import { join } from 'node:path';
 
 const tempDir = await mkdtemp(join(tmpdir(), 'sna-notification-policy-'));
 const mailCalls = [];
+let transientRelayShouldFail = true;
 const mailRelay = createServer(async (req, res) => {
   let raw = '';
   for await (const chunk of req) raw += chunk;
   let message = {};
   try { message = JSON.parse(raw); } catch { /* l'assertion avalera la réponse */ }
   mailCalls.push(message);
-  const failed = message.to === 'failed@example.test';
-  res.writeHead(failed ? 422 : 200, { 'content-type': 'application/json' });
+  const transientFailure = message.to === 'retry-mail@example.test' && transientRelayShouldFail;
+  const permanentFailure = message.to === 'failed@example.test';
+  const failed = transientFailure || permanentFailure;
+  res.writeHead(failed ? (transientFailure ? 503 : 422) : 200, { 'content-type': 'application/json' });
   res.end(JSON.stringify(failed
-    ? { ok: false, error: 'Échec volontaire du relais local.' }
+    ? { ok: false, error: transientFailure ? 'Panne temporaire du relais local.' : 'Refus permanent simulé.' }
     : { ok: true, id: `local-mail-${mailCalls.length}` }));
 });
 await new Promise((resolve, reject) => {
@@ -41,6 +44,7 @@ Object.assign(process.env, {
   SUPERADMIN_EMAIL_ALIASES: '',
   SUPERADMIN_PASSWORD: 'NotificationPolicySuperAdmin2026!',
   SUPERADMIN_NAME: 'Super-administration de test',
+  CRON_SECRET: 'notification-policy-cron-secret',
   MAIL_PROVIDER: 'relay',
   MAIL_RELAY_URL: `http://127.0.0.1:${mailRelay.address().port}/mail`,
   MAIL_RELAY_SECRET: 'local-notification-policy-secret',
@@ -449,15 +453,90 @@ try {
   assert.equal(announcementQueue[0].status, 'en_attente');
 
   process.env.MAIL_PROVIDER = 'relay';
-  const { flushMailQueue } = await import('../server/mailer.js');
+  const { flushMailQueue, sendMail } = await import('../server/mailer.js');
   await flushMailQueue({ limit: 40 });
   for (const queued of [...staffQueue, ...announcementQueue]) {
     assert.equal(get('SELECT status FROM email_outbox WHERE id = ?', queued.id)?.status, 'envoye',
       'la file du personnel doit être vidée après rétablissement du relais');
   }
 
+  const permanentFailure = await sendMail({
+    to: 'failed@example.test', subject: 'Refus permanent de test', html: '<p>contenu local</p>', kind: 'retry-test',
+  });
+  assert.equal(permanentFailure.status, 'echec');
+  const permanentRow = get('SELECT attempts, next_attempt_at FROM email_outbox WHERE id = ?', permanentFailure.id);
+  assert.equal(permanentRow.attempts, 1, 'un refus permanent ne doit pas être retenté immédiatement');
+  assert.equal(permanentRow.next_attempt_at, null, 'un refus permanent ne doit pas entrer dans la reprise automatique');
+
+  const temporaryFailure = await sendMail({
+    to: 'retry-mail@example.test', subject: 'Panne temporaire de test', html: '<p>contenu local</p>', kind: 'retry-test',
+  });
+  assert.equal(temporaryFailure.status, 'echec');
+  const temporaryRow = get('SELECT attempts, next_attempt_at FROM email_outbox WHERE id = ?', temporaryFailure.id);
+  assert.equal(temporaryRow.attempts, 2, 'la panne temporaire garde le nombre de tentatives immédiates');
+  assert.ok(temporaryRow.next_attempt_at, 'la panne temporaire doit programmer une reprise');
+  const callsBeforeNotDueFlush = mailCalls.length;
+  const notDue = await flushMailQueue({ limit: 40 });
+  assert.equal(notDue.tentatives, 0, 'le worker attend l’échéance programmée');
+  assert.equal(mailCalls.length, callsBeforeNotDueFlush, 'aucun message n’est renvoyé avant sa prochaine échéance');
+
+  run('UPDATE email_outbox SET next_attempt_at = ? WHERE id = ?',
+    new Date(Date.now() - 1_000).toISOString(), temporaryFailure.id);
+  transientRelayShouldFail = false;
+  const recovered = await flushMailQueue({ limit: 40 });
+  assert.equal(recovered.tentatives, 1);
+  assert.equal(recovered.envoye, 1);
+  const recoveredRow = get('SELECT status, attempts, next_attempt_at FROM email_outbox WHERE id = ?', temporaryFailure.id);
+  assert.equal(recoveredRow.status, 'envoye');
+  assert.equal(recoveredRow.attempts, 3);
+  assert.equal(recoveredRow.next_attempt_at, null);
+  assert.equal(mailCalls.filter((message) => message.to === 'retry-mail@example.test').length, 3,
+    'deux appels temporaires initiaux et un seul appel après rétablissement');
+
+  const expiredId = uid('mail');
+  run(`INSERT INTO email_outbox
+      (id,to_email,subject,kind,status,created_at,html,text_body,attempts)
+      VALUES (?, 'expired@example.test', 'Old queued message', 'retry-test', 'en_attente', ?, '<p>old</p>', 'old body', 0)`,
+  expiredId, new Date(Date.now() - 31 * 86_400_000).toISOString());
+  await flushMailQueue({ limit: 40 });
+  const expiredRow = get('SELECT status, error, html, text_body, next_attempt_at FROM email_outbox WHERE id = ?', expiredId);
+  assert.equal(expiredRow.status, 'echec', 'un message trop ancien reste visible comme échec, pas en attente silencieuse');
+  assert.match(expiredRow.error, /Contenu expiré/);
+  assert.equal(expiredRow.html, null);
+  assert.equal(expiredRow.text_body, null);
+  assert.equal(expiredRow.next_attempt_at, null);
+
+  const textOnlyId = uid('mail');
+  run(`INSERT INTO email_outbox
+      (id,to_email,subject,kind,status,created_at,text_body,attempts)
+      VALUES (?, 'text-only@example.test', 'Text-only queued message', 'retry-test', 'en_attente', ?, 'local body', 0)`,
+  textOnlyId, now());
+  const textOnlyFlush = await flushMailQueue({ limit: 40 });
+  assert.equal(textOnlyFlush.envoye, 1, 'une ancienne ligne en texte brut reste relançable');
+  assert.equal(get('SELECT status FROM email_outbox WHERE id = ?', textOnlyId)?.status, 'envoye');
+  assert.equal(mailCalls.find((message) => message.to === 'text-only@example.test')?.text, 'local body');
+
+  const noContentId = uid('mail');
+  run(`INSERT INTO email_outbox
+      (id,to_email,subject,kind,status,created_at,attempts)
+      VALUES (?, 'empty-body@example.test', 'Empty queued message', 'retry-test', 'en_attente', ?, 0)`,
+  noContentId, now());
+  await flushMailQueue({ limit: 40 });
+  const noContentRow = get('SELECT status, error FROM email_outbox WHERE id = ?', noContentId);
+  assert.equal(noContentRow.status, 'echec', 'une ligne sans contenu ne reste pas bloquée silencieusement en attente');
+  assert.match(noContentRow.error, /Contenu non conservé/);
+
+  const unauthenticatedCron = await fetch(`${api}/api/cron/mail`);
+  assert.equal(unauthenticatedCron.status, 401, 'le vidage de la file doit être protégé par le secret de cron');
+  const authorizedCron = await fetch(`${api}/api/cron/mail`, {
+    headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` },
+  });
+  assert.equal(authorizedCron.status, 200);
+  assert.equal((await authorizedCron.json()).ok, true);
+
   console.log('✓ politique SMS parentale, e-mails obligatoires, annonces/communiqués et alertes superadmin');
-  console.log('✓ e-mails du personnel sans fournisseur : mise en file persistante au lieu d’une suppression silencieuse');
+  console.log('✓ file e-mail : reprises temporaires planifiées, erreurs permanentes visibles et contenu expiré signalé');
+  console.log('✓ tâche planifiée de reprise e-mail authentifiée');
 } finally {
   if (appServer) await new Promise((resolve) => appServer.close(resolve));
   closeDatabase();

@@ -8,6 +8,7 @@
  */
 import { all, get, run, now, uid } from './db.js';
 import { mailConfig, mailReady, mailProviderCandidates } from './settings.js';
+import { beginWrite } from './persist.js';
 import { supportContact } from './content.js';
 import { publicAppUrl } from './env.js';
 
@@ -780,12 +781,23 @@ async function sendWithSmtp(config, message) {
 let pruned = false;
 let temporaryCredentialsPruned = false;
 
+const MAX_AUTOMATIC_MAIL_ATTEMPTS = 8;
+const MAX_MAIL_RETRY_DELAY_MS = 30 * 60_000;
+const MAIL_CONTENT_RETENTION_MS = 30 * 86_400_000;
+const MAIL_CONTENT_EXPIRED_ERROR = 'Contenu expiré après 30 jours : relancez l’action d’origine pour créer un nouveau message.';
+
 const isTransient = (error) => {
   const text = String(error?.message ?? error);
-  const status = Number((text.match(/\b(\d{3})\b/) ?? [])[1]);
-  return /timeout|timed out|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed/i.test(text)
-    || status === 429 || status >= 500;
+  return /timeout|timed out|ECONNRESET|ECONNREFUSED|ECONNABORTED|EHOSTUNREACH|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed/i.test(text)
+    || /\b(?:429|5\d\d)\b/.test(text);
 };
+
+/** Reprise exponentielle bornée après les deux tentatives immédiates. */
+function nextMailAttemptAt(attempts) {
+  const exponent = Math.max(0, Number(attempts) - 2);
+  const delay = Math.min(MAX_MAIL_RETRY_DELAY_MS, 60_000 * (2 ** exponent));
+  return new Date(Date.now() + delay).toISOString();
+}
 
 /**
  * Envoi effectif auprès du fournisseur (sans journalisation).
@@ -910,23 +922,35 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
   // Leur échec se corrige en émettant un nouveau lien, qui révoque l'ancien.
   const storedHtml = sensitive ? null : (html ? String(html).slice(0, 60_000) : null);
   const storedBody = sensitive ? null : body;
-  // Les contenus ordinaires restent disponibles pour les relances, bornés pour
-  // que le journal ne fasse pas grossir la sauvegarde. Purge après 30 jours.
+  // Les contenus ordinaires restent disponibles pour les relances pendant
+  // 30 jours. Après cette échéance, le journal garde un échec explicite au lieu
+  // de laisser un ancien message en attente sans possibilité de reprise.
   if (!pruned) {
     pruned = true;
     try {
-      run(`UPDATE email_outbox SET html = NULL WHERE html IS NOT NULL
-            AND created_at < ? AND id IN (SELECT id FROM email_outbox WHERE html IS NOT NULL AND created_at < ? LIMIT 300)`,
-      new Date(Date.now() - 30 * 86_400_000).toISOString(), new Date(Date.now() - 30 * 86_400_000).toISOString());
+      const expiredBefore = new Date(Date.now() - MAIL_CONTENT_RETENTION_MS).toISOString();
+      run(`UPDATE email_outbox
+              SET status = CASE WHEN status IN ('en_attente', 'echec') THEN 'echec' ELSE status END,
+                  error = CASE WHEN status IN ('en_attente', 'echec') THEN ? ELSE error END,
+                  html = NULL, text_body = NULL, next_attempt_at = NULL
+            WHERE (html IS NOT NULL OR text_body IS NOT NULL) AND created_at < ?`,
+      MAIL_CONTENT_EXPIRED_ERROR, expiredBefore);
     } catch { /* purge non bloquante */ }
   }
   // Les anciennes versions conservaient parfois des mots de passe provisoires
-  // dans l'historique. Effacer ce contenu parent/enseignant au premier envoi,
-  // puis ne garder que le statut d'acheminement et l'adresse du destinataire.
+  // dans l'historique. Effacer ce contenu parent/enseignant, puis signaler
+  // explicitement qu'un nouvel accès doit être généré.
   if (!temporaryCredentialsPruned) {
     temporaryCredentialsPruned = true;
     try {
-      run("UPDATE email_outbox SET html = NULL, text_body = NULL WHERE kind IN ('acces-parent', 'acces-enseignant') AND (html IS NOT NULL OR text_body IS NOT NULL)");
+      run(`UPDATE email_outbox
+              SET status = CASE WHEN status = 'en_attente' THEN 'echec' ELSE status END,
+                  error = CASE WHEN status = 'en_attente' THEN
+                    'Contenu sensible non conservé : générez un nouvel accès avant tout nouvel envoi.'
+                    ELSE error END,
+                  html = NULL, text_body = NULL, next_attempt_at = NULL
+            WHERE kind IN ('acces-parent', 'acces-enseignant')
+              AND (html IS NOT NULL OR text_body IS NOT NULL)`);
     } catch { /* purge de sécurité non bloquante */ }
   }
 
@@ -941,15 +965,17 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
     const error = sensitive
       ? 'Aucun fournisseur e-mail configuré. Le contenu sensible n’a pas été conservé : transmettez les identifiants par un autre canal ou générez-en de nouveaux après configuration.'
       : 'Aucun fournisseur e-mail configuré.';
-    run('UPDATE email_outbox SET status = ?, error = ? WHERE id = ?', status, error, id);
+    run('UPDATE email_outbox SET status = ?, error = ?, next_attempt_at = NULL WHERE id = ?', status, error, id);
     return { status, provider: null, error, id };
   }
 
   let lastError = null;
+  let attempts = 0;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
+    attempts = attempt;
     try {
       const sent = await deliver(config, { to: email, subject, html, text: body });
-      run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, attempts = ?, error = NULL WHERE id = ?",
+      run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, attempts = ?, error = NULL, next_attempt_at = NULL WHERE id = ?",
         sent.provider, now(), attempt, id);
       return { status: 'envoye', provider: sent.provider, id };
     } catch (error) {
@@ -961,78 +987,138 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
     }
   }
 
-  run("UPDATE email_outbox SET status = 'echec', error = ?, attempts = 2 WHERE id = ?", lastError, id);
-  return { status: 'echec', provider: config.provider, error: lastError, id };
+  const retryAt = !sensitive && isTransient(lastError) && attempts < MAX_AUTOMATIC_MAIL_ATTEMPTS
+    ? nextMailAttemptAt(attempts) : null;
+  run("UPDATE email_outbox SET status = 'echec', error = ?, attempts = ?, next_attempt_at = ? WHERE id = ?",
+    lastError, attempts, retryAt, id);
+  return { status: 'echec', provider: config.provider, error: lastError, retryAt, id };
 }
 
 /**
  * Relance un e-mail du journal. Le contenu d'origine est réutilisé ; les
  * messages antérieurs à la conservation du contenu sont signalés.
  */
-export async function resendEmail(row) {
+export async function resendEmail(row, { automatic = false } = {}) {
   if (!row) return { status: 'echec', error: 'Message introuvable.' };
-  if (!row.html) {
+  if (!row.html && !row.text_body) {
     const error = row.kind === 'acces-etudiant'
       ? 'Lien de sécurité non conservé. Créez un nouveau lien depuis la fiche de l’étudiant.'
       : row.kind === 'acces-parent'
         ? 'Mot de passe provisoire non conservé pour protéger le compte. Générez un nouveau mot de passe depuis la fiche de l’élève.'
         : row.kind === 'acces-enseignant'
           ? 'Mot de passe provisoire non conservé pour protéger le compte. Générez un nouvel accès depuis Équipe.'
-          : 'Contenu non conservé (message antérieur à la mise à jour) : renvoyez l’action d’origine.';
-    const status = ['acces-etudiant', 'acces-parent', 'acces-enseignant'].includes(row.kind) ? 'echec' : 'en_attente';
-    run('UPDATE email_outbox SET status = ?, error = ? WHERE id = ?', status, error, row.id);
-    return { status, error };
+          : row.error || 'Contenu non conservé : renvoyez l’action d’origine.';
+    run("UPDATE email_outbox SET status = 'echec', error = ?, next_attempt_at = NULL WHERE id = ?", error, row.id);
+    return { status: 'echec', error };
   }
   const config = mailConfig();
   if (!mailReady()) {
-    run("UPDATE email_outbox SET status = 'en_attente', error = ? WHERE id = ?",
-      'Aucun fournisseur e-mail configuré.', row.id);
-    return { status: 'en_attente', error: 'Aucun fournisseur e-mail configuré.' };
+    const error = 'Aucun fournisseur e-mail configuré.';
+    run("UPDATE email_outbox SET status = 'en_attente', error = ?, next_attempt_at = NULL WHERE id = ?", error, row.id);
+    return { status: 'en_attente', error };
   }
-  try {
-    const sent = await deliver(config, {
-      to: row.to_email, subject: row.subject, html: row.html, text: row.text_body || stripHtml(row.html),
-    });
-    run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, error = NULL, attempts = COALESCE(attempts, 0) + 1 WHERE id = ?",
-      sent.provider, now(), row.id);
-    return { status: 'envoye', provider: sent.provider };
-  } catch (error) {
-    const message = String(error?.message ?? error).slice(0, 400);
-    run("UPDATE email_outbox SET status = 'echec', error = ?, attempts = COALESCE(attempts, 0) + 1 WHERE id = ?",
-      message, row.id);
-    return { status: 'echec', error: message };
+
+  const priorAttempts = Number(row.attempts ?? 0);
+  let attempts = priorAttempts;
+  let lastError = null;
+  let provider = config.provider;
+  // Une seule tentative fournisseur par passage du worker garde le cron
+  // serverless sous sa durée maximale; les actions manuelles peuvent enchaîner 2.
+  const attemptLimit = automatic
+    ? Math.min(1, Math.max(0, MAX_AUTOMATIC_MAIL_ATTEMPTS - priorAttempts))
+    : 2;
+  for (let immediateAttempt = 0; immediateAttempt < attemptLimit; immediateAttempt += 1) {
+    attempts += 1;
+    try {
+      const sent = await deliver(config, {
+        to: row.to_email, subject: row.subject, html: row.html, text: row.text_body || stripHtml(row.html),
+      });
+      provider = sent.provider;
+      run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, error = NULL, attempts = ?, next_attempt_at = NULL WHERE id = ?",
+        provider, now(), attempts, row.id);
+      return { status: 'envoye', provider, attempts };
+    } catch (error) {
+      lastError = String(error?.message ?? error).slice(0, 400);
+      if (!isTransient(error) || immediateAttempt === 1) break;
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    }
   }
+
+  const retryAt = isTransient(lastError) && attempts < MAX_AUTOMATIC_MAIL_ATTEMPTS
+    ? nextMailAttemptAt(attempts) : null;
+  run("UPDATE email_outbox SET status = 'echec', error = ?, attempts = ?, next_attempt_at = ? WHERE id = ?",
+    lastError, attempts, retryAt, row.id);
+  return { status: 'echec', error: lastError, attempts, retryAt };
 }
 
 /**
- * Vide la file d'attente dès qu'un canal redevient disponible.
- *
- * C'est le complément de la file locale : tant qu'aucun fournisseur n'est
- * configuré, les messages s'accumulent (`en_attente`) et les échecs restent
- * lisibles. Au moment où le relais maison est enregistré (ou au redémarrage
- * avec une configuration active), ces messages partent enfin — sans qu'il
- * faille les relancer un par un.
+ * Reprend les e-mails en attente et les échecs temporaires arrivés à échéance.
+ * Les lignes échouées de façon permanente restent visibles, sans boucle
+ * d'envoi ; les messages sensibles ne sont jamais reconstruits depuis le journal.
  */
 let flushing = null;
 export function flushMailQueue({ limit = 40 } = {}) {
   if (flushing) return flushing;
   if (!mailReady()) return Promise.resolve({ skipped: true, reason: 'Aucun fournisseur e-mail configuré.' });
   flushing = (async () => {
-    // Fenêtre de 7 jours : on ne renvoie pas indéfiniment de vieux messages
-    // dont le contexte (identifiants provisoires, échéance) n'a plus de sens.
-    const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
-    const rows = all(
-      `SELECT * FROM email_outbox
-        WHERE status IN ('en_attente', 'echec') AND html IS NOT NULL AND created_at > ?
-        ORDER BY created_at ASC LIMIT ?`,
-      since, limit,
-    );
-    const summary = { tentatives: rows.length, envoye: 0, echec: 0, en_attente: 0 };
-    for (const row of rows) {
-      const result = await resendEmail(row).catch(() => ({ status: 'echec' }));
-      summary[result.status] = (summary[result.status] ?? 0) + 1;
+    const summary = { tentatives: 0, envoye: 0, echec: 0, en_attente: 0, ignore: 0 };
+    let context;
+    try {
+      // Vercel et Render peuvent partager le même instantané : lire/verrouiller
+      // avant le choix des lignes évite que deux workers renvoient le même mail.
+      context = await beginWrite({ timeoutMs: 8_000 });
+      if (context.durable && (!context.leased || context.reload?.error)) {
+        return { ...summary, skipped: true, saved: false, reason: 'verrou ou restauration indisponible' };
+      }
+
+      const nowIso = new Date().toISOString();
+      const retentionStart = new Date(Date.now() - MAIL_CONTENT_RETENTION_MS).toISOString();
+      // Garder la ligne d'outbox et marquer clairement les messages trop anciens
+      // pour être renvoyés : leur contenu est purgé pour limiter la conservation.
+      run(`UPDATE email_outbox
+              SET status = 'echec', error = ?, html = NULL, text_body = NULL, next_attempt_at = NULL
+            WHERE status IN ('en_attente', 'echec') AND created_at <= ?
+              AND (html IS NOT NULL OR text_body IS NOT NULL)`,
+      MAIL_CONTENT_EXPIRED_ERROR, retentionStart);
+      run(`UPDATE email_outbox
+              SET status = 'echec',
+                  error = COALESCE(NULLIF(error, ''), 'Contenu non conservé : relancez l’action d’origine.'),
+                  next_attempt_at = NULL
+            WHERE status = 'en_attente' AND html IS NULL AND COALESCE(text_body, '') = ''`);
+
+      const rows = all(
+        `SELECT * FROM email_outbox
+          WHERE status IN ('en_attente', 'echec')
+            AND (NULLIF(html, '') IS NOT NULL OR NULLIF(text_body, '') IS NOT NULL) AND created_at > ?
+            AND (status = 'en_attente' OR (
+              status = 'echec' AND COALESCE(attempts, 0) < ?
+              AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+            ))
+          ORDER BY CASE WHEN status = 'en_attente' THEN 0 ELSE 1 END,
+                   COALESCE(next_attempt_at, created_at) ASC, created_at ASC
+          LIMIT ?`,
+        retentionStart, MAX_AUTOMATIC_MAIL_ATTEMPTS, nowIso, limit,
+      );
+      for (const row of rows) {
+        // Les erreurs permanentes restent dans l'outbox pour inspection/reprise
+        // manuelle, mais ne sont pas réessayées à chaque passage du worker.
+        if (row.status === 'echec' && !isTransient(row.error ?? '')) {
+          summary.ignore += 1;
+          continue;
+        }
+        const result = await resendEmail(row, { automatic: true }).catch(() => ({ status: 'echec' }));
+        summary.tentatives += 1;
+        summary[result.status] = (summary[result.status] ?? 0) + 1;
+      }
+
+      const committed = await context.commit();
+      if (!committed.ok) return { ...summary, saved: false, error: 'Publication de la file e-mail indisponible.' };
+      return { ...summary, saved: true };
+    } catch {
+      return { ...summary, saved: false, error: 'Reprise e-mail indisponible.' };
+    } finally {
+      context?.release();
     }
-    return summary;
   })().finally(() => { flushing = null; });
   return flushing;
 }
@@ -1045,6 +1131,7 @@ export function recentEmails(limit = 50) {
   return all('SELECT * FROM email_outbox ORDER BY created_at DESC LIMIT ?', limit).map((row) => ({
     id: row.id, to: row.to_email, subject: row.subject, kind: row.kind, status: row.status,
     provider: row.provider, error: row.error, createdAt: row.created_at, sentAt: row.sent_at,
+    attempts: Number(row.attempts ?? 0), nextAttemptAt: row.next_attempt_at ?? null,
   }));
 }
 

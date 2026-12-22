@@ -26,10 +26,27 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`  Données   : ${process.env.DB_FILE || 'data/school-net.db'}`);
   console.log(`  Persistance : ${persistenceMode()}`);
   /*
-   * Après un redémarrage, les messages restés en file (canal indisponible la
-   * veille, redéploiement) repartent seuls dès qu'un fournisseur est actif.
+   * Reprise périodique des e-mails ordinaires : un incident temporaire du
+   * fournisseur ne doit pas laisser la file figée jusqu'au prochain déploiement.
+   * Le worker ne journalise que des nombres, jamais les destinataires ni le contenu.
    */
-  if (mailReady()) setTimeout(() => { flushMailQueue({ limit: 20 }).catch(() => null); }, 3_000);
+  let mailQueueRunning = false;
+  const runMailQueue = async () => {
+    if (mailQueueRunning || !mailReady()) return;
+    mailQueueRunning = true;
+    try {
+      const result = await flushMailQueue({ limit: 40 });
+      if (result.saved === false) console.warn('[email-queue] reprise reportée : persistance ou verrou indisponible.');
+      if (result.echec) console.warn(`[email-queue] ${result.echec} message(s) à reprendre`);
+    } catch {
+      console.error('[email-queue] Reprise e-mail indisponible.');
+    } finally {
+      mailQueueRunning = false;
+    }
+  };
+  if (mailReady()) setTimeout(() => { void runMailQueue(); }, 3_000).unref?.();
+  const mailQueueTimer = setInterval(() => { void runMailQueue(); }, 60_000);
+  mailQueueTimer.unref?.();
   let attendanceJobRunning = false;
   const runAttendance = async () => {
     if (attendanceJobRunning) return;

@@ -2,6 +2,8 @@ import { timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
 import { runAutomaticAbsenceJob } from '../attendanceAutomation.js';
 import { runAutomaticDunningJob } from '../financeDunning.js';
+import { flushMailQueue } from '../mailer.js';
+import { mailReady } from '../settings.js';
 
 const router = Router();
 
@@ -48,6 +50,22 @@ router.get('/dunning', async (req, res) => {
     return res.status(ok ? 200 : 503).json({ ...result, ok });
   } catch (error) {
     return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
+  }
+});
+
+/** Reprise des e-mails non livrés, appelée périodiquement par Vercel Cron. */
+router.get('/mail', async (req, res) => {
+  if (!isAuthorized(req)) {
+    const configured = Boolean(String(process.env.ATTENDANCE_CRON_SECRET || process.env.CRON_SECRET || '').trim());
+    return res.status(configured ? 401 : 503).json({ error: 'Tâche planifiée indisponible.' });
+  }
+  if (!mailReady()) return res.status(503).json({ ok: false, error: 'Canal e-mail non configuré.' });
+  try {
+    const result = await flushMailQueue({ limit: 1 });
+    const ok = result.saved !== false && !result.error;
+    return res.status(ok ? 200 : 503).json({ ok, ...result });
+  } catch {
+    return res.status(503).json({ ok: false, error: 'Reprise e-mail indisponible.' });
   }
 });
 
