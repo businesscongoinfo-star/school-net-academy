@@ -137,7 +137,7 @@ export function Billing() {
         actions={
           access && (
             <Badge tone={blocked ? 'danger' : access.status === 'essai' ? 'warning' : 'success'} dot>
-              {STATUS_LABEL[access.status] ?? access.status}
+              {__snaT(STATUS_LABEL[access.status] ?? access.status)}
               {access.status === 'essai' && access.daysLeft !== null ? ` · ${access.daysLeft} j restants` : ''}
             </Badge>
           )
@@ -292,8 +292,8 @@ export function Billing() {
               >
                 <option.icon size={17} />
                 <div>
-                  <strong>{option.label}</strong>
-                  <span>{option.hint}</span>
+                  <strong>{__snaT(option.label)}</strong>
+                  <span>{__snaT(option.hint)}</span>
                 </div>
               </button>
             ))}

@@ -191,7 +191,7 @@ export function Units() {
                     <td><span className="strong">{unit.credits}</span> <span className="tiny muted">cr.</span></td>
                     <td className="hide-sm">{unit.hours} h</td>
                     <td className="hide-sm">{unit.teacherName ?? <span className="muted">À affecter</span>}</td>
-                    <td><Badge tone={toneOf(UNIT_STATUS, unit.status)} dot>{labelOf(UNIT_STATUS, unit.status)}</Badge></td>
+                    <td><Badge tone={toneOf(UNIT_STATUS, unit.status)} dot><StaticText source={labelOf(UNIT_STATUS, unit.status)} /></Badge></td>
                     <td>
                       <div className="actions" style={{ opacity: 1 }}>
                         {canManageUnits && <IconButton icon={Pencil} label="Modifier" onClick={() => openEdit(unit)} />}

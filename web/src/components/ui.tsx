@@ -275,8 +275,16 @@ export function ProgressBar({ value, tone = 'primary' }: { value: number; tone?:
 /* ---------------------------------- Tabs --------------------------------- */
 
 export function Tabs<T extends string>({
-  options, value, onChange, className,
-}: { options: { value: T; label: string; count?: number }[]; value: T; onChange: (value: T) => void; className?: string }) {
+  options, value, onChange, className, translateLabels = true,
+}: {
+  options: { value: T; label: string; count?: number }[];
+  value: T;
+  onChange: (value: T) => void;
+  className?: string;
+  /** Disable for labels supplied by an institution or another dynamic source. */
+  translateLabels?: boolean;
+}) {
+  const language = useLanguage();
   return (
     <div className={clsx('tabs', className)} role="tablist">
       {options.map((option) => (
@@ -287,7 +295,7 @@ export function Tabs<T extends string>({
           className={clsx('tab', value === option.value && 'active')}
           onClick={() => onChange(option.value)}
         >
-          {option.label}
+          {translateLabels ? translate(language, option.label) : option.label}
           {option.count !== undefined && <span className="count">{option.count}</span>}
         </button>
       ))}

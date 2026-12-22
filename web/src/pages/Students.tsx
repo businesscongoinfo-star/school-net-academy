@@ -365,7 +365,7 @@ export function Students() {
       { header: 'Profil', value: (s) => (s.studentType === 'etudiant' ? 'Étudiant' : 'Élève') },
       { header: 'Classe / Filière', value: (s) => s.className ?? s.programName ?? '' },
       { header: 'Niveau', value: (s) => s.level ?? s.academicLevel ?? '' },
-      { header: 'Statut', value: (s) => labelOf(STUDENT_STATUS, s.status) },
+      { header: 'Statut', value: (s) => __snaT(labelOf(STUDENT_STATUS, s.status)) },
       { header: 'Tuteur', value: (s) => s.guardianName ?? '' },
       { header: 'Téléphone tuteur', value: (s) => s.guardianPhone ?? '' },
       { header: 'E-mail tuteur', value: (s) => s.guardianEmail ?? '' },
@@ -491,7 +491,7 @@ export function Students() {
                     <div className="small muted">{student.className ?? student.programName ?? 'Classe non affectée'}</div>
                     <div className="tiny muted">{student.matricule}</div>
                   </div>
-                  <Badge tone={toneOf(STUDENT_STATUS, student.status)}>{labelOf(STUDENT_STATUS, student.status)}</Badge>
+                  <Badge tone={toneOf(STUDENT_STATUS, student.status)}><StaticText source={labelOf(STUDENT_STATUS, student.status)} /></Badge>
                 </div>
                 <div className="row gap-8 wrap mt-16" style={{ alignItems: 'center' }}>
                   <span className="small muted">{<StaticText source={"Moyenne · "} />}{data?.term ?? 'période en cours'}</span>
@@ -558,7 +558,7 @@ export function Students() {
                         <td>
                           {student.offlinePending
                             ? <Badge tone="warning" dot>{<StaticText source={"À synchroniser"} />}</Badge>
-                            : <Badge tone={toneOf(STUDENT_STATUS, status ? student.status : undefined)} dot>{labelOf(STUDENT_STATUS, student.status)}</Badge>}
+                            : <Badge tone={toneOf(STUDENT_STATUS, status ? student.status : undefined)} dot><StaticText source={labelOf(STUDENT_STATUS, student.status)} /></Badge>}
                         </td>
                         <td>
                           <div className="actions" onClick={(event) => event.stopPropagation()}>
@@ -858,7 +858,7 @@ function StudentDrawer({
             <div className="grow" style={{ minWidth: 0 }}>
               <div className="row gap-8 wrap">
                 <h2 style={{ fontSize: 17 }}>{student.firstName} {student.lastName}</h2>
-                <Badge tone={toneOf(STUDENT_STATUS, student.status)} dot>{labelOf(STUDENT_STATUS, student.status)}</Badge>
+                <Badge tone={toneOf(STUDENT_STATUS, student.status)} dot><StaticText source={labelOf(STUDENT_STATUS, student.status)} /></Badge>
               </div>
               <div className="small muted mt-4">
                 {student.matricule} · {student.className ?? 'Non affecté'} · {student.gender === 'F' ? 'Fille' : 'Garçon'}
@@ -1004,7 +1004,7 @@ function StudentDrawer({
                         </div>
                         <div className="right">
                           <div className="strong nowrap" style={{ fontSize: 13 }}>{formatMoney(payment.amount)}</div>
-                          <Badge tone={PAYMENT_STATUS[payment.status]?.tone}>{PAYMENT_STATUS[payment.status]?.label}</Badge>
+                          <Badge tone={PAYMENT_STATUS[payment.status]?.tone}><StaticText source={PAYMENT_STATUS[payment.status]?.label ?? payment.status} /></Badge>
                         </div>
                       </div>
                     ))}
@@ -1027,7 +1027,7 @@ function StudentDrawer({
                         </div>
                         <div className="row gap-8">
                           <ScorePill value={term.average} />
-                          <Badge tone={appreciationOf(term.average).tone}>{appreciationOf(term.average).label}</Badge>
+                          <Badge tone={appreciationOf(term.average).tone}>{t(appreciationOf(term.average).label)}</Badge>
                         </div>
                       </div>
                       <div className="stack gap-10 mt-8">

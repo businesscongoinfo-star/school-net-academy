@@ -22,6 +22,16 @@ const STATUS_TONE: Record<string, 'info' | 'primary' | 'warning' | 'success' | '
 const PRIORITY_TONE: Record<string, 'neutral' | 'info' | 'warning' | 'danger'> = {
   basse: 'neutral', normale: 'info', haute: 'warning', urgente: 'danger',
 };
+const PRIORITY_LABEL: Record<string, string> = {
+  basse: 'Basse', normale: 'Normale', haute: 'Haute', urgente: 'Urgente',
+};
+const CATEGORY_LABEL: Record<string, string> = {
+  technique: 'Problème technique', acces: 'Compte & accès', facturation: 'Facturation & paiements',
+  formation: 'Aide & prise en main', donnees: 'Données & corrections', autre: 'Autre demande',
+};
+const AUTHOR_KIND_LABEL: Record<string, string> = {
+  agent: 'Équipe School Net', ecole: 'Direction de l’école', parent: 'Famille / Parent',
+};
 
 /** Support : tickets d'assistance rattachés à un établissement. */
 export function SupportTab({ canWrite }: { canWrite: boolean }) {
@@ -120,7 +130,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
           <Select value={status} onChange={(event) => setStatus(event.target.value)}>
             <option value="">{<StaticText source={"Tous les statuts"} />}</option>
             {Object.entries(STATUS_LABEL).map(([value, label]) => (
-              <option key={value} value={value}>{label}</option>
+              <option key={value} value={value}>{__snaT(label)}</option>
             ))}
           </Select>
         </label>
@@ -163,8 +173,8 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
                       </div>
                     </td>
                     <td className="small">{ticket.tenantName ?? '—'}</td>
-                    <td><Badge tone={PRIORITY_TONE[ticket.priority]}>{ticket.priority}</Badge></td>
-                    <td><Badge tone={STATUS_TONE[ticket.status]} dot>{STATUS_LABEL[ticket.status]}</Badge></td>
+                    <td><Badge tone={PRIORITY_TONE[ticket.priority] ?? 'neutral'}>{PRIORITY_LABEL[ticket.priority] ? __snaT(PRIORITY_LABEL[ticket.priority]) : ticket.priority}</Badge></td>
+                    <td><Badge tone={STATUS_TONE[ticket.status]} dot>{__snaT(STATUS_LABEL[ticket.status] ?? ticket.status)}</Badge></td>
                     <td className="tiny muted">{ticket.lastMessageAt ? relativeTime(ticket.lastMessageAt) : relativeTime(ticket.updatedAt)}</td>
                     <td>
                       <Button size="sm" variant="ghost" onClick={() => { setOpenId(ticket.id); setReply(''); }}>{<StaticText source={"Ouvrir"} />}</Button>
@@ -210,20 +220,16 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
           <div className="grid grid-2">
             <Field label={__snaT("Catégorie")}>
               <Select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
-                <option value="technique">Technique</option>
-                <option value="acces">Compte & accès</option>
-                <option value="facturation">Facturation</option>
-                <option value="formation">Formation</option>
-                <option value="donnees">Données</option>
-                <option value="autre">{<StaticText source={"Autre"} />}</option>
+                {Object.entries(CATEGORY_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>{__snaT(label)}</option>
+                ))}
               </Select>
             </Field>
             <Field label={__snaT("Priorité")}>
               <Select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })}>
-                <option value="basse">Basse</option>
-                <option value="normale">Normale</option>
-                <option value="haute">Haute</option>
-                <option value="urgente">Urgente</option>
+                {Object.entries(PRIORITY_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>{__snaT(label)}</option>
+                ))}
               </Select>
             </Field>
           </div>
@@ -255,7 +261,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
                   disabled={!canWrite || changeStatus.isPending}
                   onClick={() => openId && changeStatus.mutate({ id: openId, status: value })}
                 >
-                  {STATUS_LABEL[value]}
+                  {__snaT(STATUS_LABEL[value])}
                 </Button>
               ))}
             </div>
@@ -284,11 +290,9 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
                   </div>
                   <p className="small" style={{ whiteSpace: 'pre-wrap' }}>{message.body}</p>
                   <span className="tiny muted">
-                    {message.authorKind === 'agent'
-                      ? 'Équipe School Net'
-                      : message.authorKind === 'parent'
-                        ? 'Parent / Famille'
-                        : 'Établissement'}
+                    {AUTHOR_KIND_LABEL[message.authorKind]
+                      ? __snaT(AUTHOR_KIND_LABEL[message.authorKind])
+                      : message.authorKind}
                   </span>
                 </div>
               ))}

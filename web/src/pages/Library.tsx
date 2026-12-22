@@ -200,7 +200,7 @@ export function Library() {
         { header: 'Prêté le', value: (l) => l.loanedAt },
         { header: 'Retour prévu', value: (l) => l.dueAt },
         { header: 'Rendu le', value: (l) => l.returnedAt ?? '' },
-        { header: 'Statut', value: (l) => labelOf(LOAN_STATUS, l.status) },
+        { header: 'Statut', value: (l) => __snaT(labelOf(LOAN_STATUS, l.status)) },
       ]);
     toast.success('Export CSV prêt', `${count} ligne(s) exportée(s).`);
   }
@@ -411,7 +411,7 @@ export function Library() {
                         </td>
                         <td>
                           <Badge tone={loan.late ? 'danger' : toneOf(LOAN_STATUS, loan.status)} dot>
-                            {loan.late ? 'En retard' : labelOf(LOAN_STATUS, loan.status)}
+                            {<StaticText source={loan.late ? 'En retard' : labelOf(LOAN_STATUS, loan.status)} />}
                           </Badge>
                         </td>
                         <td>

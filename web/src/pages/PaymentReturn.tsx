@@ -66,7 +66,7 @@ export function PaymentReturn({ cancelled = false }: { cancelled?: boolean }) {
   }, [isFetching]);
 
   const status = cancelled ? 'echec' : data?.status ?? 'en_attente';
-  const planLabel = data?.plan ? PLAN_LABEL[data.plan] ?? data.plan : null;
+  const planLabel = data?.plan ? __snaT(PLAN_LABEL[data.plan] ?? data.plan) : null;
 
   return (
     <div className="auth-page">

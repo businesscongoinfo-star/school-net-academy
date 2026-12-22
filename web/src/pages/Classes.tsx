@@ -339,7 +339,7 @@ function ClassDrawer({ classRoom, onClose }: { classRoom: ClassRoom | null; onCl
                   <div className="tiny muted">{student.matricule} · {student.guardianName ?? 'Tuteur inconnu'}</div>
                 </div>
                 <div className="right">
-                  <Badge tone={toneOf(STUDENT_STATUS, student.status)}>{labelOf(STUDENT_STATUS, student.status)}</Badge>
+                  <Badge tone={toneOf(STUDENT_STATUS, student.status)}><StaticText source={labelOf(STUDENT_STATUS, student.status)} /></Badge>
                   <div className="tiny muted mt-4">{formatAverage(student.average ?? null)}</div>
                 </div>
               </div>

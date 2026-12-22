@@ -12,6 +12,7 @@ import { Button, Field, Input, Textarea } from './ui';
 import { useToast } from './toast';
 import { StaticText } from './static-text';
 import { QrCameraButton } from './qr-camera-button';
+import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 
 
 type Status = 'present' | 'retard' | 'absent' | 'excuse';
@@ -36,6 +37,8 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
   onScanned?: (result: CardScanResult) => void;
   defaultStatus?: Status;
 }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
   const toast = useToast();
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -64,13 +67,13 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
       const statut = result.attendance?.status ?? 'present';
       const voie = variables.source === 'nfc' ? 'badge NFC' : 'carte';
       if (!result.access.allowed) {
-        toast.error(`Pointage bloqué — ${name}`, 'Des frais scolaires ou d’examen restent impayés.');
+        toast.error(__snaT('Pointage bloqué — {name}', { name }), 'Des frais scolaires ou d’examen restent impayés.');
       } else if (statut === 'absent') {
-        toast.info(`Absence enregistrée — ${name}`, `${result.card.matricule} · ${voie}`);
+        toast.info(__snaT('Absence enregistrée — {name}', { name }), `${result.card.matricule} · ${__snaT(voie)}`);
       } else if (result.alreadyMarked) {
-        toast.info(`${name} était déjà pointé`, `Nouveau statut : ${label(statut)} · ${voie}`);
+        toast.info(__snaT('{name} était déjà pointé', { name }), __snaT('Nouveau statut : {status} · {source}', { status: __snaT(label(statut)), source: __snaT(voie) }));
       } else {
-        toast.success(`${label(statut)} — ${name}`, `${result.card.matricule} · ${voie}`);
+        toast.success(`${__snaT(label(statut))} — ${name}`, `${result.card.matricule} · ${__snaT(voie)}`);
       }
       onScanned?.(result);
     },
@@ -148,7 +151,7 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
         <span className="scan-icon"><ScanLine size={18} /></span>
         <div className="grow">
           <div className="strong">{<StaticText source={"Pointer par carte"} />}</div>
-          <div className="tiny muted">{<StaticText source={"Scannez le QR code, passez la carte sous la douchette ou approchez un badge NFC : le statut sélectionné ("} />}{label(status).toLowerCase()}{<StaticText source={") est enregistré immédiatement."} />}</div>
+          <div className="tiny muted">{<StaticText source={"Scannez le QR code, passez la carte sous la douchette ou approchez un badge NFC : le statut sélectionné ("} />}{__snaT(label(status)).toLowerCase()}{<StaticText source={") est enregistré immédiatement."} />}</div>
         </div>
         <div className="scan-status">
           {STATUS_OPTIONS.map((option) => {
@@ -159,10 +162,10 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
                 type="button"
                 className={`chip${status === option.value ? ' active' : ''}${option.value === 'absent' ? ' chip-danger' : ''}`}
                 onClick={() => setStatus(option.value)}
-                title={`Enregistrer « ${option.label} » au prochain scan`}
+                title={__snaT('Enregistrer « {status} » au prochain scan', { status: __snaT(option.label) })}
               >
                 <Icon size={12} />
-                {option.label}
+                {__snaT(option.label)}
               </button>
             );
           })}
@@ -229,11 +232,11 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
           {last.access.allowed ? (
             <span className={`scan-badge ${last.alreadyMarked ? 'again' : ''}${last.attendance?.status === 'absent' ? ' absent' : ''}`}>
               {last.attendance?.status === 'absent'
-                ? 'Absence enregistrée'
-                : last.alreadyMarked ? 'Déjà pointé' : `${label(last.attendance?.status)} enregistré`}
+                ? __snaT('Absence enregistrée')
+                : last.alreadyMarked ? __snaT('Déjà pointé') : __snaT('{status} enregistré', { status: __snaT(label(last.attendance?.status)) })}
             </span>
           ) : (
-            <span className="scan-badge blocked">Accès bloqué</span>
+            <span className="scan-badge blocked">{__snaT('Accès bloqué')}</span>
           )}
         </div>
       )}

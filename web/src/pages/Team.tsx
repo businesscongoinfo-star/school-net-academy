@@ -482,8 +482,8 @@ export function Team() {
                         {member.modules && member.modules.length > 0 && (
                           <div className="tiny muted" style={{ marginTop: 4, maxWidth: 240 }}>
                             {member.modules.includes('*')
-                              ? 'Tous les domaines'
-                              : member.modules.slice(0, 4).map((code) => MODULE_LABEL[code] ?? code).join(' · ')}
+                              ? __snaT('Tous les domaines')
+                              : member.modules.slice(0, 4).map((code) => __snaT(MODULE_LABEL[code] ?? code)).join(' · ')}
                           </div>
                         )}
                       </td>
@@ -577,7 +577,7 @@ export function Team() {
                   <p className="tiny muted">{role.description}</p>
                   <div className="row gap-6" style={{ flexWrap: 'wrap', marginTop: 4 }}>
                     {role.modules.slice(0, 8).map((code) => (
-                      <span key={code} className="pill-soft tiny">{MODULE_LABEL[code] ?? code}</span>
+                      <span key={code} className="pill-soft tiny">{__snaT(MODULE_LABEL[code] ?? code)}</span>
                     ))}
                   </div>
                 </div>
@@ -644,7 +644,7 @@ export function Team() {
                 <p className="small">{selectedRole.description}</p>
                 <div className="row gap-6" style={{ flexWrap: 'wrap', marginTop: 6 }}>
                   {selectedRole.modules.map((code) => (
-                    <span key={code} className="pill-soft tiny">{MODULE_LABEL[code] ?? code}</span>
+                    <span key={code} className="pill-soft tiny">{__snaT(MODULE_LABEL[code] ?? code)}</span>
                   ))}
                 </div>
               </div>

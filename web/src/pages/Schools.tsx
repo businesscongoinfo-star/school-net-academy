@@ -259,11 +259,11 @@ export function Schools() {
                       <strong>{school.name}</strong>
                       {school.active && <Badge tone="info">Établissement courant</Badge>}
                       {!school.access.blocked
-                        ? <Badge tone="info">{ACCESS_LABEL[school.access.status] ?? school.access.status}</Badge>
-                        : <Badge tone="danger">{ACCESS_LABEL[school.access.status] ?? school.access.status}</Badge>}
+                        ? <Badge tone="info">{__snaT(ACCESS_LABEL[school.access.status] ?? school.access.status)}</Badge>
+                        : <Badge tone="danger">{__snaT(ACCESS_LABEL[school.access.status] ?? school.access.status)}</Badge>}
                     </div>
                     <p className="small muted" style={{ marginTop: 4 }}>
-                      {__snaT(institutionTypeLabel(school.institutionType))} · {KIND_LABEL[school.kind] ?? school.kind}
+                      {__snaT(institutionTypeLabel(school.institutionType))} · {__snaT(KIND_LABEL[school.kind] ?? school.kind)}
                       {school.city ? ` · ${school.city}` : ''} · {school.country}
                       {' · '}
                       {school.counts.students} élève(s), {school.counts.classes} classe(s), {school.counts.teachers} enseignant(s)

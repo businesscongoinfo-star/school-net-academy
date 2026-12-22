@@ -159,7 +159,7 @@ export function Payments() {
     onSuccess: (_data, vars) => {
       setToRefund(null);
       toast.success(vars.status === 'rembourse' ? 'Remboursement enregistré' : 'Statut enregistré',
-        `Paiement marqué « ${labelOf(PAYMENT_STATUS, vars.status)} ».`);
+        `Paiement marqué « ${__snaT(labelOf(PAYMENT_STATUS, vars.status))} ».`);
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['payments'] });
@@ -215,7 +215,7 @@ export function Payments() {
       { header: 'Classe', value: (p) => p.className ?? '' },
       { header: 'Type', value: (p) => p.type },
       { header: 'Moyen', value: (p) => p.method },
-      { header: 'Statut', value: (p) => labelOf(PAYMENT_STATUS, p.status) },
+      { header: 'Statut', value: (p) => __snaT(labelOf(PAYMENT_STATUS, p.status)) },
       { header: 'Montant (FCFA)', value: (p) => p.amount },
       { header: 'Payé le', value: (p) => p.paidAt ?? '' },
       { header: 'Échéance', value: (p) => p.dueDate ?? '' },
@@ -253,7 +253,7 @@ export function Payments() {
           <div className="filter-bar" style={{ marginLeft: 'auto' }}>
             <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label={t("Statut")}>
               <option value="">{<StaticText source={"Tous les statuts"} />}</option>
-              {Object.entries(PAYMENT_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
+              {Object.entries(PAYMENT_STATUS).map(([key, value]) => <option key={key} value={key}>{__snaT(value.label)}</option>)}
             </Select>
             <Select value={methodFilter} onChange={(event) => setMethodFilter(event.target.value)} aria-label={t("Moyen de paiement")}>
               <option value="">Tous les moyens</option>
@@ -329,7 +329,7 @@ export function Payments() {
                         </td>
                         <td className="hide-sm"><span className="tag">{payment.method}</span></td>
                         <td><span className="strong nowrap">{formatMoney(payment.amount)}</span></td>
-                        <td><Badge tone={toneOf(PAYMENT_STATUS, payment.status)} dot>{labelOf(PAYMENT_STATUS, payment.status)}</Badge></td>
+                        <td><Badge tone={toneOf(PAYMENT_STATUS, payment.status)} dot><StaticText source={labelOf(PAYMENT_STATUS, payment.status)} /></Badge></td>
                         <td>
                           <div className="actions">
                             {canManagePayments && pending && !protectedPayment && (
@@ -409,7 +409,7 @@ export function Payments() {
           </Field>
           <Field label={t("Statut")} htmlFor="pStatus">
             <Select id="pStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-              {Object.entries(PAYMENT_STATUS).filter(([key]) => key !== 'rembourse').map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
+              {Object.entries(PAYMENT_STATUS).filter(([key]) => key !== 'rembourse').map(([key, value]) => <option key={key} value={key}>{__snaT(value.label)}</option>)}
             </Select>
           </Field>
           <Field label={t("Date de paiement")} htmlFor="pPaid" hint="Utilisée pour les encaissements.">

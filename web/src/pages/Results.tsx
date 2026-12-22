@@ -929,6 +929,7 @@ export function Results() {
             value={activeTerm}
             onChange={(value) => setTerm(value)}
             options={(meta.data?.terms ?? ['Trimestre 1', 'Trimestre 2', 'Trimestre 3']).map((item) => ({ value: item, label: item }))}
+            translateLabels={false}
           />
           <div className="filter-bar" style={{ marginLeft: 'auto' }}>
             <Select value={activeAcademicYear} onChange={(event) => setSelectedAcademicYear(event.target.value)} aria-label="Année scolaire">

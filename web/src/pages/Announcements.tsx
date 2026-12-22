@@ -204,7 +204,7 @@ export function Announcements() {
                 <div>
                   <h3 style={{ fontSize: 14.5 }}>{announcement.title}</h3>
                   <div className="row gap-8 wrap mt-4">
-                    <Badge tone={toneOf(AUDIENCE, announcement.audience)}><Users size={11} /> {labelOf(AUDIENCE, announcement.audience)}</Badge>
+                    <Badge tone={toneOf(AUDIENCE, announcement.audience)}><Users size={11} /> {__snaT(labelOf(AUDIENCE, announcement.audience))}</Badge>
                     <Badge tone={announcement.status === 'publie' ? 'success' : 'warning'}>
                       {announcement.status === 'publie' ? 'Publiée' : 'Brouillon'}
                     </Badge>

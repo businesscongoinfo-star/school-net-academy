@@ -281,7 +281,10 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
             <div className="payment-withdrawal-list">
               {pending.map((item) => {
                 const statusLabel = item.provider === 'monerails' && item.status === 'demandee'
-                  ? 'En cours chez Monerails' : WITHDRAWAL_STATUS[item.status] ?? item.status;
+                  ? __snaT('En cours chez Monerails')
+                  : WITHDRAWAL_STATUS[item.status]
+                    ? __snaT(WITHDRAWAL_STATUS[item.status])
+                    : item.status;
                 const statusTone = item.provider === 'monerails' ? 'info' : item.status === 'demandee' ? 'warning' : 'primary';
                 return (
                   <div key={item.id} className="payment-withdrawal-row">
@@ -294,7 +297,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
                         <span className="strong">{item.reference}</span> ·{' '}
                         {item.provider === 'monerails'
                           ? `Bénéficiaire ${item.recipientName ?? '—'} · ${item.operator ?? 'Mobile Money'} ${item.destination} · frais réseau ${formatNumber(item.feeMinor)} ${item.currency}`
-                          : `Net ${formatNumber(item.netMinor)} ${item.currency} (frais ${formatNumber(item.feeMinor)} ${item.currency}) · ${item.method === 'mobile_money' ? 'Mobile Money' : 'Banque'} ${item.destination}`}
+                          : `Net ${formatNumber(item.netMinor)} ${item.currency} (frais ${formatNumber(item.feeMinor)} ${item.currency}) · ${item.method === 'mobile_money' ? __snaT('Mobile Money') : __snaT('Banque')} ${item.destination}`}
                         {item.note ? ` · ${item.note}` : ''}
                       </div>
                     </div>

@@ -34,7 +34,9 @@ const ACTION_LABEL: Record<string, string> = {
   'note.supprimee': 'Note supprimée',
 };
 
-const humanAction = (action: string) => ACTION_LABEL[action] ?? action;
+const humanAction = (action: string) => ACTION_LABEL[action]
+  ? <StaticText source={ACTION_LABEL[action]} />
+  : action;
 
 const summarize = (value: unknown) => {
   if (value === null || value === undefined) return '—';

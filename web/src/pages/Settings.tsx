@@ -151,8 +151,8 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
             <div className="strong mt-8">{user.name}</div>
             <Badge tone="primary">
               {platformContext
-                ? PLATFORM_SETTINGS_ROLE[user.platformRole ?? ''] ?? 'Équipe plateforme'
-                : ROLE_LABEL[user.role]}
+                ? __snaT(PLATFORM_SETTINGS_ROLE[user.platformRole ?? ''] ?? 'Équipe plateforme')
+                : __snaT(ROLE_LABEL[user.role])}
             </Badge>
             <div className="tiny muted">{user.email}</div>
           </div>
@@ -227,7 +227,7 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
               <div className="row gap-12" style={{ alignItems: 'flex-start' }}>
                 <span className="stat-icon info" style={{ flex: 'none' }}><BadgeCheck size={18} /></span>
                 <div>
-                  <div className="strong">{ROLE_LABEL[user.role]}</div>
+                  <div className="strong">{__snaT(ROLE_LABEL[user.role])}</div>
                   <p className="small muted mt-4">
                     {user.role === 'admin' && 'Accès complet : élèves, classes, enseignants, inscriptions, paiements, résultats, cours et annonces.'}
                     {user.role === 'teacher' && 'Accès à la scolarité, aux résultats, aux cours en ligne et aux annonces destinées aux enseignants.'}

@@ -214,7 +214,7 @@ export function Attendance() {
       { header: 'Élève', value: (r) => r.studentName },
       { header: 'Matricule', value: (r) => r.matricule },
       { header: 'Classe / Filière', value: (r) => r.className ?? r.programName ?? '' },
-      { header: 'Statut', value: (r) => labelOf(ATTENDANCE_STATUS, r.status) },
+      { header: 'Statut', value: (r) => t(labelOf(ATTENDANCE_STATUS, r.status)) },
       { header: 'Note', value: (r) => r.note ?? '' },
     ]);
     toast.success('Export CSV prêt', `${count} pointage(s) exporté(s).`);
@@ -420,7 +420,7 @@ export function Attendance() {
                   </div>
                   {status && (
                     <span className="hide-sm">
-                      <Badge tone={toneOf(ATTENDANCE_STATUS, status)} dot>{labelOf(ATTENDANCE_STATUS, status)}</Badge>
+                      <Badge tone={toneOf(ATTENDANCE_STATUS, status)} dot><StaticText source={labelOf(ATTENDANCE_STATUS, status)} /></Badge>
                     </span>
                   )}
                   <div className="att-buttons">
@@ -435,10 +435,10 @@ export function Attendance() {
                           onClick={() => markMutation.mutate({ studentId: student.id, status: option.value })}
                           disabled={!date || pending}
                           aria-pressed={active}
-                          title={labelOf(ATTENDANCE_STATUS, option.value)}
+                          title={__snaT(labelOf(ATTENDANCE_STATUS, option.value))}
                         >
                           <Icon size={14} />
-                          <span>{ATTENDANCE_STATUS[option.value].short}</span>
+                          <span>{__snaT(ATTENDANCE_STATUS[option.value].short)}</span>
                         </button>
                       );
                     })}
