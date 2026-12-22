@@ -346,7 +346,9 @@ export function PageHeader({ title, subtitle, actions }: { title: ReactNode; sub
   );
 }
 
-export function ScorePill({ value }: { value: number | null | undefined }) {
-  const tone = value === null || value === undefined ? 'na' : value >= 14 ? 'good' : value >= 10 ? 'mid' : 'low';
+export function ScorePill({ value, passing = 10 }: { value: number | null | undefined; passing?: number }) {
+  const safePassing = Number.isFinite(passing) ? Math.max(0, Math.min(20, passing)) : 10;
+  const goodAt = safePassing + (20 - safePassing) * 0.4;
+  const tone = value === null || value === undefined ? 'na' : value >= goodAt ? 'good' : value >= safePassing ? 'mid' : 'low';
   return <span className={`score ${tone}`}>{value === null || value === undefined ? '—' : value.toFixed(2).replace('.', ',')}</span>;
 }

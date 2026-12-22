@@ -1227,7 +1227,18 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px;
   margin-top: 28px; font-size: 11.5px;
 }
-.bulletin-sign div { border-top: 1px dashed #b9c9c6; padding-top: 7px; text-align: center; color: #64736f; }
+.bulletin-sign .bulletin-signature {
+  position: relative; display: flex; min-width: 0; min-height: 56px;
+  flex-direction: column; align-items: center; gap: 2px;
+  border-top: 1px dashed #b9c9c6; padding: 7px 4px 0; text-align: center; color: #64736f;
+}
+.bulletin-signature-image {
+  display: block; width: min(100%, 160px); height: 39px; margin-top: -43px;
+  object-fit: contain; object-position: center bottom;
+}
+.bulletin-sign-role { font-size: 11px; }
+.bulletin-sign-name { color: #243d38; font-size: 11px; }
+.bulletin-sign-title { font-size: 9.5px; color: #788985; }
 .bulletin-foot { margin-top: 16px; font-size: 10px; color: #8a9a96; text-align: center; }
 
 /* En-tête officiel : pays, ministère, direction (modèle par pays). */
@@ -1236,6 +1247,10 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   border-bottom: 2px solid #0b3b34;
 }
 .bulletin-official-text { flex: 1; text-align: center; }
+.bulletin-profile-note {
+  margin: -4px 0 12px; padding: 6px 9px; border-left: 2px solid #c99b45;
+  background: #fff9ec; color: #72582b; font-size: 9.5px; line-height: 1.4;
+}
 .bulletin-country { font-family: var(--font-display); font-size: 13px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: #0b3b34; }
 .bulletin-ministry { font-size: 10.5px; color: #42544f; margin-top: 3px; line-height: 1.4; }
 .bulletin-division { font-size: 10px; color: #6b7c78; margin-top: 2px; }
@@ -3793,6 +3808,26 @@ kbd {
 .branding-preview.is-dark .branding-empty { color: #8fb3ab; }
 .branding-meta { display: flex; flex-direction: column; gap: 2px; min-height: 46px; }
 .branding-meta strong { font-size: 12.5px; }
+.signature-pad {
+  display: grid; gap: 10px; margin-top: 10px; padding: 12px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2, #f8faf9);
+}
+.signature-pad > div:first-child p { margin: 3px 0 0; }
+.signature-pad-canvas {
+  display: block; width: 100%; height: clamp(112px, 24vw, 190px);
+  border: 1px dashed var(--line-strong, #a8bbb5); border-radius: 9px;
+  background-color: #fff;
+  background-image: linear-gradient(to right, #eaf0ee 1px, transparent 1px),
+    linear-gradient(to bottom, #eaf0ee 1px, transparent 1px);
+  background-size: 24px 24px;
+  touch-action: none; cursor: crosshair; user-select: none;
+}
+.card-validity-editor {
+  display: grid; gap: 12px; padding: 14px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2, #f8faf9);
+}
+.card-validity-editor h4 { margin: 0; }
+.card-validity-editor p { margin: 4px 0 0; }
 
 /* Page publique de vérification : l'école se reconnaît à son logo. */
 .verify-school { display: inline-flex; align-items: center; gap: 7px; }

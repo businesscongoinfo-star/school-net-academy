@@ -260,7 +260,7 @@ function paintCard(
       ['Matricule', card.matricule],
       ['Naissance', mask.personal ? MASK : shortDate(card.birthDate)],
       ['Carte', mask.badge ? MASK : (card.cardCode ?? 'à émettre')],
-      ['Valide', shortDate(card.validUntil)],
+      ['Validité', `${shortDate(card.validFrom)} – ${shortDate(card.validUntil)}`],
       ['Classe', card.className ?? card.programName ?? '—'],
       ['Ville', card.city ?? '—'],
     ];

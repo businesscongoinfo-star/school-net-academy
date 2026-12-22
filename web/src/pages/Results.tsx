@@ -10,7 +10,6 @@ import { del, get, patch, post, put, qs, ApiError } from '../lib/api';
 import type { Meta } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { hasStaffPermission } from '../lib/staff-permissions';
-import { appreciationOf } from '../lib/labels';
 import { colorFor, formatAverage, formatDate, formatMoney } from '../lib/format';
 import { datedFilename, downloadCsv } from '../lib/csv';
 import {
@@ -53,6 +52,10 @@ type ResultsResponse = {
   academicYears: string[];
   items: ResultRow[];
   subjects: string[];
+  profile: {
+    country: string; scale: number; passing: number; periodLabel: string;
+    mentions: { min: number; label: string }[];
+  };
   kinds: { id: string; label: string }[];
   subjectStats: Record<string, { average: number | null; best: number | null; worst: number | null; evaluated: number; successRate: number }>;
   stats: {
@@ -106,6 +109,8 @@ type ReportProfile = {
     coefficient: string; credits: string; rank: string; classAverage: string; appreciation: string;
   };
   signatures: string[];
+  mentions: { min: number; label: string }[];
+  usesGenericBase: boolean;
 };
 
 type Report = {
@@ -116,6 +121,7 @@ type Report = {
     name: string; city: string; country: string; address: string; motto: string;
     ministry?: string; division?: string; countryCode?: string | null;
     email?: string | null; phone?: string | null;
+    signature?: string | null; signerName?: string | null; signerTitle?: string | null; stamp?: string | null;
   };
   student: {
     id: string; name: string; matricule: string; className: string | null; level: string | null;
@@ -194,13 +200,37 @@ const fmt = (value: number | null | undefined, digits = 2) => (
   value === null || value === undefined ? '—' : value.toFixed(digits).replace('.', ',')
 );
 
-/** Ramène une note stockée sur 20 vers l'échelle du bulletin (10, 20 ou 100). */
-const scaleFactor = (scale: number) => (scale === 10 ? 0.5 : scale === 100 ? 5 : 1);
+/** Ramène une note stockée sur 20 vers l’échelle personnalisée du bulletin. */
+const scaleFactor = (scale: number) => Number.isFinite(scale) && scale > 0 ? scale / 20 : 1;
 
 const scaleValue = (value: number | null | undefined, scale: number) => {
   if (value === null || value === undefined) return null;
   return Math.round(value * scaleFactor(scale) * 100) / 100;
 };
+
+function mentionOnProfile(average20: number | null | undefined, profile: ResultsResponse['profile']) {
+  if (average20 === null || average20 === undefined) return 'Non évalué';
+  const scaled = scaleValue(average20, profile.scale);
+  return profile.mentions.find((entry) => scaled !== null && scaled >= entry.min)?.label
+    ?? profile.mentions[profile.mentions.length - 1]?.label ?? 'Insuffisant';
+}
+
+function resultToneOnProfile(
+  average20: number | null | undefined,
+  profile: ResultsResponse['profile'] | undefined,
+): 'neutral' | 'success' | 'warning' | 'danger' {
+  if (average20 === null || average20 === undefined || !profile) return 'neutral';
+  const scaled = scaleValue(average20, profile.scale);
+  if (scaled === null) return 'neutral';
+  if (scaled >= profile.passing) return 'success';
+  return scaled >= profile.passing * 0.85 ? 'warning' : 'danger';
+}
+
+function scoreToneOnTwenty(score: number, passing: number): 'good' | 'mid' | 'low' {
+  const threshold = Number.isFinite(passing) ? Math.max(0, Math.min(20, passing)) : 10;
+  const goodAt = threshold + (20 - threshold) * 0.4;
+  return score >= goodAt ? 'good' : score >= threshold ? 'mid' : 'low';
+}
 
 export function Results() {
   const location = useLocation();
@@ -285,6 +315,16 @@ export function Results() {
     ...(meta.data?.academicLevels ?? []), ...(meta.data?.levels ?? []), newSubject.level,
   ].filter(Boolean))];
   const stats = data?.stats;
+  const resultThresholdOn20 = data?.profile.scale
+    ? data.profile.passing * 20 / data.profile.scale : 10;
+  const resultThresholdLabel = data?.profile
+    ? data.profile.scale === 20
+      ? `${formatAverage(data.profile.passing)}/20`
+      : `${formatAverage(resultThresholdOn20)}/20 (${formatAverage(data.profile.passing)}/${data.profile.scale})`
+    : `${formatAverage(10)}/20`;
+  const resultAverageMention = stats?.moyenne === null || stats?.moyenne === undefined || !data
+    ? 'Non évalué'
+    : mentionOnProfile(stats.moyenne, data.profile);
   const choiceFor = (item: PromotionItem): PromotionChoice => promotionChoices[item.studentId] ?? ({
     decision: item.suggestedDecision === 'pending' ? '' : item.suggestedDecision,
     targetClassId: item.suggestedDecision === 'promoted' ? item.targetClassId ?? '' : '',
@@ -588,8 +628,8 @@ export function Results() {
 
       <div className="grid grid-4">
         <StatCard label={t("Élèves évalués")} value={stats?.eleves ?? 0} icon={Users} loading={isLoading} foot={<span>{data?.term}</span>} />
-        <StatCard label={t("Moyenne générale")} value={`${formatAverage(stats?.moyenne ?? null)}/20`} icon={Award} tone="violet" loading={isLoading} foot={<Badge tone={appreciationOf(stats?.moyenne ?? null).tone}>{appreciationOf(stats?.moyenne ?? null).label}</Badge>} />
-        <StatCard label={t("Taux de réussite")} value={`${stats?.reussite ?? 0}%`} icon={TrendingUp} tone="info" loading={isLoading} foot={<span>Moyenne ≥ 10/20</span>} />
+        <StatCard label={t("Moyenne générale")} value={`${formatAverage(stats?.moyenne ?? null)}/20`} icon={Award} tone="violet" loading={isLoading} foot={<Badge tone={resultToneOnProfile(stats?.moyenne, data?.profile)}>{resultAverageMention}</Badge>} />
+        <StatCard label={t("Taux de réussite")} value={`${stats?.reussite ?? 0}%`} icon={TrendingUp} tone="info" loading={isLoading} foot={<span>{t("Seuil de réussite")} : {resultThresholdLabel}</span>} />
         <StatCard label={t("Évaluations saisies")} value={stats?.evaluations ?? 0} icon={ClipboardCheck} tone="amber" loading={isLoading} foot={<span>{subjects.length} matière(s) notée(s)</span>} />
       </div>
 
@@ -961,7 +1001,7 @@ export function Results() {
                         <td key={subject}>
                           {grade && grade.score !== null ? (
                             <button
-                              className={`score ${grade.score >= 14 ? 'good' : grade.score >= 10 ? 'mid' : 'low'}`}
+                              className={`score ${scoreToneOnTwenty(grade.score, resultThresholdOn20)}`}
                               style={{ border: 'none', cursor: canEdit ? 'pointer' : 'default' }}
                               title={canEdit
                                 ? `${grade.count} évaluation(s) · cliquer pour détailler`
@@ -984,8 +1024,8 @@ export function Results() {
                         </td>
                       );
                     })}
-                    <td><ScorePill value={row.average} /></td>
-                    <td><Badge tone={appreciationOf(row.average).tone}>{row.mention ?? row.appreciation}</Badge></td>
+                    <td><ScorePill value={row.average} passing={resultThresholdOn20} /></td>
+                    <td><Badge tone={resultToneOnProfile(row.average, data?.profile)}>{row.mention ?? row.appreciation}</Badge></td>
                     <td>
                       <div className="actions">
                         <Button size="sm" variant="ghost" icon={FileText} onClick={() => setBulletin(row)}>{<StaticText source={"Bulletin"} />}</Button>
@@ -1045,7 +1085,7 @@ export function Results() {
                       <tr key={evaluation.id ?? index}>
                         <td><Badge tone={KIND_TONE[evaluation.kind] ?? 'neutral'}>{evaluation.kindLabel}</Badge></td>
                         <td className="small muted">{evaluation.evaluatedAt ? formatDate(evaluation.evaluatedAt) : '—'}</td>
-                        <td><ScorePill value={evaluation.score} /></td>
+                        <td><ScorePill value={evaluation.score} passing={resultThresholdOn20} /></td>
                         <td>{evaluation.coefficient}</td>
                         <td className="small">{evaluation.comment ?? '—'}</td>
                         <td>
@@ -1335,13 +1375,9 @@ export function Results() {
           const appreciationOfScale = (value: number | null | undefined) => {
             const scaled = convert(value);
             if (scaled === null) return 'Non évalué';
-            const ratio = (scaled / scale) * 100;
-            const passRatio = (passing / scale) * 100;
-            if (ratio >= passRatio + 35) return 'Excellent';
-            if (ratio >= passRatio + 20) return 'Très bien';
-            if (ratio >= passRatio + 10) return 'Bien';
-            if (ratio >= passRatio) return 'Passable';
-            return 'Insuffisant';
+            return profile.mentions.find((entry) => scaled >= entry.min)?.label
+              ?? profile.mentions[profile.mentions.length - 1]?.label
+              ?? (scaled >= passing ? 'Passable' : 'Insuffisant');
           };
           return (
           <div className="bulletin" id="bulletin">
@@ -1362,6 +1398,11 @@ export function Results() {
               </div>
               <div className="bulletin-emblem ghost" aria-hidden="true" />
             </div>
+            {report.data.profile.usesGenericBase && (
+              <div className="bulletin-profile-note">
+                Modèle de base personnalisable : la conformité aux consignes locales n’est pas vérifiée. Confirmez-les auprès de l’autorité compétente.
+              </div>
+            )}
 
             <div className="bulletin-head">
               <div>
@@ -1467,8 +1508,19 @@ export function Results() {
             </div>
 
             <div className="bulletin-sign">
-              {report.data.profile.signatures.map((role) => (
-                <div key={role}>{role}</div>
+              {report.data.profile.signatures.map((role, index) => (
+                <div className={`bulletin-signature${index === 0 && report.data.school.signature ? ' has-image' : ''}`} key={role}>
+                  {index === 0 && report.data.school.signature && (
+                    <img className="bulletin-signature-image" src={report.data.school.signature} alt="Signature de la direction" />
+                  )}
+                  <span className="bulletin-sign-role">{role}</span>
+                  {index === 0 && report.data.school.signerName && (
+                    <strong className="bulletin-sign-name">{report.data.school.signerName}</strong>
+                  )}
+                  {index === 0 && report.data.school.signerTitle && (
+                    <span className="bulletin-sign-title">{report.data.school.signerTitle}</span>
+                  )}
+                </div>
               ))}
             </div>
             <div className="bulletin-foot">

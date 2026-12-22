@@ -7,11 +7,13 @@
  * moyenne générale est la moyenne des matières pondérée par leur coefficient
  * officiel (catalogue `subjects`).
  *
- * Les crédits (ECTS) servent au volet universitaire : une matière est validée
- * quand sa moyenne atteint 10/20, et la moyenne créditée est la moyenne des
- * notes pondérée par les crédits.
+ * Les crédits (ECTS) servent au volet universitaire : sans modèle de bulletin
+ * explicite, une matière est validée à 10/20 ; les routes de résultat peuvent
+ * substituer le seuil de l’établissement. La moyenne créditée pondère les notes
+ * par les crédits.
  */
 import { all, get } from './db.js';
+import { decisionFor, mentionFor, toScale } from './reportProfiles.js';
 
 export const EVALUATION_KINDS = [
   { id: 'devoir', label: 'Devoir' },
@@ -74,7 +76,7 @@ export function catalogEntry(catalog, subject) {
  * Chaque ligne attendue : studentId, studentName, matricule, className, level,
  * subject, score, coefficient (poids de l'évaluation), id, comment, kind.
  */
-export function groupResults(rows, catalog) {
+export function groupResults(rows, catalog, { profile } = {}) {
   const byStudent = new Map();
   for (const row of rows) {
     let student = byStudent.get(row.studentId);
@@ -120,17 +122,22 @@ export function groupResults(rows, catalog) {
       student.coef += entry.coefficient;
       student.evaluations += entry.count;
       student.credits += entry.credits;
-      if (entry.score >= 10) student.creditsValidated += entry.credits;
+      const validated = profile
+        ? toScale(entry.score, profile.scale) >= profile.passing
+        : entry.score >= 10;
+      if (validated) student.creditsValidated += entry.credits;
     }
     student.average = student.coef ? round2(student.total / student.coef) : null;
-    student.mention = mentionOf(student.average);
-    student.decision = decisionOf(student.average, { university: student.credits > 0 });
+    student.mention = profile ? mentionFor(student.average, profile) : mentionOf(student.average);
+    student.decision = profile
+      ? decisionFor(student.average, { university: student.credits > 0, profile })
+      : decisionOf(student.average, { university: student.credits > 0 });
   }
   return byStudent;
 }
 
 /** Statistiques par matière pour une liste d'élèves résumés. */
-export function subjectStats(students, subjects) {
+export function subjectStats(students, subjects, profile = null) {
   const stats = new Map();
   for (const subject of subjects) {
     const scores = [];
@@ -144,7 +151,9 @@ export function subjectStats(students, subjects) {
       best: scores.length ? Math.max(...scores) : null,
       worst: scores.length ? Math.min(...scores) : null,
       evaluated: scores.length,
-      successRate: scores.length ? Math.round((scores.filter((score) => score >= 10).length / scores.length) * 100) : 0,
+      successRate: scores.length ? Math.round((scores.filter((score) => profile
+        ? toScale(score, profile.scale) >= profile.passing
+        : score >= 10).length / scores.length) * 100) : 0,
     });
   }
   return stats;

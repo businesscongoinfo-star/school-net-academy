@@ -159,7 +159,7 @@ router.put('/branding', asyncHandler(async (req, res) => {
 
 /* ------------------------- Modèle de bulletin ----------------------------- */
 
-/** Catalogue des pays disponibles (Paramètres → Bulletin). */
+/** Profils de départ intégrés; l’interface ajoute aussi tous les pays School Net. */
 router.get('/report-profile', asyncHandler(async (req, res) => {
   const school = loadSchool(req);
   res.json({
@@ -167,26 +167,35 @@ router.get('/report-profile', asyncHandler(async (req, res) => {
     settings: reportSettingsOf(school.id),
     countries: Object.values(COUNTRY_PROFILES).map((entry) => ({
       code: entry.code, country: entry.country, ministry: entry.ministry,
-      scale: entry.scale, periodLabel: entry.periodLabel, periods: entry.periods,
+      scale: entry.scale, passing: entry.passing, periodLabel: entry.periodLabel, periods: entry.periods,
     })),
   });
 }));
 
 /**
- * Réglages du bulletin : la direction choisit le pays, l'échelle (10, 20 ou
- * 100), le libellé de période et l'en-tête officiel imprimé sur le bulletin.
+ * Réglages du bulletin : la direction choisit un pays, puis personnalise
+ * l’échelle, le seuil de réussite, les périodes et les en-têtes imprimés.
  */
 router.put('/report-profile', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden('Seule la direction peut régler le bulletin.');
   const school = loadSchool(req);
   const data = parseBody(z.object({
-    countryCode: z.string().trim().max(2).nullable().optional(),
-    scale: z.union([z.literal(10), z.literal(20), z.literal(100)]).optional(),
+    countryCode: z.string().trim().regex(/^[A-Za-z]{2}$/, 'Choisissez un pays de la liste.').nullable().optional(),
+    scale: z.coerce.number().finite().multipleOf(0.5).min(1).max(100).optional(),
+    passingScore: z.coerce.number().finite().multipleOf(0.5).min(0).max(100).optional(),
     periodLabel: z.string().trim().max(24).nullable().optional(),
-    periods: z.coerce.number().int().min(1).max(6).optional(),
+    periods: z.coerce.number().int().min(1).max(12).optional(),
     ministry: z.string().trim().max(220).nullable().optional(),
     division: z.string().trim().max(160).nullable().optional(),
   }), req.body);
+  const currentProfile = reportProfileFor(school.id, {
+    countryCode: school.country_code, country: school.country,
+  });
+  const effectiveScale = data.scale ?? currentProfile.scale;
+  const effectivePassing = data.passingScore ?? currentProfile.passing;
+  if (effectivePassing > effectiveScale) {
+    throw badRequest('Le seuil de réussite ne peut pas dépasser l’échelle du bulletin.');
+  }
 
   saveReportSettings(school.id, data);
   run('UPDATE tenants SET updated_at = ? WHERE id = ?', now(), school.id);

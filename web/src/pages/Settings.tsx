@@ -8,6 +8,7 @@ import {
   CheckCircle2, RefreshCw,
 } from 'lucide-react';
 import { patch, post, put, get, ApiError } from '../lib/api';
+import { COUNTRIES } from '../lib/countries';
 import type { User } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { ROLE_LABEL } from '../lib/labels';
@@ -357,10 +358,11 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
 type ReportProfilePayload = {
   profile: {
     code: string; country: string; ministry: string; division: string;
-    scale: number; passing: number; periodLabel: string; periods: number; from: 'pays' | 'établissement';
+    scale: number; passing: number; periodLabel: string; periods: number;
+    from: 'pays' | 'établissement' | 'base'; usesGenericBase: boolean;
   };
-  settings: { country_code: string | null; scale: number; period_label: string | null; periods: number; ministry: string | null; division: string | null } | null;
-  countries: { code: string; country: string; ministry: string; scale: number; periodLabel: string; periods: number }[];
+  settings: { country_code: string | null; scale: number; passing_score: number | null; period_label: string | null; periods: number; ministry: string | null; division: string | null } | null;
+  countries: { code: string; country: string; ministry: string; scale: number; passing: number; periodLabel: string; periods: number }[];
 };
 
 /**
@@ -377,7 +379,7 @@ function ReportModelCard() {
   });
 
   const [form, setForm] = useState({
-    countryCode: '', scale: '20', periodLabel: '', periods: '3', ministry: '', division: '',
+    countryCode: '', scale: '20', passingScore: '10', periodLabel: '', periods: '3', ministry: '', division: '',
   });
 
   useEffect(() => {
@@ -385,6 +387,7 @@ function ReportModelCard() {
     setForm({
       countryCode: data.settings?.country_code ?? data.profile.code,
       scale: String(data.settings?.scale ?? data.profile.scale),
+      passingScore: String(data.settings?.passing_score ?? data.profile.passing),
       periodLabel: data.settings?.period_label ?? data.profile.periodLabel,
       periods: String(data.settings?.periods ?? data.profile.periods),
       ministry: data.settings?.ministry ?? data.profile.ministry,
@@ -395,7 +398,8 @@ function ReportModelCard() {
   const save = useMutation({
     mutationFn: () => put<{ ok: boolean }>('/school/report-profile', {
       countryCode: form.countryCode || null,
-      scale: Number(form.scale) as 10 | 20 | 100,
+      scale: Number(form.scale),
+      passingScore: Number(form.passingScore),
       periodLabel: form.periodLabel || null,
       periods: Number(form.periods) || 3,
       ministry: form.ministry || null,
@@ -411,15 +415,33 @@ function ReportModelCard() {
 
   const applyCountry = (code: string) => {
     const model = data?.countries.find((entry) => entry.code === code);
+    const scale = Number(model?.scale) || 20;
     setForm((current) => ({
       ...current,
       countryCode: code,
-      scale: model ? String(model.scale) : current.scale,
-      periodLabel: model?.periodLabel ?? current.periodLabel,
-      periods: model ? String(model.periods) : current.periods,
-      ministry: model?.ministry ?? current.ministry,
+      scale: String(scale),
+      passingScore: String(model?.passing ?? scale / 2),
+      periodLabel: model?.periodLabel || 'Période',
+      periods: String(Number(model?.periods) || 3),
+      ministry: model?.ministry ?? '',
     }));
   };
+
+  const changeScale = (value: string) => setForm((current) => {
+    const previous = Number(current.scale) || 20;
+    const next = Number(value);
+    const threshold = Number(current.passingScore);
+    return {
+      ...current,
+      scale: value,
+      passingScore: Number.isFinite(next) && next > 0 && Number.isFinite(threshold)
+        ? String(Math.round((threshold * next / previous) * 100) / 100)
+        : current.passingScore,
+    };
+  });
+  const selectedCountryLabel = data?.countries.find((entry) => entry.code === form.countryCode)?.country
+    ?? COUNTRIES.find((entry) => entry.code === form.countryCode)?.name
+    ?? data?.profile.country ?? '—';
 
   if (isLoading) return <Card className="card-pad"><div className="skeleton" style={{ height: 180 }} /></Card>;
 
@@ -428,49 +450,56 @@ function ReportModelCard() {
       <div className="card-head">
         <div>
           <h3>{<StaticText source={"Modèle du bulletin"} />}</h3>
-          <p className="small muted">{<StaticText source={"En-tête officiel, échelle de notation et découpage de l’année : le bulletin imprimé suit les usages du pays de l’établissement."} />}</p>
+          <p className="small muted">Choisissez un pays, puis adaptez l’échelle, le seuil et les périodes. Les valeurs préconfigurées sont indicatives : vérifiez et ajustez les usages auprès de l’autorité compétente.</p>
         </div>
-        <Badge tone="primary">{data?.profile.country ?? '—'} · /{data?.profile.scale}</Badge>
+        <Badge tone="primary">{selectedCountryLabel} · /{form.scale}</Badge>
       </div>
       <div className="card-body stack gap-14">
-        <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1.2fr 1fr 1fr', gap: 14 }}>
+        <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1.2fr repeat(3, minmax(100px, 1fr))', gap: 14 }}>
           <Field label={<StaticText source={"Pays du modèle"} />}>
             <Select value={form.countryCode} onChange={(event) => applyCountry(event.target.value)}>
-              {(data?.countries ?? []).map((entry) => (
-                <option key={entry.code} value={entry.code}>{entry.country}</option>
+              {form.countryCode && !COUNTRIES.some((entry) => entry.code === form.countryCode) && (
+                <option value={form.countryCode}>{data?.profile.country ?? form.countryCode}</option>
+              )}
+              {COUNTRIES.map((entry) => (
+                <option key={entry.code} value={entry.code}>{entry.name}</option>
               ))}
             </Select>
           </Field>
-          <Field label={<StaticText source={"Notation"} />}>
-            <Select value={form.scale} onChange={(event) => setForm({ ...form, scale: event.target.value })}>
-              <option value="20">{<StaticText source={"Sur 20"} />}</option>
-              <option value="10">{<StaticText source={"Sur 10"} />}</option>
-              <option value="100">{<StaticText source={"Sur 100"} />}</option>
-            </Select>
+          <Field label={<StaticText source={"Échelle de notation"} />}>
+            <Input type="number" min="1" max="100" step="0.5" value={form.scale}
+              onChange={(event) => changeScale(event.target.value)} />
           </Field>
-          <Field label={<StaticText source={"Libellé de la période"} />}>
-            <Input value={form.periodLabel} onChange={(event) => setForm({ ...form, periodLabel: event.target.value })} placeholder="Trimestre, Semestre, Période…" data-sna-i18n-placeholder={"Trimestre, Semestre, Période…"} maxLength={24} />
-          </Field>
-        </div>
-
-        <Field label={<StaticText source={"En-tête officiel (ministère)"} />} hint="Imprimé en haut du bulletin, juste au-dessus du nom de l’établissement.">
-          <Input value={form.ministry} onChange={(event) => setForm({ ...form, ministry: event.target.value })} maxLength={220} />
-        </Field>
-        <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 140px', gap: 14 }}>
-          <Field label={<StaticText source={"Direction / division de rattachement"} />} hint="Facultatif : direction départementale, division provinciale…">
-            <Input value={form.division} onChange={(event) => setForm({ ...form, division: event.target.value })} maxLength={160} />
+          <Field label={<StaticText source={"Seuil de réussite"} />}>
+            <Input type="number" min="0" max={Number(form.scale) || 100} step="0.5" value={form.passingScore}
+              onChange={(event) => setForm({ ...form, passingScore: event.target.value })} />
           </Field>
           <Field label={<StaticText source={"Périodes par an"} />}>
-            <Select value={form.periods} onChange={(event) => setForm({ ...form, periods: event.target.value })}>
-              {['2', '3', '4', '5', '6'].map((value) => <option key={value} value={value}>{value}</option>)}
-            </Select>
+            <Input type="number" min="1" max="12" step="1" value={form.periods}
+              onChange={(event) => setForm({ ...form, periods: event.target.value })} />
           </Field>
         </div>
+        <Field label={<StaticText source={"Libellé de la période"} />}>
+          <Input value={form.periodLabel} onChange={(event) => setForm({ ...form, periodLabel: event.target.value })} placeholder="Trimestre, Semestre, Période…" data-sna-i18n-placeholder={"Trimestre, Semestre, Période…"} maxLength={24} />
+        </Field>
+
+        <Field label="En-tête administratif ou éducatif (facultatif)" hint="Texte personnalisé, imprimé en haut du bulletin au-dessus du nom de l’établissement.">
+          <Input value={form.ministry} onChange={(event) => setForm({ ...form, ministry: event.target.value })} maxLength={220} />
+        </Field>
+        <Field label={<StaticText source={"Direction / division de rattachement"} />} hint="Facultatif : ajoutez la dénomination utilisée par votre établissement ou votre autorité de tutelle.">
+          <Input value={form.division} onChange={(event) => setForm({ ...form, division: event.target.value })} maxLength={160} />
+        </Field>
 
         <div className="row gap-10 wrap">
-          <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate()}>{<StaticText source={"Enregistrer le modèle"} />}</Button>
-          <span className="small muted">{<StaticText source={"Seuil de réussite : "} />}<strong>{data?.profile.passing}</strong> / {data?.profile.scale}{<StaticText source={" · source actuelle :"} />}{' '}
-            {data?.profile.from === 'établissement' ? 'réglage de l’établissement' : 'modèle du pays'}
+          <Button variant="primary" icon={Save} loading={save.isPending}
+            disabled={!Number.isFinite(Number(form.scale)) || Number(form.scale) < 1 || Number(form.scale) > 100
+              || !Number.isFinite(Number(form.passingScore)) || Number(form.passingScore) < 0
+              || Number(form.passingScore) > Number(form.scale) || !Number.isInteger(Number(form.periods))
+              || Number(form.periods) < 1 || Number(form.periods) > 12}
+            onClick={() => save.mutate()}>{<StaticText source={"Enregistrer le modèle"} />}</Button>
+          <span className="small muted">Seuil configuré : <strong>{form.passingScore}</strong> / {form.scale} · {' '}
+            {data?.profile.usesGenericBase ? 'base générale à personnaliser et vérifier'
+              : data?.profile.from === 'établissement' ? 'réglage de l’établissement' : 'profil prédéfini indicatif'}
           </span>
         </div>
       </div>

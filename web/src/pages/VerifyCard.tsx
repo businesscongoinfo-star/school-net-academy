@@ -31,6 +31,7 @@ interface VerifyResponse {
     cardType?: CardDocumentType;
     status: string;
     schoolYear: string;
+    validFrom: string;
     validUntil: string;
     issuedAt: string | null;
   };
@@ -143,7 +144,10 @@ export function VerifyCard() {
             <StatusBadge
               tone={valid ? 'success' : 'danger'}
               icon={valid ? BadgeCheck : ShieldAlert}
-              label={valid ? 'Carte valide' : card.status === 'suspendu' ? 'Carte suspendue' : 'Carte inactive'}
+              label={valid ? 'Carte valide'
+                : state.data?.reason === 'expired' ? 'Carte expirée'
+                  : state.data?.reason === 'not-yet-valid' ? 'Carte pas encore valide'
+                    : card.status === 'suspendu' ? 'Carte suspendue' : 'Carte inactive'}
             />
 
             <div className="verify-identity">
@@ -174,8 +178,12 @@ export function VerifyCard() {
                 <dd>{card.schoolYear}</dd>
               </div>
               <div>
-                <dt><IdCard size={13} /> Valide jusqu’au</dt>
-                <dd>{formatDate(card.validUntil, true)}</dd>
+                <dt><IdCard size={13} /> Valide à partir du</dt>
+                <dd>{formatDate(card.validFrom)}</dd>
+              </div>
+              <div>
+                <dt><CalendarClock size={13} /> Expire le</dt>
+                <dd>{formatDate(card.validUntil)}</dd>
               </div>
               <div>
                 <dt><ShieldCheck size={13} /> Contrôlé le</dt>

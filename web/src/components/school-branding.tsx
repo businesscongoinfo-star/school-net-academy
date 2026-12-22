@@ -7,6 +7,7 @@ import { prepareBrandingImage } from '../lib/image';
 import { Button, Card, Field, Input } from '../components/ui';
 import { useToast } from '../components/toast';
 import { StaticText } from './static-text';
+import { SignaturePad } from './signature-pad';
 
 
 /**
@@ -52,7 +53,7 @@ const SLOTS: {
   {
     key: 'signature',
     label: 'Signature de la direction',
-    hint: 'Un scan ou une photo de la signature, sur fond blanc ou transparent.',
+    hint: 'Déposez une image ou dessinez la signature sur un téléphone, un écran tactile ou avec une souris.',
     maxSize: 640,
     icon: PenLine,
     ratio: '16 / 7',
@@ -80,6 +81,7 @@ export function SchoolBrandingCard() {
 
   const [form, setForm] = useState<SchoolBranding | null>(null);
   const [busy, setBusy] = useState<Slot | null>(null);
+  const [drawingSignature, setDrawingSignature] = useState(false);
   const inputs = useRef<Record<Slot, HTMLInputElement | null>>({ logo: null, signature: null, stamp: null });
 
   useEffect(() => { if (data?.school) setForm(data.school); }, [data]);
@@ -88,10 +90,12 @@ export function SchoolBrandingCard() {
     mutationFn: (payload: Partial<SchoolBranding>) => put<{ school: SchoolBranding }>('/school/branding', payload),
     onSuccess: ({ school }) => {
       setForm(school);
+      setDrawingSignature(false);
       // Les cartes déjà affichées doivent reprendre le nouveau logo.
       queryClient.invalidateQueries({ queryKey: ['cards'] });
+      queryClient.invalidateQueries({ queryKey: ['report'] });
       queryClient.invalidateQueries({ queryKey: ['school', 'profile'] });
-      toast.success('Identité enregistrée', 'Le logo, la signature et le cachet sont appliqués aux cartes.');
+      toast.success('Identité enregistrée', 'Le logo, la signature et le cachet sont appliqués aux cartes et aux bulletins.');
     },
     onError: (error: ApiError) => toast.error('Enregistrement impossible', error.message),
   });
@@ -130,7 +134,7 @@ export function SchoolBrandingCard() {
       <div className="card-head">
         <div>
           <h3>{<StaticText source={"Logo, signature et cachet"} />}</h3>
-          <p className="card-sub">{<StaticText source={"Ces éléments composent les documents officiels de "} />}<strong>{form.name}</strong>{<StaticText source={" : cartes scolaires (recto et verso), page de vérification et fichiers PDF/PNG exportés. Le nom de l’école et celui de la plateforme School Net Academy y figurent ensemble."} />}</p>
+          <p className="card-sub">{<StaticText source={"Ces éléments composent les documents de "} />}<strong>{form.name}</strong>{<StaticText source={" : cartes scolaires, bulletins et fichiers exportés. Le nom de l’école et celui de la plateforme School Net Academy y figurent ensemble."} />}</p>
         </div>
         <BadgeCheck size={20} aria-hidden />
       </div>
@@ -160,8 +164,8 @@ export function SchoolBrandingCard() {
                 </div>
 
                 <div className="branding-meta">
-                  <strong>{slot.label}</strong>
-                  <span className="tiny muted">{slot.hint}</span>
+                  <strong><StaticText source={slot.label} /></strong>
+                  <span className="tiny muted"><StaticText source={slot.hint} /></span>
                 </div>
 
                 <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
@@ -183,6 +187,16 @@ export function SchoolBrandingCard() {
                       {value ? 'Remplacer' : 'Déposer'}
                     </Button>
                   )}
+                  {isAdmin && slot.key === 'signature' && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={PenLine}
+                      onClick={() => setDrawingSignature((open) => !open)}
+                    >
+                      Dessiner sur l’écran
+                    </Button>
+                  )}
                   {isAdmin && value && (
                     <Button
                       variant="ghost"
@@ -192,6 +206,16 @@ export function SchoolBrandingCard() {
                     >{<StaticText source={"Retirer"} />}</Button>
                   )}
                 </div>
+                {isAdmin && slot.key === 'signature' && drawingSignature && (
+                  <SignaturePad
+                    onCancel={() => setDrawingSignature(false)}
+                    onUse={(signature) => {
+                      setForm((current) => current ? { ...current, signature } : current);
+                      setDrawingSignature(false);
+                      toast.success('Signature prête', 'Cliquez sur « Enregistrer l’identité » pour l’appliquer aux cartes et bulletins.');
+                    }}
+                  />
+                )}
               </div>
             );
           })}

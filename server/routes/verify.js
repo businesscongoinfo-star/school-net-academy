@@ -6,6 +6,7 @@ import { toMinor } from '../money.js';
 import { readReceiptVerificationToken } from '../receiptVerification.js';
 import { schoolLocalDate } from '../attendanceAutomation.js';
 import { cardTypeForStudent } from '../cardTypes.js';
+import { cardDatesFor, cardDateStatus } from '../cardValidity.js';
 
 /**
  * Vérification publique d'une carte scolaire.
@@ -213,6 +214,7 @@ router.get('/:code', asyncHandler(async (req, res) => {
   const row = get(
     `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName, s.status,
             s.student_type AS studentType, s.card_code AS cardCode, s.card_issued_at AS issuedAt,
+            s.card_valid_from AS cardValidFrom, s.card_valid_until AS cardValidUntil,
             s.photo_thumb AS photoThumb, s.updated_at AS updatedAt, s.school_id AS schoolId,
             t.institution_type AS institutionType, t.kind AS institutionKind,
             c.name AS className, p.name AS programName, s.academic_level AS academicLevel
@@ -233,13 +235,18 @@ router.get('/:code', asyncHandler(async (req, res) => {
     return;
   }
 
-  const year = new Date().getFullYear();
-  const status = row.status === 'actif' ? 'valid' : row.status === 'suspendu' ? 'suspended' : 'inactive';
+  const today = schoolLocalDate(row.schoolId);
+  const year = Number(today.slice(0, 4)) || new Date().getFullYear();
+  const dates = cardDatesFor(row, today);
+  const dateStatus = cardDateStatus(dates, today);
+  const reason = row.status === 'suspendu' ? 'suspended'
+    : row.status !== 'actif' ? 'inactive'
+      : dateStatus;
   const thumb = typeof row.photoThumb === 'string' && row.photoThumb.length < 40_000 ? row.photoThumb : null;
 
   res.json({
-    verified: status === 'valid',
-    reason: status,
+    verified: reason === 'valid',
+    reason,
     card: {
       code: row.cardCode ?? null,
       name: `${row.firstName} ${row.lastName}`,
@@ -253,7 +260,8 @@ router.get('/:code', asyncHandler(async (req, res) => {
       cardType: cardTypeForStudent(row),
       status: row.status,
       schoolYear: `${year}-${year + 1}`,
-      validUntil: `${year + 1}-07-31`,
+      validFrom: dates.validFrom,
+      validUntil: dates.validUntil,
       issuedAt: toIsoDay(row.issuedAt),
     },
     // L'établissement est nommé, avec son logo : le porteur du téléphone voit

@@ -5,6 +5,7 @@ import {
   parseBody, asyncHandler, notFound, forbidden, parentScope, termNow, badRequest, schoolScope, schoolIdOf,
 } from '../helpers.js';
 import { reportProfileFor, toScale, mentionFor, decisionFor } from '../reportProfiles.js';
+import { brandingOf } from '../branding.js';
 import { recordAudit } from '../audit.js';
 import { settingsOf, studentDebt } from '../finance.js';
 import { fromMinor } from '../money.js';
@@ -14,7 +15,7 @@ import { enabledModuleCodesForUser } from '../modules.js';
 import { academicYearForDate, academicYearRange, currentAcademicYear, promotionResult, termPeriodIndex, universityLevelProgression } from '../promotions.js';
 import {
   EVALUATION_KINDS, groupResults, subjectStats, ranksOf, subjectCatalog, attendanceSummary,
-  mentionOf, decisionOf, round2, catalogEntry,
+  round2, catalogEntry,
 } from '../grading.js';
 
 const router = Router();
@@ -38,15 +39,6 @@ const schema = z.object({
   comment: z.string().max(400).nullable().optional(),
   evaluatedAt: z.string().max(30).nullable().optional(),
 });
-
-const appreciation = (avg) => {
-  if (avg === null) return 'Non évalué';
-  if (avg >= 16) return 'Excellent';
-  if (avg >= 14) return 'Très bien';
-  if (avg >= 12) return 'Bien';
-  if (avg >= 10) return 'Passable';
-  return 'Insuffisant';
-};
 
 function requirePromotionManager(user) {
   if (!canPublishGrades(user)) {
@@ -614,12 +606,15 @@ router.get('/results', asyncHandler(async (req, res) => {
   const academicYear = typeof req.query.academicYear === 'string' && req.query.academicYear
     ? req.query.academicYear : currentAcademicYear();
   const classId = typeof req.query.classId === 'string' ? req.query.classId : '';
-  const catalog = subjectCatalog(schoolIdOf(req.user));
+  const schoolId = schoolIdOf(req.user);
+  const tenant = get('SELECT country_code AS countryCode, country FROM tenants WHERE id = ?', schoolId);
+  const profile = reportProfileFor(schoolId, { countryCode: tenant?.countryCode, country: tenant?.country });
+  const catalog = subjectCatalog(schoolId);
   const rows = gradeRows({ user: req.user, term, academicYear, classId });
-  const byStudent = groupResults(rows, catalog);
+  const byStudent = groupResults(rows, catalog, { profile });
 
   const subjects = [...new Set(rows.map((row) => row.subject))].sort((a, b) => a.localeCompare(b, 'fr'));
-  const perSubject = subjectStats([...byStudent.values()], subjects);
+  const perSubject = subjectStats([...byStudent.values()], subjects, profile);
   const { ranks, size } = ranksOf([...byStudent.values()]);
 
   const items = [...byStudent.values()].map((student) => {
@@ -627,8 +622,8 @@ router.get('/results', asyncHandler(async (req, res) => {
     return {
       studentId: student.studentId, studentName: student.studentName, matricule: student.matricule,
       classId: student.classId, className: student.className, level: student.level,
-      subjects: student.subjects, average: student.average, appreciation: appreciation(student.average),
-      mention: mentionOf(student.average), rank, classSize: size,
+      subjects: student.subjects, average: student.average, appreciation: mentionFor(student.average, profile),
+      mention: student.mention, rank, classSize: size,
       credits: student.credits, creditsValidated: student.creditsValidated,
       evaluations: student.evaluations,
     };
@@ -674,12 +669,16 @@ router.get('/results', asyncHandler(async (req, res) => {
     items,
     subjects,
     subjectStats: Object.fromEntries(perSubject),
+    profile: {
+      country: profile.country, scale: profile.scale, passing: profile.passing,
+      periodLabel: profile.periodLabel, mentions: profile.mentions,
+    },
     kinds: EVALUATION_KINDS,
     stats: {
       eleves: items.length,
       moyenne: classAverage,
       reussite: evaluated.length
-        ? Math.round((evaluated.filter((i) => i.average >= 10).length / evaluated.length) * 100)
+        ? Math.round((evaluated.filter((i) => toScale(i.average, profile.scale) >= profile.passing).length / evaluated.length) * 100)
         : 0,
       meilleure: evaluated[0]?.average ?? null,
       bulletinsBloques: blocked,
@@ -730,16 +729,19 @@ router.get('/report/:studentId', asyncHandler(async (req, res) => {
   const profile = reportProfileFor(schoolIdOf(req.user), {
     countryCode: tenant?.countryCode, country: tenant?.country,
   });
+  const branding = brandingOf(schoolIdOf(req.user));
   const catalog = subjectCatalog(schoolIdOf(req.user));
 
   // Toute la classe pour situer l'élève (rang, moyenne de classe par matière).
   const rows = gradeRows({ user: req.user, term, academicYear: range.year, classId: student.classId ?? '' });
-  const classStudents = groupResults(rows, catalog);
-  const mine = classStudents.get(student.id) ?? groupResults(gradeRows({ user: req.user, term, academicYear: range.year, studentId: student.id }), catalog).get(student.id);
+  const classStudents = groupResults(rows, catalog, { profile });
+  const mine = classStudents.get(student.id) ?? groupResults(
+    gradeRows({ user: req.user, term, academicYear: range.year, studentId: student.id }), catalog, { profile },
+  ).get(student.id);
   const { ranks, size } = ranksOf([...classStudents.values()]);
 
   const subjects = Object.keys(mine?.subjects ?? {}).sort((a, b) => a.localeCompare(b, 'fr'));
-  const stats = subjectStats([...classStudents.values()], subjects);
+  const stats = subjectStats([...classStudents.values()], subjects, profile);
 
   const subjectRanks = new Map();
   for (const subject of subjects) {
@@ -769,7 +771,8 @@ router.get('/report/:studentId', asyncHandler(async (req, res) => {
       rank: subjectRanks.get(subject)?.rank ?? null,
       classSize: subjectRanks.get(subject)?.size ?? 0,
       evaluations: entry?.evaluations ?? [],
-      validated: (entry?.score ?? 0) >= 10 && (entry?.credits ?? 0) > 0,
+      validated: entry?.score !== null && entry?.score !== undefined
+        && toScale(entry.score, profile.scale) >= profile.passing && (entry?.credits ?? 0) > 0,
     };
   });
 
@@ -798,6 +801,8 @@ router.get('/report/:studentId', asyncHandler(async (req, res) => {
       name: tenant?.name ?? 'Établissement', city: tenant?.city ?? '', country: tenant?.country ?? '',
       countryCode: tenant?.countryCode ?? null,
       ministry: profile.ministry, division: profile.division,
+      signature: branding.signature, signerName: branding.signerName, signerTitle: branding.signerTitle,
+      stamp: branding.stamp,
       address: '', motto: '',
       email: tenant?.email ?? null, phone: tenant?.phone ?? null,
     },
@@ -824,7 +829,7 @@ router.get('/report/:studentId', asyncHandler(async (req, res) => {
       averageOnScale: toScale(average, profile.scale),
       classAverageOnScale: toScale(classAverage, profile.scale),
       successRate: evaluated.length
-        ? Math.round((evaluated.filter((entry) => entry.average >= 10).length / evaluated.length) * 100)
+        ? Math.round((evaluated.filter((entry) => toScale(entry.average, profile.scale) >= profile.passing).length / evaluated.length) * 100)
         : 0,
       credits: mine?.credits ?? 0,
       creditsValidated: mine?.creditsValidated ?? 0,
@@ -839,7 +844,8 @@ router.get('/report/:studentId', asyncHandler(async (req, res) => {
       division: profile.division, scale: profile.scale, passing: profile.passing,
       periodLabel: profile.periodLabel, periods: profile.howManyPeriods,
       documentTitle: profile.documentTitle,
-      headings: profile.headings, signatures: profile.signatures,
+      headings: profile.headings, signatures: profile.signatures, mentions: profile.mentions,
+      usesGenericBase: profile.usesGenericBase,
     },
     kinds: EVALUATION_KINDS,
     generatedAt: now(),

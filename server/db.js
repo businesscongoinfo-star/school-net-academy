@@ -1090,7 +1090,8 @@ CREATE TABLE IF NOT EXISTS finance_settings (
 CREATE TABLE IF NOT EXISTS report_settings (
   school_id TEXT PRIMARY KEY,
   country_code TEXT,
-  scale INTEGER NOT NULL DEFAULT 20,
+  scale REAL NOT NULL DEFAULT 20,
+  passing_score REAL,
   period_label TEXT,
   periods INTEGER NOT NULL DEFAULT 3,
   ministry TEXT,
@@ -1545,6 +1546,8 @@ export function migrate() {
   ensureColumn('students', 'card_code', 'TEXT');
   ensureColumn('students', 'nfc_tag', 'TEXT');
   ensureColumn('students', 'card_issued_at', 'TEXT');
+  ensureColumn('students', 'card_valid_from', 'TEXT');
+  ensureColumn('students', 'card_valid_until', 'TEXT');
   // Photo d'identité (image compressée côté navigateur, stockée en data URL)
   ensureColumn('students', 'photo_url', 'TEXT');
   ensureColumn('students', 'photo_thumb', 'TEXT');
@@ -1707,6 +1710,7 @@ export function migrate() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_admissions_ref ON admissions(reference);');
   // ── Module financier : plans de frais, factures, caisse, mobile money ─────
   db.exec(FINANCE_SCHEMA);
+  ensureColumn('report_settings', 'passing_score', 'REAL');
   // Relances : séparation du clic manuel et de la cadence automatique e-mail,
   // avec identifiants des files pour afficher l'état réel et relancer un échec.
   ensureColumn('finance_settings', 'automatic_dunning_enabled', 'INTEGER NOT NULL DEFAULT 0');

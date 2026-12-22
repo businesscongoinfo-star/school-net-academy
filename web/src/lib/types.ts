@@ -674,6 +674,9 @@ export interface SchoolCard {
   cardCode: string | null;
   nfcTag: string | null;
   issuedAt: string | null;
+  validFrom: string;
+  validUntil: string;
+  validityStatus?: 'valid' | 'expired' | 'not-yet-valid';
   guardianName?: string | null;
   guardianPhone?: string | null;
   classId?: string | null;
@@ -695,7 +698,6 @@ export interface SchoolCard {
   platformShort?: string;
   city: string;
   schoolYear: string;
-  validUntil: string;
   scanPath: string | null;
   signPath?: string | null;
   photo?: string | null;

@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QRCodeCanvas } from 'qrcode.react';
 import {
-  CreditCard, Nfc, Printer, RefreshCw, SearchX, UserCheck, AlertTriangle, BadgeCheck, ScanLine, Copy,
+  CalendarDays, CreditCard, Nfc, Printer, RefreshCw, SearchX, UserCheck, AlertTriangle, BadgeCheck, ScanLine, Copy,
   FileDown, ImageDown, Layers, Palette,
 } from 'lucide-react';
 import { get, post, patch, qs, ApiError } from '../lib/api';
@@ -38,6 +38,7 @@ export function Cards() {
   const [classId, setClassId] = useState('');
   const [state, setState] = useState('');
   const [selected, setSelected] = useState<SchoolCard | null>(null);
+  const [validityDraft, setValidityDraft] = useState({ validFrom: '', validUntil: '' });
   const [nfcBusy, setNfcBusy] = useState(false);
   const [nfcLinkPurpose, setNfcLinkPurpose] = useState<'verify' | 'attendance'>('verify');
   /** Cartes en cours d'impression (planche au format réel). */
@@ -63,6 +64,9 @@ export function Cards() {
     () => (selected ? items.find((item) => item.studentId === selected.studentId) ?? selected : null),
     [items, selected],
   );
+  useEffect(() => {
+    if (selectedLive) setValidityDraft({ validFrom: selectedLive.validFrom, validUntil: selectedLive.validUntil });
+  }, [selectedLive?.studentId, selectedLive?.validFrom, selectedLive?.validUntil]);
   const tenantVocabulary = user?.tenant ? {
     institutionType: user.tenant.institutionType,
     institutionKind: user.tenant.kind,
@@ -110,6 +114,17 @@ export function Cards() {
       );
     },
     onError: (error: unknown) => toast.error('Pointage impossible', error instanceof ApiError ? error.message : 'Réessayez.'),
+  });
+
+  const updateValidity = useMutation({
+    mutationFn: ({ studentId, validFrom, validUntil }: { studentId: string; validFrom: string; validUntil: string }) =>
+      patch<{ card: SchoolCard }>(`/cards/${studentId}/validity`, { validFrom, validUntil }),
+    onSuccess: ({ card }) => {
+      invalidate();
+      setSelected(card);
+      toast.success('Validité mise à jour', `La carte de ${card.firstName} ${card.lastName} est valable du ${formatDate(card.validFrom)} au ${formatDate(card.validUntil)}.`);
+    },
+    onError: (error: unknown) => toast.error('Modification impossible', error instanceof ApiError ? error.message : 'Vérifiez les dates et réessayez.'),
   });
 
   async function linkNfc(card: SchoolCard) {
@@ -255,7 +270,7 @@ export function Cards() {
       />
 
       <div className="grid grid-4">
-        <StatCard label="Cartes actives" icon={CreditCard} value={stats?.issued ?? 0} loading={isLoading}
+        <StatCard label="Cartes émises" icon={CreditCard} value={stats?.issued ?? 0} loading={isLoading}
           foot={<span>{stats?.total ?? 0} élèves & étudiants</span>} />
         <StatCard label="Badges NFC" icon={Nfc} tone="violet" value={stats?.nfc ?? 0} loading={isLoading}
           foot={<span>associés à un support physique</span>} />
@@ -337,9 +352,11 @@ export function Cards() {
                     <span className="card-row-code">{card.cardCode ?? 'à émettre'}</span>
                     <span className="card-row-flags">
                       {card.nfcTag && <span className="flag nfc" title={card.nfcTag}><Nfc size={12} /></span>}
-                      {card.cardCode
-                        ? <span className="flag ok" title="Carte émise"><BadgeCheck size={12} /></span>
-                        : <span className="flag warn" title="Carte à émettre"><AlertTriangle size={12} /></span>}
+                      {card.cardCode && card.validityStatus === 'valid'
+                        ? <span className="flag ok" title="Carte émise et valide"><BadgeCheck size={12} /></span>
+                        : card.cardCode
+                          ? <span className="flag warn" title={card.validityStatus === 'expired' ? 'Carte expirée' : 'Carte pas encore valide'}><AlertTriangle size={12} /></span>
+                          : <span className="flag warn" title="Carte à émettre"><AlertTriangle size={12} /></span>}
                     </span>
                   </button>
                 ))}
@@ -361,8 +378,10 @@ export function Cards() {
                   <h3>Aperçu de la carte</h3>
                   <p className="card-sub">{selectedLive.firstName} {selectedLive.lastName} · {selectedLive.matricule}</p>
                 </div>
-                <Badge tone={selectedLive.cardCode ? 'success' : 'warning'} dot>
-                  {selectedLive.cardCode ? 'Émise' : 'À émettre'}
+                <Badge tone={!selectedLive.cardCode || selectedLive.validityStatus !== 'valid' ? 'warning' : 'success'} dot>
+                  {!selectedLive.cardCode ? 'À émettre'
+                    : selectedLive.validityStatus === 'expired' ? 'Expirée'
+                      : selectedLive.validityStatus === 'not-yet-valid' ? 'Pas encore valide' : 'Valide'}
                 </Badge>
               </div>
               <div className="card-body stack gap-12">
@@ -422,7 +441,7 @@ export function Cards() {
                 <div className="stack gap-8">
                   <Button variant="primary" icon={UserCheck}
                     onClick={() => sign.mutate(selectedLive.studentId)}
-                    disabled={sign.isPending}>
+                    disabled={sign.isPending || selectedLive.validityStatus !== 'valid'}>
                     Signer la présence
                   </Button>
                   <div className="grid grid-2" style={{ gap: 8 }}>
@@ -474,7 +493,8 @@ export function Cards() {
             <Button variant="secondary" icon={ImageDown} loading={exporting === 'png'} onClick={exportPng}>PNG</Button>
             <Button variant="secondary" icon={FileDown} loading={exporting === 'pdf'} onClick={exportPdf}>PDF</Button>
             <Button variant="secondary" icon={Printer} onClick={() => printCards([selectedLive], 'card')}>{__snaT("Imprimer")}</Button>
-            <Button variant="primary" icon={UserCheck} onClick={() => sign.mutate(selectedLive.studentId)} disabled={sign.isPending}>
+            <Button variant="primary" icon={UserCheck} onClick={() => sign.mutate(selectedLive.studentId)}
+              disabled={sign.isPending || selectedLive.validityStatus !== 'valid'}>
               Signer la présence
             </Button>
           </>
@@ -492,6 +512,37 @@ export function Cards() {
               <InfoLine label="Émise le" value={selectedLive.issuedAt ? formatDate(selectedLive.issuedAt) : '—'} />
               <InfoLine label={__snaT("Tuteur")} value={can('guardian') ? (selectedLive.guardianName ?? '—') : '•••'} />
               <InfoLine label={__snaT("Contact")} value={can('contact') ? (selectedLive.guardianPhone ?? '—') : '•••'} />
+            </div>
+            <div className="card-validity-editor">
+              <div>
+                <h4>Validité de la carte</h4>
+                <p className="tiny muted">Dates enregistrées sur la carte et utilisées pour la vérification et le pointage.</p>
+              </div>
+              <div className="grid grid-2" style={{ gap: 10 }}>
+                <label className="field">
+                  <span className="label">Début de validité</span>
+                  <Input type="date" value={validityDraft.validFrom}
+                    onChange={(event) => setValidityDraft((draft) => ({ ...draft, validFrom: event.target.value }))}
+                    disabled={!isAdmin || !selectedLive.cardCode} />
+                </label>
+                <label className="field">
+                  <span className="label">Expiration</span>
+                  <Input type="date" value={validityDraft.validUntil}
+                    onChange={(event) => setValidityDraft((draft) => ({ ...draft, validUntil: event.target.value }))}
+                    disabled={!isAdmin || !selectedLive.cardCode} />
+                </label>
+              </div>
+              {isAdmin && (
+                <Button variant="primary" size="sm" icon={CalendarDays}
+                  loading={updateValidity.isPending}
+                  disabled={!selectedLive.cardCode || !validityDraft.validFrom || !validityDraft.validUntil
+                    || validityDraft.validFrom > validityDraft.validUntil
+                    || (validityDraft.validFrom === selectedLive.validFrom && validityDraft.validUntil === selectedLive.validUntil)}
+                  onClick={() => updateValidity.mutate({ studentId: selectedLive.studentId, ...validityDraft })}>
+                  Enregistrer les dates
+                </Button>
+              )}
+              {!selectedLive.cardCode && <p className="tiny muted">Émettez d’abord la carte pour pouvoir modifier ses dates.</p>}
             </div>
           </div>
         )}
