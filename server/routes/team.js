@@ -11,9 +11,10 @@ import {
   STAFF_ROLES, staffRoleCatalog, staffRoleLabel, staffModulesOf, staffPermissionsOf,
   staffAccountRoleOf,
 } from '../roles.js';
-import { mailDeliverySummary } from '../mailer.js';
+import { mailDeliverySummary, renderEmail, sendMail } from '../mailer.js';
 import { recordAudit } from '../audit.js';
 import { deferUserSuspensionAlert } from '../superadmin-alerts.js';
+import { schoolJoinRequestsFor } from '../schoolJoin.js';
 
 /**
  * Équipe de l'établissement.
@@ -63,7 +64,7 @@ router.get('/', asyncHandler(async (req, res) => {
             last_login_at, created_at
        FROM users
       WHERE tenant_id = ? AND platform_role IS NULL AND role IN ('admin','staff','teacher')
-        AND deleted_at IS NULL
+        AND deleted_at IS NULL AND COALESCE(status,'actif') IN ('actif','suspendu')
       ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, name COLLATE NOCASE`,
     schoolId,
   );
@@ -98,6 +99,173 @@ router.get('/roles', (req, res) => {
   const roles = staffRoleCatalog(tenant);
   res.json({ roles, labels: Object.fromEntries(roles.map(({ id, label }) => [id, label])) });
 });
+
+router.get('/join-requests', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden('Seule la direction peut traiter les demandes de l’équipe.');
+  const schoolId = schoolIdOf(req.user);
+  if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
+  const tenant = get('SELECT id,name,kind,institution_type AS institutionType FROM tenants WHERE id=?', schoolId);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    school: tenant ? { id: tenant.id, name: tenant.name } : null,
+    items: schoolJoinRequestsFor(schoolId, ['teacher','staff']),
+    roles: staffRoleCatalog(tenant).filter((role) => role.accountRole !== 'admin'),
+  });
+}));
+
+function nextJoinTeacherNumber(schoolId) {
+  const prefix = `ENS-${new Date().getFullYear()}-`;
+  let sequence = Number(get('SELECT COUNT(*) AS c FROM teachers WHERE school_id=? AND employee_number LIKE ?',
+    schoolId, `${prefix}%`)?.c ?? 0) + 1;
+  let number = `${prefix}${String(sequence).padStart(3, '0')}`;
+  while (get('SELECT 1 AS present FROM teachers WHERE school_id=? AND employee_number=?', schoolId, number)) {
+    sequence += 1;
+    number = `${prefix}${String(sequence).padStart(3, '0')}`;
+  }
+  return number;
+}
+
+const approveJoinRequestSchema = z.object({
+  staffRole: z.string().trim().min(2).max(60),
+  subject: z.string().trim().max(80).nullable().optional(),
+});
+
+router.post('/join-requests/:id/approve', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.user.role !== 'admin') throw forbidden('Seule la direction peut attribuer un rôle à une demande.');
+  const schoolId = schoolIdOf(req.user);
+  if (!schoolId) throw forbidden("Votre compte n'est pas rattaché à un établissement.");
+  const data = parseBody(approveJoinRequestSchema, req.body);
+  const tenant = get('SELECT id,name,kind,institution_type AS institutionType FROM tenants WHERE id=?', schoolId);
+  let staffRole;
+  let accountRole;
+  let member;
+  const timestamp = now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const request = get(`SELECT r.*,u.id AS account_id,u.email AS account_email,u.name AS account_name,
+        u.phone AS account_phone,u.role AS account_role,u.status AS account_status,u.tenant_id AS account_tenant
+      FROM school_join_requests r JOIN users u ON u.id=r.user_id
+      WHERE r.id=? AND r.school_id=? AND r.requested_role IN ('teacher','staff')
+        AND r.status='en_attente' AND r.verified_at IS NOT NULL`, req.params.id, schoolId);
+    if (!request || request.account_status !== 'en_attente' || request.account_tenant !== schoolId
+        || !['teacher','staff'].includes(request.account_role)) {
+      throw notFound('Demande vérifiée introuvable ou déjà traitée.');
+    }
+    staffRole = assertStaffRole(data.staffRole, tenant);
+    accountRole = staffAccountRoleOf(staffRole);
+    if (accountRole === 'admin') {
+      throw badRequest('Le rôle Direction ne peut pas être attribué depuis une demande publique.');
+    }
+    if (request.requested_role === 'teacher' && accountRole !== 'teacher') {
+      throw badRequest('Une demande d’enseignant doit recevoir un rôle pédagogique enseignant.');
+    }
+    if (accountRole === 'teacher' && !(data.subject?.trim() || request.subject?.trim())) {
+      throw badRequest('Indiquez la matière enseignée avant de valider ce compte.');
+    }
+    assertTeamSeatAvailable(schoolId);
+    run(`UPDATE users SET role=?,staff_role=?,title=?,status='actif',created_by=?,updated_at=?
+      WHERE id=? AND tenant_id=? AND status='en_attente'`,
+    accountRole, staffRole, staffRoleLabel(staffRole), req.user.id, timestamp,
+    request.account_id, schoolId);
+    member = get('SELECT * FROM users WHERE id=? AND tenant_id=?', request.account_id, schoolId);
+
+    if (accountRole === 'teacher') {
+      const existingTeacher = get(`SELECT id,user_id,status FROM teachers
+        WHERE school_id=? AND lower(trim(email))=lower(trim(?)) ORDER BY created_at LIMIT 1`, schoolId, member.email);
+      if (existingTeacher?.user_id && existingTeacher.user_id !== member.id) {
+        throw conflict('Une autre fiche enseignant utilise déjà cette adresse. Vérifiez le dossier avant d’approuver.');
+      }
+      if (existingTeacher && existingTeacher.status !== 'actif') {
+        throw conflict('La fiche enseignant correspondante n’est pas active. Vérifiez son statut avant de valider.');
+      }
+      if (existingTeacher) {
+        run('UPDATE teachers SET user_id=?,updated_at=? WHERE id=? AND (user_id IS NULL OR user_id=?)',
+          member.id, timestamp, existingTeacher.id, member.id);
+      } else {
+        const parts = String(member.name).trim().split(/\s+/);
+        const firstName = parts.shift() || String(member.name).trim();
+        const lastName = parts.join(' ') || firstName;
+        run(`INSERT INTO teachers (id,first_name,last_name,email,phone,subject,status,
+            school_id,user_id,employee_number,created_at,updated_at)
+          VALUES (?,?,?,?,?,?,'actif',?,?,?,?,?)`,
+        uid('tch'), firstName, lastName, member.email, member.phone ?? null,
+        data.subject?.trim() || request.subject?.trim(), schoolId, member.id,
+        nextJoinTeacherNumber(schoolId), timestamp, timestamp);
+      }
+    }
+
+    run(`UPDATE school_join_requests SET status='approuve',reviewed_by=?,reviewed_at=?,
+        review_note='Accès et rôle validés par la direction.',updated_at=?
+      WHERE id=? AND school_id=? AND status='en_attente'`,
+    req.user.id, timestamp, timestamp, req.params.id, schoolId);
+    recordAudit({
+      req, action: 'equipe.demande_rattachement.approuve', entity: 'school_join_request',
+      entityId: req.params.id,
+      after: { userId: member.id, requestedRole: request.requested_role, staffRole },
+    });
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà annulée */ }
+    throw error;
+  }
+
+  await sendMail({
+    to: member.email,
+    kind: 'acces-equipe',
+    tenantId: schoolId,
+    subject: `Votre accès à ${tenant?.name ?? 'l’établissement'} est activé`,
+    html: renderEmail({
+      title: 'Votre demande d’accès est approuvée',
+      preheader: `La direction vous a attribué le rôle « ${staffRoleLabel(staffRole)} ».`,
+      intro: `Bonjour ${member.name.trim().split(' ')[0]},`,
+      blocks: [{ text: `Vous pouvez maintenant rejoindre ${tenant?.name ?? 'votre établissement'} comme ${staffRoleLabel(staffRole)}.` }],
+      cta: { label: 'Se connecter', url: new URL('/connexion', publicAppUrl()).toString() },
+      footnote: 'Votre mot de passe est celui que vous avez choisi lors de votre demande.',
+    }),
+  }).catch(() => null);
+  res.json({ member: staffRow(member), staffRole, schoolName: tenant?.name ?? null });
+}));
+
+router.post('/join-requests/:id/reject', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden('Seule la direction peut refuser une demande.');
+  const schoolId = schoolIdOf(req.user);
+  const data = parseBody(z.object({ note: z.string().trim().max(400).nullable().optional() }), req.body);
+  let request;
+  const timestamp = now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    request = get(`SELECT r.*,u.email AS account_email,u.id AS account_id,u.status AS account_status
+      FROM school_join_requests r JOIN users u ON u.id=r.user_id
+      WHERE r.id=? AND r.school_id=? AND r.requested_role IN ('teacher','staff')
+        AND r.status='en_attente' AND r.verified_at IS NOT NULL`, req.params.id, schoolId);
+    if (!request || request.account_status !== 'en_attente') throw notFound('Demande vérifiée introuvable ou déjà traitée.');
+    run("UPDATE users SET status='suspendu',updated_at=? WHERE id=? AND status='en_attente'", timestamp, request.account_id);
+    run(`UPDATE school_join_requests SET status='refuse',reviewed_by=?,reviewed_at=?,review_note=?,updated_at=?
+      WHERE id=? AND school_id=? AND status='en_attente'`,
+    req.user.id, timestamp, data.note?.trim() || null, timestamp, req.params.id, schoolId);
+    revokeAllSessions(request.account_id);
+    recordAudit({ req, action: 'equipe.demande_rattachement.refuse', entity: 'school_join_request',
+      entityId: req.params.id, after: { userId: request.account_id, note: data.note ?? null } });
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà annulée */ }
+    throw error;
+  }
+  await sendMail({
+    to: request.account_email,
+    kind: 'acces-equipe',
+    tenantId: schoolId,
+    subject: 'Demande d’accès — décision de l’établissement',
+    html: renderEmail({
+      title: 'Votre demande d’accès n’a pas été validée',
+      intro: 'Bonjour,',
+      blocks: [{ text: data.note?.trim() || 'Contactez directement la direction de l’établissement pour vérifier les renseignements fournis.' }],
+      footnote: 'Aucun accès au système n’a été ouvert.',
+    }),
+  }).catch(() => null);
+  res.json({ ok: true });
+}));
 
 const createSchema = z.object({
   name: z.string().min(3, 'Nom complet requis.').max(90),

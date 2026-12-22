@@ -28,6 +28,8 @@ import { studentPortalEnabled } from '../flags.js';
 import { studentIdentity } from '../studentPortal.js';
 import { publicAppUrl } from '../env.js';
 import { deferSuperAdminAlert } from '../superadmin-alerts.js';
+import { deferNotification, notifyStaff } from '../notify.js';
+import { confirmSchoolJoinEmail, isSchoolJoinEmailPending } from '../schoolJoin.js';
 
 const router = Router();
 
@@ -211,8 +213,16 @@ router.post('/login', asyncHandler(async (req, res) => {
     throw new HttpError(401, 'Adresse e-mail ou mot de passe incorrect.');
   }
   if (String(user.status ?? 'actif') !== 'actif') {
-    recordLogin(user, req, 'echec', 'compte suspendu');
-    throw new HttpError(403, "Votre accès a été suspendu par la direction de l'établissement. Contactez-la pour le réactiver.", { code: 'COMPTE_SUSPENDU' });
+    const status = String(user.status ?? 'actif');
+    const code = status === 'a_confirmer' ? 'EMAIL_NON_CONFIRME'
+      : status === 'en_attente' ? 'DEMANDE_EN_ATTENTE' : 'COMPTE_SUSPENDU';
+    const message = status === 'a_confirmer'
+      ? 'Confirmez d’abord votre adresse e-mail depuis le formulaire « Rejoindre un établissement ».'
+      : status === 'en_attente'
+        ? 'Votre demande de rattachement est en attente de validation par la direction.'
+        : "Votre accès a été suspendu par la direction de l'établissement. Contactez-la pour le réactiver.";
+    recordLogin(user, req, 'echec', code.toLowerCase());
+    throw new HttpError(403, message, { code });
   }
   if (user.role === 'student' && isParentManagedStudent(user.id)
       && (!studentPortalEnabled() || !studentIdentity(db, user.id))) {
@@ -243,8 +253,9 @@ router.get('/email-code/pending', asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const ticket = parseCookies(req.headers.cookie).sna_email_login;
   const pending = ticket ? inspectEmailCodeTicket(ticket, 'login', { allowRecipientChange: true }) : null;
-  if (!pending || String(pending.user.status ?? 'actif') !== 'actif') {
-    throw new HttpError(401, 'La vérification e-mail a expiré. Recommencez la connexion.');
+  const joinVerificationPending = isSchoolJoinEmailPending(pending?.user);
+  if (!pending || (String(pending.user.status ?? 'actif') !== 'actif' && !joinVerificationPending)) {
+    throw new HttpError(401, 'La vérification e-mail a expiré. Recommencez votre demande.');
   }
   res.json({ emailCodeRequired: true, ticket, emailHint: pending.emailHint, expiresAt: pending.expiresAt, recipientChanged: pending.recipientChanged });
 }));
@@ -252,8 +263,9 @@ router.get('/email-code/pending', asyncHandler(async (req, res) => {
 router.post('/email-code/resend', asyncHandler(async (req, res) => {
   const data = parseBody(z.object({ ticket: z.string().min(10) }), req.body);
   const pending = inspectEmailCodeTicket(data.ticket, 'login', { allowRecipientChange: true });
-  if (!pending || String(pending.user.status ?? 'actif') !== 'actif') {
-    throw new HttpError(401, 'La vérification e-mail a expiré. Recommencez la connexion.');
+  const joinVerificationPending = isSchoolJoinEmailPending(pending?.user);
+  if (!pending || (String(pending.user.status ?? 'actif') !== 'actif' && !joinVerificationPending)) {
+    throw new HttpError(401, 'La vérification e-mail a expiré. Recommencez votre demande.');
   }
   const challenge = await sendEmailCode({
     req, user: pending.user, purpose: 'login', tenantId: pending.payload.tenantId ?? null,
@@ -274,9 +286,43 @@ router.post('/email-code/verify', asyncHandler(async (req, res) => {
     ticket: data.ticket, code: data.code, purpose: 'login', userId: pending.user.id,
     tenantId: pending.payload.tenantId ?? null,
   });
-  const user = verified.user;
-  if (String(user.status ?? 'actif') !== 'actif') {
-    throw new HttpError(403, "Votre accès a été suspendu par la direction de l'établissement. Contactez-la pour le réactiver.", { code: 'COMPTE_SUSPENDU' });
+  let user = verified.user;
+  if (String(user.status ?? 'actif') === 'a_confirmer') {
+    if (!isSchoolJoinEmailPending(user)) {
+      throw new HttpError(403, 'Cette demande ne peut pas être confirmée. Contactez l’établissement concerné.');
+    }
+    const join = confirmSchoolJoinEmail(user.id);
+    if (!join) throw new HttpError(403, 'Cette demande de rattachement a expiré ou a déjà été traitée.');
+    clearEmailCodeSendLimit(user.id, 'login');
+    if (!join.approved) {
+      const isParent = join.requestedRole === 'parent';
+      deferNotification(() => notifyStaff({
+        schoolId: join.schoolId,
+        roles: ['admin'],
+        kind: 'access',
+        title: isParent ? 'Demande de rattachement parent' : 'Demande d’accès à l’établissement',
+        body: `${user.name} · ${user.email} · ${isParent ? 'parent / tuteur' : join.requestedRole === 'teacher' ? 'enseignant' : 'personnel'} — vérification de l’adresse terminée.`,
+        link: isParent ? '/app/parents' : '/app/equipe',
+        ctaLabel: 'Examiner la demande',
+      }), res);
+      res.setHeader('Set-Cookie', clearEmailLoginCookie());
+      res.json({
+        joinPending: true,
+        email: user.email,
+        schoolName: join.schoolName,
+        requestedRole: join.requestedRole,
+        message: 'Votre adresse est confirmée. La direction doit valider votre rattachement avant l’ouverture de l’accès.',
+      });
+      return;
+    }
+    user = get('SELECT * FROM users WHERE id=?', user.id);
+  }
+  if (String(user?.status ?? 'actif') !== 'actif') {
+    const pendingApproval = String(user?.status ?? '') === 'en_attente';
+    throw new HttpError(403, pendingApproval
+      ? 'Votre demande de rattachement est en attente de validation par la direction.'
+      : "Votre accès a été suspendu par la direction de l'établissement. Contactez-la pour le réactiver.",
+    { code: pendingApproval ? 'DEMANDE_EN_ATTENTE' : 'COMPTE_SUSPENDU' });
   }
   if (user.role === 'student' && isParentManagedStudent(user.id)
       && (!studentPortalEnabled() || !studentIdentity(db, user.id))) {

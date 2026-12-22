@@ -1336,6 +1336,31 @@ CREATE TABLE IF NOT EXISTS access_requests (
 CREATE INDEX IF NOT EXISTS idx_access_requests_status ON access_requests(status, created_at);
 `;
 
+/** Demandes de rattachement librement soumises, mais jamais autorisées avant validation. */
+const SCHOOL_JOIN_SCHEMA = `
+CREATE TABLE IF NOT EXISTS school_join_requests (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  requested_role TEXT NOT NULL CHECK (requested_role IN ('parent','teacher','staff')),
+  child_name TEXT,
+  student_code TEXT,
+  subject TEXT,
+  requested_title TEXT,
+  verified_at TEXT,
+  status TEXT NOT NULL DEFAULT 'en_attente' CHECK (status IN ('en_attente','approuve','refuse')),
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  review_note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_school_join_requests_school_status
+  ON school_join_requests(school_id,status,requested_role,created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_school_join_requests_user
+  ON school_join_requests(user_id,status);
+`;
+
 /** Clés d'idempotence serveur pour les saisies rejouées depuis l'outbox PWA. */
 const CLIENT_MUTATIONS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS client_mutations (
@@ -1647,6 +1672,9 @@ export function migrate() {
   // Dérogations de pointage élèves : la table existe avant le cloisonnement afin
   // que le parcours standard crée son index et vérifie l'isolation par école.
   db.exec(STUDENT_ACCESS_SCHEMA);
+  // Demandes d'accès public : présentes avant le cloisonnement et limitées à
+  // l'établissement choisi; leur statut en attente ne donne aucun accès métier.
+  db.exec(SCHOOL_JOIN_SCHEMA);
   // ── Multi-écoles : chaque ligne métier appartient à un établissement ──────
   backfillSchools();
   // ── Modules transverses : audit, supervision, support, activation ─────────
@@ -1823,6 +1851,7 @@ export function migrate() {
  */
 export const SCHOOL_TABLES = [
   'teachers', 'classes', 'students', 'student_promotions', 'promotion_settings', 'promotion_paths', 'promotion_closures',
+  'school_join_requests',
   'admissions', 'payments', 'courses',
   'announcements', 'grades', 'faculties', 'programs', 'course_units',
   'schedules', 'books', 'loans', 'attendance', 'attendance_auto_markers',
@@ -1951,6 +1980,7 @@ export function linkParentAccounts() {
       UPDATE students SET guardian_user_id = (
         SELECT u.id FROM users u
          WHERE u.role = 'parent'
+           AND COALESCE(u.status, 'actif') = 'actif'
            AND lower(trim(u.email)) = lower(trim(students.guardian_email))
            AND (u.tenant_id = COALESCE(students.school_id, students.tenant_id)
                 OR u.tenant_id IS NULL)
@@ -2004,17 +2034,20 @@ export function linkTeacherAccounts() {
     UPDATE teachers SET user_id = COALESCE(
       (SELECT u.id FROM users u
         WHERE lower(u.email) = lower(teachers.email)
+          AND COALESCE(u.status, 'actif') NOT IN ('a_confirmer','en_attente')
           AND u.role IN ('teacher', 'staff', 'admin')
           AND u.tenant_id = teachers.school_id
         LIMIT 1),
       (SELECT u.id FROM users u
         WHERE lower(u.email) = lower(teachers.email)
+          AND COALESCE(u.status, 'actif') NOT IN ('a_confirmer','en_attente')
           AND u.role IN ('teacher', 'staff', 'admin')
           AND u.tenant_id IS NULL
         LIMIT 1)
     ), updated_at = '${ts}'
     WHERE (user_id IS NULL OR user_id = '')
-      AND EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = lower(teachers.email));
+      AND EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = lower(teachers.email)
+        AND COALESCE(u.status, 'actif') NOT IN ('a_confirmer','en_attente'));
   `);
 
   // 2. Même nom complet dans la même école (fiche « Prosper Mbemba » / compte
@@ -2023,10 +2056,12 @@ export function linkTeacherAccounts() {
     UPDATE teachers SET user_id = COALESCE(
       (SELECT u.id FROM users u
         WHERE lower(trim(u.name)) = lower(trim(teachers.first_name || ' ' || teachers.last_name))
+          AND COALESCE(u.status, 'actif') NOT IN ('a_confirmer','en_attente')
           AND u.tenant_id = teachers.school_id AND u.role = 'teacher'
         LIMIT 1),
       (SELECT u.id FROM users u
         WHERE lower(trim(u.name)) = lower(trim(teachers.first_name || ' ' || teachers.last_name))
+          AND COALESCE(u.status, 'actif') NOT IN ('a_confirmer','en_attente')
           AND u.tenant_id = teachers.school_id
         LIMIT 1)
     ), updated_at = '${ts}'
@@ -2035,6 +2070,7 @@ export function linkTeacherAccounts() {
       AND EXISTS (
         SELECT 1 FROM users u
          WHERE lower(trim(u.name)) = lower(trim(teachers.first_name || ' ' || teachers.last_name))
+           AND COALESCE(u.status, 'actif') NOT IN ('a_confirmer','en_attente')
            AND u.tenant_id = teachers.school_id
       );
   `);

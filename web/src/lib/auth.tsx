@@ -8,7 +8,8 @@ import type { User } from './types';
 /** Le mot de passe ouvre la session; seul le TOTP configuré par l'utilisateur ajoute une étape. */
 export type LoginOutcome =
   | { mfaRequired: false; user: User }
-  | { mfaRequired: true; stage: 'totp'; ticket: string; emailHint: string };
+  | { mfaRequired: true; stage: 'totp'; ticket: string; emailHint: string }
+  | { pendingApproval: true; email: string; schoolName: string; requestedRole: string; message: string };
 
 interface AuthState {
   user: User | null;
@@ -272,7 +273,17 @@ export function AuthProvider({ children, initialUser = null }: { children: React
   const loginEmailCode = useCallback(async (ticket: string, code: string): Promise<LoginOutcome> => {
     const data = await post<{
       user?: User; mfaRequired?: boolean; ticket?: string; emailHint?: string;
+      joinPending?: boolean; email?: string; schoolName?: string; requestedRole?: string; message?: string;
     }>('/auth/email-code/verify', { ticket, code });
+    if (data.joinPending) {
+      return {
+        pendingApproval: true,
+        email: data.email ?? '',
+        schoolName: data.schoolName ?? '',
+        requestedRole: data.requestedRole ?? '',
+        message: data.message ?? 'Votre demande est en attente de validation par la direction.',
+      };
+    }
     if (data.mfaRequired && data.ticket) {
       return { mfaRequired: true, stage: 'totp', ticket: data.ticket, emailHint: data.emailHint ?? '' };
     }

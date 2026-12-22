@@ -8,6 +8,10 @@ import {
   emailParentCredentials, loginUrl, parentAccessSummary, smsParentCredentials, temporaryParentPassword,
 } from '../parentAccess.js';
 import { deferUserSuspensionAlert } from '../superadmin-alerts.js';
+import { recordAudit } from '../audit.js';
+import { renderEmail, sendMail } from '../mailer.js';
+import { publicAppUrl } from '../env.js';
+import { schoolJoinRequestsFor } from '../schoolJoin.js';
 
 const router = Router();
 const AVATAR_COLORS = ['#0f766e', '#1d4ed8', '#b45309', '#7e22ce', '#be123c', '#0369a1', '#4d7c0f'];
@@ -169,6 +173,7 @@ router.get('/', asyncHandler(async (req, res) => {
     `SELECT u.id, u.name, u.email, u.phone, u.status, u.last_login_at AS lastLoginAt,
             u.created_at AS createdAt
        FROM users u WHERE u.tenant_id = ? AND u.role = 'parent'
+         AND COALESCE(u.status,'actif') IN ('actif','suspendu')
       ORDER BY CASE WHEN u.status = 'suspendu' THEN 1 ELSE 0 END, u.name COLLATE NOCASE`,
     tenantId,
   );
@@ -178,6 +183,7 @@ router.get('/', asyncHandler(async (req, res) => {
     school: tenant ? { id: tenant.id, name: tenant.name } : null,
     items,
     contacts,
+    joinRequests: schoolJoinRequestsFor(tenantId, ['parent']),
     summary: {
       total: items.length,
       active: items.filter((item) => item.status === 'actif').length,
@@ -187,6 +193,114 @@ router.get('/', asyncHandler(async (req, res) => {
     },
     loginUrl: loginUrl(),
   });
+}));
+
+const approveParentJoinSchema = z.object({
+  studentIds: z.array(z.string().trim().min(1)).min(1, 'Choisissez au moins un élève.').max(100),
+  transferExisting: z.boolean().default(false),
+});
+
+router.post('/join-requests/:id/approve', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const tenantId = schoolId(req);
+  const data = parseBody(approveParentJoinSchema, req.body);
+  const studentIds = [...new Set(data.studentIds)];
+  if (studentIds.length !== data.studentIds.length) throw badRequest('Un élève ne peut être sélectionné qu’une fois.');
+  let user;
+  let linked;
+  let schoolName = '';
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const request = get(`SELECT r.*,u.id AS account_id,u.email AS account_email,u.name AS account_name,
+        u.phone AS account_phone,u.status AS account_status,u.role AS account_role,u.tenant_id AS account_tenant
+      FROM school_join_requests r JOIN users u ON u.id=r.user_id
+      WHERE r.id=? AND r.school_id=? AND r.requested_role='parent'
+        AND r.status='en_attente' AND r.verified_at IS NOT NULL`, req.params.id, tenantId);
+    if (!request || request.account_status !== 'en_attente'
+        || request.account_role !== 'parent' || request.account_tenant !== tenantId) {
+      throw notFound('Demande parent vérifiée introuvable ou déjà traitée.');
+    }
+    user = { id: request.account_id, email: request.account_email, name: request.account_name,
+      phone: request.account_phone, status: request.account_status };
+    const tenant = get('SELECT name FROM tenants WHERE id=?', tenantId);
+    schoolName = tenant?.name ?? 'votre établissement';
+    linked = linkChildren({
+      tenantId, parent: user, studentIds, name: user.name, phone: user.phone,
+      transferExisting: data.transferExisting,
+    });
+    const timestamp = now();
+    run("UPDATE users SET status='actif',updated_at=? WHERE id=? AND status='en_attente'", timestamp, user.id);
+    run(`UPDATE school_join_requests SET status='approuve',reviewed_by=?,reviewed_at=?,
+        review_note='Rattachement confirmé par la direction.',updated_at=?
+      WHERE id=? AND school_id=? AND status='en_attente'`, req.user.id,
+    timestamp, timestamp, req.params.id, tenantId);
+    recordAudit({
+      req, action: 'parent.rattachement_demande.approuve', entity: 'school_join_request',
+      entityId: req.params.id,
+      after: { userId: user.id, studentIds: linked.map((student) => student.id), transferExisting: data.transferExisting },
+    });
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà annulée */ }
+    throw error;
+  }
+
+  await sendMail({
+    to: user.email,
+    kind: 'acces-parent',
+    tenantId,
+    subject: `Votre accès parent est confirmé — ${schoolName}`,
+    html: renderEmail({
+      title: 'Votre accès parent est confirmé',
+      preheader: `${schoolName} a validé votre rattachement.`,
+      intro: `Bonjour ${user.name.trim().split(' ')[0]},`,
+      blocks: [{ text: `Votre compte parent est maintenant rattaché à ${linked.length} enfant(s) de ${schoolName}.` }],
+      cta: { label: 'Se connecter', url: new URL('/connexion', publicAppUrl()).toString() },
+      footnote: 'Connectez-vous avec l’adresse et le mot de passe choisis lors de votre inscription.',
+    }),
+  }).catch(() => null);
+
+  res.json({ parent: parentRecord(user.id, tenantId), linkedChildren: linked.length });
+}));
+
+router.post('/join-requests/:id/reject', asyncHandler(async (req, res) => {
+  const tenantId = schoolId(req);
+  const data = parseBody(z.object({ note: z.string().trim().max(400).nullable().optional() }), req.body);
+  const request = get(`SELECT r.*,u.id AS account_id,u.email AS account_email,u.status AS account_status
+    FROM school_join_requests r JOIN users u ON u.id=r.user_id
+    WHERE r.id=? AND r.school_id=? AND r.requested_role='parent'
+      AND r.status='en_attente' AND r.verified_at IS NOT NULL`, req.params.id, tenantId);
+  if (!request || request.account_status !== 'en_attente') {
+    throw notFound('Demande parent vérifiée introuvable ou déjà traitée.');
+  }
+  const timestamp = now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    run("UPDATE users SET status='suspendu',updated_at=? WHERE id=? AND status='en_attente'", timestamp, request.account_id);
+    run(`UPDATE school_join_requests SET status='refuse',reviewed_by=?,reviewed_at=?,review_note=?,updated_at=?
+      WHERE id=? AND school_id=? AND status='en_attente'`,
+    req.user.id, timestamp, data.note?.trim() || null, timestamp, req.params.id, tenantId);
+    recordAudit({ req, action: 'parent.rattachement_demande.refuse', entity: 'school_join_request',
+      entityId: req.params.id, after: { userId: request.account_id, note: data.note ?? null } });
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà annulée */ }
+    throw error;
+  }
+  await sendMail({
+    to: request.account_email,
+    kind: 'acces-parent',
+    tenantId,
+    subject: 'Demande de rattachement — décision de l’établissement',
+    html: renderEmail({
+      title: 'Votre demande de rattachement n’a pas été validée',
+      intro: 'Bonjour,',
+      blocks: [{ text: data.note?.trim() || 'Contactez directement le secrétariat de l’établissement pour vérifier les renseignements fournis.' }],
+      footnote: 'Votre compte ne peut pas accéder aux données scolaires tant que le rattachement n’est pas validé.',
+    }),
+  }).catch(() => null);
+  res.json({ ok: true });
 }));
 
 const parentCreateSchema = z.object({
@@ -218,6 +332,9 @@ router.post('/', asyncHandler(async (req, res) => {
     }
     if (existing && String(existing.tenant_id ?? '') !== String(tenantId)) {
       throw conflict('Cette adresse parent est déjà rattachée à un autre établissement. Contactez la direction concernée.');
+    }
+    if (existing && !['actif','suspendu'].includes(String(existing.status ?? 'actif'))) {
+      throw conflict('Cette adresse a une demande d’accès en attente. Traitez-la dans « Demandes de rattachement » avant de créer un accès.');
     }
     if (existing) {
       parent = { id: existing.id, name: existing.name, email: existing.email, phone: existing.phone, status: existing.status };

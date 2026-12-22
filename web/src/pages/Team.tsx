@@ -8,7 +8,7 @@ import {
 import { del, get, patch, post, ApiError } from '../lib/api';
 import { relativeTime } from '../lib/format';
 import {
-  Avatar, Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, StatCard, TableSkeleton,
+  Avatar, Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, StatCard, TableSkeleton, Textarea,
 } from '../components/ui';
 import { Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
@@ -43,6 +43,19 @@ type TeamResponse = {
   summary: { total: number; active: number; suspended: number; seatLimit: number };
   mail?: MailState;
   loginUrl?: string;
+};
+
+type TeamJoinRequest = {
+  id: string; userId: string; requestedRole: 'teacher' | 'staff';
+  childName: string | null; studentCode: string | null; subject: string | null;
+  requestedTitle: string | null; verifiedAt: string; createdAt: string;
+  name: string; email: string; phone: string | null;
+};
+
+type TeamJoinResponse = {
+  school: { id: string; name: string } | null;
+  items: TeamJoinRequest[];
+  roles: RoleMeta[];
 };
 
 type MailState = {
@@ -94,15 +107,30 @@ export function Team() {
   const [copied, setCopied] = useState(false);
   const [accessLink, setAccessLink] = useState<{ member: Member; link: string; expiresAt: string } | null>(null);
   const [toDelete, setToDelete] = useState<Member | null>(null);
+  const [joinRoles, setJoinRoles] = useState<Record<string, string>>({});
+  const [joinSubjects, setJoinSubjects] = useState<Record<string, string>>({});
+  const [rejectingJoinRequest, setRejectingJoinRequest] = useState<TeamJoinRequest | null>(null);
+  const [joinRejectNote, setJoinRejectNote] = useState('');
 
   const { data, isLoading, isError, error: queryError, refetch, isFetching } = useQuery({
     queryKey: ['team'],
     queryFn: () => get<TeamResponse>('/team'),
     retry: 1,
   });
+  const joinRequestsQuery = useQuery({
+    queryKey: ['team-join-requests'],
+    queryFn: () => get<TeamJoinResponse>('/team/join-requests'),
+    enabled: isAdmin,
+    retry: 1,
+  });
   const apiError = isError ? (queryError as ApiError) : null;
 
   const roles = data?.roles ?? [];
+  const joinRequests = joinRequestsQuery.data?.items ?? [];
+  function roleOptionsFor(request: TeamJoinRequest) {
+    const accountRole = request.requestedRole === 'teacher' ? 'teacher' : 'staff';
+    return (joinRequestsQuery.data?.roles ?? []).filter((role) => role.accountRole === accountRole);
+  }
   const members = useMemo(() => {
     const term = search.trim().toLowerCase();
     const rows = data?.items ?? [];
@@ -131,6 +159,31 @@ export function Team() {
       toast.success('Accès créé', `${result.member.name} peut se connecter avec son adresse.`);
     },
     onError: (error: ApiError) => setFormError(error.message),
+  });
+
+  const approveJoinRequest = useMutation({
+    mutationFn: ({ requestId, staffRole, subject }: { requestId: string; staffRole: string; subject: string }) =>
+      post<{ member: Member; staffRole: string; schoolName: string | null }>(`/team/join-requests/${requestId}/approve`, {
+        staffRole, subject: subject.trim() || null,
+      }),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ['team'] });
+      queryClient.invalidateQueries({ queryKey: ['team-join-requests'] });
+      toast.success(__snaT('Demande approuvée'), `${result.member.name} · ${result.member.staffRoleLabel}`);
+    },
+    onError: (error: ApiError) => toast.error(__snaT('Approbation impossible'), error.message),
+  });
+
+  const rejectJoinRequest = useMutation({
+    mutationFn: ({ requestId, note }: { requestId: string; note: string }) =>
+      post<{ ok: boolean }>(`/team/join-requests/${requestId}/reject`, { note: note.trim() || null }),
+    onSuccess: () => {
+      setRejectingJoinRequest(null);
+      setJoinRejectNote('');
+      queryClient.invalidateQueries({ queryKey: ['team-join-requests'] });
+      toast.success(__snaT('Demande refusée'), __snaT('Aucun accès à l’établissement n’a été ouvert.'));
+    },
+    onError: (error: ApiError) => toast.error(__snaT('Refus impossible'), error.message),
   });
 
   const update = useMutation({
@@ -331,6 +384,78 @@ export function Team() {
             </div>
             {seatLimitReached && <Badge tone="danger"><StaticText source="Limite atteinte" /></Badge>}
           </div>
+        </Card>
+      )}
+
+      {isAdmin && (
+        <Card className="card-pad" style={{ marginTop: 16 }}>
+          <div className="row gap-10" style={{ justifyContent: 'space-between', flexWrap: 'wrap', marginBottom: 14 }}>
+            <div>
+              <h3>{__snaT('Demandes d’accès à l’équipe')}</h3>
+              <p className="card-sub">{__snaT('Vérifiez l’adresse, choisissez le rôle approprié et approuvez chaque accès manuellement.')}</p>
+            </div>
+            <Badge tone={joinRequests.length ? 'warning' : 'success'}>{joinRequests.length} {__snaT('à examiner')}</Badge>
+          </div>
+          {joinRequestsQuery.isLoading ? <TableSkeleton rows={3} cols={3} /> : joinRequestsQuery.isError ? (
+            <EmptyState icon={Info} title={__snaT('Demandes indisponibles')} description={__snaT('Actualisez la page ou réessayez dans un instant.')} />
+          ) : joinRequests.length === 0 ? (
+            <EmptyState icon={ShieldCheck} title={__snaT('Aucune demande en attente')}
+              description={__snaT('Les demandes des enseignants et du personnel apparaîtront après confirmation de leur adresse e-mail.')} />
+          ) : (
+            <div className="stack gap-12">
+              {joinRequests.map((request) => {
+                const availableRoles = roleOptionsFor(request);
+                const selectedRole = joinRoles[request.id] ?? availableRoles[0]?.id ?? '';
+                const selectedMeta = availableRoles.find((role) => role.id === selectedRole);
+                const subject = joinSubjects[request.id] ?? request.subject ?? '';
+                return (
+                  <div key={request.id} className="card-pad" style={{ border: '1px solid var(--line, #e5e7eb)', borderRadius: 12 }}>
+                    <div className="row gap-10" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                      <Avatar name={request.name} color="#0f766e" size="sm" />
+                      <div className="grow" style={{ minWidth: 200 }}>
+                        <strong>{request.name}</strong>
+                        <div className="small muted">{request.email}{request.phone ? ` · ${request.phone}` : ''}</div>
+                        <div className="tiny muted">{__snaT('E-mail confirmé')} · {relativeTime(request.verifiedAt)}</div>
+                      </div>
+                      <Badge tone="success">{__snaT(request.requestedRole === 'teacher' ? 'Enseignant' : 'Personnel')}</Badge>
+                    </div>
+                    {request.subject && <p className="small muted" style={{ marginTop: 10 }}>{__snaT('Matière déclarée')}: {request.subject}</p>}
+                    {request.requestedTitle && <p className="small muted" style={{ marginTop: 10 }}>{__snaT('Poste demandé')}: {request.requestedTitle}</p>}
+                    <div className="form-grid" style={{ marginTop: 12 }}>
+                      <Field label={__snaT('Rôle attribué par la direction')} required>
+                        <Select value={selectedRole} onChange={(event) => setJoinRoles((current) => ({ ...current, [request.id]: event.target.value }))} required>
+                          <option value="">{__snaT('Choisir un rôle')}</option>
+                          {availableRoles.map((role) => <option key={role.id} value={role.id}>{role.label}</option>)}
+                        </Select>
+                      </Field>
+                      {request.requestedRole === 'teacher' && (
+                        <Field label={__snaT('Matière ou discipline')} required>
+                          <Input value={subject} onChange={(event) => setJoinSubjects((current) => ({ ...current, [request.id]: event.target.value }))} maxLength={80} required />
+                        </Field>
+                      )}
+                    </div>
+                    {!availableRoles.length && <p className="error-text">{__snaT('Aucun rôle compatible avec cette demande dans cet établissement.')}</p>}
+                    <p className="tiny muted" style={{ marginTop: 8 }}>
+                      {__snaT('L’approbation active le compte et applique uniquement le rôle sélectionné. Aucun rôle de direction n’est attribuable depuis une demande publique.')}
+                      {selectedMeta ? ` ${selectedMeta.label} · ${selectedMeta.scope}` : ''}
+                    </p>
+                    <div className="row gap-8" style={{ justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: 12 }}>
+                      <Button variant="danger" icon={UserX} disabled={rejectJoinRequest.isPending}
+                        onClick={() => { setRejectingJoinRequest(request); setJoinRejectNote(''); }}>
+                        {__snaT('Refuser la demande')}
+                      </Button>
+                      <Button variant="primary" icon={UserCheck}
+                        loading={approveJoinRequest.isPending && approveJoinRequest.variables?.requestId === request.id}
+                        disabled={!selectedRole || (request.requestedRole === 'teacher' && !subject.trim()) || approveJoinRequest.isPending}
+                        onClick={() => approveJoinRequest.mutate({ requestId: request.id, staffRole: selectedRole, subject })}>
+                        {__snaT('Approuver et activer l’accès')}
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </Card>
       )}
 
@@ -691,6 +816,30 @@ export function Team() {
               <StaticText source="Le propriétaire et votre propre compte ne peuvent pas être retirés." />
             </p>
           </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(rejectingJoinRequest)}
+        onClose={() => { if (!rejectJoinRequest.isPending) { setRejectingJoinRequest(null); setJoinRejectNote(''); } }}
+        title={__snaT('Refuser la demande d’accès')}
+        description={rejectingJoinRequest ? `${rejectingJoinRequest.name} · ${rejectingJoinRequest.email}` : undefined}
+        footer={(
+          <>
+            <Button variant="ghost" disabled={rejectJoinRequest.isPending}
+              onClick={() => { setRejectingJoinRequest(null); setJoinRejectNote(''); }}>{__snaT('Annuler')}</Button>
+            <Button variant="danger" icon={UserX} loading={rejectJoinRequest.isPending}
+              onClick={() => rejectingJoinRequest && rejectJoinRequest.mutate({ requestId: rejectingJoinRequest.id, note: joinRejectNote })}>
+              {__snaT('Confirmer le refus')}
+            </Button>
+          </>
+        )}
+      >
+        <div className="stack gap-12">
+          <p className="small muted">{__snaT('L’adresse a été confirmée. Le refus maintient le compte bloqué et ne crée aucune fiche d’équipe.')}</p>
+          <Field label={__snaT('Motif communiqué (facultatif)')}>
+            <Textarea value={joinRejectNote} onChange={(event) => setJoinRejectNote(event.target.value)} maxLength={400} rows={3} />
+          </Field>
         </div>
       </Modal>
     </>

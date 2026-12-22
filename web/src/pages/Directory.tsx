@@ -76,6 +76,7 @@ function Shell({ children, offlineScope }: { children: React.ReactNode; offlineS
         </nav>
         <div className="pub-nav-actions">
           <Link to="/connexion" className="btn btn-ghost">{__snaT("Se connecter")}</Link>
+          <Link to="/rejoindre" className="btn btn-secondary">{__snaT("Rejoindre un établissement")}</Link>
           <Link to="/inscription" className="btn btn-primary">{<StaticText source={"Inscrire mon établissement"} />}</Link>
         </div>
         <button className="pub-menu-toggle lp-menu-toggle" type="button" aria-expanded={menuOpen} aria-controls="pub-mobile-menu" aria-label={__snaT(menuOpen ? 'Fermer le menu' : 'Ouvrir le menu')} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button>
@@ -83,6 +84,7 @@ function Shell({ children, offlineScope }: { children: React.ReactNode; offlineS
           <Link to="/" onClick={() => setMenuOpen(false)}>{__snaT("Accueil")}</Link>
           <Link to="/ecoles" onClick={() => setMenuOpen(false)}>{<StaticText source={"Écoles & universités"} />}</Link>
           <Link to="/connexion" onClick={() => setMenuOpen(false)}>{__snaT("Se connecter")}</Link>
+          <Link to="/rejoindre" onClick={() => setMenuOpen(false)}>{__snaT("Rejoindre un établissement")}</Link>
           <Link className="lp-mobile-cta" to="/inscription" onClick={() => setMenuOpen(false)}>{<StaticText source={"Inscrire mon établissement "} />}<ArrowRight size={16} /></Link>
         </nav>}
       </header>

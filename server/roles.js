@@ -144,7 +144,7 @@ export const STAFF_ROLES = {
     'Enseignant-chercheur',
     'Suit ses enseignements, les évaluations, les étudiants et les unités académiques autorisées.',
     ['university', 'students', 'grades', 'courses', 'timetable', 'announcements'],
-    'Enseignement & recherche', { permissions: ['grades.manage', 'courses.manage'] },
+    'Enseignement & recherche', { accountRole: 'teacher', permissions: ['grades.manage', 'courses.manage'] },
   ),
   comptable_universitaire: role(
     'Comptable universitaire',

@@ -67,6 +67,7 @@ export function Login() {
   // `COMPTE_INCONNU` : l'adresse n'a jamais créé d'espace → on propose la création
   // au lieu de laisser l'école tourner en boucle sur « identifiants incorrects ».
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [joinPendingMessage, setJoinPendingMessage] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   /** TOTP pour la connexion; l'étape e-mail reste limitée à une inscription en cours. */
   const [verification, setVerification] = useState<{
@@ -115,9 +116,14 @@ export function Login() {
   async function submit(nextEmail: string, nextPassword: string, key: string) {
     setError(null);
     setErrorCode(null);
+    setJoinPendingMessage(null);
     setPending(key);
     try {
       const outcome = await login(nextEmail, nextPassword);
+      if ('pendingApproval' in outcome) {
+        setJoinPendingMessage(outcome.message);
+        return;
+      }
       if (outcome.mfaRequired) {
         setVerification({ stage: outcome.stage, ticket: outcome.ticket, emailHint: outcome.emailHint });
         setCode('');
@@ -140,6 +146,12 @@ export function Login() {
     try {
       if (verification.stage === 'email') {
         const outcome = await loginEmailCode(verification.ticket, code.trim());
+        if ('pendingApproval' in outcome) {
+          setVerification(null);
+          setCode('');
+          setJoinPendingMessage(outcome.message);
+          return;
+        }
         if (outcome.mfaRequired) {
           setVerification({ stage: outcome.stage, ticket: outcome.ticket, emailHint: outcome.emailHint });
           setCode('');
@@ -274,6 +286,16 @@ export function Login() {
               {t('Votre compte, vos données et vos réglages sont conservés : reconnectez-vous pour reprendre.')}
             </div>
           )}
+          {joinPendingMessage && (
+            <div className="callout info" role="status" style={{ marginBottom: 14 }}>
+              <ShieldCheck size={17} />
+              <div className="grow">
+                <strong>{t('Demande transmise à la direction')}</strong>
+                <p className="small">{t(joinPendingMessage)}</p>
+                <Link className="link-inline" to="/rejoindre">{t('Revenir au formulaire de rattachement')}</Link>
+              </div>
+            </div>
+          )}
 
           <form
             className="stack gap-16 mt-16"
@@ -379,6 +401,10 @@ export function Login() {
             </Link>
           </div>
 
+          <p className="tiny muted" style={{ marginTop: 14, lineHeight: 1.6 }}>
+            {t('Parent, enseignant ou membre du personnel ?')}{' '}
+            <Link className="link-inline" to="/rejoindre">{t('Créer un accès pour rejoindre mon établissement')}</Link>
+          </p>
           <p className="tiny muted" style={{ marginTop: 14, lineHeight: 1.6 }}>
             {t('Vous cherchez un établissement pour votre enfant ?')}{' '}
             <Link className="link-inline" to="/ecoles">{t('Voir les écoles et universités')}</Link>{<StaticText source={" et déposez une demande d’inscription en ligne."} />}</p>
