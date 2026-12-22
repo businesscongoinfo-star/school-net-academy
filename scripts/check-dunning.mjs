@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 
 // Isolated finance-reminder check. It uses an in-memory DB and deliberately
 // clears provider credentials so no e-mail or SMS can reach a real recipient.
@@ -146,8 +147,81 @@ try {
   await new Promise((resolve, reject) => cronServer.close((error) => error ? reject(error) : resolve()));
 }
 
+// Vérification de bout en bout avec fournisseur e-mail/SMS local et abonnement actif.
+// Cela couvre la politique parentale : « relance » doit suivre le réglage SMS « paiement ».
+const liveDeliveries = { email: [], sms: [] };
+const deliveryRelay = createServer(async (req, res) => {
+  let raw = '';
+  for await (const chunk of req) raw += chunk;
+  let payload = {};
+  try { payload = raw ? JSON.parse(raw) : {}; } catch { /* assertions sur les livraisons */ }
+  if (req.url === '/mail') {
+    liveDeliveries.email.push({ payload, authorization: req.headers.authorization });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, id: `dunning-mail-${liveDeliveries.email.length}` }));
+    return;
+  }
+  if (req.url === '/sms') {
+    liveDeliveries.sms.push({ payload, authorization: req.headers.authorization });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, id: `dunning-sms-${liveDeliveries.sms.length}` }));
+    return;
+  }
+  res.writeHead(404, { 'content-type': 'application/json' });
+  res.end('{"ok":false}');
+});
+await new Promise((resolve, reject) => {
+  deliveryRelay.once('error', reject);
+  deliveryRelay.listen(0, '127.0.0.1', resolve);
+});
+try {
+  const relayBase = `http://127.0.0.1:${deliveryRelay.address().port}`;
+  Object.assign(process.env, {
+    MAIL_PROVIDER: 'relay',
+    MAIL_RELAY_URL: `${relayBase}/mail`,
+    MAIL_RELAY_SECRET: 'local-dunning-delivery-secret',
+    MAIL_FROM: 'School Net Academy <no-reply@example.test>',
+    MAIL_REPLY_TO: 'support@example.test',
+    SMS_PROVIDER: 'webhook',
+    SMS_API_URL: `${relayBase}/sms`,
+    SMS_API_KEY: 'local-dunning-delivery-secret',
+    SMS_SENDER: 'SchoolNet',
+  });
+  const activeFrom = new Date(Date.now() - 60_000).toISOString();
+  const activeUntil = new Date(Date.now() + 30 * 86400000).toISOString();
+  run('UPDATE tenants SET paid_until = ? WHERE id = ?', activeUntil, 'dunning-test');
+  run(`INSERT INTO subscriptions (id,reference,tenant_id,plan,amount,currency,method,status,period_start,period_end,created_at)
+    VALUES ('sub-dunning-delivery','SUB-DUNNING-DELIVERY','dunning-test','pro',15000,'XAF','manuel','paye',?,?,?)`,
+  activeFrom, activeUntil, stamp);
+
+  addStudent('student-live-delivery', { email: 'parent-live@example.test', phone: '+242065000004' });
+  const today = new Date().toISOString().slice(0, 10);
+  addInvoice('invoice-live-delivery', 'student-live-delivery', today);
+  const liveInvoice = get(`SELECT i.*, s.first_name || ' ' || s.last_name AS student_name
+    FROM invoices i JOIN students s ON s.id = i.student_id WHERE i.id = 'invoice-live-delivery'`);
+  const delivered = await deliverDunning({ schoolId: 'dunning-test', row: liveInvoice, stage: 'J', deliveryMode: 'manual' });
+  assert.equal(delivered.record.email_status, 'envoye', 'le relais local doit accepter l’e-mail de relance');
+  assert.equal(delivered.record.sms_status, 'envoye', 'une relance SMS doit suivre la préférence paiement si l’abonnement est actif');
+  assert.equal(delivered.record.status, 'envoye', 'les deux canaux sont acceptés par leurs relais');
+  assert.equal(liveDeliveries.email.length, 1, 'un e-mail réel doit atteindre le relais local');
+  assert.equal(liveDeliveries.email[0].payload.to, 'parent-live@example.test');
+  assert.match(liveDeliveries.email[0].payload.text, /student-live-delivery/);
+  assert.equal(liveDeliveries.email[0].authorization, 'Bearer local-dunning-delivery-secret');
+  assert.equal(liveDeliveries.sms.length, 1, 'un SMS réel doit atteindre la passerelle locale');
+  assert.equal(liveDeliveries.sms[0].payload.to, '+242065000004');
+  assert.match(liveDeliveries.sms[0].payload.message, /student-live-delivery/);
+  assert.equal(liveDeliveries.sms[0].authorization, 'Bearer local-dunning-delivery-secret');
+  const repeatedLive = await deliverDunning({ schoolId: 'dunning-test', row: liveInvoice, stage: 'J', deliveryMode: 'manual' });
+  assert.equal(repeatedLive.created, false, 'la même relance ne doit pas doubler les envois');
+  assert.equal(liveDeliveries.email.length, 1);
+  assert.equal(liveDeliveries.sms.length, 1);
+} finally {
+  await new Promise((resolve, reject) => deliveryRelay.close((error) => error ? reject(error) : resolve()));
+}
+
 saveSettings('dunning-test', { dunningEnabled: false, automaticDunningEnabled: true });
 assert.equal(settingsOf('dunning-test').automaticDunningEnabled, false,
   'disabling dunning also disables its automatic schedule');
 
 console.log('✓ Relances : manuel e-mail + SMS, automatique e-mail seulement, intervalle de trois jours, files, reprise idempotente et cron protégé.');
+console.log('✓ Relance manuelle de bout en bout : e-mail et SMS acceptés par des relais locaux si abonnement actif; un doublon ne renvoie rien.');

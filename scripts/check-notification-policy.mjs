@@ -163,6 +163,8 @@ try {
   }, 'school-a');
   assert.equal(matrix.paiement.email, true, 'l’e-mail ne peut pas être désactivé');
   assert.equal(matrix.paiement.sms, false, 'la préférence SMS par événement reste modifiable');
+  assert.equal(settings.familySmsEnabled('relance', 'school-a'), false,
+    'une relance financière doit respecter la préférence SMS des paiements');
   assert.equal(matrix.paiement.whatsapp, true, 'WhatsApp peut être activé explicitement');
   assert.equal(matrix.inscription.sms, false, 'une catégorie non autorisée ne peut pas réactiver les SMS');
   assert.equal(matrix.message.sms, false, 'une réponse de messagerie ne peut pas réactiver les SMS');

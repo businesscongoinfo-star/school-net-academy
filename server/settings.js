@@ -354,7 +354,9 @@ export function saveParentSmsDeliveryEnabled(tenantId, enabled) {
 
 /** Les SMS de notification aux parents suivent la liste autorisée, la préférence de l'école et sa matrice. */
 export function familySmsEnabled(kind, tenantId = null) {
-  const key = kind === 'presence' ? 'absence' : kind;
+  // Les relances de frais sont une notification financière : elles suivent la
+  // préférence SMS « paiement » de l’établissement, comme les reçus.
+  const key = kind === 'presence' ? 'absence' : kind === 'relance' ? 'paiement' : kind;
   if (!FAMILY_SMS_EVENT_SET.has(key)) return false;
   return parentSmsDeliveryEnabled(tenantId) && channelEnabled(key, 'sms', tenantId);
 }
