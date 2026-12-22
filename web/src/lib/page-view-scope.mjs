@@ -2,7 +2,6 @@
 // routes are intentionally excluded from audience totals.
 const PUBLIC_CONTENT_PATHS = new Set([
   '/',
-  '/inscription',
   '/ecoles',
   '/conditions',
   '/confidentialite',

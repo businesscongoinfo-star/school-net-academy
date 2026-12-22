@@ -9,12 +9,12 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isPublicContentPage, shouldCountPublicView } from '../web/src/lib/page-view-scope.mjs';
 
-for (const pathname of ['/', '/inscription', '/ecoles', '/ecoles/ecole-demo', '/conditions', '/confidentialite']) {
+for (const pathname of ['/', '/ecoles', '/ecoles/ecole-demo', '/conditions', '/confidentialite']) {
   assert.equal(isPublicContentPage(pathname), true, `${pathname} doit être une page publique de contenu`);
 }
 for (const pathname of [
-  '/connexion', '/mot-de-passe-oublie', '/reinitialiser', '/invitation', '/activation-etudiant',
-  '/espace-etudiant', '/paiement/succes', '/paiement/annule', '/dossier/abc', '/verifier/abc',
+  '/connexion', '/inscription', '/mot-de-passe-oublie', '/reinitialiser', '/invitation', '/activation-etudiant',
+  '/espace-etudiant', '/desabonnement', '/paiement/succes', '/paiement/annule', '/dossier/abc', '/verifier/abc',
   '/app/paiements', '/plateforme', '/autre-page',
 ]) {
   assert.equal(isPublicContentPage(pathname), false, `${pathname} ne doit pas entrer dans les vues publiques`);
