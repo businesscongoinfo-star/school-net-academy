@@ -3193,12 +3193,16 @@ async function main() {
     expect(Array.isArray(json.events) && json.events.length >= 8, 'événements manquants');
     expect(json.matrix?.paiement, 'matrice incomplète');
     const previous = json.matrix.paiement;
+    expect(previous.email === true && typeof previous.sms === 'boolean', 'politique initiale de paiement inattendue');
+    const nextSms = !previous.sms;
     const saved = await admin.ok('PUT', '/api/notifications/settings', {
-      matrix: { paiement: { email: !previous.email, sms: previous.sms } },
+      matrix: { paiement: { email: previous.email, sms: nextSms } },
     });
-    expect(saved.matrix.paiement.email === !previous.email, 'bascule non enregistrée');
-    await admin.ok('PUT', '/api/notifications/settings', { matrix: { paiement: previous } });
-    return `${json.events.length} événements · canaux ${json.channels.email.ready ? 'e-mail prêt' : 'e-mail à configurer'}`;
+    expect(saved.matrix.paiement.email === true, 'les e-mails familiaux doivent rester activés');
+    expect(saved.matrix.paiement.sms === nextSms, 'bascule SMS non enregistrée');
+    const restored = await admin.ok('PUT', '/api/notifications/settings', { matrix: { paiement: previous } });
+    expect(restored.matrix.paiement.sms === previous.sms, 'préférence SMS non restaurée');
+    return `${json.events.length} événements · préférence SMS enregistrée · e-mail familial toujours actif`;
   });
 
   await check('Accès & notifications', 'Enseignant ne modifie pas la matrice → 403', async () => {
@@ -3685,7 +3689,6 @@ async function main() {
   await check('Assistance', 'Ticket ouvert par un parent : cloisonnement, réponse direction & plateforme', async () => {
     const parentClient = await login('parent');
     const teacherClient = await login('teacher');
-    const beforeSms = await superClient.ok('GET', '/api/platform/sms');
     const created = await parentClient.ok('POST', '/api/support/tickets', {
       subject: 'Audit — assistance famille sur accès',
       category: 'acces',
@@ -3714,11 +3717,12 @@ async function main() {
     expect((parentInbox.items ?? []).some((item) => item.kind === 'support' && item.title.includes(ticket.reference)),
       'parent non notifié de la réponse au ticket');
     const afterSms = await superClient.ok('GET', '/api/platform/sms');
-    expect((afterSms.stats?.total ?? 0) > (beforeSms.stats?.total ?? 0), 'aucun SMS envoyé au parent pour le ticket');
+    expect(!(afterSms.items ?? []).some((item) => String(item.body ?? '').includes(ticket.reference)),
+      'SMS de support envoyé malgré la politique qui réserve les SMS parents aux catégories autorisées');
     const mails = await superClient.ok('GET', '/api/platform/emails');
     expect((mails.items ?? []).some((item) => item.to === ACCOUNTS.parent && item.kind === 'support'),
       'e-mail support absent pour le parent');
-    return `${ticket.reference} · direction + plateforme · e-mail + SMS`;
+    return `${ticket.reference} · direction + plateforme · notification + e-mail (SMS non autorisé)`;
   });
 
   await check('Notifications', 'Appel groupé (POST /attendance/bulk) → tuteur prévenu', async () => {
@@ -4369,9 +4373,12 @@ async function main() {
     }
   });
 
-  await check('Familles prévenues par e-mail', 'Chaque mouvement (note) part par e-mail ET par SMS', async () => {
-    // La promesse produit : le parent est prévenu sur les deux canaux, même
-    // quand l'appelant ne rédige pas de texte de SMS.
+  await check('Familles prévenues par e-mail', 'Note saisie → e-mail au tuteur, sans SMS non autorisé', async () => {
+    // Les notes sont des événements non urgents : le SMS est réservé par la
+    // politique de plateforme à l'absence, au paiement et aux annonces officielles.
+    const settings = await admin.ok('GET', '/api/notifications/settings');
+    expect(settings.matrix?.note?.email === true && settings.matrix?.note?.sms === false,
+      'politique de canal inattendue pour une note');
     const created = await admin.ok('POST', '/api/grades', {
       studentId, subject: 'AuditNotif', term: 'Trimestre 1', score: 12, coefficient: 1,
     }, 201);
@@ -4382,10 +4389,9 @@ async function main() {
     expect(mailRow, 'aucun e-mail pour la note');
     const sms = await superClient.ok('GET', '/api/platform/sms');
     const smsRow = (sms.items ?? []).find((item) => /AuditNotif/.test(`${item.body ?? ''}`));
-    expect(smsRow, 'aucun SMS pour la note');
-    expect(/^SchoolNet :/.test(smsRow.body), `texte SMS inattendu : ${String(smsRow.body).slice(0, 60)}`);
+    expect(!smsRow, 'un SMS a été envoyé pour une note hors politique');
     if (row?.id) await admin.del(`/api/grades/${row.id}`);
-    return 'e-mail + SMS générés pour une note';
+    return 'e-mail envoyé · aucun SMS pour cette catégorie non urgente';
   });
 
   await check('Super administration', 'Relais e-mail : une adresse e-mail dans « URL » est refusée', async () => {

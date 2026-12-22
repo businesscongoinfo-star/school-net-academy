@@ -76,6 +76,7 @@ const dashboardFiles = [
   'web/src/pages/dashboard/teacher-dashboard.tsx',
   'web/src/pages/dashboard/parent-dashboard.tsx',
   'web/src/pages/dashboard/staff-dashboard.tsx',
+  'web/src/pages/dashboard/academic-dashboard.tsx',
   'web/src/components/school-comms.tsx',
   'web/src/components/charts.tsx',
 ];
@@ -91,6 +92,52 @@ for (const path of dashboardFiles) {
   const staticLabel = /\b(?:label|hint):\s*(['"])((?:\\.|(?!\1)[\s\S])*?)\1/g;
   for (const match of source.matchAll(staticLabel)) {
     required.add(readQuoted(`${match[1]}${match[2]}${match[1]}`, 0).value);
+  }
+}
+
+// Le tableau de bord universitaire/institut/centre passe beaucoup de libellés
+// au traducteur par des propriétés (`t(profile.title)`, `t(step.label)`).
+// Ils échappent donc à l'analyse des appels t() littéraux ci-dessus.
+const academicSource = read('web/src/pages/dashboard/academic-dashboard.tsx');
+const academicCopy = /\b(?:title|intro|learnerLabel|programLabel|structureLabel|courseLabel|feeLabel|agendaTitle|operationsTitle|label|hint):\s*(['"])((?:\\.|(?!\1)[\s\S])*?)\1/g;
+for (const match of academicSource.matchAll(academicCopy)) {
+  required.add(readQuoted(`${match[1]}${match[2]}${match[1]}`, 0).value);
+}
+for (const greeting of ['Bonjour', 'Bon après-midi', 'Bonsoir']) required.add(greeting);
+
+// Les libellés de navigation changent selon le type d’établissement. Le tableau
+// source est transformé avant d’être passé à t(), donc inventorions ses valeurs.
+const institutionTypesSource = read('web/src/lib/institution-types.ts');
+const institutionLabelsStart = institutionTypesSource.indexOf('const labels:');
+const institutionLabelsEnd = institutionTypesSource.indexOf('\n  return labels', institutionLabelsStart);
+if (institutionLabelsStart < 0 || institutionLabelsEnd < 0) throw new Error('Could not find institution navigation labels.');
+const institutionLabels = institutionTypesSource.slice(institutionLabelsStart, institutionLabelsEnd);
+const mappedLabel = /:\s*(['"])((?:\\.|(?!\1)[\s\S])*?)\1/g;
+for (const match of institutionLabels.matchAll(mappedLabel)) {
+  required.add(readQuoted(`${match[1]}${match[2]}${match[1]}`, 0).value);
+}
+const institutionOptionsStart = institutionTypesSource.indexOf('export const INSTITUTION_TYPE_OPTIONS');
+const institutionOptionsEnd = institutionTypesSource.indexOf('export type InstitutionType', institutionOptionsStart);
+for (const match of institutionTypesSource.slice(institutionOptionsStart, institutionOptionsEnd).matchAll(/\blabel:\s*(['"])((?:\\.|(?!\1)[\s\S])*?)\1/g)) {
+  required.add(readQuoted(`${match[1]}${match[2]}${match[1]}`, 0).value);
+}
+
+// Autres libellés choisis par le rôle et le type d’établissement, puis transmis
+// indirectement à t() (enfants/étudiants, classe/programme, frais, période).
+const internalModes = new Set(['early_childhood', 'school', 'university', 'institute', 'training', 'mixed']);
+for (const path of [
+  'web/src/pages/dashboard/staff-dashboard.tsx',
+  'web/src/pages/dashboard/teacher-dashboard.tsx',
+  'web/src/pages/dashboard/parent-dashboard.tsx',
+]) {
+  const source = read(path);
+  const dynamicLabels = /\b(?:const|let)\s+(?:learnerLabel|groupLabel|feeLabel|institutionName|periodLabel)\s*=([\s\S]*?);/g;
+  for (const definition of source.matchAll(dynamicLabels)) {
+    const literals = /(['"])((?:\\.|(?!\1)[\s\S])*?)\1/g;
+    for (const match of definition[1].matchAll(literals)) {
+      const value = readQuoted(`${match[1]}${match[2]}${match[1]}`, 0).value;
+      if (!internalModes.has(value)) required.add(value);
+    }
   }
 }
 

@@ -113,7 +113,7 @@ export const DEFAULT_CONTENT: SiteContent = {
         { heading: '3. Hébergement et sous-traitants', body: "L’application est hébergée sur Render. Selon la configuration du service, Supabase peut être utilisé pour la persistance des données ; des prestataires distincts peuvent intervenir pour les e-mails, SMS ou paiements. Leurs services et lieux de traitement dépendent de la configuration effective. Aucune donnée personnelle n’est vendue." },
         { heading: '4. Durée de conservation', body: 'Les données sont conservées pendant l’utilisation du service et selon les besoins de sauvegarde, de sécurité et les obligations légales applicables. Contactez-nous pour connaître les modalités d’export ou de suppression et les délais applicables à votre demande.' },
         { heading: '5. Vos droits', body: 'Vous pouvez demander l’accès, la rectification, l’export ou la suppression des données de votre établissement en écrivant à {contactEmail}. Chaque e-mail de newsletter contient un lien de désabonnement immédiat.' },
-        { heading: '6. Sécurité', body: 'Sessions signées (HMAC), mots de passe hachés, accès aux modules contrôlés par rôle, journal des connexions et sauvegardes chiffrées en transit (TLS).' },
+        { heading: '6. Sécurité', body: 'Les échanges avec l’application sont chiffrés en transit lorsque l’adresse HTTPS est utilisée. Les mots de passe sont hachés avec scrypt, les sessions sont signées (HMAC) et les accès aux modules sont contrôlés par rôle. Les sauvegardes et leur durée de conservation dépendent du fournisseur d’hébergement et de la configuration active.' },
       ],
     },
   },

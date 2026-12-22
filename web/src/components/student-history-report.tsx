@@ -28,10 +28,16 @@ export function StudentHistoryReport({ data, isLoading, isError, onRetry }: {
   const { student, schooling, grades, attendance, payments, documents, permissions } = data;
   const printReport = () => {
     document.body.classList.add('printing-student-record');
-    const cleanup = () => document.body.classList.remove('printing-student-record');
-    window.addEventListener('afterprint', cleanup, { once: true });
+    let fallback: number | undefined;
+    const cleanup = () => {
+      document.body.classList.remove('printing-student-record');
+      window.removeEventListener('afterprint', cleanup);
+      if (fallback !== undefined) window.clearTimeout(fallback);
+    };
+    window.addEventListener('afterprint', cleanup);
+    // Certains navigateurs mobiles omettent `afterprint` après le dialogue natif.
+    fallback = window.setTimeout(cleanup, 120_000);
     window.print();
-    window.setTimeout(cleanup, 45_000);
   };
 
   return <div className="student-history-print stack gap-12">

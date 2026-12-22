@@ -11,6 +11,7 @@ import type { Meta } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { hasStaffPermission } from '../lib/staff-permissions';
 import { colorFor, formatAverage, formatDate, formatMoney } from '../lib/format';
+import { appreciationOf } from '../lib/labels';
 import { datedFilename, downloadCsv } from '../lib/csv';
 import {
   Avatar, Badge, Button, Card, EmptyState, Field, IconButton, Input, PageHeader, Pagination, ScorePill,
@@ -315,16 +316,19 @@ export function Results() {
     ...(meta.data?.academicLevels ?? []), ...(meta.data?.levels ?? []), newSubject.level,
   ].filter(Boolean))];
   const stats = data?.stats;
-  const resultThresholdOn20 = data?.profile.scale
-    ? data.profile.passing * 20 / data.profile.scale : 10;
-  const resultThresholdLabel = data?.profile
-    ? data.profile.scale === 20
-      ? `${formatAverage(data.profile.passing)}/20`
-      : `${formatAverage(resultThresholdOn20)}/20 (${formatAverage(data.profile.passing)}/${data.profile.scale})`
+  const resultProfile = data?.profile;
+  const resultThresholdOn20 = resultProfile?.scale
+    ? resultProfile.passing * 20 / resultProfile.scale : 10;
+  const resultThresholdLabel = resultProfile
+    ? resultProfile.scale === 20
+      ? `${formatAverage(resultProfile.passing)}/20`
+      : `${formatAverage(resultThresholdOn20)}/20 (${formatAverage(resultProfile.passing)}/${resultProfile.scale})`
     : `${formatAverage(10)}/20`;
   const resultAverageMention = stats?.moyenne === null || stats?.moyenne === undefined || !data
     ? 'Non évalué'
-    : mentionOnProfile(stats.moyenne, data.profile);
+    : resultProfile
+      ? mentionOnProfile(stats.moyenne, resultProfile)
+      : appreciationOf(stats.moyenne).label;
   const choiceFor = (item: PromotionItem): PromotionChoice => promotionChoices[item.studentId] ?? ({
     decision: item.suggestedDecision === 'pending' ? '' : item.suggestedDecision,
     targetClassId: item.suggestedDecision === 'promoted' ? item.targetClassId ?? '' : '',
@@ -628,7 +632,7 @@ export function Results() {
 
       <div className="grid grid-4">
         <StatCard label={t("Élèves évalués")} value={stats?.eleves ?? 0} icon={Users} loading={isLoading} foot={<span>{data?.term}</span>} />
-        <StatCard label={t("Moyenne générale")} value={`${formatAverage(stats?.moyenne ?? null)}/20`} icon={Award} tone="violet" loading={isLoading} foot={<Badge tone={resultToneOnProfile(stats?.moyenne, data?.profile)}>{resultAverageMention}</Badge>} />
+        <StatCard label={t("Moyenne générale")} value={`${formatAverage(stats?.moyenne ?? null)}/20`} icon={Award} tone="violet" loading={isLoading} foot={<Badge tone={resultToneOnProfile(stats?.moyenne, data?.profile)}>{t(resultAverageMention)}</Badge>} />
         <StatCard label={t("Taux de réussite")} value={`${stats?.reussite ?? 0}%`} icon={TrendingUp} tone="info" loading={isLoading} foot={<span>{t("Seuil de réussite")} : {resultThresholdLabel}</span>} />
         <StatCard label={t("Évaluations saisies")} value={stats?.evaluations ?? 0} icon={ClipboardCheck} tone="amber" loading={isLoading} foot={<span>{subjects.length} matière(s) notée(s)</span>} />
       </div>

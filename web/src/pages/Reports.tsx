@@ -50,11 +50,11 @@ export function Reports() {
 
   const kpis = data?.kpis;
   const risk = data?.risk ?? [];
-  const canViewFinance = data?.permissions.canViewFinance ?? false;
-  const canViewAttendance = data?.permissions.canViewAttendance ?? false;
-  const canViewGrades = data?.permissions.canViewGrades ?? false;
-  const canViewStudents = data?.permissions.canViewStudents ?? false;
-  const canViewGuardianContacts = data?.permissions.canViewGuardianContacts ?? false;
+  const canViewFinance = data?.permissions?.canViewFinance ?? false;
+  const canViewAttendance = data?.permissions?.canViewAttendance ?? false;
+  const canViewGrades = data?.permissions?.canViewGrades ?? false;
+  const canViewStudents = data?.permissions?.canViewStudents ?? false;
+  const canViewGuardianContacts = data?.permissions?.canViewGuardianContacts ?? false;
   const availableRiskSignals = [
     canViewAttendance ? 'assiduité' : null,
     canViewFinance ? 'frais' : null,
@@ -152,8 +152,16 @@ export function Reports() {
   const printReport = () => {
     const root = document.documentElement;
     root.classList.add('report-print-mode');
-    const cleanup = () => root.classList.remove('report-print-mode');
-    window.addEventListener('afterprint', cleanup, { once: true });
+    let fallback: number | undefined;
+    const cleanup = () => {
+      root.classList.remove('report-print-mode');
+      window.removeEventListener('afterprint', cleanup);
+      if (fallback !== undefined) window.clearTimeout(fallback);
+    };
+    window.addEventListener('afterprint', cleanup);
+    // Certains navigateurs mobiles omettent `afterprint`; rétablir l’interface
+    // après une fenêtre généreuse évite de laisser l’état d’impression actif.
+    fallback = window.setTimeout(cleanup, 120_000);
     window.print();
   };
 
