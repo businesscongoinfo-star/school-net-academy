@@ -19,7 +19,7 @@ import { all, get, isDirty } from './db.js';
 import { defaultSmsText, notify, notifyGuardian, sendSms, sendWhatsApp } from './platform.js';
 import { renderEmail, sendMail } from './mailer.js';
 import { flush } from './persist.js';
-import { channelEnabled, mailReady } from './settings.js';
+import { channelEnabled } from './settings.js';
 import { staffCanAccess } from './roles.js';
 import { publicAppUrl } from './env.js';
 
@@ -129,7 +129,9 @@ export async function notifyStaff({
       notify({ userId: user.id, tenantId: schoolId, kind, title, body, link });
     } catch { /* notification non bloquante */ }
   });
-  if (email && mailReady()) {
+  if (email) {
+    // Envoyer à sendMail même sans fournisseur : l'outbox conserve l'e-mail en
+    // attente pour reprise dès qu'une intégration est rétablie.
     await Promise.all(recipients.map((user) => emailTo({
       to: user.email, name: user.name, title, body, kind,
       ctaPath: link, ctaLabel, footnote: `${schoolName(schoolId)} · notification automatique.`,
@@ -257,12 +259,15 @@ export async function notifyAnnouncement({ announcement, schoolId, excludeUserId
   const emailAllowed = channelEnabled(eventKind, 'email', schoolId);
   const smsAllowed = channelEnabled(eventKind, 'sms', schoolId);
   const whatsappAllowed = channelEnabled(eventKind, 'whatsapp', schoolId);
-  const targets = recipients.filter((user) => user.role === 'parent' || (mailReady() && (user.role === 'teacher' || user.role === 'admin')));
+  // Les e-mails admin/enseignant doivent aussi être mis en file quand le
+  // fournisseur est momentanément indisponible; les comptes étudiants ont un
+  // alias interne sans boîte réelle et restent exclus.
+  const targets = recipients.filter((user) => ['parent', 'teacher', 'admin'].includes(user.role));
   for (let index = 0; index < targets.length; index += 8) {
     const batch = targets.slice(index, index + 8);
     await Promise.all(batch.map(async (user) => {
       const tasks = [];
-      if (emailAllowed && (user.role === 'parent' || mailReady())) {
+      if (emailAllowed) {
         tasks.push(emailTo({
           to: user.email, name: user.name, kind: eventKind,
           title: `${eventLabel} : ${announcement.title}`,

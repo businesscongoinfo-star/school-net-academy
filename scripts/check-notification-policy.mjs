@@ -419,7 +419,45 @@ try {
   assert.equal(emailRows('alerte-superadmin').filter((row) => /Verrouillage/.test(row.subject)).length, lockoutBefore + 1,
     'le verrouillage ne produit qu’une alerte au franchissement du seuil');
 
+  // Sans fournisseur, les e-mails du personnel doivent être conservés en file
+  // (pas supprimés silencieusement parce que mailReady() est faux).
+  addUser({ id: 'notify-admin-queue', email: 'admin-queue@example.test', name: 'Direction en file', role: 'admin', tenantId: 'school-a' });
+  addUser({ id: 'notify-teacher-queue', email: 'teacher-queue@example.test', name: 'Enseignant en file', role: 'teacher', tenantId: 'school-a' });
+  process.env.MAIL_PROVIDER = 'none';
+  const callsBeforeQueue = mailCalls.length;
+  const beforeStaffQueue = emailRows().length;
+  const staffRecipients = await notifications.notifyStaff({
+    schoolId: 'school-a', title: 'Notification à mettre en file', body: 'Test sans fournisseur.', kind: 'test-notification',
+  });
+  assert.equal(staffRecipients, 3);
+  const staffQueue = emailRows().slice(beforeStaffQueue);
+  assert.equal(staffQueue.length, 3, 'chaque direction/enseignant doit créer une entrée de file');
+  assert.deepEqual(new Set(staffQueue.map((item) => item.to_email)), new Set([
+    'admin-queue@example.test', 'teacher-queue@example.test', 'lockout@example.test',
+  ]));
+  assert(staffQueue.every((item) => item.status === 'en_attente'), 'les e-mails sans fournisseur restent en attente');
+  assert.equal(mailCalls.length, callsBeforeQueue, 'le test sans fournisseur ne doit pas appeler le relais local');
+
+  const beforeAnnouncementQueue = emailRows().length;
+  await notifications.notifyAnnouncement({
+    schoolId: 'school-a',
+    announcement: { id: 'announcement-queue', title: 'Annonce en file', body: 'Relais à rétablir.', category: 'annonce', audience: 'enseignants' },
+  });
+  const announcementQueue = emailRows().slice(beforeAnnouncementQueue);
+  assert.equal(announcementQueue.length, 1, 'l’annonce à l’équipe doit aussi être conservée sans fournisseur');
+  assert.equal(announcementQueue[0].to_email, 'teacher-queue@example.test');
+  assert.equal(announcementQueue[0].status, 'en_attente');
+
+  process.env.MAIL_PROVIDER = 'relay';
+  const { flushMailQueue } = await import('../server/mailer.js');
+  await flushMailQueue({ limit: 40 });
+  for (const queued of [...staffQueue, ...announcementQueue]) {
+    assert.equal(get('SELECT status FROM email_outbox WHERE id = ?', queued.id)?.status, 'envoye',
+      'la file du personnel doit être vidée après rétablissement du relais');
+  }
+
   console.log('✓ politique SMS parentale, e-mails obligatoires, annonces/communiqués et alertes superadmin');
+  console.log('✓ e-mails du personnel sans fournisseur : mise en file persistante au lieu d’une suppression silencieuse');
 } finally {
   if (appServer) await new Promise((resolve) => appServer.close(resolve));
   closeDatabase();
