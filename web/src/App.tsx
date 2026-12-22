@@ -82,6 +82,27 @@ function Splash() {
   );
 }
 
+let lastPageViewLocationKey: string | null = null;
+
+/** Tracks one anonymous view per router navigation, without sending its URL. */
+function PageViewTracker() {
+  const { key } = useLocation();
+  useEffect(() => {
+    const locationKey = key || 'default';
+    if (lastPageViewLocationKey === locationKey) return;
+    lastPageViewLocationKey = locationKey;
+    void fetch('/api/page-views', {
+      method: 'POST',
+      credentials: 'omit',
+      keepalive: true,
+      referrerPolicy: 'no-referrer',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }).catch(() => undefined);
+  }, [key]);
+  return null;
+}
+
 const TITLES: Record<string, string> = {
   '/': 'School Net Academy — Gestion scolaire',
   '/connexion': 'Connexion',
@@ -239,6 +260,7 @@ export function App() {
   return (
     <ErrorBoundary>
       <StaticI18nAttributes />
+      <PageViewTracker />
       <RouteTitle />
       <Routes>
       <Route path="/" element={<Landing />} />

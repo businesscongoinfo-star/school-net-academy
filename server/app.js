@@ -26,6 +26,7 @@ import { recentActivity } from './helpers.js';
 import { get as dbGet, db as rawDb } from './db.js';
 import { requestLogger, recordRequest as requestLoggerReport, recent as recentRequests } from './diagnostics.js';
 import { recordRequest as recordPlatformMetric, flushMetrics, pruneMetrics } from './metrics.js';
+import { recordPageView } from './page-views.js';
 
 import authRoutes from './routes/auth.js';
 import dashboardRoutes from './routes/dashboard.js';
@@ -419,7 +420,8 @@ app.use(requestLogger);
  * dégrader le temps de réponse sur mobile.
  */
 app.use((req, res, next) => {
-  if (!req.path.startsWith('/api')) return next();
+  if (!req.path.startsWith('/api') || req.path === '/api/page-views'
+      || req.path === '/api/platform/page-views') return next();
   const started = process.hrtime.bigint();
   res.on('finish', () => {
     try {
@@ -427,6 +429,23 @@ app.use((req, res, next) => {
     } catch { /* la supervision ne casse jamais une requête */ }
   });
   next();
+});
+
+// Endpoint sans authentification pour compter les pages ouvertes. Il ne reçoit
+// que l'objet JSON vide, ne lit aucun en-tête d'identification et renvoie
+// uniquement l'état du compteur; les URL de page ne sont jamais transmises.
+app.post('/api/page-views', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const body = req.body;
+  const isEmptyBody = body !== null && typeof body === 'object'
+    && !Array.isArray(body) && Object.keys(body).length === 0;
+  if (!isEmptyBody) return res.status(400).json({ error: 'Aucune donnée de page ne doit être envoyée.' });
+  try {
+    await recordPageView();
+    return res.status(204).end();
+  } catch {
+    return res.status(503).json({ error: 'Le compteur de vues est momentanément indisponible.' });
+  }
 });
 
 // Consolidation périodique et purge des relevés anciens (30 jours).

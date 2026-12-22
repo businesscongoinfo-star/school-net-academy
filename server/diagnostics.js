@@ -17,7 +17,8 @@ export function recordRequest(entry) {
 
 /** Middleware : mesure chaque requête /api et mémorise les échecs. */
 export function requestLogger(req, res, next) {
-  if (!req.path.startsWith('/api')) return next();
+  if (!req.path.startsWith('/api') || req.path === '/api/page-views'
+      || req.path === '/api/platform/page-views') return next();
   const started = Date.now();
   res.on('finish', () => {
     recordRequest({

@@ -869,6 +869,13 @@ CREATE TABLE IF NOT EXISTS platform_metrics (
   updated_at TEXT NOT NULL
 );
 
+-- Repli local de développement uniquement ; les vues de production sont
+-- enregistrées dans page_view_daily_counts via le stockage partagé Supabase.
+CREATE TABLE IF NOT EXISTS page_view_counts (
+  day TEXT PRIMARY KEY,
+  views INTEGER NOT NULL DEFAULT 0 CHECK (views >= 0)
+);
+
 CREATE TABLE IF NOT EXISTS support_tickets (
   id TEXT PRIMARY KEY,
   reference TEXT NOT NULL UNIQUE,

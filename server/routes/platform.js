@@ -37,6 +37,7 @@ import {
 import { activeTeamSeatCount } from '../teamSeats.js';
 import { notifyStaff, notifyTicketCreator } from '../notify.js';
 import { metricsSnapshot, healthProbe } from '../metrics.js';
+import { pageViewTotals } from '../page-views.js';
 import {
   MODULES, MODULE_CODES, modulesForTenant, setPlatformModuleOverride, moduleByCode,
 } from '../modules.js';
@@ -422,6 +423,13 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
     emailStatus: emailResult.status,
     message: `Espace créé. Mot de passe provisoire : ${password}. Il doit être remplacé lors de la première connexion, avant l’accès au portail.`,
   });
+}));
+
+/* ------------------------------- Vues du site --------------------------- */
+
+router.get('/page-views', requirePlatform('owner'), asyncHandler(async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(await pageViewTotals());
 }));
 
 /* ------------------------------- Vue d'ensemble -------------------------- */
