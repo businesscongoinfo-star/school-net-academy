@@ -1,6 +1,6 @@
 -- Comptage agrégé des vues de pages (sans visiteurs uniques ni données de requête).
 -- Appliquer sur le projet Supabase de l'application :
---   psql "$DATABASE_URL" -f supabase/migrations/20261101000001_page_view_counts.sql
+--   psql "$DATABASE_URL" -f supabase/migrations/20261222121849_page_view_daily_counts.sql
 -- Les seuls champs conservés sont le jour UTC et son total de vues.
 
 create table if not exists public.page_view_daily_counts (
