@@ -28,6 +28,7 @@ import { staffModulesOf, staffPermissionsOf, staffRoleLabel } from '../roles.js'
 import { studentPortalEnabled } from '../flags.js';
 import { studentIdentity } from '../studentPortal.js';
 import { publicAppUrl } from '../env.js';
+import { deferSuperAdminAlert } from '../superadmin-alerts.js';
 
 const router = Router();
 
@@ -200,6 +201,14 @@ router.post('/login', asyncHandler(async (req, res) => {
     if (!user) verifyPassword(password, UNKNOWN_USER_HASH);
     recordLogin(user ?? { email: key }, req, 'echec', 'identifiants');
     failedAttempt(limit, record);
+    if (user && Number(record.count) < 8 && Number(record.count) + 1 >= 8) {
+      deferSuperAdminAlert({
+        eventKey: `login-lockout:${user.id}:${Date.now()}`,
+        title: 'Verrouillage temporaire après échecs de connexion',
+        body: `Le compte ${user.email} a atteint huit tentatives de connexion échouées. Les nouvelles tentatives sont temporairement bloquées pendant cinq minutes.`,
+        tenantId: user.tenant_id ?? null,
+      }, res);
+    }
     throw new HttpError(401, 'Adresse e-mail ou mot de passe incorrect.');
   }
   if (String(user.status ?? 'actif') !== 'actif') {

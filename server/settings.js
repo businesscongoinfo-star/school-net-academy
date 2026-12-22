@@ -336,18 +336,43 @@ export function mailReady() {
 
 /* ------------------------- Notifications familles ------------------------- */
 
+/** SMS de notification autorisés aux parents par politique de plateforme. */
+export const FAMILY_SMS_EVENTS = Object.freeze(['absence', 'paiement', 'annonce', 'communique']);
+const FAMILY_SMS_EVENT_SET = new Set(FAMILY_SMS_EVENTS);
+
+/** Préférence générale d'envoi des SMS de notification aux parents, isolée par école. */
+export function parentSmsDeliveryEnabled(tenantId = null) {
+  if (!tenantId) return true;
+  return getSetting(`parent_sms_enabled:${tenantId}`, true) !== false;
+}
+
+export function saveParentSmsDeliveryEnabled(tenantId, enabled) {
+  if (!tenantId) return false;
+  setSetting(`parent_sms_enabled:${tenantId}`, enabled === true);
+  return parentSmsDeliveryEnabled(tenantId);
+}
+
+/** Les SMS de notification aux parents suivent la liste autorisée, la préférence de l'école et sa matrice. */
+export function familySmsEnabled(kind, tenantId = null) {
+  const key = kind === 'presence' ? 'absence' : kind;
+  if (!FAMILY_SMS_EVENT_SET.has(key)) return false;
+  return parentSmsDeliveryEnabled(tenantId) && channelEnabled(key, 'sms', tenantId);
+}
+
 /**
- * Événements qui préviennent les familles. E-mail et SMS de pointage sont
- * obligatoires; les autres restent actifs par défaut. WhatsApp doit être activé
- * explicitement par l'établissement afin d'éviter les doublons et frais inattendus.
+ * Événements qui préviennent les familles. Les e-mails parents sont toujours
+ * activés; les SMS sont réservés aux quatre catégories autorisées. Le pointage
+ * reste activé dans la matrice, mais l'interrupteur d'école peut suspendre tous
+ * les SMS aux parents. WhatsApp reste désactivé par défaut.
  */
 export const FAMILY_EVENTS = [
   { kind: 'inscription', label: 'Inscription / nouvelle fiche élève', description: 'Confirmation et carte scolaire.' },
   { kind: 'paiement', label: 'Paiement enregistré', description: 'Montant, référence et reçu.' },
   { kind: 'note', label: 'Note saisie ou modifiée', description: 'Nouvelle note et moyenne de la matière.' },
-  { kind: 'absence', label: 'Pointage et présence', description: 'Chaque création ou correction — présent, absent, retard ou excusé — y compris par carte. E-mail et SMS obligatoires.' },
+  { kind: 'absence', label: 'Pointage et présence', description: 'Chaque création ou correction — présent, absent, retard ou excusé — y compris par carte.' },
   { kind: 'admission', label: 'Candidature et décision', description: 'Dossier reçu, convocation, décision.' },
   { kind: 'annonce', label: 'Annonce de l’établissement', description: 'Communication collective.' },
+  { kind: 'communique', label: 'Communiqué de l’établissement', description: 'Information officielle adressée aux familles.' },
   { kind: 'bibliotheque', label: 'Prêt de bibliothèque', description: 'Emprunt et retour.' },
   { kind: 'carte', label: 'Carte scolaire', description: 'Émission et pointage.' },
   { kind: 'document', label: 'Document et bulletin', description: 'Bulletins, attestations, pièces.' },
@@ -375,9 +400,10 @@ export function notificationSettings(tenantId = null) {
   for (const event of FAMILY_EVENTS) {
     const entry = stored[event.kind] || {};
     const attendanceEvent = event.kind === 'absence';
+    const smsAllowed = FAMILY_SMS_EVENT_SET.has(event.kind);
     matrix[event.kind] = {
-      email: attendanceEvent ? true : entry.email !== false,
-      sms: attendanceEvent ? true : entry.sms !== false,
+      email: true,
+      sms: !smsAllowed ? false : attendanceEvent ? true : entry.sms !== false,
       whatsapp: entry.whatsapp === true,
     };
   }
@@ -392,13 +418,19 @@ export function saveNotificationSettings(patch = {}, tenantId = null) {
     if (!current[kind] && !NOTIFY_DEFAULTS[kind]) continue;
     const previous = current[kind] ?? NOTIFY_DEFAULTS[kind];
     const attendanceEvent = kind === 'absence';
+    const smsAllowed = FAMILY_SMS_EVENT_SET.has(kind);
     current[kind] = {
-      email: attendanceEvent || (typeof value?.email === 'boolean' ? value.email : previous.email !== false),
-      sms: attendanceEvent || (typeof value?.sms === 'boolean' ? value.sms : previous.sms !== false),
+      email: true,
+      sms: !smsAllowed ? false : attendanceEvent ? true
+        : typeof value?.sms === 'boolean' ? value.sms : previous.sms !== false,
       whatsapp: typeof value?.whatsapp === 'boolean' ? value.whatsapp : previous.whatsapp === true,
     };
   }
   current.absence = { ...NOTIFY_DEFAULTS.absence, ...(current.absence ?? {}), email: true, sms: true };
+  for (const kind of Object.keys(current)) {
+    if (!FAMILY_SMS_EVENT_SET.has(kind)) current[kind] = { ...current[kind], email: true, sms: false };
+    else current[kind] = { ...current[kind], email: true };
+  }
   setSetting(storageKey, current);
   return notificationSettings(tenantId);
 }

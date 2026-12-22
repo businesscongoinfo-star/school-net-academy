@@ -157,8 +157,10 @@ export async function notifyTeacher(teacher, { title, body, sms = '', kind = 'en
     }));
   }
   if (sms && phone) {
-    tasks.push(sendSms({ tenantId: teacher.school_id ?? null, to: phone, body: sms }).catch(() => null));
-    if (channelEnabled(kind, 'whatsapp', teacher.school_id ?? null)) tasks.push(sendWhatsApp({ tenantId: teacher.school_id ?? null, to: phone, body: sms }).catch(() => null));
+    tasks.push(sendSms({ tenantId: teacher.school_id ?? null, to: phone, body: sms, recipientType: 'staff' }).catch(() => null));
+    if (channelEnabled(kind, 'whatsapp', teacher.school_id ?? null)) tasks.push(sendWhatsApp({
+      tenantId: teacher.school_id ?? null, to: phone, body: sms, recipientType: 'staff',
+    }).catch(() => null));
   }
   await Promise.all(tasks);
   return { email, phone };
@@ -193,7 +195,7 @@ export async function notifyTeacherCredentials(teacher, { password }) {
     + `Mot de passe provisoire : ${password}. Connexion : ${appLink('/connexion')}. `
     + 'Changez-le dès la première connexion.';
   const smsTask = phone
-    ? sendSms({ tenantId, to: phone, body: smsText, sensitive: true }).catch(() => null)
+    ? sendSms({ tenantId, to: phone, body: smsText, sensitive: true, recipientType: 'staff' }).catch(() => null)
     : Promise.resolve(null);
   const [emailResult, smsResult] = await Promise.all([emailTask, smsTask]);
   const deliveryStatus = (result) => ['envoye', 'simule', 'en_attente', 'bloque_abonnement', 'echec']
@@ -219,10 +221,12 @@ export async function notifyApplicant(admission, {
   if (sms && admission.guardian_phone) {
     tasks.push(sendSms({
       tenantId: admission.school_id ?? null, to: admission.guardian_phone, body: sms,
+      recipientType: 'parent', notificationKind: kind,
     }).catch(() => null));
     if (channelEnabled(kind, 'whatsapp', admission.school_id ?? null)) {
       tasks.push(sendWhatsApp({
         tenantId: admission.school_id ?? null, to: admission.guardian_phone, body: sms,
+        recipientType: 'parent', notificationKind: kind,
       }).catch(() => null));
     }
   }
@@ -233,6 +237,8 @@ export async function notifyApplicant(admission, {
 /** Diffusion d'une annonce selon son audience (notification, e-mail et SMS aux familles). */
 export async function notifyAnnouncement({ announcement, schoolId, excludeUserId = null }) {
   if (!announcement) return 0;
+  const eventKind = announcement.category === 'communique' ? 'communique' : 'annonce';
+  const eventLabel = eventKind === 'communique' ? 'Communiqué' : 'Annonce';
   const audience = announcement.audience ?? 'tous';
   const roles = audience === 'parents' ? ['parent']
     : audience === 'enseignants' ? ['teacher']
@@ -242,15 +248,15 @@ export async function notifyAnnouncement({ announcement, schoolId, excludeUserId
   recipients.forEach((user) => {
     try {
       notify({
-        userId: user.id, tenantId: schoolId, kind: 'annonce',
+        userId: user.id, tenantId: schoolId, kind: eventKind,
         title: announcement.title, body: announcement.body, link: '/app/annonces',
       });
     } catch { /* non bloquant */ }
   });
 
-  const emailAllowed = channelEnabled('annonce', 'email', schoolId);
-  const smsAllowed = channelEnabled('annonce', 'sms', schoolId);
-  const whatsappAllowed = channelEnabled('annonce', 'whatsapp', schoolId);
+  const emailAllowed = channelEnabled(eventKind, 'email', schoolId);
+  const smsAllowed = channelEnabled(eventKind, 'sms', schoolId);
+  const whatsappAllowed = channelEnabled(eventKind, 'whatsapp', schoolId);
   const targets = recipients.filter((user) => user.role === 'parent' || (mailReady() && (user.role === 'teacher' || user.role === 'admin')));
   for (let index = 0; index < targets.length; index += 8) {
     const batch = targets.slice(index, index + 8);
@@ -258,19 +264,26 @@ export async function notifyAnnouncement({ announcement, schoolId, excludeUserId
       const tasks = [];
       if (emailAllowed && (user.role === 'parent' || mailReady())) {
         tasks.push(emailTo({
-          to: user.email, name: user.name, kind: 'annonce',
-          title: `Annonce : ${announcement.title}`,
+          to: user.email, name: user.name, kind: eventKind,
+          title: `${eventLabel} : ${announcement.title}`,
           body: announcement.body,
-          ctaPath: '/app/annonces', ctaLabel: 'Lire l’annonce',
-          footnote: `${schoolName(schoolId)} · annonce publiée sur School Net Academy.`,
+          ctaPath: '/app/annonces', ctaLabel: eventKind === 'communique' ? 'Lire le communiqué' : 'Lire l’annonce',
+          footnote: `${schoolName(schoolId)} · ${eventLabel.toLowerCase()} publié sur School Net Academy.`,
+
         }));
       }
       if ((smsAllowed || whatsappAllowed) && user.role === 'parent') {
         const phone = phoneForUser(user);
         if (phone) {
-          const text = defaultSmsText(`Annonce : ${announcement.title}`, announcement.body);
-          if (smsAllowed) tasks.push(sendSms({ tenantId: schoolId, to: phone, body: text }).catch(() => null));
-          if (whatsappAllowed) tasks.push(sendWhatsApp({ tenantId: schoolId, to: phone, body: text }).catch(() => null));
+          const text = defaultSmsText(`${eventLabel} : ${announcement.title}`, announcement.body);
+          if (smsAllowed) tasks.push(sendSms({
+            tenantId: schoolId, to: phone, body: text,
+            recipientType: 'parent', notificationKind: eventKind,
+          }).catch(() => null));
+          if (whatsappAllowed) tasks.push(sendWhatsApp({
+            tenantId: schoolId, to: phone, body: text,
+            recipientType: 'parent', notificationKind: eventKind,
+          }).catch(() => null));
         }
       }
       await Promise.all(tasks);
@@ -307,10 +320,18 @@ export async function notifyTicketCreator(ticket, { title, body = '', sms = '', 
   if (phone) {
     const message = sms || defaultSmsText(title, body);
     if (channelEnabled('support', 'sms', tenantId)) {
-      tasks.push(sendSms({ tenantId, to: phone, body: message }).catch(() => null));
+      tasks.push(sendSms({
+        tenantId, to: phone, body: message,
+        recipientType: user.role === 'parent' ? 'parent' : 'staff',
+        notificationKind: user.role === 'parent' ? 'support' : null,
+      }).catch(() => null));
     }
     if (channelEnabled('support', 'whatsapp', tenantId)) {
-      tasks.push(sendWhatsApp({ tenantId, to: phone, body: message }).catch(() => null));
+      tasks.push(sendWhatsApp({
+        tenantId, to: phone, body: message,
+        recipientType: user.role === 'parent' ? 'parent' : 'staff',
+        notificationKind: user.role === 'parent' ? 'support' : null,
+      }).catch(() => null));
     }
   }
   await Promise.all(tasks);

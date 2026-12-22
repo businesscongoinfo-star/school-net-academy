@@ -13,6 +13,7 @@ import { toMinor, fromMinor } from '../money.js';
 import { userCanAccessStaffModule, userHasStaffPermission } from '../roles.js';
 import { cleanPhoto } from './students.js';
 import { notifyTeacher, notifyTeacherCredentials } from '../notify.js';
+import { deferUserSuspensionAlert } from '../superadmin-alerts.js';
 
 /**
  * Enseignants — fiche complète.
@@ -393,6 +394,10 @@ router.post('/', asyncHandler(async (req, res) => {
   }
 
   const created = get(`SELECT ${SELECT_COLUMNS} FROM teachers t WHERE t.id = ?`, id);
+  if (accountStatus === 'suspendu') deferUserSuspensionAlert({
+    user: { id: userId, name: `${firstName} ${lastName}`, email, tenant_id: schoolId },
+    tenantId: schoolId, reason: 'compte créé avec le statut enseignant « Parti »', response: res,
+  });
   let delivery = { emailStatus: 'echec', smsStatus: 'echec' };
   try { delivery = await notifyTeacherCredentials(created, { password }); } catch { /* la fiche et le compte restent créés */ }
   res.status(201).json({
@@ -457,12 +462,14 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   fields.push('updated_at = ?');
   params.push(now(), existing.id);
   run(`UPDATE teachers SET ${fields.join(', ')} WHERE id = ?`, ...params);
+  let suspendedAccount = null;
   if (data.status === 'parti' && existing.user_id) {
     const linkedAccount = get(
-      "SELECT id FROM users WHERE id = ? AND tenant_id = ? AND role = 'teacher'",
+      "SELECT id, name, email, status, tenant_id FROM users WHERE id = ? AND tenant_id = ? AND role = 'teacher'",
       existing.user_id, schoolId,
     );
     if (linkedAccount) {
+      if (linkedAccount.status !== 'suspendu') suspendedAccount = linkedAccount;
       run("UPDATE users SET status = 'suspendu', updated_at = ? WHERE id = ?", now(), linkedAccount.id);
       revokeAllSessions(linkedAccount.id);
     }
@@ -482,6 +489,10 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     },
   });
 
+  if (suspendedAccount) deferUserSuspensionAlert({
+    user: suspendedAccount, tenantId: schoolId,
+    reason: 'statut enseignant passé à « Parti »', response: res,
+  });
   if (data.status && data.status !== existing.status) {
     const message = data.status === 'conge'
       ? { title: 'Votre congé est enregistré', body: 'Votre statut est passé à « En congé ». Bon repos !', sms: 'School Net : statut mis a jour (conge).' }
@@ -505,18 +516,20 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   if (cls > 0) throw conflict(`Cet enseignant est titulaire de ${cls} classe(s). Désignez un remplaçant d'abord.`);
   let transactionStarted = false;
   let suspendedAccountId = null;
+  let suspendedUser = null;
   try {
     db.exec('BEGIN IMMEDIATE');
     transactionStarted = true;
     if (existing.user_id) {
       const linkedAccount = get(
-        "SELECT id FROM users WHERE id = ? AND tenant_id = ? AND role = 'teacher'",
+        "SELECT id, name, email, status, tenant_id FROM users WHERE id = ? AND tenant_id = ? AND role = 'teacher'",
         existing.user_id, existing.school_id,
       );
       const otherProfiles = linkedAccount
         ? Number(get('SELECT COUNT(*) AS count FROM teachers WHERE user_id = ? AND id <> ?', linkedAccount.id, existing.id)?.count ?? 0)
         : 0;
       if (linkedAccount && otherProfiles === 0) {
+        if (linkedAccount.status !== 'suspendu') suspendedUser = linkedAccount;
         run("UPDATE users SET status = 'suspendu', updated_at = ? WHERE id = ?", now(), linkedAccount.id);
         suspendedAccountId = linkedAccount.id;
       }
@@ -536,6 +549,10 @@ router.delete('/:id', asyncHandler(async (req, res) => {
     throw error;
   }
   if (suspendedAccountId) revokeAllSessions(suspendedAccountId);
+  if (suspendedUser) deferUserSuspensionAlert({
+    user: suspendedUser, tenantId: existing.school_id,
+    reason: 'suppression de la dernière fiche enseignant liée', response: res,
+  });
   res.json({ ok: true });
 }));
 

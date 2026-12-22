@@ -7,6 +7,7 @@ import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, sch
 import {
   emailParentCredentials, loginUrl, parentAccessSummary, smsParentCredentials, temporaryParentPassword,
 } from '../parentAccess.js';
+import { deferUserSuspensionAlert } from '../superadmin-alerts.js';
 
 const router = Router();
 const AVATAR_COLORS = ['#0f766e', '#1d4ed8', '#b45309', '#7e22ce', '#be123c', '#0369a1', '#4d7c0f'];
@@ -310,7 +311,12 @@ router.patch('/:id', asyncHandler(async (req, res) => {
       now(), tenantId, parent.id,
     );
   }
-  if (data.status === 'suspendu') revokeAllSessions(parent.id);
+  if (data.status === 'suspendu') {
+    revokeAllSessions(parent.id);
+    if (parent.status !== 'suspendu') deferUserSuspensionAlert({
+      user: parent, tenantId, reason: 'suspension par la direction de l’établissement', response: res,
+    });
+  }
   res.json({ parent: parentRecord(parent.id, tenantId) });
 }));
 

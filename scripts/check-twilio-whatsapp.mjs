@@ -479,6 +479,7 @@ try {
     tenantId: schoolId,
     to: student.guardianPhone,
     body: 'SMS gate device queue',
+    recipientType: 'parent', notificationKind: 'absence',
   });
   assert.equal(queuedResult.status, 'en_attente', 'Une école payée peut placer un SMS dans la file du téléphone.');
   const queuedDb = new DatabaseSync(databaseFile);

@@ -685,6 +685,7 @@ export function AdminDashboard() {
                 <div key={announcement.id} style={{ padding: '10px 0', borderBottom: '1px solid #eef2f0' }}>
                   <div className="row gap-8" style={{ marginBottom: 3 }}>
                     <Bell size={13} style={{ color: 'var(--primary)' }} />
+                    <Badge tone="primary">{t(announcement.category === 'communique' ? 'Communiqué' : 'Annonce')}</Badge>
                     <span className="strong truncate" style={{ fontSize: 12.5 }}>{announcement.title}</span>
                   </div>
                   <div className="tiny muted" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>

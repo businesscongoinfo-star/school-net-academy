@@ -203,7 +203,7 @@ function teacherDashboard(user, enabledServices) {
     : [];
 
   const announcements = canUse('announcements', 'communication') ? all(
-    `SELECT a.id, a.title, a.body, a.audience, a.published_at AS publishedAt, u.name AS authorName
+    `SELECT a.id, a.title, a.body, a.category, a.audience, a.published_at AS publishedAt, u.name AS authorName
        FROM announcements a LEFT JOIN users u ON u.id = a.author_id
       WHERE a.status = 'publie' AND a.audience IN ('tous', 'enseignants') AND ${schoolScope(user, 'a').sql}
       ORDER BY a.published_at DESC LIMIT 3`,
@@ -457,7 +457,7 @@ function parentDashboard(user, enabledServices) {
   )?.c ?? 0;
 
   const announcements = hasService('communication') ? all(
-    `SELECT a.id, a.title, a.body, a.audience, a.published_at AS publishedAt, u.name AS authorName
+    `SELECT a.id, a.title, a.body, a.category, a.audience, a.published_at AS publishedAt, u.name AS authorName
        FROM announcements a LEFT JOIN users u ON u.id = a.author_id
       WHERE a.status = 'publie' AND a.audience IN ('tous', 'parents') AND ${schoolScope(user, 'a').sql}
       ORDER BY a.published_at DESC LIMIT 3`,
@@ -629,7 +629,7 @@ function staffDashboard(user, enabledServices) {
     : [];
 
   const announcements = has('announcements') ? all(
-    `SELECT a.id, a.title, a.body, a.created_at AS createdAt
+    `SELECT a.id, a.title, a.body, a.category, a.created_at AS createdAt
        FROM announcements a WHERE a.status = 'publie' AND ${schoolScope(user, 'a').sql}
       ORDER BY a.created_at DESC LIMIT 5`,
     ...schoolScope(user, 'a').params,
@@ -866,7 +866,7 @@ router.get('/', asyncHandler(async (req, res) => {
   ) : { total: 0, present: 0, absent: 0, late: 0 };
 
   const announcements = hasCommunication ? all(
-    `SELECT a.id, a.title, a.body, a.audience, a.published_at AS publishedAt, u.name AS authorName
+    `SELECT a.id, a.title, a.body, a.category, a.audience, a.published_at AS publishedAt, u.name AS authorName
        FROM announcements a LEFT JOIN users u ON u.id = a.author_id
       WHERE a.status = 'publie' AND ${schoolScope(user, 'a').sql}
       ORDER BY a.published_at DESC LIMIT 3`,

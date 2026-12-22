@@ -13,6 +13,7 @@ import {
 import { createInvoice, invoicePublic, settingsOf } from '../finance.js';
 import { toMinor } from '../money.js';
 import { userCanAccessStaffModule, userHasStaffPermission } from '../roles.js';
+import { deferConfirmedFeePayment } from '../superadmin-alerts.js';
 
 const router = Router();
 
@@ -459,6 +460,11 @@ router.post('/:id/fee', asyncHandler(async (req, res) => {
     throw error;
   }
 
+  if (data.status === 'paye') deferConfirmedFeePayment({
+    tenantId: updated.school_id, reference: updated.reference,
+    amount: Number(updated.test_fee), currency: updated.test_fee_currency ?? settingsOf(updated.school_id).currency,
+    studentName: updated.student_name, source: 'frais de test d’admission confirmés', response: res,
+  });
   if (shouldNotify) {
     void notifyApplicant(updated, {
       title: data.status === 'paye' ? 'Frais de test réglés' : 'Frais de test exonérés',

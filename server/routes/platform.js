@@ -45,6 +45,9 @@ import {
   INSTITUTION_TYPE_IDS, isHigherEducationInstitution, normalizeInstitutionType,
 } from '../institution-types.js';
 import { publicAppUrl } from '../env.js';
+import {
+  deferUserSuspensionAlert, deferSchoolStatusAlert, deferConfirmedFeePayment,
+} from '../superadmin-alerts.js';
 
 const router = Router();
 
@@ -976,6 +979,9 @@ router.patch('/tenants/:id', requirePlatform('owner', 'manager', 'finance'), asy
     tenantId: updated.id,
   });
 
+  if (data.status && data.status !== before.status) {
+    deferSchoolStatusAlert({ tenant: updated, status: data.status, response: res });
+  }
   if (data.status === 'actif') {
     const owner = get('SELECT id FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 1', req.params.id);
     notify({
@@ -1342,11 +1348,12 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
   const amount = data.method === 'offert' ? 0 : Math.round(data.amount ?? convert(amountFcfa, currency));
 
   const id = uid('sub');
+  const reference = invoiceReference();
   run(
     `INSERT INTO subscriptions (id, reference, tenant_id, plan, amount, amount_fcfa, currency, method,
        status, period_start, period_end, payer_phone, note, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paye', ?, ?, ?, ?, ?)`,
-    id, invoiceReference(), tenant.id, plan.id, amount, amountFcfa,
+    id, reference, tenant.id, plan.id, amount, amountFcfa,
     currency, data.method, base.toISOString(), end.toISOString(), data.phone ?? null,
     data.note ?? `${data.method === 'offert' ? 'Offert' : 'Encaissement manuel'} — ${plan.name} · ${termMonths} mois`,
     now(),
@@ -1355,6 +1362,10 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
     "UPDATE tenants SET status = 'actif', plan = ?, seats = ?, paid_until = ?, updated_at = ? WHERE id = ?",
     plan.id, plan.seats, end.toISOString(), now(), tenant.id,
   );
+  if (amount > 0) deferConfirmedFeePayment({
+    tenantId: tenant.id, reference, amount, currency,
+    source: `abonnement confirmé manuellement (${data.method})`, response: res,
+  });
 
   recordAudit({
     req, action: 'ecole.activation_manuelle', entity: 'tenant', entityId: tenant.id,
@@ -1452,6 +1463,11 @@ router.post('/tenants/:id/subscribe', requirePlatform('manager', 'finance', 'clo
   if (plan.manualOnly) throw badRequest('L’offre Université doit être enregistrée via l’activation manuelle.');
   if (data.method === 'mobile_money' && !data.phone) throw badRequest('Numéro Mobile Money requis.');
   const invoice = activateSubscription({ tenant, plan, method: data.method, phone: data.phone });
+  if (Number(invoice.amount) > 0) deferConfirmedFeePayment({
+    tenantId: tenant.id, reference: invoice.reference,
+    amount: invoice.amount, currency: invoice.currency,
+    source: `abonnement confirmé manuellement (${data.method})`, response: res,
+  });
   const owner = get('SELECT id FROM users WHERE tenant_id = ? ORDER BY created_at LIMIT 1', tenant.id);
   notify({
     userId: owner?.id, tenantId: tenant.id, kind: 'paiement',
@@ -1914,6 +1930,9 @@ router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, 
   if (data.status === 'suspendu') {
     revokeAllSessions(req.params.id);
     void logEvent('platform_staff_suspended', { staffId: req.params.id, by: req.user.id });
+    if (member.status !== 'suspendu') deferUserSuspensionAlert({
+      user: member, reason: 'suspension par la super-administration', response: res,
+    });
   }
   if (data.status === 'actif') void logEvent('platform_staff_reactivated', { staffId: req.params.id, by: req.user.id });
   res.json({ ok: true, status: data.status ?? null });

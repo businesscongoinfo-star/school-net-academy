@@ -90,7 +90,7 @@ export function studentPortalSnapshot(db, userId, { today: schoolDate = new Date
       liveAt: liveDate && Number.isFinite(liveDate.getTime()) ? liveDate.toISOString() : null,
     };
   }) : [];
-  const announcements = db.prepare(`SELECT id,title,body,published_at AS publishedAt FROM announcements
+  const announcements = db.prepare(`SELECT id,title,body,category,published_at AS publishedAt FROM announcements
     WHERE school_id=? AND status='publie' AND audience IN ('tous','eleves')
     ORDER BY COALESCE(published_at,created_at) DESC LIMIT 100`).all(student.school_id);
   const weekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', timeZone: 'Africa/Brazzaville' }).format(new Date());

@@ -9,6 +9,7 @@ import { mailReady } from './settings.js';
 import { flushMailQueue } from './mailer.js';
 import { runAutomaticAbsenceJob } from './attendanceAutomation.js';
 import { runAutomaticDunningJob } from './financeDunning.js';
+import { runSchoolExpiryAlerts } from './superadmin-alerts.js';
 
 /*
  * Un envoi de notification ou une intégration qui échoue ne doit jamais arrêter
@@ -69,6 +70,23 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   const dunningTimer = setInterval(() => { void runDunning(); }, 60 * 60_000);
   dunningTimer.unref?.();
   setTimeout(() => { void runDunning(); }, 8_000).unref?.();
+
+  let schoolExpiryJobRunning = false;
+  const runSchoolExpiries = async () => {
+    if (schoolExpiryJobRunning) return;
+    schoolExpiryJobRunning = true;
+    try {
+      const result = await runSchoolExpiryAlerts();
+      if (result.alerted) console.log(`[platform] ${result.alerted} alerte(s) d’expiration d’établissement envoyée(s)`);
+    } catch (error) {
+      console.error('[platform] alertes d’expiration :', error?.message ?? error);
+    } finally {
+      schoolExpiryJobRunning = false;
+    }
+  };
+  const schoolExpiryTimer = setInterval(() => { void runSchoolExpiries(); }, 60 * 60_000);
+  schoolExpiryTimer.unref?.();
+  setTimeout(() => { void runSchoolExpiries(); }, 10_000).unref?.();
 });
 
 const shutdown = async () => {

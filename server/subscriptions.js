@@ -15,6 +15,7 @@ import { convert, planById } from './platform.js';
 import { monerailsConfig, publicMonerailsCheckoutUrl } from './momo.js';
 import { toMonerailsMinor } from './monerailsFees.js';
 import { countryOnline, onlineCountryName } from './paymentNetwork.js';
+import { deferConfirmedFeePayment } from './superadmin-alerts.js';
 
 /** Référence lisible d'un abonnement : SUB-2026-00042. */
 export function subscriptionReference() {
@@ -295,6 +296,11 @@ export function activateFromIntent(intent) {
     "UPDATE payment_intents SET status = 'paye', confirmed_at = ?, updated_at = ? WHERE id = ?",
     now(), now(), intent.id,
   );
+  if (Number(subscription.amount) > 0) deferConfirmedFeePayment({
+    tenantId: tenant.id, reference: subscription.reference,
+    amount: subscription.amount, currency: subscription.currency,
+    source: 'abonnement confirmé par paiement en ligne',
+  });
   return { ok: true, tenant: get('SELECT * FROM tenants WHERE id = ?', tenant.id), subscription, plan };
 }
 

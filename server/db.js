@@ -585,6 +585,8 @@ CREATE TABLE IF NOT EXISTS announcements (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   body TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'annonce'
+    CHECK (category IN ('annonce','communique')),
   audience TEXT NOT NULL DEFAULT 'tous'
     CHECK (audience IN ('tous','parents','enseignants','eleves')),
   status TEXT NOT NULL DEFAULT 'publie' CHECK (status IN ('publie','brouillon')),
@@ -1626,9 +1628,12 @@ export function migrate() {
    */
   ensureColumn('sms_outbox', 'claimed_at', 'TEXT');
   ensureColumn('sms_outbox', 'claimed_by', 'TEXT');
+  ensureColumn('sms_outbox', 'recipient_type', "TEXT NOT NULL DEFAULT 'other'");
+  ensureColumn('sms_outbox', 'notification_kind', 'TEXT');
   ensureColumn('sms_outbox', 'sensitive', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('sms_outbox', 'body_encrypted', 'TEXT');
   ensureColumn('sms_outbox', 'sensitive_expires_at', 'TEXT');
+  ensureColumn('announcements', 'category', "TEXT NOT NULL DEFAULT 'annonce'");
   // ── Boutique pédagogique : schéma prêt avant le rattachement multi-écoles ─
   createResourceShopTables(db);
   // Dérogations de pointage élèves : la table existe avant le cloisonnement afin

@@ -13,6 +13,7 @@ import {
 } from '../roles.js';
 import { mailDeliverySummary } from '../mailer.js';
 import { recordAudit } from '../audit.js';
+import { deferUserSuspensionAlert } from '../superadmin-alerts.js';
 
 /**
  * Équipe de l'établissement.
@@ -215,12 +216,14 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   fields.push('updated_at = ?');
   params.push(now());
   let transactionStarted = false;
+  let previousStatus = member.status ?? 'actif';
   try {
     db.exec('BEGIN IMMEDIATE');
     transactionStarted = true;
     const current = get('SELECT status FROM users WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL', member.id, schoolId);
     if (!current) throw notFound('Membre introuvable dans votre établissement.');
-    if (data.status === 'actif' && (current.status ?? 'actif') !== 'actif') {
+    previousStatus = current.status ?? 'actif';
+    if (data.status === 'actif' && previousStatus !== 'actif') {
       assertTeamSeatAvailable(schoolId);
     }
     run(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, ...params, member.id);
@@ -231,7 +234,12 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     throw error;
   }
   // Une suspension coupe immédiatement les sessions ouvertes.
-  if (data.status === 'suspendu') revokeAllSessions(member.id);
+  if (data.status === 'suspendu') {
+    revokeAllSessions(member.id);
+    if (previousStatus !== 'suspendu') deferUserSuspensionAlert({
+      user: member, tenantId: schoolId, reason: 'suspension manuelle par la direction', response: res,
+    });
+  }
   res.json({ member: staffRow(get('SELECT * FROM users WHERE id = ?', member.id)) });
 }));
 
@@ -299,6 +307,7 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
 
   let transactionStarted = false;
+  let removedMember = null;
   try {
     db.exec('BEGIN IMMEDIATE');
     transactionStarted = true;
@@ -307,6 +316,7 @@ router.delete('/:id', asyncHandler(async (req, res) => {
         AND role IN ('admin','staff','teacher') AND deleted_at IS NULL`,
     req.params.id, schoolId);
     if (!member) throw notFound('Membre introuvable dans votre établissement.');
+    removedMember = member;
     if (member.id === req.user.id) throw badRequest('Vous ne pouvez pas supprimer votre propre accès.');
 
     const tenant = get('SELECT owner_id FROM tenants WHERE id = ?', schoolId);
@@ -365,6 +375,9 @@ router.delete('/:id', asyncHandler(async (req, res) => {
     throw error;
   }
 
+  if (removedMember) deferUserSuspensionAlert({
+    user: removedMember, tenantId: schoolId, reason: 'retrait définitif de l’accès par la direction', response: res,
+  });
   res.json({ ok: true, historyRetained: true });
 }));
 

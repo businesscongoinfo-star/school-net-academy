@@ -19,6 +19,7 @@ import { renderEmail, sendMail } from '../mailer.js';
 import { supportsStudentProfiles } from '../institution-types.js';
 import { staffCanAccess, userCanAccessStaffModule, userHasStaffPermission } from '../roles.js';
 import { enabledModuleCodesForUser } from '../modules.js';
+import { deferUserSuspensionAlert } from '../superadmin-alerts.js';
 
 const router = Router();
 
@@ -674,7 +675,7 @@ router.patch('/:id/child-access', asyncHandler(async (req, res) => {
   if (data.enabled && student.status !== 'actif') {
     throw badRequest('La fiche scolaire doit être active avant de rétablir l’accès individuel.');
   }
-  const account = get(`SELECT a.user_id,a.login_id,u.role,u.tenant_id FROM student_accounts a
+  const account = get(`SELECT a.user_id,a.login_id,u.role,u.tenant_id,u.name,u.email,u.status FROM student_accounts a
     JOIN users u ON u.id=a.user_id WHERE a.student_id=? AND a.school_id=?`, student.id, student.school_id);
   if (!account || account.role !== 'student' || account.tenant_id !== student.school_id || !account.login_id) {
     throw notFound('Aucun accès individuel géré par le parent n’est associé à cette fiche.');
@@ -695,6 +696,10 @@ router.patch('/:id/child-access', asyncHandler(async (req, res) => {
     req, action: data.enabled ? 'student.child_access_enabled' : 'student.child_access_suspended',
     entity: 'student', entityId: student.id,
     after: { schoolId: student.school_id, loginId: account.login_id, status },
+  });
+  if (!data.enabled && account.status !== 'suspendu') deferUserSuspensionAlert({
+    user: { id: account.user_id, name: account.name, email: account.email, tenant_id: account.tenant_id },
+    tenantId: student.school_id, reason: 'accès individuel suspendu par le parent', response: res,
   });
   res.json({ childAccess: childAccessState(student) });
 }));
@@ -1248,7 +1253,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     }
   }
   const linkedAccount = hasStudentPortalTable('student_accounts')
-    ? get(`SELECT a.login_id AS loginId,u.id AS userId,u.email FROM student_accounts a
+    ? get(`SELECT a.login_id AS loginId,u.id AS userId,u.email,u.name,u.status,u.tenant_id AS tenantId FROM student_accounts a
         JOIN users u ON u.id=a.user_id WHERE a.student_id=? AND a.school_id=?`, req.params.id, schoolIdOf(req.user))
     : null;
   const linkedStudentAccount = existing.student_type === 'etudiant' ? linkedAccount : null;
@@ -1296,11 +1301,13 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   params.push(now(), req.params.id);
   run(`UPDATE students SET ${fields.join(', ')} WHERE id = ?`, ...params);
   const updated = get('SELECT * FROM students WHERE id = ?', req.params.id);
+  let childAccountSuspensionReason = null;
   if (linkedChildAccount && (data.firstName !== undefined || data.lastName !== undefined)) {
     run('UPDATE users SET name=?,updated_at=? WHERE id=? AND role=\'student\' AND tenant_id=?',
       `${updated.first_name} ${updated.last_name}`.trim(), now(), linkedChildAccount.userId, updated.school_id);
   }
   if (emailChanged && linkedChildAccount) {
+    if (linkedChildAccount.status !== 'suspendu') childAccountSuspensionReason = 'adresse du tuteur modifiée';
     run('UPDATE users SET status=\'suspendu\',updated_at=? WHERE id=? AND role=\'student\' AND tenant_id=?',
       now(), linkedChildAccount.userId, updated.school_id);
     revokeAllSessions(linkedChildAccount.userId);
@@ -1309,11 +1316,21 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   if (linkedChildAccount && data.status !== undefined && data.status !== 'actif') {
     // La suspension scolaire verrouille aussi le compte, pour qu'une future
     // réactivation du dossier ne réouvre pas l'espace sans accord du parent.
+    if (linkedChildAccount.status !== 'suspendu' && !childAccountSuspensionReason) {
+      childAccountSuspensionReason = 'fiche scolaire suspendue ou clôturée';
+    }
     run('UPDATE users SET status=\'suspendu\',updated_at=? WHERE id=? AND role=\'student\' AND tenant_id=?',
       now(), linkedChildAccount.userId, updated.school_id);
     revokeAllSessions(linkedChildAccount.userId);
     markDirty();
   }
+  if (childAccountSuspensionReason && linkedChildAccount) deferUserSuspensionAlert({
+    user: {
+      id: linkedChildAccount.userId, name: linkedChildAccount.name,
+      email: linkedChildAccount.email, tenant_id: linkedChildAccount.tenantId,
+    },
+    tenantId: updated.school_id, reason: childAccountSuspensionReason, response: res,
+  });
   if (hasStudentPortalTable('student_invitations')
       && (updated.student_type !== 'etudiant' || updated.status !== 'actif' || studentEmailChanged)) {
     // Suspension, départ, diplôme, conversion de profil ou changement d'adresse

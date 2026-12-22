@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { publicAppUrl } from '../env.js';
+import { deferConfirmedFeePayment } from '../superadmin-alerts.js';
 import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
 import {
@@ -805,6 +806,11 @@ router.post('/payments', asyncHandler(async (req, res) => {
       },
     }).catch(() => null);
   }
+  deferConfirmedFeePayment({
+    tenantId: schoolId, reference: result.receipt.number,
+    amount: fromMinor(amountMinor, invoice.currency), currency: invoice.currency,
+    source: 'encaissement de facture confirmé', response: res,
+  });
 
   res.status(201).json({
     payment: {
@@ -2011,6 +2017,12 @@ export async function confirmIntent(intent, req = null, payload = null) {
       after: { statut: 'paye', recu: result.receipt.number, montantMinor: intent.amount_minor },
     });
   }
+
+  deferConfirmedFeePayment({
+    tenantId: current.school_id, reference: result.receipt.number ?? current.reference,
+    amount: fromMinor(principalMinor, current.currency), currency: current.currency,
+    source: 'paiement Mobile Money confirmé', response: req?.res ?? null,
+  });
 
   const confirmedInvoice = invoicePublic(result.invoice);
   const feeLabel = confirmedInvoice.itemLabel || confirmedInvoice.planName || "les frais de l'établissement";
