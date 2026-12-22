@@ -46,7 +46,7 @@ import {
 } from '../institution-types.js';
 import { publicAppUrl } from '../env.js';
 import {
-  deferUserSuspensionAlert, deferSchoolStatusAlert, deferConfirmedFeePayment,
+  deferSuperAdminAlert, deferUserSuspensionAlert, deferSchoolStatusAlert, deferConfirmedFeePayment,
 } from '../superadmin-alerts.js';
 
 const router = Router();
@@ -279,6 +279,20 @@ router.post('/signup', asyncHandler(async (req, res) => {
     phone: data.phone ?? null, title: 'Direction', avatarColor: '#0f766e',
     platformRole: null, tenant: tenantPublic(tenant), access: accessState(tenant),
   };
+  const queueNewEstablishmentAlert = () => deferSuperAdminAlert({
+    eventKey: `tenant-signup:${tenantId}`,
+    title: 'Nouvel établissement inscrit',
+    body: [
+      `Établissement : ${data.schoolName.trim()}`,
+      `Responsable déclaré : ${data.adminName.trim()}`,
+      `Pays : ${data.country} (${data.countryCode.toUpperCase()})`,
+      `Offre demandée : ${plan?.name ?? plan?.id ?? 'pro'}`,
+      `Référence : ${tenantId}`,
+      'L’adresse du responsable doit être confirmée avant l’ouverture de sa session.',
+      'Aucun identifiant de connexion ni mot de passe n’est inclus dans cette alerte.',
+    ].join('\n'),
+    tenantId,
+  }, res);
 
   // L'inscription ne délivre pas encore de session : l'adresse doit être
   // confirmée par le même code à usage unique que pour une connexion normale.
@@ -286,6 +300,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
   if (emailCodeTestBypassEnabled()) {
     const { token, expiresAt } = createSession(userId);
     res.setHeader('Set-Cookie', sessionCookie(token));
+    queueNewEstablishmentAlert();
     res.status(201).json({
       checkoutUrl: checkout?.ok ? checkout.url : null,
       checkoutReference: checkout?.ok ? checkout.reference : null,
@@ -308,6 +323,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
   await persistNow();
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Set-Cookie', emailLoginCookie(challenge.ticket));
+  queueNewEstablishmentAlert();
   res.status(201).json({
     emailCodeRequired: true,
     ticket: challenge.ticket,

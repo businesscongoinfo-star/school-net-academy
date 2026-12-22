@@ -144,6 +144,15 @@ try {
     return JSON.parse(Buffer.from(ticket.split('.')[0], 'base64url').toString('utf8'));
   }
 
+  async function waitFor(predicate, message, timeoutMs = 3000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(predicate(), message);
+  }
+
   function codeFor(email, subject = 'Votre code de connexion — School Net Academy') {
     const delivery = [...deliveries, ...brevoDeliveries].reverse().find((item) => {
       const recipient = Array.isArray(item.to) ? item.to[0]?.email : item.to;
@@ -262,6 +271,16 @@ try {
   // Inscription classique suivie d'une suppression vide protégée, d'une demande
   // de résiliation et d'un essai de réutilisation du code sur un autre tenant.
   const main = await verifiedSignup({ email: 'otp-direction@example.test', schoolName: 'École OTP principale' });
+  await waitFor(() => deliveries.some((item) => item.to === 'superadmin@schoolnet.academy'
+    && item.subject === 'Nouvel établissement inscrit'),
+  'le superadmin doit recevoir l’alerte e-mail de nouvelle inscription');
+  const establishmentAlert = [...deliveries].reverse().find((item) => item.to === 'superadmin@schoolnet.academy'
+    && item.subject === 'Nouvel établissement inscrit');
+  const establishmentAlertText = `${establishmentAlert?.text ?? ''} ${establishmentAlert?.html ?? ''}`;
+  assert.match(establishmentAlertText, /École OTP principale/);
+  assert.match(establishmentAlertText, /vérifiée|confirmée/i);
+  assert.doesNotMatch(establishmentAlertText, /otp-direction@example\.test|MotDePasseOTP2026!|sna-[0-9a-f]{8}/i,
+    'l’alerte au superadmin ne doit contenir aucun identifiant ni mot de passe');
 
   // Si le relais primaire est indisponible, le fournisseur de secours doit
   // toujours livrer le code de confirmation d'inscription. Les deux endpoints
