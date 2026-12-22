@@ -84,12 +84,6 @@ export function preserveAuthForNextNavigation() {
   try { sessionStorage.setItem(PRESERVE_NEXT_NAVIGATION_KEY, '1'); } catch { /* stockage navigateur indisponible */ }
 }
 
-/** Autorise la session créée par un fournisseur d’authentification externe. */
-export function beginExternalAuthentication() {
-  clearFreshCredentialsRequirement();
-  preserveAuthForNextNavigation();
-}
-
 export function AuthProvider({ children, initialUser = null }: { children: ReactNode; initialUser?: User | null }) {
   const queryClient = useQueryClient();
   const [user, setUserState] = useState<User | null>(initialUser);

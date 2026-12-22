@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { readGoogleSignup, clearGoogleSignupCookie } from '../googleSignup.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
@@ -172,8 +171,6 @@ const signupSchema = z.object({
   adminName: z.string().min(3, 'Votre nom est requis.').max(80),
   email: z.string().email('Adresse e-mail invalide.').max(160),
   password: z.string().max(120).optional(),
-  googleSignup: z.boolean().optional(),
-  accepted: z.boolean().optional(),
   phone: z.string().max(40).nullable().optional(),
   plan: z.string().max(20).optional(),
   newsletter: z.boolean().optional(),
@@ -183,11 +180,8 @@ const signupSchema = z.object({
 
 router.post('/signup', asyncHandler(async (req, res) => {
   const data = parseBody(signupSchema, req.body);
-  const profile = data.googleSignup ? readGoogleSignup(req) : null;
-  if (data.googleSignup && (!profile || data.accepted !== true)) throw badRequest('Inscription Google expirée ou conditions non acceptées. Recommencez avec Google.');
   if (!data.password || data.password.length < 8) throw badRequest('Le mot de passe doit contenir au moins 8 caractères.');
-  const email = profile ? profile.email : data.email.toLowerCase().trim();
-  if (profile && get('SELECT user_id FROM google_identities WHERE subject = ?', profile.sub)) throw badRequest('Ce compte Google est déjà lié. Connectez-vous.');
+  const email = data.email.toLowerCase().trim();
   if (get('SELECT id FROM users WHERE lower(email) = ?', email)) {
     throw badRequest('Un compte existe déjà avec cette adresse. Connectez-vous plutôt.');
   }
@@ -219,7 +213,6 @@ router.post('/signup', asyncHandler(async (req, res) => {
     userId, email, hashPassword(data.password), data.adminName.trim(), data.phone ?? null,
     'Direction', tenantId, ts, ts,
   );
-  if (profile) run('INSERT INTO google_identities (subject, user_id, created_at) VALUES (?, ?, ?)', profile.sub, userId, ts);
   run('UPDATE tenants SET owner_id = ? WHERE id = ?', userId, tenantId);
 
   if (data.newsletter) {
@@ -291,7 +284,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
   // Le bypass n'est activable que dans les bancs d'intégration non-production.
   if (emailCodeTestBypassEnabled()) {
     const { token, expiresAt } = createSession(userId);
-    res.setHeader('Set-Cookie', [sessionCookie(token), clearGoogleSignupCookie()]);
+    res.setHeader('Set-Cookie', sessionCookie(token));
     res.status(201).json({
       checkoutUrl: checkout?.ok ? checkout.url : null,
       checkoutReference: checkout?.ok ? checkout.reference : null,
@@ -313,7 +306,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
   });
   await persistNow();
   res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Set-Cookie', [emailLoginCookie(challenge.ticket), clearGoogleSignupCookie()]);
+  res.setHeader('Set-Cookie', emailLoginCookie(challenge.ticket));
   res.status(201).json({
     emailCodeRequired: true,
     ticket: challenge.ticket,
