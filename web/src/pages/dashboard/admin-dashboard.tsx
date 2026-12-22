@@ -6,11 +6,12 @@ import {
   ArrowRight, ArrowUpRight, Award, BookOpen, CalendarClock, ClipboardList, GraduationCap,
   Megaphone, TrendingDown, TrendingUp, UserPlus, Users, Wallet, AlertTriangle, School, Bell,
   Building2, Layers, Library, UserCheck, Clock, CreditCard, RefreshCw, BarChart3, FileText, Ban,
-  CheckCircle2, Circle, MessagesSquare, LifeBuoy, ShieldAlert,
+  CheckCircle2, Circle, MessagesSquare, LifeBuoy, ShieldAlert, UsersRound,
 } from 'lucide-react';
 import { get } from '../../lib/api';
 import type { DashboardData, Student } from '../../lib/types';
 import { useAuth } from '../../lib/auth';
+import { hasStaffPermission } from '../../lib/staff-permissions';
 import { dashboardRouteEnabled, dashboardServiceEnabled } from '../../lib/dashboard-services';
 import { ADMISSION_STATUS, AUDIENCE, PAYMENT_STATUS, ROLE_LABEL, appreciationOf } from '../../lib/labels';
 import { formatAverage, formatDate, formatMoney, formatNumber, relativeTime, daysUntil } from '../../lib/format';
@@ -36,7 +37,12 @@ const ACTIVITY_ICON: Record<string, { icon: typeof Wallet; className: string; co
   course: { icon: BookOpen, className: 'primary', color: tones.primary },
 };
 
-type Shortcut = { to: string; label: string; hint: string; icon: typeof Users };
+type Shortcut = { to: string; label: string; hint: string; icon: typeof Users; permission?: string };
+
+const PAYROLL_SHORTCUT: Shortcut = {
+  to: '/app/paiements-avances?onglet=paie', label: 'Paie du personnel',
+  hint: 'Lots et paiements de l’équipe', icon: UsersRound, permission: 'finance.manage',
+};
 
 const ADMIN_SHORTCUTS: Shortcut[] = [
   { to: '/app/eleves?new=1', label: 'Nouvel élève', hint: 'Inscrire et affecter', icon: UserPlus },
@@ -223,10 +229,14 @@ export function AdminDashboard() {
     });
   }
 
-  const shortcuts = (isAdmin
+  const shortcutSet = isAdmin
     ? isEarlyChildhood ? EARLY_CHILDHOOD_SHORTCUTS : isMixed ? MIXED_ADMIN_SHORTCUTS : ADMIN_SHORTCUTS
-    : isTeacher ? TEACHER_SHORTCUTS : PARENT_SHORTCUTS)
-    .filter((shortcut) => routeEnabled(shortcut.to));
+    : isTeacher ? TEACHER_SHORTCUTS : PARENT_SHORTCUTS;
+  const shortcuts = [
+    ...shortcutSet,
+    ...(isAdmin && hasStaffPermission(user, 'finance.manage') ? [PAYROLL_SHORTCUT] : []),
+  ].filter((shortcut) => routeEnabled(shortcut.to)
+    && (!shortcut.permission || hasStaffPermission(user, shortcut.permission)));
   const recentActivity = (data?.recentActivity ?? []).filter((activity) => (
     (activity.kind !== 'payment' || hasService('paiements'))
     && (activity.kind !== 'course' || hasService('cours_en_ligne'))

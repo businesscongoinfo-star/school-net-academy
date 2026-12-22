@@ -5,7 +5,7 @@ import {
   Megaphone, Award, Settings, Menu, X, LogOut, ChevronDown, LifeBuoy, UserRound, MessagesSquare,
   Building2, Layers, CalendarDays, Library, UserCheck, CreditCard, BadgeDollarSign,
   ShieldCheck, Sparkles, BarChart3, Search, Sun, Moon, MonitorSmartphone, Keyboard, ReceiptText, Home,
-  UtensilsCrossed, Banknote, ShoppingBag, Clock3, Mail, Phone,
+  UtensilsCrossed, Banknote, ShoppingBag, Clock3, Mail, Phone, UsersRound,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useIsFetching, useQuery } from '@tanstack/react-query';
@@ -92,6 +92,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
       { to: '/app/cantine', label: 'Cantine', icon: UtensilsCrossed, roles: ['admin', 'staff'], module: 'canteen', service: 'cantine' },
       { to: '/app/paiements', label: 'Paiements', icon: Wallet, roles: ['admin', 'parent', 'staff'], module: 'payments', service: 'paiements' },
       { to: '/app/paiements-avances', label: 'Paiements avancés', icon: ReceiptText, roles: ['admin', 'staff'], module: 'finance', service: 'paiements', permission: 'finance.manage' },
+      { to: '/app/paiements-avances?onglet=paie', label: 'Paie du personnel', icon: UsersRound, roles: ['admin', 'staff'], module: 'finance', service: 'paiements', permission: 'finance.manage' },
       { to: '/app/paiements-avances?onglet=encaissements', label: 'Encaissements & retraits', icon: Banknote, roles: ['admin', 'staff'], module: 'finance', service: 'paiements', permission: 'finance.manage' },
       { to: '/app/resultats', label: 'Résultats', icon: Award, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'grades', service: 'notes' },
       { to: '/app/abonnement', label: 'Abonnement', icon: BadgeDollarSign, roles: ['admin'] },
@@ -303,7 +304,17 @@ export function AppShell() {
                     key={item.to}
                     to={item.to}
                     end={item.to === '/app'}
-                    className={({ isActive }) => clsx('sidebar-link', isActive && 'active')}
+                    className={({ isActive }) => {
+                      if (!isActive || !item.to.startsWith('/app/paiements-avances')) {
+                        return clsx('sidebar-link', isActive && 'active');
+                      }
+                      const targetTab = new URLSearchParams(item.to.split('?')[1] ?? '').get('onglet');
+                      const currentTab = new URLSearchParams(location.search).get('onglet') ?? 'apercu';
+                      const selected = targetTab
+                        ? currentTab === targetTab
+                        : !['paie', 'encaissements'].includes(currentTab);
+                      return clsx('sidebar-link', selected && 'active');
+                    }}
                   >
                     <item.icon size={17} />
                     <span lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{t(institutionNavigationLabel(institutionMode, item.label))}</span>

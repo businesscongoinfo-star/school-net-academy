@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import {
   ArrowRight, Award, BarChart3, Bell, BookOpen, Building2, CalendarDays, ClipboardList, CreditCard,
   GraduationCap, HeartPulse, Home, Info, Library, Megaphone, RefreshCw, School, UserCheck, Users,
-  UtensilsCrossed, Wallet, AlertTriangle,
+  UtensilsCrossed, Wallet, AlertTriangle, UsersRound,
 } from 'lucide-react';
 import { get } from '../../lib/api';
 import type { StaffDashboardData } from '../../lib/types';
@@ -42,6 +42,7 @@ const MODULES: ModuleCard[] = [
   { module: 'canteen', to: '/app/cantine', label: 'Cantine', hint: 'Abonnés et repas servis', icon: UtensilsCrossed },
   { module: 'payments', to: '/app/paiements', label: 'Paiements', hint: 'Caisse et reçus', icon: Wallet },
   { module: 'finance', to: '/app/paiements-avances', label: 'Finance', hint: 'Échéanciers et soldes', icon: Wallet, permission: 'finance.manage' },
+  { module: 'finance', to: '/app/paiements-avances?onglet=paie', label: 'Paie du personnel', hint: 'Lots et paiements de l’équipe', icon: UsersRound, permission: 'finance.manage' },
   { module: 'courses', to: '/app/cours', label: 'Cours en ligne', hint: 'Contenus publiés', icon: BookOpen },
   { module: 'residences', to: '/app/residences', label: 'Résidences', hint: 'Internat et chambres', icon: Home },
   { module: 'teachers', to: '/app/enseignants', label: 'Enseignants', hint: 'Équipe pédagogique', icon: GraduationCap },
