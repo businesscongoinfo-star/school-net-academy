@@ -2,7 +2,7 @@ import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI }
 import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Banknote, BookOpenCheck, Landmark, Percent, ReceiptText, Settings2, BellRing, Wallet } from 'lucide-react';
+import { Banknote, BookOpenCheck, Landmark, Percent, ReceiptText, Settings2, BellRing, Wallet, UsersRound } from 'lucide-react';
 import { get } from '../../lib/api';
 import { PageHeader, Tabs } from '../../components/ui';
 import { OverviewTab } from './OverviewTab';
@@ -12,9 +12,12 @@ import { CashbookTab } from './CashbookTab';
 import { DunningTab } from './DunningTab';
 import { SettingsTab } from './SettingsTab';
 import { WalletTab } from './WalletTab';
+import { PayrollTab } from './PayrollTab';
+import { useAuth } from '../../lib/auth';
+import { hasStaffPermission } from '../../lib/staff-permissions';
 import type { FinanceSettings, InvoiceStats, MomoProvider } from './types';
 
-type TabId = 'apercu' | 'frais' | 'remises' | 'caisse' | 'relances' | 'encaissements' | 'reglages';
+type TabId = 'apercu' | 'frais' | 'remises' | 'caisse' | 'relances' | 'encaissements' | 'paie' | 'reglages';
 
 const TABS: { id: TabId; label: string; icon: typeof BellRing }[] = [
   { id: 'apercu', label: 'Factures & échéanciers', icon: ReceiptText },
@@ -23,21 +26,24 @@ const TABS: { id: TabId; label: string; icon: typeof BellRing }[] = [
   { id: 'caisse', label: 'Caisse du jour', icon: Landmark },
   { id: 'relances', label: 'Relances & paiements en ligne', icon: BellRing },
   { id: 'encaissements', label: 'Encaissements & retraits', icon: Wallet },
+  { id: 'paie', label: 'Paie du personnel', icon: UsersRound },
   { id: 'reglages', label: 'Réglages financiers', icon: Settings2 },
 ];
 
 /**
  * Module 2 — paiements avancés.
- * Un seul écran, six onglets : factures et échéanciers, plans de frais,
- * remises et bourses, caisse journalière, relances et paiements en ligne, réglages.
+ * Un seul écran : factures, encaissements, caisse, paie du personnel et réglages.
  */
 export function Finance() {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const { user } = useAuth();
+  const canManagePayroll = hasStaffPermission(user, 'finance.manage');
+  const visibleTabs = TABS.filter((item) => item.id !== 'paie' || canManagePayroll);
   const [searchParams, setSearchParams] = useSearchParams();
   const tabsRef = useRef<HTMLDivElement>(null);
   const current = (searchParams.get('onglet') as TabId) || 'apercu';
-  const tab: TabId = TABS.some((item) => item.id === current) ? current : 'apercu';
+  const tab: TabId = visibleTabs.some((item) => item.id === current) ? current : 'apercu';
 
   useEffect(() => {
     const revealSelectedTab = () => {
@@ -90,7 +96,7 @@ export function Finance() {
       <div ref={tabsRef}>
         <Tabs
           className="mb-16 finance-tabs"
-          options={TABS.map((item) => ({ value: item.id, label: item.label }))}
+          options={visibleTabs.map((item) => ({ value: item.id, label: item.label }))}
           value={tab}
           onChange={change}
         />
@@ -107,6 +113,7 @@ export function Finance() {
           onEnable={() => change('reglages')}
         />
       )}
+      {tab === 'paie' && canManagePayroll && <PayrollTab />}
       {tab === 'reglages' && (
         <SettingsTab
           settings={settings.data?.settings ?? null}

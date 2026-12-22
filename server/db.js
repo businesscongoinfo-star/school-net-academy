@@ -306,7 +306,7 @@ const EMAIL_CODE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS email_code_challenges (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
-  purpose TEXT NOT NULL CHECK (purpose IN ('login','withdrawal','closure','impersonation')),
+  purpose TEXT NOT NULL CHECK (purpose IN ('login','withdrawal','closure','impersonation','payroll')),
   tenant_id TEXT,
   recipient_hash TEXT NOT NULL,
   context_hash TEXT NOT NULL,
@@ -938,6 +938,85 @@ CREATE INDEX IF NOT EXISTS idx_student_access_override_lookup
   ON student_access_overrides(school_id,student_id,revoked_at,valid_until);
 `;
 
+const PAYROLL_SCHEMA = `
+-- Registre et lots de paie isolés par établissement.
+CREATE TABLE IF NOT EXISTS payroll_profiles (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  employee_key TEXT NOT NULL,
+  user_id TEXT,
+  teacher_id TEXT,
+  base_amount_minor INTEGER NOT NULL DEFAULT 0 CHECK (base_amount_minor >= 0),
+  currency TEXT NOT NULL DEFAULT 'XAF',
+  mobile_money_operator TEXT,
+  mobile_money_phone_encrypted TEXT,
+  bank_name TEXT,
+  bank_account_encrypted TEXT,
+  created_by TEXT,
+  updated_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (school_id, employee_key)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payroll_profiles_user
+  ON payroll_profiles(school_id,user_id) WHERE user_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS payroll_runs (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  period TEXT NOT NULL,
+  funding_source TEXT NOT NULL CHECK (funding_source IN ('wallet','external')),
+  status TEXT NOT NULL DEFAULT 'draft'
+    CHECK (status IN ('draft','authorized','processing','partial','paid','cancelled')),
+  currency TEXT NOT NULL DEFAULT 'XAF',
+  total_minor INTEGER NOT NULL DEFAULT 0 CHECK (total_minor >= 0),
+  created_by TEXT NOT NULL,
+  authorized_by TEXT,
+  authorized_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payroll_runs_school_period
+  ON payroll_runs(school_id,period,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS payroll_items (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  run_id TEXT NOT NULL REFERENCES payroll_runs(id) ON DELETE CASCADE,
+  period TEXT NOT NULL,
+  employee_key TEXT NOT NULL,
+  user_id TEXT,
+  teacher_id TEXT,
+  employee_name TEXT NOT NULL,
+  employee_role TEXT NOT NULL,
+  employee_number TEXT,
+  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+  currency TEXT NOT NULL,
+  funding_source TEXT NOT NULL CHECK (funding_source IN ('wallet','external')),
+  destination_type TEXT NOT NULL CHECK (destination_type IN ('mobile_money','bank','cash')),
+  destination_encrypted TEXT,
+  destination_hint TEXT,
+  operator TEXT,
+  bank_name TEXT,
+  status TEXT NOT NULL DEFAULT 'draft'
+    CHECK (status IN ('draft','authorized','processing','manual_pending','paid','failed','cancelled')),
+  withdrawal_id TEXT,
+  transfer_reference TEXT,
+  note TEXT,
+  paid_by TEXT,
+  paid_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (school_id,run_id,employee_key)
+);
+CREATE INDEX IF NOT EXISTS idx_payroll_items_run_status
+  ON payroll_items(school_id,run_id,status,created_at);
+CREATE INDEX IF NOT EXISTS idx_payroll_items_withdrawal
+  ON payroll_items(school_id,withdrawal_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payroll_items_period_employee_active
+  ON payroll_items(school_id,period,employee_key) WHERE status NOT IN ('failed','cancelled');
+`;
+
 const FINANCE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS fee_plans (
   id TEXT PRIMARY KEY,
@@ -1465,7 +1544,7 @@ function ensureEmailCodeSchema() {
 
   const columns = db.prepare('PRAGMA table_info(email_code_challenges)').all().map((column) => column.name);
   const tableSql = String(existing.sql).toLowerCase();
-  const currentPurposes = ['login', 'withdrawal', 'closure', 'impersonation'];
+  const currentPurposes = ['login', 'withdrawal', 'closure', 'impersonation', 'payroll'];
   const hasCurrentPurposes = currentPurposes.every((purpose) => tableSql.includes(`'${purpose}'`));
   if (EMAIL_CODE_COLUMNS.every((column) => columns.includes(column)) && hasCurrentPurposes) return false;
 
@@ -1675,6 +1754,9 @@ export function migrate() {
   // Demandes d'accès public : présentes avant le cloisonnement et limitées à
   // l'établissement choisi; leur statut en attente ne donne aucun accès métier.
   db.exec(SCHOOL_JOIN_SCHEMA);
+  // La paie est créée avant le cloisonnement, comme toute table métier listée ci-dessous.
+  db.exec(PAYROLL_SCHEMA);
+  db.exec('DROP INDEX IF EXISTS idx_payroll_profiles_teacher;');
   // ── Multi-écoles : chaque ligne métier appartient à un établissement ──────
   backfillSchools();
   // ── Modules transverses : audit, supervision, support, activation ─────────
@@ -1857,6 +1939,7 @@ export const SCHOOL_TABLES = [
   'schedules', 'books', 'loans', 'attendance', 'attendance_auto_markers',
   'teacher_attendance', 'personnel_leave_requests', 'school_calendar_events', 'student_access_overrides',
   'canteen_menus', 'canteen_subscriptions', 'canteen_servings',
+  'payroll_profiles', 'payroll_runs', 'payroll_items',
   'resource_levels', 'learning_resources', 'learning_resource_levels',
   'resource_purchases', 'resource_download_tokens',
 ];

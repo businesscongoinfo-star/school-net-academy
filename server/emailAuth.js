@@ -11,7 +11,7 @@ const MAX_USER_SENDS = 5;
 const IP_SEND_WINDOW_MS = 60 * 60 * 1000;
 const MAX_IP_SENDS = 20;
 const RESEND_DELAY_MS = 30 * 1000;
-const PURPOSES = new Set(['login', 'withdrawal', 'closure', 'impersonation']);
+const PURPOSES = new Set(['login', 'withdrawal', 'closure', 'impersonation', 'payroll']);
 const EMAIL_LOGIN_COOKIE = 'sna_email_login';
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -145,11 +145,13 @@ export async function sendEmailCode({ req, user, purpose, tenantId = null, conte
   const subject = purpose === 'login' ? 'Votre code de connexion — School Net Academy'
     : purpose === 'withdrawal' ? 'Confirmez votre demande de retrait — School Net Academy'
       : purpose === 'closure' ? 'Confirmez votre demande de résiliation — School Net Academy'
-        : 'Confirmez l’accès de support — School Net Academy';
+        : purpose === 'payroll' ? 'Confirmez le lot de paie — School Net Academy'
+          : 'Confirmez l’accès de support — School Net Academy';
   const action = purpose === 'login' ? 'votre connexion'
     : purpose === 'withdrawal' ? 'la demande de retrait d’argent'
       : purpose === 'closure' ? 'la demande de résiliation ou de fermeture de l’établissement'
-        : 'l’autorisation d’accès de support à l’établissement';
+        : purpose === 'payroll' ? 'la validation du lot de paie et, pour Mobile Money, les virements affichés'
+          : 'l’autorisation d’accès de support à l’établissement';
   const html = renderEmail({
     title: 'Code de sécurité',
     preheader: `Code à usage unique pour ${action}`,

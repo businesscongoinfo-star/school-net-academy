@@ -25,6 +25,8 @@ const REDACTED_COLUMNS = {
   admissions: ['public_token'],
   email_outbox: ['html', 'text_body'],
   payment_intents: ['payload.*'],
+  payroll_profiles: ['mobile_money_phone_encrypted', 'bank_account_encrypted'],
+  payroll_items: ['destination_encrypted'],
   resource_download_tokens: ['token_hash'],
   sms_outbox: ['body', 'body_encrypted'],
   student_invitations: ['token_hash'],
