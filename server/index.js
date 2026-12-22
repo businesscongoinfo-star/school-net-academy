@@ -44,8 +44,9 @@ const server = app.listen(PORT, '0.0.0.0', () => {
       attendanceJobRunning = false;
     }
   };
-  // Le planificateur ne crée aucune absence tant qu'une direction n'a pas
-  // activé l'option par établissement. Il suit les horaires locaux scolaires.
+  // La règle est active par défaut pour les établissements ayant un emploi du
+  // temps; la direction peut ensuite la désactiver ou ajuster son délai. Les
+  // heures sont évaluées dans le fuseau local de chaque établissement.
   const attendanceTimer = setInterval(() => { void runAttendance(); }, 60_000);
   attendanceTimer.unref?.();
   setTimeout(() => { void runAttendance(); }, 5_000).unref?.();

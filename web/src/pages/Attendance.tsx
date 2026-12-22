@@ -57,8 +57,8 @@ export function Attendance() {
   const [session, setSession] = useState('Journée');
   const [search, setSearch] = useState('');
   const [overrides, setOverrides] = useState<Record<string, Status>>({});
-  const [autoEnabled, setAutoEnabled] = useState(false);
-  const [autoGraceMinutes, setAutoGraceMinutes] = useState(15);
+  const [autoEnabled, setAutoEnabled] = useState(true);
+  const [autoGraceMinutes, setAutoGraceMinutes] = useState(0);
   const [autoTimeZone, setAutoTimeZone] = useState('Africa/Brazzaville');
 
   const { data: meta } = useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta') });
@@ -248,7 +248,8 @@ export function Attendance() {
               <strong>{<StaticText source={"Absences automatiques"} />}</strong>
               <p className="small muted mt-4">{<StaticText source={"Les élèves sans pointage sont automatiquement marqués absents au seuil choisi après le début prévu de chaque cours."} />}</p>
               <label className="row gap-8 mt-8" style={{ width: 'fit-content', cursor: 'pointer' }}>
-                <input type="checkbox" checked={autoEnabled} onChange={(event) => setAutoEnabled(event.target.checked)} />
+                <input type="checkbox" checked={autoEnabled} disabled={autoLoading}
+                  onChange={(event) => setAutoEnabled(event.target.checked)} />
                 <span className="small">{<StaticText source={"Activer pour cet établissement"} />}</span>
               </label>
             </div>

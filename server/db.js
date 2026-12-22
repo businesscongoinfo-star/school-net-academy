@@ -1879,6 +1879,7 @@ export function backfillSchools() {
     ensureColumn(table, 'school_id', 'TEXT');
   }
   ensureColumn('students', 'school_id', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_schedules_school_day ON schedules(school_id, day);');
 
   // École par défaut : uniquement là où les données de test sont autorisées.
   // En production, la base démarre réellement vide — aucune reprise silencieuse

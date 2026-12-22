@@ -9,7 +9,8 @@ const MAX_MARKS_PER_GROUP = 300;
 const MAX_MARKS_PER_JOB = 2_000;
 const NOTIFICATION_BATCH = 8;
 const CLAIM_TIMEOUT_MS = 5 * 60_000;
-const DEFAULT_GRACE_MINUTES = 15;
+const DEFAULT_GRACE_MINUTES = 0;
+const AUTOMATION_CONFIG_VERSION = 2;
 const MIN_GRACE_MINUTES = 0;
 const MAX_GRACE_MINUTES = 120;
 
@@ -66,7 +67,11 @@ export function attendanceAutomationConfig(schoolId) {
   if (!schoolId) return { enabled: false, graceMinutes: DEFAULT_GRACE_MINUTES, timeZone: 'Africa/Brazzaville' };
   const saved = rawSetting(schoolId);
   const { timeZones } = attendanceTimeZoneOptions(schoolId);
-  const savedGraceMinutes = saved.graceMinutes;
+  const currentConfig = saved.automationVersion === AUTOMATION_CONFIG_VERSION;
+  // Les réglages antérieurs étaient désactivés par défaut. À la mise à jour,
+  // les établissements adoptent la règle active au début du cours (0 min).
+  // Une désactivation explicite reste prise en compte pour les réglages versionnés.
+  const savedGraceMinutes = currentConfig ? saved.graceMinutes : undefined;
   const graceMinutes = Number.isInteger(savedGraceMinutes)
       && savedGraceMinutes >= MIN_GRACE_MINUTES && savedGraceMinutes <= MAX_GRACE_MINUTES
     ? savedGraceMinutes : DEFAULT_GRACE_MINUTES;
@@ -74,7 +79,7 @@ export function attendanceAutomationConfig(schoolId) {
       && validTimeZone(saved.timeZone) && timeZones.includes(saved.timeZone)
     ? saved.timeZone : defaultTimeZone(schoolId);
   return {
-    enabled: saved.enabled === true,
+    enabled: currentConfig ? saved.enabled === true : true,
     graceMinutes,
     timeZone,
   };
@@ -99,16 +104,24 @@ export function saveAttendanceAutomationConfig(schoolId, value = {}) {
   if (!timeZones.includes(timeZone)) {
     throw new Error(`Choisissez un fuseau horaire correspondant au pays de l’établissement (${countryCode}).`);
   }
-  setSetting(`${SETTING_PREFIX}${schoolId}`, { enabled: value.enabled, graceMinutes, timeZone });
+  setSetting(`${SETTING_PREFIX}${schoolId}`, {
+    automationVersion: AUTOMATION_CONFIG_VERSION,
+    enabled: value.enabled,
+    graceMinutes,
+    timeZone,
+  });
   return attendanceAutomationConfig(schoolId);
 }
 
 function enabledSchoolIds() {
-  return all("SELECT key, value FROM app_settings WHERE key GLOB 'attendance_automation:*'")
-    .filter((row) => {
-      try { return JSON.parse(row.value)?.enabled === true; } catch { return false; }
-    })
-    .map((row) => row.key.slice(SETTING_PREFIX.length));
+  const schoolIds = new Set([
+    ...all(`SELECT DISTINCT school_id AS schoolId FROM schedules
+      WHERE school_id IS NOT NULL AND (class_id IS NOT NULL OR program_id IS NOT NULL)`)
+      .map((row) => row.schoolId),
+    ...all(`SELECT DISTINCT school_id AS schoolId FROM attendance_auto_markers
+      WHERE status='created' AND notified_at IS NULL`).map((row) => row.schoolId),
+  ]);
+  return [...schoolIds].filter((schoolId) => attendanceAutomationConfig(schoolId).enabled);
 }
 
 function schoolClosureForDate(schoolId, date) {
@@ -257,7 +270,7 @@ function candidatesForGroup(schoolId, date, group) {
 
 /**
  * Crée les absences arrivées à échéance à partir de l'emploi du temps réel.
- * Le délai configurable part du début prévu (15 minutes par défaut), jamais de la fin du cours.
+ * Le délai configurable part du début prévu (0 minute par défaut), jamais de la fin du cours.
  * Aucun élève n'est marqué absent les jours sans séance planifiée; une présence
  * « Journée » ou un pointage correspondant à la période bloque l'automatisation.
  */
