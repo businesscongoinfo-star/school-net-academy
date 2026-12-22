@@ -102,7 +102,8 @@ try {
   assert.equal((await request(base + '/question', 'POST', { ...body, image }, cookie)).status, 200);
   assert.equal((await request(base + '/question', 'POST', { ...body, audio }, cookie)).status, 200);
   const mediaCalls = (await readFile(calls, 'utf8')).trim().split('\n').map(JSON.parse);
-  assert(mediaCalls.some((call) => call.messages?.[1]?.content?.[1]?.image_url?.url === image));
+  assert(mediaCalls.some((call) => call.messages?.[1]?.content?.[1]?.image_url?.url === image
+    && call.messages[1].content[1].image_url.detail === 'high'), 'les photos de devoirs sont transmises en détail élevé pour lire les énoncés');
   assert(mediaCalls.some((call) => call.audio === 'audio/webm' && call.model === 'whisper-1'));
   assert(mediaCalls.some((call) => typeof call.messages?.[1]?.content === 'string' && call.messages[1].content.includes('Explique les fractions')));
   const failed = await request(base + '/question', 'POST', { ...body, question: 'TEST_FAIL' }, cookie);

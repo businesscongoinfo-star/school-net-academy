@@ -123,16 +123,22 @@ plusieurs instances ou à grande échelle.
 
 ### Photos et messages vocaux du tuteur
 
-Le formulaire du tuteur peut joindre une photo ou enregistrer une note vocale
-(maximum 60 secondes dans l'interface), après consentement explicite. Une seule
-pièce jointe est envoyée par question : la photo est redimensionnée et
-réencodée en JPEG dans le navigateur ; l'enregistrement audio est transcrit par
-l'API OpenAI (`whisper-1`) avant la réponse. Une image requiert un modèle OpenAI
-compatible vision. La plateforme ne conserve pas ces fichiers dans sa base ;
-les données sont néanmoins transmises à OpenAI et leur traitement dépend des
-conditions et réglages du fournisseur. Ne pas envoyer de visage, de nom, de
-coordonnées, de notes ou de document confidentiel. Des coûts d'API image et
-transcription peuvent s'ajouter. Le microphone requiert HTTPS et l'autorisation
-explicite du navigateur ; certains appareils ou navigateurs peuvent ne pas
-prendre en charge l'enregistrement. Le test automatique utilise un fournisseur
+Le tuteur peut dicter une question, enregistrer un message vocal (60 secondes
+maximum) et joindre une photo après consentement explicite. Si la dictée du
+navigateur échoue, l'interface bascule vers l'enregistrement et la transcription
+OpenAI (`whisper-1`). Les boutons « Écouter les consignes » et « Écouter la
+réponse » utilisent la synthèse vocale disponible dans le navigateur ; aucune
+requête de synthèse n'est envoyée par l'application. Une seule image est envoyée
+par question : les photos de moins de 20 Mo sont redimensionnées et compressées
+en JPEG dans le navigateur (maximum 1,9 Mo), puis transmises en haute définition
+à un modèle compatible vision pour mieux lire les énoncés. Les fichiers image
+et audio ne sont pas conservés dans l'historique ; le texte du message et, le
+cas échéant, sa transcription vocale, y sont enregistrés après l'envoi. Les
+données jointes sont transmises à OpenAI selon le consentement et traitées
+conformément aux conditions et réglages du fournisseur. Ne pas envoyer de
+visage, de nom, de coordonnées, de notes ou de document confidentiel. Des coûts
+d'API image et de transcription peuvent s'ajouter. Le microphone requiert HTTPS
+et l'autorisation explicite du
+navigateur ; certains appareils ou navigateurs peuvent ne pas prendre en charge
+l'enregistrement ou la lecture vocale. Le test automatique utilise un fournisseur
 simulé et ne prouve pas le bon fonctionnement réel du compte OpenAI.

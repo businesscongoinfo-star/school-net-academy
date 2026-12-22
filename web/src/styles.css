@@ -4469,6 +4469,13 @@ kbd {
 .learning-tutor-rich-text pre code { padding: 0; border: 0; background: transparent; color: inherit; }
 .learning-tutor-rich-text :not(pre) > code { padding: 1px 4px; border: 1px solid #e3ebe7; border-radius: 4px; background: #f1f5f3; font: .9em ui-monospace, SFMono-Regular, Menlo, monospace; }
 .learning-tutor-rich-text a { color: var(--primary-700); font-weight: 650; text-decoration: underline; text-underline-offset: 2px; }
+.learning-tutor-speak-button { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; margin-top: 9px; padding: 9px 12px; border: 1px solid #d9e8e1; border-radius: 9px; color: var(--primary-700); background: #fff; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.learning-tutor-speak-button:hover:not(:disabled) { border-color: #a9cfbe; background: #f2f8f5; }
+.learning-tutor-speak-button:focus-visible { outline: 3px solid rgba(15, 118, 110, .25); outline-offset: 2px; }
+.learning-tutor-speak-button:disabled { opacity: .5; cursor: not-allowed; }
+.learning-tutor-welcome .learning-tutor-speak-button { margin: 13px 0 0; }
+.learning-tutor-speech-error { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: var(--danger); font-size: 12px; line-height: 1.5; }
+.learning-tutor-speech-error svg { flex: none; }
 .learning-tutor-typing { display: flex; align-items: center; gap: 5px; min-height: 40px; }
 .learning-tutor-typing > span { width: 5px; height: 5px; border-radius: 50%; background: #72a99a; animation: learning-tutor-bounce .85s ease-in-out infinite alternate; }
 .learning-tutor-typing > span:nth-child(2) { animation-delay: .15s; }
@@ -4523,6 +4530,8 @@ kbd {
 [data-theme='dark'] .learning-tutor-message-body { border-color: var(--line); background: var(--surface-2); }
 [data-theme='dark'] .learning-tutor-message.is-user .learning-tutor-message-body { border-color: var(--line-strong); background: var(--primary-softer); }
 [data-theme='dark'] .learning-tutor-ended-note { background: var(--surface-2); }
+[data-theme='dark'] .learning-tutor-speak-button { border-color: var(--line-strong); color: #69d1ba; background: var(--surface-2); }
+[data-theme='dark'] .learning-tutor-speak-button:hover:not(:disabled) { background: var(--primary-soft); }
 [data-theme='dark'] .learning-tutor-rich-text pre,
 [data-theme='dark'] .learning-tutor-rich-text :not(pre) > code { border-color: var(--line-strong); background: #101f1b; }
 [data-theme='dark'] .learning-tutor-rich-text a { color: #69d1ba; }

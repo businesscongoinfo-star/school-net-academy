@@ -346,6 +346,7 @@ const MODULE_PREFIXES = {
   grades: 'grades',
   results: 'grades',
   courses: 'courses',
+  learning: 'courses',
   schedules: 'timetable',
   library: 'library',
   payments: 'payments',
