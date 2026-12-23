@@ -22,6 +22,7 @@
     "check:i18n:dashboards": "node scripts/check-dashboard-translations.mjs",
     "check:i18n:courses": "node scripts/check-course-translations.mjs",
     "check:i18n:pages": "node scripts/check-page-translations.mjs",
+    "check:i18n:pages:strict": "node scripts/check-page-translations.mjs --strict",
     "check:i18n:transform": "node scripts/check-static-ui-i18n.mjs",
     "check:learning": "node scripts/check-learning.mjs && node scripts/check-student-portal.mjs && node scripts/check-student-history.mjs && node scripts/check-student-flow.mjs",
     "check:attendance": "node scripts/check-attendance-automation.mjs && node scripts/check-attendance-cron.mjs && node scripts/check-teacher-attendance.mjs",
@@ -37,13 +38,15 @@
     "check:business-alerts": "node scripts/check-business-alerts.mjs",
     "check:notifications": "node scripts/check-notification-policy.mjs",
     "check:school-addition-requests": "node scripts/check-school-addition-requests.mjs",
+    "check:school-join": "node scripts/check-school-join.mjs",
     "check:email-verification": "node scripts/check-email-verification.mjs",
     "check:password-reset": "node scripts/check-password-reset.mjs",
     "check:teacher-access": "node scripts/check-teacher-access.mjs",
     "check:team-deletion": "node scripts/check-team-deletion.mjs",
+    "check:payroll": "node scripts/check-payroll.mjs",
     "check:public-video": "node scripts/check-public-video.mjs",
     "check:frontend-performance": "node scripts/check-frontend-performance.mjs",
-    "check": "npm run typecheck && npm run check:i18n:transform && npm run check:i18n:dashboards && npm run check:i18n:courses && npm run check:attendance && npm run check:modules && npm run check:institution-metadata && npm run check:query-indexes && node scripts/check-links.mjs && npm run check:android && npm run build && npm run check:frontend-performance && npm run check:public-video && npm run check:team-deletion && node scripts/smoke.mjs && npm run check:audit && npm run check:business-alerts && npm run check:notifications && npm run check:email-verification && npm run check:password-reset && npm run check:teacher-access && node scripts/check-family-checkout.mjs && npm run check:learning && npm run check:payment-integrity && npm run check:resource-shop && npm run check:platform-content && npm run check:page-views && npm run check:school-addition-requests && npm run check:platform-reminders && node scripts/check-production.mjs && node scripts/check-schema-repair.mjs && npm run check:promotions && node scripts/check-tenant-archive.mjs && npm run check:card-vocabulary && npm run check:school-documents && node scripts/check-durability.mjs",
+    "check": "npm run typecheck && npm run check:i18n:transform && npm run check:i18n:pages:strict && npm run check:i18n:dashboards && npm run check:i18n:courses && npm run check:attendance && npm run check:modules && npm run check:institution-metadata && npm run check:query-indexes && node scripts/check-links.mjs && npm run check:android && npm run build && npm run check:frontend-performance && npm run check:public-video && npm run check:team-deletion && npm run check:payroll && npm run check:news-automation && node scripts/smoke.mjs && npm run check:audit && npm run check:business-alerts && npm run check:notifications && npm run check:email-verification && npm run check:school-join && npm run check:password-reset && npm run check:teacher-access && node scripts/check-family-checkout.mjs && npm run check:learning && npm run check:payment-integrity && npm run check:resource-shop && npm run check:platform-content && npm run check:page-views && npm run check:school-addition-requests && npm run check:platform-reminders && node scripts/check-production.mjs && node scripts/check-schema-repair.mjs && npm run check:promotions && node scripts/check-tenant-archive.mjs && npm run check:card-vocabulary && npm run check:school-documents && node scripts/check-durability.mjs",
     "check:google": "node scripts/check-google-oauth.mjs",
     "check:prod": "node scripts/check-production.mjs",
     "check:promotions": "node scripts/check-promotions.mjs",
@@ -51,7 +54,8 @@
     "check:tenant-archive": "node scripts/check-tenant-archive.mjs",
     "check:card-vocabulary": "node scripts/check-card-vocabulary.mjs",
     "check:school-documents": "node scripts/check-school-documents.mjs",
-    "check:schema": "node scripts/check-schema-repair.mjs"
+    "check:schema": "node scripts/check-schema-repair.mjs",
+    "check:news-automation": "node scripts/check-news-automation.mjs"
   },
   "engines": {
     "node": ">=22.5"

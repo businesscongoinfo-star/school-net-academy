@@ -45,6 +45,11 @@ import {
   INSTITUTION_TYPE_IDS, isHigherEducationInstitution, normalizeInstitutionType,
 } from '../institution-types.js';
 import { publicAppUrl } from '../env.js';
+import { AFRICAN_COUNTRIES } from '../africanCountries.js';
+import {
+  NEWS_SETTINGS_KEY, NEWS_SOURCES_KEY, getNewsSources, previewOfficialFeed, publicEducationNews,
+  readNewsSettings, validateOfficialFeedUrl,
+} from '../newsAutomation.js';
 import {
   deferSuperAdminAlert, deferUserSuspensionAlert, deferSchoolStatusAlert, deferConfirmedFeePayment,
 } from '../superadmin-alerts.js';
@@ -1964,6 +1969,82 @@ router.delete('/staff/:id', requirePlatform('manager'), asyncHandler(async (req,
   res.json({ ok: true });
 }));
 
+/* ---------------------------- Veille éducative --------------------------- */
+
+router.get('/news/public', asyncHandler(async (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  res.json({ items: publicEducationNews(8) });
+}));
+
+router.get('/newsletter-automation', requirePlatform('manager', 'marketing'), asyncHandler(async (_req, res) => {
+  const publications = all(`SELECT p.id, p.slot_date AS slotDate, p.slot_name AS slotName, p.status, p.subject, p.title,
+      p.recipients, p.published_at AS publishedAt, p.error, p.created_at AS createdAt,
+      (SELECT COUNT(*) FROM platform_news_deliveries d WHERE d.publication_id=p.id AND d.status='envoye') AS delivered,
+      (SELECT COUNT(*) FROM platform_news_deliveries d WHERE d.publication_id=p.id AND d.status='en_attente') AS queued,
+      (SELECT COUNT(*) FROM platform_news_deliveries d WHERE d.publication_id=p.id AND d.status='echec') AS failed
+    FROM platform_news_publications p ORDER BY p.created_at DESC LIMIT 20`);
+  const recent = publications.map((item) => ({
+    ...item,
+    error: item.error ? String(item.error).slice(0, 180) : null,
+  }));
+  res.json({
+    countries: AFRICAN_COUNTRIES,
+    sources: getNewsSources(),
+    settings: readNewsSettings(),
+    publications: recent,
+    aiConfigured: aiReady(),
+    mailConfigured: mailReady(),
+    activeSubscribers: get("SELECT COUNT(*) AS count FROM newsletter_subscribers WHERE status='actif'")?.count ?? 0,
+    coverage: { monitoredCountries: new Set(getNewsSources().filter((source) => source.active === true).map((source) => source.countryCode)).size, totalCountries: AFRICAN_COUNTRIES.length, priorityRegions: ['central', 'west'] },
+  });
+}));
+
+router.put('/newsletter-automation/settings', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({ enabled: z.boolean() }), req.body);
+  const settings = { ...readNewsSettings(), enabled: data.enabled };
+  setSetting(NEWS_SETTINGS_KEY, settings);
+  recordAudit({ req, action: 'newsletter_automation.settings', entity: 'platform_news_automation', after: { enabled: data.enabled } });
+  res.json({ settings });
+}));
+
+router.post('/newsletter-automation/sources', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    countryCode: z.string().trim().toUpperCase().length(2),
+    ministryName: z.string().trim().min(3).max(140),
+    feedUrl: z.string().url().max(700),
+    officialConfirmed: z.literal(true),
+  }), req.body);
+  const country = AFRICAN_COUNTRIES.find((item) => item.code === data.countryCode);
+  if (!country) throw badRequest('Pays africain introuvable.');
+  const feedUrl = validateOfficialFeedUrl(data.feedUrl);
+  if (!feedUrl) throw badRequest('Utilisez uniquement l’URL HTTPS d’un flux RSS/API officiel, sans redirection locale.');
+  const sources = getNewsSources();
+  if (sources.length >= 108) throw badRequest('La limite de 108 flux officiels est atteinte (jusqu’à deux ministères par pays).');
+  if (sources.some((item) => item.feedUrl === feedUrl)) throw conflict('Ce flux est déjà enregistré.');
+  const verified = await previewOfficialFeed({
+    id: 'verify', countryCode: country.code, countryName: country.name, region: country.region,
+    ministryName: data.ministryName, feedUrl,
+  });
+  const source = {
+    id: uid('nfs'), countryCode: country.code, countryName: country.name, region: country.region,
+    ministryName: data.ministryName, feedUrl, active: true, officialConfirmedAt: now(), addedBy: req.user.id,
+  };
+  setSetting(NEWS_SOURCES_KEY, [...sources, source]);
+  recordAudit({ req, action: 'newsletter_automation.source_added', entity: 'official_news_feed', entityId: source.id,
+    after: { countryCode: source.countryCode, region: source.region, ministryName: source.ministryName, host: new URL(feedUrl).hostname, verifiedItems: verified.count } });
+  res.status(201).json({ source, verifiedItems: verified.count, sample: verified.sample });
+}));
+
+router.delete('/newsletter-automation/sources/:id', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
+  const sources = getNewsSources();
+  const source = sources.find((item) => item.id === req.params.id);
+  if (!source) throw notFound('Flux introuvable.');
+  setSetting(NEWS_SOURCES_KEY, sources.filter((item) => item.id !== source.id));
+  recordAudit({ req, action: 'newsletter_automation.source_removed', entity: 'official_news_feed', entityId: source.id,
+    before: { countryCode: source.countryCode, region: source.region, host: new URL(source.feedUrl).hostname } });
+  res.json({ ok: true });
+}));
+
 /* -------------------------------- Newsletter ----------------------------- */
 
 router.get('/newsletter', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
@@ -2016,6 +2097,12 @@ router.post('/newsletter', requirePlatform('manager', 'marketing'), asyncHandler
 router.post('/newsletter/:id/send', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
   const campaign = get('SELECT * FROM newsletter_campaigns WHERE id = ?', req.params.id);
   if (!campaign) throw notFound('Campagne introuvable.');
+  if (campaign.created_by === 'system:ministerial-news') {
+    throw conflict('Cette campagne de veille est gérée automatiquement et ne peut pas être renvoyée depuis le formulaire manuel.');
+  }
+  if (campaign.status !== 'brouillon') {
+    throw conflict('Cette campagne a déjà été traitée. Utilisez « Relancer » pour créer une nouvelle copie.');
+  }
 
   const audience = subscriberAudience(campaign.audience);
   const base = publicAppUrl();
@@ -2028,7 +2115,10 @@ router.post('/newsletter/:id/send', requirePlatform('manager', 'marketing'), asy
     const unsubscribeUrl = `${base}/desabonnement?email=${encodeURIComponent(email)}`;
     const imageUrl = campaign.image_url ? `${base}${campaign.image_url}` : null;
     const message = newsletterEmail({ subject: campaign.subject, body: campaign.body, imageUrl, unsubscribeUrl });
-    const sent = await sendMail({ to: email, kind: 'newsletter', ...message });
+    const recipientKey = crypto.createHash('sha256').update(email.toLowerCase()).digest('hex');
+    const sent = await sendMail({
+      to: email, kind: 'newsletter', idempotencyKey: `manual-campaign:${campaign.id}:${recipientKey}`, ...message,
+    }).catch(() => ({ status: 'echec' }));
     results[sent.status] = (results[sent.status] ?? 0) + 1;
   }
 

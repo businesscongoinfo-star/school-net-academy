@@ -2937,6 +2937,8 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
         </Card>
       </div>
 
+      <NewsletterAutomationPanel notify={notify} />
+
       <Card className="newsletter-subscribers-card">
         <div className="card-head">
           <div>
@@ -2982,6 +2984,167 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
         )}
       </Card>
     </div>
+  );
+}
+
+type NewsroomSource = {
+  id: string; countryCode: string; countryName: string; region: string;
+  ministryName: string; feedUrl: string; active: boolean; officialConfirmedAt: string;
+};
+type NewsroomPublication = {
+  id: string; slotDate: string; slotName: string; status: string; subject: string | null;
+  title: string | null; recipients: number; delivered: number; queued: number; failed: number;
+  publishedAt: string | null; error: string | null;
+};
+type NewsroomData = {
+  countries: { code: string; name: string; region: string }[];
+  sources: NewsroomSource[];
+  settings: { enabled: boolean; timeZone: string; times: string[]; language: string };
+  publications: NewsroomPublication[];
+  aiConfigured: boolean; mailConfigured: boolean; activeSubscribers: number;
+  coverage: { monitoredCountries: number; totalCountries: number; priorityRegions: string[] };
+};
+
+function NewsletterAutomationPanel({ notify }: { notify: (message: string, kind?: 'error' | 'success') => void }) {
+  const language = useLanguage();
+  const t = (text: string, values?: Readonly<Record<string, string | number>>) => translate(language, text, values);
+  const queryClient = useQueryClient();
+  const [countryCode, setCountryCode] = useState('CG');
+  const [ministryName, setMinistryName] = useState('');
+  const [feedUrl, setFeedUrl] = useState('');
+  const [officialConfirmed, setOfficialConfirmed] = useState(false);
+  const newsroom = useQuery({
+    queryKey: ['platform', 'newsletter-automation'],
+    queryFn: () => get<NewsroomData>('/platform/newsletter-automation'),
+  });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['platform', 'newsletter-automation'] });
+  const saveSettings = useMutation({
+    mutationFn: (enabled: boolean) => put<{ settings: NewsroomData['settings'] }>('/platform/newsletter-automation/settings', { enabled }),
+    onSuccess: () => { void refresh(); notify(t('Préférences de publication mises à jour.'), 'success'); },
+    onError: (error) => notify(error instanceof ApiError ? error.message : t('Modification impossible.'), 'error'),
+  });
+  const addSource = useMutation({
+    mutationFn: async () => {
+      return post<{ source: NewsroomSource; verifiedItems: number }>('/platform/newsletter-automation/sources', {
+        countryCode, ministryName, feedUrl, officialConfirmed,
+      });
+    },
+    onSuccess: (result) => {
+      void refresh();
+      notify(t('Flux officiel ajouté · {count} actualité(s) détectée(s).', { count: result.verifiedItems }), 'success');
+      setMinistryName(''); setFeedUrl(''); setOfficialConfirmed(false);
+    },
+    onError: (error) => notify(error instanceof ApiError ? error.message : t('Flux impossible à vérifier.'), 'error'),
+  });
+  const removeSource = useMutation({
+    mutationFn: (id: string) => del(`/platform/newsletter-automation/sources/${id}`),
+    onSuccess: () => { void refresh(); notify(t('Flux retiré.'), 'success'); },
+    onError: (error) => notify(error instanceof ApiError ? error.message : t('Suppression impossible.'), 'error'),
+  });
+  const sources = newsroom.data?.sources ?? [];
+  const coveredCountries = new Set(sources.filter((source) => source.active).map((source) => source.countryCode)).size;
+  const regionLabel = (region: string) => t(region === 'central' ? 'Afrique centrale' : region === 'west' ? 'Afrique de l’Ouest' : 'Autre région');
+  const publicationLabel = (status: string) => t(status === 'published' ? 'Publié' : status === 'published_partial' ? 'Publié, envois partiels'
+    : status === 'skipped_no_news' ? 'Aucune nouvelle actualité' : status === 'skipped_no_sources' ? 'Aucun flux officiel'
+      : status === 'failed_fetch' ? 'Flux indisponible · reprise prévue'
+        : status === 'failed' ? 'Échec technique · reprise prévue'
+          : ['failed_persistence', 'lock_unavailable'].includes(status) ? 'Sécurité de stockage indisponible'
+            : status === 'processing' ? 'En cours' : 'À vérifier');
+
+  return (
+    <Card className="newsletter-automation-card">
+      <div className="card-head newsletter-automation-head">
+        <div>
+          <h3>{t('Veille éducative & publication automatique')}</h3>
+          <p className="card-sub">{t('Configurez les flux officiels des ministères des 54 pays · priorité éditoriale à l’Afrique centrale et à l’Afrique de l’Ouest.')}</p>
+        </div>
+        <Badge tone={newsroom.data?.settings.enabled ? 'success' : 'neutral'} dot>
+          {t(newsroom.data?.settings.enabled ? 'Automatisation activée' : 'Automatisation en pause')}
+        </Badge>
+      </div>
+      <div className="card-body stack gap-14">
+        <div className="newsletter-automation-status">
+          <div><strong>{t('Créneaux')}</strong><span>07:00 · 18:00 · Africa/Brazzaville</span></div>
+          <div><strong>{t('Couverture enregistrée')}</strong><span>{t('{count}/54 pays', { count: coveredCountries })}</span></div>
+          <div><strong>{t('IA éditoriale')}</strong><span>{t(newsroom.data?.aiConfigured ? 'Configurée' : 'À configurer')}</span></div>
+          <div><strong>{t('Envoi e-mail')}</strong><span>{t(newsroom.data?.mailConfigured ? 'Configuré' : 'À configurer')}</span></div>
+          <div><strong>{t('Abonnés actifs')}</strong><span>{formatNumber(newsroom.data?.activeSubscribers ?? 0)}</span></div>
+        </div>
+        <div className="newsletter-automation-callout">
+          <ShieldCheck size={16} />
+          <span>{t('Seuls les flux RSS/API officiels ajoutés ici sont lus. Le registre couvre les ministères des 54 pays, mais la veille est active uniquement là où un flux officiel a été configuré. Les actualités d’Afrique centrale et de l’Ouest sont prioritaires, sans exclure les autres pays. Sans nouvelle source vérifiée, aucun e-mail n’est envoyé. Les campagnes visent uniquement les abonnés actifs.')}</span>
+        </div>
+        <label className="checkbox newsletter-automation-toggle">
+          <input type="checkbox" checked={Boolean(newsroom.data?.settings.enabled)} disabled={!newsroom.data || saveSettings.isPending}
+            onChange={(event) => saveSettings.mutate(event.target.checked)} />
+          <span><strong>{t('Autoriser les publications et envois automatiques')}</strong><small>{t('L’activation prend effet aux prochains créneaux horaires.')}</small></span>
+        </label>
+
+        <form className="newsletter-feed-form" onSubmit={(event) => { event.preventDefault(); addSource.mutate(); }}>
+          <div className="newsletter-feed-form-heading">
+            <div><strong>{t('Ajouter un flux officiel')}</strong><span>{t('Le formulaire vérifie le RSS/API avant de l’enregistrer.')}</span></div>
+          </div>
+          <div className="newsletter-feed-fields">
+            <Field label={t('Pays')} htmlFor="news-feed-country">
+              <Select id="news-feed-country" value={countryCode} onChange={(event) => setCountryCode(event.target.value)}>
+                {(newsroom.data?.countries ?? []).map((country) => <option key={country.code} value={country.code}>{country.name} · {regionLabel(country.region)}</option>)}
+              </Select>
+            </Field>
+            <Field label={t('Ministère')} htmlFor="news-feed-ministry">
+              <Input id="news-feed-ministry" value={ministryName} maxLength={140} required onChange={(event) => setMinistryName(event.target.value)} placeholder={t('Ministère de l’Éducation et de la Formation professionnelle')} />
+            </Field>
+            <Field label={t('URL du flux RSS/API officiel')} htmlFor="news-feed-url">
+              <Input id="news-feed-url" type="url" value={feedUrl} maxLength={700} required onChange={(event) => setFeedUrl(event.target.value)} placeholder="https://…" />
+            </Field>
+          </div>
+          <div className="newsletter-feed-actions">
+            <label className="checkbox">
+              <input type="checkbox" checked={officialConfirmed} onChange={(event) => setOfficialConfirmed(event.target.checked)} />
+              <span>{t('Je confirme que cette adresse est le flux officiel du ministère.')}</span>
+            </label>
+            <Button type="submit" variant="primary" icon={Plus} loading={addSource.isPending} disabled={!ministryName.trim() || !feedUrl.trim() || !officialConfirmed}>
+              {t('Vérifier et ajouter le flux')}
+            </Button>
+          </div>
+        </form>
+
+        <div className="newsletter-automation-lists">
+          <section>
+            <div className="newsletter-feed-list-head"><strong>{t('Flux enregistrés')}</strong><Badge tone="neutral">{sources.length}</Badge></div>
+            {!sources.length ? <p className="small muted">{t('Aucun flux n’est configuré. Les éditions programmées resteront vides jusqu’à l’ajout de sources officielles.')}</p> : (
+              <div className="newsletter-feed-list">
+                {sources.map((source) => (
+                  <div className="newsletter-feed-row" key={source.id}>
+                    <span className="newsletter-feed-country"><strong>{source.countryName}</strong><small>{source.ministryName} · {regionLabel(source.region)}</small></span>
+                    <a href={source.feedUrl} target="_blank" rel="noreferrer" className="newsletter-feed-url">{source.feedUrl}</a>
+                    <Button size="sm" variant="ghost" icon={Trash2} loading={removeSource.isPending} aria-label={t('Retirer le flux de {country}', { country: source.countryName })}
+                      onClick={() => { if (window.confirm(t('Retirer le flux officiel de {country} ?', { country: source.countryName }))) removeSource.mutate(source.id); }}>
+                      {t('Retirer')}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+          <section>
+            <div className="newsletter-feed-list-head"><strong>{t('Dernières éditions')}</strong><Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => { void newsroom.refetch(); }}>{t('Actualiser')}</Button></div>
+            {!newsroom.data?.publications.length ? <p className="small muted">{t('Aucune édition n’a encore été exécutée.')}</p> : (
+              <div className="newsletter-feed-list">
+                {newsroom.data.publications.slice(0, 8).map((publication) => (
+                  <div className="newsletter-publication-row" key={publication.id}>
+                    <span><strong>{publication.title || publication.subject || t('Édition automatique')}</strong><small>{publication.slotDate} · {publication.slotName === 'morning' ? '07:00' : '18:00'}</small>
+                      {publication.recipients > 0 && <small>{t('{delivered} livré(s) · {queued} en attente · {failed} échec(s)', { delivered: publication.delivered, queued: publication.queued, failed: publication.failed })}</small>}
+                    </span>
+                    <Badge tone={publication.status === 'published' ? 'success' : publication.status === 'published_partial' ? 'warning' : 'neutral'}>{publicationLabel(publication.status)}</Badge>
+                    {publication.error && <small className="error-text">{publication.error}</small>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </Card>
   );
 }
 

@@ -197,6 +197,9 @@ export function Signup() {
     setError(null);
     try {
       const outcome = await loginEmailCode(emailVerification.ticket, emailCode.trim());
+      if ('pendingApproval' in outcome) {
+        throw new Error(outcome.message);
+      }
       if (outcome.mfaRequired) {
         navigate(`/connexion?verification=totp`, { replace: true });
         return;

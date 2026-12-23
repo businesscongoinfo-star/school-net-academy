@@ -136,6 +136,8 @@ export const DASHBOARD_TRANSLATIONS: Record<string, DashboardTranslation> = {
   'Caisse et reçus': ['Cash desk and receipts', 'Fedha na risiti', 'الصندوق والإيصالات', 'Caixa e recibos'],
   'Finance': ['Finance', 'Fedha', 'المالية', 'Finanças'],
   'Échéanciers et soldes': ['Payment schedules and balances', 'Ratiba za malipo na salio', 'جداول الدفع والأرصدة', 'Planos de pagamento e saldos'],
+  'Paie du personnel': ['Staff payroll', 'Malipo ya wafanyakazi', 'رواتب الموظفين', 'Folha de pagamento da equipa'],
+  'Lots et paiements de l’équipe': ['Payroll batches and staff payments', 'Makundi na malipo ya wafanyakazi', 'دفعات الرواتب ومدفوعات الموظفين', 'Lotes e pagamentos da equipa'],
   'Cours en ligne': ['Online courses', 'Kozi za mtandaoni', 'الدورات عبر الإنترنت', 'Cursos online'],
   'Contenus publiés': ['Published content', 'Maudhui yaliyochapishwa', 'المحتوى المنشور', 'Conteúdos publicados'],
   'Internat et chambres': ['Boarding and rooms', 'Bweni na vyumba', 'السكن الداخلي والغرف', 'Internato e quartos'],

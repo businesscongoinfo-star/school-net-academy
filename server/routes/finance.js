@@ -31,6 +31,12 @@ import { familyPaymentQuote, feeOperatorsFor } from '../monerailsFees.js';
 import { createReceiptVerificationToken } from '../receiptVerification.js';
 import { userHasStaffPermission } from '../roles.js';
 import { sendEmailCode, consumeEmailCode, emailCodeTestBypassEnabled } from '../emailAuth.js';
+import {
+  payrollTeamOf, savePayrollProfile, createPayrollRun, payrollRunsOf, payrollRunOf,
+  payrollReadiness, payrollChallengeReadiness, payrollConfirmationContext,
+  authorizePayrollRun, processNextPayrollPayout, markExternalPayrollItemPaid,
+  cancelPayrollRun, refreshPayrollRun,
+} from '../payroll.js';
 
 /**
  * Module 2 — paiements avancés.
@@ -108,6 +114,36 @@ const withdrawalRequestSchema = z.object({
   recipientName: z.string().trim().min(2, 'Nom du bénéficiaire requis.').max(80),
   operator: z.string().trim().min(2).max(32).transform((value) => value.toUpperCase()),
   destination: z.string().trim().min(6, 'Numéro Mobile Money requis.').max(40),
+  note: z.string().trim().max(240).nullable().optional(),
+});
+
+const payrollProfileSchema = z.object({
+  baseAmountMinor: z.coerce.number().int().min(0).max(1_000_000_000),
+  mobileMoneyOperator: z.string().trim().min(2).max(32).transform((value) => value.toUpperCase()).nullable().optional(),
+  mobileMoneyPhone: z.string().trim().min(6).max(40).nullable().optional(),
+  bankName: z.string().trim().min(2).max(120).nullable().optional(),
+  bankAccount: z.string().trim().min(2).max(80).nullable().optional(),
+});
+
+const payrollRunSchema = z.object({
+  period: z.string().trim().min(2).max(40),
+  fundingSource: z.enum(['wallet', 'external']),
+  employees: z.array(z.object({
+    employeeKey: z.string().trim().min(3).max(200),
+    amountMinor: z.coerce.number().int().min(1).max(1_000_000_000),
+    method: z.enum(['mobile_money', 'bank', 'cash']),
+  })).min(1).max(30),
+});
+
+const payrollConfirmationSchema = z.object({
+  confirmed: z.literal(true),
+  ticket: z.string().min(10).optional(),
+  code: z.string().regex(/^\d{6}$/).optional(),
+});
+
+const payrollManualPaymentSchema = z.object({
+  confirmed: z.literal(true),
+  transferReference: z.string().trim().max(120).nullable().optional(),
   note: z.string().trim().max(240).nullable().optional(),
 });
 
@@ -268,6 +304,190 @@ router.post('/withdrawals', asyncHandler(async (req, res) => {
   });
   res.setHeader('Cache-Control', 'no-store');
   res.status(201).json({ withdrawal, wallet: walletOf(schoolId, data.operator) });
+}));
+
+/* ============================== PAIE ÉQUIPE ============================== */
+
+router.get('/payroll/team', asyncHandler(async (req, res) => {
+  requireFinanceManager(req);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(payrollTeamOf(schoolOf(req)));
+}));
+
+router.put('/payroll/team/:employeeKey', asyncHandler(async (req, res) => {
+  requireFinanceManager(req);
+  const input = parseBody(payrollProfileSchema, req.body);
+  const schoolId = schoolOf(req);
+  const profile = savePayrollProfile({
+    schoolId, employeeKey: req.params.employeeKey, input, userId: req.user.id,
+  });
+  recordAudit({
+    req, action: 'finance.paie.profil', entity: 'payroll_profile', entityId: req.params.employeeKey,
+    after: {
+      montantReference: input.baseAmountMinor, operateur: profile.mobileMoneyOperator,
+      mobileMoneyConfigured: profile.mobileMoneyConfigured, bankConfigured: profile.bankConfigured,
+    }, schoolId, tenantId: schoolId,
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ employee: profile });
+}));
+
+router.get('/payroll/runs', asyncHandler(async (req, res) => {
+  requireFinanceManager(req);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ items: payrollRunsOf(schoolOf(req)) });
+}));
+
+router.post('/payroll/runs', asyncHandler(async (req, res) => {
+  requireFinanceManager(req);
+  const data = parseBody(payrollRunSchema, req.body);
+  const schoolId = schoolOf(req);
+  const payrollRun = createPayrollRun({
+    schoolId, userId: req.user.id, period: data.period,
+    fundingSource: data.fundingSource, employees: data.employees,
+  });
+  recordAudit({
+    req, action: 'finance.paie.lot_cree', entity: 'payroll_run', entityId: payrollRun.id,
+    after: {
+      periode: payrollRun.period, source: payrollRun.fundingSource,
+      totalMinor: payrollRun.totalMinor, effectif: payrollRun.items.length,
+    }, schoolId, tenantId: schoolId,
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(201).json({ run: payrollRun, readiness: payrollReadiness(schoolId, payrollRun.id) });
+}));
+
+router.get('/payroll/runs/:runId', asyncHandler(async (req, res) => {
+  requireFinanceManager(req);
+  const schoolId = schoolOf(req);
+  const payrollRun = payrollRunOf(schoolId, req.params.runId);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    run: payrollRun,
+    readiness: payrollRun.status === 'draft' ? payrollReadiness(schoolId, payrollRun.id) : null,
+  });
+}));
+
+router.post('/payroll/runs/:runId/challenge', asyncHandler(async (req, res) => {
+  requireFinanceManager(req);
+  const schoolId = schoolOf(req);
+  const readiness = payrollChallengeReadiness(schoolId, req.params.runId);
+  const context = payrollConfirmationContext(schoolId, req.params.runId);
+  if (emailCodeTestBypassEnabled()) {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ emailCodeRequired: false, readiness });
+  }
+  const challenge = await sendEmailCode({
+    req, user: req.user, purpose: 'payroll', tenantId: schoolId, context,
+  });
+  recordAudit({
+    req, action: 'finance.paie.code_envoye', entity: 'payroll_run', entityId: req.params.runId,
+    after: { emailHint: challenge.emailHint, emailProvider: challenge.emailProvider ?? null }, schoolId, tenantId: schoolId,
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ emailCodeRequired: true, ...challenge, readiness });
+}));
+
+router.post('/payroll/runs/:runId/confirm', asyncHandler(async (req, res) => {
+  requireFinanceManager(req);
+  const bypassEmailCode = emailCodeTestBypassEnabled();
+  const data = parseBody(payrollConfirmationSchema, req.body);
+  const schoolId = schoolOf(req);
+  payrollChallengeReadiness(schoolId, req.params.runId);
+  const context = payrollConfirmationContext(schoolId, req.params.runId);
+  if (!bypassEmailCode) {
+    if (!data.ticket || !data.code) throw badRequest('Saisissez le code e-mail reçu avant de confirmer le lot.');
+    consumeEmailCode({
+      ticket: data.ticket, code: data.code, purpose: 'payroll', userId: req.user.id,
+      tenantId: schoolId, context,
+    });
+  }
+  const authorized = authorizePayrollRun({ schoolId, runId: req.params.runId, userId: req.user.id });
+  recordAudit({
+    req, action: 'finance.paie.lot_confirme', entity: 'payroll_run', entityId: authorized.id,
+    after: {
+      source: authorized.fundingSource, totalMinor: authorized.totalMinor,
+      effectif: authorized.items.length, confirmationEmail: !bypassEmailCode,
+    }, schoolId, tenantId: schoolId,
+  });
+  if (authorized.fundingSource === 'external') {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ run: authorized, item: null, remainingAuthorized: 0, pendingCount: authorized.items.length });
+  }
+  const result = await processNextPayrollPayout({ schoolId, runId: authorized.id, userId: req.user.id });
+  if (result.item) {
+    recordAudit({
+      req, action: 'finance.paie.payout_envoye', entity: 'payroll_item', entityId: result.item.id,
+      after: { runId: authorized.id, status: result.item.status, amountMinor: result.item.amountMinor,
+        operator: result.item.operator, withdrawalId: result.item.withdrawalId },
+      schoolId, tenantId: schoolId,
+    });
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(result);
+}));
+
+router.post('/payroll/runs/:runId/process-next', asyncHandler(async (req, res) => {
+  requireFinanceManager(req);
+  const data = parseBody(z.object({ confirmed: z.literal(true) }), req.body);
+  void data;
+  const schoolId = schoolOf(req);
+  const result = await processNextPayrollPayout({
+    schoolId, runId: req.params.runId, userId: req.user.id,
+  });
+  if (result.item) {
+    recordAudit({
+      req, action: 'finance.paie.payout_envoye', entity: 'payroll_item', entityId: result.item.id,
+      after: { runId: req.params.runId, status: result.item.status, amountMinor: result.item.amountMinor,
+        operator: result.item.operator, withdrawalId: result.item.withdrawalId },
+      schoolId, tenantId: schoolId,
+    });
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(result);
+}));
+
+router.post('/payroll/runs/:runId/refresh', asyncHandler(async (req, res) => {
+  requireFinanceManager(req);
+  const schoolId = schoolOf(req);
+  const result = await refreshPayrollRun({ schoolId, runId: req.params.runId });
+  recordAudit({
+    req, action: 'finance.paie.lot_actualise', entity: 'payroll_run', entityId: req.params.runId,
+    after: { status: result.run.status, erreurs: result.errors.length }, schoolId, tenantId: schoolId,
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(result);
+}));
+
+router.post('/payroll/runs/:runId/cancel', asyncHandler(async (req, res) => {
+  requireFinanceManager(req);
+  parseBody(z.object({ confirmed: z.literal(true) }), req.body);
+  const schoolId = schoolOf(req);
+  const payrollRun = cancelPayrollRun({ schoolId, runId: req.params.runId, userId: req.user.id });
+  recordAudit({
+    req, action: 'finance.paie.lot_annule', entity: 'payroll_run', entityId: payrollRun.id,
+    after: { source: payrollRun.fundingSource, totalMinor: payrollRun.totalMinor }, schoolId, tenantId: schoolId,
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ run: payrollRun });
+}));
+
+router.post('/payroll/items/:itemId/paid', asyncHandler(async (req, res) => {
+  requireFinanceManager(req);
+  const data = parseBody(payrollManualPaymentSchema, req.body);
+  const schoolId = schoolOf(req);
+  const payrollRun = markExternalPayrollItemPaid({
+    schoolId, itemId: req.params.itemId, userId: req.user.id,
+    transferReference: data.transferReference, note: data.note,
+  });
+  const item = payrollRun.items.find((line) => line.id === req.params.itemId);
+  recordAudit({
+    req, action: 'finance.paie.paiement_externe_confirme', entity: 'payroll_item', entityId: req.params.itemId,
+    after: { runId: payrollRun.id, montant: item?.amountMinor, methode: item?.method,
+      statut: item?.status, referenceRenseignee: Boolean(item?.transferReference) }, schoolId, tenantId: schoolId,
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ run: payrollRun });
 }));
 
 router.get('/withdrawals', asyncHandler(async (req, res) => {

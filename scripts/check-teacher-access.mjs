@@ -154,9 +154,54 @@ try {
   const missingPhone = await request(admin, 'POST', '/api/teachers', {
     firstName: 'Sans', lastName: 'Téléphone', email: missingPhoneEmail, subject: 'Français',
   });
-  assert.equal(missingPhone.status, 400, missingPhone.raw);
-  assert.equal(Number(get('SELECT COUNT(*) AS count FROM users WHERE lower(email) = lower(?)', missingPhoneEmail)?.count), 0);
-  assert.equal(Number(get('SELECT COUNT(*) AS count FROM teachers WHERE lower(email) = lower(?)', missingPhoneEmail)?.count), 0);
+  assert.equal(missingPhone.status, 201, missingPhone.raw);
+  assert.deepEqual(missingPhone.json?.access?.delivery, { emailStatus: 'envoye', smsStatus: 'non_envoye' });
+  const missingPhoneTeacher = get('SELECT id, user_id, phone FROM teachers WHERE id = ?', missingPhone.json.teacher.id);
+  assert(missingPhoneTeacher?.user_id, 'la fiche créée sans téléphone doit être liée à son compte');
+  assert.equal(missingPhoneTeacher.phone, null);
+  assert.equal(get('SELECT phone FROM users WHERE id = ?', missingPhoneTeacher.user_id)?.phone, null);
+  assert.equal(smsDeliveries.length, 0, 'aucun SMS ne part quand le téléphone est facultatif et absent');
+  const missingPhoneMail = emailDeliveries.find((message) => message.to === missingPhoneEmail);
+  assert(missingPhoneMail, 'les identifiants sont envoyés par e-mail sans téléphone');
+  assert.match(missingPhoneMail.text, new RegExp(`Identifiant\\s*:\\s*${missingPhoneEmail.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}`));
+  assert.match(missingPhoneMail.html, /https:\/\/schoolnet\.local\.test\/connexion/);
+  const missingPhonePassword = missingPhoneMail.text.match(/Mot de passe provisoire\s*:\s*([a-z]+-\d{4})/)?.[1];
+  assert(missingPhonePassword, 'l’e-mail doit contenir le mot de passe provisoire du compte sans téléphone');
+  assert(verifyPassword(missingPhonePassword, get('SELECT password_hash FROM users WHERE id = ?', missingPhoneTeacher.user_id).password_hash));
+  const noPhoneClient = { cookie: '' };
+  const noPhoneLogin = await request(noPhoneClient, 'POST', '/api/auth/login', {
+    email: missingPhoneEmail, password: missingPhonePassword,
+  });
+  assert.equal(noPhoneLogin.status, 200, noPhoneLogin.raw);
+  assert.equal(noPhoneLogin.json?.user?.role, 'teacher');
+  assert.equal(noPhoneLogin.json?.user?.mustChangePassword, true);
+
+  const teamTeacherEmail = `teacher.access.team.${Date.now()}@schoolnet.academy`;
+  const teamTeacher = await request(admin, 'POST', '/api/team', {
+    name: 'Équipe Enseignant', email: teamTeacherEmail, staffRole: 'enseignant',
+  });
+  assert.equal(teamTeacher.status, 201, teamTeacher.raw);
+  assert.equal(teamTeacher.json?.member?.role, 'teacher');
+  assert.equal(teamTeacher.json?.access?.delivery?.emailStatus, 'envoye');
+  assert.equal(teamTeacher.json?.credentials?.email, teamTeacherEmail);
+  assert.equal(teamTeacher.json?.credentials?.mustChange, true);
+  const teamTeacherMail = emailDeliveries.find((message) => message.to === teamTeacherEmail);
+  assert(teamTeacherMail, 'une création d’enseignant depuis Équipe envoie aussi le courriel d’accès');
+  assert(teamTeacherMail.text.includes(teamTeacher.json.credentials.password));
+  assert.match(teamTeacherMail.text, new RegExp(`Identifiant\\s*:\\s*${teamTeacherEmail.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}`));
+  assert.match(teamTeacherMail.html, /https:\/\/schoolnet\.local\.test\/connexion/);
+  const teamTeacherOutbox = get(`SELECT html, text_body, status FROM email_outbox
+    WHERE to_email = ? AND kind = 'acces-equipe' ORDER BY created_at DESC LIMIT 1`, teamTeacherEmail);
+  assert.equal(teamTeacherOutbox?.status, 'envoye');
+  assert.equal(teamTeacherOutbox?.html, null, 'l’outbox n’enregistre pas le secret envoyé à l’enseignant');
+  assert.equal(teamTeacherOutbox?.text_body, null);
+  const teamTeacherClient = { cookie: '' };
+  const teamTeacherLogin = await request(teamTeacherClient, 'POST', '/api/auth/login', {
+    email: teamTeacherEmail, password: teamTeacher.json.credentials.password,
+  });
+  assert.equal(teamTeacherLogin.status, 200, teamTeacherLogin.raw);
+  assert.equal(teamTeacherLogin.json?.user?.role, 'teacher');
+  assert.equal(teamTeacherLogin.json?.user?.mustChangePassword, true);
 
   const invalidPhoneEmail = `teacher.access.invalidphone.${Date.now()}@schoolnet.academy`;
   const invalidPhone = await request(admin, 'POST', '/api/teachers', {
@@ -189,16 +234,16 @@ try {
   assert.equal(Number(account.must_change_password), 1, 'le mot de passe provisoire doit être à usage initial');
   assert.equal(account.status, 'actif');
   assert.equal(account.email, email);
+
+  const teacherAccessMail = emailDeliveries.find((message) => message.to === email);
+  assert(teacherAccessMail, 'un e-mail d’accès doit être envoyé au nouvel enseignant');
   assert.equal(verifyPassword(
-    emailDeliveries[0]?.text?.match(/Mot de passe provisoire\s*:\s*([a-z]+-\d{4})/)?.[1] ?? '',
+    teacherAccessMail.text?.match(/Mot de passe provisoire\s*:\s*([a-z]+-\d{4})/)?.[1] ?? '',
     account.password_hash,
   ), true, 'le mot de passe transmis par e-mail doit correspondre au compte');
-
-  assert.equal(emailDeliveries.length, 1, 'un e-mail d’accès doit être envoyé');
-  assert.equal(emailDeliveries[0].to, email);
-  assert.equal(emailDeliveries[0].authorization, 'Bearer teacher-access-local-mail-key');
-  assert.match(emailDeliveries[0].text, new RegExp(`Identifiant\\s*:\\s*${email.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}`));
-  assert.match(emailDeliveries[0].text, /remplacement du mot de passe est obligatoire/i);
+  assert.equal(teacherAccessMail.authorization, 'Bearer teacher-access-local-mail-key');
+  assert.match(teacherAccessMail.text, new RegExp(`Identifiant\\s*:\\s*${email.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}`));
+  assert.match(teacherAccessMail.text, /remplacement du mot de passe est obligatoire/i);
 
   assert.equal(smsDeliveries.length, 1, 'un SMS d’accès doit être envoyé');
   assert.equal(smsDeliveries[0].to, '+242061112233');
@@ -352,7 +397,7 @@ try {
   assert.equal(failedSmsLog?.status, 'echec');
   assert(!String(failedSmsLog?.error ?? '').includes(failedSmsPassword), 'l’erreur SMS ne doit pas garder le mot de passe');
 
-  console.log('Accès enseignant : téléphone valide requis, création atomique et liée, e-mail/SMS confidentiels, anti-doublon, changement obligatoire du mot de passe, suspension « Parti », révocation après suppression et erreurs sans fuite vérifiés (fournisseurs simulés).');
+  console.log('Accès enseignant : création atomique avec ou sans téléphone, connexion par e-mail, SMS facultatif, confidentialité des identifiants, anti-doublon, changement obligatoire du mot de passe, suspension « Parti », révocation après suppression et erreurs sans fuite vérifiés (fournisseurs simulés).');
 } finally {
   if (appServer) await new Promise((resolve) => appServer.close(resolve));
   if (relay.listening) await new Promise((resolve) => relay.close(resolve));

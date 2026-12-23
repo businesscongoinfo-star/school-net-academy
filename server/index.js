@@ -10,6 +10,7 @@ import { flushMailQueue } from './mailer.js';
 import { runAutomaticAbsenceJob } from './attendanceAutomation.js';
 import { runAutomaticDunningJob } from './financeDunning.js';
 import { runSchoolExpiryAlerts } from './superadmin-alerts.js';
+import { runScheduledEducationNews } from './newsAutomation.js';
 
 /*
  * Un envoi de notification ou une intégration qui échoue ne doit jamais arrêter
@@ -105,6 +106,30 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   const schoolExpiryTimer = setInterval(() => { void runSchoolExpiries(); }, 60 * 60_000);
   schoolExpiryTimer.unref?.();
   setTimeout(() => { void runSchoolExpiries(); }, 10_000).unref?.();
+
+  let educationNewsJobRunning = false;
+  const runEducationNews = async () => {
+    if (educationNewsJobRunning) return;
+    educationNewsJobRunning = true;
+    try {
+      const result = await runScheduledEducationNews();
+      if (result.status === 'published' || result.status === 'published_partial') {
+        console.log(`[newsroom] ${result.status} · ${result.slot?.slotName} · ${result.recipients} destinataire(s), ${result.fetched} actualité(s) collectée(s)`);
+      } else if (['failed', 'failed_fetch', 'failed_persistence', 'lock_unavailable', 'skipped_no_sources'].includes(result.status)) {
+        console.warn(`[newsroom] ${result.status} · ${result.error ?? result.slot?.slotName ?? ''}`);
+      }
+    } catch (error) {
+      console.error('[newsroom] automatisation :', error?.message ?? error);
+    } finally {
+      educationNewsJobRunning = false;
+    }
+  };
+  // Le worker Node vérifie le créneau chaque minute; le cron Vercel appelle
+  // aussi la route protégée si ce déploiement est activé. Le bail et l'index
+  // unique partagés empêchent les doubles éditions entre les deux exécutions.
+  const educationNewsTimer = setInterval(() => { void runEducationNews(); }, 60_000);
+  educationNewsTimer.unref?.();
+  setTimeout(() => { void runEducationNews(); }, 15_000).unref?.();
 });
 
 const shutdown = async () => {

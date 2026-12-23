@@ -160,6 +160,39 @@ export function publicWithdrawal(row) {
   };
 }
 
+/** Répercute un statut de retrait Mobile Money dans le bulletin de paie lié. */
+function syncPayrollForWithdrawal(withdrawal) {
+  if (!withdrawal?.id || !withdrawal?.school_id) return;
+  const item = get('SELECT id,run_id,school_id,status FROM payroll_items WHERE school_id=? AND withdrawal_id=?',
+    withdrawal.school_id, withdrawal.id);
+  if (!item) return;
+  const itemStatus = withdrawal.status === 'payee' ? 'paid'
+    : withdrawal.status === 'refusee' ? 'failed' : 'processing';
+  const isPaid = itemStatus === 'paid';
+  run(`UPDATE payroll_items SET status=?, transfer_reference=COALESCE(?,transfer_reference),
+       note=?, paid_by=CASE WHEN ?='paid' THEN COALESCE(paid_by,
+         (SELECT authorized_by FROM payroll_runs WHERE id=? AND school_id=?)) ELSE paid_by END,
+       paid_at=CASE WHEN ?='paid' THEN COALESCE(paid_at,?) ELSE paid_at END, updated_at=?
+     WHERE school_id=? AND id=?`,
+  itemStatus, withdrawal.external_ref ?? null,
+  isPaid ? null : withdrawal.note ?? withdrawal.failure_code ?? 'Payout transmis; en attente de confirmation Monerails.',
+  itemStatus, item.run_id, item.school_id, itemStatus, withdrawal.processed_at ?? now(), now(), item.school_id, item.id);
+
+  const currentRun = get('SELECT funding_source,status FROM payroll_runs WHERE school_id=? AND id=?',
+    item.school_id, item.run_id);
+  if (!currentRun || currentRun.status === 'cancelled') return;
+  const statuses = all('SELECT status FROM payroll_items WHERE school_id=? AND run_id=?',
+    item.school_id, item.run_id).map((row) => row.status);
+  const terminal = new Set(['paid', 'failed', 'cancelled']);
+  let runStatus;
+  if (statuses.length && statuses.every((status) => status === 'paid')) runStatus = 'paid';
+  else if (statuses.length && statuses.every((status) => terminal.has(status))) runStatus = 'partial';
+  else if (statuses.some((status) => ['authorized', 'processing'].includes(status))) runStatus = 'processing';
+  else runStatus = currentRun.status;
+  run('UPDATE payroll_runs SET status=?,updated_at=? WHERE school_id=? AND id=? AND status<>\'cancelled\'',
+    runStatus, now(), item.school_id, item.run_id);
+}
+
 /**
  * Crée immédiatement un payout Monerails. Le montant demandé est celui reçu
  * par le bénéficiaire; le frais réseau public est débité en plus et couvert par
@@ -167,7 +200,7 @@ export function publicWithdrawal(row) {
  */
 export async function requestWithdrawal({
   schoolId, amountMinor, method = 'mobile_money', destination, recipientName,
-  operator, note = null, userId = null,
+  operator, note = null, userId = null, onReserved = null, redactDestination = false,
 }) {
   const amount = Math.round(Number(amountMinor) || 0);
   if (!Number.isSafeInteger(amount) || amount <= 0) {
@@ -213,6 +246,7 @@ export async function requestWithdrawal({
     error.status = 400; throw error;
   }
   const phone = parsedPhone.msisdn;
+  const storedDestination = redactDestination ? `•••• ${phone.slice(-4)}` : `+${phone}`;
   const fee = monerailsPayoutFeeMinor({ amountMinor: amount, country, currency, operator: operatorCode });
   if (!Number.isSafeInteger(fee) || fee < 0) {
     const error = new Error('Le frais de payout Monerails n’a pas pu être calculé.'); error.status = 400; throw error;
@@ -240,9 +274,10 @@ export async function requestWithdrawal({
        VALUES (?, ?, ?, ?, ?, ?, ?, 'mobile_money', ?, 'monerails', NULL, ?, ?, ?, NULL,
          'demandee', ?, ?, NULL, ?, NULL)`,
       id, withdrawalReference, schoolId, amount, fee, amount, currency,
-      `+${phone}`, operatorCode, country, recipient, note ?? 'Payout Monerails envoyé; confirmation du réseau en attente.',
+      storedDestination, operatorCode, country, recipient, note ?? 'Payout Monerails envoyé; confirmation du réseau en attente.',
       userId, ts,
     );
+    if (typeof onReserved === 'function') onReserved({ withdrawalId: id, reference: withdrawalReference });
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -278,7 +313,9 @@ export async function requestWithdrawal({
       String(result?.error ?? 'Monerails a refusé le payout.').slice(0, 240), now(), id,
     );
   }
-  return publicWithdrawal(get('SELECT * FROM withdrawals WHERE id = ?', id));
+  const completedWithdrawal = get('SELECT * FROM withdrawals WHERE id = ?', id);
+  syncPayrollForWithdrawal(completedWithdrawal);
+  return publicWithdrawal(completedWithdrawal);
 }
 
 /** Rapproche une réponse API ou un webhook payout signé avec le retrait réservé. */
@@ -331,7 +368,9 @@ export function syncMonerailsPayout(payout) {
     status, payoutId || null, feeMinor, Number.isSafeInteger(amount) && amount > 0 ? amount : expectedAmount,
     failureCode, failureMessage, processedAt, row.id,
   );
-  return { ok: true, found: true, status, withdrawal: publicWithdrawal(get('SELECT * FROM withdrawals WHERE id = ?', row.id)) };
+  const updated = get('SELECT * FROM withdrawals WHERE id = ?', row.id);
+  syncPayrollForWithdrawal(updated);
+  return { ok: true, found: true, status, withdrawal: publicWithdrawal(updated) };
 }
 
 /** Décision de l'équipe : réserver les décisions manuelles aux retraits historiques. */

@@ -82,6 +82,66 @@ function admissionPublic(row, permissions = { canViewFinance: false }) {
 const STATUSES = ['en_attente', 'en_revue', 'acceptee', 'refusee', 'inscrite'];
 const guardianEmailSchema = z.string().trim().email('Adresse e-mail du tuteur invalide.').max(160);
 
+/**
+ * Niveau identique malgré les accents, la casse ou les espaces saisis.
+ * La sélection reste une correspondance exacte du libellé normalisé : aucune
+ * affectation de secours vers une classe d'un autre niveau n'est autorisée.
+ */
+function normalizeAdmissionLevel(value) {
+  return String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .trim().replace(/\s+/g, ' ').toLocaleLowerCase('fr-FR');
+}
+
+/**
+ * Affectation lors de POST /:id/enroll (après acceptation du dossier), pas au
+ * simple changement de statut `acceptee`. Le niveau demandé sur l'admission
+ * désigne les classes candidates; parmi elles, la classe ayant le plus faible
+ * taux de remplissage est choisie, puis le nom et l'id départagent à égalité.
+ * Un classId fourni par un ancien client ne sert que de préférence au même
+ * niveau. Les places sont vérifiées dans la transaction de conversion.
+ */
+function admissionClass(admission, schoolId, preferredClassId = null) {
+  const requestedLevel = normalizeAdmissionLevel(admission.level);
+  if (!requestedLevel) throw badRequest('Le niveau demandé est requis pour affecter une classe.');
+  const classes = all(
+    `SELECT c.id, c.name, c.level, c.capacity,
+            (SELECT COUNT(*) FROM students s WHERE s.class_id = c.id AND s.school_id = c.school_id
+              AND s.status = 'actif') AS studentCount
+       FROM classes c WHERE c.school_id = ?
+      ORDER BY c.name COLLATE NOCASE, c.id`,
+    schoolId,
+  ).map((row) => ({ ...row, capacity: Number(row.capacity) || 0, studentCount: Number(row.studentCount) || 0 }));
+  const matching = classes.filter((row) => normalizeAdmissionLevel(row.level) === requestedLevel);
+  if (!matching.length) {
+    throw badRequest(`Aucune classe n’est configurée pour le niveau « ${admission.level} ». Créez une classe de ce niveau avant de finaliser l’inscription.`);
+  }
+
+  let target;
+  if (preferredClassId) {
+    target = matching.find((row) => row.id === preferredClassId);
+    if (!target) {
+      const other = classes.find((row) => row.id === preferredClassId);
+      if (!other) throw badRequest('Classe introuvable dans cet établissement.');
+      throw badRequest(`La classe ${other.name} ne correspond pas au niveau demandé « ${admission.level} ».`);
+    }
+  } else {
+    target = [...matching].filter((row) => row.capacity > row.studentCount).sort((left, right) => {
+      const loadDifference = (left.studentCount / left.capacity) - (right.studentCount / right.capacity);
+      if (loadDifference) return loadDifference;
+      if (left.studentCount !== right.studentCount) return left.studentCount - right.studentCount;
+      const leftName = String(left.name ?? '').toLocaleLowerCase('fr-FR');
+      const rightName = String(right.name ?? '').toLocaleLowerCase('fr-FR');
+      return leftName.localeCompare(rightName, 'fr-FR') || String(left.id).localeCompare(String(right.id));
+    })[0];
+    if (!target) throw conflict(`Toutes les classes du niveau « ${admission.level} » sont complètes.`);
+  }
+
+  if (target.studentCount >= target.capacity) {
+    throw conflict(`La classe ${target.name} est complète (${target.capacity} places).`);
+  }
+  return target;
+}
+
 const schema = z.object({
   studentName: z.string().min(3, "Nom de l'élève requis.").max(120),
   birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date attendue au format AAAA-MM-JJ.').nullable().optional(),
@@ -206,6 +266,9 @@ router.post('/', asyncHandler(async (req, res) => {
   requireAdmissionsManager(req.user);
   const permissions = admissionPermissions(req.user);
   const data = parseBody(schema, req.body);
+  if (data.status === 'inscrite') {
+    throw badRequest('Utilisez l’action « Inscrire » pour créer la fiche élève et affecter sa classe automatiquement.');
+  }
   const id = uid('adm');
   const { createdAt, updatedAt } = stamp();
   const isDecided = ['acceptee', 'refusee', 'inscrite'].includes(data.status);
@@ -258,6 +321,9 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   const existing = get(`SELECT * FROM admissions a WHERE a.id = ? AND ${school.sql}`, req.params.id, ...school.params);
   if (!existing) throw notFound('Dossier introuvable.');
   const data = parseBody(patchSchema, req.body);
+  if (data.status === 'inscrite' && existing.status !== 'inscrite') {
+    throw badRequest('Finalisez la conversion via l’action « Inscrire » afin de créer la fiche élève et sa classe automatiquement.');
+  }
   const map = {
     studentName: 'student_name', birthDate: 'birth_date', gender: 'gender', level: 'level',
     guardianName: 'guardian_name', guardianPhone: 'guardian_phone', guardianEmail: 'guardian_email',
@@ -511,8 +577,10 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
   requireAdmissionsManager(req.user);
   const permissions = admissionPermissions(req.user);
   const school = schoolScope(req.user, 'a');
-  const classScope = schoolScope(req.user, 'c');
-  const { classId } = parseBody(z.object({ classId: z.string().min(1, 'Classe requise.') }), req.body);
+  const { classId: preferredClassId } = parseBody(z.object({
+    // Compatibilité API : la préférence doit toujours être du niveau de l'admission.
+    classId: z.string().trim().min(1).max(100).optional(),
+  }), req.body ?? {});
   const schoolId = schoolIdOf(req.user);
   let admission;
   let studentId;
@@ -521,6 +589,7 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
   let access;
   let firstName;
   let lastName;
+  let target;
   const ts = now();
 
   // La fiche élève, la facture et le lien parent forment une seule conversion :
@@ -542,10 +611,7 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
     }
     admission.guardian_email = validatedGuardianEmail.data.toLowerCase();
 
-    const target = get(`SELECT * FROM classes c WHERE c.id = ? AND ${classScope.sql}`, classId, ...classScope.params);
-    if (!target) throw badRequest('Classe introuvable.');
-    const count = get("SELECT COUNT(*) AS c FROM students WHERE class_id = ? AND school_id = ? AND status = 'actif'", classId, schoolId).c;
-    if (count >= target.capacity) throw conflict(`La classe ${target.name} est complète (${target.capacity} places).`);
+    target = admissionClass(admission, schoolId, preferredClassId);
 
     const names = admission.student_name.trim().split(/\s+/);
     firstName = names[0];
@@ -555,12 +621,12 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
     const matricule = nextMatricule(req.user);
 
     run(
-      `INSERT INTO students (id, matricule, first_name, last_name, gender, birth_date, class_id,
+      `INSERT INTO students (id, matricule, first_name, last_name, gender, birth_date, class_id, academic_level,
          guardian_name, guardian_phone, guardian_email, address, status, enrolled_at, notes,
          school_id, tenant_id, created_at, updated_at, photo_url, photo_thumb)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?, ?, ?, ?, ?, ?)`,
       studentId, matricule, firstName, lastName, admission.gender, admission.birth_date,
-      classId, admission.guardian_name, admission.guardian_phone, admission.guardian_email,
+      target.id, admission.level, admission.guardian_name, admission.guardian_phone, admission.guardian_email,
       null, new Date().toISOString().slice(0, 10), `Converti depuis le dossier ${admission.reference}`,
       schoolId, req.user.tenantId ?? null, ts, ts,
       admission.photo_url ?? null, admission.photo_thumb ?? null,
@@ -593,7 +659,10 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
     // Un parent existant garde son mot de passe; seul un nouveau compte reçoit
     // des identifiants provisoires. Les frères/sœurs de la même école sont liés.
     access = ensureParentAccess(studentId, { actorId: req.user.id });
-    student = get('SELECT id, matricule, first_name AS firstName, last_name AS lastName FROM students WHERE id = ? AND school_id = ?', studentId, schoolId);
+    student = get(`SELECT s.id, s.matricule, s.first_name AS firstName, s.last_name AS lastName,
+        s.class_id AS classId, c.name AS className, c.level AS classLevel
+      FROM students s LEFT JOIN classes c ON c.id = s.class_id AND c.school_id = s.school_id
+      WHERE s.id = ? AND s.school_id = ?`, studentId, schoolId);
     admission = get(`SELECT a.* FROM admissions a WHERE a.id = ? AND ${school.sql}`, admission.id, ...school.params);
     db.exec('COMMIT');
   } catch (error) {
@@ -603,23 +672,29 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
 
   let emailDelivery = null;
   let smsDelivery = null;
+  let enrollmentNoticeDelivery = null;
   if (access?.credentials) {
     [emailDelivery, smsDelivery] = await Promise.all([
       emailParentCredentials(access, `${firstName} ${lastName}`),
       smsParentCredentials(access),
     ]);
-  } else if (admission.guardian_email || admission.guardian_phone) {
+  }
+  if (admission.guardian_email || admission.guardian_phone) {
     const existingParent = access?.status === 'existing';
-    void notifyApplicant(admission, {
+    enrollmentNoticeDelivery = await notifyApplicant(admission, {
       title: 'Inscription confirmée',
-      body: `L’inscription de ${firstName} ${lastName} est finalisée.`
+      body: `L’inscription de ${firstName} ${lastName} est finalisée. Affectation automatique : ${target.name} (niveau ${target.level}).`
         + (existingParent
-          ? ` Connectez-vous à l’espace parent avec ${access.user.email} pour suivre la scolarité et régler les factures.`
-          : ' Contactez l’établissement pour vérifier les modalités de connexion à l’espace famille.'),
-      sms: `School Net : inscription confirmee pour ${firstName} ${lastName}.`,
-      ctaPath: existingParent ? '/connexion' : admission.public_token ? `/dossier/${admission.public_token}` : '/ecoles',
-      ctaLabel: existingParent ? 'Ouvrir mon espace parent' : admission.public_token ? 'Suivre mon dossier' : 'Contacter l’établissement',
-    });
+          ? ` Identifiant de connexion : ${access.user.email}. Connectez-vous à l’espace parent; votre mot de passe habituel reste inchangé.`
+          : access?.status === 'created'
+            ? ' Un e-mail séparé contient vos identifiants de connexion.'
+            : ' Contactez l’établissement pour vérifier les modalités de connexion à l’espace famille.'),
+      sms: `School Net : inscription confirmee pour ${firstName} ${lastName} - classe ${target.name}.`,
+      ctaPath: ['created', 'existing'].includes(access?.status) ? '/connexion'
+        : admission.public_token ? `/dossier/${admission.public_token}` : '/ecoles',
+      ctaLabel: ['created', 'existing'].includes(access?.status) ? 'Ouvrir mon espace parent'
+        : admission.public_token ? 'Suivre mon dossier' : 'Contacter l’établissement',
+    }).catch(() => null);
   }
 
   const publicInvoice = invoice ? invoicePublic(invoice) : null;
@@ -632,7 +707,11 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
     canManage: permissions.canManage,
     canViewFinance: permissions.canViewFinance,
     canManageFees: permissions.canManageFees,
-    parentAccess: parentAccessSummary(access, emailDelivery, smsDelivery),
+    parentAccess: parentAccessSummary(
+      access,
+      emailDelivery ?? enrollmentNoticeDelivery?.emailDelivery ?? null,
+      smsDelivery ?? enrollmentNoticeDelivery?.smsDelivery ?? null,
+    ),
   });
 }));
 

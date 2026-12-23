@@ -14,6 +14,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
+import { hashPassword, verifyPassword } from '../auth.js';
+import { emailLoginCookie, sendEmailCode } from '../emailAuth.js';
 import { toMinor, fromMinor } from '../money.js';
 import {
   findClientMutation, clientMutationId as normalizeClientMutationId,
@@ -26,6 +28,7 @@ import { accessState } from '../platform.js';
 import { INSTITUTION_TYPE_OPTIONS, normalizeInstitutionType } from '../institution-types.js';
 import { notifyStaff } from '../notify.js';
 import { sendMail, renderEmail } from '../mailer.js';
+import { staffRoleCatalog } from '../roles.js';
 
 const router = Router();
 
@@ -177,6 +180,117 @@ function rateLimit(key) {
   attempts.set(key, record);
   return true;
 }
+
+const joinSchema = z.object({
+  schoolId: z.string().trim().min(1).max(120),
+  role: z.enum(['parent','teacher','staff']),
+  name: z.string().trim().min(3, 'Votre nom complet est requis.').max(120),
+  email: z.string().trim().email('Adresse e-mail invalide.').max(160),
+  phone: z.string().trim().max(40).nullable().optional(),
+  password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères.').max(120),
+  studentName: z.string().trim().max(120).nullable().optional(),
+  studentCode: z.string().trim().max(50).nullable().optional(),
+  subject: z.string().trim().max(80).nullable().optional(),
+  requestedTitle: z.string().trim().max(80).nullable().optional(),
+  consent: z.literal(true, { error: "Merci d'accepter la transmission de votre demande à l'établissement." }),
+}).strict().superRefine((data, context) => {
+  if (data.role === 'parent' && !data.studentName?.trim()) {
+    context.addIssue({ code: 'custom', path: ['studentName'], message: 'Indiquez le nom de l’enfant à rattacher.' });
+  }
+  if (data.role === 'teacher' && !data.subject?.trim()) {
+    context.addIssue({ code: 'custom', path: ['subject'], message: 'Indiquez la matière ou la discipline enseignée.' });
+  }
+});
+
+/** Création d'un compte d'école sans attribution publique d'un rôle privilégié. */
+router.post('/join', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(joinSchema, req.body);
+  const school = get('SELECT * FROM tenants WHERE id=?', data.schoolId);
+  if (!isListed(school)) throw notFound("Cet établissement n'est pas disponible dans l'annuaire.");
+
+  const ip = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.ip || 'inconnu';
+  if (!rateLimit(`join:${ip}`)) {
+    throw badRequest('Trop de demandes depuis cette connexion. Réessayez dans une heure.');
+  }
+  const email = data.email.toLowerCase();
+  const timestamp = now();
+  let userId = null;
+  let requestId = null;
+  let created = false;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const existing = get('SELECT * FROM users WHERE lower(email)=?', email);
+    if (existing) {
+      const existingRequest = get('SELECT * FROM school_join_requests WHERE user_id=?', existing.id);
+      if (!existingRequest || existingRequest.school_id !== school.id
+          || existingRequest.requested_role !== data.role || existingRequest.status === 'refuse') {
+        throw conflict('Cette adresse ne peut pas ouvrir un nouvel accès. Connectez-vous ou contactez l’établissement.');
+      }
+      if (existingRequest.status === 'approuve' && existing.status === 'actif') {
+        throw conflict('Cet accès est déjà activé. Connectez-vous avec votre adresse et votre mot de passe.');
+      }
+      if (existingRequest.verified_at && existing.status === 'en_attente') {
+        db.exec('COMMIT');
+        return res.status(202).json({
+          pendingApproval: true,
+          schoolName: school.name,
+          role: data.role,
+          message: 'Votre adresse est confirmée. Votre demande est en attente de validation par l’établissement.',
+        });
+      }
+      if (existing.status !== 'a_confirmer' || existingRequest.verified_at
+          || !verifyPassword(data.password, existing.password_hash)) {
+        throw conflict('Une demande est déjà associée à cette adresse. Connectez-vous ou demandez un nouveau lien à l’établissement.');
+      }
+      userId = existing.id;
+      requestId = existingRequest.id;
+    } else {
+      userId = uid('usr');
+      requestId = uid('join');
+      const accountRole = data.role;
+      const staffRole = data.role === 'teacher'
+        ? staffRoleCatalog(school).find((role) => role.accountRole === 'teacher')?.id ?? 'enseignant'
+        : null;
+      const title = data.role === 'parent' ? 'Parent / tuteur'
+        : data.role === 'teacher' ? 'Enseignant' : 'Demande de personnel';
+      run(`INSERT INTO users (id,email,password_hash,name,role,phone,title,avatar_color,
+            platform_role,tenant_id,home_tenant_id,created_at,updated_at,staff_role,status,created_by,must_change_password)
+          VALUES (?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,'a_confirmer',NULL,0)`,
+      userId, email, hashPassword(data.password), data.name.trim(), accountRole,
+      data.phone?.trim() || null, title, '#0f766e', school.id, school.id, timestamp, timestamp, staffRole);
+      run(`INSERT INTO school_join_requests
+          (id,school_id,user_id,requested_role,child_name,student_code,subject,requested_title,status,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?, 'en_attente',?,?)`,
+      requestId, school.id, userId, data.role,
+      data.role === 'parent' ? data.studentName?.trim() || null : null,
+      data.role === 'parent' ? data.studentCode?.trim() || null : null,
+      data.role === 'teacher' ? data.subject?.trim() || null : null,
+      data.role === 'staff' ? data.requestedTitle?.trim() || null : null,
+      timestamp, timestamp);
+      created = true;
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà annulée */ }
+    throw error;
+  }
+
+  const user = get('SELECT id,email,name,role,phone,tenant_id,status FROM users WHERE id=?', userId);
+  const challenge = await sendEmailCode({ req, user, purpose: 'login', tenantId: school.id });
+  res.setHeader('Set-Cookie', emailLoginCookie(challenge.ticket));
+  res.status(created ? 201 : 200).json({
+    emailCodeRequired: true,
+    ticket: challenge.ticket,
+    emailHint: challenge.emailHint,
+    expiresAt: challenge.expiresAt,
+    schoolName: school.name,
+    role: data.role,
+    requestId,
+    message: 'Un code de confirmation vient d’être envoyé à votre adresse e-mail.',
+  });
+}));
 
 const requestSchema = z.object({
   studentName: z.string().trim().min(3, "Le nom de l'élève est requis.").max(120),

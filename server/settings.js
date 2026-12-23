@@ -114,12 +114,13 @@ export function mailConfig() {
   const relaySecret = String(stored.relaySecret || process.env.MAIL_RELAY_SECRET || '').trim();
   /*
    * Brevo : API HTTPS gratuite (300 messages/jour) qui n'exige qu'une adresse
-   * d'expédition **confirmée par e-mail** — pas de domaine, pas de carte. C'est
-   * la solution de repli quand Google refuse de publier le relais Apps Script
-   * pour « Tout le monde ».
+   * d'expédition **confirmée par e-mail** — pas de domaine, pas de carte. Cette
+   * option doit être sélectionnée explicitement si le relais Apps Script ne peut
+   * pas être utilisé; elle n'est pas appelée automatiquement en secours.
    */
   const brevoApiKey = String(stored.brevoApiKey || process.env.BREVO_API_KEY || '').trim();
-  const provider = String(stored.provider || process.env.MAIL_PROVIDER || '').trim().toLowerCase()
+  const explicitProvider = String(stored.provider || process.env.MAIL_PROVIDER || '').trim().toLowerCase();
+  const provider = explicitProvider
     || (relayUrl ? 'relay' : '')
     || (brevoApiKey ? 'brevo' : '')
     || (stored.smtpHost || process.env.SMTP_HOST ? 'smtp' : '')
@@ -127,6 +128,9 @@ export function mailConfig() {
 
   return {
     provider,
+    // Si le relais maison est configuré, il reste le seul transport même s'il
+    // a été choisi automatiquement avant tout fournisseur commercial.
+    providerPinned: Boolean(explicitProvider || provider === 'relay'),
     brevoApiKey,
     relayUrl,
     relaySecret,
@@ -320,11 +324,14 @@ function mailProviderConfigured(config, provider) {
   return false;
 }
 
-/** Fournisseurs configurés, avec le choix de l’école en premier puis les replis actifs. */
+/** Un choix explicite ou le relais maison configuré reste exclusif; seuls les autres modes auto-sélectionnés gardent des replis. */
 export function mailProviderCandidates(config = mailConfig()) {
   const selected = String(config.provider ?? '').trim().toLowerCase();
   if (selected === 'none') return [];
   const preferred = MAIL_PROVIDER_ORDER.includes(selected) ? selected : null;
+  if (config.providerPinned) {
+    return preferred && mailProviderConfigured(config, preferred) ? [preferred] : [];
+  }
   return [...new Set([preferred, ...MAIL_PROVIDER_ORDER].filter(Boolean))]
     .filter((provider) => mailProviderConfigured(config, provider));
 }
@@ -364,8 +371,9 @@ export function familySmsEnabled(kind, tenantId = null) {
 /**
  * Événements qui préviennent les familles. Les e-mails parents sont toujours
  * activés; les SMS sont réservés aux quatre catégories autorisées. Le pointage
- * reste activé dans la matrice, mais l'interrupteur d'école peut suspendre tous
- * les SMS aux parents. WhatsApp reste désactivé par défaut.
+ * reste activé dans la matrice et ses alertes explicitement forcées par
+ * notifyAttendance ne sont pas annulées par l'opt-out général. WhatsApp reste
+ * désactivé par défaut.
  */
 export const FAMILY_EVENTS = [
   { kind: 'inscription', label: 'Inscription / nouvelle fiche élève', description: 'Confirmation et carte scolaire.' },

@@ -68,6 +68,7 @@ const Canteen = lazy(() => import('./pages/Canteen').then((module) => ({ default
 const Directory = lazy(() => import('./pages/Directory').then((module) => ({ default: module.Directory })));
 const SchoolProfile = lazy(() => import('./pages/Directory').then((module) => ({ default: module.SchoolProfile })));
 const AdmissionTracking = lazy(() => import('./pages/Directory').then((module) => ({ default: module.AdmissionTracking })));
+const JoinSchool = lazy(() => import('./pages/JoinSchool').then((module) => ({ default: module.JoinSchool })));
 
 function Splash() {
   return (
@@ -140,6 +141,7 @@ const TITLES: Record<string, string> = {
   '/app/parametres': 'Paramètres',
   '/app/abonnement': 'Abonnement',
   '/inscription': 'Créer mon établissement',
+  '/rejoindre': 'Rejoindre mon établissement',
   '/ecoles': 'Écoles & universités',
   '/mot-de-passe-oublie': 'Mot de passe oublié',
   '/reinitialiser': 'Nouveau mot de passe',
@@ -269,6 +271,7 @@ export function App() {
       <Route path="/" element={<Landing />} />
       <Route path="/connexion" element={<Login />} />
       <Route path="/inscription" element={page(<Signup />)} />
+      <Route path="/rejoindre" element={page(<JoinSchool />)} />
       <Route path="/paiement/succes" element={page(<PaymentReturn />)} />
       <Route path="/paiement/annule" element={page(<PaymentReturn cancelled />)} />
       <Route path="/mot-de-passe-oublie" element={page(<ForgotPassword />)} />

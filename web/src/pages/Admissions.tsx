@@ -44,6 +44,8 @@ const emptyForm: FormState = {
 };
 const hasValidGuardianEmail = (value?: string | null) =>
   /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(value ?? '').trim());
+const normalizeAdmissionLevel = (value?: string | null) => String(value ?? '').normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('fr-FR');
 
 export function Admissions() {
   const language = useLanguage();
@@ -62,7 +64,6 @@ export function Admissions() {
   const [formError, setFormError] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<Admission | null>(null);
   const [toEnroll, setToEnroll] = useState<Admission | null>(null);
-  const [enrollClass, setEnrollClass] = useState('');
   const [parentAccess, setParentAccess] = useState<ParentAccess | null>(null);
   const [detail, setDetail] = useState<Admission | null>(null);
   const [decisionNote, setDecisionNote] = useState('');
@@ -210,12 +211,12 @@ export function Admissions() {
   });
 
   const enrollMutation = useMutation({
-    mutationFn: ({ id, classId }: { id: string; classId: string }) => post<{
-      student: { id: string; firstName: string; lastName: string };
+    mutationFn: ({ id }: { id: string }) => post<{
+      student: { id: string; firstName: string; lastName: string; classId: string; className: string; classLevel: string };
       invoice: { id: string; reference: string; balance?: number; currency?: string } | null;
       canViewFinance: boolean; canManageFees: boolean;
       parentAccess: ParentAccess | null;
-    }>(`/admissions/${id}/enroll`, { classId }),
+    }>(`/admissions/${id}/enroll`, {}),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['admissions'] });
       queryClient.invalidateQueries({ queryKey: ['students'] });
@@ -224,15 +225,26 @@ export function Admissions() {
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['finance', 'invoices'] });
       const studentName = `${result.student.firstName} ${result.student.lastName}`;
-      toast.success(t('Élève inscrit'), result.invoice
+      const enrollmentSummary = result.invoice
         ? t('{name} dispose d’une fiche et de la facture {reference}.', { name: studentName, reference: result.invoice.reference })
-        : t('{name} dispose d’une fiche. La facture devra être émise par le service financier.', { name: studentName }));
+        : t('{name} dispose d’une fiche. La facture devra être émise par le service financier.', { name: studentName });
+      const classSummary = result.student.className
+        ? t('Classe affectée : {name}.', { name: result.student.className }) : '';
+      toast.success(t('Élève inscrit'), [enrollmentSummary, classSummary].filter(Boolean).join(' '));
       setToEnroll(null);
-      setEnrollClass('');
       if (result.parentAccess?.credentials) {
         setParentAccess(result.parentAccess);
       } else if (result.parentAccess?.status === 'existing') {
-        toast.info(t('Accès parent existant'), t('Le compte parent existant a été conservé : l’élève a été rattaché avec la même adresse e-mail. Son mot de passe et ses accès sont inchangés; ne créez pas de nouvel accès et ne réinitialisez pas le mot de passe pour ajouter un enfant.'));
+        const existingParentMessage = t('Le compte parent existant a été conservé : l’élève a été rattaché avec la même adresse e-mail. Son mot de passe et ses accès sont inchangés; ne créez pas de nouvel accès et ne réinitialisez pas le mot de passe pour ajouter un enfant.');
+        const emailStatus = result.parentAccess.emailDelivery?.status;
+        const emailNotice = emailStatus === 'envoye'
+          ? t('E-mail envoyé à {email}.', { email: result.parentAccess.email ?? '' })
+          : emailStatus === 'en_attente'
+            ? t('E-mail en attente de traitement.')
+            : emailStatus === 'echec'
+              ? t('E-mail non confirmé : remettez les identifiants au parent par un autre canal.')
+              : '';
+        toast.info(t('Accès parent existant'), [existingParentMessage, emailNotice].filter(Boolean).join(' '));
       } else if (result.parentAccess?.message) {
         toast.info(t('Accès parent à vérifier'), result.parentAccess.message);
       }
@@ -296,7 +308,23 @@ export function Admissions() {
     onError: (error: ApiError) => toast.error(t('Décision impossible'), error.message),
   });
 
-  const selectedClass = meta.data?.classes.find((cls) => cls.id === enrollClass);
+  const matchingEnrollmentClasses = useMemo(() => {
+    if (!toEnroll) return [];
+    const requestedLevel = normalizeAdmissionLevel(toEnroll.level);
+    return (meta.data?.classes ?? []).filter((cls) => normalizeAdmissionLevel(cls.level) === requestedLevel);
+  }, [meta.data?.classes, toEnroll?.level]);
+  const automaticEnrollmentClass = useMemo(() => [...matchingEnrollmentClasses]
+    .filter((cls) => Number(cls.capacity) > Number(cls.studentCount ?? 0))
+    .sort((left, right) => {
+      const leftCapacity = Number(left.capacity) || 0;
+      const rightCapacity = Number(right.capacity) || 0;
+      const leftCount = Number(left.studentCount) || 0;
+      const rightCount = Number(right.studentCount) || 0;
+      const load = (leftCount / leftCapacity) - (rightCount / rightCapacity);
+      return load || leftCount - rightCount
+        || String(left.name).toLocaleLowerCase('fr-FR').localeCompare(String(right.name).toLocaleLowerCase('fr-FR'), 'fr-FR')
+        || left.id.localeCompare(right.id);
+    })[0] ?? null, [matchingEnrollmentClasses]);
 
   return (
     <>
@@ -415,7 +443,7 @@ export function Admissions() {
                             </>
                           )}
                           {canManageAdmissions && admission.status === 'acceptee' && (
-                            <Button size="sm" variant="soft" icon={ArrowRightLeft} onClick={() => { setToEnroll(admission); setEnrollClass(''); }}>{<StaticText source={"Inscrire"} />}</Button>
+                            <Button size="sm" variant="soft" icon={ArrowRightLeft} onClick={() => setToEnroll(admission)}>{<StaticText source={"Inscrire"} />}</Button>
                           )}
                           {admission.status === 'inscrite' && (
                             <Badge tone="violet"><CheckCircle2 size={11} />{<StaticText source={" Converti"} />}</Badge>
@@ -499,7 +527,7 @@ export function Admissions() {
           </Field>
           <Field label={__snaT("Statut du dossier")} htmlFor="aStatus">
             <Select id="aStatus" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-              {Object.entries(ADMISSION_STATUS).filter(([key]) => key !== 'refuse').map(([key, value]) => (
+              {Object.entries(ADMISSION_STATUS).filter(([key]) => key !== 'refuse' && key !== 'inscrite').map(([key, value]) => (
                 <option key={key} value={key}>{__snaT(value.label)}</option>
               ))}
             </Select>
@@ -512,7 +540,7 @@ export function Admissions() {
 
       <Modal
         open={Boolean(toEnroll)}
-        onClose={() => { setToEnroll(null); setEnrollClass(''); }}
+        onClose={() => setToEnroll(null)}
         title={__snaT("Convertir en élève inscrit")}
         description={toEnroll ? __snaT('{name} · niveau {level}', { name: toEnroll.studentName, level: toEnroll.level }) : ''}
         footer={(
@@ -521,22 +549,31 @@ export function Admissions() {
             <Button
               variant="primary"
               icon={UserPlus}
-              disabled={!enrollClass || !hasValidGuardianEmail(toEnroll?.guardianEmail)}
+              disabled={!hasValidGuardianEmail(toEnroll?.guardianEmail)}
               loading={enrollMutation.isPending}
-              onClick={() => toEnroll && enrollMutation.mutate({ id: toEnroll.id, classId: enrollClass })}
+              onClick={() => toEnroll && enrollMutation.mutate({ id: toEnroll.id })}
             >{<StaticText source={"Inscrire l'élève"} />}</Button>
           </>
         )}
       >
-        <Field label={__snaT("Classe d'affectation")} hint={__snaT("Le matricule et les frais d'inscription seront générés automatiquement.")}>
-          <Select value={enrollClass} onChange={(event) => setEnrollClass(event.target.value)}>
-            <option value="">{<StaticText source={"Choisir une classe…"} />}</option>
-            {(meta.data?.classes ?? []).map((cls) => (
-              <option key={cls.id} value={cls.id} disabled={cls.studentCount >= cls.capacity}>
-                {cls.name} — {cls.studentCount}/{cls.capacity}{<StaticText source={" places"} />}</option>
-            ))}
-          </Select>
-        </Field>
+        <div className="callout note mt-12">
+          <School size={17} />
+          <div className="grow">
+            <strong>{t('Affectation automatique')}</strong>
+            <p className="small" style={{ margin: '4px 0 0' }}>
+              {toEnroll && matchingEnrollmentClasses.length === 0
+                ? t('Aucune classe configurée pour le niveau {level}.', { level: toEnroll.level })
+                : automaticEnrollmentClass
+                  ? t('Classe retenue automatiquement : {name} ({count}/{capacity}).', {
+                    name: automaticEnrollmentClass.name,
+                    count: Number(automaticEnrollmentClass.studentCount) || 0,
+                    capacity: Number(automaticEnrollmentClass.capacity) || 0,
+                  })
+                  : t('Toutes les classes du niveau {level} sont complètes.', { level: toEnroll?.level ?? '' })}
+              {' '}{t('La conversion choisit une classe du niveau demandé, puis la moins remplie disposant de places.')}
+            </p>
+          </div>
+        </div>
         {toEnroll && !hasValidGuardianEmail(toEnroll.guardianEmail) && (
           <div className="callout note mt-12">
             <AlertTriangle size={17} />
@@ -548,15 +585,6 @@ export function Admissions() {
                 setToEnroll(null);
                 openEdit(admission);
               }}>{t('Modifier le dossier')}</Button>
-            </div>
-          </div>
-        )}
-        {selectedClass && (
-          <div className="mt-16" style={{ background: 'var(--primary-softer)', border: '1px solid #cfe8e2', borderRadius: 10, padding: 12 }}>
-            <div className="row gap-8 small">
-              <School size={14} style={{ color: 'var(--primary)' }} />
-              <strong>{selectedClass.name}</strong>
-              <span className="muted">· {selectedClass.capacity - selectedClass.studentCount}{<StaticText source={" place(s) restante(s)"} />}</span>
             </div>
           </div>
         )}
@@ -730,7 +758,7 @@ export function Admissions() {
                   </>
                 )}
                 {canManageAdmissions && detail.status === 'acceptee' && (
-                  <Button variant="primary" icon={UserPlus} block onClick={() => { setToEnroll(detail); setDetail(null); setEnrollClass(''); }}>{<StaticText source={"Convertir en inscription"} />}</Button>
+                  <Button variant="primary" icon={UserPlus} block onClick={() => { setToEnroll(detail); setDetail(null); }}>{<StaticText source={"Convertir en inscription"} />}</Button>
                 )}
                 {canManageAdmissions && <Button icon={Pencil} block onClick={() => { setDetail(null); openEdit(detail); }}>{<StaticText source={"Modifier le dossier"} />}</Button>}
               </div>

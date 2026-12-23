@@ -758,9 +758,22 @@ try {
   // facture disponible, connexion et rattachement d'un deuxième enfant.
   const familyEmail = `family.${unique}@example.test`;
   const firstName = `Enfant A ${unique}`;
+  const cp1Level = `CP1-${unique}`;
+  const cp2Level = `CP2-${unique}`;
+  const ce1Level = `CE1-${unique}`;
   const familyClass = await api(admin, 'POST', '/api/classes', {
-    name: `Famille ${unique}`, level: 'CP1', capacity: 20, tuitionFee: 0,
+    name: `Famille ${unique} A`, level: cp1Level, capacity: 20, tuitionFee: 0,
   }, 201);
+  const parallelFamilyClass = await api(admin, 'POST', '/api/classes', {
+    name: `Famille ${unique} B`, level: cp1Level.toLowerCase(), capacity: 20, tuitionFee: 0,
+  }, 201);
+  const familyClassCp2 = await api(admin, 'POST', '/api/classes', {
+    name: `Famille ${unique} CP2`, level: cp2Level, capacity: 20, tuitionFee: 0,
+  }, 201);
+  const familyClassCe1 = await api(admin, 'POST', '/api/classes', {
+    name: `Famille ${unique} CE1`, level: ce1Level, capacity: 20, tuitionFee: 0,
+  }, 201);
+  assert.equal(familyClassCp2.class.level, cp2Level, 'une classe d’un autre niveau reste distincte pour l’affectation automatique');
   const directParentEmail = `student.signup.${unique}@example.test`;
   const directStudentRequest = {
     firstName: `Inscription directe ${unique}`, lastName: 'Famille', gender: 'F', classId: familyClass.class.id,
@@ -817,7 +830,7 @@ try {
   assert(directResetSms?.message.includes(directReset.parentAccess.credentials.password));
 
   const firstApplication = await request(admissionPath, { method: 'POST', body: {
-    studentName: firstName, level: 'CP1', guardianName: 'Parent Parcours',
+    studentName: firstName, level: cp1Level, guardianName: 'Parent Parcours',
     guardianEmail: familyEmail, guardianPhone: '+242061234567', consent: true,
     clientMutationId: 'family-enrollment-first-001',
   } });
@@ -826,18 +839,52 @@ try {
     const result = await api(admin, 'GET', `/api/admissions?search=${encodeURIComponent(studentName)}`);
     return result.items.find((item) => item.studentName === studentName);
   };
+  const directInscriteStatus = await request('/api/admissions', {
+    method: 'POST', cookie: admin, body: {
+      studentName: `Inscription contournee ${unique}`, level: cp1Level, guardianName: 'Parent Admission',
+      guardianEmail: `bypass.inscrite.${unique}@example.test`, status: 'inscrite',
+    },
+  });
+  assert.equal(directInscriteStatus.status, 400);
+  assert.match(directInscriteStatus.json.error, /action « Inscrire »/i,
+    'un nouveau dossier ne peut pas être marqué inscrit sans créer l’élève et affecter sa classe');
   const noEmailAdmissionName = `Admission sans e-mail ${unique}`;
   const noEmailAdmissionResponse = await api(admin, 'POST', '/api/admissions', {
-    studentName: noEmailAdmissionName, level: 'CP1', guardianName: 'Parent Admission',
+    studentName: noEmailAdmissionName, level: cp1Level, guardianName: 'Parent Admission',
     guardianPhone: '', guardianEmail: '',
   }, 201);
   const noEmailAdmission = noEmailAdmissionResponse.admission;
   await api(admin, 'PATCH', `/api/admissions/${noEmailAdmission.id}`, { status: 'acceptee' });
+  const acceptedWithoutEnrollment = await api(admin, 'PATCH', `/api/admissions/${noEmailAdmission.id}`, { status: 'inscrite' }, 400);
+  assert.match(acceptedWithoutEnrollment.error, /action « Inscrire »/i,
+    'un changement de statut ne peut contourner la conversion automatique en élève');
   const noEmailConversion = await request(`/api/admissions/${noEmailAdmission.id}/enroll`, {
-    method: 'POST', cookie: admin, body: { classId: familyClass.class.id },
+    method: 'POST', cookie: admin, body: {},
   });
   assert.equal(noEmailConversion.status, 400, 'une conversion d’admission sans adresse parent doit être refusée');
   assert.match(noEmailConversion.json.error, /e-mail du tuteur est obligatoire/i);
+  const missingClassName = `Niveau absent ${unique}`;
+  const missingClassAdmission = (await api(admin, 'POST', '/api/admissions', {
+    studentName: missingClassName, level: `Inexistant-${unique}`, guardianName: 'Parent Niveau',
+    guardianEmail: `missing.class.${unique}@example.test`,
+  }, 201)).admission;
+  await api(admin, 'PATCH', `/api/admissions/${missingClassAdmission.id}`, { status: 'acceptee' });
+  const missingClassEnrollment = await request(`/api/admissions/${missingClassAdmission.id}/enroll`, {
+    method: 'POST', cookie: admin, body: {},
+  });
+  assert.equal(missingClassEnrollment.status, 400);
+  assert.match(missingClassEnrollment.json.error, /aucune classe n’est configurée/i,
+    'l’affectation ne retombe jamais silencieusement sur une classe d’un autre niveau');
+  const mismatchedClassAdmission = (await api(admin, 'POST', '/api/admissions', {
+    studentName: `Classe incompatible ${unique}`, level: cp1Level, guardianName: 'Parent Niveau',
+    guardianEmail: `mismatched.class.${unique}@example.test`,
+  }, 201)).admission;
+  await api(admin, 'PATCH', `/api/admissions/${mismatchedClassAdmission.id}`, { status: 'acceptee' });
+  const mismatchedClass = await request(`/api/admissions/${mismatchedClassAdmission.id}/enroll`, {
+    method: 'POST', cookie: admin, body: { classId: familyClassCe1.class.id },
+  });
+  assert.equal(mismatchedClass.status, 400);
+  assert.match(mismatchedClass.json.error, /ne correspond pas au niveau demandé/i);
   const noEmailAdmissionNameParts = noEmailAdmissionName.split(/\s+/);
   const noEmailVerifyDb = openTestDb();
   const noEmailStudentCount = noEmailVerifyDb.prepare(`SELECT COUNT(*) AS count FROM students
@@ -847,27 +894,30 @@ try {
   assert.equal(noEmailStudentCount, 0, 'le refus ne laisse ni fiche élève ni accès partiel');
   const repairedAdmissionEmail = `admission.emailonly.${unique}@example.test`;
   await api(admin, 'PATCH', `/api/admissions/${noEmailAdmission.id}`, { guardianEmail: repairedAdmissionEmail });
-  const emailOnlyEnrollment = await api(admin, 'POST', `/api/admissions/${noEmailAdmission.id}/enroll`, {
-    classId: familyClass.class.id,
-  }, 201);
+  const emailOnlyEnrollment = await api(admin, 'POST', `/api/admissions/${noEmailAdmission.id}/enroll`, {}, 201);
   assert.equal(emailOnlyEnrollment.parentAccess.emailDelivery.status, 'envoye');
   assert.equal(emailOnlyEnrollment.parentAccess.smsDelivery.status, 'non_envoye');
   assert.equal(emailOnlyEnrollment.parentAccess.credentials.email, repairedAdmissionEmail);
+  assert.equal(emailOnlyEnrollment.student.classId, parallelFamilyClass.class.id,
+    'la conversion sans classId choisit la classe de même niveau la moins remplie');
+  assert.equal(emailOnlyEnrollment.student.classLevel, cp1Level.toLowerCase(),
+    'la correspondance de niveau ignore la casse mais conserve le niveau de la classe');
   assert.equal(smsCalls.filter((message) => String(message.message).includes(repairedAdmissionEmail)).length, 0,
     'la conversion sans numéro n’envoie aucun SMS d’identifiants');
 
   const firstAdmission = await findApplication(firstName);
   assert(firstAdmission, 'le dossier public doit être visible par l’établissement');
   const prematureEnrollment = await request(`/api/admissions/${firstAdmission.id}/enroll`, {
-    method: 'POST', cookie: admin, body: { classId: familyClass.class.id },
+    method: 'POST', cookie: admin, body: {},
   });
   assert.equal(prematureEnrollment.status, 400, 'un dossier doit être accepté avant sa conversion');
   await api(admin, 'PATCH', `/api/admissions/${firstAdmission.id}`, { status: 'acceptee' });
-  const firstEnrollment = await api(admin, 'POST', `/api/admissions/${firstAdmission.id}/enroll`, {
-    classId: familyClass.class.id,
-  }, 201);
+  const firstEnrollment = await api(admin, 'POST', `/api/admissions/${firstAdmission.id}/enroll`, {}, 201);
   assert.equal(firstEnrollment.parentAccess.status, 'created');
   assert.equal(firstEnrollment.parentAccess.credentials.email, familyEmail);
+  assert.equal(firstEnrollment.student.classId, familyClass.class.id,
+    'en cas d’égalité, la classe de même niveau est choisie de façon déterministe par son nom');
+  assert.equal(firstEnrollment.student.classLevel, cp1Level);
   assert.equal(firstEnrollment.parentAccess.emailDelivery.status, 'envoye');
   assert.equal(firstEnrollment.parentAccess.smsDelivery.status, 'envoye');
   assert.equal(firstEnrollment.parentAccess.loginUrl, 'https://school-net-academy.test/connexion');
@@ -875,7 +925,7 @@ try {
   assert.equal(firstEnrollment.invoice.balance, 25000);
   const admissionCredentialSmsCount = smsCalls.filter((message) => String(message.message).includes(familyEmail)).length;
   const duplicateEnrollment = await request(`/api/admissions/${firstAdmission.id}/enroll`, {
-    method: 'POST', cookie: admin, body: { classId: familyClass.class.id },
+    method: 'POST', cookie: admin, body: {},
   });
   assert.equal(duplicateEnrollment.status, 409, 'une reprise de conversion ne doit pas créer une nouvelle facture');
   assert.equal(smsCalls.filter((message) => String(message.message).includes(familyEmail)).length, admissionCredentialSmsCount,
@@ -893,6 +943,9 @@ try {
   assert(provisionalPassword, 'le courriel contient le mot de passe provisoire');
   assert.equal(firstEnrollment.parentAccess.credentials.password, provisionalPassword);
   assert.equal(firstEnrollment.parentAccess.credentials.mustChange, true);
+  const classNotice = mailCalls.filter((message) => message.to === familyEmail && message.subject === 'Inscription confirmée').at(-1);
+  assert(classNotice, 'une notification d’inscription accompagne l’e-mail d’identifiants');
+  assert(classNotice.text.includes(`Affectation automatique : ${familyClass.class.name} (niveau ${cp1Level})`));
   const initialCredentialSms = smsCalls.find((message) => message.to === '+242061234567'
     && String(message.message).includes(familyEmail));
   assert(initialCredentialSms, 'un SMS doit être envoyé automatiquement au téléphone du tuteur');
@@ -921,7 +974,7 @@ try {
 
   const secondName = `Enfant B ${unique}`;
   const siblingApplication = await request(admissionPath, { method: 'POST', body: {
-    studentName: secondName, level: 'CE1', guardianName: 'Parent Parcours',
+    studentName: secondName, level: ce1Level, guardianName: 'Parent Parcours',
     guardianEmail: familyEmail, guardianPhone: '+242061234567', consent: true,
     clientMutationId: 'family-enrollment-sibling-001',
   } });
@@ -929,12 +982,19 @@ try {
   const siblingAdmission = await findApplication(secondName);
   assert(siblingAdmission);
   await api(admin, 'PATCH', `/api/admissions/${siblingAdmission.id}`, { status: 'acceptee' });
-  const secondEnrollment = await api(admin, 'POST', `/api/admissions/${siblingAdmission.id}/enroll`, {
-    classId: familyClass.class.id,
-  }, 201);
+  const secondEnrollment = await api(admin, 'POST', `/api/admissions/${siblingAdmission.id}/enroll`, {}, 201);
   assert.equal(secondEnrollment.parentAccess.status, 'existing');
   assert.equal(secondEnrollment.parentAccess.credentials, null, 'un compte parent existant ne reçoit pas un nouveau mot de passe');
+  assert.equal(secondEnrollment.parentAccess.emailDelivery?.status, 'envoye', 'l’adresse de connexion est renvoyée sans modifier le mot de passe parent');
+  assert.equal(secondEnrollment.student.classId, familyClassCe1.class.id,
+    'un dossier CE1 est ajouté à une classe CE1, jamais aux classes CP1 voisines');
+  assert.equal(secondEnrollment.student.classLevel, ce1Level);
   assert.equal(accessEmails().length, 1, 'le mot de passe existant n’est pas réinitialisé pour un frère ou une sœur');
+  const siblingNotice = mailCalls.filter((message) => message.to === familyEmail && message.subject === 'Inscription confirmée').at(-1);
+  assert(siblingNotice?.text.includes(`Affectation automatique : ${familyClassCe1.class.name} (niveau ${ce1Level})`));
+  assert(siblingNotice?.text.includes(`Identifiant de connexion : ${familyEmail}`));
+  assert(siblingNotice?.text.includes('mot de passe habituel reste inchangé'));
+  assert(!siblingNotice?.text.includes(firstFamilyPassword), 'la notification ne dévoile ni ne remplace le secret parent existant');
 
   // Une autre école réelle, créée via l'API, a son propre parent et son élève.
   // La direction courante ne doit ni les lister ni pouvoir rattacher cet élève.
@@ -972,6 +1032,29 @@ try {
   }, 200);
   assert.equal(existingParentLink.created, false);
   assert.equal(existingParentLink.parentAccess.credentials, null, 'le rattachement d’un compte existant conserve son mot de passe');
+  const unlinkedExistingChild = await api(admin, 'POST', '/api/students', {
+    firstName: `Ajout manuel ${unique}`, lastName: 'Famille', gender: 'F',
+    classId: familyClass.class.id, studentType: 'etudiant',
+  }, 201);
+  const unlinkedExistingChildDb = openTestDb();
+  unlinkedExistingChildDb.prepare(`UPDATE students SET student_type='eleve', guardian_name='Parent Parcours',
+    guardian_phone='+242061234567', guardian_email=?, guardian_user_id=NULL WHERE id=? AND school_id=?`)
+    .run(familyEmail, unlinkedExistingChild.student.id, smsTenantId);
+  unlinkedExistingChildDb.close();
+  const linkedExistingChild = await api(admin, 'POST', `/api/parents/${managedFamily.id}/children`, {
+    studentIds: [unlinkedExistingChild.student.id],
+  });
+  assert.equal(linkedExistingChild.linkedChildren, 1);
+  assert.equal(linkedExistingChild.emailDelivery?.status, 'envoye');
+  const existingLinkMail = mailCalls.filter((message) => message.to === familyEmail
+    && message.subject.startsWith('Un enfant a été rattaché')).at(-1);
+  assert(existingLinkMail, 'l’ajout manuel d’un enfant à un compte existant envoie une confirmation');
+  assert(existingLinkMail.text.includes(`Identifiant de connexion : ${familyEmail}`));
+  assert(existingLinkMail.text.includes(`Ajout manuel ${unique} Famille`));
+  assert(existingLinkMail.text.includes('mot de passe habituel reste inchangé'));
+  assert(!existingLinkMail.text.includes(firstFamilyPassword), 'la confirmation ne révèle ni ne change le mot de passe parent');
+  assert.equal((await api(await login(familyEmail, firstFamilyPassword), 'GET', '/api/students')).items.length, 3,
+    'le compte parent garde son mot de passe et voit le nouvel enfant');
   const rotatedParentAccess = await api(admin, 'POST', `/api/parents/${managedFamily.id}/reset-password`);
   assert.equal(rotatedParentAccess.parentAccess.emailDelivery.status, 'envoye');
   assert.equal(rotatedParentAccess.parentAccess.smsDelivery.status, 'envoye');
@@ -992,7 +1075,7 @@ try {
     familyEmail, rotatedParentAccess.parentAccess.credentials.password, usableParentPassword,
   );
   const managedChildrenAfterReset = await api(rotatedFamilySession, 'GET', '/api/students');
-  assert.deepEqual(new Set(managedChildrenAfterReset.items.map((student) => student.id)), new Set([firstEnrollment.student.id, secondEnrollment.student.id]));
+  assert.deepEqual(new Set(managedChildrenAfterReset.items.map((student) => student.id)), new Set([firstEnrollment.student.id, secondEnrollment.student.id, unlinkedExistingChild.student.id]));
 
   const emailOnly = `email.only.${unique}@example.test`;
   const emailOnlyStudent = await api(admin, 'POST', '/api/students', {
@@ -1142,7 +1225,7 @@ try {
   failingSmsRecipient = failedPhone;
   const failedName = `Enfant Email KO ${unique}`;
   const failedApplication = await request(admissionPath, { method: 'POST', body: {
-    studentName: failedName, level: 'CP1', guardianName: 'Parent Envoi',
+    studentName: failedName, level: cp1Level, guardianName: 'Parent Envoi',
     guardianEmail: failedEmail, guardianPhone: failedPhone, consent: true,
     clientMutationId: 'family-enrollment-email-failure-001',
   } });
@@ -1150,9 +1233,7 @@ try {
   const failedAdmission = await findApplication(failedName);
   assert(failedAdmission);
   await api(admin, 'PATCH', `/api/admissions/${failedAdmission.id}`, { status: 'acceptee' });
-  const failedDeliveryEnrollment = await api(admin, 'POST', `/api/admissions/${failedAdmission.id}/enroll`, {
-    classId: familyClass.class.id,
-  }, 201);
+  const failedDeliveryEnrollment = await api(admin, 'POST', `/api/admissions/${failedAdmission.id}/enroll`, {}, 201);
   assert.equal(failedDeliveryEnrollment.parentAccess.emailDelivery.status, 'echec', 'un relais en erreur ne doit pas être annoncé comme envoyé');
   assert.match(failedDeliveryEnrollment.parentAccess.emailDelivery.error, /Échec de livraison du message confidentiel/);
   assert(!failedDeliveryEnrollment.parentAccess.emailDelivery.error.includes(failedDeliveryEnrollment.parentAccess.credentials.password),
@@ -1181,7 +1262,7 @@ try {
 
   const family = await login(familyEmail, usableParentPassword);
   const familyChildren = await api(family, 'GET', '/api/students');
-  assert.deepEqual(new Set(familyChildren.items.map((student) => student.id)), new Set([firstEnrollment.student.id, secondEnrollment.student.id]));
+  assert.deepEqual(new Set(familyChildren.items.map((student) => student.id)), new Set([firstEnrollment.student.id, secondEnrollment.student.id, unlinkedExistingChild.student.id]));
   const familyInvoices = await api(family, 'GET', '/api/finance/invoices');
   const firstFamilyInvoice = familyInvoices.items.find((invoice) => invoice.id === firstEnrollment.invoice.id);
   assert(firstFamilyInvoice, 'la facture d’inscription est visible par le compte parent');
@@ -1190,7 +1271,7 @@ try {
   assert.equal(firstFamilyInvoice.itemLabel, "Frais d'inscription");
   assert(!familyInvoices.items.some((invoice) => invoice.studentId === foreign.id), 'le parent ne voit pas la facture d’un autre élève');
   const familyDashboard = await api(family, 'GET', '/api/dashboard');
-  assert.equal(familyDashboard.kpis.children, 2);
+  assert.equal(familyDashboard.kpis.children, 3);
   assert.equal(familyDashboard.kpis.pending, 50000, 'les factures récentes entrent dans le suivi familial');
   assert.equal(familyDashboard.kpis.paid, 0, 'les paiements legacy d’autres familles ne sont pas mélangés');
   const enrollmentQuote = await api(family, 'GET', `/api/finance/family/payment-quote?${new URLSearchParams({

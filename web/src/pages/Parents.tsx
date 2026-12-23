@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { ApiError, get, patch, post } from '../lib/api';
 import { relativeTime } from '../lib/format';
-import { Avatar, Badge, Button, Card, EmptyState, Field, Input, PageHeader, StatCard, TableSkeleton } from '../components/ui';
+import { Avatar, Badge, Button, Card, EmptyState, Field, Input, PageHeader, StatCard, TableSkeleton, Textarea } from '../components/ui';
 import { Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { StaticText } from '../components/static-text';
@@ -70,10 +70,17 @@ type ParentAccess = {
   message: string | null;
 };
 
+type ParentJoinRequest = {
+  id: string; userId: string; requestedRole: 'parent'; childName: string | null;
+  studentCode: string | null; verifiedAt: string; createdAt: string;
+  name: string; email: string; phone: string | null;
+};
+
 type ParentsResponse = {
   school: { id: string; name: string } | null;
   items: ParentAccount[];
   contacts: Contact[];
+  joinRequests: ParentJoinRequest[];
   summary: { total: number; active: number; suspended: number; children: number; withoutAccount: number };
   loginUrl: string;
 };
@@ -133,6 +140,11 @@ export function Parents() {
   const [linkingParent, setLinkingParent] = useState<ParentAccount | null>(null);
   const [editingParent, setEditingParent] = useState<ParentAccount | null>(null);
   const [editContact, setEditContact] = useState({ name: '', phone: '' });
+  const [joinStudentSelections, setJoinStudentSelections] = useState<Record<string, string[]>>({});
+  const [joinStudentSearch, setJoinStudentSearch] = useState<Record<string, string>>({});
+  const [joinTransferApproved, setJoinTransferApproved] = useState<Record<string, boolean>>({});
+  const [rejectingJoinRequest, setRejectingJoinRequest] = useState<ParentJoinRequest | null>(null);
+  const [joinRejectNote, setJoinRejectNote] = useState('');
 
   const parentsQuery = useQuery({
     queryKey: ['parents'],
@@ -181,9 +193,18 @@ export function Parents() {
         setCopied(false);
       } else {
         setCredentials(null);
-        setDelivery(null);
+        setDelivery(result.parentAccess?.emailDelivery ?? null);
         setSmsDelivery(null);
-        toast.success(t('Rattachement validé'), t('{count} enfant(s) lié(s) au compte parent existant.', { count: result.linkedChildren }));
+        const linked = t('{count} enfant(s) lié(s) au compte parent existant.', { count: result.linkedChildren });
+        const emailStatus = result.parentAccess?.emailDelivery?.status;
+        const notice = emailStatus === 'envoye'
+          ? t('E-mail envoyé à {email}.', { email: result.parent.email })
+          : emailStatus === 'en_attente'
+            ? t('E-mail en attente de traitement.')
+            : emailStatus === 'echec'
+              ? t('E-mail non confirmé : remettez les identifiants au parent par un autre canal.')
+              : '';
+        toast.success(t('Rattachement validé'), [linked, notice].filter(Boolean).join(' '));
       }
       queryClient.invalidateQueries({ queryKey: ['parents'] });
       queryClient.invalidateQueries({ queryKey: ['parents-students'] });
@@ -195,7 +216,7 @@ export function Parents() {
   const linkChildren = useMutation({
     mutationFn: () => {
       if (!linkingParent) throw new Error(t('Compte parent manquant.'));
-      return post<{ parent: ParentAccount; linkedChildren: number }>(`/parents/${linkingParent.id}/children`, {
+      return post<{ parent: ParentAccount; linkedChildren: number; emailDelivery?: { status: string; error?: string | null } | null }>(`/parents/${linkingParent.id}/children`, {
         studentIds: form.studentIds, transferExisting: form.transferExisting,
       });
     },
@@ -206,7 +227,16 @@ export function Parents() {
       queryClient.invalidateQueries({ queryKey: ['parents'] });
       queryClient.invalidateQueries({ queryKey: ['parents-students'] });
       queryClient.invalidateQueries({ queryKey: ['students'] });
-      toast.success(t('Association validée'), t('{count} enfant(s) rattaché(s) à {name}.', { count: result.linkedChildren, name: result.parent.name }));
+      const linked = t('{count} enfant(s) rattaché(s) à {name}.', { count: result.linkedChildren, name: result.parent.name });
+      const emailStatus = result.emailDelivery?.status;
+      const notice = emailStatus === 'envoye'
+        ? t('E-mail envoyé à {email}.', { email: result.parent.email })
+        : emailStatus === 'en_attente'
+          ? t('E-mail en attente de traitement.')
+          : emailStatus === 'echec'
+            ? t('E-mail non confirmé : remettez les identifiants au parent par un autre canal.')
+            : '';
+      toast.success(t('Association validée'), [linked, notice].filter(Boolean).join(' '));
     },
     onError: (error: ApiError) => setFormError(error.message),
   });
@@ -248,6 +278,37 @@ export function Parents() {
       toast.success(t('Nouvel accès généré'), t('Le mot de passe précédent est remplacé. Consultez les statuts e-mail et SMS ci-dessus.'));
     },
     onError: (error: ApiError) => toast.error(t('Réinitialisation impossible'), error.message),
+  });
+
+  const approveJoinRequest = useMutation({
+    mutationFn: ({ requestId, studentIds, transferExisting }: {
+      requestId: string; studentIds: string[]; transferExisting: boolean;
+    }) => post<{ parent: ParentAccount; linkedChildren: number }>(`/parents/join-requests/${requestId}/approve`, {
+      studentIds, transferExisting,
+    }),
+    onSuccess: (result, variables) => {
+      setJoinStudentSelections((current) => ({ ...current, [variables.requestId]: [] }));
+      setJoinTransferApproved((current) => ({ ...current, [variables.requestId]: false }));
+      queryClient.invalidateQueries({ queryKey: ['parents'] });
+      queryClient.invalidateQueries({ queryKey: ['parents-students'] });
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+      toast.success(t('Rattachement parent validé'), t('{count} élève(s) associé(s) à {name}.', {
+        count: result.linkedChildren, name: result.parent.name,
+      }));
+    },
+    onError: (error: ApiError) => toast.error(t('Approbation impossible'), error.message),
+  });
+
+  const rejectJoinRequest = useMutation({
+    mutationFn: ({ requestId, note }: { requestId: string; note: string }) =>
+      post<{ ok: boolean }>(`/parents/join-requests/${requestId}/reject`, { note: note.trim() || null }),
+    onSuccess: () => {
+      setRejectingJoinRequest(null);
+      setJoinRejectNote('');
+      queryClient.invalidateQueries({ queryKey: ['parents'] });
+      toast.success(t('Demande refusée'), t('Le compte reste bloqué et aucun accès scolaire n’a été ouvert.'));
+    },
+    onError: (error: ApiError) => toast.error(t('Refus impossible'), error.message),
   });
 
   function openCreate(contact?: Contact) {
@@ -312,6 +373,25 @@ export function Parents() {
     return !term || [student.firstName, student.lastName, student.matricule, student.guardianName ?? '', student.guardianEmail ?? '', student.className ?? '']
       .some((value) => value.toLowerCase().includes(term));
   });
+  const joinRequests = data?.joinRequests ?? [];
+  function candidatesForJoinRequest(request: ParentJoinRequest) {
+    const rows = students.filter((student) => student.studentType !== 'etudiant');
+    const term = (joinStudentSearch[request.id] ?? '').trim().toLowerCase();
+    if (term) {
+      return rows.filter((student) => [student.firstName, student.lastName, student.matricule,
+        student.guardianName ?? '', student.guardianEmail ?? '', student.className ?? '']
+        .some((value) => value.toLowerCase().includes(term)));
+    }
+    const requestedName = request.childName?.trim().toLowerCase() ?? '';
+    const requestedCode = request.studentCode?.trim().toLowerCase() ?? '';
+    const email = request.email.trim().toLowerCase();
+    return rows.filter((student) => {
+      const fullName = `${student.firstName} ${student.lastName}`.trim().toLowerCase();
+      return student.guardianEmail?.trim().toLowerCase() === email
+        || Boolean(requestedCode && student.matricule.trim().toLowerCase() === requestedCode)
+        || Boolean(requestedName && fullName.includes(requestedName));
+    });
+  }
   const activeModal = formOpen || Boolean(linkingParent);
   const modalLoading = createParent.isPending || linkChildren.isPending;
   const selectedContactIsValid = validEmail(form.email);
@@ -385,6 +465,98 @@ export function Parents() {
         <StatCard label={t('Familles sans compte')} value={summary.withoutAccount} icon={UserX} tone="amber" loading={parentsQuery.isLoading}
           onClick={() => focusDirectory('without-account')} onClickLabel={t('Afficher les familles sans compte')} />
       </div>
+
+      {joinRequests.length > 0 && (
+        <Card className="card-pad" style={{ marginBottom: 16 }}>
+          <div className="row gap-10" style={{ justifyContent: 'space-between', flexWrap: 'wrap', marginBottom: 14 }}>
+            <div>
+              <h3>{t('Demandes de rattachement parent')}</h3>
+              <p className="card-sub">{t('Seules les adresses confirmées apparaissent ici. Choisissez explicitement les élèves à rattacher.')}</p>
+            </div>
+            <Badge tone="warning">{joinRequests.length} {t('à examiner')}</Badge>
+          </div>
+          <div className="stack gap-12">
+            {joinRequests.map((request) => {
+              const selectedIds = joinStudentSelections[request.id] ?? [];
+              const candidates = candidatesForJoinRequest(request);
+              const searchValue = joinStudentSearch[request.id] ?? '';
+              return (
+                <div key={request.id} className="card-pad" style={{ border: '1px solid var(--line, #e5e7eb)', borderRadius: 12 }}>
+                  <div className="row gap-10" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                    <Avatar name={request.name} color="#0f766e" size="sm" />
+                    <div className="grow" style={{ minWidth: 200 }}>
+                      <strong>{request.name}</strong>
+                      <div className="small muted">{request.email}{request.phone ? ` · ${request.phone}` : ''}</div>
+                      <div className="tiny muted">{t('E-mail confirmé · {time}', { time: relativeTime(request.verifiedAt) })}</div>
+                    </div>
+                    <Badge tone="success">{t('Adresse vérifiée')}</Badge>
+                  </div>
+                  <div className="row gap-8 wrap" style={{ marginTop: 12 }}>
+                    {request.childName && <span className="pill-soft">{t('Enfant déclaré')}: {request.childName}</span>}
+                    {request.studentCode && <span className="pill-soft">{t('Matricule déclaré')}: {request.studentCode}</span>}
+                  </div>
+                  <div className="row gap-8" style={{ marginTop: 14 }}>
+                    <Search size={15} className="muted" />
+                    <Input
+                      value={searchValue}
+                      onChange={(event) => setJoinStudentSearch((current) => ({ ...current, [request.id]: event.target.value }))}
+                      placeholder={t('Rechercher un élève par nom, matricule ou e-mail…')}
+                      aria-label={t('Rechercher les élèves pour {name}', { name: request.name })}
+                    />
+                  </div>
+                  <p className="tiny muted" style={{ margin: '8px 0' }}>
+                    {t('Les correspondances proposées sont des pistes de vérification, pas un rattachement automatique.')}
+                  </p>
+                  {studentsQuery.isLoading ? <TableSkeleton rows={3} cols={2} /> : candidates.length === 0 ? (
+                    <p className="small muted" style={{ padding: '10px 0' }}>
+                      {t(searchValue ? 'Aucun élève ne correspond à cette recherche.' : 'Aucune correspondance évidente. Recherchez le dossier manuellement.')}
+                    </p>
+                  ) : (
+                    <div className="stack gap-6" style={{ maxHeight: 220, overflowY: 'auto', padding: '2px 4px' }}>
+                      {candidates.map((student) => {
+                        const checked = selectedIds.includes(student.id);
+                        return (
+                          <label key={student.id} className="checkbox" style={{ padding: '8px 10px', border: '1px solid var(--line, #e5e7eb)', borderRadius: 10, alignItems: 'center' }}>
+                            <input type="checkbox" checked={checked} onChange={() => setJoinStudentSelections((current) => {
+                              const next = new Set(current[request.id] ?? []);
+                              if (next.has(student.id)) next.delete(student.id); else next.add(student.id);
+                              return { ...current, [request.id]: [...next] };
+                            })} />
+                            <span className="grow"><strong>{childLabel(student)}</strong>
+                              <span className="tiny muted"> · {student.className ?? student.matricule}{student.guardianEmail ? ` · ${student.guardianEmail}` : ''}</span>
+                            </span>
+                            {student.status !== 'actif' && <Badge tone="warning">{t(student.status === 'suspendu' ? 'Suspendu' : student.status)}</Badge>}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <label className="checkbox" style={{ alignItems: 'flex-start', marginTop: 12 }}>
+                    <input type="checkbox" checked={joinTransferApproved[request.id] ?? false}
+                      onChange={(event) => setJoinTransferApproved((current) => ({ ...current, [request.id]: event.target.checked }))} />
+                    <span>{t('Je confirme explicitement tout transfert d’un élève déjà rattaché à un autre tuteur, après vérification avec la famille.')}</span>
+                  </label>
+                  <div className="row gap-8" style={{ justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: 12 }}>
+                    <Button variant="danger" icon={UserX} disabled={rejectJoinRequest.isPending}
+                      onClick={() => { setRejectingJoinRequest(request); setJoinRejectNote(''); }}>
+                      {t('Refuser la demande')}
+                    </Button>
+                    <Button variant="primary" icon={UserCheck} loading={approveJoinRequest.isPending && approveJoinRequest.variables?.requestId === request.id}
+                      disabled={studentsQuery.isLoading || selectedIds.length === 0 || approveJoinRequest.isPending}
+                      onClick={() => approveJoinRequest.mutate({
+                        requestId: request.id,
+                        studentIds: selectedIds,
+                        transferExisting: joinTransferApproved[request.id] ?? false,
+                      })}>
+                      {t('Valider les élèves sélectionnés')}
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
 
       {parentsQuery.isError ? (
         <Card className="card-pad">
@@ -651,6 +823,30 @@ export function Parents() {
             </div> : <p className="small muted">{t('Aucun enfant n’est actuellement rattaché à ce compte.')}</p>}
           </section>
         </div>}
+      </Modal>
+
+      <Modal
+        open={Boolean(rejectingJoinRequest)}
+        onClose={() => { if (!rejectJoinRequest.isPending) { setRejectingJoinRequest(null); setJoinRejectNote(''); } }}
+        title={t('Refuser la demande de rattachement')}
+        description={rejectingJoinRequest ? t('La demande de {name} sera refusée et aucun accès scolaire ne sera ouvert.', { name: rejectingJoinRequest.name }) : undefined}
+        footer={(
+          <>
+            <Button variant="ghost" disabled={rejectJoinRequest.isPending}
+              onClick={() => { setRejectingJoinRequest(null); setJoinRejectNote(''); }}>{t('Annuler')}</Button>
+            <Button variant="danger" icon={UserX} loading={rejectJoinRequest.isPending}
+              onClick={() => rejectingJoinRequest && rejectJoinRequest.mutate({ requestId: rejectingJoinRequest.id, note: joinRejectNote })}>
+              {t('Confirmer le refus')}
+            </Button>
+          </>
+        )}
+      >
+        <div className="stack gap-12">
+          <p className="small muted">{t('L’adresse e-mail a été confirmée, mais cela ne donne pas à la personne l’accès aux données de l’établissement.')}</p>
+          <Field label={t('Motif communiqué (facultatif)')}>
+            <Textarea value={joinRejectNote} onChange={(event) => setJoinRejectNote(event.target.value)} maxLength={400} rows={3} />
+          </Field>
+        </div>
       </Modal>
     </>
   );

@@ -27,12 +27,12 @@ const STATUS: Record<string, { label: string; tone: 'success' | 'warning' | 'dan
  */
 export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: boolean; onEnable: () => void }) {
   const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
   const queryClient = useQueryClient();
   const { success, error: toastError } = useToast();
   const requestFormRef = useRef<HTMLDivElement>(null);
   const [form, setForm] = useState({ amount: '', recipientName: '', operator: '', destination: '', note: '' });
-  const [emailChallenge, setEmailChallenge] = useState<{ ticket: string; emailHint: string } | null>(null);
+  const [emailChallenge, setEmailChallenge] = useState<{ ticket: string; emailHint: string; emailProvider: string | null } | null>(null);
   const [emailCode, setEmailCode] = useState('');
 
   const wallet = useQuery({
@@ -68,11 +68,14 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
     note: form.note.trim() || null,
   });
   const sendCode = useMutation({
-    mutationFn: () => post<{ ticket: string; emailHint: string }>('/finance/withdrawals/challenge', withdrawalPayload()),
+    mutationFn: () => post<{ ticket: string; emailHint: string; emailProvider?: string | null }>('/finance/withdrawals/challenge', withdrawalPayload()),
     onSuccess: (result) => {
-      setEmailChallenge({ ticket: result.ticket, emailHint: result.emailHint });
+      const emailProvider = result.emailProvider ?? null;
+      setEmailChallenge({ ticket: result.ticket, emailHint: result.emailHint, emailProvider });
       setEmailCode('');
-      success('Code de confirmation envoyé', `Saisissez le code reçu à ${result.emailHint} pour confirmer ce retrait.`);
+      success('Envoi du code accepté', __snaT('Le fournisseur {provider} a accepté l’envoi à {email}, sans confirmer sa réception. Vérifiez la boîte de réception, les indésirables et l’adresse liée à votre compte.', {
+        provider: emailProvider ?? '—', email: result.emailHint,
+      }));
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Envoi du code impossible.'),
   });
@@ -212,7 +215,9 @@ export function WalletTab({ onlineCollection, onEnable }: { onlineCollection: bo
               <Mail size={16} />
               <div className="grow">
                 <strong>Confirmez le retrait par e-mail</strong>
-                <p className="small">Un code à usage unique a été envoyé à <strong>{emailChallenge.emailHint}</strong>. Il est lié au montant, au bénéficiaire et au numéro saisis.</p>
+                <p className="small">{__snaT('Le fournisseur {provider} a accepté l’envoi à {email}, sans confirmer sa réception. Vérifiez la boîte de réception, les indésirables et l’adresse liée à votre compte.', {
+                  provider: emailChallenge.emailProvider ?? '—', email: emailChallenge.emailHint,
+                })} {__snaT('Le code reste lié au montant, au bénéficiaire et au numéro saisis.')}</p>
               </div>
             </div>
           )}

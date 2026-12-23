@@ -646,6 +646,11 @@ function isParentSmsOutboxRow(row) {
   return parentContactMatches(row?.tenant_id ?? row?.tenantId ?? null, row?.to_number ?? row?.to ?? null);
 }
 
+/** Les pointages explicitement forcés par notifyAttendance ignorent l'opt-out des SMS ordinaires. */
+function familySmsPolicyDisabled(kind, tenantId) {
+  return kind !== 'presence' && !familySmsEnabled(kind, tenantId);
+}
+
 /** Envoi plateforme réservé aux routes internes d'administration. */
 export async function sendPlatformSms(options) {
   return sendSmsWithScope(options, 'platform');
@@ -666,7 +671,7 @@ async function sendSmsWithScope({
     && parentContactMatches(tenantId, to);
   const effectiveRecipientType = inferredParent ? 'parent' : recipientType;
   const familyPolicyBlocked = scope === 'tenant' && effectiveRecipientType === 'parent' && !sensitive
-    && !familySmsEnabled(notificationKind, tenantId);
+    && familySmsPolicyDisabled(notificationKind, tenantId);
   const outboxMetadata = 'recipient_type, notification_kind';
   const metadataValues = [effectiveRecipientType, notificationKind];
 
@@ -834,7 +839,7 @@ export async function resendSms(row) {
     return markSmsBlockedForSubscription(row.id);
   }
   if (!whatsappOutbox && isParentSmsOutboxRow(row)
-      && !familySmsEnabled(row.notification_kind, tenantId)) {
+      && familySmsPolicyDisabled(row.notification_kind, tenantId)) {
     return {
       id: row.id, status: row.status, provider: 'school-policy',
       error: FAMILY_SMS_POLICY_ERROR, disabled: true,
@@ -931,7 +936,7 @@ export function claimSms({ limit = 10, device = 'téléphone' } = {}) {
   const messages = [];
   for (const row of rows) {
     if (isParentSmsOutboxRow(row) && Number(row.sensitive) !== 1
-        && !familySmsEnabled(row.notification_kind, row.tenant_id)) {
+        && familySmsPolicyDisabled(row.notification_kind, row.tenant_id)) {
       run(
         `UPDATE sms_outbox SET status = 'simule', provider = 'school-policy', error = ?, sent_at = NULL,
             claimed_at = NULL, claimed_by = NULL WHERE id = ? AND status = 'en_attente'`,
@@ -1071,16 +1076,17 @@ export async function notifyGuardian(studentId, {
   // Destinataires famille : compte parent explicitement lié ou adresse du tuteur.
   const recipients = new Map();
   const emails = new Map(); // clé = adresse en minuscules
-  const addEmail = (value, name = null, recipientType = 'parent') => {
+  const addEmail = (value, name = null, recipientType = 'parent', hasParentAccount = false) => {
     const address = String(value ?? '').trim();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) return;
     const key = address.toLowerCase();
-    if (!emails.has(key)) emails.set(key, { address, name, recipientType });
+    if (!emails.has(key)) emails.set(key, { address, name, recipientType, hasParentAccount: Boolean(hasParentAccount) });
+    else if (hasParentAccount) emails.get(key).hasParentAccount = true;
   };
   const addParent = (user) => {
     if (!user) return;
     recipients.set(user.id, 'parent');
-    addEmail(user.email, user.name, 'parent');
+    addEmail(user.email, user.name, 'parent', true);
   };
 
   if (student.guardianUserId) {
@@ -1182,7 +1188,14 @@ export async function notifyGuardian(studentId, {
     const appBase = publicAppUrl();
     const parentPath = typeof link === 'string' && link.startsWith('/') && !link.startsWith('//')
       ? link : '/app/mes-enfants';
-    emailResults.push(...await Promise.all([...emails.values()].slice(0, 3).map((entry) => sendMail({
+    emailResults.push(...await Promise.all([...emails.values()].slice(0, 3).map((entry) => {
+      const parentLoginNotice = kind === 'inscription' && entry.recipientType === 'parent' && entry.hasParentAccount
+        ? [
+          { text: `Identifiant de connexion : ${entry.address}.` },
+          { text: 'Si vous venez de recevoir un accès, utilisez le mot de passe provisoire de l’e-mail de bienvenue; sinon, gardez votre mot de passe habituel. Cette inscription ne réinitialise aucun mot de passe.' },
+        ]
+        : [];
+      return sendMail({
       to: entry.address,
       tenantId: student.tenantId ?? null, studentId,
       kind,
@@ -1193,6 +1206,7 @@ export async function notifyGuardian(studentId, {
         intro: `Bonjour ${entry.name || student.guardianName || 'cher parent'},`,
         blocks: [
           { text: body ?? title },
+          ...parentLoginNotice,
           { text: `${studentLabel} : ${student.firstName} ${student.lastName}${student.className ? ` — ${student.className}` : ''}` },
           student.tenantName ? { text: `Établissement : ${student.tenantName}` } : { text: '' },
           ...receiptBlocks,
@@ -1206,7 +1220,8 @@ export async function notifyGuardian(studentId, {
           : 'Vous recevez cet e-mail en tant que tuteur enregistré auprès de l’établissement.',
       }),
     }).then((result) => ({ ...result, to: entry.address, recipientType: entry.recipientType }))
-      .catch((error) => ({ status: 'echec', error: String(error?.message ?? error).slice(0, 300), to: entry.address, recipientType: entry.recipientType })))));
+      .catch((error) => ({ status: 'echec', error: String(error?.message ?? error).slice(0, 300), to: entry.address, recipientType: entry.recipientType }));
+    })));
   }
   if (returnDelivery) return { student, email: emailResults, sms: smsResults };
   return student;
