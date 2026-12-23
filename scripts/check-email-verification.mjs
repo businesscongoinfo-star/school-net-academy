@@ -65,6 +65,7 @@ Object.assign(process.env, {
   SMTP_PASS: '',
   MAIL_RELAY_URL: `http://127.0.0.1:${relayPort}/send`,
   MAIL_RELAY_SECRET: 'local-test-relay-secret',
+  MAIL_PROVIDER: '',
   MONERAILS_API_KEY: '',
   MONERAILS_WEBHOOK_SECRET: '',
   GOOGLE_CLIENT_ID: 'local-test-google-client',
@@ -282,31 +283,55 @@ try {
   assert.doesNotMatch(establishmentAlertText, /otp-direction@example\.test|MotDePasseOTP2026!|sna-[0-9a-f]{8}/i,
     'l’alerte au superadmin ne doit contenir aucun identifiant ni mot de passe');
 
-  // Si le relais primaire est indisponible, le fournisseur de secours doit
-  // toujours livrer le code de confirmation d'inscription. Les deux endpoints
-  // sont simulés localement; aucune boîte réelle ne reçoit de message.
-  assert.deepEqual(mailerStatus().availableProviders, ['relay', 'brevo']);
+  // Le relais maison/Gmail reste le seul transport quand il est configuré,
+  // même si une clé d'un fournisseur commercial existe dans l'environnement.
+  // Aucun code de sécurité ne doit basculer vers un tiers si le relais tombe.
+  assert.deepEqual(mailerStatus().availableProviders, ['relay']);
+  const commercialCallsBefore = brevoDeliveries.length;
   relayShouldFail = true;
-  const fallbackCheck = await verifyMailTransport();
-  assert.equal(fallbackCheck.ok, true);
-  assert.equal(fallbackCheck.provider, 'brevo');
-  assert.equal(fallbackCheck.fallback, true, 'le diagnostic doit signaler que le fournisseur principal est indisponible');
-  const fallbackSignup = await call('POST', '/api/platform/signup', {
-    schoolName: 'École OTP relais de secours', kind: 'ecole', country: 'Congo', countryCode: 'CG',
-    currency: 'XAF', adminName: 'Direction OTP relais', email: 'otp-fallback@example.test',
+  const localRelayCheck = await verifyMailTransport();
+  assert.equal(localRelayCheck.ok, false);
+  assert.equal(localRelayCheck.provider, 'relay');
+  assert.deepEqual(localRelayCheck.attemptedFailures.map((failure) => failure.provider), ['relay']);
+  assert.equal(brevoDeliveries.length, commercialCallsBefore, 'le diagnostic ne doit jamais sonder Brevo en secours');
+
+  const blockedSignup = await call('POST', '/api/platform/signup', {
+    schoolName: 'École OTP relais indisponible', kind: 'ecole', country: 'Congo', countryCode: 'CG',
+    currency: 'XAF', adminName: 'Direction OTP relais', email: 'otp-local-failure@example.test',
     password: 'MotDePasseOTP2026!', plan: 'pro',
   });
+  assert.equal(blockedSignup.status, 503, 'une inscription échoue si le relais local ne peut envoyer le code');
+  assert.equal(cookieFrom(blockedSignup, 'sna_session'), null, 'aucune session n’est créée après un échec e-mail');
+  const blockedMail = get(`SELECT status, provider, html, text_body FROM email_outbox
+    WHERE to_email = ? AND kind = 'code-securite' ORDER BY created_at DESC LIMIT 1`, 'otp-local-failure@example.test');
+  assert.equal(blockedMail?.status, 'echec');
+  assert.equal(blockedMail?.provider, 'relay');
+  assert.equal(blockedMail?.html, null, 'le code de sécurité reste absent de l’outbox après l’échec');
+  assert.equal(blockedMail?.text_body, null, 'le code de sécurité reste absent du texte journalisé');
+  assert.equal(brevoDeliveries.length, commercialCallsBefore, 'aucun code n’est envoyé à un fournisseur tiers');
+
+  const blockedChallenge = get(`SELECT c.consumed_at FROM email_code_challenges c
+    JOIN users u ON u.id = c.user_id WHERE u.email = ? AND c.purpose = 'login'
+    ORDER BY c.created_at DESC LIMIT 1`, 'otp-local-failure@example.test');
+  assert(blockedChallenge?.consumed_at, 'un code non livré doit être révoqué immédiatement');
+
   relayShouldFail = false;
-  assert.equal(fallbackSignup.status, 201, fallbackSignup.raw);
-  assert.equal(fallbackSignup.json.emailCodeRequired, true);
-  const fallbackMail = get(`SELECT status, provider FROM email_outbox
-    WHERE to_email = ? AND kind = 'code-securite' ORDER BY created_at DESC LIMIT 1`, 'otp-fallback@example.test');
-  assert.equal(fallbackMail?.status, 'envoye');
-  assert.equal(fallbackMail?.provider, 'brevo', 'le journal doit identifier le secours réellement utilisé');
-  const fallbackVerify = await call('POST', '/api/auth/email-code/verify', {
-    ticket: fallbackSignup.json.ticket, code: codeFor('otp-fallback@example.test'),
-  }, cookieFrom(fallbackSignup, 'sna_email_login'));
-  assert.equal(fallbackVerify.status, 200, fallbackVerify.raw);
+  const recoveredSignup = await call('POST', '/api/platform/signup', {
+    schoolName: 'École OTP relais rétabli', kind: 'ecole', country: 'Congo', countryCode: 'CG',
+    currency: 'XAF', adminName: 'Direction OTP relais', email: 'otp-local-recovered@example.test',
+    password: 'MotDePasseOTP2026!', plan: 'pro',
+  });
+  assert.equal(recoveredSignup.status, 201, recoveredSignup.raw);
+  assert.equal(recoveredSignup.json.emailCodeRequired, true);
+  const recoveredMail = get(`SELECT status, provider FROM email_outbox
+    WHERE to_email = ? AND kind = 'code-securite' ORDER BY created_at DESC LIMIT 1`, 'otp-local-recovered@example.test');
+  assert.equal(recoveredMail?.status, 'envoye');
+  assert.equal(recoveredMail?.provider, 'relay', 'le code doit repartir par le relais local rétabli');
+  const recoveredVerify = await call('POST', '/api/auth/email-code/verify', {
+    ticket: recoveredSignup.json.ticket, code: codeFor('otp-local-recovered@example.test'),
+  }, cookieFrom(recoveredSignup, 'sna_email_login'));
+  assert.equal(recoveredVerify.status, 200, recoveredVerify.raw);
+  assert.equal(brevoDeliveries.length, commercialCallsBefore, 'les codes restent sur le relais maison après rétablissement');
 
   async function createSecondarySchool(name) {
     // Ces établissements sont des fixtures déjà approuvées : ce test porte sur

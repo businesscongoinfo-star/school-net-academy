@@ -58,6 +58,7 @@ Object.assign(process.env, {
   SMS_PROVIDER: 'none',
   SMS_API_URL: '',
   SMS_API_KEY: '',
+  SMS_DEVICE_TOKEN: '',
   SMS_SENDER: 'SchoolNet',
   BREVO_SMS_API_KEY: '',
   ESMS_SMS_API_KEY: '',
@@ -273,6 +274,38 @@ try {
   const blockedDeviceRow = get('SELECT * FROM sms_outbox WHERE id = ?', pendingDeviceId);
   assert.equal(blockedDeviceRow.status, 'simule');
   assert.equal(blockedDeviceRow.provider, 'school-policy');
+
+  // Le pointage appelle notifyGuardian avec un canal SMS explicitement forcé.
+  // Vérifie que cette règle métier survit au second contrôle de la passerelle.
+  process.env.SMS_PROVIDER = 'device';
+  process.env.SMS_DEVICE_TOKEN = 'local-notification-policy-device-token';
+  settings.saveParentSmsDeliveryEnabled('school-a', false);
+  assert.equal(settings.familySmsEnabled('presence', 'school-a'), false,
+    'le commutateur parental courant est bien désactivé avant le pointage');
+  const attendanceSmsBefore = smsRows().length;
+  await notifications.notifyAttendance({
+    studentId: 'student-a', status: 'absent', date: '2026-11-01',
+    session: 'Avant-midi', schoolId: 'school-a',
+  });
+  const forcedAttendanceSms = smsRows().slice(attendanceSmsBefore);
+  assert.equal(forcedAttendanceSms.length, 1, 'le pointage doit produire un SMS parent malgré le commutateur général');
+  assert.equal(forcedAttendanceSms[0].status, 'en_attente');
+  assert.equal(forcedAttendanceSms[0].provider, 'device', 'aucun fournisseur tiers n’est appelé par le test');
+  assert.equal(forcedAttendanceSms[0].recipient_type, 'parent');
+  assert.equal(forcedAttendanceSms[0].notification_kind, 'presence');
+  const failedAttendanceId = uid('sms');
+  run(`INSERT INTO sms_outbox (id,tenant_id,to_number,body,status,provider,error,created_at,recipient_type,notification_kind)
+      VALUES (?,?,?,'pointage à relancer','echec','device','panne locale',?,'parent','presence')`,
+  failedAttendanceId, 'school-a', '+24206000001', now());
+  const retriedAttendance = await platform.resendSms(get('SELECT * FROM sms_outbox WHERE id = ?', failedAttendanceId));
+  assert.equal(retriedAttendance.status, 'en_attente', 'une relance de pointage reste possible malgré l’opt-out général');
+  const attendanceClaim = platform.claimSms({ limit: 10, device: 'notification-policy-attendance' });
+  assert(attendanceClaim.some((message) => message.id === forcedAttendanceSms[0].id),
+    'la reprise par le téléphone ne doit pas rebloquer un pointage explicitement forcé');
+  assert(attendanceClaim.some((message) => message.id === failedAttendanceId),
+    'le téléphone peut reprendre une relance de pointage après réservation');
+  process.env.SMS_PROVIDER = 'none';
+  process.env.SMS_DEVICE_TOKEN = '';
 
   const blockedWhatsappId = uid('wa');
   run(`INSERT INTO sms_outbox (id,tenant_id,to_number,body,status,provider,error,created_at,recipient_type,notification_kind)

@@ -646,6 +646,11 @@ function isParentSmsOutboxRow(row) {
   return parentContactMatches(row?.tenant_id ?? row?.tenantId ?? null, row?.to_number ?? row?.to ?? null);
 }
 
+/** Les pointages explicitement forcés par notifyAttendance ignorent l'opt-out des SMS ordinaires. */
+function familySmsPolicyDisabled(kind, tenantId) {
+  return kind !== 'presence' && !familySmsEnabled(kind, tenantId);
+}
+
 /** Envoi plateforme réservé aux routes internes d'administration. */
 export async function sendPlatformSms(options) {
   return sendSmsWithScope(options, 'platform');
@@ -666,7 +671,7 @@ async function sendSmsWithScope({
     && parentContactMatches(tenantId, to);
   const effectiveRecipientType = inferredParent ? 'parent' : recipientType;
   const familyPolicyBlocked = scope === 'tenant' && effectiveRecipientType === 'parent' && !sensitive
-    && !familySmsEnabled(notificationKind, tenantId);
+    && familySmsPolicyDisabled(notificationKind, tenantId);
   const outboxMetadata = 'recipient_type, notification_kind';
   const metadataValues = [effectiveRecipientType, notificationKind];
 
@@ -834,7 +839,7 @@ export async function resendSms(row) {
     return markSmsBlockedForSubscription(row.id);
   }
   if (!whatsappOutbox && isParentSmsOutboxRow(row)
-      && !familySmsEnabled(row.notification_kind, tenantId)) {
+      && familySmsPolicyDisabled(row.notification_kind, tenantId)) {
     return {
       id: row.id, status: row.status, provider: 'school-policy',
       error: FAMILY_SMS_POLICY_ERROR, disabled: true,
@@ -931,7 +936,7 @@ export function claimSms({ limit = 10, device = 'téléphone' } = {}) {
   const messages = [];
   for (const row of rows) {
     if (isParentSmsOutboxRow(row) && Number(row.sensitive) !== 1
-        && !familySmsEnabled(row.notification_kind, row.tenant_id)) {
+        && familySmsPolicyDisabled(row.notification_kind, row.tenant_id)) {
       run(
         `UPDATE sms_outbox SET status = 'simule', provider = 'school-policy', error = ?, sent_at = NULL,
             claimed_at = NULL, claimed_by = NULL WHERE id = ? AND status = 'en_attente'`,

@@ -879,9 +879,8 @@ async function deliverWithProvider(config, message, provider) {
 }
 
 /**
- * Essaie le fournisseur choisi en premier, puis chaque relais réellement
- * configuré. Un relais cassé ou un quota atteint ne bloque ainsi pas les codes
- * de connexion ni les liens de récupération si un autre canal est disponible.
+ * Respecte tout choix explicite et garde le relais maison exclusif quand il
+ * est configuré. Seuls les modes non locaux auto-sélectionnés gardent des replis.
  */
 async function deliver(config, message) {
   const providers = mailProviderCandidates(config);
