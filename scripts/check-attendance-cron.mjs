@@ -14,6 +14,8 @@ for (const key of [
 ]) delete process.env[key];
 delete process.env.ATTENDANCE_CRON_SECRET;
 delete process.env.CRON_SECRET;
+process.env.SUPERADMIN_EMAIL = 'attendance-owner@example.test';
+process.env.SUPERADMIN_EMAIL_ALIASES = '';
 
 const { app, ready } = await import('../server/app.js');
 await ready;
@@ -103,6 +105,16 @@ try {
   assert.deepEqual(attendanceEmails, [
     'notify-admin@example.test', 'notify-parent@example.test', 'notify-student-account@example.test',
   ], 'pointage emails are queued for the direction, parent and active student account');
+  const superAdminAttendanceEmails = all(`SELECT to_email AS recipient, student_id AS studentId, text_body AS body
+    FROM email_outbox WHERE tenant_id='notify-school' AND student_id='notify-student'
+      AND kind='alerte-superadmin' ORDER BY to_email`);
+  assert.equal(superAdminAttendanceEmails.length, 1,
+    'each pointage also queues an individual alert to the super-administration');
+  assert.equal(superAdminAttendanceEmails[0].recipient, 'attendance-owner@example.test');
+  assert.equal(superAdminAttendanceEmails[0].studentId, 'notify-student');
+  assert.match(superAdminAttendanceEmails[0].body, /Établissement test/);
+  assert.match(superAdminAttendanceEmails[0].body, /Amina Test/);
+  assert.match(superAdminAttendanceEmails[0].body, /absent\(e\).*2026-11-02/);
   const attendanceSms = all(`SELECT status,to_number AS recipient FROM sms_outbox
     WHERE tenant_id='notify-school' ORDER BY created_at`);
   assert.equal(attendanceSms.length, 1, 'one SMS attempt is recorded for the guardian phone');
@@ -131,6 +143,8 @@ try {
   const outboxCounts = () => ({
     emails: get(`SELECT COUNT(*) AS count FROM email_outbox
       WHERE tenant_id='notify-school' AND student_id='notify-student' AND kind='presence'`)?.count ?? 0,
+    superAdminEmails: get(`SELECT COUNT(*) AS count FROM email_outbox
+      WHERE tenant_id='notify-school' AND student_id='notify-student' AND kind='alerte-superadmin'`)?.count ?? 0,
     sms: get("SELECT COUNT(*) AS count FROM sms_outbox WHERE tenant_id='notify-school'")?.count ?? 0,
   });
   async function waitForOutbox(expected, message) {
@@ -143,7 +157,11 @@ try {
   }
   let expectedOutbox = outboxCounts();
   const expectAttendanceNotice = async (message) => {
-    expectedOutbox = { emails: expectedOutbox.emails + 3, sms: expectedOutbox.sms + 1 };
+    expectedOutbox = {
+      emails: expectedOutbox.emails + 3,
+      superAdminEmails: expectedOutbox.superAdminEmails + 1,
+      sms: expectedOutbox.sms + 1,
+    };
     await waitForOutbox(expectedOutbox, message);
   };
   const routeMark = (status) => attendanceRequest('/api/attendance/mark', 'POST', {
@@ -191,7 +209,7 @@ try {
   assert.deepEqual(staffRecipients, ['notify-admin', 'notify-attendance-staff', 'notify-teacher'],
     'attendance summaries reach active authorized staff only');
 
-  console.log('✓ Présences : e-mail/SMS à chaque statut, correction, suppression et changement par QR; doublons évités, cron sécurisé et destinataires actifs.');
+  console.log('✓ Présences : e-mail/SMS famille, e-mail personnel et super-administration par événement; corrections, suppressions, QR et doublons vérifiés; cron sécurisé.');
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }

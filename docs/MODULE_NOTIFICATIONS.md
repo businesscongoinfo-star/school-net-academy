@@ -33,6 +33,13 @@ identifiants sensibles ne sont pas conservés et doivent être régénérés apr
 | Fiche enseignant créée | — | — | e-mail + SMS (matricule) | — |
 | Statut enseignant modifié (congé, départ, retour) | — | — | e-mail + SMS | — |
 
+**Présences :** en plus de la famille et du personnel de l’établissement concerné, la
+super-administration reçoit un e-mail individuel pour chaque événement transmis par
+`notifyAttendance()` — présent, absent, retard, excusé, correction ou suppression. Le
+message inclut l’établissement, l’élève, le statut, la date et la séance. Cela ne change
+pas les destinataires des paiements et reçus : famille et rôles financiers, pas les
+enseignants non affectés.
+
 `notifyStudent()` / `notifyClassParents()` de `server/notify.js` délèguent à
 `notifyGuardian()` (`server/platform.js`) pour résoudre les destinataires familiaux.
 Pour une fiche universitaire, une adresse d'étudiant est aussi notifiée; l'in-app

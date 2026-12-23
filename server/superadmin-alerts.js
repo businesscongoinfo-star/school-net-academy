@@ -18,7 +18,7 @@ function superAdminRecipients() {
 }
 
 /** Envoie une alerte e-mail aux adresses de super-administration configurées. */
-export async function alertSuperAdmins({ title, body, tenantId = null, eventKey = null }) {
+export async function alertSuperAdmins({ title, body, tenantId = null, studentId = null, eventKey = null }) {
   const recipients = superAdminRecipients();
   if (!recipients.length) return { sent: 0, skipped: true, reason: 'no_recipient' };
   const results = await Promise.all(recipients.map((to) => emailTo({
@@ -28,6 +28,7 @@ export async function alertSuperAdmins({ title, body, tenantId = null, eventKey 
     body,
     kind: 'alerte-superadmin',
     tenantId,
+    studentId,
     ctaPath: '/plateforme',
     ctaLabel: 'Ouvrir la super-administration',
     footnote: eventKey
@@ -50,6 +51,27 @@ export function deferSuperAdminAlert(options, response = null) {
 function schoolName(tenantId) {
   if (!tenantId) return 'établissement non renseigné';
   return get('SELECT name FROM tenants WHERE id = ?', tenantId)?.name ?? String(tenantId);
+}
+
+/** Chaque événement individuel de présence est transmis à la super-administration. */
+export async function alertAttendanceSuperAdmins({
+  tenantId = null, studentId = null, studentName = '', title, body = '',
+}) {
+  const suppliedName = String(studentName ?? '').trim();
+  const name = suppliedName || String(studentId ?? 'élève non identifié');
+  const studentLabel = suppliedName && studentId ? `${suppliedName} (${studentId})` : name;
+  const tenant = schoolName(tenantId);
+  const details = [
+    `Établissement : ${tenant}${tenantId ? ` (${tenantId})` : ''}`,
+    `Élève : ${studentLabel}`,
+    body,
+  ].filter(Boolean).join('\n');
+  return alertSuperAdmins({
+    title: `${title || 'Alerte de présence'} — ${name}`,
+    body: details,
+    tenantId,
+    studentId,
+  });
 }
 
 export function deferUserSuspensionAlert({ user, tenantId = null, reason = 'suspension de compte', response = null }) {

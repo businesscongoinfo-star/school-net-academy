@@ -307,10 +307,10 @@ try {
         'parent@example.test','school-a','school-a',?,?)`, timestamp, timestamp);
   const expectedAttendanceEmailTargets = new Set([
     'attendance-family@example.test', 'class-teacher@example.test', 'subject-teacher@example.test',
-    'program-teacher@example.test', 'direction@example.test',
+    'program-teacher@example.test', 'direction@example.test', 'owner@example.test',
   ]);
   const expectedProgramAttendanceEmailTargets = new Set([
-    'program-family@example.test', 'program-teacher@example.test', 'direction@example.test',
+    'program-family@example.test', 'program-teacher@example.test', 'direction@example.test', 'owner@example.test',
   ]);
   addUser({ id: 'university-student-account', email: 'university-student@example.test',
     name: 'Étudiant Universitaire', role: 'student', phone: '+24206000003', tenantId: 'school-a' });
@@ -527,10 +527,19 @@ try {
     session: 'Avant-midi', schoolId: 'school-a',
   });
   const attendanceEmails = emailRows().slice(attendanceEmailBefore);
-  assert.equal(attendanceEmails.length, 1, 'un pointage sans personnel affecté doit créer un e-mail pour le tuteur');
-  assert.equal(attendanceEmails[0].to_email, 'parent@example.test');
-  assert.equal(attendanceEmails[0].subject, 'Présence : absent(e)');
-  assert.equal(attendanceEmails[0].status, 'envoye', 'le relais simulé doit accepter le message de présence');
+  assert.equal(attendanceEmails.length, 2,
+    'un pointage sans personnel affecté doit prévenir le tuteur et la super-administration');
+  const familyAttendanceEmail = attendanceEmails.find((row) => row.to_email === 'parent@example.test');
+  assert.equal(familyAttendanceEmail?.subject, 'Présence : absent(e)');
+  assert.equal(familyAttendanceEmail?.status, 'envoye', 'le relais simulé doit accepter le message de présence');
+  const superAdminAttendanceEmail = attendanceEmails.find((row) => row.to_email === 'owner@example.test');
+  assert.equal(superAdminAttendanceEmail?.subject, 'Présence : absent(e) — Élève Test');
+  assert.equal(superAdminAttendanceEmail?.kind, 'alerte-superadmin');
+  assert.equal(superAdminAttendanceEmail?.tenant_id, 'school-a');
+  assert.equal(superAdminAttendanceEmail?.student_id, 'student-a');
+  assert.match(superAdminAttendanceEmail?.text_body ?? '', /Établissement : Établissement school-a/);
+  assert.match(superAdminAttendanceEmail?.text_body ?? '', /Élève : Élève Test \(student-a\)/);
+  assert.match(superAdminAttendanceEmail?.text_body ?? '', /absent\(e\).*2026-11-01/);
   const forcedAttendanceSms = smsRows().slice(attendanceSmsBefore);
   assert.equal(forcedAttendanceSms.length, 1, 'le pointage doit produire un SMS parent malgré le commutateur général');
   assert.equal(forcedAttendanceSms[0].status, 'en_attente');
@@ -560,10 +569,14 @@ try {
       studentId: 'student-a', status, date: '2026-11-01', session: 'Après-midi', schoolId: 'school-a',
     });
     const notice = emailRows().slice(before);
-    assert.equal(notice.length, 1, `${status} doit créer un e-mail pour le tuteur`);
-    assert.equal(notice[0].to_email, 'parent@example.test');
-    assert.equal(notice[0].subject, expectedSubject);
-    assert.equal(notice[0].status, 'envoye');
+    assert.equal(notice.length, 2, `${status} doit prévenir le tuteur et la super-administration`);
+    const parentNotice = notice.find((row) => row.to_email === 'parent@example.test');
+    const superAdminNotice = notice.find((row) => row.to_email === 'owner@example.test');
+    assert.equal(parentNotice?.subject, expectedSubject);
+    assert.equal(parentNotice?.status, 'envoye');
+    assert.equal(superAdminNotice?.subject, `${expectedSubject} — Élève Test`);
+    assert.equal(superAdminNotice?.kind, 'alerte-superadmin');
+    assert.equal(superAdminNotice?.student_id, 'student-a');
   }
 
   const attendanceStaffIds = [
@@ -585,7 +598,15 @@ try {
     assert.deepEqual(new Set(notice.map((row) => row.to_email)), expectedAttendanceEmailTargets,
       `${status} reste limité aux destinataires affectés à l’élève`);
     assert.equal(notice.find((row) => row.to_email === 'attendance-family@example.test')?.subject, expectedSubject);
-    const staffEmails = notice.filter((row) => row.to_email !== 'attendance-family@example.test');
+    const superAdminEmail = notice.find((row) => row.to_email === 'owner@example.test');
+    assert.equal(superAdminEmail?.subject, `${expectedSubject} — Élève Test`);
+    assert.equal(superAdminEmail?.kind, 'alerte-superadmin');
+    assert.equal(superAdminEmail?.tenant_id, 'attendance-school');
+    assert.equal(superAdminEmail?.student_id, 'attendance-student');
+    assert.match(superAdminEmail?.text_body ?? '', /Élève : Élève Test \(attendance-student\)/);
+    const staffEmails = notice.filter((row) => ![
+      'attendance-family@example.test', 'owner@example.test',
+    ].includes(row.to_email));
     assert(staffEmails.every((row) => row.subject === `${expectedSubject} — Élève Test`));
     assert(staffEmails.every((row) => row.tenant_id === 'attendance-school'
       && row.student_id === 'attendance-student' && row.kind === 'presence'),
@@ -623,8 +644,9 @@ try {
     session: 'Après-midi', schoolId: 'school-a',
   });
   const wrongSchoolAttendance = emailRows().slice(beforeWrongSchoolAttendance);
-  assert.deepEqual(new Set(wrongSchoolAttendance.map((row) => row.to_email)), new Set(['attendance-family@example.test']),
-    'un identifiant d’école incohérent ne doit pas diffuser l’alerte au personnel d’un autre établissement');
+  assert.deepEqual(new Set(wrongSchoolAttendance.map((row) => row.to_email)),
+    new Set(['attendance-family@example.test', 'owner@example.test']),
+    'un identifiant d’école incohérent ne doit pas diffuser au personnel, mais reste visible à la super-administration');
   assert.equal(get('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ?', 'attendance-direction')?.count, 4);
 
   const beforeAttendancePayment = emailRows().length;

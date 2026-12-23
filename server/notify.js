@@ -530,6 +530,11 @@ export async function notifyAttendance({
     : `Le pointage de l’élève est « ${label} » le ${date} (${session})${time}${origin}. `
       + 'Contactez l’établissement si ce statut doit être corrigé.';
   const sms = defaultSmsText(title, `${studentName ? `${studentName} · ` : ''}${date} (${session})${time}${origin}`);
+  const superAdminAlert = import('./superadmin-alerts.js')
+    .then(({ alertAttendanceSuperAdmins }) => alertAttendanceSuperAdmins({
+      tenantId: schoolId, studentId, studentName, title, body,
+    }))
+    .catch(() => null);
   const [family] = await Promise.all([
     notifyGuardian(studentId, {
       kind: 'presence', title, body, sms,
@@ -540,6 +545,7 @@ export async function notifyAttendance({
       channels: ['email', 'sms', ...(channelEnabled('presence', 'whatsapp', schoolId) ? ['whatsapp'] : [])],
     }).catch(() => null),
     notifyAttendanceStaff({ studentId, title, body, schoolId }).catch(() => null),
+    superAdminAlert,
   ]);
   return family;
 }
