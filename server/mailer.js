@@ -527,9 +527,19 @@ export function senderAdvice(sender) {
   return '';
 }
 
+const GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ERROR = /service invoked too many times for one day:\s*email/i;
+const GOOGLE_APPS_SCRIPT_MAIL_QUOTA_RETRY_DELAY_MS = 24 * 60 * 60_000;
+const GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ADVICE = 'Le compte Google qui exécute le relais a atteint son quota quotidien d’envoi. Google Apps Script refuse les nouveaux e-mails jusqu’au renouvellement du quota; les notifications ordinaires seront réessayées dans environ 24 h. Évitez de cliquer sur « Relancer les échecs » avant ce délai.';
+const isGoogleAppsScriptMailQuotaError = (error) => GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ERROR
+  .test(String(error?.message ?? error ?? ''));
+
 /** Traduit une erreur d'envoi en conseil actionnable (console d'administration). */
 export function explainMailError(message = '') {
   const text = String(message);
+  if (isGoogleAppsScriptMailQuotaError(text)
+      || /(?:Google Apps Script.{0,40}(?:quota|limit)|(?:quota|limit).{0,40}Google Apps Script)/i.test(text)) {
+    return GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ADVICE;
+  }
   if (/brevo/i.test(text)) {
     if (/\b401\b|clé api|api key/i.test(text)) {
       return 'Brevo refuse la clé API : copiez-la à nouveau depuis Brevo → SMTP & API → Clés API v3 '
@@ -554,7 +564,7 @@ export function explainMailError(message = '') {
     }
     if (/secret/i.test(text)) return "Le secret partagé ne correspond pas : recopiez exactement la constante SECRET du script dans la configuration.";
     if (/fetch failed|timed out|timeout|ENOTFOUND/i.test(text)) return "Le relais est injoignable : vérifiez l'URL (elle doit finir par /exec) et que le déploiement est actif.";
-    if (/quota|limit/i.test(text)) return 'Quota Google atteint pour aujourd’hui : le relais repart demain (100 destinataires/jour en gratuit).';
+    if (/quota|limit/i.test(text)) return 'Quota d’envoi du relais Google atteint : les messages ordinaires restent disponibles pour une reprise après renouvellement du quota.';
   }
   if (/domain is not verified|not verified|verify a domain/i.test(text)) {
     return "Le domaine de l'adresse d'expédition n'est pas vérifié chez Resend : ajoutez-le dans resend.com/domains et publiez les enregistrements DNS, ou utilisez une adresse déjà vérifiée.";
@@ -788,12 +798,16 @@ const MAIL_CONTENT_EXPIRED_ERROR = 'Contenu expiré après 30 jours : relancez l
 
 const isTransient = (error) => {
   const text = String(error?.message ?? error);
-  return /timeout|timed out|ECONNRESET|ECONNREFUSED|ECONNABORTED|EHOSTUNREACH|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed/i.test(text)
+  return isGoogleAppsScriptMailQuotaError(text)
+    || /timeout|timed out|ECONNRESET|ECONNREFUSED|ECONNABORTED|EHOSTUNREACH|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed/i.test(text)
     || /\b(?:429|5\d\d)\b/.test(text);
 };
 
 /** Reprise exponentielle bornée après les deux tentatives immédiates. */
-function nextMailAttemptAt(attempts) {
+function nextMailAttemptAt(attempts, error = '') {
+  if (isGoogleAppsScriptMailQuotaError(error)) {
+    return new Date(Date.now() + GOOGLE_APPS_SCRIPT_MAIL_QUOTA_RETRY_DELAY_MS).toISOString();
+  }
   const exponent = Math.max(0, Number(attempts) - 2);
   const delay = Math.min(MAX_MAIL_RETRY_DELAY_MS, 60_000 * (2 ** exponent));
   return new Date(Date.now() + delay).toISOString();
@@ -991,13 +1005,13 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
       lastError = sensitive
         ? 'Échec de livraison du message confidentiel. Générez un nouveau lien ou un nouvel accès avant toute nouvelle tentative.'
         : String(error?.message ?? error).slice(0, 400);
-      if (!isTransient(error) || attempt === 2) break;
+      if (!isTransient(error) || isGoogleAppsScriptMailQuotaError(error) || attempt === 2) break;
       await new Promise((resolve) => setTimeout(resolve, 600));
     }
   }
 
   const retryAt = !sensitive && isTransient(lastError) && attempts < MAX_AUTOMATIC_MAIL_ATTEMPTS
-    ? nextMailAttemptAt(attempts) : null;
+    ? nextMailAttemptAt(attempts, lastError) : null;
   run("UPDATE email_outbox SET status = 'echec', error = ?, attempts = ?, next_attempt_at = ? WHERE id = ?",
     lastError, attempts, retryAt, id);
   return { status: 'echec', provider: config.provider, error: lastError, retryAt, id };
@@ -1019,6 +1033,21 @@ export async function resendEmail(row, { automatic = false } = {}) {
           : row.error || 'Contenu non conservé : renvoyez l’action d’origine.';
     run("UPDATE email_outbox SET status = 'echec', error = ?, next_attempt_at = NULL WHERE id = ?", error, row.id);
     return { status: 'echec', error };
+  }
+  if (isGoogleAppsScriptMailQuotaError(row.error ?? '')) {
+    const scheduledAt = Date.parse(row.next_attempt_at ?? '');
+    if (!Number.isFinite(scheduledAt) || scheduledAt > Date.now()) {
+      const retryAt = Number.isFinite(scheduledAt)
+        ? row.next_attempt_at
+        : nextMailAttemptAt(Number(row.attempts ?? 0), row.error);
+      if (!Number.isFinite(scheduledAt)) {
+        run('UPDATE email_outbox SET next_attempt_at = ? WHERE id = ? AND next_attempt_at IS NULL', retryAt, row.id);
+      }
+      return {
+        status: 'en_attente', error: GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ADVICE,
+        retryAt, deferred: true,
+      };
+    }
   }
   const config = mailConfig();
   if (!mailReady()) {
@@ -1048,13 +1077,13 @@ export async function resendEmail(row, { automatic = false } = {}) {
       return { status: 'envoye', provider, attempts };
     } catch (error) {
       lastError = String(error?.message ?? error).slice(0, 400);
-      if (!isTransient(error) || immediateAttempt === 1) break;
+      if (!isTransient(error) || isGoogleAppsScriptMailQuotaError(error) || immediateAttempt === 1) break;
       await new Promise((resolve) => setTimeout(resolve, 600));
     }
   }
 
   const retryAt = isTransient(lastError) && attempts < MAX_AUTOMATIC_MAIL_ATTEMPTS
-    ? nextMailAttemptAt(attempts) : null;
+    ? nextMailAttemptAt(attempts, lastError) : null;
   run("UPDATE email_outbox SET status = 'echec', error = ?, attempts = ?, next_attempt_at = ? WHERE id = ?",
     lastError, attempts, retryAt, row.id);
   return { status: 'echec', error: lastError, attempts, retryAt };

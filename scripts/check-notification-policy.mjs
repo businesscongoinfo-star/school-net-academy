@@ -13,6 +13,7 @@ import { join } from 'node:path';
 const tempDir = await mkdtemp(join(tmpdir(), 'sna-notification-policy-'));
 const mailCalls = [];
 let transientRelayShouldFail = true;
+let quotaRelayShouldFail = true;
 const mailRelay = createServer(async (req, res) => {
   let raw = '';
   for await (const chunk of req) raw += chunk;
@@ -21,10 +22,15 @@ const mailRelay = createServer(async (req, res) => {
   mailCalls.push(message);
   const transientFailure = message.to === 'retry-mail@example.test' && transientRelayShouldFail;
   const permanentFailure = message.to === 'failed@example.test';
-  const failed = transientFailure || permanentFailure;
-  res.writeHead(failed ? (transientFailure ? 503 : 422) : 200, { 'content-type': 'application/json' });
+  const quotaFailure = message.to === 'quota-mail@example.test' && quotaRelayShouldFail;
+  const failed = transientFailure || permanentFailure || quotaFailure;
+  const error = transientFailure ? 'Panne temporaire du relais local.'
+    : permanentFailure ? 'Refus permanent simulé.'
+      : 'Exception: Service invoked too many times for one day: email.';
+  const status = transientFailure ? 503 : permanentFailure ? 422 : 200;
+  res.writeHead(failed ? status : 200, { 'content-type': 'application/json' });
   res.end(JSON.stringify(failed
-    ? { ok: false, error: transientFailure ? 'Panne temporaire du relais local.' : 'Refus permanent simulé.' }
+    ? { ok: false, error }
     : { ok: true, id: `local-mail-${mailCalls.length}` }));
 });
 await new Promise((resolve, reject) => {
@@ -486,7 +492,7 @@ try {
   assert.equal(announcementQueue[0].status, 'en_attente');
 
   process.env.MAIL_PROVIDER = 'relay';
-  const { flushMailQueue, sendMail } = await import('../server/mailer.js');
+  const { flushMailQueue, sendMail, resendEmail, explainMailError } = await import('../server/mailer.js');
   await flushMailQueue({ limit: 40 });
   for (const queued of [...staffQueue, ...announcementQueue]) {
     assert.equal(get('SELECT status FROM email_outbox WHERE id = ?', queued.id)?.status, 'envoye',
@@ -525,6 +531,35 @@ try {
   assert.equal(recoveredRow.next_attempt_at, null);
   assert.equal(mailCalls.filter((message) => message.to === 'retry-mail@example.test').length, 3,
     'deux appels temporaires initiaux et un seul appel après rétablissement');
+
+  const quotaStartedAt = Date.now();
+  const quotaFailure = await sendMail({
+    to: 'quota-mail@example.test', subject: 'Quota journalier du relais', html: '<p>contenu local</p>', kind: 'retry-test',
+  });
+  assert.equal(quotaFailure.status, 'echec');
+  assert.match(quotaFailure.error, /Service invoked too many times for one day: email/i);
+  assert.match(explainMailError(quotaFailure.error), /quota quotidien.*24 h/i);
+  const quotaRow = get('SELECT status, attempts, next_attempt_at FROM email_outbox WHERE id = ?', quotaFailure.id);
+  assert.equal(quotaRow.status, 'echec');
+  assert.equal(quotaRow.attempts, 1, 'un quota journalier ne doit pas déclencher plusieurs tentatives immédiates');
+  assert.ok(Date.parse(quotaRow.next_attempt_at) - quotaStartedAt >= 23 * 60 * 60_000,
+    'le prochain essai doit attendre la fenêtre de renouvellement Google');
+  const quotaCallsBeforeRetry = mailCalls.length;
+  const deferredQuotaRetry = await resendEmail(get('SELECT * FROM email_outbox WHERE id = ?', quotaFailure.id));
+  assert.equal(deferredQuotaRetry.status, 'en_attente', 'une relance manuelle avant échéance est différée');
+  assert.equal(deferredQuotaRetry.deferred, true);
+  assert.equal(mailCalls.length, quotaCallsBeforeRetry, 'une relance différée ne rappelle pas le relais');
+  const quotaNotDue = await flushMailQueue({ limit: 40 });
+  assert.equal(quotaNotDue.tentatives, 0, 'le worker attend la fenêtre de quota avant de retenter');
+  assert.equal(mailCalls.length, quotaCallsBeforeRetry);
+  run('UPDATE email_outbox SET next_attempt_at = ? WHERE id = ?',
+    new Date(Date.now() - 1_000).toISOString(), quotaFailure.id);
+  quotaRelayShouldFail = false;
+  const quotaRecovered = await flushMailQueue({ limit: 40 });
+  assert.equal(quotaRecovered.tentatives, 1);
+  assert.equal(quotaRecovered.envoye, 1);
+  assert.equal(get('SELECT status FROM email_outbox WHERE id = ?', quotaFailure.id)?.status, 'envoye',
+    'le message repart quand la fenêtre de quota est revenue');
 
   const expiredId = uid('mail');
   run(`INSERT INTO email_outbox
