@@ -908,9 +908,18 @@ async function deliver(config, message) {
  * leur texte ni le détail d'une erreur fournisseur susceptible de les révéler.
  * Les erreurs passagères (429, 5xx, réseau) sont retentées une fois.
  */
-export async function sendMail({ to, subject, html, text = '', kind = 'transactionnel', tenantId = null, studentId = null, sensitive = false }) {
+export async function sendMail({ to, subject, html, text = '', kind = 'transactionnel', tenantId = null, studentId = null, sensitive = false, idempotencyKey: rawIdempotencyKey = null }) {
   const email = String(to || '').toLowerCase().trim();
   if (!email || !email.includes('@')) return { status: 'echec', provider: null, error: 'Adresse e-mail invalide.' };
+  const idempotencyKey = rawIdempotencyKey == null ? null : String(rawIdempotencyKey).trim().slice(0, 255) || null;
+  if (idempotencyKey) {
+    const previous = get('SELECT id, status, provider, error FROM email_outbox WHERE idempotency_key = ?', idempotencyKey);
+    if (previous) {
+      if (previous.status === 'envoye') return { status: 'envoye', provider: previous.provider, id: previous.id, deduplicated: true };
+      if (previous.status === 'echec') return { status: 'echec', provider: previous.provider, error: previous.error, id: previous.id, deduplicated: true };
+      return { status: 'en_attente', provider: previous.provider, error: previous.status === 'envoi_en_cours' ? 'Résultat de livraison à réconcilier.' : previous.error, id: previous.id, deduplicated: true };
+    }
+  }
 
   const config = mailConfig();
   const id = uid('mail');
@@ -955,9 +964,9 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
   }
 
   run(
-    `INSERT INTO email_outbox (id, to_email, subject, kind, status, provider, error, created_at, sent_at, html, text_body, attempts, tenant_id, student_id)
-     VALUES (?, ?, ?, ?, 'en_attente', ?, NULL, ?, NULL, ?, ?, 0, ?, ?)`,
-    id, email, subject, kind, config.provider || null, ts, storedHtml, storedBody, tenantId, studentId,
+    `INSERT INTO email_outbox (id, to_email, subject, kind, status, provider, error, created_at, sent_at, html, text_body, attempts, tenant_id, student_id, idempotency_key)
+     VALUES (?, ?, ?, ?, 'en_attente', ?, NULL, ?, NULL, ?, ?, 0, ?, ?, ?)`,
+    id, email, subject, kind, config.provider || null, ts, storedHtml, storedBody, tenantId, studentId, idempotencyKey,
   );
 
   if (!ready) {
@@ -973,6 +982,7 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
   let attempts = 0;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     attempts = attempt;
+    if (idempotencyKey) run("UPDATE email_outbox SET status = 'envoi_en_cours', attempts = ?, error = NULL WHERE id = ?", attempt, id);
     try {
       const sent = await deliver(config, { to: email, subject, html, text: body });
       run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, attempts = ?, error = NULL, next_attempt_at = NULL WHERE id = ?",
@@ -1221,10 +1231,25 @@ export function paymentReceiptEmail({ guardianName, studentName, amount, referen
   };
 }
 
+function newsletterTextWithLinks(text) {
+  return String(text ?? '').split(/(https:\/\/[^\s]+)/g).map((part) => {
+    if (!part.startsWith('https://')) return escapeHtml(part).replace(/\n/g, '<br>');
+    const match = /[),.;!?]+$/.exec(part);
+    const trailing = match?.[0] ?? '';
+    const candidate = trailing ? part.slice(0, -trailing.length) : part;
+    try {
+      const url = new URL(candidate);
+      if (url.protocol !== 'https:' || url.username || url.password) return escapeHtml(part).replace(/\n/g, '<br>');
+      const safe = escapeHtml(url.toString());
+      return `<a href="${safe}" style="color:${BRAND.color};text-decoration:underline">${escapeHtml(candidate)}</a>${escapeHtml(trailing)}`;
+    } catch { return escapeHtml(part).replace(/\n/g, '<br>'); }
+  }).join('');
+}
+
 export function newsletterEmail({ subject, body, imageUrl, unsubscribeUrl }) {
   const paragraphs = String(body || '')
     .split(/\n{2,}/)
-    .map((block) => `<p style="margin:0 0 16px;color:#334155;font-size:15px;line-height:1.75">${escapeHtml(block).replace(/\n/g, '<br>')}</p>`)
+    .map((block) => `<p style="margin:0 0 16px;color:#334155;font-size:15px;line-height:1.75">${newsletterTextWithLinks(block)}</p>`)
     .join('');
   return {
     subject,

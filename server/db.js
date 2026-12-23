@@ -162,6 +162,55 @@ CREATE TABLE IF NOT EXISTS newsletter_campaigns (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS platform_news_items (
+  id TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL,
+  country_code TEXT NOT NULL,
+  country_name TEXT NOT NULL,
+  ministry_name TEXT NOT NULL,
+  region TEXT NOT NULL,
+  title TEXT NOT NULL,
+  source_url TEXT NOT NULL UNIQUE,
+  summary TEXT,
+  published_at TEXT NOT NULL,
+  fetched_at TEXT NOT NULL,
+  used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_platform_news_recent ON platform_news_items(region, published_at DESC, used_at);
+
+CREATE TABLE IF NOT EXISTS platform_news_publications (
+  id TEXT PRIMARY KEY,
+  slot_date TEXT NOT NULL,
+  slot_name TEXT NOT NULL,
+  status TEXT NOT NULL,
+  subject TEXT,
+  title TEXT,
+  excerpt TEXT,
+  body TEXT,
+  source_links_json TEXT NOT NULL DEFAULT '[]',
+  campaign_id TEXT,
+  recipients INTEGER NOT NULL DEFAULT 0,
+  published_at TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(slot_date, slot_name)
+);
+CREATE INDEX IF NOT EXISTS idx_platform_news_public ON platform_news_publications(status, published_at DESC);
+
+CREATE TABLE IF NOT EXISTS platform_news_deliveries (
+  id TEXT PRIMARY KEY,
+  publication_id TEXT NOT NULL REFERENCES platform_news_publications(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  outbox_id TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(publication_id, email)
+);
+CREATE INDEX IF NOT EXISTS idx_platform_news_deliveries_status
+  ON platform_news_deliveries(publication_id, status);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -232,7 +281,8 @@ CREATE TABLE IF NOT EXISTS email_outbox (
   provider TEXT,
   error TEXT,
   created_at TEXT NOT NULL,
-  sent_at TEXT
+  sent_at TEXT,
+  idempotency_key TEXT
 );
 
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -1725,6 +1775,8 @@ export function migrate() {
   // Les anciens messages restent non attribués : pas de rapprochement par adresse.
   ensureColumn('email_outbox', 'tenant_id', 'TEXT');
   ensureColumn('email_outbox', 'student_id', 'TEXT');
+  ensureColumn('email_outbox', 'idempotency_key', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_email_outbox_idempotency ON email_outbox(idempotency_key) WHERE idempotency_key IS NOT NULL;');
   ensureColumn('notifications', 'student_id', 'TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_email_student ON email_outbox(tenant_id, student_id, created_at);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_notification_student ON notifications(tenant_id, student_id, created_at);');
