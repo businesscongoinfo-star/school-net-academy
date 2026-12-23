@@ -15,6 +15,8 @@ const mailCalls = [];
 const brevoCalls = [];
 const resendDomains = [];
 const resendDeliveries = [];
+const smsDeliveries = [];
+const smsTestApiKey = 'local-notification-policy-sms-key';
 let resendApiKey = 'local-notification-resend-key-without-domain';
 let brevoShouldReject = false;
 let brevoFailureStatus = 401;
@@ -44,6 +46,12 @@ globalThis.fetch = (input, options = {}) => {
   if (target === 'https://api.brevo.com/v3/account') {
     assert.equal(options.headers['api-key'], 'local-notification-brevo-key');
     return Promise.resolve(Response.json({ email: 'local-notification@example.test' }));
+  }
+  if (target === 'https://sms-gateway.test/messages') {
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.Authorization, `Bearer ${smsTestApiKey}`);
+    smsDeliveries.push(JSON.parse(String(options.body ?? '{}')));
+    return Promise.resolve(Response.json({ ok: true, messageId: `local-sms-${smsDeliveries.length}` }));
   }
   return actualFetch(input, options);
 };
@@ -560,11 +568,21 @@ try {
   process.env.SMS_PROVIDER = 'none';
   process.env.SMS_DEVICE_TOKEN = '';
 
-  for (const [status, expectedSubject] of [
-    ['present', 'Présence : présent(e)'],
-    ['retard', 'Présence : en retard'],
+  // Mock webhook provider: validate successful parental SMS delivery locally,
+  // without making a request to a real gateway or sending a real message.
+  process.env.SMS_PROVIDER = 'webhook';
+  process.env.SMS_API_URL = 'https://sms-gateway.test/messages';
+  process.env.SMS_API_KEY = smsTestApiKey;
+  for (const [status, expectedSubject, smsTitle] of [
+    ['absent', 'Présence : absent(e)', 'Présence : absent(e)'],
+    ['present', 'Présence : présent(e)', 'Présence : présent(e)'],
+    ['retard', 'Présence : en retard', 'Présence : en retard'],
+    ['excuse', 'Présence : excusé(e)', 'Présence : excusé(e)'],
+    ['supprime', 'Pointage supprimé', 'Pointage supprimé'],
   ]) {
     const before = emailRows().length;
+    const smsBefore = smsRows().length;
+    const providerBefore = smsDeliveries.length;
     await notifications.notifyAttendance({
       studentId: 'student-a', status, date: '2026-11-01', session: 'Après-midi', schoolId: 'school-a',
     });
@@ -577,7 +595,23 @@ try {
     assert.equal(superAdminNotice?.subject, `${expectedSubject} — Élève Test`);
     assert.equal(superAdminNotice?.kind, 'alerte-superadmin');
     assert.equal(superAdminNotice?.student_id, 'student-a');
+
+    const smsNotice = smsRows().slice(smsBefore);
+    assert.equal(smsNotice.length, 1, `${status} doit produire un SMS parental`);
+    assert.equal(smsNotice[0].status, 'envoye', `${status} doit réussir avec la passerelle simulée`);
+    assert.equal(smsNotice[0].provider, 'webhook');
+    assert.equal(smsNotice[0].to_number, '+24206000001');
+    assert.equal(smsNotice[0].recipient_type, 'parent');
+    assert.equal(smsNotice[0].notification_kind, 'presence');
+    const smsDelivery = smsDeliveries.slice(providerBefore);
+    assert.equal(smsDelivery.length, 1, 'la passerelle simulée ne reçoit qu’un SMS parental par événement');
+    assert.equal(smsDelivery[0].to, '+24206000001');
+    assert(smsDelivery[0].message.includes(smsTitle), 'le SMS contient le libellé du statut transmis');
+    assert.match(smsDelivery[0].message, /2026-11-01/);
   }
+  process.env.SMS_PROVIDER = 'none';
+  process.env.SMS_API_URL = '';
+  process.env.SMS_API_KEY = '';
 
   const attendanceStaffIds = [
     'attendance-class-teacher-user', 'attendance-schedule-teacher-user',
@@ -1011,7 +1045,7 @@ try {
   assert.equal(authorizedCron.status, 200);
   assert.equal((await authorizedCron.json()).ok, true);
 
-  console.log('✓ politique SMS parentale, e-mails obligatoires, annonces/communiqués et alertes superadmin');
+  console.log('✓ SMS parental simulé réussi pour présent, absent, retard, excusé et suppression; e-mails parentaux/superadmin et notifications vérifiés.');
   console.log('✓ Resend : expéditeur de test exclu, domaine vérifié simulé en secours, aucun envoi externe');
   console.log('✓ destinataires étudiant/famille : annonces, notes et relances ciblent les comptes concernés');
   console.log('✓ file e-mail : reprises temporaires planifiées, erreurs permanentes visibles et contenu expiré signalé');
