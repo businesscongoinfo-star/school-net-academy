@@ -11,7 +11,7 @@ import {
 import { Logo } from '../components/logo';
 import { NewsletterForm } from '../components/newsletter-form';
 import { AiChat } from '../components/ai-chat';
-import { COUNTRIES } from '../lib/countries';
+import { COUNTRIES, formatCurrency } from '../lib/countries';
 import { contactHref, DEFAULT_CONTENT, mergeContent, useSiteContent } from '../lib/content';
 import { PUBLIC_COPY, type PublicLanguage } from '../lib/public-languages';
 import { translatePublicCms } from '../lib/public-cms-translations';
@@ -800,6 +800,9 @@ export function Landing() {
                 {plan.popular && <span className="lp-price-flag"><Star size={12} /> {t("Le plus choisi")}</span>}
                 <strong className="lp-price-name">{defaultText(plan.name, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.name)}</strong>
                 <span className="lp-price-tag">{defaultText(plan.tagline, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.tagline)}</span>
+                {content.pricing.showPublicPrices === true && typeof plan.price === 'number' && (
+                  <span className="lp-price-amount">{formatCurrency(plan.price, 'XAF')}<span>{plan.period === 'an' ? t("par an") : t("par mois")}</span></span>
+                )}
                 <ul>
                   {plan.features.map((feature, featureIndex) => <li key={feature}><Check size={13} /> {defaultText(feature, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.features[featureIndex])}</li>)}
                 </ul>

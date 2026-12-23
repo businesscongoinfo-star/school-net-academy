@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { readContent } from '../content.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
@@ -149,12 +150,14 @@ function catalogPlan(plan, currency, { includeManualPrice = false } = {}) {
 }
 
 router.get('/catalog', (_req, res) => {
-  // Le site public ne publie plus de prix ni de devise : offres et règlement
-  // sont présentés dans l'espace de chaque établissement.
+  // Par défaut, le site public ne publie ni prix ni devise. L'interrupteur
+  // « Afficher les prix sur le site public » (Contenu > Tarifs) l'autorise.
+  const showPrices = readContent().content?.pricing?.showPublicPrices === true;
   res.json({
     plans: getPlanCatalog().filter((plan) => !plan.manualOnly).map((plan) => ({
       id: plan.id, name: plan.name, tagline: plan.tagline, seats: plan.seats,
       popular: Boolean(plan.popular), trialDays: plan.trialDays ?? TRIAL_DAYS, features: plan.features,
+      ...(showPrices ? { priceFcfa: plan.priceFcfa, period: plan.period, currency: 'XAF' } : {}),
     })),
     trialDays: TRIAL_DAYS,
   });

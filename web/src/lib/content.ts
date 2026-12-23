@@ -19,6 +19,7 @@ export type SiteContent = {
   partners: { name: string; description: string; logoUrl: string; website: string }[];
   illustrations: { src: string; alt: string }[];
   pricing: {
+    showPublicPrices?: boolean;
     title: string; subtitle: string; note: string;
     plans: { id?: string; name: string; tagline: string; price?: number; period?: string; manualOnly?: boolean; popular?: boolean; features: string[] }[];
   };
@@ -66,6 +67,7 @@ export const DEFAULT_CONTENT: SiteContent = {
     { src: '/images/campus-community.webp', alt: 'Des étudiants échangent autour d’un ordinateur dans une bibliothèque' },
   ],
   pricing: {
+    showPublicPrices: false,
     title: 'Un essai de 7 jours, puis une offre à votre mesure.',
     subtitle: "Choisissez l’offre adaptée à votre établissement. Les tarifs, le règlement et les moyens de paiement sont présentés dans votre espace après inscription.",
     note: 'Tarifs et règlement disponibles dans l’espace de votre établissement.',

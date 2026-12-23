@@ -6,6 +6,9 @@ const same = (value: string): UiTranslation => [value, value, value, value];
 export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
 
   // Offres d’abonnement créées par la super-administration
+  "Afficher les prix sur le site public": ["Show prices on the public site", "Onyesha bei kwenye tovuti ya umma", "عرض الأسعار على الموقع العام", "Mostrar os preços no site público"],
+  "Activé : les montants Essentiel et Pro s’affichent sur la page publique.": ["Enabled: Essentiel and Pro amounts are shown on the public page.", "Imewashwa: kiasi cha Essentiel na Pro kinaonyeshwa kwenye ukurasa wa umma.", "مفعّل: تُعرض مبالغ Essentiel وPro على الصفحة العامة.", "Ativado: os montantes Essentiel e Pro são mostrados na página pública."],
+  "Désactivé (par défaut) : aucun montant n’est publié ; l’inscription reste ouverte et les tarifs sont présentés dans l’espace de l’établissement.": ["Disabled (default): no amount is published; sign-up stays open and prices are presented in the establishment’s space.", "Imezimwa (kwa chaguo-msingi): hakuna kiasi kinachochapishwa; usajili unabaki wazi na bei zinawasilishwa katika nafasi ya taasisi.", "معطّل (افتراضيًا): لا يُنشر أي مبلغ؛ يبقى التسجيل مفتوحًا وتُعرض الأسعار في فضاء المؤسسة.", "Desativado (por defeito): nenhum montante é publicado; a inscrição continua aberta e os preços são apresentados no espaço do estabelecimento."],
   "Offre annuelle : engagement fixe de {count} mois.": ["Annual offer: fixed commitment of {count} months.", "Ofa ya kila mwaka: ahadi isiyobadilika ya miezi {count}.", "عرض سنوي: التزام ثابت لمدة {count} شهرًا.", "Oferta anual: compromisso fixo de {count} meses."],
   "Accroche": ["Tagline", "Kauli mbiu", "الشعار المختصر", "Slogan"],
   "Annuelle": ["Yearly", "Kila mwaka", "سنوي", "Anual"],

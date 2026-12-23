@@ -64,8 +64,10 @@ export const DEFAULT_CONTENT = {
     { src: '/images/campus-community.webp', alt: 'Des étudiants échangent autour d’un ordinateur dans une bibliothèque' },
   ],
   pricing: {
+    // Interrupteur de la super-administration : affiche ou masque les montants sur le site public.
+    showPublicPrices: false,
     title: 'Un essai de 7 jours, puis une offre à votre mesure.',
-    subtitle: "Les tarifs Essentiel et Pro sont affichés en FCFA et adaptés à votre pays. L’offre Université se souscrit sur demande.",
+    subtitle: "Choisissez l’offre adaptée à votre établissement. Les tarifs, le règlement et les moyens de paiement sont présentés dans votre espace après inscription. L’offre Université se souscrit sur demande.",
     note: 'Moyens de paiement et frais selon le pays et le prestataire.',
     plans: [
       {

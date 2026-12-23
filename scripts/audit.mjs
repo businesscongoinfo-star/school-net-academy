@@ -2194,6 +2194,28 @@ async function main() {
     return `${created.plan.id} · 27 000 FCFA · archivage et vente refusée vérifiés`;
   });
 
+  await check('Tarifs publics', 'Interrupteur « prix sur le site public » : masqué par défaut, publié à l’activation', async () => {
+    const pubOff = await new Client('public').ok('GET', '/api/content');
+    expect(pubOff.content.pricing.showPublicPrices === false, 'affichage public activé par défaut');
+    expect(pubOff.content.pricing.plans.every((plan) => plan.price === undefined), 'montant publié alors que l’interrupteur est coupé');
+    try {
+      await superClient.ok('PUT', '/api/platform/content', { pricing: { showPublicPrices: true } });
+      const pubOn = await new Client('public').ok('GET', '/api/content');
+      const essentiel = pubOn.content.pricing.plans.find((plan) => plan.id === 'essentiel');
+      expect(essentiel?.price === 15000, `prix Essentiel non publié : ${essentiel?.price}`);
+      expect(pubOn.content.pricing.plans.every((plan) => plan.localPrice === undefined), 'conversion locale publiée');
+      const catalogOn = await new Client('public').ok('GET', '/api/platform/catalog');
+      expect(catalogOn.plans.find((plan) => plan.id === 'pro')?.priceFcfa === 45000, 'catalogue public sans prix');
+    } finally {
+      await superClient.ok('PUT', '/api/platform/content', { pricing: { showPublicPrices: false } });
+    }
+    const pubAgain = await new Client('public').ok('GET', '/api/content');
+    expect(pubAgain.content.pricing.plans.every((plan) => plan.price === undefined), 'montant encore publié après désactivation');
+    const catalogAgain = await new Client('public').ok('GET', '/api/platform/catalog');
+    expect(catalogAgain.plans.every((plan) => plan.priceFcfa === undefined), 'catalogue public encore chiffré');
+    return 'masqué par défaut · publié, puis retiré à la désactivation';
+  });
+
   // ─── Cloisonnement multi-écoles (Phase 1) ────────────────────────────────
   let referenceStudentId = null;
 

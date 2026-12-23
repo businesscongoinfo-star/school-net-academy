@@ -6526,30 +6526,36 @@ kbd {
 .teacher-badge-missing { display: grid; min-height: 128px; place-items: center; padding: 16px; border: 1px dashed var(--line-strong, #cbd6df); border-radius: 14px; color: var(--ink-500); background: rgba(255,255,255,.55); font-size: 11px; text-align: center; }
 .teacher-badge-compact-wrap { min-width: 0; }
 .teacher-badge {
-  position: relative; isolation: isolate; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 5px;
-  width: min(100%, 340px); aspect-ratio: 86 / 54; min-height: 0; padding: 15px 16px 13px 19px; overflow: hidden;
-  border: 1px solid #d4e2e2; border-radius: 18px; color: #14253b;
+  --tb-ink: #14253b;
+  position: relative; isolation: isolate; container-type: inline-size;
+  display: flex; flex-direction: column; gap: 6px; box-sizing: border-box;
+  width: 100%; max-width: 460px; aspect-ratio: 85.6 / 54; min-height: 0; overflow: hidden;
+  padding: 14px 16px 12px 19px;
+  border: 1px solid #d4e2e2; border-radius: 16px; color: var(--tb-ink);
   background: linear-gradient(128deg, #fff 0%, #f8fbfb 56%, #e6f2ef 100%);
   box-shadow: 0 12px 28px rgba(20, 55, 68, .11), 0 2px 5px rgba(20, 55, 68, .05);
+  font-size: 10px;
 }
 .teacher-badge::before { position: absolute; z-index: -1; inset: 0 auto 0 0; width: 5px; background: linear-gradient(180deg, #0e8c7d, #1d4f68); content: ''; }
-.teacher-badge::after { position: absolute; z-index: -1; right: -45px; bottom: -80px; width: 190px; height: 190px; border: 1px solid rgba(21, 116, 109, .13); border-radius: 50%; content: ''; pointer-events: none; }
+.teacher-badge::after { position: absolute; z-index: -1; right: -22%; bottom: -42%; width: 62%; aspect-ratio: 1; border: 1px solid rgba(21, 116, 109, .13); border-radius: 50%; content: ''; pointer-events: none; }
 .teacher-badge.compact { width: 100%; max-width: none; }
-.teacher-badge-brand { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 8px; align-items: center; min-width: 0; color: #15746d; font-size: 10px; font-weight: 760; }
-.teacher-badge-school { display: flex; min-width: 0; align-items: center; gap: 7px; }
-.teacher-badge-school svg { flex: 0 0 auto; }
+/* Dimensions internes en cqw (1 % de la largeur de la carte) : la carte garde ses
+   proportions bancaires à toutes les tailles d'écran, comme la carte élève. */
+.teacher-badge-brand { position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 2cqw; min-width: 0; color: #15746d; font-size: 3.5cqw; font-weight: 760; }
+.teacher-badge-school { display: flex; min-width: 0; align-items: center; gap: 1.6cqw; }
+.teacher-badge-school svg { flex: 0 0 auto; width: 4.2cqw; height: 4.2cqw; }
 .teacher-badge-school > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.teacher-badge-brand > b { flex: 0 0 auto; color: #71818d; font-size: 8px; letter-spacing: .14em; }
-.teacher-badge-kicker { position: relative; z-index: 1; color: #91a0a8; font-size: 7px; font-weight: 700; letter-spacing: .17em; }
-.teacher-badge-main { position: relative; z-index: 1; display: grid; grid-template-columns: 58px minmax(0, 1fr) 74px; gap: 11px; align-items: center; min-width: 0; }
-.teacher-badge-photo { display: block; width: 58px; height: 72px; border: 1px solid rgba(21, 116, 109, .18); border-radius: 11px; object-fit: cover; background: #e4eeec; box-shadow: 0 3px 8px rgba(29, 65, 78, .08); }
-.teacher-badge-photo.placeholder { display: grid; place-items: center; color: #176b63; font-size: 17px; font-weight: 780; }
-.teacher-badge-copy { display: grid; min-width: 0; gap: 6px; }
-.teacher-badge-copy strong { display: -webkit-box; overflow: hidden; color: #13293b; font-size: 16px; line-height: 1.14; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.teacher-badge-copy > span { overflow: hidden; color: #617384; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.teacher-badge-qr { display: block; width: 74px; height: 74px; padding: 5px; border: 1px solid #dbe7e7; border-radius: 11px; background: #fff; box-shadow: 0 4px 11px rgba(20, 55, 68, .08); image-rendering: pixelated; }
-.teacher-badge-qr.placeholder { display: grid; place-items: center; color: #82939a; font-size: 9px; text-align: center; }
-.teacher-badge-footer { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 8px; min-width: 0; padding-top: 7px; border-top: 1px solid rgba(21, 116, 109, .16); color: #687b87; font-family: var(--font-mono, ui-monospace, monospace); font-size: 8px; letter-spacing: .045em; }
+.teacher-badge-brand > b { flex: 0 0 auto; color: #71818d; font-size: 2.7cqw; letter-spacing: .14em; }
+.teacher-badge-kicker { position: relative; z-index: 1; color: #91a0a8; font-size: 2.4cqw; font-weight: 700; letter-spacing: .17em; }
+.teacher-badge-main { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 23cqw minmax(0, 1fr) 22cqw; gap: 3cqw; align-items: center; }
+.teacher-badge-photo { display: block; box-sizing: border-box; width: 23cqw; height: 31cqw; border: 1px solid rgba(21, 116, 109, .18); border-radius: 2.8cqw; object-fit: cover; background: #e4eeec; box-shadow: 0 3px 8px rgba(29, 65, 78, .08); }
+.teacher-badge-photo.placeholder { display: grid; place-items: center; color: #176b63; font-size: 5.6cqw; font-weight: 780; }
+.teacher-badge-copy { display: grid; align-content: center; min-width: 0; gap: 1.8cqw; }
+.teacher-badge-copy strong { display: -webkit-box; overflow: hidden; color: #13293b; font-size: 5cqw; line-height: 1.14; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.teacher-badge-copy > span { overflow: hidden; color: #617384; font-size: 3.4cqw; text-overflow: ellipsis; white-space: nowrap; }
+.teacher-badge-qr { display: block; box-sizing: border-box; width: 22cqw; height: 22cqw; padding: 1.2cqw; border: 1px solid #dbe7e7; border-radius: 2.6cqw; background: #fff; box-shadow: 0 4px 11px rgba(20, 55, 68, .08); image-rendering: pixelated; }
+.teacher-badge-qr.placeholder { display: grid; place-items: center; color: #82939a; font-size: 2.5cqw; line-height: 1.2; text-align: center; }
+.teacher-badge-footer { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 2cqw; min-width: 0; padding-top: 1.6cqw; border-top: 1px solid rgba(21, 116, 109, .16); color: #687b87; font-family: var(--font-mono, ui-monospace, monospace); font-size: 2.6cqw; letter-spacing: .045em; }
 .teacher-badge-footer > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .teacher-badge-card { max-width: 520px; }
 .teacher-badge-actions-mobile { display: none; }
@@ -6585,16 +6591,6 @@ kbd {
   .team-scan-input > .input { flex-basis: 100%; }
   .team-scan-input > .btn { flex: 1; }
   .teacher-request { padding: 12px; }
-  .teacher-badge { padding: 12px; }
-  .teacher-badge-card .teacher-badge { width: min(100%, 300px); margin-inline: auto; padding: 10px 12px; gap: 4px; border-radius: 14px; }
-  .teacher-badge-card .teacher-badge-main { grid-template-columns: 45px minmax(0, 1fr) 56px; gap: 7px; }
-  .teacher-badge-card .teacher-badge-photo { width: 45px; height: 56px; border-radius: 8px; }
-  .teacher-badge-card .teacher-badge-qr { width: 56px; height: 56px; padding: 3px; border-radius: 8px; }
-  .teacher-badge-card .teacher-badge-copy { gap: 4px; }
-  .teacher-badge-card .teacher-badge-copy strong { font-size: 12.5px; }
-  .teacher-badge-card .teacher-badge-copy > span { font-size: 9px; }
-  .teacher-badge-card .teacher-badge-brand { font-size: 9px; }
-  .teacher-badge-card .teacher-badge-footer { padding-top: 5px; font-size: 7px; }
   .teacher-badge-actions-desktop { display: none; }
   .teacher-badge-actions-mobile { display: grid; gap: 8px; margin-top: 10px; }
   .teacher-badge-actions-mobile > .btn { width: 100%; justify-content: center; }
