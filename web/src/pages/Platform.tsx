@@ -3899,6 +3899,7 @@ type IntegrationsPayload = {
   supabase: { configured: boolean; url: string | null; project: string | null; auth: boolean };
   mail: {
     configured: boolean; provider: string | null; availableProviders?: string[]; from: string; replyTo: string | null;
+    quotaFallbackProvider?: string; quotaFallbackFrom?: string; brevoConfigured?: boolean;
     counts: { total: number; sent: number; pending: number; failed: number };
     smtp: { host: string; port: number; user: string };
     relayConfigured?: boolean; relayUrl?: string | null;
@@ -4305,6 +4306,7 @@ function IntegrationsTab() {
     provider: 'resend', from: 'School Net Academy <no-reply@school-net-academy.com>',
     replyTo: '', apiKey: '', smtpHost: '', smtpPort: '587', smtpUser: '', smtpPass: '',
     relayUrl: '', relaySecret: '', brevoApiKey: '',
+    quotaFallbackProvider: 'none', quotaFallbackFrom: '',
   });
   const [testTo, setTestTo] = useState('');
   const [initialised, setInitialised] = useState(false);
@@ -4323,6 +4325,8 @@ function IntegrationsTab() {
       smtpUser: String(mail.smtpUser || data.mail.smtp.user || ''),
       relayUrl: String(mail.relayUrl || data.mail.relayUrl || ''),
       brevoApiKey: String(mail.brevoApiKey || ''),
+      quotaFallbackProvider: String(mail.quotaFallbackProvider || data.mail.quotaFallbackProvider || 'none'),
+      quotaFallbackFrom: String(mail.quotaFallbackFrom || data.mail.quotaFallbackFrom || ''),
     }));
     setTestTo(String(data.mail.replyTo || ''));
     const ai = stored('ai') as Record<string, unknown>;
@@ -4354,6 +4358,8 @@ function IntegrationsTab() {
       relayUrl: mailForm.relayUrl || null,
       relaySecret: mailForm.relaySecret || undefined,
       brevoApiKey: mailForm.brevoApiKey || undefined,
+      quotaFallbackProvider: mailForm.provider === 'relay' ? mailForm.quotaFallbackProvider : 'none',
+      quotaFallbackFrom: mailForm.quotaFallbackFrom,
     };
   };
 
@@ -4372,6 +4378,15 @@ function IntegrationsTab() {
     }
     if (mailForm.provider === 'brevo' && !mailForm.brevoApiKey.trim()) {
       return 'Collez la clé API Brevo (xkeysib-…).';
+    }
+    if (mailForm.provider === 'relay' && mailForm.quotaFallbackProvider === 'brevo') {
+      if (!mailForm.brevoApiKey.trim() && !data?.mail.brevoConfigured) {
+        return 'Ajoutez une clé API Brevo avant d’activer ce secours.';
+      }
+      const fallbackFrom = mailForm.quotaFallbackFrom.trim() || mailForm.from.trim();
+      if (!/[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+/.test(fallbackFrom)) {
+        return 'Renseignez une adresse d’expédition valide et confirmée dans Brevo.';
+      }
     }
     return null;
   };
@@ -4435,7 +4450,9 @@ function IntegrationsTab() {
           result.fallback
             ? result.provider === 'relay'
               ? __snaT("Le relais de secours a accepté le test en {value1} ms; le fournisseur principal est indisponible. Vérifiez la boîte et les indésirables : l’acceptation ne confirme pas la livraison.", { value1: result.latencyMs })
-              : __snaT("Le fournisseur de secours {value1} fonctionne; le fournisseur principal est indisponible.", { value1: canal })
+              : result.provider === 'brevo'
+                ? __snaT("La clé API Brevo du secours est valide; vérifiez aussi l’expéditeur dans Brevo et envoyez un test pour confirmer la livraison.")
+                : __snaT("Le fournisseur de secours {value1} fonctionne; le fournisseur principal est indisponible.", { value1: canal })
             : result.provider === 'relay'
               ? __snaT("Relais joignable en {value1} ms — il a accepté le test. Vérifiez la boîte et les indésirables : cela ne confirme pas la livraison.", { value1: result.latencyMs })
               : __snaT("Connexion {value1} vérifiée en {value2} ms — les e-mails peuvent partir.", { value1: canal, value2: result.latencyMs }),
@@ -4674,8 +4691,8 @@ function IntegrationsTab() {
               <div className="callout info">
                 <Info size={17} />
                 <div className="small">
-                  <strong>{<StaticText source={"Le relais maison : vos e-mails partent gratuitement, à tout moment"} />}</strong>
-                  <p>{<StaticText source={"Aucun compte chez un fournisseur, aucun domaine à vérifier. Une petite passerelle (Google Apps Script, 20 lignes) reliée à la boîte Gmail de l’établissement reçoit un appel HTTPS et envoie le message. Tout passe par le port 443 : l’envoi fonctionne même sur un hébergement gratuit qui bloque les ports SMTP — et c’est gratuit."} />}</p>
+                  <strong>{<StaticText source={"Le relais maison : gratuit, dans la limite du quota Google"} />}</strong>
+                  <p>{<StaticText source={"Aucun domaine à vérifier. Une petite passerelle Google Apps Script reliée à la boîte Gmail reçoit un appel HTTPS et envoie le message. Tout passe par le port 443, mais Google applique un quota quotidien : activez le secours Brevo ci-dessous si vous voulez éviter d’attendre son renouvellement."} />}</p>
                   <p className="muted">{<StaticText source={"Collez l’URL "} />}<code>/exec</code>{<StaticText source={" du déploiement, puis le même secret que dans le script. Les réglages saisis sont "} />}<strong>{<StaticText source={"enregistrés automatiquement"} />}</strong>{<StaticText source={" avant chaque test : cliquez sur "} />}<strong>{<StaticText source={"Envoyer un test"} />}</strong>{<StaticText source={" et lisez le résultat."} />}</p>
                 </div>
               </div>
@@ -4697,6 +4714,43 @@ function IntegrationsTab() {
                 </Field>
               </div>
               <AppsScriptRelay />
+              <Field label={__snaT('Secours quand le quota Google est épuisé')} hint={__snaT('Le relais reste prioritaire; cette option n’est appelée que sur l’erreur exacte de quota quotidien Apps Script.')}>
+                <Select
+                  value={mailForm.quotaFallbackProvider}
+                  onChange={(event) => setMailForm({ ...mailForm, quotaFallbackProvider: event.target.value })}
+                >
+                  <option value="none">{<StaticText source={"Désactivé — attendre le renouvellement Google"} />}</option>
+                  <option value="brevo">{<StaticText source={"Brevo — secours HTTPS (300 e-mails/jour en gratuit)"} />}</option>
+                </Select>
+              </Field>
+              {mailForm.quotaFallbackProvider === 'brevo' ? (
+                <>
+                  <div className="callout info">
+                    <Info size={17} />
+                    <div className="small">
+                      <strong>{<StaticText source={"Bascule contrôlée vers Brevo"} />}</strong>
+                      <p>{<StaticText source={"Le relais Google reste le transport principal. Brevo est appelé seulement quand Apps Script renvoie « Service invoked too many times for one day: email »; une panne réseau ou une autre erreur ne déclenche pas la bascule."} />}</p>
+                      <p>{<StaticText source={"En activant cette option, vous autorisez aussi l’envoi des codes et liens de sécurité par Brevo lorsque le quota Google est épuisé. Le corps qui contient le code ou le lien n’est pas conservé dans la base ou la file; il est transmis à Brevo pour l’envoi."} />}</p>
+                      <p>{<StaticText source={"Dans Brevo, validez le téléphone du compte et confirmez l’adresse d’expédition dans Expéditeurs. Utilisez exactement cette adresse ci-dessous; la clé API v3 se trouve dans SMTP & API → Clés API."} />}</p>
+                    </div>
+                  </div>
+                  <Field label={__snaT('Adresse confirmée chez Brevo')} hint={__snaT('Adresse exacte de Brevo → Expéditeurs. Si vide, l’adresse d’expédition ci-dessus est utilisée.')}>
+                    <Input
+                      value={mailForm.quotaFallbackFrom}
+                      onChange={(event) => setMailForm({ ...mailForm, quotaFallbackFrom: event.target.value })}
+                      placeholder={__snaT('School Net Academy <adresse-confirmée@domaine.com>')}
+                    />
+                  </Field>
+                  <Field label={__snaT('Clé API v3 Brevo')} hint={__snaT('Stockée côté serveur et masquée dans les réglages après enregistrement.')}>
+                    <Input
+                      type="password"
+                      value={mailForm.brevoApiKey}
+                      onChange={(event) => setMailForm({ ...mailForm, brevoApiKey: event.target.value })}
+                      placeholder={__snaT('xkeysib-…')}
+                    />
+                  </Field>
+                </>
+              ) : null}
             </>
           ) : null}
 

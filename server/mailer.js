@@ -97,7 +97,9 @@ export function mailerStatus() {
   return {
     configured: mailReady(),
     provider: config.provider || null,
-    availableProviders: mailProviderCandidates(config),
+    availableProviders: mailProviderCandidates(config, { allowRelayFailover: true }),
+    quotaFallbackProvider: config.quotaFallbackProvider ?? 'none',
+    quotaFallbackFrom: config.quotaFallbackFrom ?? config.from,
     from: config.from,
     fromValid: config.fromValid !== false,
     fallbackFrom: config.fallbackFrom ?? null,
@@ -324,7 +326,8 @@ async function verifyMailProvider(config, provider, started) {
 /** Vérifie le fournisseur principal, puis les replis configurés dans l'ordre. */
 export async function verifyMailTransport() {
   const config = mailConfig();
-  const providers = mailProviderCandidates(config);
+  // Un secours quota activé est vérifié en lecture seule si le relais principal échoue.
+  const providers = mailProviderCandidates(config, { allowRelayFailover: true });
   const started = Date.now();
   const failures = [];
   const selectedProvider = String(config.provider ?? '').trim().toLowerCase();
@@ -352,6 +355,8 @@ export async function verifyMailTransport() {
       };
     }
     failures.push({ provider, error: result.error ?? 'Vérification impossible.' });
+    if (provider === 'relay' && config.quotaFallbackProvider === 'brevo'
+        && !isGoogleAppsScriptMailQuotaError(result.error ?? '')) break;
   }
   return {
     ok: false,
@@ -529,15 +534,33 @@ export function senderAdvice(sender) {
 
 const GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ERROR = /service invoked too many times for one day:\s*email/i;
 const GOOGLE_APPS_SCRIPT_MAIL_QUOTA_RETRY_DELAY_MS = 24 * 60 * 60_000;
-const GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ADVICE = 'Le compte Google qui exécute le relais a atteint son quota quotidien d’envoi. Google Apps Script refuse les nouveaux e-mails jusqu’au renouvellement du quota; les notifications ordinaires seront réessayées dans environ 24 h. Évitez de cliquer sur « Relancer les échecs » avant ce délai.';
+const GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ADVICE = 'Le compte Google qui exécute le relais a atteint son quota quotidien d’envoi. Sans secours configuré, Google Apps Script refusera les nouveaux e-mails jusqu’au renouvellement du quota; les notifications ordinaires seront réessayées dans environ 24 h. Évitez de cliquer sur « Relancer les échecs » avant ce délai.';
 const isGoogleAppsScriptMailQuotaError = (error) => GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ERROR
-  .test(String(error?.message ?? error ?? ''));
+  .test(String(error?.message ?? error ?? ''))
+  || (Array.isArray(error?.providerErrors) && error.providerErrors.some(({ provider, message }) =>
+    provider === 'relay' && GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ERROR.test(String(message ?? ''))));
 
 /** Traduit une erreur d'envoi en conseil actionnable (console d'administration). */
 export function explainMailError(message = '') {
   const text = String(message);
   if (isGoogleAppsScriptMailQuotaError(text)
       || /(?:Google Apps Script.{0,40}(?:quota|limit)|(?:quota|limit).{0,40}Google Apps Script)/i.test(text)) {
+    if (/brevo/i.test(text)) {
+      const lowerText = text.toLowerCase();
+      const providerStart = lowerText.indexOf('brevo:');
+      const brevoStart = providerStart >= 0 ? providerStart : lowerText.indexOf('brevo');
+      const brevoError = text.slice(brevoStart);
+      if (/\b401\b|clé api|api key/i.test(brevoError)) {
+        return 'Quota Google Apps Script atteint et clé API Brevo refusée : vérifiez la clé v3 du secours, puis relancez le message.';
+      }
+      if (/expédition non confirmée|not verified|sender/i.test(brevoError)) {
+        return 'Quota Google Apps Script atteint et expéditeur Brevo refusé : confirmez l’adresse exacte dans Brevo → Expéditeurs.';
+      }
+      if (/\b429\b|quota|limit/i.test(brevoError)) {
+        return 'Quota Google Apps Script atteint et Brevo signale aussi une limite : vérifiez le quota Brevo et laissez la file appliquer son délai de reprise.';
+      }
+      return 'Quota Google Apps Script atteint et le secours Brevo n’a pas accepté le message : vérifiez sa clé, son expéditeur confirmé et l’état du compte.';
+    }
     return GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ADVICE;
   }
   if (/brevo/i.test(text)) {
@@ -796,17 +819,41 @@ const MAX_MAIL_RETRY_DELAY_MS = 30 * 60_000;
 const MAIL_CONTENT_RETENTION_MS = 30 * 86_400_000;
 const MAIL_CONTENT_EXPIRED_ERROR = 'Contenu expiré après 30 jours : relancez l’action d’origine pour créer un nouveau message.';
 
+const isTransientTransportMessage = (text) => /timeout|timed out|ECONNRESET|ECONNREFUSED|ECONNABORTED|EHOSTUNREACH|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed/i.test(text)
+  || /\b(?:429|5\d\d)\b/.test(text);
+
 const isTransient = (error) => {
+  const providerErrors = error?.providerErrors;
+  if (Array.isArray(providerErrors)
+      && providerErrors.some(({ provider, message }) => provider === 'relay'
+        && GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ERROR.test(String(message ?? '')))) {
+    const fallbackErrors = providerErrors.filter(({ provider }) => provider !== 'relay');
+    // Le relais est bloqué pour la journée, mais un secours temporairement
+    // indisponible peut être réessayé avec le délai exponentiel habituel.
+    return fallbackErrors.length
+      ? fallbackErrors.some(({ message }) => isTransient(String(message ?? '')))
+      : true;
+  }
   const text = String(error?.message ?? error);
-  return isGoogleAppsScriptMailQuotaError(text)
-    || /timeout|timed out|ECONNRESET|ECONNREFUSED|ECONNABORTED|EHOSTUNREACH|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed/i.test(text)
-    || /\b(?:429|5\d\d)\b/.test(text);
+  if (GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ERROR.test(text)) {
+    const fallbackStart = text.toLowerCase().lastIndexOf('brevo:');
+    // Une clé ou un expéditeur Brevo refusé est une erreur permanente, même si
+    // le résumé contient aussi l'erreur temporaire de quota Google.
+    return fallbackStart >= 0
+      ? isTransientTransportMessage(text.slice(fallbackStart))
+      : true;
+  }
+  return isTransientTransportMessage(text);
 };
 
 /** Reprise exponentielle bornée après les deux tentatives immédiates. */
 function nextMailAttemptAt(attempts, error = '') {
   if (isGoogleAppsScriptMailQuotaError(error)) {
-    return new Date(Date.now() + GOOGLE_APPS_SCRIPT_MAIL_QUOTA_RETRY_DELAY_MS).toISOString();
+    const hasFailoverError = Array.isArray(error?.providerErrors)
+      && error.providerErrors.some(({ provider }) => provider !== 'relay');
+    if (!hasFailoverError) {
+      return new Date(Date.now() + GOOGLE_APPS_SCRIPT_MAIL_QUOTA_RETRY_DELAY_MS).toISOString();
+    }
   }
   const exponent = Math.max(0, Number(attempts) - 2);
   const delay = Math.min(MAX_MAIL_RETRY_DELAY_MS, 60_000 * (2 ** exponent));
@@ -892,19 +939,22 @@ async function deliverWithProvider(config, message, provider) {
   throw new Error(`Fournisseur e-mail inconnu : ${provider}`);
 }
 
-/**
- * Respecte tout choix explicite et garde le relais maison exclusif quand il
- * est configuré. Seuls les modes non locaux auto-sélectionnés gardent des replis.
- */
-async function deliver(config, message) {
-  const providers = mailProviderCandidates(config);
+/** Le relais reste prioritaire; le secours Brevo n'est appelé qu'en cas de quota Google épuisé. */
+async function deliver(config, message, { allowRelayFailover = false } = {}) {
+  const providers = mailProviderCandidates(config, { allowRelayFailover });
   if (!providers.length) throw new Error('Aucun fournisseur e-mail configuré.');
   const errors = [];
   for (const provider of providers) {
     try {
-      return await deliverWithProvider(config, message, provider);
+      const providerMessage = provider === 'brevo'
+        && config.provider === 'relay'
+        && config.quotaFallbackProvider === 'brevo'
+        ? { ...message, from: config.quotaFallbackFrom || config.from }
+        : message;
+      return await deliverWithProvider(config, providerMessage, provider);
     } catch (error) {
       errors.push({ provider, message: String(error?.message ?? error).slice(0, 240) });
+      if (provider === 'relay' && allowRelayFailover && !isGoogleAppsScriptMailQuotaError(error)) break;
     }
   }
   const summary = errors.map(({ provider, message: error }) => `${provider}: ${error}`).join(' | ');
@@ -992,16 +1042,18 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
   }
 
   let lastError = null;
+  let lastFailure = null;
   let attempts = 0;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     attempts = attempt;
     if (idempotencyKey) run("UPDATE email_outbox SET status = 'envoi_en_cours', attempts = ?, error = NULL WHERE id = ?", attempt, id);
     try {
-      const sent = await deliver(config, { to: email, subject, html, text: body });
+      const sent = await deliver(config, { to: email, subject, html, text: body }, { allowRelayFailover: true });
       run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, attempts = ?, error = NULL, next_attempt_at = NULL WHERE id = ?",
         sent.provider, now(), attempt, id);
       return { status: 'envoye', provider: sent.provider, id };
     } catch (error) {
+      lastFailure = error;
       lastError = sensitive
         ? 'Échec de livraison du message confidentiel. Générez un nouveau lien ou un nouvel accès avant toute nouvelle tentative.'
         : String(error?.message ?? error).slice(0, 400);
@@ -1010,8 +1062,8 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
     }
   }
 
-  const retryAt = !sensitive && isTransient(lastError) && attempts < MAX_AUTOMATIC_MAIL_ATTEMPTS
-    ? nextMailAttemptAt(attempts, lastError) : null;
+  const retryAt = !sensitive && isTransient(lastFailure) && attempts < MAX_AUTOMATIC_MAIL_ATTEMPTS
+    ? nextMailAttemptAt(attempts, lastFailure) : null;
   run("UPDATE email_outbox SET status = 'echec', error = ?, attempts = ?, next_attempt_at = ? WHERE id = ?",
     lastError, attempts, retryAt, id);
   return { status: 'echec', provider: config.provider, error: lastError, retryAt, id };
@@ -1034,7 +1086,10 @@ export async function resendEmail(row, { automatic = false } = {}) {
     run("UPDATE email_outbox SET status = 'echec', error = ?, next_attempt_at = NULL WHERE id = ?", error, row.id);
     return { status: 'echec', error };
   }
-  if (isGoogleAppsScriptMailQuotaError(row.error ?? '')) {
+  const config = mailConfig();
+  const quotaFallbackAvailable = mailProviderCandidates(config, { allowRelayFailover: true })
+    .some((provider) => provider !== 'relay');
+  if (isGoogleAppsScriptMailQuotaError(row.error ?? '') && !quotaFallbackAvailable) {
     const scheduledAt = Date.parse(row.next_attempt_at ?? '');
     if (!Number.isFinite(scheduledAt) || scheduledAt > Date.now()) {
       const retryAt = Number.isFinite(scheduledAt)
@@ -1049,7 +1104,6 @@ export async function resendEmail(row, { automatic = false } = {}) {
       };
     }
   }
-  const config = mailConfig();
   if (!mailReady()) {
     const error = 'Aucun fournisseur e-mail configuré.';
     run("UPDATE email_outbox SET status = 'en_attente', error = ?, next_attempt_at = NULL WHERE id = ?", error, row.id);
@@ -1059,6 +1113,7 @@ export async function resendEmail(row, { automatic = false } = {}) {
   const priorAttempts = Number(row.attempts ?? 0);
   let attempts = priorAttempts;
   let lastError = null;
+  let lastFailure = null;
   let provider = config.provider;
   // Une seule tentative fournisseur par passage du worker garde le cron
   // serverless sous sa durée maximale; les actions manuelles peuvent enchaîner 2.
@@ -1070,20 +1125,21 @@ export async function resendEmail(row, { automatic = false } = {}) {
     try {
       const sent = await deliver(config, {
         to: row.to_email, subject: row.subject, html: row.html, text: row.text_body || stripHtml(row.html),
-      });
+      }, { allowRelayFailover: true });
       provider = sent.provider;
       run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, error = NULL, attempts = ?, next_attempt_at = NULL WHERE id = ?",
         provider, now(), attempts, row.id);
       return { status: 'envoye', provider, attempts };
     } catch (error) {
+      lastFailure = error;
       lastError = String(error?.message ?? error).slice(0, 400);
       if (!isTransient(error) || isGoogleAppsScriptMailQuotaError(error) || immediateAttempt === 1) break;
       await new Promise((resolve) => setTimeout(resolve, 600));
     }
   }
 
-  const retryAt = isTransient(lastError) && attempts < MAX_AUTOMATIC_MAIL_ATTEMPTS
-    ? nextMailAttemptAt(attempts, lastError) : null;
+  const retryAt = isTransient(lastFailure) && attempts < MAX_AUTOMATIC_MAIL_ATTEMPTS
+    ? nextMailAttemptAt(attempts, lastFailure) : null;
   run("UPDATE email_outbox SET status = 'echec', error = ?, attempts = ?, next_attempt_at = ? WHERE id = ?",
     lastError, attempts, retryAt, row.id);
   return { status: 'echec', error: lastError, attempts, retryAt };
@@ -1110,6 +1166,8 @@ export function flushMailQueue({ limit = 40 } = {}) {
       }
 
       const nowIso = new Date().toISOString();
+      const quotaFallbackAvailable = mailProviderCandidates(mailConfig(), { allowRelayFailover: true })
+        .some((provider) => provider !== 'relay');
       const retentionStart = new Date(Date.now() - MAIL_CONTENT_RETENTION_MS).toISOString();
       // Garder la ligne d'outbox et marquer clairement les messages trop anciens
       // pour être renvoyés : leur contenu est purgé pour limiter la conservation.
@@ -1130,12 +1188,15 @@ export function flushMailQueue({ limit = 40 } = {}) {
             AND (NULLIF(html, '') IS NOT NULL OR NULLIF(text_body, '') IS NOT NULL) AND created_at > ?
             AND (status = 'en_attente' OR (
               status = 'echec' AND COALESCE(attempts, 0) < ?
-              AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+              AND (next_attempt_at IS NULL OR next_attempt_at <= ?
+                OR (? = 1
+                  AND lower(COALESCE(error, '')) LIKE '%service invoked too many times for one day:%email%'
+                  AND lower(COALESCE(error, '')) NOT LIKE '%| brevo:%'))
             ))
           ORDER BY CASE WHEN status = 'en_attente' THEN 0 ELSE 1 END,
                    COALESCE(next_attempt_at, created_at) ASC, created_at ASC
           LIMIT ?`,
-        retentionStart, MAX_AUTOMATIC_MAIL_ATTEMPTS, nowIso, limit,
+        retentionStart, MAX_AUTOMATIC_MAIL_ATTEMPTS, nowIso, quotaFallbackAvailable ? 1 : 0, limit,
       );
       for (const row of rows) {
         // Les erreurs permanentes restent dans l'outbox pour inspection/reprise

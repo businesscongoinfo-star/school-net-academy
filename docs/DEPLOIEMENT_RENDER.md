@@ -44,6 +44,35 @@ l'alternative recommandée quand Vercel bloque.
    démarrage. Les variables `SUPERADMIN_*` ne servent qu'en l'absence
    d'instantané ; elles peuvent être laissées telles quelles.
 
+## Secours e-mail si le quota Google Apps Script est atteint
+
+Le relais Google reste prioritaire. Pour éviter l'arrêt des notifications quand
+Apps Script renvoie `Service invoked too many times for one day: email`, un
+secours Brevo peut être activé explicitement dans **Plateforme → Intégrations →
+E-mail** : sélectionnez le relais maison, choisissez **Brevo — secours**,
+confirmez l'expéditeur dans Brevo → **Expéditeurs**, puis collez la clé API v3.
+L'adresse utilisée par le secours doit correspondre exactement à l'expéditeur
+confirmé; un domaine personnalisé n'est pas obligatoire. Le secours passe par
+l'API HTTPS et n'exige donc pas l'ouverture des ports SMTP.
+
+La bascule ne s'active que pour l'erreur exacte de quota quotidien — pas pour
+une panne réseau ou une autre erreur du relais. Une fois activée, elle couvre
+aussi les codes/liens de sécurité; le corps contenant le code ou le lien n'est
+pas conservé dans la base ni dans la file locale, mais il est transmis à Brevo
+pour livraison lors de la bascule. N'activez cette option que si ce traitement
+est accepté. Lors de l'enregistrement, les
+e-mails ordinaires en échec pour quota peuvent être repris sans attendre la
+fenêtre de 24 h. Le statut de livraison indique le fournisseur qui a accepté le
+message; une acceptation ne garantit pas sa réception.
+
+La clé API saisie dans l'interface est enregistrée côté serveur et masquée dans
+les réglages renvoyés au navigateur. En configuration par variables Render, les
+noms équivalents sont `MAIL_QUOTA_FALLBACK_PROVIDER=brevo`, `BREVO_API_KEY` et
+`MAIL_QUOTA_FALLBACK_FROM` (optionnel, adresse confirmée; sinon `MAIL_FROM` ou
+l'adresse configurée est réutilisée). Sans clé valide, expéditeur confirmé et
+compte Brevo autorisé à envoyer, le secours ne peut pas livrer; aucun test de
+production n'est effectué automatiquement.
+
 ## Tâche planifiée des absences
 
 Le serveur Node démarre le même job automatique toutes les 60 secondes, mais il ne marque rien tant que la direction n’a pas activé la règle dans **Présences**. Le cron Vercel déclenche aussi `/api/cron/attendance` chaque minute (le plan Vercel doit autoriser cette fréquence; sinon, utilisez le planificateur Node/Render) : configurez `CRON_SECRET` (ou `ATTENDANCE_CRON_SECRET`) dans Vercel pour autoriser son en-tête Bearer. Si Render et Vercel doivent agir sur les mêmes dossiers, vérifiez qu’ils partagent le même projet Supabase et le même `SNAPSHOT_ID`, et que la migration `app_locks` / `claim_lock` est appliquée. Le bail partagé sérialise les exécutions et les marqueurs évitent les absences en double. Des instantanés distincts sont des environnements indépendants; ils ne se synchronisent pas.

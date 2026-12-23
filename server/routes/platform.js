@@ -17,7 +17,7 @@ import {
   flushMailQueue,
 } from '../mailer.js';
 import {
-  getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint,
+  getSetting, setSetting, publicSettings, mailConfig, mailReady, normalizeSender, smsConfig, smsReady, smsHint,
   whatsappConfig, whatsappReady, whatsappHint, outboundMessagingEnabled, saveOutboundMessagingEnabled, aiConfig, aiReady,
 } from '../settings.js';
 import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
@@ -2263,6 +2263,8 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
     relayUrl: z.string().max(400).nullable().optional(),
     relaySecret: z.string().max(200).nullable().optional(),
     brevoApiKey: z.string().max(200).nullable().optional(),
+    quotaFallbackProvider: z.enum(['none', 'brevo']).optional(),
+    quotaFallbackFrom: z.string().max(160).nullable().optional(),
   }), req.body);
 
   /*
@@ -2299,6 +2301,10 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
     provider: data.provider,
     from: data.from ?? current.from,
     replyTo: data.replyTo ?? current.replyTo,
+    quotaFallbackProvider: data.quotaFallbackProvider ?? current.quotaFallbackProvider ?? 'none',
+    quotaFallbackFrom: data.quotaFallbackFrom === undefined
+      ? current.quotaFallbackFrom
+      : String(data.quotaFallbackFrom ?? '').trim(),
   };
   // On ne remplace un secret que s'il est fourni (l'interface renvoie des •••)
   if (data.apiKey !== undefined && !String(data.apiKey ?? '').startsWith('•••')) next.apiKey = data.apiKey ?? '';
@@ -2309,6 +2315,24 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
   if (data.relayUrl !== undefined) next.relayUrl = String(data.relayUrl ?? '').trim();
   if (data.relaySecret !== undefined && !String(data.relaySecret ?? '').startsWith('•••')) next.relaySecret = data.relaySecret ?? '';
   if (data.brevoApiKey !== undefined && !String(data.brevoApiKey ?? '').startsWith('•••')) next.brevoApiKey = String(data.brevoApiKey ?? '').trim();
+
+  if (next.quotaFallbackProvider === 'brevo') {
+    if (!String(next.relayUrl || process.env.MAIL_RELAY_URL || '').trim()) {
+      throw badRequest('Configurez d’abord l’URL du relais Apps Script avant d’activer le secours Brevo.');
+    }
+    if (next.provider !== 'relay') {
+      throw badRequest('Le secours Brevo pour le quota Google ne s’applique qu’au relais Apps Script.');
+    }
+    if (!String(next.brevoApiKey || process.env.BREVO_API_KEY || '').trim()) {
+      throw badRequest('Ajoutez une clé API Brevo avant d’activer ce secours.');
+    }
+    const fallbackSender = normalizeSender(
+      next.quotaFallbackFrom || next.from || process.env.MAIL_FROM || 'School Net Academy <no-reply@school-net-academy.com>',
+    );
+    if (!fallbackSender.valid) {
+      throw badRequest('Renseignez une adresse d’expédition valide et confirmée dans Brevo.');
+    }
+  }
 
   setSetting('mail', next);
   await logEvent('mail_settings_updated', { provider: next.provider });

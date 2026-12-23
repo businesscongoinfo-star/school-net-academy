@@ -12,6 +12,25 @@ import { join } from 'node:path';
 
 const tempDir = await mkdtemp(join(tmpdir(), 'sna-notification-policy-'));
 const mailCalls = [];
+const brevoCalls = [];
+let brevoShouldReject = false;
+let brevoFailureStatus = 401;
+const actualFetch = globalThis.fetch;
+globalThis.fetch = (input, options = {}) => {
+  const target = String(input);
+  if (target === 'https://api.brevo.com/v3/smtp/email') {
+    assert.equal(options.headers['api-key'], 'local-notification-brevo-key');
+    brevoCalls.push(JSON.parse(String(options.body ?? '{}')));
+    return Promise.resolve(brevoShouldReject
+      ? Response.json({ message: brevoFailureStatus === 401 ? 'local invalid key' : 'local temporary limit' }, { status: brevoFailureStatus })
+      : Response.json({ messageId: `local-brevo-${brevoCalls.length}` }));
+  }
+  if (target === 'https://api.brevo.com/v3/account') {
+    assert.equal(options.headers['api-key'], 'local-notification-brevo-key');
+    return Promise.resolve(Response.json({ email: 'local-notification@example.test' }));
+  }
+  return actualFetch(input, options);
+};
 let transientRelayShouldFail = true;
 let quotaRelayShouldFail = true;
 const mailRelay = createServer(async (req, res) => {
@@ -22,7 +41,11 @@ const mailRelay = createServer(async (req, res) => {
   mailCalls.push(message);
   const transientFailure = message.to === 'retry-mail@example.test' && transientRelayShouldFail;
   const permanentFailure = message.to === 'failed@example.test';
-  const quotaFailure = message.to === 'quota-mail@example.test' && quotaRelayShouldFail;
+  const quotaRecipient = [
+    'quota-mail@example.test', 'quota-fallback-mail@example.test', 'quota-fallback-invalid@example.test',
+    'quota-fallback-temporary@example.test',
+  ].includes(message.to);
+  const quotaFailure = quotaRecipient && quotaRelayShouldFail;
   const failed = transientFailure || permanentFailure || quotaFailure;
   const error = transientFailure ? 'Panne temporaire du relais local.'
     : permanentFailure ? 'Refus permanent simulé.'
@@ -56,8 +79,10 @@ Object.assign(process.env, {
   MAIL_RELAY_SECRET: 'local-notification-policy-secret',
   MAIL_FROM: 'School Net Academy <no-reply@example.test>',
   MAIL_REPLY_TO: 'support@example.test',
+  MAIL_QUOTA_FALLBACK_PROVIDER: 'none',
+  MAIL_QUOTA_FALLBACK_FROM: 'School Net Academy <fallback@example.test>',
   RESEND_API_KEY: '',
-  BREVO_API_KEY: '',
+  BREVO_API_KEY: 'local-notification-brevo-key',
   SMTP_HOST: '',
   SMTP_USER: '',
   SMTP_PASS: '',
@@ -111,6 +136,17 @@ try {
   db.migrate();
   const { all, get, now, run, uid } = db;
   const settings = await import('../server/settings.js');
+  settings.setSetting('mail-secret-redaction-check', {
+    brevoApiKey: 'xkeysib-secret-1234', smtpPass: 'local-smtp-pass', relaySecret: 'local-relay-secret',
+    nested: { authToken: 'token-in-the-nest' },
+  });
+  const redactedSecrets = settings.publicSettings().find((entry) => entry.key === 'mail-secret-redaction-check')?.value;
+  assert.equal(redactedSecrets.brevoApiKey, '•••1234');
+  assert.equal(redactedSecrets.smtpPass, '•••pass');
+  assert.equal(redactedSecrets.relaySecret, '•••cret');
+  assert.equal(redactedSecrets.nested.authToken, '•••nest');
+  assert.doesNotMatch(JSON.stringify(redactedSecrets), /xkeysib-secret|local-smtp-pass|local-relay-secret|token-in-the-nest/);
+  settings.deleteSetting('mail-secret-redaction-check');
   const platform = await import('../server/platform.js');
   const notifications = await import('../server/notify.js');
   const alerts = await import('../server/superadmin-alerts.js');
@@ -492,7 +528,7 @@ try {
   assert.equal(announcementQueue[0].status, 'en_attente');
 
   process.env.MAIL_PROVIDER = 'relay';
-  const { flushMailQueue, sendMail, resendEmail, explainMailError } = await import('../server/mailer.js');
+  const { flushMailQueue, sendMail, resendEmail, explainMailError, mailerStatus } = await import('../server/mailer.js');
   await flushMailQueue({ limit: 40 });
   for (const queued of [...staffQueue, ...announcementQueue]) {
     assert.equal(get('SELECT status FROM email_outbox WHERE id = ?', queued.id)?.status, 'envoye',
@@ -560,6 +596,70 @@ try {
   assert.equal(quotaRecovered.envoye, 1);
   assert.equal(get('SELECT status FROM email_outbox WHERE id = ?', quotaFailure.id)?.status, 'envoye',
     'le message repart quand la fenêtre de quota est revenue');
+
+  // Si le secours est activé après l'échec, le worker reprend aussitôt la ligne
+  // dont l'échéance était à 24 h, et Brevo n'est sollicité qu'après l'erreur quota.
+  quotaRelayShouldFail = true;
+  const quotaFallbackFailure = await sendMail({
+    to: 'quota-fallback-mail@example.test', subject: 'Secours Brevo après quota Google',
+    html: '<p>contenu de notification</p>', kind: 'retry-test',
+  });
+  assert.equal(quotaFallbackFailure.status, 'echec');
+  assert.ok(Date.parse(quotaFallbackFailure.retryAt) - Date.now() >= 23 * 60 * 60_000);
+  assert.deepEqual(mailerStatus().availableProviders, ['relay'], 'le secours reste inactif sans opt-in');
+  const brevoCallsBeforeFailover = brevoCalls.length;
+  const quotaRelayCallsBeforeFailover = mailCalls.filter((message) => message.to === 'quota-fallback-mail@example.test').length;
+  process.env.MAIL_QUOTA_FALLBACK_PROVIDER = 'brevo';
+  assert.deepEqual(mailerStatus().availableProviders, ['relay', 'brevo']);
+  const quotaFallbackQueue = await flushMailQueue({ limit: 40 });
+  assert.equal(quotaFallbackQueue.tentatives, 1, 'le worker ignore l’attente 24 h quand Brevo est activé');
+  assert.equal(quotaFallbackQueue.envoye, 1);
+  const quotaFallbackRow = get('SELECT status, provider, next_attempt_at FROM email_outbox WHERE id = ?', quotaFallbackFailure.id);
+  assert.equal(quotaFallbackRow.status, 'envoye');
+  assert.equal(quotaFallbackRow.provider, 'brevo');
+  assert.equal(quotaFallbackRow.next_attempt_at, null);
+  assert.equal(brevoCalls.length, brevoCallsBeforeFailover + 1);
+  assert.equal(brevoCalls.at(-1).sender.email, 'fallback@example.test');
+  assert.equal(mailCalls.filter((message) => message.to === 'quota-fallback-mail@example.test').length,
+    quotaRelayCallsBeforeFailover + 1, 'le worker ne doit faire qu’une tentative relais avant le secours Brevo');
+
+  brevoShouldReject = true;
+  const invalidFallback = await sendMail({
+    to: 'quota-fallback-invalid@example.test', subject: 'Secours Brevo clé invalide',
+    html: '<p>contenu de notification</p>', kind: 'retry-test',
+  });
+  assert.equal(invalidFallback.status, 'echec');
+  assert.match(invalidFallback.error, /Brevo 401/i);
+  assert.match(explainMailError(invalidFallback.error), /clé API Brevo refusée/i);
+  assert.equal(get('SELECT next_attempt_at FROM email_outbox WHERE id = ?', invalidFallback.id)?.next_attempt_at, null,
+    'une clé Brevo refusée ne doit pas être reprise automatiquement');
+  const invalidCallsBeforeFlush = brevoCalls.length;
+  const invalidFallbackFlush = await flushMailQueue({ limit: 40 });
+  assert.equal(invalidFallbackFlush.tentatives, 0);
+  assert.equal(brevoCalls.length, invalidCallsBeforeFlush, 'une erreur Brevo permanente ne doit pas reboucler');
+
+  brevoFailureStatus = 429;
+  const temporaryFallback = await sendMail({
+    to: 'quota-fallback-temporary@example.test', subject: 'Secours Brevo temporairement limité',
+    html: '<p>contenu de notification</p>', kind: 'retry-test',
+  });
+  assert.equal(temporaryFallback.status, 'echec');
+  assert.match(temporaryFallback.error, /Brevo 429/i);
+  const temporaryFallbackRow = get('SELECT attempts, next_attempt_at FROM email_outbox WHERE id = ?', temporaryFallback.id);
+  assert.equal(temporaryFallbackRow.attempts, 1);
+  assert.ok(Date.parse(temporaryFallbackRow.next_attempt_at) > Date.now(),
+    'une limite temporaire Brevo doit garder son délai de reprise');
+  const temporaryCallsBeforeFlush = brevoCalls.length;
+  const deferredFallbackFlush = await flushMailQueue({ limit: 40 });
+  assert.equal(deferredFallbackFlush.tentatives, 0,
+    'le quota Google ne doit pas annuler le délai de reprise du secours Brevo');
+  assert.equal(brevoCalls.length, temporaryCallsBeforeFlush,
+    'une limite temporaire Brevo ne doit pas être sollicitée avant échéance');
+  assert.equal(get('SELECT attempts FROM email_outbox WHERE id = ?', temporaryFallback.id)?.attempts, 1);
+  brevoShouldReject = false;
+  brevoFailureStatus = 401;
+  process.env.MAIL_QUOTA_FALLBACK_PROVIDER = 'none';
+  quotaRelayShouldFail = false;
 
   const expiredId = uid('mail');
   run(`INSERT INTO email_outbox
