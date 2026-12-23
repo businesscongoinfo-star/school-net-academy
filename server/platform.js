@@ -12,6 +12,7 @@ import { normalizeInstitutionType } from './institution-types.js';
 import { tenantFeatureEnabled } from './tenant-features.js';
 import { readContent } from './content.js';
 import { publicAppUrl } from './env.js';
+import { listCustomPlans } from './plans.js';
 
 /* ------------------------------- Offres ---------------------------------- */
 
@@ -73,10 +74,10 @@ export const PLANS = [
  * les interfaces d'achat et les calculs serveur utilisent ensuite cette valeur.
  * L'offre Université reste annuelle et requiert toujours une activation manuelle.
  */
-export function getPlanCatalog() {
+export function getPlanCatalog({ includeArchived = false } = {}) {
   const configured = readContent().content?.pricing?.plans ?? [];
   const hasIds = configured.some((plan) => typeof plan?.id === 'string' && plan.id.trim());
-  return PLANS.map((base, index) => {
+  const standard = PLANS.map((base, index) => {
     const override = configured.find((plan) => plan?.id === base.id)
       ?? (!hasIds ? configured[index] : null);
     const price = override?.price == null ? Number.NaN : Number(override.price);
@@ -93,11 +94,20 @@ export function getPlanCatalog() {
       features,
       popular: typeof override?.popular === 'boolean' ? override.popular : Boolean(base.popular),
       manualOnly: base.id === 'universite',
+      status: 'actif',
+      custom: false,
     };
   });
+  // Les offres créées par la super-administration suivent les standards.
+  // Une offre archivée n'apparaît que si l'appelant en a besoin (historique).
+  return [...standard, ...listCustomPlans({ includeArchived })];
 }
 
-export const planById = (id) => getPlanCatalog().find((plan) => plan.id === id) ?? null;
+/** Offre connue, y compris archivée : sert aux renouvellements et à l'historique. */
+export const planById = (id) => getPlanCatalog({ includeArchived: true }).find((plan) => plan.id === id) ?? null;
+
+/** Offre que l'on peut encore vendre (inscription, paiement, activation). */
+export const sellablePlanById = (id) => getPlanCatalog().find((plan) => plan.id === id) ?? null;
 
 /**
  * Taux indicatifs : 1 FCFA (XAF) = x devise locale.

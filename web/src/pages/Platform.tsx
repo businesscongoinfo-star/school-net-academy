@@ -29,6 +29,7 @@ import { AuditTab } from './platform/AuditTab';
 import { ContentTab } from './platform/ContentTab';
 import { PaymentsTab } from './platform/PaymentsTab';
 import { FinancialArchives } from './platform/FinancialArchives';
+import { PlansPanel } from './platform/PlansPanel';
 import { AccessRequestsPanel } from './platform/AccessRequests';
 import { useLanguage, translate } from '../lib/language';
 import { PUBLIC_COPY } from '../lib/public-languages';
@@ -542,7 +543,7 @@ export function Platform() {
         {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
         {activeTab === 'audit' && <AuditTab />}
         {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} onChanged={invalidate} />}
-        {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} canArchive={role === 'owner'} />}
+        {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} canArchive={role === 'owner'} canManagePlans={role === 'owner'} />}
         {activeTab === 'newsletter' && (
           <NewsletterTab
             notify={(message, kind) => (kind === 'error' ? toastError(message) : success(message))}
@@ -852,7 +853,6 @@ function TenantDrawer({
   const [temporary, setTemporary] = useState<{ email: string; url: string; expiresAt: string } | null>(null);
   const [confirm, setConfirm] = useState<'suspend' | 'reset' | null>(null);
   const [manual, setManual] = useState({ plan: 'pro', months: '1', method: 'especes', amount: '', note: '' });
-  const manualTermMonths = manual.plan === 'universite' ? 12 : Number(manual.months) || 1;
   const [form, setForm] = useState({ name: '', email: '', phone: '', city: '', seats: '10' });
 
   const detail = useQuery({
@@ -871,6 +871,9 @@ function TenantDrawer({
     staleTime: 60_000,
   });
   const manualPlanInfo = pricing.data?.plans.find((item) => item.id === manual.plan);
+  const isAnnualPlanId = (id: string) => pricing.data?.plans.find((item) => item.id === id)?.period === 'an';
+  const manualIsAnnual = isAnnualPlanId(manual.plan);
+  const manualTermMonths = manualIsAnnual ? 12 : Number(manual.months) || 1;
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['platform'] });
@@ -1120,19 +1123,19 @@ function TenantDrawer({
               <Select value={manual.plan} onChange={(event) => setManual((current) => ({
                 ...current,
                 plan: event.target.value,
-                months: event.target.value === 'universite' ? '12'
-                  : current.plan === 'universite' ? '1' : current.months,
+                months: isAnnualPlanId(event.target.value) ? '12'
+                  : isAnnualPlanId(current.plan) ? '1' : current.months,
               }))}>
-                <option value="essentiel">{<StaticText source={"Essentiel"} />}</option>
-                <option value="pro">{<StaticText source={"Pro"} />}</option>
-                <option value="universite">{<StaticText source={"Université"} />}</option>
+                {(pricing.data?.plans ?? []).map((item) => (
+                  <option key={item.id} value={item.id}>{item.name}</option>
+                ))}
               </Select>
             </Field>
-            <Field label={__snaT("Durée (mois)")} hint={manual.plan === 'universite'
-              ? __snaT('Offre Université : engagement annuel fixe de {count} mois.', { count: manualTermMonths })
+            <Field label={__snaT("Durée (mois)")} hint={manualIsAnnual
+              ? __snaT('Offre annuelle : engagement fixe de {count} mois.', { count: manualTermMonths })
               : __snaT('S’ajoute à la période en cours si elle n’est pas terminée.')}>
-              <Select value={manual.plan === 'universite' ? '12' : manual.months}
-                disabled={manual.plan === 'universite'}
+              <Select value={manualIsAnnual ? '12' : manual.months}
+                disabled={manualIsAnnual}
                 onChange={(event) => setManual({ ...manual, months: event.target.value })}>
                 {['1', '2', '3', '6', '12'].map((month) => <option key={month} value={month}>{month}{<StaticText source={" mois"} />}</option>)}
               </Select>
@@ -2523,7 +2526,7 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
 
 /* ------------------------------- Abonnements ------------------------------ */
 
-function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; canArchive: boolean }) {
+function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false }: { onChanged: () => void; canArchive: boolean; canManagePlans?: boolean }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const methodLabel = (id: string) => {
@@ -2593,6 +2596,8 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
           </div>
         )}
       </Card>
+
+      <PlansPanel canWrite={canManagePlans} />
 
       {canArchive && <FinancialArchives />}
 

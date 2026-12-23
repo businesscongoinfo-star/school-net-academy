@@ -45,6 +45,7 @@
     "check:password-reset": "node scripts/check-password-reset.mjs",
     "check:teacher-access": "node scripts/check-teacher-access.mjs",
     "check:tenant-features": "node scripts/check-tenant-features.mjs",
+    "check:subscription-plans": "node scripts/check-subscription-plans.mjs",
     "check:team-deletion": "node scripts/check-team-deletion.mjs",
     "check:payroll": "node scripts/check-payroll.mjs",
     "check:public-video": "node scripts/check-public-video.mjs",

@@ -1,6 +1,7 @@
 import { all, get, run, now, uid } from './db.js';
 import { HttpError } from './helpers.js';
 import { enabledTenantFeatureCodes } from './tenant-features.js';
+import { customPlanModules } from './plans.js';
 
 /**
  * Activation des modules par établissement (feature flags).
@@ -115,6 +116,9 @@ export function planIncludes(plan, code) {
   const module = moduleByCode(code);
   if (!module) return false;
   if (!plan) return true;
+  // Une offre créée par la super-administration porte sa propre liste de modules.
+  const custom = customPlanModules(plan);
+  if (custom) return custom.includes(code);
   return module.plans.includes(plan);
 }
 

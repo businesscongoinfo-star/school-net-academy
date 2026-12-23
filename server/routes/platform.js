@@ -6,7 +6,7 @@ import { parseBody, asyncHandler, HttpError, badRequest, notFound, forbidden, co
 import { hashPassword, digestPasswordResetToken, createSession, sessionCookie, revokeAllSessions } from '../auth.js';
 import { sendEmailCode, consumeEmailCode, emailLoginCookie, emailCodeTestBypassEnabled } from '../emailAuth.js';
 import {
-  getPlanCatalog, planById, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
+  getPlanCatalog, planById, sellablePlanById, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
   PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, sendPlatformSms, sendWhatsApp, resendSms, verifySmsGateway, notifyGuardian,
   smsGatewayState, FX_RATES, SUPPORTED_CURRENCIES, convert, formatMoney,
 } from '../platform.js';
@@ -41,6 +41,7 @@ import { pageViewTotals } from '../page-views.js';
 import {
   MODULES, MODULE_CODES, modulesForTenant, setPlatformModuleOverride, moduleByCode,
 } from '../modules.js';
+import { customPlanById, uniquePlanId, STANDARD_PLAN_IDS } from '../plans.js';
 import {
   TENANT_FEATURES, tenantFeatureControlsForTenant, tenantFeatureByCode,
   setTenantFeatureOverride, resetTenantFeatureOverrides,
@@ -168,6 +169,137 @@ router.get('/catalog/admin', requirePlatform('manager', 'finance', 'closer', 'ow
   });
 }));
 
+/* ------------------- Offres d'abonnement créées manuellement -------------- */
+
+const planFields = z.object({
+  name: z.string().trim().min(2, 'Nom de l’offre requis.').max(60),
+  tagline: z.string().trim().max(140).default(''),
+  priceFcfa: z.number({ invalid_type_error: 'Prix requis.' }).int('Le prix doit être un nombre entier de FCFA.')
+    .min(1000, 'Prix minimum : 1 000 FCFA.').max(100_000_000, 'Prix trop élevé.'),
+  period: z.enum(['mois', 'an'], { errorMap: () => ({ message: 'Période : mois ou an.' }) }).default('mois'),
+  seats: z.number({ invalid_type_error: 'Nombre de comptes requis.' }).int().min(1, 'Au moins 1 compte.').max(999),
+  trialDays: z.number().int().min(2, 'Essai : 2 jours minimum.').max(60).default(TRIAL_DAYS),
+  popular: z.boolean().default(false),
+  features: z.array(z.string().trim().min(2, 'Avantage trop court.').max(120)).min(1, 'Ajoutez au moins un avantage.').max(12),
+  modules: z.array(z.string()).max(MODULE_CODES.length).default([])
+    .refine((codes) => codes.every((code) => MODULE_CODES.includes(code)), 'Module inconnu.'),
+});
+
+function planAdminView(plan) {
+  return {
+    id: plan.id,
+    name: plan.name,
+    tagline: plan.tagline ?? '',
+    priceFcfa: plan.priceFcfa,
+    period: plan.period,
+    seats: plan.seats,
+    trialDays: plan.trialDays,
+    popular: Boolean(plan.popular),
+    features: plan.features,
+    modules: plan.custom
+      ? plan.modules
+      : MODULES.filter((module) => module.plans.includes(plan.id)).map((module) => module.code),
+    status: plan.status ?? 'actif',
+    source: plan.custom ? 'personnalise' : 'standard',
+    editable: Boolean(plan.custom),
+    manualOnly: Boolean(plan.manualOnly),
+  };
+}
+
+function assertPlanNameFree(name, exceptId = null) {
+  const wanted = String(name).trim().toLowerCase();
+  const taken = getPlanCatalog({ includeArchived: true })
+    .some((plan) => plan.id !== exceptId && String(plan.name).trim().toLowerCase() === wanted);
+  if (taken) throw conflict('Une offre porte déjà ce nom.');
+}
+
+function planAuditSummary(plan) {
+  return {
+    nom: plan.name, prix: plan.priceFcfa, periode: plan.period, comptes: plan.seats,
+    essai: plan.trialDays, modules: plan.modules, avantages: plan.features.length,
+  };
+}
+
+router.get('/plans', requirePlatform('manager', 'finance', 'closer', 'owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    items: getPlanCatalog({ includeArchived: true }).map(planAdminView),
+    moduleOptions: MODULES.map((module) => ({ code: module.code, label: module.label })),
+  });
+}));
+
+router.post('/plans', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(planFields, req.body);
+  assertPlanNameFree(data.name);
+  const id = uniquePlanId(data.name);
+  const timestamp = now();
+  run(`INSERT INTO subscription_plans
+    (id, name, tagline, price_fcfa, period, seats, trial_days, popular, features, modules, status, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?)`,
+  id, data.name, data.tagline, data.priceFcfa, data.period, data.seats, data.trialDays,
+  data.popular ? 1 : 0, JSON.stringify(data.features), JSON.stringify(data.modules),
+  req.user.id, timestamp, timestamp);
+  const plan = customPlanById(id);
+  recordAudit({
+    req, action: 'offre.creee', entity: 'subscription_plan', entityId: id, after: planAuditSummary(plan),
+  });
+  await persistNow();
+  res.status(201).json({ plan: planAdminView(plan) });
+}));
+
+router.patch('/plans/:id', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (STANDARD_PLAN_IDS.includes(req.params.id)) {
+    throw badRequest('Les offres standard se modifient depuis les contenus publics (tarifs).');
+  }
+  const current = customPlanById(req.params.id);
+  if (!current) throw notFound('Offre introuvable.');
+  const data = parseBody(planFields, {
+    name: current.name, tagline: current.tagline, priceFcfa: current.priceFcfa, period: current.period,
+    seats: current.seats, trialDays: current.trialDays, popular: current.popular,
+    features: current.features, modules: current.modules,
+    ...(req.body && typeof req.body === 'object' ? req.body : {}),
+  });
+  assertPlanNameFree(data.name, current.id);
+  run(`UPDATE subscription_plans SET name = ?, tagline = ?, price_fcfa = ?, period = ?, seats = ?, trial_days = ?,
+      popular = ?, features = ?, modules = ?, updated_at = ? WHERE id = ?`,
+  data.name, data.tagline, data.priceFcfa, data.period, data.seats, data.trialDays,
+  data.popular ? 1 : 0, JSON.stringify(data.features), JSON.stringify(data.modules), now(), current.id);
+  const plan = customPlanById(current.id);
+  recordAudit({
+    req, action: 'offre.modifiee', entity: 'subscription_plan', entityId: current.id,
+    before: planAuditSummary(current), after: planAuditSummary(plan),
+  });
+  await persistNow();
+  res.json({ plan: planAdminView(plan) });
+}));
+
+function setCustomPlanStatus(status, action) {
+  return asyncHandler(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (STANDARD_PLAN_IDS.includes(req.params.id)) {
+      throw badRequest('Les offres standard ne peuvent pas être archivées.');
+    }
+    const current = customPlanById(req.params.id);
+    if (!current) throw notFound('Offre introuvable.');
+    if (current.status === status) {
+      throw badRequest(status === 'archive' ? 'Cette offre est déjà archivée.' : 'Cette offre est déjà active.');
+    }
+    run('UPDATE subscription_plans SET status = ?, updated_at = ? WHERE id = ?', status, now(), current.id);
+    const plan = customPlanById(current.id);
+    recordAudit({
+      req, action, entity: 'subscription_plan', entityId: current.id,
+      before: { statut: current.status }, after: { statut: status },
+    });
+    await persistNow();
+    res.json({ plan: planAdminView(plan) });
+  });
+}
+
+router.post('/plans/:id/archive', requirePlatform('owner'), setCustomPlanStatus('archive', 'offre.archivee'));
+router.post('/plans/:id/restore', requirePlatform('owner'), setCustomPlanStatus('actif', 'offre.reactivee'));
+
 /* --------------------------- Création d'établissement --------------------- */
 
 const signupSchema = z.object({
@@ -195,7 +327,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
     throw badRequest('Un compte existe déjà avec cette adresse. Connectez-vous plutôt.');
   }
 
-  const plan = planById(data.plan ?? 'pro');
+  const plan = sellablePlanById(data.plan ?? 'pro');
   if (!plan) throw badRequest('Offre inconnue.');
   const institutionType = normalizeInstitutionType(data.institutionType, data.kind);
   if (plan.manualOnly || isHigherEducationInstitution({ kind: data.kind, institutionType })) {
@@ -370,7 +502,7 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
   const tenantId = uid('tnt');
   const userId = uid('usr');
   const ts = now();
-  const plan = planById(data.plan ?? 'pro');
+  const plan = sellablePlanById(data.plan ?? 'pro');
 
   run(
     `INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, email, phone, status, plan,
@@ -1340,7 +1472,7 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
     note: z.string().max(300).nullable().optional(),
   }), req.body);
 
-  const plan = planById(data.plan);
+  const plan = sellablePlanById(data.plan);
   if (!plan) throw badRequest(`Offre inconnue : ${data.plan}.`);
 
   const currency = tenant.currency || 'XAF';
@@ -1461,7 +1593,7 @@ router.post('/tenants/:id/subscribe', requirePlatform('manager', 'finance', 'clo
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
   const data = parseBody(paySchema, req.body);
-  const plan = planById(data.plan);
+  const plan = sellablePlanById(data.plan);
   if (!plan) throw badRequest('Offre inconnue.');
   if (plan.manualOnly) throw badRequest('L’offre Université doit être enregistrée via l’activation manuelle.');
   if (data.method === 'mobile_money' && !data.phone) throw badRequest('Numéro Mobile Money requis.');
@@ -1680,7 +1812,7 @@ router.post('/billing/checkout', asyncHandler(async (req, res) => {
     phone: z.string().max(40).nullable().optional(),
     months: z.coerce.number().int().min(1).max(12).optional(),
   }), req.body);
-  const plan = planById(data.plan);
+  const plan = sellablePlanById(data.plan);
   if (!plan) throw badRequest('Offre inconnue.');
   if (plan.manualOnly) throw badRequest('L’offre Université est disponible sur demande et ne peut pas être réglée en ligne. Contactez notre service pour l’activation manuelle.');
   const result = await startSubscriptionCheckout({
@@ -1709,7 +1841,7 @@ router.post('/billing/pay', asyncHandler(async (req, res) => {
   if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
   preventDuplicateActivePurchase(tenant);
   const data = parseBody(paySchema, req.body);
-  const plan = planById(data.plan);
+  const plan = sellablePlanById(data.plan);
   if (!plan) throw badRequest('Offre inconnue.');
   if (plan.manualOnly) throw badRequest('L’offre Université ne peut pas être réglée depuis cet écran. Contactez notre service pour convenir des modalités et activer l’abonnement manuellement.');
   if (data.method === 'mobile_money' && !data.phone) throw badRequest('Numéro Mobile Money requis.');

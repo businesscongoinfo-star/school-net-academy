@@ -941,6 +941,26 @@ CREATE TABLE IF NOT EXISTS tenant_feature_controls (
   PRIMARY KEY (tenant_id, feature)
 );
 
+-- Offres créées par la super-administration (les offres standard restent dans
+-- server/platform.js). Une offre archivée n'est plus vendue, mais reste lisible
+-- pour les établissements qui y sont déjà abonnés.
+CREATE TABLE IF NOT EXISTS subscription_plans (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  tagline TEXT NOT NULL DEFAULT '',
+  price_fcfa INTEGER NOT NULL CHECK (price_fcfa >= 0),
+  period TEXT NOT NULL CHECK (period IN ('mois', 'an')),
+  seats INTEGER NOT NULL CHECK (seats BETWEEN 1 AND 999),
+  trial_days INTEGER NOT NULL DEFAULT 7 CHECK (trial_days BETWEEN 2 AND 60),
+  popular INTEGER NOT NULL DEFAULT 0 CHECK (popular IN (0, 1)),
+  features TEXT NOT NULL DEFAULT '[]',
+  modules TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif', 'archive')),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS platform_metrics (
   id TEXT PRIMARY KEY,
   bucket TEXT NOT NULL,

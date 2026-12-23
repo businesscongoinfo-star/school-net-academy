@@ -2141,6 +2141,59 @@ async function main() {
     return `${json.tenant.name} · lien 72 h`;
   });
 
+  await check('Offres d’abonnement', 'Super-administration : création, validation, site public, archivage', async () => {
+    const offer = {
+      name: `Offre Audit ${stamp}`, tagline: 'Offre de test', priceFcfa: 25000, period: 'mois',
+      seats: 8, trialDays: 7, popular: false,
+      features: ['Élèves et classes', 'Présences'], modules: ['presences', 'paiements'],
+    };
+    const created = await superClient.ok('POST', '/api/platform/plans', offer, 201);
+    expect(created.plan?.id?.startsWith('plan-'), `identifiant inattendu ${created.plan?.id}`);
+    expect(created.plan.priceFcfa === 25000 && created.plan.seats === 8, 'prix ou comptes non enregistrés');
+    expect(JSON.stringify(created.plan.modules) === JSON.stringify(['presences', 'paiements']), 'modules non enregistrés');
+
+    const duplicate = await superClient.post('/api/platform/plans', { ...offer, name: `offre audit ${stamp}` });
+    expect(duplicate.status === 409, `nom en double accepté (${duplicate.status})`);
+    const invalid = await superClient.post('/api/platform/plans', { ...offer, name: 'Bas', priceFcfa: 10 });
+    expect(invalid.status === 400, `prix trop bas accepté (${invalid.status})`);
+    const unknownModule = await superClient.post('/api/platform/plans', { ...offer, name: `Module ${stamp}`, modules: ['inconnu'] });
+    expect(unknownModule.status === 400, `module inconnu accepté (${unknownModule.status})`);
+
+    const catalog = await new Client('public').get('/api/platform/catalog');
+    expect(catalog.json.plans.some((plan) => plan.id === created.plan.id), 'offre absente du site public');
+    expect(catalog.json.plans.every((plan) => plan.price === undefined && plan.priceFcfa === undefined),
+      'un prix est publié sur le site public');
+
+    const standard = await superClient.post('/api/platform/plans/pro/archive', {});
+    expect(standard.status === 400, `offre standard archivée (${standard.status})`);
+
+    const edited = await superClient.ok('PATCH', `/api/platform/plans/${created.plan.id}`, { priceFcfa: 27000 });
+    expect(edited.plan.priceFcfa === 27000 && edited.plan.seats === 8, 'modification partielle mal appliquée');
+
+    const agentEmail = `plans.${stamp}@schoolnet.academy`;
+    const agentRow = await superClient.ok('POST', '/api/platform/staff', {
+      name: 'Agent Offres', email: agentEmail, platformRole: 'support',
+    }, 201);
+    const agent = new Client('agent-offres');
+    expect((await loginWithAccessLink(agent, agentEmail, agentRow.accessLink.url)).status === 200, 'agent support non connecté');
+    const forbidden = await agent.post('/api/platform/plans', offer);
+    expect(forbidden.status === 403, `création d’offre autorisée au support (${forbidden.status})`);
+    await superClient.ok('DELETE', `/api/platform/staff/${agentRow.member.id}`);
+
+    await superClient.ok('POST', `/api/platform/plans/${created.plan.id}/archive`, {});
+    const archivedList = await superClient.ok('GET', '/api/platform/plans');
+    expect(archivedList.items.find((plan) => plan.id === created.plan.id)?.status === 'archive', 'statut archivé absent');
+    const publicAfter = await new Client('public').get('/api/platform/catalog');
+    expect(!publicAfter.json.plans.some((plan) => plan.id === created.plan.id), 'offre archivée encore publique');
+    const sale = await tenantClient.post('/api/platform/billing/checkout', { plan: created.plan.id, method: 'mobile_money', phone: '+242060000000' });
+    expect(sale.status === 400 && /Offre inconnue/.test(sale.raw), `vente d’une offre archivée → ${sale.status}`);
+
+    await superClient.ok('POST', `/api/platform/plans/${created.plan.id}/restore`, {});
+    const restored = await superClient.ok('GET', '/api/platform/plans');
+    expect(restored.items.find((plan) => plan.id === created.plan.id)?.status === 'actif', 'restauration échouée');
+    return `${created.plan.id} · 27 000 FCFA · archivage et vente refusée vérifiés`;
+  });
+
   // ─── Cloisonnement multi-écoles (Phase 1) ────────────────────────────────
   let referenceStudentId = null;
 

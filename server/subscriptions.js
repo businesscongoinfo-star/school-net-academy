@@ -41,8 +41,8 @@ export function addCalendarMonths(date, months) {
 }
 
 function subscriptionMonths(plan, requestedMonths = 1) {
-  // L'offre Université porte un engagement annuel (visible dans la facturation).
-  if (plan?.id === 'universite') return 12;
+  // Une offre à période annuelle (Université, ou offre créée annuelle) porte un engagement de 12 mois.
+  if (plan?.period === 'an') return 12;
   const months = Number(requestedMonths);
   if (!Number.isSafeInteger(months) || months < 1 || months > 12) {
     throw new Error('La durée de l’abonnement doit être comprise entre 1 et 12 mois.');
@@ -60,7 +60,7 @@ export function activateSubscription({
   tenant, plan, method = 'mobile_money', phone = null, reference = null, months = null,
   amountFcfaOverride = null, amountLocalOverride = null,
 }) {
-  const termMonths = subscriptionMonths(plan, months ?? (plan?.id === 'universite' ? 12 : 1));
+  const termMonths = subscriptionMonths(plan, months ?? (plan?.period === 'an' ? 12 : 1));
   const currentEnd = tenant.paid_until ? new Date(tenant.paid_until).getTime() : 0;
   const startMs = Number.isFinite(currentEnd) && currentEnd > Date.now() ? currentEnd : Date.now();
   const periodStartDate = new Date(startMs);
@@ -283,7 +283,7 @@ export function activateFromIntent(intent) {
   const plan = planById(payload.planId) ?? planById(tenant.plan) ?? planById('essentiel');
   let months;
   try {
-    months = subscriptionMonths(plan, payload.months ?? (plan.id === 'universite' ? 12 : 1));
+    months = subscriptionMonths(plan, payload.months ?? (plan.period === 'an' ? 12 : 1));
   } catch (error) {
     return { ok: false, error: String(error?.message ?? error) };
   }
