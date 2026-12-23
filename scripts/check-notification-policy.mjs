@@ -13,11 +13,27 @@ import { join } from 'node:path';
 const tempDir = await mkdtemp(join(tmpdir(), 'sna-notification-policy-'));
 const mailCalls = [];
 const brevoCalls = [];
+const resendDomains = [];
+const resendDeliveries = [];
+let resendApiKey = 'local-notification-resend-key-without-domain';
 let brevoShouldReject = false;
 let brevoFailureStatus = 401;
 const actualFetch = globalThis.fetch;
 globalThis.fetch = (input, options = {}) => {
   const target = String(input);
+  if (target === 'https://api.resend.com/domains') {
+    assert.equal(options.headers.Authorization, `Bearer ${resendApiKey}`);
+    return Promise.resolve(Response.json({ data: [...resendDomains] }));
+  }
+  if (target === 'https://api.resend.com/emails') {
+    assert.equal(options.headers.Authorization, `Bearer ${resendApiKey}`);
+    const message = JSON.parse(String(options.body ?? '{}'));
+    resendDeliveries.push(message);
+    if (String(message.from).includes('@school-net-academy.com')) {
+      return Promise.resolve(Response.json({ message: 'You can only send testing emails to your own email address' }, { status: 403 }));
+    }
+    return Promise.resolve(Response.json({ id: `local-resend-${resendDeliveries.length}` }));
+  }
   if (target === 'https://api.brevo.com/v3/smtp/email') {
     assert.equal(options.headers['api-key'], 'local-notification-brevo-key');
     brevoCalls.push(JSON.parse(String(options.body ?? '{}')));
@@ -66,6 +82,7 @@ Object.assign(process.env, {
   DATA_DIR: tempDir,
   DB_FILE: join(tempDir, 'notification-policy.db'),
   SEED_DEMO: '0',
+  STUDENT_PORTAL_PILOT: '1',
   SESSION_MODE: 'stateful',
   SESSION_SECRET: 'notification-policy-local-test-session-secret',
   APP_URL: 'https://school-net-academy.test',
@@ -150,6 +167,67 @@ try {
   const platform = await import('../server/platform.js');
   const notifications = await import('../server/notify.js');
   const alerts = await import('../server/superadmin-alerts.js');
+  const mailer = await import('../server/mailer.js');
+
+  // Un expéditeur @resend.dev ne doit jamais être envoyé à un destinataire :
+  // Resend limite cette adresse à la boîte du propriétaire de la clé. Les
+  // sondes et tentatives externes sont interceptées ici par le test local.
+  const previousMailFrom = process.env.MAIL_FROM;
+  process.env.MAIL_FALLBACK_FROM = '';
+  process.env.MAIL_FROM = 'School Net Academy <onboarding@resend.dev>';
+  settings.setSetting('mail', {
+    provider: 'resend', apiKey: resendApiKey,
+    from: process.env.MAIL_FROM,
+    fallbackFrom: 'School Net Academy <onboarding@resend.dev>',
+  });
+  assert.equal(settings.mailConfig().fallbackFrom, null,
+    'un ancien expéditeur de test stocké ne peut pas servir de fallback de production');
+  const testOnlySender = await mailer.verifyMailTransport();
+  assert.equal(testOnlySender.ok, false, 'une clé valide sans domaine vérifié ne doit pas être annoncée comme prête');
+  assert.match(testOnlySender.error, /@resend\.dev.*limitée/i,
+    'le diagnostic doit expliquer la restriction du domaine de test Resend');
+  const noDomainDelivery = await mailer.sendMail({
+    to: 'family-resend@example.test', subject: 'Notification sans domaine',
+    html: '<p>Test simulé.</p>', kind: 'test-notification',
+  });
+  assert.equal(noDomainDelivery.status, 'echec');
+  assert.match(noDomainDelivery.error, /@resend\.dev.*ne peut pas servir/i);
+  assert.equal(resendDeliveries.length, 0,
+    'sans expéditeur de production vérifié, aucun POST e-mail ne doit utiliser onboarding@resend.dev');
+
+  resendDomains.push({ id: 'verified-domain', name: 'verified.example.test', status: 'verified' });
+  resendApiKey = 'local-notification-resend-key-with-verified-domain';
+  settings.setSetting('mail', { provider: 'resend', apiKey: resendApiKey,
+    from: process.env.MAIL_FROM, fallbackFrom: 'School Net Academy <onboarding@resend.dev>' });
+  process.env.MAIL_FROM = 'School Net Academy <no-reply@school-net-academy.com>';
+  const verifiedResend = await mailer.verifyMailTransport();
+  assert.equal(verifiedResend.ok, true);
+  assert.equal(verifiedResend.senderFallback, true,
+    'la vérification distingue un domaine Resend vérifié de l’expéditeur principal non vérifié');
+  assert.equal(verifiedResend.from, 'School Net Academy <noreply@verified.example.test>');
+  const resendDelivery = await mailer.sendMail({
+    to: 'family-resend@example.test', subject: 'Notification locale', html: '<p>Test simulé.</p>', kind: 'test-notification',
+  });
+  assert.equal(resendDelivery.status, 'envoye');
+  assert.equal(resendDelivery.provider, 'resend-verified');
+  assert.deepEqual(resendDeliveries.map((message) => message.from), [
+    'School Net Academy <no-reply@school-net-academy.com>',
+    'School Net Academy <noreply@verified.example.test>',
+  ], 'un expéditeur principal non vérifié retente avec le domaine vérifié');
+
+  const beforeResendTestSender = resendDeliveries.length;
+  process.env.MAIL_FROM = 'School Net Academy <onboarding@resend.dev>';
+  const verifiedTestSenderDelivery = await mailer.sendMail({
+    to: 'family-resend@example.test', subject: 'Notification avec expéditeur de test',
+    html: '<p>Test simulé.</p>', kind: 'test-notification',
+  });
+  assert.equal(verifiedTestSenderDelivery.status, 'envoye');
+  assert.equal(verifiedTestSenderDelivery.provider, 'resend-verified');
+  assert.deepEqual(resendDeliveries.slice(beforeResendTestSender).map((message) => message.from), [
+    'School Net Academy <noreply@verified.example.test>',
+  ], 'même avec un domaine Resend de test en configuration, le destinataire reçoit depuis le domaine vérifié');
+  settings.deleteSetting('mail');
+  process.env.MAIL_FROM = previousMailFrom;
 
   const future = new Date(Date.now() + 45 * 86_400_000).toISOString();
   const past = new Date(Date.now() - 2 * 86_400_000).toISOString();
@@ -189,6 +267,23 @@ try {
         guardian_email,school_id,tenant_id,created_at,updated_at)
       VALUES ('student-a','POLICY-001','Élève','Test','F','actif','Parent Test','+24206000001',
         'parent@example.test','school-a','school-a',?,?)`, timestamp, timestamp);
+  addUser({ id: 'university-student-account', email: 'university-student@example.test',
+    name: 'Étudiant Universitaire', role: 'student', phone: '+24206000003', tenantId: 'school-a' });
+  run(`INSERT INTO students (id,matricule,first_name,last_name,gender,status,student_type,guardian_name,
+        guardian_email,student_email,school_id,tenant_id,created_at,updated_at)
+      VALUES ('student-university','POLICY-UNI-001','Étudiant','Universitaire','M','actif','etudiant',
+        'Parent Universitaire','university-parent@example.test','university-student@example.test',
+        'school-a','school-a',?,?)`, timestamp, timestamp);
+  run(`INSERT INTO student_accounts (student_id,user_id,school_id,created_at)
+      VALUES ('student-university','university-student-account','school-a',?)`, timestamp);
+  addUser({ id: 'student-alias-account', email: 'student-alias@students.schoolnet.invalid',
+    name: 'Élève par alias', role: 'student', tenantId: 'school-a' });
+  run(`INSERT INTO students (id,matricule,first_name,last_name,gender,status,guardian_name,
+        school_id,tenant_id,created_at,updated_at)
+      VALUES ('student-alias','POLICY-ALIAS-001','Élève','Alias','F','actif','Parent Alias',
+        'school-a','school-a',?,?)`, timestamp, timestamp);
+  run(`INSERT INTO student_accounts (student_id,user_id,school_id,login_id,created_at)
+      VALUES ('student-alias','student-alias-account','school-a','ELEVE-ALIAS',?)`, timestamp);
 
   const defaults = settings.notificationSettings('school-a');
   for (const [kind, entry] of Object.entries(defaults)) {
@@ -258,6 +353,62 @@ try {
   assert.equal(guardianEmails[0].to_email, 'parent@example.test');
   assert.equal(guardianEmails[0].status, 'envoye');
 
+  const paymentEmailBefore = emailRows().length;
+  const paymentDelivery = await platform.notifyGuardian('student-a', {
+    kind: 'paiement', title: 'Paiement reçu : 25 000 FCFA',
+    body: 'Scolarité — Espèces. Reçu TEST-REC-01.',
+    channels: ['email'], inApp: false, returnDelivery: true,
+    receipt: { number: 'TEST-REC-01', amount: '25 000 FCFA', total: '25 000 FCFA', method: 'Espèces' },
+  });
+  const paymentEmails = emailRows().slice(paymentEmailBefore);
+  assert.equal(paymentEmails.length, 1, 'un reçu de paiement doit créer un e-mail pour le tuteur');
+  assert.equal(paymentEmails[0].to_email, 'parent@example.test');
+  assert.equal(paymentEmails[0].status, 'envoye', 'le relais simulé doit accepter le reçu de paiement');
+  assert.equal(paymentDelivery.email[0].status, 'envoye');
+
+  const universityRecipients = new Set(['university-parent@example.test', 'university-student@example.test']);
+  const beforeUniversityNotice = emailRows().length;
+  await notifications.notifyStudent('student-university', {
+    kind: 'bibliotheque', title: 'Emprunt universitaire', body: 'Un ouvrage vous a été attribué.',
+  });
+  const universityNotice = emailRows().slice(beforeUniversityNotice);
+  assert.deepEqual(new Set(universityNotice.map((row) => row.to_email)), universityRecipients,
+    'une notification à l’étudiant universitaire doit atteindre le compte étudiant et sa famille');
+  assert(universityNotice.every((row) => row.status === 'envoye'));
+  assert.equal(get(`SELECT COUNT(*) AS count FROM notifications WHERE user_id = ?`, 'university-student-account')?.count, 1,
+    'le compte étudiant reçoit aussi la notification dans l’application');
+
+  const beforeStudentAnnouncement = emailRows().length;
+  await notifications.notifyAnnouncement({
+    schoolId: 'school-a',
+    announcement: { id: 'student-announcement', title: 'Annonce aux étudiants', body: 'Information du campus.', category: 'annonce', audience: 'eleves' },
+  });
+  const studentAnnouncement = emailRows().slice(beforeStudentAnnouncement);
+  assert.equal(studentAnnouncement.length, 1,
+    'une annonce destinée aux étudiants doit partir par e-mail aux comptes disposant d’une vraie adresse');
+  assert.equal(studentAnnouncement[0].to_email, 'university-student@example.test');
+  assert.equal(studentAnnouncement[0].status, 'envoye');
+  assert.equal(studentAnnouncement.some((row) => row.to_email.endsWith('.invalid')), false,
+    'les alias d’accès sans boîte réelle ne reçoivent pas d’e-mail');
+
+  const beforeUniversityGrade = emailRows().length;
+  await notifications.notifyGrade({
+    studentId: 'student-university', subject: 'Mathématiques', score: 16, term: 'T1', schoolId: 'school-a',
+  });
+  const universityGrade = emailRows().slice(beforeUniversityGrade);
+  assert.deepEqual(new Set(universityGrade.map((row) => row.to_email)), universityRecipients,
+    'une nouvelle note notifie le parent et l’étudiant universitaire');
+
+  const beforeUniversityDunning = emailRows().length;
+  const dunningDelivery = await platform.notifyGuardian('student-university', {
+    kind: 'relance', title: 'Relance de frais', body: 'Un solde reste dû.', channels: ['email'],
+    inApp: false, returnDelivery: true,
+  });
+  const universityDunning = emailRows().slice(beforeUniversityDunning);
+  assert.deepEqual(new Set(universityDunning.map((row) => row.to_email)), universityRecipients,
+    'les relances de frais atteignent aussi l’étudiant universitaire');
+  assert.equal(dunningDelivery.email.length, 2);
+
   settings.saveNotificationSettings({ paiement: { sms: true, whatsapp: false }, absence: { sms: true, whatsapp: false } }, 'school-a');
   settings.saveParentSmsDeliveryEnabled('school-a', false);
   assert.equal(settings.familySmsEnabled('paiement', 'school-a'), false, 'l’interrupteur général bloque toutes les catégories SMS parentales');
@@ -324,11 +475,17 @@ try {
   settings.saveParentSmsDeliveryEnabled('school-a', false);
   assert.equal(settings.familySmsEnabled('presence', 'school-a'), false,
     'le commutateur parental courant est bien désactivé avant le pointage');
+  const attendanceEmailBefore = emailRows().length;
   const attendanceSmsBefore = smsRows().length;
   await notifications.notifyAttendance({
     studentId: 'student-a', status: 'absent', date: '2026-11-01',
     session: 'Avant-midi', schoolId: 'school-a',
   });
+  const attendanceEmails = emailRows().slice(attendanceEmailBefore);
+  assert.equal(attendanceEmails.length, 1, 'un pointage d’absence doit créer un e-mail pour le tuteur');
+  assert.equal(attendanceEmails[0].to_email, 'parent@example.test');
+  assert.equal(attendanceEmails[0].subject, 'Présence : absent(e)');
+  assert.equal(attendanceEmails[0].status, 'envoye', 'le relais simulé doit accepter le message de présence');
   const forcedAttendanceSms = smsRows().slice(attendanceSmsBefore);
   assert.equal(forcedAttendanceSms.length, 1, 'le pointage doit produire un SMS parent malgré le commutateur général');
   assert.equal(forcedAttendanceSms[0].status, 'en_attente');
@@ -348,6 +505,21 @@ try {
     'le téléphone peut reprendre une relance de pointage après réservation');
   process.env.SMS_PROVIDER = 'none';
   process.env.SMS_DEVICE_TOKEN = '';
+
+  for (const [status, expectedSubject] of [
+    ['present', 'Présence : présent(e)'],
+    ['retard', 'Présence : en retard'],
+  ]) {
+    const before = emailRows().length;
+    await notifications.notifyAttendance({
+      studentId: 'student-a', status, date: '2026-11-01', session: 'Après-midi', schoolId: 'school-a',
+    });
+    const notice = emailRows().slice(before);
+    assert.equal(notice.length, 1, `${status} doit créer un e-mail pour le tuteur`);
+    assert.equal(notice[0].to_email, 'parent@example.test');
+    assert.equal(notice[0].subject, expectedSubject);
+    assert.equal(notice[0].status, 'envoye');
+  }
 
   const blockedWhatsappId = uid('wa');
   run(`INSERT INTO sms_outbox (id,tenant_id,to_number,body,status,provider,error,created_at,recipient_type,notification_kind)
@@ -703,6 +875,8 @@ try {
   assert.equal((await authorizedCron.json()).ok, true);
 
   console.log('✓ politique SMS parentale, e-mails obligatoires, annonces/communiqués et alertes superadmin');
+  console.log('✓ Resend : expéditeur de test exclu, domaine vérifié simulé en secours, aucun envoi externe');
+  console.log('✓ destinataires étudiant/famille : annonces, notes et relances ciblent les comptes concernés');
   console.log('✓ file e-mail : reprises temporaires planifiées, erreurs permanentes visibles et contenu expiré signalé');
   console.log('✓ tâche planifiée de reprise e-mail authentifiée');
 } finally {

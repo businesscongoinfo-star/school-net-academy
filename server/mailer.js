@@ -6,6 +6,7 @@
  * (« en_attente »). Les identifiants et liens secrets sont écartés plutôt que
  * conservés sans protection, et doivent être régénérés après configuration.
  */
+import { createHash } from 'node:crypto';
 import { all, get, run, now, uid } from './db.js';
 import { mailConfig, mailReady, mailProviderCandidates } from './settings.js';
 import { beginWrite } from './persist.js';
@@ -309,7 +310,29 @@ async function verifyMailProvider(config, provider, started) {
           error: res.status === 401 ? 'Clé API Resend refusée (401).' : `Resend a répondu ${res.status}.`,
         };
       }
-      return { ok: true, provider: 'resend', latencyMs: Date.now() - started, from: config.from, error: null };
+      const body = await res.json().catch(() => ({}));
+      const domains = Array.isArray(body?.data) ? body.data : [];
+      const fromDomain = (String(config.from ?? '').match(/@([^>\s]+)/)?.[1] ?? '').toLowerCase();
+      const verifiedDomains = domains.filter((domain) => domain?.status === 'verified' && domain?.name);
+      const senderVerified = verifiedDomains.some((domain) => String(domain.name).toLowerCase() === fromDomain);
+      if (senderVerified) {
+        return { ok: true, provider: 'resend', latencyMs: Date.now() - started, from: config.from, error: null };
+      }
+      const availableDomain = verifiedDomains[0];
+      if (availableDomain) {
+        const verifiedFrom = `School Net Academy <noreply@${availableDomain.name}>`;
+        return {
+          ok: true, provider: 'resend', latencyMs: Date.now() - started,
+          from: verifiedFrom, senderFallback: true, error: null,
+        };
+      }
+      const testSender = fromDomain === 'resend.dev';
+      return {
+        ok: false, provider: 'resend', latencyMs: Date.now() - started, from: config.from,
+        error: testSender
+          ? 'L’adresse de test @resend.dev est limitée à la boîte du propriétaire de la clé; aucun domaine d’expédition vérifié n’est configuré pour les familles.'
+          : 'Clé API Resend valide, mais aucun domaine d’expédition vérifié dans ce compte. Les e-mails vers les familles ne peuvent pas partir.',
+      };
     } catch (error) {
       return {
         ok: false,
@@ -372,6 +395,8 @@ export async function verifyMailTransport() {
 const domainChecks = new Map();
 const providerChecks = new Map();
 const DIAG_CACHE_MS = 10 * 60 * 1000;
+const NEGATIVE_DOMAIN_CACHE_MS = 30_000;
+const apiKeyFingerprint = (apiKey) => createHash('sha256').update(String(apiKey)).digest('hex');
 
 /** Course contre la montre : une sonde lente ne doit jamais bloquer une page. */
 const withTimeout = (promise, ms = 4000) => Promise.race([
@@ -387,8 +412,10 @@ const withTimeout = (promise, ms = 4000) => Promise.race([
  */
 async function resendDomainStatus(apiKey, domain) {
   if (!apiKey || !domain) return { checked: false };
-  const cached = providerChecks.get(domain);
-  if (cached && Date.now() - cached.at < DIAG_CACHE_MS) return cached.value;
+  const cacheKey = `${apiKeyFingerprint(apiKey)}:${domain}`;
+  const cached = providerChecks.get(cacheKey);
+  const cacheTtl = cached?.value?.verified ? DIAG_CACHE_MS : NEGATIVE_DOMAIN_CACHE_MS;
+  if (cached && Date.now() - cached.at < cacheTtl) return cached.value;
 
   const value = { checked: true, found: false, verified: null, status: null, records: [], error: null };
   const headers = { Authorization: `Bearer ${apiKey}` };
@@ -428,7 +455,7 @@ async function resendDomainStatus(apiKey, domain) {
   } catch (error) {
     value.error = String(error?.message ?? error).slice(0, 160);
   }
-  providerChecks.set(domain, { at: Date.now(), value });
+  providerChecks.set(cacheKey, { at: Date.now(), value });
   return value;
 }
 
@@ -436,8 +463,9 @@ async function resendDomainStatus(apiKey, domain) {
  * Un fournisseur n'accepte d'expédier que depuis un domaine vérifié chez lui ;
  * et un domaine qui n'existe pas dans le DNS ne pourra jamais l'être. On
  * interroge donc le DNS (MX puis A/TXT), puis Resend quand le domaine existe,
- * pour donner un verdict clair avant même le premier envoi.
- * Résultat mis en cache 10 minutes, jamais bloquant.
+ * pour donner un verdict clair avant même le premier envoi. Le DNS est mis en
+ * cache dix minutes; les statuts Resend positifs durent dix minutes et les
+ * statuts absents ou en attente trente secondes.
  */
 export async function senderDiagnostics() {
   const config = mailConfig();
@@ -466,32 +494,34 @@ export async function senderDiagnostics() {
     return { ...base, exists: null, verified: null, providerStatus: null, records: [] };
   }
   const cached = domainChecks.get(domain);
-  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return { ...base, ...cached.value };
-
-  let exists = null;
-  let mx = [];
-  try {
-    const dns = await import('node:dns/promises');
-    mx = (await withTimeout(dns.resolveMx(domain), 2500)) ?? [];
-    if (mx.length) exists = true;
-    else {
-      const [a, txt] = await Promise.all([
-        withTimeout(dns.resolve4(domain), 2500),
-        withTimeout(dns.resolveTxt(domain), 2500),
-      ]);
-      exists = Boolean((a && a.length) || (txt && txt.length));
+  let value;
+  if (cached && Date.now() - cached.at < DIAG_CACHE_MS) {
+    value = cached.value;
+  } else {
+    let exists = null;
+    let mx = [];
+    try {
+      const dns = await import('node:dns/promises');
+      mx = (await withTimeout(dns.resolveMx(domain), 2500)) ?? [];
+      if (mx.length) exists = true;
+      else {
+        const [a, txt] = await Promise.all([
+          withTimeout(dns.resolve4(domain), 2500),
+          withTimeout(dns.resolveTxt(domain), 2500),
+        ]);
+        exists = Boolean((a && a.length) || (txt && txt.length));
+      }
+    } catch (error) {
+      // NXDOMAIN = le domaine n'existe pas ; toute autre erreur = doute (réseau).
+      exists = error?.code === 'ENOTFOUND' || error?.code === 'ENODATA' ? false : null;
     }
-  } catch (error) {
-    // NXDOMAIN = le domaine n'existe pas ; toute autre erreur = doute (réseau).
-    exists = error?.code === 'ENOTFOUND' || error?.code === 'ENODATA' ? false : null;
+    value = { exists, mx: mx.slice(0, 3).map((row) => row.exchange) };
+    domainChecks.set(domain, { at: Date.now(), value });
   }
-
-  const value = { exists, mx: mx.slice(0, 3).map((row) => row.exchange) };
-  domainChecks.set(domain, { at: Date.now(), value });
 
   // Inutile d'interroger le fournisseur pour un domaine qui n'existe pas :
   // il ne pourra jamais être vérifié, et la sonde doit rester rapide.
-  const resend = exists === false
+  const resend = value.exists === false
     ? { checked: false, found: false, verified: null, status: null, records: [], error: null }
     : await resendDomainStatus(config.resendApiKey, domain);
 
@@ -517,17 +547,25 @@ export function senderAdvice(sender) {
   // vérifié : le verdict DNS/Resend ne le concerne pas.
   if (['smtp', 'relay', 'brevo'].includes(String(sender?.provider ?? ''))) return '';
   const domain = sender?.domain ?? '';
+  if (sender?.resendDev) {
+    return "L’adresse `@resend.dev` est réservée aux tests et limitée à la boîte du propriétaire de la clé; "
+      + 'elle est écartée des envois aux destinataires. Configurez un domaine vérifié ou un expéditeur de secours autorisé.';
+  }
   if (!domain) return '';
   if (sender?.exists === false) {
     return `Le domaine « ${domain} » n'existe pas dans le DNS : aucun fournisseur ne pourra le vérifier, `
       + "les messages seront refusés. Utilisez une adresse d'un domaine que vous possédez, ou passez en SMTP.";
   }
+  if (sender?.providerError) {
+    return `Vérification impossible auprès du fournisseur (${sender.providerError}) : contrôlez la clé API.`;
+  }
+  if (sender?.provider === 'resend' && sender?.providerChecked && !sender?.providerStatus) {
+    return `Le domaine « ${domain} » n'est pas enregistré dans ce compte Resend. Ajoutez-le, publiez les `
+      + 'enregistrements DKIM/SPF et vérifiez-le, ou choisissez un expéditeur déjà confirmé.';
+  }
   if (sender?.verified === false) {
     return `Le domaine « ${domain} » n'est pas encore vérifié chez le fournisseur : publiez les `
       + 'enregistrements DKIM/SPF indiqués, puis relancez la vérification. En attendant, utilisez une adresse déjà vérifiée.';
-  }
-  if (sender?.providerError) {
-    return `Vérification impossible auprès du fournisseur (${sender.providerError}) : contrôlez la clé API.`;
   }
   return '';
 }
@@ -678,11 +716,11 @@ function normalizeSenderIdentity(value) {
 }
 
 /**
- * Une erreur d'expéditeur (domaine en attente de vérification, adresse de test
- * Resend, expéditeur mal formé) n'interrompt pas l'envoi : on réessaie avec
- * l'expéditeur de secours (`MAIL_FALLBACK_FROM`, par défaut l'adresse de test
- * Resend). Les liens de réinitialisation et les reçus partent donc même quand
- * les DNS du domaine ne sont pas encore publiés.
+ * Une erreur d'expéditeur chez Resend déclenche un nouvel essai avec un
+ * domaine déjà vérifié sur le compte, puis avec un expéditeur de secours
+ * explicitement configuré. L'expéditeur de test `onboarding@resend.dev` n'est
+ * jamais utilisé pour les notifications destinées aux familles : Resend le
+ * limite à la boîte propriétaire de la clé.
  */
 /**
  * Relais HTTPS maison (« système local ») : POST JSON
@@ -865,18 +903,22 @@ function nextMailAttemptAt(attempts, error = '') {
  * Renvoie `{ id, provider }` : `resend-fallback` signale un envoi effectué avec
  * l'expéditeur de secours, ce qui reste visible dans la console d'administration.
  */
-let verifiedSenderCache = { at: 0, value: null };
+let verifiedSenderCache = { at: 0, keyFingerprint: '', value: null };
 
 /**
  * Premier domaine **vérifié** du compte Resend, s'il en existe un.
  *
  * Le jour où un domaine est validé dans la console du fournisseur, les envois
  * reprennent d'eux-mêmes : inutile de modifier une variable d'environnement ou
- * de redéployer. Résultat mis en cache dix minutes.
+ * de redéployer. Un résultat vérifié est mis en cache dix minutes, une absence
+ * de domaine trente secondes; le cache est propre à la clé API.
  */
 async function verifiedSenderFrom(apiKey) {
   if (!apiKey) return null;
-  if (Date.now() - verifiedSenderCache.at < DIAG_CACHE_MS) return verifiedSenderCache.value;
+  const keyFingerprint = apiKeyFingerprint(apiKey);
+  const cacheTtl = verifiedSenderCache.value ? DIAG_CACHE_MS : NEGATIVE_DOMAIN_CACHE_MS;
+  if (verifiedSenderCache.keyFingerprint === keyFingerprint
+      && Date.now() - verifiedSenderCache.at < cacheTtl) return verifiedSenderCache.value;
   let value = null;
   try {
     const res = await withTimeout(fetch('https://api.resend.com/domains', {
@@ -892,8 +934,41 @@ async function verifiedSenderFrom(apiKey) {
   } catch {
     value = null;
   }
-  verifiedSenderCache = { at: Date.now(), value };
+  verifiedSenderCache = { at: Date.now(), keyFingerprint, value };
   return value;
+}
+
+const isResendTestSender = (value) => {
+  const domain = (String(value ?? '').match(/@([^>\s]+)/)?.[1] ?? '').toLowerCase().replace(/[.,;]+$/, '');
+  return domain === 'resend.dev';
+};
+
+async function sendWithResendFallback(config, message, initialError = null) {
+  const primaryFrom = message.from || config.from;
+  const candidates = [];
+  const verified = await verifiedSenderFrom(config.resendApiKey);
+  if (verified && verified !== primaryFrom && !isResendTestSender(verified)) {
+    candidates.push({ from: verified, provider: 'resend-verified' });
+  }
+  if (config.fallbackFrom && config.fallbackFrom !== primaryFrom
+      && !isResendTestSender(config.fallbackFrom)
+      && !candidates.some((candidate) => candidate.from === config.fallbackFrom)) {
+    candidates.push({ from: config.fallbackFrom, provider: 'resend-fallback' });
+  }
+  let lastError = initialError;
+  for (const candidate of candidates) {
+    try {
+      const id = await sendWithResend(config, { ...message, from: candidate.from });
+      return { id, provider: candidate.provider };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (lastError) throw lastError;
+  throw new Error(
+    'L’adresse de test Resend @resend.dev ne peut pas servir aux destinataires. '
+    + 'Configurez un domaine vérifié dans ce compte Resend ou un expéditeur de secours autorisé.',
+  );
 }
 
 async function deliverWithProvider(config, message, provider) {
@@ -906,30 +981,20 @@ async function deliverWithProvider(config, message, provider) {
     return { id, provider: 'brevo' };
   }
   if (provider === 'resend') {
+    // N’essayez jamais d’envoyer à une famille depuis le domaine de test :
+    // choisissez d’abord un domaine vérifié, ou échouez sans POST vers Resend.
+    if (isResendTestSender(message.from || config.from)) {
+      return sendWithResendFallback(config, message);
+    }
     try {
       const id = await sendWithResend(config, message);
       return { id, provider: 'resend' };
     } catch (error) {
       const text = String(error?.message ?? error);
       if (!isSenderProblem(text)) throw error;
-      // D’abord un domaine Resend vérifié (tous destinataires), puis
-      // l’expéditeur de secours, qui peut être limité au compte de test.
-      const candidates = [];
-      const verified = await verifiedSenderFrom(config.resendApiKey);
-      if (verified && verified !== config.from) candidates.push({ from: verified, provider: 'resend-verified' });
-      if (config.fallbackFrom && config.fallbackFrom !== config.from) {
-        candidates.push({ from: config.fallbackFrom, provider: 'resend-fallback' });
-      }
-      let lastError = error;
-      for (const candidate of candidates) {
-        try {
-          const id = await sendWithResend(config, { ...message, from: candidate.from });
-          return { id, provider: candidate.provider };
-        } catch (retryError) {
-          lastError = retryError;
-        }
-      }
-      throw lastError;
+      // Un refus d’expéditeur relance d’abord avec un domaine vérifié, puis
+      // avec un expéditeur de secours explicitement configuré et autorisé.
+      return sendWithResendFallback(config, message, error);
     }
   }
   if (provider === 'smtp') {

@@ -19,7 +19,11 @@ type AccessRequest = {
 type Payload = {
   items: AccessRequest[];
   counts: { open: number; total: number };
-  sender: { from: string; domain: string | null; exists: boolean | null; advice?: string };
+  sender: {
+    from: string; domain: string | null; exists: boolean | null; resendDev?: boolean;
+    verified?: boolean | null; providerStatus?: string | null; providerChecked?: boolean; providerError?: string | null;
+    advice?: string;
+  };
   mail: { configured: boolean; provider: string | null; from: string; fromValid?: boolean; fallbackFrom?: string | null; fallbackUsed?: number };
   advice: string;
 };
@@ -108,23 +112,56 @@ export function AccessRequestsPanel() {
             <div className="callout warning">
               <AlertTriangle size={16} />
               <div>
-                <strong>L’expéditeur enregistré n’est pas exploitable</strong>
+                <strong><StaticText source={"L’expéditeur enregistré n’est pas exploitable"} /></strong>
                 <p className="small">
-                  Il doit contenir une adresse complète (« School Net Academy &lt;no-reply@votre-domaine&gt; »).
-                  En attendant, les envois passent par l’adresse de secours {data.mail.fallbackFrom ?? 'onboarding@resend.dev'}.
+                  <StaticText source={"Corrigez l’adresse d’expédition et vérifiez qu’elle est autorisée par le fournisseur sélectionné."} />
                 </p>
               </div>
             </div>
           )}
-          {data && data.sender.exists === false && (
+          {data?.mail.provider === 'resend' && data.sender.resendDev && (
             <div className="callout warning">
               <AlertTriangle size={16} />
               <div>
-                <strong>Le domaine {data.sender.domain} n’est pas encore vérifié</strong>
+                <strong><StaticText source={"Expéditeur Resend réservé aux tests"} /></strong>
                 <p className="small">
-                  Publiez les enregistrements DKIM/MX/SPF dans le tableau de bord Resend (gratuit), ou activez
-                  un SMTP gratuit (Gmail avec mot de passe d’application). Les messages partent désormais
-                  avec l’expéditeur de secours et restent visibles dans le journal ci-dessous.
+                  <StaticText source={"L’adresse de test @resend.dev est limitée à la boîte du propriétaire de la clé et n’est jamais utilisée pour les destinataires. Les envois aux familles nécessitent un domaine Resend vérifié ou un expéditeur de secours autorisé; sinon, ils échouent."} />
+                </p>
+              </div>
+            </div>
+          )}
+          {data?.mail.provider === 'resend' && data.sender.providerError && (
+            <div className="callout warning">
+              <AlertTriangle size={16} />
+              <div>
+                <strong><StaticText source={"État de l’expéditeur Resend impossible à vérifier"} /></strong>
+                <p className="small">
+                  <StaticText source={"Vérifiez la clé API et réessayez. Tant que Resend n’a pas confirmé le domaine, ne considérez pas les messages comme livrables."} />{' '}
+                  <code>{data.sender.providerError}</code>
+                </p>
+              </div>
+            </div>
+          )}
+          {data?.mail.provider === 'resend' && data.sender.exists === false && (
+            <div className="callout warning">
+              <AlertTriangle size={16} />
+              <div>
+                <strong><StaticText source={"Domaine d’expédition absent du DNS"} /> · {data.sender.domain}</strong>
+                <p className="small">
+                  <StaticText source={"Resend refusera l’expédition tant qu’un domaine valide ne sera pas enregistré et vérifié. Publiez les enregistrements DKIM/SPF du domaine ou choisissez un expéditeur déjà confirmé. Les messages en échec restent visibles et peuvent être relancés après correction."} />
+                </p>
+              </div>
+            </div>
+          )}
+          {data?.mail.provider === 'resend' && !data.sender.resendDev && !data.sender.providerError
+            && data.sender.exists !== false
+            && (data.sender.verified === false || (data.sender.providerChecked && !data.sender.providerStatus)) && (
+            <div className="callout warning">
+              <AlertTriangle size={16} />
+              <div>
+                <strong><StaticText source={"Domaine non vérifié dans ce compte Resend"} /></strong>
+                <p className="small">
+                  <StaticText source={"Resend n’acceptera pas les envois depuis ce domaine tant qu’il n’est pas vérifié. Publiez les enregistrements DKIM/SPF indiqués dans Resend ou choisissez un domaine/expéditeur de secours autorisé. Les messages en échec peuvent être relancés après correction."} />
                 </p>
               </div>
             </div>

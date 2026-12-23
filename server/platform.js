@@ -1101,9 +1101,11 @@ export async function notifyGuardian(studentId, {
     );
     linked.forEach(addParent);
   }
-  // Les étudiants inscrits en université/institut/centre de formation peuvent
-  // recevoir leur reçu eux-mêmes; la famille garde également sa notification.
-  const shouldNotifyStudent = (kind === 'paiement' || includeStudent) && student.studentType === 'etudiant';
+  // Les étudiants inscrits en université/institut/centre de formation reçoivent
+  // eux aussi les paiements, les relances et les notifications adressées à leur
+  // dossier; la famille conserve sa propre notification.
+  const shouldNotifyStudent = (kind === 'paiement' || kind === 'relance' || includeStudent)
+    && student.studentType === 'etudiant';
   const studentAccount = shouldNotifyStudent
     ? get(`SELECT u.id, u.email, u.name, u.phone FROM student_accounts a
         JOIN users u ON u.id = a.user_id AND u.role = 'student' AND u.status = 'actif'

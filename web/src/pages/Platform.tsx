@@ -43,6 +43,7 @@ import type {
 } from '../lib/types';
 import { INSTITUTION_TYPE_OPTIONS, institutionTypeLabel } from '../lib/institution-types';
 import { StaticText } from '../components/static-text';
+import RELAY_SCRIPT from '../../../apps-script/SchoolNetMailRelay.gs?raw';
 
 
 type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'views' | 'preview' | 'support' | 'audit'
@@ -3907,9 +3908,9 @@ type IntegrationsPayload = {
     lastError: { message: string; at: string } | null;
   };
   sender: {
-    from: string; domain: string | null; provider: string | null;
+    from: string; domain: string | null; provider: string | null; resendDev?: boolean;
     exists: boolean | null; domainMissing?: boolean; advice?: string;
-    verified?: boolean | null; providerStatus?: string | null;
+    verified?: boolean | null; providerStatus?: string | null; providerChecked?: boolean;
     records?: { type: string | null; name: string; value: string; status: string | null; priority?: number | null }[];
     providerError?: string | null; fallbackDomain?: string | null;
   };
@@ -3964,47 +3965,6 @@ while true; do
 done
 `;
 
-const RELAY_SCRIPT = `// Relais e-mail School Net Academy — Google Apps Script
-// 1. script.google.com → Nouveau projet → collez ce code
-// 2. Remplacez le secret ci-dessous par une phrase longue et unique
-// 3. Déployer → Nouvelle version → Application web
-//    · Exécuter en tant que : moi
-//    · Qui a accès : tout le monde
-// 4. Copiez l'URL /exec dans « URL du relais » ci-dessus
-
-const SECRET = 'remplacez-par-un-secret-long';
-
-function doPost(e) {
-  try {
-    const body = JSON.parse(e.postData.contents);
-    if (SECRET && body.secret !== SECRET) {
-      return json({ ok: false, error: 'secret invalide' });
-    }
-    if (!body.to || !body.subject) {
-      return json({ ok: false, error: 'destinataire ou sujet manquant' });
-    }
-    const options = {
-      htmlBody: body.html || body.text || '',
-      body: body.text || '',
-      name: 'School Net Academy',
-    };
-    if (body.replyTo) options.replyTo = body.replyTo;
-    MailApp.sendEmail(body.to, body.subject, body.text || '', options);
-    return json({ ok: true, remaining: MailApp.getRemainingDailyQuota() });
-  } catch (err) {
-    return json({ ok: false, error: String(err) });
-  }
-}
-
-function doGet() {
-  return json({ ok: true, service: 'relais e-mail School Net Academy' });
-}
-
-function json(payload) {
-  return ContentService.createTextOutput(JSON.stringify(payload))
-    .setMimeType(ContentService.MimeType.JSON);
-}`;
-
 /** Mode d'emploi du relais maison, avec le script prêt à coller. */
 function AppsScriptRelay() {
   const __snaLanguage = useLanguage();
@@ -4021,8 +3981,9 @@ function AppsScriptRelay() {
   };
   return (
     <details className="card-pad" style={{ border: '1px solid var(--border)', borderRadius: 12 }}>
-      <summary className="strong" style={{ cursor: 'pointer' }}>{<StaticText source={"Voir le script du relais (Google Apps Script, gratuit)"} />}</summary>
-      <p className="small muted" style={{ marginTop: 10 }}>{<StaticText source={"Le script utilise la boîte Google de l’établissement : 100 destinataires par jour en gratuit, 1 500 avec Google Workspace. Le quota se réinitialise chaque jour, sans carte bancaire et sans domaine à acheter."} />}</p>
+      <summary className="strong" style={{ cursor: 'pointer' }}>{<StaticText source={"Voir le script du relais (Google Apps Script)"} />}</summary>
+      <p className="small muted" style={{ marginTop: 10 }}>{<StaticText source={"Le quota Apps Script est limité : actuellement 100 destinataires par période de 24 h pour un compte Gmail personnel et 1 500 pour Google Workspace. Les limites peuvent changer; ce n’est pas un envoi illimité."} />}</p>
+      <p className="small muted">{<StaticText source={"Dans Apps Script, ajoutez la propriété de script SNA_RELAY_SECRET et saisissez la même valeur dans le champ « Secret partagé ». Ne mettez pas le secret dans le code et ne partagez pas l’accès d’édition du projet."} />}</p>
       <pre style={{ maxHeight: 320, overflow: 'auto', fontSize: 12, padding: 12, borderRadius: 10, background: 'var(--surface-2)' }}>
         {RELAY_SCRIPT}
       </pre>
@@ -4291,6 +4252,293 @@ function PaymentsIntegrationCard() {
   );
 }
 
+type GmailInboxStatus = {
+  account: string;
+  oauthConfigured: boolean;
+  redirectUri: string;
+  connected: boolean;
+  connectedAt: string | null;
+  lastSyncAt: string | null;
+  lastSyncStatus: string;
+  lastSyncError: string | null;
+  needsReauthorization: boolean;
+  messageCount: number;
+  lastMessageAt: string | null;
+  retentionDays: number;
+};
+
+type GmailInboxMessage = {
+  id: string;
+  threadId: string | null;
+  receivedAt: string;
+  importedAt: string;
+  expiresAt: string;
+  headers: { name: string; value: string }[];
+  text: string;
+  bodyTruncated: boolean;
+};
+
+type GmailInboxMessagePage = { messages: GmailInboxMessage[]; nextCursor: string | null };
+
+type GmailInboxSyncResult = {
+  ok: boolean;
+  skipped?: boolean;
+  connected?: boolean;
+  pages?: number;
+  listed?: number;
+  imported?: number;
+  skippedMessages?: number;
+  complete?: boolean;
+};
+
+function gmailHeaderValue(message: GmailInboxMessage, name: string) {
+  return message.headers.find((header) => header.name.toLowerCase() === name.toLowerCase())?.value ?? '';
+}
+
+function GmailInboxCard() {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const { user } = useAuth();
+  const { success, info, error: toastError } = useToast();
+  const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isOwner = user?.platformRole === 'owner';
+  const [oauthNotice, setOauthNotice] = useState<string | null>(null);
+  const [olderMessages, setOlderMessages] = useState<GmailInboxMessage[]>([]);
+  const [olderCursor, setOlderCursor] = useState<string | null>(null);
+  const [hasLoadedOlder, setHasLoadedOlder] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const result = searchParams.get('gmail');
+    if (!isOwner || !result) return;
+    setOauthNotice(result);
+    const next = new URLSearchParams(searchParams);
+    next.delete('gmail');
+    setSearchParams(next, { replace: true });
+  }, [isOwner, searchParams, setSearchParams]);
+
+  const statusQuery = useQuery({
+    queryKey: ['platform', 'gmail-inbox', 'status'],
+    queryFn: () => get<GmailInboxStatus>('/platform/gmail-inbox/status'),
+    enabled: isOwner,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+  const messagesQuery = useQuery({
+    queryKey: ['platform', 'gmail-inbox', 'messages'],
+    queryFn: () => get<GmailInboxMessagePage>('/platform/gmail-inbox/messages?limit=25'),
+    enabled: isOwner && (statusQuery.data?.connected === true || Number(statusQuery.data?.messageCount ?? 0) > 0),
+    staleTime: 30_000,
+  });
+
+  const connect = useMutation({
+    mutationFn: () => post<{ url: string }>('/platform/gmail-inbox/oauth/start', {}),
+    onSuccess: (result) => { window.location.assign(result.url); },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Connexion Gmail impossible.')),
+  });
+  const sync = useMutation({
+    mutationFn: () => post<GmailInboxSyncResult>('/platform/gmail-inbox/sync', {}),
+    onSuccess: (result) => {
+      setOlderMessages([]);
+      setOlderCursor(null);
+      setHasLoadedOlder(false);
+      setSelectedId(null);
+      queryClient.invalidateQueries({ queryKey: ['platform', 'gmail-inbox'] });
+      if (result.skipped) info(__snaT('La boîte Gmail n’est pas encore connectée.'));
+      else if (result.complete) success(__snaT('Synchronisation Gmail terminée.'), __snaT('{count} nouveau(x) message(s) importé(s).', { count: result.imported ?? 0 }));
+      else info(__snaT('Import partiel : la suite sera reprise automatiquement au prochain passage.'));
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Synchronisation Gmail impossible.')),
+  });
+  const disconnect = useMutation({
+    mutationFn: () => del<{ ok: boolean }>('/platform/gmail-inbox/connection'),
+    onSuccess: () => {
+      setOlderMessages([]);
+      setOlderCursor(null);
+      setHasLoadedOlder(false);
+      setSelectedId(null);
+      success(__snaT('Boîte Gmail déconnectée.'), __snaT('Les messages importés restent consultables jusqu’à leur suppression automatique à 90 jours.'));
+      queryClient.invalidateQueries({ queryKey: ['platform', 'gmail-inbox'] });
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Déconnexion Gmail impossible.')),
+  });
+  const loadOlder = useMutation({
+    mutationFn: (cursor: string) => get<GmailInboxMessagePage>(`/platform/gmail-inbox/messages${qs({ limit: 25, before: cursor })}`),
+    onSuccess: (page) => {
+      setOlderMessages((current) => [...current, ...page.messages]);
+      setOlderCursor(page.nextCursor);
+      setHasLoadedOlder(true);
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Chargement des anciens messages impossible.')),
+  });
+
+  if (!isOwner) return null;
+
+  const status = statusQuery.data;
+  const messages = [...(messagesQuery.data?.messages ?? []), ...olderMessages];
+  const selected = messages.find((message) => message.id === selectedId) ?? messages[0] ?? null;
+  const connectLabel = status?.connected ? __snaT('Reconnecter la boîte') : __snaT('Connecter la boîte Gmail');
+
+  return (
+    <Card>
+      <div className="card-head">
+        <div>
+          <h3>{__snaT('Boîte de réception Gmail')}</h3>
+          <p className="small muted">{__snaT('Import en lecture seule de businesscongo.info@gmail.com. Seuls les en-têtes et le texte sont conservés; les pièces jointes ne sont pas importées.')}</p>
+        </div>
+        <Badge tone={status?.connected ? 'success' : 'warning'}>
+          {__snaT(statusQuery.isLoading ? 'Vérification…' : status?.connected ? 'Connecté' : 'Non connecté')}
+        </Badge>
+      </div>
+      <div className="card-body stack gap-14">
+        <div className="callout info">
+          <Mail size={17} />
+          <div className="small">
+            <strong>{__snaT('Lecture réservée au propriétaire de la plateforme')}</strong>
+            <p>{__snaT('Les nouveaux messages entrants dans la boîte de réception sont recherchés toutes les cinq minutes. Chaque message est supprimé 90 jours après sa réception; la connexion peut être coupée sans effacer les messages déjà importés.')}</p>
+          </div>
+        </div>
+
+        {oauthNotice === 'connected' && (
+          <div className="callout info"><Check size={17} /><p className="small">{__snaT('Boîte Gmail connectée. Le premier import sera lancé au prochain passage de synchronisation.')}</p></div>
+        )}
+        {oauthNotice && ['error', 'denied', 'state-error'].includes(oauthNotice) && (
+          <div className="callout warning"><AlertTriangle size={17} /><p className="small">{__snaT(oauthNotice === 'denied'
+            ? 'Autorisation Google annulée; aucun nouveau message n’a été importé.'
+            : oauthNotice === 'state-error'
+              ? 'État OAuth expiré ou invalide. Relancez la connexion depuis cette page.'
+              : 'La connexion n’a pas abouti. Vérifiez le consentement Google et sélectionnez exactement businesscongo.info@gmail.com.')}</p></div>
+        )}
+
+        {!status?.oauthConfigured && (
+          <div className="callout warning">
+            <AlertTriangle size={17} />
+            <div className="small">
+              <strong>{__snaT('Configuration OAuth Google requise')}</strong>
+              <p>{__snaT('Ajoutez GMAIL_OAUTH_CLIENT_ID et GMAIL_OAUTH_CLIENT_SECRET aux variables du serveur, puis autorisez cette URL de redirection dans le client OAuth Google :')}</p>
+              <code style={{ overflowWrap: 'anywhere' }}>{status?.redirectUri ?? '/api/platform/gmail-inbox/oauth/callback'}</code>
+            </div>
+          </div>
+        )}
+
+        {status?.lastSyncError && (
+          <div className="callout warning">
+            <AlertTriangle size={17} />
+            <div className="small">
+              <strong>{__snaT(status.needsReauthorization ? 'Autorisation Gmail à renouveler' : 'Dernière synchronisation incomplète')}</strong>
+              <p>{status.lastSyncError}</p>
+            </div>
+          </div>
+        )}
+
+        {statusQuery.isError && (
+          <div className="callout warning"><AlertTriangle size={17} /><p className="small">{__snaT('État Gmail indisponible. Actualisez la page ou vérifiez les droits du propriétaire.')}</p></div>
+        )}
+
+        <div className="row gap-8 wrap">
+          {!status?.connected || status.needsReauthorization ? (
+            <Button variant="primary" icon={MailCheck} loading={connect.isPending} disabled={!status?.oauthConfigured} onClick={() => connect.mutate()}>
+              {connectLabel}
+            </Button>
+          ) : (
+            <>
+              <Button variant="secondary" icon={RefreshCw} loading={sync.isPending} onClick={() => sync.mutate()}>
+                {__snaT('Synchroniser maintenant')}
+              </Button>
+              <Button variant="ghost" icon={RefreshCw} loading={statusQuery.isFetching || messagesQuery.isFetching} onClick={() => {
+                setOlderMessages([]);
+                setOlderCursor(null);
+                setHasLoadedOlder(false);
+                setSelectedId(null);
+                void statusQuery.refetch();
+                void messagesQuery.refetch();
+              }}>{__snaT('Actualiser')}</Button>
+            </>
+          )}
+          {!status?.connected && status && status.messageCount > 0 && (
+            <Button variant="ghost" icon={RefreshCw} loading={messagesQuery.isFetching} onClick={() => {
+              setOlderMessages([]);
+              setOlderCursor(null);
+              setHasLoadedOlder(false);
+              setSelectedId(null);
+              void messagesQuery.refetch();
+            }}>
+              {__snaT('Actualiser')}
+            </Button>
+          )}
+          {status?.connected && (
+            <Button variant="danger" icon={XCircle} loading={disconnect.isPending} onClick={() => {
+              if (window.confirm(__snaT('Déconnecter Gmail ? Les messages archivés resteront jusqu’à leur échéance de 90 jours.'))) disconnect.mutate();
+            }}>{__snaT('Déconnecter')}</Button>
+          )}
+        </div>
+
+        {status && (status.connected || status.messageCount > 0) && (
+          <>
+            <div className="row gap-8 wrap small muted">
+              <span><strong>{status.messageCount}</strong> {__snaT('message(s) conservé(s)')}</span>
+              <span>·</span>
+              <span>{status.lastSyncAt
+                ? __snaT('Dernière synchronisation : {date}', { date: formatDateTime(status.lastSyncAt) })
+                : __snaT('Aucune synchronisation terminée')}</span>
+              <span>·</span>
+              <span>{__snaT('Rétention : 90 jours')}</span>
+            </div>
+
+            {messagesQuery.isLoading ? <TableSkeleton rows={3} cols={2} /> : messagesQuery.isError ? (
+              <div className="callout warning"><AlertTriangle size={17} /><p className="small">{__snaT('Impossible de charger les messages importés. Actualisez la liste.')}</p></div>
+            ) : messages.length === 0 ? (
+              <div className="empty-state"><Mail size={20} /><p>{__snaT('Aucun nouveau message importé pour le moment.')}</p></div>
+            ) : (
+              <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: 'minmax(220px, 0.85fr) minmax(0, 1.6fr)', gap: 14 }}>
+                <div className="stack gap-8" aria-label={__snaT('Messages importés')}>
+                  {messages.map((message) => {
+                    const subject = gmailHeaderValue(message, 'Subject') || __snaT('(sans objet)');
+                    const from = gmailHeaderValue(message, 'From') || __snaT('Expéditeur inconnu');
+                    const active = selected?.id === message.id;
+                    return (
+                      <button key={message.id} type="button" onClick={() => setSelectedId(message.id)}
+                        style={{ textAlign: 'left', width: '100%', padding: 12, border: '1px solid var(--border)', borderRadius: 12, background: active ? 'var(--surface-2)' : 'transparent', color: 'inherit', cursor: 'pointer' }}>
+                        <strong className="small" style={{ display: 'block', overflowWrap: 'anywhere' }}>{subject}</strong>
+                        <span className="tiny muted" style={{ display: 'block', marginTop: 4, overflowWrap: 'anywhere' }}>{from}</span>
+                        <span className="tiny muted">{formatDateTime(message.receivedAt)}</span>
+                      </button>
+                    );
+                  })}
+                  {(hasLoadedOlder ? olderCursor : messagesQuery.data?.nextCursor) && (
+                    <Button size="sm" variant="secondary" loading={loadOlder.isPending} onClick={() => {
+                      const cursor = hasLoadedOlder ? olderCursor : messagesQuery.data?.nextCursor;
+                      if (cursor) loadOlder.mutate(cursor);
+                    }}>{__snaT('Charger les messages plus anciens')}</Button>
+                  )}
+                </div>
+                {selected && (
+                  <div className="stack gap-10" style={{ minWidth: 0 }}>
+                    <div className="stack gap-4 small" style={{ overflowWrap: 'anywhere' }}>
+                      {selected.headers.map((header, index) => (
+                        <div key={`${header.name}-${index}`}><strong>{header.name}:</strong> {header.value}</div>
+                      ))}
+                    </div>
+                    <div className="callout info"><div className="small">
+                      <strong>{__snaT('Texte du message')}</strong>
+                      {selected.bodyTruncated && <p>{__snaT('Le texte dépasse la limite de conservation et a été tronqué.')}</p>}
+                      <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 420, overflow: 'auto', margin: '8px 0 0', font: 'inherit' }}>
+                        {selected.text || __snaT('Aucun texte lisible dans ce message.')}
+                      </pre>
+                    </div></div>
+                    <span className="tiny muted">{__snaT('Suppression automatique prévue le {date}', { date: formatDateTime(selected.expiresAt) })}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 function IntegrationsTab() {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
@@ -4435,7 +4683,8 @@ function IntegrationsTab() {
     mutationFn: async () => {
       await put('/platform/integration/mail', mailPayload());
       return post<{
-        ok: boolean; provider: string | null; fallback?: boolean; host?: string; port?: number;
+        ok: boolean; provider: string | null; fallback?: boolean; senderFallback?: boolean;
+        from?: string; host?: string; port?: number;
         latencyMs: number; error: string | null; advice?: string;
       }>('/platform/integration/mail/verify', {});
     },
@@ -4446,17 +4695,24 @@ function IntegrationsTab() {
           : result.provider === 'relay' ? 'relais e-mail'
           : result.provider === 'brevo' ? 'clé Brevo'
           : 'Resend';
-        success(
-          result.fallback
-            ? result.provider === 'relay'
-              ? __snaT("Le relais de secours a accepté le test en {value1} ms; le fournisseur principal est indisponible. Vérifiez la boîte et les indésirables : l’acceptation ne confirme pas la livraison.", { value1: result.latencyMs })
-              : result.provider === 'brevo'
-                ? __snaT("La clé API Brevo du secours est valide; vérifiez aussi l’expéditeur dans Brevo et envoyez un test pour confirmer la livraison.")
-                : __snaT("Le fournisseur de secours {value1} fonctionne; le fournisseur principal est indisponible.", { value1: canal })
-            : result.provider === 'relay'
-              ? __snaT("Relais joignable en {value1} ms — il a accepté le test. Vérifiez la boîte et les indésirables : cela ne confirme pas la livraison.", { value1: result.latencyMs })
-              : __snaT("Connexion {value1} vérifiée en {value2} ms — les e-mails peuvent partir.", { value1: canal, value2: result.latencyMs }),
-        );
+        if (result.senderFallback) {
+          success(
+            __snaT('Clé Resend valide, mais l’expéditeur principal n’est pas vérifié.'),
+            __snaT('Un domaine vérifié sera utilisé : {value1}. Ce contrôle n’envoie pas d’e-mail; utilisez ensuite « Envoyer un test » vers une adresse que vous contrôlez.', { value1: result.from ?? '—' }),
+          );
+        } else {
+          success(
+            result.fallback
+              ? result.provider === 'relay'
+                ? __snaT("Le relais de secours a accepté le test en {value1} ms; le fournisseur principal est indisponible. Vérifiez la boîte et les indésirables : l’acceptation ne confirme pas la livraison.", { value1: result.latencyMs })
+                : result.provider === 'brevo'
+                  ? __snaT("La clé API Brevo du secours est valide; vérifiez aussi l’expéditeur dans Brevo et envoyez un test pour confirmer la livraison.")
+                  : __snaT("Le fournisseur de secours {value1} fonctionne; le fournisseur principal est indisponible.", { value1: canal })
+              : result.provider === 'relay'
+                ? __snaT("Relais joignable en {value1} ms — il a accepté le test. Vérifiez la boîte et les indésirables : cela ne confirme pas la livraison.", { value1: result.latencyMs })
+                : __snaT("Connexion {value1} vérifiée en {value2} ms — les e-mails peuvent partir.", { value1: canal, value2: result.latencyMs }),
+          );
+        }
       } else {
         toastError(result.advice || result.error || __snaT('Vérification impossible.'));
       }
@@ -4540,13 +4796,17 @@ function IntegrationsTab() {
   const sender = data?.sender;
   const senderDomain = sender?.domain ?? null;
   const senderRecords = sender?.records ?? [];
-  const senderProblem = senderDomain && mail?.provider !== 'smtp'
-    ? sender?.exists === false
-      ? `Le domaine « ${senderDomain} » n’existe pas dans le DNS : aucun fournisseur ne pourra le vérifier, donc les e-mails seront refusés.`
-      : sender?.verified === false
-        ? `Le domaine « ${senderDomain} » existe, mais Resend ne l’a pas encore vérifié : DKIM/SPF ne sont pas publiés, les envois vers vos familles seront refusés.`
-        : ''
-    : '';
+  const senderProblem = mail?.provider === 'resend' && sender?.resendDev
+    ? __snaT('L’adresse de test Resend @resend.dev n’est jamais utilisée pour les destinataires. Les envois nécessitent un domaine vérifié ou un expéditeur de secours autorisé; sinon, ils échouent.')
+    : senderDomain && mail?.provider === 'resend'
+      ? sender?.providerError
+        ? __snaT('Vérification Resend impossible : {error}. Vérifiez la clé API; le statut d’envoi n’est pas confirmé.', { error: sender.providerError })
+        : sender?.exists === false
+          ? __snaT('Le domaine {domain} n’existe pas dans le DNS et cet expéditeur ne peut pas être vérifié. Un autre domaine vérifié ou un secours autorisé est nécessaire pour envoyer.', { domain: senderDomain })
+          : sender?.verified === false || (sender?.providerChecked && !sender?.providerStatus)
+            ? __snaT('Le domaine {domain} n’est pas vérifié dans ce compte Resend; cet expéditeur sera refusé. Vérifiez DKIM/SPF ou choisissez un autre domaine vérifié, puis envoyez un test.', { domain: senderDomain })
+            : ''
+      : '';
 
   return (
     <div className="stack gap-16">
@@ -4666,7 +4926,7 @@ function IntegrationsTab() {
                     ))}
                   </div>
                 )}
-                <p className="small muted">{<StaticText source={"En attendant la vérification, enregistrez un expéditeur déjà vérifié (ou passez en SMTP avec un mot de passe d’application Gmail) : les messages partent alors immédiatement."} />}{sender?.fallbackDomain ? ` ${__snaT('Repli automatique actuel : {domain}.', { domain: sender.fallbackDomain })}` : ''}
+                <p className="small muted">{<StaticText source={"En attendant la vérification, choisissez un fournisseur et un expéditeur déjà autorisés. Envoyez ensuite un test à une adresse que vous contrôlez; l’acceptation du relais ne garantit pas la réception."} />}{sender?.fallbackDomain ? ` ${__snaT('Repli automatique actuel : {domain}.', { domain: sender.fallbackDomain })}` : ''}
                 </p>
               </div>
             </div>
@@ -4674,7 +4934,7 @@ function IntegrationsTab() {
           <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <Field label={__snaT("Fournisseur")}>
               <Select value={mailForm.provider} onChange={(event) => setMailForm({ ...mailForm, provider: event.target.value })}>
-                <option value="relay">{<StaticText source={"Relais maison — gratuit, sans domaine (recommandé)"} />}</option>
+                <option value="relay">{<StaticText source={"Relais Google Apps Script — quota quotidien (recommandé)"} />}</option>
                 <option value="brevo">{<StaticText source={"Brevo (clé API, sans domaine)"} />}</option>
                 <option value="resend">{<StaticText source={"Resend (clé API)"} />}</option>
                 <option value="smtp">{<StaticText source={"SMTP (Gmail, Brevo, Mailjet…)"} />}</option>
@@ -4691,7 +4951,7 @@ function IntegrationsTab() {
               <div className="callout info">
                 <Info size={17} />
                 <div className="small">
-                  <strong>{<StaticText source={"Le relais maison : gratuit, dans la limite du quota Google"} />}</strong>
+                  <strong>{<StaticText source={"Le relais Google Apps Script : quota quotidien, pas illimité"} />}</strong>
                   <p>{<StaticText source={"Aucun domaine à vérifier. Une petite passerelle Google Apps Script reliée à la boîte Gmail reçoit un appel HTTPS et envoie le message. Tout passe par le port 443, mais Google applique un quota quotidien : activez le secours Brevo ci-dessous si vous voulez éviter d’attendre son renouvellement."} />}</p>
                   <p className="muted">{<StaticText source={"Collez l’URL "} />}<code>/exec</code>{<StaticText source={" du déploiement, puis le même secret que dans le script. Les réglages saisis sont "} />}<strong>{<StaticText source={"enregistrés automatiquement"} />}</strong>{<StaticText source={" avant chaque test : cliquez sur "} />}<strong>{<StaticText source={"Envoyer un test"} />}</strong>{<StaticText source={" et lisez le résultat."} />}</p>
                 </div>
@@ -4704,7 +4964,7 @@ function IntegrationsTab() {
                     placeholder={__snaT("https://script.google.com/macros/s/…/exec")}
                   />
                 </Field>
-                <Field label={__snaT("Secret partagé")} hint={__snaT("La même valeur que dans le script (const SECRET).")}>
+                <Field label={__snaT("Secret partagé")} hint={__snaT("La même valeur que la propriété de script SNA_RELAY_SECRET dans Apps Script.")}>
                   <Input
                     type="password"
                     value={mailForm.relaySecret}
@@ -4777,7 +5037,7 @@ function IntegrationsTab() {
           ) : null}
 
           {mailForm.provider === 'resend' ? (
-            <Field label={__snaT("Clé API Resend")} hint={__snaT("resend.com → API Keys (gratuit : 3 000 e-mails/mois).")}>
+            <Field label={__snaT("Clé API Resend")} hint={__snaT("resend.com → API Keys (quota gratuit selon l’offre; domaine d’expéditeur vérifié requis pour les destinataires).")}>
               <Input type="password" value={mailForm.apiKey} onChange={(event) => setMailForm({ ...mailForm, apiKey: event.target.value })} placeholder={__snaT("re_••••••••")} />
             </Field>
           ) : mailForm.provider === 'smtp' ? (
@@ -4877,6 +5137,8 @@ function IntegrationsTab() {
           )}
         </div>
       </Card>
+
+      <GmailInboxCard />
 
       <PaymentsIntegrationCard />
 

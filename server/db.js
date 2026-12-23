@@ -290,6 +290,31 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value TEXT,
   updated_at TEXT NOT NULL
 );
+
+-- Boîte entrante de la plateforme : seuls les en-têtes et le texte décodé sont
+-- conservés; les pièces jointes et le HTML brut ne sont jamais archivés.
+CREATE TABLE IF NOT EXISTS gmail_inbox_messages (
+  gmail_message_id TEXT PRIMARY KEY,
+  thread_id TEXT,
+  received_at TEXT NOT NULL,
+  imported_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  headers_json TEXT NOT NULL,
+  text_body TEXT NOT NULL,
+  body_truncated INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_gmail_inbox_expiry_received
+  ON gmail_inbox_messages(expires_at, received_at DESC);
+
+-- Le jeton OAuth d'état est haché, lié à l'utilisateur propriétaire et à 10 min.
+CREATE TABLE IF NOT EXISTS gmail_oauth_states (
+  state_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gmail_oauth_state_expiry
+  ON gmail_oauth_states(expires_at);
 `;
 
 /**

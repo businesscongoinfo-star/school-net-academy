@@ -20,6 +20,10 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/cron/gmail-inbox",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/cron/dunning",
       "schedule": "0 6 * * *"
     },

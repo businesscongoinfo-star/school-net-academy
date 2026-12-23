@@ -94,18 +94,22 @@ export function normalizeSmtpPassword(value) {
  * Réglages e-mail : la base (interface d'administration) est prioritaire sur
  * les variables d'environnement, pour permettre une mise en route sans redéploiement.
  *
- * `fallbackFrom` est utilisé automatiquement quand le domaine de l'expéditeur
- * n'est pas encore vérifié chez Resend : l'envoi d'un lien de réinitialisation
- * ne doit jamais rester bloqué à cause d'une configuration DNS en attente.
+ * `fallbackFrom` doit être configuré explicitement. L'adresse de test
+ * `onboarding@resend.dev` ne peut pas servir de repli de production : Resend
+ * limite cet expéditeur à la boîte du propriétaire de la clé.
  */
 export function mailConfig() {
   const stored = getSetting('mail', {}) || {};
   const rawFrom = process.env.MAIL_FROM || stored.from || 'School Net Academy <no-reply@school-net-academy.com>';
   const sender = normalizeSender(rawFrom);
-  const fallbackRaw = process.env.MAIL_FALLBACK_FROM
-    || stored.fallbackFrom
-    || 'School Net Academy <onboarding@resend.dev>';
-  const fallback = normalizeSender(fallbackRaw, 'School Net Academy <onboarding@resend.dev>');
+  const fallbackRaw = process.env.MAIL_FALLBACK_FROM || stored.fallbackFrom || '';
+  const parsedFallback = fallbackRaw ? normalizeSender(fallbackRaw, '') : null;
+  // Resend autorise son domaine de test `resend.dev` uniquement pour la boîte
+  // du propriétaire de la clé : il ne doit jamais apparaître comme secours
+  // pour les familles, même si l'ancienne valeur est encore stockée.
+  const fallbackFrom = parsedFallback?.valid
+    && !parsedFallback.address.toLowerCase().endsWith('@resend.dev')
+    ? parsedFallback.from : null;
   /*
    * Relais maison : une simple URL HTTPS (Google Apps Script, passerelle
    * interne, serveur SMTP de l'école exposé en HTTP). C'est le seul mode qui
@@ -149,7 +153,7 @@ export function mailConfig() {
     from: sender.from,
     fromAddress: sender.address,
     fromValid: sender.valid,
-    fallbackFrom: fallback.from,
+    fallbackFrom,
     replyTo: safeContactEmail(stored.replyTo) || supportContact().email,
     resendApiKey: stored.apiKey || process.env.RESEND_API_KEY || '',
     smtp: {

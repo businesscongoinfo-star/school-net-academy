@@ -252,7 +252,7 @@ export async function notifyApplicant(admission, {
   };
 }
 
-/** Diffusion d'une annonce selon son audience (notification, e-mail et SMS aux familles). */
+/** Diffusion d'une annonce à l'audience choisie (in-app, e-mail et SMS parental). */
 export async function notifyAnnouncement({ announcement, schoolId, excludeUserId = null }) {
   if (!announcement) return 0;
   const eventKind = announcement.category === 'communique' ? 'communique' : 'annonce';
@@ -262,7 +262,7 @@ export async function notifyAnnouncement({ announcement, schoolId, excludeUserId
     : audience === 'enseignants' ? ['teacher']
       : audience === 'eleves' ? ['student']
         : ['admin', 'teacher', 'parent', 'student'];
-  const recipients = staffOf(schoolId, roles).filter((user) => user.id !== excludeUserId);
+  const recipients = staffOf(schoolId, roles).filter((user) => user.id !== excludeUserId && user.status === 'actif');
   recipients.forEach((user) => {
     try {
       notify({
@@ -275,10 +275,11 @@ export async function notifyAnnouncement({ announcement, schoolId, excludeUserId
   const emailAllowed = channelEnabled(eventKind, 'email', schoolId);
   const smsAllowed = channelEnabled(eventKind, 'sms', schoolId);
   const whatsappAllowed = channelEnabled(eventKind, 'whatsapp', schoolId);
-  // Les e-mails admin/enseignant doivent aussi être mis en file quand le
-  // fournisseur est momentanément indisponible; les comptes étudiants ont un
-  // alias interne sans boîte réelle et restent exclus.
-  const targets = recipients.filter((user) => ['parent', 'teacher', 'admin'].includes(user.role));
+  // Les e-mails sont mis en file même si le fournisseur est momentanément
+  // indisponible. Les comptes étudiants avec alias interne `.invalid` n'ont
+  // pas de boîte réelle; les comptes avec adresse réelle reçoivent l'annonce.
+  const targets = recipients.filter((user) => ['parent', 'teacher', 'admin'].includes(user.role)
+    || (user.role === 'student' && !String(user.email ?? '').trim().toLowerCase().endsWith('.invalid')));
   for (let index = 0; index < targets.length; index += 8) {
     const batch = targets.slice(index, index + 8);
     await Promise.all(batch.map(async (user) => {
@@ -361,7 +362,8 @@ export async function notifyTicketCreator(ticket, { title, body = '', sms = '', 
 
 /**
  * Point d'entrée unique pour « l'école fait quelque chose pour un élève » :
- * le tuteur est prévenu in-app, par SMS (si fourni) et surtout **par e-mail**.
+ * le tuteur est prévenu in-app et par e-mail, avec SMS si le canal est activé;
+ * le compte d'un étudiant universitaire actif reçoit aussi sa notification.
  *
  * @param {object} options studentId, kind, title, body, sms, link, email
  */
@@ -369,7 +371,12 @@ export async function notifyStudent(studentId, {
   kind, title, body = '', sms = '', link = '/app/mes-enfants', email = true,
 }) {
   if (!studentId) return null;
-  return notifyGuardian(studentId, { kind, title, body: body || title, sms, link, email }).catch(() => null);
+  // Les étudiants universitaires actifs reçoivent aussi les notifications qui
+  // les concernent directement; les élèves du secondaire restent notifiés via
+  // leur famille (includeStudent est ignoré pour studentType !== 'etudiant').
+  return notifyGuardian(studentId, {
+    kind, title, body: body || title, sms, link, email, includeStudent: true,
+  }).catch(() => null);
 }
 
 /**
@@ -416,6 +423,7 @@ export async function notifyGrade({ studentId, subject, score, term, schoolId })
     title: `Nouvelle note en ${subject}`,
     body: `Une note de ${score}/20 a été enregistrée en ${subject} (${term}).`,
     link: '/app/mes-enfants',
+    includeStudent: true,
   }).catch(() => null);
 }
 

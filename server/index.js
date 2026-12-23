@@ -11,6 +11,7 @@ import { runAutomaticAbsenceJob } from './attendanceAutomation.js';
 import { runAutomaticDunningJob } from './financeDunning.js';
 import { runSchoolExpiryAlerts } from './superadmin-alerts.js';
 import { runScheduledEducationNews } from './newsAutomation.js';
+import { runGmailInboxWorker } from './gmailInbox.js';
 
 /*
  * Un envoi de notification ou une intégration qui échoue ne doit jamais arrêter
@@ -130,6 +131,29 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   const educationNewsTimer = setInterval(() => { void runEducationNews(); }, 60_000);
   educationNewsTimer.unref?.();
   setTimeout(() => { void runEducationNews(); }, 15_000).unref?.();
+
+  let gmailInboxJobRunning = false;
+  const runGmailInbox = async () => {
+    if (gmailInboxJobRunning) return;
+    gmailInboxJobRunning = true;
+    try {
+      const result = await runGmailInboxWorker();
+      if (result.saved === false || !result.ok) {
+        console.warn(`[gmail-inbox] synchronisation différée : ${result.reason ?? result.error ?? 'état partagé non confirmé'}`);
+      } else if (result.imported) {
+        console.log(`[gmail-inbox] ${result.imported} message(s) importé(s), ${result.pages ?? 0} page(s)`);
+      }
+    } catch {
+      console.error('[gmail-inbox] synchronisation indisponible; une reprise est prévue.');
+    } finally {
+      gmailInboxJobRunning = false;
+    }
+  };
+  // Synchronisation légère toutes les cinq minutes; le cron Vercel utilise le
+  // même verrou d'instantané et les identifiants Gmail dédupliqués.
+  const gmailInboxTimer = setInterval(() => { void runGmailInbox(); }, 5 * 60_000);
+  gmailInboxTimer.unref?.();
+  setTimeout(() => { void runGmailInbox(); }, 20_000).unref?.();
 });
 
 const shutdown = async () => {

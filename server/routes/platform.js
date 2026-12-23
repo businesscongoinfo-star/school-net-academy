@@ -51,6 +51,11 @@ import {
   readNewsSettings, validateOfficialFeedUrl,
 } from '../newsAutomation.js';
 import {
+  completeGmailOAuth, consumeGmailOAuthState, createGmailOAuthState, createGmailOAuthUrl,
+  disconnectGmailInbox, gmailInboxStatus, gmailOAuthRedirectUri, listGmailInboxMessages,
+  syncGmailInbox,
+} from '../gmailInbox.js';
+import {
   deferSuperAdminAlert, deferUserSuspensionAlert, deferSchoolStatusAlert, deferConfirmedFeePayment,
 } from '../superadmin-alerts.js';
 
@@ -2220,6 +2225,73 @@ router.post('/demo/purge', requirePlatform('owner'), asyncHandler(async (req, re
 
 /* ------------------------------ Intégrations ------------------------------ */
 
+/*
+ * Boîte Gmail entrante de la plateforme : OAuth en lecture seule, compte
+ * imposé, contenu consultable uniquement par le propriétaire de la plateforme.
+ */
+router.get('/gmail-inbox/status', requirePlatform('owner'), (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(gmailInboxStatus());
+});
+
+router.get('/gmail-inbox/messages', requirePlatform('owner'), (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const limit = Math.max(1, Math.min(100, Math.floor(Number(req.query.limit) || 25)));
+  const before = typeof req.query.before === 'string' ? req.query.before : null;
+  res.json(listGmailInboxMessages({ limit, before }));
+});
+
+router.post('/gmail-inbox/oauth/start', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const state = createGmailOAuthState(req.user.id);
+  const url = createGmailOAuthUrl(state);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ url, redirectUri: gmailOAuthRedirectUri() });
+}));
+
+router.get('/gmail-inbox/oauth/callback', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const state = String(req.query.state ?? '');
+  if (!state || !consumeGmailOAuthState(state, req.user.id)) {
+    res.redirect('/plateforme?tab=integrations&gmail=state-error');
+    return;
+  }
+  if (req.query.error) {
+    res.redirect('/plateforme?tab=integrations&gmail=denied');
+    return;
+  }
+  const code = String(req.query.code ?? '');
+  if (!code || code.length > 4_096) {
+    res.redirect('/plateforme?tab=integrations&gmail=error');
+    return;
+  }
+  try {
+    await completeGmailOAuth(code);
+    await logEvent('gmail_inbox_connected', { account: 'businesscongo.info@gmail.com' });
+    res.redirect('/plateforme?tab=integrations&gmail=connected');
+  } catch (error) {
+    await logEvent('gmail_inbox_connect_failed', {
+      code: String(error?.code ?? 'oauth_error').slice(0, 80),
+    }).catch(() => null);
+    res.redirect('/plateforme?tab=integrations&gmail=error');
+  }
+}));
+
+router.post('/gmail-inbox/sync', requirePlatform('owner'), asyncHandler(async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const result = await syncGmailInbox();
+  await logEvent('gmail_inbox_sync_requested', {
+    imported: Number(result.imported ?? 0), pages: Number(result.pages ?? 0), complete: result.complete === true,
+  });
+  res.json(result);
+}));
+
+router.delete('/gmail-inbox/connection', requirePlatform('owner'), asyncHandler(async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const result = await disconnectGmailInbox();
+  await logEvent('gmail_inbox_disconnected', { account: result.account });
+  res.json({ ok: true, ...result });
+}));
+
 router.get('/integrations', requirePlatform('manager', 'support', 'marketing', 'finance', 'closer'), asyncHandler(async (req, res) => {
   const mail = mailerStatus();
   res.json({
@@ -2236,7 +2308,7 @@ router.get('/integrations', requirePlatform('manager', 'support', 'marketing', '
       configured: aiReady(), model: aiConfig().model, origin: aiConfig().origin,
       hint: aiConfig().hint, lastCheck: aiConfig().lastCheck,
     },
-    settings: publicSettings(),
+    settings: publicSettings().filter((setting) => setting.key !== 'gmail_inbox'),
     sender: await (async () => {
       const diagnostics = await senderDiagnostics();
       return {

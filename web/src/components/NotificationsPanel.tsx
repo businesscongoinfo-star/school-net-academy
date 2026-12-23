@@ -152,7 +152,7 @@ export function NotificationsPanel() {
             <Badge tone={email.ready ? 'success' : 'warning'}>{email.ready ? 'Actif' : 'À configurer'}</Badge>
           </div>
           <div className="tiny muted mt-10" style={{ lineHeight: 1.7 }}>{<StaticText source={"Expéditeur : "} />}<strong>{email.from}</strong><br />
-            {email.fromValid === false && <>{<StaticText source={"Adresse incomplète — secours : "} />}{email.fallbackFrom}<br /></>}
+            {email.fromValid === false && <><StaticText source={"Adresse d’expédition incomplète : configurez une adresse valide et autorisée chez le fournisseur."} /><br /></>}
             {email.smtp?.host && <>{<StaticText source={"SMTP : "} />}{email.smtp.host}:{email.smtp.port}<br /></>}{<StaticText source={"Envoyés "} />}{data.mail.counts.sent}{<StaticText source={" · en attente "} />}{data.mail.counts.pending}{<StaticText source={" · échecs "} />}{data.mail.counts.failed}
           </div>
         </Card>
@@ -302,7 +302,7 @@ export function NotificationsPanel() {
         <div className="row gap-8" style={{ alignItems: 'flex-start' }}>
           <Info size={15} style={{ color: 'var(--primary)', marginTop: 2 }} />
           <div className="small muted" style={{ lineHeight: 1.75 }}>
-            <strong style={{ color: 'var(--ink)' }}>{<StaticText source={"Des e-mails gratuits, sans abonnement."} />}</strong>{' '}{<StaticText source={"Resend offre 3 000 messages par mois (déjà en place) ; un compte Gmail avec mot de passe d’application fonctionne aussi en SMTP, tout comme Brevo ou Mailjet en offre gratuite. Les messages non partis restent dans le journal de la super administration (Intégrations), d’où ils peuvent être relancés tant que le contenu est conservé (30 jours)."} />}</div>
+            <strong style={{ color: 'var(--ink)' }}>{<StaticText source={"Limites d’envoi e-mail"} />}</strong>{' '}{<StaticText source={"L’envoi dépend d’un fournisseur et d’un expéditeur autorisé. Resend exige un domaine vérifié; @resend.dev ne peut pas servir aux destinataires. Le SMTP peut être bloqué par l’hébergeur; configurez un relais HTTPS ou un fournisseur adapté. « Envoyé » signifie accepté par le relais, pas reçu. Les échecs ordinaires sont relançables au plus 30 jours; les liens et identifiants sensibles doivent être régénérés."} />}</div>
         </div>
       </Card>
     </div>
