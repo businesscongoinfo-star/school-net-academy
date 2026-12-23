@@ -9,6 +9,8 @@
 import { all, get } from './db.js';
 
 export const STANDARD_PLAN_IDS = Object.freeze(['essentiel', 'pro', 'universite']);
+/** Offres standard qui permettent d'ajouter des établissements (les offres créées ont leur propre réglage). */
+export const STANDARD_ADDITION_PLAN_IDS = Object.freeze(['pro', 'universite']);
 
 const parseList = (value) => {
   try {
@@ -30,6 +32,7 @@ export function customPlanFromRow(row) {
     seats: Number(row.seats),
     trialDays: Number(row.trial_days),
     popular: Number(row.popular) === 1,
+    canAddSchools: Number(row.can_add_schools) === 1,
     features: parseList(row.features),
     modules: parseList(row.modules),
     status: row.status,

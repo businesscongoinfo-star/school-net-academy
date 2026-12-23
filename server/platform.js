@@ -12,7 +12,7 @@ import { normalizeInstitutionType } from './institution-types.js';
 import { tenantFeatureEnabled } from './tenant-features.js';
 import { readContent } from './content.js';
 import { publicAppUrl } from './env.js';
-import { listCustomPlans } from './plans.js';
+import { listCustomPlans, STANDARD_ADDITION_PLAN_IDS } from './plans.js';
 
 /* ------------------------------- Offres ---------------------------------- */
 
@@ -94,6 +94,7 @@ export function getPlanCatalog({ includeArchived = false } = {}) {
       features,
       popular: typeof override?.popular === 'boolean' ? override.popular : Boolean(base.popular),
       manualOnly: base.id === 'universite',
+      canAddSchools: STANDARD_ADDITION_PLAN_IDS.includes(base.id),
       status: 'actif',
       custom: false,
     };
@@ -105,6 +106,9 @@ export function getPlanCatalog({ includeArchived = false } = {}) {
 
 /** Offre connue, y compris archivée : sert aux renouvellements et à l'historique. */
 export const planById = (id) => getPlanCatalog({ includeArchived: true }).find((plan) => plan.id === id) ?? null;
+
+/** Un établissement abonné à cette offre peut-il demander l'ajout d'un autre établissement ? */
+export const planCanAddSchools = (id) => Boolean(planById(id)?.canAddSchools);
 
 /** Offre que l'on peut encore vendre (inscription, paiement, activation). */
 export const sellablePlanById = (id) => getPlanCatalog().find((plan) => plan.id === id) ?? null;
@@ -230,7 +234,8 @@ export const PLATFORM_ROLES = {
   support: { label: 'Support', scope: 'Assistance aux établissements, lecture des comptes' },
   finance: { label: 'Finance', scope: 'Abonnements, paiements, factures, relances' },
   marketing: { label: 'Marketing', scope: 'Newsletter, campagnes, abonnés, contenus' },
-  closer: { label: 'Closer', scope: 'Prospects, essais en cours, conversions' },
+  closer: { label: 'Chargé commercial', scope: 'Prospects, essais en cours, conversions, demandes d’inscription' },
+  technique: { label: 'Chargé technique', scope: 'Santé des services, journal d’audit, tickets techniques, SMS en échec' },
 };
 
 export const isPlatformStaff = (user) => Boolean(user?.platform_role);

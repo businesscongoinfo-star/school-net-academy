@@ -961,6 +961,19 @@ CREATE TABLE IF NOT EXISTS subscription_plans (
   updated_at TEXT NOT NULL
 );
 
+-- Rôles personnalisés de l'équipe (server/platform-roles.js). Le rôle de base
+-- détermine les droits ; le libellé et la description sont ceux du rôle personnalisé.
+CREATE TABLE IF NOT EXISTS platform_custom_roles (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT '',
+  base_role TEXT NOT NULL CHECK (base_role IN ('manager', 'support', 'finance', 'marketing', 'closer', 'technique')),
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif', 'archive')),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS platform_metrics (
   id TEXT PRIMARY KEY,
   bucket TEXT NOT NULL,
@@ -1771,6 +1784,7 @@ export function migrate() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_students_program ON students(program_id);');
   // Plateforme multi-établissements (super administration, abonnements, agents)
   ensureColumn('users', 'platform_role', 'TEXT');
+  ensureColumn('users', 'platform_custom_role_id', 'TEXT');
   ensureColumn('users', 'tenant_id', 'TEXT');
   try {
     db.exec('CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id, role);');
@@ -1787,6 +1801,8 @@ export function migrate() {
   const tenantColumnsBeforePlatformSchema = db.prepare('PRAGMA table_info(tenants)').all().map((column) => column.name);
   db.exec(PLATFORM_SCHEMA);
   ensureColumn('tenants', 'institution_type', "TEXT NOT NULL DEFAULT 'ecole'");
+  // Services inclus dans l'offre au moment de la souscription (JSON). NULL = suit l'offre actuelle.
+  ensureColumn('tenants', 'plan_modules', 'TEXT');
   // Les établissements historiques reçoivent une catégorie descriptive équivalente
   // à leur fonctionnement technique, sans modifier `kind`.
   if (!tenantColumnsBeforePlatformSchema.includes('institution_type')) {
@@ -1867,6 +1883,8 @@ export function migrate() {
   backfillSchools();
   // ── Modules transverses : audit, supervision, support, activation ─────────
   db.exec(MODULE_SCHEMA);
+  // Ajout d'établissements autorisé par offre créée (la table est créée par MODULE_SCHEMA).
+  ensureColumn('subscription_plans', 'can_add_schools', 'INTEGER NOT NULL DEFAULT 0');
   // Sépare les décisions imposées par la plateforme des préférences locales
   // d'une école. Les anciennes décisions attribuées à un agent plateforme
   // deviennent des contrôles prioritaires, sans toucher aux choix de l'école.

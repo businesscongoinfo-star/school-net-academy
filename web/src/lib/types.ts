@@ -1,6 +1,6 @@
 export type Role = 'admin' | 'teacher' | 'parent' | 'staff' | 'student';
 
-export type PlatformRole = 'owner' | 'manager' | 'support' | 'finance' | 'marketing' | 'closer';
+export type PlatformRole = 'owner' | 'manager' | 'support' | 'finance' | 'marketing' | 'closer' | 'technique';
 
 export interface TenantSummary {
   id: string;
@@ -845,6 +845,15 @@ export interface PlatformTenant extends TenantSummary {
   lastSubscription?: { reference: string; amount: number; plan: string; createdAt: string; periodEnd: string } | null;
 }
 
+export interface PlatformCustomRole {
+  id: string;
+  label: string;
+  scope: string;
+  baseRole: PlatformRole;
+  baseLabel: string;
+  status: 'actif' | 'archive';
+}
+
 export interface PlatformStaff {
   id: string;
   name: string;
@@ -853,6 +862,10 @@ export interface PlatformStaff {
   title?: string | null;
   avatarColor?: string | null;
   platformRole: PlatformRole;
+  /** Rôle personnalisé attribué (le rôle de base `platformRole` garde les droits). */
+  customRoleId?: string | null;
+  customRoleLabel?: string | null;
+  roleLabel?: string | null;
   lastLoginAt?: string | null;
   createdAt: string;
   active?: boolean;

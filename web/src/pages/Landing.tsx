@@ -6,7 +6,7 @@ import {
   ArrowRight, BarChart3, BookOpen, CalendarCheck, ChevronLeft, ChevronRight, ClipboardList,
   GraduationCap, Megaphone, ShieldCheck, Users, Wallet, Award, ArrowUpRight, Check, CalendarDays,
   Bell, CreditCard, Globe2, MessageSquare, Nfc, QrCode, ScanLine, Sparkles, Building2,
-  UserCog, Smartphone, Send, Star, Rocket, Play, Pause, PlayCircle, Receipt, Landmark, School, Search, Menu, X, Download,
+  UserCog, Smartphone, Send, Star, Rocket, Wrench, Play, Pause, PlayCircle, Receipt, Landmark, School, Search, Menu, X, Download,
 } from 'lucide-react';
 import { Logo } from '../components/logo';
 import { NewsletterForm } from '../components/newsletter-form';
@@ -18,6 +18,16 @@ import { translatePublicCms } from '../lib/public-cms-translations';
 import { useLanguage, translate } from '../lib/language';
 import { LanguageSelector } from '../components/language-selector';
 import { StaticText } from '../components/static-text';
+
+type PublicCatalogPlan = {
+  id: string;
+  name: string;
+  tagline: string;
+  popular: boolean;
+  features: string[];
+  priceFcfa?: number;
+  period?: 'mois' | 'an';
+};
 
 
 const NAV = [
@@ -196,7 +206,20 @@ export function Landing() {
   const content = mergeContent(site.data);
   const universityContactHref = contactHref(content.contact, 'Ouverture de compte universitaire — School Net Academy');
   const publicContactHref = contactHref(content.contact);
-  const publicPlans = content.pricing.plans.filter((plan) => ['essentiel', 'pro'].includes(plan.id ?? ''));
+  // Offres publiées : le catalogue public inclut les offres créées par la super-administration
+  // et applique les textes et prix saisis dans Contenu > Tarifs. Repli sur le contenu si indisponible.
+  const publicCatalog = useQuery({
+    queryKey: ['public', 'plan-catalog'],
+    queryFn: () => get<{ plans: PublicCatalogPlan[] }>('/platform/catalog'),
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
+  const fallbackPlans: PublicCatalogPlan[] = content.pricing.plans
+    .filter((plan) => ['essentiel', 'pro'].includes(plan.id ?? ''))
+    .map((plan) => ({
+      id: plan.id ?? '', name: plan.name, tagline: plan.tagline, popular: Boolean(plan.popular), features: plan.features,
+    }));
+  const publicPlans: PublicCatalogPlan[] = publicCatalog.data?.plans?.length ? publicCatalog.data.plans : fallbackPlans;
   const heroTitle = heroText(content.hero.titleLine1, DEFAULT_CONTENT.hero.titleLine1, translation?.title ?? content.hero.titleLine1);
   const heroAccent = heroText(content.hero.titleAccent, DEFAULT_CONTENT.hero.titleAccent, translation?.accent ?? content.hero.titleAccent);
   const heroLead = heroText(content.hero.lead, DEFAULT_CONTENT.hero.lead, translation?.lead ?? content.hero.lead);
@@ -672,7 +695,8 @@ export function Landing() {
               { icon: ShieldCheck, role: 'Support', scope: 'Assistance, prolongation d\'essai, SMS' },
               { icon: Wallet, role: 'Financier', scope: 'Facturation, encaissements, revenus' },
               { icon: Megaphone, role: 'Marketeur', scope: 'Newsletter et base d\'abonnés' },
-              { icon: Rocket, role: 'Closer', scope: 'Conversion des essais en abonnements' },
+              { icon: Rocket, role: 'Chargé commercial', scope: 'Conversion des essais en abonnements' },
+              { icon: Wrench, role: 'Chargé technique', scope: 'Services, tickets techniques, SMS' },
             ].map((item) => (
               <div key={item.role} className="lp-role">
                 <span className="ic"><item.icon size={16} /></span>
@@ -800,8 +824,8 @@ export function Landing() {
                 {plan.popular && <span className="lp-price-flag"><Star size={12} /> {t("Le plus choisi")}</span>}
                 <strong className="lp-price-name">{defaultText(plan.name, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.name)}</strong>
                 <span className="lp-price-tag">{defaultText(plan.tagline, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.tagline)}</span>
-                {content.pricing.showPublicPrices === true && typeof plan.price === 'number' && (
-                  <span className="lp-price-amount">{formatCurrency(plan.price, 'XAF')}<span>{plan.period === 'an' ? t("par an") : t("par mois")}</span></span>
+                {content.pricing.showPublicPrices === true && typeof plan.priceFcfa === 'number' && (
+                  <span className="lp-price-amount">{formatCurrency(plan.priceFcfa, 'XAF')}<span>{plan.period === 'an' ? t("par an") : t("par mois")}</span></span>
                 )}
                 <ul>
                   {plan.features.map((feature, featureIndex) => <li key={feature}><Check size={13} /> {defaultText(feature, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.features[featureIndex])}</li>)}

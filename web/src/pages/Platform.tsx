@@ -7,7 +7,7 @@ import {
   UserPlus, Users, Wallet, Wifi, XCircle, Copy, Check, MailCheck, AlertTriangle, LogIn,
   Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign, Globe2, Eye, Monitor,
   Search, X, Menu, ChevronRight, CalendarDays, Download, LogOut, Settings2, ExternalLink,
-  Power, CalendarPlus, CircleSlash, Undo2, Info,
+  Power, CalendarPlus, CircleSlash, Undo2, Info, Wrench,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { preserveAuthForNextNavigation, useAuth } from '../lib/auth';
@@ -39,7 +39,7 @@ import { formatDate, formatDateTime, formatNumber, initials as initialsOf, relat
 import { datedFilename, downloadCsv } from '../lib/csv';
 import { prepareBrandingImage } from '../lib/image';
 import type {
-  NewsletterCampaign, NewsletterSubscriber, PlatformOverview, PlatformStaff, PlatformTenant,
+  NewsletterCampaign, NewsletterSubscriber, PlatformCustomRole, PlatformOverview, PlatformStaff, PlatformTenant,
   PlatformRole, Plan, SmsMessage, SubscriptionInvoice, TenantSummary,
 } from '../lib/types';
 import { INSTITUTION_TYPE_OPTIONS, institutionTypeLabel } from '../lib/institution-types';
@@ -75,6 +75,7 @@ const ROLE_CAPS: Record<PlatformRole, TabId[]> = {
   finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms', 'payments'],
   marketing: ['overview', 'newsletter', 'content'],
   closer: ['overview', 'tenants'],
+  technique: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'sms', 'integrations'],
 };
 
 export const PLATFORM_ROLE_LABEL: Record<PlatformRole, string> = {
@@ -83,7 +84,8 @@ export const PLATFORM_ROLE_LABEL: Record<PlatformRole, string> = {
   support: 'Support',
   finance: 'Financier',
   marketing: 'Marketeur',
-  closer: 'Closer',
+  closer: 'Chargé commercial',
+  technique: 'Chargé technique',
 };
 
 const ROLE_MISSION: Record<PlatformRole, string> = {
@@ -93,11 +95,12 @@ const ROLE_MISSION: Record<PlatformRole, string> = {
   finance: "Suit la facturation, encaisse les abonnements, analyse les revenus.",
   marketing: "Conçoit et envoie les campagnes newsletter, anime la base d'abonnés.",
   closer: "Convertit les essais en abonnements payants et relance les comptes bloqués.",
+  technique: "Surveille la santé des services, traite les tickets techniques et les SMS en échec.",
 };
 
 const ROLE_ICON: Record<PlatformRole, typeof Crown> = {
   owner: Crown, manager: ShieldCheck, support: Headphones, finance: DollarSign,
-  marketing: Megaphone, closer: Target,
+  marketing: Megaphone, closer: Target, technique: Wrench,
 };
 
 const TENANT_STATUS: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
@@ -542,7 +545,7 @@ export function Platform() {
         {activeTab === 'preview' && role === 'owner' && <PublicSitePreviewTab />}
         {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
         {activeTab === 'audit' && <AuditTab />}
-        {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} onChanged={invalidate} />}
+        {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} isOwner={role === 'owner'} onChanged={invalidate} />}
         {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} canArchive={role === 'owner'} canManagePlans={role === 'owner'} />}
         {activeTab === 'newsletter' && (
           <NewsletterTab
@@ -1273,6 +1276,7 @@ function RoleWorkspace({ role, onNavigate }: { role: string; onNavigate: (tab: T
     finance: { intro: 'Suivez les abonnements et les demandes de retrait ; les transferts restent manuels.', metrics: [['retraits', 'Retraits à traiter'], ['abonnements', 'Abonnements enregistrés'], ['tickets', 'Tickets de facturation ouverts']], actions: [['payments', 'Traiter les retraits'], ['subscriptions', 'Suivre les abonnements'], ['support', 'Tickets de facturation'], ['tenants', 'Consulter les établissements']] },
     marketing: { intro: 'Animez la communication et actualisez le site public.', metrics: [['abonnes', 'Abonnés actifs'], ['brouillons', 'Campagnes en brouillon'], ['campagnes', 'Campagnes envoyées']], actions: [['newsletter', 'Préparer une campagne'], ['content', 'Modifier le site public']] },
     closer: { intro: 'Accompagnez les prospects, créez les établissements et suivez leurs essais.', metrics: [['essais', 'Établissements en essai'], ['bloques', 'Accès bloqués'], ['actifs', 'Établissements actifs']], actions: [['tenants', 'Suivre les établissements']] },
+    technique: { intro: 'Surveillez les services, traitez les tickets techniques et les SMS en échec.', metrics: [['ticketsTechniques', 'Tickets techniques ouverts'], ['smsEchecs', 'SMS en échec']], actions: [['health', 'Santé technique'], ['support', 'Tickets techniques'], ['sms', 'SMS & WhatsApp'], ['modules', 'Services par établissement']] },
   };
   const item = config[role];
   if (!item) return null;
@@ -2266,12 +2270,118 @@ function ConvertModal({ tenant, onClose, onDone }: { tenant: TenantSummary | nul
 
 /* --------------------------------- Équipe -------------------------------- */
 
-function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () => void }) {
+/* Rôles personnalisés (propriétaire seul). Le rôle de base fixe les droits ; le nom et la description sont ceux de la fonction. */
+function CustomRolesPanel({ roles, onChanged }: { roles: PlatformCustomRole[]; onChanged: () => void }) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const { success, error: toastError } = useToast();
+  const [draft, setDraft] = useState<{ label: string; scope: string; baseRole: PlatformRole }>({ label: '', scope: '', baseRole: 'support' });
+  const baseRoles = (Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).filter((role) => role !== 'owner');
+
+  const create = useMutation({
+    mutationFn: () => post('/platform/staff-roles', { label: draft.label.trim(), scope: draft.scope.trim(), baseRole: draft.baseRole }),
+    onSuccess: () => {
+      success(__snaT('Rôle créé.'), __snaT('Il peut être attribué dès maintenant aux agents.'));
+      setDraft({ label: '', scope: '', baseRole: 'support' });
+      onChanged();
+    },
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Création impossible.'))),
+  });
+
+  const update = useMutation({
+    mutationFn: ({ id, body }: { id: string; body: { label?: string; scope?: string; baseRole?: PlatformRole; status?: 'actif' | 'archive' } }) =>
+      patch(`/platform/staff-roles/${id}`, body),
+    onSuccess: () => { success(__snaT('Rôle mis à jour.')); onChanged(); },
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Modification impossible.'))),
+  });
+
+  return (
+    <Card>
+      <div className="card-head">
+        <h3>{<StaticText source={"Rôles personnalisés"} />}</h3>
+        <Badge tone="neutral">{roles.length}</Badge>
+      </div>
+      <div className="card-body stack gap-10">
+        <p className="small muted">{__snaT("Créez une fonction (par exemple « Chargé de formation »). Ses droits sont ceux du rôle de base choisi. Un rôle archivé ne peut plus être attribué ; les agents qui le portent gardent leur accès jusqu'à leur changement de rôle.")}</p>
+        <div className="grid grid-3">
+          <Field label={__snaT("Nom du rôle")}>
+            <Input value={draft.label} maxLength={60} placeholder={__snaT("Ex. Chargé de formation")}
+              onChange={(event) => setDraft((current) => ({ ...current, label: event.target.value }))} />
+          </Field>
+          <Field label={__snaT("Rôle de base (droits)")}>
+            <Select value={draft.baseRole} onChange={(event) => setDraft((current) => ({ ...current, baseRole: event.target.value as PlatformRole }))}>
+              {baseRoles.map((role) => (
+                <option key={role} value={role}>{__snaT(PLATFORM_ROLE_LABEL[role])}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={__snaT("Description")}>
+            <Input value={draft.scope} maxLength={200} placeholder={__snaT("Ce que fait cette fonction")}
+              onChange={(event) => setDraft((current) => ({ ...current, scope: event.target.value }))} />
+          </Field>
+        </div>
+        <div className="row gap-8">
+          <Button size="sm" variant="primary" icon={Plus} loading={create.isPending}
+            disabled={draft.label.trim().length < 2} onClick={() => create.mutate()}>{<StaticText source={"Créer le rôle"} />}</Button>
+        </div>
+        {roles.length > 0 && (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>{<StaticText source={"Rôle"} />}</th>
+                  <th>{__snaT("Droits (rôle de base)")}</th>
+                  <th>{__snaT("Statut")}</th>
+                  <th className="right">{__snaT("Actions")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {roles.map((role) => (
+                  <tr key={role.id}>
+                    <td>
+                      <div className="strong">{role.label}</div>
+                      <div className="tiny muted">{role.scope}</div>
+                    </td>
+                    <td>
+                      <Select value={role.baseRole} disabled={role.status === 'archive'} style={{ maxWidth: 190 }}
+                        onChange={(event) => update.mutate({ id: role.id, body: { baseRole: event.target.value as PlatformRole } })}>
+                        {baseRoles.map((item) => (
+                          <option key={item} value={item}>{__snaT(PLATFORM_ROLE_LABEL[item])}</option>
+                        ))}
+                      </Select>
+                    </td>
+                    <td>
+                      <Badge tone={role.status === 'archive' ? 'neutral' : 'success'} dot>
+                        {__snaT(role.status === 'archive' ? 'Archivé' : 'Actif')}
+                      </Badge>
+                    </td>
+                    <td>
+                      <div className="row gap-6" style={{ justifyContent: 'flex-end' }}>
+                        <Button size="sm" variant="ghost" icon={role.status === 'archive' ? Power : Ban}
+                          onClick={() => update.mutate({ id: role.id, body: { status: role.status === 'archive' ? 'actif' : 'archive' } })}>
+                          {__snaT(role.status === 'archive' ? 'Réactiver' : 'Archiver')}
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function StaffTab({ canWrite, isOwner, onChanged }: { canWrite: boolean; isOwner: boolean; onChanged: () => void }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ name: '', email: '', platformRole: 'support' as PlatformRole, phone: '' });
+  const [form, setForm] = useState<{ name: string; email: string; platformRole: PlatformRole; customRoleId: string | null; phone: string }>({
+    name: '', email: '', platformRole: 'support', customRoleId: null, phone: '',
+  });
   const [tempLink, setTempLink] = useState<{ url: string; expiresAt: string } | null>(null);
   const [staffSearch, setStaffSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
@@ -2279,24 +2389,25 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
 
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'staff'],
-    queryFn: () => get<{ items: PlatformStaff[] }>('/platform/staff'),
+    queryFn: () => get<{ items: PlatformStaff[]; customRoles?: PlatformCustomRole[] }>('/platform/staff'),
   });
 
   const create = useMutation({
     mutationFn: () => post<{ member: PlatformStaff; accessLink?: { url: string; expiresAt: string } | null }>('/platform/staff', {
-      name: form.name, email: form.email, platformRole: form.platformRole, phone: form.phone || null,
+      name: form.name, email: form.email, phone: form.phone || null,
+      ...(form.customRoleId ? { customRoleId: form.customRoleId } : { platformRole: form.platformRole }),
     }),
     onSuccess: (result) => {
       success(__snaT("{value1} a rejoint l'équipe.", { value1: result.member.name }));
       setTempLink(result.accessLink ?? null);
-      setForm({ name: '', email: '', platformRole: 'support', phone: '' });
+      setForm({ name: '', email: '', platformRole: 'support', customRoleId: null, phone: '' });
       onChanged();
     },
     onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Création impossible.'))),
   });
 
   const updateRole = useMutation({
-    mutationFn: ({ id, platformRole }: { id: string; platformRole: PlatformRole }) => patch(`/platform/staff/${id}`, { platformRole }),
+    mutationFn: ({ id, ...body }: { id: string; platformRole?: PlatformRole; customRoleId?: string | null }) => patch(`/platform/staff/${id}`, body),
     onSuccess: () => { success(__snaT('Rôle mis à jour.')); onChanged(); },
     onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Modification impossible.'))),
   });
@@ -2324,12 +2435,17 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
   });
 
   const items = data?.items ?? [];
+  const customRoles = data?.customRoles ?? [];
+  const activeCustomRoles = customRoles.filter((role) => role.status === 'actif');
   const normalizedSearch = staffSearch.trim().toLowerCase();
   const visibleItems = items.filter((member) => {
     const matchesSearch = !normalizedSearch
       || member.name.toLowerCase().includes(normalizedSearch)
       || member.email.toLowerCase().includes(normalizedSearch);
-    const matchesRole = !roleFilter || member.platformRole === roleFilter;
+    const matchesRole = !roleFilter
+      || (roleFilter.startsWith('custom:')
+        ? member.customRoleId === roleFilter.slice('custom:'.length)
+        : !member.customRoleId && member.platformRole === roleFilter);
     const matchesStatus = !statusFilter || member.status === statusFilter;
     return matchesSearch && matchesRole && matchesStatus;
   });
@@ -2356,6 +2472,8 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
         })}
       </div>
 
+      {isOwner && <CustomRolesPanel roles={customRoles} onChanged={onChanged} />}
+
       <Card>
         <div className="card-head">
           <h3>{<StaticText source={"Agents de la plateforme"} />}</h3>
@@ -2378,6 +2496,9 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
                 <option value="">{<StaticText source={"Tous les rôles"} />}</option>
                 {(Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).map((role) => (
                   <option key={role} value={role}>{__snaT(PLATFORM_ROLE_LABEL[role])}</option>
+                ))}
+                {activeCustomRoles.map((role) => (
+                  <option key={role.id} value={`custom:${role.id}`}>{role.label}</option>
                 ))}
               </Select>
             </Field>
@@ -2426,14 +2547,23 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
                     </td>
                     <td>
                       <Select
-                        value={member.platformRole}
+                        value={member.customRoleId ? `custom:${member.customRoleId}` : member.platformRole}
                         disabled={!canWrite || member.platformRole === 'owner'}
-                        onChange={(event) => updateRole.mutate({ id: member.id, platformRole: event.target.value as PlatformRole })}
-                        style={{ maxWidth: 170 }}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          if (value.startsWith('custom:')) updateRole.mutate({ id: member.id, customRoleId: value.slice('custom:'.length) });
+                          else updateRole.mutate({ id: member.id, platformRole: value as PlatformRole, customRoleId: null });
+                        }}
+                        style={{ maxWidth: 190 }}
                       >
-                        {(Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).map((role) => (
+                        {(Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).filter((role) => role !== 'owner' || member.platformRole === 'owner').map((role) => (
                           <option key={role} value={role}>{__snaT(PLATFORM_ROLE_LABEL[role])}</option>
                         ))}
+                        {customRoles
+                          .filter((role) => role.status === 'actif' || role.id === member.customRoleId)
+                          .map((role) => (
+                            <option key={role.id} value={`custom:${role.id}`}>{role.label}{role.status === 'archive' ? ` (${__snaT('archivé')})` : ''}</option>
+                          ))}
                       </Select>
                     </td>
                     <td>
@@ -2497,9 +2627,19 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
               <Input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="prenom.nom@schoolnet.academy" />
             </Field>
             <Field label={__snaT("Rôle")}>
-              <Select value={form.platformRole} onChange={(event) => setForm({ ...form, platformRole: event.target.value as PlatformRole })}>
+              <Select
+                value={form.customRoleId ? `custom:${form.customRoleId}` : form.platformRole}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value.startsWith('custom:')) setForm({ ...form, customRoleId: value.slice('custom:'.length) });
+                  else setForm({ ...form, platformRole: value as PlatformRole, customRoleId: null });
+                }}
+              >
                 {(Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).filter((role) => role !== 'owner').map((role) => (
                   <option key={role} value={role}>{__snaT(PLATFORM_ROLE_LABEL[role])}</option>
+                ))}
+                {(data?.customRoles ?? []).filter((role) => role.status === 'actif').map((role) => (
+                  <option key={role.id} value={`custom:${role.id}`}>{role.label}</option>
                 ))}
               </Select>
             </Field>

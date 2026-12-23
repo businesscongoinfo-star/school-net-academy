@@ -140,6 +140,11 @@ export const DEFAULT_CONTENT = {
 };
 
 const SECTIONS = Object.keys(DEFAULT_CONTENT);
+
+/** Textes par défaut d'anciennes versions, encore enregistrés dans site_content. */
+const LEGACY_PRICING_SUBTITLES = Object.freeze([
+  "Les tarifs Essentiel et Pro sont affichés en FCFA et adaptés à votre pays. L’offre Université se souscrit sur demande.",
+]);
 const SOCIAL_KEYS = ['facebook', 'instagram', 'linkedin', 'youtube', 'tiktok', 'x'];
 
 function contentUrlKey(value) {
@@ -220,6 +225,11 @@ export function readContent() {
       sections: [...privacySectionsWithoutDisclosure, { ...audienceDisclosure }],
     },
   };
+  // Ancien sous-titre des tarifs (il ne citait que Essentiel et Pro) : remplacé à la lecture.
+  if (content.pricing && typeof content.pricing === 'object'
+    && LEGACY_PRICING_SUBTITLES.includes(String(content.pricing.subtitle ?? '').trim())) {
+    content.pricing = { ...content.pricing, subtitle: DEFAULT_CONTENT.pricing.subtitle };
+  }
   content.illustrations = uniqueIllustrations(content.illustrations);
   content.social = uniqueSocialLinks(content.social);
   return { content, updatedAt, sections: SECTIONS };

@@ -89,6 +89,35 @@ try {
   assert.equal(annual.period, 'mois');
   assert.equal(platform.sellablePlanById('universite')?.period, 'an');
 
+  // 9. Ajout d'établissements : réglage par offre (Pro et Université de série, offres créées désactivées par défaut).
+  assert.equal(platform.planCanAddSchools('pro'), true, 'Pro doit permettre l’ajout d’établissements');
+  assert.equal(platform.planCanAddSchools('universite'), true, 'Université doit permettre l’ajout d’établissements');
+  assert.equal(platform.planCanAddSchools('essentiel'), false, 'Essentiel ne doit pas permettre l’ajout');
+  assert.equal(platform.planCanAddSchools(id), false, 'une offre créée est désactivée par défaut');
+  run('UPDATE subscription_plans SET can_add_schools = 1 WHERE id = ?', id);
+  assert.equal(platform.planCanAddSchools(id), true, 'l’offre créée n’autorise pas l’ajout malgré son réglage');
+  run('UPDATE subscription_plans SET can_add_schools = 0 WHERE id = ?', id);
+
+  // 10. Services figés à la souscription : modifier une offre ne change que les nouveaux abonnements.
+  const subscribed = get('SELECT * FROM tenants WHERE id = ?', 'tnt_plan_test');
+  assert.deepEqual(JSON.parse(subscribed.plan_modules), ['presences', 'paiements'], 'les modules de l’offre ne sont pas figés');
+  run('UPDATE subscription_plans SET modules = ? WHERE id = ?', JSON.stringify(['emploi_du_temps']), id);
+  const frozen = modules.modulesForTenant(subscribed);
+  const inPlanOf = (code) => frozen.find((module) => module.code === code)?.inPlan;
+  assert.equal(inPlanOf('presences'), true, 'un abonné perd un module après modification de l’offre');
+  assert.equal(inPlanOf('emploi_du_temps'), false, 'un abonné reçoit un module ajouté après sa souscription');
+  // Un nouvel abonné reçoit la nouvelle liste.
+  run(`INSERT INTO tenants (id,name,kind,institution_type,country,country_code,currency,email,phone,status,plan,trial_ends_at,seats,owner_id,notes,created_at,updated_at)
+    VALUES ('tnt_plan_new','Nouvel établissement','ecole','ecole','Congo-Brazzaville','CG','XAF',NULL,NULL,'essai',?,NULL,3,NULL,'test',?,?)`, id, timestamp, timestamp);
+  const fresh = get('SELECT * FROM tenants WHERE id = ?', 'tnt_plan_new');
+  activateSubscription({ tenant: { id: 'tnt_plan_new', currency: 'XAF', paid_until: null }, plan: platform.sellablePlanById(id), method: 'especes', months: 1 });
+  const activated = get('SELECT * FROM tenants WHERE id = ?', 'tnt_plan_new');
+  assert.equal(modules.modulesForTenant(activated).find((module) => module.code === 'emploi_du_temps')?.inPlan, true, 'nouvel abonné : offre modifiée ignorée');
+  assert.equal(fresh.plan_modules, null, 'un essai ne doit pas figer les modules');
+
+  // Offre standard : pas de figeage, la liste reste celle du code.
+  assert.equal(modules.planIncludes('pro', 'paiements'), true);
+
   console.log('✓ Offres d’abonnement : catalogue, modules inclus, archivage et identifiants vérifiés.');
 } finally {
   closeDatabase();

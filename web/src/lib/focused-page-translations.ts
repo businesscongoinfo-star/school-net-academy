@@ -195,11 +195,11 @@ export const FOCUSED_PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
   'Coordonnées bancaires': ['Bank details', 'Taarifa za benki', 'البيانات المصرفية', 'Dados bancários'],
   'Demande envoyée — ticket': ['Request sent — ticket', 'Ombi limetumwa — tiketi', 'تم إرسال الطلب — التذكرة', 'Pedido enviado — ticket'],
   'Devise de facturation : {value1}.': ['Billing currency: {value1}.', 'Sarafu ya malipo: {value1}.', 'عملة الفوترة: {value1}.', 'Moeda de faturação: {value1}.'],
-  'Gérez votre offre et retrouvez vos reçus. Les offres Essentiel et Pro peuvent être réglées en ligne ; l’offre Université se souscrit sur demande.': [
-    'Manage your plan and view your receipts. Essential and Pro plans can be paid online; the University plan is available on request.',
-    'Dhibiti mpango wako na uone risiti zako. Mipango ya Essentiel na Pro inaweza kulipiwa mtandaoni; mpango wa Chuo Kikuu unaombwa kwa mawasiliano.',
-    'أدر خطتك واطّلع على إيصالاتك. يمكن دفع خطتي Essentiel وPro عبر الإنترنت؛ أما خطة الجامعة فتُطلب بالتواصل معنا.',
-    'Gira o seu plano e consulte os recibos. Os planos Essentiel e Pro podem ser pagos online; o plano Universidade está disponível mediante pedido.',
+  'Gérez votre offre et retrouvez vos reçus. Les offres publiées peuvent être réglées en ligne selon votre pays ; l’offre Université se souscrit sur demande.': [
+    'Manage your plan and view your receipts. Published plans can be paid online depending on your country; the University plan is available on request.',
+    'Dhibiti mpango wako na uone risiti zako. Mipango iliyochapishwa inaweza kulipiwa mtandaoni kulingana na nchi yako; mpango wa Chuo Kikuu unaombwa kwa mawasiliano.',
+    'أدر خطتك واطّلع على إيصالاتك. يمكن دفع الخطط المنشورة عبر الإنترنت حسب بلدك؛ أما خطة الجامعة فتُطلب بالتواصل معنا.',
+    'Gira o seu plano e consulte os recibos. Os planos publicados podem ser pagos online conforme o seu país; o plano Universidade está disponível mediante pedido.',
   ],
   'Mes reçus': ['My receipts', 'Risiti zangu', 'إيصالاتي', 'Os meus recibos'],
   "Notre équipe vérifie le règlement et active votre abonnement (30 jours, 12 mois pour l'offre Université). Vous recevrez une notification dès l'activation.": [

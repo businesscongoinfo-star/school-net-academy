@@ -2072,11 +2072,11 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
     "سيتم إغلاق طلب {name} وستتلقى الإدارة إشعاراً.",
     "O pedido de {name} será encerrado e a direção receberá uma notificação.",
   ],
-  "La demande d’un établissement supplémentaire est réservée aux comptes": [
-    "Requests for an additional institution are limited to accounts",
-    "Maombi ya taasisi ya ziada yanaruhusiwa kwa akaunti",
-    "طلب إضافة مؤسسة أخرى مخصص للحسابات",
-    "O pedido de uma instituição adicional está reservado às contas",
+  "La demande d’un établissement supplémentaire n’est pas incluse dans votre offre actuelle. Consultez Abonnement pour voir les offres qui la permettent.": [
+    "Requesting an additional institution is not included in your current plan. See Subscription for the plans that include it.",
+    "Kuomba taasisi ya ziada hakujumuishwi katika ofa yako ya sasa. Angalia Usajili kuona ofa zinazoijumuisha.",
+    "طلب مؤسسة إضافية غير مشمول في عرضك الحالي. راجع الاشتراك لمعرفة العروض التي تتضمنه.",
+    "Pedir uma instituição adicional não está incluído na sua oferta atual. Consulte a Subscrição para ver as ofertas que o incluem.",
   ],
   "La demande est clôturée.": ["The request is closed.", "Ombi limefungwa.", "أُغلق الطلب.", "O pedido está encerrado."],
   "La direction doit d’abord émettre votre carte enseignant.": [

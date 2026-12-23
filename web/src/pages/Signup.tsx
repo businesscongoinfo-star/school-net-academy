@@ -83,8 +83,8 @@ export function Signup() {
     return COUNTRIES.filter((c) => c.name.toLowerCase().includes(term) || countryLabel(c).toLowerCase().includes(term) || c.code.toLowerCase().includes(term));
   }, [search, countryNames]);
 
-  const plans: Plan[] = (catalog?.plans ?? []).filter((plan) =>
-    ['essentiel', 'pro'].includes(plan.id) && !plan.manualOnly);
+  // Toutes les offres publiées (standard et créées par la super-administration) ; l'offre Université reste sur demande.
+  const plans: Plan[] = (catalog?.plans ?? []).filter((plan) => !plan.manualOnly);
   const selectedPlan = plans.find((plan) => plan.id === planId) ?? null;
   const higherEducationSignup = kind === 'universite' || isHigherEducationInstitutionType(institutionType);
 

@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import { asyncHandler, parseBody, badRequest, conflict, forbidden, notFound, schoolIdOf } from '../helpers.js';
 import { toUser } from '../auth.js';
-import { accessState, trialEndsAt, TRIAL_DAYS, notify } from '../platform.js';
+import { accessState, trialEndsAt, TRIAL_DAYS, notify, planCanAddSchools } from '../platform.js';
 import { sendEmailCode, consumeEmailCode } from '../emailAuth.js';
 import { recordAudit } from '../audit.js';
 import { INSTITUTION_TYPE_IDS, normalizeInstitutionType } from '../institution-types.js';
@@ -23,7 +23,6 @@ import { INSTITUTION_TYPE_IDS, normalizeInstitutionType } from '../institution-t
 const router = Router();
 
 const KINDS = ['ecole', 'universite', 'mixte'];
-const ADDITION_ELIGIBLE_PLANS = new Set(['pro', 'universite']);
 const MAX_SCHOOLS = 12;
 
 /**
@@ -176,7 +175,7 @@ router.get('/mine', asyncHandler(async (req, res) => {
     ORDER BY created_at DESC LIMIT 20`, req.user.id).map(additionRequestPublic);
   const pending = requests.some((item) => item.status === 'en_attente');
   const count = ownedSchoolCount(req.user.id, active?.id ?? null);
-  const planEligible = ADDITION_ELIGIBLE_PLANS.has(currentTenant?.plan ?? '');
+  const planEligible = planCanAddSchools(currentTenant?.plan ?? '');
   res.json({
     items,
     active: active?.id ?? null,
@@ -208,8 +207,8 @@ async function submitAdditionRequest(req, res) {
   const sourceTenantId = schoolIdOf(req.user);
   if (!sourceTenantId) throw forbidden('Votre compte doit être rattaché à un établissement.');
   const source = ownedSchool(req, sourceTenantId);
-  if (!ADDITION_ELIGIBLE_PLANS.has(source.plan ?? '')) {
-    throw forbidden("L’ajout d’un établissement est réservé aux comptes Pro et Université.");
+  if (!planCanAddSchools(source.plan ?? '')) {
+    throw forbidden("L’ajout d’un établissement n’est pas inclus dans votre offre. Demandez à la super-administration de l’activer.");
   }
   if (ownedSchoolCount(req.user.id, sourceTenantId) >= MAX_SCHOOLS) {
     throw badRequest(`Un compte peut gérer ${MAX_SCHOOLS} établissements au maximum.`);

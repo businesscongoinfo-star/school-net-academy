@@ -138,7 +138,7 @@ export function Billing() {
         title="Abonnement & facturation"
         subtitle={hasActiveSubscription
           ? 'Consultez la période de votre abonnement, sa date d’expiration et l’utilisation des comptes inclus.'
-          : 'Gérez votre offre et retrouvez vos reçus. Les offres Essentiel et Pro peuvent être réglées en ligne ; l’offre Université se souscrit sur demande.'}
+          : 'Gérez votre offre et retrouvez vos reçus. Les offres publiées peuvent être réglées en ligne selon votre pays ; l’offre Université se souscrit sur demande.'}
         actions={
           access && (
             <Badge tone={blocked ? 'danger' : access.status === 'essai' ? 'warning' : 'success'} dot>

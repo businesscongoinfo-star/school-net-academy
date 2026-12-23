@@ -111,6 +111,27 @@ export const MODULES = [
 export const MODULE_CODES = MODULES.map((module) => module.code);
 export const moduleByCode = (code) => MODULES.find((module) => module.code === code) ?? null;
 
+/**
+ * Services figés à la souscription (colonne tenants.plan_modules). Une modification
+ * ultérieure d'une offre créée ne change donc pas les services des abonnés existants.
+ */
+export function subscribedModulesOf(tenant) {
+  if (!tenant?.plan_modules) return null;
+  try {
+    const list = JSON.parse(tenant.plan_modules);
+    return Array.isArray(list) ? list.filter((code) => typeof code === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Le module est-il inclus dans l'offre de cet établissement ? */
+export function tenantPlanIncludes(tenant, code) {
+  const snapshot = subscribedModulesOf(tenant);
+  if (snapshot) return moduleByCode(code) !== null && snapshot.includes(code);
+  return planIncludes(tenant?.plan, code);
+}
+
 /** Le plan inclut-il ce module ? (un plan inconnu ouvre tout, par prudence) */
 export function planIncludes(plan, code) {
   const module = moduleByCode(code);
@@ -143,7 +164,7 @@ export function platformModuleOverride(tenantId, code) {
 }
 
 function defaultModuleEnabled(tenant, code) {
-  return process.env.MODULES_ENFORCE === '1' ? planIncludes(tenant?.plan, code) : true;
+  return process.env.MODULES_ENFORCE === '1' ? tenantPlanIncludes(tenant, code) : true;
 }
 
 /**
@@ -156,7 +177,7 @@ export function modulesForTenant(tenant) {
   const schoolOverrides = overridesOf(tenant?.id);
   const platformOverrides = platformOverridesOf(tenant?.id);
   return MODULES.map((module) => {
-    const inPlan = planIncludes(tenant?.plan, module.code);
+    const inPlan = tenantPlanIncludes(tenant, module.code);
     const override = schoolOverrides.has(module.code) ? schoolOverrides.get(module.code) : null;
     const platformOverride = platformOverrides.has(module.code) ? platformOverrides.get(module.code) : null;
     const enabled = platformOverride ?? override ?? defaultModuleEnabled(tenant, module.code);

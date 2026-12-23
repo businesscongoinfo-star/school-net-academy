@@ -208,7 +208,7 @@ export function Schools() {
           <div className="row gap-10" style={{ alignItems: 'flex-start' }}>
             <Info size={16} style={{ marginTop: 2 }} />
             <p className="small muted" style={{ margin: 0 }}>
-              La demande d’un établissement supplémentaire est réservée aux comptes <strong>Pro</strong> et <strong>Université</strong>. Consultez Abonnement pour vérifier votre offre.
+              La demande d’un établissement supplémentaire n’est pas incluse dans votre offre actuelle. Consultez Abonnement pour voir les offres qui la permettent.
             </p>
           </div>
         </Card>

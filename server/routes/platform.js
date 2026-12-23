@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { readContent } from '../content.js';
+import { CUSTOM_ROLE_BASES, customRoleById, listCustomRoles, newCustomRoleId } from '../platform-roles.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
@@ -7,7 +8,7 @@ import { parseBody, asyncHandler, HttpError, badRequest, notFound, forbidden, co
 import { hashPassword, digestPasswordResetToken, createSession, sessionCookie, revokeAllSessions } from '../auth.js';
 import { sendEmailCode, consumeEmailCode, emailLoginCookie, emailCodeTestBypassEnabled } from '../emailAuth.js';
 import {
-  getPlanCatalog, planById, sellablePlanById, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
+  getPlanCatalog, planById, sellablePlanById, planCanAddSchools, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
   PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, sendPlatformSms, sendWhatsApp, resendSms, verifySmsGateway, notifyGuardian,
   smsGatewayState, FX_RATES, SUPPORTED_CURRENCIES, convert, formatMoney,
 } from '../platform.js';
@@ -137,6 +138,7 @@ function catalogPlan(plan, currency, { includeManualPrice = false } = {}) {
     popular: plan.popular,
     trialDays: plan.trialDays,
     manualOnly: Boolean(plan.manualOnly),
+    canAddSchools: Boolean(plan.canAddSchools),
   };
   if (plan.manualOnly && !includeManualPrice) return details;
   return {
@@ -157,6 +159,7 @@ router.get('/catalog', (_req, res) => {
     plans: getPlanCatalog().filter((plan) => !plan.manualOnly).map((plan) => ({
       id: plan.id, name: plan.name, tagline: plan.tagline, seats: plan.seats,
       popular: Boolean(plan.popular), trialDays: plan.trialDays ?? TRIAL_DAYS, features: plan.features,
+      source: plan.custom ? 'personnalise' : 'standard',
       ...(showPrices ? { priceFcfa: plan.priceFcfa, period: plan.period, currency: 'XAF' } : {}),
     })),
     trialDays: TRIAL_DAYS,
@@ -183,6 +186,7 @@ const planFields = z.object({
   seats: z.number({ invalid_type_error: 'Nombre de comptes requis.' }).int().min(1, 'Au moins 1 compte.').max(999),
   trialDays: z.number().int().min(2, 'Essai : 2 jours minimum.').max(60).default(TRIAL_DAYS),
   popular: z.boolean().default(false),
+  canAddSchools: z.boolean().default(false),
   features: z.array(z.string().trim().min(2, 'Avantage trop court.').max(120)).min(1, 'Ajoutez au moins un avantage.').max(12),
   modules: z.array(z.string()).max(MODULE_CODES.length).default([])
     .refine((codes) => codes.every((code) => MODULE_CODES.includes(code)), 'Module inconnu.'),
@@ -198,6 +202,7 @@ function planAdminView(plan) {
     seats: plan.seats,
     trialDays: plan.trialDays,
     popular: Boolean(plan.popular),
+    canAddSchools: Boolean(plan.canAddSchools),
     features: plan.features,
     modules: plan.custom
       ? plan.modules
@@ -219,7 +224,7 @@ function assertPlanNameFree(name, exceptId = null) {
 function planAuditSummary(plan) {
   return {
     nom: plan.name, prix: plan.priceFcfa, periode: plan.period, comptes: plan.seats,
-    essai: plan.trialDays, modules: plan.modules, avantages: plan.features.length,
+    essai: plan.trialDays, modules: plan.modules, avantages: plan.features.length, ajout_etablissements: Boolean(plan.canAddSchools),
   };
 }
 
@@ -238,10 +243,10 @@ router.post('/plans', requirePlatform('owner'), asyncHandler(async (req, res) =>
   const id = uniquePlanId(data.name);
   const timestamp = now();
   run(`INSERT INTO subscription_plans
-    (id, name, tagline, price_fcfa, period, seats, trial_days, popular, features, modules, status, created_by, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?)`,
+    (id, name, tagline, price_fcfa, period, seats, trial_days, popular, can_add_schools, features, modules, status, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?)`,
   id, data.name, data.tagline, data.priceFcfa, data.period, data.seats, data.trialDays,
-  data.popular ? 1 : 0, JSON.stringify(data.features), JSON.stringify(data.modules),
+  data.popular ? 1 : 0, data.canAddSchools ? 1 : 0, JSON.stringify(data.features), JSON.stringify(data.modules),
   req.user.id, timestamp, timestamp);
   const plan = customPlanById(id);
   recordAudit({
@@ -261,14 +266,14 @@ router.patch('/plans/:id', requirePlatform('owner'), asyncHandler(async (req, re
   const data = parseBody(planFields, {
     name: current.name, tagline: current.tagline, priceFcfa: current.priceFcfa, period: current.period,
     seats: current.seats, trialDays: current.trialDays, popular: current.popular,
-    features: current.features, modules: current.modules,
+    canAddSchools: current.canAddSchools, features: current.features, modules: current.modules,
     ...(req.body && typeof req.body === 'object' ? req.body : {}),
   });
   assertPlanNameFree(data.name, current.id);
   run(`UPDATE subscription_plans SET name = ?, tagline = ?, price_fcfa = ?, period = ?, seats = ?, trial_days = ?,
-      popular = ?, features = ?, modules = ?, updated_at = ? WHERE id = ?`,
+      popular = ?, can_add_schools = ?, features = ?, modules = ?, updated_at = ? WHERE id = ?`,
   data.name, data.tagline, data.priceFcfa, data.period, data.seats, data.trialDays,
-  data.popular ? 1 : 0, JSON.stringify(data.features), JSON.stringify(data.modules), now(), current.id);
+  data.popular ? 1 : 0, data.canAddSchools ? 1 : 0, JSON.stringify(data.features), JSON.stringify(data.modules), now(), current.id);
   const plan = customPlanById(current.id);
   recordAudit({
     req, action: 'offre.modifiee', entity: 'subscription_plan', entityId: current.id,
@@ -626,7 +631,7 @@ router.get('/overview', requirePlatform('manager'), asyncHandler(async (req, res
 
 /** Indicateurs adaptés au métier : aucune donnée financière ou liste d'équipe
  * n'est transmise aux rôles qui n'en ont pas besoin. */
-router.get('/workspace', requirePlatform('manager', 'support', 'finance', 'marketing', 'closer'), asyncHandler(async (req, res) => {
+router.get('/workspace', requirePlatform('manager', 'support', 'finance', 'marketing', 'closer', 'technique'), asyncHandler(async (req, res) => {
   const role = req.user.platformRole ?? req.user.platform_role;
   const count = (sql) => Number(get(sql)?.c ?? 0);
   let metrics = {};
@@ -649,6 +654,11 @@ router.get('/workspace', requirePlatform('manager', 'support', 'finance', 'marke
       brouillons: count("SELECT COUNT(*) AS c FROM newsletter_campaigns WHERE status = 'brouillon'"),
       campagnes: count("SELECT COUNT(*) AS c FROM newsletter_campaigns WHERE status = 'envoyee'"),
     };
+  } else if (role === 'technique') {
+    metrics = {
+      ticketsTechniques: count("SELECT COUNT(*) AS c FROM support_tickets WHERE status NOT IN ('resolu','ferme') AND category = 'technique'"),
+      smsEchecs: count("SELECT COUNT(*) AS c FROM sms_outbox WHERE status = 'echec'"),
+    };
   } else if (role === 'closer') {
     const tenants = all('SELECT * FROM tenants');
     metrics = { essais: tenants.filter((t) => accessState(t).status === 'essai').length,
@@ -660,7 +670,7 @@ router.get('/workspace', requirePlatform('manager', 'support', 'finance', 'marke
 
 /* ------------------------------ Établissements --------------------------- */
 
-router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer'), asyncHandler(async (req, res) => {
+router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer', 'technique'), asyncHandler(async (req, res) => {
   const { search = '', status = '' } = req.query;
   const filters = ['1 = 1'];
   const params = [];
@@ -744,8 +754,8 @@ router.patch('/school-addition-requests/:id', requirePlatform('owner', 'manager'
 
     if (data.decision === 'approuve') {
       const source = get('SELECT * FROM tenants WHERE id=?', request.source_tenant_id);
-      if (!source || !['pro', 'universite'].includes(source.plan ?? '')) {
-        throw conflict('Le compte source n’est plus éligible au plan Pro ou Université.');
+      if (!source || !planCanAddSchools(source.plan ?? '')) {
+        throw conflict('Le compte source n’est plus éligible à l’ajout d’établissements.');
       }
       const owned = new Set(all('SELECT id FROM tenants WHERE owner_id=?', requester.id).map((row) => row.id));
       if (!source.owner_id || source.owner_id === requester.id) owned.add(source.id);
@@ -1975,22 +1985,118 @@ router.post('/withdrawals/:id/decide', requirePlatform('manager', 'finance', 'ow
 const staffSchema = z.object({
   name: z.string().min(2, 'Nom requis.').max(80),
   email: z.string().email('Adresse e-mail invalide.').max(160),
-  platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer']),
+  platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer', 'technique']).optional(),
+  customRoleId: z.string().trim().max(40).nullable().optional(),
   phone: z.string().max(40).nullable().optional(),
   // Choix explicite d'un mot de passe par un responsable (jamais transmis par e-mail ou SMS).
   password: z.string().min(8, 'Mot de passe de 8 caractères minimum.').max(120).optional(),
+}).refine((data) => Boolean(data.platformRole || data.customRoleId), { message: 'Rôle requis.', path: ['platformRole'] });
+
+const CUSTOM_ROLE_LABEL_TAKEN = 'Ce nom de rôle existe déjà.';
+
+function assertRoleLabelFree(label, exceptId = null) {
+  const wanted = String(label).trim().toLowerCase();
+  const builtIn = Object.values(PLATFORM_ROLES).some((meta) => meta.label.toLowerCase() === wanted);
+  const custom = listCustomRoles().some((role) => role.id !== exceptId && role.label.trim().toLowerCase() === wanted);
+  if (builtIn || custom) throw conflict(CUSTOM_ROLE_LABEL_TAKEN);
+}
+
+/** Rôle effectif d'un membre : un rôle personnalisé actif ou un rôle intégré. */
+function resolveStaffRole({ platformRole, customRoleId }) {
+  if (customRoleId) {
+    const custom = customRoleById(customRoleId, { includeArchived: false });
+    if (!custom) throw badRequest('Ce rôle personnalisé n’est plus disponible.');
+    return { platformRole: custom.baseRole, customRoleId: custom.id, label: custom.label };
+  }
+  return { platformRole, customRoleId: null, label: PLATFORM_ROLES[platformRole]?.label ?? 'Agent' };
+}
+
+const customRoleCreateSchema = z.object({
+  label: z.string().trim().min(2, 'Nom du rôle requis.').max(60),
+  scope: z.string().trim().max(200).optional(),
+  baseRole: z.enum(CUSTOM_ROLE_BASES, { errorMap: () => ({ message: 'Rôle d’accès de base invalide.' }) }),
+});
+
+const customRoleUpdateSchema = z.object({
+  label: z.string().trim().min(2, 'Nom du rôle requis.').max(60).optional(),
+  scope: z.string().trim().max(200).optional(),
+  baseRole: z.enum(CUSTOM_ROLE_BASES, { errorMap: () => ({ message: 'Rôle d’accès de base invalide.' }) }).optional(),
+  status: z.enum(['actif', 'archive']).optional(),
 });
 
 router.get('/staff', requirePlatform('manager', 'support'), asyncHandler(async (req, res) => {
   const rows = all(
-    `SELECT id, name, email, phone, platform_role AS platformRole, title,
+    `SELECT id, name, email, phone, platform_role AS platformRole, platform_custom_role_id AS customRoleId, title,
             COALESCE(status, 'actif') AS status, created_at AS createdAt, last_login_at AS lastLoginAt
        FROM users WHERE platform_role IS NOT NULL ORDER BY created_at`,
   );
+  const customRoles = listCustomRoles();
+  const customById = new Map(customRoles.map((role) => [role.id, role]));
   res.json({
-    items: rows.map((row) => ({ ...row, roleLabel: PLATFORM_ROLES[row.platformRole]?.label ?? row.platformRole, scope: PLATFORM_ROLES[row.platformRole]?.scope ?? '' })),
+    items: rows.map((row) => {
+      const custom = row.customRoleId ? customById.get(row.customRoleId) : null;
+      return {
+        ...row,
+        customRoleLabel: custom?.label ?? null,
+        roleLabel: custom?.label ?? PLATFORM_ROLES[row.platformRole]?.label ?? row.platformRole,
+        scope: custom?.scope || PLATFORM_ROLES[row.platformRole]?.scope || '',
+      };
+    }),
     roles: Object.entries(PLATFORM_ROLES).map(([id, meta]) => ({ id, ...meta })),
+    customRoles: customRoles.map((role) => ({ ...role, baseLabel: PLATFORM_ROLES[role.baseRole]?.label ?? role.baseRole })),
   });
+}));
+
+/* Rôles personnalisés : réservés au propriétaire. Un rôle archivé ne peut plus être attribué ;
+   les membres qui le portent gardent leur accès jusqu'à leur changement de rôle. */
+router.post('/staff-roles', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(customRoleCreateSchema, req.body);
+  assertRoleLabelFree(data.label);
+  const id = newCustomRoleId();
+  const ts = now();
+  run(
+    `INSERT INTO platform_custom_roles (id, label, scope, base_role, status, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'actif', ?, ?, ?)`,
+    id, data.label.trim(), (data.scope ?? '').trim(), data.baseRole, req.user.id, ts, ts,
+  );
+  const role = customRoleById(id);
+  recordAudit({
+    req, action: 'equipe.role_cree', entity: 'platform_custom_role', entityId: id,
+    after: { libelle: role.label, acces: role.baseRole },
+  });
+  await persistNow();
+  res.status(201).json({ role: { ...role, baseLabel: PLATFORM_ROLES[role.baseRole]?.label ?? role.baseRole } });
+}));
+
+router.patch('/staff-roles/:id', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const current = customRoleById(req.params.id);
+  if (!current) throw notFound('Rôle introuvable.');
+  const data = parseBody(customRoleUpdateSchema, req.body);
+  const next = {
+    label: data.label?.trim() ?? current.label,
+    scope: data.scope?.trim() ?? current.scope,
+    baseRole: data.baseRole ?? current.baseRole,
+    status: data.status ?? current.status,
+  };
+  if (next.label !== current.label) assertRoleLabelFree(next.label, current.id);
+  const ts = now();
+  run('UPDATE platform_custom_roles SET label = ?, scope = ?, base_role = ?, status = ?, updated_at = ? WHERE id = ?',
+    next.label, next.scope, next.baseRole, next.status, ts, current.id);
+  // Les membres portant ce rôle suivent son libellé et, si le rôle de base change, leur accès.
+  run('UPDATE users SET title = ?, updated_at = ? WHERE platform_custom_role_id = ?', next.label, ts, current.id);
+  if (next.baseRole !== current.baseRole) {
+    run('UPDATE users SET platform_role = ?, updated_at = ? WHERE platform_custom_role_id = ?', next.baseRole, ts, current.id);
+  }
+  const role = customRoleById(current.id);
+  recordAudit({
+    req, action: 'equipe.role_modifie', entity: 'platform_custom_role', entityId: current.id,
+    before: { libelle: current.label, acces: current.baseRole, statut: current.status },
+    after: { libelle: role.label, acces: role.baseRole, statut: role.status },
+  });
+  await persistNow();
+  res.json({ role: { ...role, baseLabel: PLATFORM_ROLES[role.baseRole]?.label ?? role.baseRole } });
 }));
 
 router.post('/staff', requirePlatform('manager'), asyncHandler(async (req, res) => {
@@ -1998,35 +2104,38 @@ router.post('/staff', requirePlatform('manager'), asyncHandler(async (req, res) 
   const data = parseBody(staffSchema, req.body);
   const email = data.email.toLowerCase().trim();
   if (get('SELECT id FROM users WHERE lower(email) = ?', email)) throw badRequest('Cette adresse est déjà utilisée.');
+  const staffRole = resolveStaffRole(data);
+  if (staffRole.platformRole === 'owner') throw badRequest('Le rôle propriétaire ne peut pas être attribué.');
   const id = uid('usr');
   const ts = now();
   run(
     `INSERT INTO users (id, email, password_hash, name, role, phone, title, avatar_color, platform_role,
-       tenant_id, created_at, updated_at, status, must_change_password)
-     VALUES (?, ?, ?, ?, 'admin', ?, ?, ?, ?, NULL, ?, ?, 'actif', ?)`,
+       platform_custom_role_id, tenant_id, created_at, updated_at, status, must_change_password)
+     VALUES (?, ?, ?, ?, 'admin', ?, ?, ?, ?, ?, NULL, ?, ?, 'actif', ?)`,
     id, email, hashPassword(data.password ?? crypto.randomBytes(48).toString('hex')), data.name.trim(), data.phone ?? null,
-    PLATFORM_ROLES[data.platformRole]?.label ?? 'Agent', '#0f766e', data.platformRole, ts, ts,
+    staffRole.label, '#0f766e', staffRole.platformRole, staffRole.customRoleId, ts, ts,
     data.password ? 0 : 1,
   );
+  const member = {
+    id, name: data.name.trim(), email, platformRole: staffRole.platformRole,
+    customRoleId: staffRole.customRoleId, roleLabel: staffRole.label, phone: data.phone ?? null,
+  };
   if (data.password) {
     notify({
       userId: id, tenantId: null, kind: 'equipe',
       title: 'Bienvenue dans l’équipe School Net Academy',
-      body: `Votre accès ${PLATFORM_ROLES[data.platformRole]?.label ?? ''} est actif. Le mot de passe choisi lors de sa création peut être modifié dans vos paramètres.`,
+      body: `Votre accès ${staffRole.label} est actif. Le mot de passe choisi lors de sa création peut être modifié dans vos paramètres.`,
       link: '/plateforme',
     });
     await syncAuthUser({ email, password: data.password, name: data.name.trim() }).catch(() => null);
-    res.status(201).json({
-      member: { id, name: data.name.trim(), email, platformRole: data.platformRole, phone: data.phone ?? null },
-      accessLink: null, emailStatus: 'ignore', smsStatus: null,
-    });
+    res.status(201).json({ member, accessLink: null, emailStatus: 'ignore', smsStatus: null });
     return;
   }
   const accessLink = issueAccessLink({ userId: id, tenantId: null, createdBy: req.user.id, kind: 'plateforme' });
   notify({
     userId: id, tenantId: null, kind: 'equipe',
     title: 'Bienvenue dans l’équipe School Net Academy',
-    body: `Votre accès ${PLATFORM_ROLES[data.platformRole]?.label ?? ''} est prêt. Choisissez votre mot de passe via le lien sécurisé reçu.`,
+    body: `Votre accès ${staffRole.label} est prêt. Choisissez votre mot de passe via le lien sécurisé reçu.`,
     link: '/plateforme',
   });
   const delivery = await deliverAccessLink({
@@ -2036,7 +2145,7 @@ router.post('/staff', requirePlatform('manager'), asyncHandler(async (req, res) 
   }).catch(() => ({ emailDelivery: { status: 'echec' }, smsDelivery: null }));
 
   res.status(201).json({
-    member: { id, name: data.name.trim(), email, platformRole: data.platformRole, phone: data.phone ?? null },
+    member,
     accessLink,
     emailStatus: delivery.emailDelivery?.status ?? 'echec',
     smsStatus: delivery.smsDelivery?.status ?? null,
@@ -2049,15 +2158,33 @@ router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, 
   if (!member) throw notFound('Membre introuvable.');
   const data = parseBody(z.object({
     name: z.string().min(2).max(80).optional(),
-    platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer']).optional(),
+    platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer', 'technique']).optional(),
+    customRoleId: z.string().trim().max(40).nullable().optional(),
     phone: z.string().max(40).nullable().optional(),
     password: z.string().min(8).max(120).optional(),
     status: z.enum(['actif', 'suspendu']).optional(),
   }), req.body);
+  // Le propriétaire garde son rôle : aucune modification de rôle ne le touche.
+  if (member.platform_role === 'owner' && (data.platformRole || data.customRoleId !== undefined)) {
+    throw badRequest('Le rôle du propriétaire ne peut pas être modifié.');
+  }
   const fields = [];
   const params = [];
   if (data.name) { fields.push('name = ?'); params.push(data.name); }
-  if (data.platformRole) { fields.push('platform_role = ?', 'title = ?'); params.push(data.platformRole, PLATFORM_ROLES[data.platformRole].label); }
+  if (data.customRoleId !== undefined) {
+    if (data.customRoleId === null) {
+      fields.push('platform_custom_role_id = ?', 'title = ?');
+      params.push(null, PLATFORM_ROLES[member.platform_role]?.label ?? 'Agent');
+    } else {
+      const custom = customRoleById(data.customRoleId, { includeArchived: false });
+      if (!custom) throw badRequest('Ce rôle personnalisé n’est plus disponible.');
+      fields.push('platform_role = ?', 'platform_custom_role_id = ?', 'title = ?');
+      params.push(custom.baseRole, custom.id, custom.label);
+    }
+  } else if (data.platformRole) {
+    fields.push('platform_role = ?', 'platform_custom_role_id = ?', 'title = ?');
+    params.push(data.platformRole, null, PLATFORM_ROLES[data.platformRole].label);
+  }
   if (data.phone !== undefined) { fields.push('phone = ?'); params.push(data.phone); }
   if (data.password) {
     fields.push('password_hash = ?', 'must_change_password = ?');
@@ -2414,7 +2541,7 @@ router.delete('/gmail-inbox/connection', requirePlatform('owner'), asyncHandler(
   res.json({ ok: true, ...result });
 }));
 
-router.get('/integrations', requirePlatform('manager', 'support', 'marketing', 'finance', 'closer'), asyncHandler(async (req, res) => {
+router.get('/integrations', requirePlatform('manager', 'support', 'marketing', 'finance', 'closer', 'technique'), asyncHandler(async (req, res) => {
   const mail = mailerStatus();
   res.json({
     supabase: supabaseStatus(),
@@ -3277,7 +3404,7 @@ router.get('/emails', requirePlatform('manager', 'support', 'marketing', 'financ
 
 /* ----------------------------------- SMS --------------------------------- */
 
-router.get('/sms', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.get('/sms', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const rows = all('SELECT * FROM sms_outbox ORDER BY created_at DESC LIMIT 100');
   const stats = get(`SELECT COUNT(*) AS total,
       SUM(CASE WHEN status = 'envoye' THEN 1 ELSE 0 END) AS envoyes,
@@ -3316,7 +3443,7 @@ router.get('/sms', requirePlatform('manager', 'support', 'finance', 'owner'), as
 }));
 
 /** Relance un SMS en échec (ou simulé) avec le même contenu. */
-router.post('/sms/:id/retry', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+router.post('/sms/:id/retry', requirePlatform('owner', 'manager', 'support', 'technique'), asyncHandler(async (req, res) => {
   if (!outboundMessagingEnabled()) {
     return res.status(409).json({ ok: false, enabled: false, error: 'La messagerie SMS/WhatsApp est suspendue; aucune relance n’a été envoyée.' });
   }
@@ -3330,7 +3457,7 @@ router.post('/sms/:id/retry', requirePlatform('owner', 'manager', 'support'), as
 }));
 
 /** Relance tous les SMS en échec (25 au plus par appel). */
-router.post('/sms/retry-failed', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+router.post('/sms/retry-failed', requirePlatform('owner', 'manager', 'support', 'technique'), asyncHandler(async (req, res) => {
   if (!outboundMessagingEnabled()) {
     return res.status(409).json({ ok: false, enabled: false, error: 'La messagerie SMS/WhatsApp est suspendue; aucune relance n’a été envoyée.' });
   }
@@ -3346,7 +3473,7 @@ router.post('/sms/retry-failed', requirePlatform('owner', 'manager', 'support'),
 /* ===================== MODULE 11 — MODULES PAR ÉCOLE ====================== */
 
 /** Catalogue des modules + matrice plan → modules (lecture seule). */
-router.get('/modules', requirePlatform('manager', 'support', 'finance', 'owner'), (req, res) => {
+router.get('/modules', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), (req, res) => {
   const usage = all(`SELECT module, COUNT(*) AS actifs FROM (
     SELECT tm.tenant_id,tm.module FROM tenant_modules tm
       WHERE tm.enabled=1 AND NOT EXISTS (
@@ -3369,7 +3496,7 @@ router.get('/modules', requirePlatform('manager', 'support', 'finance', 'owner')
 });
 
 /** Services d'un établissement : décision plateforme, préférence locale, puis valeur par défaut. */
-router.get('/tenants/:id/modules', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.get('/tenants/:id/modules', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
   const modules = modulesForTenant(tenant);
@@ -3475,7 +3602,7 @@ router.put('/tenants/:id/modules', requirePlatform('manager', 'owner'), asyncHan
 /* ======================= MODULE 11 — SANTÉ TECHNIQUE ====================== */
 
 /** Supervision : disponibilité, latence, taux d'erreur, routes lentes. */
-router.get('/monitor', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (req, res) => {
+router.get('/monitor', requirePlatform('manager', 'support', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const hours = Math.min(Number(req.query.hours) || 24, 168);
   const probe = await healthProbe({ persistenceStatus });
   flushMetricsQuietly();
@@ -3549,7 +3676,7 @@ const TICKET_SELECT = `SELECT t.*, ten.name AS tenant_name, u.name AS assignee_n
   LEFT JOIN users u ON u.id = t.assignee_id
   LEFT JOIN users req_u ON req_u.id = t.created_by`;
 
-router.get('/tickets', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.get('/tickets', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const { status = '', priority = '', tenantId = '', search = '' } = req.query;
   const filters = ['1 = 1'];
   const params = [];
@@ -3572,7 +3699,7 @@ router.get('/tickets', requirePlatform('manager', 'support', 'finance', 'owner')
   res.json({ items: items.map((row) => ticketPublic(row)), stats });
 }));
 
-router.post('/tickets', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.post('/tickets', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     tenantId: z.string().min(1).optional().nullable(),
     subject: z.string().min(4, 'Objet requis.').max(160),
@@ -3612,7 +3739,7 @@ router.post('/tickets', requirePlatform('manager', 'support', 'finance', 'owner'
   res.status(201).json({ ticket: ticketPublic(get(`${TICKET_SELECT} WHERE t.id = ?`, id)) });
 }));
 
-router.get('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.get('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const ticket = get(`${TICKET_SELECT} WHERE t.id = ?`, req.params.id);
   if (!ticket) throw notFound('Ticket introuvable.');
   const messages = all(
@@ -3624,7 +3751,7 @@ router.get('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'own
   res.json({ ticket: ticketPublic(ticket, messages) });
 }));
 
-router.post('/tickets/:id/messages', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.post('/tickets/:id/messages', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const ticket = get('SELECT * FROM support_tickets WHERE id = ?', req.params.id);
   if (!ticket) throw notFound('Ticket introuvable.');
   const data = parseBody(z.object({ body: z.string().min(1, 'Message requis.').max(4000) }), req.body);
@@ -3678,7 +3805,7 @@ router.post('/tickets/:id/messages', requirePlatform('manager', 'support', 'fina
   res.status(201).json({ ticket: ticketPublic(get(`${TICKET_SELECT} WHERE t.id = ?`, ticket.id), messages) });
 }));
 
-router.patch('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.patch('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const ticket = get('SELECT * FROM support_tickets WHERE id = ?', req.params.id);
   if (!ticket) throw notFound('Ticket introuvable.');
   const data = parseBody(z.object({
@@ -3732,7 +3859,7 @@ router.patch('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'o
 
 /* ===================== MODULE 11 — JOURNAL D'AUDIT ======================= */
 
-router.get('/audit', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (req, res) => {
+router.get('/audit', requirePlatform('manager', 'support', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const { search = '', action = '', entity = '', from = '', to = '', tenantId = '' } = req.query;
   const filters = ['1 = 1'];
   const params = [];

@@ -84,8 +84,8 @@ export function activateSubscription({
     `Abonnement ${plan.name} — ${tenant.name} (${amountFcfa} FCFA · ${termMonths} mois)`, now(),
   );
   run(
-    "UPDATE tenants SET status = 'actif', plan = ?, seats = ?, paid_until = ?, updated_at = ? WHERE id = ?",
-    plan.id, plan.seats, periodEnd, now(), tenant.id,
+    "UPDATE tenants SET status = 'actif', plan = ?, seats = ?, paid_until = ?, plan_modules = ?, updated_at = ? WHERE id = ?",
+    plan.id, plan.seats, periodEnd, plan.custom ? JSON.stringify(plan.modules ?? []) : null, now(), tenant.id,
   );
   return get('SELECT * FROM subscriptions WHERE id = ?', id);
 }

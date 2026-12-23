@@ -18,6 +18,7 @@ export type AdminPlan = {
   seats: number;
   trialDays: number;
   popular: boolean;
+  canAddSchools: boolean;
   features: string[];
   modules: string[];
   status: 'actif' | 'archive';
@@ -39,13 +40,14 @@ type PlanForm = {
   seats: string;
   trialDays: string;
   popular: boolean;
+  canAddSchools: boolean;
   features: string;
   modules: string[];
 };
 
 const EMPTY_FORM: PlanForm = {
   name: '', tagline: '', priceFcfa: '', period: 'mois', seats: '5', trialDays: '7',
-  popular: false, features: '', modules: [],
+  popular: false, canAddSchools: false, features: '', modules: [],
 };
 
 function formFromPlan(plan: AdminPlan): PlanForm {
@@ -57,6 +59,7 @@ function formFromPlan(plan: AdminPlan): PlanForm {
     seats: String(plan.seats),
     trialDays: String(plan.trialDays),
     popular: plan.popular,
+    canAddSchools: plan.canAddSchools,
     features: plan.features.join('\n'),
     modules: plan.modules,
   };
@@ -135,6 +138,7 @@ export function PlansPanel({ canWrite }: { canWrite: boolean }) {
                         {plan.source === 'standard' ? __snaT('Standard') : __snaT('Personnalisée')}
                       </Badge>
                       {plan.popular && <> <Badge tone="success">{__snaT('Populaire')}</Badge></>}
+                      {plan.canAddSchools && <> <Badge tone="info">{__snaT('Ajout d’établissements')}</Badge></>}
                     </div>
                   </td>
                   <td>
@@ -215,6 +219,7 @@ function PlanModal({
         seats: Number(form.seats),
         trialDays: Number(form.trialDays),
         popular: form.popular,
+        canAddSchools: form.canAddSchools,
         features: form.features.split('\n').map((line) => line.trim()).filter(Boolean),
         modules: form.modules,
       };
@@ -288,6 +293,13 @@ function PlanModal({
           <input type="checkbox" checked={form.popular} onChange={(event) => setForm({ ...form, popular: event.target.checked })} />
           <span>{<StaticText source={"Mettre en avant (« populaire »)"} />}</span>
         </label>
+        <label className="row gap-8 small">
+          <input type="checkbox" checked={form.canAddSchools} onChange={(event) => setForm({ ...form, canAddSchools: event.target.checked })} />
+          <span>{<StaticText source={"Autoriser l’ajout d’établissements (comme Pro et Université)"} />}</span>
+        </label>
+        {plan && (
+          <p className="tiny muted">{<StaticText source={"Les modifications ne s’appliquent qu’aux nouveaux abonnements. Les établissements déjà abonnés gardent leurs services, leurs sièges et leur prix de souscription."} />}</p>
+        )}
       </div>
     </Modal>
   );

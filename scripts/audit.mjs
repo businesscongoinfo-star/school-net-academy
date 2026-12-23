@@ -1416,6 +1416,61 @@ async function main() {
     return 'support → finance → suppression';
   });
 
+  await check('Plateforme', 'Rôles personnalisés, chargé technique et propriétaire protégé', async () => {
+    // Un rôle personnalisé porte un libellé et hérite des droits de son rôle de base.
+    const role = await superClient.ok('POST', '/api/platform/staff-roles', {
+      label: `Formation ${stamp}`, scope: 'Audit des rôles', baseRole: 'closer',
+    }, 201);
+    const roleId = role.role.id;
+    const email = `formation.${stamp}@schoolnet.academy`;
+    const member = await superClient.ok('POST', '/api/platform/staff', {
+      name: `Formation ${stamp}`, email, customRoleId: roleId,
+    }, 201);
+    try {
+      expect(member.member.roleLabel === `Formation ${stamp}`, 'libellé personnalisé absent à la création');
+      expect(member.member.platformRole === 'closer', 'le rôle de base n’a pas été appliqué');
+      expect(member.accessLink?.url, 'lien d’accès absent');
+      const list = await superClient.ok('GET', '/api/platform/staff');
+      expect(list.items.some((item) => item.id === member.member.id && item.customRoleLabel === `Formation ${stamp}`), 'libellé absent de la liste');
+      // Archivé : plus attribuable, le membre existant garde son accès.
+      await superClient.ok('PATCH', `/api/platform/staff-roles/${roleId}`, { status: 'archive' });
+      const refused = await superClient.request('POST', '/api/platform/staff', {
+        name: `Refus ${stamp}`, email: `refus.${stamp}@schoolnet.academy`, customRoleId: roleId,
+      });
+      expect(refused.status === 400, `rôle archivé attribuable → ${refused.status}`);
+      // Le propriétaire ne peut pas recevoir ni perdre son rôle via l'équipe.
+      const owner = list.items.find((item) => item.platformRole === 'owner');
+      if (owner) {
+        const ownerChange = await superClient.request('PATCH', `/api/platform/staff/${owner.id}`, { platformRole: 'support' });
+        expect(ownerChange.status === 400, `rôle du propriétaire modifiable → ${ownerChange.status}`);
+      }
+      const ownerInvite = await superClient.request('POST', '/api/platform/staff', {
+        name: `Proprio ${stamp}`, email: `proprio.${stamp}@schoolnet.academy`, platformRole: 'owner',
+      });
+      expect(ownerInvite.status === 400 || ownerInvite.status === 422, `propriétaire attribuable → ${ownerInvite.status}`);
+    } finally {
+      await superClient.ok('DELETE', `/api/platform/staff/${member.member.id}`);
+    }
+    // Technique : accès d'exploitation, sans accès à l'équipe ni aux abonnements.
+    const techEmail = `technique.${stamp}@schoolnet.academy`;
+    const tech = await superClient.ok('POST', '/api/platform/staff', { name: `Technique ${stamp}`, email: techEmail, platformRole: 'technique' }, 201);
+    try {
+      const agent = new Client('technique');
+      const session = await loginWithAccessLink(agent, techEmail, tech.accessLink.url);
+      expect(session.status === 200, `connexion technique ${session.status}`);
+      const workspace = await agent.get('/api/platform/workspace');
+      expect(workspace.status === 200 && workspace.json.role === 'technique', `espace technique ${workspace.status}`);
+      expect(JSON.stringify(Object.keys(workspace.json.metrics).sort()) === JSON.stringify(['smsEchecs', 'ticketsTechniques']), 'indicateurs techniques inattendus');
+      expect((await agent.get('/api/platform/monitor')).status === 200, 'santé technique refusée');
+      expect((await agent.get('/api/platform/audit')).status === 200, 'journal refusé');
+      expect((await agent.get('/api/platform/staff')).status === 403, 'équipe ouverte au technique');
+      expect((await agent.get('/api/platform/subscriptions')).status === 403, 'abonnements ouverts au technique');
+    } finally {
+      await superClient.ok('DELETE', `/api/platform/staff/${tech.member.id}`);
+    }
+    return `rôle « ${role.role.label} » → closer · technique limité`;
+  });
+
   await check('Plateforme', 'Espaces métier : indicateurs cloisonnés par rôle', async () => {
     for (const [role, keys] of Object.entries({
       support: ['ouverts', 'enCours', 'urgents', 'acces'],
