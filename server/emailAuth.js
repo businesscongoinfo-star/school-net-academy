@@ -178,6 +178,7 @@ export async function sendEmailCode({ req, user, purpose, tenantId = null, conte
   return {
     ticket: createEmailCodeTicket(user.id, id, purpose, tenantId),
     emailHint: maskEmail(target.email),
+    emailProvider: delivery.provider ?? null,
     expiresAt,
   };
 }

@@ -382,7 +382,7 @@ router.post('/payroll/runs/:runId/challenge', asyncHandler(async (req, res) => {
   });
   recordAudit({
     req, action: 'finance.paie.code_envoye', entity: 'payroll_run', entityId: req.params.runId,
-    after: { emailHint: challenge.emailHint }, schoolId, tenantId: schoolId,
+    after: { emailHint: challenge.emailHint, emailProvider: challenge.emailProvider ?? null }, schoolId, tenantId: schoolId,
   });
   res.setHeader('Cache-Control', 'no-store');
   res.json({ emailCodeRequired: true, ...challenge, readiness });

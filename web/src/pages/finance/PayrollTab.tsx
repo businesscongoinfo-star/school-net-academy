@@ -45,8 +45,8 @@ type PayrollReadiness = {
   ready: boolean; issues: string[]; totalMinor: number; expectedPayoutFeesMinor: number;
   wallet: { principalAvailableMinor: number; providerFundsAvailableMinor: number; currency: string } | null;
 };
-type PayrollChallenge = { emailCodeRequired: boolean; ticket?: string; emailHint?: string };
-type ActiveChallenge = { emailCodeRequired: boolean; ticket: string | null; emailHint?: string };
+type PayrollChallenge = { emailCodeRequired: boolean; ticket?: string; emailHint?: string; emailProvider?: string | null };
+type ActiveChallenge = { emailCodeRequired: boolean; ticket: string | null; emailHint?: string; emailProvider?: string | null };
 type ProcessResult = {
   run: PayrollRun; item: PayrollItem | null; remainingAuthorized: number; pendingCount: number;
 };
@@ -110,7 +110,7 @@ function defaultSelection(employee: PayrollEmployee, source: 'wallet' | 'externa
 
 export function PayrollTab() {
   const language = useLanguageForStaticUI();
-  const t = (text: string) => translateStaticUI(language, text);
+  const t = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(language, text, values);
   const queryClient = useQueryClient();
   const toast = useToast();
   const [period, setPeriod] = useState('');
@@ -253,9 +253,11 @@ export function PayrollTab() {
       setChallenge({ ...result, ticket: result.ticket ?? null });
       setEmailCode('');
       toast.success(
-        result.emailCodeRequired ? t('Code de confirmation envoyé') : t('Lot prêt à confirmer'),
+        result.emailCodeRequired ? t('Envoi du code accepté') : t('Lot prêt à confirmer'),
         result.emailCodeRequired
-          ? `${t('Saisissez le code reçu à')} ${result.emailHint ?? ''}.`
+          ? t('Le fournisseur {provider} a accepté l’envoi à {email}, sans confirmer sa réception. Vérifiez la boîte de réception, les indésirables et l’adresse liée à votre compte.', {
+            provider: result.emailProvider ?? '—', email: result.emailHint ?? '',
+          })
           : t('Le contrôle e-mail est désactivé uniquement dans cet environnement de test.'),
       );
     },
@@ -597,7 +599,13 @@ export function PayrollTab() {
                           <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={emailCode}
                             onChange={(event) => setEmailCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" />
                         </Field>}
-                        <div className="m-card-note"><ShieldCheck size={15} /><span><StaticText source="Le code est lié à ce lot. Toute modification invalide la confirmation." /></span></div>
+                        <div className="m-card-note"><ShieldCheck size={15} /><span>
+                          <StaticText source="Le code est lié à ce lot. Toute modification invalide la confirmation." />
+                          {challenge.emailCodeRequired && <><br /><StaticText
+                            source="Le fournisseur {provider} a accepté l’envoi à {email}, sans confirmer sa réception. Vérifiez la boîte de réception, les indésirables et l’adresse liée à votre compte."
+                            values={{ provider: challenge.emailProvider ?? '—', email: challenge.emailHint ?? '' }}
+                          /></>}
+                        </span></div>
                         <Button variant="primary" icon={CheckCircle2} disabled={challenge.emailCodeRequired && emailCode.length !== 6}
                           onClick={() => setConfirmRun(true)}>
                           {currentRun.fundingSource === 'wallet' ? <StaticText source="Confirmer et envoyer les payouts" /> : <StaticText source="Confirmer le lot externe" />}

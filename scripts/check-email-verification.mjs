@@ -415,6 +415,21 @@ try {
   const withdrawalChallenge = await call('POST', '/api/finance/withdrawals/challenge', withdrawalPayload, main.sessionCookie);
   assert.equal(withdrawalChallenge.status, 200, withdrawalChallenge.raw);
   assert.equal(withdrawalChallenge.json.emailCodeRequired, true);
+  assert.equal(withdrawalChallenge.json.emailProvider, 'relay');
+  assert.ok(withdrawalChallenge.json.emailHint);
+  assert.doesNotMatch(withdrawalChallenge.json.emailHint, /otp-direction@example\.test/i,
+    'la réponse masque l’adresse e-mail complète du compte');
+  const withdrawalDelivery = [...deliveries].reverse().find((item) => item.to === 'otp-direction@example.test'
+    && item.subject === 'Confirmez votre demande de retrait — School Net Academy');
+  assert.ok(withdrawalDelivery, 'le relais accepte le code à l’adresse associée au compte');
+  assert.match(String(withdrawalDelivery.text ?? ''), /\b\d{6}\b/);
+  const withdrawalOutbox = get(`SELECT status, provider, html, text_body FROM email_outbox
+    WHERE to_email = ? AND subject = ? ORDER BY rowid DESC LIMIT 1`,
+  'otp-direction@example.test', withdrawalDelivery.subject);
+  assert.equal(withdrawalOutbox?.status, 'envoye');
+  assert.equal(withdrawalOutbox?.provider, 'relay');
+  assert.equal(withdrawalOutbox?.html, null, 'le code de retrait n’est pas conservé en HTML');
+  assert.equal(withdrawalOutbox?.text_body, null, 'le code de retrait n’est pas conservé en clair');
   const withdrawalTicketPayload = challengePayload(withdrawalChallenge.json.ticket);
   const withdrawalChallengeRow = get('SELECT purpose, tenant_id FROM email_code_challenges WHERE id = ?', withdrawalTicketPayload.cid);
   assert.equal(withdrawalChallengeRow?.purpose, 'withdrawal');

@@ -160,13 +160,22 @@ try {
     return request(client, 'PUT', `/api/finance/payroll/team/${encodeURIComponent(employeeKey)}`, body, 200);
   }
 
-  async function confirmationCode(client, runId) {
+  async function confirmationCode(client, runId, expectedEmail) {
     const challenge = await request(client, 'POST', `/api/finance/payroll/runs/${runId}/challenge`, {}, 200);
     assert.equal(challenge.json.emailCodeRequired, true);
+    assert.equal(challenge.json.emailProvider, 'relay', 'le défi indique le fournisseur ayant accepté l’envoi');
     assert.ok(challenge.json.ticket);
     const delivery = mailDeliveries.at(-1);
+    assert.equal(delivery?.to, expectedEmail, 'le code va à l’adresse du compte qui confirme le lot');
+    assert.match(delivery?.subject ?? '', /Confirmez le lot de paie/);
     const match = String(delivery?.text ?? '').match(/\b\d{6}\b/);
     assert.ok(match, 'le relais local doit recevoir le code à six chiffres');
+    const outbox = get(`SELECT status, provider, html, text_body FROM email_outbox
+      WHERE to_email = ? AND subject = ? ORDER BY rowid DESC LIMIT 1`, expectedEmail, delivery.subject);
+    assert.equal(outbox?.status, 'envoye');
+    assert.equal(outbox?.provider, 'relay');
+    assert.equal(outbox?.html, null, 'le code n’est jamais conservé dans le journal e-mail');
+    assert.equal(outbox?.text_body, null, 'le code n’est jamais conservé en clair');
     return { ticket: challenge.json.ticket, code: match[0] };
   }
 
@@ -252,7 +261,7 @@ try {
   const foreignRead = await request(foreignOwner, 'GET', `/api/finance/payroll/runs/${externalRun.id}`, undefined, 404);
   assert.equal(foreignRead.status, 404);
 
-  const externalConfirmation = await confirmationCode(owner, externalRun.id);
+  const externalConfirmation = await confirmationCode(owner, externalRun.id, ownerEmail);
   const externalPaidResult = await request(owner, 'POST', `/api/finance/payroll/runs/${externalRun.id}/confirm`, {
     confirmed: true, ...externalConfirmation,
   }, 200);
@@ -291,7 +300,7 @@ try {
   await request(staff, 'POST', `/api/finance/payroll/runs/${walletRun.id}/confirm`, { confirmed: true }, 400);
   assert.equal(payouts.length, 0, 'aucun payout ne part sans code de confirmation e-mail');
   assert.equal(get('SELECT status FROM payroll_runs WHERE school_id=? AND id=?', schoolId, walletRun.id)?.status, 'draft');
-  const firstConfirmation = await confirmationCode(staff, walletRun.id);
+  const firstConfirmation = await confirmationCode(staff, walletRun.id, 'staff-payroll@schoolnet.academy');
   const wrongConfirmation = {
     ...firstConfirmation,
     code: firstConfirmation.code === '000000' ? '000001' : '000000',
@@ -328,7 +337,7 @@ try {
     ],
   }, 201);
   assert.equal(adminWalletDraft.json.readiness.ready, true);
-  const adminWalletConfirmation = await confirmationCode(owner, adminWalletDraft.json.run.id);
+  const adminWalletConfirmation = await confirmationCode(owner, adminWalletDraft.json.run.id, ownerEmail);
   const adminWalletPayout = await request(owner, 'POST', `/api/finance/payroll/runs/${adminWalletDraft.json.run.id}/confirm`, {
     confirmed: true, ...adminWalletConfirmation,
   }, 200);
