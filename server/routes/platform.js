@@ -290,6 +290,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
       'L’adresse du responsable doit être confirmée avant l’ouverture de sa session.',
       'Aucun identifiant de connexion ni mot de passe n’est inclus dans cette alerte.',
     ].join('\n'),
+    category: 'demande',
     tenantId,
   }, res);
 

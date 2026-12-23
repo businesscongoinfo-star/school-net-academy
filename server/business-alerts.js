@@ -875,6 +875,20 @@ function operationLabel(event) {
   return `${label} : ${operation}`;
 }
 
+const SUPERADMIN_MOVEMENT_MODULES = ['payments', 'finance'];
+
+/**
+ * Les propriétaires plateforme (super-administration) ne reçoivent par e-mail
+ * que les mouvements de paiements et les demandes. Tout le reste — présence,
+ * notes, élèves, personnel, configuration — leur reste silencieux.
+ */
+export function superAdminMovementAllowed(event) {
+  const modules = [...new Set([...(event?.modules ?? []), ...(event?.module ? [event.module] : [])])];
+  if (modules.some((module) => SUPERADMIN_MOVEMENT_MODULES.includes(module))) return true;
+  const label = String(event?.label ?? event?.requestRule?.label ?? '');
+  return /demande/i.test(label) && !modules.includes('attendance');
+}
+
 function validEmail(value) {
   const email = String(value ?? '').trim().toLowerCase();
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? email : null;
@@ -975,7 +989,9 @@ export async function sendBusinessMovementAlerts(events = []) {
       owners = all(`SELECT id, name, email FROM users
         WHERE platform_role = 'owner' AND status = 'actif' AND email IS NOT NULL AND trim(email) <> ''`);
     }
-    for (const owner of owners) addRecipientGroup(groups, schoolId, schoolName, owner, event);
+    if (superAdminMovementAllowed(event)) {
+      for (const owner of owners) addRecipientGroup(groups, schoolId, schoolName, owner, event);
+    }
   }
 
   const deliveries = [...groups.values()];

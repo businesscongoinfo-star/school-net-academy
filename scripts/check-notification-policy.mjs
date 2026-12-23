@@ -315,10 +315,10 @@ try {
         'parent@example.test','school-a','school-a',?,?)`, timestamp, timestamp);
   const expectedAttendanceEmailTargets = new Set([
     'attendance-family@example.test', 'class-teacher@example.test', 'subject-teacher@example.test',
-    'program-teacher@example.test', 'direction@example.test', 'owner@example.test',
+    'program-teacher@example.test', 'direction@example.test',
   ]);
   const expectedProgramAttendanceEmailTargets = new Set([
-    'program-family@example.test', 'program-teacher@example.test', 'direction@example.test', 'owner@example.test',
+    'program-family@example.test', 'program-teacher@example.test', 'direction@example.test',
   ]);
   addUser({ id: 'university-student-account', email: 'university-student@example.test',
     name: 'Étudiant Universitaire', role: 'student', phone: '+24206000003', tenantId: 'school-a' });
@@ -535,19 +535,15 @@ try {
     session: 'Avant-midi', schoolId: 'school-a',
   });
   const attendanceEmails = emailRows().slice(attendanceEmailBefore);
-  assert.equal(attendanceEmails.length, 2,
-    'un pointage sans personnel affecté doit prévenir le tuteur et la super-administration');
+  assert.equal(attendanceEmails.length, 1,
+    'un pointage sans personnel affecté ne prévient que le tuteur ; la super-administration est exclue');
   const familyAttendanceEmail = attendanceEmails.find((row) => row.to_email === 'parent@example.test');
   assert.equal(familyAttendanceEmail?.subject, 'Présence : absent(e)');
   assert.equal(familyAttendanceEmail?.status, 'envoye', 'le relais simulé doit accepter le message de présence');
-  const superAdminAttendanceEmail = attendanceEmails.find((row) => row.to_email === 'owner@example.test');
-  assert.equal(superAdminAttendanceEmail?.subject, 'Présence : absent(e) — Élève Test');
-  assert.equal(superAdminAttendanceEmail?.kind, 'alerte-superadmin');
-  assert.equal(superAdminAttendanceEmail?.tenant_id, 'school-a');
-  assert.equal(superAdminAttendanceEmail?.student_id, 'student-a');
-  assert.match(superAdminAttendanceEmail?.text_body ?? '', /Établissement : Établissement school-a/);
-  assert.match(superAdminAttendanceEmail?.text_body ?? '', /Élève : Élève Test \(student-a\)/);
-  assert.match(superAdminAttendanceEmail?.text_body ?? '', /absent\(e\).*2026-11-01/);
+  assert.ok(!attendanceEmails.some((row) => row.to_email === 'owner@example.test'),
+    'la présence ne doit plus être envoyée à la super-administration');
+  assert.equal(attendanceEmails.some((row) => row.kind === 'alerte-superadmin'), false,
+    'aucune alerte de présence ne doit partir vers la super-administration');
   const forcedAttendanceSms = smsRows().slice(attendanceSmsBefore);
   assert.equal(forcedAttendanceSms.length, 1, 'le pointage doit produire un SMS parent malgré le commutateur général');
   assert.equal(forcedAttendanceSms[0].status, 'en_attente');
@@ -587,14 +583,11 @@ try {
       studentId: 'student-a', status, date: '2026-11-01', session: 'Après-midi', schoolId: 'school-a',
     });
     const notice = emailRows().slice(before);
-    assert.equal(notice.length, 2, `${status} doit prévenir le tuteur et la super-administration`);
+    assert.equal(notice.length, 1, `${status} ne prévient que le tuteur ; la super-administration est exclue`);
     const parentNotice = notice.find((row) => row.to_email === 'parent@example.test');
-    const superAdminNotice = notice.find((row) => row.to_email === 'owner@example.test');
     assert.equal(parentNotice?.subject, expectedSubject);
     assert.equal(parentNotice?.status, 'envoye');
-    assert.equal(superAdminNotice?.subject, `${expectedSubject} — Élève Test`);
-    assert.equal(superAdminNotice?.kind, 'alerte-superadmin');
-    assert.equal(superAdminNotice?.student_id, 'student-a');
+    assert.ok(!notice.some((row) => row.to_email === 'owner@example.test'), `${status} ne doit pas être envoyé à la super-administration`);
 
     const smsNotice = smsRows().slice(smsBefore);
     assert.equal(smsNotice.length, 1, `${status} doit produire un SMS parental`);
@@ -632,14 +625,10 @@ try {
     assert.deepEqual(new Set(notice.map((row) => row.to_email)), expectedAttendanceEmailTargets,
       `${status} reste limité aux destinataires affectés à l’élève`);
     assert.equal(notice.find((row) => row.to_email === 'attendance-family@example.test')?.subject, expectedSubject);
-    const superAdminEmail = notice.find((row) => row.to_email === 'owner@example.test');
-    assert.equal(superAdminEmail?.subject, `${expectedSubject} — Élève Test`);
-    assert.equal(superAdminEmail?.kind, 'alerte-superadmin');
-    assert.equal(superAdminEmail?.tenant_id, 'attendance-school');
-    assert.equal(superAdminEmail?.student_id, 'attendance-student');
-    assert.match(superAdminEmail?.text_body ?? '', /Élève : Élève Test \(attendance-student\)/);
+    assert.ok(!notice.some((row) => row.to_email === 'owner@example.test'),
+      `${status} ne doit pas être envoyé à la super-administration`);
     const staffEmails = notice.filter((row) => ![
-      'attendance-family@example.test', 'owner@example.test',
+      'attendance-family@example.test',
     ].includes(row.to_email));
     assert(staffEmails.every((row) => row.subject === `${expectedSubject} — Élève Test`));
     assert(staffEmails.every((row) => row.tenant_id === 'attendance-school'
@@ -679,8 +668,8 @@ try {
   });
   const wrongSchoolAttendance = emailRows().slice(beforeWrongSchoolAttendance);
   assert.deepEqual(new Set(wrongSchoolAttendance.map((row) => row.to_email)),
-    new Set(['attendance-family@example.test', 'owner@example.test']),
-    'un identifiant d’école incohérent ne doit pas diffuser au personnel, mais reste visible à la super-administration');
+    new Set(['attendance-family@example.test']),
+    'un identifiant d’école incohérent ne doit diffuser ni au personnel ni à la super-administration');
   assert.equal(get('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ?', 'attendance-direction')?.count, 4);
 
   const beforeAttendancePayment = emailRows().length;
@@ -723,19 +712,10 @@ try {
     user: { id: 'suspended-user', name: 'Compte test', email: 'suspended@example.test' },
     tenantId: 'school-a', reason: 'vérification de la suspension', response,
   });
-  await settle();
-  assert.equal(emailRows('alerte-superadmin').length, suspensionBefore, 'l’alerte attend la fin de la réponse HTTP');
   response.finish();
-  await waitUntil(() => {
-    const rows = emailRows('alerte-superadmin');
-    return rows.length === suspensionBefore + 1 && rows.at(-1)?.status === 'envoye';
-  }, 'alerte de suspension absente ou non livrée');
-  const suspensionMail = emailRows('alerte-superadmin').at(-1);
-  assert.equal(suspensionMail.to_email, 'owner@example.test');
-  assert.equal(suspensionMail.status, 'envoye');
-  assert.match(suspensionMail.subject, /Suspension/);
-  assert.match(suspensionMail.text_body, /suspended@example\.test/);
-  assert.match(suspensionMail.text_body, /Établissement school-a/);
+  await settle();
+  assert.equal(emailRows('alerte-superadmin').length, suspensionBefore,
+    'une suspension de compte n’est plus envoyée par e-mail à la super-administration');
 
   const paymentBefore = emailRows('alerte-superadmin').length;
   alerts.deferConfirmedFeePayment({
@@ -772,41 +752,24 @@ try {
   addTenant('subscription-expired', { status: 'actif', trialEndsAt: null, paidUntil: past });
   const expiryBefore = emailRows('alerte-superadmin').length;
   const expiry = await alerts.runSchoolExpiryAlerts();
-  assert.equal(expiry.checked, 2);
-  assert.equal(expiry.alerted, 2);
-  assert.equal(expiry.skipped, 0);
-  assert.equal(emailRows('alerte-superadmin').length, expiryBefore + 2);
-  const expiryAgain = await alerts.runSchoolExpiryAlerts();
-  assert.equal(expiryAgain.alerted, 0);
-  assert.equal(expiryAgain.skipped, 2, 'les échéances déjà signalées ne sont pas renvoyées');
-  assert.equal(emailRows('alerte-superadmin').length, expiryBefore + 2);
+  assert.equal(expiry.disabled, true, 'les échéances d’établissement ne sont plus envoyées par e-mail');
+  assert.equal(expiry.alerted, 0);
+  assert.equal(emailRows('alerte-superadmin').length, expiryBefore, 'une échéance a été envoyée à la super-administration');
+  assert.equal(get('SELECT 1 AS present FROM app_settings WHERE key LIKE ?', 'superadmin_school_expiry:trial-expired:%'), null,
+    'une échéance désactivée ne doit pas consommer de marqueur');
 
-  process.env.SUPERADMIN_EMAIL = 'failed@example.test';
-  const mailFailureTenant = 'trial-mail-failure';
-  addTenant(mailFailureTenant, { status: 'essai', trialEndsAt: past, paidUntil: null });
-  const failedExpiry = await alerts.runSchoolExpiryAlerts();
-  assert.equal(failedExpiry.alerted, 0, 'un e-mail refusé ne doit pas être compté comme une alerte envoyée');
-  assert.equal(failedExpiry.skipped, failedExpiry.checked);
-  assert.equal(get('SELECT 1 AS present FROM app_settings WHERE key LIKE ?', `superadmin_school_expiry:${mailFailureTenant}:%`), null,
-    'un échec e-mail libère le marqueur pour permettre une nouvelle tentative');
-  const failedCalls = mailCalls.filter((message) => message.to === 'failed@example.test').length;
-  await alerts.runSchoolExpiryAlerts();
-  assert.equal(mailCalls.filter((message) => message.to === 'failed@example.test').length, failedCalls + 1,
-    'l’échec d’acheminement peut être repris au prochain passage du job');
-
+  // La livraison générique n'accepte que les catégories autorisées (paiement, demande).
   process.env.SUPERADMIN_EMAIL = 'owner@example.test';
   process.env.SUPERADMIN_EMAIL_ALIASES = 'failed@example.test';
-  const mixedDelivery = await alerts.alertSuperAdmins({ title: 'Test de livraison mixte', body: 'Test.' });
+  const blockedCategory = await alerts.alertSuperAdmins({ title: 'Test bloqué', body: 'Test.', category: 'compte' });
+  assert.equal(blockedCategory.reason, 'categorie_desactivee', 'une catégorie non autorisée a été envoyée');
+  const mixedDelivery = await alerts.alertSuperAdmins({ title: 'Test de livraison mixte', body: 'Test.', category: 'paiement' });
   assert.deepEqual(mixedDelivery, { sent: 1, queued: 0, failed: 1, skipped: false },
     'les résultats comptent les livraisons, files et échecs séparément');
   process.env.SUPERADMIN_EMAIL = '';
   process.env.SUPERADMIN_EMAIL_ALIASES = '';
-  addTenant('trial-no-recipient', { status: 'essai', trialEndsAt: past, paidUntil: null });
-  const noRecipient = await alerts.runSchoolExpiryAlerts();
-  assert.ok(noRecipient.checked >= 1);
-  assert.equal(noRecipient.skipped, noRecipient.checked);
-  assert.equal(get('SELECT 1 AS present FROM app_settings WHERE key LIKE ?', 'superadmin_school_expiry:trial-no-recipient:%'), null,
-    'l’absence de destinataire ne consomme pas le marqueur d’échéance');
+  const noRecipient = await alerts.alertSuperAdmins({ title: 'Sans destinataire', body: 'Test.', category: 'paiement' });
+  assert.equal(noRecipient.reason, 'no_recipient', 'l’absence de destinataire doit être explicite');
 
   process.env.SUPERADMIN_EMAIL = 'owner@example.test';
   process.env.SUPERADMIN_EMAIL_ALIASES = '';
@@ -834,12 +797,11 @@ try {
     'aucune alerte n’est émise avant le seuil de huit échecs');
   const eighthAttempt = await login();
   assert.equal(eighthAttempt.status, 401, 'la huitième tentative échouée déclenche la limite de connexion');
-  await waitUntil(() => emailRows('alerte-superadmin').filter((row) => /Verrouillage/.test(row.subject)).length === lockoutBefore + 1,
-    'le seuil de verrouillage n’a pas alerté la super-administration');
+  await settle();
   const locked = await login();
   assert.equal(locked.status, 429, 'les tentatives suivantes sont verrouillées pendant cinq minutes');
-  assert.equal(emailRows('alerte-superadmin').filter((row) => /Verrouillage/.test(row.subject)).length, lockoutBefore + 1,
-    'le verrouillage ne produit qu’une alerte au franchissement du seuil');
+  assert.equal(emailRows('alerte-superadmin').filter((row) => /Verrouillage/.test(row.subject)).length, lockoutBefore,
+    'le verrouillage de connexion n’est plus envoyé par e-mail à la super-administration');
 
   // Sans fournisseur, les e-mails du personnel doivent être conservés en file
   // (pas supprimés silencieusement parce que mailReady() est faux).

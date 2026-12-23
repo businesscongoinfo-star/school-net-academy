@@ -207,6 +207,7 @@ router.post('/login', asyncHandler(async (req, res) => {
         eventKey: `login-lockout:${user.id}:${Date.now()}`,
         title: 'Verrouillage temporaire après échecs de connexion',
         body: `Le compte ${user.email} a atteint huit tentatives de connexion échouées. Les nouvelles tentatives sont temporairement bloquées pendant cinq minutes.`,
+        category: 'securite',
         tenantId: user.tenant_id ?? null,
       }, res);
     }

@@ -108,13 +108,8 @@ try {
   const superAdminAttendanceEmails = all(`SELECT to_email AS recipient, student_id AS studentId, text_body AS body
     FROM email_outbox WHERE tenant_id='notify-school' AND student_id='notify-student'
       AND kind='alerte-superadmin' ORDER BY to_email`);
-  assert.equal(superAdminAttendanceEmails.length, 1,
-    'each pointage also queues an individual alert to the super-administration');
-  assert.equal(superAdminAttendanceEmails[0].recipient, 'attendance-owner@example.test');
-  assert.equal(superAdminAttendanceEmails[0].studentId, 'notify-student');
-  assert.match(superAdminAttendanceEmails[0].body, /Établissement test/);
-  assert.match(superAdminAttendanceEmails[0].body, /Amina Test/);
-  assert.match(superAdminAttendanceEmails[0].body, /absent\(e\).*2026-11-02/);
+  assert.equal(superAdminAttendanceEmails.length, 0,
+    'un pointage n’est plus envoyé par e-mail à la super-administration');
   const attendanceSms = all(`SELECT status,to_number AS recipient FROM sms_outbox
     WHERE tenant_id='notify-school' ORDER BY created_at`);
   assert.equal(attendanceSms.length, 1, 'one SMS attempt is recorded for the guardian phone');
@@ -159,7 +154,7 @@ try {
   const expectAttendanceNotice = async (message) => {
     expectedOutbox = {
       emails: expectedOutbox.emails + 3,
-      superAdminEmails: expectedOutbox.superAdminEmails + 1,
+      superAdminEmails: expectedOutbox.superAdminEmails,
       sms: expectedOutbox.sms + 1,
     };
     await waitForOutbox(expectedOutbox, message);

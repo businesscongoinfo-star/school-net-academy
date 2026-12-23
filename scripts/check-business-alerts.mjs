@@ -164,16 +164,15 @@ try {
     await settle();
     assert.equal(movementRows().length, 0, 'une alerte est partie avant la fin de réponse');
     request.finish(201, { ok: true });
-    await waitForCount(4);
+    await waitForCount(3);
     const rows = emailsForTenant('school-a');
     const recipients = emailsTo(rows);
     assert.deepEqual(recipients, new Set([
       'admin-a@example.test',
       'censeur-a@example.test',
       'teacher-a@example.test',
-      'owner@example.test',
-    ]));
-    assert.equal(rows.length, 4, 'un destinataire ne doit recevoir qu’un seul e-mail par établissement');
+    ]), 'la super-administration ne doit pas recevoir les mouvements de notes');
+    assert.equal(rows.length, 3, 'un destinataire ne doit recevoir qu’un seul e-mail par établissement');
     assert.ok(rows.every((row) => row.status === 'en_attente'), 'l’absence de fournisseur doit être tolérée');
     const content = rows.map((row) => `${row.subject}\n${row.html ?? ''}\n${row.textBody ?? ''}`).join('\n');
     assert.ok(!content.includes('DONNEE_PERSONNELLE_TEST'), 'le détail personnel est présent dans l’alerte');
@@ -184,7 +183,7 @@ try {
     assert.ok(!recipients.has('admin-b@example.test'), 'un autre établissement a reçu l’alerte');
     request.disconnect();
     await settle();
-    assert.equal(movementRows().length, 4, 'le close postérieur au finish a doublé la livraison');
+    assert.equal(movementRows().length, 3, 'le close postérieur au finish a doublé la livraison');
     assert.equal(get('SELECT COUNT(*) AS count FROM notifications').count, 0, 'une notification in-app a été créée');
   });
 
@@ -226,14 +225,13 @@ try {
       schoolId: 'school-a',
     });
     created.finish(201, { ok: true });
-    await waitForCount(before + 4);
+    await waitForCount(before + 3);
     const newRows = movementRows().slice(before);
     assert.deepEqual(emailsTo(newRows), new Set([
       'admin-a@example.test',
       'teacher-a@example.test',
       'teacher-b@example.test',
-      'owner@example.test',
-    ]));
+    ]), 'un achat de ressource pédagogique ne relève pas des paiements transmis à la super-administration');
   });
 
   await check('Le prédicat de réponse filtre les événements d’audit idempotents', async () => {
@@ -259,15 +257,15 @@ try {
       schoolId: 'school-a',
     });
     confirmed.finish(200, { ok: true, state: 'paye', alreadyConfirmed: false });
-    await waitForCount(before + 4);
-    assert.equal(emailsForTenant('school-a').length, before + 4);
+    await waitForCount(before + 3);
+    assert.equal(emailsForTenant('school-a').length, before + 3);
   });
 
   await check('La route non auditée déclenche une alerte uniquement pour ses destinataires autorisés', async () => {
     const before = movementRows().length;
     const request = startRequest({ path: '/api/students', user: userA, body: { classId: 'class-a' } });
     request.finish(201, { student: { id: 'not-persisted-in-test' } });
-    await waitForCount(before + 6);
+    await waitForCount(before + 5);
     const newRows = movementRows().slice(before);
     assert.deepEqual(emailsTo(newRows), new Set([
       'admin-a@example.test',
@@ -275,8 +273,7 @@ try {
       'secretary-a@example.test',
       'accountant-a@example.test',
       'teacher-a@example.test',
-      'owner@example.test',
-    ]));
+    ]), 'la super-administration ne doit pas recevoir les mouvements d’élèves');
     assert.ok(newRows.every((row) => row.tenantId === 'school-a'));
   });
 
@@ -305,7 +302,7 @@ try {
       'admin-a@example.test',
       'secretary-a@example.test',
       'owner@example.test',
-    ]));
+    ]), 'une demande d’admission en ligne doit être transmise à la super-administration');
     assert.ok(newRows.every((row) => row.tenantId === 'school-a'));
   });
 
@@ -318,6 +315,24 @@ try {
     disconnected.disconnect();
     await settle();
     assert.equal(movementRows().length, before);
+  });
+
+  await check('Super-administration : paiements reçus, autres mouvements exclus', async () => {
+    const before = movementRows().length;
+    const payment = startRequest({ path: '/api/payments', user: userA, body: {} });
+    recordAudit({
+      req: payment.req,
+      action: 'paiement.encaisse',
+      entity: 'payment',
+      entityId: 'payment-owner-check',
+      schoolId: 'school-a',
+      after: { amount: 1000 },
+    });
+    payment.finish(201, { ok: true });
+    await waitForCount(before + 1);
+    const newRows = movementRows().slice(before);
+    assert.ok(emailsTo(newRows).has('owner@example.test'), 'la super-administration ne reçoit pas un encaissement');
+    assert.ok(!emailsTo(newRows).has('teacher-a@example.test'), 'un enseignant a reçu un mouvement financier');
   });
 
   await check('Un échec SMTP reste non bloquant et est consigné dans la file', async () => {
@@ -339,11 +354,11 @@ try {
     request.finish(201, { ok: true });
     assert.equal(request.res.writableFinished, true, 'l’échec d’envoi a empêché la fin de la réponse métier');
 
-    await waitForCount(before + 4);
+    await waitForCount(before + 3);
     const deadline = Date.now() + 3000;
     while (movementRows().slice(before).some((row) => row.status !== 'echec') && Date.now() < deadline) await sleep(10);
     const failedRows = movementRows().slice(before);
-    assert.equal(failedRows.length, 4);
+    assert.equal(failedRows.length, 3);
     assert.ok(failedRows.every((row) => row.status === 'echec'), 'l’échec du transport n’est pas conservé');
     assert.ok(failedRows.every((row) => /ECONNREFUSED|connect/i.test(row.error ?? '')));
 
