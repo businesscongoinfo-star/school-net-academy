@@ -932,6 +932,15 @@ CREATE TABLE IF NOT EXISTS tenant_module_controls (
   PRIMARY KEY (tenant_id, module)
 );
 
+CREATE TABLE IF NOT EXISTS tenant_feature_controls (
+  tenant_id TEXT NOT NULL,
+  feature TEXT NOT NULL,
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, feature)
+);
+
 CREATE TABLE IF NOT EXISTS platform_metrics (
   id TEXT PRIMARY KEY,
   bucket TEXT NOT NULL,

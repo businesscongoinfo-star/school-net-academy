@@ -11,7 +11,6 @@ import {
 import { Logo } from '../components/logo';
 import { NewsletterForm } from '../components/newsletter-form';
 import { AiChat } from '../components/ai-chat';
-import { formatMoney } from '../lib/format';
 import { COUNTRIES } from '../lib/countries';
 import { contactHref, DEFAULT_CONTENT, mergeContent, useSiteContent } from '../lib/content';
 import { PUBLIC_COPY, type PublicLanguage } from '../lib/public-languages';
@@ -801,20 +800,16 @@ export function Landing() {
                 {plan.popular && <span className="lp-price-flag"><Star size={12} /> {t("Le plus choisi")}</span>}
                 <strong className="lp-price-name">{defaultText(plan.name, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.name)}</strong>
                 <span className="lp-price-tag">{defaultText(plan.tagline, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.tagline)}</span>
-                <div className="lp-price-amount">
-                  {formatMoney(plan.price ?? 0)}
-                  <span>{t((plan.period ?? 'mois') === 'an' ? '/an' : '/mois')}</span>
-                </div>
                 <ul>
                   {plan.features.map((feature, featureIndex) => <li key={feature}><Check size={13} /> {defaultText(feature, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.features[featureIndex])}</li>)}
                 </ul>
                 <Link
-                  to={`/inscription?plan=${encodeURIComponent(plan.id ?? 'pro')}&pay=1`}
+                  to={`/inscription?plan=${encodeURIComponent(plan.id ?? 'pro')}`}
                   className={plan.popular ? 'btn btn-primary btn-block' : 'btn btn-secondary btn-block'}
                 >
-                  {t("Payer et activer")}
+                  {t("Créer mon espace")}
                 </Link>
-                <Link to="/inscription" className="lp-price-trial">{t("ou essayer 7 jours gratuitement")}</Link>
+                <Link to="/inscription" className="lp-price-trial">{t("Essai gratuit de 7 jours, sans engagement")}</Link>
               </div>
             ))}
           </div>
@@ -830,7 +825,7 @@ export function Landing() {
             >{translatePublicCms('Contacter le support', language)}</a>}
           </div>
           <p className="lp-pricing-note">
-            <Globe2 size={14} /> {COUNTRIES.length} {t("Pays").toLocaleLowerCase(language)} · {defaultText(content.pricing.note, DEFAULT_CONTENT.pricing.note)}
+            <Globe2 size={14} /> {COUNTRIES.length} {t("Pays").toLocaleLowerCase(language)} · {t("Tarifs et règlement disponibles dans l’espace de votre établissement.")}
           </p>
         </div>
       </section>

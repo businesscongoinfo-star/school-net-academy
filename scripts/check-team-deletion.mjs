@@ -107,8 +107,14 @@ function clientFor(userId) {
 async function createTeamMember(admin, { name, email, staffRole }) {
   const result = await request(admin, 'POST', '/api/team', { name, email, staffRole }, 201);
   assert.ok(result.json?.member?.id, 'le membre doit être créé');
-  assert.equal(result.json?.credentials?.email, email);
-  return result.json;
+  assert.equal(result.json?.accessLink?.url?.includes('/invitation?token='), true, 'un lien sécurisé remplace le mot de passe provisoire');
+  assert.equal(result.json?.credentials, undefined, 'aucun identifiant ne revient dans la réponse');
+  // Le membre choisit lui-même son mot de passe via le lien à usage unique.
+  const password = `Team-Delete-${email.split('@')[0]}-2026`;
+  const token = new URL(result.json.accessLink.url).searchParams.get('token');
+  const activated = await request({ cookie: '' }, 'POST', '/api/auth/invitation', { token, password });
+  assert.equal(activated.status, 200, activated.raw);
+  return { ...result.json, credentials: { email, password } };
 }
 
 const schoolId = 'team-deletion-school';

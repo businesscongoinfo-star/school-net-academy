@@ -332,7 +332,7 @@ export function App() {
         <Route path="cours" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="courses" service="cours_en_ligne"><Courses /></RoleGate>)} />
         <Route path="ressources" element={page(<RoleGate roles={['admin', 'parent']} service="boutique_ressources"><ResourceShop /></RoleGate>)} />
         <Route path="apprendre" element={page(<RoleGate roles={['parent']} service="cours_en_ligne"><Learning /></RoleGate>)} />
-        <Route path="tuteur" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="courses" service="cours_en_ligne"><TutorPage /></RoleGate>)} />
+        <Route path="tuteur" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="courses" service="assistant_pedagogique"><TutorPage /></RoleGate>)} />
         <Route path="annonces" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="announcements" service="communication"><Announcements /></RoleGate>)} />
         <Route path="messages" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="announcements" service="communication"><Messages /></RoleGate>)} />
         <Route path="residences" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="residences" service="residences"><Residences /></RoleGate>)} />

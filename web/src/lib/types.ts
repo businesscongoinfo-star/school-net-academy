@@ -799,6 +799,7 @@ export interface BillingInvoice {
 export interface BillingResponse {
   tenant: TenantSummary | null;
   access: AccessState;
+  paymentControls?: { subscriptionOnline: boolean };
   currentSubscription?: {
     planId: string | null;
     planName: string;
@@ -1046,16 +1047,32 @@ export interface PlatformModule {
   schoolsOptIn?: number;
 }
 
+/** Contrôle transversal imposé par la super-administration (e-mail, SMS, paiements, assistance). */
+export type TenantFeatureCode =
+  | 'email' | 'sms' | 'assistant_pedagogique' | 'paiements_famille_en_ligne' | 'abonnement_saas_en_ligne';
+
+export interface TenantFeature {
+  code: TenantFeatureCode;
+  label: string;
+  description: string;
+  enabled: boolean;
+  platformOverride: boolean | null;
+  source: 'defaut' | 'plateforme';
+  updatedAt?: string | null;
+}
+
 export interface TenantModulesResponse {
   tenant: TenantSummary;
   modules: PlatformModule[];
-  stats: { total: number; actifs: number; horsPlan: number; coupes: number };
+  features: TenantFeature[];
+  stats: { total: number; actifs: number; horsPlan: number; coupes: number; featuresActives?: number; featuresTotal?: number };
 }
 
 export interface ModuleCatalog {
   modules: PlatformModule[];
   total: number;
   enforce: boolean;
+  features?: { code: TenantFeatureCode; label: string; description: string }[];
 }
 
 export interface MonitorCheck {

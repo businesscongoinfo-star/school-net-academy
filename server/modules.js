@@ -1,5 +1,6 @@
 import { all, get, run, now, uid } from './db.js';
 import { HttpError } from './helpers.js';
+import { enabledTenantFeatureCodes } from './tenant-features.js';
 
 /**
  * Activation des modules par établissement (feature flags).
@@ -171,10 +172,13 @@ export function modulesForTenant(tenant) {
 
 /** Services réellement utilisables par un utilisateur dans son établissement. */
 export function enabledModuleCodesForUser(user) {
-  const tenantId = user?.tenantId ?? user?.schoolId ?? null;
+  const tenantId = user?.tenantId ?? user?.schoolId ?? user?.tenant_id ?? null;
   const tenant = tenantId ? get('SELECT * FROM tenants WHERE id = ?', tenantId) : null;
-  if (!tenant) return new Set(MODULE_CODES);
-  return new Set(modulesForTenant(tenant).filter((module) => module.enabled).map((module) => module.code));
+  if (!tenant) return new Set([...MODULE_CODES, ...enabledTenantFeatureCodes(null)]);
+  return new Set([
+    ...modulesForTenant(tenant).filter((module) => module.enabled).map((module) => module.code),
+    ...enabledTenantFeatureCodes(tenant),
+  ]);
 }
 
 /** Un module est-il utilisable pour cet établissement ? */

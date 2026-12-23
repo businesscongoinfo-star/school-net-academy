@@ -42,9 +42,15 @@ import {
   MODULES, MODULE_CODES, modulesForTenant, setPlatformModuleOverride, moduleByCode,
 } from '../modules.js';
 import {
+  TENANT_FEATURES, tenantFeatureControlsForTenant, tenantFeatureByCode,
+  setTenantFeatureOverride, resetTenantFeatureOverrides,
+} from '../tenant-features.js';
+import {
   INSTITUTION_TYPE_IDS, isHigherEducationInstitution, normalizeInstitutionType,
 } from '../institution-types.js';
 import { publicAppUrl } from '../env.js';
+import { issueAccessLink, deliverAccessLink } from '../access-links.js';
+import { tenantFeatureEnabled } from '../tenant-features.js';
 import { AFRICAN_COUNTRIES } from '../africanCountries.js';
 import {
   NEWS_SETTINGS_KEY, NEWS_SOURCES_KEY, getNewsSources, previewOfficialFeed, publicEducationNews,
@@ -97,13 +103,6 @@ function invoiceReference() {
   return `SUB-${year}-${String((row?.c ?? 0) + 1).padStart(4, '0')}`;
 }
 
-/** Mot de passe provisoire lisible (sans caractères ambigus) : Sna-XXXX-XXXX. */
-function generatedPassword() {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const block = (size) => Array.from({ length: size }, () => alphabet[crypto.randomInt(alphabet.length)]).join('');
-  return `Sna-${block(4)}-${block(4)}`;
-}
-
 function addDays(days) {
   return new Date(Date.now() + days * 86400000).toISOString();
 }
@@ -148,16 +147,15 @@ function catalogPlan(plan, currency, { includeManualPrice = false } = {}) {
   };
 }
 
-router.get('/catalog', (req, res) => {
-  const currency = String(req.query.currency ?? 'XAF').toUpperCase();
-  // Le parcours public propose uniquement Essentiel et Pro. L'offre Université
-  // reste gérée dans le catalogue admin et n'est jamais une option de checkout.
+router.get('/catalog', (_req, res) => {
+  // Le site public ne publie plus de prix ni de devise : offres et règlement
+  // sont présentés dans l'espace de chaque établissement.
   res.json({
-    plans: getPlanCatalog().filter((plan) => !plan.manualOnly).map((plan) => catalogPlan(plan, currency)),
+    plans: getPlanCatalog().filter((plan) => !plan.manualOnly).map((plan) => ({
+      id: plan.id, name: plan.name, tagline: plan.tagline, seats: plan.seats,
+      popular: Boolean(plan.popular), trialDays: plan.trialDays ?? TRIAL_DAYS, features: plan.features,
+    })),
     trialDays: TRIAL_DAYS,
-    baseCurrency: 'XAF',
-    rates: FX_RATES,
-    currencies: SUPPORTED_CURRENCIES,
   });
 });
 
@@ -185,7 +183,7 @@ const signupSchema = z.object({
   phone: z.string().max(40).nullable().optional(),
   plan: z.string().max(20).optional(),
   newsletter: z.boolean().optional(),
-  // Paiement immédiat de l'abonnement depuis le site public (Monerails).
+  // Ancien champ de paiement public : ignoré, aucun paiement d'abonnement n'est lancé ici.
   payNow: z.boolean().optional(),
 });
 
@@ -270,18 +268,9 @@ router.post('/signup', asyncHandler(async (req, res) => {
    * n'est activé qu'à la confirmation du webhook Monerails ; en attendant, le
    * compte démarre en essai, sans blocage.
    */
-  let checkout = null;
-  if (data.payNow && plan?.manualOnly) {
-    checkout = {
-      ok: false,
-      error: 'L’offre Université se souscrit sur demande. Contactez notre service pour l’activation manuelle.',
-    };
-  } else if (data.payNow) {
-    const target = get('SELECT * FROM tenants WHERE id = ?', tenantId);
-    checkout = await startSubscriptionCheckout({
-      tenant: target, plan: plan?.id ?? 'pro', phone: data.phone ?? null,
-    }).catch((error) => ({ ok: false, error: String(error?.message ?? error) }));
-  }
+  // Le site public n'ouvre plus de paiement d'abonnement : l'inscription démarre
+  // l'essai, et les tarifs ainsi que le règlement sont dans l'espace de l'établissement.
+  const checkout = null;
 
   const tenant = get('SELECT * FROM tenants WHERE id = ?', tenantId);
   const publicUser = {
@@ -381,7 +370,6 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
   const userId = uid('usr');
   const ts = now();
   const plan = planById(data.plan ?? 'pro');
-  const password = generatedPassword();
 
   run(
     `INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, email, phone, status, plan,
@@ -392,12 +380,14 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
     trialEndsAt(TRIAL_DAYS), plan?.seats ?? 10,
     `Créé par ${req.user.name} — essai gratuit de ${TRIAL_DAYS} jours`, ts, ts,
   );
+  // Aucun mot de passe n'est créé ni transmis : la direction le choisit via le lien sécurisé.
   run(
     `INSERT INTO users (id, email, password_hash, name, role, phone, title, avatar_color, platform_role,
        tenant_id, created_at, updated_at, must_change_password)
      VALUES (?, ?, ?, ?, 'admin', ?, 'Direction', '#0f766e', NULL, ?, ?, ?, 1)`,
-    userId, email, hashPassword(password), data.ownerName.trim(), data.phone ?? null, tenantId, ts, ts,
+    userId, email, hashPassword(crypto.randomBytes(48).toString('hex')), data.ownerName.trim(), data.phone ?? null, tenantId, ts, ts,
   );
+  const accessLink = issueAccessLink({ userId, tenantId, createdBy: req.user.id, kind: 'direction' });
   run('UPDATE tenants SET owner_id = ? WHERE id = ?', userId, tenantId);
 
   notify({
@@ -407,26 +397,16 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
     link: '/app',
   });
 
-  const emailResult = data.sendEmail === false
-    ? { status: 'ignore' }
-    : await sendMail({
-      to: email,
-      tenantId,
-      sensitive: true,
-      kind: 'bienvenue',
-      ...welcomeEmail({
-        name: data.ownerName.trim(),
-        tenantName: data.name.trim(),
-        email,
-        temporaryPassword: password,
-        loginUrl: '/connexion',
-      }),
-    }).catch(() => ({ status: 'echec' }));
-
-  await syncAuthUser({ email, password, name: data.ownerName.trim() }).catch(() => null);
+  const delivery = data.sendEmail === false
+    ? { emailDelivery: { status: 'ignore' }, smsDelivery: null }
+    : await deliverAccessLink({
+      accessLink, toEmail: email, toPhone: data.phone ?? null, tenantId,
+      name: data.ownerName.trim(), schoolName: data.name.trim(), roleLabel: 'direction',
+      loginIdentifier: email, recipientType: 'staff',
+    }).catch(() => ({ emailDelivery: { status: 'echec' }, smsDelivery: null }));
+  const emailResult = delivery.emailDelivery;
   await logEvent('tenant_created', { tenantId, email, by: req.user.email });
-  // Le mot de passe provisoire doit être publié avant la réponse, sinon la
-  // première connexion de l'établissement échoue sur une autre instance.
+  // Le lien doit être publié avant la réponse, sinon il peut être introuvable sur une autre instance.
   await persistNow();
 
   const tenant = get('SELECT * FROM tenants WHERE id = ?', tenantId);
@@ -445,9 +425,10 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
   res.status(201).json({
     tenant: tenantPublic(tenant),
     owner: { id: userId, email, name: data.ownerName.trim() },
-    temporaryPassword: password,
+    accessLink,
     emailStatus: emailResult.status,
-    message: `Espace créé. Mot de passe provisoire : ${password}. Il doit être remplacé lors de la première connexion, avant l’accès au portail.`,
+    smsStatus: delivery.smsDelivery?.status ?? null,
+    message: 'Espace créé. Un lien personnel à usage unique (72 h) permet à la direction de choisir son mot de passe.',
   });
 }));
 
@@ -1448,36 +1429,30 @@ router.post('/tenants/:id/owner/access', requirePlatform('owner', 'manager', 'su
     : get("SELECT * FROM users WHERE tenant_id = ? AND role = 'admin' ORDER BY created_at LIMIT 1", tenant.id);
   if (!owner) throw notFound('Aucun compte de direction pour cet établissement.');
 
-  const temporaryPassword = `sna-${crypto.randomBytes(4).toString('hex')}`;
   const updatedAt = now();
-  run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', hashPassword(temporaryPassword), updatedAt, owner.id);
+  run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?',
+    hashPassword(crypto.randomBytes(48).toString('hex')), updatedAt, owner.id);
   revokeAllSessions(owner.id);
   run('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL', updatedAt, owner.id);
+  const accessLink = issueAccessLink({ userId: owner.id, tenantId: tenant.id, createdBy: req.user.id, kind: 'direction' });
   recordAudit({
     req, action: 'ecole.acces_reinitialise', entity: 'user', entityId: owner.id,
-    after: { email: owner.email, tenant: tenant.name },
+    after: { email: owner.email, tenant: tenant.name, lien: true },
     schoolId: tenant.id, tenantId: tenant.id,
   });
   await persistPasswordRecoveryState();
-  await syncAuthUser({ email: owner.email, password: temporaryPassword, name: owner.name }).catch(() => null);
-
-  const sent = await sendMail({
-    to: owner.email,
-    tenantId: tenant.id,
-    sensitive: true,
-    kind: 'bienvenue',
-    ...welcomeEmail({
-      name: owner.name, tenantName: tenant.name, email: owner.email,
-      temporaryPassword, loginUrl: '/connexion',
-    }),
-  }).catch(() => null);
+  const delivery = await deliverAccessLink({
+    accessLink, toEmail: owner.email, toPhone: owner.phone ?? tenant.phone ?? null, tenantId: tenant.id,
+    name: owner.name, schoolName: tenant.name, roleLabel: 'direction', loginIdentifier: owner.email, recipientType: 'staff',
+  }).catch(() => ({ emailDelivery: { status: 'echec' }, smsDelivery: null }));
 
   res.json({
     ok: true,
     email: owner.email,
-    temporaryPassword,
-    mail: sent?.status ?? 'echec',
-    message: `Accès réinitialisé pour ${owner.email}. Transmettez le mot de passe provisoire à la direction et indiquez qu’il doit être remplacé lors de la première connexion, avant l’accès au portail.`,
+    accessLink,
+    mail: delivery.emailDelivery?.status ?? 'echec',
+    sms: delivery.smsDelivery?.status ?? null,
+    message: `Lien d’accès créé pour ${owner.email}. Il expire dans 72 heures et ne peut servir qu’une fois.`,
   });
 }));
 
@@ -1666,6 +1641,9 @@ router.get('/billing', asyncHandler(async (req, res) => {
     access,
     currentSubscription,
     teamUsage,
+    paymentControls: {
+      subscriptionOnline: tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne'),
+    },
     // Les prix du catalogue et les montants payés ne sont pas envoyés au compte
     // école tant qu'une période souscrite est active.
     plans: activeSubscription ? [] : getPlanCatalog().map((plan) => catalogPlan(plan, currency)),
@@ -1692,6 +1670,9 @@ router.post('/billing/checkout', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const tenant = req.user.tenantId ? get('SELECT * FROM tenants WHERE id = ?', req.user.tenantId) : null;
   if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
+  if (!tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne')) {
+    throw forbidden('Le paiement en ligne de l’abonnement est désactivé pour cet établissement. Déclarez le règlement hors ligne ou contactez la plateforme.');
+  }
   preventDuplicateActivePurchase(tenant);
   const data = parseBody(z.object({
     plan: z.string().min(2).max(20),
@@ -1859,8 +1840,9 @@ const staffSchema = z.object({
   name: z.string().min(2, 'Nom requis.').max(80),
   email: z.string().email('Adresse e-mail invalide.').max(160),
   platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer']),
-  password: z.string().min(8, 'Mot de passe de 8 caractères minimum.').max(120).optional(),
   phone: z.string().max(40).nullable().optional(),
+  // Choix explicite d'un mot de passe par un responsable (jamais transmis par e-mail ou SMS).
+  password: z.string().min(8, 'Mot de passe de 8 caractères minimum.').max(120).optional(),
 });
 
 router.get('/staff', requirePlatform('manager', 'support'), asyncHandler(async (req, res) => {
@@ -1882,42 +1864,46 @@ router.post('/staff', requirePlatform('manager'), asyncHandler(async (req, res) 
   if (get('SELECT id FROM users WHERE lower(email) = ?', email)) throw badRequest('Cette adresse est déjà utilisée.');
   const id = uid('usr');
   const ts = now();
-  const password = data.password ?? `agent.${Math.random().toString(36).slice(2, 10)}`;
   run(
     `INSERT INTO users (id, email, password_hash, name, role, phone, title, avatar_color, platform_role,
        tenant_id, created_at, updated_at, status, must_change_password)
      VALUES (?, ?, ?, ?, 'admin', ?, ?, ?, ?, NULL, ?, ?, 'actif', ?)`,
-    id, email, hashPassword(password), data.name.trim(), data.phone ?? null,
+    id, email, hashPassword(data.password ?? crypto.randomBytes(48).toString('hex')), data.name.trim(), data.phone ?? null,
     PLATFORM_ROLES[data.platformRole]?.label ?? 'Agent', '#0f766e', data.platformRole, ts, ts,
-    Number(!data.password),
+    data.password ? 0 : 1,
   );
+  if (data.password) {
+    notify({
+      userId: id, tenantId: null, kind: 'equipe',
+      title: 'Bienvenue dans l’équipe School Net Academy',
+      body: `Votre accès ${PLATFORM_ROLES[data.platformRole]?.label ?? ''} est actif. Le mot de passe choisi lors de sa création peut être modifié dans vos paramètres.`,
+      link: '/plateforme',
+    });
+    await syncAuthUser({ email, password: data.password, name: data.name.trim() }).catch(() => null);
+    res.status(201).json({
+      member: { id, name: data.name.trim(), email, platformRole: data.platformRole, phone: data.phone ?? null },
+      accessLink: null, emailStatus: 'ignore', smsStatus: null,
+    });
+    return;
+  }
+  const accessLink = issueAccessLink({ userId: id, tenantId: null, createdBy: req.user.id, kind: 'plateforme' });
   notify({
     userId: id, tenantId: null, kind: 'equipe',
     title: 'Bienvenue dans l’équipe School Net Academy',
-    body: data.password
-      ? `Votre accès ${PLATFORM_ROLES[data.platformRole]?.label ?? ''} est actif. Le mot de passe choisi lors de sa création peut être modifié dans vos paramètres.`
-      : `Votre accès ${PLATFORM_ROLES[data.platformRole]?.label ?? ''} est actif. Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.`,
+    body: `Votre accès ${PLATFORM_ROLES[data.platformRole]?.label ?? ''} est prêt. Choisissez votre mot de passe via le lien sécurisé reçu.`,
     link: '/plateforme',
   });
-  const emailResult = await sendMail({
-    to: email,
-    tenantId: null,
-    sensitive: !data.password,
-    kind: 'bienvenue',
-    ...welcomeEmail({
-      name: data.name.trim(),
-      tenantName: 'Équipe School Net Academy',
-      email,
-      temporaryPassword: data.password ? null : password,
-      loginUrl: '/connexion',
-    }),
-  }).catch(() => ({ status: 'echec' }));
-  await syncAuthUser({ email, password, name: data.name.trim() }).catch(() => null);
+  const delivery = await deliverAccessLink({
+    accessLink, toEmail: email, toPhone: data.phone ?? null, tenantId: null,
+    name: data.name.trim(), schoolName: 'l’équipe School Net Academy', roleLabel: 'plateforme',
+    loginIdentifier: email, recipientType: 'staff',
+  }).catch(() => ({ emailDelivery: { status: 'echec' }, smsDelivery: null }));
 
   res.status(201).json({
     member: { id, name: data.name.trim(), email, platformRole: data.platformRole, phone: data.phone ?? null },
-    temporaryPassword: data.password ? null : password,
-    emailStatus: emailResult.status,
+    accessLink,
+    emailStatus: delivery.emailDelivery?.status ?? 'echec',
+    smsStatus: delivery.smsDelivery?.status ?? null,
   });
 }));
 
@@ -2560,27 +2546,29 @@ router.post('/access-requests/:id/link', requirePlatform('owner', 'manager', 'su
   });
 }));
 
-/** Définit un mot de passe temporaire et le renvoie une seule fois. */
+/** Remplace le mot de passe par un lien sécurisé à usage unique (72 h) : la personne choisit le sien. */
 router.post('/access-requests/:id/temp-password', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const request = get('SELECT * FROM access_requests WHERE id = ?', req.params.id);
   if (!request) throw notFound("Demande d'accès introuvable.");
   if (request.status !== 'ouverte') throw badRequest('Cette demande est déjà traitée.');
-  const user = get('SELECT id, email, name, tenant_id FROM users WHERE id = ?', request.user_id);
+  const user = get('SELECT id, email, name, tenant_id, phone FROM users WHERE id = ?', request.user_id);
   if (!user) throw notFound('Le compte associé n’existe plus.');
 
-  const password = generatedPassword();
   const timestamp = now();
+  let accessLink;
   db.exec('BEGIN IMMEDIATE');
   try {
     if (!get("SELECT id FROM access_requests WHERE id = ? AND status = 'ouverte'", request.id)) {
       throw badRequest('Cette demande a déjà été traitée.');
     }
-    run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', hashPassword(password), timestamp, user.id);
+    run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?',
+      hashPassword(crypto.randomBytes(48).toString('hex')), timestamp, user.id);
     revokeAllSessions(user.id);
     run("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL", timestamp, user.id);
+    accessLink = issueAccessLink({ userId: user.id, tenantId: user.tenant_id ?? null, createdBy: req.user.id, kind: 'acces' });
     run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = ?, note = ?, updated_at = ? WHERE id = ?",
-      timestamp, req.user.email ?? 'plateforme', 'mot de passe temporaire', timestamp, request.id);
+      timestamp, req.user.email ?? 'plateforme', 'lien d’accès sécurisé', timestamp, request.id);
     db.exec('COMMIT');
   } catch (error) {
     try { db.exec('ROLLBACK'); } catch { /* transaction déjà fermée */ }
@@ -2588,24 +2576,17 @@ router.post('/access-requests/:id/temp-password', requirePlatform('owner', 'mana
   }
   await persistPasswordRecoveryState();
 
-  const mail = await sendMail({
-    to: user.email,
-    tenantId: user.tenant_id ?? null,
-    sensitive: true,
-    kind: 'securite',
-    subject: 'Votre mot de passe temporaire — School Net Academy',
-    html: renderEmail({
-      title: 'Mot de passe temporaire',
-      intro: `Bonjour ${user.name || ''}, l’équipe School Net Academy a réinitialisé votre mot de passe.`,
-      blocks: [
-        { text: `Mot de passe provisoire : ${password}` },
-        { text: 'Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.' },
-      ],
-      cta: { label: 'Se connecter', url: `${publicAppUrl()}/connexion` },
-    }),
-  }).catch((error) => ({ status: 'echec', error: String(error?.message ?? error) }));
+  const delivery = await deliverAccessLink({
+    accessLink, toEmail: user.email, toPhone: user.phone ?? null, tenantId: user.tenant_id ?? null,
+    name: user.name, schoolName: 'School Net Academy', roleLabel: 'compte', loginIdentifier: user.email,
+    recipientType: 'other',
+  }).catch(() => ({ emailDelivery: { status: 'echec' }, smsDelivery: null }));
 
-  res.json({ ok: true, password, email: user.email, sent: mail.status === 'envoye' });
+  res.json({
+    ok: true, accessLink, email: user.email,
+    sent: delivery.emailDelivery?.status === 'envoye',
+    smsStatus: delivery.smsDelivery?.status ?? null,
+  });
 }));
 
 router.post('/access-requests/:id/resolve', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
@@ -3246,6 +3227,7 @@ router.get('/modules', requirePlatform('manager', 'support', 'finance', 'owner')
       schoolsOptIn: map.get(module.code) ?? 0,
     })),
     total: MODULE_CODES.length,
+    features: TENANT_FEATURES,
     enforce: process.env.MODULES_ENFORCE === '1',
   });
 });
@@ -3255,15 +3237,19 @@ router.get('/tenants/:id/modules', requirePlatform('manager', 'support', 'financ
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
   const modules = modulesForTenant(tenant);
+  const features = tenantFeatureControlsForTenant(tenant);
   res.json({
     tenant: tenantPublic(tenant),
     modules,
+    features,
     stats: {
       total: modules.length,
       actifs: modules.filter((module) => module.enabled).length,
       horsPlan: modules.filter((module) => module.enabled && !module.inPlan
         && (module.platformOverride === true || module.override === true)).length,
       coupes: modules.filter((module) => !module.enabled).length,
+      featuresActives: features.filter((feature) => feature.enabled).length,
+      featuresTotal: features.length,
     },
   });
 }));
@@ -3274,17 +3260,34 @@ router.put('/tenants/:id/modules', requirePlatform('manager', 'owner'), asyncHan
   if (!tenant) throw notFound('Établissement introuvable.');
   const data = parseBody(z.object({
     module: z.string().min(2, 'Module requis.').max(40).optional(),
+    feature: z.string().min(2, 'Contrôle requis.').max(60).optional(),
     enabled: z.boolean().optional(),
     modules: z.record(z.string(), z.boolean()).optional(),
+    features: z.record(z.string(), z.boolean()).optional(),
     reset: z.boolean().optional(),
   }), req.body);
 
-  const before = modulesForTenant(tenant).map((module) => ({ code: module.code, enabled: module.enabled }));
+  const before = {
+    modules: modulesForTenant(tenant).map((module) => ({ code: module.code, enabled: module.enabled })),
+    features: tenantFeatureControlsForTenant(tenant).map((feature) => ({ code: feature.code, enabled: feature.enabled })),
+  };
   const changes = [];
 
   if (data.reset) {
     run('DELETE FROM tenant_module_controls WHERE tenant_id = ?', tenant.id);
+    resetTenantFeatureOverrides(tenant.id);
     changes.push('retrait des contrôles plateforme');
+  } else if (data.features) {
+    for (const [code, enabled] of Object.entries(data.features)) {
+      if (!tenantFeatureByCode(code)) throw badRequest(`Contrôle inconnu : ${code}.`);
+      setTenantFeatureOverride(tenant.id, code, enabled, req.user.id);
+      changes.push(`${code}=${enabled ? 'actif' : 'coupé'}`);
+    }
+  } else if (data.feature) {
+    if (data.enabled === undefined) throw badRequest('Indiquez le contrôle et son état.');
+    if (!tenantFeatureByCode(data.feature)) throw badRequest(`Contrôle inconnu : ${data.feature}.`);
+    setTenantFeatureOverride(tenant.id, data.feature, data.enabled, req.user.id);
+    changes.push(`${data.feature}=${data.enabled ? 'actif' : 'coupé'}`);
   } else if (data.modules) {
     for (const [code, enabled] of Object.entries(data.modules)) {
       if (!moduleByCode(code)) throw badRequest(`Module inconnu : ${code}.`);
@@ -3293,35 +3296,42 @@ router.put('/tenants/:id/modules', requirePlatform('manager', 'owner'), asyncHan
     }
   } else {
     if (!data.module || data.enabled === undefined) {
-      throw badRequest('Indiquez un module et son état, ou une liste de modules.');
+      throw badRequest('Indiquez un service, un contrôle et son état, ou une liste de contrôles.');
     }
     if (!moduleByCode(data.module)) throw badRequest(`Module inconnu : ${data.module}.`);
     setPlatformModuleOverride(tenant.id, data.module, data.enabled, req.user.id);
     changes.push(`${data.module}=${data.enabled ? 'actif' : 'coupé'}`);
   }
 
-  const after = modulesForTenant(tenant).map((module) => ({ code: module.code, enabled: module.enabled }));
+  const after = {
+    modules: modulesForTenant(tenant).map((module) => ({ code: module.code, enabled: module.enabled })),
+    features: tenantFeatureControlsForTenant(tenant).map((feature) => ({ code: feature.code, enabled: feature.enabled })),
+  };
   recordAudit({
     req,
     action: 'ecole.modules',
     entity: 'tenant',
     entityId: tenant.id,
-    before: { tenant: tenant.name, modules: before },
-    after: { tenant: tenant.name, modules: after, changements: changes },
+    before: { tenant: tenant.name, ...before },
+    after: { tenant: tenant.name, ...after, changements: changes },
     schoolId: tenant.id,
     tenantId: tenant.id,
   });
 
   const modules = modulesForTenant(tenant);
+  const features = tenantFeatureControlsForTenant(tenant);
   res.json({
     tenant: tenantPublic(tenant),
     modules,
+    features,
     stats: {
       total: modules.length,
       actifs: modules.filter((module) => module.enabled).length,
       horsPlan: modules.filter((module) => module.enabled && !module.inPlan
         && (module.platformOverride === true || module.override === true)).length,
       coupes: modules.filter((module) => !module.enabled).length,
+      featuresActives: features.filter((feature) => feature.enabled).length,
+      featuresTotal: features.length,
     },
   });
 }));

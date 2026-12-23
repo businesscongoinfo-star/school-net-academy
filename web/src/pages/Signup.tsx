@@ -5,16 +5,15 @@ import {
   AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Eye, EyeOff, Globe2,
   GraduationCap, Mail, Search, School, ShieldCheck, Sparkles, Wallet,
 } from 'lucide-react';
-import { preserveAuthForNextNavigation, useAuth } from '../lib/auth';
+import { useAuth } from '../lib/auth';
 import { ApiError, get, post } from '../lib/api';
 import { Logo } from '../components/logo';
 import { LanguageSelector } from '../components/language-selector';
 import { PUBLIC_COPY } from '../lib/public-languages';
 import { contactHref, mergeContent, useSiteContent } from '../lib/content';
-import { MonerailsCoverage } from '../components/monerails-coverage';
 import { Button, Field, Input, Select } from '../components/ui';
 import { useToast } from '../components/toast';
-import { COUNTRIES, countryByCode, convertFromFcfa, formatCurrency } from '../lib/countries';
+import { COUNTRIES, countryByCode } from '../lib/countries';
 import type { CatalogResponse, Plan, User } from '../lib/types';
 import {
   INSTITUTION_TYPE_OPTIONS, isHigherEducationInstitutionType, type InstitutionType,
@@ -47,16 +46,6 @@ export function Signup() {
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [newsletter, setNewsletter] = useState(true);
-  /*
-   * « Payer maintenant » : le client choisit son offre et règle immédiatement
-   * (Mobile Money ou carte, tous les pays couverts par Monerails). L'abonnement
-   * s'active tout seul dès la confirmation du paiement ; sans paiement, l'essai
-   * gratuit de 7 jours démarre normalement.
-   */
-  // Un lien « Payer et activer » arrive avec ?plan=pro&pay=1 : l'offre et le
-  // paiement immédiat sont déjà choisis, le visiteur n'a plus qu'à saisir ses
-  // informations.
-  const [payNow, setPayNow] = useState(() => searchParams.get('pay') === '1');
   const [accepted, setAccepted] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
@@ -104,10 +93,7 @@ export function Signup() {
     if (selectedPlan) return;
     const preferred = plans.find((plan) => plan.popular) ?? plans[0];
     if (preferred) setPlanId(preferred.id);
-    // Ne jamais transformer un lien de paiement Université (ou inconnu) en
-    // paiement automatique Essentiel/Pro après filtrage du catalogue public.
-    if (searchParams.get('pay') === '1') setPayNow(false);
-  }, [catalog, plans, searchParams, selectedPlan]);
+  }, [catalog, plans, selectedPlan]);
 
   const canNext = step === 0
     ? schoolName.trim().length >= 3 && !higherEducationSignup
@@ -151,7 +137,6 @@ export function Signup() {
         phone: phone.trim() || null,
         plan: planId,
         newsletter,
-        payNow,
       });
       if (data.emailCodeRequired && data.ticket) {
         setEmailVerification({
@@ -165,16 +150,8 @@ export function Signup() {
       }
       if (!data.user) throw new Error('Réponse d’inscription inattendue.');
       setUser(data.user);
-      if (payNow && data.checkoutUrl) {
-        // Navigation complète : la page de paiement Monerails prend le relais.
-        preserveAuthForNextNavigation();
-        window.location.assign(data.checkoutUrl);
-        return;
-      }
       if (data.contactRequired) {
         info('Offre Université — activation manuelle', 'Votre établissement est créé en essai. Contactez notre service pour convenir de l’offre et faire enregistrer l’abonnement par notre équipe.');
-      } else if (payNow && data.checkoutError) {
-        info('Paiement en ligne indisponible', `${data.checkoutError} Votre essai gratuit de 7 jours démarre quand même.`);
       }
       success(`Bienvenue ${adminName.split(' ')[0]} ! Votre essai gratuit de 7 jours démarre maintenant.`);
       if (data.emailDelivered === false) {
@@ -203,14 +180,6 @@ export function Signup() {
       if (outcome.mfaRequired) {
         navigate(`/connexion?verification=totp`, { replace: true });
         return;
-      }
-      if (payNow && emailVerification.checkoutUrl) {
-        preserveAuthForNextNavigation();
-        window.location.assign(emailVerification.checkoutUrl);
-        return;
-      }
-      if (emailVerification.checkoutError && payNow) {
-        info('Paiement en ligne indisponible', `${emailVerification.checkoutError} Votre essai gratuit de 7 jours démarre quand même.`);
       }
       if (emailVerification.emailDelivered === false) {
         info('E-mail de bienvenue indisponible', 'Votre adresse a été confirmée et votre session est ouverte. Les informations de l’établissement sont accessibles dans votre espace.');
@@ -242,10 +211,6 @@ export function Signup() {
     }
   }
 
-  const priceLabel = (plan: Plan) => formatCurrency(
-    plan.localPrice ?? convertFromFcfa(plan.priceFcfa ?? 0, country.currency, catalog?.rates),
-    plan.localCurrency ?? country.currency,
-  );
 
   return (
     <div className="signup">
@@ -260,7 +225,7 @@ export function Signup() {
         <ul className="signup-points">
           <li><CheckCircle2 size={16} /> {t("7 jours d'essai gratuit, puis abonnement au mois")}</li>
           <li><CheckCircle2 size={16} /> {t('Devise et prix adaptés à votre pays')}</li>
-          <li><CheckCircle2 size={16} /> {t('Paiement Mobile Money, carte bancaire ou virement')}</li>
+          <li><CheckCircle2 size={16} /> {t('Tarifs et règlement disponibles dans votre espace')}</li>
           <li><CheckCircle2 size={16} /> {t('Espace vierge et guidé : classe, équipe, élèves, frais')}</li>
           <li><CheckCircle2 size={16} /> {t('Vos données restent cloisonnées à votre établissement')}</li>
         </ul>
@@ -433,7 +398,7 @@ export function Signup() {
                 <div>
                   <strong>{t("Devise détectée")} : {country.currency}</strong>
                   <p className="small muted">
-                    {t("Les prix des abonnements et les montants de l’application s’afficheront en")} {country.currency}. {t("Vous pourrez modifier le pays ensuite.")}
+                    {t("Vous pourrez modifier le pays ensuite.")}
                   </p>
                 </div>
                 <span className="currency-chip">{country.currency}</span>
@@ -461,12 +426,12 @@ export function Signup() {
                         <p className="small muted">{plan.tagline}</p>
                       </div>
                       <div className="right">
-                        <div className="plan-price">{priceLabel(plan)}</div>
-                        <div className="tiny muted">{t(plan.period === 'an' ? '/an' : '/mois')}</div>
+                        <div className="tiny muted">{t('Essai gratuit de 7 jours')}</div>
                       </div>
                     </div>
                     <p className="tiny muted" style={{ marginTop: 6 }}>
-                      {formatCurrency(plan.priceFcfa ?? 0, 'XAF')} · {plan.seats >= 999 ? t('utilisateurs illimités') : `${plan.seats} ${t('comptes')}`}
+                      {plan.seats >= 999 ? t('utilisateurs illimités') : `${plan.seats} ${t('comptes')}`}
+                      {' · '}{t('Tarifs et règlement dans votre espace après inscription')}
                     </p>
                   </button>
                 );
@@ -481,40 +446,7 @@ export function Signup() {
                   </a>}
                 </div>
               </div>
-              {payNow && <MonerailsCoverage schoolCountry={countryCode} />}
-              <div className="stack gap-8">
-                <button
-                  type="button"
-                  className={`plan-card${payNow ? ' active' : ''}`}
-                  onClick={() => setPayNow(true)}
-                >
-                  <div className="row gap-10" style={{ alignItems: 'center' }}>
-                    <Wallet size={18} />
-                    <div className="grow">
-                      <strong>{t("Payer maintenant et activer immédiatement")}</strong>
-                      <p className="tiny muted">
-                        {t("Mobile Money ou carte bancaire selon disponibilité du prestataire et du pays. Vous êtes redirigé vers la page de paiement sécurisée Monerails ; l'abonnement s'active dès la confirmation, sans attendre.")}
-                      </p>
-                    </div>
-                    <span className="badge badge-primary">{t("Recommandé")}</span>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  className={`plan-card${payNow ? '' : ' active'}`}
-                  onClick={() => setPayNow(false)}
-                >
-                  <div className="row gap-10" style={{ alignItems: 'center' }}>
-                    <Sparkles size={18} />
-                    <div className="grow">
-                      <strong>{t("Essayer 7 jours gratuitement")}</strong>
-                      <p className="tiny muted">
-                        {t("Aucun prélèvement aujourd'hui. Vous activerez l'abonnement à la fin de l'essai, depuis votre espace ou par Mobile Money.")}
-                      </p>
-                    </div>
-                  </div>
-                </button>
-              </div>
+              <p className="tiny muted">{t("Votre essai démarre immédiatement, sans prélèvement. Vous choisirez le règlement de votre abonnement depuis votre espace.")}</p>
             </div>
           )}
 
@@ -588,8 +520,8 @@ export function Signup() {
                 {t("Continuer")}
               </Button>
             ) : (
-              <Button variant="primary" icon={payNow ? Wallet : ShieldCheck} loading={pending} disabled={!accepted} onClick={submit}>
-                {t(payNow ? 'Payer et activer mon espace' : 'Démarrer mon essai gratuit')}
+              <Button variant="primary" icon={ShieldCheck} loading={pending} disabled={!accepted} onClick={submit}>
+                {t('Démarrer mon essai gratuit')}
               </Button>
             )}
           </div>

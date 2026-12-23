@@ -20,16 +20,11 @@ export const adminRouter = Router();
 const WRITERS = ['owner', 'manager', 'marketing'];
 
 function publicSiteContent(content) {
-  const plans = (content.pricing?.plans ?? []).map((plan, index) => {
-    const normalizedName = String(plan.name ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const isUniversity = plan.id === 'universite'
-      || normalizedName === 'universite'
-      || (plan.id == null && index === 2);
-    if (!isUniversity) return plan;
-    // Le prix Université reste disponible dans l’espace admin et côté serveur,
-    // mais n’est ni rendu ni exposé par le contenu public.
+  // Aucun montant d'abonnement n'est publié sur le site : tarifs et règlement
+  // sont réservés à l'espace privé de l'établissement (facturation).
+  const plans = (content.pricing?.plans ?? []).map((plan) => {
     const { price, priceFcfa, localPrice, localCurrency, ...publicPlan } = plan;
-    return { ...publicPlan, manualOnly: true };
+    return { ...publicPlan };
   });
   // Une ancienne adresse de démonstration signalée comme erronée peut encore
   // exister dans une base Render. Elle reste éditable par le propriétaire,

@@ -9,6 +9,7 @@ import {
   familySmsEnabled,
 } from './settings.js';
 import { normalizeInstitutionType } from './institution-types.js';
+import { tenantFeatureEnabled } from './tenant-features.js';
 import { readContent } from './content.js';
 import { publicAppUrl } from './env.js';
 
@@ -683,6 +684,17 @@ async function sendSmsWithScope({
       id, tenantId, target || String(to), recordedBody, sensitiveFlag, OUTBOUND_MESSAGING_PAUSED_ERROR, createdAt, ...metadataValues,
     );
     return { id, status: 'simule', provider: 'messaging-paused', error: OUTBOUND_MESSAGING_PAUSED_ERROR, disabled: true };
+  }
+
+  if (scope === 'tenant' && tenantId && !tenantFeatureEnabled(tenantId, 'sms')) {
+    const error = 'Les SMS sont désactivés par le contrôle de la super-administration pour cet établissement.';
+    run(
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at,
+                               ${outboxMetadata})
+       VALUES (?, ?, ?, ?, ?, 'simule', 'school-policy', ?, ?, NULL, ?, ?)`,
+      id, tenantId, target || String(to), recordedBody, sensitiveFlag, error, createdAt, ...metadataValues,
+    );
+    return { id, status: 'simule', provider: 'school-policy', error, disabled: true };
   }
 
   if (scope === 'tenant' && !hasActivePaidSubscription(tenantId)) {

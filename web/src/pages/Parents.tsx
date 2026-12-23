@@ -8,6 +8,7 @@ import { ApiError, get, patch, post } from '../lib/api';
 import { relativeTime } from '../lib/format';
 import { Avatar, Badge, Button, Card, EmptyState, Field, Input, PageHeader, StatCard, TableSkeleton, Textarea } from '../components/ui';
 import { Modal } from '../components/overlays';
+import { AccessLinkBox } from '../components/access-link';
 import { useToast } from '../components/toast';
 import { StaticText } from '../components/static-text';
 import { useLanguage, translate } from '../lib/language';
@@ -52,10 +53,10 @@ type Contact = {
 
 type ParentCredentials = {
   email: string;
-  password: string;
   name?: string;
   phone?: string | null;
-  mustChange?: boolean;
+  url: string;
+  expiresAt: string;
   loginUrl?: string;
 };
 
@@ -63,7 +64,7 @@ type ParentAccess = {
   status: string;
   email: string | null;
   name: string | null;
-  credentials: ParentCredentials | null;
+  accessLink: { url: string; expiresAt: string } | null;
   loginUrl: string;
   emailDelivery: { status: string; provider: string | null; error: string | null } | null;
   smsDelivery?: { status: string; provider: string | null; error: string | null } | null;
@@ -97,15 +98,15 @@ function credentialMessage(credentials: ParentCredentials, school: string, langu
   const greeting = credentials.name
     ? t('Bonjour {name}', { name: credentials.name })
     : t('Bonjour');
+  const expiry = new Date(credentials.expiresAt).toLocaleDateString(language === 'fr' ? 'fr-FR' : language);
   return [
     `${greeting}${credentials.name ? '' : ','}`,
     t('Votre accès parent à School Net Academy — {school} — est prêt.', { school }),
     '',
-    t('Adresse : {email}', { email: credentials.email }),
-    t('Mot de passe provisoire : {password}', { password: credentials.password }),
-    t('Connexion : {url}', { url: credentials.loginUrl ?? `${window.location.origin}/connexion` }),
+    t('Choisissez votre mot de passe via ce lien personnel : {url}', { url: credentials.url }),
+    t('Le lien expire le {date} et ne peut être utilisé qu’une fois.', { date: expiry }),
     '',
-    t('Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.'),
+    t('Adresse de connexion : {email}', { email: credentials.email }),
   ].join('\n');
 }
 
@@ -186,8 +187,8 @@ export function Parents() {
       setFormOpen(false);
       setForm(EMPTY_FORM);
       setFormError(null);
-      if (result.parentAccess?.credentials) {
-        setCredentials({ ...result.parentAccess.credentials, phone: result.parent.phone });
+      if (result.parentAccess?.accessLink) {
+        setCredentials({ ...result.parentAccess.accessLink, email: result.parent.email, name: result.parent.name, phone: result.parent.phone });
         setDelivery(result.parentAccess.emailDelivery);
         setSmsDelivery(result.parentAccess.smsDelivery ?? null);
         setCopied(false);
@@ -270,7 +271,8 @@ export function Parents() {
   const resetPassword = useMutation({
     mutationFn: (id: string) => post<{ parent: ParentAccount; parentAccess: ParentAccess }>(`/parents/${id}/reset-password`),
     onSuccess: (result) => {
-      setCredentials(result.parentAccess.credentials);
+      const link = result.parentAccess.accessLink;
+      setCredentials(link ? { ...link, email: result.parent.email, name: result.parent.name, phone: result.parent.phone } : null);
       setDelivery(result.parentAccess.emailDelivery);
       setSmsDelivery(result.parentAccess.smsDelivery ?? null);
       setCopied(false);
@@ -419,7 +421,7 @@ export function Parents() {
           <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
             <span className="empty-icon" style={{ margin: 0 }}><KeyRound size={18} /></span>
             <div className="grow" style={{ minWidth: 220 }}>
-              <strong>{<StaticText source={"Identifiants parents — affichés une seule fois"} />}</strong>
+              <strong>{<StaticText source={"Lien d’accès parent — usage unique"} />}</strong>
               <p className="small muted" style={{ marginTop: 4 }}>
                 {delivery?.status === 'envoye'
                   ? t('E-mail de bienvenue accepté par le service d’envoi.')
@@ -438,13 +440,17 @@ export function Parents() {
                           ? t('SMS non envoyé : aucun numéro de téléphone parent n’est renseigné.')
                           : t('SMS non confirmé : vérifiez le numéro et la passerelle.')}
               </p>
-              <div className="row gap-8" style={{ marginTop: 10, flexWrap: 'wrap' }}>
-                <span className="pill-soft"><Mail size={13} /> {credentials.email}</span>
-                <span className="pill-soft"><KeyRound size={13} /> {credentials.password}</span>
+              <div className="stack gap-8" style={{ marginTop: 10 }}>
+                <span className="pill-soft" style={{ alignSelf: 'flex-start' }}><Mail size={13} /> {credentials.email}</span>
+                <AccessLinkBox
+                  access={{ url: credentials.url, expiresAt: credentials.expiresAt }}
+                  emailDelivery={delivery}
+                  smsDelivery={smsDelivery}
+                  recipientLabel={t('Famille')}
+                />
               </div>
               {delivery?.error && <p className="tiny muted" style={{ marginTop: 6 }}><StaticText source="Détail e-mail :" />{' '}{delivery.error}</p>}
               {smsDelivery?.error && <p className="tiny muted" style={{ marginTop: 6 }}><StaticText source="Détail SMS :" />{' '}{smsDelivery.error}</p>}
-              <p className="tiny muted"><StaticText source="Le mot de passe n’est pas conservé en clair dans le journal SMS." /></p>
             </div>
             <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
               <Button icon={copied ? Check : Copy} onClick={copyCredentials}>{t(copied ? 'Copié' : 'Copier le message')}</Button>
@@ -686,7 +692,7 @@ export function Parents() {
       {credentials && (
         <Card className="card-pad" style={{ marginTop: 16 }}>
           <div className="row gap-10" style={{ alignItems: 'center' }}><CheckCircle2 size={16} color="var(--success, #15803d)" /><strong>{<StaticText source={"Le compte parent reste affiché dans la liste ci-dessus."} />}</strong></div>
-          <p className="tiny muted" style={{ marginTop: 6 }}>{<StaticText source={"Fermez le bloc d’identifiants après les avoir transmis : ils ne pourront plus être consultés. En cas de perte, la direction peut générer un nouveau mot de passe."} />}</p>
+          <p className="tiny muted" style={{ marginTop: 6 }}>{<StaticText source={"Fermez le bloc de lien après l’avoir transmis : il ne pourra plus être consulté. En cas de perte, la direction peut générer un nouveau lien."} />}</p>
         </Card>
       )}
 

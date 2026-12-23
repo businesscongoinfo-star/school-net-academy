@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { all, get, run, now, uid } from './db.js';
 import { mailConfig, mailReady, mailProviderCandidates } from './settings.js';
+import { tenantFeatureEnabled } from './tenant-features.js';
 import { beginWrite } from './persist.js';
 import { supportContact } from './content.js';
 import { publicAppUrl } from './env.js';
@@ -1040,6 +1041,19 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
   const email = String(to || '').toLowerCase().trim();
   if (!email || !email.includes('@')) return { status: 'echec', provider: null, error: 'Adresse e-mail invalide.' };
   const idempotencyKey = rawIdempotencyKey == null ? null : String(rawIdempotencyKey).trim().slice(0, 255) || null;
+  // Les codes de connexion et les liens de récupération restent envoyés : le contrôle
+  // e-mail coupe les communications de l'établissement, pas la sécurité du compte.
+  const securityKind = ['code-securite', 'reinitialisation', 'securite'].includes(kind);
+  if (tenantId && !securityKind && !tenantFeatureEnabled(tenantId, 'email')) {
+    const id = uid('mail');
+    const error = 'Les e-mails sont désactivés par le contrôle de la super-administration pour cet établissement.';
+    run(
+      `INSERT INTO email_outbox (id, to_email, subject, kind, status, provider, error, created_at, sent_at, html, text_body, attempts, tenant_id, student_id, idempotency_key)
+       VALUES (?, ?, ?, ?, 'simule', 'school-policy', ?, ?, NULL, NULL, NULL, 0, ?, ?, ?)`,
+      id, email, subject, kind, error, now(), tenantId, studentId, idempotencyKey,
+    );
+    return { status: 'simule', provider: 'school-policy', error, id, disabled: true };
+  }
   if (idempotencyKey) {
     const previous = get('SELECT id, status, provider, error FROM email_outbox WHERE idempotency_key = ?', idempotencyKey);
     if (previous) {

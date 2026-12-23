@@ -169,9 +169,9 @@ export async function notifyTeacher(teacher, { title, body, sms = '', kind = 'en
   return { email, phone };
 }
 
-/** Envoie l'accès provisoire d'un nouvel enseignant sans conserver le secret. */
-export async function notifyTeacherCredentials(teacher, { password }) {
-  if (!teacher || !password) return { emailStatus: 'echec', smsStatus: 'non_envoye' };
+/** Envoie le lien d'accès personnel d'un nouvel enseignant (jamais de mot de passe). */
+export async function notifyTeacherCredentials(teacher, { accessLink }) {
+  if (!teacher || !accessLink?.url) return { emailStatus: 'echec', smsStatus: 'non_envoye' };
   const email = String(teacher.email ?? '').trim();
   const phone = String(teacher.phone ?? '').trim();
   const name = `${teacher.first_name ?? ''} ${teacher.last_name ?? ''}`.trim();
@@ -181,24 +181,21 @@ export async function notifyTeacherCredentials(teacher, { password }) {
     to: email,
     tenantId,
     name,
-    title: `Bienvenue : votre accès enseignant — ${tenant}`,
+    title: `Votre accès enseignant — ${tenant}`,
     kind: 'acces-enseignant',
     sensitive: true,
-    ctaPath: '/connexion',
-    ctaLabel: 'Se connecter à School Net Academy',
-    footnote: 'Ces identifiants sont confidentiels. Changez le mot de passe provisoire dès votre première connexion.',
+    ctaPath: null,
     blocks: [
       { text: `Votre compte enseignant pour ${tenant} a été créé.` },
       { text: `Identifiant : ${email}` },
-      { text: `Mot de passe provisoire : ${password}` },
-      { text: 'Le remplacement du mot de passe est obligatoire à la première connexion, avant l’accès au portail.' },
+      { text: 'Ouvrez le lien personnel ci-dessous pour choisir votre mot de passe. Il expire dans 72 heures et ne peut être utilisé qu’une seule fois.' },
+      { html: `<a href="${accessLink.url}">${accessLink.url}</a>` },
     ],
+    footnote: 'Ce lien est personnel et confidentiel. Ne le transmettez à personne.',
   }).catch(() => null);
-  const smsText = `School Net Academy — accès enseignant. Identifiant : ${email}. `
-    + `Mot de passe provisoire : ${password}. Connexion : ${appLink('/connexion')}. `
-    + 'Changez-le dès la première connexion.';
+  const smsText = `School Net Academy — accès enseignant à ${tenant}. Identifiant : ${email}. Choisissez votre mot de passe (lien unique, 72 h) : ${accessLink.url}`;
   const smsTask = phone
-    ? sendSms({ tenantId, to: phone, body: smsText, sensitive: true, recipientType: 'staff' }).catch(() => null)
+    ? sendSms({ tenantId, to: phone, body: smsText, sensitive: true, recipientType: 'staff', notificationKind: 'access_link' }).catch(() => null)
     : Promise.resolve({ status: 'non_envoye', provider: null });
   const [emailResult, smsResult] = await Promise.all([emailTask, smsTask]);
   const deliveryStatus = (result) => ['envoye', 'simule', 'en_attente', 'bloque_abonnement', 'non_envoye', 'echec']

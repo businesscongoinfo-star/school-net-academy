@@ -133,27 +133,22 @@ try {
     name: 'Agent provisoire test', email: `generated.${Date.now()}@example.test`, platformRole: 'support',
   }, owner);
   assert.equal(generatedStaff.status, 201, generatedStaff.text);
-  assert(generatedStaff.data.temporaryPassword, 'Un agent sans mot de passe fourni doit recevoir un secret temporaire.');
-  assert.match(generatedStaff.headers.get('cache-control') ?? '', /no-store/i,
-    'la création plateforme ne doit pas mettre en cache le mot de passe généré');
+  // Sans mot de passe fourni, l'agent reçoit un lien sécurisé : aucun secret n'est renvoyé.
+  assert.equal(generatedStaff.data.temporaryPassword ?? null, null, 'aucun mot de passe provisoire dans la réponse');
+  assert(generatedStaff.data.accessLink?.url?.includes('/invitation?token='),
+    'un agent sans mot de passe fourni reçoit un lien d’accès à usage unique');
+  const agentToken = new URL(generatedStaff.data.accessLink.url).searchParams.get('token');
+  const agentPassword = 'generated-agent-link-password';
+  const agentActivation = await request('POST', '/api/auth/invitation', { token: agentToken, password: agentPassword });
+  assert.equal(agentActivation.status, 200, agentActivation.text);
   const generatedLogin = await request('POST', '/api/auth/login', {
-    email: generatedStaff.data.member.email, password: generatedStaff.data.temporaryPassword,
+    email: generatedStaff.data.member.email, password: agentPassword,
   });
   assert.equal(generatedLogin.status, 200, generatedLogin.text);
-  assert.equal(generatedLogin.data.user.mustChangePassword, true,
-    'un agent créé avec un mot de passe généré doit le remplacer à sa première connexion');
+  assert.equal(generatedLogin.data.user.mustChangePassword, false, 'le lien remplace le mot de passe provisoire');
   assert.match(generatedLogin.headers.get('cache-control') ?? '', /no-store/i);
-  const blockedBeforeChange = await request('GET', '/api/platform/workspace', undefined, generatedLogin.cookie);
-  assert.equal(blockedBeforeChange.status, 403);
-  assert.equal(blockedBeforeChange.data.code, 'MUST_CHANGE_PASSWORD');
-  const firstPermanentPassword = 'generated-agent-personal-password';
-  const firstChange = await request('POST', '/api/auth/password', {
-    currentPassword: generatedStaff.data.temporaryPassword, newPassword: firstPermanentPassword,
-  }, generatedLogin.cookie);
-  assert.equal(firstChange.status, 200, firstChange.text);
-  assert.match(firstChange.headers.get('cache-control') ?? '', /no-store/i);
-  const unlockedProfile = await request('GET', '/api/auth/me', undefined, generatedLogin.cookie);
-  assert.equal(unlockedProfile.data.user.mustChangePassword, false);
+
+  const firstPermanentPassword = agentPassword;
   assert.equal((await request('GET', '/api/platform/workspace', undefined, generatedLogin.cookie)).status, 200);
 
   const replacementPassword = 'administrator-replaced-agent-password';

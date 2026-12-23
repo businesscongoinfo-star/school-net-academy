@@ -67,6 +67,7 @@ import notificationRoutes from './routes/notifications.js';
 import newsletterRoutes from './routes/newsletter.js';
 import aiRoutes from './routes/ai.js';
 import tutorRoutes from './routes/tutor.js';
+import { requireTenantFeature } from './tenant-features.js';
 import { publicRouter as contentRoutes, adminRouter as contentAdminRoutes } from './routes/content.js';
 import publicDirectoryRoutes from './routes/public.js';
 import schoolProfileRoutes from './routes/school.js';
@@ -896,7 +897,7 @@ app.use('/api/schools', requireAuth, schoolGate, schoolsRoutes);
 app.use('/api/notifications', requireAuth, schoolGate, tenantGate, moduleGate('communication'), notificationRoutes);
 app.use('/api/newsletter', newsletterRoutes);
 app.use('/api/verify', verifyRoutes);
-app.use('/api/learning/tutor', requireAuth, schoolGate, tenantGate, moduleGate('cours_en_ligne'), tutorRoutes);
+app.use('/api/learning/tutor', requireAuth, schoolGate, tenantGate, moduleGate('cours_en_ligne'), requireTenantFeature('assistant_pedagogique'), tutorRoutes);
 app.use('/api/ai', aiRoutes);
 // Contenu du site public : lecture libre, écriture réservée à l'équipe plateforme.
 app.use('/api/platform/content', contentAdminRoutes);

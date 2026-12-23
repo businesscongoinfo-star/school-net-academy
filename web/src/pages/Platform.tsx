@@ -849,7 +849,7 @@ function TenantDrawer({
   const queryClient = useQueryClient();
   const [manualOpen, setManualOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
-  const [temporary, setTemporary] = useState<{ email: string; password: string } | null>(null);
+  const [temporary, setTemporary] = useState<{ email: string; url: string; expiresAt: string } | null>(null);
   const [confirm, setConfirm] = useState<'suspend' | 'reset' | null>(null);
   const [manual, setManual] = useState({ plan: 'pro', months: '1', method: 'especes', amount: '', note: '' });
   const manualTermMonths = manual.plan === 'universite' ? 12 : Number(manual.months) || 1;
@@ -914,9 +914,9 @@ function TenantDrawer({
   });
 
   const resetAccess = useMutation({
-    mutationFn: () => post<{ email: string; temporaryPassword: string }>(`/platform/tenants/${tenantId}/owner/access`),
+    mutationFn: () => post<{ email: string; accessLink: { url: string; expiresAt: string }; mail?: string }>(`/platform/tenants/${tenantId}/owner/access`),
     onSuccess: (result) => {
-      setTemporary({ email: result.email, password: result.temporaryPassword });
+      setTemporary({ email: result.email, url: result.accessLink.url, expiresAt: result.accessLink.expiresAt });
       refresh();
     },
     onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Réinitialisation impossible.')), 'error'),
@@ -1015,11 +1015,11 @@ function TenantDrawer({
               <div className="callout success">
                 <KeyRound size={16} />
                 <div className="grow">
-                  <strong>{<StaticText source={"Accès réinitialisé — "} />}{temporary.email}</strong>
-                  <p className="small">{<StaticText source={"Mot de passe provisoire : "} />}<code className="mono-strong">{temporary.password}</code>
-                    <br />{<StaticText source={"Transmettez-le à la direction ; le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail."} />}</p>
+                  <strong>{<StaticText source={"Lien d’accès créé — "} />}{temporary.email}</strong>
+                  <p className="small">{<StaticText source={"Transmettez ce lien personnel à la direction : elle y choisit son mot de passe. Valable jusqu’au "} />}{new Date(temporary.expiresAt).toLocaleDateString('fr-FR')}, {<StaticText source={"à usage unique."} />}</p>
+                  <code className="tiny" style={{ display: 'block', wordBreak: 'break-all' }}>{temporary.url}</code>
                 </div>
-                <Button size="sm" variant="secondary" icon={Copy} onClick={() => { void navigator.clipboard?.writeText(temporary.password); notify(__snaT('Mot de passe copié.'), 'success'); }}>{<StaticText source={"Copier"} />}</Button>
+                <Button size="sm" variant="secondary" icon={Copy} onClick={() => { void navigator.clipboard?.writeText(temporary.url); notify(__snaT('Lien copié.'), 'success'); }}>{<StaticText source={"Copier"} />}</Button>
               </div>
             )}
 
@@ -2024,16 +2024,16 @@ function CreateTenantModal({
     name: '', kind: 'ecole' as 'ecole' | 'universite' | 'mixte', institutionType: 'ecole',
     country: 'Congo-Brazzaville', countryCode: 'CG', currency: 'XAF', ownerName: '', email: '', phone: '', plan: 'pro',
   });
-  const [result, setResult] = useState<{ temporaryPassword: string; email: string; emailStatus: string } | null>(null);
+  const [result, setResult] = useState<{ accessLink: { url: string; expiresAt: string }; email: string; emailStatus: string } | null>(null);
   const [copied, setCopied] = useState(false);
 
   const create = useMutation({
-    mutationFn: () => post<{ temporaryPassword: string; owner: { email: string }; emailStatus: string }>('/platform/tenants', {
+    mutationFn: () => post<{ accessLink: { url: string; expiresAt: string }; owner: { email: string }; emailStatus: string }>('/platform/tenants', {
       ...form, phone: form.phone || null,
     }),
     onSuccess: (data) => {
-      setResult({ temporaryPassword: data.temporaryPassword, email: data.owner.email, emailStatus: data.emailStatus });
-      notify(__snaT('Établissement créé — communiquez le mot de passe provisoire.'));
+      setResult({ accessLink: data.accessLink, email: data.owner.email, emailStatus: data.emailStatus });
+      notify(__snaT('Établissement créé — transmettez le lien d’accès à la direction.'));
       onDone();
     },
     onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Création impossible.')), 'error'),
@@ -2059,8 +2059,8 @@ function CreateTenantModal({
               <strong>{<StaticText source={"Le compte est prêt."} />}</strong>
               <p className="small">
                 {result.emailStatus === 'envoye'
-                  ? __snaT('Les identifiants ont été envoyés à {email}.', { email: result.email })
-                  : __snaT("L'e-mail n'a pas pu partir (aucun fournisseur configuré) : transmettez ces identifiants au responsable.")}
+                  ? __snaT('Le lien d’accès a été envoyé à {email}.', { email: result.email })
+                  : __snaT("L'e-mail n'a pas pu partir : transmettez ce lien personnel au responsable.")}
               </p>
             </div>
           </div>
@@ -2072,29 +2072,28 @@ function CreateTenantModal({
                   <div className="strong">{result.email}</div>
                 </div>
               </div>
-              <div className="row gap-8" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <div className="tiny muted">{<StaticText source={"Mot de passe provisoire"} />}</div>
-                  <code style={{ fontSize: 16, fontWeight: 700 }}>{result.temporaryPassword}</code>
+              <div className="stack gap-6">
+                <div className="tiny muted">{<StaticText source={"Lien d’accès personnel (usage unique, 72 h)"} />}</div>
+                <div className="row gap-8" style={{ alignItems: 'center' }}>
+                  <code className="tiny" style={{ wordBreak: 'break-all', flex: 1 }}>{result.accessLink.url}</code>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={copied ? Check : Copy}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(result.accessLink.url);
+                        setCopied(true);
+                      } catch { notify(__snaT('Copie impossible : sélectionnez le texte.'), 'error'); }
+                    }}
+                  >
+                    {__snaT(copied ? 'Copié' : 'Copier')}
+                  </Button>
                 </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={copied ? Check : Copy}
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(`${__snaT('Identifiant')} : ${result.email}
-${__snaT('Mot de passe')} : ${result.temporaryPassword}`);
-                      setCopied(true);
-                    } catch { notify(__snaT('Copie impossible : sélectionnez le texte.'), 'error'); }
-                  }}
-                >
-                  {__snaT(copied ? 'Copié' : 'Copier')}
-                </Button>
               </div>
             </div>
           </Card>
-          <p className="tiny muted"><StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." /></p>
+          <p className="tiny muted"><StaticText source="La direction choisit elle-même son mot de passe depuis ce lien. Aucun mot de passe n’est transmis." /></p>
           <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
             <Button variant="secondary" onClick={close}>{__snaT("Fermer")}</Button>
           </div>
@@ -2270,7 +2269,7 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
   const { success, error: toastError } = useToast();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', platformRole: 'support' as PlatformRole, phone: '' });
-  const [tempPassword, setTempPassword] = useState<string | null>(null);
+  const [tempLink, setTempLink] = useState<{ url: string; expiresAt: string } | null>(null);
   const [staffSearch, setStaffSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -2281,12 +2280,12 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
   });
 
   const create = useMutation({
-    mutationFn: () => post<{ member: PlatformStaff; temporaryPassword?: string | null }>('/platform/staff', {
+    mutationFn: () => post<{ member: PlatformStaff; accessLink?: { url: string; expiresAt: string } | null }>('/platform/staff', {
       name: form.name, email: form.email, platformRole: form.platformRole, phone: form.phone || null,
     }),
     onSuccess: (result) => {
       success(__snaT("{value1} a rejoint l'équipe.", { value1: result.member.name }));
-      setTempPassword(result.temporaryPassword ?? null);
+      setTempLink(result.accessLink ?? null);
       setForm({ name: '', email: '', platformRole: 'support', phone: '' });
       onChanged();
     },
@@ -2359,7 +2358,7 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
           <h3>{<StaticText source={"Agents de la plateforme"} />}</h3>
           <div className="row gap-8">
             <Badge tone="neutral">{items.length}</Badge>
-            <Button size="sm" variant="primary" icon={UserPlus} onClick={() => { setTempPassword(null); setOpen(true); }} disabled={!canWrite}>{<StaticText source={"Ajouter un agent"} />}</Button>
+            <Button size="sm" variant="primary" icon={UserPlus} onClick={() => { setTempLink(null); setOpen(true); }} disabled={!canWrite}>{<StaticText source={"Ajouter un agent"} />}</Button>
           </div>
         </div>
         <div className="card-body stack gap-10">
@@ -2506,12 +2505,13 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
             </Field>
           </div>
           <p className="tiny muted">{__snaT(ROLE_MISSION[form.platformRole])}</p>
-          {tempPassword && (
+          {tempLink && (
             <div className="callout success">
               <ShieldCheck size={16} />
               <div>
-                <strong>{<StaticText source={"Mot de passe temporaire : "} />}{tempPassword}</strong>
-                <p className="small"><StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." /></p>
+                <strong>{<StaticText source={"Lien d’accès personnel créé"} />}</strong>
+                <p className="small"><StaticText source="Lien à usage unique, valable 72 heures : le membre choisit lui-même son mot de passe." /></p>
+                <code className="tiny" style={{ wordBreak: 'break-all' }}>{tempLink.url}</code>
               </div>
             </div>
           )}

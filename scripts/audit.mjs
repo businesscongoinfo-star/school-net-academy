@@ -92,6 +92,21 @@ async function login(role) {
   return client;
 }
 
+/**
+ * Accès remis par lien sécurisé : la personne choisit son mot de passe via le
+ * lien à usage unique, puis se connecte. Aucun mot de passe provisoire n'existe.
+ */
+async function loginWithAccessLink(client, email, url) {
+  const token = new URL(url).searchParams.get('token');
+  const password = `Lien-${Date.now()}-${Math.random().toString(36).slice(2, 8)}!`;
+  const activation = await new Client('lien-acces').post('/api/auth/invitation', { token, password });
+  expect(activation.status === 200, `activation du lien d’accès → ${activation.status} ${activation.raw?.slice(0, 120)}`);
+  const session = await client.post('/api/auth/login', { email, password });
+  if (session.status !== 200) return { ...session, password };
+  expect(session.json?.user?.mustChangePassword === false, 'le lien remplace le mot de passe provisoire');
+  return { ...session, password };
+}
+
 /** Première connexion d'un compte remis avec un mot de passe provisoire. */
 async function loginWithTemporaryPassword(client, email, password) {
   const session = await client.post('/api/auth/login', { email, password });
@@ -1352,7 +1367,7 @@ async function main() {
     const member = await superClient.ok('POST', '/api/platform/staff', { name: 'Marketing test', email, platformRole: 'marketing' }, 201);
     try {
       const marketing = new Client('marketing-social');
-      const session = await loginWithTemporaryPassword(marketing, email, member.temporaryPassword);
+      const session = await loginWithAccessLink(marketing, email, member.accessLink.url);
       expect(session.status === 200, 'connexion marketing impossible');
       const refused = await marketing.put('/api/platform/content', { social });
       expect(refused.status === 403, `modification ouverte à marketing : ${refused.status}`);
@@ -1433,7 +1448,7 @@ async function main() {
       const created = await superClient.ok('POST', '/api/platform/staff', { name: `Audit ${role}`, email, platformRole: role }, 201);
       try {
         const agent = new Client(role);
-        const session = await loginWithTemporaryPassword(agent, email, created.temporaryPassword);
+        const session = await loginWithAccessLink(agent, email, created.accessLink.url);
         expect(session.status === 200, `${role} connexion ${session.status}`);
         const workspace = await agent.get('/api/platform/workspace');
         expect(workspace.status === 200 && workspace.json.role === role, `${role} espace ${workspace.status}`);
@@ -1536,7 +1551,7 @@ async function main() {
     const agent = await superClient.ok('POST', '/api/platform/staff', { name: 'Finance Audit', email, platformRole: 'finance' }, 201);
     try {
       const finance = new Client('finance-archive');
-      const session = await loginWithTemporaryPassword(finance, email, agent.temporaryPassword);
+      const session = await loginWithAccessLink(finance, email, agent.accessLink.url);
       expect(session.status === 200, 'connexion finance impossible');
       expect((await finance.get('/api/platform/financial-records?kind=school_payment')).status === 403, 'données scolaires visibles par finance');
       expect((await finance.post(`${subPath}/archive`, { reason: 'Test rôle financier' })).status === 403, 'finance peut archiver');
@@ -1565,7 +1580,7 @@ async function main() {
       const managerStaff = await superClient.ok('POST', '/api/platform/staff', { name: 'Manager Audit', email: managerEmail, platformRole: 'manager' }, 201);
       try {
         const manager = new Client('manager-archive');
-        const logged = await loginWithTemporaryPassword(manager, managerEmail, managerStaff.temporaryPassword);
+        const logged = await loginWithAccessLink(manager, managerEmail, managerStaff.accessLink.url);
         expect(logged.status === 200, 'connexion gestionnaire impossible');
         expect((await manager.get('/api/platform/financial-archive-history')).status === 403, 'historique propriétaire ouvert au gestionnaire');
         expect((await manager.post(`${schoolPath}/restore`, { reason: 'Tentative non autorisée' })).status === 403, 'gestionnaire peut rétablir');
@@ -1900,7 +1915,7 @@ async function main() {
       }, 201);
       try {
         const support = new Client('sms-support');
-        const session = await loginWithTemporaryPassword(support, supportEmail, supportMember.temporaryPassword);
+        const session = await loginWithAccessLink(support, supportEmail, supportMember.accessLink.url);
         expect(session.status === 200, `connexion support SMS → ${session.status}`);
         support.cookie = session.headers.get('set-cookie').split(';')[0];
         expect((await support.get('/api/platform/sms')).status === 200, 'support ne peut pas lire le journal SMS');
@@ -1916,7 +1931,7 @@ async function main() {
       }, 201);
       try {
         const finance = new Client('sms-finance');
-        const session = await loginWithTemporaryPassword(finance, financeEmail, financeMember.temporaryPassword);
+        const session = await loginWithAccessLink(finance, financeEmail, financeMember.accessLink.url);
         expect(session.status === 200, `connexion finance SMS → ${session.status}`);
         finance.cookie = session.headers.get('set-cookie').split(';')[0];
         expect((await finance.get('/api/platform/sms')).status === 200, 'finance ne peut pas lire le journal SMS');
@@ -2230,7 +2245,7 @@ async function main() {
     expect(access.credentials.email === parentEmail, 'identifiant différent de l’e-mail du tuteur');
 
     const account = new Client('parent-auto');
-    const login = await loginWithTemporaryPassword(account, parentEmail, access.credentials.password);
+    const login = await loginWithAccessLink(account, parentEmail, access.accessLink.url);
     expect(login.status === 200, `connexion parent → ${login.status}`);
     expect(login.json.user?.role === 'parent', `rôle ${login.json.user?.role}`);
     account.cookie = login.headers.get('set-cookie').split(';')[0];
@@ -2593,7 +2608,7 @@ async function main() {
       name: 'Marketing Audit', email, platformRole: 'marketing',
     }, 201);
     const agent = new Client('marketing-audit');
-    const login = await loginWithTemporaryPassword(agent, email, created.temporaryPassword);
+    const login = await loginWithAccessLink(agent, email, created.accessLink.url);
     expect(login.status === 200, `connexion agent impossible (${login.status})`);
     agent.cookie = login.headers.get('set-cookie').split(';')[0];
     const tenants = await agent.get('/api/platform/tenants');
@@ -2616,7 +2631,7 @@ async function main() {
       name: 'Finance Audit', email, platformRole: 'finance',
     }, 201);
     const agent = new Client('finance-audit');
-    const login = await loginWithTemporaryPassword(agent, email, created.temporaryPassword);
+    const login = await loginWithAccessLink(agent, email, created.accessLink.url);
     expect(login.status === 200, `connexion agent impossible (${login.status})`);
     agent.cookie = login.headers.get('set-cookie').split(';')[0];
     const subscriptions = await agent.get('/api/platform/subscriptions');
@@ -4187,8 +4202,7 @@ async function main() {
       staffRole: 'cantinier',
     }, 201);
     const client = new Client('cantinier');
-    const loginResponse = await loginWithTemporaryPassword(client,
-      created.credentials.email, created.credentials.password);
+    const loginResponse = await loginWithAccessLink(client, created.credentials.email, created.accessLink.url);
     expect(loginResponse.status === 200, `connexion → ${loginResponse.status}`);
     expect(loginResponse.json?.user?.staffPermissions?.includes('canteen.manage'), 'permission canteen.manage absente du compte cantinier');
     const canteen = await client.get('/api/canteen/overview');

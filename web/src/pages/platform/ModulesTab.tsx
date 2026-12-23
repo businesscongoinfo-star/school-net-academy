@@ -50,12 +50,12 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
   });
 
   const save = useMutation({
-    mutationFn: (body: { module?: string; enabled?: boolean; reset?: boolean }) =>
+    mutationFn: (body: { module?: string; feature?: string; enabled?: boolean; reset?: boolean }) =>
       put<TenantModulesResponse>(`/platform/tenants/${activeId}/modules`, body),
     onSuccess: (data, body) => {
       queryClient.setQueryData(['platform', 'tenant-modules', activeId], data);
       queryClient.invalidateQueries({ queryKey: ['platform', 'tenants'] });
-      success(body.reset ? 'Services réinitialisés aux valeurs par défaut.' : 'Service mis à jour.');
+      success(body.reset ? 'Contrôles réinitialisés aux valeurs par défaut.' : 'Contrôle mis à jour.');
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : 'Modification impossible.'),
   });
@@ -69,6 +69,7 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
   }, [detail.data, filter]);
 
   const stats = detail.data?.stats;
+  const features = detail.data?.features ?? [];
 
   return (
     <div className="stack gap-20">
@@ -178,6 +179,49 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
           Un service coupé est masqué dans les menus et ses API protégées répondent 403. Les achats déjà confirmés et leurs documents restent accessibles. Le contrôle de la plateforme prime sur les préférences locales ; « Réinitialiser les contrôles » retire seulement les décisions plateforme et rétablit le choix de l’école ou la valeur par défaut.
           {catalog.data ? ` Mode ${catalog.data.enforce ? 'strict (plan appliqué par défaut)' : 'souple (services ouverts par défaut)'}.` : ''}
         </p>
+      </Card>
+
+      <Card className="card-pad stack gap-14">
+        <div>
+          <strong>Communications et paiements de l’établissement</strong>
+          <p className="small muted" style={{ marginTop: 4 }}>
+            Contrôles distincts, appliqués côté serveur. Les codes de connexion et les liens de récupération de mot de passe restent envoyés par e-mail.
+            Les paiements des frais scolaires des familles et ceux de l’abonnement School Net restent séparés.
+          </p>
+        </div>
+        {detail.isLoading && <TableSkeleton rows={3} cols={2} />}
+        <div className="stack gap-10">
+          {features.map((feature) => (
+            <div
+              key={feature.code}
+              className="row gap-12 wrap"
+              style={{
+                alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', borderRadius: 12,
+                border: '1px solid var(--line)', background: feature.enabled ? 'var(--surface)' : 'var(--surface-2)',
+              }}
+            >
+              <div className="grow" style={{ minWidth: 240 }}>
+                <div className="row gap-8 wrap" style={{ alignItems: 'center' }}>
+                  <strong>{feature.label}</strong>
+                  {feature.enabled
+                    ? <Badge tone="success" dot>Autorisé</Badge>
+                    : <Badge tone="danger" dot>Coupé</Badge>}
+                  {feature.source === 'plateforme' && <Badge tone="warning">Contrôle super-administrateur</Badge>}
+                </div>
+                <p className="small muted" style={{ marginTop: 4 }}>{feature.description}</p>
+              </div>
+              <Button
+                size="sm"
+                variant={feature.enabled ? 'ghost' : 'secondary'}
+                icon={feature.enabled ? X : Check}
+                disabled={!canWrite || save.isPending || !activeId}
+                onClick={() => save.mutate({ feature: feature.code, enabled: !feature.enabled })}
+              >
+                {feature.enabled ? 'Couper' : 'Autoriser'}
+              </Button>
+            </div>
+          ))}
+        </div>
       </Card>
 
       <Card className="card-pad stack gap-10">

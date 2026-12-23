@@ -31,7 +31,7 @@ type Payload = {
 /**
  * File d'attente des demandes de réinitialisation dont l'e-mail n'est pas
  * parti (domaine d'expédition en attente, fournisseur indisponible…).
- * L'équipe peut copier un lien, poser un mot de passe temporaire ou clore.
+ * L'équipe peut envoyer un lien sécurisé à usage unique ou clore la demande (aucun mot de passe n'est transmis).
  */
 export function AccessRequestsPanel() {
   const __snaLanguage = useLanguageForStaticUI();
@@ -39,7 +39,7 @@ export function AccessRequestsPanel() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [status, setStatus] = useState('ouverte');
-  const [result, setResult] = useState<{ kind: 'lien' | 'motdepasse'; request: AccessRequest; value: string; sent: boolean } | null>(null);
+  const [result, setResult] = useState<{ kind: 'lien'; request: AccessRequest; value: string; sent: boolean } | null>(null);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['platform', 'access-requests', status],
@@ -59,16 +59,6 @@ export function AccessRequestsPanel() {
       refresh();
     },
     onError: (error: ApiError) => toast.error('Lien impossible', error.message),
-  });
-
-  const passwordMutation = useMutation({
-    mutationFn: (item: AccessRequest) => post<{ password: string; sent: boolean }>(`/platform/access-requests/${item.id}/temp-password`, {}),
-    onSuccess: (payload, item) => {
-      setResult({ kind: 'motdepasse', request: item, value: payload.password, sent: payload.sent });
-      toast.success('Mot de passe temporaire', payload.sent ? 'Le compte a été prévenu par e-mail.' : 'Transmettez-le par téléphone ou SMS.');
-      refresh();
-    },
-    onError: (error: ApiError) => toast.error('Opération impossible', error.message),
   });
 
   const resolveMutation = useMutation({
@@ -96,7 +86,7 @@ export function AccessRequestsPanel() {
             <h3>{__snaT("Demandes d’accès")}</h3>
             <p className="card-sub">
               Comptes qui ont clique sur « Mot de passe oublié » alors que l’e-mail n’a pas pu partir.
-              Vous pouvez renvoyer un lien, poser un mot de passe temporaire ou clore la demande.
+              Vous pouvez renvoyer un lien sécurisé ou clore la demande. Aucun mot de passe n’est transmis.
             </p>
           </div>
           <div className="row gap-8">
@@ -226,13 +216,6 @@ export function AccessRequestsPanel() {
                             >
                               Lien
                             </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              icon={KeyRound}
-                              loading={passwordMutation.isPending && passwordMutation.variables?.id === item.id}
-                              onClick={() => passwordMutation.mutate(item)}
-                            >{<StaticText source={"Mot de passe"} />}</Button>
                             <IconButton icon={Mail} label="Clore la demande" onClick={() => resolveMutation.mutate(item)} />
                           </div>
                         ) : (

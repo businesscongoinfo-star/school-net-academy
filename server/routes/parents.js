@@ -5,8 +5,9 @@ import { all, db, get, now, run, uid } from '../db.js';
 import { hashPassword, revokeAllSessions } from '../auth.js';
 import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, schoolIdOf } from '../helpers.js';
 import {
-  emailParentCredentials, loginUrl, parentAccessSummary, smsParentCredentials, temporaryParentPassword,
+  emailParentCredentials, loginUrl, parentAccessSummary, smsParentCredentials,
 } from '../parentAccess.js';
+import { issueAccessLink } from '../access-links.js';
 import { deferUserSuspensionAlert } from '../superadmin-alerts.js';
 import { recordAudit } from '../audit.js';
 import { renderEmail, sendMail } from '../mailer.js';
@@ -346,7 +347,7 @@ router.post('/', asyncHandler(async (req, res) => {
   if (studentIds.length !== data.studentIds.length) throw badRequest('Un élève ne peut être sélectionné qu’une fois.');
   const email = data.email.toLowerCase();
   const ts = now();
-  const password = temporaryParentPassword();
+  const inaccessiblePassword = crypto.randomBytes(48).toString('hex');
   let parent;
   let created = false;
   let selectedStudents = [];
@@ -371,7 +372,7 @@ router.post('/', asyncHandler(async (req, res) => {
         `INSERT INTO users (id, email, password_hash, name, role, phone, avatar_color,
                             tenant_id, created_at, updated_at, status, created_by, must_change_password)
          VALUES (?, ?, ?, ?, 'parent', ?, ?, ?, ?, ?, 'actif', ?, 1)`,
-        id, email, hashPassword(password), data.name, data.phone ?? null,
+        id, email, hashPassword(inaccessiblePassword), data.name, data.phone ?? null,
         AVATAR_COLORS[crypto.randomInt(AVATAR_COLORS.length)], tenantId, ts, ts, req.user.id,
       );
       parent = { id, name: data.name, email, phone: data.phone ?? null, status: 'actif' };
@@ -402,7 +403,8 @@ router.post('/', asyncHandler(async (req, res) => {
         guardianEmail: email, guardianName: data.name,
         guardianPhone: selectedStudents.students[0].guardianPhone || data.phone || null,
       },
-      credentials: { email, password, name: data.name, mustChange: true, loginUrl: loginUrl() },
+      accessLink: issueAccessLink({ userId: parent.id, tenantId, createdBy: req.user.id, kind: 'parent' }),
+      credentials: null,
     };
     const childrenLabel = selectedStudents.students.map((student) => `${student.firstName} ${student.lastName}`).join(', ');
     const [emailDelivery, smsDelivery] = await Promise.all([
@@ -507,8 +509,8 @@ router.post('/:id/reset-password', asyncHandler(async (req, res) => {
   const parent = get("SELECT * FROM users WHERE id = ? AND tenant_id = ? AND role = 'parent'", req.params.id, tenantId);
   if (!parent) throw notFound('Compte parent introuvable dans votre établissement.');
   if (parent.status === 'suspendu') throw badRequest('Réactivez le compte parent avant de générer un nouvel accès.');
-  const password = temporaryParentPassword();
-  run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', hashPassword(password), now(), parent.id);
+  const inaccessiblePassword = crypto.randomBytes(48).toString('hex');
+  run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', hashPassword(inaccessiblePassword), now(), parent.id);
   revokeAllSessions(parent.id);
   const tenant = get('SELECT name FROM tenants WHERE id = ?', tenantId);
   const student = get(
@@ -525,7 +527,8 @@ router.post('/:id/reset-password', asyncHandler(async (req, res) => {
       id: student?.id ?? null, schoolId: tenantId, schoolName: tenant?.name ?? null,
       guardianPhone: student?.guardianPhone ?? parent.phone ?? null,
     },
-    credentials: { email: parent.email, password, name: parent.name, mustChange: true, loginUrl: loginUrl() },
+    accessLink: issueAccessLink({ userId: parent.id, tenantId, createdBy: req.user.id, kind: 'parent' }),
+    credentials: null,
   };
   const studentLabel = student ? `${student.firstName} ${student.lastName}` : 'votre espace parent';
   const [emailDelivery, smsDelivery] = await Promise.all([

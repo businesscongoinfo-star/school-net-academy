@@ -416,7 +416,7 @@ router.post('/forgot', asyncHandler(async (req, res) => {
 
     // Préférer l'e-mail School Net Academy. L'e-mail Supabase sert uniquement
     // de secours si le relais de marque n'a pas confirmé l'envoi.
-    if (!results.mail && supabaseAuthEnabled) {
+    if (!results.mail && mail.status !== 'simule' && supabaseAuthEnabled) {
       const recovery = await requestPasswordRecovery(email, `${origin}/reinitialiser`);
       results.supabase = recovery.sent;
     }
@@ -544,15 +544,20 @@ router.get('/invitation', asyncHandler(async (req, res) => {
     res.json({ valid: false, message: "Ce lien d'accès est invalide ou expiré. Demandez-en un nouveau à la direction." });
     return;
   }
-  const user = get('SELECT id, email, name, tenant_id FROM users WHERE id = ?', row.user_id);
-  if (!user) {
+  const user = get('SELECT id, email, name, tenant_id, role, status FROM users WHERE id = ?', row.user_id);
+  if (!user || String(row.tenant_id ?? '') !== String(user.tenant_id ?? '') || (user.status ?? 'actif') !== 'actif') {
     res.json({ valid: false, message: "Ce lien d'accès n'est plus valable. Demandez-en un nouveau à la direction." });
     return;
   }
   const tenant = user.tenant_id ? get('SELECT name FROM tenants WHERE id = ?', user.tenant_id) : null;
+  const studentAccount = user.role === 'student'
+    ? get('SELECT login_id FROM student_accounts WHERE user_id = ? AND school_id = ?', user.id, user.tenant_id)
+    : null;
   res.json({
     valid: true,
     email: user.email,
+    loginId: studentAccount?.login_id ?? null,
+    identifier: studentAccount?.login_id ?? user.email,
     name: user.name,
     school: tenant?.name ?? null,
     expiresAt: row.expires_at,
@@ -564,21 +569,37 @@ router.post('/invitation', asyncHandler(async (req, res) => {
     token: z.string().min(10, 'Lien invalide.'),
     password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères.').max(120),
   }), req.body);
-  const row = get('SELECT * FROM access_links WHERE token = ?', data.token);
-  if (!row || row.used_at || new Date(row.expires_at).getTime() < Date.now()) {
-    throw badRequest("Ce lien d'accès est invalide ou expiré. Demandez-en un nouveau à la direction.");
+  const timestamp = now();
+  const passwordHash = hashPassword(data.password);
+  let user;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const row = get('SELECT * FROM access_links WHERE token = ?', data.token);
+    if (!row || row.used_at || Date.parse(row.expires_at) <= Date.now()) {
+      throw badRequest("Ce lien d'accès est invalide ou expiré. Demandez-en un nouveau à la direction.");
+    }
+    user = get('SELECT * FROM users WHERE id = ?', row.user_id);
+    if (!user || String(row.tenant_id ?? '') !== String(user.tenant_id ?? '')) {
+      throw badRequest("Ce lien d'accès n'est plus valable.");
+    }
+    if ((user.status ?? 'actif') !== 'actif') {
+      throw forbidden("Cet accès est suspendu. Contactez la direction de votre établissement.");
+    }
+    const consumed = run(`UPDATE access_links SET used_at = ?
+      WHERE token = ? AND used_at IS NULL AND expires_at > ?`, timestamp, data.token, timestamp);
+    if (Number(consumed?.changes ?? 0) !== 1) {
+      throw badRequest("Ce lien d'accès est invalide, expiré ou déjà utilisé.");
+    }
+    run('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', passwordHash, timestamp, user.id);
+    revokeAllSessions(user.id);
+    run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = 'lien-acces', updated_at = ? WHERE user_id = ? AND status = 'ouverte'",
+      timestamp, timestamp, user.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* transaction déjà fermée */ }
+    throw error;
   }
-  const user = get('SELECT * FROM users WHERE id = ?', row.user_id);
-  if (!user) throw badRequest("Ce lien d'accès n'est plus valable.");
-  if ((user.status ?? 'actif') !== 'actif') {
-    throw forbidden("Cet accès est suspendu. Contactez la direction de votre établissement.");
-  }
-  const { hashPassword } = await import('../auth.js');
-  run('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', hashPassword(data.password), now(), user.id);
-  run('UPDATE access_links SET used_at = ? WHERE token = ?', now(), data.token);
-  run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = 'lien-acces', updated_at = ? WHERE user_id = ? AND status = 'ouverte'",
-    now(), now(), user.id);
-  if (supabaseAuthEnabled) {
+  if (supabaseAuthEnabled && !String(user.email ?? '').endsWith('.invalid')) {
     void syncAuthUser({ email: user.email, password: data.password, name: user.name }).catch(() => null);
   }
   await logEvent('access_link_used', { email: user.email, school: user.tenant_id ?? null });

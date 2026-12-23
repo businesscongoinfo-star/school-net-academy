@@ -105,7 +105,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
       { to: '/app/cours', label: 'Cours en ligne', icon: BookOpen, roles: ['admin', 'teacher', 'staff'], module: 'courses', service: 'cours_en_ligne' },
       { to: '/app/ressources', label: 'Boutique de ressources', icon: ShoppingBag, roles: ['admin', 'parent'], service: 'boutique_ressources' },
       { to: '/app/apprendre', label: 'Apprendre à la maison', icon: BookOpen, roles: ['parent'], service: 'cours_en_ligne' },
-      { to: '/app/tuteur', label: 'Assistant pédagogique', icon: BookOpen, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'courses', service: 'cours_en_ligne' },
+      { to: '/app/tuteur', label: 'Assistant pédagogique', icon: BookOpen, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'courses', service: 'assistant_pedagogique' },
       { to: '/app/annonces', label: 'Annonces', icon: Megaphone, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'announcements', service: 'communication' }
     ],
   },
