@@ -88,7 +88,7 @@ function schoolName(schoolId) {
 export async function emailTo({
   to, name = '', title, body = '', ctaPath = null, ctaLabel = 'Ouvrir mon espace',
   secondaryCtaPath = null, secondaryCtaLabel = 'Voir le justificatif',
-  footnote = null, kind = 'transactionnel', blocks = [], sensitive = false, tenantId = null,
+  footnote = null, kind = 'transactionnel', blocks = [], sensitive = false, tenantId = null, studentId = null,
 }) {
   if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(to))) return null;
   const content = [
@@ -99,6 +99,7 @@ export async function emailTo({
     to,
     kind,
     tenantId,
+    studentId,
     sensitive,
     subject: title,
     html: renderEmail({
@@ -427,7 +428,89 @@ export async function notifyGrade({ studentId, subject, score, term, schoolId })
   }).catch(() => null);
 }
 
-/** Tout changement de pointage → e-mail et SMS au tuteur, et au compte étudiant universitaire actif. */
+/**
+ * Alertes de pointage destinées uniquement au personnel qui suit l'élève :
+ * enseignant titulaire / enseignants présents à l'emploi du temps de sa classe,
+ * plus la direction de son établissement. Ne diffuse pas le dossier à tous les
+ * enseignants ni aux rôles financiers; les adresses sont dédupliquées.
+ */
+async function notifyAttendanceStaff({ studentId, title, body, schoolId }) {
+  const student = get(`SELECT s.class_id AS classId, s.program_id AS programId,
+      COALESCE(s.school_id, s.tenant_id) AS schoolId,
+      s.first_name AS firstName, s.last_name AS lastName,
+      c.name AS className, t.name AS schoolName
+    FROM students s
+    LEFT JOIN classes c ON c.id = s.class_id AND c.school_id = COALESCE(s.school_id, s.tenant_id)
+    LEFT JOIN tenants t ON t.id = COALESCE(s.school_id, s.tenant_id)
+    WHERE s.id = ?`, studentId);
+  const tenantId = String(student?.schoolId ?? '').trim();
+  if (!student || !tenantId || (schoolId && tenantId !== String(schoolId))) return { users: 0, emails: 0 };
+
+  const assignedTeachers = all(`
+    SELECT DISTINCT t.id, t.first_name AS firstName, t.last_name AS lastName,
+           t.email AS teacherEmail, t.user_id AS userId,
+           u.email AS accountEmail, u.name AS accountName, u.role AS accountRole,
+           u.staff_role AS staffRole, u.status AS accountStatus
+      FROM teachers t
+      LEFT JOIN users u ON u.id = t.user_id AND u.tenant_id = t.school_id AND u.deleted_at IS NULL
+     WHERE t.school_id = ? AND t.status = 'actif'
+       AND (
+         (? IS NOT NULL AND (
+           t.id = (SELECT c.teacher_id FROM classes c WHERE c.id = ? AND c.school_id = ?)
+           OR EXISTS (SELECT 1 FROM schedules sc WHERE sc.school_id = ? AND sc.class_id = ? AND sc.teacher_id = t.id)
+         ))
+         OR (? IS NOT NULL AND EXISTS (
+           SELECT 1 FROM schedules sp WHERE sp.school_id = ? AND sp.program_id = ? AND sp.teacher_id = t.id
+         ))
+       )
+     ORDER BY t.id`,
+  tenantId, student.classId, student.classId, tenantId, tenantId, student.classId,
+  student.programId, tenantId, student.programId);
+  const direction = all(`SELECT id, name, email FROM users
+      WHERE tenant_id = ? AND role = 'admin' AND status = 'actif' AND deleted_at IS NULL`, tenantId);
+
+  const inAppRecipients = new Map();
+  const emails = new Map();
+  const addEmail = (value, name) => {
+    const address = String(value ?? '').trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) || address.toLowerCase().endsWith('.invalid')) return;
+    const key = address.toLowerCase();
+    if (!emails.has(key)) emails.set(key, { address, name: String(name ?? '').trim() });
+  };
+  const staffBody = `${student.firstName} ${student.lastName}${student.className ? ` · ${student.className}` : ''} — ${body}`;
+
+  for (const teacher of assignedTeachers) {
+    const accountRole = String(teacher.accountRole ?? '');
+    const hasAttendanceRole = accountRole === 'admin'
+      || (accountRole === 'teacher' && (!teacher.staffRole || staffCanAccess(teacher.staffRole, 'attendance')))
+      || (accountRole === 'staff' && staffCanAccess(teacher.staffRole, 'attendance'));
+    const accountAllowed = teacher.accountStatus === 'actif' && hasAttendanceRole;
+    // A linked finance/support account is not an attendance recipient just
+    // because an old teacher profile still points at it.
+    if (accountRole && !accountAllowed) continue;
+    if (accountAllowed && teacher.userId) inAppRecipients.set(teacher.userId, teacher.accountRole);
+    addEmail(accountAllowed ? teacher.accountEmail || teacher.teacherEmail : teacher.teacherEmail,
+      teacher.accountName || `${teacher.firstName} ${teacher.lastName}`);
+  }
+  for (const user of direction) {
+    inAppRecipients.set(user.id, 'admin');
+    addEmail(user.email, user.name);
+  }
+
+  inAppRecipients.forEach((_role, userId) => {
+    try {
+      notify({ userId, tenantId, studentId, kind: 'presence', title, body: staffBody, link: '/app/presences' });
+    } catch { /* une alerte interne ne doit jamais bloquer l'action métier */ }
+  });
+  await Promise.all([...emails.values()].map((recipient) => emailTo({
+    to: recipient.address, name: recipient.name, title: `${title} — ${student.firstName} ${student.lastName}`,
+    body: staffBody, kind: 'presence', tenantId, studentId, ctaPath: '/app/presences',
+    footnote: `${student.schoolName ?? schoolName(tenantId)} · alerte réservée au personnel concerné.`,
+  })));
+  return { users: inAppRecipients.size, emails: emails.size };
+}
+
+/** Tout changement de pointage → e-mail au personnel concerné et e-mail/SMS à la famille, avec copie au compte étudiant universitaire actif. */
 export async function notifyAttendance({
   studentId, status, date, session, schoolId, includeStudent = true, localTime = null, source = null,
 }) {
@@ -447,14 +530,18 @@ export async function notifyAttendance({
     : `Le pointage de l’élève est « ${label} » le ${date} (${session})${time}${origin}. `
       + 'Contactez l’établissement si ce statut doit être corrigé.';
   const sms = defaultSmsText(title, `${studentName ? `${studentName} · ` : ''}${date} (${session})${time}${origin}`);
-  return notifyGuardian(studentId, {
-    kind: 'presence', title, body, sms,
-    link: '/app/mes-enfants', email: true,
-    includeStudent, studentAccountOnly: includeStudent,
-    // Le pointage impose l'e-mail/SMS même si l'école les désactive; WhatsApp
-    // reste facultatif. Les contrôles plateforme (abonnement/passerelle) restent actifs.
-    channels: ['email', 'sms', ...(channelEnabled('presence', 'whatsapp', schoolId) ? ['whatsapp'] : [])],
-  }).catch(() => null);
+  const [family] = await Promise.all([
+    notifyGuardian(studentId, {
+      kind: 'presence', title, body, sms,
+      link: '/app/mes-enfants', email: true,
+      includeStudent, studentAccountOnly: includeStudent,
+      // Le pointage impose l'e-mail/SMS même si l'école les désactive; WhatsApp
+      // reste facultatif. Les contrôles plateforme (abonnement/passerelle) restent actifs.
+      channels: ['email', 'sms', ...(channelEnabled('presence', 'whatsapp', schoolId) ? ['whatsapp'] : [])],
+    }).catch(() => null),
+    notifyAttendanceStaff({ studentId, title, body, schoolId }).catch(() => null),
+  ]);
+  return family;
 }
 
 /** Cours publié → enseignant responsable prévenu. */

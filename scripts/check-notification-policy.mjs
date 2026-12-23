@@ -261,12 +261,57 @@ try {
   addSubscription('school-a');
   addTenant('school-b');
   addSubscription('school-b');
+  addTenant('attendance-school');
+  addSubscription('attendance-school');
   addUser({ id: 'parent-a', email: 'parent@example.test', name: 'Parent Test', role: 'parent', phone: '+24206000001', tenantId: 'school-a' });
   addUser({ id: 'staff-a', email: 'staff@example.test', name: 'Personnel Test', role: 'staff', phone: '+24206000002', tenantId: 'school-a' });
+  addUser({ id: 'attendance-parent', email: 'attendance-family@example.test', name: 'Famille Présence', role: 'parent', tenantId: 'attendance-school' });
+  addUser({ id: 'attendance-direction', email: 'direction@example.test', name: 'Direction Test', role: 'admin', tenantId: 'attendance-school' });
+  addUser({ id: 'attendance-class-teacher-user', email: 'class-teacher@example.test', name: 'Aline Titulaire', role: 'teacher', tenantId: 'attendance-school' });
+  addUser({ id: 'attendance-schedule-teacher-user', email: 'subject-teacher@example.test', name: 'Boris Matière', role: 'teacher', tenantId: 'attendance-school' });
+  addUser({ id: 'attendance-program-teacher-user', email: 'program-teacher@example.test', name: 'Diane Programme', role: 'teacher', tenantId: 'attendance-school' });
+  addUser({ id: 'attendance-unassigned-teacher-user', email: 'unassigned-teacher@example.test', name: 'Claude NonAffecté', role: 'teacher', tenantId: 'attendance-school' });
+  addUser({ id: 'attendance-finance-staff-user', email: 'finance-teacher@example.test', name: 'Comptable affecté à tort', role: 'staff', tenantId: 'attendance-school' });
+  run("UPDATE users SET staff_role = 'comptable' WHERE id = 'attendance-finance-staff-user'");
+  for (const [id, firstName, lastName, email, userId] of [
+    ['attendance-class-teacher', 'Aline', 'Titulaire', 'class-teacher@example.test', 'attendance-class-teacher-user'],
+    ['attendance-schedule-teacher', 'Boris', 'Matière', 'subject-teacher@example.test', 'attendance-schedule-teacher-user'],
+    ['attendance-program-teacher', 'Diane', 'Programme', 'program-teacher@example.test', 'attendance-program-teacher-user'],
+    ['attendance-unassigned-teacher', 'Claude', 'NonAffecté', 'unassigned-teacher@example.test', 'attendance-unassigned-teacher-user'],
+    ['attendance-finance-teacher', 'Comptable', 'Affecté', 'finance-teacher@example.test', 'attendance-finance-staff-user'],
+  ]) {
+    run(`INSERT INTO teachers (id,first_name,last_name,email,subject,status,school_id,user_id,created_at,updated_at)
+      VALUES (?,?,?,?,'Mathématiques','actif','attendance-school',?,?,?)`,
+    id, firstName, lastName, email, userId, timestamp, timestamp);
+  }
+  run(`INSERT INTO classes (id,name,level,teacher_id,school_id,created_at,updated_at)
+      VALUES ('attendance-class','6ème A','6ème','attendance-class-teacher','attendance-school',?,?)`, timestamp, timestamp);
+  run(`INSERT INTO programs (id,name,code,created_at,updated_at,school_id)
+      VALUES ('attendance-program','Licence test','ATT-LIC',?,?,'attendance-school')`, timestamp, timestamp);
+  run(`INSERT INTO schedules (id,title,class_id,program_id,teacher_id,day,start_time,end_time,kind,school_id,created_at,updated_at)
+      VALUES ('attendance-class-schedule','Mathématiques','attendance-class',NULL,'attendance-schedule-teacher','Lundi','08:00','09:00','Cours','attendance-school',?,?),
+        ('attendance-finance-schedule','Économie','attendance-class',NULL,'attendance-finance-teacher','Mardi','08:00','09:00','Cours','attendance-school',?,?),
+        ('attendance-program-schedule','Cours de licence',NULL,'attendance-program','attendance-program-teacher','Mercredi','08:00','09:00','Cours','attendance-school',?,?)`,
+  timestamp, timestamp, timestamp, timestamp, timestamp, timestamp);
+  run(`INSERT INTO students (id,matricule,first_name,last_name,gender,status,student_type,guardian_name,
+        guardian_user_id,guardian_email,school_id,tenant_id,class_id,program_id,created_at,updated_at)
+      VALUES ('attendance-student','POLICY-ATT-001','Élève','Test','F','actif','eleve','Famille Présence',
+        'attendance-parent','attendance-family@example.test','attendance-school','attendance-school',
+        'attendance-class','attendance-program',?,?),
+        ('attendance-program-student','POLICY-ATT-002','Étudiant','Licence','M','actif','etudiant','Famille Licence',
+        NULL,'program-family@example.test','attendance-school','attendance-school',NULL,'attendance-program',?,?)`,
+  timestamp, timestamp, timestamp, timestamp);
   run(`INSERT INTO students (id,matricule,first_name,last_name,gender,status,guardian_name,guardian_phone,
         guardian_email,school_id,tenant_id,created_at,updated_at)
       VALUES ('student-a','POLICY-001','Élève','Test','F','actif','Parent Test','+24206000001',
         'parent@example.test','school-a','school-a',?,?)`, timestamp, timestamp);
+  const expectedAttendanceEmailTargets = new Set([
+    'attendance-family@example.test', 'class-teacher@example.test', 'subject-teacher@example.test',
+    'program-teacher@example.test', 'direction@example.test',
+  ]);
+  const expectedProgramAttendanceEmailTargets = new Set([
+    'program-family@example.test', 'program-teacher@example.test', 'direction@example.test',
+  ]);
   addUser({ id: 'university-student-account', email: 'university-student@example.test',
     name: 'Étudiant Universitaire', role: 'student', phone: '+24206000003', tenantId: 'school-a' });
   run(`INSERT INTO students (id,matricule,first_name,last_name,gender,status,student_type,guardian_name,
@@ -482,7 +527,7 @@ try {
     session: 'Avant-midi', schoolId: 'school-a',
   });
   const attendanceEmails = emailRows().slice(attendanceEmailBefore);
-  assert.equal(attendanceEmails.length, 1, 'un pointage d’absence doit créer un e-mail pour le tuteur');
+  assert.equal(attendanceEmails.length, 1, 'un pointage sans personnel affecté doit créer un e-mail pour le tuteur');
   assert.equal(attendanceEmails[0].to_email, 'parent@example.test');
   assert.equal(attendanceEmails[0].subject, 'Présence : absent(e)');
   assert.equal(attendanceEmails[0].status, 'envoye', 'le relais simulé doit accepter le message de présence');
@@ -520,6 +565,76 @@ try {
     assert.equal(notice[0].subject, expectedSubject);
     assert.equal(notice[0].status, 'envoye');
   }
+
+  const attendanceStaffIds = [
+    'attendance-class-teacher-user', 'attendance-schedule-teacher-user',
+    'attendance-program-teacher-user', 'attendance-direction',
+  ];
+  for (const [index, [status, expectedSubject]] of [
+    ['absent', 'Présence : absent(e)'],
+    ['present', 'Présence : présent(e)'],
+    ['retard', 'Présence : en retard'],
+  ].entries()) {
+    const before = emailRows().length;
+    await notifications.notifyAttendance({
+      studentId: 'attendance-student', status, date: '2026-11-01', session: 'Avant-midi', schoolId: 'attendance-school',
+    });
+    const notice = emailRows().slice(before);
+    assert.equal(notice.length, expectedAttendanceEmailTargets.size,
+      `${status} doit prévenir la famille, les enseignants de la classe/du programme et la direction`);
+    assert.deepEqual(new Set(notice.map((row) => row.to_email)), expectedAttendanceEmailTargets,
+      `${status} reste limité aux destinataires affectés à l’élève`);
+    assert.equal(notice.find((row) => row.to_email === 'attendance-family@example.test')?.subject, expectedSubject);
+    const staffEmails = notice.filter((row) => row.to_email !== 'attendance-family@example.test');
+    assert(staffEmails.every((row) => row.subject === `${expectedSubject} — Élève Test`));
+    assert(staffEmails.every((row) => row.tenant_id === 'attendance-school'
+      && row.student_id === 'attendance-student' && row.kind === 'presence'),
+    'les e-mails du personnel gardent leur établissement et élève d’origine dans la file');
+    assert(notice.every((row) => row.status === 'envoye'));
+    for (const userId of attendanceStaffIds) {
+      assert.equal(get('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ?', userId)?.count, index + 1,
+        `${userId} reçoit l’alerte ${status} dans l’application`);
+    }
+    assert.equal(get('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ?', 'attendance-unassigned-teacher-user')?.count, 0,
+      'un enseignant non affecté ne reçoit pas la notification in-app nominative');
+  }
+  assert.equal(get('SELECT COUNT(*) AS count FROM email_outbox WHERE to_email = ?', 'unassigned-teacher@example.test')?.count, 0,
+    'un enseignant non affecté ne reçoit pas l’e-mail nominatif');
+  assert.equal(get('SELECT COUNT(*) AS count FROM email_outbox WHERE to_email = ?', 'finance-teacher@example.test')?.count, 0,
+    'un compte financier ne reçoit pas d’alerte de pointage malgré une ancienne fiche enseignant affectée');
+  assert.equal(get('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ?', 'attendance-finance-staff-user')?.count, 0);
+
+  const beforeProgramAttendance = emailRows().length;
+  await notifications.notifyAttendance({
+    studentId: 'attendance-program-student', status: 'retard', date: '2026-11-01',
+    session: 'Après-midi', schoolId: 'attendance-school',
+  });
+  const programAttendanceNotice = emailRows().slice(beforeProgramAttendance);
+  assert.deepEqual(new Set(programAttendanceNotice.map((row) => row.to_email)), expectedProgramAttendanceEmailTargets,
+    'un étudiant sans classe reçoit l’alerte de son programme et de sa direction, pas des enseignants d’autres classes');
+  assert.equal(get('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ?', 'attendance-class-teacher-user')?.count, 3);
+  assert.equal(get('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ?', 'attendance-schedule-teacher-user')?.count, 3);
+  assert.equal(get('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ?', 'attendance-program-teacher-user')?.count, 4);
+  assert.equal(get('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ?', 'attendance-direction')?.count, 4);
+
+  const beforeWrongSchoolAttendance = emailRows().length;
+  await notifications.notifyAttendance({
+    studentId: 'attendance-student', status: 'present', date: '2026-11-01',
+    session: 'Après-midi', schoolId: 'school-a',
+  });
+  const wrongSchoolAttendance = emailRows().slice(beforeWrongSchoolAttendance);
+  assert.deepEqual(new Set(wrongSchoolAttendance.map((row) => row.to_email)), new Set(['attendance-family@example.test']),
+    'un identifiant d’école incohérent ne doit pas diffuser l’alerte au personnel d’un autre établissement');
+  assert.equal(get('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ?', 'attendance-direction')?.count, 4);
+
+  const beforeAttendancePayment = emailRows().length;
+  await platform.notifyGuardian('attendance-student', {
+    kind: 'paiement', title: 'Paiement reçu : 10 000 FCFA', body: 'Reçu de test.',
+    channels: ['email'], inApp: false,
+  });
+  const attendancePaymentEmails = emailRows().slice(beforeAttendancePayment);
+  assert.deepEqual(new Set(attendancePaymentEmails.map((row) => row.to_email)), new Set(['attendance-family@example.test']),
+    'un paiement reste familial et ne part pas aux enseignants ni à la direction');
 
   const blockedWhatsappId = uid('wa');
   run(`INSERT INTO sms_outbox (id,tenant_id,to_number,body,status,provider,error,created_at,recipient_type,notification_kind)

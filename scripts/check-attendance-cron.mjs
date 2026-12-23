@@ -95,13 +95,14 @@ try {
   });
   const familyRecipients = all(`SELECT user_id AS userId FROM notifications
     WHERE tenant_id='notify-school' AND kind='presence' ORDER BY user_id`).map((row) => row.userId);
-  assert.deepEqual(familyRecipients, ['notify-parent', 'notify-student-account'],
-    'attendance alerts reach the linked parent and active university account');
+  assert.deepEqual(familyRecipients, ['notify-admin', 'notify-parent', 'notify-student-account'],
+    'attendance alerts reach the direction, linked parent and active university account');
   const attendanceEmails = all(`SELECT to_email AS recipient FROM email_outbox
     WHERE tenant_id='notify-school' AND student_id='notify-student' AND kind='presence'
     ORDER BY to_email`).map((row) => row.recipient);
-  assert.deepEqual(attendanceEmails, ['notify-parent@example.test', 'notify-student-account@example.test'],
-    'pointage emails are queued for the parent and active student account even when school toggles are off');
+  assert.deepEqual(attendanceEmails, [
+    'notify-admin@example.test', 'notify-parent@example.test', 'notify-student-account@example.test',
+  ], 'pointage emails are queued for the direction, parent and active student account');
   const attendanceSms = all(`SELECT status,to_number AS recipient FROM sms_outbox
     WHERE tenant_id='notify-school' ORDER BY created_at`);
   assert.equal(attendanceSms.length, 1, 'one SMS attempt is recorded for the guardian phone');
@@ -142,7 +143,7 @@ try {
   }
   let expectedOutbox = outboxCounts();
   const expectAttendanceNotice = async (message) => {
-    expectedOutbox = { emails: expectedOutbox.emails + 2, sms: expectedOutbox.sms + 1 };
+    expectedOutbox = { emails: expectedOutbox.emails + 3, sms: expectedOutbox.sms + 1 };
     await waitForOutbox(expectedOutbox, message);
   };
   const routeMark = (status) => attendanceRequest('/api/attendance/mark', 'POST', {
@@ -151,14 +152,14 @@ try {
 
   const createdAttendance = await routeMark('present');
   assert.equal(createdAttendance.item.status, 'present');
-  await expectAttendanceNotice('a new present movement sends email to the parent and student plus one SMS attempt');
+  await expectAttendanceNotice('a new present movement emails the direction, parent and student plus one SMS attempt');
   await routeMark('present');
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.deepEqual(outboxCounts(), expectedOutbox, 're-saving an unchanged status must not send duplicate alerts');
   await routeMark('absent');
-  await expectAttendanceNotice('changing a pointage to absent sends both required channels');
+  await expectAttendanceNotice('changing a pointage to absent emails the direction and family and attempts one SMS');
   await attendanceRequest(`/api/attendance/${createdAttendance.item.id}`, 'PATCH', { status: 'retard' });
-  await expectAttendanceNotice('correcting a pointage to late sends both required channels');
+  await expectAttendanceNotice('correcting a pointage to late emails the direction and family and attempts one SMS');
   await attendanceRequest(`/api/attendance/${createdAttendance.item.id}`, 'PATCH', { status: 'excuse' });
   await expectAttendanceNotice('correcting a pointage to excused sends both required channels');
   await attendanceRequest(`/api/attendance/${createdAttendance.item.id}`, 'DELETE');
