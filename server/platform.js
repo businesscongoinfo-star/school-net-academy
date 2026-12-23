@@ -1071,16 +1071,17 @@ export async function notifyGuardian(studentId, {
   // Destinataires famille : compte parent explicitement lié ou adresse du tuteur.
   const recipients = new Map();
   const emails = new Map(); // clé = adresse en minuscules
-  const addEmail = (value, name = null, recipientType = 'parent') => {
+  const addEmail = (value, name = null, recipientType = 'parent', hasParentAccount = false) => {
     const address = String(value ?? '').trim();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) return;
     const key = address.toLowerCase();
-    if (!emails.has(key)) emails.set(key, { address, name, recipientType });
+    if (!emails.has(key)) emails.set(key, { address, name, recipientType, hasParentAccount: Boolean(hasParentAccount) });
+    else if (hasParentAccount) emails.get(key).hasParentAccount = true;
   };
   const addParent = (user) => {
     if (!user) return;
     recipients.set(user.id, 'parent');
-    addEmail(user.email, user.name, 'parent');
+    addEmail(user.email, user.name, 'parent', true);
   };
 
   if (student.guardianUserId) {
@@ -1182,7 +1183,14 @@ export async function notifyGuardian(studentId, {
     const appBase = publicAppUrl();
     const parentPath = typeof link === 'string' && link.startsWith('/') && !link.startsWith('//')
       ? link : '/app/mes-enfants';
-    emailResults.push(...await Promise.all([...emails.values()].slice(0, 3).map((entry) => sendMail({
+    emailResults.push(...await Promise.all([...emails.values()].slice(0, 3).map((entry) => {
+      const parentLoginNotice = kind === 'inscription' && entry.recipientType === 'parent' && entry.hasParentAccount
+        ? [
+          { text: `Identifiant de connexion : ${entry.address}.` },
+          { text: 'Si vous venez de recevoir un accès, utilisez le mot de passe provisoire de l’e-mail de bienvenue; sinon, gardez votre mot de passe habituel. Cette inscription ne réinitialise aucun mot de passe.' },
+        ]
+        : [];
+      return sendMail({
       to: entry.address,
       tenantId: student.tenantId ?? null, studentId,
       kind,
@@ -1193,6 +1201,7 @@ export async function notifyGuardian(studentId, {
         intro: `Bonjour ${entry.name || student.guardianName || 'cher parent'},`,
         blocks: [
           { text: body ?? title },
+          ...parentLoginNotice,
           { text: `${studentLabel} : ${student.firstName} ${student.lastName}${student.className ? ` — ${student.className}` : ''}` },
           student.tenantName ? { text: `Établissement : ${student.tenantName}` } : { text: '' },
           ...receiptBlocks,
@@ -1206,7 +1215,8 @@ export async function notifyGuardian(studentId, {
           : 'Vous recevez cet e-mail en tant que tuteur enregistré auprès de l’établissement.',
       }),
     }).then((result) => ({ ...result, to: entry.address, recipientType: entry.recipientType }))
-      .catch((error) => ({ status: 'echec', error: String(error?.message ?? error).slice(0, 300), to: entry.address, recipientType: entry.recipientType })))));
+      .catch((error) => ({ status: 'echec', error: String(error?.message ?? error).slice(0, 300), to: entry.address, recipientType: entry.recipientType }));
+    })));
   }
   if (returnDelivery) return { student, email: emailResults, sms: smsResults };
   return student;

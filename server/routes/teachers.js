@@ -318,10 +318,11 @@ router.post('/', asyncHandler(async (req, res) => {
   const data = parseTeacherBody(req.user, req.body);
   const schoolId = schoolIdOf(req.user);
   if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
-  const phone = String(data.phone ?? '').trim();
-  const phoneDigits = phone.replace(/\D/g, '');
-  if (!/^[+\d().\s-]+$/.test(phone) || phoneDigits.length < 8 || phoneDigits.length > 15) {
-    throw badRequest('Un numéro de téléphone valide est requis pour envoyer les identifiants par SMS.');
+  const phoneInput = String(data.phone ?? '').trim();
+  const phone = phoneInput || null;
+  const phoneDigits = String(phone ?? '').replace(/\D/g, '');
+  if (phone && (!/^[+\d().\s-]+$/.test(phone) || phoneDigits.length < 8 || phoneDigits.length > 15)) {
+    throw badRequest('Le numéro de téléphone doit être valide lorsqu’il est renseigné.');
   }
   const currency = currencyOf(schoolId);
   const email = data.email.trim().toLowerCase();

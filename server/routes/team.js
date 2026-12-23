@@ -36,6 +36,40 @@ const AVATAR_COLORS = ['#0f766e', '#1d4ed8', '#b45309', '#7e22ce', '#be123c', '#
 
 const LOGIN_URL = `${publicAppUrl()}/connexion`;
 
+async function sendTeamCredentials(member, { password, mustChange = true }) {
+  const email = String(member?.email ?? '').trim();
+  if (!email || !password) return { emailStatus: 'echec', error: 'Adresse e-mail ou mot de passe manquant.' };
+  const tenant = get('SELECT name FROM tenants WHERE id = ?', member.tenant_id)?.name ?? 'votre établissement';
+  const firstName = String(member.name ?? '').trim().split(/\s+/)[0] || '';
+  const credentialLabel = mustChange ? 'Mot de passe provisoire' : 'Mot de passe';
+  const result = await sendMail({
+    to: email,
+    kind: 'acces-equipe',
+    tenantId: member.tenant_id ?? null,
+    subject: `Bienvenue : vos identifiants — ${tenant}`,
+    sensitive: true,
+    html: renderEmail({
+      title: 'Votre accès à School Net Academy est prêt',
+      preheader: `Identifiants de connexion à ${tenant}.`,
+      intro: `Bonjour ${firstName},`,
+      blocks: [
+        { text: `Votre compte ${member.role === 'teacher' ? 'enseignant' : 'équipe'} pour ${tenant} est prêt.` },
+        { text: `Identifiant : ${email}` },
+        { text: `${credentialLabel} : ${password}` },
+        ...(mustChange ? [{ text: 'Le remplacement du mot de passe est obligatoire à la première connexion, avant l’accès au portail.' }] : []),
+      ],
+      cta: { label: 'Se connecter à School Net Academy', url: LOGIN_URL },
+      footnote: mustChange
+        ? 'Ces identifiants sont confidentiels. Changez le mot de passe provisoire dès votre première connexion.'
+        : 'Ces identifiants sont confidentiels. Ne les partagez pas et changez votre mot de passe si vous pensez qu’il a été exposé.',
+    }),
+  }).catch(() => ({ status: 'echec', error: 'Échec de livraison du message confidentiel.' }));
+  return {
+    emailStatus: ['envoye', 'en_attente', 'echec'].includes(String(result?.status ?? '')) ? result.status : 'echec',
+    error: result?.error ?? null,
+  };
+}
+
 const staffRow = (row) => ({
   id: row.id,
   name: row.name,
@@ -219,9 +253,12 @@ router.post('/join-requests/:id/approve', asyncHandler(async (req, res) => {
       title: 'Votre demande d’accès est approuvée',
       preheader: `La direction vous a attribué le rôle « ${staffRoleLabel(staffRole)} ».`,
       intro: `Bonjour ${member.name.trim().split(' ')[0]},`,
-      blocks: [{ text: `Vous pouvez maintenant rejoindre ${tenant?.name ?? 'votre établissement'} comme ${staffRoleLabel(staffRole)}.` }],
-      cta: { label: 'Se connecter', url: new URL('/connexion', publicAppUrl()).toString() },
-      footnote: 'Votre mot de passe est celui que vous avez choisi lors de votre demande.',
+      blocks: [
+        { text: `Vous pouvez maintenant rejoindre ${tenant?.name ?? 'votre établissement'} comme ${staffRoleLabel(staffRole)}.` },
+        { text: `Identifiant de connexion : ${member.email}` },
+      ],
+      cta: { label: 'Se connecter', url: LOGIN_URL },
+      footnote: 'Utilisez le mot de passe choisi lors de votre demande. Aucun mot de passe n’a été réinitialisé.',
     }),
   }).catch(() => null);
   res.json({ member: staffRow(member), staffRole, schoolName: tenant?.name ?? null });
@@ -318,10 +355,13 @@ router.post('/', asyncHandler(async (req, res) => {
     throw error;
   }
 
+  const createdMember = get('SELECT * FROM users WHERE id = ?', id);
+  const delivery = await sendTeamCredentials(createdMember, { password, mustChange });
   res.status(201).json({
-    member: staffRow(get('SELECT * FROM users WHERE id = ?', id)),
-    // Affiché une seule fois à la direction : à transmettre au membre.
+    member: staffRow(createdMember),
+    // Affiché une seule fois à la direction; le mot de passe n'est jamais stocké dans l'outbox.
     credentials: { email, password, name: data.name.trim(), mustChange, loginUrl: LOGIN_URL },
+    access: { delivery },
   });
 }));
 
@@ -422,9 +462,11 @@ router.post('/:id/password', asyncHandler(async (req, res) => {
   const password = temporaryPassword();
   run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', hashPassword(password), now(), member.id);
   revokeAllSessions(member.id);
+  const delivery = await sendTeamCredentials(member, { password, mustChange: true });
   res.json({
     member: staffRow(get('SELECT * FROM users WHERE id = ?', member.id)),
     credentials: { email: member.email, password, name: member.name, mustChange: true, loginUrl: LOGIN_URL },
+    access: { delivery },
   });
 }));
 

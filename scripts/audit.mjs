@@ -210,6 +210,7 @@ async function main() {
   // On privilégie une classe ayant encore des places : les audits successifs
   // ajoutent des élèves et la première classe finit par être pleine.
   const classId = (classes.find((row) => (row.studentCount ?? 0) < (row.capacity ?? 0)) ?? classes[0])?.id;
+  const admissionLevel = classes.find((row) => row.id === classId)?.level ?? '6ème';
   const programs = meta?.programs ?? [];
   const programId = programs[0]?.id;
   const teachers = meta?.teachers ?? [];
@@ -522,7 +523,7 @@ async function main() {
 
   await check('Admissions', 'POST /api/admissions', async () => {
     const json = await admin.ok('POST', '/api/admissions', {
-      studentName: 'Candidate Audit', level: '6ème', gender: 'F',
+      studentName: 'Candidate Audit', level: admissionLevel, gender: 'F',
       guardianName: 'Tuteur Audit', guardianPhone: '+242 06 222 22 22',
       guardianEmail: 'audit.admission.parent@example.test', source: 'Audit',
     }, 201);
@@ -538,7 +539,7 @@ async function main() {
   });
 
   await check('Admissions', 'POST /api/admissions/:id/enroll (conversion en élève)', async () => {
-    const res = await admin.post(`/api/admissions/${admission.id}/enroll`, { classId });
+    const res = await admin.post(`/api/admissions/${admission.id}/enroll`, {});
     expect(res.status === 200 || res.status === 201, `statut ${res.status} ${res.raw.slice(0, 120)}`);
     expect(res.json.student?.matricule, 'matricule non généré');
     admission.enrolledStudentId = res.json.student.id;

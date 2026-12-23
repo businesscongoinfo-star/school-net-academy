@@ -71,6 +71,7 @@ type MailState = {
 type Credentials = {
   email: string; password: string; name?: string;
   mustChange?: boolean; loginUrl?: string; phone?: string | null;
+  delivery?: { emailStatus?: string; error?: string | null };
 };
 
 /** Lien WhatsApp prérempli : le canal réellement utilisé par les écoles. */
@@ -142,7 +143,7 @@ export function Team() {
   }, [data, search]);
 
   const create = useMutation({
-    mutationFn: () => post<{ member: Member; credentials: Credentials }>('/team', {
+    mutationFn: () => post<{ member: Member; credentials: Credentials; access?: { delivery?: Credentials['delivery'] } }>('/team', {
       name: form.name.trim(),
       email: form.email.trim().toLowerCase(),
       phone: form.phone.trim() || null,
@@ -151,7 +152,7 @@ export function Team() {
       ...(form.password.trim() ? { password: form.password.trim() } : {}),
     }),
     onSuccess: (result) => {
-      setCredentials({ ...result.credentials, phone: result.member.phone ?? form.phone });
+      setCredentials({ ...result.credentials, phone: result.member.phone ?? form.phone, delivery: result.access?.delivery });
       setAdding(false);
       setForm({ name: '', email: '', phone: '', title: '', staffRole: 'censeur', password: '' });
       setFormError(null);
@@ -206,9 +207,9 @@ export function Team() {
   });
 
   const resetPassword = useMutation({
-    mutationFn: (id: string) => post<{ member: Member; credentials: Credentials }>(`/team/${id}/password`),
+    mutationFn: (id: string) => post<{ member: Member; credentials: Credentials; access?: { delivery?: Credentials['delivery'] } }>(`/team/${id}/password`),
     onSuccess: (result) => {
-      setCredentials({ ...result.credentials, phone: result.member?.phone ?? null });
+      setCredentials({ ...result.credentials, phone: result.member?.phone ?? null, delivery: result.access?.delivery });
       setCopied(false);
       queryClient.invalidateQueries({ queryKey: ['team'] });
     },
@@ -225,10 +226,10 @@ export function Team() {
       `votre accès à School Net Academy — ${school} — est prêt.`,
       '',
       `Adresse : ${credentials.email}`,
-      `Mot de passe provisoire : ${credentials.password}`,
+      `${credentials.mustChange === false ? 'Mot de passe' : 'Mot de passe provisoire'} : ${credentials.password}`,
       `Connexion : ${login}`,
       '',
-      __snaT('Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.'),
+      ...(credentials.mustChange === false ? [] : [__snaT('Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.')]),
     ].join('\n');
   }
 
@@ -468,17 +469,22 @@ export function Team() {
               <p className="small muted" style={{ marginTop: 4 }}>
                 Le membre se connecte sur la page de connexion avec cette adresse et ce mot de passe,
                 puis arrive directement dans son espace.{' '}
-                <StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." />
+                {credentials.mustChange !== false && <StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." />}
               </p>
               <div className="row gap-8" style={{ marginTop: 10, flexWrap: 'wrap' }}>
                 <span className="pill-soft"><Mail size={13} /> {credentials.email}</span>
                 <span className="pill-soft"><KeyRound size={13} /> {credentials.password}</span>
               </div>
               <p className="tiny muted" style={{ marginTop: 8 }}>
-                {mailBroken
-                  ? "Aucun e-mail n'a été envoyé : transmettez ce message par WhatsApp (bouton ci-contre) ou remettez-le en main propre."
-                  : 'Transmettez ces informations au membre : elles ne seront plus affichées ensuite.'}
+                {credentials.delivery?.emailStatus === 'envoye'
+                  ? <StaticText source="E-mail envoyé à {email}." values={{ email: credentials.email }} />
+                  : credentials.delivery?.emailStatus === 'en_attente'
+                    ? <StaticText source="E-mail en attente de traitement." />
+                    : credentials.delivery?.emailStatus === 'echec' || mailBroken
+                      ? <StaticText source="E-mail non confirmé : remettez les identifiants au parent par un autre canal." />
+                      : 'Transmettez ces informations au membre : elles ne seront plus affichées ensuite.'}
               </p>
+              {credentials.delivery?.error && <p className="tiny muted" style={{ marginTop: 4 }}>{credentials.delivery.error}</p>}
             </div>
             <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
               <Button icon={copied ? Check : Copy} onClick={copyCredentials}>

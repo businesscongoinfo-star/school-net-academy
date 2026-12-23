@@ -193,9 +193,18 @@ export function Parents() {
         setCopied(false);
       } else {
         setCredentials(null);
-        setDelivery(null);
+        setDelivery(result.parentAccess?.emailDelivery ?? null);
         setSmsDelivery(null);
-        toast.success(t('Rattachement validé'), t('{count} enfant(s) lié(s) au compte parent existant.', { count: result.linkedChildren }));
+        const linked = t('{count} enfant(s) lié(s) au compte parent existant.', { count: result.linkedChildren });
+        const emailStatus = result.parentAccess?.emailDelivery?.status;
+        const notice = emailStatus === 'envoye'
+          ? t('E-mail envoyé à {email}.', { email: result.parent.email })
+          : emailStatus === 'en_attente'
+            ? t('E-mail en attente de traitement.')
+            : emailStatus === 'echec'
+              ? t('E-mail non confirmé : remettez les identifiants au parent par un autre canal.')
+              : '';
+        toast.success(t('Rattachement validé'), [linked, notice].filter(Boolean).join(' '));
       }
       queryClient.invalidateQueries({ queryKey: ['parents'] });
       queryClient.invalidateQueries({ queryKey: ['parents-students'] });
@@ -207,7 +216,7 @@ export function Parents() {
   const linkChildren = useMutation({
     mutationFn: () => {
       if (!linkingParent) throw new Error(t('Compte parent manquant.'));
-      return post<{ parent: ParentAccount; linkedChildren: number }>(`/parents/${linkingParent.id}/children`, {
+      return post<{ parent: ParentAccount; linkedChildren: number; emailDelivery?: { status: string; error?: string | null } | null }>(`/parents/${linkingParent.id}/children`, {
         studentIds: form.studentIds, transferExisting: form.transferExisting,
       });
     },
@@ -218,7 +227,16 @@ export function Parents() {
       queryClient.invalidateQueries({ queryKey: ['parents'] });
       queryClient.invalidateQueries({ queryKey: ['parents-students'] });
       queryClient.invalidateQueries({ queryKey: ['students'] });
-      toast.success(t('Association validée'), t('{count} enfant(s) rattaché(s) à {name}.', { count: result.linkedChildren, name: result.parent.name }));
+      const linked = t('{count} enfant(s) rattaché(s) à {name}.', { count: result.linkedChildren, name: result.parent.name });
+      const emailStatus = result.emailDelivery?.status;
+      const notice = emailStatus === 'envoye'
+        ? t('E-mail envoyé à {email}.', { email: result.parent.email })
+        : emailStatus === 'en_attente'
+          ? t('E-mail en attente de traitement.')
+          : emailStatus === 'echec'
+            ? t('E-mail non confirmé : remettez les identifiants au parent par un autre canal.')
+            : '';
+      toast.success(t('Association validée'), [linked, notice].filter(Boolean).join(' '));
     },
     onError: (error: ApiError) => setFormError(error.message),
   });

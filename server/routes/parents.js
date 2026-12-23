@@ -52,15 +52,15 @@ function parentRecord(parentId, tenantId) {
             u.status, u.last_login_at AS lastLoginAt,
             u.created_at AS createdAt,
             (SELECT e.status FROM email_outbox e
-              WHERE e.kind = 'acces-parent' AND e.tenant_id = u.tenant_id
+              WHERE e.kind IN ('acces-parent','rattachement-parent') AND e.tenant_id = u.tenant_id
                 AND lower(e.to_email) = lower(u.email)
               ORDER BY e.created_at DESC LIMIT 1) AS emailDeliveryStatus,
             (SELECT e.provider FROM email_outbox e
-              WHERE e.kind = 'acces-parent' AND e.tenant_id = u.tenant_id
+              WHERE e.kind IN ('acces-parent','rattachement-parent') AND e.tenant_id = u.tenant_id
                 AND lower(e.to_email) = lower(u.email)
               ORDER BY e.created_at DESC LIMIT 1) AS emailDeliveryProvider,
             (SELECT e.error FROM email_outbox e
-              WHERE e.kind = 'acces-parent' AND e.tenant_id = u.tenant_id
+              WHERE e.kind IN ('acces-parent','rattachement-parent') AND e.tenant_id = u.tenant_id
                 AND lower(e.to_email) = lower(u.email)
               ORDER BY e.created_at DESC LIMIT 1) AS emailDeliveryError
        FROM users u WHERE u.id = ? AND u.tenant_id = ? AND u.role = 'parent'`,
@@ -132,8 +132,9 @@ function assertSelectedChildren(tenantId, studentIds) {
       `SELECT s.id, s.first_name AS firstName, s.last_name AS lastName,
               s.guardian_name AS guardianName, s.guardian_email AS guardianEmail,
               s.guardian_phone AS guardianPhone, s.guardian_user_id AS guardianUserId,
-              s.student_type AS studentType
-         FROM students s WHERE s.id = ? AND s.school_id = ?`,
+              s.student_type AS studentType, c.name AS className
+         FROM students s LEFT JOIN classes c ON c.id = s.class_id AND c.school_id = s.school_id
+        WHERE s.id = ? AND s.school_id = ?`,
       studentId, tenantId,
     );
     if (!student) throw badRequest('Un ou plusieurs enfants ne sont pas inscrits dans votre établissement.');
@@ -156,6 +157,12 @@ function linkChildren({ tenantId, parent, studentIds, name, phone, transferExist
 
   const displayName = parent.name || name;
   const contactPhone = phone?.trim() || parent.phone || null;
+  const normalizedEmail = String(parent.email ?? '').trim().toLowerCase();
+  const changed = students.filter((student) =>
+    student.guardianUserId !== parent.id
+    || String(student.guardianEmail ?? '').trim().toLowerCase() !== normalizedEmail
+    || String(student.guardianName ?? '').trim() !== String(displayName ?? '').trim()
+    || (contactPhone && String(student.guardianPhone ?? '').trim() !== String(contactPhone).trim()));
   for (const student of students) {
     run(
       `UPDATE students SET guardian_user_id = ?, guardian_name = ?, guardian_email = ?,
@@ -163,7 +170,35 @@ function linkChildren({ tenantId, parent, studentIds, name, phone, transferExist
       parent.id, displayName, parent.email, contactPhone, now(), student.id, tenantId,
     );
   }
-  return students;
+  return { students, changed };
+}
+
+async function emailParentLinkedChildren({ parent, tenantId, students, subject = null }) {
+  const email = String(parent?.email ?? '').trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !students?.length) return null;
+  const school = get('SELECT name FROM tenants WHERE id = ?', tenantId)?.name ?? 'votre établissement';
+  const children = students.map((student) =>
+    `${student.firstName} ${student.lastName}${student.className ? ` — ${student.className}` : ''}`.trim());
+  const result = await sendMail({
+    to: email,
+    kind: 'rattachement-parent',
+    tenantId,
+    subject: subject ?? `Un enfant a été rattaché à votre espace parent — ${school}`,
+    html: renderEmail({
+      title: 'Un enfant est maintenant rattaché à votre espace parent',
+      preheader: `${school} a mis à jour votre espace famille.`,
+      intro: `Bonjour ${String(parent.name ?? '').trim().split(/\s+/)[0] || 'cher parent'},`,
+      blocks: [
+        { text: `Identifiant de connexion : ${email}` },
+        { text: 'Votre mot de passe habituel reste inchangé. Si vous l’avez oublié, utilisez « Mot de passe oublié » sur la page de connexion.' },
+        { text: `Élève(s) rattaché(s) à votre espace de ${school} :` },
+        { list: children },
+      ],
+      cta: { label: 'Se connecter à School Net Academy', url: loginUrl() },
+      footnote: 'Message automatique de l’établissement. Aucun mot de passe n’est inclus dans cet e-mail.',
+    }),
+  }).catch(() => ({ status: 'echec', error: 'Échec de livraison de la notification parent.' }));
+  return { status: result?.status ?? 'echec', provider: result?.provider ?? null, error: result?.error ?? null };
 }
 
 router.get('/', asyncHandler(async (req, res) => {
@@ -238,7 +273,7 @@ router.post('/join-requests/:id/approve', asyncHandler(async (req, res) => {
     recordAudit({
       req, action: 'parent.rattachement_demande.approuve', entity: 'school_join_request',
       entityId: req.params.id,
-      after: { userId: user.id, studentIds: linked.map((student) => student.id), transferExisting: data.transferExisting },
+      after: { userId: user.id, studentIds: linked.students.map((student) => student.id), transferExisting: data.transferExisting },
     });
     db.exec('COMMIT');
   } catch (error) {
@@ -246,22 +281,14 @@ router.post('/join-requests/:id/approve', asyncHandler(async (req, res) => {
     throw error;
   }
 
-  await sendMail({
-    to: user.email,
-    kind: 'acces-parent',
-    tenantId,
+  const emailDelivery = await emailParentLinkedChildren({
+    parent: user, tenantId, students: linked.students,
     subject: `Votre accès parent est confirmé — ${schoolName}`,
-    html: renderEmail({
-      title: 'Votre accès parent est confirmé',
-      preheader: `${schoolName} a validé votre rattachement.`,
-      intro: `Bonjour ${user.name.trim().split(' ')[0]},`,
-      blocks: [{ text: `Votre compte parent est maintenant rattaché à ${linked.length} enfant(s) de ${schoolName}.` }],
-      cta: { label: 'Se connecter', url: new URL('/connexion', publicAppUrl()).toString() },
-      footnote: 'Connectez-vous avec l’adresse et le mot de passe choisis lors de votre inscription.',
-    }),
-  }).catch(() => null);
-
-  res.json({ parent: parentRecord(user.id, tenantId), linkedChildren: linked.length });
+  });
+  res.json({
+    parent: parentRecord(user.id, tenantId), linkedChildren: linked.students.length,
+    emailDelivery,
+  });
 }));
 
 router.post('/join-requests/:id/reject', asyncHandler(async (req, res) => {
@@ -371,13 +398,13 @@ router.post('/', asyncHandler(async (req, res) => {
       status: 'created',
       user: { ...parent, role: 'parent' },
       student: {
-        id: selectedStudents[0].id, schoolId: tenantId, schoolName: tenant?.name ?? null,
+        id: selectedStudents.students[0].id, schoolId: tenantId, schoolName: tenant?.name ?? null,
         guardianEmail: email, guardianName: data.name,
-        guardianPhone: selectedStudents[0].guardianPhone || data.phone || null,
+        guardianPhone: selectedStudents.students[0].guardianPhone || data.phone || null,
       },
       credentials: { email, password, name: data.name, mustChange: true, loginUrl: loginUrl() },
     };
-    const childrenLabel = selectedStudents.map((student) => `${student.firstName} ${student.lastName}`).join(', ');
+    const childrenLabel = selectedStudents.students.map((student) => `${student.firstName} ${student.lastName}`).join(', ');
     const [emailDelivery, smsDelivery] = await Promise.all([
       emailParentCredentials(access, childrenLabel),
       smsParentCredentials(access),
@@ -389,14 +416,17 @@ router.post('/', asyncHandler(async (req, res) => {
       student: { schoolId: tenantId, guardianEmail: email, guardianName: parent.name },
       credentials: null,
     };
-    parentAccess = parentAccessSummary(access);
+    const emailDelivery = selectedStudents.changed.length
+      ? await emailParentLinkedChildren({ parent, tenantId, students: selectedStudents.changed })
+      : null;
+    parentAccess = parentAccessSummary(access, emailDelivery);
   }
 
   res.status(created ? 201 : 200).json({
     parent: parentRecord(parent.id, tenantId),
     parentAccess,
     created,
-    linkedChildren: selectedStudents.length,
+    linkedChildren: selectedStudents.students.length,
   });
 }));
 
@@ -461,7 +491,14 @@ router.post('/:id/children', asyncHandler(async (req, res) => {
     db.exec('ROLLBACK');
     throw error;
   }
-  res.json({ parent: parentRecord(parentRow.id, tenantId), linkedChildren: linked.length });
+  const emailDelivery = linked.changed.length
+    ? await emailParentLinkedChildren({ parent: parentRow, tenantId, students: linked.changed })
+    : null;
+  res.json({
+    parent: parentRecord(parentRow.id, tenantId),
+    linkedChildren: linked.students.length,
+    emailDelivery,
+  });
 }));
 
 router.post('/:id/reset-password', asyncHandler(async (req, res) => {

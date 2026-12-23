@@ -233,7 +233,8 @@ export function Teachers() {
         const deliveryLabel = (status: string) => status === 'envoye' ? 'envoyé'
           : status === 'simule' ? 'non livré (simulation)'
             : status === 'bloque_abonnement' ? 'bloqué par l’abonnement'
-              : status === 'en_attente' ? 'en attente' : 'échec';
+              : status === 'en_attente' ? 'en attente'
+                : status === 'non_envoye' ? 'non envoyé (aucun téléphone renseigné)' : 'échec';
         if (result?.access?.active === false) {
           toast.info(
             'Fiche enseignant enregistrée · accès suspendu',
@@ -243,6 +244,11 @@ export function Teachers() {
           toast.success(
             'Enseignant enregistré et accès créé',
             'Les identifiants provisoires ont été envoyés par e-mail et SMS. Le mot de passe devra être changé à la première connexion.',
+          );
+        } else if (emailStatus === 'envoye' && smsStatus === 'non_envoye') {
+          toast.success(
+            'Enseignant enregistré et accès créé',
+            'Les identifiants provisoires ont été envoyés par e-mail. Aucun SMS n’a été envoyé faute de numéro de téléphone.',
           );
         } else {
           toast.info(
@@ -270,10 +276,6 @@ export function Teachers() {
   function submit() {
     if (!form.firstName.trim() || !form.lastName.trim() || !form.email.trim()) {
       setFormError('Prénom, nom et e-mail sont obligatoires.');
-      return;
-    }
-    if (!editing && !form.phone.trim()) {
-      setFormError('Un numéro de téléphone est requis pour envoyer les identifiants par SMS.');
       return;
     }
     if (!form.subject.trim()) {
@@ -504,7 +506,7 @@ export function Teachers() {
             : 'Les champs RH autorisés sont modifiables; les pièces d’identité et données financières restent masquées.'
           : `${canManageSensitive
             ? "Données RH, pièce d'identité, rémunération, contacts d'urgence et photo."
-            : 'Les champs RH autorisés sont modifiables; les pièces d’identité et données financières restent masquées.'} Un accès provisoire sera créé et envoyé par e-mail et SMS; le téléphone est requis. Le mot de passe devra être changé à la première connexion.`}
+            : 'Les champs RH autorisés sont modifiables; les pièces d’identité et données financières restent masquées.'} ${t('Un accès provisoire sera créé et envoyé par e-mail. Le SMS est facultatif et envoyé si un numéro de téléphone est renseigné. Le mot de passe devra être changé à la première connexion.')}`}
         footer={(
           <>
             <Button variant="ghost" onClick={() => setFormOpen(false)}>{t("Annuler")}</Button>
@@ -594,8 +596,8 @@ export function Teachers() {
           <Field label={t("Adresse e-mail")} htmlFor="tEmail">
             <Input id="tEmail" type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="prenom.nom@schoolnet.academy" />
           </Field>
-          <Field label={t(editing ? "Téléphone" : "Téléphone (requis pour le SMS)")} htmlFor="tPhone">
-            <Input id="tPhone" value={form.phone} required={!editing}
+          <Field label={t(editing ? "Téléphone" : "Téléphone (facultatif pour le SMS)")} htmlFor="tPhone">
+            <Input id="tPhone" value={form.phone}
               onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+242 06 000 00 00" />
           </Field>
           <Field label={t("Adresse")} htmlFor="tAddress">

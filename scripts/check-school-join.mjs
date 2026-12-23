@@ -288,6 +288,15 @@ try {
   }, demoAdmin.sessionCookie);
   assert.equal(parentApproval.status, 200, parentApproval.raw);
   assert.equal(parentApproval.json.linkedChildren, 1);
+  assert.equal(parentApproval.json.emailDelivery?.status, 'envoye');
+  const parentApprovalMail = emailDeliveries.filter((message) => message.to === manualParent.account.email
+    && message.subject.startsWith('Votre accès parent est confirmé')).at(-1);
+  assert(parentApprovalMail, 'l’approbation parentale envoie une confirmation par e-mail');
+  assert(parentApprovalMail.text.includes(`Identifiant de connexion : ${manualParent.account.email}`));
+  assert(parentApprovalMail.text.includes('mot de passe habituel reste inchangé'));
+  assert(parentApprovalMail.text.includes('Léa Mabiala'));
+  assert(parentApprovalMail.html.includes('/connexion'));
+  assert(!parentApprovalMail.text.includes('JoinPass2026!'), 'l’e-mail de rattachement n’expose jamais le mot de passe choisi');
   assert.equal(get('SELECT status FROM users WHERE id=?', manualParent.account.id).status, 'actif');
   assert.equal(get('SELECT guardian_user_id FROM students WHERE id=?', 'join_parent_manual_student').guardian_user_id, manualParent.account.id);
   assert.equal(get('SELECT guardian_user_id FROM students WHERE id=?', 'join_parent_other_school_student').guardian_user_id, null);
@@ -352,6 +361,13 @@ try {
     staffRole: 'enseignant', subject: 'Physique',
   }, demoAdmin.sessionCookie);
   assert.equal(teacherApproval.status, 200, teacherApproval.raw);
+  const teacherApprovalMail = emailDeliveries.filter((message) => message.to === pendingTeacher.account.email
+    && message.subject.startsWith('Votre accès à ')).at(-1);
+  assert(teacherApprovalMail, 'l’approbation d’un enseignant envoie l’identifiant et la page de connexion');
+  assert(teacherApprovalMail.text.includes(`Identifiant de connexion : ${pendingTeacher.account.email}`));
+  assert(teacherApprovalMail.html.includes('/connexion'));
+  assert(teacherApprovalMail.text.includes('Aucun mot de passe n’a été réinitialisé'));
+  assert(!teacherApprovalMail.text.includes('JoinPass2026!'));
   assert.equal(teacherApproval.json.member.role, 'teacher');
   assert.equal(get('SELECT status FROM users WHERE id=?', pendingTeacher.account.id).status, 'actif');
   const createdTeacher = get('SELECT id,subject,user_id,employee_number FROM teachers WHERE user_id=?', pendingTeacher.account.id);

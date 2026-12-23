@@ -170,7 +170,7 @@ export async function notifyTeacher(teacher, { title, body, sms = '', kind = 'en
 
 /** Envoie l'accès provisoire d'un nouvel enseignant sans conserver le secret. */
 export async function notifyTeacherCredentials(teacher, { password }) {
-  if (!teacher || !password) return { emailStatus: 'echec', smsStatus: 'echec' };
+  if (!teacher || !password) return { emailStatus: 'echec', smsStatus: 'non_envoye' };
   const email = String(teacher.email ?? '').trim();
   const phone = String(teacher.phone ?? '').trim();
   const name = `${teacher.first_name ?? ''} ${teacher.last_name ?? ''}`.trim();
@@ -198,9 +198,9 @@ export async function notifyTeacherCredentials(teacher, { password }) {
     + 'Changez-le dès la première connexion.';
   const smsTask = phone
     ? sendSms({ tenantId, to: phone, body: smsText, sensitive: true, recipientType: 'staff' }).catch(() => null)
-    : Promise.resolve(null);
+    : Promise.resolve({ status: 'non_envoye', provider: null });
   const [emailResult, smsResult] = await Promise.all([emailTask, smsTask]);
-  const deliveryStatus = (result) => ['envoye', 'simule', 'en_attente', 'bloque_abonnement', 'echec']
+  const deliveryStatus = (result) => ['envoye', 'simule', 'en_attente', 'bloque_abonnement', 'non_envoye', 'echec']
     .includes(String(result?.status ?? '')) ? result.status : 'echec';
   return { emailStatus: deliveryStatus(emailResult), smsStatus: deliveryStatus(smsResult) };
 }
@@ -213,7 +213,10 @@ export async function notifyApplicant(admission, {
 }) {
   if (!admission) return null;
   const tasks = [];
+  let emailIndex = -1;
+  const smsIndexes = [];
   if (admission.guardian_email) {
+    emailIndex = tasks.length;
     tasks.push(emailTo({
       to: admission.guardian_email, name: admission.guardian_name ?? '', title, body, kind,
       ctaPath, ctaLabel,
@@ -221,19 +224,32 @@ export async function notifyApplicant(admission, {
     }));
   }
   if (sms && admission.guardian_phone) {
+    smsIndexes.push(tasks.length);
     tasks.push(sendSms({
       tenantId: admission.school_id ?? null, to: admission.guardian_phone, body: sms,
       recipientType: 'parent', notificationKind: kind,
     }).catch(() => null));
     if (channelEnabled(kind, 'whatsapp', admission.school_id ?? null)) {
+      smsIndexes.push(tasks.length);
       tasks.push(sendWhatsApp({
         tenantId: admission.school_id ?? null, to: admission.guardian_phone, body: sms,
         recipientType: 'parent', notificationKind: kind,
       }).catch(() => null));
     }
   }
-  await Promise.all(tasks);
-  return admission.reference ?? null;
+  const results = await Promise.all(tasks);
+  const delivery = (result) => ({
+    status: result?.status ?? 'echec',
+    provider: result?.provider ?? null,
+    error: result?.error ?? null,
+  });
+  const smsResults = smsIndexes.map((index) => results[index]).filter(Boolean);
+  const smsResult = smsResults.find((result) => result.status === 'envoye') ?? smsResults[0] ?? null;
+  return {
+    reference: admission.reference ?? null,
+    emailDelivery: emailIndex >= 0 ? delivery(results[emailIndex]) : null,
+    smsDelivery: smsResult ? delivery(smsResult) : null,
+  };
 }
 
 /** Diffusion d'une annonce selon son audience (notification, e-mail et SMS aux familles). */
