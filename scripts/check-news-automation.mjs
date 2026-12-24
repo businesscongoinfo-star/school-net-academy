@@ -43,7 +43,7 @@ try {
   } = await import('../server/africanCountries.js');
   const {
     NEWS_SOURCES_KEY, NEWS_SETTINGS_KEY, parseOfficialFeed, previewOfficialFeed, publicEducationNews,
-    runScheduledEducationNews, scheduledNewsSlot, validateOfficialFeedUrl,
+    runNewsletterTestEdition, runScheduledEducationNews, scheduledNewsSlot, validateOfficialFeedUrl,
   } = await import('../server/newsAutomation.js');
   const { all, get, now, run, uid } = db;
 
@@ -248,6 +248,66 @@ try {
   assert.equal(secondQueued.id, firstQueued.id);
   assert.equal(secondQueued.deduplicated, true);
   assert.equal(get('SELECT COUNT(*) AS count FROM email_outbox WHERE idempotency_key LIKE ?', 'education-news:test-slot:%')?.count, 1);
+
+  // Envoi de test : une seule adresse, aucune trace éditoriale ni abonné touché.
+  const countOf = (sql) => get(sql)?.count;
+  const before = {
+    campaigns: countOf('SELECT COUNT(*) AS count FROM newsletter_campaigns'),
+    publications: countOf('SELECT COUNT(*) AS count FROM platform_news_publications'),
+    used: countOf('SELECT COUNT(*) AS count FROM platform_news_items WHERE used_at IS NOT NULL'),
+    public: publicEducationNews(8).length,
+  };
+  const testFetcher = async (url) => new Response(buildRss(url === centralFeed ? centralItems : northItems), {
+    status: 200, headers: { 'content-type': 'application/rss+xml' },
+  });
+  const testGenerator = async (stories, slotName) => {
+    assert.ok(['morning', 'evening'].includes(slotName));
+    return {
+      subject: 'Actualités éducatives du jour',
+      title: 'Les ministères publient de nouvelles informations',
+      excerpt: 'Un résumé des informations officielles récentes pour les équipes éducatives.',
+      body: `Résumé factuel des annonces ministérielles publiées dans plusieurs pays africains. ${'Contenu vérifié. '.repeat(30)}`,
+    };
+  };
+  const testMails = [];
+  const testSent = await runNewsletterTestEdition({
+    email: '  Direction.Test@Example.org ', at: new Date(campaignDate), fetcher: testFetcher, generator: testGenerator,
+    mailer: async (message) => { testMails.push(message); return { status: 'envoye', id: 'test-send-1' }; },
+  });
+  assert.equal(testSent.status, 'test_envoye');
+  assert.equal(testSent.recipient, 'direction.test@example.org');
+  assert.equal(testSent.stories, 8, 'L’envoi de test reprend la même limite d’articles que l’édition.');
+  assert.equal(testMails.length, 1, 'Un seul message est envoyé.');
+  assert.equal(testMails[0].to, 'direction.test@example.org');
+  assert.match(testMails[0].subject, /^\[Test\] /);
+  assert.match(testMails[0].html, /desabonnement\?email=direction\.test%40example\.org/);
+  assert.equal(countOf('SELECT COUNT(*) AS count FROM newsletter_campaigns'), before.campaigns, 'Aucune campagne créée.');
+  assert.equal(countOf('SELECT COUNT(*) AS count FROM platform_news_publications'), before.publications, 'Aucune publication créée.');
+  assert.equal(countOf('SELECT COUNT(*) AS count FROM platform_news_items WHERE used_at IS NOT NULL'), before.used, 'Aucune actualité marquée comme utilisée.');
+  assert.equal(publicEducationNews(8).length, before.public, 'La page publique n’est pas modifiée.');
+
+  const failedCopy = await runNewsletterTestEdition({
+    email: 'failed-copy@example.org', at: new Date(campaignDate), fetcher: testFetcher,
+    generator: async () => { throw new Error('L’intégration IA n’est pas configurée.'); },
+    mailer: async (message) => { testMails.push(message); return { status: 'envoye' }; },
+  });
+  assert.equal(failedCopy.status, 'failed');
+  assert.match(failedCopy.error, /IA/);
+  assert.equal(testMails.length, 1, 'Sans rédaction, aucun e-mail de test n’part.');
+
+  const queuedTest = await runNewsletterTestEdition({
+    email: 'queued@example.org', at: new Date(campaignDate), fetcher: testFetcher, generator: testGenerator,
+    mailer: async () => ({ status: 'en_attente', id: 'queued-1' }),
+  });
+  assert.equal(queuedTest.status, 'test_en_attente');
+  const failedTest = await runNewsletterTestEdition({
+    email: 'failed@example.org', at: new Date(campaignDate), fetcher: testFetcher, generator: testGenerator,
+    mailer: async () => ({ status: 'echec', error: 'Relais e-mail indisponible.' }),
+  });
+  assert.equal(failedTest.status, 'test_echec');
+  assert.equal(failedTest.error, 'Relais e-mail indisponible.');
+  const invalidTest = await runNewsletterTestEdition({ email: 'pas-une-adresse', at: new Date(campaignDate) });
+  assert.equal(invalidTest.status, 'invalid_recipient');
 
   const linkMail = newsletterEmail({
     subject: 'Test', body: 'Source officielle https://education.gov.cg/actualites/1',

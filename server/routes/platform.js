@@ -57,7 +57,7 @@ import { tenantFeatureEnabled } from '../tenant-features.js';
 import { AFRICAN_COUNTRIES } from '../africanCountries.js';
 import {
   NEWS_SETTINGS_KEY, NEWS_SOURCES_KEY, getNewsSources, previewOfficialFeed, publicEducationNews,
-  readNewsSettings, validateOfficialFeedUrl,
+  readNewsSettings, runNewsletterTestEdition, validateOfficialFeedUrl,
 } from '../newsAutomation.js';
 import {
   completeGmailOAuth, consumeGmailOAuthState, createGmailOAuthState, createGmailOAuthUrl,
@@ -2303,6 +2303,18 @@ router.post('/newsletter-automation/sources', requirePlatform('manager', 'market
   recordAudit({ req, action: 'newsletter_automation.source_added', entity: 'official_news_feed', entityId: source.id,
     after: { countryCode: source.countryCode, region: source.region, ministryName: source.ministryName, host: new URL(feedUrl).hostname, verifiedItems: verified.count } });
   res.status(201).json({ source, verifiedItems: verified.count, sample: verified.sample });
+}));
+
+router.post('/newsletter-automation/test', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({ email: z.string().email().max(160) }), req.body);
+  const result = await runNewsletterTestEdition({ email: data.email });
+  recordAudit({ req, action: 'newsletter_automation.test_sent', entity: 'platform_news_automation',
+    after: { status: result.status, domain: data.email.split('@')[1] ?? null, stories: result.stories ?? 0, mailStatus: result.mailStatus ?? null } });
+  res.json({
+    ok: result.status === 'test_envoye',
+    ...result,
+    advice: result.status === 'test_envoye' ? '' : explainMailError(result.error ?? ''),
+  });
 }));
 
 router.delete('/newsletter-automation/sources/:id', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {

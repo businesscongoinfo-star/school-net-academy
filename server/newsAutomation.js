@@ -342,6 +342,19 @@ function newsletterBody(copy, sources) {
   return `${copy.excerpt}\n\n${copy.body}\n\nSources officielles\n${sourceText}\n\nSchool Net Academy — des outils numériques pour mieux piloter votre établissement.`;
 }
 
+/** Flux officiels actifs, confirmés par la plateforme et rattachés à un pays africain du registre. */
+function confirmedNewsSources() {
+  return getNewsSources().filter((source) => source.active === true && source.officialConfirmedAt
+    && typeof source.ministryName === 'string' && source.ministryName.trim().length >= 3
+    && AFRICAN_COUNTRY_BY_CODE.has(String(source.countryCode ?? '').toUpperCase())
+    && validateOfficialFeedUrl(source.feedUrl)).map((source) => ({
+    ...source,
+    countryCode: String(source.countryCode).toUpperCase(),
+    countryName: AFRICAN_COUNTRY_BY_CODE.get(String(source.countryCode).toUpperCase()).name,
+    region: AFRICAN_COUNTRY_BY_CODE.get(String(source.countryCode).toUpperCase()).region,
+  }));
+}
+
 function fromPublication(row) {
   if (!row?.campaign_id || !row?.title || !row?.body) return null;
   let sourceLinks = [];
@@ -401,15 +414,7 @@ export async function runScheduledEducationNews({
     let failedFeeds = 0;
 
     if (!publication) {
-      const sources = getNewsSources().filter((source) => source.active === true && source.officialConfirmedAt
-        && typeof source.ministryName === 'string' && source.ministryName.trim().length >= 3
-        && AFRICAN_COUNTRY_BY_CODE.has(String(source.countryCode ?? '').toUpperCase())
-        && validateOfficialFeedUrl(source.feedUrl)).map((source) => ({
-        ...source,
-        countryCode: String(source.countryCode).toUpperCase(),
-        countryName: AFRICAN_COUNTRY_BY_CODE.get(String(source.countryCode).toUpperCase()).name,
-        region: AFRICAN_COUNTRY_BY_CODE.get(String(source.countryCode).toUpperCase()).region,
-      }));
+      const sources = confirmedNewsSources();
       if (!sources.length) return finish('skipped_no_sources', 'Aucun flux RSS/API officiel actif et confirmé n’est configuré.');
 
       const fetchedAt = new Date(at);
@@ -568,6 +573,61 @@ export async function runScheduledEducationNews({
     context?.release();
     scheduledJobRunning = false;
   }
+}
+
+/**
+ * Envoi de test réel : lit les flux officiels, rédige une édition complète avec
+ * le fournisseur IA configuré, puis envoie UN seul message à l'adresse indiquée
+ * par le responsable. Ne crée ni publication, ni campagne, ni consentement, et ne
+ * marque aucune actualité comme utilisée : l'édition automatique reste intacte.
+ */
+export async function runNewsletterTestEdition({
+  email, at = new Date(), fetcher = null, mailer = sendMail, generator = generateEditorialCopy,
+} = {}) {
+  const recipient = String(email ?? '').trim().toLowerCase();
+  if (!recipient.includes('@')) return { status: 'invalid_recipient', error: 'Adresse de test invalide.' };
+  const sources = confirmedNewsSources();
+  if (!sources.length) {
+    return { status: 'skipped_no_sources', error: 'Aucun flux RSS/API officiel actif et confirmé n’est configuré.' };
+  }
+
+  const fetchedAt = new Date(at);
+  const settled = await allSettledLimited(sources, MAX_FEED_CONCURRENCY,
+    (source) => fetchOfficialFeed(source, fetcher, fetchedAt));
+  const fetched = settled.flatMap((result) => result.status === 'fulfilled' ? result.value : []);
+  const failedFeeds = settled.filter((result) => result.status === 'rejected').length;
+  if (!fetched.length && failedFeeds === sources.length) {
+    return { status: 'failed_fetch', error: `${failedFeeds} flux officiel(s) indisponible(s).`, fetched: 0, failedFeeds };
+  }
+  const cutoff = fetchedAt.getTime() - NEWS_WINDOW_HOURS * 60 * 60_000;
+  const priority = (region) => (NEWS_PUBLICATION_REGIONS.includes(region) ? 0 : 1);
+  const stories = fetched
+    .filter((item) => new Date(item.publishedAt).getTime() >= cutoff)
+    .sort((a, b) => priority(a.region) - priority(b.region) || b.publishedAt.localeCompare(a.publishedAt))
+    .slice(0, 8);
+  if (!stories.length) {
+    return { status: 'skipped_no_news', error: 'Aucune actualité officielle récente dans la fenêtre de 36 heures.', fetched: fetched.length, failedFeeds };
+  }
+
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Brazzaville', hour: '2-digit', hourCycle: 'h23' }).format(fetchedAt));
+  let copy;
+  try {
+    copy = await generator(stories, hour < 12 ? 'morning' : 'evening', fetcher ?? fetch);
+  } catch (error) {
+    return { status: 'failed', error: String(error?.message ?? error).slice(0, 240), stories: stories.length, fetched: fetched.length, failedFeeds };
+  }
+  const subject = `[Test] ${copy.subject}`.slice(0, 140);
+  const body = newsletterBody(copy, sourceLinksFor(stories));
+  const unsubscribeUrl = `${publicAppUrl()}/desabonnement?email=${encodeURIComponent(recipient)}`;
+  const message = newsletterEmail({ subject, body, unsubscribeUrl });
+  const sent = await mailer({ to: recipient, kind: 'newsletter', ...message })
+    .catch((error) => ({ status: 'echec', error: String(error?.message ?? error) }));
+  const status = sent.status === 'envoye' ? 'test_envoye' : sent.status === 'en_attente' ? 'test_en_attente' : 'test_echec';
+  return {
+    status, recipient, subject, stories: stories.length, fetched: fetched.length, failedFeeds,
+    mailStatus: sent.status, mailId: sent.id ?? null,
+    error: sent.error ? String(sent.error).slice(0, 240) : null,
+  };
 }
 
 export function publicEducationNews(limit = 8) {

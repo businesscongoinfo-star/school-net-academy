@@ -106,6 +106,13 @@ clé IA éditoriale (`OPENAI_API_KEY` ou **Intégrations → IA**) et un fournis
 e-mail (`MAIL_PROVIDER`/configuration **Intégrations → E-mail**) pour une
 édition immédiate.
 
+**Tester l’édition** (Plateforme → Newsletter → Veille éducative) rédige une
+édition avec les flux confirmés et l’IA configurée, puis envoie **un seul
+message** à l’adresse saisie. Il ne crée aucune campagne ni publication,
+n’envoie à aucun abonné et ne marque aucune actualité comme utilisée. C’est un
+envoi réel : utilisez une adresse interne, et seulement après validation
+explicite du responsable.
+
 ## Où vivent les données
 
 | Plan | Disque | Persistance des données |

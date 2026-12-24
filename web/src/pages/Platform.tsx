@@ -3159,6 +3159,7 @@ function NewsletterAutomationPanel({ notify }: { notify: (message: string, kind?
   const [ministryName, setMinistryName] = useState('');
   const [feedUrl, setFeedUrl] = useState('');
   const [officialConfirmed, setOfficialConfirmed] = useState(false);
+  const [testEmail, setTestEmail] = useState('');
   const newsroom = useQuery({
     queryKey: ['platform', 'newsletter-automation'],
     queryFn: () => get<NewsroomData>('/platform/newsletter-automation'),
@@ -3181,6 +3182,16 @@ function NewsletterAutomationPanel({ notify }: { notify: (message: string, kind?
       setMinistryName(''); setFeedUrl(''); setOfficialConfirmed(false);
     },
     onError: (error) => notify(error instanceof ApiError ? error.message : t('Flux impossible à vérifier.'), 'error'),
+  });
+  const sendTest = useMutation({
+    mutationFn: () => post<{ ok: boolean; status: string; recipient?: string; error?: string | null; advice?: string; stories?: number }>(
+      '/platform/newsletter-automation/test', { email: testEmail.trim() },
+    ),
+    onSuccess: (result) => {
+      if (result.ok) notify(t('Test envoyé à {email} · {count} actualité(s).', { email: result.recipient ?? testEmail, count: result.stories ?? 0 }), 'success');
+      else notify(result.advice || result.error || t('Test non envoyé. Vérifiez les flux officiels et la configuration e-mail.'), 'error');
+    },
+    onError: (error) => notify(error instanceof ApiError ? error.message : t('Test impossible.'), 'error'),
   });
   const removeSource = useMutation({
     mutationFn: (id: string) => del(`/platform/newsletter-automation/sources/${id}`),
@@ -3225,6 +3236,23 @@ function NewsletterAutomationPanel({ notify }: { notify: (message: string, kind?
             onChange={(event) => saveSettings.mutate(event.target.checked)} />
           <span><strong>{t('Autoriser les publications et envois automatiques')}</strong><small>{t('L’activation prend effet aux prochains créneaux horaires.')}</small></span>
         </label>
+
+        <form className="newsletter-feed-form" onSubmit={(event) => { event.preventDefault(); sendTest.mutate(); }}>
+          <div className="newsletter-feed-form-heading">
+            <div><strong>{t('Tester l’édition')}</strong><span>{t('Envoie une seule édition, rédigée maintenant, à une adresse interne. Aucun abonné n’est touché et l’édition automatique n’est pas modifiée.')}</span></div>
+          </div>
+          <div className="newsletter-feed-fields">
+            <Field label={t('Adresse de test')} htmlFor="news-test-email">
+              <Input id="news-test-email" type="email" value={testEmail} maxLength={160} required onChange={(event) => setTestEmail(event.target.value)} placeholder="direction@exemple.org" />
+            </Field>
+          </div>
+          <div className="newsletter-feed-actions">
+            <span />
+            <Button type="submit" variant="secondary" loading={sendTest.isPending} disabled={!testEmail.trim()}>
+              {t('Envoyer le test')}
+            </Button>
+          </div>
+        </form>
 
         <form className="newsletter-feed-form" onSubmit={(event) => { event.preventDefault(); addSource.mutate(); }}>
           <div className="newsletter-feed-form-heading">
