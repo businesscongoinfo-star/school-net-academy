@@ -227,6 +227,13 @@ function PlatformGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/** Un compte ministère n'a pas d'établissement : il est renvoyé vers son espace, jamais vers la coquille école. */
+function NotMinistry({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  if (user?.ministryId) return <Navigate to="/ministere" replace />;
+  return <>{children}</>;
+}
+
 /** Espace ministère : réservé aux comptes rattachés à un ministère (le serveur contrôle le périmètre). */
 function MinistryGate({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -324,9 +331,11 @@ export function App() {
         path="/app"
         element={(
           <RequireAuth>
-            <AccessGate>
-              <AppShell />
-            </AccessGate>
+            <NotMinistry>
+              <AccessGate>
+                <AppShell />
+              </AccessGate>
+            </NotMinistry>
           </RequireAuth>
         )}
       >
