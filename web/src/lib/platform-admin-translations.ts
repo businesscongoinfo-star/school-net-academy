@@ -2157,6 +2157,15 @@ export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
   "Le prix s’applique aux nouvelles souscriptions. Les abonnements existants gardent leur montant.": ["The price applies to new subscriptions. Existing subscriptions keep their amount.", "Bei inatumika kwa usajili mpya. Usajili uliopo unabaki na kiasi chake.", "يُطبَّق السعر على الاشتراكات الجديدة. تحتفظ الاشتراكات القائمة بمبلغها.", "O preço aplica-se às novas assinaturas. As assinaturas existentes mantêm o seu montante."],
   "Modifier le prix": ["Edit price", "Hariri bei", "تعديل السعر", "Editar preço"],
   "Modifier le prix de « {name} »": ["Edit price of « {name} »", "Hariri bei ya « {name} »", "تعديل سعر « {name} »", "Editar preço de « {name} »"],
+  "Nom et détails": ["Name and details", "Jina na maelezo", "الاسم والتفاصيل", "Nome e detalhes"],
+  "Offre « {name} » enregistrée.": ["Offer « {name} » saved.", "Ofa « {name} » imehifadhiwa.", "تم حفظ العرض « {name} ».", "Oferta « {name} » guardada."],
+  "Nom de l’offre requis.": ["Offer name required.", "Jina la ofa linahitajika.", "اسم العرض مطلوب.", "Nome da oferta obrigatório."],
+  "Ajoutez au moins un avantage.": ["Add at least one benefit.", "Ongeza angalau faida moja.", "أضف ميزة واحدة على الأقل.", "Adicione pelo menos uma vantagem."],
+  "Dix avantages au maximum.": ["Ten benefits at most.", "Faida kumi zaidi.", "عشر ميزات كحد أقصى.", "Dez vantagens no máximo."],
+  "Nom et détails de « {name} »": ["Name and details of « {name} »", "Jina na maelezo ya « {name} »", "الاسم والتفاصيل لـ « {name} »", "Nome e detalhes de « {name} »"],
+  "Visible sur la page tarifs et dans les souscriptions à venir. Les abonnements existants gardent leur offre et leur montant.": ["Shown on the pricing page and in future subscriptions. Existing subscriptions keep their offer and amount.", "Inaonyeshwa kwenye ukurasa wa bei na usajili ujao. Usajili uliopo unabaki na ofa na kiasi chake.", "يظهر في صفحة الأسعار وفي الاشتراكات القادمة. تحتفظ الاشتراكات الحالية بعرضها ومبلغها.", "Visível na página de preços e nas próximas subscrições. As subscrições existentes mantêm a oferta e o montante."],
+  "Courte phrase affichée sous le nom (80 caractères).": ["Short line shown under the name (80 characters).", "Sentensi fupi inayoonyeshwa chini ya jina (herufi 80).", "عبارة قصيرة تظهر أسفل الاسم (80 حرفًا).", "Frase curta exibida abaixo do nome (80 caracteres)."],
+  "Un avantage par ligne (10 maximum).": ["One benefit per line (10 maximum).", "Faida moja kwa kila mstari (10 zaidi).", "ميزة واحدة في كل سطر (10 كحد أقصى).", "Uma vantagem por linha (10 no máximo)."],
   "Prix de « {name} » enregistré.": ["Price of « {name} » saved.", "Bei ya « {name} » imehifadhiwa.", "تم حفظ سعر « {name} ».", "Preço de « {name} » guardado."],
 
   // Raccourci vers les avis à valider (vue d’ensemble)

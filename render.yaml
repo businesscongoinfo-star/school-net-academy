@@ -41,6 +41,10 @@ services:
         generateValue: true
       - key: SUPERADMIN_EMAIL
         sync: false
+      # Secret partagé avec le workflow GitHub « Pointage automatique des absences »
+      # (.github/workflows/attendance-cron.yml) : il appelle /api/cron/attendance.
+      - key: ATTENDANCE_CRON_SECRET
+        sync: false
       - key: SUPERADMIN_PASSWORD
         sync: false
       # Domaine public canonique : utilisé pour les retours Checkout et le webhook Monerails.

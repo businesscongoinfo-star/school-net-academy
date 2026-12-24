@@ -298,6 +298,43 @@ router.patch('/plans/:id', requirePlatform('owner'), asyncHandler(async (req, re
   res.json({ plan: planAdminView(plan) });
 }));
 
+const standardDetailsSchema = z.object({
+  name: z.string().trim().min(2, 'Nom de l’offre requis.').max(60),
+  tagline: z.string().trim().max(80).default(''),
+  features: z.array(z.string().trim().min(2, 'Avantage trop court.').max(120)).min(1, 'Ajoutez au moins un avantage.').max(10),
+  reason: z.string().trim().min(5, 'Indiquez le motif de la modification (5 caractères minimum).').max(300),
+});
+
+/** Nom, accroche et avantages d'une offre standard. Réservé au super administrateur (propriétaire).
+ * Le prix se modifie par la route dédiée ; les abonnements existants ne sont pas réécrits. */
+router.patch('/plans/standard/:id', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const planId = String(req.params.id);
+  if (!STANDARD_PLAN_IDS.includes(planId)) throw notFound('Offre standard introuvable.');
+  const data = parseBody(standardDetailsSchema, req.body);
+  assertPlanNameFree(data.name, planId);
+  const before = getPlanCatalog({ includeArchived: true }).find((plan) => plan.id === planId);
+  const { content } = readContent();
+  const pricing = content.pricing && typeof content.pricing === 'object' ? content.pricing : {};
+  const configured = Array.isArray(pricing.plans) ? pricing.plans : [];
+  const plans = STANDARD_PLAN_IDS.map((id) => {
+    const existing = configured.find((plan) => plan?.id === id)
+      ?? DEFAULT_CONTENT.pricing.plans.find((plan) => plan.id === id);
+    return id === planId
+      ? { ...existing, id, name: data.name, tagline: data.tagline, features: data.features }
+      : existing;
+  });
+  writeSection('pricing', { ...pricing, plans }, req.user.id);
+  const plan = getPlanCatalog({ includeArchived: true }).find((item) => item.id === planId);
+  recordAudit({
+    req, action: 'offre.standard.modifiee', entity: 'subscription_plan', entityId: planId,
+    before: { nom: before?.name ?? null, accroche: before?.tagline ?? null, avantages: before?.features?.length ?? 0 },
+    after: { nom: plan.name, accroche: plan.tagline, avantages: plan.features.length, motif: data.reason },
+  });
+  await persistNow();
+  res.json({ plan: planAdminView(plan) });
+}));
+
 const standardPriceSchema = z.object({
   priceFcfa: z.number({ invalid_type_error: 'Prix requis.' }).int('Le prix doit être un nombre entier de FCFA.')
     .min(1000, 'Prix minimum : 1 000 FCFA.').max(100_000_000, 'Prix trop élevé.'),

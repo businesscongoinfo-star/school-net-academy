@@ -1,0 +1,62 @@
+# Déclenchement du pointage automatique des absences.
+#
+# Sur Render (plan gratuit), le service s'endort après 15 minutes sans trafic :
+# la minuterie interne ne tourne alors plus. Ce workflow appelle toutes les
+# 5 minutes la route protégée /api/cron/attendance, ce qui (1) lance le
+# pointage et (2) réveille le service.
+#
+# Secrets/variables à configurer dans GitHub (Settings > Secrets and variables > Actions) :
+#   - secret  ATTENDANCE_CRON_SECRET : même valeur que sur Render (variable du service).
+#   - variable APP_BASE_URL (facultatif) : URL publique de l'application,
+#     par défaut https://www.schoolnetacademy.com.
+#
+# GitHub ne garantit pas la minute exacte (retards possibles de quelques minutes).
+name: Pointage automatique des absences
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attendance-cron
+  cancel-in-progress: false
+
+jobs:
+  attendance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Déclencher le pointage
+        env:
+          CRON_SECRET: ${{ secrets.ATTENDANCE_CRON_SECRET }}
+          BASE_URL: ${{ vars.APP_BASE_URL || 'https://www.schoolnetacademy.com' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::Le secret ATTENDANCE_CRON_SECRET est absent."
+            exit 1
+          fi
+          # Le service Render gratuit peut mettre une minute à démarrer : on laisse
+          # le temps de répondre et on réessaie deux fois en cas d'échec.
+          for attempt in 1 2 3; do
+            code=$(curl -sS -o /tmp/attendance.json -w '%{http_code}' \
+              --max-time 150 \
+              -H "Authorization: Bearer $CRON_SECRET" \
+              "$BASE_URL/api/cron/attendance" || echo "000")
+            echo "Tentative $attempt : HTTP $code"
+            if [ "$code" = "200" ]; then
+              cat /tmp/attendance.json; echo
+              exit 0
+            fi
+            # 401/503 : inutile de réessayer tout de suite (secret ou verrou).
+            if [ "$code" = "401" ]; then
+              echo "::error::Secret refusé (401) : vérifiez ATTENDANCE_CRON_SECRET."
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "::error::Pointage non confirmé après 3 tentatives (dernier code : $code)."
+          exit 1

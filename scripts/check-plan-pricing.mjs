@@ -166,6 +166,30 @@ try {
     'Le changement de prix Pro est tracé avec son motif');
   assert(all("SELECT 1 FROM audit_log WHERE action = 'tarif.modifie'").length === 3,
     'Chaque changement de prix standard est tracé');
+
+  // 7. Nom, accroche et avantages d’une offre standard : propriétaire seul.
+  const details = { name: 'Pro Campus', tagline: 'Campus & écoles', features: ['Notes en ligne', 'Présences automatiques'], reason: 'Nouveau nom commercial' };
+  const detailsByFinance = await call('PATCH', '/plans/standard/pro', 'finance', details);
+  assert(detailsByFinance.status === 403, 'La finance ne renomme pas une offre standard', `statut ${detailsByFinance.status}`);
+  const detailsByManager = await call('PATCH', '/plans/standard/pro', 'manager', details);
+  assert(detailsByManager.status === 403, 'Le gestionnaire ne renomme pas une offre standard', `statut ${detailsByManager.status}`);
+  const detailsByOwner = await call('PATCH', '/plans/standard/pro', 'owner', details);
+  assert(detailsByOwner.status === 200, 'Le propriétaire renomme l’offre Pro', `statut ${detailsByOwner.status}`);
+  const renamed = getPlanCatalog({ includeArchived: true }).find((plan) => plan.id === 'pro');
+  assert(renamed?.name === 'Pro Campus' && renamed?.tagline === 'Campus & écoles' && renamed?.features.length === 2,
+    'Le nouveau nom, l’accroche et les avantages sont pris en compte par le catalogue');
+  assert(renamed?.priceFcfa === 50000, 'Renommer l’offre ne change pas son prix');
+  const noReasonDetails = await call('PATCH', '/plans/standard/pro', 'owner', { ...details, reason: '' });
+  assert(noReasonDetails.status === 400, 'Le motif est obligatoire pour renommer', `statut ${noReasonDetails.status}`);
+  const noFeatures = await call('PATCH', '/plans/standard/pro', 'owner', { ...details, features: [] });
+  assert(noFeatures.status === 400, 'Au moins un avantage est requis', `statut ${noFeatures.status}`);
+  const takenName = await call('PATCH', '/plans/standard/pro', 'owner', { ...details, name: 'Essentiel' });
+  assert(takenName.status === 409, 'Un nom déjà utilisé par une autre offre est refusé', `statut ${takenName.status}`);
+  const unknownDetails = await call('PATCH', '/plans/standard/inconnu', 'owner', details);
+  assert(unknownDetails.status === 404, 'Une offre standard inconnue renvoie 404 (nom)', `statut ${unknownDetails.status}`);
+  const detailsAudit = all("SELECT user_role FROM audit_log WHERE action = 'offre.standard.modifiee' AND entity_id = 'pro'");
+  assert(detailsAudit.length === 1 && detailsAudit[0].user_role === 'plateforme:owner',
+    'Le renommage est tracé dans le journal d’audit');
 } catch (error) {
   failures += 1;
   console.error(error);
