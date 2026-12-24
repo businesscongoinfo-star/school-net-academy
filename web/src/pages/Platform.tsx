@@ -295,6 +295,18 @@ export function Platform() {
     setMenuOpen(false);
   };
 
+  // Ouvre directement la modération des avis (onglet Newsletter, file « en attente »).
+  const goTestimonials = () => {
+    if (!allowed.includes('newsletter')) return;
+    setSearchParams((previous) => {
+      const params = new URLSearchParams(previous);
+      params.set('tab', 'newsletter');
+      params.set('focus', 'avis');
+      return params;
+    });
+    setMenuOpen(false);
+  };
+
   const overview = useQuery({
     queryKey: ['platform', 'overview'],
     queryFn: () => get<PlatformOverview>('/platform/overview'),
@@ -308,6 +320,15 @@ export function Platform() {
     enabled: allowed.includes('support'),
     staleTime: 60_000,
   });
+  // Avis en attente de validation : même périmètre que l'onglet Newsletter (propriétaire, gestionnaire, marketing).
+  const pendingTestimonials = useQuery({
+    queryKey: ['platform', 'testimonials', 'pending'],
+    queryFn: () => get<{ counts: Record<string, number> }>('/platform/testimonials?status=en_attente'),
+    enabled: allowed.includes('newsletter'),
+    staleTime: 60_000,
+  });
+  const pendingReviews = pendingTestimonials.data?.counts.en_attente ?? 0;
+
   const monitor = useQuery({
     queryKey: ['platform', 'monitor'],
     queryFn: () => get<{ probe: { status: 'ok' | 'attention' | 'ko'; checkedAt: string } }>('/platform/monitor'),
@@ -350,6 +371,7 @@ export function Platform() {
     support: (ticketsBadge.data?.stats.ouverts ?? 0) > 0
       ? { label: String(ticketsBadge.data!.stats.ouverts), tone: 'warning' }
       : undefined,
+    newsletter: pendingReviews > 0 ? { label: String(pendingReviews), tone: 'warning' } : undefined,
   };
 
   const probe = monitor.data?.probe;
@@ -539,6 +561,18 @@ export function Platform() {
           </div>
         )}
 
+        {activeTab === 'overview' && allowed.includes('newsletter') && pendingReviews > 0 && (
+          <div className="callout warning testimonial-shortcut" role="status">
+            <MessageSquare size={18} aria-hidden="true" />
+            <div className="grow">
+              <strong>{__snaT('{count} avis à valider', { count: pendingReviews })}</strong>
+              <p className="small">{__snaT('Un avis validé apparaît automatiquement sur le site public. Les autres restent privés.')}</p>
+            </div>
+            <Button size="sm" variant="primary" icon={ArrowRight} onClick={goTestimonials}>
+              {<StaticText source={"Examiner les avis"} />}
+            </Button>
+          </div>
+        )}
         {activeTab === 'overview' && (role === 'owner' || role === 'manager') && (
           <OverviewTab
             data={overview.data}
@@ -3564,6 +3598,24 @@ function TestimonialModerationPanel({ notify }: { notify: (message: string, kind
   const t = (text: string, values?: Readonly<Record<string, string | number>>) => translate(language, text, values);
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<TestimonialFilter>('en_attente');
+  const [params, setParams] = useSearchParams();
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+
+  // Arrivée depuis un raccourci (« focus=avis ») : défilement jusqu'à la file.
+  // Le délai laisse passer le retour en haut de page déclenché au changement d'onglet.
+  useEffect(() => {
+    if (params.get('focus') !== 'avis') return;
+    const timer = window.setTimeout(() => {
+      anchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setParams((previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete('focus');
+        return next;
+      }, { replace: true });
+    }, 400);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const testimonials = useQuery({
     queryKey: ['platform', 'testimonials', filter],
     queryFn: () => get<{ items: TestimonialItem[]; counts: Record<string, number> }>(`/platform/testimonials?status=${filter}`),
@@ -3605,35 +3657,37 @@ function TestimonialModerationPanel({ notify }: { notify: (message: string, kind
   ];
 
   return (
-    <Card className="testimonial-moderation-card">
-      <div className="card-head">
-        <div>
-          <strong>{t('Témoignages des utilisateurs')}</strong>
-          <div className="card-sub">{t('Lisez chaque témoignage avant de le publier. Seuls les témoignages approuvés apparaissent sur le site public.')}</div>
+    <div ref={anchorRef}>
+      <Card className="testimonial-moderation-card">
+        <div className="card-head">
+          <div>
+            <strong>{t('Témoignages des utilisateurs')}</strong>
+            <div className="card-sub">{t('Lisez chaque témoignage avant de le publier. Seuls les témoignages approuvés apparaissent sur le site public.')}</div>
+          </div>
         </div>
-      </div>
-      <div className="card-body stack gap-12">
-        <div className="testimonial-filters" role="tablist">
-          {filters.map((entry) => (
-            <button key={entry.id} type="button" role="tab" aria-selected={filter === entry.id}
-              className={`testimonial-filter${filter === entry.id ? ' active' : ''}`} onClick={() => setFilter(entry.id)}>
-              {entry.label}{entry.count !== undefined && <span className="testimonial-filter-count">{entry.count}</span>}
-            </button>
-          ))}
+        <div className="card-body stack gap-12">
+          <div className="testimonial-filters" role="tablist">
+            {filters.map((entry) => (
+              <button key={entry.id} type="button" role="tab" aria-selected={filter === entry.id}
+                className={`testimonial-filter${filter === entry.id ? ' active' : ''}`} onClick={() => setFilter(entry.id)}>
+                {entry.label}{entry.count !== undefined && <span className="testimonial-filter-count">{entry.count}</span>}
+              </button>
+            ))}
+          </div>
+          {testimonials.isLoading && <TableSkeleton rows={2} />}
+          {!testimonials.isLoading && !testimonials.data?.items.length && (
+            <p className="small muted">{t('Aucun témoignage dans cette liste.')}</p>
+          )}
+          <div className="testimonial-review-list">
+            {testimonials.data?.items.map((item) => (
+              <TestimonialReviewRow key={item.id} item={item} busy={decide.isPending}
+                flagLabel={flagLabel} statusLabel={statusLabel}
+                onDecide={(action, note) => decide.mutate({ id: item.id, action, note })} />
+            ))}
+          </div>
         </div>
-        {testimonials.isLoading && <TableSkeleton rows={2} />}
-        {!testimonials.isLoading && !testimonials.data?.items.length && (
-          <p className="small muted">{t('Aucun témoignage dans cette liste.')}</p>
-        )}
-        <div className="testimonial-review-list">
-          {testimonials.data?.items.map((item) => (
-            <TestimonialReviewRow key={item.id} item={item} busy={decide.isPending}
-              flagLabel={flagLabel} statusLabel={statusLabel}
-              onDecide={(action, note) => decide.mutate({ id: item.id, action, note })} />
-          ))}
-        </div>
-      </div>
-    </Card>
+      </Card>
+    </div>
   );
 }
 
