@@ -1988,4 +1988,22 @@ export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
   "Rôles": ["Roles", "Majukumu", "الأدوار", "Funções"],
   "Sections": ["Sections", "Sehemu", "الأقسام", "Secções"],
   "Établissements du périmètre": ["Schools in scope", "Shule katika upeo", "المدارس ضمن النطاق", "Estabelecimentos do âmbito"],
+
+  // Espace ministère : tableau de bord et permissions des rôles
+  "Enseignants actifs": ["Active teachers", "Walimu hai", "المعلمون النشطون", "Professores ativos"],
+  "Aucun établissement dans votre périmètre.": ["No school in your scope.", "Hakuna shule katika upeo wako.", "لا توجد مدرسة ضمن نطاقك.", "Nenhum estabelecimento no seu âmbito."],
+  "Dernier contrôle": ["Last check", "Ukaguzi wa mwisho", "آخر تحقق", "Último controlo"],
+  "Aucun appel saisi": ["No attendance recorded", "Hakuna hudhurio lililorekodiwa", "لم يُسجَّل أي حضور", "Nenhuma presença registada"],
+  "Jamais contrôlé": ["Never checked", "Hakuna ukaguzi kamwe", "لم يتم التحقق أبدًا", "Nunca controlado"],
+  "Permissions enregistrées.": ["Permissions saved.", "Ruhusa zimehifadhiwa.", "تم حفظ الأذونات.", "Permissões guardadas."],
+  "Permissions": ["Permissions", "Ruhusa", "الأذونات", "Permissões"],
+  "Rôle intégré": ["Built-in role", "Jukumu la ndani", "دور مدمج", "Função integrada"],
+  "Consultation seule": ["View only", "Kutazama tu", "عرض فقط", "Apenas consulta"],
+  "Permissions accordées": ["Permissions granted", "Ruhusa zilizotolewa", "الأذونات الممنوحة", "Permissões concedidas"],
+  "Consulter le tableau de bord, les établissements et les membres": ["View the dashboard, schools and members", "Angalia dashibodi, shule na wanachama", "عرض لوحة المعلومات والمدارس والأعضاء", "Consultar o painel, os estabelecimentos e os membros"],
+  "Enregistrer des contrôles d’établissement": ["Record school checks", "Rekodi ukaguzi wa shule", "تسجيل عمليات تحقق المدارس", "Registar controlos de estabelecimentos"],
+  "Lier et retirer des établissements": ["Link and unlink schools", "Unganisha na uondoe shule", "ربط المدارس وفصلها", "Ligar e desligar estabelecimentos"],
+  "Créer et archiver des ministères": ["Create and archive ministries", "Unda na uhifadhi wizara", "إنشاء الوزارات وأرشفتها", "Criar e arquivar ministérios"],
+  "Créer et modifier des rôles": ["Create and edit roles", "Unda na hariri majukumu", "إنشاء الأدوار وتعديلها", "Criar e editar funções"],
+  "Inviter et modifier des membres": ["Invite and edit members", "Alika na uhariri wanachama", "دعوة الأعضاء وتعديلهم", "Convidar e editar membros"],
 };

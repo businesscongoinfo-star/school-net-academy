@@ -1,6 +1,6 @@
 import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useState, type ReactNode } from 'react';
-import { Building2, Landmark, LogOut, Plus, ShieldCheck, Users } from 'lucide-react';
+import { Building2, Landmark, LayoutDashboard, LogOut, Pencil, Plus, ShieldCheck, Users } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, get, patch, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -16,12 +16,24 @@ import { StaticText } from '../components/static-text';
 
 type Me = {
   ministry: { id: string; countryCode: string; countryName: string; name: string; status: 'actif' | 'suspendu' };
-  membership: { level: 'pays' | 'ministere'; unitId: string | null; unitName: string | null; canManageUnits: boolean; canLinkSchools: boolean };
+  membership: {
+    level: 'pays' | 'ministere'; unitId: string | null; unitName: string | null;
+    canManageUnits: boolean; canLinkSchools: boolean; canControl: boolean; canManageRoles: boolean; canManageMembers: boolean;
+    permissions: string[];
+  };
   stats: { schools: number; units: number; roles: number; members: number };
 };
 type School = { id: string; name: string; city: string | null; status: string; plan: string | null; units: string[] };
 type Unit = { id: string; name: string; status: 'actif' | 'archive'; schools: number; roles: number; members: number };
-type Role = { id: string; label: string; scope: string; unitId: string | null; status: 'actif' | 'archive' };
+type Role = { id: string; label: string; scope: string; unitId: string | null; status: 'actif' | 'archive'; permissions: string[]; builtin: boolean };
+type PermissionItem = { key: string; label: string };
+type Dashboard = {
+  country: string;
+  schools: { tenantId: string; name: string; status: string; units: string | null; students: number; teachers: number; classes: number;
+    attendanceDate: string; attendanceRecorded: number; attendancePresent: number;
+    lastControl: { status: string; note: string; at: string } | null }[];
+  totals: { schools: number; students: number; teachers: number; classes: number };
+};
 type Member = { id: string; name: string; email: string; phone: string | null; status: 'actif' | 'suspendu'; unitId: string | null; roleId: string | null };
 type SchoolDetail = {
   school: School;
@@ -30,7 +42,7 @@ type SchoolDetail = {
   controlStatuses: string[];
 };
 
-type Tab = 'schools' | 'units' | 'roles' | 'members';
+type Tab = 'dashboard' | 'schools' | 'units' | 'roles' | 'members';
 
 const CONTROL_LABELS: Record<string, string> = {
   a_verifier: 'À vérifier',
@@ -44,11 +56,14 @@ export function MinistryPortal() {
   const { user, logout } = useAuth();
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<Tab>('schools');
+  const [tab, setTab] = useState<Tab>('dashboard');
   const [selectedSchool, setSelectedSchool] = useState<string | null>(null);
 
   const me = useQuery({ queryKey: ['ministry', 'me'], queryFn: () => get<Me>('/ministry/me') });
   const canManage = me.data?.membership.canManageUnits ?? false;
+  const canControl = me.data?.membership.canControl ?? false;
+  const canManageRoles = me.data?.membership.canManageRoles ?? false;
+  const grantable = me.data?.membership.permissions ?? [];
   const onError = (fallback: string) => (err: unknown) => toastError(err instanceof ApiError ? err.message : __snaT(fallback));
   const refreshAll = () => { void queryClient.invalidateQueries({ queryKey: ['ministry'] }); };
 
@@ -89,6 +104,7 @@ export function MinistryPortal() {
 
       <nav className="row gap-8 wrap" aria-label={__snaT('Sections')}>
         {([
+          ['dashboard', 'Tableau de bord', LayoutDashboard],
           ['schools', 'Établissements', Building2],
           ['units', 'Ministères', Landmark],
           ['roles', 'Rôles', ShieldCheck],
@@ -100,9 +116,10 @@ export function MinistryPortal() {
         ))}
       </nav>
 
-      {tab === 'schools' && <SchoolsSection selected={selectedSchool} onSelect={setSelectedSchool} onChanged={refreshAll} />}
+      {tab === 'dashboard' && <DashboardSection />}
+      {tab === 'schools' && <SchoolsSection selected={selectedSchool} onSelect={setSelectedSchool} onChanged={refreshAll} canControl={canControl} />}
       {tab === 'units' && <UnitsSection canManage={canManage} onError={onError} onChanged={refreshAll} success={success} />}
-      {tab === 'roles' && <RolesSection canManage={canManage} onError={onError} onChanged={refreshAll} success={success} />}
+      {tab === 'roles' && <RolesSection canManage={canManageRoles} grantable={grantable} onError={onError} onChanged={refreshAll} success={success} />}
       {tab === 'members' && <MembersSection onError={onError} onChanged={refreshAll} success={success} />}
     </div>
   );
@@ -120,7 +137,59 @@ function Section({ title, children, action }: { title: string; children: ReactNo
   );
 }
 
-function SchoolsSection({ selected, onSelect, onChanged }: { selected: string | null; onSelect: (id: string | null) => void; onChanged: () => void }) {
+function DashboardSection() {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
+  const board = useQuery({ queryKey: ['ministry', 'dashboard'], queryFn: () => get<Dashboard>('/ministry/dashboard') });
+  if (board.isLoading) return <TableSkeleton rows={4} cols={5} />;
+  const data = board.data;
+  if (!data) return null;
+  return (
+    <Section title={__snaT('Tableau de bord')}>
+      <div className="grid grid-3">
+        <Card className="card-pad"><div className="tiny muted"><StaticText source={"Établissements"} /></div><strong>{data.totals.schools}</strong></Card>
+        <Card className="card-pad"><div className="tiny muted"><StaticText source={"Élèves actifs"} /></div><strong>{data.totals.students}</strong></Card>
+        <Card className="card-pad"><div className="tiny muted"><StaticText source={"Enseignants actifs"} /></div><strong>{data.totals.teachers}</strong></Card>
+      </div>
+      {data.schools.length === 0 ? (
+        <p className="small muted"><StaticText source={"Aucun établissement dans votre périmètre."} /></p>
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th><StaticText source={"Établissement"} /></th>
+                <th className="right"><StaticText source={"Élèves"} /></th>
+                <th className="right"><StaticText source={"Enseignants"} /></th>
+                <th className="right"><StaticText source={"Classes"} /></th>
+                <th><StaticText source={"Présence du jour"} /></th>
+                <th><StaticText source={"Dernier contrôle"} /></th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.schools.map((school) => (
+                <tr key={school.tenantId}>
+                  <td><strong>{school.name}</strong>{school.units && <div className="tiny muted">{school.units}</div>}</td>
+                  <td className="right">{school.students}</td>
+                  <td className="right">{school.teachers}</td>
+                  <td className="right">{school.classes}</td>
+                  <td>{school.attendanceRecorded === 0
+                    ? <span className="tiny muted"><StaticText source={"Aucun appel saisi"} /></span>
+                    : <span>{school.attendancePresent} / {school.attendanceRecorded}</span>}</td>
+                  <td>{school.lastControl
+                    ? <span className="tiny">{__snaT(CONTROL_LABELS[school.lastControl.status] ?? school.lastControl.status)} · {new Date(school.lastControl.at).toLocaleDateString()}</span>
+                    : <span className="tiny muted"><StaticText source={"Jamais contrôlé"} /></span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function SchoolsSection({ selected, onSelect, onChanged, canControl }: { selected: string | null; onSelect: (id: string | null) => void; onChanged: () => void; canControl: boolean }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
@@ -173,7 +242,7 @@ function SchoolsSection({ selected, onSelect, onChanged }: { selected: string | 
                 <Input value={draft.note} onChange={(event) => setDraft({ ...draft, note: event.target.value })} />
               </Field>
               <div className="row" style={{ alignItems: 'flex-end' }}>
-                <Button variant="primary" size="sm" loading={control.isPending} onClick={() => control.mutate()}>
+                <Button variant="primary" size="sm" loading={control.isPending} disabled={!canControl} onClick={() => control.mutate()}>
                   <StaticText source={"Enregistrer le contrôle"} />
                 </Button>
               </div>
@@ -277,17 +346,49 @@ function UnitsSection({ canManage, onError, onChanged, success }: {
   );
 }
 
-function RolesSection({ canManage, onError, onChanged, success }: {
-  canManage: boolean; onError: (fallback: string) => (err: unknown) => void; onChanged: () => void; success: (message: string) => void;
+function PermissionChecklist({ items, value, onChange, grantable, disabled }: {
+  items: PermissionItem[]; value: string[]; onChange: (next: string[]) => void; grantable: string[]; disabled?: boolean;
+}) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
+  return (
+    <div className="stack gap-8">
+      {items.map((item) => {
+        const allowed = grantable.includes(item.key);
+        return (
+          <label key={item.key} className="row gap-8 small" style={{ alignItems: 'flex-start', opacity: allowed ? 1 : 0.55 }}>
+            <input
+              type="checkbox"
+              checked={value.includes(item.key) || item.key === 'voir'}
+              disabled={disabled || item.key === 'voir' || !allowed}
+              onChange={(event) => onChange(event.target.checked
+                ? [...value, item.key]
+                : value.filter((key) => key !== item.key))}
+            />
+            <span>{__snaT(item.label)}</span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+function RolesSection({ canManage, grantable, onError, onChanged, success }: {
+  canManage: boolean; grantable: string[]; onError: (fallback: string) => (err: unknown) => void; onChanged: () => void; success: (message: string) => void;
 }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
   const list = useQuery({ queryKey: ['ministry', 'roles'], queryFn: () => get<{ items: Role[] }>('/ministry/roles') });
   const units = useQuery({ queryKey: ['ministry', 'units'], queryFn: () => get<{ items: Unit[] }>('/ministry/units') });
+  const catalog = useQuery({ queryKey: ['ministry', 'permissions'], queryFn: () => get<{ items: PermissionItem[] }>('/ministry/permissions') });
   const [form, setForm] = useState({ label: '', scope: '', unitId: '' });
+  const [newPermissions, setNewPermissions] = useState<string[]>([]);
+  const [editing, setEditing] = useState<{ id: string; permissions: string[] } | null>(null);
   const create = useMutation({
-    mutationFn: () => post('/ministry/roles', { label: form.label, scope: form.scope || undefined, unitId: form.unitId || null }),
-    onSuccess: () => { success(__snaT('Rôle créé.')); setForm({ label: '', scope: '', unitId: '' }); onChanged(); },
+    mutationFn: () => post('/ministry/roles', {
+      label: form.label, scope: form.scope || undefined, unitId: form.unitId || null, permissions: newPermissions,
+    }),
+    onSuccess: () => { success(__snaT('Rôle créé.')); setForm({ label: '', scope: '', unitId: '' }); setNewPermissions([]); onChanged(); },
     onError: onError('Création impossible.'),
   });
   const setStatus = useMutation({
@@ -295,7 +396,13 @@ function RolesSection({ canManage, onError, onChanged, success }: {
     onSuccess: () => onChanged(),
     onError: onError('Modification impossible.'),
   });
+  const savePermissions = useMutation({
+    mutationFn: ({ id, permissions }: { id: string; permissions: string[] }) => patch(`/ministry/roles/${id}`, { permissions }),
+    onSuccess: () => { success(__snaT('Permissions enregistrées.')); setEditing(null); onChanged(); },
+    onError: onError('Modification impossible.'),
+  });
   const unitName = (id: string | null) => (id ? (units.data?.items.find((unit) => unit.id === id)?.name ?? '—') : __snaT('Tout le pays'));
+  const labelOf = (key: string) => __snaT(catalog.data?.items.find((item) => item.key === key)?.label ?? key);
   return (
     <Section title={__snaT('Rôles')}>
       {list.isLoading ? <TableSkeleton rows={3} cols={3} /> : !list.data?.items.length ? (
@@ -303,16 +410,38 @@ function RolesSection({ canManage, onError, onChanged, success }: {
       ) : (
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th><StaticText source={"Rôle"} /></th><th><StaticText source={"Portée"} /></th><th /></tr></thead>
+            <thead><tr><th><StaticText source={"Rôle"} /></th><th><StaticText source={"Portée"} /></th><th><StaticText source={"Permissions"} /></th><th /></tr></thead>
             <tbody>
               {list.data.items.map((role) => (
                 <tr key={role.id}>
-                  <td><strong>{role.label}</strong>{role.scope && <div className="tiny muted">{role.scope}</div>}</td>
+                  <td><strong>{role.label}</strong>{role.builtin && <div className="tiny muted"><StaticText source={"Rôle intégré"} /></div>}{role.scope && <div className="tiny muted">{role.scope}</div>}</td>
                   <td>{unitName(role.unitId)}</td>
+                  <td className="small">
+                    {editing?.id === role.id ? (
+                      <div className="stack gap-8">
+                        <PermissionChecklist items={catalog.data?.items ?? []} value={editing.permissions} grantable={grantable} onChange={(next) => setEditing({ id: role.id, permissions: next })} />
+                        <div className="row gap-8">
+                          <Button size="sm" variant="primary" loading={savePermissions.isPending} onClick={() => savePermissions.mutate({ id: role.id, permissions: editing.permissions })}>
+                            <StaticText source={"Enregistrer"} />
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setEditing(null)}><StaticText source={"Annuler"} /></Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <span>{role.permissions.filter((key) => key !== 'voir').map(labelOf).join(' · ') || __snaT('Consultation seule')}</span>
+                    )}
+                  </td>
                   <td className="right">
-                    <Button size="sm" variant="ghost" disabled={!canManage} onClick={() => setStatus.mutate({ id: role.id, status: role.status === 'archive' ? 'actif' : 'archive' })}>
-                      {__snaT(role.status === 'archive' ? 'Réactiver' : 'Archiver')}
-                    </Button>
+                    <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
+                      {canManage && !role.builtin && editing?.id !== role.id && (
+                        <Button size="sm" variant="ghost" icon={Pencil} onClick={() => setEditing({ id: role.id, permissions: role.permissions })}>
+                          <StaticText source={"Permissions"} />
+                        </Button>
+                      )}
+                      <Button size="sm" variant="ghost" disabled={!canManage || role.builtin} onClick={() => setStatus.mutate({ id: role.id, status: role.status === 'archive' ? 'actif' : 'archive' })}>
+                        {__snaT(role.status === 'archive' ? 'Réactiver' : 'Archiver')}
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -321,16 +450,21 @@ function RolesSection({ canManage, onError, onChanged, success }: {
         </div>
       )}
       {canManage && (
-        <div className="grid grid-3">
-          <Field label={__snaT('Nom du rôle')}><Input value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} placeholder={__snaT('Préfet, Promoteur…')} /></Field>
-          <Field label={__snaT('Mission (facultatif)')}><Input value={form.scope} onChange={(event) => setForm({ ...form, scope: event.target.value })} /></Field>
-          <Field label={__snaT('Portée')}>
-            <Select value={form.unitId} onChange={(event) => setForm({ ...form, unitId: event.target.value })}>
-              <option value="">{__snaT('Tout le pays')}</option>
-              {(units.data?.items ?? []).filter((unit) => unit.status === 'actif').map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
-            </Select>
+        <div className="stack gap-12">
+          <div className="grid grid-3">
+            <Field label={__snaT('Nom du rôle')}><Input value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} placeholder={__snaT('Préfet, Promoteur…')} /></Field>
+            <Field label={__snaT('Mission (facultatif)')}><Input value={form.scope} onChange={(event) => setForm({ ...form, scope: event.target.value })} /></Field>
+            <Field label={__snaT('Portée')}>
+              <Select value={form.unitId} onChange={(event) => setForm({ ...form, unitId: event.target.value })}>
+                <option value="">{__snaT('Tout le pays')}</option>
+                {(units.data?.items ?? []).filter((unit) => unit.status === 'actif').map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
+              </Select>
+            </Field>
+          </div>
+          <Field label={__snaT('Permissions accordées')}>
+            <PermissionChecklist items={catalog.data?.items ?? []} value={newPermissions} grantable={grantable} onChange={setNewPermissions} />
           </Field>
-          <div className="row" style={{ alignItems: 'flex-end' }}>
+          <div className="row">
             <Button size="sm" icon={Plus} loading={create.isPending} disabled={form.label.trim().length < 2} onClick={() => create.mutate()}>
               <StaticText source={"Créer le rôle"} />
             </Button>

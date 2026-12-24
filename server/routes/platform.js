@@ -46,7 +46,7 @@ import {
 import { activeTeamSeatCount } from '../teamSeats.js';
 import {
   createMinistry, createRole, createUnit, inviteMember, linkSchool, ministryOverview, ministrySummaryList,
-  platformScope, unlinkSchool, updateMember, updateMinistry, updateRole, updateUnit,
+  platformScope, unlinkSchool, updateMember, updateMinistry, updateRole, updateUnit, MINISTRY_PERMISSIONS,
 } from '../ministries.js';
 import { notifyStaff, notifyTicketCreator } from '../notify.js';
 import { metricsSnapshot, healthProbe } from '../metrics.js';
@@ -2403,6 +2403,10 @@ router.post('/ministries', requirePlatform('manager'), asyncHandler(async (req, 
   res.status(201).json({ ministry: createMinistry({ ...data, actorId: req.user.id, req }) });
 }));
 
+router.get('/ministries-permissions', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (_req, res) => {
+  res.json({ items: MINISTRY_PERMISSIONS });
+}));
+
 router.get('/ministries/:id', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json(ministryOverview(req.params.id));
@@ -2451,8 +2455,9 @@ router.post('/ministries/:id/roles', requirePlatform('manager'), asyncHandler(as
     label: ministryNameSchema,
     scope: z.string().trim().max(200).optional(),
     unitId: ministryIdSchema.nullable().optional(),
+    permissions: z.array(z.enum(MINISTRY_PERMISSIONS.map((p) => p.key))).max(MINISTRY_PERMISSIONS.length).optional(),
   }), req.body);
-  res.status(201).json({ role: createRole(platformScope(req.params.id), { label: data.label, scopeText: data.scope, unitId: data.unitId ?? null }, { req }) });
+  res.status(201).json({ role: createRole(platformScope(req.params.id), { label: data.label, scopeText: data.scope, unitId: data.unitId ?? null, permissions: data.permissions }, { req }) });
 }));
 
 router.patch('/ministries/:id/roles/:roleId', requirePlatform('manager'), asyncHandler(async (req, res) => {
@@ -2460,6 +2465,7 @@ router.patch('/ministries/:id/roles/:roleId', requirePlatform('manager'), asyncH
   const data = parseBody(z.object({
     label: ministryNameSchema.optional(),
     status: z.enum(['actif', 'archive']).optional(),
+    permissions: z.array(z.enum(MINISTRY_PERMISSIONS.map((p) => p.key))).max(MINISTRY_PERMISSIONS.length).optional(),
   }), req.body);
   res.json({ role: updateRole(platformScope(req.params.id), req.params.roleId, data, { req }) });
 }));

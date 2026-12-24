@@ -1854,6 +1854,13 @@ export function migrate() {
   ensureColumn('users', 'ministry_id', 'TEXT');
   ensureColumn('users', 'ministry_unit_id', 'TEXT');
   ensureColumn('users', 'ministry_role_id', 'TEXT');
+  // Permissions des rôles ministère (liste JSON) et rôle « Responsable » intégré à chaque espace.
+  ensureColumn('ministry_roles', 'permissions', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('ministry_roles', 'builtin', 'INTEGER NOT NULL DEFAULT 0');
+  db.exec(`INSERT OR IGNORE INTO ministry_roles (id, ministry_id, unit_id, label, scope, status, permissions, builtin, created_at, updated_at)
+    SELECT 'mrl_head_' || id, id, NULL, 'Responsable du ministère', 'Accès complet à l’espace', 'actif',
+      '["voir","controler","gerer_etablissements","gerer_ministeres","gerer_roles","gerer_membres"]', 1, created_at, updated_at
+    FROM ministries`);
   ensureColumn('attendance_auto_markers', 'notification_claimed_at', 'TEXT');
   ensureColumn('attendance_auto_markers', 'notification_claimed_by', 'TEXT');
   db.exec(`CREATE INDEX IF NOT EXISTS idx_attendance_auto_delivery

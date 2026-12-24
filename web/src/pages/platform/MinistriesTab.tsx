@@ -14,7 +14,8 @@ type MinistryItem = {
   status: 'actif' | 'suspendu'; units: number; members: number; schools: number;
 };
 type MinistryUnit = { id: string; name: string; status: 'actif' | 'archive'; schools: number; roles: number; members: number };
-type MinistryRole = { id: string; label: string; scope: string; unitId: string | null; status: 'actif' | 'archive' };
+type MinistryRole = { id: string; label: string; scope: string; unitId: string | null; status: 'actif' | 'archive'; permissions: string[]; builtin: boolean };
+type PermissionItem = { key: string; label: string };
 type MinistryMember = {
   id: string; name: string; email: string; phone: string | null; status: 'actif' | 'suspendu';
   unitId: string | null; roleId: string | null; unitName: string | null; roleLabel: string | null;
@@ -42,6 +43,9 @@ export function MinistriesTab({ canWrite }: { canWrite: boolean }) {
   const [form, setForm] = useState({ countryCode: '', name: '', contactEmail: '' });
   const [unitName, setUnitName] = useState('');
   const [roleForm, setRoleForm] = useState({ label: '', scope: '', unitId: '' });
+  const [rolePermissions, setRolePermissions] = useState<string[]>(['voir']);
+  const permissionCatalog = useQuery({ queryKey: ['platform', 'ministries-permissions'], queryFn: () => get<{ items: PermissionItem[] }>('/platform/ministries-permissions') });
+  const permissionLabel = (key: string) => __snaT(permissionCatalog.data?.items.find((item) => item.key === key)?.label ?? key);
   const [inviteForm, setInviteForm] = useState({ name: '', email: '', phone: '', unitId: '', roleId: '' });
   const [tempLink, setTempLink] = useState<{ url: string; expiresAt: string } | null>(null);
 
@@ -105,9 +109,9 @@ export function MinistriesTab({ canWrite }: { canWrite: boolean }) {
 
   const addRole = useMutation({
     mutationFn: () => post(`/platform/ministries/${selectedId}/roles`, {
-      label: roleForm.label, scope: roleForm.scope || undefined, unitId: roleForm.unitId || null,
+      label: roleForm.label, scope: roleForm.scope || undefined, unitId: roleForm.unitId || null, permissions: rolePermissions,
     }),
-    onSuccess: () => { success(__snaT('Rôle créé.')); setRoleForm({ label: '', scope: '', unitId: '' }); void detail.refetch(); },
+    onSuccess: () => { success(__snaT('Rôle créé.')); setRoleForm({ label: '', scope: '', unitId: '' }); setRolePermissions(['voir']); void detail.refetch(); },
     onError: onError('Création impossible.'),
   });
 
@@ -322,11 +326,11 @@ export function MinistriesTab({ canWrite }: { canWrite: boolean }) {
                     )}
                     {overview.roles.map((role) => (
                       <tr key={role.id}>
-                        <td><strong>{role.label}</strong>{role.scope && <div className="tiny muted">{role.scope}</div>}</td>
+                        <td><strong>{role.label}</strong>{role.builtin && <div className="tiny muted"><StaticText source={"Rôle intégré"} /></div>}{role.scope && <div className="tiny muted">{role.scope}</div>}<div className="tiny muted">{role.permissions.filter((key) => key !== 'voir').map(permissionLabel).join(' · ') || __snaT('Consultation seule')}</div></td>
                         <td>{role.unitId ? (overview.units.find((unit) => unit.id === role.unitId)?.name ?? '—') : __snaT('Tout le pays')}</td>
                         <td><Badge tone={role.status === 'archive' ? 'neutral' : 'success'}>{__snaT(role.status === 'archive' ? 'Archivé' : 'Actif')}</Badge></td>
                         <td className="right">
-                          <Button size="sm" variant="ghost" disabled={!canWrite} onClick={() => setRoleStatus.mutate({ id: role.id, status: role.status === 'archive' ? 'actif' : 'archive' })}>
+                          <Button size="sm" variant="ghost" disabled={!canWrite || role.builtin} onClick={() => setRoleStatus.mutate({ id: role.id, status: role.status === 'archive' ? 'actif' : 'archive' })}>
                             {__snaT(role.status === 'archive' ? 'Réactiver' : 'Archiver')}
                           </Button>
                         </td>
@@ -349,6 +353,23 @@ export function MinistriesTab({ canWrite }: { canWrite: boolean }) {
                   </Select>
                 </Field>
               </div>
+              <Field label={__snaT('Permissions accordées')}>
+                <div className="stack gap-8">
+                  {(permissionCatalog.data?.items ?? []).map((item) => (
+                    <label key={item.key} className="row gap-8 small" style={{ alignItems: 'flex-start' }}>
+                      <input
+                        type="checkbox"
+                        checked={rolePermissions.includes(item.key)}
+                        disabled={!canWrite || item.key === 'voir'}
+                        onChange={(event) => setRolePermissions(event.target.checked
+                          ? [...rolePermissions, item.key]
+                          : rolePermissions.filter((key) => key !== item.key))}
+                      />
+                      <span>{permissionLabel(item.key)}</span>
+                    </label>
+                  ))}
+                </div>
+              </Field>
               <div>
                 <Button size="sm" icon={Plus} loading={addRole.isPending} disabled={!canWrite || roleForm.label.trim().length < 2} onClick={() => addRole.mutate()}>
                   <StaticText source={"Créer le rôle"} />

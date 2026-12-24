@@ -88,7 +88,8 @@ const memberRow = (id, name, email, unitId, roleId, status = 'actif') => {
   return { id, ministryId: space.id, ministryUnitId: unitId, ministryRoleId: roleId };
 };
 const spaceUser = memberRow('usr_space', 'Chef de l’espace', 'espace@min.test', null, null);
-const unitUser = memberRow('usr_unit', 'Préfet Alpha', 'prefet@min.test', mUnit.id, null);
+const prefet = ministries.createRole(spaceScope, { label: 'Préfet', scopeText: 'Contrôle territorial', unitId: mUnit.id, permissions: ['controler', 'gerer_membres', 'gerer_roles'] }, {});
+const unitUser = memberRow('usr_unit', 'Préfet Alpha', 'prefet@min.test', mUnit.id, prefet.id);
 
 const spaceAuth = ministries.scopeOf(spaceUser);
 const unitAuth = ministries.scopeOf(unitUser);
@@ -104,17 +105,19 @@ console.log('Création de ministères et de rôles, sans sortir du périmètre')
 assert(await expectStatus(() => ministries.createUnit(unitAuth, { name: 'Sous-ministère' }, {}), 403), 'un ministère ne crée pas d’autres ministères');
 assert(await expectStatus(() => ministries.linkSchool(unitAuth, mUnit.id, 'tnt_cg_b', {}), 403), 'un ministère ne lie pas d’établissements');
 assert(await expectStatus(() => ministries.createRole(unitAuth, { label: 'Préfet', unitId: mUnit2.id }, {}), 403), 'un ministère ne crée pas de rôle pour un autre ministère');
-const unitRole = ministries.createRole(unitAuth, { label: 'Préfet', scopeText: 'Contrôle territorial', unitId: mUnit.id }, {});
+const unitRole = ministries.createRole(unitAuth, { label: 'Contrôleur', scopeText: 'Contrôle de terrain', unitId: mUnit.id, permissions: ['controler'] }, {});
 assert(unitRole.unitId === mUnit.id, 'un ministère crée ses rôles dans son unité');
+assert(await expectStatus(() => ministries.createRole(unitAuth, { label: 'Super', unitId: mUnit.id, permissions: ['gerer_etablissements'] }, {}), 403), 'un ministère n’accorde pas une permission qu’il n’a pas');
 const countryRole = ministries.createRole(spaceScope, { label: 'Promoteur', unitId: null }, {});
 assert(countryRole.unitId === null, 'l’espace pays crée un rôle commun à tout le pays');
-const unitRoles = ministries.rolesInScope(unitAuth).map((r) => r.label).sort();
-assert(JSON.stringify(unitRoles) === JSON.stringify(['Préfet', 'Promoteur'].sort()), 'un ministère voit les rôles communs et les siens');
+const unitRoles = ministries.rolesInScope(unitAuth).map((r) => r.label);
+assert(['Préfet', 'Contrôleur', 'Promoteur'].every((label) => unitRoles.includes(label)), 'un ministère voit les rôles communs et les siens');
 assert(await expectStatus(() => ministries.createRole(unitAuth, { label: 'Préfet', unitId: mUnit.id }, {}), 409), 'un rôle en double dans le même ministère est refusé');
 
 console.log('Invitations et modifications de membres');
 const invited = await ministries.inviteMember(unitAuth, { name: 'Agent Bêta', email: 'agent@min.test', phone: null, unitId: null, roleId: unitRole.id }, {});
 assert(invited.member.unitId === mUnit.id && invited.member.roleId === unitRole.id, 'un ministère invite dans son unité, avec son rôle');
+assert(await expectStatus(() => ministries.inviteMember(unitAuth, { name: 'Chef', email: 'chef@min.test', unitId: null, roleId: ministries.headRoleId(space.id) }, {}), 403), 'un ministère n’attribue pas le rôle Responsable du ministère');
 assert(invited.accessLink?.url?.length > 10 || invited.accessLink?.token, 'l’invitation produit un lien sécurisé');
 const invitedRow = get('SELECT * FROM users WHERE id = ?', invited.member.id);
 assert(invitedRow.tenant_id === null && invitedRow.platform_role === null, 'un membre ministère n’a ni établissement ni rôle plateforme');
@@ -138,6 +141,24 @@ assert(ministries.controlsFor(unitAuth, 'tnt_cg_a')[0]?.status === 'conforme', '
 const docs = ministries.documentsFor(unitAuth, 'tnt_cg_a');
 assert(typeof docs.studentCards.total === 'number' && typeof docs.teacherCards.issued === 'number', 'les documents officiels (cartes émises) sont comptés pour le contrôle');
 assert(get("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'ministere.controle'")?.n >= 1, 'le contrôle est inscrit au journal d’audit');
+
+console.log('Permissions et tableau de bord');
+const reader = ministries.createRole(unitAuth, { label: 'Lecteur', unitId: mUnit.id }, {});
+const readerUser = memberRow('usr_reader', 'Lecteur Gamma', 'lecteur@min.test', mUnit.id, reader.id);
+const readerAuth = ministries.scopeOf(readerUser);
+assert(readerAuth.permissions.join() === 'voir', 'un rôle sans permission ne donne que la lecture');
+assert(await expectStatus(() => ministries.recordControl(readerAuth, 'tnt_cg_a', { status: 'conforme' }, {}), 403), 'un lecteur ne enregistre pas de contrôle');
+assert(await expectStatus(() => ministries.createRole(readerAuth, { label: 'Autre', unitId: mUnit.id }, {}), 403), 'un lecteur ne crée pas de rôle');
+const board = ministries.dashboard(spaceAuth);
+assert(board.schools.map((s) => s.tenantId).sort().join() === 'tnt_cg_a,tnt_cg_b', 'le tableau de bord pays couvre tous les établissements validés du pays');
+assert(ministries.dashboard(unitAuth).schools.map((s) => s.tenantId).join() === 'tnt_cg_a', 'le tableau de bord ministère ne couvre que ses établissements liés');
+assert(board.schools.every((s) => Number.isInteger(s.students) && Number.isInteger(s.attendancePresent)), 'le tableau de bord fournit élèves et présences par établissement');
+assert(board.totals.schools === board.schools.length, 'les totaux correspondent aux établissements affichés');
+const headUser = memberRow('usr_head', 'Responsable Pays', 'responsable@min.test', null, ministries.headRoleId(space.id));
+const headAuth = ministries.scopeOf(headUser);
+assert(headAuth.permissions.length === ministries.MINISTRY_PERMISSIONS.length, 'le rôle Responsable du ministère porte toutes les permissions');
+assert(ministries.scopeOf(spaceUser).permissions.join() === 'voir', 'un employé du pays sans rôle ne peut que consulter');
+assert(ministries.dashboard(headAuth).schools.length === 2, 'le Responsable voit le tableau de bord de tout le pays');
 
 console.log('Suspension : membre et espace');
 ministries.updateMember(spaceScope, unitUser.id, { status: 'suspendu' }, {});

@@ -5,7 +5,11 @@ import {
   scopeOf, ministryPublic, schoolsInScope, schoolInScope, unitsInScope, rolesInScope,
   membersInScope, createUnit, updateUnit, linkSchool, unlinkSchool, createRole, updateRole,
   recordControl, controlsFor, documentsFor, inviteMember, updateMember, MINISTRY_CONTROL_STATUSES,
+  MINISTRY_PERMISSIONS, dashboard, can,
 } from '../ministries.js';
+
+const permissionsSchema = z.array(z.enum(MINISTRY_PERMISSIONS.map((p) => p.key)))
+  .max(MINISTRY_PERMISSIONS.length).optional();
 
 /**
  * Portail d'un espace ministère (/api/ministry). Le périmètre est lu en base :
@@ -33,8 +37,12 @@ router.get('/me', asyncHandler(async (req, res) => {
       level: scope.isSpace ? 'pays' : 'ministere',
       unitId: scope.unitId,
       unitName: unit?.name ?? null,
-      canManageUnits: scope.isSpace,
-      canLinkSchools: scope.isSpace,
+      canManageUnits: scope.isSpace && can(scope, 'gerer_ministeres'),
+      canLinkSchools: scope.isSpace && can(scope, 'gerer_etablissements'),
+      canControl: can(scope, 'controler'),
+      canManageRoles: can(scope, 'gerer_roles'),
+      canManageMembers: can(scope, 'gerer_membres'),
+      permissions: scope.permissions,
     },
     stats: {
       schools: schoolsInScope(scope).length,
@@ -43,6 +51,14 @@ router.get('/me', asyncHandler(async (req, res) => {
       members: membersInScope(scope).length,
     },
   });
+}));
+
+router.get('/dashboard', asyncHandler(async (req, res) => {
+  res.json(dashboard(req.ministryScope));
+}));
+
+router.get('/permissions', asyncHandler(async (req, res) => {
+  res.json({ items: MINISTRY_PERMISSIONS });
 }));
 
 router.get('/schools', asyncHandler(async (req, res) => {
@@ -106,14 +122,16 @@ router.post('/roles', asyncHandler(async (req, res) => {
     scope: z.string().trim().max(200).optional(),
     // Un ministère ne crée un rôle que pour lui-même : l'unité est alors imposée côté serveur.
     unitId: z.string().min(3).max(60).nullable().optional(),
+    permissions: permissionsSchema,
   }), req.body);
-  res.status(201).json({ role: createRole(scope, { label: data.label, scopeText: data.scope, unitId: data.unitId ?? null }, { req }) });
+  res.status(201).json({ role: createRole(scope, { label: data.label, scopeText: data.scope, unitId: data.unitId ?? null, permissions: data.permissions }, { req }) });
 }));
 
 router.patch('/roles/:id', asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     label: nameSchema.optional(),
     status: z.enum(['actif', 'archive']).optional(),
+    permissions: permissionsSchema,
   }), req.body);
   res.json({ role: updateRole(req.ministryScope, req.params.id, data, { req }) });
 }));
