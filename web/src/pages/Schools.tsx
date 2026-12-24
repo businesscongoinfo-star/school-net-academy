@@ -209,10 +209,10 @@ export function Schools() {
           <div className="row gap-10" style={{ alignItems: 'flex-start' }}>
             <Info size={16} style={{ marginTop: 2 }} />
             <p className="small muted" style={{ margin: 0 }}>
-              La demande d’un établissement supplémentaire n’est pas incluse dans votre offre actuelle.{' '}
+              {__snaT('La demande d’un établissement supplémentaire n’est pas incluse dans votre offre actuelle.')}{' '}
               {schools.data.eligiblePlans?.length
-                ? <>Offres qui la permettent : {schools.data.eligiblePlans.join(', ')}. Consultez Abonnement pour changer d’offre.</>
-                : <>Consultez Abonnement pour voir les offres disponibles.</>}
+                ? <>{__snaT('Offres qui la permettent :')} {schools.data.eligiblePlans.join(', ')}. {__snaT('Consultez Abonnement pour changer d’offre.')}</>
+                : __snaT('Consultez Abonnement pour voir les offres disponibles.')}
             </p>
           </div>
         </Card>
