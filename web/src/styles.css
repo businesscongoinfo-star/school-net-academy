@@ -7080,3 +7080,56 @@ kbd {
   padding: 0;
   margin-bottom: 6px;
 }
+
+/* Tableau de bord ministère : indicateurs, répartition et liste des utilisateurs */
+.ministry-shell .ministry-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+.ministry-shell .ministry-kpis.compact { margin-bottom: 4px; }
+.ministry-shell .ministry-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.ministry-shell .ministry-kpi strong {
+  font-size: 24px;
+  letter-spacing: -0.02em;
+  color: var(--ink-900);
+}
+.ministry-shell .ministry-kpi.is-alert {
+  border-color: var(--danger-soft);
+  background: #fff8f7;
+}
+.ministry-shell .ministry-kpi.is-alert strong { color: var(--danger); }
+.ministry-shell .ministry-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.ministry-shell .ministry-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--primary-softer);
+  font-size: 12px;
+  color: var(--ink-700);
+}
+.ministry-shell .ministry-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.ministry-shell .ministry-toolbar input[type='search'] { min-width: 240px; flex: 1 1 260px; }
+@media (max-width: 640px) {
+  .ministry-shell .ministry-kpi strong { font-size: 20px; }
+}

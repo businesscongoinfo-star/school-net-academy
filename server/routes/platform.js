@@ -1594,7 +1594,7 @@ router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finan
     .map((row) => ({
       id: row.id, reference: row.reference, plan: row.plan, amount: row.amount, currency: row.currency,
       method: row.method, status: row.status, periodStart: row.period_start, periodEnd: row.period_end,
-      note: row.note, createdAt: row.created_at,
+      note: row.note, createdAt: row.created_at, amountFcfa: row.amount_fcfa ?? null,
     }));
   res.json({
     tenant: { ...tenantPublic(tenant), logoUrl: platformLogoUrl(tenant), notes: tenant.notes ?? null },
@@ -1800,6 +1800,106 @@ router.get('/subscriptions', requirePlatform('manager', 'finance'), asyncHandler
       createdAt: row.created_at,
     })),
     stats: { count: totals?.c ?? 0, total: totals?.total ?? 0 },
+  });
+}));
+
+/* Modification d'un abonnement déjà enregistré (super-administration seulement).
+ * Corrige une saisie (offre, montant, moyen, période, téléphone, note) ou annule
+ * un abonnement saisi par erreur. Le reçu déjà émis et les archives ne sont pas
+ * réécrits : la modification est tracée dans le journal avec un motif obligatoire. */
+const subscriptionPatch = z.object({
+  plan: z.string().min(2, 'Offre requise.').max(20).optional(),
+  status: z.enum(['paye', 'annule']).optional(),
+  method: z.enum(['especes', 'virement', 'mobile_money', 'carte', 'offert', 'manuel']).optional(),
+  amount: z.coerce.number().int().min(0).max(100_000_000).optional(),
+  amountFcfa: z.coerce.number().int().min(0).max(100_000_000).optional(),
+  periodStart: z.string().min(8).max(40).optional(),
+  periodEnd: z.string().min(8).max(40).optional(),
+  payerPhone: z.string().max(40).nullable().optional(),
+  note: z.string().max(300).nullable().optional(),
+  reason: z.string().trim().min(5, 'Indiquez le motif de la modification (5 caractères minimum).').max(300),
+});
+
+function parsePeriodDate(value, label) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw badRequest(`Date invalide : ${label}.`);
+  return date;
+}
+
+function subscriptionPublic(row, tenantName = null) {
+  return {
+    id: row.id, reference: row.reference, tenantId: row.tenant_id, tenantName,
+    plan: row.plan, amount: row.amount, amountFcfa: row.amount_fcfa ?? null, currency: row.currency,
+    method: row.method, status: row.status, periodStart: row.period_start, periodEnd: row.period_end,
+    payerPhone: row.payer_phone ?? null, note: row.note ?? null, createdAt: row.created_at,
+  };
+}
+
+router.patch('/tenants/:id/subscriptions/:subId', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant) throw notFound('Établissement introuvable.');
+  const sub = get('SELECT * FROM subscriptions WHERE id = ? AND tenant_id = ?', req.params.subId, tenant.id);
+  if (!sub) throw notFound('Abonnement introuvable pour cet établissement.');
+  const archived = get("SELECT 1 AS x FROM platform_financial_archives WHERE kind = 'subscription' AND record_id = ?", sub.id);
+  if (archived) throw conflict('Cet abonnement est archivé : il ne peut plus être modifié.');
+
+  const data = parseBody(subscriptionPatch, req.body);
+  let plan = null;
+  if (data.plan !== undefined) {
+    plan = planById(data.plan);
+    if (!plan) throw badRequest(`Offre inconnue : ${data.plan}.`);
+  }
+  const periodStart = data.periodStart !== undefined ? parsePeriodDate(data.periodStart, 'début de période') : new Date(sub.period_start);
+  const periodEnd = data.periodEnd !== undefined ? parsePeriodDate(data.periodEnd, 'fin de période') : new Date(sub.period_end);
+  if (periodEnd.getTime() <= periodStart.getTime()) throw badRequest('La fin de période doit être après le début.');
+
+  const next = {
+    plan: plan?.id ?? sub.plan,
+    status: data.status ?? sub.status,
+    method: data.method ?? sub.method,
+    amount: data.amount ?? sub.amount,
+    amountFcfa: data.amountFcfa ?? sub.amount_fcfa,
+    periodStart: periodStart.toISOString(),
+    periodEnd: periodEnd.toISOString(),
+    payerPhone: data.payerPhone !== undefined ? data.payerPhone : sub.payer_phone,
+    note: data.note !== undefined ? data.note : sub.note,
+  };
+  run(
+    `UPDATE subscriptions SET plan = ?, status = ?, method = ?, amount = ?, amount_fcfa = ?,
+       period_start = ?, period_end = ?, payer_phone = ?, note = ? WHERE id = ?`,
+    next.plan, next.status, next.method, next.amount, next.amountFcfa,
+    next.periodStart, next.periodEnd, next.payerPhone, next.note, sub.id,
+  );
+
+  // L'établissement suit son dernier abonnement payé : offre et fin de période.
+  const latest = get(
+    "SELECT * FROM subscriptions WHERE tenant_id = ? AND status = 'paye' ORDER BY period_end DESC, created_at DESC LIMIT 1",
+    tenant.id,
+  );
+  if (latest) {
+    const latestPlan = planById(latest.plan);
+    const planChanged = latest.plan !== tenant.plan;
+    run(
+      `UPDATE tenants SET plan = ?, paid_until = ?, seats = ?, updated_at = ? WHERE id = ?`,
+      latest.plan, latest.period_end,
+      planChanged && latestPlan?.seats ? latestPlan.seats : tenant.seats,
+      now(), tenant.id,
+    );
+  } else {
+    run('UPDATE tenants SET paid_until = NULL, updated_at = ? WHERE id = ?', now(), tenant.id);
+  }
+
+  recordAudit({
+    req, action: 'abonnement.modifie', entity: 'subscription', entityId: sub.id,
+    before: { reference: sub.reference, offre: sub.plan, statut: sub.status, moyen: sub.method, montant: sub.amount, montantFcfa: sub.amount_fcfa, debut: sub.period_start, fin: sub.period_end },
+    after: { offre: next.plan, statut: next.status, moyen: next.method, montant: next.amount, montantFcfa: next.amountFcfa, debut: next.periodStart, fin: next.periodEnd, motif: data.reason },
+    schoolId: tenant.id, tenantId: tenant.id,
+  });
+
+  const updated = get('SELECT * FROM subscriptions WHERE id = ?', sub.id);
+  res.json({
+    subscription: subscriptionPublic(updated, tenant.name),
+    tenant: tenantPublic(get('SELECT * FROM tenants WHERE id = ?', tenant.id)),
   });
 }));
 

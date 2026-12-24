@@ -34,7 +34,12 @@ type Dashboard = {
     attendanceDate: string; attendanceRecorded: number; attendancePresent: number;
     lastControl: { status: string; note: string; at: string } | null }[];
   totals: { schools: number; students: number; teachers: number; classes: number };
+  users: {
+    totals: { total: number; active: number; suspended: number; neverConnected: number };
+    items: MemberRow[];
+  };
 };
+type MemberRow = Member & { unitName: string | null; roleLabel: string | null; lastLoginAt: string | null; createdAt: string };
 type Member = { id: string; name: string; email: string; phone: string | null; status: 'actif' | 'suspendu'; unitId: string | null; roleId: string | null };
 type SchoolDetail = {
   school: School;
@@ -154,51 +159,145 @@ function DashboardSection() {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
   const board = useQuery({ queryKey: ['ministry', 'dashboard'], queryFn: () => get<Dashboard>('/ministry/dashboard') });
+  const [userSearch, setUserSearch] = useState('');
+  const [userFilter, setUserFilter] = useState<'tous' | 'actif' | 'suspendu' | 'jamais'>('tous');
   if (board.isLoading) return <TableSkeleton rows={4} cols={5} />;
   const data = board.data;
   if (!data) return null;
+
+  const recorded = data.schools.reduce((sum, school) => sum + school.attendanceRecorded, 0);
+  const present = data.schools.reduce((sum, school) => sum + school.attendancePresent, 0);
+  const presenceRate = recorded ? Math.round((present / recorded) * 100) : null;
+  const uncontrolled = data.schools.filter((school) => !school.lastControl).length;
+  const anomalies = data.schools.filter((school) => school.lastControl?.status === 'anomalie').length;
+
+  const users = data.users;
+  const query = userSearch.trim().toLowerCase();
+  const visibleUsers = users.items.filter((user) => {
+    if (userFilter === 'actif' && user.status !== 'actif') return false;
+    if (userFilter === 'suspendu' && user.status === 'actif') return false;
+    if (userFilter === 'jamais' && user.lastLoginAt) return false;
+    if (!query) return true;
+    return [user.name, user.email, user.unitName ?? '', user.roleLabel ?? ''].some((value) => value.toLowerCase().includes(query));
+  });
+  const byUnit = new Map<string, number>();
+  users.items.forEach((user) => {
+    const key = user.unitName ?? __snaT('Sans ministère');
+    byUnit.set(key, (byUnit.get(key) ?? 0) + 1);
+  });
+
   return (
-    <Section title={__snaT('Tableau de bord')}>
-      <div className="grid grid-3">
-        <Card className="card-pad"><div className="tiny muted"><StaticText source={"Établissements"} /></div><strong>{data.totals.schools}</strong></Card>
-        <Card className="card-pad"><div className="tiny muted"><StaticText source={"Élèves actifs"} /></div><strong>{data.totals.students}</strong></Card>
-        <Card className="card-pad"><div className="tiny muted"><StaticText source={"Enseignants actifs"} /></div><strong>{data.totals.teachers}</strong></Card>
-      </div>
-      {data.schools.length === 0 ? (
-        <p className="small muted"><StaticText source={"Aucun établissement dans votre périmètre."} /></p>
-      ) : (
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th><StaticText source={"Établissement"} /></th>
-                <th className="right"><StaticText source={"Élèves"} /></th>
-                <th className="right"><StaticText source={"Enseignants"} /></th>
-                <th className="right"><StaticText source={"Classes"} /></th>
-                <th><StaticText source={"Présence du jour"} /></th>
-                <th><StaticText source={"Dernier contrôle"} /></th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.schools.map((school) => (
-                <tr key={school.tenantId}>
-                  <td><strong>{school.name}</strong>{school.units && <div className="tiny muted">{school.units}</div>}</td>
-                  <td className="right">{school.students}</td>
-                  <td className="right">{school.teachers}</td>
-                  <td className="right">{school.classes}</td>
-                  <td>{school.attendanceRecorded === 0
-                    ? <span className="tiny muted"><StaticText source={"Aucun appel saisi"} /></span>
-                    : <span>{school.attendancePresent} / {school.attendanceRecorded}</span>}</td>
-                  <td>{school.lastControl
-                    ? <span className="tiny">{__snaT(CONTROL_LABELS[school.lastControl.status] ?? school.lastControl.status)} · {new Date(school.lastControl.at).toLocaleDateString()}</span>
-                    : <span className="tiny muted"><StaticText source={"Jamais contrôlé"} /></span>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <div className="stack gap-16">
+      <div className="ministry-kpis">
+        <div className="ministry-kpi"><span className="tiny muted"><StaticText source={"Établissements"} /></span><strong>{data.totals.schools}</strong></div>
+        <div className="ministry-kpi"><span className="tiny muted"><StaticText source={"Élèves actifs"} /></span><strong>{data.totals.students}</strong></div>
+        <div className="ministry-kpi"><span className="tiny muted"><StaticText source={"Enseignants actifs"} /></span><strong>{data.totals.teachers}</strong></div>
+        <div className="ministry-kpi"><span className="tiny muted"><StaticText source={"Classes"} /></span><strong>{data.totals.classes}</strong></div>
+        <div className="ministry-kpi">
+          <span className="tiny muted"><StaticText source={"Présence du jour"} /></span>
+          <strong>{presenceRate === null ? '—' : `${presenceRate} %`}</strong>
+          <span className="tiny muted">{recorded ? `${present} / ${recorded}` : __snaT('Aucun appel saisi')}</span>
         </div>
-      )}
-    </Section>
+        <div className={`ministry-kpi${uncontrolled + anomalies > 0 ? ' is-alert' : ''}`}>
+          <span className="tiny muted"><StaticText source={"Contrôles à faire"} /></span>
+          <strong>{uncontrolled + anomalies}</strong>
+          <span className="tiny muted">{__snaT('{value1} jamais contrôlé(s) · {value2} anomalie(s)', { value1: uncontrolled, value2: anomalies })}</span>
+        </div>
+      </div>
+
+      <Section title={__snaT('Établissements du périmètre')}>
+        {data.schools.length === 0 ? (
+          <p className="small muted"><StaticText source={"Aucun établissement dans votre périmètre."} /></p>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th><StaticText source={"Établissement"} /></th>
+                  <th className="right"><StaticText source={"Élèves"} /></th>
+                  <th className="right"><StaticText source={"Enseignants"} /></th>
+                  <th className="right"><StaticText source={"Classes"} /></th>
+                  <th><StaticText source={"Présence du jour"} /></th>
+                  <th><StaticText source={"Dernier contrôle"} /></th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.schools.map((school) => (
+                  <tr key={school.tenantId}>
+                    <td><strong>{school.name}</strong>{school.units && <div className="tiny muted">{school.units}</div>}</td>
+                    <td className="right">{school.students}</td>
+                    <td className="right">{school.teachers}</td>
+                    <td className="right">{school.classes}</td>
+                    <td>{school.attendanceRecorded === 0
+                      ? <span className="tiny muted"><StaticText source={"Aucun appel saisi"} /></span>
+                      : <span>{school.attendancePresent} / {school.attendanceRecorded}</span>}</td>
+                    <td>{school.lastControl
+                      ? <span className="tiny">{__snaT(CONTROL_LABELS[school.lastControl.status] ?? school.lastControl.status)} · {new Date(school.lastControl.at).toLocaleDateString()}</span>
+                      : <span className="tiny muted"><StaticText source={"Jamais contrôlé"} /></span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+
+      <Section title={__snaT('Tous les utilisateurs du ministère ({value1})', { value1: users.totals.total })}>
+        <div className="ministry-kpis compact">
+          <div className="ministry-kpi"><span className="tiny muted"><StaticText source={"Comptes actifs"} /></span><strong>{users.totals.active}</strong></div>
+          <div className={`ministry-kpi${users.totals.suspended ? ' is-alert' : ''}`}><span className="tiny muted"><StaticText source={"Comptes suspendus"} /></span><strong>{users.totals.suspended}</strong></div>
+          <div className="ministry-kpi"><span className="tiny muted"><StaticText source={"Jamais connectés"} /></span><strong>{users.totals.neverConnected}</strong></div>
+        </div>
+
+        {byUnit.size > 0 && (
+          <div className="ministry-chips" aria-label={__snaT('Répartition par ministère')}>
+            {Array.from(byUnit.entries()).map(([unit, count]) => (
+              <span key={unit} className="ministry-chip">{unit} · <strong>{count}</strong></span>
+            ))}
+          </div>
+        )}
+
+        <div className="ministry-toolbar">
+          <Input type="search" value={userSearch} onChange={(event) => setUserSearch(event.target.value)} placeholder={__snaT('Rechercher par nom, e-mail, ministère ou rôle')} aria-label={__snaT('Rechercher un utilisateur')} />
+          <Select value={userFilter} onChange={(event) => setUserFilter(event.target.value as typeof userFilter)} aria-label={__snaT('Filtrer les utilisateurs')}>
+            <option value="tous">{__snaT('Tous les statuts')}</option>
+            <option value="actif">{__snaT('Actifs')}</option>
+            <option value="suspendu">{__snaT('Suspendus')}</option>
+            <option value="jamais">{__snaT('Jamais connectés')}</option>
+          </Select>
+          <span className="tiny muted">{__snaT('{value1} affiché(s)', { value1: visibleUsers.length })}</span>
+        </div>
+
+        {visibleUsers.length === 0 ? (
+          <p className="small muted"><StaticText source={"Aucun utilisateur ne correspond à ces critères."} /></p>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th><StaticText source={"Nom"} /></th>
+                  <th><StaticText source={"Ministère"} /></th>
+                  <th><StaticText source={"Rôle"} /></th>
+                  <th><StaticText source={"Statut"} /></th>
+                  <th><StaticText source={"Dernière connexion"} /></th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleUsers.map((user) => (
+                  <tr key={user.id}>
+                    <td><strong>{user.name}</strong><div className="tiny muted">{user.email}</div></td>
+                    <td>{user.unitName ?? <span className="tiny muted"><StaticText source={"Sans ministère"} /></span>}</td>
+                    <td>{user.roleLabel ?? <span className="tiny muted"><StaticText source={"Sans rôle"} /></span>}</td>
+                    <td><Badge tone={user.status === 'actif' ? 'success' : 'danger'}>{user.status === 'actif' ? __snaT('Actif') : __snaT('Suspendu')}</Badge></td>
+                    <td className="small">{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : <span className="tiny muted"><StaticText source={"Jamais connecté"} /></span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+    </div>
   );
 }
 

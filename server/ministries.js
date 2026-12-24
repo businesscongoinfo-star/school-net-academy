@@ -429,7 +429,18 @@ export function dashboard(scope) {
     teachers: acc.teachers + row.teachers,
     classes: acc.classes + row.classes,
   }), { schools: 0, students: 0, teachers: 0, classes: 0 });
-  return { country: scope.ministry.country_name, schools, totals, permissions: scope.permissions };
+  // Tous les membres visibles dans le périmètre (le pays voit tout, une unité ses propres membres).
+  const members = membersInScope(scope);
+  const users = {
+    totals: {
+      total: members.length,
+      active: members.filter((member) => member.status === 'actif').length,
+      suspended: members.filter((member) => member.status !== 'actif').length,
+      neverConnected: members.filter((member) => !member.lastLoginAt).length,
+    },
+    items: members,
+  };
+  return { country: scope.ministry.country_name, schools, totals, users, permissions: scope.permissions };
 }
 
 export function recordControl(scope, tenantId, { status, note }, { req }) {

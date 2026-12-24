@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity, History, Landmark, Layers,
@@ -560,7 +560,7 @@ export function Platform() {
         {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
         {activeTab === 'audit' && <AuditTab />}
         {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} isOwner={role === 'owner'} onChanged={invalidate} />}
-        {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} canArchive={role === 'owner'} canManagePlans={role === 'owner'} />}
+        {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} canArchive={role === 'owner'} canManagePlans={role === 'owner'} canEdit={role === 'owner'} />}
         {activeTab === 'newsletter' && (
           <NewsletterTab
             notify={(message, kind) => (kind === 'error' ? toastError(message) : success(message))}
@@ -851,6 +851,158 @@ const PAY_METHOD_LABEL: Record<string, string> = {
   offert: 'Offert', manuel: 'Saisie manuelle',
 };
 
+type EditableSubscription = {
+  id: string; reference: string; plan: string; amount: number; amountFcfa?: number | null; currency: string;
+  method: string; status: string; periodStart: string; periodEnd: string;
+  payerPhone?: string | null; note?: string | null;
+};
+
+const SUBSCRIPTION_METHOD_IDS = ['mobile_money', 'carte', 'virement', 'especes', 'offert', 'manuel'];
+
+/** Modification d'un abonnement existant (super-administration). Seuls les champs modifiés sont envoyés. */
+function SubscriptionEditModal({ target, onClose }: {
+  target: { tenantId: string; currency: string; subscription: EditableSubscription } | null;
+  onClose: () => void;
+}) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  return (
+    <Modal
+      open={Boolean(target)}
+      onClose={onClose}
+      title={__snaT('Modifier l’abonnement')}
+      description={target ? `${target.subscription.reference} · ${target.currency}` : undefined}
+    >
+      {target && (
+        <SubscriptionEditForm key={target.subscription.id} tenantId={target.tenantId} currency={target.currency} subscription={target.subscription} onClose={onClose} />
+      )}
+    </Modal>
+  );
+}
+
+function SubscriptionEditForm({ tenantId, currency, subscription, onClose }: {
+  tenantId: string; currency: string; subscription: EditableSubscription; onClose: () => void;
+}) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const queryClient = useQueryClient();
+  const { success, error: toastError } = useToast();
+  const catalog = useQuery({
+    queryKey: ['platform', 'catalog-admin', currency],
+    queryFn: () => get<PlatformCatalogResponse>(`/platform/catalog/admin?currency=${encodeURIComponent(currency)}`),
+    staleTime: 60_000,
+  });
+  const initial = {
+    plan: subscription.plan,
+    status: subscription.status,
+    method: subscription.method,
+    amount: String(subscription.amount ?? ''),
+    amountFcfa: subscription.amountFcfa == null ? '' : String(subscription.amountFcfa),
+    periodStart: subscription.periodStart.slice(0, 10),
+    periodEnd: subscription.periodEnd.slice(0, 10),
+    payerPhone: subscription.payerPhone ?? '',
+    note: subscription.note ?? '',
+  };
+  const [form, setForm] = useState(initial);
+  const [reason, setReason] = useState('');
+  const planOptions = catalog.data?.plans ?? [];
+  const planIds = planOptions.map((item) => item.id);
+  const changed = (Object.keys(initial) as (keyof typeof initial)[]).filter((key) => form[key] !== initial[key]);
+
+  const save = useMutation({
+    mutationFn: () => {
+      const body: Record<string, unknown> = { reason: reason.trim() };
+      if (form.plan !== initial.plan) body.plan = form.plan;
+      if (form.status !== initial.status) body.status = form.status;
+      if (form.method !== initial.method) body.method = form.method;
+      if (form.amount !== initial.amount) body.amount = Number(form.amount);
+      if (form.amountFcfa !== initial.amountFcfa) body.amountFcfa = Number(form.amountFcfa);
+      if (form.periodStart !== initial.periodStart) body.periodStart = form.periodStart;
+      if (form.periodEnd !== initial.periodEnd) body.periodEnd = form.periodEnd;
+      if (form.payerPhone !== initial.payerPhone) body.payerPhone = form.payerPhone.trim() || null;
+      if (form.note !== initial.note) body.note = form.note.trim() || null;
+      return patch(`/platform/tenants/${tenantId}/subscriptions/${subscription.id}`, body);
+    },
+    onSuccess: () => {
+      success(__snaT('Abonnement {reference} mis à jour. Le motif est inscrit au journal d’audit.', { reference: subscription.reference }));
+      void queryClient.invalidateQueries({ queryKey: ['platform'] });
+      onClose();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Modification impossible.')),
+  });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!changed.length) { toastError(__snaT('Aucune modification à enregistrer.')); return; }
+    if (reason.trim().length < 5) { toastError(__snaT('Indiquez le motif de la modification (5 caractères minimum).')); return; }
+    const amount = Number(form.amount);
+    const amountFcfa = Number(form.amountFcfa);
+    // Un champ vidé ne doit pas partir comme 0 : on refuse plutôt que de réécrire un montant à zéro.
+    const clearedAmount = form.amount.trim() === '' || (initial.amountFcfa !== '' && form.amountFcfa.trim() === '');
+    if (clearedAmount || !Number.isInteger(amount) || amount < 0 || (form.amountFcfa !== '' && (!Number.isInteger(amountFcfa) || amountFcfa < 0))) {
+      toastError(__snaT('Les montants doivent être des nombres entiers positifs.'));
+      return;
+    }
+    if (form.periodEnd <= form.periodStart) { toastError(__snaT('La fin de période doit être après le début.')); return; }
+    save.mutate();
+  };
+
+  return (
+    <form id="subscription-edit-form" className="stack gap-14" onSubmit={submit}>
+      <Field label={__snaT('Offre')}>
+        <Select value={form.plan} onChange={(event) => setForm({ ...form, plan: event.target.value })} disabled={catalog.isLoading}>
+          {!planIds.includes(form.plan) && <option value={form.plan}>{form.plan}</option>}
+          {planOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </Select>
+      </Field>
+      <div className="grid grid-2">
+        <Field label={__snaT('Statut')}>
+          <Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+            <option value="paye">{__snaT('Payé')}</option>
+            <option value="annule">{__snaT('Annulé (saisie erronée)')}</option>
+          </Select>
+        </Field>
+        <Field label={__snaT('Moyen')}>
+          <Select value={form.method} onChange={(event) => setForm({ ...form, method: event.target.value })}>
+            {SUBSCRIPTION_METHOD_IDS.map((id) => <option key={id} value={id}>{PAY_METHOD_LABEL[id] ? __snaT(PAY_METHOD_LABEL[id]) : id}</option>)}
+          </Select>
+        </Field>
+      </div>
+      <div className="grid grid-2">
+        <Field label={`${__snaT('Montant')} (${currency})`}>
+          <Input type="number" min={0} step={1} value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} />
+        </Field>
+        <Field label={__snaT('Équivalent FCFA')}>
+          <Input type="number" min={0} step={1} value={form.amountFcfa} onChange={(event) => setForm({ ...form, amountFcfa: event.target.value })} />
+        </Field>
+      </div>
+      <div className="grid grid-2">
+        <Field label={__snaT('Début de période')}>
+          <Input type="date" value={form.periodStart} onChange={(event) => setForm({ ...form, periodStart: event.target.value })} />
+        </Field>
+        <Field label={__snaT('Fin de période')}>
+          <Input type="date" value={form.periodEnd} onChange={(event) => setForm({ ...form, periodEnd: event.target.value })} />
+        </Field>
+      </div>
+      <Field label={__snaT('Téléphone du payeur')}>
+        <Input value={form.payerPhone} maxLength={40} onChange={(event) => setForm({ ...form, payerPhone: event.target.value })} />
+      </Field>
+      <Field label={__snaT('Note')}>
+        <Textarea rows={2} maxLength={300} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />
+      </Field>
+      <Field label={__snaT('Motif de la modification')} hint={__snaT('Obligatoire, inscrit au journal d’audit.')}>
+        <Textarea rows={2} maxLength={300} value={reason} onChange={(event) => setReason(event.target.value)} />
+      </Field>
+      <p className="tiny muted">{__snaT('Le reçu déjà émis n’est pas réécrit : la modification est tracée avec son motif. Les abonnements archivés ne sont pas modifiables.')}</p>
+      <p className="tiny muted">{changed.length ? __snaT('{value1} champ(s) modifié(s).', { value1: changed.length }) : __snaT('Aucune modification.')}</p>
+      <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
+        <Button type="button" variant="ghost" onClick={onClose}>{__snaT('Annuler')}</Button>
+        <Button type="submit" variant="primary" icon={Save} loading={save.isPending} disabled={!changed.length}>{__snaT('Enregistrer les modifications')}</Button>
+      </div>
+    </form>
+  );
+}
+
 function TenantDrawer({
   tenantId, canManage, role, onClose, onChanged, onSubscribe, notify,
 }: {
@@ -867,6 +1019,7 @@ function TenantDrawer({
   const queryClient = useQueryClient();
   const [manualOpen, setManualOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [editingSubscription, setEditingSubscription] = useState<EditableSubscription | null>(null);
   const [temporary, setTemporary] = useState<{ email: string; url: string; expiresAt: string } | null>(null);
   const [confirm, setConfirm] = useState<'suspend' | 'reset' | null>(null);
   const [manual, setManual] = useState({ plan: 'pro', months: '1', method: 'especes', amount: '', note: '' });
@@ -1079,7 +1232,7 @@ function TenantDrawer({
               ) : (
                 <div className="table-wrap">
                   <table className="table">
-                    <thead><tr><th>{__snaT("Référence")}</th><th>{__snaT("Offre")}</th><th>{__snaT("Montant")}</th><th>{__snaT("Moyen")}</th><th>{__snaT("Période")}</th></tr></thead>
+                    <thead><tr><th>{__snaT("Référence")}</th><th>{__snaT("Offre")}</th><th>{__snaT("Montant")}</th><th>{__snaT("Moyen")}</th><th>{__snaT("Période")}</th>{role === 'owner' && <th className="right">{__snaT("Action")}</th>}</tr></thead>
                     <tbody>
                       {detail.data.subscriptions.map((subscription) => (
                         <tr key={subscription.id}>
@@ -1088,6 +1241,9 @@ function TenantDrawer({
                           <td className="small nowrap">{formatCurrency(subscription.amount, subscription.currency)}</td>
                           <td className="small">{PAY_METHOD_LABEL[subscription.method] ? __snaT(PAY_METHOD_LABEL[subscription.method]) : subscription.method}</td>
                           <td className="small nowrap">{formatDate(subscription.periodStart)} → {formatDate(subscription.periodEnd)}</td>
+                          {role === 'owner' && (
+                            <td className="right"><Button size="sm" variant="ghost" icon={Pencil} onClick={() => setEditingSubscription(subscription)}>{__snaT('Modifier')}</Button></td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -1098,6 +1254,10 @@ function TenantDrawer({
           </div>
         )}
       </Drawer>
+      <SubscriptionEditModal
+        target={editingSubscription && tenantId ? { tenantId, currency: editingSubscription.currency, subscription: editingSubscription } : null}
+        onClose={() => setEditingSubscription(null)}
+      />
 
       <ConfirmDialog
         open={confirm === 'suspend'}
@@ -2895,7 +3055,7 @@ function StaffTab({ canWrite, isOwner, onChanged }: { canWrite: boolean; isOwner
 
 /* ------------------------------- Abonnements ------------------------------ */
 
-function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false }: { onChanged: () => void; canArchive: boolean; canManagePlans?: boolean }) {
+function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false, canEdit = false }: { onChanged: () => void; canArchive: boolean; canManagePlans?: boolean; canEdit?: boolean }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const methodLabel = (id: string) => {
@@ -2909,6 +3069,7 @@ function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false }: { o
   });
 
   const [invoice, setInvoice] = useState<SubscriptionInvoice | null>(null);
+  const [editing, setEditing] = useState<{ tenantId: string; currency: string; subscription: EditableSubscription } | null>(null);
   const items = data?.items ?? [];
 
   return (
@@ -2956,6 +3117,10 @@ function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false }: { o
                     </td>
                     <td className="small">{formatDate(row.periodStart)} → {formatDate(row.periodEnd)}</td>
                     <td className="right">
+                      {canEdit && <Button size="sm" variant="ghost" icon={Pencil} onClick={() => row.tenantId && setEditing({
+                              tenantId: row.tenantId, currency: row.currency,
+                              subscription: { ...row, periodStart: row.periodStart ?? '', periodEnd: row.periodEnd ?? '' },
+                            })}>{__snaT('Modifier')}</Button>}
                       <Button size="sm" variant="ghost" icon={Mail} onClick={() => setInvoice(row)}>{<StaticText source={"Reçu"} />}</Button>
                     </td>
                   </tr>
@@ -2969,6 +3134,8 @@ function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false }: { o
       <PlansPanel canWrite={canManagePlans} />
 
       {canArchive && <FinancialArchives />}
+
+      <SubscriptionEditModal target={editing} onClose={() => setEditing(null)} />
 
       <Modal
         open={Boolean(invoice)}
