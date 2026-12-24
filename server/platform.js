@@ -9,8 +9,10 @@ import {
   familySmsEnabled,
 } from './settings.js';
 import { normalizeInstitutionType } from './institution-types.js';
+import { tenantFeatureEnabled } from './tenant-features.js';
 import { readContent } from './content.js';
 import { publicAppUrl } from './env.js';
+import { listCustomPlans, STANDARD_ADDITION_PLAN_IDS } from './plans.js';
 
 /* ------------------------------- Offres ---------------------------------- */
 
@@ -72,10 +74,10 @@ export const PLANS = [
  * les interfaces d'achat et les calculs serveur utilisent ensuite cette valeur.
  * L'offre Université reste annuelle et requiert toujours une activation manuelle.
  */
-export function getPlanCatalog() {
+export function getPlanCatalog({ includeArchived = false } = {}) {
   const configured = readContent().content?.pricing?.plans ?? [];
   const hasIds = configured.some((plan) => typeof plan?.id === 'string' && plan.id.trim());
-  return PLANS.map((base, index) => {
+  const standard = PLANS.map((base, index) => {
     const override = configured.find((plan) => plan?.id === base.id)
       ?? (!hasIds ? configured[index] : null);
     const price = override?.price == null ? Number.NaN : Number(override.price);
@@ -92,11 +94,24 @@ export function getPlanCatalog() {
       features,
       popular: typeof override?.popular === 'boolean' ? override.popular : Boolean(base.popular),
       manualOnly: base.id === 'universite',
+      canAddSchools: STANDARD_ADDITION_PLAN_IDS.includes(base.id),
+      status: 'actif',
+      custom: false,
     };
   });
+  // Les offres créées par la super-administration suivent les standards.
+  // Une offre archivée n'apparaît que si l'appelant en a besoin (historique).
+  return [...standard, ...listCustomPlans({ includeArchived })];
 }
 
-export const planById = (id) => getPlanCatalog().find((plan) => plan.id === id) ?? null;
+/** Offre connue, y compris archivée : sert aux renouvellements et à l'historique. */
+export const planById = (id) => getPlanCatalog({ includeArchived: true }).find((plan) => plan.id === id) ?? null;
+
+/** Un établissement abonné à cette offre peut-il demander l'ajout d'un autre établissement ? */
+export const planCanAddSchools = (id) => Boolean(planById(id)?.canAddSchools);
+
+/** Offre que l'on peut encore vendre (inscription, paiement, activation). */
+export const sellablePlanById = (id) => getPlanCatalog().find((plan) => plan.id === id) ?? null;
 
 /**
  * Taux indicatifs : 1 FCFA (XAF) = x devise locale.
@@ -219,7 +234,8 @@ export const PLATFORM_ROLES = {
   support: { label: 'Support', scope: 'Assistance aux établissements, lecture des comptes' },
   finance: { label: 'Finance', scope: 'Abonnements, paiements, factures, relances' },
   marketing: { label: 'Marketing', scope: 'Newsletter, campagnes, abonnés, contenus' },
-  closer: { label: 'Closer', scope: 'Prospects, essais en cours, conversions' },
+  closer: { label: 'Chargé commercial', scope: 'Prospects, essais en cours, conversions, demandes d’inscription' },
+  technique: { label: 'Chargé technique', scope: 'Santé des services, journal d’audit, tickets techniques, SMS en échec' },
 };
 
 export const isPlatformStaff = (user) => Boolean(user?.platform_role);
@@ -685,6 +701,17 @@ async function sendSmsWithScope({
     return { id, status: 'simule', provider: 'messaging-paused', error: OUTBOUND_MESSAGING_PAUSED_ERROR, disabled: true };
   }
 
+  if (scope === 'tenant' && tenantId && !tenantFeatureEnabled(tenantId, 'sms')) {
+    const error = 'Les SMS sont désactivés par le contrôle de la super-administration pour cet établissement.';
+    run(
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at,
+                               ${outboxMetadata})
+       VALUES (?, ?, ?, ?, ?, 'simule', 'school-policy', ?, ?, NULL, ?, ?)`,
+      id, tenantId, target || String(to), recordedBody, sensitiveFlag, error, createdAt, ...metadataValues,
+    );
+    return { id, status: 'simule', provider: 'school-policy', error, disabled: true };
+  }
+
   if (scope === 'tenant' && !hasActivePaidSubscription(tenantId)) {
     run(
       `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at,
@@ -1101,9 +1128,11 @@ export async function notifyGuardian(studentId, {
     );
     linked.forEach(addParent);
   }
-  // Les étudiants inscrits en université/institut/centre de formation peuvent
-  // recevoir leur reçu eux-mêmes; la famille garde également sa notification.
-  const shouldNotifyStudent = (kind === 'paiement' || includeStudent) && student.studentType === 'etudiant';
+  // Les étudiants inscrits en université/institut/centre de formation reçoivent
+  // eux aussi les paiements, les relances et les notifications adressées à leur
+  // dossier; la famille conserve sa propre notification.
+  const shouldNotifyStudent = (kind === 'paiement' || kind === 'relance' || includeStudent)
+    && student.studentType === 'etudiant';
   const studentAccount = shouldNotifyStudent
     ? get(`SELECT u.id, u.email, u.name, u.phone FROM student_accounts a
         JOIN users u ON u.id = a.user_id AND u.role = 'student' AND u.status = 'actif'

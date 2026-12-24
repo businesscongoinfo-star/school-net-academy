@@ -41,7 +41,7 @@ const WITHDRAWAL_STATUS: Record<string, string> = {
 /** Paiements en ligne Monerails, pays autorisés et retraits des établissements. */
 export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canWrite: boolean; canConfigure: boolean; currency?: string }) {
   const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
   const queryClient = useQueryClient();
   const { success, error: toastError } = useToast();
   const [minimum, setMinimum] = useState('');
@@ -103,7 +103,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
           value={network.data ? formatNumber(open) : '—'}
           icon={Globe2}
           loading={network.isLoading}
-          foot={network.data ? `${formatNumber(countries.length)} pays configurés` : 'Couverture des encaissements'}
+          foot={network.data ? __snaT('{count} pays configurés', { count: formatNumber(countries.length) }) : __snaT('Couverture des encaissements')}
         />
         <StatCard
           label="Paiement en ligne"
@@ -119,7 +119,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
           icon={Banknote}
           tone={pending.length ? 'amber' : 'primary'}
           loading={withdrawals.isLoading}
-          foot={withdrawals.data ? 'Demandes en attente de décision' : 'Demandes des établissements'}
+          foot={__snaT(withdrawals.data ? 'Demandes en attente de décision' : 'Demandes des établissements')}
         />
       </div>
 
@@ -229,7 +229,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
               <div className="payment-provider-copy">
                 <div className="cell-main">{monerails?.label ?? 'Monerails'}</div>
                 <div className="muted-xs">
-                  Page hébergée · {monerails?.hasKey ? `clé ${monerails.keyHint}` : 'clé API absente'} · {monerails?.hasWebhookSecret ? 'webhook signé configuré' : 'secret webhook absent'}
+                  {__snaT('Page hébergée · {keyPart} · {webhookPart}', { keyPart: monerails?.hasKey ? __snaT('clé {hint}', { hint: monerails.keyHint ?? '' }) : __snaT('clé API absente'), webhookPart: monerails?.hasWebhookSecret ? __snaT('webhook signé configuré') : __snaT('secret webhook absent') })}
                 </div>
               </div>
               <Badge tone={monerails?.ready ? 'success' : 'warning'}>
@@ -266,7 +266,7 @@ export function PaymentsTab({ canWrite, canConfigure, currency = 'XAF' }: { canW
 
           <SectionHead
             title="Demandes de retrait"
-            action={<Badge tone={canWrite ? 'primary' : 'neutral'}>{canWrite ? 'Décisions autorisées' : 'Lecture seule'}</Badge>}
+            action={<Badge tone={canWrite ? 'primary' : 'neutral'}>{__snaT(canWrite ? 'Décisions autorisées' : 'Lecture seule')}</Badge>}
           />
           {withdrawals.isLoading ? (
             <TableSkeleton rows={3} cols={3} />

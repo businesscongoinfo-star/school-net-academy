@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Activity, History, Layers,
+  Activity, History, Landmark, Layers,
   Building2, CalendarClock, CreditCard, Crown, DollarSign, Headphones, Mail, Megaphone,
   MessageSquare, Pencil, Plus, RefreshCw, Send, ShieldCheck, Target, Trash2, TrendingUp,
   UserPlus, Users, Wallet, Wifi, XCircle, Copy, Check, MailCheck, AlertTriangle, LogIn,
   Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign, Globe2, Eye, Monitor,
   Search, X, Menu, ChevronRight, CalendarDays, Download, LogOut, Settings2, ExternalLink,
-  Power, CalendarPlus, CircleSlash, Undo2, Info,
+  Power, CalendarPlus, CircleSlash, Undo2, Info, Wrench,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { preserveAuthForNextNavigation, useAuth } from '../lib/auth';
@@ -26,9 +26,12 @@ import { PageViewsTab } from './platform/PageViewsTab';
 import { PublicSitePreviewTab } from './platform/PublicSitePreviewTab';
 import { SupportTab } from './platform/SupportTab';
 import { AuditTab } from './platform/AuditTab';
+import { MinistriesTab } from './platform/MinistriesTab';
+import { ReportProfilesTab } from './platform/ReportProfilesTab';
 import { ContentTab } from './platform/ContentTab';
 import { PaymentsTab } from './platform/PaymentsTab';
 import { FinancialArchives } from './platform/FinancialArchives';
+import { PlansPanel } from './platform/PlansPanel';
 import { AccessRequestsPanel } from './platform/AccessRequests';
 import { useLanguage, translate } from '../lib/language';
 import { PUBLIC_COPY } from '../lib/public-languages';
@@ -38,15 +41,16 @@ import { formatDate, formatDateTime, formatNumber, initials as initialsOf, relat
 import { datedFilename, downloadCsv } from '../lib/csv';
 import { prepareBrandingImage } from '../lib/image';
 import type {
-  NewsletterCampaign, NewsletterSubscriber, PlatformOverview, PlatformStaff, PlatformTenant,
+  NewsletterCampaign, NewsletterSubscriber, PlatformCustomRole, PlatformOverview, PlatformStaff, PlatformTenant,
   PlatformRole, Plan, SmsMessage, SubscriptionInvoice, TenantSummary,
 } from '../lib/types';
 import { INSTITUTION_TYPE_OPTIONS, institutionTypeLabel } from '../lib/institution-types';
 import { StaticText } from '../components/static-text';
+import RELAY_SCRIPT from '../../../apps-script/SchoolNetMailRelay.gs?raw';
 
 
 type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'views' | 'preview' | 'support' | 'audit'
-  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments';
+  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments' | 'ministries' | 'bulletins';
 
 const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'overview', label: "Vue d'ensemble", icon: TrendingUp },
@@ -58,6 +62,8 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'support', label: 'Support', icon: Headphones },
   { id: 'audit', label: 'Journal d’audit', icon: History },
   { id: 'staff', label: 'Équipe plateforme', icon: Users },
+  { id: 'ministries', label: 'Ministères par pays', icon: Landmark },
+  { id: 'bulletins', label: 'Bulletins par pays', icon: Landmark },
   { id: 'subscriptions', label: 'Abonnements', icon: Wallet },
   { id: 'newsletter', label: 'Newsletter', icon: Megaphone },
   { id: 'sms', label: 'SMS & WhatsApp', icon: MessageSquare },
@@ -67,12 +73,13 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
 ];
 
 const ROLE_CAPS: Record<PlatformRole, TabId[]> = {
-  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
-  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
-  support: ['overview', 'tenants', 'health', 'support', 'staff', 'sms'],
+  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
+  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
+  support: ['overview', 'tenants', 'health', 'support', 'staff', 'ministries', 'bulletins', 'sms'],
   finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms', 'payments'],
   marketing: ['overview', 'newsletter', 'content'],
   closer: ['overview', 'tenants'],
+  technique: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'sms', 'integrations'],
 };
 
 export const PLATFORM_ROLE_LABEL: Record<PlatformRole, string> = {
@@ -81,7 +88,8 @@ export const PLATFORM_ROLE_LABEL: Record<PlatformRole, string> = {
   support: 'Support',
   finance: 'Financier',
   marketing: 'Marketeur',
-  closer: 'Closer',
+  closer: 'Chargé commercial',
+  technique: 'Chargé technique',
 };
 
 const ROLE_MISSION: Record<PlatformRole, string> = {
@@ -91,11 +99,12 @@ const ROLE_MISSION: Record<PlatformRole, string> = {
   finance: "Suit la facturation, encaisse les abonnements, analyse les revenus.",
   marketing: "Conçoit et envoie les campagnes newsletter, anime la base d'abonnés.",
   closer: "Convertit les essais en abonnements payants et relance les comptes bloqués.",
+  technique: "Surveille la santé des services, traite les tickets techniques et les SMS en échec.",
 };
 
 const ROLE_ICON: Record<PlatformRole, typeof Crown> = {
   owner: Crown, manager: ShieldCheck, support: Headphones, finance: DollarSign,
-  marketing: Megaphone, closer: Target,
+  marketing: Megaphone, closer: Target, technique: Wrench,
 };
 
 const TENANT_STATUS: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
@@ -236,6 +245,14 @@ const TAB_META: Record<TabId, {
     label: 'Équipe plateforme', title: 'Équipe plateforme', group: 'systeme', icon: Users,
     subtitle: 'Agents, rôles et périmètres d’accès à la super administration.',
   },
+  ministries: {
+    label: 'Ministères par pays', title: 'Ministères par pays', group: 'systeme', icon: Landmark,
+    subtitle: 'Espaces des ministères par pays : ministères, rôles, établissements liés et membres. La plateforme garde la main sur tout.',
+  },
+  bulletins: {
+    label: 'Bulletins par pays', title: 'Bulletins par pays', group: 'systeme', icon: Landmark,
+    subtitle: 'Modèle de bulletin de chaque pays africain : ministère, périodes, échelle, seuil, mentions et signatures. Un établissement garde son propre réglage.',
+  },
   integrations: {
     label: 'Intégrations', title: 'Intégrations & clés', group: 'systeme', icon: Wifi,
     subtitle: 'Fournisseurs e-mail, SMS, IA et journal des envois transactionnels.',
@@ -337,9 +354,9 @@ export function Platform() {
 
   const probe = monitor.data?.probe;
   const probeTone = probe?.status === 'ok' ? 'success' : probe?.status === 'attention' ? 'warning' : 'danger';
-  const probeLabel = probe?.status === 'ok' ? 'Services opérationnels'
+  const probeLabel = __snaT(probe?.status === 'ok' ? 'Services opérationnels'
     : probe?.status === 'attention' ? 'Services à surveiller'
-      : probe ? 'Incident en cours' : 'État inconnu';
+      : probe ? 'Incident en cours' : 'État inconnu');
 
   const meta = TAB_META[activeTab];
   const groupLabel = NAV_GROUPS.find((group) => group.id === meta.group)?.label ?? '';
@@ -535,13 +552,15 @@ export function Platform() {
         {activeTab === 'overview' && !['owner', 'manager'].includes(role) && <RoleWorkspace role={role} onNavigate={go} />}
         {activeTab === 'tenants' && <TenantsTab role={role} canManage={['manager', 'finance', 'owner'].includes(role)} onChanged={invalidate} />}
         {activeTab === 'modules' && <ModulesTab canWrite={['manager', 'owner'].includes(role)} />}
+        {activeTab === 'ministries' && <MinistriesTab canWrite={['manager', 'owner'].includes(role)} />}
+        {activeTab === 'bulletins' && <ReportProfilesTab canWrite={['manager', 'owner'].includes(role)} />}
         {activeTab === 'health' && <HealthTab />}
         {activeTab === 'views' && role === 'owner' && <PageViewsTab />}
         {activeTab === 'preview' && role === 'owner' && <PublicSitePreviewTab />}
         {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
         {activeTab === 'audit' && <AuditTab />}
-        {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} onChanged={invalidate} />}
-        {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} canArchive={role === 'owner'} />}
+        {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} isOwner={role === 'owner'} onChanged={invalidate} />}
+        {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} canArchive={role === 'owner'} canManagePlans={['owner', 'manager', 'finance'].includes(role)} canEditCustomPlans={role === 'owner'} canEdit={role === 'owner'} />}
         {activeTab === 'newsletter' && (
           <NewsletterTab
             notify={(message, kind) => (kind === 'error' ? toastError(message) : success(message))}
@@ -832,6 +851,158 @@ const PAY_METHOD_LABEL: Record<string, string> = {
   offert: 'Offert', manuel: 'Saisie manuelle',
 };
 
+type EditableSubscription = {
+  id: string; reference: string; plan: string; amount: number; amountFcfa?: number | null; currency: string;
+  method: string; status: string; periodStart: string; periodEnd: string;
+  payerPhone?: string | null; note?: string | null;
+};
+
+const SUBSCRIPTION_METHOD_IDS = ['mobile_money', 'carte', 'virement', 'especes', 'offert', 'manuel'];
+
+/** Modification d'un abonnement existant (super-administration). Seuls les champs modifiés sont envoyés. */
+function SubscriptionEditModal({ target, onClose }: {
+  target: { tenantId: string; currency: string; subscription: EditableSubscription } | null;
+  onClose: () => void;
+}) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  return (
+    <Modal
+      open={Boolean(target)}
+      onClose={onClose}
+      title={__snaT('Modifier l’abonnement')}
+      description={target ? `${target.subscription.reference} · ${target.currency}` : undefined}
+    >
+      {target && (
+        <SubscriptionEditForm key={target.subscription.id} tenantId={target.tenantId} currency={target.currency} subscription={target.subscription} onClose={onClose} />
+      )}
+    </Modal>
+  );
+}
+
+function SubscriptionEditForm({ tenantId, currency, subscription, onClose }: {
+  tenantId: string; currency: string; subscription: EditableSubscription; onClose: () => void;
+}) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const queryClient = useQueryClient();
+  const { success, error: toastError } = useToast();
+  const catalog = useQuery({
+    queryKey: ['platform', 'catalog-admin', currency],
+    queryFn: () => get<PlatformCatalogResponse>(`/platform/catalog/admin?currency=${encodeURIComponent(currency)}`),
+    staleTime: 60_000,
+  });
+  const initial = {
+    plan: subscription.plan,
+    status: subscription.status,
+    method: subscription.method,
+    amount: String(subscription.amount ?? ''),
+    amountFcfa: subscription.amountFcfa == null ? '' : String(subscription.amountFcfa),
+    periodStart: subscription.periodStart.slice(0, 10),
+    periodEnd: subscription.periodEnd.slice(0, 10),
+    payerPhone: subscription.payerPhone ?? '',
+    note: subscription.note ?? '',
+  };
+  const [form, setForm] = useState(initial);
+  const [reason, setReason] = useState('');
+  const planOptions = catalog.data?.plans ?? [];
+  const planIds = planOptions.map((item) => item.id);
+  const changed = (Object.keys(initial) as (keyof typeof initial)[]).filter((key) => form[key] !== initial[key]);
+
+  const save = useMutation({
+    mutationFn: () => {
+      const body: Record<string, unknown> = { reason: reason.trim() };
+      if (form.plan !== initial.plan) body.plan = form.plan;
+      if (form.status !== initial.status) body.status = form.status;
+      if (form.method !== initial.method) body.method = form.method;
+      if (form.amount !== initial.amount) body.amount = Number(form.amount);
+      if (form.amountFcfa !== initial.amountFcfa) body.amountFcfa = Number(form.amountFcfa);
+      if (form.periodStart !== initial.periodStart) body.periodStart = form.periodStart;
+      if (form.periodEnd !== initial.periodEnd) body.periodEnd = form.periodEnd;
+      if (form.payerPhone !== initial.payerPhone) body.payerPhone = form.payerPhone.trim() || null;
+      if (form.note !== initial.note) body.note = form.note.trim() || null;
+      return patch(`/platform/tenants/${tenantId}/subscriptions/${subscription.id}`, body);
+    },
+    onSuccess: () => {
+      success(__snaT('Abonnement {reference} mis à jour. Le motif est inscrit au journal d’audit.', { reference: subscription.reference }));
+      void queryClient.invalidateQueries({ queryKey: ['platform'] });
+      onClose();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Modification impossible.')),
+  });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!changed.length) { toastError(__snaT('Aucune modification à enregistrer.')); return; }
+    if (reason.trim().length < 5) { toastError(__snaT('Indiquez le motif de la modification (5 caractères minimum).')); return; }
+    const amount = Number(form.amount);
+    const amountFcfa = Number(form.amountFcfa);
+    // Un champ vidé ne doit pas partir comme 0 : on refuse plutôt que de réécrire un montant à zéro.
+    const clearedAmount = form.amount.trim() === '' || (initial.amountFcfa !== '' && form.amountFcfa.trim() === '');
+    if (clearedAmount || !Number.isInteger(amount) || amount < 0 || (form.amountFcfa !== '' && (!Number.isInteger(amountFcfa) || amountFcfa < 0))) {
+      toastError(__snaT('Les montants doivent être des nombres entiers positifs.'));
+      return;
+    }
+    if (form.periodEnd <= form.periodStart) { toastError(__snaT('La fin de période doit être après le début.')); return; }
+    save.mutate();
+  };
+
+  return (
+    <form id="subscription-edit-form" className="stack gap-14" onSubmit={submit}>
+      <Field label={__snaT('Offre')}>
+        <Select value={form.plan} onChange={(event) => setForm({ ...form, plan: event.target.value })} disabled={catalog.isLoading}>
+          {!planIds.includes(form.plan) && <option value={form.plan}>{form.plan}</option>}
+          {planOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </Select>
+      </Field>
+      <div className="grid grid-2">
+        <Field label={__snaT('Statut')}>
+          <Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+            <option value="paye">{__snaT('Payé')}</option>
+            <option value="annule">{__snaT('Annulé (saisie erronée)')}</option>
+          </Select>
+        </Field>
+        <Field label={__snaT('Moyen')}>
+          <Select value={form.method} onChange={(event) => setForm({ ...form, method: event.target.value })}>
+            {SUBSCRIPTION_METHOD_IDS.map((id) => <option key={id} value={id}>{PAY_METHOD_LABEL[id] ? __snaT(PAY_METHOD_LABEL[id]) : id}</option>)}
+          </Select>
+        </Field>
+      </div>
+      <div className="grid grid-2">
+        <Field label={`${__snaT('Montant')} (${currency})`}>
+          <Input type="number" min={0} step={1} value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} />
+        </Field>
+        <Field label={__snaT('Équivalent FCFA')}>
+          <Input type="number" min={0} step={1} value={form.amountFcfa} onChange={(event) => setForm({ ...form, amountFcfa: event.target.value })} />
+        </Field>
+      </div>
+      <div className="grid grid-2">
+        <Field label={__snaT('Début de période')}>
+          <Input type="date" value={form.periodStart} onChange={(event) => setForm({ ...form, periodStart: event.target.value })} />
+        </Field>
+        <Field label={__snaT('Fin de période')}>
+          <Input type="date" value={form.periodEnd} onChange={(event) => setForm({ ...form, periodEnd: event.target.value })} />
+        </Field>
+      </div>
+      <Field label={__snaT('Téléphone du payeur')}>
+        <Input value={form.payerPhone} maxLength={40} onChange={(event) => setForm({ ...form, payerPhone: event.target.value })} />
+      </Field>
+      <Field label={__snaT('Note')}>
+        <Textarea rows={2} maxLength={300} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />
+      </Field>
+      <Field label={__snaT('Motif de la modification')} hint={__snaT('Obligatoire, inscrit au journal d’audit.')}>
+        <Textarea rows={2} maxLength={300} value={reason} onChange={(event) => setReason(event.target.value)} />
+      </Field>
+      <p className="tiny muted">{__snaT('Le reçu déjà émis n’est pas réécrit : la modification est tracée avec son motif. Les abonnements archivés ne sont pas modifiables.')}</p>
+      <p className="tiny muted">{changed.length ? __snaT('{value1} champ(s) modifié(s).', { value1: changed.length }) : __snaT('Aucune modification.')}</p>
+      <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
+        <Button type="button" variant="ghost" onClick={onClose}>{__snaT('Annuler')}</Button>
+        <Button type="submit" variant="primary" icon={Save} loading={save.isPending} disabled={!changed.length}>{__snaT('Enregistrer les modifications')}</Button>
+      </div>
+    </form>
+  );
+}
+
 function TenantDrawer({
   tenantId, canManage, role, onClose, onChanged, onSubscribe, notify,
 }: {
@@ -848,10 +1019,10 @@ function TenantDrawer({
   const queryClient = useQueryClient();
   const [manualOpen, setManualOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
-  const [temporary, setTemporary] = useState<{ email: string; password: string } | null>(null);
+  const [editingSubscription, setEditingSubscription] = useState<EditableSubscription | null>(null);
+  const [temporary, setTemporary] = useState<{ email: string; url: string; expiresAt: string } | null>(null);
   const [confirm, setConfirm] = useState<'suspend' | 'reset' | null>(null);
   const [manual, setManual] = useState({ plan: 'pro', months: '1', method: 'especes', amount: '', note: '' });
-  const manualTermMonths = manual.plan === 'universite' ? 12 : Number(manual.months) || 1;
   const [form, setForm] = useState({ name: '', email: '', phone: '', city: '', seats: '10' });
 
   const detail = useQuery({
@@ -870,6 +1041,9 @@ function TenantDrawer({
     staleTime: 60_000,
   });
   const manualPlanInfo = pricing.data?.plans.find((item) => item.id === manual.plan);
+  const isAnnualPlanId = (id: string) => pricing.data?.plans.find((item) => item.id === id)?.period === 'an';
+  const manualIsAnnual = isAnnualPlanId(manual.plan);
+  const manualTermMonths = manualIsAnnual ? 12 : Number(manual.months) || 1;
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['platform'] });
@@ -913,9 +1087,9 @@ function TenantDrawer({
   });
 
   const resetAccess = useMutation({
-    mutationFn: () => post<{ email: string; temporaryPassword: string }>(`/platform/tenants/${tenantId}/owner/access`),
+    mutationFn: () => post<{ email: string; accessLink: { url: string; expiresAt: string }; mail?: string }>(`/platform/tenants/${tenantId}/owner/access`),
     onSuccess: (result) => {
-      setTemporary({ email: result.email, password: result.temporaryPassword });
+      setTemporary({ email: result.email, url: result.accessLink.url, expiresAt: result.accessLink.expiresAt });
       refresh();
     },
     onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Réinitialisation impossible.')), 'error'),
@@ -1014,11 +1188,11 @@ function TenantDrawer({
               <div className="callout success">
                 <KeyRound size={16} />
                 <div className="grow">
-                  <strong>{<StaticText source={"Accès réinitialisé — "} />}{temporary.email}</strong>
-                  <p className="small">{<StaticText source={"Mot de passe provisoire : "} />}<code className="mono-strong">{temporary.password}</code>
-                    <br />{<StaticText source={"Transmettez-le à la direction ; le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail."} />}</p>
+                  <strong>{<StaticText source={"Lien d’accès créé — "} />}{temporary.email}</strong>
+                  <p className="small">{<StaticText source={"Transmettez ce lien personnel à la direction : elle y choisit son mot de passe. Valable jusqu’au "} />}{new Date(temporary.expiresAt).toLocaleDateString('fr-FR')}, {<StaticText source={"à usage unique."} />}</p>
+                  <code className="tiny" style={{ display: 'block', wordBreak: 'break-all' }}>{temporary.url}</code>
                 </div>
-                <Button size="sm" variant="secondary" icon={Copy} onClick={() => { void navigator.clipboard?.writeText(temporary.password); notify(__snaT('Mot de passe copié.'), 'success'); }}>{<StaticText source={"Copier"} />}</Button>
+                <Button size="sm" variant="secondary" icon={Copy} onClick={() => { void navigator.clipboard?.writeText(temporary.url); notify(__snaT('Lien copié.'), 'success'); }}>{<StaticText source={"Copier"} />}</Button>
               </div>
             )}
 
@@ -1058,7 +1232,7 @@ function TenantDrawer({
               ) : (
                 <div className="table-wrap">
                   <table className="table">
-                    <thead><tr><th>{__snaT("Référence")}</th><th>{__snaT("Offre")}</th><th>{__snaT("Montant")}</th><th>{__snaT("Moyen")}</th><th>{__snaT("Période")}</th></tr></thead>
+                    <thead><tr><th>{__snaT("Référence")}</th><th>{__snaT("Offre")}</th><th>{__snaT("Montant")}</th><th>{__snaT("Moyen")}</th><th>{__snaT("Période")}</th>{role === 'owner' && <th className="right">{__snaT("Action")}</th>}</tr></thead>
                     <tbody>
                       {detail.data.subscriptions.map((subscription) => (
                         <tr key={subscription.id}>
@@ -1067,6 +1241,9 @@ function TenantDrawer({
                           <td className="small nowrap">{formatCurrency(subscription.amount, subscription.currency)}</td>
                           <td className="small">{PAY_METHOD_LABEL[subscription.method] ? __snaT(PAY_METHOD_LABEL[subscription.method]) : subscription.method}</td>
                           <td className="small nowrap">{formatDate(subscription.periodStart)} → {formatDate(subscription.periodEnd)}</td>
+                          {role === 'owner' && (
+                            <td className="right"><Button size="sm" variant="ghost" icon={Pencil} onClick={() => setEditingSubscription(subscription)}>{__snaT('Modifier')}</Button></td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -1077,6 +1254,10 @@ function TenantDrawer({
           </div>
         )}
       </Drawer>
+      <SubscriptionEditModal
+        target={editingSubscription && tenantId ? { tenantId, currency: editingSubscription.currency, subscription: editingSubscription } : null}
+        onClose={() => setEditingSubscription(null)}
+      />
 
       <ConfirmDialog
         open={confirm === 'suspend'}
@@ -1119,19 +1300,19 @@ function TenantDrawer({
               <Select value={manual.plan} onChange={(event) => setManual((current) => ({
                 ...current,
                 plan: event.target.value,
-                months: event.target.value === 'universite' ? '12'
-                  : current.plan === 'universite' ? '1' : current.months,
+                months: isAnnualPlanId(event.target.value) ? '12'
+                  : isAnnualPlanId(current.plan) ? '1' : current.months,
               }))}>
-                <option value="essentiel">{<StaticText source={"Essentiel"} />}</option>
-                <option value="pro">{<StaticText source={"Pro"} />}</option>
-                <option value="universite">{<StaticText source={"Université"} />}</option>
+                {(pricing.data?.plans ?? []).map((item) => (
+                  <option key={item.id} value={item.id}>{item.name}</option>
+                ))}
               </Select>
             </Field>
-            <Field label={__snaT("Durée (mois)")} hint={manual.plan === 'universite'
-              ? __snaT('Offre Université : engagement annuel fixe de {count} mois.', { count: manualTermMonths })
+            <Field label={__snaT("Durée (mois)")} hint={manualIsAnnual
+              ? __snaT('Offre annuelle : engagement fixe de {count} mois.', { count: manualTermMonths })
               : __snaT('S’ajoute à la période en cours si elle n’est pas terminée.')}>
-              <Select value={manual.plan === 'universite' ? '12' : manual.months}
-                disabled={manual.plan === 'universite'}
+              <Select value={manualIsAnnual ? '12' : manual.months}
+                disabled={manualIsAnnual}
                 onChange={(event) => setManual({ ...manual, months: event.target.value })}>
                 {['1', '2', '3', '6', '12'].map((month) => <option key={month} value={month}>{month}{<StaticText source={" mois"} />}</option>)}
               </Select>
@@ -1269,6 +1450,7 @@ function RoleWorkspace({ role, onNavigate }: { role: string; onNavigate: (tab: T
     finance: { intro: 'Suivez les abonnements et les demandes de retrait ; les transferts restent manuels.', metrics: [['retraits', 'Retraits à traiter'], ['abonnements', 'Abonnements enregistrés'], ['tickets', 'Tickets de facturation ouverts']], actions: [['payments', 'Traiter les retraits'], ['subscriptions', 'Suivre les abonnements'], ['support', 'Tickets de facturation'], ['tenants', 'Consulter les établissements']] },
     marketing: { intro: 'Animez la communication et actualisez le site public.', metrics: [['abonnes', 'Abonnés actifs'], ['brouillons', 'Campagnes en brouillon'], ['campagnes', 'Campagnes envoyées']], actions: [['newsletter', 'Préparer une campagne'], ['content', 'Modifier le site public']] },
     closer: { intro: 'Accompagnez les prospects, créez les établissements et suivez leurs essais.', metrics: [['essais', 'Établissements en essai'], ['bloques', 'Accès bloqués'], ['actifs', 'Établissements actifs']], actions: [['tenants', 'Suivre les établissements']] },
+    technique: { intro: 'Surveillez les services, traitez les tickets techniques et les SMS en échec.', metrics: [['ticketsTechniques', 'Tickets techniques ouverts'], ['smsEchecs', 'SMS en échec']], actions: [['health', 'Santé technique'], ['support', 'Tickets techniques'], ['sms', 'SMS & WhatsApp'], ['modules', 'Services par établissement']] },
   };
   const item = config[role];
   if (!item) return null;
@@ -1749,6 +1931,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
         )}
       </Card>
 
+      {['owner', 'manager', 'support'].includes(role) && <SandboxesPanel role={role} />}
       {role === 'owner' && <TenantArchivesPanel />}
 
       <ConvertModal tenant={target} onClose={() => setTarget(null)} onDone={() => { onChanged(); setTarget(null); }} />
@@ -1925,6 +2108,12 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
   );
 }
 
+type SandboxSummary = {
+  id: string; name: string; ownerEmail: string | null; createdAt: string;
+  expiresAt: string | null; validatedAt: string | null;
+  status: 'active' | 'expiree' | 'validee'; students: number; admins: number;
+};
+
 type TenantArchiveSummary = {
   id: string;
   tenantId: string;
@@ -1950,6 +2139,8 @@ function downloadTenantArchive(archiveId: string) {
 function TenantArchivesPanel() {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string) => translate(__snaLanguage, text);
+  const queryClient = useQueryClient();
+  const [restoring, setRestoring] = useState<TenantArchiveSummary | null>(null);
   const archives = useQuery({
     queryKey: ['platform', 'tenant-archives'],
     queryFn: () => get<{ total: number; items: TenantArchiveSummary[] }>('/platform/tenant-archives'),
@@ -1998,17 +2189,150 @@ function TenantArchivesPanel() {
                   </div>
                   {summary && <div className="tiny muted tenant-archive-counts">{summary}</div>}
                 </div>
-                <Button
-                  variant="secondary"
-                  icon={Download}
-                  onClick={() => downloadTenantArchive(archive.id)}
-                >{__snaT('Télécharger JSON')}</Button>
+                <div className="row gap-8 wrap">
+                  <Button
+                    variant="secondary"
+                    icon={Download}
+                    onClick={() => downloadTenantArchive(archive.id)}
+                  >{__snaT('Télécharger JSON')}</Button>
+                  {archive.status === 'deleted' && (
+                    <Button variant="soft" icon={Undo2} onClick={() => setRestoring(archive)}>
+                      {__snaT('Réintégrer')}
+                    </Button>
+                  )}
+                </div>
               </article>
             );
           })}
         </div>
       )}
+      {restoring && (
+        <RestoreTenantDialog
+          archive={restoring}
+          onClose={() => setRestoring(null)}
+          onRestored={() => {
+            setRestoring(null);
+            void queryClient.invalidateQueries({ queryKey: ['platform', 'tenant-archives'] });
+            void queryClient.invalidateQueries({ queryKey: ['platform', 'tenants'] });
+          }}
+        />
+      )}
     </Card>
+  );
+}
+
+/** Démonstrations créées par les établissements : suivi, validation et expiration. */
+function SandboxesPanel({ role }: { role: string }) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const queryClient = useQueryClient();
+  const canValidate = role === 'owner' || role === 'manager';
+  const sandboxes = useQuery({
+    queryKey: ['platform', 'sandboxes'],
+    queryFn: () => get<{ items: SandboxSummary[] }>('/platform/sandboxes'),
+  });
+  const validate = useMutation({
+    mutationFn: (id: string) => post(`/platform/sandboxes/${encodeURIComponent(id)}/validate`, {}),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['platform', 'sandboxes'] });
+    },
+  });
+  const items = sandboxes.data?.items ?? [];
+  const statusLabel: Record<SandboxSummary['status'], string> = {
+    active: __snaT('Démonstration active'),
+    expiree: __snaT('Démonstration expirée'),
+    validee: __snaT('Validée'),
+  };
+  return (
+    <Card className="sandboxes-card">
+      <div className="card-head">
+        <div>
+          <h3>{__snaT('Démonstrations des établissements')}</h3>
+          <p className="card-sub">{__snaT('Espaces isolés créés depuis la page Démonstration. Ils expirent après 14 jours et n’envoient ni e-mail réel ni demande de paiement.')}</p>
+        </div>
+        <Badge tone="neutral">{items.length}</Badge>
+      </div>
+      {sandboxes.isLoading ? (
+        <div className="card-body"><TableSkeleton rows={2} cols={4} /></div>
+      ) : sandboxes.isError ? (
+        <div className="card-body"><div className="callout warning">{__snaT('Impossible de charger les démonstrations. Actualisez la page.')}</div></div>
+      ) : !items.length ? (
+        <div className="card-body"><EmptyState title={__snaT('Aucune démonstration')} description={__snaT('Les démonstrations créées par les établissements apparaîtront ici.')} icon={Info} /></div>
+      ) : (
+        <div className="tenant-archive-list">
+          {items.map((sandbox) => (
+            <article className="tenant-archive-row" key={sandbox.id}>
+              <div className="tenant-archive-main">
+                <div className="row gap-8 wrap">
+                  <strong>{sandbox.name}</strong>
+                  <Badge tone={sandbox.status === 'expiree' ? 'danger' : sandbox.status === 'validee' ? 'success' : 'warning'} dot>
+                    {statusLabel[sandbox.status]}
+                  </Badge>
+                </div>
+                <div className="tiny muted mt-4">
+                  {sandbox.ownerEmail} · {__snaT('Créée le {date}', { date: formatDateTime(sandbox.createdAt) })}
+                  {sandbox.expiresAt ? ` · ${__snaT('Expire le {date}', { date: formatDateTime(sandbox.expiresAt) })}` : ''}
+                  {` · ${__snaT('{count} élève(s)', { count: sandbox.students })}`}
+                </div>
+              </div>
+              {canValidate && sandbox.status !== 'validee' && (
+                <Button variant="soft" icon={ShieldCheck} loading={validate.isPending} onClick={() => validate.mutate(sandbox.id)}>
+                  {__snaT('Valider')}
+                </Button>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** Réintégration d'un établissement supprimé : nom exact et motif, aucune donnée modifiée en cas d'échec. */
+function RestoreTenantDialog({
+  archive, onClose, onRestored,
+}: { archive: TenantArchiveSummary; onClose: () => void; onRestored: () => void }) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const [confirmation, setConfirmation] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const { success } = useToast();
+  const restore = useMutation({
+    mutationFn: () => post<{ ok: boolean; rowsRestored: number; accountsNote: string }>(
+      `/platform/tenant-archives/${encodeURIComponent(archive.id)}/restore`,
+      { confirmation, reason },
+    ),
+    onSuccess: (result) => {
+      setError(null);
+      onRestored();
+      success(__snaT('Établissement réintégré : {rows} lignes restaurées.', { rows: result.rowsRestored }));
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : __snaT('Réintégration impossible.')),
+  });
+  const ready = confirmation.trim() === archive.tenantName.trim() && reason.trim().length >= 5;
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="restore-tenant-title">
+      <div className="modal">
+        <h3 id="restore-tenant-title">{__snaT('Réintégrer')} {archive.tenantName}</h3>
+        <p className="tiny muted">
+          {__snaT('Les données sont restaurées depuis l’archive. Les mots de passe ne sont pas dans l’archive : la direction devra recevoir un lien d’accès sécurisé.')}
+        </p>
+        <Field label={__snaT('Tapez le nom exact de l’établissement')} htmlFor="restore-confirm">
+          <Input id="restore-confirm" value={confirmation} onChange={(e) => setConfirmation(e.target.value)} />
+        </Field>
+        <Field label={__snaT('Motif (5 caractères minimum)')} htmlFor="restore-reason">
+          <Input id="restore-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+        {error && <div className="callout warning">{error}</div>}
+        <div className="row gap-8 end">
+          <Button variant="ghost" onClick={onClose}>{__snaT('Annuler')}</Button>
+          <Button variant="primary" icon={Undo2} disabled={!ready} loading={restore.isPending} onClick={() => restore.mutate()}>
+            {__snaT('Réintégrer')}
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -2023,16 +2347,16 @@ function CreateTenantModal({
     name: '', kind: 'ecole' as 'ecole' | 'universite' | 'mixte', institutionType: 'ecole',
     country: 'Congo-Brazzaville', countryCode: 'CG', currency: 'XAF', ownerName: '', email: '', phone: '', plan: 'pro',
   });
-  const [result, setResult] = useState<{ temporaryPassword: string; email: string; emailStatus: string } | null>(null);
+  const [result, setResult] = useState<{ accessLink: { url: string; expiresAt: string }; email: string; emailStatus: string } | null>(null);
   const [copied, setCopied] = useState(false);
 
   const create = useMutation({
-    mutationFn: () => post<{ temporaryPassword: string; owner: { email: string }; emailStatus: string }>('/platform/tenants', {
+    mutationFn: () => post<{ accessLink: { url: string; expiresAt: string }; owner: { email: string }; emailStatus: string }>('/platform/tenants', {
       ...form, phone: form.phone || null,
     }),
     onSuccess: (data) => {
-      setResult({ temporaryPassword: data.temporaryPassword, email: data.owner.email, emailStatus: data.emailStatus });
-      notify(__snaT('Établissement créé — communiquez le mot de passe provisoire.'));
+      setResult({ accessLink: data.accessLink, email: data.owner.email, emailStatus: data.emailStatus });
+      notify(__snaT('Établissement créé — transmettez le lien d’accès à la direction.'));
       onDone();
     },
     onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Création impossible.')), 'error'),
@@ -2058,8 +2382,8 @@ function CreateTenantModal({
               <strong>{<StaticText source={"Le compte est prêt."} />}</strong>
               <p className="small">
                 {result.emailStatus === 'envoye'
-                  ? __snaT('Les identifiants ont été envoyés à {email}.', { email: result.email })
-                  : __snaT("L'e-mail n'a pas pu partir (aucun fournisseur configuré) : transmettez ces identifiants au responsable.")}
+                  ? __snaT('Le lien d’accès a été envoyé à {email}.', { email: result.email })
+                  : __snaT("L'e-mail n'a pas pu partir : transmettez ce lien personnel au responsable.")}
               </p>
             </div>
           </div>
@@ -2071,29 +2395,28 @@ function CreateTenantModal({
                   <div className="strong">{result.email}</div>
                 </div>
               </div>
-              <div className="row gap-8" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <div className="tiny muted">{<StaticText source={"Mot de passe provisoire"} />}</div>
-                  <code style={{ fontSize: 16, fontWeight: 700 }}>{result.temporaryPassword}</code>
+              <div className="stack gap-6">
+                <div className="tiny muted">{<StaticText source={"Lien d’accès personnel (usage unique, 72 h)"} />}</div>
+                <div className="row gap-8" style={{ alignItems: 'center' }}>
+                  <code className="tiny" style={{ wordBreak: 'break-all', flex: 1 }}>{result.accessLink.url}</code>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={copied ? Check : Copy}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(result.accessLink.url);
+                        setCopied(true);
+                      } catch { notify(__snaT('Copie impossible : sélectionnez le texte.'), 'error'); }
+                    }}
+                  >
+                    {__snaT(copied ? 'Copié' : 'Copier')}
+                  </Button>
                 </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={copied ? Check : Copy}
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(`${__snaT('Identifiant')} : ${result.email}
-${__snaT('Mot de passe')} : ${result.temporaryPassword}`);
-                      setCopied(true);
-                    } catch { notify(__snaT('Copie impossible : sélectionnez le texte.'), 'error'); }
-                  }}
-                >
-                  {__snaT(copied ? 'Copié' : 'Copier')}
-                </Button>
               </div>
             </div>
           </Card>
-          <p className="tiny muted"><StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." /></p>
+          <p className="tiny muted"><StaticText source="La direction choisit elle-même son mot de passe depuis ce lien. Aucun mot de passe n’est transmis." /></p>
           <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
             <Button variant="secondary" onClick={close}>{__snaT("Fermer")}</Button>
           </div>
@@ -2263,37 +2586,197 @@ function ConvertModal({ tenant, onClose, onDone }: { tenant: TenantSummary | nul
 
 /* --------------------------------- Équipe -------------------------------- */
 
-function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () => void }) {
+/* Rôles personnalisés (propriétaire seul). Le rôle de base fixe les droits ; le nom et la description sont ceux de la fonction. */
+function CustomRolesPanel({ roles, onChanged }: { roles: PlatformCustomRole[]; onChanged: () => void }) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const { success, error: toastError } = useToast();
+  const [draft, setDraft] = useState<{ label: string; scope: string; baseRole: PlatformRole }>({ label: '', scope: '', baseRole: 'support' });
+  const baseRoles = (Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).filter((role) => role !== 'owner');
+
+  const create = useMutation({
+    mutationFn: () => post('/platform/staff-roles', { label: draft.label.trim(), scope: draft.scope.trim(), baseRole: draft.baseRole }),
+    onSuccess: () => {
+      success(__snaT('Rôle créé.'), __snaT('Il peut être attribué dès maintenant aux agents.'));
+      setDraft({ label: '', scope: '', baseRole: 'support' });
+      onChanged();
+    },
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Création impossible.'))),
+  });
+
+  const update = useMutation({
+    mutationFn: ({ id, body }: { id: string; body: { label?: string; scope?: string; baseRole?: PlatformRole; status?: 'actif' | 'archive' } }) =>
+      patch(`/platform/staff-roles/${id}`, body),
+    onSuccess: () => { success(__snaT('Rôle mis à jour.')); onChanged(); },
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Modification impossible.'))),
+  });
+
+  return (
+    <Card>
+      <div className="card-head">
+        <h3>{<StaticText source={"Rôles personnalisés"} />}</h3>
+        <Badge tone="neutral">{roles.length}</Badge>
+      </div>
+      <div className="card-body stack gap-10">
+        <p className="small muted">{__snaT("Créez une fonction (par exemple « Chargé de formation »). Ses droits sont ceux du rôle de base choisi. Un rôle archivé ne peut plus être attribué ; les agents qui le portent gardent leur accès jusqu'à leur changement de rôle.")}</p>
+        <div className="grid grid-3">
+          <Field label={__snaT("Nom du rôle")}>
+            <Input value={draft.label} maxLength={60} placeholder={__snaT("Ex. Chargé de formation")}
+              onChange={(event) => setDraft((current) => ({ ...current, label: event.target.value }))} />
+          </Field>
+          <Field label={__snaT("Rôle de base (droits)")}>
+            <Select value={draft.baseRole} onChange={(event) => setDraft((current) => ({ ...current, baseRole: event.target.value as PlatformRole }))}>
+              {baseRoles.map((role) => (
+                <option key={role} value={role}>{__snaT(PLATFORM_ROLE_LABEL[role])}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={__snaT("Description")}>
+            <Input value={draft.scope} maxLength={200} placeholder={__snaT("Ce que fait cette fonction")}
+              onChange={(event) => setDraft((current) => ({ ...current, scope: event.target.value }))} />
+          </Field>
+        </div>
+        <div className="row gap-8">
+          <Button size="sm" variant="primary" icon={Plus} loading={create.isPending}
+            disabled={draft.label.trim().length < 2} onClick={() => create.mutate()}>{<StaticText source={"Créer le rôle"} />}</Button>
+        </div>
+        {roles.length > 0 && (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>{<StaticText source={"Rôle"} />}</th>
+                  <th>{__snaT("Droits (rôle de base)")}</th>
+                  <th>{__snaT("Statut")}</th>
+                  <th className="right">{__snaT("Actions")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {roles.map((role) => (
+                  <tr key={role.id}>
+                    <td>
+                      <div className="strong">{role.label}</div>
+                      <div className="tiny muted">{role.scope}</div>
+                    </td>
+                    <td>
+                      <Select value={role.baseRole} disabled={role.status === 'archive'} style={{ maxWidth: 190 }}
+                        onChange={(event) => update.mutate({ id: role.id, body: { baseRole: event.target.value as PlatformRole } })}>
+                        {baseRoles.map((item) => (
+                          <option key={item} value={item}>{__snaT(PLATFORM_ROLE_LABEL[item])}</option>
+                        ))}
+                      </Select>
+                    </td>
+                    <td>
+                      <Badge tone={role.status === 'archive' ? 'neutral' : 'success'} dot>
+                        {__snaT(role.status === 'archive' ? 'Archivé' : 'Actif')}
+                      </Badge>
+                    </td>
+                    <td>
+                      <div className="row gap-6" style={{ justifyContent: 'flex-end' }}>
+                        <Button size="sm" variant="ghost" icon={role.status === 'archive' ? Power : Ban}
+                          onClick={() => update.mutate({ id: role.id, body: { status: role.status === 'archive' ? 'actif' : 'archive' } })}>
+                          {__snaT(role.status === 'archive' ? 'Réactiver' : 'Archiver')}
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/* Modification des informations d'un agent : nom, e-mail et téléphone. Le rôle se change dans la liste. */
+function StaffEditDialog({ member, saving, onClose, onSave }: {
+  member: PlatformStaff | null; saving: boolean; onClose: () => void;
+  onSave: (body: { name: string; email: string; phone: string | null }) => void;
+}) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const [name, setName] = useState(member?.name ?? '');
+  const [email, setEmail] = useState(member?.email ?? '');
+  const [phone, setPhone] = useState(member?.phone ?? '');
+  useEffect(() => {
+    setName(member?.name ?? '');
+    setEmail(member?.email ?? '');
+    setPhone(member?.phone ?? '');
+  }, [member?.id]);
+  const valid = name.trim().length >= 2 && /\S+@\S+\.\S+/.test(email.trim());
+  return (
+    <Modal
+      open={Boolean(member)}
+      onClose={onClose}
+      title={__snaT('Modifier les informations')}
+      description={__snaT('Nom, adresse e-mail et téléphone de cet agent. Son rôle se modifie dans la liste.')}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>{__snaT('Annuler')}</Button>
+          <Button
+            variant="primary"
+            icon={Save}
+            loading={saving}
+            disabled={!valid}
+            onClick={() => onSave({ name: name.trim(), email: email.trim(), phone: phone.trim() || null })}
+          >
+            {<StaticText source={"Enregistrer"} />}
+          </Button>
+        </>
+      }
+    >
+      <div className="form-grid">
+        <Field label={__snaT('Nom complet')}>
+          <Input value={name} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        <Field label={__snaT('Adresse e-mail')}>
+          <Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+        </Field>
+        <Field label={__snaT('Téléphone')}>
+          <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
+        </Field>
+      </div>
+      <p className="tiny muted">{__snaT('Le changement d’adresse e-mail prend effet à la prochaine connexion.')}</p>
+    </Modal>
+  );
+}
+
+function StaffTab({ canWrite, isOwner, onChanged }: { canWrite: boolean; isOwner: boolean; onChanged: () => void }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ name: '', email: '', platformRole: 'support' as PlatformRole, phone: '' });
-  const [tempPassword, setTempPassword] = useState<string | null>(null);
+  const [form, setForm] = useState<{ name: string; email: string; platformRole: PlatformRole; customRoleId: string | null; phone: string }>({
+    name: '', email: '', platformRole: 'support', customRoleId: null, phone: '',
+  });
+  const [tempLink, setTempLink] = useState<{ url: string; expiresAt: string } | null>(null);
   const [staffSearch, setStaffSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
 
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'staff'],
-    queryFn: () => get<{ items: PlatformStaff[] }>('/platform/staff'),
+    queryFn: () => get<{ items: PlatformStaff[]; customRoles?: PlatformCustomRole[] }>('/platform/staff'),
   });
 
   const create = useMutation({
-    mutationFn: () => post<{ member: PlatformStaff; temporaryPassword?: string | null }>('/platform/staff', {
-      name: form.name, email: form.email, platformRole: form.platformRole, phone: form.phone || null,
+    mutationFn: () => post<{ member: PlatformStaff; accessLink?: { url: string; expiresAt: string } | null }>('/platform/staff', {
+      name: form.name, email: form.email, phone: form.phone || null,
+      ...(form.customRoleId ? { customRoleId: form.customRoleId } : { platformRole: form.platformRole }),
     }),
     onSuccess: (result) => {
       success(__snaT("{value1} a rejoint l'équipe.", { value1: result.member.name }));
-      setTempPassword(result.temporaryPassword ?? null);
-      setForm({ name: '', email: '', platformRole: 'support', phone: '' });
+      setTempLink(result.accessLink ?? null);
+      setForm({ name: '', email: '', platformRole: 'support', customRoleId: null, phone: '' });
       onChanged();
     },
     onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Création impossible.'))),
   });
 
   const updateRole = useMutation({
-    mutationFn: ({ id, platformRole }: { id: string; platformRole: PlatformRole }) => patch(`/platform/staff/${id}`, { platformRole }),
+    mutationFn: ({ id, ...body }: { id: string; platformRole?: PlatformRole; customRoleId?: string | null }) => patch(`/platform/staff/${id}`, body),
     onSuccess: () => { success(__snaT('Rôle mis à jour.')); onChanged(); },
     onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Modification impossible.'))),
   });
@@ -2314,6 +2797,13 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
     onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Modification impossible.'))),
   });
 
+  const [editing, setEditing] = useState<PlatformStaff | null>(null);
+  const updateInfo = useMutation({
+    mutationFn: ({ id, ...body }: { id: string; name: string; email: string; phone: string | null }) => patch(`/platform/staff/${id}`, body),
+    onSuccess: () => { success(__snaT('Informations mises à jour.')); setEditing(null); onChanged(); },
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Modification impossible.'))),
+  });
+
   const remove = useMutation({
     mutationFn: (id: string) => del(`/platform/staff/${id}`),
     onSuccess: () => { success(__snaT('Agent retiré de la plateforme.')); onChanged(); },
@@ -2321,12 +2811,17 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
   });
 
   const items = data?.items ?? [];
+  const customRoles = data?.customRoles ?? [];
+  const activeCustomRoles = customRoles.filter((role) => role.status === 'actif');
   const normalizedSearch = staffSearch.trim().toLowerCase();
   const visibleItems = items.filter((member) => {
     const matchesSearch = !normalizedSearch
       || member.name.toLowerCase().includes(normalizedSearch)
       || member.email.toLowerCase().includes(normalizedSearch);
-    const matchesRole = !roleFilter || member.platformRole === roleFilter;
+    const matchesRole = !roleFilter
+      || (roleFilter.startsWith('custom:')
+        ? member.customRoleId === roleFilter.slice('custom:'.length)
+        : !member.customRoleId && member.platformRole === roleFilter);
     const matchesStatus = !statusFilter || member.status === statusFilter;
     return matchesSearch && matchesRole && matchesStatus;
   });
@@ -2353,12 +2848,14 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
         })}
       </div>
 
+      {isOwner && <CustomRolesPanel roles={customRoles} onChanged={onChanged} />}
+
       <Card>
         <div className="card-head">
           <h3>{<StaticText source={"Agents de la plateforme"} />}</h3>
           <div className="row gap-8">
             <Badge tone="neutral">{items.length}</Badge>
-            <Button size="sm" variant="primary" icon={UserPlus} onClick={() => { setTempPassword(null); setOpen(true); }} disabled={!canWrite}>{<StaticText source={"Ajouter un agent"} />}</Button>
+            <Button size="sm" variant="primary" icon={UserPlus} onClick={() => { setTempLink(null); setOpen(true); }} disabled={!canWrite}>{<StaticText source={"Ajouter un agent"} />}</Button>
           </div>
         </div>
         <div className="card-body stack gap-10">
@@ -2375,6 +2872,9 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
                 <option value="">{<StaticText source={"Tous les rôles"} />}</option>
                 {(Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).map((role) => (
                   <option key={role} value={role}>{__snaT(PLATFORM_ROLE_LABEL[role])}</option>
+                ))}
+                {activeCustomRoles.map((role) => (
+                  <option key={role.id} value={`custom:${role.id}`}>{role.label}</option>
                 ))}
               </Select>
             </Field>
@@ -2423,14 +2923,23 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
                     </td>
                     <td>
                       <Select
-                        value={member.platformRole}
+                        value={member.customRoleId ? `custom:${member.customRoleId}` : member.platformRole}
                         disabled={!canWrite || member.platformRole === 'owner'}
-                        onChange={(event) => updateRole.mutate({ id: member.id, platformRole: event.target.value as PlatformRole })}
-                        style={{ maxWidth: 170 }}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          if (value.startsWith('custom:')) updateRole.mutate({ id: member.id, customRoleId: value.slice('custom:'.length) });
+                          else updateRole.mutate({ id: member.id, platformRole: value as PlatformRole, customRoleId: null });
+                        }}
+                        style={{ maxWidth: 190 }}
                       >
-                        {(Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).map((role) => (
+                        {(Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).filter((role) => role !== 'owner' || member.platformRole === 'owner').map((role) => (
                           <option key={role} value={role}>{__snaT(PLATFORM_ROLE_LABEL[role])}</option>
                         ))}
+                        {customRoles
+                          .filter((role) => role.status === 'actif' || role.id === member.customRoleId)
+                          .map((role) => (
+                            <option key={role.id} value={`custom:${role.id}`}>{role.label}{role.status === 'archive' ? ` (${__snaT('archivé')})` : ''}</option>
+                          ))}
                       </Select>
                     </td>
                     <td>
@@ -2442,6 +2951,12 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
                     <td>{formatDate(member.createdAt)}</td>
                     <td>
                       <div className="row gap-6" style={{ justifyContent: 'flex-end' }}>
+                        <IconButton
+                          icon={Pencil}
+                          label={__snaT('Modifier les informations')}
+                          disabled={!canWrite || member.platformRole === 'owner'}
+                          onClick={() => setEditing(member)}
+                        />
                         <Button
                           size="sm"
                           variant="ghost"
@@ -2473,6 +2988,13 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
         )}
       </Card>
 
+      <StaffEditDialog
+        member={editing}
+        saving={updateInfo.isPending}
+        onClose={() => setEditing(null)}
+        onSave={(body) => { if (editing) updateInfo.mutate({ id: editing.id, ...body }); }}
+      />
+
       <Modal
         open={open}
         onClose={() => setOpen(false)}
@@ -2494,9 +3016,19 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
               <Input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="prenom.nom@schoolnet.academy" />
             </Field>
             <Field label={__snaT("Rôle")}>
-              <Select value={form.platformRole} onChange={(event) => setForm({ ...form, platformRole: event.target.value as PlatformRole })}>
+              <Select
+                value={form.customRoleId ? `custom:${form.customRoleId}` : form.platformRole}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value.startsWith('custom:')) setForm({ ...form, customRoleId: value.slice('custom:'.length) });
+                  else setForm({ ...form, platformRole: value as PlatformRole, customRoleId: null });
+                }}
+              >
                 {(Object.keys(PLATFORM_ROLE_LABEL) as PlatformRole[]).filter((role) => role !== 'owner').map((role) => (
                   <option key={role} value={role}>{__snaT(PLATFORM_ROLE_LABEL[role])}</option>
+                ))}
+                {(data?.customRoles ?? []).filter((role) => role.status === 'actif').map((role) => (
+                  <option key={role.id} value={`custom:${role.id}`}>{role.label}</option>
                 ))}
               </Select>
             </Field>
@@ -2505,12 +3037,13 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
             </Field>
           </div>
           <p className="tiny muted">{__snaT(ROLE_MISSION[form.platformRole])}</p>
-          {tempPassword && (
+          {tempLink && (
             <div className="callout success">
               <ShieldCheck size={16} />
               <div>
-                <strong>{<StaticText source={"Mot de passe temporaire : "} />}{tempPassword}</strong>
-                <p className="small"><StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." /></p>
+                <strong>{<StaticText source={"Lien d’accès personnel créé"} />}</strong>
+                <p className="small"><StaticText source="Lien à usage unique, valable 72 heures : le membre choisit lui-même son mot de passe." /></p>
+                <code className="tiny" style={{ wordBreak: 'break-all' }}>{tempLink.url}</code>
               </div>
             </div>
           )}
@@ -2522,7 +3055,7 @@ function StaffTab({ canWrite, onChanged }: { canWrite: boolean; onChanged: () =>
 
 /* ------------------------------- Abonnements ------------------------------ */
 
-function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; canArchive: boolean }) {
+function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false, canEditCustomPlans = false, canEdit = false }: { onChanged: () => void; canArchive: boolean; canManagePlans?: boolean; canEditCustomPlans?: boolean; canEdit?: boolean }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const methodLabel = (id: string) => {
@@ -2536,6 +3069,7 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
   });
 
   const [invoice, setInvoice] = useState<SubscriptionInvoice | null>(null);
+  const [editing, setEditing] = useState<{ tenantId: string; currency: string; subscription: EditableSubscription } | null>(null);
   const items = data?.items ?? [];
 
   return (
@@ -2583,6 +3117,10 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
                     </td>
                     <td className="small">{formatDate(row.periodStart)} → {formatDate(row.periodEnd)}</td>
                     <td className="right">
+                      {canEdit && <Button size="sm" variant="ghost" icon={Pencil} onClick={() => row.tenantId && setEditing({
+                              tenantId: row.tenantId, currency: row.currency,
+                              subscription: { ...row, periodStart: row.periodStart ?? '', periodEnd: row.periodEnd ?? '' },
+                            })}>{__snaT('Modifier')}</Button>}
                       <Button size="sm" variant="ghost" icon={Mail} onClick={() => setInvoice(row)}>{<StaticText source={"Reçu"} />}</Button>
                     </td>
                   </tr>
@@ -2593,7 +3131,11 @@ function SubscriptionsTab({ onChanged, canArchive }: { onChanged: () => void; ca
         )}
       </Card>
 
+      <PlansPanel canWrite={canManagePlans} isOwner={canEditCustomPlans} />
+
       {canArchive && <FinancialArchives />}
+
+      <SubscriptionEditModal target={editing} onClose={() => setEditing(null)} />
 
       <Modal
         open={Boolean(invoice)}
@@ -2937,6 +3479,8 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
         </Card>
       </div>
 
+      <TestimonialModerationPanel notify={notify} />
+
       <NewsletterAutomationPanel notify={notify} />
 
       <Card className="newsletter-subscribers-card">
@@ -3005,6 +3549,153 @@ type NewsroomData = {
   coverage: { monitoredCountries: number; totalCountries: number; priorityRegions: string[] };
 };
 
+type TestimonialItem = {
+  id: string; authorName: string; authorRole: string | null; schoolName: string | null; countryCode: string | null;
+  message: string; authorEmail: string | null; status: 'en_attente' | 'approuve' | 'rejete' | 'retire';
+  flags: string[]; submittedAt: string; reviewedAt: string | null; reviewedBy: string | null;
+  reviewNote: string | null; publishedAt: string | null;
+};
+type TestimonialFilter = 'en_attente' | 'approuve' | 'rejete' | 'retire' | 'tous';
+type TestimonialAction = 'approve' | 'reject' | 'withdraw';
+
+/** Relecture des témoignages : rien n’est publié sans validation explicite. */
+function TestimonialModerationPanel({ notify }: { notify: (message: string, kind?: 'error' | 'success') => void }) {
+  const language = useLanguage();
+  const t = (text: string, values?: Readonly<Record<string, string | number>>) => translate(language, text, values);
+  const queryClient = useQueryClient();
+  const [filter, setFilter] = useState<TestimonialFilter>('en_attente');
+  const testimonials = useQuery({
+    queryKey: ['platform', 'testimonials', filter],
+    queryFn: () => get<{ items: TestimonialItem[]; counts: Record<string, number> }>(`/platform/testimonials?status=${filter}`),
+  });
+  const decide = useMutation({
+    mutationFn: ({ id, action, note }: { id: string; action: TestimonialAction; note: string }) =>
+      post<{ testimonial: TestimonialItem }>(`/platform/testimonials/${id}/${action}`, { note: note.trim() || null }),
+    onSuccess: (_result, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ['platform', 'testimonials'] });
+      notify(variables.action === 'approve' ? t('Témoignage publié sur le site.')
+        : variables.action === 'reject' ? t('Témoignage refusé. Il ne sera pas publié.')
+          : t('Témoignage retiré du site.'), 'success');
+    },
+    onError: (error) => notify(error instanceof ApiError ? error.message : t('Action impossible.'), 'error'),
+  });
+  const counts = testimonials.data?.counts ?? {};
+  const flagLabel = (flag: string) => {
+    const labels: Record<string, string> = {
+      lien: t('Lien dans le texte'),
+      'e-mail': t('Adresse e-mail dans le texte'),
+      téléphone: t('Numéro de téléphone dans le texte'),
+      majuscules: t('Texte en majuscules'),
+      répétitions: t('Caractères répétés'),
+    };
+    return labels[flag] ?? flag;
+  };
+  const statusLabel = (status: TestimonialItem['status']) => (
+    status === 'en_attente' ? t('À valider')
+      : status === 'approuve' ? t('Publié')
+        : status === 'rejete' ? t('Refusé')
+          : t('Retiré')
+  );
+  const filters: { id: TestimonialFilter; label: string; count?: number }[] = [
+    { id: 'en_attente', label: t('À valider'), count: counts.en_attente },
+    { id: 'approuve', label: t('Publiés'), count: counts.approuve },
+    { id: 'rejete', label: t('Refusés'), count: counts.rejete },
+    { id: 'retire', label: t('Retirés'), count: counts.retire },
+    { id: 'tous', label: t('Tous') },
+  ];
+
+  return (
+    <Card className="testimonial-moderation-card">
+      <div className="card-head">
+        <div>
+          <strong>{t('Témoignages des utilisateurs')}</strong>
+          <div className="card-sub">{t('Lisez chaque témoignage avant de le publier. Seuls les témoignages approuvés apparaissent sur le site public.')}</div>
+        </div>
+      </div>
+      <div className="card-body stack gap-12">
+        <div className="testimonial-filters" role="tablist">
+          {filters.map((entry) => (
+            <button key={entry.id} type="button" role="tab" aria-selected={filter === entry.id}
+              className={`testimonial-filter${filter === entry.id ? ' active' : ''}`} onClick={() => setFilter(entry.id)}>
+              {entry.label}{entry.count !== undefined && <span className="testimonial-filter-count">{entry.count}</span>}
+            </button>
+          ))}
+        </div>
+        {testimonials.isLoading && <TableSkeleton rows={2} />}
+        {!testimonials.isLoading && !testimonials.data?.items.length && (
+          <p className="small muted">{t('Aucun témoignage dans cette liste.')}</p>
+        )}
+        <div className="testimonial-review-list">
+          {testimonials.data?.items.map((item) => (
+            <TestimonialReviewRow key={item.id} item={item} busy={decide.isPending}
+              flagLabel={flagLabel} statusLabel={statusLabel}
+              onDecide={(action, note) => decide.mutate({ id: item.id, action, note })} />
+          ))}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function TestimonialReviewRow({ item, busy, flagLabel, statusLabel, onDecide }: {
+  item: TestimonialItem; busy: boolean;
+  flagLabel: (flag: string) => string; statusLabel: (status: TestimonialItem['status']) => string;
+  onDecide: (action: TestimonialAction, note: string) => void;
+}) {
+  const language = useLanguage();
+  const t = (text: string, values?: Readonly<Record<string, string | number>>) => translate(language, text, values);
+  const [note, setNote] = useState('');
+  const tone = item.status === 'approuve' ? 'success' : item.status === 'en_attente' ? 'warning' : 'neutral';
+  return (
+    <article className="testimonial-review-row">
+      <header className="testimonial-review-head">
+        <span>
+          <strong>{item.authorName}</strong>
+          <small>
+            {[item.authorRole, item.schoolName, item.countryCode].filter(Boolean).join(' · ') || t('Sans fonction renseignée')}
+            {' · '}{t('Reçu le {date}', { date: new Date(item.submittedAt).toLocaleDateString('fr-FR') })}
+          </small>
+        </span>
+        <Badge tone={tone}>{statusLabel(item.status)}</Badge>
+      </header>
+      <blockquote className="testimonial-review-message">{item.message}</blockquote>
+      {item.flags.length > 0 && (
+        <div className="testimonial-flags" aria-label={t('Indicateurs à vérifier')}>
+          {item.flags.map((flag) => <Badge key={flag} tone="warning"><AlertTriangle size={12} /> {flagLabel(flag)}</Badge>)}
+        </div>
+      )}
+      <p className="small muted">
+        {t('Contact :')} {item.authorEmail ? <a href={`mailto:${item.authorEmail}`}>{item.authorEmail}</a> : t('non renseigné')}
+      </p>
+      {item.reviewNote && <p className="small"><strong>{t('Note interne :')}</strong> {item.reviewNote}</p>}
+      {(item.status === 'en_attente' || item.status === 'retire' || item.status === 'approuve') && (
+        <div className="testimonial-review-actions">
+          <Input value={note} maxLength={300} placeholder={t('Note interne (facultatif)')} aria-label={t('Note interne (facultatif)')}
+            onChange={(event) => setNote(event.target.value)} />
+          {(item.status === 'en_attente' || item.status === 'retire') && (
+            <Button variant="primary" size="sm" icon={Check} loading={busy}
+              onClick={() => onDecide('approve', note)}>
+              {item.status === 'retire' ? t('Republier') : t('Approuver et publier')}
+            </Button>
+          )}
+          {item.status === 'en_attente' && (
+            <Button variant="ghost" size="sm" icon={XCircle} disabled={busy}
+              onClick={() => onDecide('reject', note)}>
+              {t('Refuser')}
+            </Button>
+          )}
+          {item.status === 'approuve' && (
+            <Button variant="ghost" size="sm" icon={Undo2} disabled={busy}
+              onClick={() => { if (window.confirm(t('Retirer ce témoignage du site public ?'))) onDecide('withdraw', note); }}>
+              {t('Retirer du site')}
+            </Button>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
 function NewsletterAutomationPanel({ notify }: { notify: (message: string, kind?: 'error' | 'success') => void }) {
   const language = useLanguage();
   const t = (text: string, values?: Readonly<Record<string, string | number>>) => translate(language, text, values);
@@ -3013,6 +3704,7 @@ function NewsletterAutomationPanel({ notify }: { notify: (message: string, kind?
   const [ministryName, setMinistryName] = useState('');
   const [feedUrl, setFeedUrl] = useState('');
   const [officialConfirmed, setOfficialConfirmed] = useState(false);
+  const [testEmail, setTestEmail] = useState('');
   const newsroom = useQuery({
     queryKey: ['platform', 'newsletter-automation'],
     queryFn: () => get<NewsroomData>('/platform/newsletter-automation'),
@@ -3035,6 +3727,16 @@ function NewsletterAutomationPanel({ notify }: { notify: (message: string, kind?
       setMinistryName(''); setFeedUrl(''); setOfficialConfirmed(false);
     },
     onError: (error) => notify(error instanceof ApiError ? error.message : t('Flux impossible à vérifier.'), 'error'),
+  });
+  const sendTest = useMutation({
+    mutationFn: () => post<{ ok: boolean; status: string; recipient?: string; error?: string | null; advice?: string; stories?: number }>(
+      '/platform/newsletter-automation/test', { email: testEmail.trim() },
+    ),
+    onSuccess: (result) => {
+      if (result.ok) notify(t('Test envoyé à {email} · {count} actualité(s).', { email: result.recipient ?? testEmail, count: result.stories ?? 0 }), 'success');
+      else notify(result.advice || result.error || t('Test non envoyé. Vérifiez les flux officiels et la configuration e-mail.'), 'error');
+    },
+    onError: (error) => notify(error instanceof ApiError ? error.message : t('Test impossible.'), 'error'),
   });
   const removeSource = useMutation({
     mutationFn: (id: string) => del(`/platform/newsletter-automation/sources/${id}`),
@@ -3079,6 +3781,23 @@ function NewsletterAutomationPanel({ notify }: { notify: (message: string, kind?
             onChange={(event) => saveSettings.mutate(event.target.checked)} />
           <span><strong>{t('Autoriser les publications et envois automatiques')}</strong><small>{t('L’activation prend effet aux prochains créneaux horaires.')}</small></span>
         </label>
+
+        <form className="newsletter-feed-form" onSubmit={(event) => { event.preventDefault(); sendTest.mutate(); }}>
+          <div className="newsletter-feed-form-heading">
+            <div><strong>{t('Tester l’édition')}</strong><span>{t('Envoie une seule édition, rédigée maintenant, à une adresse interne. Aucun abonné n’est touché et l’édition automatique n’est pas modifiée.')}</span></div>
+          </div>
+          <div className="newsletter-feed-fields">
+            <Field label={t('Adresse de test')} htmlFor="news-test-email">
+              <Input id="news-test-email" type="email" value={testEmail} maxLength={160} required onChange={(event) => setTestEmail(event.target.value)} placeholder="direction@exemple.org" />
+            </Field>
+          </div>
+          <div className="newsletter-feed-actions">
+            <span />
+            <Button type="submit" variant="secondary" loading={sendTest.isPending} disabled={!testEmail.trim()}>
+              {t('Envoyer le test')}
+            </Button>
+          </div>
+        </form>
 
         <form className="newsletter-feed-form" onSubmit={(event) => { event.preventDefault(); addSource.mutate(); }}>
           <div className="newsletter-feed-form-heading">
@@ -3899,6 +4618,7 @@ type IntegrationsPayload = {
   supabase: { configured: boolean; url: string | null; project: string | null; auth: boolean };
   mail: {
     configured: boolean; provider: string | null; availableProviders?: string[]; from: string; replyTo: string | null;
+    quotaFallbackProvider?: string; quotaFallbackFrom?: string; brevoConfigured?: boolean;
     counts: { total: number; sent: number; pending: number; failed: number };
     smtp: { host: string; port: number; user: string };
     relayConfigured?: boolean; relayUrl?: string | null;
@@ -3906,9 +4626,9 @@ type IntegrationsPayload = {
     lastError: { message: string; at: string } | null;
   };
   sender: {
-    from: string; domain: string | null; provider: string | null;
+    from: string; domain: string | null; provider: string | null; resendDev?: boolean;
     exists: boolean | null; domainMissing?: boolean; advice?: string;
-    verified?: boolean | null; providerStatus?: string | null;
+    verified?: boolean | null; providerStatus?: string | null; providerChecked?: boolean;
     records?: { type: string | null; name: string; value: string; status: string | null; priority?: number | null }[];
     providerError?: string | null; fallbackDomain?: string | null;
   };
@@ -3963,47 +4683,6 @@ while true; do
 done
 `;
 
-const RELAY_SCRIPT = `// Relais e-mail School Net Academy — Google Apps Script
-// 1. script.google.com → Nouveau projet → collez ce code
-// 2. Remplacez le secret ci-dessous par une phrase longue et unique
-// 3. Déployer → Nouvelle version → Application web
-//    · Exécuter en tant que : moi
-//    · Qui a accès : tout le monde
-// 4. Copiez l'URL /exec dans « URL du relais » ci-dessus
-
-const SECRET = 'remplacez-par-un-secret-long';
-
-function doPost(e) {
-  try {
-    const body = JSON.parse(e.postData.contents);
-    if (SECRET && body.secret !== SECRET) {
-      return json({ ok: false, error: 'secret invalide' });
-    }
-    if (!body.to || !body.subject) {
-      return json({ ok: false, error: 'destinataire ou sujet manquant' });
-    }
-    const options = {
-      htmlBody: body.html || body.text || '',
-      body: body.text || '',
-      name: 'School Net Academy',
-    };
-    if (body.replyTo) options.replyTo = body.replyTo;
-    MailApp.sendEmail(body.to, body.subject, body.text || '', options);
-    return json({ ok: true, remaining: MailApp.getRemainingDailyQuota() });
-  } catch (err) {
-    return json({ ok: false, error: String(err) });
-  }
-}
-
-function doGet() {
-  return json({ ok: true, service: 'relais e-mail School Net Academy' });
-}
-
-function json(payload) {
-  return ContentService.createTextOutput(JSON.stringify(payload))
-    .setMimeType(ContentService.MimeType.JSON);
-}`;
-
 /** Mode d'emploi du relais maison, avec le script prêt à coller. */
 function AppsScriptRelay() {
   const __snaLanguage = useLanguage();
@@ -4020,8 +4699,9 @@ function AppsScriptRelay() {
   };
   return (
     <details className="card-pad" style={{ border: '1px solid var(--border)', borderRadius: 12 }}>
-      <summary className="strong" style={{ cursor: 'pointer' }}>{<StaticText source={"Voir le script du relais (Google Apps Script, gratuit)"} />}</summary>
-      <p className="small muted" style={{ marginTop: 10 }}>{<StaticText source={"Le script utilise la boîte Google de l’établissement : 100 destinataires par jour en gratuit, 1 500 avec Google Workspace. Le quota se réinitialise chaque jour, sans carte bancaire et sans domaine à acheter."} />}</p>
+      <summary className="strong" style={{ cursor: 'pointer' }}>{<StaticText source={"Voir le script du relais (Google Apps Script)"} />}</summary>
+      <p className="small muted" style={{ marginTop: 10 }}>{<StaticText source={"Le quota Apps Script est limité : actuellement 100 destinataires par période de 24 h pour un compte Gmail personnel et 1 500 pour Google Workspace. Les limites peuvent changer; ce n’est pas un envoi illimité."} />}</p>
+      <p className="small muted">{<StaticText source={"Dans Apps Script, ajoutez la propriété de script SNA_RELAY_SECRET et saisissez la même valeur dans le champ « Secret partagé ». Ne mettez pas le secret dans le code et ne partagez pas l’accès d’édition du projet."} />}</p>
       <pre style={{ maxHeight: 320, overflow: 'auto', fontSize: 12, padding: 12, borderRadius: 10, background: 'var(--surface-2)' }}>
         {RELAY_SCRIPT}
       </pre>
@@ -4290,6 +4970,293 @@ function PaymentsIntegrationCard() {
   );
 }
 
+type GmailInboxStatus = {
+  account: string;
+  oauthConfigured: boolean;
+  redirectUri: string;
+  connected: boolean;
+  connectedAt: string | null;
+  lastSyncAt: string | null;
+  lastSyncStatus: string;
+  lastSyncError: string | null;
+  needsReauthorization: boolean;
+  messageCount: number;
+  lastMessageAt: string | null;
+  retentionDays: number;
+};
+
+type GmailInboxMessage = {
+  id: string;
+  threadId: string | null;
+  receivedAt: string;
+  importedAt: string;
+  expiresAt: string;
+  headers: { name: string; value: string }[];
+  text: string;
+  bodyTruncated: boolean;
+};
+
+type GmailInboxMessagePage = { messages: GmailInboxMessage[]; nextCursor: string | null };
+
+type GmailInboxSyncResult = {
+  ok: boolean;
+  skipped?: boolean;
+  connected?: boolean;
+  pages?: number;
+  listed?: number;
+  imported?: number;
+  skippedMessages?: number;
+  complete?: boolean;
+};
+
+function gmailHeaderValue(message: GmailInboxMessage, name: string) {
+  return message.headers.find((header) => header.name.toLowerCase() === name.toLowerCase())?.value ?? '';
+}
+
+function GmailInboxCard() {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const { user } = useAuth();
+  const { success, info, error: toastError } = useToast();
+  const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isOwner = user?.platformRole === 'owner';
+  const [oauthNotice, setOauthNotice] = useState<string | null>(null);
+  const [olderMessages, setOlderMessages] = useState<GmailInboxMessage[]>([]);
+  const [olderCursor, setOlderCursor] = useState<string | null>(null);
+  const [hasLoadedOlder, setHasLoadedOlder] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const result = searchParams.get('gmail');
+    if (!isOwner || !result) return;
+    setOauthNotice(result);
+    const next = new URLSearchParams(searchParams);
+    next.delete('gmail');
+    setSearchParams(next, { replace: true });
+  }, [isOwner, searchParams, setSearchParams]);
+
+  const statusQuery = useQuery({
+    queryKey: ['platform', 'gmail-inbox', 'status'],
+    queryFn: () => get<GmailInboxStatus>('/platform/gmail-inbox/status'),
+    enabled: isOwner,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+  const messagesQuery = useQuery({
+    queryKey: ['platform', 'gmail-inbox', 'messages'],
+    queryFn: () => get<GmailInboxMessagePage>('/platform/gmail-inbox/messages?limit=25'),
+    enabled: isOwner && (statusQuery.data?.connected === true || Number(statusQuery.data?.messageCount ?? 0) > 0),
+    staleTime: 30_000,
+  });
+
+  const connect = useMutation({
+    mutationFn: () => post<{ url: string }>('/platform/gmail-inbox/oauth/start', {}),
+    onSuccess: (result) => { window.location.assign(result.url); },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Connexion Gmail impossible.')),
+  });
+  const sync = useMutation({
+    mutationFn: () => post<GmailInboxSyncResult>('/platform/gmail-inbox/sync', {}),
+    onSuccess: (result) => {
+      setOlderMessages([]);
+      setOlderCursor(null);
+      setHasLoadedOlder(false);
+      setSelectedId(null);
+      queryClient.invalidateQueries({ queryKey: ['platform', 'gmail-inbox'] });
+      if (result.skipped) info(__snaT('La boîte Gmail n’est pas encore connectée.'));
+      else if (result.complete) success(__snaT('Synchronisation Gmail terminée.'), __snaT('{count} nouveau(x) message(s) importé(s).', { count: result.imported ?? 0 }));
+      else info(__snaT('Import partiel : la suite sera reprise automatiquement au prochain passage.'));
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Synchronisation Gmail impossible.')),
+  });
+  const disconnect = useMutation({
+    mutationFn: () => del<{ ok: boolean }>('/platform/gmail-inbox/connection'),
+    onSuccess: () => {
+      setOlderMessages([]);
+      setOlderCursor(null);
+      setHasLoadedOlder(false);
+      setSelectedId(null);
+      success(__snaT('Boîte Gmail déconnectée.'), __snaT('Les messages importés restent consultables jusqu’à leur suppression automatique à 90 jours.'));
+      queryClient.invalidateQueries({ queryKey: ['platform', 'gmail-inbox'] });
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Déconnexion Gmail impossible.')),
+  });
+  const loadOlder = useMutation({
+    mutationFn: (cursor: string) => get<GmailInboxMessagePage>(`/platform/gmail-inbox/messages${qs({ limit: 25, before: cursor })}`),
+    onSuccess: (page) => {
+      setOlderMessages((current) => [...current, ...page.messages]);
+      setOlderCursor(page.nextCursor);
+      setHasLoadedOlder(true);
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Chargement des anciens messages impossible.')),
+  });
+
+  if (!isOwner) return null;
+
+  const status = statusQuery.data;
+  const messages = [...(messagesQuery.data?.messages ?? []), ...olderMessages];
+  const selected = messages.find((message) => message.id === selectedId) ?? messages[0] ?? null;
+  const connectLabel = status?.connected ? __snaT('Reconnecter la boîte') : __snaT('Connecter la boîte Gmail');
+
+  return (
+    <Card>
+      <div className="card-head">
+        <div>
+          <h3>{__snaT('Boîte de réception Gmail')}</h3>
+          <p className="small muted">{__snaT('Import en lecture seule de businesscongo.info@gmail.com. Seuls les en-têtes et le texte sont conservés; les pièces jointes ne sont pas importées.')}</p>
+        </div>
+        <Badge tone={status?.connected ? 'success' : 'warning'}>
+          {__snaT(statusQuery.isLoading ? 'Vérification…' : status?.connected ? 'Connecté' : 'Non connecté')}
+        </Badge>
+      </div>
+      <div className="card-body stack gap-14">
+        <div className="callout info">
+          <Mail size={17} />
+          <div className="small">
+            <strong>{__snaT('Lecture réservée au propriétaire de la plateforme')}</strong>
+            <p>{__snaT('Les nouveaux messages entrants dans la boîte de réception sont recherchés toutes les cinq minutes. Chaque message est supprimé 90 jours après sa réception; la connexion peut être coupée sans effacer les messages déjà importés.')}</p>
+          </div>
+        </div>
+
+        {oauthNotice === 'connected' && (
+          <div className="callout info"><Check size={17} /><p className="small">{__snaT('Boîte Gmail connectée. Le premier import sera lancé au prochain passage de synchronisation.')}</p></div>
+        )}
+        {oauthNotice && ['error', 'denied', 'state-error'].includes(oauthNotice) && (
+          <div className="callout warning"><AlertTriangle size={17} /><p className="small">{__snaT(oauthNotice === 'denied'
+            ? 'Autorisation Google annulée; aucun nouveau message n’a été importé.'
+            : oauthNotice === 'state-error'
+              ? 'État OAuth expiré ou invalide. Relancez la connexion depuis cette page.'
+              : 'La connexion n’a pas abouti. Vérifiez le consentement Google et sélectionnez exactement businesscongo.info@gmail.com.')}</p></div>
+        )}
+
+        {!status?.oauthConfigured && (
+          <div className="callout warning">
+            <AlertTriangle size={17} />
+            <div className="small">
+              <strong>{__snaT('Configuration OAuth Google requise')}</strong>
+              <p>{__snaT('Ajoutez GMAIL_OAUTH_CLIENT_ID et GMAIL_OAUTH_CLIENT_SECRET aux variables du serveur, puis autorisez cette URL de redirection dans le client OAuth Google :')}</p>
+              <code style={{ overflowWrap: 'anywhere' }}>{status?.redirectUri ?? '/api/platform/gmail-inbox/oauth/callback'}</code>
+            </div>
+          </div>
+        )}
+
+        {status?.lastSyncError && (
+          <div className="callout warning">
+            <AlertTriangle size={17} />
+            <div className="small">
+              <strong>{__snaT(status.needsReauthorization ? 'Autorisation Gmail à renouveler' : 'Dernière synchronisation incomplète')}</strong>
+              <p>{status.lastSyncError}</p>
+            </div>
+          </div>
+        )}
+
+        {statusQuery.isError && (
+          <div className="callout warning"><AlertTriangle size={17} /><p className="small">{__snaT('État Gmail indisponible. Actualisez la page ou vérifiez les droits du propriétaire.')}</p></div>
+        )}
+
+        <div className="row gap-8 wrap">
+          {!status?.connected || status.needsReauthorization ? (
+            <Button variant="primary" icon={MailCheck} loading={connect.isPending} disabled={!status?.oauthConfigured} onClick={() => connect.mutate()}>
+              {connectLabel}
+            </Button>
+          ) : (
+            <>
+              <Button variant="secondary" icon={RefreshCw} loading={sync.isPending} onClick={() => sync.mutate()}>
+                {__snaT('Synchroniser maintenant')}
+              </Button>
+              <Button variant="ghost" icon={RefreshCw} loading={statusQuery.isFetching || messagesQuery.isFetching} onClick={() => {
+                setOlderMessages([]);
+                setOlderCursor(null);
+                setHasLoadedOlder(false);
+                setSelectedId(null);
+                void statusQuery.refetch();
+                void messagesQuery.refetch();
+              }}>{__snaT('Actualiser')}</Button>
+            </>
+          )}
+          {!status?.connected && status && status.messageCount > 0 && (
+            <Button variant="ghost" icon={RefreshCw} loading={messagesQuery.isFetching} onClick={() => {
+              setOlderMessages([]);
+              setOlderCursor(null);
+              setHasLoadedOlder(false);
+              setSelectedId(null);
+              void messagesQuery.refetch();
+            }}>
+              {__snaT('Actualiser')}
+            </Button>
+          )}
+          {status?.connected && (
+            <Button variant="danger" icon={XCircle} loading={disconnect.isPending} onClick={() => {
+              if (window.confirm(__snaT('Déconnecter Gmail ? Les messages archivés resteront jusqu’à leur échéance de 90 jours.'))) disconnect.mutate();
+            }}>{__snaT('Déconnecter')}</Button>
+          )}
+        </div>
+
+        {status && (status.connected || status.messageCount > 0) && (
+          <>
+            <div className="row gap-8 wrap small muted">
+              <span><strong>{status.messageCount}</strong> {__snaT('message(s) conservé(s)')}</span>
+              <span>·</span>
+              <span>{status.lastSyncAt
+                ? __snaT('Dernière synchronisation : {date}', { date: formatDateTime(status.lastSyncAt) })
+                : __snaT('Aucune synchronisation terminée')}</span>
+              <span>·</span>
+              <span>{__snaT('Rétention : 90 jours')}</span>
+            </div>
+
+            {messagesQuery.isLoading ? <TableSkeleton rows={3} cols={2} /> : messagesQuery.isError ? (
+              <div className="callout warning"><AlertTriangle size={17} /><p className="small">{__snaT('Impossible de charger les messages importés. Actualisez la liste.')}</p></div>
+            ) : messages.length === 0 ? (
+              <div className="empty-state"><Mail size={20} /><p>{__snaT('Aucun nouveau message importé pour le moment.')}</p></div>
+            ) : (
+              <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: 'minmax(220px, 0.85fr) minmax(0, 1.6fr)', gap: 14 }}>
+                <div className="stack gap-8" aria-label={__snaT('Messages importés')}>
+                  {messages.map((message) => {
+                    const subject = gmailHeaderValue(message, 'Subject') || __snaT('(sans objet)');
+                    const from = gmailHeaderValue(message, 'From') || __snaT('Expéditeur inconnu');
+                    const active = selected?.id === message.id;
+                    return (
+                      <button key={message.id} type="button" onClick={() => setSelectedId(message.id)}
+                        style={{ textAlign: 'left', width: '100%', padding: 12, border: '1px solid var(--border)', borderRadius: 12, background: active ? 'var(--surface-2)' : 'transparent', color: 'inherit', cursor: 'pointer' }}>
+                        <strong className="small" style={{ display: 'block', overflowWrap: 'anywhere' }}>{subject}</strong>
+                        <span className="tiny muted" style={{ display: 'block', marginTop: 4, overflowWrap: 'anywhere' }}>{from}</span>
+                        <span className="tiny muted">{formatDateTime(message.receivedAt)}</span>
+                      </button>
+                    );
+                  })}
+                  {(hasLoadedOlder ? olderCursor : messagesQuery.data?.nextCursor) && (
+                    <Button size="sm" variant="secondary" loading={loadOlder.isPending} onClick={() => {
+                      const cursor = hasLoadedOlder ? olderCursor : messagesQuery.data?.nextCursor;
+                      if (cursor) loadOlder.mutate(cursor);
+                    }}>{__snaT('Charger les messages plus anciens')}</Button>
+                  )}
+                </div>
+                {selected && (
+                  <div className="stack gap-10" style={{ minWidth: 0 }}>
+                    <div className="stack gap-4 small" style={{ overflowWrap: 'anywhere' }}>
+                      {selected.headers.map((header, index) => (
+                        <div key={`${header.name}-${index}`}><strong>{header.name}:</strong> {header.value}</div>
+                      ))}
+                    </div>
+                    <div className="callout info"><div className="small">
+                      <strong>{__snaT('Texte du message')}</strong>
+                      {selected.bodyTruncated && <p>{__snaT('Le texte dépasse la limite de conservation et a été tronqué.')}</p>}
+                      <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 420, overflow: 'auto', margin: '8px 0 0', font: 'inherit' }}>
+                        {selected.text || __snaT('Aucun texte lisible dans ce message.')}
+                      </pre>
+                    </div></div>
+                    <span className="tiny muted">{__snaT('Suppression automatique prévue le {date}', { date: formatDateTime(selected.expiresAt) })}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 function IntegrationsTab() {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
@@ -4305,6 +5272,7 @@ function IntegrationsTab() {
     provider: 'resend', from: 'School Net Academy <no-reply@school-net-academy.com>',
     replyTo: '', apiKey: '', smtpHost: '', smtpPort: '587', smtpUser: '', smtpPass: '',
     relayUrl: '', relaySecret: '', brevoApiKey: '',
+    quotaFallbackProvider: 'none', quotaFallbackFrom: '',
   });
   const [testTo, setTestTo] = useState('');
   const [initialised, setInitialised] = useState(false);
@@ -4323,6 +5291,8 @@ function IntegrationsTab() {
       smtpUser: String(mail.smtpUser || data.mail.smtp.user || ''),
       relayUrl: String(mail.relayUrl || data.mail.relayUrl || ''),
       brevoApiKey: String(mail.brevoApiKey || ''),
+      quotaFallbackProvider: String(mail.quotaFallbackProvider || data.mail.quotaFallbackProvider || 'none'),
+      quotaFallbackFrom: String(mail.quotaFallbackFrom || data.mail.quotaFallbackFrom || ''),
     }));
     setTestTo(String(data.mail.replyTo || ''));
     const ai = stored('ai') as Record<string, unknown>;
@@ -4354,6 +5324,8 @@ function IntegrationsTab() {
       relayUrl: mailForm.relayUrl || null,
       relaySecret: mailForm.relaySecret || undefined,
       brevoApiKey: mailForm.brevoApiKey || undefined,
+      quotaFallbackProvider: mailForm.provider === 'relay' ? mailForm.quotaFallbackProvider : 'none',
+      quotaFallbackFrom: mailForm.quotaFallbackFrom,
     };
   };
 
@@ -4372,6 +5344,15 @@ function IntegrationsTab() {
     }
     if (mailForm.provider === 'brevo' && !mailForm.brevoApiKey.trim()) {
       return 'Collez la clé API Brevo (xkeysib-…).';
+    }
+    if (mailForm.provider === 'relay' && mailForm.quotaFallbackProvider === 'brevo') {
+      if (!mailForm.brevoApiKey.trim() && !data?.mail.brevoConfigured) {
+        return 'Ajoutez une clé API Brevo avant d’activer ce secours.';
+      }
+      const fallbackFrom = mailForm.quotaFallbackFrom.trim() || mailForm.from.trim();
+      if (!/[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+/.test(fallbackFrom)) {
+        return 'Renseignez une adresse d’expédition valide et confirmée dans Brevo.';
+      }
     }
     return null;
   };
@@ -4420,7 +5401,8 @@ function IntegrationsTab() {
     mutationFn: async () => {
       await put('/platform/integration/mail', mailPayload());
       return post<{
-        ok: boolean; provider: string | null; fallback?: boolean; host?: string; port?: number;
+        ok: boolean; provider: string | null; fallback?: boolean; senderFallback?: boolean;
+        from?: string; host?: string; port?: number;
         latencyMs: number; error: string | null; advice?: string;
       }>('/platform/integration/mail/verify', {});
     },
@@ -4431,15 +5413,24 @@ function IntegrationsTab() {
           : result.provider === 'relay' ? 'relais e-mail'
           : result.provider === 'brevo' ? 'clé Brevo'
           : 'Resend';
-        success(
-          result.fallback
-            ? result.provider === 'relay'
-              ? __snaT("Le relais de secours a accepté le test en {value1} ms; le fournisseur principal est indisponible. Vérifiez la boîte et les indésirables : l’acceptation ne confirme pas la livraison.", { value1: result.latencyMs })
-              : __snaT("Le fournisseur de secours {value1} fonctionne; le fournisseur principal est indisponible.", { value1: canal })
-            : result.provider === 'relay'
-              ? __snaT("Relais joignable en {value1} ms — il a accepté le test. Vérifiez la boîte et les indésirables : cela ne confirme pas la livraison.", { value1: result.latencyMs })
-              : __snaT("Connexion {value1} vérifiée en {value2} ms — les e-mails peuvent partir.", { value1: canal, value2: result.latencyMs }),
-        );
+        if (result.senderFallback) {
+          success(
+            __snaT('Clé Resend valide, mais l’expéditeur principal n’est pas vérifié.'),
+            __snaT('Un domaine vérifié sera utilisé : {value1}. Ce contrôle n’envoie pas d’e-mail; utilisez ensuite « Envoyer un test » vers une adresse que vous contrôlez.', { value1: result.from ?? '—' }),
+          );
+        } else {
+          success(
+            result.fallback
+              ? result.provider === 'relay'
+                ? __snaT("Le relais de secours a accepté le test en {value1} ms; le fournisseur principal est indisponible. Vérifiez la boîte et les indésirables : l’acceptation ne confirme pas la livraison.", { value1: result.latencyMs })
+                : result.provider === 'brevo'
+                  ? __snaT("La clé API Brevo du secours est valide; vérifiez aussi l’expéditeur dans Brevo et envoyez un test pour confirmer la livraison.")
+                  : __snaT("Le fournisseur de secours {value1} fonctionne; le fournisseur principal est indisponible.", { value1: canal })
+              : result.provider === 'relay'
+                ? __snaT("Relais joignable en {value1} ms — il a accepté le test. Vérifiez la boîte et les indésirables : cela ne confirme pas la livraison.", { value1: result.latencyMs })
+                : __snaT("Connexion {value1} vérifiée en {value2} ms — les e-mails peuvent partir.", { value1: canal, value2: result.latencyMs }),
+          );
+        }
       } else {
         toastError(result.advice || result.error || __snaT('Vérification impossible.'));
       }
@@ -4523,13 +5514,17 @@ function IntegrationsTab() {
   const sender = data?.sender;
   const senderDomain = sender?.domain ?? null;
   const senderRecords = sender?.records ?? [];
-  const senderProblem = senderDomain && mail?.provider !== 'smtp'
-    ? sender?.exists === false
-      ? `Le domaine « ${senderDomain} » n’existe pas dans le DNS : aucun fournisseur ne pourra le vérifier, donc les e-mails seront refusés.`
-      : sender?.verified === false
-        ? `Le domaine « ${senderDomain} » existe, mais Resend ne l’a pas encore vérifié : DKIM/SPF ne sont pas publiés, les envois vers vos familles seront refusés.`
-        : ''
-    : '';
+  const senderProblem = mail?.provider === 'resend' && sender?.resendDev
+    ? __snaT('L’adresse de test Resend @resend.dev n’est jamais utilisée pour les destinataires. Les envois nécessitent un domaine vérifié ou un expéditeur de secours autorisé; sinon, ils échouent.')
+    : senderDomain && mail?.provider === 'resend'
+      ? sender?.providerError
+        ? __snaT('Vérification Resend impossible : {error}. Vérifiez la clé API; le statut d’envoi n’est pas confirmé.', { error: sender.providerError })
+        : sender?.exists === false
+          ? __snaT('Le domaine {domain} n’existe pas dans le DNS et cet expéditeur ne peut pas être vérifié. Un autre domaine vérifié ou un secours autorisé est nécessaire pour envoyer.', { domain: senderDomain })
+          : sender?.verified === false || (sender?.providerChecked && !sender?.providerStatus)
+            ? __snaT('Le domaine {domain} n’est pas vérifié dans ce compte Resend; cet expéditeur sera refusé. Vérifiez DKIM/SPF ou choisissez un autre domaine vérifié, puis envoyez un test.', { domain: senderDomain })
+            : ''
+      : '';
 
   return (
     <div className="stack gap-16">
@@ -4649,7 +5644,7 @@ function IntegrationsTab() {
                     ))}
                   </div>
                 )}
-                <p className="small muted">{<StaticText source={"En attendant la vérification, enregistrez un expéditeur déjà vérifié (ou passez en SMTP avec un mot de passe d’application Gmail) : les messages partent alors immédiatement."} />}{sender?.fallbackDomain ? ` ${__snaT('Repli automatique actuel : {domain}.', { domain: sender.fallbackDomain })}` : ''}
+                <p className="small muted">{<StaticText source={"En attendant la vérification, choisissez un fournisseur et un expéditeur déjà autorisés. Envoyez ensuite un test à une adresse que vous contrôlez; l’acceptation du relais ne garantit pas la réception."} />}{sender?.fallbackDomain ? ` ${__snaT('Repli automatique actuel : {domain}.', { domain: sender.fallbackDomain })}` : ''}
                 </p>
               </div>
             </div>
@@ -4657,7 +5652,7 @@ function IntegrationsTab() {
           <div className="grid mobile-stack-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <Field label={__snaT("Fournisseur")}>
               <Select value={mailForm.provider} onChange={(event) => setMailForm({ ...mailForm, provider: event.target.value })}>
-                <option value="relay">{<StaticText source={"Relais maison — gratuit, sans domaine (recommandé)"} />}</option>
+                <option value="relay">{<StaticText source={"Relais Google Apps Script — quota quotidien (recommandé)"} />}</option>
                 <option value="brevo">{<StaticText source={"Brevo (clé API, sans domaine)"} />}</option>
                 <option value="resend">{<StaticText source={"Resend (clé API)"} />}</option>
                 <option value="smtp">{<StaticText source={"SMTP (Gmail, Brevo, Mailjet…)"} />}</option>
@@ -4674,8 +5669,8 @@ function IntegrationsTab() {
               <div className="callout info">
                 <Info size={17} />
                 <div className="small">
-                  <strong>{<StaticText source={"Le relais maison : vos e-mails partent gratuitement, à tout moment"} />}</strong>
-                  <p>{<StaticText source={"Aucun compte chez un fournisseur, aucun domaine à vérifier. Une petite passerelle (Google Apps Script, 20 lignes) reliée à la boîte Gmail de l’établissement reçoit un appel HTTPS et envoie le message. Tout passe par le port 443 : l’envoi fonctionne même sur un hébergement gratuit qui bloque les ports SMTP — et c’est gratuit."} />}</p>
+                  <strong>{<StaticText source={"Le relais Google Apps Script : quota quotidien, pas illimité"} />}</strong>
+                  <p>{<StaticText source={"Aucun domaine à vérifier. Une petite passerelle Google Apps Script reliée à la boîte Gmail reçoit un appel HTTPS et envoie le message. Tout passe par le port 443, mais Google applique un quota quotidien : activez le secours Brevo ci-dessous si vous voulez éviter d’attendre son renouvellement."} />}</p>
                   <p className="muted">{<StaticText source={"Collez l’URL "} />}<code>/exec</code>{<StaticText source={" du déploiement, puis le même secret que dans le script. Les réglages saisis sont "} />}<strong>{<StaticText source={"enregistrés automatiquement"} />}</strong>{<StaticText source={" avant chaque test : cliquez sur "} />}<strong>{<StaticText source={"Envoyer un test"} />}</strong>{<StaticText source={" et lisez le résultat."} />}</p>
                 </div>
               </div>
@@ -4687,7 +5682,7 @@ function IntegrationsTab() {
                     placeholder={__snaT("https://script.google.com/macros/s/…/exec")}
                   />
                 </Field>
-                <Field label={__snaT("Secret partagé")} hint={__snaT("La même valeur que dans le script (const SECRET).")}>
+                <Field label={__snaT("Secret partagé")} hint={__snaT("La même valeur que la propriété de script SNA_RELAY_SECRET dans Apps Script.")}>
                   <Input
                     type="password"
                     value={mailForm.relaySecret}
@@ -4697,6 +5692,43 @@ function IntegrationsTab() {
                 </Field>
               </div>
               <AppsScriptRelay />
+              <Field label={__snaT('Secours quand le quota Google est épuisé')} hint={__snaT('Le relais reste prioritaire; cette option n’est appelée que sur l’erreur exacte de quota quotidien Apps Script.')}>
+                <Select
+                  value={mailForm.quotaFallbackProvider}
+                  onChange={(event) => setMailForm({ ...mailForm, quotaFallbackProvider: event.target.value })}
+                >
+                  <option value="none">{<StaticText source={"Désactivé — attendre le renouvellement Google"} />}</option>
+                  <option value="brevo">{<StaticText source={"Brevo — secours HTTPS (300 e-mails/jour en gratuit)"} />}</option>
+                </Select>
+              </Field>
+              {mailForm.quotaFallbackProvider === 'brevo' ? (
+                <>
+                  <div className="callout info">
+                    <Info size={17} />
+                    <div className="small">
+                      <strong>{<StaticText source={"Bascule contrôlée vers Brevo"} />}</strong>
+                      <p>{<StaticText source={"Le relais Google reste le transport principal. Brevo est appelé seulement quand Apps Script renvoie « Service invoked too many times for one day: email »; une panne réseau ou une autre erreur ne déclenche pas la bascule."} />}</p>
+                      <p>{<StaticText source={"En activant cette option, vous autorisez aussi l’envoi des codes et liens de sécurité par Brevo lorsque le quota Google est épuisé. Le corps qui contient le code ou le lien n’est pas conservé dans la base ou la file; il est transmis à Brevo pour l’envoi."} />}</p>
+                      <p>{<StaticText source={"Dans Brevo, validez le téléphone du compte et confirmez l’adresse d’expédition dans Expéditeurs. Utilisez exactement cette adresse ci-dessous; la clé API v3 se trouve dans SMTP & API → Clés API."} />}</p>
+                    </div>
+                  </div>
+                  <Field label={__snaT('Adresse confirmée chez Brevo')} hint={__snaT('Adresse exacte de Brevo → Expéditeurs. Si vide, l’adresse d’expédition ci-dessus est utilisée.')}>
+                    <Input
+                      value={mailForm.quotaFallbackFrom}
+                      onChange={(event) => setMailForm({ ...mailForm, quotaFallbackFrom: event.target.value })}
+                      placeholder={__snaT('School Net Academy <adresse-confirmée@domaine.com>')}
+                    />
+                  </Field>
+                  <Field label={__snaT('Clé API v3 Brevo')} hint={__snaT('Stockée côté serveur et masquée dans les réglages après enregistrement.')}>
+                    <Input
+                      type="password"
+                      value={mailForm.brevoApiKey}
+                      onChange={(event) => setMailForm({ ...mailForm, brevoApiKey: event.target.value })}
+                      placeholder={__snaT('xkeysib-…')}
+                    />
+                  </Field>
+                </>
+              ) : null}
             </>
           ) : null}
 
@@ -4723,7 +5755,7 @@ function IntegrationsTab() {
           ) : null}
 
           {mailForm.provider === 'resend' ? (
-            <Field label={__snaT("Clé API Resend")} hint={__snaT("resend.com → API Keys (gratuit : 3 000 e-mails/mois).")}>
+            <Field label={__snaT("Clé API Resend")} hint={__snaT("resend.com → API Keys (quota gratuit selon l’offre; domaine d’expéditeur vérifié requis pour les destinataires).")}>
               <Input type="password" value={mailForm.apiKey} onChange={(event) => setMailForm({ ...mailForm, apiKey: event.target.value })} placeholder={__snaT("re_••••••••")} />
             </Field>
           ) : mailForm.provider === 'smtp' ? (
@@ -4823,6 +5855,8 @@ function IntegrationsTab() {
           )}
         </div>
       </Card>
+
+      <GmailInboxCard />
 
       <PaymentsIntegrationCard />
 

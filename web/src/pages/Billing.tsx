@@ -78,7 +78,12 @@ export function Billing() {
   );
 
   const manualOnly = Boolean(selected?.manualOnly);
-  const online = method === 'mobile_money' || method === 'carte';
+  // Le paiement en ligne de l'abonnement peut être coupé par la super-administration :
+  // dans ce cas, seules les déclarations hors ligne restent proposées.
+  const onlineSubscriptionAllowed = data?.paymentControls?.subscriptionOnline !== false;
+  const methods = METHODS.filter((option) => onlineSubscriptionAllowed || (option.id !== 'mobile_money' && option.id !== 'carte'));
+  const effectiveMethod = methods.some((option) => option.id === method) ? method : (methods[0]?.id ?? 'virement');
+  const online = effectiveMethod === 'mobile_money' || effectiveMethod === 'carte';
 
   async function pay() {
     setError(null);
@@ -113,7 +118,7 @@ export function Billing() {
       // automatique sur simple déclaration.
       const result = await post<{ pending: boolean; reference: string }>(
         '/platform/billing/pay',
-        { plan: planId, method, phone: phone.trim() || null },
+        { plan: planId, method: effectiveMethod, phone: phone.trim() || null },
       );
       setDone(result.reference);
       await refresh();
@@ -133,7 +138,7 @@ export function Billing() {
         title="Abonnement & facturation"
         subtitle={hasActiveSubscription
           ? 'Consultez la période de votre abonnement, sa date d’expiration et l’utilisation des comptes inclus.'
-          : 'Gérez votre offre et retrouvez vos reçus. Les offres Essentiel et Pro peuvent être réglées en ligne ; l’offre Université se souscrit sur demande.'}
+          : 'Gérez votre offre et retrouvez vos reçus. Les offres publiées peuvent être réglées en ligne selon votre pays ; l’offre Université se souscrit sur demande.'}
         actions={
           access && (
             <Badge tone={blocked ? 'danger' : access.status === 'essai' ? 'warning' : 'success'} dot>
@@ -281,13 +286,16 @@ export function Billing() {
         ) : (
           <Card className="card-pad">
             <h3 className="card-title">{__snaT("Moyen de paiement")}</h3>
+            {!onlineSubscriptionAllowed && (
+              <p className="small muted">{__snaT('Le paiement en ligne de l’abonnement n’est pas activé pour cet établissement. Déclarez votre règlement ci-dessous ou contactez la plateforme.')}</p>
+            )}
           <p className="card-sub">Paiement sécurisé — aucune donnée bancaire n'est stockée.</p>
           <div className="method-grid">
-            {METHODS.map((option) => (
+            {methods.map((option) => (
               <button
                 key={option.id}
                 type="button"
-                className={`method-card${method === option.id ? ' active' : ''}`}
+                className={`method-card${effectiveMethod === option.id ? ' active' : ''}`}
                 onClick={() => setMethod(option.id)}
               >
                 <option.icon size={17} />
@@ -313,12 +321,12 @@ export function Billing() {
             </div>
           )}
           {online && <MonerailsCoverage schoolCountry={data?.tenant?.countryCode ?? user?.tenant?.countryCode} />}
-          {method === 'mobile_money' && (
+          {effectiveMethod === 'mobile_money' && (
             <Field label="Numéro Mobile Money (facultatif)" hint="Pré-rempli sur la page de paiement ; vous pourrez le corriger.">
               <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
             </Field>
           )}
-          {method === 'virement' && (
+          {effectiveMethod === 'virement' && (
             <div className="callout">
               <Landmark size={16} />
               <div>
@@ -327,7 +335,7 @@ export function Billing() {
               </div>
             </div>
           )}
-          {method === 'especes' && (
+          {effectiveMethod === 'especes' && (
             <div className="callout">
               <Banknote size={16} />
               <div>

@@ -18,6 +18,8 @@ import { StaticText } from '../components/static-text';
 type Invitation = {
   valid: boolean;
   email?: string;
+  loginId?: string | null;
+  identifier?: string;
   name?: string;
   school?: string | null;
   expiresAt?: string;
@@ -137,7 +139,7 @@ export function Invitation() {
           <CheckCircle2 size={17} />
           <div>
             <strong>C'est enregistré</strong>
-            <p className="small">Vous allez être redirigé vers la page de connexion. Connectez-vous avec {data.email}.</p>
+            <p className="small">Vous allez être redirigé vers la page de connexion. Connectez-vous avec {data.identifier ?? data.email}.</p>
           </div>
         </div>
         <Link className="btn btn-primary btn-block" style={{ marginTop: 14 }} to="/connexion">
@@ -153,7 +155,7 @@ export function Invitation() {
         <UserRound size={16} />
         <div>
           <strong>{data.name}</strong>
-          <p className="small">{data.email}</p>
+          <p className="small">{data.identifier ?? data.email}</p>
           {data.school && (
             <p className="tiny muted row gap-6" style={{ marginTop: 4 }}><School size={13} /> {data.school}</p>
           )}

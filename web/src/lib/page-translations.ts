@@ -2,6 +2,7 @@ import type { PublicLanguage } from './public-languages';
 import type { UiTranslation } from './ui-translations';
 import { FOCUSED_PAGE_TRANSLATIONS } from './focused-page-translations';
 import { PLATFORM_ADMIN_TRANSLATIONS } from './platform-admin-translations';
+import { LANDING_TRANSLATIONS } from './landing-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
@@ -1877,12 +1878,6 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
   ],
   "Identifiants prêts à transmettre": ["Credentials ready to share", "Taarifa za kuingia ziko tayari kutumwa", "بيانات الدخول جاهزة للإرسال", "Credenciais prontas para partilhar"],
   "Identité": ["Identity", "Utambulisho", "الهوية", "Identidade"],
-  "Il doit contenir une adresse complète (« School Net Academy <no-reply@votre-domaine> »). En attendant, les envois passent par l’adresse de secours": [
-    "It must contain a complete address (“School Net Academy <no-reply@your-domain>”). Until then, messages are sent from the fallback address",
-    "Lazima iwe na anwani kamili (“School Net Academy <no-reply@domaini-yako>”). Kwa sasa, ujumbe hutumwa kupitia anwani mbadala",
-    "يجب أن يتضمن عنواناً كاملاً («School Net Academy <no-reply@your-domain>»). وحتى ذلك الحين، تُرسل الرسائل من العنوان الاحتياطي",
-    "Deve conter um endereço completo («School Net Academy <no-reply@o-seu-domínio>»). Até lá, os envios usam o endereço alternativo",
-  ],
   "Il s’agit d’une bourse (affichée comme telle dans les rapports)": [
     "This is a scholarship (shown as such in reports)",
     "Huu ni ufadhili wa masomo (huonyeshwa hivyo kwenye ripoti)",
@@ -2078,11 +2073,11 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
     "سيتم إغلاق طلب {name} وستتلقى الإدارة إشعاراً.",
     "O pedido de {name} será encerrado e a direção receberá uma notificação.",
   ],
-  "La demande d’un établissement supplémentaire est réservée aux comptes": [
-    "Requests for an additional institution are limited to accounts",
-    "Maombi ya taasisi ya ziada yanaruhusiwa kwa akaunti",
-    "طلب إضافة مؤسسة أخرى مخصص للحسابات",
-    "O pedido de uma instituição adicional está reservado às contas",
+  "La demande d’un établissement supplémentaire n’est pas incluse dans votre offre actuelle. Consultez Abonnement pour voir les offres qui la permettent.": [
+    "Requesting an additional institution is not included in your current plan. See Subscription for the plans that include it.",
+    "Kuomba taasisi ya ziada hakujumuishwi katika ofa yako ya sasa. Angalia Usajili kuona ofa zinazoijumuisha.",
+    "طلب مؤسسة إضافية غير مشمول في عرضك الحالي. راجع الاشتراك لمعرفة العروض التي تتضمنه.",
+    "Pedir uma instituição adicional não está incluído na sua oferta atual. Consulte a Subscrição para ver as ofertas que o incluem.",
   ],
   "La demande est clôturée.": ["The request is closed.", "Ombi limefungwa.", "أُغلق الطلب.", "O pedido está encerrado."],
   "La direction doit d’abord émettre votre carte enseignant.": [
@@ -2585,6 +2580,54 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
     "يعتمد الإرسال الفعلي على بيانات الاتصال المسجلة وإعداد مزودي الرسائل والبريد الإلكتروني.",
     "O envio efetivo depende dos contactos registados e da configuração dos fornecedores de SMS e e-mail.",
   ],
+  "Adresse d’expédition incomplète : configurez une adresse valide et autorisée chez le fournisseur.": [
+    "Incomplete sender address: configure a valid address authorised by the provider.",
+    "Anwani ya mtumaji haijakamilika: sanidi anwani halali iliyoidhinishwa na mtoa huduma.",
+    "عنوان المرسل غير مكتمل: أعد إعداد عنوان صالح ومعتمد لدى مزوّد الخدمة.",
+    "Endereço do remetente incompleto: configure um endereço válido e autorizado pelo fornecedor.",
+  ],
+  "Corrigez l’adresse d’expédition et vérifiez qu’elle est autorisée par le fournisseur sélectionné.": [
+    "Correct the sender address and confirm that the selected provider authorises it.",
+    "Sahihisha anwani ya mtumaji na uhakikishe mtoa huduma aliyechaguliwa ameidhinisha.",
+    "صحّح عنوان المرسل وتأكد من أن المزوّد المختار يسمح به.",
+    "Corrija o endereço do remetente e confirme que é autorizado pelo fornecedor selecionado.",
+  ],
+  "Domaine d’expédition absent du DNS": [
+    "Sender domain missing from DNS", "Kikoa cha mtumaji hakipo kwenye DNS", "نطاق الإرسال غير موجود في DNS", "Domínio do remetente ausente no DNS",
+  ],
+  "Expéditeur Resend réservé aux tests": [
+    "Resend sender reserved for testing", "Mtumaji wa Resend umehifadhiwa kwa majaribio", "مرسل Resend مخصص للاختبار", "Remetente Resend reservado para testes",
+  ],
+  "L’adresse de test @resend.dev est limitée à la boîte du propriétaire de la clé et n’est jamais utilisée pour les destinataires. Les envois aux familles nécessitent un domaine Resend vérifié ou un expéditeur de secours autorisé; sinon, ils échouent.": [
+    "The @resend.dev test address is limited to the key owner’s inbox and is never used for recipients. Family emails require a verified Resend domain or an authorised fallback sender; otherwise, delivery fails.",
+    "Anwani ya majaribio ya @resend.dev hutuma kwenye kisanduku cha mmiliki wa ufunguo pekee na haitumiki kamwe kwa wapokeaji. Barua pepe za familia zinahitaji kikoa cha Resend kilichothibitishwa au mtumaji mbadala aliyeidhinishwa; la sivyo, hazitatumwa.",
+    "يقتصر عنوان الاختبار @resend.dev على صندوق مالك المفتاح ولا يُستخدم أبداً للمستلمين. تتطلب رسائل العائلات نطاق Resend موثقاً أو عنوان إرسال احتياطياً معتمداً؛ وإلا فسيفشل الإرسال.",
+    "O endereço de teste @resend.dev está limitado à caixa de entrada do proprietário da chave e nunca é usado para destinatários. Os e-mails às famílias exigem um domínio Resend verificado ou um remetente alternativo autorizado; caso contrário, o envio falha.",
+  ],
+  "État de l’expéditeur Resend impossible à vérifier": [
+    "Unable to verify Resend sender status", "Hali ya mtumaji wa Resend haiwezi kuthibitishwa", "تعذّر التحقق من حالة مرسل Resend", "Não foi possível verificar o estado do remetente Resend",
+  ],
+  "Vérifiez la clé API et réessayez. Tant que Resend n’a pas confirmé le domaine, ne considérez pas les messages comme livrables.": [
+    "Check the API key and try again. Until Resend confirms the domain, do not assume messages can be delivered.",
+    "Kagua ufunguo wa API na ujaribu tena. Hadi Resend ithibitishe kikoa, usidhani ujumbe unaweza kuwasilishwa.",
+    "تحقّق من مفتاح API وحاول مجدداً. إلى أن يؤكد Resend النطاق، لا تفترض إمكانية تسليم الرسائل.",
+    "Verifique a chave API e tente novamente. Até o Resend confirmar o domínio, não considere as mensagens entregáveis.",
+  ],
+  "Domaine non vérifié dans ce compte Resend": [
+    "Domain not verified in this Resend account", "Kikoa hakijathibitishwa kwenye akaunti hii ya Resend", "النطاق غير موثّق في حساب Resend هذا", "Domínio não verificado nesta conta Resend",
+  ],
+  "Resend n’acceptera pas les envois depuis ce domaine tant qu’il n’est pas vérifié. Publiez les enregistrements DKIM/SPF indiqués dans Resend ou choisissez un domaine/expéditeur de secours autorisé. Les messages en échec peuvent être relancés après correction.": [
+    "Resend will not accept messages from this domain until it is verified. Publish the DKIM/SPF records shown in Resend or choose a verified domain/authorised fallback sender. Failed messages can be retried after the fix.",
+    "Resend haitakubali ujumbe kutoka kwenye kikoa hiki hadi kithibitishwe. Chapisha rekodi za DKIM/SPF zilizoonyeshwa kwenye Resend au chagua kikoa kilichothibitishwa/mtumaji mbadala aliyeidhinishwa. Ujumbe ulioshindwa unaweza kutumwa tena baada ya kurekebisha.",
+    "لن يقبل Resend الرسائل من هذا النطاق حتى يتم التحقق منه. انشر سجلات DKIM/SPF الظاهرة في Resend أو اختر نطاقاً موثقاً/عنوان إرسال احتياطياً معتمداً. يمكن إعادة إرسال الرسائل الفاشلة بعد الإصلاح.",
+    "O Resend não aceitará envios deste domínio até que seja verificado. Publique os registos DKIM/SPF apresentados no Resend ou escolha um domínio verificado/remetente alternativo autorizado. As mensagens falhadas podem ser reenviadas após a correção.",
+  ],
+  "Resend refusera l’expédition tant qu’un domaine valide ne sera pas enregistré et vérifié. Publiez les enregistrements DKIM/SPF du domaine ou choisissez un expéditeur déjà confirmé. Les messages en échec restent visibles et peuvent être relancés après correction.": [
+    "Resend will reject sending until a valid domain is registered and verified. Publish the domain’s DKIM/SPF records or choose an already confirmed sender. Failed messages remain visible and can be retried after the fix.",
+    "Resend itakataa kutuma hadi kikoa halali kisajiliwe na kuthibitishwa. Chapisha rekodi za DKIM/SPF za kikoa au uchague mtumaji aliyethibitishwa tayari. Ujumbe ulioshindwa utaonekana na unaweza kutumwa tena baada ya kurekebisha.",
+    "سيرفض Resend الإرسال حتى يتم تسجيل نطاق صالح والتحقق منه. انشر سجلات DKIM/SPF للنطاق أو اختر عنوان مرسل مؤكداً. ستظل الرسائل الفاشلة ظاهرة ويمكن إعادة إرسالها بعد الإصلاح.",
+    "O Resend irá recusar o envio até que um domínio válido seja registado e verificado. Publique os registos DKIM/SPF do domínio ou escolha um remetente já confirmado. As mensagens falhadas continuam visíveis e podem ser reenviadas após a correção.",
+  ],
   "L’expéditeur enregistré n’est pas exploitable": [
     "The saved sender address is not usable",
     "Anwani ya mtumaji iliyohifadhiwa haiwezi kutumika",
@@ -2980,12 +3023,6 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
     "Chapisha mlo wa leo ili familia ziuone; mahudhurio yatatumia bei yake.",
     "انشر وجبة اليوم لتراها الأسر؛ وسيُطبّق تسجيل الحضور سعرها.",
     "Publique a refeição do dia para as famílias; o registo de presença aplicará o respetivo preço.",
-  ],
-  "Publiez les enregistrements DKIM/MX/SPF dans le tableau de bord Resend (gratuit), ou activez un SMTP gratuit (Gmail avec mot de passe d’application). Les messages partent désormais avec l’expéditeur de secours et restent visibles dans le journal ci-dessous.": [
-    "Publish the DKIM/MX/SPF records in the Resend dashboard (free), or enable free SMTP (Gmail with an app password). Messages are now sent using the backup sender and remain visible in the log below.",
-    "Weka rekodi za DKIM/MX/SPF kwenye dashibodi ya Resend (bila malipo), au washa SMTP ya bure (Gmail yenye nenosiri la programu). Ujumbe sasa hutumwa na mtumaji mbadala na hubaki kwenye kumbukumbu hapa chini.",
-    "انشر سجلات DKIM/MX/SPF في لوحة تحكم Resend (مجاناً)، أو فعّل SMTP مجانياً (Gmail مع كلمة مرور تطبيق). تُرسل الرسائل الآن من المرسل الاحتياطي وتظل ظاهرة في السجل أدناه.",
-    "Publique os registos DKIM/MX/SPF no painel do Resend (gratuito) ou ative SMTP gratuito (Gmail com palavra-passe de aplicação). As mensagens são enviadas agora pelo remetente alternativo e permanecem visíveis no registo abaixo.",
   ],
   "Publiée le": ["Published on", "Imechapishwa tarehe", "نُشرت في", "Publicado em"],
   "Publiées": ["Published", "Yamechapishwa", "منشورة", "Publicadas"],
@@ -4346,7 +4383,7 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
 
 export function translatePageUi(language: PublicLanguage, source: string): string | undefined {
   if (language === 'fr') return undefined;
-  const entry = PAGE_TRANSLATIONS[source] ?? FOCUSED_PAGE_TRANSLATIONS[source] ?? PLATFORM_ADMIN_TRANSLATIONS[source];
+  const entry = PAGE_TRANSLATIONS[source] ?? FOCUSED_PAGE_TRANSLATIONS[source] ?? PLATFORM_ADMIN_TRANSLATIONS[source] ?? LANDING_TRANSLATIONS[source];
   if (!entry) return undefined;
   return entry[language === 'en' ? 0 : language === 'sw' ? 1 : language === 'ar' ? 2 : 3];
 }

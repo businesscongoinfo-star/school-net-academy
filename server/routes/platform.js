@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { readContent, writeSection, DEFAULT_CONTENT } from '../content.js';
+import { CUSTOM_ROLE_BASES, customRoleById, listCustomRoles, newCustomRoleId } from '../platform-roles.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
@@ -6,7 +8,7 @@ import { parseBody, asyncHandler, HttpError, badRequest, notFound, forbidden, co
 import { hashPassword, digestPasswordResetToken, createSession, sessionCookie, revokeAllSessions } from '../auth.js';
 import { sendEmailCode, consumeEmailCode, emailLoginCookie, emailCodeTestBypassEnabled } from '../emailAuth.js';
 import {
-  getPlanCatalog, planById, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
+  getPlanCatalog, planById, sellablePlanById, planCanAddSchools, tenantPublic, accessState, trialEndsAt, TRIAL_DAYS, requirePlatform,
   PLATFORM_ROLES, notify, subscriberAudience, ensurePlatformSeed, sendSms, sendPlatformSms, sendWhatsApp, resendSms, verifySmsGateway, notifyGuardian,
   smsGatewayState, FX_RATES, SUPPORTED_CURRENCIES, convert, formatMoney,
 } from '../platform.js';
@@ -17,7 +19,7 @@ import {
   flushMailQueue,
 } from '../mailer.js';
 import {
-  getSetting, setSetting, publicSettings, mailConfig, mailReady, smsConfig, smsReady, smsHint,
+  getSetting, setSetting, publicSettings, mailConfig, mailReady, normalizeSender, smsConfig, smsReady, smsHint,
   whatsappConfig, whatsappReady, whatsappHint, outboundMessagingEnabled, saveOutboundMessagingEnabled, aiConfig, aiReady,
 } from '../settings.js';
 import { demoState, purgeDemoData, demoSeedAllowed } from '../demo.js';
@@ -32,29 +34,56 @@ import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supab
 import { persistenceStatus, persistNow, restorePublishedSnapshot } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
 import {
-  collectTenantData, decodeTenantArchive, deleteTenantOperationalData, encodeTenantArchive,
+  createSandbox, allowSandboxCreation, sandboxStatus, SANDBOX_DAYS,
+} from '../sandbox.js';
+import { listTenantBackups, listTenantReports } from '../tenantBackups.js';
+import {
+  TESTIMONIAL_STATUSES, TESTIMONIAL_TRANSITIONS, moderationTestimonial, parseFlags,
+} from '../testimonials.js';
+import {
+  collectTenantData, decodeTenantArchive, deleteTenantOperationalData, encodeTenantArchive, restoreTenantSnapshot,
 } from '../tenantData.js';
 import { activeTeamSeatCount } from '../teamSeats.js';
+import { countryReportProfilesList, saveCountryReportProfile, resetCountryReportProfile } from '../reportProfiles.js';
+import {
+  createMinistry, createRole, createUnit, inviteMember, linkSchool, ministryOverview, ministrySummaryList,
+  platformScope, unlinkSchool, updateMember, updateMinistry, updateRole, updateUnit, MINISTRY_PERMISSIONS,
+} from '../ministries.js';
 import { notifyStaff, notifyTicketCreator } from '../notify.js';
 import { metricsSnapshot, healthProbe } from '../metrics.js';
 import { pageViewTotals } from '../page-views.js';
 import {
   MODULES, MODULE_CODES, modulesForTenant, setPlatformModuleOverride, moduleByCode,
 } from '../modules.js';
+import { customPlanById, uniquePlanId, STANDARD_PLAN_IDS } from '../plans.js';
+import {
+  TENANT_FEATURES, tenantFeatureControlsForTenant, tenantFeatureByCode,
+  setTenantFeatureOverride, resetTenantFeatureOverrides,
+} from '../tenant-features.js';
 import {
   INSTITUTION_TYPE_IDS, isHigherEducationInstitution, normalizeInstitutionType,
 } from '../institution-types.js';
 import { publicAppUrl } from '../env.js';
+import { issueAccessLink, deliverAccessLink } from '../access-links.js';
+import { tenantFeatureEnabled } from '../tenant-features.js';
 import { AFRICAN_COUNTRIES } from '../africanCountries.js';
 import {
   NEWS_SETTINGS_KEY, NEWS_SOURCES_KEY, getNewsSources, previewOfficialFeed, publicEducationNews,
-  readNewsSettings, validateOfficialFeedUrl,
+  readNewsSettings, runNewsletterTestEdition, validateOfficialFeedUrl,
 } from '../newsAutomation.js';
+import {
+  completeGmailOAuth, consumeGmailOAuthState, createGmailOAuthState, createGmailOAuthUrl,
+  disconnectGmailInbox, gmailInboxStatus, gmailOAuthRedirectUri, listGmailInboxMessages,
+  syncGmailInbox,
+} from '../gmailInbox.js';
 import {
   deferSuperAdminAlert, deferUserSuspensionAlert, deferSchoolStatusAlert, deferConfirmedFeePayment,
 } from '../superadmin-alerts.js';
 
 const router = Router();
+
+/** Rôles qui peuvent fixer les tarifs : prix des offres standard et création d'offres. */
+const PRICING_ROLES = Object.freeze(['owner', 'manager', 'finance']);
 
 async function persistPasswordRecoveryState() {
   const result = await persistNow();
@@ -92,13 +121,6 @@ function invoiceReference() {
   return `SUB-${year}-${String((row?.c ?? 0) + 1).padStart(4, '0')}`;
 }
 
-/** Mot de passe provisoire lisible (sans caractères ambigus) : Sna-XXXX-XXXX. */
-function generatedPassword() {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const block = (size) => Array.from({ length: size }, () => alphabet[crypto.randomInt(alphabet.length)]).join('');
-  return `Sna-${block(4)}-${block(4)}`;
-}
-
 function addDays(days) {
   return new Date(Date.now() + days * 86400000).toISOString();
 }
@@ -131,6 +153,7 @@ function catalogPlan(plan, currency, { includeManualPrice = false } = {}) {
     popular: plan.popular,
     trialDays: plan.trialDays,
     manualOnly: Boolean(plan.manualOnly),
+    canAddSchools: Boolean(plan.canAddSchools),
   };
   if (plan.manualOnly && !includeManualPrice) return details;
   return {
@@ -143,16 +166,18 @@ function catalogPlan(plan, currency, { includeManualPrice = false } = {}) {
   };
 }
 
-router.get('/catalog', (req, res) => {
-  const currency = String(req.query.currency ?? 'XAF').toUpperCase();
-  // Le parcours public propose uniquement Essentiel et Pro. L'offre Université
-  // reste gérée dans le catalogue admin et n'est jamais une option de checkout.
+router.get('/catalog', (_req, res) => {
+  // Par défaut, le site public ne publie ni prix ni devise. L'interrupteur
+  // « Afficher les prix sur le site public » (Contenu > Tarifs) l'autorise.
+  const showPrices = readContent().content?.pricing?.showPublicPrices === true;
   res.json({
-    plans: getPlanCatalog().filter((plan) => !plan.manualOnly).map((plan) => catalogPlan(plan, currency)),
+    plans: getPlanCatalog().filter((plan) => !plan.manualOnly).map((plan) => ({
+      id: plan.id, name: plan.name, tagline: plan.tagline, seats: plan.seats,
+      popular: Boolean(plan.popular), trialDays: plan.trialDays ?? TRIAL_DAYS, features: plan.features,
+      source: plan.custom ? 'personnalise' : 'standard',
+      ...(showPrices ? { priceFcfa: plan.priceFcfa, period: plan.period, currency: 'XAF' } : {}),
+    })),
     trialDays: TRIAL_DAYS,
-    baseCurrency: 'XAF',
-    rates: FX_RATES,
-    currencies: SUPPORTED_CURRENCIES,
   });
 });
 
@@ -164,6 +189,172 @@ router.get('/catalog/admin', requirePlatform('manager', 'finance', 'closer', 'ow
     baseCurrency: 'XAF',
   });
 }));
+
+/* ------------------- Offres d'abonnement créées manuellement -------------- */
+
+const planFields = z.object({
+  name: z.string().trim().min(2, 'Nom de l’offre requis.').max(60),
+  tagline: z.string().trim().max(140).default(''),
+  priceFcfa: z.number({ invalid_type_error: 'Prix requis.' }).int('Le prix doit être un nombre entier de FCFA.')
+    .min(1000, 'Prix minimum : 1 000 FCFA.').max(100_000_000, 'Prix trop élevé.'),
+  period: z.enum(['mois', 'an'], { errorMap: () => ({ message: 'Période : mois ou an.' }) }).default('mois'),
+  seats: z.number({ invalid_type_error: 'Nombre de comptes requis.' }).int().min(1, 'Au moins 1 compte.').max(999),
+  trialDays: z.number().int().min(2, 'Essai : 2 jours minimum.').max(60).default(TRIAL_DAYS),
+  popular: z.boolean().default(false),
+  canAddSchools: z.boolean().default(false),
+  features: z.array(z.string().trim().min(2, 'Avantage trop court.').max(120)).min(1, 'Ajoutez au moins un avantage.').max(12),
+  modules: z.array(z.string()).max(MODULE_CODES.length).default([])
+    .refine((codes) => codes.every((code) => MODULE_CODES.includes(code)), 'Module inconnu.'),
+});
+
+function planAdminView(plan) {
+  return {
+    id: plan.id,
+    name: plan.name,
+    tagline: plan.tagline ?? '',
+    priceFcfa: plan.priceFcfa,
+    period: plan.period,
+    seats: plan.seats,
+    trialDays: plan.trialDays,
+    popular: Boolean(plan.popular),
+    canAddSchools: Boolean(plan.canAddSchools),
+    features: plan.features,
+    modules: plan.custom
+      ? plan.modules
+      : MODULES.filter((module) => module.plans.includes(plan.id)).map((module) => module.code),
+    status: plan.status ?? 'actif',
+    source: plan.custom ? 'personnalise' : 'standard',
+    editable: Boolean(plan.custom),
+    manualOnly: Boolean(plan.manualOnly),
+  };
+}
+
+function assertPlanNameFree(name, exceptId = null) {
+  const wanted = String(name).trim().toLowerCase();
+  const taken = getPlanCatalog({ includeArchived: true })
+    .some((plan) => plan.id !== exceptId && String(plan.name).trim().toLowerCase() === wanted);
+  if (taken) throw conflict('Une offre porte déjà ce nom.');
+}
+
+function planAuditSummary(plan) {
+  return {
+    nom: plan.name, prix: plan.priceFcfa, periode: plan.period, comptes: plan.seats,
+    essai: plan.trialDays, modules: plan.modules, avantages: plan.features.length, ajout_etablissements: Boolean(plan.canAddSchools),
+  };
+}
+
+router.get('/plans', requirePlatform('manager', 'finance', 'closer', 'owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    items: getPlanCatalog({ includeArchived: true }).map(planAdminView),
+    moduleOptions: MODULES.map((module) => ({ code: module.code, label: module.label })),
+  });
+}));
+
+router.post('/plans', requirePlatform(...PRICING_ROLES), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(planFields, req.body);
+  assertPlanNameFree(data.name);
+  const id = uniquePlanId(data.name);
+  const timestamp = now();
+  run(`INSERT INTO subscription_plans
+    (id, name, tagline, price_fcfa, period, seats, trial_days, popular, can_add_schools, features, modules, status, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?)`,
+  id, data.name, data.tagline, data.priceFcfa, data.period, data.seats, data.trialDays,
+  data.popular ? 1 : 0, data.canAddSchools ? 1 : 0, JSON.stringify(data.features), JSON.stringify(data.modules),
+  req.user.id, timestamp, timestamp);
+  const plan = customPlanById(id);
+  recordAudit({
+    req, action: 'offre.creee', entity: 'subscription_plan', entityId: id, after: planAuditSummary(plan),
+  });
+  await persistNow();
+  res.status(201).json({ plan: planAdminView(plan) });
+}));
+
+router.patch('/plans/:id', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (STANDARD_PLAN_IDS.includes(req.params.id)) {
+    throw badRequest('Les offres standard ne se modifient que par leur prix : utilisez « Modifier le prix ».');
+  }
+  const current = customPlanById(req.params.id);
+  if (!current) throw notFound('Offre introuvable.');
+  const data = parseBody(planFields, {
+    name: current.name, tagline: current.tagline, priceFcfa: current.priceFcfa, period: current.period,
+    seats: current.seats, trialDays: current.trialDays, popular: current.popular,
+    canAddSchools: current.canAddSchools, features: current.features, modules: current.modules,
+    ...(req.body && typeof req.body === 'object' ? req.body : {}),
+  });
+  assertPlanNameFree(data.name, current.id);
+  run(`UPDATE subscription_plans SET name = ?, tagline = ?, price_fcfa = ?, period = ?, seats = ?, trial_days = ?,
+      popular = ?, can_add_schools = ?, features = ?, modules = ?, updated_at = ? WHERE id = ?`,
+  data.name, data.tagline, data.priceFcfa, data.period, data.seats, data.trialDays,
+  data.popular ? 1 : 0, data.canAddSchools ? 1 : 0, JSON.stringify(data.features), JSON.stringify(data.modules), now(), current.id);
+  const plan = customPlanById(current.id);
+  recordAudit({
+    req, action: 'offre.modifiee', entity: 'subscription_plan', entityId: current.id,
+    before: planAuditSummary(current), after: planAuditSummary(plan),
+  });
+  await persistNow();
+  res.json({ plan: planAdminView(plan) });
+}));
+
+const standardPriceSchema = z.object({
+  priceFcfa: z.number({ invalid_type_error: 'Prix requis.' }).int('Le prix doit être un nombre entier de FCFA.')
+    .min(1000, 'Prix minimum : 1 000 FCFA.').max(100_000_000, 'Prix trop élevé.'),
+  reason: z.string().trim().min(5, 'Indiquez le motif de la modification (5 caractères minimum).').max(300),
+});
+
+/** Prix d'une offre standard (essentiel, pro, universite). Le prix est stocké dans le contenu « pricing » ;
+ * les abonnements déjà souscrits gardent leur montant. Le reste du contenu public n'est pas modifiable ici. */
+router.patch('/plans/standard/:id/price', requirePlatform(...PRICING_ROLES), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const planId = String(req.params.id);
+  if (!STANDARD_PLAN_IDS.includes(planId)) throw notFound('Offre standard introuvable.');
+  const data = parseBody(standardPriceSchema, req.body);
+  const before = getPlanCatalog({ includeArchived: true }).find((plan) => plan.id === planId);
+  const { content } = readContent();
+  const pricing = content.pricing && typeof content.pricing === 'object' ? content.pricing : {};
+  const configured = Array.isArray(pricing.plans) ? pricing.plans : [];
+  // Une offre absente du contenu enregistré reprend sa version par défaut : le schéma tarifs exige nom, accroche et avantages.
+  const plans = STANDARD_PLAN_IDS.map((id) => {
+    const existing = configured.find((plan) => plan?.id === id)
+      ?? DEFAULT_CONTENT.pricing.plans.find((plan) => plan.id === id);
+    return id === planId ? { ...existing, id, price: data.priceFcfa } : existing;
+  });
+  writeSection('pricing', { ...pricing, plans }, req.user.id);
+  const plan = getPlanCatalog({ includeArchived: true }).find((item) => item.id === planId);
+  recordAudit({
+    req, action: 'tarif.modifie', entity: 'subscription_plan', entityId: planId,
+    before: { prix: before?.priceFcfa ?? null }, after: { prix: plan.priceFcfa, motif: data.reason },
+  });
+  await persistNow();
+  res.json({ plan: planAdminView(plan) });
+}));
+
+function setCustomPlanStatus(status, action) {
+  return asyncHandler(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (STANDARD_PLAN_IDS.includes(req.params.id)) {
+      throw badRequest('Les offres standard ne peuvent pas être archivées.');
+    }
+    const current = customPlanById(req.params.id);
+    if (!current) throw notFound('Offre introuvable.');
+    if (current.status === status) {
+      throw badRequest(status === 'archive' ? 'Cette offre est déjà archivée.' : 'Cette offre est déjà active.');
+    }
+    run('UPDATE subscription_plans SET status = ?, updated_at = ? WHERE id = ?', status, now(), current.id);
+    const plan = customPlanById(current.id);
+    recordAudit({
+      req, action, entity: 'subscription_plan', entityId: current.id,
+      before: { statut: current.status }, after: { statut: status },
+    });
+    await persistNow();
+    res.json({ plan: planAdminView(plan) });
+  });
+}
+
+router.post('/plans/:id/archive', requirePlatform('owner'), setCustomPlanStatus('archive', 'offre.archivee'));
+router.post('/plans/:id/restore', requirePlatform('owner'), setCustomPlanStatus('actif', 'offre.reactivee'));
 
 /* --------------------------- Création d'établissement --------------------- */
 
@@ -180,9 +371,44 @@ const signupSchema = z.object({
   phone: z.string().max(40).nullable().optional(),
   plan: z.string().max(20).optional(),
   newsletter: z.boolean().optional(),
-  // Paiement immédiat de l'abonnement depuis le site public (Monerails).
+  // Ancien champ de paiement public : ignoré, aucun paiement d'abonnement n'est lancé ici.
   payNow: z.boolean().optional(),
 });
+
+const sandboxSchema = z.object({
+  schoolName: z.string().trim().min(2, 'Indiquez le nom de l’établissement.').max(120),
+  country: z.string().trim().min(2).max(60),
+  countryCode: z.string().trim().min(2).max(3),
+  currency: z.string().trim().min(3).max(4).default('FCFA'),
+  adminName: z.string().trim().min(2, 'Indiquez votre nom.').max(80),
+  email: z.string().trim().email('Adresse e-mail invalide.').max(160),
+  password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères.').max(200),
+  phone: z.string().trim().max(30).nullable().optional(),
+  // Champ piège : rempli uniquement par des robots, la demande est ignorée.
+  website: z.string().max(200).optional(),
+});
+
+/** Démonstration en libre-service : établissement isolé, données d'exemple, aucun e-mail ni paiement. */
+router.post('/sandbox', asyncHandler(async (req, res) => {
+  const ip = req.ip || req.socket?.remoteAddress || 'inconnue';
+  if (!allowSandboxCreation(`sandbox:${ip}`)) {
+    throw badRequest('Trop de démonstrations créées depuis cette connexion. Réessayez plus tard.');
+  }
+  const data = parseBody(sandboxSchema, req.body);
+  if (data.website) {
+    res.status(201).json({ ok: true });
+    return;
+  }
+  const created = createSandbox({
+    schoolName: data.schoolName, country: data.country, countryCode: data.countryCode, currency: data.currency,
+    adminName: data.adminName, email: data.email, password: data.password, phone: data.phone ?? null,
+  });
+  recordAudit({
+    action: 'demo.creee', entity: 'tenant', entityId: created.tenantId,
+    tenantId: created.tenantId, schoolId: created.tenantId, after: { expiresAt: created.expiresAt, joursDemo: SANDBOX_DAYS },
+  });
+  res.status(201).json({ ok: true, email: data.email.toLowerCase().trim(), expiresAt: created.expiresAt });
+}));
 
 router.post('/signup', asyncHandler(async (req, res) => {
   const data = parseBody(signupSchema, req.body);
@@ -192,7 +418,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
     throw badRequest('Un compte existe déjà avec cette adresse. Connectez-vous plutôt.');
   }
 
-  const plan = planById(data.plan ?? 'pro');
+  const plan = sellablePlanById(data.plan ?? 'pro');
   if (!plan) throw badRequest('Offre inconnue.');
   const institutionType = normalizeInstitutionType(data.institutionType, data.kind);
   if (plan.manualOnly || isHigherEducationInstitution({ kind: data.kind, institutionType })) {
@@ -265,18 +491,9 @@ router.post('/signup', asyncHandler(async (req, res) => {
    * n'est activé qu'à la confirmation du webhook Monerails ; en attendant, le
    * compte démarre en essai, sans blocage.
    */
-  let checkout = null;
-  if (data.payNow && plan?.manualOnly) {
-    checkout = {
-      ok: false,
-      error: 'L’offre Université se souscrit sur demande. Contactez notre service pour l’activation manuelle.',
-    };
-  } else if (data.payNow) {
-    const target = get('SELECT * FROM tenants WHERE id = ?', tenantId);
-    checkout = await startSubscriptionCheckout({
-      tenant: target, plan: plan?.id ?? 'pro', phone: data.phone ?? null,
-    }).catch((error) => ({ ok: false, error: String(error?.message ?? error) }));
-  }
+  // Le site public n'ouvre plus de paiement d'abonnement : l'inscription démarre
+  // l'essai, et les tarifs ainsi que le règlement sont dans l'espace de l'établissement.
+  const checkout = null;
 
   const tenant = get('SELECT * FROM tenants WHERE id = ?', tenantId);
   const publicUser = {
@@ -296,6 +513,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
       'L’adresse du responsable doit être confirmée avant l’ouverture de sa session.',
       'Aucun identifiant de connexion ni mot de passe n’est inclus dans cette alerte.',
     ].join('\n'),
+    category: 'demande',
     tenantId,
   }, res);
 
@@ -375,8 +593,7 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
   const tenantId = uid('tnt');
   const userId = uid('usr');
   const ts = now();
-  const plan = planById(data.plan ?? 'pro');
-  const password = generatedPassword();
+  const plan = sellablePlanById(data.plan ?? 'pro');
 
   run(
     `INSERT INTO tenants (id, name, kind, institution_type, country, country_code, currency, email, phone, status, plan,
@@ -387,12 +604,14 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
     trialEndsAt(TRIAL_DAYS), plan?.seats ?? 10,
     `Créé par ${req.user.name} — essai gratuit de ${TRIAL_DAYS} jours`, ts, ts,
   );
+  // Aucun mot de passe n'est créé ni transmis : la direction le choisit via le lien sécurisé.
   run(
     `INSERT INTO users (id, email, password_hash, name, role, phone, title, avatar_color, platform_role,
        tenant_id, created_at, updated_at, must_change_password)
      VALUES (?, ?, ?, ?, 'admin', ?, 'Direction', '#0f766e', NULL, ?, ?, ?, 1)`,
-    userId, email, hashPassword(password), data.ownerName.trim(), data.phone ?? null, tenantId, ts, ts,
+    userId, email, hashPassword(crypto.randomBytes(48).toString('hex')), data.ownerName.trim(), data.phone ?? null, tenantId, ts, ts,
   );
+  const accessLink = issueAccessLink({ userId, tenantId, createdBy: req.user.id, kind: 'direction' });
   run('UPDATE tenants SET owner_id = ? WHERE id = ?', userId, tenantId);
 
   notify({
@@ -402,26 +621,16 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
     link: '/app',
   });
 
-  const emailResult = data.sendEmail === false
-    ? { status: 'ignore' }
-    : await sendMail({
-      to: email,
-      tenantId,
-      sensitive: true,
-      kind: 'bienvenue',
-      ...welcomeEmail({
-        name: data.ownerName.trim(),
-        tenantName: data.name.trim(),
-        email,
-        temporaryPassword: password,
-        loginUrl: '/connexion',
-      }),
-    }).catch(() => ({ status: 'echec' }));
-
-  await syncAuthUser({ email, password, name: data.ownerName.trim() }).catch(() => null);
+  const delivery = data.sendEmail === false
+    ? { emailDelivery: { status: 'ignore' }, smsDelivery: null }
+    : await deliverAccessLink({
+      accessLink, toEmail: email, toPhone: data.phone ?? null, tenantId,
+      name: data.ownerName.trim(), schoolName: data.name.trim(), roleLabel: 'direction',
+      loginIdentifier: email, recipientType: 'staff',
+    }).catch(() => ({ emailDelivery: { status: 'echec' }, smsDelivery: null }));
+  const emailResult = delivery.emailDelivery;
   await logEvent('tenant_created', { tenantId, email, by: req.user.email });
-  // Le mot de passe provisoire doit être publié avant la réponse, sinon la
-  // première connexion de l'établissement échoue sur une autre instance.
+  // Le lien doit être publié avant la réponse, sinon il peut être introuvable sur une autre instance.
   await persistNow();
 
   const tenant = get('SELECT * FROM tenants WHERE id = ?', tenantId);
@@ -440,9 +649,10 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
   res.status(201).json({
     tenant: tenantPublic(tenant),
     owner: { id: userId, email, name: data.ownerName.trim() },
-    temporaryPassword: password,
+    accessLink,
     emailStatus: emailResult.status,
-    message: `Espace créé. Mot de passe provisoire : ${password}. Il doit être remplacé lors de la première connexion, avant l’accès au portail.`,
+    smsStatus: delivery.smsDelivery?.status ?? null,
+    message: 'Espace créé. Un lien personnel à usage unique (72 h) permet à la direction de choisir son mot de passe.',
   });
 }));
 
@@ -468,6 +678,16 @@ router.get('/overview', requirePlatform('manager'), asyncHandler(async (req, res
     new Date(nowMs - 30 * 86400000).toISOString(),
   );
   const subscribers = get("SELECT COUNT(*) AS c FROM newsletter_subscribers WHERE status = 'actif'");
+  // MRR : chaque établissement compte le montant réellement payé pour son offre
+  // (dernier abonnement payé, ramené au mois). Une modification de prix ne touche
+  // donc que les nouveaux abonnements. Sans paiement, on retombe sur le prix actuel.
+  const lastPaidByTenant = new Map();
+  for (const row of all(
+    `SELECT tenant_id, plan, COALESCE(amount_fcfa, amount) AS amount, period_start, period_end
+       FROM subscriptions WHERE status = 'paye' ORDER BY created_at DESC`,
+  )) {
+    if (!lastPaidByTenant.has(row.tenant_id)) lastPaidByTenant.set(row.tenant_id, row);
+  }
   const staff = all("SELECT id, name, email, platform_role AS platformRole FROM users WHERE platform_role IS NOT NULL");
   const recentInvoices = all(
     `SELECT s.id, s.reference, s.amount, s.currency, s.plan, s.method, s.status, s.created_at AS createdAt,
@@ -485,6 +705,12 @@ router.get('/overview', requirePlatform('manager'), asyncHandler(async (req, res
       bloques: bloques.length,
       mrr: Math.round(actifs.reduce((sum, tenant) => {
         const plan = planById(tenant.plan);
+        const paid = lastPaidByTenant.get(tenant.id);
+        if (paid && paid.plan === tenant.plan && Number(paid.amount) > 0) {
+          const days = (Date.parse(paid.period_end) - Date.parse(paid.period_start)) / 86400000;
+          const months = plan?.period === 'an' ? 12 : Math.max(1, Math.round(days / 30));
+          return sum + Number(paid.amount) / months;
+        }
         return sum + (plan?.priceFcfa ?? 0) / (plan?.period === 'an' ? 12 : 1);
       }, 0)),
       revenue: revenue?.total ?? 0,
@@ -504,7 +730,7 @@ router.get('/overview', requirePlatform('manager'), asyncHandler(async (req, res
 
 /** Indicateurs adaptés au métier : aucune donnée financière ou liste d'équipe
  * n'est transmise aux rôles qui n'en ont pas besoin. */
-router.get('/workspace', requirePlatform('manager', 'support', 'finance', 'marketing', 'closer'), asyncHandler(async (req, res) => {
+router.get('/workspace', requirePlatform('manager', 'support', 'finance', 'marketing', 'closer', 'technique'), asyncHandler(async (req, res) => {
   const role = req.user.platformRole ?? req.user.platform_role;
   const count = (sql) => Number(get(sql)?.c ?? 0);
   let metrics = {};
@@ -527,6 +753,11 @@ router.get('/workspace', requirePlatform('manager', 'support', 'finance', 'marke
       brouillons: count("SELECT COUNT(*) AS c FROM newsletter_campaigns WHERE status = 'brouillon'"),
       campagnes: count("SELECT COUNT(*) AS c FROM newsletter_campaigns WHERE status = 'envoyee'"),
     };
+  } else if (role === 'technique') {
+    metrics = {
+      ticketsTechniques: count("SELECT COUNT(*) AS c FROM support_tickets WHERE status NOT IN ('resolu','ferme') AND category = 'technique'"),
+      smsEchecs: count("SELECT COUNT(*) AS c FROM sms_outbox WHERE status = 'echec'"),
+    };
   } else if (role === 'closer') {
     const tenants = all('SELECT * FROM tenants');
     metrics = { essais: tenants.filter((t) => accessState(t).status === 'essai').length,
@@ -538,7 +769,7 @@ router.get('/workspace', requirePlatform('manager', 'support', 'finance', 'marke
 
 /* ------------------------------ Établissements --------------------------- */
 
-router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer'), asyncHandler(async (req, res) => {
+router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer', 'technique'), asyncHandler(async (req, res) => {
   const { search = '', status = '' } = req.query;
   const filters = ['1 = 1'];
   const params = [];
@@ -622,8 +853,8 @@ router.patch('/school-addition-requests/:id', requirePlatform('owner', 'manager'
 
     if (data.decision === 'approuve') {
       const source = get('SELECT * FROM tenants WHERE id=?', request.source_tenant_id);
-      if (!source || !['pro', 'universite'].includes(source.plan ?? '')) {
-        throw conflict('Le compte source n’est plus éligible au plan Pro ou Université.');
+      if (!source || !planCanAddSchools(source.plan ?? '')) {
+        throw conflict('Le compte source n’est plus éligible à l’ajout d’établissements.');
       }
       const owned = new Set(all('SELECT id FROM tenants WHERE owner_id=?', requester.id).map((row) => row.id));
       if (!source.owner_id || source.owner_id === requester.id) owned.add(source.id);
@@ -827,6 +1058,87 @@ const tenantDeleteSchema = z.object({
  * l'archive. Le contenu est re-comparé sous transaction : si l'école a changé
  * depuis l'export, il faut préparer et consulter une nouvelle archive.
  */
+/* Sauvegardes quotidiennes et bilans hebdomadaires de chaque établissement (lecture seule, tracée). */
+
+router.get('/tenants/:id/continuity', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT id, name FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant) throw notFound('Établissement introuvable.');
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    tenant: { id: tenant.id, name: tenant.name },
+    reports: listTenantReports(tenant.id),
+    backups: listTenantBackups(tenant.id),
+  });
+}));
+
+router.get('/sandboxes', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const rows = all(`SELECT t.id, t.name, t.email, t.created_at, t.trial_ends_at, t.sandbox_expires_at, t.sandbox_validated_at,
+      (SELECT COUNT(*) FROM students s WHERE s.school_id = t.id) AS students,
+      (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.role = 'admin') AS admins
+    FROM tenants t
+    WHERE t.sandbox_expires_at IS NOT NULL OR t.sandbox_validated_at IS NOT NULL
+    ORDER BY t.created_at DESC LIMIT 200`);
+  res.json({
+    items: rows.map((row) => ({
+      id: row.id, name: row.name, ownerEmail: row.email, createdAt: row.created_at,
+      expiresAt: row.sandbox_expires_at ?? null, validatedAt: row.sandbox_validated_at ?? null,
+      status: sandboxStatus(row), students: row.students, admins: row.admins,
+    })),
+  });
+}));
+
+router.post('/sandboxes/:id/validate', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const row = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+  if (!row) throw notFound('Établissement introuvable.');
+  if (!row.sandbox_expires_at) throw conflict('Cet espace n’est pas une démonstration en attente de validation.');
+  const ts = now();
+  run(`UPDATE tenants SET sandbox_expires_at = NULL, sandbox_validated_at = ?, trial_ends_at = ?, notes = ?, updated_at = ?
+    WHERE id = ?`,
+  ts, trialEndsAt(TRIAL_DAYS), 'Démonstration validée par la super-administration : essai normal, abonnement à activer.', ts, row.id);
+  recordAudit({
+    req, action: 'demo.validee', entity: 'tenant', entityId: row.id, tenantId: row.id, schoolId: row.id,
+    before: { expiresAt: row.sandbox_expires_at }, after: { status: 'validee', essaiJours: TRIAL_DAYS },
+  });
+  res.json({ ok: true, validatedAt: ts });
+}));
+
+/** Réintégration d'un établissement supprimé, à partir de son archive. Les comptes reçoivent un lien d'accès. */
+router.post('/tenant-archives/:id/restore', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    confirmation: z.string().trim().min(1).max(200),
+    reason: z.string().trim().min(5, 'Indiquez un motif de 5 caractères minimum.').max(300),
+  }), req.body ?? {});
+  const archive = get('SELECT * FROM tenant_archives WHERE id = ?', req.params.id);
+  if (!archive) throw notFound('Archive introuvable.');
+  if (archive.status !== 'deleted') throw conflict('Seule l’archive d’un établissement supprimé peut être réintégrée.');
+  if (data.confirmation !== String(archive.tenant_name ?? '').trim()) {
+    throw badRequest('Le nom de confirmation ne correspond pas exactement à cet établissement. Aucune donnée n’a été modifiée.');
+  }
+  let snapshot;
+  try {
+    snapshot = decodeTenantArchive(archive.payload_gzip, archive.checksum);
+  } catch {
+    throw conflict('L’archive ne passe pas le contrôle d’intégrité. Aucune donnée n’a été réintégrée.');
+  }
+  const result = restoreTenantSnapshot(snapshot);
+  const totals = Object.values(result.inserted).reduce((sum, value) => sum + value, 0);
+  recordAudit({
+    req, action: 'ecole.reintegree', entity: 'tenant', entityId: result.tenantId, tenantId: result.tenantId, schoolId: result.tenantId,
+    after: { motif: data.reason, lignesReintegrees: totals, lignesDejaPresentes: Object.values(result.ignored).reduce((s, v) => s + v, 0),
+      tablesInconnues: result.unknownTables.length },
+  });
+  const persisted = await persistNow();
+  if (persistenceStatus().mode === 'supabase' && persisted?.saved !== true) {
+    throw new HttpError(503, 'La réintégration n’a pas été confirmée sur le stockage partagé. Actualisez avant toute nouvelle action.');
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    ok: true, tenantId: result.tenantId, rowsRestored: totals, inserted: result.inserted, ignored: result.ignored,
+    accountsNote: 'Les comptes sont réintégrés sans mot de passe. Envoyez un lien d’accès sécurisé à la direction depuis la fiche de l’établissement.',
+  });
+}));
+
 router.delete('/tenants/:id', requirePlatform('owner'), asyncHandler(async (req, res) => {
   const data = parseBody(tenantDeleteSchema, req.body ?? {});
   if (persistenceStatus().mode === 'supabase' && persistenceStatus().dirty) {
@@ -1318,7 +1630,7 @@ router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finan
     .map((row) => ({
       id: row.id, reference: row.reference, plan: row.plan, amount: row.amount, currency: row.currency,
       method: row.method, status: row.status, periodStart: row.period_start, periodEnd: row.period_end,
-      note: row.note, createdAt: row.created_at,
+      note: row.note, createdAt: row.created_at, amountFcfa: row.amount_fcfa ?? null,
     }));
   res.json({
     tenant: { ...tenantPublic(tenant), logoUrl: platformLogoUrl(tenant), notes: tenant.notes ?? null },
@@ -1353,7 +1665,7 @@ router.post('/tenants/:id/activate-manual', requirePlatform('owner', 'manager', 
     note: z.string().max(300).nullable().optional(),
   }), req.body);
 
-  const plan = planById(data.plan);
+  const plan = sellablePlanById(data.plan);
   if (!plan) throw badRequest(`Offre inconnue : ${data.plan}.`);
 
   const currency = tenant.currency || 'XAF';
@@ -1443,36 +1755,30 @@ router.post('/tenants/:id/owner/access', requirePlatform('owner', 'manager', 'su
     : get("SELECT * FROM users WHERE tenant_id = ? AND role = 'admin' ORDER BY created_at LIMIT 1", tenant.id);
   if (!owner) throw notFound('Aucun compte de direction pour cet établissement.');
 
-  const temporaryPassword = `sna-${crypto.randomBytes(4).toString('hex')}`;
   const updatedAt = now();
-  run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', hashPassword(temporaryPassword), updatedAt, owner.id);
+  run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?',
+    hashPassword(crypto.randomBytes(48).toString('hex')), updatedAt, owner.id);
   revokeAllSessions(owner.id);
   run('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL', updatedAt, owner.id);
+  const accessLink = issueAccessLink({ userId: owner.id, tenantId: tenant.id, createdBy: req.user.id, kind: 'direction' });
   recordAudit({
     req, action: 'ecole.acces_reinitialise', entity: 'user', entityId: owner.id,
-    after: { email: owner.email, tenant: tenant.name },
+    after: { email: owner.email, tenant: tenant.name, lien: true },
     schoolId: tenant.id, tenantId: tenant.id,
   });
   await persistPasswordRecoveryState();
-  await syncAuthUser({ email: owner.email, password: temporaryPassword, name: owner.name }).catch(() => null);
-
-  const sent = await sendMail({
-    to: owner.email,
-    tenantId: tenant.id,
-    sensitive: true,
-    kind: 'bienvenue',
-    ...welcomeEmail({
-      name: owner.name, tenantName: tenant.name, email: owner.email,
-      temporaryPassword, loginUrl: '/connexion',
-    }),
-  }).catch(() => null);
+  const delivery = await deliverAccessLink({
+    accessLink, toEmail: owner.email, toPhone: owner.phone ?? tenant.phone ?? null, tenantId: tenant.id,
+    name: owner.name, schoolName: tenant.name, roleLabel: 'direction', loginIdentifier: owner.email, recipientType: 'staff',
+  }).catch(() => ({ emailDelivery: { status: 'echec' }, smsDelivery: null }));
 
   res.json({
     ok: true,
     email: owner.email,
-    temporaryPassword,
-    mail: sent?.status ?? 'echec',
-    message: `Accès réinitialisé pour ${owner.email}. Transmettez le mot de passe provisoire à la direction et indiquez qu’il doit être remplacé lors de la première connexion, avant l’accès au portail.`,
+    accessLink,
+    mail: delivery.emailDelivery?.status ?? 'echec',
+    sms: delivery.smsDelivery?.status ?? null,
+    message: `Lien d’accès créé pour ${owner.email}. Il expire dans 72 heures et ne peut servir qu’une fois.`,
   });
 }));
 
@@ -1480,7 +1786,7 @@ router.post('/tenants/:id/subscribe', requirePlatform('manager', 'finance', 'clo
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
   const data = parseBody(paySchema, req.body);
-  const plan = planById(data.plan);
+  const plan = sellablePlanById(data.plan);
   if (!plan) throw badRequest('Offre inconnue.');
   if (plan.manualOnly) throw badRequest('L’offre Université doit être enregistrée via l’activation manuelle.');
   if (data.method === 'mobile_money' && !data.phone) throw badRequest('Numéro Mobile Money requis.');
@@ -1530,6 +1836,106 @@ router.get('/subscriptions', requirePlatform('manager', 'finance'), asyncHandler
       createdAt: row.created_at,
     })),
     stats: { count: totals?.c ?? 0, total: totals?.total ?? 0 },
+  });
+}));
+
+/* Modification d'un abonnement déjà enregistré (super-administration seulement).
+ * Corrige une saisie (offre, montant, moyen, période, téléphone, note) ou annule
+ * un abonnement saisi par erreur. Le reçu déjà émis et les archives ne sont pas
+ * réécrits : la modification est tracée dans le journal avec un motif obligatoire. */
+const subscriptionPatch = z.object({
+  plan: z.string().min(2, 'Offre requise.').max(20).optional(),
+  status: z.enum(['paye', 'annule']).optional(),
+  method: z.enum(['especes', 'virement', 'mobile_money', 'carte', 'offert', 'manuel']).optional(),
+  amount: z.coerce.number().int().min(0).max(100_000_000).optional(),
+  amountFcfa: z.coerce.number().int().min(0).max(100_000_000).optional(),
+  periodStart: z.string().min(8).max(40).optional(),
+  periodEnd: z.string().min(8).max(40).optional(),
+  payerPhone: z.string().max(40).nullable().optional(),
+  note: z.string().max(300).nullable().optional(),
+  reason: z.string().trim().min(5, 'Indiquez le motif de la modification (5 caractères minimum).').max(300),
+});
+
+function parsePeriodDate(value, label) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw badRequest(`Date invalide : ${label}.`);
+  return date;
+}
+
+function subscriptionPublic(row, tenantName = null) {
+  return {
+    id: row.id, reference: row.reference, tenantId: row.tenant_id, tenantName,
+    plan: row.plan, amount: row.amount, amountFcfa: row.amount_fcfa ?? null, currency: row.currency,
+    method: row.method, status: row.status, periodStart: row.period_start, periodEnd: row.period_end,
+    payerPhone: row.payer_phone ?? null, note: row.note ?? null, createdAt: row.created_at,
+  };
+}
+
+router.patch('/tenants/:id/subscriptions/:subId', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant) throw notFound('Établissement introuvable.');
+  const sub = get('SELECT * FROM subscriptions WHERE id = ? AND tenant_id = ?', req.params.subId, tenant.id);
+  if (!sub) throw notFound('Abonnement introuvable pour cet établissement.');
+  const archived = get("SELECT 1 AS x FROM platform_financial_archives WHERE kind = 'subscription' AND record_id = ?", sub.id);
+  if (archived) throw conflict('Cet abonnement est archivé : il ne peut plus être modifié.');
+
+  const data = parseBody(subscriptionPatch, req.body);
+  let plan = null;
+  if (data.plan !== undefined) {
+    plan = planById(data.plan);
+    if (!plan) throw badRequest(`Offre inconnue : ${data.plan}.`);
+  }
+  const periodStart = data.periodStart !== undefined ? parsePeriodDate(data.periodStart, 'début de période') : new Date(sub.period_start);
+  const periodEnd = data.periodEnd !== undefined ? parsePeriodDate(data.periodEnd, 'fin de période') : new Date(sub.period_end);
+  if (periodEnd.getTime() <= periodStart.getTime()) throw badRequest('La fin de période doit être après le début.');
+
+  const next = {
+    plan: plan?.id ?? sub.plan,
+    status: data.status ?? sub.status,
+    method: data.method ?? sub.method,
+    amount: data.amount ?? sub.amount,
+    amountFcfa: data.amountFcfa ?? sub.amount_fcfa,
+    periodStart: periodStart.toISOString(),
+    periodEnd: periodEnd.toISOString(),
+    payerPhone: data.payerPhone !== undefined ? data.payerPhone : sub.payer_phone,
+    note: data.note !== undefined ? data.note : sub.note,
+  };
+  run(
+    `UPDATE subscriptions SET plan = ?, status = ?, method = ?, amount = ?, amount_fcfa = ?,
+       period_start = ?, period_end = ?, payer_phone = ?, note = ? WHERE id = ?`,
+    next.plan, next.status, next.method, next.amount, next.amountFcfa,
+    next.periodStart, next.periodEnd, next.payerPhone, next.note, sub.id,
+  );
+
+  // L'établissement suit son dernier abonnement payé : offre et fin de période.
+  const latest = get(
+    "SELECT * FROM subscriptions WHERE tenant_id = ? AND status = 'paye' ORDER BY period_end DESC, created_at DESC LIMIT 1",
+    tenant.id,
+  );
+  if (latest) {
+    const latestPlan = planById(latest.plan);
+    const planChanged = latest.plan !== tenant.plan;
+    run(
+      `UPDATE tenants SET plan = ?, paid_until = ?, seats = ?, updated_at = ? WHERE id = ?`,
+      latest.plan, latest.period_end,
+      planChanged && latestPlan?.seats ? latestPlan.seats : tenant.seats,
+      now(), tenant.id,
+    );
+  } else {
+    run('UPDATE tenants SET paid_until = NULL, updated_at = ? WHERE id = ?', now(), tenant.id);
+  }
+
+  recordAudit({
+    req, action: 'abonnement.modifie', entity: 'subscription', entityId: sub.id,
+    before: { reference: sub.reference, offre: sub.plan, statut: sub.status, moyen: sub.method, montant: sub.amount, montantFcfa: sub.amount_fcfa, debut: sub.period_start, fin: sub.period_end },
+    after: { offre: next.plan, statut: next.status, moyen: next.method, montant: next.amount, montantFcfa: next.amountFcfa, debut: next.periodStart, fin: next.periodEnd, motif: data.reason },
+    schoolId: tenant.id, tenantId: tenant.id,
+  });
+
+  const updated = get('SELECT * FROM subscriptions WHERE id = ?', sub.id);
+  res.json({
+    subscription: subscriptionPublic(updated, tenant.name),
+    tenant: tenantPublic(get('SELECT * FROM tenants WHERE id = ?', tenant.id)),
   });
 }));
 
@@ -1661,6 +2067,9 @@ router.get('/billing', asyncHandler(async (req, res) => {
     access,
     currentSubscription,
     teamUsage,
+    paymentControls: {
+      subscriptionOnline: tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne'),
+    },
     // Les prix du catalogue et les montants payés ne sont pas envoyés au compte
     // école tant qu'une période souscrite est active.
     plans: activeSubscription ? [] : getPlanCatalog().map((plan) => catalogPlan(plan, currency)),
@@ -1687,13 +2096,16 @@ router.post('/billing/checkout', asyncHandler(async (req, res) => {
   if (req.user.role !== 'admin') throw forbidden();
   const tenant = req.user.tenantId ? get('SELECT * FROM tenants WHERE id = ?', req.user.tenantId) : null;
   if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
+  if (!tenantFeatureEnabled(tenant.id, 'abonnement_saas_en_ligne')) {
+    throw forbidden('Le paiement en ligne de l’abonnement est désactivé pour cet établissement. Déclarez le règlement hors ligne ou contactez la plateforme.');
+  }
   preventDuplicateActivePurchase(tenant);
   const data = parseBody(z.object({
     plan: z.string().min(2).max(20),
     phone: z.string().max(40).nullable().optional(),
     months: z.coerce.number().int().min(1).max(12).optional(),
   }), req.body);
-  const plan = planById(data.plan);
+  const plan = sellablePlanById(data.plan);
   if (!plan) throw badRequest('Offre inconnue.');
   if (plan.manualOnly) throw badRequest('L’offre Université est disponible sur demande et ne peut pas être réglée en ligne. Contactez notre service pour l’activation manuelle.');
   const result = await startSubscriptionCheckout({
@@ -1722,7 +2134,7 @@ router.post('/billing/pay', asyncHandler(async (req, res) => {
   if (!tenant) throw badRequest('Aucun établissement associé à ce compte.');
   preventDuplicateActivePurchase(tenant);
   const data = parseBody(paySchema, req.body);
-  const plan = planById(data.plan);
+  const plan = sellablePlanById(data.plan);
   if (!plan) throw badRequest('Offre inconnue.');
   if (plan.manualOnly) throw badRequest('L’offre Université ne peut pas être réglée depuis cet écran. Contactez notre service pour convenir des modalités et activer l’abonnement manuellement.');
   if (data.method === 'mobile_money' && !data.phone) throw badRequest('Numéro Mobile Money requis.');
@@ -1853,21 +2265,118 @@ router.post('/withdrawals/:id/decide', requirePlatform('manager', 'finance', 'ow
 const staffSchema = z.object({
   name: z.string().min(2, 'Nom requis.').max(80),
   email: z.string().email('Adresse e-mail invalide.').max(160),
-  platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer']),
-  password: z.string().min(8, 'Mot de passe de 8 caractères minimum.').max(120).optional(),
+  platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer', 'technique']).optional(),
+  customRoleId: z.string().trim().max(40).nullable().optional(),
   phone: z.string().max(40).nullable().optional(),
+  // Choix explicite d'un mot de passe par un responsable (jamais transmis par e-mail ou SMS).
+  password: z.string().min(8, 'Mot de passe de 8 caractères minimum.').max(120).optional(),
+}).refine((data) => Boolean(data.platformRole || data.customRoleId), { message: 'Rôle requis.', path: ['platformRole'] });
+
+const CUSTOM_ROLE_LABEL_TAKEN = 'Ce nom de rôle existe déjà.';
+
+function assertRoleLabelFree(label, exceptId = null) {
+  const wanted = String(label).trim().toLowerCase();
+  const builtIn = Object.values(PLATFORM_ROLES).some((meta) => meta.label.toLowerCase() === wanted);
+  const custom = listCustomRoles().some((role) => role.id !== exceptId && role.label.trim().toLowerCase() === wanted);
+  if (builtIn || custom) throw conflict(CUSTOM_ROLE_LABEL_TAKEN);
+}
+
+/** Rôle effectif d'un membre : un rôle personnalisé actif ou un rôle intégré. */
+function resolveStaffRole({ platformRole, customRoleId }) {
+  if (customRoleId) {
+    const custom = customRoleById(customRoleId, { includeArchived: false });
+    if (!custom) throw badRequest('Ce rôle personnalisé n’est plus disponible.');
+    return { platformRole: custom.baseRole, customRoleId: custom.id, label: custom.label };
+  }
+  return { platformRole, customRoleId: null, label: PLATFORM_ROLES[platformRole]?.label ?? 'Agent' };
+}
+
+const customRoleCreateSchema = z.object({
+  label: z.string().trim().min(2, 'Nom du rôle requis.').max(60),
+  scope: z.string().trim().max(200).optional(),
+  baseRole: z.enum(CUSTOM_ROLE_BASES, { errorMap: () => ({ message: 'Rôle d’accès de base invalide.' }) }),
+});
+
+const customRoleUpdateSchema = z.object({
+  label: z.string().trim().min(2, 'Nom du rôle requis.').max(60).optional(),
+  scope: z.string().trim().max(200).optional(),
+  baseRole: z.enum(CUSTOM_ROLE_BASES, { errorMap: () => ({ message: 'Rôle d’accès de base invalide.' }) }).optional(),
+  status: z.enum(['actif', 'archive']).optional(),
 });
 
 router.get('/staff', requirePlatform('manager', 'support'), asyncHandler(async (req, res) => {
   const rows = all(
-    `SELECT id, name, email, phone, platform_role AS platformRole, title,
+    `SELECT id, name, email, phone, platform_role AS platformRole, platform_custom_role_id AS customRoleId, title,
             COALESCE(status, 'actif') AS status, created_at AS createdAt, last_login_at AS lastLoginAt
        FROM users WHERE platform_role IS NOT NULL ORDER BY created_at`,
   );
+  const customRoles = listCustomRoles();
+  const customById = new Map(customRoles.map((role) => [role.id, role]));
   res.json({
-    items: rows.map((row) => ({ ...row, roleLabel: PLATFORM_ROLES[row.platformRole]?.label ?? row.platformRole, scope: PLATFORM_ROLES[row.platformRole]?.scope ?? '' })),
+    items: rows.map((row) => {
+      const custom = row.customRoleId ? customById.get(row.customRoleId) : null;
+      return {
+        ...row,
+        customRoleLabel: custom?.label ?? null,
+        roleLabel: custom?.label ?? PLATFORM_ROLES[row.platformRole]?.label ?? row.platformRole,
+        scope: custom?.scope || PLATFORM_ROLES[row.platformRole]?.scope || '',
+      };
+    }),
     roles: Object.entries(PLATFORM_ROLES).map(([id, meta]) => ({ id, ...meta })),
+    customRoles: customRoles.map((role) => ({ ...role, baseLabel: PLATFORM_ROLES[role.baseRole]?.label ?? role.baseRole })),
   });
+}));
+
+/* Rôles personnalisés : réservés au propriétaire. Un rôle archivé ne peut plus être attribué ;
+   les membres qui le portent gardent leur accès jusqu'à leur changement de rôle. */
+router.post('/staff-roles', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(customRoleCreateSchema, req.body);
+  assertRoleLabelFree(data.label);
+  const id = newCustomRoleId();
+  const ts = now();
+  run(
+    `INSERT INTO platform_custom_roles (id, label, scope, base_role, status, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'actif', ?, ?, ?)`,
+    id, data.label.trim(), (data.scope ?? '').trim(), data.baseRole, req.user.id, ts, ts,
+  );
+  const role = customRoleById(id);
+  recordAudit({
+    req, action: 'equipe.role_cree', entity: 'platform_custom_role', entityId: id,
+    after: { libelle: role.label, acces: role.baseRole },
+  });
+  await persistNow();
+  res.status(201).json({ role: { ...role, baseLabel: PLATFORM_ROLES[role.baseRole]?.label ?? role.baseRole } });
+}));
+
+router.patch('/staff-roles/:id', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const current = customRoleById(req.params.id);
+  if (!current) throw notFound('Rôle introuvable.');
+  const data = parseBody(customRoleUpdateSchema, req.body);
+  const next = {
+    label: data.label?.trim() ?? current.label,
+    scope: data.scope?.trim() ?? current.scope,
+    baseRole: data.baseRole ?? current.baseRole,
+    status: data.status ?? current.status,
+  };
+  if (next.label !== current.label) assertRoleLabelFree(next.label, current.id);
+  const ts = now();
+  run('UPDATE platform_custom_roles SET label = ?, scope = ?, base_role = ?, status = ?, updated_at = ? WHERE id = ?',
+    next.label, next.scope, next.baseRole, next.status, ts, current.id);
+  // Les membres portant ce rôle suivent son libellé et, si le rôle de base change, leur accès.
+  run('UPDATE users SET title = ?, updated_at = ? WHERE platform_custom_role_id = ?', next.label, ts, current.id);
+  if (next.baseRole !== current.baseRole) {
+    run('UPDATE users SET platform_role = ?, updated_at = ? WHERE platform_custom_role_id = ?', next.baseRole, ts, current.id);
+  }
+  const role = customRoleById(current.id);
+  recordAudit({
+    req, action: 'equipe.role_modifie', entity: 'platform_custom_role', entityId: current.id,
+    before: { libelle: current.label, acces: current.baseRole, statut: current.status },
+    after: { libelle: role.label, acces: role.baseRole, statut: role.status },
+  });
+  await persistNow();
+  res.json({ role: { ...role, baseLabel: PLATFORM_ROLES[role.baseRole]?.label ?? role.baseRole } });
 }));
 
 router.post('/staff', requirePlatform('manager'), asyncHandler(async (req, res) => {
@@ -1875,44 +2384,51 @@ router.post('/staff', requirePlatform('manager'), asyncHandler(async (req, res) 
   const data = parseBody(staffSchema, req.body);
   const email = data.email.toLowerCase().trim();
   if (get('SELECT id FROM users WHERE lower(email) = ?', email)) throw badRequest('Cette adresse est déjà utilisée.');
+  const staffRole = resolveStaffRole(data);
+  if (staffRole.platformRole === 'owner') throw badRequest('Le rôle propriétaire ne peut pas être attribué.');
   const id = uid('usr');
   const ts = now();
-  const password = data.password ?? `agent.${Math.random().toString(36).slice(2, 10)}`;
   run(
     `INSERT INTO users (id, email, password_hash, name, role, phone, title, avatar_color, platform_role,
-       tenant_id, created_at, updated_at, status, must_change_password)
-     VALUES (?, ?, ?, ?, 'admin', ?, ?, ?, ?, NULL, ?, ?, 'actif', ?)`,
-    id, email, hashPassword(password), data.name.trim(), data.phone ?? null,
-    PLATFORM_ROLES[data.platformRole]?.label ?? 'Agent', '#0f766e', data.platformRole, ts, ts,
-    Number(!data.password),
+       platform_custom_role_id, tenant_id, created_at, updated_at, status, must_change_password)
+     VALUES (?, ?, ?, ?, 'admin', ?, ?, ?, ?, ?, NULL, ?, ?, 'actif', ?)`,
+    id, email, hashPassword(data.password ?? crypto.randomBytes(48).toString('hex')), data.name.trim(), data.phone ?? null,
+    staffRole.label, '#0f766e', staffRole.platformRole, staffRole.customRoleId, ts, ts,
+    data.password ? 0 : 1,
   );
+  const member = {
+    id, name: data.name.trim(), email, platformRole: staffRole.platformRole,
+    customRoleId: staffRole.customRoleId, roleLabel: staffRole.label, phone: data.phone ?? null,
+  };
+  if (data.password) {
+    notify({
+      userId: id, tenantId: null, kind: 'equipe',
+      title: 'Bienvenue dans l’équipe School Net Academy',
+      body: `Votre accès ${staffRole.label} est actif. Le mot de passe choisi lors de sa création peut être modifié dans vos paramètres.`,
+      link: '/plateforme',
+    });
+    await syncAuthUser({ email, password: data.password, name: data.name.trim() }).catch(() => null);
+    res.status(201).json({ member, accessLink: null, emailStatus: 'ignore', smsStatus: null });
+    return;
+  }
+  const accessLink = issueAccessLink({ userId: id, tenantId: null, createdBy: req.user.id, kind: 'plateforme' });
   notify({
     userId: id, tenantId: null, kind: 'equipe',
     title: 'Bienvenue dans l’équipe School Net Academy',
-    body: data.password
-      ? `Votre accès ${PLATFORM_ROLES[data.platformRole]?.label ?? ''} est actif. Le mot de passe choisi lors de sa création peut être modifié dans vos paramètres.`
-      : `Votre accès ${PLATFORM_ROLES[data.platformRole]?.label ?? ''} est actif. Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.`,
+    body: `Votre accès ${staffRole.label} est prêt. Choisissez votre mot de passe via le lien sécurisé reçu.`,
     link: '/plateforme',
   });
-  const emailResult = await sendMail({
-    to: email,
-    tenantId: null,
-    sensitive: !data.password,
-    kind: 'bienvenue',
-    ...welcomeEmail({
-      name: data.name.trim(),
-      tenantName: 'Équipe School Net Academy',
-      email,
-      temporaryPassword: data.password ? null : password,
-      loginUrl: '/connexion',
-    }),
-  }).catch(() => ({ status: 'echec' }));
-  await syncAuthUser({ email, password, name: data.name.trim() }).catch(() => null);
+  const delivery = await deliverAccessLink({
+    accessLink, toEmail: email, toPhone: data.phone ?? null, tenantId: null,
+    name: data.name.trim(), schoolName: 'l’équipe School Net Academy', roleLabel: 'plateforme',
+    loginIdentifier: email, recipientType: 'staff',
+  }).catch(() => ({ emailDelivery: { status: 'echec' }, smsDelivery: null }));
 
   res.status(201).json({
-    member: { id, name: data.name.trim(), email, platformRole: data.platformRole, phone: data.phone ?? null },
-    temporaryPassword: data.password ? null : password,
-    emailStatus: emailResult.status,
+    member,
+    accessLink,
+    emailStatus: delivery.emailDelivery?.status ?? 'echec',
+    smsStatus: delivery.smsDelivery?.status ?? null,
   });
 }));
 
@@ -1922,15 +2438,43 @@ router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, 
   if (!member) throw notFound('Membre introuvable.');
   const data = parseBody(z.object({
     name: z.string().min(2).max(80).optional(),
-    platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer']).optional(),
+    email: z.string().trim().email('Adresse e-mail invalide.').max(160).optional(),
+    platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer', 'technique']).optional(),
+    customRoleId: z.string().trim().max(40).nullable().optional(),
     phone: z.string().max(40).nullable().optional(),
     password: z.string().min(8).max(120).optional(),
     status: z.enum(['actif', 'suspendu']).optional(),
   }), req.body);
+  // Le propriétaire garde son rôle : aucune modification de rôle ne le touche.
+  if (member.platform_role === 'owner' && (data.platformRole || data.customRoleId !== undefined)) {
+    throw badRequest('Le rôle du propriétaire ne peut pas être modifié.');
+  }
+  // Les informations du propriétaire (nom, courriel, téléphone) ne se modifient pas depuis l'équipe.
+  if (member.platform_role === 'owner' && (data.name || data.email || data.phone !== undefined)) {
+    throw badRequest('Les informations du propriétaire ne peuvent pas être modifiées ici.');
+  }
   const fields = [];
   const params = [];
   if (data.name) { fields.push('name = ?'); params.push(data.name); }
-  if (data.platformRole) { fields.push('platform_role = ?', 'title = ?'); params.push(data.platformRole, PLATFORM_ROLES[data.platformRole].label); }
+  if (data.email) {
+    const address = data.email.toLowerCase().trim();
+    if (get('SELECT id FROM users WHERE lower(email) = ? AND id <> ?', address, req.params.id)) throw badRequest('Cette adresse est déjà utilisée.');
+    fields.push('email = ?'); params.push(address);
+  }
+  if (data.customRoleId !== undefined) {
+    if (data.customRoleId === null) {
+      fields.push('platform_custom_role_id = ?', 'title = ?');
+      params.push(null, PLATFORM_ROLES[member.platform_role]?.label ?? 'Agent');
+    } else {
+      const custom = customRoleById(data.customRoleId, { includeArchived: false });
+      if (!custom) throw badRequest('Ce rôle personnalisé n’est plus disponible.');
+      fields.push('platform_role = ?', 'platform_custom_role_id = ?', 'title = ?');
+      params.push(custom.baseRole, custom.id, custom.label);
+    }
+  } else if (data.platformRole) {
+    fields.push('platform_role = ?', 'platform_custom_role_id = ?', 'title = ?');
+    params.push(data.platformRole, null, PLATFORM_ROLES[data.platformRole].label);
+  }
   if (data.phone !== undefined) { fields.push('phone = ?'); params.push(data.phone); }
   if (data.password) {
     fields.push('password_hash = ?', 'must_change_password = ?');
@@ -1947,6 +2491,13 @@ router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, 
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
   run(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, ...params);
+  if (data.name || data.email || data.phone !== undefined || data.customRoleId !== undefined || data.platformRole) {
+    recordAudit({
+      req, action: 'equipe.membre_modifie', entity: 'platform_staff', entityId: req.params.id,
+      before: { nom: member.name, courriel: member.email, telephone: member.phone ?? null },
+      after: { nom: data.name ?? member.name, courriel: data.email ?? member.email, telephone: data.phone !== undefined ? data.phone : (member.phone ?? null) },
+    });
+  }
   // Une suspension ou un remplacement de mot de passe coupe immédiatement les sessions ouvertes.
   if (data.password) revokeAllSessions(req.params.id);
   if (data.status === 'suspendu') {
@@ -1967,6 +2518,150 @@ router.delete('/staff/:id', requirePlatform('manager'), asyncHandler(async (req,
   if (member.platform_role === 'owner') throw badRequest('Le propriétaire ne peut pas être supprimé.');
   run('DELETE FROM users WHERE id = ?', req.params.id);
   res.json({ ok: true });
+}));
+
+/* ------------------------- Espaces ministères (pays) ----------------------- */
+
+const ministryNameSchema = z.string().trim().min(2, 'Nom trop court.').max(80, 'Nom trop long.');
+const ministryIdSchema = z.string().min(3).max(60);
+
+router.get('/ministries', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ items: ministrySummaryList(), countries: AFRICAN_COUNTRIES });
+}));
+
+router.post('/ministries', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({
+    countryCode: z.string().trim().length(2, 'Pays requis.'),
+    name: ministryNameSchema,
+    contactEmail: z.string().trim().email('Adresse e-mail invalide.').max(160).nullable().optional(),
+  }), req.body);
+  res.status(201).json({ ministry: createMinistry({ ...data, actorId: req.user.id, req }) });
+}));
+
+// Modèles de bulletin par pays africain : réglés par la super-administration.
+const reportProfileSchema = z.object({
+  ministry: z.string().trim().max(220).nullable().optional(),
+  division: z.string().trim().max(160).nullable().optional(),
+  periodLabel: z.string().trim().min(1).max(24).optional(),
+  periods: z.number().int().min(1).max(12).optional(),
+  scale: z.number().positive().max(1000).optional(),
+  passing: z.number().min(0).optional(),
+  signatures: z.array(z.string().trim().min(1).max(60)).min(1).max(5).optional(),
+  mentions: z.array(z.object({
+    min: z.number().min(0),
+    label: z.string().trim().min(1).max(40),
+  })).min(1).max(10).optional(),
+  headings: z.record(z.enum(['class', 'section', 'subject', 'coefficient']), z.string().trim().min(1).max(40)).optional(),
+});
+
+router.get('/report-profiles', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ items: countryReportProfilesList() });
+}));
+
+router.put('/report-profiles/:code', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(reportProfileSchema, req.body);
+  res.json(saveCountryReportProfile(req.params.code, data, { req }));
+}));
+
+router.delete('/report-profiles/:code', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(resetCountryReportProfile(req.params.code, { req }));
+}));
+
+router.get('/ministries-permissions', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (_req, res) => {
+  res.json({ items: MINISTRY_PERMISSIONS });
+}));
+
+router.get('/ministries/:id', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(ministryOverview(req.params.id));
+}));
+
+router.patch('/ministries/:id', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  platformScope(req.params.id);
+  const data = parseBody(z.object({
+    name: ministryNameSchema.optional(),
+    contactEmail: z.string().trim().email('Adresse e-mail invalide.').max(160).nullable().optional(),
+    status: z.enum(['actif', 'suspendu']).optional(),
+  }), req.body);
+  res.json({ ministry: updateMinistry(req.params.id, data, { req }) });
+}));
+
+router.post('/ministries/:id/units', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({ name: ministryNameSchema }), req.body);
+  res.status(201).json({ unit: createUnit(platformScope(req.params.id), data, { req }) });
+}));
+
+router.patch('/ministries/:id/units/:unitId', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({
+    name: ministryNameSchema.optional(),
+    status: z.enum(['actif', 'archive']).optional(),
+  }), req.body);
+  res.json({ unit: updateUnit(platformScope(req.params.id), req.params.unitId, data, { req }) });
+}));
+
+router.post('/ministries/:id/units/:unitId/schools', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({ tenantId: z.string().min(3).max(60) }), req.body);
+  res.status(201).json(linkSchool(platformScope(req.params.id), req.params.unitId, data.tenantId, { req }));
+}));
+
+router.delete('/ministries/:id/units/:unitId/schools/:tenantId', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(unlinkSchool(platformScope(req.params.id), req.params.unitId, req.params.tenantId, { req }));
+}));
+
+router.post('/ministries/:id/roles', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({
+    label: ministryNameSchema,
+    scope: z.string().trim().max(200).optional(),
+    unitId: ministryIdSchema.nullable().optional(),
+    permissions: z.array(z.enum(MINISTRY_PERMISSIONS.map((p) => p.key))).max(MINISTRY_PERMISSIONS.length).optional(),
+  }), req.body);
+  res.status(201).json({ role: createRole(platformScope(req.params.id), { label: data.label, scopeText: data.scope, unitId: data.unitId ?? null, permissions: data.permissions }, { req }) });
+}));
+
+router.patch('/ministries/:id/roles/:roleId', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({
+    label: ministryNameSchema.optional(),
+    status: z.enum(['actif', 'archive']).optional(),
+    permissions: z.array(z.enum(MINISTRY_PERMISSIONS.map((p) => p.key))).max(MINISTRY_PERMISSIONS.length).optional(),
+  }), req.body);
+  res.json({ role: updateRole(platformScope(req.params.id), req.params.roleId, data, { req }) });
+}));
+
+router.post('/ministries/:id/members', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({
+    name: ministryNameSchema,
+    email: z.string().trim().email('Adresse e-mail invalide.').max(160),
+    phone: z.string().trim().max(40).nullable().optional(),
+    unitId: ministryIdSchema.nullable().optional(),
+    roleId: ministryIdSchema.nullable().optional(),
+  }), req.body);
+  res.status(201).json(await inviteMember(platformScope(req.params.id), { ...data, phone: data.phone || null }, { req }));
+}));
+
+router.patch('/ministries/:id/members/:userId', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({
+    name: ministryNameSchema.optional(),
+    email: z.string().trim().email('Adresse e-mail invalide.').max(160).optional(),
+    phone: z.string().trim().max(40).nullable().optional(),
+    unitId: ministryIdSchema.nullable().optional(),
+    roleId: ministryIdSchema.nullable().optional(),
+    status: z.enum(['actif', 'suspendu']).optional(),
+  }), req.body);
+  res.json({ member: updateMember(platformScope(req.params.id), req.params.userId, data, { req }) });
 }));
 
 /* ---------------------------- Veille éducative --------------------------- */
@@ -2034,6 +2729,59 @@ router.post('/newsletter-automation/sources', requirePlatform('manager', 'market
     after: { countryCode: source.countryCode, region: source.region, ministryName: source.ministryName, host: new URL(feedUrl).hostname, verifiedItems: verified.count } });
   res.status(201).json({ source, verifiedItems: verified.count, sample: verified.sample });
 }));
+
+router.post('/newsletter-automation/test', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({ email: z.string().email().max(160) }), req.body);
+  const result = await runNewsletterTestEdition({ email: data.email });
+  recordAudit({ req, action: 'newsletter_automation.test_sent', entity: 'platform_news_automation',
+    after: { status: result.status, domain: data.email.split('@')[1] ?? null, stories: result.stories ?? 0, mailStatus: result.mailStatus ?? null } });
+  res.json({
+    ok: result.status === 'test_envoye',
+    ...result,
+    advice: result.status === 'test_envoye' ? '' : explainMailError(result.error ?? ''),
+  });
+}));
+
+/* ------------------------- Témoignages : modération ------------------------- */
+
+router.get('/testimonials', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const status = String(req.query.status ?? 'en_attente');
+  if (status !== 'tous' && !TESTIMONIAL_STATUSES.includes(status)) throw badRequest('Statut inconnu.');
+  const rows = status === 'tous'
+    ? all('SELECT * FROM platform_testimonials ORDER BY submitted_at DESC LIMIT 200')
+    : all('SELECT * FROM platform_testimonials WHERE status = ? ORDER BY submitted_at DESC LIMIT 200', status);
+  const counts = all('SELECT status, COUNT(*) AS c FROM platform_testimonials GROUP BY status');
+  const byStatus = Object.fromEntries(TESTIMONIAL_STATUSES.map((key) => [key, 0]));
+  for (const row of counts) byStatus[row.status] = row.c;
+  res.json({ items: rows.map(moderationTestimonial), counts: byStatus });
+}));
+
+for (const [action, transition] of Object.entries(TESTIMONIAL_TRANSITIONS)) {
+  router.post(`/testimonials/:id/${action}`, requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
+    const data = parseBody(z.object({ note: z.string().trim().max(300).nullable().optional() }), req.body ?? {});
+    const row = get('SELECT * FROM platform_testimonials WHERE id = ?', req.params.id);
+    if (!row) throw notFound('Témoignage introuvable.');
+    if (!transition.from.includes(row.status)) {
+      throw conflict('Ce témoignage ne peut pas être modifié dans son état actuel.');
+    }
+    const ts = now();
+    const published = transition.to === 'approuve';
+    run(
+      `UPDATE platform_testimonials SET status = ?, reviewed_at = ?, reviewed_by = ?, review_note = ?,
+         published_at = CASE WHEN ? = 1 THEN ? ELSE published_at END
+       WHERE id = ?`,
+      transition.to, ts, req.user?.id ?? null, data.note?.trim() || null, published ? 1 : 0, ts, row.id,
+    );
+    recordAudit({
+      req, action: `temoignage.${transition.to === 'approuve' ? 'approuve' : transition.to === 'rejete' ? 'rejete' : 'retire'}`,
+      entity: 'platform_testimonial', entityId: row.id,
+      before: { status: row.status }, after: { status: transition.to, flags: parseFlags(row.flags) },
+    });
+    const updated = get('SELECT * FROM platform_testimonials WHERE id = ?', row.id);
+    res.json({ testimonial: moderationTestimonial(updated) });
+  }));
+}
 
 router.delete('/newsletter-automation/sources/:id', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
   const sources = getNewsSources();
@@ -2220,7 +2968,74 @@ router.post('/demo/purge', requirePlatform('owner'), asyncHandler(async (req, re
 
 /* ------------------------------ Intégrations ------------------------------ */
 
-router.get('/integrations', requirePlatform('manager', 'support', 'marketing', 'finance', 'closer'), asyncHandler(async (req, res) => {
+/*
+ * Boîte Gmail entrante de la plateforme : OAuth en lecture seule, compte
+ * imposé, contenu consultable uniquement par le propriétaire de la plateforme.
+ */
+router.get('/gmail-inbox/status', requirePlatform('owner'), (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(gmailInboxStatus());
+});
+
+router.get('/gmail-inbox/messages', requirePlatform('owner'), (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const limit = Math.max(1, Math.min(100, Math.floor(Number(req.query.limit) || 25)));
+  const before = typeof req.query.before === 'string' ? req.query.before : null;
+  res.json(listGmailInboxMessages({ limit, before }));
+});
+
+router.post('/gmail-inbox/oauth/start', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const state = createGmailOAuthState(req.user.id);
+  const url = createGmailOAuthUrl(state);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ url, redirectUri: gmailOAuthRedirectUri() });
+}));
+
+router.get('/gmail-inbox/oauth/callback', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const state = String(req.query.state ?? '');
+  if (!state || !consumeGmailOAuthState(state, req.user.id)) {
+    res.redirect('/plateforme?tab=integrations&gmail=state-error');
+    return;
+  }
+  if (req.query.error) {
+    res.redirect('/plateforme?tab=integrations&gmail=denied');
+    return;
+  }
+  const code = String(req.query.code ?? '');
+  if (!code || code.length > 4_096) {
+    res.redirect('/plateforme?tab=integrations&gmail=error');
+    return;
+  }
+  try {
+    await completeGmailOAuth(code);
+    await logEvent('gmail_inbox_connected', { account: 'businesscongo.info@gmail.com' });
+    res.redirect('/plateforme?tab=integrations&gmail=connected');
+  } catch (error) {
+    await logEvent('gmail_inbox_connect_failed', {
+      code: String(error?.code ?? 'oauth_error').slice(0, 80),
+    }).catch(() => null);
+    res.redirect('/plateforme?tab=integrations&gmail=error');
+  }
+}));
+
+router.post('/gmail-inbox/sync', requirePlatform('owner'), asyncHandler(async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const result = await syncGmailInbox();
+  await logEvent('gmail_inbox_sync_requested', {
+    imported: Number(result.imported ?? 0), pages: Number(result.pages ?? 0), complete: result.complete === true,
+  });
+  res.json(result);
+}));
+
+router.delete('/gmail-inbox/connection', requirePlatform('owner'), asyncHandler(async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const result = await disconnectGmailInbox();
+  await logEvent('gmail_inbox_disconnected', { account: result.account });
+  res.json({ ok: true, ...result });
+}));
+
+router.get('/integrations', requirePlatform('manager', 'support', 'marketing', 'finance', 'closer', 'technique'), asyncHandler(async (req, res) => {
   const mail = mailerStatus();
   res.json({
     supabase: supabaseStatus(),
@@ -2236,7 +3051,7 @@ router.get('/integrations', requirePlatform('manager', 'support', 'marketing', '
       configured: aiReady(), model: aiConfig().model, origin: aiConfig().origin,
       hint: aiConfig().hint, lastCheck: aiConfig().lastCheck,
     },
-    settings: publicSettings(),
+    settings: publicSettings().filter((setting) => setting.key !== 'gmail_inbox'),
     sender: await (async () => {
       const diagnostics = await senderDiagnostics();
       return {
@@ -2263,6 +3078,8 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
     relayUrl: z.string().max(400).nullable().optional(),
     relaySecret: z.string().max(200).nullable().optional(),
     brevoApiKey: z.string().max(200).nullable().optional(),
+    quotaFallbackProvider: z.enum(['none', 'brevo']).optional(),
+    quotaFallbackFrom: z.string().max(160).nullable().optional(),
   }), req.body);
 
   /*
@@ -2299,6 +3116,10 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
     provider: data.provider,
     from: data.from ?? current.from,
     replyTo: data.replyTo ?? current.replyTo,
+    quotaFallbackProvider: data.quotaFallbackProvider ?? current.quotaFallbackProvider ?? 'none',
+    quotaFallbackFrom: data.quotaFallbackFrom === undefined
+      ? current.quotaFallbackFrom
+      : String(data.quotaFallbackFrom ?? '').trim(),
   };
   // On ne remplace un secret que s'il est fourni (l'interface renvoie des •••)
   if (data.apiKey !== undefined && !String(data.apiKey ?? '').startsWith('•••')) next.apiKey = data.apiKey ?? '';
@@ -2309,6 +3130,24 @@ router.put('/integration/mail', requirePlatform('owner', 'manager'), asyncHandle
   if (data.relayUrl !== undefined) next.relayUrl = String(data.relayUrl ?? '').trim();
   if (data.relaySecret !== undefined && !String(data.relaySecret ?? '').startsWith('•••')) next.relaySecret = data.relaySecret ?? '';
   if (data.brevoApiKey !== undefined && !String(data.brevoApiKey ?? '').startsWith('•••')) next.brevoApiKey = String(data.brevoApiKey ?? '').trim();
+
+  if (next.quotaFallbackProvider === 'brevo') {
+    if (!String(next.relayUrl || process.env.MAIL_RELAY_URL || '').trim()) {
+      throw badRequest('Configurez d’abord l’URL du relais Apps Script avant d’activer le secours Brevo.');
+    }
+    if (next.provider !== 'relay') {
+      throw badRequest('Le secours Brevo pour le quota Google ne s’applique qu’au relais Apps Script.');
+    }
+    if (!String(next.brevoApiKey || process.env.BREVO_API_KEY || '').trim()) {
+      throw badRequest('Ajoutez une clé API Brevo avant d’activer ce secours.');
+    }
+    const fallbackSender = normalizeSender(
+      next.quotaFallbackFrom || next.from || process.env.MAIL_FROM || 'School Net Academy <no-reply@school-net-academy.com>',
+    );
+    if (!fallbackSender.valid) {
+      throw badRequest('Renseignez une adresse d’expédition valide et confirmée dans Brevo.');
+    }
+  }
 
   setSetting('mail', next);
   await logEvent('mail_settings_updated', { provider: next.provider });
@@ -2411,7 +3250,7 @@ router.get('/access-requests', requirePlatform('owner', 'manager', 'support'), a
   });
 }));
 
-/** Génère un lien de réinitialisation (24 h) et tente de l'envoyer par e-mail. */
+/** Génère un lien de réinitialisation à usage unique (72 h) et tente de l'envoyer par e-mail. */
 router.post('/access-requests/:id/link', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
   const request = get('SELECT * FROM access_requests WHERE id = ?', req.params.id);
   if (!request) throw notFound("Demande d'accès introuvable.");
@@ -2421,7 +3260,7 @@ router.post('/access-requests/:id/link', requirePlatform('owner', 'manager', 'su
 
   const token = crypto.randomBytes(32).toString('base64url');
   const tokenDigest = digestPasswordResetToken(token);
-  const expires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const expires = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
   const createdAt = now();
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -2444,7 +3283,7 @@ router.post('/access-requests/:id/link', requirePlatform('owner', 'manager', 'su
     tenantId: user.tenant_id ?? null,
     sensitive: true,
     kind: 'reinitialisation',
-    ...resetEmail({ name: user.name, link: url, minutes: 24 * 60 }),
+    ...resetEmail({ name: user.name, link: url, minutes: 72 * 60 }),
   }).catch((error) => ({ status: 'echec', error: String(error?.message ?? error) }));
 
   // La demande est close dans les deux cas : l'équipe a le lien en main et le
@@ -2464,27 +3303,29 @@ router.post('/access-requests/:id/link', requirePlatform('owner', 'manager', 'su
   });
 }));
 
-/** Définit un mot de passe temporaire et le renvoie une seule fois. */
+/** Remplace le mot de passe par un lien sécurisé à usage unique (72 h) : la personne choisit le sien. */
 router.post('/access-requests/:id/temp-password', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const request = get('SELECT * FROM access_requests WHERE id = ?', req.params.id);
   if (!request) throw notFound("Demande d'accès introuvable.");
   if (request.status !== 'ouverte') throw badRequest('Cette demande est déjà traitée.');
-  const user = get('SELECT id, email, name, tenant_id FROM users WHERE id = ?', request.user_id);
+  const user = get('SELECT id, email, name, tenant_id, phone FROM users WHERE id = ?', request.user_id);
   if (!user) throw notFound('Le compte associé n’existe plus.');
 
-  const password = generatedPassword();
   const timestamp = now();
+  let accessLink;
   db.exec('BEGIN IMMEDIATE');
   try {
     if (!get("SELECT id FROM access_requests WHERE id = ? AND status = 'ouverte'", request.id)) {
       throw badRequest('Cette demande a déjà été traitée.');
     }
-    run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', hashPassword(password), timestamp, user.id);
+    run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?',
+      hashPassword(crypto.randomBytes(48).toString('hex')), timestamp, user.id);
     revokeAllSessions(user.id);
     run("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL", timestamp, user.id);
+    accessLink = issueAccessLink({ userId: user.id, tenantId: user.tenant_id ?? null, createdBy: req.user.id, kind: 'acces' });
     run("UPDATE access_requests SET status = 'traitee', resolved_at = ?, resolved_by = ?, note = ?, updated_at = ? WHERE id = ?",
-      timestamp, req.user.email ?? 'plateforme', 'mot de passe temporaire', timestamp, request.id);
+      timestamp, req.user.email ?? 'plateforme', 'lien d’accès sécurisé', timestamp, request.id);
     db.exec('COMMIT');
   } catch (error) {
     try { db.exec('ROLLBACK'); } catch { /* transaction déjà fermée */ }
@@ -2492,24 +3333,17 @@ router.post('/access-requests/:id/temp-password', requirePlatform('owner', 'mana
   }
   await persistPasswordRecoveryState();
 
-  const mail = await sendMail({
-    to: user.email,
-    tenantId: user.tenant_id ?? null,
-    sensitive: true,
-    kind: 'securite',
-    subject: 'Votre mot de passe temporaire — School Net Academy',
-    html: renderEmail({
-      title: 'Mot de passe temporaire',
-      intro: `Bonjour ${user.name || ''}, l’équipe School Net Academy a réinitialisé votre mot de passe.`,
-      blocks: [
-        { text: `Mot de passe provisoire : ${password}` },
-        { text: 'Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.' },
-      ],
-      cta: { label: 'Se connecter', url: `${publicAppUrl()}/connexion` },
-    }),
-  }).catch((error) => ({ status: 'echec', error: String(error?.message ?? error) }));
+  const delivery = await deliverAccessLink({
+    accessLink, toEmail: user.email, toPhone: user.phone ?? null, tenantId: user.tenant_id ?? null,
+    name: user.name, schoolName: 'School Net Academy', roleLabel: 'compte', loginIdentifier: user.email,
+    recipientType: 'other',
+  }).catch(() => ({ emailDelivery: { status: 'echec' }, smsDelivery: null }));
 
-  res.json({ ok: true, password, email: user.email, sent: mail.status === 'envoye' });
+  res.json({
+    ok: true, accessLink, email: user.email,
+    sent: delivery.emailDelivery?.status === 'envoye',
+    smsStatus: delivery.smsDelivery?.status ?? null,
+  });
 }));
 
 router.post('/access-requests/:id/resolve', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
@@ -3064,7 +3898,7 @@ router.get('/emails', requirePlatform('manager', 'support', 'marketing', 'financ
 
 /* ----------------------------------- SMS --------------------------------- */
 
-router.get('/sms', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.get('/sms', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const rows = all('SELECT * FROM sms_outbox ORDER BY created_at DESC LIMIT 100');
   const stats = get(`SELECT COUNT(*) AS total,
       SUM(CASE WHEN status = 'envoye' THEN 1 ELSE 0 END) AS envoyes,
@@ -3103,7 +3937,7 @@ router.get('/sms', requirePlatform('manager', 'support', 'finance', 'owner'), as
 }));
 
 /** Relance un SMS en échec (ou simulé) avec le même contenu. */
-router.post('/sms/:id/retry', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+router.post('/sms/:id/retry', requirePlatform('owner', 'manager', 'support', 'technique'), asyncHandler(async (req, res) => {
   if (!outboundMessagingEnabled()) {
     return res.status(409).json({ ok: false, enabled: false, error: 'La messagerie SMS/WhatsApp est suspendue; aucune relance n’a été envoyée.' });
   }
@@ -3117,7 +3951,7 @@ router.post('/sms/:id/retry', requirePlatform('owner', 'manager', 'support'), as
 }));
 
 /** Relance tous les SMS en échec (25 au plus par appel). */
-router.post('/sms/retry-failed', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+router.post('/sms/retry-failed', requirePlatform('owner', 'manager', 'support', 'technique'), asyncHandler(async (req, res) => {
   if (!outboundMessagingEnabled()) {
     return res.status(409).json({ ok: false, enabled: false, error: 'La messagerie SMS/WhatsApp est suspendue; aucune relance n’a été envoyée.' });
   }
@@ -3133,7 +3967,7 @@ router.post('/sms/retry-failed', requirePlatform('owner', 'manager', 'support'),
 /* ===================== MODULE 11 — MODULES PAR ÉCOLE ====================== */
 
 /** Catalogue des modules + matrice plan → modules (lecture seule). */
-router.get('/modules', requirePlatform('manager', 'support', 'finance', 'owner'), (req, res) => {
+router.get('/modules', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), (req, res) => {
   const usage = all(`SELECT module, COUNT(*) AS actifs FROM (
     SELECT tm.tenant_id,tm.module FROM tenant_modules tm
       WHERE tm.enabled=1 AND NOT EXISTS (
@@ -3150,24 +3984,29 @@ router.get('/modules', requirePlatform('manager', 'support', 'finance', 'owner')
       schoolsOptIn: map.get(module.code) ?? 0,
     })),
     total: MODULE_CODES.length,
+    features: TENANT_FEATURES,
     enforce: process.env.MODULES_ENFORCE === '1',
   });
 });
 
 /** Services d'un établissement : décision plateforme, préférence locale, puis valeur par défaut. */
-router.get('/tenants/:id/modules', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.get('/tenants/:id/modules', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
   const modules = modulesForTenant(tenant);
+  const features = tenantFeatureControlsForTenant(tenant);
   res.json({
     tenant: tenantPublic(tenant),
     modules,
+    features,
     stats: {
       total: modules.length,
       actifs: modules.filter((module) => module.enabled).length,
       horsPlan: modules.filter((module) => module.enabled && !module.inPlan
         && (module.platformOverride === true || module.override === true)).length,
       coupes: modules.filter((module) => !module.enabled).length,
+      featuresActives: features.filter((feature) => feature.enabled).length,
+      featuresTotal: features.length,
     },
   });
 }));
@@ -3178,17 +4017,34 @@ router.put('/tenants/:id/modules', requirePlatform('manager', 'owner'), asyncHan
   if (!tenant) throw notFound('Établissement introuvable.');
   const data = parseBody(z.object({
     module: z.string().min(2, 'Module requis.').max(40).optional(),
+    feature: z.string().min(2, 'Contrôle requis.').max(60).optional(),
     enabled: z.boolean().optional(),
     modules: z.record(z.string(), z.boolean()).optional(),
+    features: z.record(z.string(), z.boolean()).optional(),
     reset: z.boolean().optional(),
   }), req.body);
 
-  const before = modulesForTenant(tenant).map((module) => ({ code: module.code, enabled: module.enabled }));
+  const before = {
+    modules: modulesForTenant(tenant).map((module) => ({ code: module.code, enabled: module.enabled })),
+    features: tenantFeatureControlsForTenant(tenant).map((feature) => ({ code: feature.code, enabled: feature.enabled })),
+  };
   const changes = [];
 
   if (data.reset) {
     run('DELETE FROM tenant_module_controls WHERE tenant_id = ?', tenant.id);
+    resetTenantFeatureOverrides(tenant.id);
     changes.push('retrait des contrôles plateforme');
+  } else if (data.features) {
+    for (const [code, enabled] of Object.entries(data.features)) {
+      if (!tenantFeatureByCode(code)) throw badRequest(`Contrôle inconnu : ${code}.`);
+      setTenantFeatureOverride(tenant.id, code, enabled, req.user.id);
+      changes.push(`${code}=${enabled ? 'actif' : 'coupé'}`);
+    }
+  } else if (data.feature) {
+    if (data.enabled === undefined) throw badRequest('Indiquez le contrôle et son état.');
+    if (!tenantFeatureByCode(data.feature)) throw badRequest(`Contrôle inconnu : ${data.feature}.`);
+    setTenantFeatureOverride(tenant.id, data.feature, data.enabled, req.user.id);
+    changes.push(`${data.feature}=${data.enabled ? 'actif' : 'coupé'}`);
   } else if (data.modules) {
     for (const [code, enabled] of Object.entries(data.modules)) {
       if (!moduleByCode(code)) throw badRequest(`Module inconnu : ${code}.`);
@@ -3197,35 +4053,42 @@ router.put('/tenants/:id/modules', requirePlatform('manager', 'owner'), asyncHan
     }
   } else {
     if (!data.module || data.enabled === undefined) {
-      throw badRequest('Indiquez un module et son état, ou une liste de modules.');
+      throw badRequest('Indiquez un service, un contrôle et son état, ou une liste de contrôles.');
     }
     if (!moduleByCode(data.module)) throw badRequest(`Module inconnu : ${data.module}.`);
     setPlatformModuleOverride(tenant.id, data.module, data.enabled, req.user.id);
     changes.push(`${data.module}=${data.enabled ? 'actif' : 'coupé'}`);
   }
 
-  const after = modulesForTenant(tenant).map((module) => ({ code: module.code, enabled: module.enabled }));
+  const after = {
+    modules: modulesForTenant(tenant).map((module) => ({ code: module.code, enabled: module.enabled })),
+    features: tenantFeatureControlsForTenant(tenant).map((feature) => ({ code: feature.code, enabled: feature.enabled })),
+  };
   recordAudit({
     req,
     action: 'ecole.modules',
     entity: 'tenant',
     entityId: tenant.id,
-    before: { tenant: tenant.name, modules: before },
-    after: { tenant: tenant.name, modules: after, changements: changes },
+    before: { tenant: tenant.name, ...before },
+    after: { tenant: tenant.name, ...after, changements: changes },
     schoolId: tenant.id,
     tenantId: tenant.id,
   });
 
   const modules = modulesForTenant(tenant);
+  const features = tenantFeatureControlsForTenant(tenant);
   res.json({
     tenant: tenantPublic(tenant),
     modules,
+    features,
     stats: {
       total: modules.length,
       actifs: modules.filter((module) => module.enabled).length,
       horsPlan: modules.filter((module) => module.enabled && !module.inPlan
         && (module.platformOverride === true || module.override === true)).length,
       coupes: modules.filter((module) => !module.enabled).length,
+      featuresActives: features.filter((feature) => feature.enabled).length,
+      featuresTotal: features.length,
     },
   });
 }));
@@ -3233,7 +4096,7 @@ router.put('/tenants/:id/modules', requirePlatform('manager', 'owner'), asyncHan
 /* ======================= MODULE 11 — SANTÉ TECHNIQUE ====================== */
 
 /** Supervision : disponibilité, latence, taux d'erreur, routes lentes. */
-router.get('/monitor', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (req, res) => {
+router.get('/monitor', requirePlatform('manager', 'support', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const hours = Math.min(Number(req.query.hours) || 24, 168);
   const probe = await healthProbe({ persistenceStatus });
   flushMetricsQuietly();
@@ -3307,7 +4170,7 @@ const TICKET_SELECT = `SELECT t.*, ten.name AS tenant_name, u.name AS assignee_n
   LEFT JOIN users u ON u.id = t.assignee_id
   LEFT JOIN users req_u ON req_u.id = t.created_by`;
 
-router.get('/tickets', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.get('/tickets', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const { status = '', priority = '', tenantId = '', search = '' } = req.query;
   const filters = ['1 = 1'];
   const params = [];
@@ -3330,7 +4193,7 @@ router.get('/tickets', requirePlatform('manager', 'support', 'finance', 'owner')
   res.json({ items: items.map((row) => ticketPublic(row)), stats });
 }));
 
-router.post('/tickets', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.post('/tickets', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     tenantId: z.string().min(1).optional().nullable(),
     subject: z.string().min(4, 'Objet requis.').max(160),
@@ -3370,7 +4233,7 @@ router.post('/tickets', requirePlatform('manager', 'support', 'finance', 'owner'
   res.status(201).json({ ticket: ticketPublic(get(`${TICKET_SELECT} WHERE t.id = ?`, id)) });
 }));
 
-router.get('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.get('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const ticket = get(`${TICKET_SELECT} WHERE t.id = ?`, req.params.id);
   if (!ticket) throw notFound('Ticket introuvable.');
   const messages = all(
@@ -3382,7 +4245,7 @@ router.get('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'own
   res.json({ ticket: ticketPublic(ticket, messages) });
 }));
 
-router.post('/tickets/:id/messages', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.post('/tickets/:id/messages', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const ticket = get('SELECT * FROM support_tickets WHERE id = ?', req.params.id);
   if (!ticket) throw notFound('Ticket introuvable.');
   const data = parseBody(z.object({ body: z.string().min(1, 'Message requis.').max(4000) }), req.body);
@@ -3436,7 +4299,7 @@ router.post('/tickets/:id/messages', requirePlatform('manager', 'support', 'fina
   res.status(201).json({ ticket: ticketPublic(get(`${TICKET_SELECT} WHERE t.id = ?`, ticket.id), messages) });
 }));
 
-router.patch('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'owner'), asyncHandler(async (req, res) => {
+router.patch('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const ticket = get('SELECT * FROM support_tickets WHERE id = ?', req.params.id);
   if (!ticket) throw notFound('Ticket introuvable.');
   const data = parseBody(z.object({
@@ -3490,7 +4353,7 @@ router.patch('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'o
 
 /* ===================== MODULE 11 — JOURNAL D'AUDIT ======================= */
 
-router.get('/audit', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (req, res) => {
+router.get('/audit', requirePlatform('manager', 'support', 'technique', 'owner'), asyncHandler(async (req, res) => {
   const { search = '', action = '', entity = '', from = '', to = '', tenantId = '' } = req.query;
   const filters = ['1 = 1'];
   const params = [];

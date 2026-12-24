@@ -65,8 +65,11 @@ import resourceShopRoutes, { resourceShopEmailRouter } from './routes/resource-s
 import smsGatewayRoutes from './routes/gateway.js';
 import notificationRoutes from './routes/notifications.js';
 import newsletterRoutes from './routes/newsletter.js';
+import ministryRoutes from './routes/ministry.js';
+import testimonialRoutes from './routes/testimonials.js';
 import aiRoutes from './routes/ai.js';
 import tutorRoutes from './routes/tutor.js';
+import { requireTenantFeature } from './tenant-features.js';
 import { publicRouter as contentRoutes, adminRouter as contentAdminRoutes } from './routes/content.js';
 import publicDirectoryRoutes from './routes/public.js';
 import schoolProfileRoutes from './routes/school.js';
@@ -889,14 +892,18 @@ app.use('/api/platform', (req, res, next) => {
 }, platformRoutes);
 // Annuaire public : lecture libre (familles), demandes d'inscription.
 app.use('/api/public', publicDirectoryRoutes);
+// Espace ministère : périmètre pays ou ministère, lu en base (pas de gate d'établissement).
+app.use('/api/ministry', requireAuth, ministryRoutes);
 // Fiche de l'établissement côté direction (annuaire public, coordonnées)
 app.use('/api/school', requireAuth, schoolGate, tenantGate, schoolProfileRoutes);
 // Plusieurs établissements sur un même compte : gérer, ajouter, changer d'établissement.
 app.use('/api/schools', requireAuth, schoolGate, schoolsRoutes);
 app.use('/api/notifications', requireAuth, schoolGate, tenantGate, moduleGate('communication'), notificationRoutes);
 app.use('/api/newsletter', newsletterRoutes);
+// Témoignages : dépôt public, publication seulement après validation de la super-administration.
+app.use('/api/testimonials', testimonialRoutes);
 app.use('/api/verify', verifyRoutes);
-app.use('/api/learning/tutor', requireAuth, schoolGate, tenantGate, moduleGate('cours_en_ligne'), tutorRoutes);
+app.use('/api/learning/tutor', requireAuth, schoolGate, tenantGate, moduleGate('cours_en_ligne'), requireTenantFeature('assistant_pedagogique'), tutorRoutes);
 app.use('/api/ai', aiRoutes);
 // Contenu du site public : lecture libre, écriture réservée à l'équipe plateforme.
 app.use('/api/platform/content', contentAdminRoutes);

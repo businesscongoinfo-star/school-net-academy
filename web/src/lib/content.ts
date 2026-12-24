@@ -19,6 +19,7 @@ export type SiteContent = {
   partners: { name: string; description: string; logoUrl: string; website: string }[];
   illustrations: { src: string; alt: string }[];
   pricing: {
+    showPublicPrices?: boolean;
     title: string; subtitle: string; note: string;
     plans: { id?: string; name: string; tagline: string; price?: number; period?: string; manualOnly?: boolean; popular?: boolean; features: string[] }[];
   };
@@ -66,9 +67,10 @@ export const DEFAULT_CONTENT: SiteContent = {
     { src: '/images/campus-community.webp', alt: 'Des étudiants échangent autour d’un ordinateur dans une bibliothèque' },
   ],
   pricing: {
+    showPublicPrices: false,
     title: 'Un essai de 7 jours, puis une offre à votre mesure.',
-    subtitle: "Les tarifs Essentiel et Pro sont affichés en FCFA et adaptés à votre pays. L’offre Université se souscrit sur demande.",
-    note: 'Moyens de paiement et frais selon le pays et le prestataire.',
+    subtitle: "Choisissez l’offre adaptée à votre établissement. Les tarifs, le règlement et les moyens de paiement sont présentés dans votre espace après inscription.",
+    note: 'Tarifs et règlement disponibles dans l’espace de votre établissement.',
     plans: [
       { id: 'essentiel', name: 'Essentiel', tagline: 'Petite école', price: 15000, period: 'mois', popular: false, features: ['Élèves, classes, présences', 'Paiements & reçus', 'Cartes scolaires QR + NFC', '3 comptes utilisateurs'] },
       { id: 'pro', name: 'Pro', tagline: 'École & université', price: 45000, period: 'mois', popular: true, features: ['Tout Essentiel', 'Facultés, filières, UE & crédits', 'Emploi du temps & bibliothèque', 'SMS aux parents & notifications', '10 comptes utilisateurs'] },

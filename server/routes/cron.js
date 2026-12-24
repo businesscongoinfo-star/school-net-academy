@@ -5,6 +5,9 @@ import { runAutomaticDunningJob } from '../financeDunning.js';
 import { flushMailQueue } from '../mailer.js';
 import { mailReady } from '../settings.js';
 import { runScheduledEducationNews } from '../newsAutomation.js';
+import { syncGmailInbox } from '../gmailInbox.js';
+import { runDailyTenantBackups, runWeeklyTenantReports } from '../tenantBackups.js';
+import { persistNow } from '../persist.js';
 
 const router = Router();
 
@@ -80,6 +83,36 @@ router.get('/education-news', async (req, res) => {
   }
 });
 
+/** Sauvegarde quotidienne par établissement (idempotente par jour). */
+router.get('/backups', async (req, res) => {
+  if (!isAuthorized(req)) {
+    const configured = Boolean(String(process.env.ATTENDANCE_CRON_SECRET || process.env.CRON_SECRET || '').trim());
+    return res.status(configured ? 401 : 503).json({ error: 'Tâche planifiée indisponible.' });
+  }
+  try {
+    const summary = await runDailyTenantBackups();
+    if (summary.envoyees || summary.echecs || summary.sansTransport) await persistNow();
+    return res.json({ ok: summary.echecs === 0, ...summary });
+  } catch (error) {
+    return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
+  }
+});
+
+/** Bilan hebdomadaire de la semaine précédente (idempotent par semaine). */
+router.get('/weekly-reports', async (req, res) => {
+  if (!isAuthorized(req)) {
+    const configured = Boolean(String(process.env.ATTENDANCE_CRON_SECRET || process.env.CRON_SECRET || '').trim());
+    return res.status(configured ? 401 : 503).json({ error: 'Tâche planifiée indisponible.' });
+  }
+  try {
+    const summary = runWeeklyTenantReports();
+    if (summary.created) await persistNow();
+    return res.json({ ok: true, ...summary });
+  } catch (error) {
+    return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
+  }
+});
+
 /** Reprise des e-mails non livrés, appelée périodiquement par Vercel Cron. */
 router.get('/mail', async (req, res) => {
   if (!isAuthorized(req)) {
@@ -93,6 +126,33 @@ router.get('/mail', async (req, res) => {
     return res.status(ok ? 200 : 503).json({ ok, ...result });
   } catch {
     return res.status(503).json({ ok: false, error: 'Reprise e-mail indisponible.' });
+  }
+});
+
+/** Import Gmail entrant (lecture seule) et purge des messages arrivés à 90 jours. */
+router.get('/gmail-inbox', async (req, res) => {
+  if (!isAuthorized(req)) {
+    const configured = Boolean(String(process.env.ATTENDANCE_CRON_SECRET || process.env.CRON_SECRET || '').trim());
+    return res.status(configured ? 401 : 503).json({ error: 'Tâche planifiée indisponible.' });
+  }
+  try {
+    const result = await syncGmailInbox();
+    const ok = result.ok === true;
+    return res.status(ok ? 200 : 503).json({
+      ok,
+      connected: result.connected === true,
+      skipped: result.skipped === true,
+      pages: Number(result.pages ?? 0),
+      listed: Number(result.listed ?? 0),
+      imported: Number(result.imported ?? 0),
+      skippedMessages: Number(result.skippedMessages ?? 0),
+      complete: result.complete === true,
+    });
+  } catch (error) {
+    return res.status(503).json({
+      ok: false,
+      error: String(error?.message ?? 'Synchronisation Gmail indisponible.').slice(0, 240),
+    });
   }
 });
 

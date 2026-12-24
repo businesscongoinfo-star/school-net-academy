@@ -1536,7 +1536,19 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 }
 .idc-sign-stamp { display: flex; flex-direction: column; align-items: flex-start; }
 .idc-sign-stamp .idc-stamp { opacity: 0.95; }
-.idc-back .idc-foot { color: #8fb3ab; }
+.idc-back .idc-foot { color: #cfe6e0; }
+/* Verso lisible : libellés clairs sur fond sombre ; signature et cachet sur support blanc,
+   car ils sont scannés en encre foncée et disparaissaient sur le vert. */
+.idc-back .idc-rules li,
+.idc-back .idc-verify-text span { color: #d7ece6; }
+.idc-back .idc-sign span { color: #d7ece6; font-size: 1.3cqw; }
+.idc-back .idc-sign > div { border-top-color: rgba(255, 255, 255, 0.5); }
+.idc-back .idc-sign-issuer b { color: #ffffff; font-size: 1.4cqw; }
+.idc-back .idc-signature,
+.idc-back .idc-stamp {
+  background: #ffffff; border-radius: 0.8cqw; padding: 0.35cqw 0.7cqw;
+  max-height: 5.6cqw; max-width: 100%; width: auto; filter: none; object-fit: contain;
+}
 
 .idc-sm { max-width: 320px; }
 
@@ -4099,6 +4111,77 @@ kbd {
   .auth-form .auth-signup-cta { padding: 14px; }
 }
 
+/* Récupération du mot de passe : étapes claires pour les liens ouverts depuis la messagerie. */
+.password-auth .auth-form { max-width: 470px; }
+.password-auth-content { margin-top: 24px; }
+.password-art-copy { position: relative; z-index: 1; max-width: 540px; margin: auto 0; padding: 36px 0 18px; }
+.password-art-badge { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid #ffffff35; border-radius: 999px; background: #ffffff0d; color: #d9f5eb; font-size: 12px; font-weight: 700; }
+.password-art-copy h1 { max-width: 520px; margin: 22px 0 0; color: #fff; font-size: clamp(34px, 4vw, 52px); line-height: 1.08; letter-spacing: -.045em; }
+.password-art-copy > .lead { max-width: 470px; margin: 16px 0 24px; color: #c4e4da; font-size: 15px; line-height: 1.7; }
+.password-art-steps { display: grid; gap: 10px; max-width: 500px; }
+.password-art-step { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: start; gap: 12px; padding: 13px 14px; border: 1px solid #ffffff20; border-radius: 14px; background: #ffffff0b; }
+.password-art-step > span { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 10px; background: #ffffff16; color: #c7efb5; font-size: 11px; font-weight: 800; }
+.password-art-step strong { display: block; color: #fff; font-size: 13px; }
+.password-art-step p { margin: 3px 0 0; color: #b5d8ce; font-size: 12px; line-height: 1.5; }
+.password-art-footer { display: flex; align-items: center; gap: 8px; margin-top: 17px; color: #a9d8cb; font-size: 12px; }
+.password-guidance-card { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 15px; background: var(--surface-2); }
+.password-guidance-icon { display: grid; flex: 0 0 38px; width: 38px; height: 38px; place-items: center; border-radius: 12px; background: var(--primary-softer); color: var(--primary-700); }
+.password-guidance-card strong { display: block; color: var(--ink-900); font-size: 13px; line-height: 1.4; }
+.password-guidance-card p { margin: 4px 0 0; color: var(--ink-500); font-size: 12px; line-height: 1.55; }
+.password-security-note, .password-gmail-tip { display: flex; align-items: flex-start; gap: 8px; color: var(--ink-500); font-size: 12px; line-height: 1.55; }
+.password-security-note { padding: 0 2px; }
+.password-security-note svg, .password-gmail-tip svg { flex: 0 0 auto; margin-top: 1px; color: var(--primary-700); }
+.password-gmail-tip { margin: -4px 0 0; }
+.password-inbox-hero { display: flex; align-items: flex-start; gap: 14px; padding: 17px; border: 1px solid #cfe7da; border-radius: 17px; background: linear-gradient(135deg, #f1faf5, #f6f8ff); }
+.password-inbox-icon { display: grid; flex: 0 0 44px; width: 44px; height: 44px; place-items: center; border-radius: 14px; background: #dff3e7; color: #147758; }
+.password-step-label { display: block; margin-bottom: 5px; color: #127260; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.password-inbox-hero strong { display: block; color: #183c34; font-size: 15px; }
+.password-inbox-hero p { margin: 5px 0 0; color: #526c65; font-size: 12px; line-height: 1.55; }
+.password-email-steps { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 15px; background: var(--surface); overflow: hidden; }
+.password-email-steps li { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: start; gap: 11px; padding: 12px 13px; }
+.password-email-steps li + li { border-top: 1px solid var(--line); }
+.password-email-steps li > span { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 9px; background: var(--primary-softer); color: var(--primary-700); font-size: 11px; font-weight: 800; }
+.password-email-steps strong { display: block; color: var(--ink-900); font-size: 12px; }
+.password-email-steps p { margin: 3px 0 0; color: var(--ink-500); font-size: 11.5px; line-height: 1.5; }
+.password-edit-address { justify-self: center; min-height: 38px; padding: 6px 10px; border: 0; background: transparent; color: var(--primary-700); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.password-edit-address:hover { text-decoration: underline; text-underline-offset: 3px; }
+.password-expired-card { display: flex; align-items: flex-start; gap: 11px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); color: var(--ink-600); }
+.password-expired-card svg { flex: 0 0 auto; color: var(--primary-700); }
+.password-expired-card p { margin: 0; font-size: 12px; line-height: 1.6; }
+.password-input-wrap { position: relative; }
+.password-rules { display: grid; gap: 7px; margin: -3px 0 0; padding: 0; list-style: none; color: var(--ink-500); font-size: 11.5px; line-height: 1.45; }
+.password-rules li { display: flex; align-items: flex-start; gap: 8px; }
+.password-rules svg { flex: 0 0 auto; margin-top: 1px; color: var(--ink-400); }
+.password-rules li.is-met svg { color: #12805c; }
+.password-match { display: flex; align-items: center; gap: 7px; margin: -6px 0 0; font-size: 12px; line-height: 1.5; }
+.password-match.is-valid { color: #11734c; }
+.password-match.is-invalid { color: #b42318; }
+.password-match-mark { display: inline-grid; width: 15px; height: 15px; place-items: center; border: 1.5px solid currentColor; border-radius: 50%; font-size: 12px; font-weight: 800; line-height: 1; }
+.password-complete-card { display: grid; justify-items: center; gap: 11px; padding: 22px 18px; border: 1px solid #cfe7da; border-radius: 18px; background: linear-gradient(145deg, #f1faf5, #fff); text-align: center; }
+.password-complete-icon { display: grid; width: 56px; height: 56px; place-items: center; border-radius: 18px; background: #dff3e7; color: #147758; }
+.password-complete-card .password-step-label { margin: 0; }
+.password-complete-card h3 { margin: 0; color: var(--ink-900); font-size: 19px; letter-spacing: -.025em; }
+.password-complete-card p { margin: 0 0 4px; color: var(--ink-500); font-size: 12.5px; line-height: 1.6; }
+.password-complete-card .btn { margin-top: 4px; }
+.password-auth .callout a { font-weight: 700; text-underline-offset: 2px; }
+@media (max-width: 820px) {
+  .password-auth .auth-art { padding-bottom: 18px; }
+  .password-art-copy { max-width: 600px; margin: 0 auto; padding: 17px 0 0; }
+  .password-art-copy h1 { margin-top: 13px; font-size: clamp(25px, 6vw, 36px); }
+  .password-art-copy > .lead { margin: 8px 0 0; font-size: 13px; line-height: 1.5; }
+  .password-art-steps, .password-art-footer { display: none; }
+  .password-auth .auth-form { max-width: 560px; }
+  .password-auth-content { margin-top: 18px; }
+}
+@media (max-width: 480px) {
+  .password-art-copy h1 { font-size: clamp(24px, 7vw, 31px); }
+  .password-art-badge { padding: 7px 10px; font-size: 11px; }
+  .password-inbox-hero { padding: 14px; }
+  .password-inbox-icon { flex-basis: 38px; width: 38px; height: 38px; }
+  .password-email-steps li { padding: 11px; }
+  .password-complete-card { padding: 18px 14px; }
+}
+
 /* Petits écrans : grilles de travail, filtres et fenêtres restent utilisables. */
 @media (max-width: 820px) {
   .mobile-stack-grid { grid-template-columns: minmax(0, 1fr) !important; }
@@ -6455,30 +6538,39 @@ kbd {
 .teacher-badge-missing { display: grid; min-height: 128px; place-items: center; padding: 16px; border: 1px dashed var(--line-strong, #cbd6df); border-radius: 14px; color: var(--ink-500); background: rgba(255,255,255,.55); font-size: 11px; text-align: center; }
 .teacher-badge-compact-wrap { min-width: 0; }
 .teacher-badge {
-  position: relative; isolation: isolate; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 5px;
-  width: min(100%, 340px); aspect-ratio: 86 / 54; min-height: 0; padding: 15px 16px 13px 19px; overflow: hidden;
-  border: 1px solid #d4e2e2; border-radius: 18px; color: #14253b;
+  --tb-ink: #14253b;
+  position: relative; isolation: isolate; container-type: inline-size;
+  display: flex; flex-direction: column; gap: 6px; box-sizing: border-box;
+  width: 100%; max-width: 460px; aspect-ratio: 85.6 / 54; min-height: 0; overflow: hidden;
+  padding: 14px 16px 12px 19px;
+  border: 1px solid #d4e2e2; border-radius: 16px; color: var(--tb-ink);
   background: linear-gradient(128deg, #fff 0%, #f8fbfb 56%, #e6f2ef 100%);
   box-shadow: 0 12px 28px rgba(20, 55, 68, .11), 0 2px 5px rgba(20, 55, 68, .05);
+  font-size: 10px;
 }
 .teacher-badge::before { position: absolute; z-index: -1; inset: 0 auto 0 0; width: 5px; background: linear-gradient(180deg, #0e8c7d, #1d4f68); content: ''; }
-.teacher-badge::after { position: absolute; z-index: -1; right: -45px; bottom: -80px; width: 190px; height: 190px; border: 1px solid rgba(21, 116, 109, .13); border-radius: 50%; content: ''; pointer-events: none; }
+.teacher-badge::after { position: absolute; z-index: -1; right: -22%; bottom: -42%; width: 62%; aspect-ratio: 1; border: 1px solid rgba(21, 116, 109, .13); border-radius: 50%; content: ''; pointer-events: none; }
 .teacher-badge.compact { width: 100%; max-width: none; }
-.teacher-badge-brand { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 8px; align-items: center; min-width: 0; color: #15746d; font-size: 10px; font-weight: 760; }
-.teacher-badge-school { display: flex; min-width: 0; align-items: center; gap: 7px; }
-.teacher-badge-school svg { flex: 0 0 auto; }
+/* Dimensions internes en cqw (1 % de la largeur de la carte) : la carte garde ses
+   proportions bancaires à toutes les tailles d'écran, comme la carte élève. */
+.teacher-badge-brand { position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 2cqw; min-width: 0; color: #15746d; font-size: 3.5cqw; font-weight: 760; }
+.teacher-badge-school { display: flex; min-width: 0; align-items: center; gap: 1.6cqw; }
+.teacher-badge-school svg { flex: 0 0 auto; width: 4.2cqw; height: 4.2cqw; }
 .teacher-badge-school > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.teacher-badge-brand > b { flex: 0 0 auto; color: #71818d; font-size: 8px; letter-spacing: .14em; }
-.teacher-badge-kicker { position: relative; z-index: 1; color: #91a0a8; font-size: 7px; font-weight: 700; letter-spacing: .17em; }
-.teacher-badge-main { position: relative; z-index: 1; display: grid; grid-template-columns: 58px minmax(0, 1fr) 74px; gap: 11px; align-items: center; min-width: 0; }
-.teacher-badge-photo { display: block; width: 58px; height: 72px; border: 1px solid rgba(21, 116, 109, .18); border-radius: 11px; object-fit: cover; background: #e4eeec; box-shadow: 0 3px 8px rgba(29, 65, 78, .08); }
-.teacher-badge-photo.placeholder { display: grid; place-items: center; color: #176b63; font-size: 17px; font-weight: 780; }
-.teacher-badge-copy { display: grid; min-width: 0; gap: 6px; }
-.teacher-badge-copy strong { display: -webkit-box; overflow: hidden; color: #13293b; font-size: 16px; line-height: 1.14; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.teacher-badge-copy > span { overflow: hidden; color: #617384; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.teacher-badge-qr { display: block; width: 74px; height: 74px; padding: 5px; border: 1px solid #dbe7e7; border-radius: 11px; background: #fff; box-shadow: 0 4px 11px rgba(20, 55, 68, .08); image-rendering: pixelated; }
-.teacher-badge-qr.placeholder { display: grid; place-items: center; color: #82939a; font-size: 9px; text-align: center; }
-.teacher-badge-footer { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 8px; min-width: 0; padding-top: 7px; border-top: 1px solid rgba(21, 116, 109, .16); color: #687b87; font-family: var(--font-mono, ui-monospace, monospace); font-size: 8px; letter-spacing: .045em; }
+.teacher-badge-brand > b { flex: 0 0 auto; color: #71818d; font-size: 2.7cqw; letter-spacing: .14em; }
+.teacher-badge-kicker { position: relative; z-index: 1; color: #91a0a8; font-size: 2.4cqw; font-weight: 700; letter-spacing: .17em; }
+.teacher-badge-main { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 23cqw minmax(0, 1fr) 22cqw; gap: 3cqw; align-items: center; }
+.teacher-badge-photo { display: block; box-sizing: border-box; width: 23cqw; height: 31cqw; border: 1px solid rgba(21, 116, 109, .18); border-radius: 2.8cqw; object-fit: cover; background: #e4eeec; box-shadow: 0 3px 8px rgba(29, 65, 78, .08); }
+.teacher-badge-photo.placeholder { display: grid; place-items: center; color: #176b63; font-size: 5.6cqw; font-weight: 780; }
+.teacher-badge-copy { display: grid; align-content: center; min-width: 0; gap: 1.8cqw; }
+.teacher-badge-copy strong { display: -webkit-box; overflow: hidden; color: #13293b; font-size: 5cqw; line-height: 1.14; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.teacher-badge-copy > span { overflow: hidden; color: #617384; font-size: 3.4cqw; text-overflow: ellipsis; white-space: nowrap; }
+/* QR toujours carré et net : il ne s'étire plus sur la hauteur de la rangée et reste
+   dans la carte (il débordait à droite sur la capture de la carte enseignant). */
+.teacher-badge-qr { align-self: center; justify-self: end; min-width: 0; max-width: 22cqw; max-height: 22cqw; aspect-ratio: 1 / 1; height: auto; overflow: hidden; }
+.teacher-badge-qr { display: block; box-sizing: border-box; width: 22cqw; padding: 1.2cqw; border: 1px solid #dbe7e7; border-radius: 2.6cqw; background: #fff; box-shadow: 0 4px 11px rgba(20, 55, 68, .08); image-rendering: pixelated; }
+.teacher-badge-qr.placeholder { display: grid; place-items: center; color: #82939a; font-size: 2.5cqw; line-height: 1.2; text-align: center; }
+.teacher-badge-footer { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 2cqw; min-width: 0; padding-top: 1.6cqw; border-top: 1px solid rgba(21, 116, 109, .16); color: #687b87; font-family: var(--font-mono, ui-monospace, monospace); font-size: 2.6cqw; letter-spacing: .045em; }
 .teacher-badge-footer > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .teacher-badge-card { max-width: 520px; }
 .teacher-badge-actions-mobile { display: none; }
@@ -6514,16 +6606,6 @@ kbd {
   .team-scan-input > .input { flex-basis: 100%; }
   .team-scan-input > .btn { flex: 1; }
   .teacher-request { padding: 12px; }
-  .teacher-badge { padding: 12px; }
-  .teacher-badge-card .teacher-badge { width: min(100%, 300px); margin-inline: auto; padding: 10px 12px; gap: 4px; border-radius: 14px; }
-  .teacher-badge-card .teacher-badge-main { grid-template-columns: 45px minmax(0, 1fr) 56px; gap: 7px; }
-  .teacher-badge-card .teacher-badge-photo { width: 45px; height: 56px; border-radius: 8px; }
-  .teacher-badge-card .teacher-badge-qr { width: 56px; height: 56px; padding: 3px; border-radius: 8px; }
-  .teacher-badge-card .teacher-badge-copy { gap: 4px; }
-  .teacher-badge-card .teacher-badge-copy strong { font-size: 12.5px; }
-  .teacher-badge-card .teacher-badge-copy > span { font-size: 9px; }
-  .teacher-badge-card .teacher-badge-brand { font-size: 9px; }
-  .teacher-badge-card .teacher-badge-footer { padding-top: 5px; font-size: 7px; }
   .teacher-badge-actions-desktop { display: none; }
   .teacher-badge-actions-mobile { display: grid; gap: 8px; margin-top: 10px; }
   .teacher-badge-actions-mobile > .btn { width: 100%; justify-content: center; }
@@ -6945,4 +7027,109 @@ kbd {
   .lp-news-card { padding: 16px; }
   .lp-news-cta { align-items: stretch; flex-direction: column; }
   .lp-news-cta .btn { width: 100%; }
+}
+
+/* Témoignages : accueil (publiés seulement) et formulaire de dépôt */
+.lp-testimonials-section { background: var(--surface); border-block: 1px solid var(--line); }
+.lp-testimonials-inner { display: flex; flex-direction: column; gap: 18px; }
+.lp-testimonials-title { font-size: 30px; letter-spacing: -0.03em; margin: 0; }
+.lp-testimonials-empty { color: var(--ink-500); margin: 0; }
+.lp-testimonials-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.lp-testimonial-card { margin: 0; padding: 20px; border: 1px solid var(--line); border-radius: 17px; background: var(--surface-2); box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.lp-testimonial-quote { color: var(--primary); }
+.lp-testimonial-card blockquote { margin: 0; color: var(--ink-700, #334155); line-height: 1.65; overflow-wrap: anywhere; }
+.lp-testimonial-card figcaption { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.lp-testimonial-card figcaption span { color: var(--ink-500); font-size: 13px; }
+
+.testimonial-form { display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid var(--line); border-radius: 17px; background: var(--surface); max-width: 720px; }
+.testimonial-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.testimonial-field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; min-width: 0; }
+.testimonial-field small { font-size: 12px; }
+.testimonial-consent { align-items: flex-start; font-size: 13px; line-height: 1.5; }
+.testimonial-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.testimonial-honeypot { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.testimonial-done { display: flex; gap: 12px; align-items: flex-start; padding: 16px 18px; border-radius: 14px; background: var(--primary-softer); max-width: 720px; }
+
+.testimonial-moderation-card .testimonial-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.testimonial-filter { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; font-size: 13px; }
+.testimonial-filter.active { background: var(--primary-softer); border-color: var(--primary); font-weight: 600; }
+.testimonial-filter-count { font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--surface-2); }
+.testimonial-review-list { display: flex; flex-direction: column; gap: 12px; }
+.testimonial-review-row { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); min-width: 0; }
+.testimonial-review-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.testimonial-review-head > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.testimonial-review-head small { color: var(--ink-500); }
+.testimonial-review-message { margin: 0; padding: 12px 14px; border-left: 3px solid var(--primary); background: var(--surface-2); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.testimonial-flags { display: flex; flex-wrap: wrap; gap: 6px; }
+.testimonial-review-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.testimonial-review-actions .input { flex: 1 1 220px; min-width: 0; }
+
+/* Espace ministère : mise en page des dossiers, arrêtés, examens et annonces du pays. */
+.ministry-shell {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 16px;
+}
+.ministry-shell .table tbody tr[aria-selected='true'] {
+  background: var(--primary-soft, rgba(15, 118, 110, 0.08));
+}
+.ministry-shell .table tbody tr:hover {
+  background: var(--surface-muted, rgba(0, 0, 0, 0.03));
+}
+.ministry-shell fieldset legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+/* Tableau de bord ministère : indicateurs, répartition et liste des utilisateurs */
+.ministry-shell .ministry-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+.ministry-shell .ministry-kpis.compact { margin-bottom: 4px; }
+.ministry-shell .ministry-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.ministry-shell .ministry-kpi strong {
+  font-size: 24px;
+  letter-spacing: -0.02em;
+  color: var(--ink-900);
+}
+.ministry-shell .ministry-kpi.is-alert {
+  border-color: var(--danger-soft);
+  background: #fff8f7;
+}
+.ministry-shell .ministry-kpi.is-alert strong { color: var(--danger); }
+.ministry-shell .ministry-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.ministry-shell .ministry-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--primary-softer);
+  font-size: 12px;
+  color: var(--ink-700);
+}
+.ministry-shell .ministry-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.ministry-shell .ministry-toolbar input[type='search'] { min-width: 240px; flex: 1 1 260px; }
+@media (max-width: 640px) {
+  .ministry-shell .ministry-kpi strong { font-size: 20px; }
 }

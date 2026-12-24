@@ -48,15 +48,17 @@ export function publicSettings() {
   });
 }
 
-const SECRET_FIELDS = ['pass', 'password', 'apiKey', 'apiKeySecret', 'authToken', 'secret', 'token', 'deviceToken'];
+const SECRET_FIELD_PATTERN = /(?:api.?key|private.?key|password|pass|secret|token|authorization)$/i;
 
 function redact(value) {
+  if (Array.isArray(value)) return value.map(redact);
   if (!value || typeof value !== 'object') return value;
-  const out = { ...value };
-  for (const field of SECRET_FIELDS) {
-    if (out[field]) out[field] = `•••${String(out[field]).slice(-4)}`;
-  }
-  return out;
+  return Object.fromEntries(Object.entries(value).map(([field, item]) => [
+    field,
+    item && SECRET_FIELD_PATTERN.test(field)
+      ? `•••${String(item).slice(-4)}`
+      : redact(item),
+  ]));
 }
 
 /**
@@ -92,18 +94,22 @@ export function normalizeSmtpPassword(value) {
  * Réglages e-mail : la base (interface d'administration) est prioritaire sur
  * les variables d'environnement, pour permettre une mise en route sans redéploiement.
  *
- * `fallbackFrom` est utilisé automatiquement quand le domaine de l'expéditeur
- * n'est pas encore vérifié chez Resend : l'envoi d'un lien de réinitialisation
- * ne doit jamais rester bloqué à cause d'une configuration DNS en attente.
+ * `fallbackFrom` doit être configuré explicitement. L'adresse de test
+ * `onboarding@resend.dev` ne peut pas servir de repli de production : Resend
+ * limite cet expéditeur à la boîte du propriétaire de la clé.
  */
 export function mailConfig() {
   const stored = getSetting('mail', {}) || {};
   const rawFrom = process.env.MAIL_FROM || stored.from || 'School Net Academy <no-reply@school-net-academy.com>';
   const sender = normalizeSender(rawFrom);
-  const fallbackRaw = process.env.MAIL_FALLBACK_FROM
-    || stored.fallbackFrom
-    || 'School Net Academy <onboarding@resend.dev>';
-  const fallback = normalizeSender(fallbackRaw, 'School Net Academy <onboarding@resend.dev>');
+  const fallbackRaw = process.env.MAIL_FALLBACK_FROM || stored.fallbackFrom || '';
+  const parsedFallback = fallbackRaw ? normalizeSender(fallbackRaw, '') : null;
+  // Resend autorise son domaine de test `resend.dev` uniquement pour la boîte
+  // du propriétaire de la clé : il ne doit jamais apparaître comme secours
+  // pour les familles, même si l'ancienne valeur est encore stockée.
+  const fallbackFrom = parsedFallback?.valid
+    && !parsedFallback.address.toLowerCase().endsWith('@resend.dev')
+    ? parsedFallback.from : null;
   /*
    * Relais maison : une simple URL HTTPS (Google Apps Script, passerelle
    * interne, serveur SMTP de l'école exposé en HTTP). C'est le seul mode qui
@@ -113,12 +119,19 @@ export function mailConfig() {
   const relayUrl = String(stored.relayUrl || process.env.MAIL_RELAY_URL || '').trim();
   const relaySecret = String(stored.relaySecret || process.env.MAIL_RELAY_SECRET || '').trim();
   /*
-   * Brevo : API HTTPS gratuite (300 messages/jour) qui n'exige qu'une adresse
-   * d'expédition **confirmée par e-mail** — pas de domaine, pas de carte. Cette
-   * option doit être sélectionnée explicitement si le relais Apps Script ne peut
-   * pas être utilisé; elle n'est pas appelée automatiquement en secours.
+   * Brevo : API HTTPS qui n'exige qu'une adresse d'expédition confirmée par
+   * e-mail. En secours du relais Google, il doit être activé explicitement et
+   * n'est utilisé que pour l'erreur précise de quota quotidien Apps Script.
    */
   const brevoApiKey = String(stored.brevoApiKey || process.env.BREVO_API_KEY || '').trim();
+  const fallbackProviderValue = stored.quotaFallbackProvider
+    ?? process.env.MAIL_QUOTA_FALLBACK_PROVIDER
+    ?? 'none';
+  const quotaFallbackProvider = String(fallbackProviderValue).trim().toLowerCase() === 'brevo' ? 'brevo' : 'none';
+  const rawQuotaFallbackFrom = stored.quotaFallbackFrom
+    || process.env.MAIL_QUOTA_FALLBACK_FROM
+    || sender.from;
+  const quotaFallbackSender = normalizeSender(rawQuotaFallbackFrom, sender.from);
   const explicitProvider = String(stored.provider || process.env.MAIL_PROVIDER || '').trim().toLowerCase();
   const provider = explicitProvider
     || (relayUrl ? 'relay' : '')
@@ -128,9 +141,11 @@ export function mailConfig() {
 
   return {
     provider,
-    // Si le relais maison est configuré, il reste le seul transport même s'il
-    // a été choisi automatiquement avant tout fournisseur commercial.
+    // Si le relais maison est configuré, il reste le transport principal même
+    // si Brevo est explicitement activé comme secours au quota Google.
     providerPinned: Boolean(explicitProvider || provider === 'relay'),
+    quotaFallbackProvider,
+    quotaFallbackFrom: quotaFallbackSender.from,
     brevoApiKey,
     relayUrl,
     relaySecret,
@@ -138,7 +153,7 @@ export function mailConfig() {
     from: sender.from,
     fromAddress: sender.address,
     fromValid: sender.valid,
-    fallbackFrom: fallback.from,
+    fallbackFrom,
     replyTo: safeContactEmail(stored.replyTo) || supportContact().email,
     resendApiKey: stored.apiKey || process.env.RESEND_API_KEY || '',
     smtp: {
@@ -324,12 +339,16 @@ function mailProviderConfigured(config, provider) {
   return false;
 }
 
-/** Un choix explicite ou le relais maison configuré reste exclusif; seuls les autres modes auto-sélectionnés gardent des replis. */
-export function mailProviderCandidates(config = mailConfig()) {
+/** Le relais reste exclusif, sauf secours Brevo explicitement activé pour le quota Google. */
+export function mailProviderCandidates(config = mailConfig(), { allowRelayFailover = false } = {}) {
   const selected = String(config.provider ?? '').trim().toLowerCase();
   if (selected === 'none') return [];
   const preferred = MAIL_PROVIDER_ORDER.includes(selected) ? selected : null;
   if (config.providerPinned) {
+    if (preferred === 'relay' && allowRelayFailover && config.quotaFallbackProvider === 'brevo'
+        && mailProviderConfigured(config, 'relay')) {
+      return ['relay', 'brevo'].filter((provider) => mailProviderConfigured(config, provider));
+    }
     return preferred && mailProviderConfigured(config, preferred) ? [preferred] : [];
   }
   return [...new Set([preferred, ...MAIL_PROVIDER_ORDER].filter(Boolean))]
@@ -338,7 +357,7 @@ export function mailProviderCandidates(config = mailConfig()) {
 
 /** Au moins un canal réellement configuré, même si le fournisseur principal est en panne. */
 export function mailReady() {
-  return mailProviderCandidates().length > 0;
+  return mailProviderCandidates(mailConfig(), { allowRelayFailover: true }).length > 0;
 }
 
 /* ------------------------- Notifications familles ------------------------- */

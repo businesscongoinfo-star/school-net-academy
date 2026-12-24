@@ -110,7 +110,7 @@ export function SupportTab({ canWrite }: { canWrite: boolean }) {
   return (
     <div className="stack gap-20">
       <div className="grid grid-4">
-        <StatCard label="Tickets" value={formatNumber(stats?.total ?? 0)} icon={Headphones} foot={`${stats?.resolus ?? 0} résolu(s)`} />
+        <StatCard label="Tickets" value={formatNumber(stats?.total ?? 0)} icon={Headphones} foot={<StaticText source="{count} résolu(s)" values={{ count: stats?.resolus ?? 0 }} />} />
         <StatCard label="Ouverts" value={formatNumber(stats?.ouverts ?? 0)} icon={MessageSquare} tone="primary" foot="À traiter" />
         <StatCard label={__snaT("En cours")} value={formatNumber(stats?.enCours ?? 0)} icon={MessageSquare} foot="Pris en charge" />
         <StatCard label="Urgents" value={formatNumber(stats?.urgents ?? 0)} icon={Headphones} foot="Priorité haute ou urgente" />

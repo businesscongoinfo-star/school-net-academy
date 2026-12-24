@@ -92,26 +92,19 @@ async function login(role) {
   return client;
 }
 
-/** Première connexion d'un compte remis avec un mot de passe provisoire. */
-async function loginWithTemporaryPassword(client, email, password) {
+/**
+ * Accès remis par lien sécurisé : la personne choisit son mot de passe via le
+ * lien à usage unique, puis se connecte. Aucun mot de passe provisoire n'existe.
+ */
+async function loginWithAccessLink(client, email, url) {
+  const token = new URL(url).searchParams.get('token');
+  const password = `Lien-${Date.now()}-${Math.random().toString(36).slice(2, 8)}!`;
+  const activation = await new Client('lien-acces').post('/api/auth/invitation', { token, password });
+  expect(activation.status === 200, `activation du lien d’accès → ${activation.status} ${activation.raw?.slice(0, 120)}`);
   const session = await client.post('/api/auth/login', { email, password });
   if (session.status !== 200) return { ...session, password };
-  expect(session.json?.user?.mustChangePassword === true,
-    `le compte ${email} reçoit un mot de passe provisoire mais n’impose pas son remplacement`);
-  expect(/no-store/i.test(session.headers.get('cache-control') ?? ''),
-    'la réponse de connexion contenant l’indicateur de mot de passe provisoire doit être no-store');
-  const blocked = await client.get('/api/auth/logins');
-  expect(blocked.status === 403 && blocked.json?.code === 'MUST_CHANGE_PASSWORD',
-    'un compte provisoire doit rester bloqué jusqu’au remplacement du mot de passe');
-  const nextPassword = `Audit-First-${Date.now()}-${Math.random().toString(36).slice(2, 8)}!`;
-  const changed = await client.post('/api/auth/password', { currentPassword: password, newPassword: nextPassword });
-  expect(changed.status === 200, `remplacement du mot de passe provisoire → ${changed.status}`);
-  expect(/no-store/i.test(changed.headers.get('cache-control') ?? ''),
-    'la réponse de changement de mot de passe doit être no-store');
-  const profile = await client.get('/api/auth/me');
-  expect(profile.status === 200 && profile.json?.user?.mustChangePassword === false,
-    'le changement retire le verrou de connexion');
-  return { ...session, password: nextPassword };
+  expect(session.json?.user?.mustChangePassword === false, 'le lien remplace le mot de passe provisoire');
+  return { ...session, password };
 }
 
 const isoDate = (offsetDays = 0) =>
@@ -277,11 +270,11 @@ async function main() {
   await check('Tableaux de bord par rôle', 'Personnel : les domaines de son rôle seulement', async () => {
     const email = `audit.biblio.${Date.now()}@ecole.cg`;
     const created = await admin.ok('POST', '/api/team', {
-      name: 'Audit Bibliothèque', email, staffRole: 'bibliothecaire', password: 'AuditBiblio-2026',
+      name: 'Audit Bibliothèque', email, staffRole: 'bibliothecaire',
     }, 201);
     expect(created.member?.id, 'membre non créé');
     const client = new Client('biblio');
-    const login = await client.post('/api/auth/login', { email, password: 'AuditBiblio-2026' });
+    const login = await loginWithAccessLink(client, email, created.accessLink.url);
     expect(login.status === 200, `connexion bibliothécaire → ${login.status}`);
     client.cookie = login.headers.get('set-cookie').split(';')[0];
     const json = await client.ok('GET', '/api/dashboard');
@@ -295,11 +288,11 @@ async function main() {
 
   await check('Tableaux de bord par rôle', 'Personnel financier : la caisse du jour', async () => {
     const email = `audit.caisse.${Date.now()}@ecole.cg`;
-    await admin.ok('POST', '/api/team', {
-      name: 'Audit Caisse', email, staffRole: 'caissier', password: 'AuditCaisse-2026',
+    const created = await admin.ok('POST', '/api/team', {
+      name: 'Audit Caisse', email, staffRole: 'caissier',
     }, 201);
     const client = new Client('caisse');
-    const login = await client.post('/api/auth/login', { email, password: 'AuditCaisse-2026' });
+    const login = await loginWithAccessLink(client, email, created.accessLink.url);
     expect(login.status === 200, `connexion caissier → ${login.status}`);
     client.cookie = login.headers.get('set-cookie').split(';')[0];
     const json = await client.ok('GET', '/api/dashboard');
@@ -1302,8 +1295,10 @@ async function main() {
     expect(Array.isArray(json.plans) && json.plans.map((plan) => plan.id).join(',') === 'essentiel,pro',
       'le catalogue public doit proposer uniquement Essentiel et Pro');
     expect(json.trialDays === 7, 'essai différent de 7 jours');
-    expect(json.plans[0].localCurrency === 'CD', 'devise locale non appliquée');
-    return `${json.plans.length} offres · ${Object.keys(json.rates ?? {}).length} devises`;
+    expect(!json.plans.some((plan) => ['price', 'priceFcfa', 'localCurrency', 'monthly', 'annual'].some((key) => key in plan)),
+      'un prix ou une devise est publié sur le site public');
+    expect(!('rates' in json) && !('currency' in json), 'taux de change publiés sur le site public');
+    return `${json.plans.length} offres · sans prix publié`;
   });
 
   await check('Plateforme', 'Inscription établissement → essai 7 jours', async () => {
@@ -1352,7 +1347,7 @@ async function main() {
     const member = await superClient.ok('POST', '/api/platform/staff', { name: 'Marketing test', email, platformRole: 'marketing' }, 201);
     try {
       const marketing = new Client('marketing-social');
-      const session = await loginWithTemporaryPassword(marketing, email, member.temporaryPassword);
+      const session = await loginWithAccessLink(marketing, email, member.accessLink.url);
       expect(session.status === 200, 'connexion marketing impossible');
       const refused = await marketing.put('/api/platform/content', { social });
       expect(refused.status === 403, `modification ouverte à marketing : ${refused.status}`);
@@ -1402,10 +1397,10 @@ async function main() {
       email: `agent.${stamp}@schoolnet.academy`,
       platformRole: 'support',
     }, 201);
-    const password = created.temporaryPassword;
-    expect(password, 'mot de passe temporaire absent');
+    expect(created.accessLink?.url, 'lien d’accès absent');
+    expect(created.temporaryPassword === undefined, 'un mot de passe provisoire est encore renvoyé');
     const agent = new Client('agent');
-    const session = await loginWithTemporaryPassword(agent, `agent.${stamp}@schoolnet.academy`, password);
+    const session = await loginWithAccessLink(agent, `agent.${stamp}@schoolnet.academy`, created.accessLink.url);
     expect(session.status === 200, `connexion agent → ${session.status}`);
     expect(session.json.user.platformRole === 'support', 'rôle non appliqué');
     agent.cookie = session.headers.get('set-cookie').split(';')[0];
@@ -1421,6 +1416,61 @@ async function main() {
     return 'support → finance → suppression';
   });
 
+  await check('Plateforme', 'Rôles personnalisés, chargé technique et propriétaire protégé', async () => {
+    // Un rôle personnalisé porte un libellé et hérite des droits de son rôle de base.
+    const role = await superClient.ok('POST', '/api/platform/staff-roles', {
+      label: `Formation ${stamp}`, scope: 'Audit des rôles', baseRole: 'closer',
+    }, 201);
+    const roleId = role.role.id;
+    const email = `formation.${stamp}@schoolnet.academy`;
+    const member = await superClient.ok('POST', '/api/platform/staff', {
+      name: `Formation ${stamp}`, email, customRoleId: roleId,
+    }, 201);
+    try {
+      expect(member.member.roleLabel === `Formation ${stamp}`, 'libellé personnalisé absent à la création');
+      expect(member.member.platformRole === 'closer', 'le rôle de base n’a pas été appliqué');
+      expect(member.accessLink?.url, 'lien d’accès absent');
+      const list = await superClient.ok('GET', '/api/platform/staff');
+      expect(list.items.some((item) => item.id === member.member.id && item.customRoleLabel === `Formation ${stamp}`), 'libellé absent de la liste');
+      // Archivé : plus attribuable, le membre existant garde son accès.
+      await superClient.ok('PATCH', `/api/platform/staff-roles/${roleId}`, { status: 'archive' });
+      const refused = await superClient.request('POST', '/api/platform/staff', {
+        name: `Refus ${stamp}`, email: `refus.${stamp}@schoolnet.academy`, customRoleId: roleId,
+      });
+      expect(refused.status === 400, `rôle archivé attribuable → ${refused.status}`);
+      // Le propriétaire ne peut pas recevoir ni perdre son rôle via l'équipe.
+      const owner = list.items.find((item) => item.platformRole === 'owner');
+      if (owner) {
+        const ownerChange = await superClient.request('PATCH', `/api/platform/staff/${owner.id}`, { platformRole: 'support' });
+        expect(ownerChange.status === 400, `rôle du propriétaire modifiable → ${ownerChange.status}`);
+      }
+      const ownerInvite = await superClient.request('POST', '/api/platform/staff', {
+        name: `Proprio ${stamp}`, email: `proprio.${stamp}@schoolnet.academy`, platformRole: 'owner',
+      });
+      expect(ownerInvite.status === 400 || ownerInvite.status === 422, `propriétaire attribuable → ${ownerInvite.status}`);
+    } finally {
+      await superClient.ok('DELETE', `/api/platform/staff/${member.member.id}`);
+    }
+    // Technique : accès d'exploitation, sans accès à l'équipe ni aux abonnements.
+    const techEmail = `technique.${stamp}@schoolnet.academy`;
+    const tech = await superClient.ok('POST', '/api/platform/staff', { name: `Technique ${stamp}`, email: techEmail, platformRole: 'technique' }, 201);
+    try {
+      const agent = new Client('technique');
+      const session = await loginWithAccessLink(agent, techEmail, tech.accessLink.url);
+      expect(session.status === 200, `connexion technique ${session.status}`);
+      const workspace = await agent.get('/api/platform/workspace');
+      expect(workspace.status === 200 && workspace.json.role === 'technique', `espace technique ${workspace.status}`);
+      expect(JSON.stringify(Object.keys(workspace.json.metrics).sort()) === JSON.stringify(['smsEchecs', 'ticketsTechniques']), 'indicateurs techniques inattendus');
+      expect((await agent.get('/api/platform/monitor')).status === 200, 'santé technique refusée');
+      expect((await agent.get('/api/platform/audit')).status === 200, 'journal refusé');
+      expect((await agent.get('/api/platform/staff')).status === 403, 'équipe ouverte au technique');
+      expect((await agent.get('/api/platform/subscriptions')).status === 403, 'abonnements ouverts au technique');
+    } finally {
+      await superClient.ok('DELETE', `/api/platform/staff/${tech.member.id}`);
+    }
+    return `rôle « ${role.role.label} » → closer · technique limité`;
+  });
+
   await check('Plateforme', 'Espaces métier : indicateurs cloisonnés par rôle', async () => {
     for (const [role, keys] of Object.entries({
       support: ['ouverts', 'enCours', 'urgents', 'acces'],
@@ -1433,7 +1483,7 @@ async function main() {
       const created = await superClient.ok('POST', '/api/platform/staff', { name: `Audit ${role}`, email, platformRole: role }, 201);
       try {
         const agent = new Client(role);
-        const session = await loginWithTemporaryPassword(agent, email, created.temporaryPassword);
+        const session = await loginWithAccessLink(agent, email, created.accessLink.url);
         expect(session.status === 200, `${role} connexion ${session.status}`);
         const workspace = await agent.get('/api/platform/workspace');
         expect(workspace.status === 200 && workspace.json.role === role, `${role} espace ${workspace.status}`);
@@ -1536,7 +1586,7 @@ async function main() {
     const agent = await superClient.ok('POST', '/api/platform/staff', { name: 'Finance Audit', email, platformRole: 'finance' }, 201);
     try {
       const finance = new Client('finance-archive');
-      const session = await loginWithTemporaryPassword(finance, email, agent.temporaryPassword);
+      const session = await loginWithAccessLink(finance, email, agent.accessLink.url);
       expect(session.status === 200, 'connexion finance impossible');
       expect((await finance.get('/api/platform/financial-records?kind=school_payment')).status === 403, 'données scolaires visibles par finance');
       expect((await finance.post(`${subPath}/archive`, { reason: 'Test rôle financier' })).status === 403, 'finance peut archiver');
@@ -1565,7 +1615,7 @@ async function main() {
       const managerStaff = await superClient.ok('POST', '/api/platform/staff', { name: 'Manager Audit', email: managerEmail, platformRole: 'manager' }, 201);
       try {
         const manager = new Client('manager-archive');
-        const logged = await loginWithTemporaryPassword(manager, managerEmail, managerStaff.temporaryPassword);
+        const logged = await loginWithAccessLink(manager, managerEmail, managerStaff.accessLink.url);
         expect(logged.status === 200, 'connexion gestionnaire impossible');
         expect((await manager.get('/api/platform/financial-archive-history')).status === 403, 'historique propriétaire ouvert au gestionnaire');
         expect((await manager.post(`${schoolPath}/restore`, { reason: 'Tentative non autorisée' })).status === 403, 'gestionnaire peut rétablir');
@@ -1732,7 +1782,7 @@ async function main() {
     expect((after.counts?.total ?? 0) > (before.counts?.total ?? 0), 'aucun e-mail de bienvenue');
     const mail = (after.items ?? []).find((item) => item.to === email);
     expect(mail, 'e-mail non adressé au nouvel enseignant');
-    expect(/Bienvenue/i.test(mail.subject), `objet inattendu : ${mail.subject}`);
+    expect(/accès enseignant|Bienvenue/i.test(mail.subject), `objet inattendu : ${mail.subject}`);
     const sms = await sm();
     // Les numéros sont normalisés au format international (+242…) à l'envoi.
     expect((sms.items ?? []).some((item) => item.to === '+242065551234'), 'SMS de bienvenue absent');
@@ -1900,7 +1950,7 @@ async function main() {
       }, 201);
       try {
         const support = new Client('sms-support');
-        const session = await loginWithTemporaryPassword(support, supportEmail, supportMember.temporaryPassword);
+        const session = await loginWithAccessLink(support, supportEmail, supportMember.accessLink.url);
         expect(session.status === 200, `connexion support SMS → ${session.status}`);
         support.cookie = session.headers.get('set-cookie').split(';')[0];
         expect((await support.get('/api/platform/sms')).status === 200, 'support ne peut pas lire le journal SMS');
@@ -1916,7 +1966,7 @@ async function main() {
       }, 201);
       try {
         const finance = new Client('sms-finance');
-        const session = await loginWithTemporaryPassword(finance, financeEmail, financeMember.temporaryPassword);
+        const session = await loginWithAccessLink(finance, financeEmail, financeMember.accessLink.url);
         expect(session.status === 200, `connexion finance SMS → ${session.status}`);
         finance.cookie = session.headers.get('set-cookie').split(';')[0];
         expect((await finance.get('/api/platform/sms')).status === 200, 'finance ne peut pas lire le journal SMS');
@@ -2135,14 +2185,90 @@ async function main() {
     });
     expect(res.status === 201, `statut ${res.status}`);
     const json = res.json;
-    expect(/^Sna-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(json.temporaryPassword ?? ''), 'mot de passe provisoire non généré');
+    expect(json.accessLink?.url, 'lien d’accès de la direction absent');
+    expect(json.temporaryPassword === undefined, 'un mot de passe provisoire est encore renvoyé');
     createdTenantId = json.tenant.id;
     tenantClient = new Client('tenant');
-    const login = await loginWithTemporaryPassword(tenantClient,
-      `audit.${tag.toLowerCase()}@schoolnet.academy`, json.temporaryPassword);
-    expect(login.status === 200, 'connexion avec le mot de passe provisoire impossible');
+    const login = await loginWithAccessLink(tenantClient,
+      `audit.${tag.toLowerCase()}@schoolnet.academy`, json.accessLink.url);
+    expect(login.status === 200, 'connexion après choix du mot de passe impossible');
     expect(login.json.user.tenant?.id === createdTenantId, 'établissement non rattaché');
-    return `${json.tenant.name} · ${json.temporaryPassword}`;
+    return `${json.tenant.name} · lien 72 h`;
+  });
+
+  await check('Offres d’abonnement', 'Super-administration : création, validation, site public, archivage', async () => {
+    const offer = {
+      name: `Offre Audit ${stamp}`, tagline: 'Offre de test', priceFcfa: 25000, period: 'mois',
+      seats: 8, trialDays: 7, popular: false,
+      features: ['Élèves et classes', 'Présences'], modules: ['presences', 'paiements'],
+    };
+    const created = await superClient.ok('POST', '/api/platform/plans', offer, 201);
+    expect(created.plan?.id?.startsWith('plan-'), `identifiant inattendu ${created.plan?.id}`);
+    expect(created.plan.priceFcfa === 25000 && created.plan.seats === 8, 'prix ou comptes non enregistrés');
+    expect(JSON.stringify(created.plan.modules) === JSON.stringify(['presences', 'paiements']), 'modules non enregistrés');
+
+    const duplicate = await superClient.post('/api/platform/plans', { ...offer, name: `offre audit ${stamp}` });
+    expect(duplicate.status === 409, `nom en double accepté (${duplicate.status})`);
+    const invalid = await superClient.post('/api/platform/plans', { ...offer, name: 'Bas', priceFcfa: 10 });
+    expect(invalid.status === 400, `prix trop bas accepté (${invalid.status})`);
+    const unknownModule = await superClient.post('/api/platform/plans', { ...offer, name: `Module ${stamp}`, modules: ['inconnu'] });
+    expect(unknownModule.status === 400, `module inconnu accepté (${unknownModule.status})`);
+
+    const catalog = await new Client('public').get('/api/platform/catalog');
+    expect(catalog.json.plans.some((plan) => plan.id === created.plan.id), 'offre absente du site public');
+    expect(catalog.json.plans.every((plan) => plan.price === undefined && plan.priceFcfa === undefined),
+      'un prix est publié sur le site public');
+
+    const standard = await superClient.post('/api/platform/plans/pro/archive', {});
+    expect(standard.status === 400, `offre standard archivée (${standard.status})`);
+
+    const edited = await superClient.ok('PATCH', `/api/platform/plans/${created.plan.id}`, { priceFcfa: 27000 });
+    expect(edited.plan.priceFcfa === 27000 && edited.plan.seats === 8, 'modification partielle mal appliquée');
+
+    const agentEmail = `plans.${stamp}@schoolnet.academy`;
+    const agentRow = await superClient.ok('POST', '/api/platform/staff', {
+      name: 'Agent Offres', email: agentEmail, platformRole: 'support',
+    }, 201);
+    const agent = new Client('agent-offres');
+    expect((await loginWithAccessLink(agent, agentEmail, agentRow.accessLink.url)).status === 200, 'agent support non connecté');
+    const forbidden = await agent.post('/api/platform/plans', offer);
+    expect(forbidden.status === 403, `création d’offre autorisée au support (${forbidden.status})`);
+    await superClient.ok('DELETE', `/api/platform/staff/${agentRow.member.id}`);
+
+    await superClient.ok('POST', `/api/platform/plans/${created.plan.id}/archive`, {});
+    const archivedList = await superClient.ok('GET', '/api/platform/plans');
+    expect(archivedList.items.find((plan) => plan.id === created.plan.id)?.status === 'archive', 'statut archivé absent');
+    const publicAfter = await new Client('public').get('/api/platform/catalog');
+    expect(!publicAfter.json.plans.some((plan) => plan.id === created.plan.id), 'offre archivée encore publique');
+    const sale = await tenantClient.post('/api/platform/billing/checkout', { plan: created.plan.id, method: 'mobile_money', phone: '+242060000000' });
+    expect(sale.status === 400 && /Offre inconnue/.test(sale.raw), `vente d’une offre archivée → ${sale.status}`);
+
+    await superClient.ok('POST', `/api/platform/plans/${created.plan.id}/restore`, {});
+    const restored = await superClient.ok('GET', '/api/platform/plans');
+    expect(restored.items.find((plan) => plan.id === created.plan.id)?.status === 'actif', 'restauration échouée');
+    return `${created.plan.id} · 27 000 FCFA · archivage et vente refusée vérifiés`;
+  });
+
+  await check('Tarifs publics', 'Interrupteur « prix sur le site public » : masqué par défaut, publié à l’activation', async () => {
+    const pubOff = await new Client('public').ok('GET', '/api/content');
+    expect(pubOff.content.pricing.showPublicPrices === false, 'affichage public activé par défaut');
+    expect(pubOff.content.pricing.plans.every((plan) => plan.price === undefined), 'montant publié alors que l’interrupteur est coupé');
+    try {
+      await superClient.ok('PUT', '/api/platform/content', { pricing: { showPublicPrices: true } });
+      const pubOn = await new Client('public').ok('GET', '/api/content');
+      const essentiel = pubOn.content.pricing.plans.find((plan) => plan.id === 'essentiel');
+      expect(essentiel?.price === 15000, `prix Essentiel non publié : ${essentiel?.price}`);
+      expect(pubOn.content.pricing.plans.every((plan) => plan.localPrice === undefined), 'conversion locale publiée');
+      const catalogOn = await new Client('public').ok('GET', '/api/platform/catalog');
+      expect(catalogOn.plans.find((plan) => plan.id === 'pro')?.priceFcfa === 45000, 'catalogue public sans prix');
+    } finally {
+      await superClient.ok('PUT', '/api/platform/content', { pricing: { showPublicPrices: false } });
+    }
+    const pubAgain = await new Client('public').ok('GET', '/api/content');
+    expect(pubAgain.content.pricing.plans.every((plan) => plan.price === undefined), 'montant encore publié après désactivation');
+    const catalogAgain = await new Client('public').ok('GET', '/api/platform/catalog');
+    expect(catalogAgain.plans.every((plan) => plan.priceFcfa === undefined), 'catalogue public encore chiffré');
+    return 'masqué par défaut · publié, puis retiré à la désactivation';
   });
 
   // ─── Cloisonnement multi-écoles (Phase 1) ────────────────────────────────
@@ -2226,11 +2352,11 @@ async function main() {
     parentKidId = res.student.id;
     const access = res.parentAccess;
     expect(access?.status === 'created', `statut ${access?.status}`);
-    expect(/^sna-[0-9a-f]{8}$/.test(access.credentials?.password ?? ''), 'mot de passe provisoire absent');
-    expect(access.credentials.email === parentEmail, 'identifiant différent de l’e-mail du tuteur');
+    expect(access.credentials === null, 'un mot de passe a été renvoyé à la création');
+    expect(access.email === parentEmail, 'identifiant différent de l’e-mail du tuteur');
 
     const account = new Client('parent-auto');
-    const login = await loginWithTemporaryPassword(account, parentEmail, access.credentials.password);
+    const login = await loginWithAccessLink(account, parentEmail, access.accessLink.url);
     expect(login.status === 200, `connexion parent → ${login.status}`);
     expect(login.json.user?.role === 'parent', `rôle ${login.json.user?.role}`);
     account.cookie = login.headers.get('set-cookie').split(';')[0];
@@ -2253,24 +2379,28 @@ async function main() {
     return 'compte réutilisé, aucun mot de passe régénéré';
   });
 
-  await check('Espace parent', 'Nouveau mot de passe : l’ancien est refusé', async () => {
+  await check('Espace parent', 'Nouveau lien : l’ancien mot de passe est refusé', async () => {
+    const parentEmailReset = `papa.${stamp}@ecole-audit.cg`;
     const created = await tenantClient.ok('POST', '/api/students', {
       firstName: 'Cyr', lastName: 'Mabiala', gender: 'M',
-      guardianName: 'Paul Mabiala', guardianEmail: `papa.${stamp}@ecole-audit.cg`,
+      guardianName: 'Paul Mabiala', guardianEmail: parentEmailReset,
     }, 201);
-    const first = created.parentAccess.credentials.password;
+    expect(created.parentAccess?.credentials === null, 'un mot de passe a été renvoyé à la création');
+    const firstClient = new Client('parent-first');
+    const first = await loginWithAccessLink(firstClient, parentEmailReset, created.parentAccess.accessLink.url);
+    expect(first.status === 200, `premier choix de mot de passe → ${first.status}`);
     const reset = await tenantClient.ok('POST', `/api/students/${created.student.id}/parent-access`, { reset: true });
     expect(reset.parentAccess?.status === 'reset', `statut ${reset.parentAccess?.status}`);
-    const second = reset.parentAccess.credentials.password;
-    expect(second && second !== first, 'mot de passe inchangé');
+    expect(reset.parentAccess?.credentials === null, 'un mot de passe a été renvoyé à la réinitialisation');
+    expect(reset.parentAccess?.accessLink?.url, 'nouveau lien absent');
     const oldLogin = await new Client('parent-old').post('/api/auth/login', {
-      email: `papa.${stamp}@ecole-audit.cg`, password: first,
+      email: parentEmailReset, password: first.password,
     });
     expect(oldLogin.status === 401, `ancien mot de passe encore valide (${oldLogin.status})`);
-    const newLogin = await loginWithTemporaryPassword(new Client('parent-new'),
-      `papa.${stamp}@ecole-audit.cg`, second);
-    expect(newLogin.status === 200, `nouveau mot de passe refusé (${newLogin.status})`);
-    return 'ancien refusé, nouveau accepté';
+    const newLogin = await loginWithAccessLink(new Client('parent-new'),
+      parentEmailReset, reset.parentAccess.accessLink.url);
+    expect(newLogin.status === 200, `nouveau lien refusé (${newLogin.status})`);
+    return 'ancien refusé, nouveau lien accepté';
   });
 
   await check('Espace parent', 'Une autre école ne peut pas réinitialiser un compte parent', async () => {
@@ -2423,12 +2553,11 @@ async function main() {
     const created = await superClient.ok('POST', '/api/platform/staff', {
       name: 'Agent Audit', email, platformRole: 'support', phone: '+242 06 000 00 00',
     }, 201);
-    let password = created.temporaryPassword;
-    expect(password, 'mot de passe provisoire absent');
+    expect(created.accessLink?.url, 'lien d’accès absent');
     const agentClient = new Client('agent-audit');
-    const first = await loginWithTemporaryPassword(agentClient, email, password);
+    const first = await loginWithAccessLink(agentClient, email, created.accessLink.url);
     expect(first.status === 200, `connexion impossible (${first.status})`);
-    password = first.password;
+    const password = first.password;
 
     const suspended = await superClient.ok('PATCH', `/api/platform/staff/${created.member.id}`, { status: 'suspendu' });
     expect(suspended.status === 'suspendu' || suspended.ok === true, 'suspension non appliquée');
@@ -2593,7 +2722,7 @@ async function main() {
       name: 'Marketing Audit', email, platformRole: 'marketing',
     }, 201);
     const agent = new Client('marketing-audit');
-    const login = await loginWithTemporaryPassword(agent, email, created.temporaryPassword);
+    const login = await loginWithAccessLink(agent, email, created.accessLink.url);
     expect(login.status === 200, `connexion agent impossible (${login.status})`);
     agent.cookie = login.headers.get('set-cookie').split(';')[0];
     const tenants = await agent.get('/api/platform/tenants');
@@ -2616,7 +2745,7 @@ async function main() {
       name: 'Finance Audit', email, platformRole: 'finance',
     }, 201);
     const agent = new Client('finance-audit');
-    const login = await loginWithTemporaryPassword(agent, email, created.temporaryPassword);
+    const login = await loginWithAccessLink(agent, email, created.accessLink.url);
     expect(login.status === 200, `connexion agent impossible (${login.status})`);
     agent.cookie = login.headers.get('set-cookie').split(';')[0];
     const subscriptions = await agent.get('/api/platform/subscriptions');
@@ -3868,10 +3997,10 @@ async function main() {
       phone: '061234567',
       staffRole: 'comptable',
     }, 201);
-    expect(created.credentials?.password, 'mot de passe provisoire absent');
-    expect(created.credentials?.name, 'nom du destinataire absent');
-    expect(created.credentials?.loginUrl?.includes('/connexion'), 'lien de connexion absent des identifiants');
-    return `canal ${team.mail.canDeliver ? 'e-mail' : 'WhatsApp'} · identifiants prêts`;
+    expect(created.accessLink?.url?.includes('/invitation?token='), 'lien d’accès absent');
+    expect(created.credentials === undefined, 'un mot de passe a été renvoyé avec le lien');
+    expect(created.access?.delivery, 'résultat de transmission absent');
+    return `canal ${team.mail.canDeliver ? 'e-mail' : 'WhatsApp'} · lien 72 h prêt`;
   });
 
   await check('Diagnostic', 'Mot de passe oublié : demande enregistrée si l’e-mail échoue', async () => {
@@ -4007,6 +4136,7 @@ async function main() {
   // ─── Équipe & rôles du personnel ─────────────────────────────────────────
   let staffEmail = null;
   let staffPassword = null;
+  let staffAccessUrl = null;
   let staffId = null;
   let staffClient = null;
 
@@ -4029,8 +4159,9 @@ async function main() {
       phone: '+242 06 000 00 00',
     }, 201);
     staffId = json.member?.id;
-    staffPassword = json.credentials?.password;
-    expect(staffId && staffPassword, 'identifiants non renvoyés');
+    staffAccessUrl = json.accessLink?.url;
+    expect(staffId && staffAccessUrl, 'lien d’accès non renvoyé');
+    expect(json.credentials === undefined, 'un mot de passe a été renvoyé avec le lien');
     expect(json.member.role === 'staff', `rôle technique ${json.member.role}`);
     expect((json.member.modules ?? []).includes('finance'), 'domaines financiers absents');
     return `${staffEmail} · ${json.member.staffRoleLabel}`;
@@ -4038,7 +4169,7 @@ async function main() {
 
   await check('Équipe & rôles', 'Le membre se connecte dans son espace', async () => {
     staffClient = new Client('comptable');
-    const res = await loginWithTemporaryPassword(staffClient, staffEmail, staffPassword);
+    const res = await loginWithAccessLink(staffClient, staffEmail, staffAccessUrl);
     expect(res.status === 200, `connexion → ${res.status}`);
     staffPassword = res.password;
     expect(res.json.user.role === 'staff', 'rôle non transmis au client');
@@ -4099,9 +4230,9 @@ async function main() {
 
   await check('Équipe & rôles', 'Mot de passe régénéré par la direction', async () => {
     const json = await admin.ok('POST', `/api/team/${staffId}/password`, {});
-    staffPassword = json.credentials.password;
-    expect(staffPassword && staffPassword.length >= 8, 'mot de passe non renvoyé');
-    const login = await loginWithTemporaryPassword(new Client('comptable'), staffEmail, staffPassword);
+    expect(json.accessLink?.url, 'nouveau lien non renvoyé');
+    expect(json.credentials === undefined, 'un mot de passe a été renvoyé avec le lien');
+    const login = await loginWithAccessLink(new Client('comptable'), staffEmail, json.accessLink.url);
     expect(login.status === 200, `connexion avec le nouveau mot de passe → ${login.status}`);
     staffPassword = login.password;
     return 'nouveau mot de passe opérationnel';
@@ -4187,8 +4318,7 @@ async function main() {
       staffRole: 'cantinier',
     }, 201);
     const client = new Client('cantinier');
-    const loginResponse = await loginWithTemporaryPassword(client,
-      created.credentials.email, created.credentials.password);
+    const loginResponse = await loginWithAccessLink(client, created.member.email, created.accessLink.url);
     expect(loginResponse.status === 200, `connexion → ${loginResponse.status}`);
     expect(loginResponse.json?.user?.staffPermissions?.includes('canteen.manage'), 'permission canteen.manage absente du compte cantinier');
     const canteen = await client.get('/api/canteen/overview');

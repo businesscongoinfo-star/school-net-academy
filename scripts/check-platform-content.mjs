@@ -114,14 +114,17 @@ try {
   pricing.plans.find((plan) => plan.id === 'universite').price = 2_000_000;
   await api(owner, 'PUT', '/api/platform/content', { pricing });
   const publicPricing = (await api('', 'GET', '/api/content')).content.pricing.plans;
-  assert.equal(publicPricing.find((plan) => plan.id === 'essentiel').price, 17_000);
-  assert.equal(publicPricing.find((plan) => plan.id === 'pro').price, 47_000);
-  const publicUniversity = publicPricing.find((plan) => plan.id === 'universite');
-  assert.equal(publicUniversity.manualOnly, true);
-  assert.equal(Object.hasOwn(publicUniversity, 'price'), false, 'le tarif Université n’est pas exposé dans le CMS public');
+  // Le site public n'expose plus aucun montant d'abonnement : tarifs et règlement sont dans l'espace privé.
+  for (const plan of publicPricing) {
+    assert.equal(Object.hasOwn(plan, 'price'), false, `le tarif de ${plan.name} n’est pas publié`);
+    assert.equal(Object.hasOwn(plan, 'priceFcfa'), false);
+  }
   const publicCatalog = await api('', 'GET', '/api/platform/catalog?currency=XAF');
-  assert.equal(publicCatalog.plans.find((plan) => plan.id === 'essentiel').priceFcfa, 17_000);
-  assert.equal(publicCatalog.plans.find((plan) => plan.id === 'pro').localPrice, 47_000);
+  assert.equal(Object.hasOwn(publicCatalog.plans.find((plan) => plan.id === 'essentiel'), 'priceFcfa'), false, 'le catalogue public ne montre pas de prix');
+  assert.equal(Object.hasOwn(publicCatalog.plans.find((plan) => plan.id === 'pro'), 'localPrice'), false);
+  // Le tarif privé reste disponible à l'administration (catalogue admin) : il suit toujours le CMS.
+  const privateCatalog = await api(owner, 'GET', '/api/platform/catalog/admin?currency=XAF');
+  assert.equal(privateCatalog.plans.find((plan) => plan.id === 'essentiel').priceFcfa, 17_000);
   assert.deepEqual(publicCatalog.plans.map((plan) => plan.id), ['essentiel', 'pro'],
     'le catalogue public ne propose que les offres Essentiel et Pro');
   const adminCatalog = await api(owner, 'GET', '/api/platform/catalog/admin?currency=CDF');

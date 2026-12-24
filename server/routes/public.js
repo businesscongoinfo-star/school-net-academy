@@ -25,10 +25,12 @@ import { collectionTarget } from '../paymentNetwork.js';
 import { feeOperatorsFor, familyPaymentQuote } from '../monerailsFees.js';
 import { parseBody, asyncHandler, badRequest, notFound, conflict, makeReference } from '../helpers.js';
 import { accessState } from '../platform.js';
+import { publicCountryPublications, publicMemberCard } from '../ministryCountry.js';
 import { INSTITUTION_TYPE_OPTIONS, normalizeInstitutionType } from '../institution-types.js';
 import { notifyStaff } from '../notify.js';
 import { sendMail, renderEmail } from '../mailer.js';
 import { staffRoleCatalog } from '../roles.js';
+import { tenantFeatureEnabled } from '../tenant-features.js';
 
 const router = Router();
 
@@ -105,6 +107,20 @@ function publicCard(tenant, maps) {
 }
 
 /** Liste des établissements visibles (recherche par nom, ville, pays). */
+// Examens nationaux et annonces publiés par l'espace pays (lecture publique, sans données internes).
+router.get('/pays/:code/publications', asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json(publicCountryPublications(req.params.code));
+}));
+
+// Vérification d'une carte de membre de ministère (code seulement, sans e-mail ni téléphone).
+router.get('/cartes-ministere/:code', asyncHandler(async (req, res) => {
+  const card = publicMemberCard(req.params.code);
+  if (!card) throw notFound('Carte introuvable.');
+  res.set('Cache-Control', 'no-store');
+  res.json(card);
+}));
+
 router.get('/schools', asyncHandler(async (req, res) => {
   const search = String(req.query.search ?? '').trim().toLowerCase();
   const kind = String(req.query.kind ?? '').trim();
@@ -625,7 +641,8 @@ function dossierByToken(token) {
 function onlinePaymentOf(admission) {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', admission.school_id);
   const settings = get('SELECT online_collection FROM finance_settings WHERE school_id = ?', admission.school_id);
-  const enabled = Number(settings?.online_collection ?? 0) === 1 && Boolean(tenant);
+  const enabled = Number(settings?.online_collection ?? 0) === 1 && Boolean(tenant)
+    && tenantFeatureEnabled(admission.school_id, 'paiements_famille_en_ligne');
   if (!enabled) return { available: false, reason: "L'établissement n'a pas activé le paiement en ligne." };
   const target = collectionTarget(tenant);
   if (!target.ok) return { available: false, reason: target.reason };
@@ -856,7 +873,7 @@ router.post('/admissions/:token/pay', asyncHandler(async (req, res) => {
    */
   if (data.method === 'en_ligne') {
     const settings = get('SELECT online_collection FROM finance_settings WHERE school_id = ?', admission.school_id);
-    if (Number(settings?.online_collection ?? 0) !== 1) {
+    if (Number(settings?.online_collection ?? 0) !== 1 || !tenantFeatureEnabled(admission.school_id, 'paiements_famille_en_ligne')) {
       throw badRequest("Cet établissement n'a pas activé le paiement en ligne. Choisissez « sur place » ou « Mobile Money ».");
     }
     if (!data.operator) throw badRequest('Choisissez un opérateur et vérifiez le devis avant de payer en ligne.');

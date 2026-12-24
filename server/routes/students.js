@@ -2,7 +2,9 @@ import { Router } from 'express';
 import { publicAppUrl } from '../env.js';
 import { z } from 'zod';
 import { all, get, run, now, uid, db, markDirty } from '../db.js';
+import { randomBytes } from 'node:crypto';
 import { hashPassword, revokeAllSessions } from '../auth.js';
+import { issueAccessLink, deliverAccessLink } from '../access-links.js';
 import { parseBody, asyncHandler, notFound, conflict, parentScope, schoolScope, schoolIdOf, termNow, forbidden, badRequest } from '../helpers.js';
 import { cardForStudent, issueCard } from './cards.js';
 import { accessState, notifyGuardian } from '../platform.js';
@@ -79,6 +81,7 @@ function parentChildStudent(req, studentId) {
   const schoolId = schoolIdOf(req.user);
   if (!schoolId) throw forbidden("Votre compte n'est rattaché à aucun établissement.");
   const student = get(`SELECT s.id,s.matricule,s.first_name AS firstName,s.last_name AS lastName,
+      s.guardian_name AS guardianName,s.guardian_email AS guardianEmail,s.guardian_phone AS guardianPhone,
       s.status,s.student_type AS studentType,s.school_id,t.name AS schoolName
     FROM students s JOIN tenants t ON t.id=s.school_id
     WHERE s.id=? AND s.school_id=? AND s.guardian_user_id=? AND s.student_type='eleve'`,
@@ -94,10 +97,6 @@ function requireChildAccessFeature(student) {
   }
   if (student.status !== 'actif') throw badRequest('La fiche scolaire doit être active pour gérer son accès individuel.');
   if (!hasStudentPortalTable('student_accounts')) throw forbidden('Le portail individuel n’est pas configuré pour cet établissement.');
-}
-
-function temporaryChildPassword() {
-  return `SNA-${uid().toUpperCase()}`;
 }
 
 function studentPermissions(user) {
@@ -632,9 +631,10 @@ router.post('/:id/child-access', asyncHandler(async (req, res) => {
   let student = parentChildStudent(req, req.params.id);
   requireChildAccessFeature(student);
   const loginId = childLoginIdentifier(student.matricule);
-  const password = temporaryChildPassword();
+  const inaccessiblePassword = randomBytes(48).toString('hex');
   const userId = uid('usr');
   const timestamp = now();
+  let accessLink;
   db.exec('BEGIN IMMEDIATE');
   try {
     student = parentChildStudent(req, req.params.id);
@@ -647,10 +647,11 @@ router.post('/:id/child-access', asyncHandler(async (req, res) => {
     const emailAlias = `child+${userId}@students.schoolnet.invalid`;
     run(`INSERT INTO users(id,email,password_hash,name,role,tenant_id,home_tenant_id,status,created_at,updated_at,created_by,must_change_password)
       VALUES(?,?,?,?,'student',?,?,'actif',?,?,?,1)`,
-    userId, emailAlias, hashPassword(password), `${student.firstName} ${student.lastName}`.trim(),
+    userId, emailAlias, hashPassword(inaccessiblePassword), `${student.firstName} ${student.lastName}`.trim(),
     student.school_id, student.school_id, timestamp, timestamp, req.user.id);
     run(`INSERT INTO student_accounts(student_id,user_id,school_id,login_id,created_at)
       VALUES(?,?,?,?,?)`, student.id, userId, student.school_id, loginId, timestamp);
+    accessLink = issueAccessLink({ userId, tenantId: student.school_id, createdBy: req.user.id, kind: 'student' });
     db.exec('COMMIT');
   } catch (error) {
     try { db.exec('ROLLBACK'); } catch { /* transaction déjà fermée */ }
@@ -661,9 +662,17 @@ router.post('/:id/child-access', asyncHandler(async (req, res) => {
     req, action: 'student.child_access_created', entity: 'student', entityId: student.id,
     after: { schoolId: student.school_id, loginId, status: 'actif' },
   });
+  const delivery = await deliverAccessLink({
+    accessLink, toEmail: req.user.email, toPhone: student.guardianPhone || req.user.phone,
+    tenantId: student.school_id, studentId: student.id, name: req.user.name || student.guardianName,
+    schoolName: student.schoolName, roleLabel: `espace de ${student.firstName} ${student.lastName}`,
+    loginIdentifier: loginId, recipientType: 'parent',
+  });
   res.status(201).json({
     childAccess: childAccessState(student),
-    credentials: { loginId, password, mustChange: true, loginUrl: '/connexion' },
+    accessLink,
+    emailDelivery: delivery.emailDelivery,
+    smsDelivery: delivery.smsDelivery,
   });
 }));
 
@@ -704,7 +713,7 @@ router.patch('/:id/child-access', asyncHandler(async (req, res) => {
   res.json({ childAccess: childAccessState(student) });
 }));
 
-/** Réinitialisation pilotée par le parent : mot de passe affiché une seule fois. */
+/** Réinitialisation pilotée par le parent : un nouveau lien remplace l’ancien. */
 router.post('/:id/child-access/reset-password', asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   parseBody(z.object({}).strict(), req.body);
@@ -715,12 +724,14 @@ router.post('/:id/child-access/reset-password', asyncHandler(async (req, res) =>
   if (!account || account.role !== 'student' || account.tenant_id !== student.school_id || !account.login_id) {
     throw notFound('Aucun accès individuel géré par le parent n’est associé à cette fiche.');
   }
-  const password = temporaryChildPassword();
+  const inaccessiblePassword = randomBytes(48).toString('hex');
+  let accessLink;
   db.exec('BEGIN IMMEDIATE');
   try {
     run(`UPDATE users SET password_hash=?,must_change_password=1,updated_at=? WHERE id=? AND role='student' AND tenant_id=?`,
-      hashPassword(password), now(), account.user_id, student.school_id);
+      hashPassword(inaccessiblePassword), now(), account.user_id, student.school_id);
     revokeAllSessions(account.user_id);
+    accessLink = issueAccessLink({ userId: account.user_id, tenantId: student.school_id, createdBy: req.user.id, kind: 'student' });
     db.exec('COMMIT');
   } catch (error) {
     try { db.exec('ROLLBACK'); } catch { /* transaction déjà fermée */ }
@@ -731,9 +742,17 @@ router.post('/:id/child-access/reset-password', asyncHandler(async (req, res) =>
     req, action: 'student.child_access_password_reset', entity: 'student', entityId: student.id,
     after: { schoolId: student.school_id, loginId: account.login_id },
   });
+  const delivery = await deliverAccessLink({
+    accessLink, toEmail: req.user.email, toPhone: student.guardianPhone || req.user.phone,
+    tenantId: student.school_id, studentId: student.id, name: req.user.name || student.guardianName,
+    schoolName: student.schoolName, roleLabel: `espace de ${student.firstName} ${student.lastName}`,
+    loginIdentifier: account.login_id, recipientType: 'parent',
+  });
   res.json({
     childAccess: childAccessState(student),
-    credentials: { loginId: account.login_id, password, mustChange: true, loginUrl: '/connexion' },
+    accessLink,
+    emailDelivery: delivery.emailDelivery,
+    smsDelivery: delivery.smsDelivery,
   });
 }));
 
@@ -988,8 +1007,8 @@ router.post('/import', asyncHandler(async (req, res) => {
       parentAccessIssues.push({ line: row.line, name: `${student.firstName} ${student.lastName}`, status: 'unavailable' });
       continue;
     }
-    if (!access.credentials) {
-      if (['no-email', 'other-role', 'other-school'].includes(access.status)) {
+    if (!access.accessLink) {
+      if (['no-email', 'other-role', 'other-school', 'suspended'].includes(access.status)) {
         parentAccessIssues.push({ line: row.line, name: `${student.firstName} ${student.lastName}`, status: access.status });
       }
       continue;
@@ -1208,7 +1227,7 @@ router.post('/', asyncHandler(async (req, res) => {
   if (data.studentType === 'etudiant') {
     if (data.status === 'actif') studentAccess = await inviteUniversityStudent(id, schoolId, data.studentEmail);
   } else {
-    if (access?.credentials) {
+    if (access?.accessLink) {
       [emailDelivery, smsDelivery] = await Promise.all([
         emailParentCredentials(access, `${data.firstName} ${data.lastName}`),
         smsParentCredentials(access),
@@ -1350,7 +1369,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     }
   } else if (emailChanged || (!existing.guardian_user_id && updated.guardian_email)) {
     access = ensureParentAccess(req.params.id, { actorId: req.user.id });
-    if (access?.credentials) {
+    if (access?.accessLink) {
       [emailDelivery, smsDelivery] = await Promise.all([
         emailParentCredentials(access, `${updated.first_name} ${updated.last_name}`),
         smsParentCredentials(access),
@@ -1390,7 +1409,7 @@ router.post('/:id/parent-access', asyncHandler(async (req, res) => {
   }
   let emailDelivery = null;
   let smsDelivery = null;
-  if (access.credentials) {
+  if (access.accessLink) {
     [emailDelivery, smsDelivery] = await Promise.all([
       emailParentCredentials(access, `${student.firstName} ${student.lastName}`),
       smsParentCredentials(access),

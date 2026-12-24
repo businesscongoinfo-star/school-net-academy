@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { asyncHandler, forbidden, schoolScope } from '../helpers.js';
 import { get } from '../db.js';
 import { modulesForTenant, platformModuleOverride, setModuleOverride } from '../modules.js';
+import { tenantFeatureControlsForTenant } from '../tenant-features.js';
 
 /**
  * Modules activés pour l'établissement de l'utilisateur connecté.
@@ -15,9 +16,14 @@ router.get('/', asyncHandler(async (req, res) => {
   const tenantId = req.schoolId ?? req.user.schoolId ?? req.user.tenantId;
   const tenant = tenantId ? get('SELECT * FROM tenants WHERE id = ?', tenantId) : null;
   const modules = modulesForTenant(tenant);
+  const features = tenantFeatureControlsForTenant(tenant);
   res.json({
     modules,
-    enabled: modules.filter((module) => module.enabled).map((module) => module.code),
+    features,
+    enabled: [
+      ...modules.filter((module) => module.enabled).map((module) => module.code),
+      ...features.filter((feature) => feature.enabled).map((feature) => feature.code),
+    ],
     plan: tenant?.plan ?? null,
     tenant: tenant ? { id: tenant.id, name: tenant.name, kind: tenant.kind } : null,
   });

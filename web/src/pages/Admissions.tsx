@@ -15,6 +15,7 @@ import {
   Avatar, Badge, Button, Card, EmptyState, Field, IconButton, Input, PageHeader, Pagination,
   SearchInput, Select, StatCard, TableSkeleton, Tabs, Textarea,
 } from '../components/ui';
+import { AccessLinkBox } from '../components/access-link';
 import { ConfirmDialog, Drawer, Modal } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { StaticText } from '../components/static-text';
@@ -33,7 +34,7 @@ type FormState = {
 type ParentAccess = {
   status: 'created' | 'reset' | 'existing' | 'no-email' | 'other-role' | 'other-school';
   email: string | null; name: string | null; loginUrl: string; message: string | null;
-  credentials: { email: string; password: string; name: string; mustChange: boolean; loginUrl: string } | null;
+  accessLink: { url: string; expiresAt: string } | null;
   emailDelivery: { status: string; provider: string | null; error: string | null } | null;
   smsDelivery?: { status: string; provider: string | null; error: string | null } | null;
 };
@@ -232,7 +233,7 @@ export function Admissions() {
         ? t('Classe affectée : {name}.', { name: result.student.className }) : '';
       toast.success(t('Élève inscrit'), [enrollmentSummary, classSummary].filter(Boolean).join(' '));
       setToEnroll(null);
-      if (result.parentAccess?.credentials) {
+      if (result.parentAccess?.accessLink) {
         setParentAccess(result.parentAccess);
       } else if (result.parentAccess?.status === 'existing') {
         const existingParentMessage = t('Le compte parent existant a été conservé : l’élève a été rattaché avec la même adresse e-mail. Son mot de passe et ses accès sont inchangés; ne créez pas de nouvel accès et ne réinitialisez pas le mot de passe pour ajouter un enfant.');
@@ -770,86 +771,36 @@ export function Admissions() {
   );
 }
 
-/** Les identifiants provisoires sont montrés une fois au secrétariat; le mot de passe n'est pas journalisé. */
+/** Lien d'accès parent remis à la famille : aucun mot de passe n'est affiché ni envoyé. */
 function ParentAccessModal({ access, onClose }: { access: ParentAccess; onClose: () => void }) {
   const language = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(language, text, values);
-  const [copied, setCopied] = useState(false);
-  const [copyError, setCopyError] = useState(false);
-  const credentials = access.credentials;
-  const deliveryStatus = access.emailDelivery?.status;
-  const smsDeliveryStatus = access.smsDelivery?.status;
-  const message = credentials ? [
-    __snaT('School Net Academy — espace parent'),
-    __snaT('Adresse : {url}', { url: access.loginUrl }),
-    __snaT('Identifiant : {email}', { email: credentials.email }),
-    __snaT('Mot de passe provisoire : {password}', { password: credentials.password }),
-    __snaT('Changez ce mot de passe après la première connexion.'),
-  ].join('\n') : '';
-
-  async function copyCredentials() {
-    try {
-      await navigator.clipboard.writeText(message);
-      setCopied(true);
-      setCopyError(false);
-    } catch {
-      setCopyError(true);
-    }
-  }
-
+  const link = access.accessLink;
   return (
     <Modal
       open
       onClose={onClose}
       title={__snaT("Accès parent créé")}
       description={access.email ?? undefined}
-      footer={(
-        <>
-          {credentials && <Button variant="secondary" icon={copied ? Check : Copy} onClick={copyCredentials}>
-            {__snaT(copied ? 'Message copié' : 'Copier les identifiants')}
-          </Button>}
-          <Button variant="primary" onClick={onClose}>{<StaticText source={"Terminer"} />}</Button>
-        </>
-      )}
+      footer={<Button variant="primary" onClick={onClose}>{<StaticText source={"Terminer"} />}</Button>}
     >
       <div className="stack gap-12">
-        <div className={`callout ${deliveryStatus === 'envoye' ? 'success' : 'warning'}`} role="status">
-          <div>
-            <strong>{deliveryStatus === 'envoye'
-              ? translate(language, 'E-mail envoyé à {email}.', { email: credentials?.email ?? access.email ?? 'la famille' })
-              : __snaT(deliveryStatus === 'en_attente' ? 'E-mail mis en file d’attente.' : 'E-mail non confirmé.')}</strong>
-            {deliveryStatus === 'echec' && <p>{access.emailDelivery?.error ?? __snaT('Vérifiez le fournisseur e-mail et transmettez les identifiants par un autre canal.')}</p>}
+        <div className="callout success" role="status">
+          <div className="small">
+            <strong>{access.message ?? __snaT('Le compte parent a été créé.')}</strong>
+            <p>{<StaticText source={"La famille choisit son mot de passe depuis ce lien, puis se connecte sur "} />}<code>{access.loginUrl}</code></p>
           </div>
         </div>
-        <div className={`callout ${smsDeliveryStatus === 'envoye' ? 'success' : smsDeliveryStatus === 'en_attente' ? 'info' : 'warning'}`} role="status">
-          <div>
-            <strong>{__snaT(smsDeliveryStatus === 'envoye'
-              ? 'SMS des identifiants accepté par la passerelle.'
-              : smsDeliveryStatus === 'en_attente'
-                ? 'SMS confidentiel chiffré en attente sur le téléphone de l’établissement.'
-                : smsDeliveryStatus === 'bloque_abonnement'
-                  ? 'SMS bloqué : un abonnement payé et actif est requis.'
-                  : smsDeliveryStatus === 'simule'
-                    ? 'SMS non envoyé : la passerelle SMS n’est pas configurée ou le service est en pause.'
-                    : smsDeliveryStatus === 'non_envoye'
-                      ? 'SMS non envoyé : aucun numéro de téléphone parent n’est renseigné.'
-                      : 'SMS non confirmé : vérifiez le numéro et la passerelle.')}</strong>
-            {access.smsDelivery?.error && <p>{access.smsDelivery.error}</p>}
-            <p><StaticText source="Le SMS contenant le mot de passe n’est jamais conservé en clair dans le journal des messages." /></p>
-          </div>
-        </div>
-        <p className="small muted" style={{ margin: 0 }}>
-          {access.message}{<StaticText source={" Le parent se connecte sur "} />}<code>{access.loginUrl}</code>{<StaticText source={", avec l’adresse du formulaire, puis retrouve ses enfants et leurs factures."} />}</p>
-        {credentials && <>
-          <Field label={__snaT("Identifiant (adresse e-mail)")}>
-            <Input readOnly value={credentials.email} onFocus={(event) => event.currentTarget.select()} />
-          </Field>
-          <Field label={<StaticText source={"Mot de passe provisoire"} />}>
-            <Input readOnly value={credentials.password} onFocus={(event) => event.currentTarget.select()} style={{ fontFamily: 'monospace', letterSpacing: 1 }} />
-          </Field>
-          {copyError && <p className="small muted">{<StaticText source={"Copie automatique indisponible. Sélectionnez les champs pour copier les identifiants."} />}</p>}
-          <p className="small muted" style={{ margin: 0 }}>{<StaticText source={"Ces identifiants ne seront plus affichés après la fermeture de cette fenêtre. Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail."} />}</p>
-        </>}
+        {link ? (
+          <AccessLinkBox
+            access={link}
+            emailDelivery={access.emailDelivery}
+            smsDelivery={access.smsDelivery}
+            recipientLabel={__snaT('Famille')}
+          />
+        ) : (
+          <p className="small muted">{<StaticText source={"Aucun nouveau lien : le compte parent existant conserve son mot de passe."} />}</p>
+        )}
       </div>
     </Modal>
   );

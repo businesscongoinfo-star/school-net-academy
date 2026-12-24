@@ -12,7 +12,8 @@ import { COUNTRIES } from '../lib/countries';
 import type { User } from '../lib/types';
 import { useAuth } from '../lib/auth';
 import { ROLE_LABEL } from '../lib/labels';
-import { Avatar, Badge, Button, Card, Field, Input, PageHeader, Select, Tabs, Textarea } from '../components/ui';
+import { Avatar, Badge, Button, Card, Field, Input, PageHeader, Select, Tabs, Textarea, TableSkeleton } from '../components/ui';
+import { formatDate } from '../lib/format';
 import { SecurityPanel } from '../components/SecurityPanel';
 import { NotificationsPanel } from '../components/NotificationsPanel';
 import { SchoolBrandingCard } from '../components/school-branding';
@@ -184,6 +185,7 @@ export function Settings({ platformContext = false }: { platformContext?: boolea
           </div>
         </Card>
 
+        {section === 'donnees' && isSchoolAdmin && <ContinuityCard />}
         {section === 'donnees' && isSchoolAdmin && <DataPanel />}
 
         {section === 'profil' && (
@@ -359,7 +361,7 @@ type ReportProfilePayload = {
   profile: {
     code: string; country: string; ministry: string; division: string;
     scale: number; passing: number; periodLabel: string; periods: number;
-    from: 'pays' | 'établissement' | 'base'; usesGenericBase: boolean;
+    from: 'pays' | 'plateforme' | 'établissement' | 'base'; usesGenericBase: boolean;
   };
   settings: { country_code: string | null; scale: number; passing_score: number | null; period_label: string | null; periods: number; ministry: string | null; division: string | null } | null;
   countries: { code: string; country: string; ministry: string; scale: number; passing: number; periodLabel: string; periods: number }[];
@@ -499,7 +501,8 @@ function ReportModelCard() {
             onClick={() => save.mutate()}>{<StaticText source={"Enregistrer le modèle"} />}</Button>
           <span className="small muted">Seuil configuré : <strong>{form.passingScore}</strong> / {form.scale} · {' '}
             {data?.profile.usesGenericBase ? 'base générale à personnaliser et vérifier'
-              : data?.profile.from === 'établissement' ? 'réglage de l’établissement' : 'profil prédéfini indicatif'}
+              : data?.profile.from === 'établissement' ? 'réglage de l’établissement'
+                : data?.profile.from === 'plateforme' ? 'modèle réglé par la super-administration' : 'profil prédéfini indicatif'}
           </span>
         </div>
       </div>
@@ -704,6 +707,88 @@ type DataStatus = {
   backups: { copies: number; retention: string };
   school: { id: string | null; counts: Record<string, number> };
 };
+
+type ContinuityReport = { id: string; periodStart: string; periodEnd: string; createdAt: string;
+  metrics: { students?: number; newStudents?: number; attendanceMarks?: number; absences?: number;
+    paymentsReceived?: number; amountReceived?: number; lastBackupDay?: string | null } };
+type ContinuityBackup = { id: string; day: string; createdAt: string; rowCounts: Record<string, number>; status: string; delivered: number; recipients: number };
+
+const BACKUP_STATUS_LABEL: Record<string, string> = {
+  envoyee: 'Envoyée par e-mail',
+  en_attente: 'En attente d’envoi',
+  en_cours: 'Envoi en cours',
+  echec: 'Échec de l’envoi, nouvelle tentative prévue',
+  sans_transport: 'Non envoyée : aucun service d’e-mail avec pièce jointe n’est configuré',
+};
+
+/** Bilans hebdomadaires et sauvegardes quotidiennes, consultables sans e-mail. */
+function ContinuityCard() {
+  const continuity = useQuery({
+    queryKey: ['school-continuity'],
+    queryFn: () => get<{ reports: ContinuityReport[]; backups: ContinuityBackup[]; note: string }>('/school/continuity'),
+  });
+  const reports = continuity.data?.reports ?? [];
+  const backups = continuity.data?.backups ?? [];
+  return (
+    <Card className="continuity-card">
+      <div className="card-head">
+        <div>
+          <h3>Bilans et sauvegardes</h3>
+          <p className="card-sub">{continuity.data?.note ?? 'Une sauvegarde est envoyée chaque jour par e-mail. Un bilan couvre chaque semaine.'}</p>
+        </div>
+      </div>
+      <div className="card-body">
+        {continuity.isLoading ? (
+          <TableSkeleton rows={2} cols={3} />
+        ) : continuity.isError ? (
+          <div className="callout warning">Impossible de charger les bilans. Actualisez la page.</div>
+        ) : (
+          <>
+            <h4>Bilans hebdomadaires</h4>
+            {!reports.length ? (
+              <p className="tiny muted">Le premier bilan apparaîtra après la première semaine complète.</p>
+            ) : (
+              <ul className="plain-list">
+                {reports.map((report) => (
+                  <li key={report.id}>
+                    <span className="tiny muted">
+                      <StaticText
+                        source="Semaine du {start} au {end} · {students} élève(s) · {newStudents} nouvel(le)(s) · {attendanceMarks} pointage(s), {absences} absence(s) · {payments} paiement(s) reçu(s)"
+                        values={{
+                          start: formatDate(report.periodStart),
+                          end: formatDate(report.periodEnd),
+                          students: report.metrics.students ?? 0,
+                          newStudents: report.metrics.newStudents ?? 0,
+                          attendanceMarks: report.metrics.attendanceMarks ?? 0,
+                          absences: report.metrics.absences ?? 0,
+                          payments: report.metrics.paymentsReceived ?? 0,
+                        }}
+                      />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <h4>Sauvegardes quotidiennes</h4>
+            {!backups.length ? (
+              <p className="tiny muted">La première sauvegarde sera créée dans l’heure.</p>
+            ) : (
+              <ul className="plain-list">
+                {backups.slice(0, 14).map((backup) => (
+                  <li key={backup.id}>
+                    <strong>{formatDate(backup.day)}</strong>
+                    <span className="tiny muted"> · <StaticText source="{students} élève(s) · {payments} paiement(s)" values={{ students: backup.rowCounts.students ?? 0, payments: backup.rowCounts.payments ?? 0 }} /></span>
+                    <span className="tiny muted"> · <StaticText source={BACKUP_STATUS_LABEL[backup.status] ?? 'Statut inconnu'} /></span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
 
 function DataPanel() {
   const toast = useToast();

@@ -12,23 +12,26 @@ import { createServer } from 'node:http';
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sna-email-code-'));
 const deliveries = [];
 const brevoDeliveries = [];
-let relayShouldFail = false;
+let relayFailureMode = '';
 const relay = createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   let data = {};
   try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* assertion ci-dessous */ }
+  const relayError = relayFailureMode === 'quota'
+    ? 'Exception: Service invoked too many times for one day: email.'
+    : 'relais temporairement indisponible';
   if (req.method === 'GET') {
-    res.writeHead(relayShouldFail ? 503 : 200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(relayShouldFail ? { ok: false, error: 'relais temporairement indisponible' } : { ok: true }));
+    res.writeHead(relayFailureMode ? 503 : 200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(relayFailureMode ? { ok: false, error: relayError } : { ok: true }));
     return;
   }
   assert.equal(req.method, 'POST', 'le relais doit recevoir un POST');
   assert.equal(req.headers.authorization, 'Bearer local-test-relay-secret');
   deliveries.push(data);
-  if (relayShouldFail) {
+  if (relayFailureMode) {
     res.writeHead(503, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: false, error: 'relais temporairement indisponible' }));
+    res.end(JSON.stringify({ ok: false, error: relayError }));
     return;
   }
   res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -66,6 +69,8 @@ Object.assign(process.env, {
   MAIL_RELAY_URL: `http://127.0.0.1:${relayPort}/send`,
   MAIL_RELAY_SECRET: 'local-test-relay-secret',
   MAIL_PROVIDER: '',
+  MAIL_QUOTA_FALLBACK_PROVIDER: 'none',
+  MAIL_QUOTA_FALLBACK_FROM: 'School Net Academy <local-test@schoolnet.academy>',
   MONERAILS_API_KEY: '',
   MONERAILS_WEBHOOK_SECRET: '',
   GOOGLE_CLIENT_ID: 'local-test-google-client',
@@ -283,12 +288,11 @@ try {
   assert.doesNotMatch(establishmentAlertText, /otp-direction@example\.test|MotDePasseOTP2026!|sna-[0-9a-f]{8}/i,
     'l’alerte au superadmin ne doit contenir aucun identifiant ni mot de passe');
 
-  // Le relais maison/Gmail reste le seul transport quand il est configuré,
-  // même si une clé d'un fournisseur commercial existe dans l'environnement.
-  // Aucun code de sécurité ne doit basculer vers un tiers si le relais tombe.
+  // La clé Brevo n'active aucun secours tant que l'option quota n'est pas
+  // explicitement choisie. Une panne ordinaire du relais ne transmet pas les codes.
   assert.deepEqual(mailerStatus().availableProviders, ['relay']);
   const commercialCallsBefore = brevoDeliveries.length;
-  relayShouldFail = true;
+  relayFailureMode = 'unavailable';
   const localRelayCheck = await verifyMailTransport();
   assert.equal(localRelayCheck.ok, false);
   assert.equal(localRelayCheck.provider, 'relay');
@@ -315,7 +319,7 @@ try {
     ORDER BY c.created_at DESC LIMIT 1`, 'otp-local-failure@example.test');
   assert(blockedChallenge?.consumed_at, 'un code non livré doit être révoqué immédiatement');
 
-  relayShouldFail = false;
+  relayFailureMode = '';
   const recoveredSignup = await call('POST', '/api/platform/signup', {
     schoolName: 'École OTP relais rétabli', kind: 'ecole', country: 'Congo', countryCode: 'CG',
     currency: 'XAF', adminName: 'Direction OTP relais', email: 'otp-local-recovered@example.test',
@@ -331,7 +335,52 @@ try {
     ticket: recoveredSignup.json.ticket, code: codeFor('otp-local-recovered@example.test'),
   }, cookieFrom(recoveredSignup, 'sna_email_login'));
   assert.equal(recoveredVerify.status, 200, recoveredVerify.raw);
-  assert.equal(brevoDeliveries.length, commercialCallsBefore, 'les codes restent sur le relais maison après rétablissement');
+  assert.equal(brevoDeliveries.length, commercialCallsBefore, 'le relais rétabli garde la priorité sur Brevo');
+
+  // L'opt-in explicite n'active Brevo que sur l'erreur quota précise et couvre
+  // aussi le code de sécurité, sans jamais enregistrer son contenu en base.
+  process.env.MAIL_QUOTA_FALLBACK_PROVIDER = 'brevo';
+  assert.deepEqual(mailerStatus().availableProviders, ['relay', 'brevo']);
+  const brevoBeforeGenericFailure = brevoDeliveries.length;
+  relayFailureMode = 'unavailable';
+  const genericFallbackSignup = await call('POST', '/api/platform/signup', {
+    schoolName: 'École OTP panne non quota', kind: 'ecole', country: 'Congo', countryCode: 'CG',
+    currency: 'XAF', adminName: 'Direction OTP panne', email: 'otp-generic-no-fallback@example.test',
+    password: 'MotDePasseOTP2026!', plan: 'pro',
+  });
+  assert.equal(genericFallbackSignup.status, 503, 'une panne autre que le quota ne doit pas activer Brevo');
+  assert.equal(brevoDeliveries.length, brevoBeforeGenericFailure);
+  relayFailureMode = 'quota';
+  const quotaBackupCheck = await verifyMailTransport();
+  assert.equal(quotaBackupCheck.ok, true, 'la clé Brevo de secours est vérifiée sans message réel');
+  assert.equal(quotaBackupCheck.provider, 'brevo');
+  assert.equal(quotaBackupCheck.fallback, true);
+  assert.equal(brevoDeliveries.length, commercialCallsBefore, 'la vérification Brevo lit le compte sans envoyer de mail');
+
+  const quotaSignupEmail = 'otp-quota-fallback@example.test';
+  const quotaSignup = await call('POST', '/api/platform/signup', {
+    schoolName: 'École OTP secours quota', kind: 'ecole', country: 'Congo', countryCode: 'CG',
+    currency: 'XAF', adminName: 'Direction OTP secours', email: quotaSignupEmail,
+    password: 'MotDePasseOTP2026!', plan: 'pro',
+  });
+  assert.equal(quotaSignup.status, 201, quotaSignup.raw);
+  assert.equal(quotaSignup.json.emailCodeRequired, true);
+  assert(brevoDeliveries.some((item) => item.to?.[0]?.email === quotaSignupEmail),
+    'le code sensible doit être transmis par le fournisseur de secours');
+  const quotaCodeMail = get(`SELECT status, provider, html, text_body FROM email_outbox
+    WHERE to_email = ? AND kind = 'code-securite' ORDER BY created_at DESC LIMIT 1`, quotaSignupEmail);
+  assert.equal(quotaCodeMail?.status, 'envoye');
+  assert.equal(quotaCodeMail?.provider, 'brevo');
+  assert.equal(quotaCodeMail?.html, null, 'le code transmis par Brevo ne doit pas être conservé');
+  assert.equal(quotaCodeMail?.text_body, null, 'le texte du code transmis par Brevo ne doit pas être conservé');
+  const quotaSignupVerify = await call('POST', '/api/auth/email-code/verify', {
+    ticket: quotaSignup.json.ticket, code: codeFor(quotaSignupEmail),
+  }, cookieFrom(quotaSignup, 'sna_email_login'));
+  assert.equal(quotaSignupVerify.status, 200, quotaSignupVerify.raw);
+  assert.equal(brevoDeliveries.at(-1)?.sender?.email, 'local-test@schoolnet.academy');
+  relayFailureMode = '';
+  process.env.MAIL_QUOTA_FALLBACK_PROVIDER = 'none';
+  assert.deepEqual(mailerStatus().availableProviders, ['relay']);
 
   async function createSecondarySchool(name) {
     // Ces établissements sont des fixtures déjà approuvées : ce test porte sur

@@ -18,7 +18,7 @@ const ROUTE_SERVICES: Record<string, string> = {
   '/app/resultats': 'notes',
   '/app/cours': 'cours_en_ligne',
   '/app/apprendre': 'cours_en_ligne',
-  '/app/tuteur': 'cours_en_ligne',
+  '/app/tuteur': 'assistant_pedagogique',
   '/app/ressources': 'boutique_ressources',
   '/app/emploi-du-temps': 'emploi_du_temps',
   '/app/messages': 'communication',

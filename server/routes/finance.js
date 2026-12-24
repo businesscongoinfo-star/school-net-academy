@@ -30,6 +30,7 @@ import { MOBILE_MONEY_COUNTRIES, onlineCountry, parseMobileMoneyPhone } from '..
 import { familyPaymentQuote, feeOperatorsFor } from '../monerailsFees.js';
 import { createReceiptVerificationToken } from '../receiptVerification.js';
 import { userHasStaffPermission } from '../roles.js';
+import { tenantFeatureEnabled } from '../tenant-features.js';
 import { sendEmailCode, consumeEmailCode, emailCodeTestBypassEnabled } from '../emailAuth.js';
 import {
   payrollTeamOf, savePayrollProfile, createPayrollRun, payrollRunsOf, payrollRunOf,
@@ -254,7 +255,7 @@ router.get('/wallet', asyncHandler(async (req, res) => {
     decimals: decimalsOf(tenant?.currency),
     country: onlineCountry(tenant?.country_code),
     target: collectionTarget(tenant),
-    onlineCollection: settingsOf(schoolId).onlineCollection,
+    onlineCollection: settingsOf(schoolId).onlineCollection && tenantFeatureEnabled(schoolId, 'paiements_famille_en_ligne'),
   });
 }));
 
@@ -1781,7 +1782,7 @@ router.get('/payment-operators', asyncHandler(async (req, res) => {
     .map((code) => [code, Number(FX_RATES[code])]));
   res.json({
     country, currency,
-    onlineCollection: settingsOf(schoolId).onlineCollection,
+    onlineCollection: settingsOf(schoolId).onlineCollection && tenantFeatureEnabled(schoolId, 'paiements_famille_en_ligne'),
     operators: feeOperatorsFor(country, currency),
     phoneCountries: MOBILE_MONEY_COUNTRIES.map(({ code, name, currency: localCurrency, dial }) => ({
       code, name, currency: localCurrency, dial,
@@ -1836,7 +1837,7 @@ router.post('/invoices/:id/checkout-session', asyncHandler(async (req, res) => {
   const balance = Math.max(0, Number(invoice.net_minor) - Number(invoice.paid_minor));
   if (!balance || invoice.status === 'annulee') throw conflict('Cette facture ne peut pas être réglée.');
   if (data.amountMinor > balance) throw badRequest('Le montant dépasse le solde de la facture.');
-  if (!settingsOf(schoolId).onlineCollection) throw badRequest("L'établissement n'a pas activé le paiement en ligne.");
+  if (!settingsOf(schoolId).onlineCollection || !tenantFeatureEnabled(schoolId, 'paiements_famille_en_ligne')) throw badRequest("Le paiement en ligne des frais scolaires est désactivé pour cet établissement.");
   const tenant = get('SELECT * FROM tenants WHERE id = ?', schoolId);
   if (!onlineCountry(tenant?.country_code)) throw badRequest('Le pays de l’établissement doit être renseigné avant le paiement en ligne.');
   const target = collectionTarget(tenant);
@@ -1939,7 +1940,7 @@ router.post('/invoices/:id/checkout', asyncHandler(async (req, res) => {
   const balance = Math.max(0, Number(invoice.net_minor) - Number(invoice.paid_minor));
   if (!balance || invoice.status === 'annulee') throw conflict('Cette facture ne peut pas être réglée.');
   if (data.amountMinor > balance) throw badRequest('Le montant dépasse le solde de la facture.');
-  if (!settingsOf(schoolId).onlineCollection) throw badRequest("L'établissement n'a pas activé le paiement en ligne.");
+  if (!settingsOf(schoolId).onlineCollection || !tenantFeatureEnabled(schoolId, 'paiements_famille_en_ligne')) throw badRequest("Le paiement en ligne des frais scolaires est désactivé pour cet établissement.");
   const tenant = get('SELECT * FROM tenants WHERE id = ?', schoolId);
   if (!onlineCountry(tenant?.country_code)) throw badRequest('Le pays de l’établissement doit être renseigné avant le paiement en ligne.');
   const target = collectionTarget(tenant);
@@ -2055,7 +2056,7 @@ router.post('/momo/intents', asyncHandler(async (req, res) => {
   if (balance <= 0) throw conflict('Cette facture est déjà soldée.');
   const principalMinor = data.amountMinor ?? balance;
   if (principalMinor > balance) throw badRequest('Le montant dépasse le solde de la facture.');
-  if (!settingsOf(schoolId).onlineCollection) throw badRequest("L'établissement n'a pas activé le paiement en ligne.");
+  if (!settingsOf(schoolId).onlineCollection || !tenantFeatureEnabled(schoolId, 'paiements_famille_en_ligne')) throw badRequest("Le paiement en ligne des frais scolaires est désactivé pour cet établissement.");
   const tenant = get('SELECT * FROM tenants WHERE id = ?', schoolId);
   if (!onlineCountry(tenant?.country_code)) throw badRequest('Le pays de l’établissement doit être renseigné avant le paiement en ligne.');
   const providerConfig = providerPublic(data.provider);

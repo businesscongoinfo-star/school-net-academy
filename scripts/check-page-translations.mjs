@@ -118,7 +118,8 @@ try {
   const pageSource = load('lib/page-translations.ts');
   const focusedPageSource = load('lib/focused-page-translations.ts');
   const platformAdminSource = load('lib/platform-admin-translations.ts');
-  if (!languageSource || !dashboardSource || !courseSource || !uiSource || !pageSource || !focusedPageSource || !platformAdminSource) throw new Error('Could not load the translation catalogues.');
+  const landingSource = load('lib/landing-translations.ts');
+  if (!languageSource || !dashboardSource || !courseSource || !uiSource || !pageSource || !focusedPageSource || !platformAdminSource || !landingSource) throw new Error('Could not load the translation catalogues.');
 
   const shared = new Set([
     ...keys(dashboardSource, 'DASHBOARD_TRANSLATIONS'),
@@ -127,6 +128,7 @@ try {
     ...keys(pageSource, 'PAGE_TRANSLATIONS'),
     ...keys(focusedPageSource, 'FOCUSED_PAGE_TRANSLATIONS'),
     ...keys(platformAdminSource, 'PLATFORM_ADMIN_TRANSLATIONS'),
+    ...keys(landingSource, 'LANDING_TRANSLATIONS'),
   ]);
   const available = {
     en: new Set([...shared, ...keys(languageSource, 'strings')]),

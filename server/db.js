@@ -211,6 +211,57 @@ CREATE TABLE IF NOT EXISTS platform_news_deliveries (
 CREATE INDEX IF NOT EXISTS idx_platform_news_deliveries_status
   ON platform_news_deliveries(publication_id, status);
 
+-- Témoignages : saisis publiquement, jamais affichés avant validation par la super-administration.
+CREATE TABLE IF NOT EXISTS platform_testimonials (
+  id TEXT PRIMARY KEY,
+  author_name TEXT NOT NULL,
+  author_role TEXT,
+  school_name TEXT,
+  country_code TEXT,
+  message TEXT NOT NULL,
+  author_email TEXT,
+  consent_publication INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'en_attente',
+  flags TEXT NOT NULL DEFAULT '[]',
+  submitted_at TEXT NOT NULL,
+  ip_hash TEXT,
+  reviewed_at TEXT,
+  reviewed_by TEXT,
+  review_note TEXT,
+  published_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_platform_testimonials_status
+  ON platform_testimonials(status, submitted_at DESC);
+
+-- Journal des sauvegardes envoyées par e-mail : aucune copie des données n'est conservée sur le serveur.
+CREATE TABLE IF NOT EXISTS tenant_backup_deliveries (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  backup_day TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  row_counts_json TEXT NOT NULL DEFAULT '{}',
+  checksum TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  recipients INTEGER NOT NULL DEFAULT 0,
+  delivered INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'en_attente' CHECK (status IN ('en_attente','en_cours','envoyee','echec','sans_transport')),
+  error TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(tenant_id, backup_day)
+);
+
+-- Bilans périodiques par établissement, calculés à partir des données réelles et consultables dans l'application.
+CREATE TABLE IF NOT EXISTS tenant_reports (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  metrics_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(tenant_id, period_start)
+);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -290,6 +341,31 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value TEXT,
   updated_at TEXT NOT NULL
 );
+
+-- Boîte entrante de la plateforme : seuls les en-têtes et le texte décodé sont
+-- conservés; les pièces jointes et le HTML brut ne sont jamais archivés.
+CREATE TABLE IF NOT EXISTS gmail_inbox_messages (
+  gmail_message_id TEXT PRIMARY KEY,
+  thread_id TEXT,
+  received_at TEXT NOT NULL,
+  imported_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  headers_json TEXT NOT NULL,
+  text_body TEXT NOT NULL,
+  body_truncated INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_gmail_inbox_expiry_received
+  ON gmail_inbox_messages(expires_at, received_at DESC);
+
+-- Le jeton OAuth d'état est haché, lié à l'utilisateur propriétaire et à 10 min.
+CREATE TABLE IF NOT EXISTS gmail_oauth_states (
+  state_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gmail_oauth_state_expiry
+  ON gmail_oauth_states(expires_at);
 `;
 
 /**
@@ -905,6 +981,48 @@ CREATE TABLE IF NOT EXISTS tenant_module_controls (
   updated_by TEXT,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (tenant_id, module)
+);
+
+CREATE TABLE IF NOT EXISTS tenant_feature_controls (
+  tenant_id TEXT NOT NULL,
+  feature TEXT NOT NULL,
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, feature)
+);
+
+-- Offres créées par la super-administration (les offres standard restent dans
+-- server/platform.js). Une offre archivée n'est plus vendue, mais reste lisible
+-- pour les établissements qui y sont déjà abonnés.
+CREATE TABLE IF NOT EXISTS subscription_plans (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  tagline TEXT NOT NULL DEFAULT '',
+  price_fcfa INTEGER NOT NULL CHECK (price_fcfa >= 0),
+  period TEXT NOT NULL CHECK (period IN ('mois', 'an')),
+  seats INTEGER NOT NULL CHECK (seats BETWEEN 1 AND 999),
+  trial_days INTEGER NOT NULL DEFAULT 7 CHECK (trial_days BETWEEN 2 AND 60),
+  popular INTEGER NOT NULL DEFAULT 0 CHECK (popular IN (0, 1)),
+  features TEXT NOT NULL DEFAULT '[]',
+  modules TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif', 'archive')),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Rôles personnalisés de l'équipe (server/platform-roles.js). Le rôle de base
+-- détermine les droits ; le libellé et la description sont ceux du rôle personnalisé.
+CREATE TABLE IF NOT EXISTS platform_custom_roles (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT '',
+  base_role TEXT NOT NULL CHECK (base_role IN ('manager', 'support', 'finance', 'marketing', 'closer', 'technique')),
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif', 'archive')),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS platform_metrics (
@@ -1663,11 +1781,139 @@ function migrateLegacyTeacherLeaveRequests() {
   }
 }
 
+/* Espaces ministères : un espace par pays, des ministères (unités) et des rôles
+   rattachés, des établissements liés à une unité, et des contrôles tracés.
+   Les comptes ministère restent des comptes `staff` sans établissement ; leur
+   périmètre vient de `users.ministry_id` / `ministry_unit_id`, jamais du client. */
+const MINISTRY_SCHEMA = `
+CREATE TABLE IF NOT EXISTS ministries (
+  id TEXT PRIMARY KEY,
+  country_code TEXT NOT NULL,
+  country_name TEXT NOT NULL,
+  name TEXT NOT NULL,
+  contact_email TEXT,
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif','suspendu')),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ministries_country ON ministries(country_code);
+CREATE TABLE IF NOT EXISTS ministry_units (
+  id TEXT PRIMARY KEY,
+  ministry_id TEXT NOT NULL REFERENCES ministries(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif','archive')),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ministry_units_name ON ministry_units(ministry_id, lower(name));
+CREATE TABLE IF NOT EXISTS ministry_roles (
+  id TEXT PRIMARY KEY,
+  ministry_id TEXT NOT NULL REFERENCES ministries(id) ON DELETE CASCADE,
+  unit_id TEXT,
+  label TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif','archive')),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ministry_roles_ministry ON ministry_roles(ministry_id, unit_id);
+CREATE TABLE IF NOT EXISTS ministry_unit_schools (
+  unit_id TEXT NOT NULL REFERENCES ministry_units(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL,
+  linked_by TEXT,
+  linked_at TEXT NOT NULL,
+  PRIMARY KEY (unit_id, tenant_id)
+);
+CREATE TABLE IF NOT EXISTS ministry_controls (
+  id TEXT PRIMARY KEY,
+  ministry_id TEXT NOT NULL REFERENCES ministries(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('a_verifier','conforme','anomalie')),
+  note TEXT,
+  author_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ministry_controls_school ON ministry_controls(ministry_id, tenant_id, created_at);
+-- Examens nationaux programmés et publiés par l'espace pays.
+CREATE TABLE IF NOT EXISTS national_exams (
+  id TEXT PRIMARY KEY,
+  ministry_id TEXT NOT NULL REFERENCES ministries(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  session_label TEXT NOT NULL,
+  level TEXT,
+  exam_date TEXT NOT NULL,
+  start_time TEXT,
+  duration_minutes INTEGER,
+  centre_ids TEXT NOT NULL DEFAULT '[]',
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'brouillon' CHECK (status IN ('brouillon','publie','annule')),
+  published_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_national_exams_ministry ON national_exams(ministry_id, exam_date);
+-- Annonces publiées par l'espace pays à tous les établissements et au public.
+CREATE TABLE IF NOT EXISTS country_announcements (
+  id TEXT PRIMARY KEY,
+  ministry_id TEXT NOT NULL REFERENCES ministries(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'brouillon' CHECK (status IN ('brouillon','publie','archive')),
+  published_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_country_announcements_ministry ON country_announcements(ministry_id, status);
+-- Modèle de bulletin par pays, réglé par la super-administration. NULL = valeur du modèle prédéfini.
+CREATE TABLE IF NOT EXISTS country_report_profiles (
+  country_code TEXT PRIMARY KEY,
+  ministry TEXT,
+  division TEXT,
+  period_label TEXT,
+  periods INTEGER,
+  scale REAL,
+  passing_score REAL,
+  signatures TEXT,
+  headings TEXT,
+  mentions TEXT,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
+`;
+
 export function migrate() {
   ensureEmailCodeSchema();
+  db.exec(MINISTRY_SCHEMA);
+  // Ancien stockage des sauvegardes (copies complètes en base). Supprimé une seule
+  // fois, uniquement s'il existe encore : le schéma est rejoué à chaque démarrage.
+  if (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tenant_backups'").get()) {
+    db.exec('DROP TABLE tenant_backups');
+    console.log('[db] ancienne table tenant_backups supprimée : aucune copie complète ne reste sur le serveur.');
+  }
   db.exec(SCHEMA);
   // Réservation idempotente des notifications d'absence automatique, également
   // ajoutée aux bases où la table des marqueurs existait déjà.
+  ensureColumn('users', 'ministry_id', 'TEXT');
+  ensureColumn('users', 'ministry_unit_id', 'TEXT');
+  ensureColumn('users', 'ministry_role_id', 'TEXT');
+  // Permissions des rôles ministère (liste JSON) et rôle « Responsable » intégré à chaque espace.
+  ensureColumn('ministry_roles', 'permissions', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('ministry_roles', 'builtin', 'INTEGER NOT NULL DEFAULT 0');
+  // Carte de membre du ministère (code de vérification unique).
+  ensureColumn('users', 'ministry_card_code', 'TEXT');
+  ensureColumn('users', 'ministry_card_issued_at', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_ministry_card ON users(ministry_card_code) WHERE ministry_card_code IS NOT NULL');
+  db.exec(`INSERT OR IGNORE INTO ministry_roles (id, ministry_id, unit_id, label, scope, status, permissions, builtin, created_at, updated_at)
+    SELECT 'mrl_head_' || id, id, NULL, 'Responsable du ministère', 'Accès complet à l’espace', 'actif',
+      '["voir","controler","gerer_etablissements","gerer_ministeres","gerer_roles","gerer_membres","examens_nationaux","annonces_pays","gerer_inscriptions"]', 1, created_at, updated_at
+    FROM ministries`);
+  db.exec(`UPDATE ministry_roles SET permissions = '["voir","controler","gerer_etablissements","gerer_ministeres","gerer_roles","gerer_membres","examens_nationaux","annonces_pays","gerer_inscriptions"]'
+    WHERE builtin = 1`);
   ensureColumn('attendance_auto_markers', 'notification_claimed_at', 'TEXT');
   ensureColumn('attendance_auto_markers', 'notification_claimed_by', 'TEXT');
   db.exec(`CREATE INDEX IF NOT EXISTS idx_attendance_auto_delivery
@@ -1717,6 +1963,7 @@ export function migrate() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_students_program ON students(program_id);');
   // Plateforme multi-établissements (super administration, abonnements, agents)
   ensureColumn('users', 'platform_role', 'TEXT');
+  ensureColumn('users', 'platform_custom_role_id', 'TEXT');
   ensureColumn('users', 'tenant_id', 'TEXT');
   try {
     db.exec('CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id, role);');
@@ -1733,6 +1980,14 @@ export function migrate() {
   const tenantColumnsBeforePlatformSchema = db.prepare('PRAGMA table_info(tenants)').all().map((column) => column.name);
   db.exec(PLATFORM_SCHEMA);
   ensureColumn('tenants', 'institution_type', "TEXT NOT NULL DEFAULT 'ecole'");
+  // Dossier administratif (la table tenants n'existe qu'après PLATFORM_SCHEMA) : numéro d'arrêté d'ouverture, unique par pays.
+  ensureColumn('tenants', 'arrete_number', 'TEXT');
+  ensureColumn('tenants', 'arrete_date', 'TEXT');
+  ensureColumn('tenants', 'arrete_authority', 'TEXT');
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tenants_arrete_country
+    ON tenants(country_code, lower(arrete_number)) WHERE arrete_number IS NOT NULL`);
+  // Services inclus dans l'offre au moment de la souscription (JSON). NULL = suit l'offre actuelle.
+  ensureColumn('tenants', 'plan_modules', 'TEXT');
   // Les établissements historiques reçoivent une catégorie descriptive équivalente
   // à leur fonctionnement technique, sans modifier `kind`.
   if (!tenantColumnsBeforePlatformSchema.includes('institution_type')) {
@@ -1749,6 +2004,8 @@ export function migrate() {
   }
   ensureColumn('newsletter_campaigns', 'image_url', 'TEXT');
   ensureColumn('tenants', 'owner_id', 'TEXT');
+  ensureColumn('tenants', 'sandbox_expires_at', 'TEXT');
+  ensureColumn('tenants', 'sandbox_validated_at', 'TEXT');
   // Fin de la période payée (abonnement manuel ou encaissé en ligne)
   ensureColumn('tenants', 'paid_until', 'TEXT');
   // Annuaire public : la fiche de l'établissement, visible par les familles.
@@ -1813,6 +2070,8 @@ export function migrate() {
   backfillSchools();
   // ── Modules transverses : audit, supervision, support, activation ─────────
   db.exec(MODULE_SCHEMA);
+  // Ajout d'établissements autorisé par offre créée (la table est créée par MODULE_SCHEMA).
+  ensureColumn('subscription_plans', 'can_add_schools', 'INTEGER NOT NULL DEFAULT 0');
   // Sépare les décisions imposées par la plateforme des préférences locales
   // d'une école. Les anciennes décisions attribuées à un agent plateforme
   // deviennent des contrôles prioritaires, sans toucher aux choix de l'école.

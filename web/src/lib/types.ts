@@ -1,6 +1,6 @@
 export type Role = 'admin' | 'teacher' | 'parent' | 'staff' | 'student';
 
-export type PlatformRole = 'owner' | 'manager' | 'support' | 'finance' | 'marketing' | 'closer';
+export type PlatformRole = 'owner' | 'manager' | 'support' | 'finance' | 'marketing' | 'closer' | 'technique';
 
 export interface TenantSummary {
   id: string;
@@ -36,6 +36,10 @@ export interface User {
   avatarColor?: string | null;
   profilePhoto?: string | null;
   platformRole?: PlatformRole | null;
+  /** Espace ministère : renseigné pour un compte ministère (périmètre lu côté serveur). */
+  ministryId?: string | null;
+  ministryUnitId?: string | null;
+  ministryRoleId?: string | null;
   tenantId?: string | null;
   tenant?: TenantSummary | null;
   access?: AccessState | null;
@@ -799,6 +803,7 @@ export interface BillingInvoice {
 export interface BillingResponse {
   tenant: TenantSummary | null;
   access: AccessState;
+  paymentControls?: { subscriptionOnline: boolean };
   currentSubscription?: {
     planId: string | null;
     planName: string;
@@ -844,6 +849,15 @@ export interface PlatformTenant extends TenantSummary {
   lastSubscription?: { reference: string; amount: number; plan: string; createdAt: string; periodEnd: string } | null;
 }
 
+export interface PlatformCustomRole {
+  id: string;
+  label: string;
+  scope: string;
+  baseRole: PlatformRole;
+  baseLabel: string;
+  status: 'actif' | 'archive';
+}
+
 export interface PlatformStaff {
   id: string;
   name: string;
@@ -852,6 +866,10 @@ export interface PlatformStaff {
   title?: string | null;
   avatarColor?: string | null;
   platformRole: PlatformRole;
+  /** Rôle personnalisé attribué (le rôle de base `platformRole` garde les droits). */
+  customRoleId?: string | null;
+  customRoleLabel?: string | null;
+  roleLabel?: string | null;
   lastLoginAt?: string | null;
   createdAt: string;
   active?: boolean;
@@ -1046,16 +1064,32 @@ export interface PlatformModule {
   schoolsOptIn?: number;
 }
 
+/** Contrôle transversal imposé par la super-administration (e-mail, SMS, paiements, assistance). */
+export type TenantFeatureCode =
+  | 'email' | 'sms' | 'assistant_pedagogique' | 'paiements_famille_en_ligne' | 'abonnement_saas_en_ligne';
+
+export interface TenantFeature {
+  code: TenantFeatureCode;
+  label: string;
+  description: string;
+  enabled: boolean;
+  platformOverride: boolean | null;
+  source: 'defaut' | 'plateforme';
+  updatedAt?: string | null;
+}
+
 export interface TenantModulesResponse {
   tenant: TenantSummary;
   modules: PlatformModule[];
-  stats: { total: number; actifs: number; horsPlan: number; coupes: number };
+  features: TenantFeature[];
+  stats: { total: number; actifs: number; horsPlan: number; coupes: number; featuresActives?: number; featuresTotal?: number };
 }
 
 export interface ModuleCatalog {
   modules: PlatformModule[];
   total: number;
   enforce: boolean;
+  features?: { code: TenantFeatureCode; label: string; description: string }[];
 }
 
 export interface MonitorCheck {

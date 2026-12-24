@@ -20,16 +20,13 @@ export const adminRouter = Router();
 const WRITERS = ['owner', 'manager', 'marketing'];
 
 function publicSiteContent(content) {
-  const plans = (content.pricing?.plans ?? []).map((plan, index) => {
-    const normalizedName = String(plan.name ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const isUniversity = plan.id === 'universite'
-      || normalizedName === 'universite'
-      || (plan.id == null && index === 2);
-    if (!isUniversity) return plan;
-    // Le prix Université reste disponible dans l’espace admin et côté serveur,
-    // mais n’est ni rendu ni exposé par le contenu public.
+  // Par défaut, aucun montant d'abonnement n'est publié : tarifs et règlement
+  // restent dans l'espace privé de l'établissement (facturation). Le super
+  // administrateur peut activer l'affichage public depuis l'éditeur Tarifs.
+  const showPrices = content.pricing?.showPublicPrices === true;
+  const plans = (content.pricing?.plans ?? []).map((plan) => {
     const { price, priceFcfa, localPrice, localCurrency, ...publicPlan } = plan;
-    return { ...publicPlan, manualOnly: true };
+    return showPrices ? { ...publicPlan, price: Number(price) || 0 } : { ...publicPlan };
   });
   // Une ancienne adresse de démonstration signalée comme erronée peut encore
   // exister dans une base Render. Elle reste éditable par le propriétaire,
@@ -37,7 +34,7 @@ function publicSiteContent(content) {
   const contact = content.contact ? { ...content.contact, email: safeContactEmail(content.contact.email) } : content.contact;
   const secretariat = content.secretariat ? { ...content.secretariat, email: safeContactEmail(content.secretariat.email) } : content.secretariat;
   const legal = content.legal ? { ...content.legal, contactEmail: safeContactEmail(content.legal.contactEmail) } : content.legal;
-  return { ...content, contact, secretariat, legal, pricing: { ...content.pricing, plans } };
+  return { ...content, contact, secretariat, legal, pricing: { ...content.pricing, showPublicPrices: showPrices, plans } };
 }
 
 publicRouter.get('/', asyncHandler(async (_req, res) => {
@@ -105,6 +102,7 @@ const heroSchema = z.object({
 const statsSchema = z.array(z.object({ value: shortText(20), label: shortText(60) })).max(6);
 
 const pricingSchema = z.object({
+  showPublicPrices: z.boolean(),
   title: text(160), subtitle: text(600), note: text(400),
   plans: z.array(z.object({
     id: text(40).optional(),

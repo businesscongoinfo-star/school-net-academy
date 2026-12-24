@@ -6,19 +6,29 @@ import {
   ArrowRight, BarChart3, BookOpen, CalendarCheck, ChevronLeft, ChevronRight, ClipboardList,
   GraduationCap, Megaphone, ShieldCheck, Users, Wallet, Award, ArrowUpRight, Check, CalendarDays,
   Bell, CreditCard, Globe2, MessageSquare, Nfc, QrCode, ScanLine, Sparkles, Building2,
-  UserCog, Smartphone, Send, Star, Rocket, Play, Pause, PlayCircle, Receipt, Landmark, School, Search, Menu, X, Download,
+  UserCog, Smartphone, Send, Star, Rocket, Wrench, Play, Pause, PlayCircle, Receipt, Landmark, School, Search, Menu, X, Download,
 } from 'lucide-react';
 import { Logo } from '../components/logo';
 import { NewsletterForm } from '../components/newsletter-form';
+import { TestimonialsSection } from '../components/testimonials';
 import { AiChat } from '../components/ai-chat';
-import { formatMoney } from '../lib/format';
-import { COUNTRIES } from '../lib/countries';
+import { COUNTRIES, formatCurrency } from '../lib/countries';
 import { contactHref, DEFAULT_CONTENT, mergeContent, useSiteContent } from '../lib/content';
 import { PUBLIC_COPY, type PublicLanguage } from '../lib/public-languages';
 import { translatePublicCms } from '../lib/public-cms-translations';
 import { useLanguage, translate } from '../lib/language';
 import { LanguageSelector } from '../components/language-selector';
 import { StaticText } from '../components/static-text';
+
+type PublicCatalogPlan = {
+  id: string;
+  name: string;
+  tagline: string;
+  popular: boolean;
+  features: string[];
+  priceFcfa?: number;
+  period?: 'mois' | 'an';
+};
 
 
 const NAV = [
@@ -111,6 +121,25 @@ const PAYMENT_COUNTRIES: [string, string][] = [
 ];
 const PAYMENT_NETWORKS = ['MTN MoMo', 'Airtel Money', 'Orange Money', 'Wave', 'M-Pesa'];
 
+// Guide PDF et sous-titres de la vidéo, par langue. Les fichiers suivent le même nommage :
+// guide-school-net-academy{-en,-sw,-ar,-pt}.pdf et school-net-academy-presentation-{lang}.vtt.
+const GUIDE_FILES: Record<PublicLanguage, string> = {
+  fr: 'guide-school-net-academy.pdf', en: 'guide-school-net-academy-en.pdf', sw: 'guide-school-net-academy-sw.pdf',
+  ar: 'guide-school-net-academy-ar.pdf', pt: 'guide-school-net-academy-pt.pdf',
+};
+const GUIDE_LABELS: Record<PublicLanguage, string> = { fr: 'PDF · FR', en: 'PDF · EN', sw: 'PDF · SW', ar: 'PDF · AR', pt: 'PDF · PT' };
+const SUBTITLE_LABELS: Record<PublicLanguage, string> = { fr: 'Français', en: 'English', sw: 'Kiswahili', ar: 'العربية', pt: 'Português' };
+const DEFAULT_SUBTITLES_SUFFIX = '-fr.vtt';
+
+const BENEFITS = [
+  { icon: Users, title: 'Une fiche élève pour tout le parcours', text: 'La même fiche sert à l’inscription, aux présences, aux notes, aux paiements et aux cartes.' },
+  { icon: Bell, title: 'Familles informées', text: 'Inscriptions, paiements et absences peuvent déclencher une notification dans l’application et, si activé, un SMS.' },
+  { icon: Receipt, title: 'Finances lisibles', text: 'Frais par classe, échéanciers, paiements partiels, reçus numérotés et caisse journalière.' },
+  { icon: School, title: 'Une seule plateforme école et université', text: 'Classes, facultés, filières et unités d’enseignement dans le même espace, avec des accès adaptés à chaque rôle.' },
+  { icon: ShieldCheck, title: 'Données protégées', text: 'Sauvegardes régulières, journal d’audit horodaté et export de vos données à tout moment.' },
+  { icon: Globe2, title: 'Pensée pour l’Afrique', text: 'Tarifs en FCFA, moyens de paiement mobiles selon votre pays et application installable sur mobile.' },
+];
+
 const FEATURES = [
   {
     icon: ClipboardList,
@@ -195,9 +224,29 @@ export function Landing() {
     retry: 1,
   });
   const content = mergeContent(site.data);
+  // Sous-titres dans la langue affichée. Une URL personnalisée du CMS (sans suffixe -fr.vtt)
+  // n'est affichée que pour le français, pour ne pas étiqueter du texte dans la mauvaise langue.
+  const configuredSubtitles = content.video.subtitlesUrl;
+  const subtitlesUrl = !configuredSubtitles ? null
+    : configuredSubtitles.endsWith(DEFAULT_SUBTITLES_SUFFIX)
+      ? configuredSubtitles.slice(0, -DEFAULT_SUBTITLES_SUFFIX.length) + `-${language}.vtt`
+      : language === 'fr' ? configuredSubtitles : null;
   const universityContactHref = contactHref(content.contact, 'Ouverture de compte universitaire — School Net Academy');
   const publicContactHref = contactHref(content.contact);
-  const publicPlans = content.pricing.plans.filter((plan) => ['essentiel', 'pro'].includes(plan.id ?? ''));
+  // Offres publiées : le catalogue public inclut les offres créées par la super-administration
+  // et applique les textes et prix saisis dans Contenu > Tarifs. Repli sur le contenu si indisponible.
+  const publicCatalog = useQuery({
+    queryKey: ['public', 'plan-catalog'],
+    queryFn: () => get<{ plans: PublicCatalogPlan[] }>('/platform/catalog'),
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
+  const fallbackPlans: PublicCatalogPlan[] = content.pricing.plans
+    .filter((plan) => ['essentiel', 'pro'].includes(plan.id ?? ''))
+    .map((plan) => ({
+      id: plan.id ?? '', name: plan.name, tagline: plan.tagline, popular: Boolean(plan.popular), features: plan.features,
+    }));
+  const publicPlans: PublicCatalogPlan[] = publicCatalog.data?.plans?.length ? publicCatalog.data.plans : fallbackPlans;
   const heroTitle = heroText(content.hero.titleLine1, DEFAULT_CONTENT.hero.titleLine1, translation?.title ?? content.hero.titleLine1);
   const heroAccent = heroText(content.hero.titleAccent, DEFAULT_CONTENT.hero.titleAccent, translation?.accent ?? content.hero.titleAccent);
   const heroLead = heroText(content.hero.lead, DEFAULT_CONTENT.hero.lead, translation?.lead ?? content.hero.lead);
@@ -309,7 +358,7 @@ export function Landing() {
             </div>
             <div className="lp-hero-tools">
               {content.video.enabled && <a href="#video-presentation" className="lp-video-inline-link"><PlayCircle size={15} /> {videoCopy.watch}</a>}
-              <a className="lp-guide-link" href="/documents/guide-school-net-academy.pdf" download><Download size={15} /> {t("Télécharger le guide de la plateforme")} <span>PDF · FR</span></a>
+              <a className="lp-guide-link" href={`/documents/${GUIDE_FILES[language]}`} download lang={language} dir={direction}><Download size={15} /> {t("Télécharger le guide de la plateforme")} <span>{GUIDE_LABELS[language]}</span></a>
             </div>
             <p className="lp-hero-link">
               {t("Vous cherchez une école pour votre enfant ?")}{' '}
@@ -347,6 +396,25 @@ export function Landing() {
             <div className="l">{defaultText(stat.label, DEFAULT_CONTENT.stats[index]?.label)}</div>
           </div>
         ))}
+      </section>
+
+      <section className="lp-section" dir={direction} id="avantages" lang={language} data-lp-reveal>
+        <div className="lp-section-inner">
+          <div className="lp-section-head">
+            <div className="lp-eyebrow-sm" lang={language} dir={direction}>{t("Avantages")}</div>
+            <h2 lang={language} dir={direction}>{t("Pourquoi choisir School Net Academy")}</h2>
+            <p lang={language} dir={direction}>{t("Six raisons de gagner du temps et de mieux suivre chaque élève.")}</p>
+          </div>
+          <div className="lp-features" dir={direction}>
+            {BENEFITS.map((benefit) => (
+              <div className="lp-feature" key={benefit.title}>
+                <span className="ic"><benefit.icon size={19} /></span>
+                <h3 lang={language} dir={direction}>{t(benefit.title)}</h3>
+                <p lang={language} dir={direction}>{t(benefit.text)}</p>
+              </div>
+            ))}
+          </div>
+        </div>
       </section>
 
       <section className="lp-section" dir={direction} id="fonctionnalites" lang={language} data-lp-reveal>
@@ -393,7 +461,7 @@ export function Landing() {
                 aria-describedby="lp-video-note"
               >
                 <source src={content.video.url} type={/\.webm(?:[?#]|$)/i.test(content.video.url) ? 'video/webm' : 'video/mp4'} />
-                {content.video.subtitlesUrl && <track kind="captions" src={content.video.subtitlesUrl} srcLang="fr" label="Français" default />}
+                {subtitlesUrl && <track kind="captions" src={subtitlesUrl} srcLang={language} label={SUBTITLE_LABELS[language]} default />}
                 {videoCopy.fallback} <a href={content.video.url} target="_blank" rel="noopener noreferrer">{videoCopy.openVideo}</a>
               </video>
             </div>
@@ -673,7 +741,8 @@ export function Landing() {
               { icon: ShieldCheck, role: 'Support', scope: 'Assistance, prolongation d\'essai, SMS' },
               { icon: Wallet, role: 'Financier', scope: 'Facturation, encaissements, revenus' },
               { icon: Megaphone, role: 'Marketeur', scope: 'Newsletter et base d\'abonnés' },
-              { icon: Rocket, role: 'Closer', scope: 'Conversion des essais en abonnements' },
+              { icon: Rocket, role: 'Chargé commercial', scope: 'Conversion des essais en abonnements' },
+              { icon: Wrench, role: 'Chargé technique', scope: 'Services, tickets techniques, SMS' },
             ].map((item) => (
               <div key={item.role} className="lp-role">
                 <span className="ic"><item.icon size={16} /></span>
@@ -801,20 +870,19 @@ export function Landing() {
                 {plan.popular && <span className="lp-price-flag"><Star size={12} /> {t("Le plus choisi")}</span>}
                 <strong className="lp-price-name">{defaultText(plan.name, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.name)}</strong>
                 <span className="lp-price-tag">{defaultText(plan.tagline, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.tagline)}</span>
-                <div className="lp-price-amount">
-                  {formatMoney(plan.price ?? 0)}
-                  <span>{t((plan.period ?? 'mois') === 'an' ? '/an' : '/mois')}</span>
-                </div>
+                {content.pricing.showPublicPrices === true && typeof plan.priceFcfa === 'number' && (
+                  <span className="lp-price-amount">{formatCurrency(plan.priceFcfa, 'XAF')}<span>{plan.period === 'an' ? t("par an") : t("par mois")}</span></span>
+                )}
                 <ul>
                   {plan.features.map((feature, featureIndex) => <li key={feature}><Check size={13} /> {defaultText(feature, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.features[featureIndex])}</li>)}
                 </ul>
                 <Link
-                  to={`/inscription?plan=${encodeURIComponent(plan.id ?? 'pro')}&pay=1`}
+                  to={`/inscription?plan=${encodeURIComponent(plan.id ?? 'pro')}`}
                   className={plan.popular ? 'btn btn-primary btn-block' : 'btn btn-secondary btn-block'}
                 >
-                  {t("Payer et activer")}
+                  {t("Créer mon espace")}
                 </Link>
-                <Link to="/inscription" className="lp-price-trial">{t("ou essayer 7 jours gratuitement")}</Link>
+                <Link to="/inscription" className="lp-price-trial">{t("Essai gratuit de 7 jours, sans engagement")}</Link>
               </div>
             ))}
           </div>
@@ -830,7 +898,7 @@ export function Landing() {
             >{translatePublicCms('Contacter le support', language)}</a>}
           </div>
           <p className="lp-pricing-note">
-            <Globe2 size={14} /> {COUNTRIES.length} {t("Pays").toLocaleLowerCase(language)} · {defaultText(content.pricing.note, DEFAULT_CONTENT.pricing.note)}
+            <Globe2 size={14} /> {COUNTRIES.length} {t("Pays").toLocaleLowerCase(language)} · {t("Tarifs et règlement disponibles dans l’espace de votre établissement.")}
           </p>
         </div>
       </section>
@@ -881,6 +949,8 @@ export function Landing() {
           </div>
         </section>
       )}
+
+      <TestimonialsSection direction={direction} lang={language} />
 
       <section className="lp-section lp-newsletter-section" dir={direction} id="newsletter" data-lp-reveal>
         <div className="lp-section-inner lp-newsletter-card">

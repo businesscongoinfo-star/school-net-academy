@@ -6,8 +6,10 @@
  * (« en_attente »). Les identifiants et liens secrets sont écartés plutôt que
  * conservés sans protection, et doivent être régénérés après configuration.
  */
+import { createHash } from 'node:crypto';
 import { all, get, run, now, uid } from './db.js';
 import { mailConfig, mailReady, mailProviderCandidates } from './settings.js';
+import { tenantFeatureEnabled } from './tenant-features.js';
 import { beginWrite } from './persist.js';
 import { supportContact } from './content.js';
 import { publicAppUrl } from './env.js';
@@ -97,7 +99,9 @@ export function mailerStatus() {
   return {
     configured: mailReady(),
     provider: config.provider || null,
-    availableProviders: mailProviderCandidates(config),
+    availableProviders: mailProviderCandidates(config, { allowRelayFailover: true }),
+    quotaFallbackProvider: config.quotaFallbackProvider ?? 'none',
+    quotaFallbackFrom: config.quotaFallbackFrom ?? config.from,
     from: config.from,
     fromValid: config.fromValid !== false,
     fallbackFrom: config.fallbackFrom ?? null,
@@ -307,7 +311,29 @@ async function verifyMailProvider(config, provider, started) {
           error: res.status === 401 ? 'Clé API Resend refusée (401).' : `Resend a répondu ${res.status}.`,
         };
       }
-      return { ok: true, provider: 'resend', latencyMs: Date.now() - started, from: config.from, error: null };
+      const body = await res.json().catch(() => ({}));
+      const domains = Array.isArray(body?.data) ? body.data : [];
+      const fromDomain = (String(config.from ?? '').match(/@([^>\s]+)/)?.[1] ?? '').toLowerCase();
+      const verifiedDomains = domains.filter((domain) => domain?.status === 'verified' && domain?.name);
+      const senderVerified = verifiedDomains.some((domain) => String(domain.name).toLowerCase() === fromDomain);
+      if (senderVerified) {
+        return { ok: true, provider: 'resend', latencyMs: Date.now() - started, from: config.from, error: null };
+      }
+      const availableDomain = verifiedDomains[0];
+      if (availableDomain) {
+        const verifiedFrom = `School Net Academy <noreply@${availableDomain.name}>`;
+        return {
+          ok: true, provider: 'resend', latencyMs: Date.now() - started,
+          from: verifiedFrom, senderFallback: true, error: null,
+        };
+      }
+      const testSender = fromDomain === 'resend.dev';
+      return {
+        ok: false, provider: 'resend', latencyMs: Date.now() - started, from: config.from,
+        error: testSender
+          ? 'L’adresse de test @resend.dev est limitée à la boîte du propriétaire de la clé; aucun domaine d’expédition vérifié n’est configuré pour les familles.'
+          : 'Clé API Resend valide, mais aucun domaine d’expédition vérifié dans ce compte. Les e-mails vers les familles ne peuvent pas partir.',
+      };
     } catch (error) {
       return {
         ok: false,
@@ -324,7 +350,8 @@ async function verifyMailProvider(config, provider, started) {
 /** Vérifie le fournisseur principal, puis les replis configurés dans l'ordre. */
 export async function verifyMailTransport() {
   const config = mailConfig();
-  const providers = mailProviderCandidates(config);
+  // Un secours quota activé est vérifié en lecture seule si le relais principal échoue.
+  const providers = mailProviderCandidates(config, { allowRelayFailover: true });
   const started = Date.now();
   const failures = [];
   const selectedProvider = String(config.provider ?? '').trim().toLowerCase();
@@ -352,6 +379,8 @@ export async function verifyMailTransport() {
       };
     }
     failures.push({ provider, error: result.error ?? 'Vérification impossible.' });
+    if (provider === 'relay' && config.quotaFallbackProvider === 'brevo'
+        && !isGoogleAppsScriptMailQuotaError(result.error ?? '')) break;
   }
   return {
     ok: false,
@@ -367,6 +396,8 @@ export async function verifyMailTransport() {
 const domainChecks = new Map();
 const providerChecks = new Map();
 const DIAG_CACHE_MS = 10 * 60 * 1000;
+const NEGATIVE_DOMAIN_CACHE_MS = 30_000;
+const apiKeyFingerprint = (apiKey) => createHash('sha256').update(String(apiKey)).digest('hex');
 
 /** Course contre la montre : une sonde lente ne doit jamais bloquer une page. */
 const withTimeout = (promise, ms = 4000) => Promise.race([
@@ -382,8 +413,10 @@ const withTimeout = (promise, ms = 4000) => Promise.race([
  */
 async function resendDomainStatus(apiKey, domain) {
   if (!apiKey || !domain) return { checked: false };
-  const cached = providerChecks.get(domain);
-  if (cached && Date.now() - cached.at < DIAG_CACHE_MS) return cached.value;
+  const cacheKey = `${apiKeyFingerprint(apiKey)}:${domain}`;
+  const cached = providerChecks.get(cacheKey);
+  const cacheTtl = cached?.value?.verified ? DIAG_CACHE_MS : NEGATIVE_DOMAIN_CACHE_MS;
+  if (cached && Date.now() - cached.at < cacheTtl) return cached.value;
 
   const value = { checked: true, found: false, verified: null, status: null, records: [], error: null };
   const headers = { Authorization: `Bearer ${apiKey}` };
@@ -423,7 +456,7 @@ async function resendDomainStatus(apiKey, domain) {
   } catch (error) {
     value.error = String(error?.message ?? error).slice(0, 160);
   }
-  providerChecks.set(domain, { at: Date.now(), value });
+  providerChecks.set(cacheKey, { at: Date.now(), value });
   return value;
 }
 
@@ -431,8 +464,9 @@ async function resendDomainStatus(apiKey, domain) {
  * Un fournisseur n'accepte d'expédier que depuis un domaine vérifié chez lui ;
  * et un domaine qui n'existe pas dans le DNS ne pourra jamais l'être. On
  * interroge donc le DNS (MX puis A/TXT), puis Resend quand le domaine existe,
- * pour donner un verdict clair avant même le premier envoi.
- * Résultat mis en cache 10 minutes, jamais bloquant.
+ * pour donner un verdict clair avant même le premier envoi. Le DNS est mis en
+ * cache dix minutes; les statuts Resend positifs durent dix minutes et les
+ * statuts absents ou en attente trente secondes.
  */
 export async function senderDiagnostics() {
   const config = mailConfig();
@@ -461,32 +495,34 @@ export async function senderDiagnostics() {
     return { ...base, exists: null, verified: null, providerStatus: null, records: [] };
   }
   const cached = domainChecks.get(domain);
-  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return { ...base, ...cached.value };
-
-  let exists = null;
-  let mx = [];
-  try {
-    const dns = await import('node:dns/promises');
-    mx = (await withTimeout(dns.resolveMx(domain), 2500)) ?? [];
-    if (mx.length) exists = true;
-    else {
-      const [a, txt] = await Promise.all([
-        withTimeout(dns.resolve4(domain), 2500),
-        withTimeout(dns.resolveTxt(domain), 2500),
-      ]);
-      exists = Boolean((a && a.length) || (txt && txt.length));
+  let value;
+  if (cached && Date.now() - cached.at < DIAG_CACHE_MS) {
+    value = cached.value;
+  } else {
+    let exists = null;
+    let mx = [];
+    try {
+      const dns = await import('node:dns/promises');
+      mx = (await withTimeout(dns.resolveMx(domain), 2500)) ?? [];
+      if (mx.length) exists = true;
+      else {
+        const [a, txt] = await Promise.all([
+          withTimeout(dns.resolve4(domain), 2500),
+          withTimeout(dns.resolveTxt(domain), 2500),
+        ]);
+        exists = Boolean((a && a.length) || (txt && txt.length));
+      }
+    } catch (error) {
+      // NXDOMAIN = le domaine n'existe pas ; toute autre erreur = doute (réseau).
+      exists = error?.code === 'ENOTFOUND' || error?.code === 'ENODATA' ? false : null;
     }
-  } catch (error) {
-    // NXDOMAIN = le domaine n'existe pas ; toute autre erreur = doute (réseau).
-    exists = error?.code === 'ENOTFOUND' || error?.code === 'ENODATA' ? false : null;
+    value = { exists, mx: mx.slice(0, 3).map((row) => row.exchange) };
+    domainChecks.set(domain, { at: Date.now(), value });
   }
-
-  const value = { exists, mx: mx.slice(0, 3).map((row) => row.exchange) };
-  domainChecks.set(domain, { at: Date.now(), value });
 
   // Inutile d'interroger le fournisseur pour un domaine qui n'existe pas :
   // il ne pourra jamais être vérifié, et la sonde doit rester rapide.
-  const resend = exists === false
+  const resend = value.exists === false
     ? { checked: false, found: false, verified: null, status: null, records: [], error: null }
     : await resendDomainStatus(config.resendApiKey, domain);
 
@@ -512,24 +548,60 @@ export function senderAdvice(sender) {
   // vérifié : le verdict DNS/Resend ne le concerne pas.
   if (['smtp', 'relay', 'brevo'].includes(String(sender?.provider ?? ''))) return '';
   const domain = sender?.domain ?? '';
+  if (sender?.resendDev) {
+    return "L’adresse `@resend.dev` est réservée aux tests et limitée à la boîte du propriétaire de la clé; "
+      + 'elle est écartée des envois aux destinataires. Configurez un domaine vérifié ou un expéditeur de secours autorisé.';
+  }
   if (!domain) return '';
   if (sender?.exists === false) {
     return `Le domaine « ${domain} » n'existe pas dans le DNS : aucun fournisseur ne pourra le vérifier, `
       + "les messages seront refusés. Utilisez une adresse d'un domaine que vous possédez, ou passez en SMTP.";
   }
+  if (sender?.providerError) {
+    return `Vérification impossible auprès du fournisseur (${sender.providerError}) : contrôlez la clé API.`;
+  }
+  if (sender?.provider === 'resend' && sender?.providerChecked && !sender?.providerStatus) {
+    return `Le domaine « ${domain} » n'est pas enregistré dans ce compte Resend. Ajoutez-le, publiez les `
+      + 'enregistrements DKIM/SPF et vérifiez-le, ou choisissez un expéditeur déjà confirmé.';
+  }
   if (sender?.verified === false) {
     return `Le domaine « ${domain} » n'est pas encore vérifié chez le fournisseur : publiez les `
       + 'enregistrements DKIM/SPF indiqués, puis relancez la vérification. En attendant, utilisez une adresse déjà vérifiée.';
   }
-  if (sender?.providerError) {
-    return `Vérification impossible auprès du fournisseur (${sender.providerError}) : contrôlez la clé API.`;
-  }
   return '';
 }
+
+const GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ERROR = /service invoked too many times for one day:\s*email/i;
+const GOOGLE_APPS_SCRIPT_MAIL_QUOTA_RETRY_DELAY_MS = 24 * 60 * 60_000;
+const GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ADVICE = 'Le compte Google qui exécute le relais a atteint son quota quotidien d’envoi. Sans secours configuré, Google Apps Script refusera les nouveaux e-mails jusqu’au renouvellement du quota; les notifications ordinaires seront réessayées dans environ 24 h. Évitez de cliquer sur « Relancer les échecs » avant ce délai.';
+const isGoogleAppsScriptMailQuotaError = (error) => GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ERROR
+  .test(String(error?.message ?? error ?? ''))
+  || (Array.isArray(error?.providerErrors) && error.providerErrors.some(({ provider, message }) =>
+    provider === 'relay' && GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ERROR.test(String(message ?? ''))));
 
 /** Traduit une erreur d'envoi en conseil actionnable (console d'administration). */
 export function explainMailError(message = '') {
   const text = String(message);
+  if (isGoogleAppsScriptMailQuotaError(text)
+      || /(?:Google Apps Script.{0,40}(?:quota|limit)|(?:quota|limit).{0,40}Google Apps Script)/i.test(text)) {
+    if (/brevo/i.test(text)) {
+      const lowerText = text.toLowerCase();
+      const providerStart = lowerText.indexOf('brevo:');
+      const brevoStart = providerStart >= 0 ? providerStart : lowerText.indexOf('brevo');
+      const brevoError = text.slice(brevoStart);
+      if (/\b401\b|clé api|api key/i.test(brevoError)) {
+        return 'Quota Google Apps Script atteint et clé API Brevo refusée : vérifiez la clé v3 du secours, puis relancez le message.';
+      }
+      if (/expédition non confirmée|not verified|sender/i.test(brevoError)) {
+        return 'Quota Google Apps Script atteint et expéditeur Brevo refusé : confirmez l’adresse exacte dans Brevo → Expéditeurs.';
+      }
+      if (/\b429\b|quota|limit/i.test(brevoError)) {
+        return 'Quota Google Apps Script atteint et Brevo signale aussi une limite : vérifiez le quota Brevo et laissez la file appliquer son délai de reprise.';
+      }
+      return 'Quota Google Apps Script atteint et le secours Brevo n’a pas accepté le message : vérifiez sa clé, son expéditeur confirmé et l’état du compte.';
+    }
+    return GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ADVICE;
+  }
   if (/brevo/i.test(text)) {
     if (/\b401\b|clé api|api key/i.test(text)) {
       return 'Brevo refuse la clé API : copiez-la à nouveau depuis Brevo → SMTP & API → Clés API v3 '
@@ -554,7 +626,7 @@ export function explainMailError(message = '') {
     }
     if (/secret/i.test(text)) return "Le secret partagé ne correspond pas : recopiez exactement la constante SECRET du script dans la configuration.";
     if (/fetch failed|timed out|timeout|ENOTFOUND/i.test(text)) return "Le relais est injoignable : vérifiez l'URL (elle doit finir par /exec) et que le déploiement est actif.";
-    if (/quota|limit/i.test(text)) return 'Quota Google atteint pour aujourd’hui : le relais repart demain (100 destinataires/jour en gratuit).';
+    if (/quota|limit/i.test(text)) return 'Quota d’envoi du relais Google atteint : les messages ordinaires restent disponibles pour une reprise après renouvellement du quota.';
   }
   if (/domain is not verified|not verified|verify a domain/i.test(text)) {
     return "Le domaine de l'adresse d'expédition n'est pas vérifié chez Resend : ajoutez-le dans resend.com/domains et publiez les enregistrements DNS, ou utilisez une adresse déjà vérifiée.";
@@ -581,6 +653,7 @@ async function sendWithResend(config, message) {
       html: message.html,
       text: message.text,
       reply_to: config.replyTo || undefined,
+      attachments: message.attachments?.map((item) => ({ filename: item.filename, content: item.contentBase64 })),
     }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -614,6 +687,7 @@ async function sendWithBrevo(config, message) {
       htmlContent: message.html,
       textContent: message.text || undefined,
       replyTo: config.replyTo ? { email: (config.replyTo.match(/[^\s<>@,;]+@[^\s<>@,;]+/) ?? [config.replyTo])[0] } : undefined,
+      attachment: message.attachments?.map((item) => ({ name: item.filename, content: item.contentBase64 })),
     }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -645,11 +719,11 @@ function normalizeSenderIdentity(value) {
 }
 
 /**
- * Une erreur d'expéditeur (domaine en attente de vérification, adresse de test
- * Resend, expéditeur mal formé) n'interrompt pas l'envoi : on réessaie avec
- * l'expéditeur de secours (`MAIL_FALLBACK_FROM`, par défaut l'adresse de test
- * Resend). Les liens de réinitialisation et les reçus partent donc même quand
- * les DNS du domaine ne sont pas encore publiés.
+ * Une erreur d'expéditeur chez Resend déclenche un nouvel essai avec un
+ * domaine déjà vérifié sur le compte, puis avec un expéditeur de secours
+ * explicitement configuré. L'expéditeur de test `onboarding@resend.dev` n'est
+ * jamais utilisé pour les notifications destinées aux familles : Resend le
+ * limite à la boîte propriétaire de la clé.
  */
 /**
  * Relais HTTPS maison (« système local ») : POST JSON
@@ -774,6 +848,11 @@ async function sendWithSmtp(config, message) {
     html: message.html,
     text: message.text,
     replyTo: config.replyTo || undefined,
+    attachments: message.attachments?.map((item) => ({
+      filename: item.filename,
+      content: Buffer.from(item.contentBase64, 'base64'),
+      contentType: item.contentType,
+    })),
   });
   return info.messageId ?? 'smtp';
 }
@@ -786,14 +865,42 @@ const MAX_MAIL_RETRY_DELAY_MS = 30 * 60_000;
 const MAIL_CONTENT_RETENTION_MS = 30 * 86_400_000;
 const MAIL_CONTENT_EXPIRED_ERROR = 'Contenu expiré après 30 jours : relancez l’action d’origine pour créer un nouveau message.';
 
+const isTransientTransportMessage = (text) => /timeout|timed out|ECONNRESET|ECONNREFUSED|ECONNABORTED|EHOSTUNREACH|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed/i.test(text)
+  || /\b(?:429|5\d\d)\b/.test(text);
+
 const isTransient = (error) => {
+  const providerErrors = error?.providerErrors;
+  if (Array.isArray(providerErrors)
+      && providerErrors.some(({ provider, message }) => provider === 'relay'
+        && GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ERROR.test(String(message ?? '')))) {
+    const fallbackErrors = providerErrors.filter(({ provider }) => provider !== 'relay');
+    // Le relais est bloqué pour la journée, mais un secours temporairement
+    // indisponible peut être réessayé avec le délai exponentiel habituel.
+    return fallbackErrors.length
+      ? fallbackErrors.some(({ message }) => isTransient(String(message ?? '')))
+      : true;
+  }
   const text = String(error?.message ?? error);
-  return /timeout|timed out|ECONNRESET|ECONNREFUSED|ECONNABORTED|EHOSTUNREACH|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed/i.test(text)
-    || /\b(?:429|5\d\d)\b/.test(text);
+  if (GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ERROR.test(text)) {
+    const fallbackStart = text.toLowerCase().lastIndexOf('brevo:');
+    // Une clé ou un expéditeur Brevo refusé est une erreur permanente, même si
+    // le résumé contient aussi l'erreur temporaire de quota Google.
+    return fallbackStart >= 0
+      ? isTransientTransportMessage(text.slice(fallbackStart))
+      : true;
+  }
+  return isTransientTransportMessage(text);
 };
 
 /** Reprise exponentielle bornée après les deux tentatives immédiates. */
-function nextMailAttemptAt(attempts) {
+function nextMailAttemptAt(attempts, error = '') {
+  if (isGoogleAppsScriptMailQuotaError(error)) {
+    const hasFailoverError = Array.isArray(error?.providerErrors)
+      && error.providerErrors.some(({ provider }) => provider !== 'relay');
+    if (!hasFailoverError) {
+      return new Date(Date.now() + GOOGLE_APPS_SCRIPT_MAIL_QUOTA_RETRY_DELAY_MS).toISOString();
+    }
+  }
   const exponent = Math.max(0, Number(attempts) - 2);
   const delay = Math.min(MAX_MAIL_RETRY_DELAY_MS, 60_000 * (2 ** exponent));
   return new Date(Date.now() + delay).toISOString();
@@ -804,18 +911,22 @@ function nextMailAttemptAt(attempts) {
  * Renvoie `{ id, provider }` : `resend-fallback` signale un envoi effectué avec
  * l'expéditeur de secours, ce qui reste visible dans la console d'administration.
  */
-let verifiedSenderCache = { at: 0, value: null };
+let verifiedSenderCache = { at: 0, keyFingerprint: '', value: null };
 
 /**
  * Premier domaine **vérifié** du compte Resend, s'il en existe un.
  *
  * Le jour où un domaine est validé dans la console du fournisseur, les envois
  * reprennent d'eux-mêmes : inutile de modifier une variable d'environnement ou
- * de redéployer. Résultat mis en cache dix minutes.
+ * de redéployer. Un résultat vérifié est mis en cache dix minutes, une absence
+ * de domaine trente secondes; le cache est propre à la clé API.
  */
 async function verifiedSenderFrom(apiKey) {
   if (!apiKey) return null;
-  if (Date.now() - verifiedSenderCache.at < DIAG_CACHE_MS) return verifiedSenderCache.value;
+  const keyFingerprint = apiKeyFingerprint(apiKey);
+  const cacheTtl = verifiedSenderCache.value ? DIAG_CACHE_MS : NEGATIVE_DOMAIN_CACHE_MS;
+  if (verifiedSenderCache.keyFingerprint === keyFingerprint
+      && Date.now() - verifiedSenderCache.at < cacheTtl) return verifiedSenderCache.value;
   let value = null;
   try {
     const res = await withTimeout(fetch('https://api.resend.com/domains', {
@@ -831,8 +942,41 @@ async function verifiedSenderFrom(apiKey) {
   } catch {
     value = null;
   }
-  verifiedSenderCache = { at: Date.now(), value };
+  verifiedSenderCache = { at: Date.now(), keyFingerprint, value };
   return value;
+}
+
+const isResendTestSender = (value) => {
+  const domain = (String(value ?? '').match(/@([^>\s]+)/)?.[1] ?? '').toLowerCase().replace(/[.,;]+$/, '');
+  return domain === 'resend.dev';
+};
+
+async function sendWithResendFallback(config, message, initialError = null) {
+  const primaryFrom = message.from || config.from;
+  const candidates = [];
+  const verified = await verifiedSenderFrom(config.resendApiKey);
+  if (verified && verified !== primaryFrom && !isResendTestSender(verified)) {
+    candidates.push({ from: verified, provider: 'resend-verified' });
+  }
+  if (config.fallbackFrom && config.fallbackFrom !== primaryFrom
+      && !isResendTestSender(config.fallbackFrom)
+      && !candidates.some((candidate) => candidate.from === config.fallbackFrom)) {
+    candidates.push({ from: config.fallbackFrom, provider: 'resend-fallback' });
+  }
+  let lastError = initialError;
+  for (const candidate of candidates) {
+    try {
+      const id = await sendWithResend(config, { ...message, from: candidate.from });
+      return { id, provider: candidate.provider };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (lastError) throw lastError;
+  throw new Error(
+    'L’adresse de test Resend @resend.dev ne peut pas servir aux destinataires. '
+    + 'Configurez un domaine vérifié dans ce compte Resend ou un expéditeur de secours autorisé.',
+  );
 }
 
 async function deliverWithProvider(config, message, provider) {
@@ -845,30 +989,20 @@ async function deliverWithProvider(config, message, provider) {
     return { id, provider: 'brevo' };
   }
   if (provider === 'resend') {
+    // N’essayez jamais d’envoyer à une famille depuis le domaine de test :
+    // choisissez d’abord un domaine vérifié, ou échouez sans POST vers Resend.
+    if (isResendTestSender(message.from || config.from)) {
+      return sendWithResendFallback(config, message);
+    }
     try {
       const id = await sendWithResend(config, message);
       return { id, provider: 'resend' };
     } catch (error) {
       const text = String(error?.message ?? error);
       if (!isSenderProblem(text)) throw error;
-      // D’abord un domaine Resend vérifié (tous destinataires), puis
-      // l’expéditeur de secours, qui peut être limité au compte de test.
-      const candidates = [];
-      const verified = await verifiedSenderFrom(config.resendApiKey);
-      if (verified && verified !== config.from) candidates.push({ from: verified, provider: 'resend-verified' });
-      if (config.fallbackFrom && config.fallbackFrom !== config.from) {
-        candidates.push({ from: config.fallbackFrom, provider: 'resend-fallback' });
-      }
-      let lastError = error;
-      for (const candidate of candidates) {
-        try {
-          const id = await sendWithResend(config, { ...message, from: candidate.from });
-          return { id, provider: candidate.provider };
-        } catch (retryError) {
-          lastError = retryError;
-        }
-      }
-      throw lastError;
+      // Un refus d’expéditeur relance d’abord avec un domaine vérifié, puis
+      // avec un expéditeur de secours explicitement configuré et autorisé.
+      return sendWithResendFallback(config, message, error);
     }
   }
   if (provider === 'smtp') {
@@ -878,19 +1012,22 @@ async function deliverWithProvider(config, message, provider) {
   throw new Error(`Fournisseur e-mail inconnu : ${provider}`);
 }
 
-/**
- * Respecte tout choix explicite et garde le relais maison exclusif quand il
- * est configuré. Seuls les modes non locaux auto-sélectionnés gardent des replis.
- */
-async function deliver(config, message) {
-  const providers = mailProviderCandidates(config);
+/** Le relais reste prioritaire; le secours Brevo n'est appelé qu'en cas de quota Google épuisé. */
+async function deliver(config, message, { allowRelayFailover = false } = {}) {
+  const providers = mailProviderCandidates(config, { allowRelayFailover });
   if (!providers.length) throw new Error('Aucun fournisseur e-mail configuré.');
   const errors = [];
   for (const provider of providers) {
     try {
-      return await deliverWithProvider(config, message, provider);
+      const providerMessage = provider === 'brevo'
+        && config.provider === 'relay'
+        && config.quotaFallbackProvider === 'brevo'
+        ? { ...message, from: config.quotaFallbackFrom || config.from }
+        : message;
+      return await deliverWithProvider(config, providerMessage, provider);
     } catch (error) {
       errors.push({ provider, message: String(error?.message ?? error).slice(0, 240) });
+      if (provider === 'relay' && allowRelayFailover && !isGoogleAppsScriptMailQuotaError(error)) break;
     }
   }
   const summary = errors.map(({ provider, message: error }) => `${provider}: ${error}`).join(' | ');
@@ -898,6 +1035,40 @@ async function deliver(config, message) {
   failure.cause = errors.at(-1)?.message ?? null;
   failure.providerErrors = errors;
   throw failure;
+}
+
+/**
+ * Envoie une pièce jointe (sauvegarde) sans rien conserver dans la file d'attente.
+ * Le relais Apps Script n'accepte pas de pièce jointe : il est donc exclu, et un
+ * établissement qui n'a que le relais reçoit le statut « sans_transport » au lieu
+ * d'un faux succès. Rien n'est écrit dans email_outbox.
+ */
+export async function deliverBackupAttachment({ to, subject, html, filename, contentBase64, contentType = 'application/gzip' }) {
+  const config = mailConfig();
+  const providers = mailProviderCandidates(config, { allowRelayFailover: false }).filter((provider) => provider !== 'relay');
+  if (!providers.length) {
+    return {
+      status: 'sans_transport',
+      error: 'Aucun fournisseur capable de joindre un fichier n’est configuré. Le relais Apps Script ne transporte pas de pièce jointe.',
+    };
+  }
+  const message = {
+    to: String(to || '').toLowerCase().trim(),
+    subject,
+    html,
+    text: stripHtml(html),
+    attachments: [{ filename, contentBase64, contentType }],
+  };
+  const errors = [];
+  for (const provider of providers) {
+    try {
+      const sent = await deliverWithProvider(config, message, provider);
+      return { status: 'envoye', provider: sent.provider, id: sent.id };
+    } catch (error) {
+      errors.push(`${provider}: ${String(error?.message ?? error).slice(0, 200)}`);
+    }
+  }
+  return { status: 'echec', error: errors.join(' | ').slice(0, 400) };
 }
 
 /**
@@ -911,6 +1082,19 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
   const email = String(to || '').toLowerCase().trim();
   if (!email || !email.includes('@')) return { status: 'echec', provider: null, error: 'Adresse e-mail invalide.' };
   const idempotencyKey = rawIdempotencyKey == null ? null : String(rawIdempotencyKey).trim().slice(0, 255) || null;
+  // Les codes de connexion et les liens de récupération restent envoyés : le contrôle
+  // e-mail coupe les communications de l'établissement, pas la sécurité du compte.
+  const securityKind = ['code-securite', 'reinitialisation', 'securite'].includes(kind);
+  if (tenantId && !securityKind && !tenantFeatureEnabled(tenantId, 'email')) {
+    const id = uid('mail');
+    const error = 'Les e-mails sont désactivés par le contrôle de la super-administration pour cet établissement.';
+    run(
+      `INSERT INTO email_outbox (id, to_email, subject, kind, status, provider, error, created_at, sent_at, html, text_body, attempts, tenant_id, student_id, idempotency_key)
+       VALUES (?, ?, ?, ?, 'simule', 'school-policy', ?, ?, NULL, NULL, NULL, 0, ?, ?, ?)`,
+      id, email, subject, kind, error, now(), tenantId, studentId, idempotencyKey,
+    );
+    return { status: 'simule', provider: 'school-policy', error, id, disabled: true };
+  }
   if (idempotencyKey) {
     const previous = get('SELECT id, status, provider, error FROM email_outbox WHERE idempotency_key = ?', idempotencyKey);
     if (previous) {
@@ -978,26 +1162,28 @@ export async function sendMail({ to, subject, html, text = '', kind = 'transacti
   }
 
   let lastError = null;
+  let lastFailure = null;
   let attempts = 0;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     attempts = attempt;
     if (idempotencyKey) run("UPDATE email_outbox SET status = 'envoi_en_cours', attempts = ?, error = NULL WHERE id = ?", attempt, id);
     try {
-      const sent = await deliver(config, { to: email, subject, html, text: body });
+      const sent = await deliver(config, { to: email, subject, html, text: body }, { allowRelayFailover: true });
       run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, attempts = ?, error = NULL, next_attempt_at = NULL WHERE id = ?",
         sent.provider, now(), attempt, id);
       return { status: 'envoye', provider: sent.provider, id };
     } catch (error) {
+      lastFailure = error;
       lastError = sensitive
         ? 'Échec de livraison du message confidentiel. Générez un nouveau lien ou un nouvel accès avant toute nouvelle tentative.'
         : String(error?.message ?? error).slice(0, 400);
-      if (!isTransient(error) || attempt === 2) break;
+      if (!isTransient(error) || isGoogleAppsScriptMailQuotaError(error) || attempt === 2) break;
       await new Promise((resolve) => setTimeout(resolve, 600));
     }
   }
 
-  const retryAt = !sensitive && isTransient(lastError) && attempts < MAX_AUTOMATIC_MAIL_ATTEMPTS
-    ? nextMailAttemptAt(attempts) : null;
+  const retryAt = !sensitive && isTransient(lastFailure) && attempts < MAX_AUTOMATIC_MAIL_ATTEMPTS
+    ? nextMailAttemptAt(attempts, lastFailure) : null;
   run("UPDATE email_outbox SET status = 'echec', error = ?, attempts = ?, next_attempt_at = ? WHERE id = ?",
     lastError, attempts, retryAt, id);
   return { status: 'echec', provider: config.provider, error: lastError, retryAt, id };
@@ -1021,6 +1207,23 @@ export async function resendEmail(row, { automatic = false } = {}) {
     return { status: 'echec', error };
   }
   const config = mailConfig();
+  const quotaFallbackAvailable = mailProviderCandidates(config, { allowRelayFailover: true })
+    .some((provider) => provider !== 'relay');
+  if (isGoogleAppsScriptMailQuotaError(row.error ?? '') && !quotaFallbackAvailable) {
+    const scheduledAt = Date.parse(row.next_attempt_at ?? '');
+    if (!Number.isFinite(scheduledAt) || scheduledAt > Date.now()) {
+      const retryAt = Number.isFinite(scheduledAt)
+        ? row.next_attempt_at
+        : nextMailAttemptAt(Number(row.attempts ?? 0), row.error);
+      if (!Number.isFinite(scheduledAt)) {
+        run('UPDATE email_outbox SET next_attempt_at = ? WHERE id = ? AND next_attempt_at IS NULL', retryAt, row.id);
+      }
+      return {
+        status: 'en_attente', error: GOOGLE_APPS_SCRIPT_MAIL_QUOTA_ADVICE,
+        retryAt, deferred: true,
+      };
+    }
+  }
   if (!mailReady()) {
     const error = 'Aucun fournisseur e-mail configuré.';
     run("UPDATE email_outbox SET status = 'en_attente', error = ?, next_attempt_at = NULL WHERE id = ?", error, row.id);
@@ -1030,6 +1233,7 @@ export async function resendEmail(row, { automatic = false } = {}) {
   const priorAttempts = Number(row.attempts ?? 0);
   let attempts = priorAttempts;
   let lastError = null;
+  let lastFailure = null;
   let provider = config.provider;
   // Une seule tentative fournisseur par passage du worker garde le cron
   // serverless sous sa durée maximale; les actions manuelles peuvent enchaîner 2.
@@ -1041,20 +1245,21 @@ export async function resendEmail(row, { automatic = false } = {}) {
     try {
       const sent = await deliver(config, {
         to: row.to_email, subject: row.subject, html: row.html, text: row.text_body || stripHtml(row.html),
-      });
+      }, { allowRelayFailover: true });
       provider = sent.provider;
       run("UPDATE email_outbox SET status = 'envoye', provider = ?, sent_at = ?, error = NULL, attempts = ?, next_attempt_at = NULL WHERE id = ?",
         provider, now(), attempts, row.id);
       return { status: 'envoye', provider, attempts };
     } catch (error) {
+      lastFailure = error;
       lastError = String(error?.message ?? error).slice(0, 400);
-      if (!isTransient(error) || immediateAttempt === 1) break;
+      if (!isTransient(error) || isGoogleAppsScriptMailQuotaError(error) || immediateAttempt === 1) break;
       await new Promise((resolve) => setTimeout(resolve, 600));
     }
   }
 
-  const retryAt = isTransient(lastError) && attempts < MAX_AUTOMATIC_MAIL_ATTEMPTS
-    ? nextMailAttemptAt(attempts) : null;
+  const retryAt = isTransient(lastFailure) && attempts < MAX_AUTOMATIC_MAIL_ATTEMPTS
+    ? nextMailAttemptAt(attempts, lastFailure) : null;
   run("UPDATE email_outbox SET status = 'echec', error = ?, attempts = ?, next_attempt_at = ? WHERE id = ?",
     lastError, attempts, retryAt, row.id);
   return { status: 'echec', error: lastError, attempts, retryAt };
@@ -1081,6 +1286,8 @@ export function flushMailQueue({ limit = 40 } = {}) {
       }
 
       const nowIso = new Date().toISOString();
+      const quotaFallbackAvailable = mailProviderCandidates(mailConfig(), { allowRelayFailover: true })
+        .some((provider) => provider !== 'relay');
       const retentionStart = new Date(Date.now() - MAIL_CONTENT_RETENTION_MS).toISOString();
       // Garder la ligne d'outbox et marquer clairement les messages trop anciens
       // pour être renvoyés : leur contenu est purgé pour limiter la conservation.
@@ -1101,12 +1308,15 @@ export function flushMailQueue({ limit = 40 } = {}) {
             AND (NULLIF(html, '') IS NOT NULL OR NULLIF(text_body, '') IS NOT NULL) AND created_at > ?
             AND (status = 'en_attente' OR (
               status = 'echec' AND COALESCE(attempts, 0) < ?
-              AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+              AND (next_attempt_at IS NULL OR next_attempt_at <= ?
+                OR (? = 1
+                  AND lower(COALESCE(error, '')) LIKE '%service invoked too many times for one day:%email%'
+                  AND lower(COALESCE(error, '')) NOT LIKE '%| brevo:%'))
             ))
           ORDER BY CASE WHEN status = 'en_attente' THEN 0 ELSE 1 END,
                    COALESCE(next_attempt_at, created_at) ASC, created_at ASC
           LIMIT ?`,
-        retentionStart, MAX_AUTOMATIC_MAIL_ATTEMPTS, nowIso, limit,
+        retentionStart, MAX_AUTOMATIC_MAIL_ATTEMPTS, nowIso, quotaFallbackAvailable ? 1 : 0, limit,
       );
       for (const row of rows) {
         // Les erreurs permanentes restent dans l'outbox pour inspection/reprise
@@ -1172,18 +1382,20 @@ export function welcomeEmail({ name, tenantName, email, temporaryPassword, login
 }
 
 export function resetEmail({ name, link, minutes = 30 }) {
-  const duration = Math.min(1440, Math.max(1, Math.floor(Number(minutes) || 30)));
+  // Plafond 72 h : les liens d'accès à usage unique peuvent durer jusqu'à 3 jours.
+  const duration = Math.min(4320, Math.max(1, Math.floor(Number(minutes) || 30)));
+  const durationText = duration >= 120 && duration % 60 === 0 ? `${duration / 60} heures` : `${duration} minutes`;
   const recipientName = String(name ?? '').trim();
   const greeting = recipientName ? `Bonjour ${recipientName},` : 'Bonjour,';
   const expiryCard = `
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;background:#f0fdfa;border:1px solid #ccfbf1;border-radius:12px">
       <tr>
         <td width="82" align="center" valign="middle" style="width:82px;padding:16px 8px">
-          <span style="display:inline-block;padding:9px 10px;border-radius:9px;background:#ccfbf1;color:#0f766e;font-size:12px;font-weight:700;letter-spacing:.04em">${duration} MIN</span>
+          <span style="display:inline-block;padding:9px 10px;border-radius:9px;background:#ccfbf1;color:#0f766e;font-size:12px;font-weight:700;letter-spacing:.04em">${duration >= 120 && duration % 60 === 0 ? `${duration / 60} H` : `${duration} MIN`}</span>
         </td>
         <td valign="middle" style="padding:16px 16px 16px 4px;color:#334155;font-size:14px;line-height:1.6">
           <strong style="color:#0f172a;font-size:14px">Un lien privé, à usage unique</strong><br>
-          Il expire dans ${duration} minutes. Si vous ne l’avez pas demandé, ignorez ce message.
+          Il expire dans ${durationText}. Si vous ne l’avez pas demandé, ignorez ce message.
         </td>
       </tr>
     </table>
@@ -1193,7 +1405,7 @@ export function resetEmail({ name, link, minutes = 30 }) {
     subject: 'Réinitialisation de votre mot de passe — School Net Academy',
     html: renderEmail({
       title: 'Sécurisons votre compte',
-      preheader: `Votre lien sécurisé expire dans ${duration} minutes.`,
+      preheader: `Votre lien sécurisé expire dans ${durationText}.`,
       intro: `${greeting} nous avons reçu une demande pour choisir un nouveau mot de passe associé à votre compte School Net Academy.`,
       blocks: [{ html: expiryCard }],
       cta: { label: 'Créer mon nouveau mot de passe', url: link, fallbackUrl: link },

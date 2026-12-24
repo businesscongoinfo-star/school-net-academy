@@ -10,6 +10,7 @@ import { studentIdentity, studentPortalDocuments, studentPortalSnapshot } from '
 import { asyncHandler, parseBody, forbidden, badRequest, notFound, conflict } from '../helpers.js';
 import { accessState, tenantOf } from '../platform.js';
 import { isModuleEnabled } from '../modules.js';
+import { tenantFeatureEnabled } from '../tenant-features.js';
 import { schoolLocalDate } from '../attendanceAutomation.js';
 import { STUDENT_PROFILE_TENANT_SQL } from '../institution-types.js';
 
@@ -70,7 +71,9 @@ router.get('/me', requireAuth, asyncHandler(async (req, res) => {
   if (!snapshot) throw forbidden();
   res.json({
     ...snapshot,
-    tutorAvailable: isModuleEnabled(tenantOf(req.user), 'cours_en_ligne') && snapshot.financialAccess.allowed,
+    tutorAvailable: isModuleEnabled(tenantOf(req.user), 'cours_en_ligne')
+      && tenantFeatureEnabled(req.user.schoolId ?? req.user.tenantId, 'assistant_pedagogique')
+      && snapshot.financialAccess.allowed,
   });
 }));
 

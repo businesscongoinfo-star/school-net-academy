@@ -30,6 +30,7 @@ const Admissions = lazy(() => import('./pages/Admissions').then((module) => ({ d
 const Payments = lazy(() => import('./pages/Payments').then((module) => ({ default: module.Payments })));
 const Finance = lazy(() => import('./pages/finance/Finance').then((module) => ({ default: module.Finance })));
 const Courses = lazy(() => import('./pages/Courses').then((module) => ({ default: module.Courses })));
+const MinistryPortal = lazy(() => import('./pages/Ministry').then((module) => ({ default: module.MinistryPortal })));
 const Learning = lazy(() => import('./pages/Learning').then((module) => ({ default: module.Learning })));
 const TutorPage = lazy(() => import('./pages/TutorPage').then((module) => ({ default: module.TutorPage })));
 const Announcements = lazy(() => import('./pages/Announcements').then((module) => ({ default: module.Announcements })));
@@ -48,6 +49,7 @@ const TeamAttendance = lazy(() => import('./pages/TeamAttendance').then((module)
 const Cards = lazy(() => import('./pages/Cards').then((module) => ({ default: module.Cards })));
 const NotFound = lazy(() => import('./pages/NotFound').then((module) => ({ default: module.NotFound })));
 const Signup = lazy(() => import('./pages/Signup').then((module) => ({ default: module.Signup })));
+const Demo = lazy(() => import('./pages/Demo').then((module) => ({ default: module.Demo })));
 const PaymentReturn = lazy(() => import('./pages/PaymentReturn').then((module) => ({ default: module.PaymentReturn })));
 const Billing = lazy(() => import('./pages/Billing').then((module) => ({ default: module.Billing })));
 const Platform = lazy(() => import('./pages/Platform').then((module) => ({ default: module.Platform })));
@@ -141,6 +143,7 @@ const TITLES: Record<string, string> = {
   '/app/parametres': 'Paramètres',
   '/app/abonnement': 'Abonnement',
   '/inscription': 'Créer mon établissement',
+  '/demo': 'Démonstration',
   '/rejoindre': 'Rejoindre mon établissement',
   '/ecoles': 'Écoles & universités',
   '/mot-de-passe-oublie': 'Mot de passe oublié',
@@ -224,6 +227,23 @@ function PlatformGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/** Un compte ministère n'a pas d'établissement : il est renvoyé vers son espace, jamais vers la coquille école. */
+function NotMinistry({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  if (user?.ministryId) return <Navigate to="/ministere" replace />;
+  return <>{children}</>;
+}
+
+/** Espace ministère : réservé aux comptes rattachés à un ministère (le serveur contrôle le périmètre). */
+function MinistryGate({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) return <Splash />;
+  if (!user) return <Navigate to="/connexion" replace />;
+  if (user.mustChangePassword) return <Navigate to="/changer-mot-de-passe" replace />;
+  if (!user.ministryId) return <Navigate to="/app" replace />;
+  return <>{children}</>;
+}
+
 function RoleGate({ roles, module, service, permission, children }: { roles: string[]; module?: string; service?: string; permission?: string; children: ReactNode }) {
   const { user } = useAuth();
   const tenantId = user?.tenantId ?? user?.tenant?.id ?? null;
@@ -271,6 +291,7 @@ export function App() {
       <Route path="/" element={<Landing />} />
       <Route path="/connexion" element={<Login />} />
       <Route path="/inscription" element={page(<Signup />)} />
+      <Route path="/demo" element={page(<Demo />)} />
       <Route path="/rejoindre" element={page(<JoinSchool />)} />
       <Route path="/paiement/succes" element={page(<PaymentReturn />)} />
       <Route path="/paiement/annule" element={page(<PaymentReturn cancelled />)} />
@@ -290,6 +311,7 @@ export function App() {
       <Route path="/verifier/enseignant/:code" element={page(<VerifyTeacherCard />)} />
       <Route path="/verifier/:code" element={page(<VerifyCard />)} />
       {/* La super administration a sa propre coquille : pas de double menu. */}
+      <Route path="/ministere" element={<MinistryGate>{page(<MinistryPortal />)}</MinistryGate>} />
       <Route
         path="/plateforme"
         element={<PlatformGate>{page(<Platform />)}</PlatformGate>}
@@ -309,9 +331,11 @@ export function App() {
         path="/app"
         element={(
           <RequireAuth>
-            <AccessGate>
-              <AppShell />
-            </AccessGate>
+            <NotMinistry>
+              <AccessGate>
+                <AppShell />
+              </AccessGate>
+            </NotMinistry>
           </RequireAuth>
         )}
       >
@@ -332,7 +356,7 @@ export function App() {
         <Route path="cours" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="courses" service="cours_en_ligne"><Courses /></RoleGate>)} />
         <Route path="ressources" element={page(<RoleGate roles={['admin', 'parent']} service="boutique_ressources"><ResourceShop /></RoleGate>)} />
         <Route path="apprendre" element={page(<RoleGate roles={['parent']} service="cours_en_ligne"><Learning /></RoleGate>)} />
-        <Route path="tuteur" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="courses" service="cours_en_ligne"><TutorPage /></RoleGate>)} />
+        <Route path="tuteur" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="courses" service="assistant_pedagogique"><TutorPage /></RoleGate>)} />
         <Route path="annonces" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="announcements" service="communication"><Announcements /></RoleGate>)} />
         <Route path="messages" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="announcements" service="communication"><Messages /></RoleGate>)} />
         <Route path="residences" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="residences" service="residences"><Residences /></RoleGate>)} />

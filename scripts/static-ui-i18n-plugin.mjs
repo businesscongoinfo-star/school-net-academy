@@ -6,7 +6,7 @@ const COMPONENT_TEXT_PROPS = {
   PageHeader: ['title', 'subtitle'],
   EmptyState: ['title', 'description'],
   SectionHead: ['title'],
-  StatCard: ['label'],
+  StatCard: ['label', 'foot'],
   Modal: ['title', 'description'],
   Drawer: ['label'],
   ConfirmDialog: ['title', 'description', 'confirmLabel'],

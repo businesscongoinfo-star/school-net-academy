@@ -88,7 +88,7 @@ function schoolName(schoolId) {
 export async function emailTo({
   to, name = '', title, body = '', ctaPath = null, ctaLabel = 'Ouvrir mon espace',
   secondaryCtaPath = null, secondaryCtaLabel = 'Voir le justificatif',
-  footnote = null, kind = 'transactionnel', blocks = [], sensitive = false, tenantId = null,
+  footnote = null, kind = 'transactionnel', blocks = [], sensitive = false, tenantId = null, studentId = null,
 }) {
   if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(to))) return null;
   const content = [
@@ -99,6 +99,7 @@ export async function emailTo({
     to,
     kind,
     tenantId,
+    studentId,
     sensitive,
     subject: title,
     html: renderEmail({
@@ -168,9 +169,9 @@ export async function notifyTeacher(teacher, { title, body, sms = '', kind = 'en
   return { email, phone };
 }
 
-/** Envoie l'accès provisoire d'un nouvel enseignant sans conserver le secret. */
-export async function notifyTeacherCredentials(teacher, { password }) {
-  if (!teacher || !password) return { emailStatus: 'echec', smsStatus: 'non_envoye' };
+/** Envoie le lien d'accès personnel d'un nouvel enseignant (jamais de mot de passe). */
+export async function notifyTeacherCredentials(teacher, { accessLink }) {
+  if (!teacher || !accessLink?.url) return { emailStatus: 'echec', smsStatus: 'non_envoye' };
   const email = String(teacher.email ?? '').trim();
   const phone = String(teacher.phone ?? '').trim();
   const name = `${teacher.first_name ?? ''} ${teacher.last_name ?? ''}`.trim();
@@ -180,24 +181,21 @@ export async function notifyTeacherCredentials(teacher, { password }) {
     to: email,
     tenantId,
     name,
-    title: `Bienvenue : votre accès enseignant — ${tenant}`,
+    title: `Votre accès enseignant — ${tenant}`,
     kind: 'acces-enseignant',
     sensitive: true,
-    ctaPath: '/connexion',
-    ctaLabel: 'Se connecter à School Net Academy',
-    footnote: 'Ces identifiants sont confidentiels. Changez le mot de passe provisoire dès votre première connexion.',
+    ctaPath: null,
     blocks: [
       { text: `Votre compte enseignant pour ${tenant} a été créé.` },
       { text: `Identifiant : ${email}` },
-      { text: `Mot de passe provisoire : ${password}` },
-      { text: 'Le remplacement du mot de passe est obligatoire à la première connexion, avant l’accès au portail.' },
+      { text: 'Ouvrez le lien personnel ci-dessous pour choisir votre mot de passe. Il expire dans 72 heures et ne peut être utilisé qu’une seule fois.' },
+      { html: `<a href="${accessLink.url}">${accessLink.url}</a>` },
     ],
+    footnote: 'Ce lien est personnel et confidentiel. Ne le transmettez à personne.',
   }).catch(() => null);
-  const smsText = `School Net Academy — accès enseignant. Identifiant : ${email}. `
-    + `Mot de passe provisoire : ${password}. Connexion : ${appLink('/connexion')}. `
-    + 'Changez-le dès la première connexion.';
+  const smsText = `School Net Academy — accès enseignant à ${tenant}. Identifiant : ${email}. Choisissez votre mot de passe (lien unique, 72 h) : ${accessLink.url}`;
   const smsTask = phone
-    ? sendSms({ tenantId, to: phone, body: smsText, sensitive: true, recipientType: 'staff' }).catch(() => null)
+    ? sendSms({ tenantId, to: phone, body: smsText, sensitive: true, recipientType: 'staff', notificationKind: 'access_link' }).catch(() => null)
     : Promise.resolve({ status: 'non_envoye', provider: null });
   const [emailResult, smsResult] = await Promise.all([emailTask, smsTask]);
   const deliveryStatus = (result) => ['envoye', 'simule', 'en_attente', 'bloque_abonnement', 'non_envoye', 'echec']
@@ -252,7 +250,7 @@ export async function notifyApplicant(admission, {
   };
 }
 
-/** Diffusion d'une annonce selon son audience (notification, e-mail et SMS aux familles). */
+/** Diffusion d'une annonce à l'audience choisie (in-app, e-mail et SMS parental). */
 export async function notifyAnnouncement({ announcement, schoolId, excludeUserId = null }) {
   if (!announcement) return 0;
   const eventKind = announcement.category === 'communique' ? 'communique' : 'annonce';
@@ -262,7 +260,7 @@ export async function notifyAnnouncement({ announcement, schoolId, excludeUserId
     : audience === 'enseignants' ? ['teacher']
       : audience === 'eleves' ? ['student']
         : ['admin', 'teacher', 'parent', 'student'];
-  const recipients = staffOf(schoolId, roles).filter((user) => user.id !== excludeUserId);
+  const recipients = staffOf(schoolId, roles).filter((user) => user.id !== excludeUserId && user.status === 'actif');
   recipients.forEach((user) => {
     try {
       notify({
@@ -275,10 +273,11 @@ export async function notifyAnnouncement({ announcement, schoolId, excludeUserId
   const emailAllowed = channelEnabled(eventKind, 'email', schoolId);
   const smsAllowed = channelEnabled(eventKind, 'sms', schoolId);
   const whatsappAllowed = channelEnabled(eventKind, 'whatsapp', schoolId);
-  // Les e-mails admin/enseignant doivent aussi être mis en file quand le
-  // fournisseur est momentanément indisponible; les comptes étudiants ont un
-  // alias interne sans boîte réelle et restent exclus.
-  const targets = recipients.filter((user) => ['parent', 'teacher', 'admin'].includes(user.role));
+  // Les e-mails sont mis en file même si le fournisseur est momentanément
+  // indisponible. Les comptes étudiants avec alias interne `.invalid` n'ont
+  // pas de boîte réelle; les comptes avec adresse réelle reçoivent l'annonce.
+  const targets = recipients.filter((user) => ['parent', 'teacher', 'admin'].includes(user.role)
+    || (user.role === 'student' && !String(user.email ?? '').trim().toLowerCase().endsWith('.invalid')));
   for (let index = 0; index < targets.length; index += 8) {
     const batch = targets.slice(index, index + 8);
     await Promise.all(batch.map(async (user) => {
@@ -361,7 +360,8 @@ export async function notifyTicketCreator(ticket, { title, body = '', sms = '', 
 
 /**
  * Point d'entrée unique pour « l'école fait quelque chose pour un élève » :
- * le tuteur est prévenu in-app, par SMS (si fourni) et surtout **par e-mail**.
+ * le tuteur est prévenu in-app et par e-mail, avec SMS si le canal est activé;
+ * le compte d'un étudiant universitaire actif reçoit aussi sa notification.
  *
  * @param {object} options studentId, kind, title, body, sms, link, email
  */
@@ -369,7 +369,12 @@ export async function notifyStudent(studentId, {
   kind, title, body = '', sms = '', link = '/app/mes-enfants', email = true,
 }) {
   if (!studentId) return null;
-  return notifyGuardian(studentId, { kind, title, body: body || title, sms, link, email }).catch(() => null);
+  // Les étudiants universitaires actifs reçoivent aussi les notifications qui
+  // les concernent directement; les élèves du secondaire restent notifiés via
+  // leur famille (includeStudent est ignoré pour studentType !== 'etudiant').
+  return notifyGuardian(studentId, {
+    kind, title, body: body || title, sms, link, email, includeStudent: true,
+  }).catch(() => null);
 }
 
 /**
@@ -416,10 +421,93 @@ export async function notifyGrade({ studentId, subject, score, term, schoolId })
     title: `Nouvelle note en ${subject}`,
     body: `Une note de ${score}/20 a été enregistrée en ${subject} (${term}).`,
     link: '/app/mes-enfants',
+    includeStudent: true,
   }).catch(() => null);
 }
 
-/** Tout changement de pointage → e-mail et SMS au tuteur, et au compte étudiant universitaire actif. */
+/**
+ * Alertes de pointage destinées uniquement au personnel qui suit l'élève :
+ * enseignant titulaire / enseignants présents à l'emploi du temps de sa classe,
+ * plus la direction de son établissement. Ne diffuse pas le dossier à tous les
+ * enseignants ni aux rôles financiers; les adresses sont dédupliquées.
+ */
+async function notifyAttendanceStaff({ studentId, title, body, schoolId }) {
+  const student = get(`SELECT s.class_id AS classId, s.program_id AS programId,
+      COALESCE(s.school_id, s.tenant_id) AS schoolId,
+      s.first_name AS firstName, s.last_name AS lastName,
+      c.name AS className, t.name AS schoolName
+    FROM students s
+    LEFT JOIN classes c ON c.id = s.class_id AND c.school_id = COALESCE(s.school_id, s.tenant_id)
+    LEFT JOIN tenants t ON t.id = COALESCE(s.school_id, s.tenant_id)
+    WHERE s.id = ?`, studentId);
+  const tenantId = String(student?.schoolId ?? '').trim();
+  if (!student || !tenantId || (schoolId && tenantId !== String(schoolId))) return { users: 0, emails: 0 };
+
+  const assignedTeachers = all(`
+    SELECT DISTINCT t.id, t.first_name AS firstName, t.last_name AS lastName,
+           t.email AS teacherEmail, t.user_id AS userId,
+           u.email AS accountEmail, u.name AS accountName, u.role AS accountRole,
+           u.staff_role AS staffRole, u.status AS accountStatus
+      FROM teachers t
+      LEFT JOIN users u ON u.id = t.user_id AND u.tenant_id = t.school_id AND u.deleted_at IS NULL
+     WHERE t.school_id = ? AND t.status = 'actif'
+       AND (
+         (? IS NOT NULL AND (
+           t.id = (SELECT c.teacher_id FROM classes c WHERE c.id = ? AND c.school_id = ?)
+           OR EXISTS (SELECT 1 FROM schedules sc WHERE sc.school_id = ? AND sc.class_id = ? AND sc.teacher_id = t.id)
+         ))
+         OR (? IS NOT NULL AND EXISTS (
+           SELECT 1 FROM schedules sp WHERE sp.school_id = ? AND sp.program_id = ? AND sp.teacher_id = t.id
+         ))
+       )
+     ORDER BY t.id`,
+  tenantId, student.classId, student.classId, tenantId, tenantId, student.classId,
+  student.programId, tenantId, student.programId);
+  const direction = all(`SELECT id, name, email FROM users
+      WHERE tenant_id = ? AND role = 'admin' AND status = 'actif' AND deleted_at IS NULL`, tenantId);
+
+  const inAppRecipients = new Map();
+  const emails = new Map();
+  const addEmail = (value, name) => {
+    const address = String(value ?? '').trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) || address.toLowerCase().endsWith('.invalid')) return;
+    const key = address.toLowerCase();
+    if (!emails.has(key)) emails.set(key, { address, name: String(name ?? '').trim() });
+  };
+  const staffBody = `${student.firstName} ${student.lastName}${student.className ? ` · ${student.className}` : ''} — ${body}`;
+
+  for (const teacher of assignedTeachers) {
+    const accountRole = String(teacher.accountRole ?? '');
+    const hasAttendanceRole = accountRole === 'admin'
+      || (accountRole === 'teacher' && (!teacher.staffRole || staffCanAccess(teacher.staffRole, 'attendance')))
+      || (accountRole === 'staff' && staffCanAccess(teacher.staffRole, 'attendance'));
+    const accountAllowed = teacher.accountStatus === 'actif' && hasAttendanceRole;
+    // A linked finance/support account is not an attendance recipient just
+    // because an old teacher profile still points at it.
+    if (accountRole && !accountAllowed) continue;
+    if (accountAllowed && teacher.userId) inAppRecipients.set(teacher.userId, teacher.accountRole);
+    addEmail(accountAllowed ? teacher.accountEmail || teacher.teacherEmail : teacher.teacherEmail,
+      teacher.accountName || `${teacher.firstName} ${teacher.lastName}`);
+  }
+  for (const user of direction) {
+    inAppRecipients.set(user.id, 'admin');
+    addEmail(user.email, user.name);
+  }
+
+  inAppRecipients.forEach((_role, userId) => {
+    try {
+      notify({ userId, tenantId, studentId, kind: 'presence', title, body: staffBody, link: '/app/presences' });
+    } catch { /* une alerte interne ne doit jamais bloquer l'action métier */ }
+  });
+  await Promise.all([...emails.values()].map((recipient) => emailTo({
+    to: recipient.address, name: recipient.name, title: `${title} — ${student.firstName} ${student.lastName}`,
+    body: staffBody, kind: 'presence', tenantId, studentId, ctaPath: '/app/presences',
+    footnote: `${student.schoolName ?? schoolName(tenantId)} · alerte réservée au personnel concerné.`,
+  })));
+  return { users: inAppRecipients.size, emails: emails.size };
+}
+
+/** Tout changement de pointage → e-mail au personnel concerné et e-mail/SMS à la famille, avec copie au compte étudiant universitaire actif. */
 export async function notifyAttendance({
   studentId, status, date, session, schoolId, includeStudent = true, localTime = null, source = null,
 }) {
@@ -439,14 +527,24 @@ export async function notifyAttendance({
     : `Le pointage de l’élève est « ${label} » le ${date} (${session})${time}${origin}. `
       + 'Contactez l’établissement si ce statut doit être corrigé.';
   const sms = defaultSmsText(title, `${studentName ? `${studentName} · ` : ''}${date} (${session})${time}${origin}`);
-  return notifyGuardian(studentId, {
-    kind: 'presence', title, body, sms,
-    link: '/app/mes-enfants', email: true,
-    includeStudent, studentAccountOnly: includeStudent,
-    // Le pointage impose l'e-mail/SMS même si l'école les désactive; WhatsApp
-    // reste facultatif. Les contrôles plateforme (abonnement/passerelle) restent actifs.
-    channels: ['email', 'sms', ...(channelEnabled('presence', 'whatsapp', schoolId) ? ['whatsapp'] : [])],
-  }).catch(() => null);
+  const superAdminAlert = import('./superadmin-alerts.js')
+    .then(({ alertAttendanceSuperAdmins }) => alertAttendanceSuperAdmins({
+      tenantId: schoolId, studentId, studentName, title, body,
+    }))
+    .catch(() => null);
+  const [family] = await Promise.all([
+    notifyGuardian(studentId, {
+      kind: 'presence', title, body, sms,
+      link: '/app/mes-enfants', email: true,
+      includeStudent, studentAccountOnly: includeStudent,
+      // Le pointage impose l'e-mail/SMS même si l'école les désactive; WhatsApp
+      // reste facultatif. Les contrôles plateforme (abonnement/passerelle) restent actifs.
+      channels: ['email', 'sms', ...(channelEnabled('presence', 'whatsapp', schoolId) ? ['whatsapp'] : [])],
+    }).catch(() => null),
+    notifyAttendanceStaff({ studentId, title, body, schoolId }).catch(() => null),
+    superAdminAlert,
+  ]);
+  return family;
 }
 
 /** Cours publié → enseignant responsable prévenu. */

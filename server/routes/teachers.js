@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { all, db, get, run, now, uid } from '../db.js';
 import { hashPassword, revokeAllSessions } from '../auth.js';
-import { temporaryPassword } from '../credentials.js';
+import { issueAccessLink } from '../access-links.js';
 import { assertTeamSeatAvailable } from '../teamSeats.js';
 import {
   parseBody, asyncHandler, notFound, conflict, forbidden, badRequest, schoolScope, schoolIdOf,
@@ -332,11 +332,12 @@ router.post('/', asyncHandler(async (req, res) => {
   const id = uid('tch');
   const userId = uid('usr');
   const ts = now();
-  const password = temporaryPassword();
-  const passwordHash = hashPassword(password);
+  // Le secret inaccessible n'est jamais transmis : l'enseignant choisit le sien via le lien.
+  const passwordHash = hashPassword(randomBytes(48).toString('hex'));
   const accountStatus = data.status === 'parti' ? 'suspendu' : 'actif';
   const salaryMinor = data.salary === undefined || data.salary === null ? null : toMinor(data.salary, currency);
   let employeeNumber;
+  let accessLink;
   let transactionStarted = false;
 
   try {
@@ -379,6 +380,7 @@ router.post('/', asyncHandler(async (req, res) => {
       userId, email, passwordHash, `${firstName} ${lastName}`, phone,
       schoolId, ts, ts, accountStatus, req.user.id,
     );
+    accessLink = issueAccessLink({ userId, tenantId: schoolId, createdBy: req.user.id, kind: 'enseignant' });
 
     recordAudit({
       req, action: 'enseignant.cree', entity: 'teacher', entityId: id,
@@ -400,10 +402,10 @@ router.post('/', asyncHandler(async (req, res) => {
     tenantId: schoolId, reason: 'compte créé avec le statut enseignant « Parti »', response: res,
   });
   let delivery = { emailStatus: 'echec', smsStatus: 'echec' };
-  try { delivery = await notifyTeacherCredentials(created, { password }); } catch { /* la fiche et le compte restent créés */ }
+  try { delivery = await notifyTeacherCredentials(created, { accessLink }); } catch { /* la fiche et le compte restent créés */ }
   res.status(201).json({
     teacher: teacherPublic(created, { ...teacherPermissions(req.user), currency }),
-    access: { active: accountStatus === 'actif', mustChangePassword: true, delivery },
+    access: { active: accountStatus === 'actif', mustChangePassword: true, accessLink, delivery },
   });
 }));
 

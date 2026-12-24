@@ -369,6 +369,19 @@ export function ContentTab({ canWrite, canManageBrand, canManageContacts, canMan
           {section === 'pricing' && (
             <div className="stack gap-16">
               <div className="form-grid">
+                <div className="span-2 row gap-10" style={{ alignItems: 'flex-start', padding: 12, border: '1px solid var(--line)', borderRadius: 12 }}>
+                  <input
+                    id="show-public-prices" type="checkbox" style={{ marginTop: 3 }}
+                    checked={Boolean(draft.pricing.showPublicPrices)}
+                    onChange={(e) => setDraft({ ...draft, pricing: { ...draft.pricing, showPublicPrices: e.target.checked } })}
+                  />
+                  <label htmlFor="show-public-prices" className="stack gap-4" style={{ cursor: 'pointer' }}>
+                    <strong>{<StaticText source={"Afficher les prix sur le site public"} />}</strong>
+                    <span className="tiny muted">{draft.pricing.showPublicPrices
+                      ? <StaticText source={"Activé : les montants Essentiel et Pro s’affichent sur la page publique."} />
+                      : <StaticText source={"Désactivé (par défaut) : aucun montant n’est publié ; l’inscription reste ouverte et les tarifs sont présentés dans l’espace de l’établissement."} />}</span>
+                  </label>
+                </div>
                 <Field label={__snaT("Titre de la section")} className="span-2">
                   <Input value={draft.pricing.title} onChange={(e) => setDraft({ ...draft, pricing: { ...draft.pricing, title: e.target.value } })} />
                 </Field>

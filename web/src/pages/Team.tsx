@@ -68,10 +68,10 @@ type MailState = {
   shareChannel: 'email' | 'whatsapp';
 };
 
-type Credentials = {
-  email: string; password: string; name?: string;
-  mustChange?: boolean; loginUrl?: string; phone?: string | null;
-  delivery?: { emailStatus?: string; error?: string | null };
+type AccessLinkDelivery = { emailStatus?: string; smsStatus?: string; error?: string | null };
+
+type AccessLinkPayload = {
+  member: Member; link: string; expiresAt: string; delivery?: AccessLinkDelivery;
 };
 
 /** Lien WhatsApp prérempli : le canal réellement utilisé par les écoles. */
@@ -102,11 +102,10 @@ export function Team() {
 
   const [search, setSearch] = useState('');
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({ name: '', email: '', phone: '', title: '', staffRole: 'censeur', password: '' });
+  const [form, setForm] = useState({ name: '', email: '', phone: '', title: '', staffRole: 'censeur' });
   const [formError, setFormError] = useState<string | null>(null);
-  const [credentials, setCredentials] = useState<Credentials | null>(null);
   const [copied, setCopied] = useState(false);
-  const [accessLink, setAccessLink] = useState<{ member: Member; link: string; expiresAt: string } | null>(null);
+  const [accessLink, setAccessLink] = useState<AccessLinkPayload | null>(null);
   const [toDelete, setToDelete] = useState<Member | null>(null);
   const [joinRoles, setJoinRoles] = useState<Record<string, string>>({});
   const [joinSubjects, setJoinSubjects] = useState<Record<string, string>>({});
@@ -143,21 +142,23 @@ export function Team() {
   }, [data, search]);
 
   const create = useMutation({
-    mutationFn: () => post<{ member: Member; credentials: Credentials; access?: { delivery?: Credentials['delivery'] } }>('/team', {
+    mutationFn: () => post<{ member: Member; accessLink: { url: string; expiresAt: string }; access?: { delivery?: AccessLinkDelivery } }>('/team', {
       name: form.name.trim(),
       email: form.email.trim().toLowerCase(),
       phone: form.phone.trim() || null,
       title: form.title.trim() || null,
       staffRole: form.staffRole,
-      ...(form.password.trim() ? { password: form.password.trim() } : {}),
     }),
     onSuccess: (result) => {
-      setCredentials({ ...result.credentials, phone: result.member.phone ?? form.phone, delivery: result.access?.delivery });
+      setAccessLink({
+        member: result.member, link: result.accessLink.url, expiresAt: result.accessLink.expiresAt, delivery: result.access?.delivery,
+      });
+      setCopied(false);
       setAdding(false);
-      setForm({ name: '', email: '', phone: '', title: '', staffRole: 'censeur', password: '' });
+      setForm({ name: '', email: '', phone: '', title: '', staffRole: 'censeur' });
       setFormError(null);
       queryClient.invalidateQueries({ queryKey: ['team'] });
-      toast.success('Accès créé', `${result.member.name} peut se connecter avec son adresse.`);
+      toast.success('Accès créé', `${result.member.name} reçoit un lien pour choisir son mot de passe.`);
     },
     onError: (error: ApiError) => setFormError(error.message),
   });
@@ -207,31 +208,16 @@ export function Team() {
   });
 
   const resetPassword = useMutation({
-    mutationFn: (id: string) => post<{ member: Member; credentials: Credentials; access?: { delivery?: Credentials['delivery'] } }>(`/team/${id}/password`),
+    mutationFn: (id: string) => post<{ member: Member; accessLink: { url: string; expiresAt: string }; access?: { delivery?: AccessLinkDelivery } }>(`/team/${id}/password`),
     onSuccess: (result) => {
-      setCredentials({ ...result.credentials, phone: result.member?.phone ?? null, delivery: result.access?.delivery });
+      setAccessLink({
+        member: result.member, link: result.accessLink.url, expiresAt: result.accessLink.expiresAt, delivery: result.access?.delivery,
+      });
       setCopied(false);
       queryClient.invalidateQueries({ queryKey: ['team'] });
     },
     onError: (error: ApiError) => toast.error('Réinitialisation impossible', error.message),
   });
-
-  /** Message prêt à envoyer (WhatsApp, SMS, e-mail) — l'e-mail n'est pas requis. */
-  function credentialsMessage() {
-    if (!credentials) return '';
-    const school = data?.school?.name ?? 'votre établissement';
-    const login = credentials.loginUrl ?? data?.loginUrl ?? `${window.location.origin}/connexion`;
-    return [
-      `Bonjour ${credentials.name ?? ''}`.trim() + ',',
-      `votre accès à School Net Academy — ${school} — est prêt.`,
-      '',
-      `Adresse : ${credentials.email}`,
-      `${credentials.mustChange === false ? 'Mot de passe' : 'Mot de passe provisoire'} : ${credentials.password}`,
-      `Connexion : ${login}`,
-      '',
-      ...(credentials.mustChange === false ? [] : [__snaT('Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.')]),
-    ].join('\n');
-  }
 
   const createLink = useMutation({
     mutationFn: (id: string) => post<{ member: Member; link: string; expiresAt: string }>(`/team/${id}/access-link`),
@@ -251,17 +237,6 @@ export function Team() {
       toast.success('Lien copié', 'Transmettez-le au membre : il choisira son mot de passe.');
     } catch {
       toast.error('Copie impossible', 'Sélectionnez le lien affiché à l’écran.');
-    }
-  }
-
-  async function copyCredentials() {
-    if (!credentials) return;
-    try {
-      await navigator.clipboard.writeText(credentialsMessage());
-      setCopied(true);
-      toast.success('Message copié', 'Collez-le dans WhatsApp, un SMS ou un e-mail.');
-    } catch {
-      toast.error('Copie impossible', 'Notez les identifiants affichés à l’écran.');
     }
   }
 
@@ -460,49 +435,6 @@ export function Team() {
         </Card>
       )}
 
-      {credentials && (
-        <Card className="card-pad" style={{ marginTop: 16 }}>
-          <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
-            <span className="empty-icon" style={{ margin: 0 }}><KeyRound size={18} /></span>
-            <div className="grow">
-              <strong>Identifiants d'accès — affichés une seule fois</strong>
-              <p className="small muted" style={{ marginTop: 4 }}>
-                Le membre se connecte sur la page de connexion avec cette adresse et ce mot de passe,
-                puis arrive directement dans son espace.{' '}
-                {credentials.mustChange !== false && <StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." />}
-              </p>
-              <div className="row gap-8" style={{ marginTop: 10, flexWrap: 'wrap' }}>
-                <span className="pill-soft"><Mail size={13} /> {credentials.email}</span>
-                <span className="pill-soft"><KeyRound size={13} /> {credentials.password}</span>
-              </div>
-              <p className="tiny muted" style={{ marginTop: 8 }}>
-                {credentials.delivery?.emailStatus === 'envoye'
-                  ? <StaticText source="E-mail envoyé à {email}." values={{ email: credentials.email }} />
-                  : credentials.delivery?.emailStatus === 'en_attente'
-                    ? <StaticText source="E-mail en attente de traitement." />
-                    : credentials.delivery?.emailStatus === 'echec' || mailBroken
-                      ? <StaticText source="E-mail non confirmé : remettez les identifiants au parent par un autre canal." />
-                      : 'Transmettez ces informations au membre : elles ne seront plus affichées ensuite.'}
-              </p>
-              {credentials.delivery?.error && <p className="tiny muted" style={{ marginTop: 4 }}>{credentials.delivery.error}</p>}
-            </div>
-            <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
-              <Button icon={copied ? Check : Copy} onClick={copyCredentials}>
-                {copied ? 'Copié' : 'Copier le message'}
-              </Button>
-              <Button
-                icon={MessageCircle}
-                variant="ghost"
-                onClick={() => window.open(whatsappLink(credentialsMessage(), credentials.phone), '_blank', 'noopener')}
-              >
-                WhatsApp
-              </Button>
-              <Button variant="ghost" onClick={() => setCredentials(null)}>{__snaT("Fermer")}</Button>
-            </div>
-          </div>
-        </Card>
-      )}
-
       {accessLink && (
         <Card className="card-pad" style={{ marginTop: 16 }}>
           <div className="row gap-12" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
@@ -512,7 +444,15 @@ export function Team() {
               <p className="small muted" style={{ marginTop: 4 }}>
                 Le membre ouvre ce lien et choisit lui-même son mot de passe. Valable jusqu'au{' '}
                 {new Date(accessLink.expiresAt).toLocaleDateString('fr-FR')}, à usage unique — et
-                vous pouvez en générer un nouveau à tout moment.
+                vous pouvez en générer un nouveau à tout moment. Le lien remplace les accès précédents.
+              </p>
+              <p className="tiny muted" style={{ marginTop: 4 }}>
+                {accessLink.delivery?.emailStatus === 'envoye'
+                  ? <StaticText source="Lien envoyé par e-mail." />
+                  : accessLink.delivery?.emailStatus === 'en_attente'
+                    ? <StaticText source="E-mail en attente de traitement." />
+                    : <StaticText source="Transmettez ce lien en privé : il n’a pas pu être confirmé par e-mail." />}
+                {accessLink.delivery?.smsStatus === 'envoye' ? ' · SMS envoyé.' : ''}
               </p>
               <code className="tiny" style={{ display: 'block', marginTop: 8, wordBreak: 'break-all' }}>
                 {accessLink.link}
@@ -757,14 +697,6 @@ export function Team() {
             </Field>
             <Field label="Fonction affichée" hint="Laissez vide pour utiliser le rôle.">
               <Input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder={selectedRole?.label ?? ''} />
-            </Field>
-            <Field label={__snaT("Mot de passe")} hint="Vide = provisoire, généré et affiché une seule fois.">
-              <Input
-                type="text"
-                value={form.password}
-                onChange={(event) => setForm({ ...form, password: event.target.value })}
-                placeholder="Au moins 8 caractères"
-              />
             </Field>
           </div>
           {selectedRole && (

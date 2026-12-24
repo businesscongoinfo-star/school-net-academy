@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 // Isolated finance-reminder check. It uses an in-memory DB and deliberately
 // clears provider credentials so no e-mail or SMS can reach a real recipient.
 process.env.NODE_ENV = 'test';
+process.env.STUDENT_PORTAL_PILOT = '1';
 process.env.DB_FILE = ':memory:';
 process.env.SEED_DEMO = '0';
 process.env.SEED_DEMO_STAFF = '0';
@@ -33,6 +34,19 @@ function addStudent(id, { email = null, phone = null } = {}) {
       guardian_name,guardian_phone,guardian_email,school_id,tenant_id,created_at,updated_at)
     VALUES(?,?,?,'Test','F','actif','eleve','Parent test',?,?, 'dunning-test','dunning-test',?,?)`,
   id, `M-${id}`, id, phone, email, stamp, stamp);
+}
+function addUniversityStudent(id, { guardianEmail, studentEmail } = {}) {
+  run(`INSERT INTO students(id,matricule,first_name,last_name,gender,status,student_type,guardian_name,
+      guardian_email,student_email,school_id,tenant_id,created_at,updated_at)
+    VALUES(?,?,?,'Universitaire','M','actif','etudiant','Parent université',?,?,
+      'dunning-test','dunning-test',?,?)`,
+  id, `M-${id}`, id, guardianEmail, studentEmail, stamp, stamp);
+  const userId = `account-${id}`;
+  run(`INSERT INTO users(id,email,password_hash,name,role,status,tenant_id,home_tenant_id,created_at,updated_at)
+    VALUES(?,?, 'test-hash', ?, 'student', 'actif', 'dunning-test','dunning-test',?,?)`,
+  userId, studentEmail, id, stamp, stamp);
+  run(`INSERT INTO student_accounts(student_id,user_id,school_id,created_at)
+    VALUES(?,?,'dunning-test',?)`, id, userId, stamp);
 }
 function addInvoice(id, studentId, dueDate) {
   run(`INSERT INTO invoices(id,reference,school_id,student_id,year,currency,gross_minor,discount_minor,
@@ -215,6 +229,25 @@ try {
   assert.equal(repeatedLive.created, false, 'la même relance ne doit pas doubler les envois');
   assert.equal(liveDeliveries.email.length, 1);
   assert.equal(liveDeliveries.sms.length, 1);
+
+  addUniversityStudent('student-live-university', {
+    guardianEmail: 'parent-university-live@example.test', studentEmail: 'student-university-live@example.test',
+  });
+  addInvoice('invoice-live-university', 'student-live-university', today);
+  const universityInvoice = get(`SELECT i.*, s.first_name || ' ' || s.last_name AS student_name
+    FROM invoices i JOIN students s ON s.id = i.student_id WHERE i.id = 'invoice-live-university'`);
+  const universityReminder = await deliverDunning({
+    schoolId: 'dunning-test', row: universityInvoice, stage: `AUTO:${today}`,
+    deliveryMode: 'automatic', scheduledFor: today,
+  });
+  assert.equal(universityReminder.record.email_status, 'envoye');
+  assert.equal(universityReminder.record.status, 'envoye');
+  assert.equal(JSON.parse(universityReminder.record.email_outbox_ids).length, 2,
+    'une relance universitaire doit être suivie dans les deux outbox destinataires');
+  assert.deepEqual(new Set(liveDeliveries.email.slice(1).map(({ payload }) => payload.to)), new Set([
+    'parent-university-live@example.test', 'student-university-live@example.test',
+  ]), 'le relais local confirme la tentative à l’adresse du parent et au compte étudiant');
+  assert.equal(liveDeliveries.sms.length, 1, 'la relance automatique n’ajoute aucun SMS');
 } finally {
   await new Promise((resolve, reject) => deliveryRelay.close((error) => error ? reject(error) : resolve()));
 }

@@ -349,7 +349,11 @@ export function writeGuard() {
     // directement dans Supabase et ne doit pas sérialiser les pages visitées.
     if (req.method === 'POST' && path === '/api/page-views') return next();
     const oauthCallback = req.method === 'GET' && path === '/api/auth/oauth/google/callback';
-    if (!supabaseConfigured || (!MUTATING.has(req.method) && !oauthCallback) || !path.startsWith('/api')) return next();
+    const gmailOAuthCallback = req.method === 'GET' && path === '/api/platform/gmail-inbox/oauth/callback';
+    const gmailInboxCron = req.method === 'GET' && path === '/api/cron/gmail-inbox';
+    const gmailInboxMutation = MUTATING.has(req.method) && /^\/api\/platform\/gmail-inbox(?:\/|$)/.test(path);
+    const durableRead = oauthCallback || gmailOAuthCallback || gmailInboxCron;
+    if (!supabaseConfigured || (!MUTATING.has(req.method) && !durableRead) || !path.startsWith('/api')) return next();
 
     const financialArchive = req.method === 'POST' && /^\/api\/platform\/financial-records\/(subscription|school_payment)\/[^/]+\/(archive|restore)$/.test(path);
     const emailCodeMutation = req.method === 'POST' && /^\/api\/auth\/email-code\/(verify|resend)$/.test(path);
@@ -361,14 +365,17 @@ export function writeGuard() {
     const impersonationMutation = req.method === 'POST'
       && /^\/api\/platform\/tenants\/[^/]+\/impersonate(?:\/confirm)?$/.test(path);
     const protectedAuth = ['/api/auth/login', '/api/auth/mfa/verify', '/api/platform/signup'].includes(path)
-      || oauthCallback || financialArchive || emailCodeMutation || withdrawalMutation || closureMutation
+      || oauthCallback || gmailOAuthCallback || gmailInboxCron || gmailInboxMutation
+      || financialArchive || emailCodeMutation || withdrawalMutation || closureMutation
       || tenantArchivePreparation || tenantDeletion || impersonationMutation;
     const protectedError = financialArchive || tenantArchivePreparation ? 'Archivage temporairement indisponible. Réessayez.'
       : tenantDeletion
         ? 'Suppression sécurisée temporairement indisponible. Aucune suppression n’a été confirmée; réessayez.'
-        : withdrawalMutation || closureMutation || impersonationMutation
-          ? 'Opération sécurisée temporairement indisponible. Réessayez dans un instant.'
-          : 'Connexion temporairement indisponible. Réessayez dans un instant.';
+        : gmailOAuthCallback || gmailInboxCron || gmailInboxMutation
+          ? 'Synchronisation Gmail temporairement indisponible. Réessayez dans un instant.'
+          : withdrawalMutation || closureMutation || impersonationMutation
+            ? 'Opération sécurisée temporairement indisponible. Réessayez dans un instant.'
+            : 'Connexion temporairement indisponible. Réessayez dans un instant.';
     let ctx;
     try {
       ctx = await beginWrite();

@@ -1,5 +1,7 @@
 import { all, get, run, now, uid } from './db.js';
 import { HttpError } from './helpers.js';
+import { enabledTenantFeatureCodes } from './tenant-features.js';
+import { customPlanModules } from './plans.js';
 
 /**
  * Activation des modules par établissement (feature flags).
@@ -109,11 +111,35 @@ export const MODULES = [
 export const MODULE_CODES = MODULES.map((module) => module.code);
 export const moduleByCode = (code) => MODULES.find((module) => module.code === code) ?? null;
 
+/**
+ * Services figés à la souscription (colonne tenants.plan_modules). Une modification
+ * ultérieure d'une offre créée ne change donc pas les services des abonnés existants.
+ */
+export function subscribedModulesOf(tenant) {
+  if (!tenant?.plan_modules) return null;
+  try {
+    const list = JSON.parse(tenant.plan_modules);
+    return Array.isArray(list) ? list.filter((code) => typeof code === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Le module est-il inclus dans l'offre de cet établissement ? */
+export function tenantPlanIncludes(tenant, code) {
+  const snapshot = subscribedModulesOf(tenant);
+  if (snapshot) return moduleByCode(code) !== null && snapshot.includes(code);
+  return planIncludes(tenant?.plan, code);
+}
+
 /** Le plan inclut-il ce module ? (un plan inconnu ouvre tout, par prudence) */
 export function planIncludes(plan, code) {
   const module = moduleByCode(code);
   if (!module) return false;
   if (!plan) return true;
+  // Une offre créée par la super-administration porte sa propre liste de modules.
+  const custom = customPlanModules(plan);
+  if (custom) return custom.includes(code);
   return module.plans.includes(plan);
 }
 
@@ -138,7 +164,7 @@ export function platformModuleOverride(tenantId, code) {
 }
 
 function defaultModuleEnabled(tenant, code) {
-  return process.env.MODULES_ENFORCE === '1' ? planIncludes(tenant?.plan, code) : true;
+  return process.env.MODULES_ENFORCE === '1' ? tenantPlanIncludes(tenant, code) : true;
 }
 
 /**
@@ -151,7 +177,7 @@ export function modulesForTenant(tenant) {
   const schoolOverrides = overridesOf(tenant?.id);
   const platformOverrides = platformOverridesOf(tenant?.id);
   return MODULES.map((module) => {
-    const inPlan = planIncludes(tenant?.plan, module.code);
+    const inPlan = tenantPlanIncludes(tenant, module.code);
     const override = schoolOverrides.has(module.code) ? schoolOverrides.get(module.code) : null;
     const platformOverride = platformOverrides.has(module.code) ? platformOverrides.get(module.code) : null;
     const enabled = platformOverride ?? override ?? defaultModuleEnabled(tenant, module.code);
@@ -171,10 +197,13 @@ export function modulesForTenant(tenant) {
 
 /** Services réellement utilisables par un utilisateur dans son établissement. */
 export function enabledModuleCodesForUser(user) {
-  const tenantId = user?.tenantId ?? user?.schoolId ?? null;
+  const tenantId = user?.tenantId ?? user?.schoolId ?? user?.tenant_id ?? null;
   const tenant = tenantId ? get('SELECT * FROM tenants WHERE id = ?', tenantId) : null;
-  if (!tenant) return new Set(MODULE_CODES);
-  return new Set(modulesForTenant(tenant).filter((module) => module.enabled).map((module) => module.code));
+  if (!tenant) return new Set([...MODULE_CODES, ...enabledTenantFeatureCodes(null)]);
+  return new Set([
+    ...modulesForTenant(tenant).filter((module) => module.enabled).map((module) => module.code),
+    ...enabledTenantFeatureCodes(tenant),
+  ]);
 }
 
 /** Un module est-il utilisable pour cet établissement ? */

@@ -1,0 +1,231 @@
+import type { UiTranslation } from './ui-translations';
+
+/**
+ * Traductions de la page publique d'accueil : fonctionnalités, modules et avantages.
+ * Clé = texte français exact tel qu'il apparaît dans Landing.tsx.
+ * Ordre : en, sw, ar, pt.
+ */
+export const LANDING_TRANSLATIONS: Record<string, UiTranslation> = {
+  // Avantages
+  'Avantages': ['Benefits', 'Faida', 'المزايا', 'Vantagens'],
+  'Pourquoi choisir School Net Academy': ['Why choose School Net Academy', 'Kwa nini uchague School Net Academy', 'لماذا تختار School Net Academy', 'Porque escolher a School Net Academy'],
+  'Six raisons de gagner du temps et de mieux suivre chaque élève.': [
+    'Six reasons to save time and follow every student more closely.',
+    'Sababu sita za kuokoa muda na kufuatilia kila mwanafunzi kwa karibu zaidi.',
+    'ست مزايا لتوفير الوقت ومتابعة كل تلميذ بشكل أفضل.',
+    'Seis razões para poupar tempo e acompanhar melhor cada aluno.',
+  ],
+  'Une fiche élève pour tout le parcours': ['One student record for the whole journey', 'Faili moja la mwanafunzi kwa safari nzima', 'ملف واحد للتلميذ طوال مساره', 'Uma ficha de aluno para todo o percurso'],
+  'La même fiche sert à l’inscription, aux présences, aux notes, aux paiements et aux cartes.': [
+    'The same record serves enrolment, attendance, grades, payments and cards.',
+    'Faili hilohilo linatumika kwa usajili, mahudhurio, alama, malipo na kadi.',
+    'الملف نفسه يُستخدم للتسجيل والحضور والنقاط والمدفوعات والبطاقات.',
+    'A mesma ficha serve a inscrição, as presenças, as notas, os pagamentos e os cartões.',
+  ],
+  'Familles informées': ['Families kept informed', 'Familia zinazofahamishwa', 'أسر على اطلاع دائم', 'Famílias informadas'],
+  'Inscriptions, paiements et absences peuvent déclencher une notification dans l’application et, si activé, un SMS.': [
+    'Enrolments, payments and absences can trigger a notification in the app and, if enabled, an SMS.',
+    'Usajili, malipo na utoro vinaweza kuanzisha arifa kwenye programu na, ikiwa imewashwa, ujumbe wa SMS.',
+    'يمكن أن تُطلق التسجيلات والمدفوعات والغيابات إشعاراً في التطبيق، وإن كان مفعّلاً، رسالة SMS.',
+    'Inscrições, pagamentos e faltas podem gerar uma notificação na aplicação e, se ativado, um SMS.',
+  ],
+  'Finances lisibles': ['Clear finances', 'Fedha zilizo wazi', 'مالية واضحة', 'Finanças claras'],
+  'Frais par classe, échéanciers, paiements partiels, reçus numérotés et caisse journalière.': [
+    'Fees by class, payment schedules, partial payments, numbered receipts and a daily cash desk.',
+    'Ada kwa darasa, ratiba za malipo, malipo ya sehemu, risiti zilizohesabiwa na daftari la fedha la kila siku.',
+    'رسوم حسب الفصل، وجداول دفع، ودفعات جزئية، وإيصالات مرقمة، وصندوق يومي.',
+    'Propinas por turma, planos de pagamento, pagamentos parciais, recibos numerados e caixa diária.',
+  ],
+  'Une seule plateforme école et université': ['One platform for schools and universities', 'Jukwaa moja kwa shule na vyuo vikuu', 'منصة واحدة للمدارس والجامعات', 'Uma só plataforma para escolas e universidades'],
+  'Classes, facultés, filières et unités d’enseignement dans le même espace, avec des accès adaptés à chaque rôle.': [
+    'Classes, faculties, programmes and teaching units in one space, with access suited to each role.',
+    'Madarasa, vitivo, programu na vitengo vya masomo katika nafasi moja, na ufikiaji unaolingana na kila jukumu.',
+    'الفصول والكليات والتخصصات ووحدات التدريس في مساحة واحدة، مع صلاحيات تناسب كل دور.',
+    'Turmas, faculdades, cursos e unidades de ensino no mesmo espaço, com acessos adaptados a cada perfil.',
+  ],
+  'Données protégées': ['Protected data', 'Data iliyolindwa', 'بيانات محمية', 'Dados protegidos'],
+  'Sauvegardes régulières, journal d’audit horodaté et export de vos données à tout moment.': [
+    'Regular backups, a time-stamped audit log and export of your data at any time.',
+    'Nakala rudufu za mara kwa mara, kumbukumbu ya ukaguzi yenye muda, na uhamishaji wa data yako wakati wowote.',
+    'نسخ احتياطية منتظمة، وسجل تدقيق مؤرخ، وتصدير لبياناتك في أي وقت.',
+    'Cópias de segurança regulares, registo de auditoria com data e hora e exportação dos seus dados a qualquer momento.',
+  ],
+  'Pensée pour l’Afrique': ['Built for Africa', 'Imeundwa kwa ajili ya Afrika', 'مصممة لأفريقيا', 'Pensada para África'],
+  'Tarifs en FCFA, moyens de paiement mobiles selon votre pays et application installable sur mobile.': [
+    'Prices in FCFA, mobile payment methods suited to your country and an app you can install on your phone.',
+    'Bei kwa FCFA, njia za malipo ya simu kulingana na nchi yako, na programu unayoweza kusakinisha kwenye simu.',
+    'أسعار بالفرنك CFA، وطرق دفع عبر الهاتف حسب بلدك، وتطبيق قابل للتثبيت على الهاتف.',
+    'Preços em FCFA, meios de pagamento móveis adequados ao seu país e uma aplicação instalável no telemóvel.',
+  ],
+
+  // Fonctionnalités
+  'Inscriptions sans papier': ['Paperless enrolment', 'Usajili bila karatasi', 'تسجيل بلا أوراق', 'Inscrições sem papel'],
+  'Recevez les demandes, suivez chaque dossier et convertissez un candidat accepté en élève inscrit en un clic.': [
+    'Receive applications, track every file and convert an accepted candidate into an enrolled student in one click.',
+    'Pokea maombi, fuatilia kila faili na ubadilishe mgombea aliyekubaliwa kuwa mwanafunzi aliyesajiliwa kwa mbofyo mmoja.',
+    'استقبل الطلبات، وتابع كل ملف، وحوّل المترشح المقبول إلى تلميذ مسجَّل بنقرة واحدة.',
+    'Receba os pedidos, acompanhe cada processo e converta um candidato aceite em aluno inscrito com um clique.',
+  ],
+  'Scolarité et paiements': ['Tuition and payments', 'Ada na malipo', 'الرسوم والمدفوعات', 'Propinas e pagamentos'],
+  'Encaissez par Mobile Money, espèces, chèque ou virement. Repérez les impayés et relancez les familles à temps.': [
+    'Collect via Mobile Money, cash, cheque or transfer. Spot unpaid fees and follow up with families in time.',
+    'Pokea malipo kwa Mobile Money, pesa taslimu, hundi au uhamisho. Tambua ada ambazo hazijalipwa na uwakumbushe familia kwa wakati.',
+    'استلم المدفوعات عبر Mobile Money أو نقداً أو شيكاً أو تحويلاً. حدّد الرسوم غير المسددة وتابع الأسر في الوقت المناسب.',
+    'Receba por Mobile Money, numerário, cheque ou transferência. Identifique os pagamentos em atraso e contacte as famílias a tempo.',
+  ],
+  'Résultats et bulletins': ['Results and report cards', 'Matokeo na ripoti', 'النتائج وكشوف النقاط', 'Resultados e boletins'],
+  'Saisissez les notes par trimestre, calculez les moyennes pondérées et identifiez les élèves à accompagner.': [
+    'Enter marks by term, calculate weighted averages and identify the students who need support.',
+    'Ingiza alama kwa muhula, hesabu wastani wenye uzito na tambua wanafunzi wanaohitaji msaada.',
+    'أدخل الدرجات حسب الفصل الدراسي، واحسب المعدلات المرجحة، وحدد التلاميذ الذين يحتاجون إلى مواكبة.',
+    'Registe as notas por trimestre, calcule as médias ponderadas e identifique os alunos a acompanhar.',
+  ],
+  'Université & LMD': ['University & LMD', 'Chuo kikuu na LMD', 'الجامعة ونظام LMD', 'Universidade & LMD'],
+  "Facultés, filières Licence/Master, unités d'enseignement, crédits, amphis et soutenances — dans le même espace que l'école.": [
+    'Faculties, Licence/Master programmes, teaching units, credits, lecture halls and defences — in the same space as the school.',
+    'Vitivo, programu za Licence/Master, vitengo vya masomo, mikopo, kumbi za mihadhara na utetezi — katika nafasi moja na shule.',
+    'الكليات، ومسارات الليسانس والماستر، ووحدات التدريس، والأرصدة، والمدرجات، ومناقشات التخرج — في المساحة نفسها للمدرسة.',
+    'Faculdades, cursos de Licenciatura/Mestrado, unidades de ensino, créditos, anfiteatros e defesas — no mesmo espaço da escola.',
+  ],
+  'Emploi du temps & présences': ['Timetable & attendance', 'Ratiba na mahudhurio', 'الجدول الزمني والحضور', 'Horário & presenças'],
+  'Planning hebdomadaire par classe ou amphithéâtre, puis pointage des présences, retards et absences en quelques clics.': [
+    'Weekly timetable by class or lecture hall, then attendance, lateness and absences recorded in a few clicks.',
+    'Ratiba ya kila wiki kwa darasa au ukumbi, kisha kurekodi mahudhurio, kuchelewa na utoro kwa mibofyo michache.',
+    'جدول أسبوعي حسب الفصل أو المدرج، ثم تسجيل الحضور والتأخر والغياب في بضع نقرات.',
+    'Horário semanal por turma ou anfiteatro e, depois, registo de presenças, atrasos e faltas em poucos cliques.',
+  ],
+  'Cours en ligne': ['Online courses', 'Kozi za mtandaoni', 'الدروس عبر الإنترنت', 'Cursos online'],
+  'Publiez vos supports, exercices et quiz. Les élèves retrouvent leurs cours depuis leur espace personnel.': [
+    'Publish your materials, exercises and quizzes. Students find their courses in their personal space.',
+    'Chapisha nyenzo, mazoezi na maswali yako. Wanafunzi hupata kozi zao katika nafasi yao binafsi.',
+    'انشر موادك وتماريناتك واختباراتك. يجد التلاميذ دروسهم في مساحتهم الشخصية.',
+    'Publique os seus materiais, exercícios e questionários. Os alunos encontram os cursos no seu espaço pessoal.',
+  ],
+  'Communication ciblée': ['Targeted communication', 'Mawasiliano yanayolenga', 'تواصل موجَّه', 'Comunicação segmentada'],
+  "Annonces pour les parents, les enseignants ou les élèves — chaque message atteint le bon public.": [
+    'Announcements for parents, teachers or students — every message reaches the right audience.',
+    'Matangazo kwa wazazi, walimu au wanafunzi — kila ujumbe unafika kwa hadhira sahihi.',
+    'إعلانات موجهة للأولياء أو المعلمين أو التلاميذ — كل رسالة تصل إلى الجمهور المناسب.',
+    'Anúncios para encarregados de educação, professores ou alunos — cada mensagem chega ao público certo.',
+  ],
+  'Rôles et confidentialité': ['Roles and privacy', 'Majukumu na faragha', 'الأدوار والخصوصية', 'Perfis e privacidade'],
+  "Direction, enseignants et parents disposent chacun d'un accès adapté. Un parent ne voit que ses enfants.": [
+    'Management, teachers and parents each have suitable access. A parent sees only their own children.',
+    'Uongozi, walimu na wazazi kila mmoja ana ufikiaji unaofaa. Mzazi anaona watoto wake pekee.',
+    'لكل من الإدارة والمعلمين والأولياء صلاحية وصول مناسبة، ولا يرى الولي إلا أبناءه.',
+    'A direção, os professores e os encarregados de educação têm cada um um acesso adequado. Um encarregado só vê os seus filhos.',
+  ],
+
+  // Modules
+  'Élèves & dossiers': ['Students & records', 'Wanafunzi na faili', 'التلاميذ والملفات', 'Alunos & processos'],
+  'Identité, tuteur, classe, historique de paiement et moyennes réunis sur une fiche unique.': [
+    'Identity, guardian, class, payment history and averages gathered on a single record.',
+    'Utambulisho, mlezi, darasa, historia ya malipo na wastani vikiwa kwenye faili moja.',
+    'الهوية والوصي والفصل وسجل المدفوعات والمعدلات في ملف واحد.',
+    'Identidade, encarregado, turma, histórico de pagamentos e médias reunidos numa única ficha.',
+  ],
+  'Classes & enseignants': ['Classes & teachers', 'Madarasa na walimu', 'الفصول والمعلمون', 'Turmas & professores'],
+  'Effectifs, salles, professeurs titulaires et matières, avec taux de remplissage en temps réel.': [
+    'Headcounts, rooms, class teachers and subjects, with occupancy rates in real time.',
+    'Idadi ya wanafunzi, vyumba, walimu wakuu na masomo, pamoja na kiwango cha ujazo kwa wakati halisi.',
+    'الأعداد والقاعات والأساتذة المسؤولون والمواد، مع نسب الامتلاء في الوقت الفعلي.',
+    'Efetivos, salas, professores titulares e disciplinas, com taxa de ocupação em tempo real.',
+  ],
+  'Paiements': ['Payments', 'Malipo', 'المدفوعات', 'Pagamentos'],
+  'Suivi des échéances, encaissements et statuts (payé, en attente, en retard, remboursé).': [
+    'Tracking of due dates, receipts and statuses (paid, pending, overdue, refunded).',
+    'Ufuatiliaji wa tarehe za malipo, mapokezi na hali (imelipwa, inasubiri, imechelewa, imerejeshwa).',
+    'متابعة آجال الدفع والمقبوضات والحالات (مدفوع، في الانتظار، متأخر، مسترجع).',
+    'Acompanhamento de prazos, recebimentos e estados (pago, pendente, em atraso, reembolsado).',
+  ],
+  'Paiements avancés': ['Advanced payments', 'Malipo ya hali ya juu', 'المدفوعات المتقدمة', 'Pagamentos avançados'],
+  'Plans de frais, échéanciers, paiements partiels, reçus numérotés, relances, caisse et Mobile Money.': [
+    'Fee plans, payment schedules, partial payments, numbered receipts, reminders, cash desk and Mobile Money.',
+    'Mipango ya ada, ratiba za malipo, malipo ya sehemu, risiti zenye nambari, vikumbusho, daftari la fedha na Mobile Money.',
+    'خطط الرسوم وجداول الدفع والدفعات الجزئية والإيصالات المرقمة والتذكيرات والصندوق وMobile Money.',
+    'Planos de propinas, planos de pagamento, pagamentos parciais, recibos numerados, lembretes, caixa e Mobile Money.',
+  ],
+  'Journal d’audit': ['Audit log', 'Kumbukumbu ya ukaguzi', 'سجل التدقيق', 'Registo de auditoria'],
+  'Chaque action sensible est horodatée avec son auteur, son adresse IP et les valeurs avant/après.': [
+    'Every sensitive action is time-stamped with its author, IP address and before/after values.',
+    'Kila kitendo nyeti kina muda wake, mwandishi wake, anwani ya IP na thamani za kabla/baada.',
+    'كل عملية حساسة مؤرخة مع صاحبها وعنوان IP والقيم قبل وبعد التعديل.',
+    'Cada ação sensível tem data e hora, autor, endereço IP e valores antes/depois.',
+  ],
+  'Résultats': ['Results', 'Matokeo', 'النتائج', 'Resultados'],
+  'Notes par matière et par trimestre, moyennes pondérées et appréciations.': [
+    'Marks by subject and term, weighted averages and comments.',
+    'Alama kwa somo na muhula, wastani wenye uzito na maoni.',
+    'الدرجات حسب المادة والفصل، والمعدلات المرجحة والملاحظات.',
+    'Notas por disciplina e trimestre, médias ponderadas e apreciações.',
+  ],
+  'Catalogue de cours publiés ou en brouillon, nombre de leçons et d’apprenants.': [
+    'Catalogue of published or draft courses, number of lessons and learners.',
+    'Katalogi ya kozi zilizochapishwa au rasimu, idadi ya masomo na wanafunzi.',
+    'كتالوج الدروس المنشورة أو المسودة، وعدد الدروس والمتعلمين.',
+    'Catálogo de cursos publicados ou em rascunho, número de lições e de alunos.',
+  ],
+  'Annonces': ['Announcements', 'Matangazo', 'الإعلانات', 'Anúncios'],
+  'Messages publiés ou en brouillon, filtrés selon le profil connecté.': [
+    'Published or draft messages, filtered by the signed-in profile.',
+    'Ujumbe uliochapishwa au rasimu, uliochujwa kwa wasifu uliounganishwa.',
+    'رسائل منشورة أو مسودة، مصفاة حسب الملف المتصل.',
+    'Mensagens publicadas ou em rascunho, filtradas pelo perfil com sessão iniciada.',
+  ],
+  'Facultés & filières': ['Faculties & programmes', 'Vitivo na programu', 'الكليات والتخصصات', 'Faculdades & cursos'],
+  'Doyens, bâtiments, diplômes (Licence, Master, Doctorat, BTS) et frais annuels.': [
+    'Deans, buildings, degrees (Licence, Master, PhD, BTS) and annual fees.',
+    'Wakuu wa vitivo, majengo, shahada (Licence, Master, Doctorat, BTS) na ada za kila mwaka.',
+    'العمداء والمباني والشهادات (ليسانس، ماستر، دكتوراه، BTS) والرسوم السنوية.',
+    'Decanos, edifícios, diplomas (Licence, Mestrado, Doutoramento, BTS) e propinas anuais.',
+  ],
+  "Unités d'enseignement": ['Teaching units', 'Vitengo vya masomo', 'وحدات التدريس', 'Unidades de ensino'],
+  'Maquette LMD : codes, semestres, crédits, volumes horaires et enseignants affectés.': [
+    'LMD curriculum: codes, semesters, credits, teaching hours and assigned teachers.',
+    'Muundo wa LMD: misimbo, mihula, mikopo, saa za masomo na walimu waliopangwa.',
+    'البرنامج وفق LMD: الرموز والفصول والأرصدة والحجم الساعي والأساتذة المعيّنون.',
+    'Plano LMD: códigos, semestres, créditos, cargas horárias e docentes afetos.',
+  ],
+  'Emploi du temps': ['Timetable', 'Ratiba', 'الجدول الزمني', 'Horário'],
+  'Séances par jour, salle, enseignant et type (Cours, TD, TP, Examen, Soutenance).': [
+    'Sessions per day, room, teacher and type (lecture, TD, TP, exam, defence).',
+    'Vipindi kwa siku, chumba, mwalimu na aina (Mhadhara, TD, TP, Mtihani, Utetezi).',
+    'الحصص حسب اليوم والقاعة والأستاذ ونوعها (محاضرة، TD، TP، امتحان، مناقشة).',
+    'Sessões por dia, sala, docente e tipo (Aula, TD, TP, Exame, Defesa).',
+  ],
+  'Bibliothèque': ['Library', 'Maktaba', 'المكتبة', 'Biblioteca'],
+  'Catalogue, exemplaires disponibles, prêts, retours et retards de restitution.': [
+    'Catalogue, available copies, loans, returns and overdue items.',
+    'Katalogi, nakala zinazopatikana, mikopo, marejesho na kuchelewa kurudisha.',
+    'الفهرس والنسخ المتاحة والإعارات والإرجاع والتأخر في الرد.',
+    'Catálogo, exemplares disponíveis, empréstimos, devoluções e atrasos.',
+  ],
+  'Présences': ['Attendance', 'Mahudhurio', 'الحضور', 'Presenças'],
+  'Pointage par classe ou filière, séance par séance, avec taux de présence du jour.': [
+    'Attendance by class or programme, session by session, with the day’s attendance rate.',
+    'Mahudhurio kwa darasa au programu, kipindi kwa kipindi, pamoja na kiwango cha mahudhurio cha siku.',
+    'تسجيل الحضور حسب الفصل أو التخصص، حصةً بحصة، مع نسبة حضور اليوم.',
+    'Registo por turma ou curso, sessão a sessão, com a taxa de presença do dia.',
+  ],
+  'Cartes scolaires': ['School cards', 'Kadi za shule', 'البطاقات المدرسية', 'Cartões escolares'],
+  'Carte à QR code, code-barres et badge NFC émise automatiquement à l’inscription.': [
+    'QR code, barcode and NFC badge card issued automatically at enrolment.',
+    'Kadi yenye msimbo wa QR, msimbo wa baa na beji ya NFC inayotolewa kiotomatiki wakati wa usajili.',
+    'بطاقة برمز QR وباركود وشارة NFC تُصدر تلقائياً عند التسجيل.',
+    'Cartão com código QR, código de barras e cartão NFC emitido automaticamente na inscrição.',
+  ],
+  'Rapports & analyses': ['Reports & analytics', 'Ripoti na uchambuzi', 'التقارير والتحليلات', 'Relatórios & análises'],
+  'Indicateurs de pilotage, performance par classe et score de risque de décrochage par élève.': [
+    'Management indicators, performance by class and a dropout-risk score for each student.',
+    'Viashiria vya usimamizi, utendaji kwa darasa na alama ya hatari ya kuacha shule kwa kila mwanafunzi.',
+    'مؤشرات القيادة، والأداء حسب الفصل، ومؤشر خطر الانقطاع عن الدراسة لكل تلميذ.',
+    'Indicadores de gestão, desempenho por turma e um índice de risco de abandono por aluno.',
+  ],
+  'Import & sauvegarde': ['Import & backup', 'Kuingiza na nakala rudufu', 'الاستيراد والنسخ الاحتياطي', 'Importação & cópia de segurança'],
+  'Import CSV de vos élèves, export Excel et sauvegarde complète de vos données à tout moment.': [
+    'CSV import of your students, Excel export and a full backup of your data at any time.',
+    'Kuingiza wanafunzi kwa CSV, kuhamisha kwa Excel na nakala kamili ya data yako wakati wowote.',
+    'استيراد تلاميذك بصيغة CSV، والتصدير إلى Excel، ونسخة احتياطية كاملة لبياناتك في أي وقت.',
+    'Importação CSV dos seus alunos, exportação Excel e cópia de segurança completa dos seus dados a qualquer momento.',
+  ],
+};

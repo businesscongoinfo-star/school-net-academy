@@ -20,6 +20,7 @@ import {
   Avatar, Badge, Button, Card, EmptyState, Field, IconButton, Input, PageHeader, Pagination,
   ProgressBar, ScorePill, SearchInput, Select, StatCard, TableSkeleton, Tabs, Textarea,
 } from '../components/ui';
+import { AccessLinkBox } from '../components/access-link';
 import { Drawer, Modal, ConfirmDialog } from '../components/overlays';
 import { useToast } from '../components/toast';
 import { CardPreview } from '../components/card-preview';
@@ -40,10 +41,10 @@ const PAGE_SIZE = 12;
  * une seule fois, envoyés par e-mail et SMS quand les coordonnées et services le permettent.
  */
 type ParentAccess = {
-  status: 'created' | 'reset' | 'existing' | 'no-email' | 'other-role' | 'other-school';
+  status: 'created' | 'reset' | 'existing' | 'no-email' | 'other-role' | 'other-school' | 'suspended';
   email: string | null;
   name: string | null;
-  credentials: { email: string; password: string; name: string; mustChange: boolean; loginUrl: string } | null;
+  accessLink: { url: string; expiresAt: string } | null;
   loginUrl: string;
   emailDelivery?: { status: string; provider: string | null; error: string | null } | null;
   smsDelivery?: { status: string; provider: string | null; error: string | null } | null;
@@ -55,7 +56,23 @@ type StudentInvitation = {
   deliveryStatus?: 'envoye' | 'en_attente' | 'echec'; deliveryError?: string | null;
 };
 
-type ChildAccessCredentials = { loginId: string; password: string; mustChange: boolean; loginUrl: string };
+type ChildAccessLinkResult = {
+  loginId: string; url: string; expiresAt: string;
+  emailDelivery?: { status?: string | null; error?: string | null } | null;
+  smsDelivery?: { status?: string | null; error?: string | null } | null;
+};
+type ChildAccessApiResult = {
+  childAccess: NonNullable<StudentDetail['childAccess']>;
+  accessLink: { url: string; expiresAt: string };
+  emailDelivery?: ChildAccessLinkResult['emailDelivery'];
+  smsDelivery?: ChildAccessLinkResult['smsDelivery'];
+};
+function childLinkResult(result: ChildAccessApiResult): ChildAccessLinkResult {
+  return {
+    loginId: result.childAccess.loginId ?? '', url: result.accessLink.url, expiresAt: result.accessLink.expiresAt,
+    emailDelivery: result.emailDelivery, smsDelivery: result.smsDelivery,
+  };
+}
 
 type FormState = {
   firstName: string; lastName: string; gender: 'F' | 'M'; birthDate: string; classId: string;
@@ -239,7 +256,7 @@ export function Students() {
       if (editing) {
         // La modification peut également renouveler un accès : garder son
         // dialogue prioritaire sur la carte éventuelle de la fiche.
-        if (result.parentAccess?.credentials) setParentAccess(result.parentAccess);
+        if (result.parentAccess?.accessLink) setParentAccess(result.parentAccess);
         else if (result.parentAccess?.message) {
           toast.info(
             result.parentAccess.status === 'existing' ? 'Accès parent conservé' : 'Accès parent à vérifier',
@@ -266,13 +283,13 @@ export function Students() {
           /* la carte reste consultable depuis la page Cartes scolaires */
         }
       }
-      const accessDialogWillOpen = Boolean(result.parentAccess?.credentials || result.studentAccess);
+      const accessDialogWillOpen = Boolean(result.parentAccess?.accessLink || result.studentAccess);
       if (accessDialogWillOpen) setQueuedCardPreview(createdCard);
       else setCardPreview(createdCard);
 
       // Le compte est ouvert à l'inscription : afficher ses identifiants ou le
       // lien une seule fois, puis montrer l'aperçu de carte à la fermeture.
-      if (result.parentAccess?.credentials) setParentAccess(result.parentAccess);
+      if (result.parentAccess?.accessLink) setParentAccess(result.parentAccess);
       else if (result.parentAccess?.message) {
         toast.info(
           result.parentAccess.status === 'existing' ? 'Accès parent conservé' : 'Accès parent à vérifier',
@@ -1096,105 +1113,32 @@ function InfoRow({ icon: Icon, label, value }: { icon: typeof Phone; label: stri
 function ParentAccessModal({ access, onClose, hasPendingCard }: { access: ParentAccess; onClose: () => void; hasPendingCard: boolean }) {
   const language = useLanguage();
   const __snaT = (text: string) => translate(language, text);
-  const toast = useToast();
-  const [copied, setCopied] = useState<string | null>(null);
-  const credentials = access.credentials;
-  const deliveryStatus = access.emailDelivery?.status;
-  const smsDeliveryStatus = access.smsDelivery?.status;
-  const text = credentials
-    ? `School Net Academy — espace parent\nAdresse : ${access.loginUrl}\nIdentifiant : ${credentials.email}\nMot de passe provisoire : ${credentials.password}\n${__snaT('Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail.')}`
-    : '';
-
-  async function copy(label: string, value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(label);
-      toast.success('Copié', 'Le contenu est dans le presse-papiers.');
-      setTimeout(() => setCopied(null), 2000);
-    } catch {
-      toast.error('Copie impossible', 'Sélectionnez le texte pour le copier.');
-    }
-  }
-
+  const link = access.accessLink;
   return (
     <Modal
       open
       onClose={onClose}
-      title={access.status === 'reset' ? 'Nouveau mot de passe parent' : 'Accès parent créé'}
-      footer={(
-        <>
-          {text && (
-            <Button variant="secondary" icon={copied === 'message' ? Check : Copy} onClick={() => copy('message', text)}>
-              {copied === 'message' ? 'Message copié' : 'Copier le message'}
-            </Button>
-          )}
-          <Button variant="primary" onClick={onClose}>{<StaticText source={"Terminer"} />}</Button>
-        </>
-      )}
+      title={access.status === 'reset' ? __snaT('Nouvel accès parent') : __snaT('Accès parent créé')}
+      description={access.email ?? undefined}
+      footer={<Button variant="primary" onClick={onClose}>{<StaticText source={"Terminer"} />}</Button>}
     >
       <div className="stack gap-14">
         <div className="callout success">
           <ShieldCheck size={17} />
           <div className="small">
             <strong>{access.message}</strong>
-            <p>{<StaticText source={"La famille se connecte sur "} />}<code>{access.loginUrl}</code>{<StaticText source={" et retrouve l’élève dans « Mes enfants » : scolarité, paiements, notes et absences."} />}</p>
+            <p>{<StaticText source={"La famille se connecte sur "} />}<code>{access.loginUrl}</code>{<StaticText source={" et retrouve l’élève dans « Mes enfants »."} />}</p>
           </div>
         </div>
-        {credentials ? (
-          <>
-            <div className="stack gap-6">
-              <span className="label">{<StaticText source={"Identifiant (e-mail)"} />}</span>
-              <div className="row gap-8">
-                <Input readOnly value={credentials.email} onFocus={(event) => event.currentTarget.select()} />
-                <IconButton
-                  icon={copied === 'email' ? Check : Copy}
-                  label="Copier l’identifiant"
-                  onClick={() => copy('email', credentials.email)}
-                />
-              </div>
-            </div>
-            <div className="stack gap-6">
-              <span className="label">{<StaticText source={"Mot de passe provisoire"} />}</span>
-              <div className="row gap-8">
-                <Input readOnly value={credentials.password} onFocus={(event) => event.currentTarget.select()} style={{ fontFamily: 'monospace', letterSpacing: 1 }} />
-                <IconButton
-                  icon={copied === 'password' ? Check : Copy}
-                  label="Copier le mot de passe"
-                  onClick={() => copy('password', credentials.password)}
-                />
-              </div>
-            </div>
-            <div className={`callout ${deliveryStatus === 'envoye' ? 'success' : 'warning'}`}>
-              <div className="small">
-                <strong>{deliveryStatus === 'envoye'
-                  ? translate(language, 'E-mail de bienvenue envoyé à {email}.', { email: credentials.email })
-                  : deliveryStatus === 'en_attente'
-                    ? translate(language, 'E-mail en attente pour {email}.', { email: credentials.email })
-                    : __snaT('E-mail non confirmé : remettez les identifiants au parent par un autre canal.')}</strong>
-                {deliveryStatus === 'echec' && <p>{access.emailDelivery?.error ?? __snaT('Vérifiez le fournisseur e-mail et transmettez les identifiants par téléphone ou WhatsApp.')}</p>}
-              </div>
-            </div>
-            <div className={`callout ${smsDeliveryStatus === 'envoye' ? 'success' : smsDeliveryStatus === 'en_attente' ? 'info' : 'warning'}`}>
-              <div className="small">
-                <strong>{smsDeliveryStatus === 'envoye'
-                  ? __snaT('SMS des identifiants accepté par la passerelle.')
-                  : smsDeliveryStatus === 'en_attente'
-                    ? __snaT('SMS confidentiel chiffré en attente sur le téléphone de l’établissement.')
-                    : smsDeliveryStatus === 'bloque_abonnement'
-                      ? __snaT('SMS bloqué : un abonnement payé et actif est requis.')
-                      : smsDeliveryStatus === 'simule'
-                        ? __snaT('SMS non envoyé : la passerelle SMS n’est pas configurée ou le service est en pause.')
-                        : smsDeliveryStatus === 'non_envoye'
-                          ? __snaT('SMS non envoyé : aucun numéro de téléphone parent n’est renseigné.')
-                          : __snaT('SMS non confirmé : vérifiez le numéro et la passerelle.')}</strong>
-                {access.smsDelivery?.error && <p>{access.smsDelivery.error}</p>}
-                <p><StaticText source="Le SMS contenant le mot de passe n’est jamais conservé en clair dans le journal des messages." /></p>
-              </div>
-            </div>
-            <p className="small muted"><StaticText source="Ces identifiants ne seront plus affichés après fermeture. Le parent peut modifier son mot de passe dans les réglages du compte." /></p>
-          </>
+        {link ? (
+          <AccessLinkBox
+            access={link}
+            emailDelivery={access.emailDelivery}
+            smsDelivery={access.smsDelivery}
+            recipientLabel={__snaT('Famille')}
+          />
         ) : (
-          <p className="small muted">{<StaticText source={"Aucun nouvel identifiant n’a été généré : la famille possède déjà un compte et son mot de passe reste inchangé. Utilisez « Nouveau mot de passe » pour le régénérer."} />}</p>
+          <p className="small muted">{<StaticText source={"Aucun nouveau lien n’a été créé : la famille possède déjà un compte et son mot de passe reste inchangé. Utilisez « Nouvel accès » pour régénérer un lien."} />}</p>
         )}
         {hasPendingCard && <div className="callout info small"><CreditCard size={16} /><span><StaticText source="Fermez cette fenêtre pour ouvrir l’aperçu de la carte scolaire." /></span></div>}
       </div>
@@ -1202,7 +1146,6 @@ function ParentAccessModal({ access, onClose, hasPendingCard }: { access: Parent
   );
 }
 
-/** Bloc « accès parent » de l'onglet Famille : état du compte + actions. */
 function ParentAccessPanel({
   studentId, guardianEmail, hasAccount, canManage, onParentAccess,
 }: {
@@ -1216,7 +1159,7 @@ function ParentAccessPanel({
   const open = useMutation({
     mutationFn: (resetPassword: boolean) => post<{ parentAccess: ParentAccess }>(`/students/${studentId}/parent-access`, { reset: resetPassword }),
     onSuccess: (result) => {
-      if (result.parentAccess?.credentials) onParentAccess(result.parentAccess);
+      if (result.parentAccess?.accessLink) onParentAccess(result.parentAccess);
       else toast.info('Compte déjà actif', result.parentAccess?.message ?? 'La famille dispose déjà de son accès.');
       queryClient.invalidateQueries({ queryKey: ['student', studentId] });
       queryClient.invalidateQueries({ queryKey: ['family-notifications', studentId] });
@@ -1241,7 +1184,7 @@ function ParentAccessPanel({
           {hasAccount
             ? 'La famille se connecte avec son adresse et retrouve cet élève dans « Mes enfants ».'
             : guardianEmail
-              ? `L’accès est prêt : un clic crée le compte parent de ${guardianEmail} avec un mot de passe provisoire.`
+              ? `L’accès est prêt : un clic crée le compte parent de ${guardianEmail} avec un lien personnel pour choisir son mot de passe.`
               : 'Renseignez l’e-mail du tuteur sur la fiche : l’accès parent s’ouvre alors automatiquement.'}
         </p>
         {canManage && guardianEmail && (
@@ -1253,7 +1196,7 @@ function ParentAccessPanel({
                 icon={KeyRound}
                 loading={open.isPending && reset}
                 onClick={() => { setReset(true); open.mutate(true); }}
-              >{<StaticText source={"Nouveau mot de passe"} />}</Button>
+              >{<StaticText source={"Nouvel accès"} />}</Button>
             ) : (
               <Button
                 size="sm"
@@ -1410,10 +1353,9 @@ function ParentChildAccount({
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [credentials, setCredentials] = useState<ChildAccessCredentials | null>(null);
+  const [credentials, setCredentials] = useState<ChildAccessLinkResult | null>(null);
   const [error, setError] = useState('');
   const [confirmSuspend, setConfirmSuspend] = useState(false);
-  const [copied, setCopied] = useState<'loginId' | 'password' | null>(null);
   const childAccess = access;
 
   function saveAccess(next: NonNullable<StudentDetail['childAccess']>) {
@@ -1424,12 +1366,12 @@ function ParentChildAccount({
   }
 
   const create = useMutation({
-    mutationFn: () => post<{ childAccess: NonNullable<StudentDetail['childAccess']>; credentials: ChildAccessCredentials }>(
+    mutationFn: () => post<ChildAccessApiResult>(
       `/students/${studentId}/child-access`, {},
     ),
     onSuccess: (result) => {
-      setError(''); setCredentials(result.credentials); saveAccess(result.childAccess);
-      toast.success('Accès individuel créé', `L'identifiant de ${studentName} est prêt à transmettre en privé.`);
+      setError(''); setCredentials(childLinkResult(result)); saveAccess(result.childAccess);
+      toast.success('Accès individuel créé', `Un lien personnel a été préparé pour ${studentName}.`);
     },
     onError: (err) => setError(err instanceof Error ? err.message : 'Impossible de créer cet accès.'),
   });
@@ -1445,12 +1387,12 @@ function ParentChildAccount({
     onError: (err) => setError(err instanceof Error ? err.message : 'Impossible de modifier cet accès.'),
   });
   const reset = useMutation({
-    mutationFn: () => post<{ childAccess: NonNullable<StudentDetail['childAccess']>; credentials: ChildAccessCredentials }>(
+    mutationFn: () => post<ChildAccessApiResult>(
       `/students/${studentId}/child-access/reset-password`, {},
     ),
     onSuccess: (result) => {
-      setError(''); setCredentials(result.credentials); saveAccess(result.childAccess);
-      toast.success('Mot de passe renouvelé', 'Les anciennes sessions de connexion ont été révoquées.');
+      setError(''); setCredentials(childLinkResult(result)); saveAccess(result.childAccess);
+      toast.success('Nouveau lien créé', 'Les anciennes sessions et l’ancien lien ne fonctionnent plus.');
     },
     onError: (err) => setError(err instanceof Error ? err.message : 'Impossible de réinitialiser le mot de passe.'),
   });
@@ -1464,16 +1406,6 @@ function ParentChildAccount({
   const statusTone = childAccess?.status === 'actif' ? 'success'
     : childAccess?.status === 'non_cree' ? 'neutral'
       : childAccess?.status === 'suspendu' ? 'warning' : 'danger';
-
-  async function copyCredential(kind: 'loginId' | 'password', value: string) {
-    try {
-      await navigator.clipboard?.writeText(value);
-      setCopied(kind);
-      window.setTimeout(() => setCopied((current) => current === kind ? null : current), 1800);
-    } catch {
-      setError('Copie impossible sur cet appareil. Sélectionnez le texte pour le copier.');
-    }
-  }
 
   return <>
     <Card className="card-pad">
@@ -1489,7 +1421,7 @@ function ParentChildAccount({
         <p className="small muted mt-12">Le portail individuel n’est pas activé pour le moment. Contactez l’établissement si vous souhaitez demander cet accès.</p>
       ) : childAccess.status === 'non_cree' ? (
         <div className="stack gap-8 mt-12">
-          <p className="small muted">Vous recevrez un identifiant propre à l’enfant et un mot de passe à lui remettre. Vous pourrez ensuite suspendre l’accès ou renouveler son mot de passe depuis cette fiche.</p>
+          <p className="small muted">Vous recevrez un identifiant propre à l’enfant et un lien personnel pour qu’il choisisse son mot de passe. Vous pourrez ensuite suspendre l’accès ou générer un nouveau lien depuis cette fiche.</p>
           <Button variant="primary" icon={KeyRound} loading={create.isPending}
             disabled={busy || studentStatus !== 'actif'} onClick={() => { setError(''); create.mutate(); }}>
             Accorder un accès individuel
@@ -1506,7 +1438,7 @@ function ParentChildAccount({
           <div className="row gap-8 wrap">
             <Button size="sm" variant="secondary" icon={KeyRound} loading={reset.isPending}
               disabled={busy || !childAccess.loginId || studentStatus !== 'actif'} onClick={() => { setError(''); reset.mutate(); }}>
-              Renouveler le mot de passe
+              Nouveau lien d’accès
             </Button>
             {childAccess.enabled ? (
               <Button size="sm" variant="soft-danger" icon={ShieldCheck} disabled={busy}
@@ -1523,21 +1455,17 @@ function ParentChildAccount({
 
       {credentials && <div className="callout success stack gap-8 mt-16">
         <div>
-          <strong>Identifiants prêts à transmettre</strong>
-          <p className="tiny"><StaticText source="Le mot de passe provisoire doit être remplacé lors de la première connexion, avant l’accès au portail." /></p>
-          <p className="tiny">Conservez ces informations et remettez-les à l’enfant en privé. Le mot de passe ne sera plus affiché après fermeture de cette fiche.</p>
+          <strong>Lien personnel de l’enfant</strong>
+          <p className="tiny">L’enfant choisit lui-même son mot de passe. Identifiant de connexion : <code>{credentials.loginId}</code></p>
         </div>
-        <div className="stack gap-6">
-          <label className="label">Identifiant de connexion</label>
-          <div className="row gap-8"><Input readOnly value={credentials.loginId} onFocus={(event) => event.currentTarget.select()} />
-            <IconButton icon={copied === 'loginId' ? Check : Copy} label="Copier l’identifiant" onClick={() => void copyCredential('loginId', credentials.loginId)} /></div>
-          <label className="label">Mot de passe provisoire</label>
-          <div className="row gap-8"><Input readOnly value={credentials.password} onFocus={(event) => event.currentTarget.select()} style={{ fontFamily: 'monospace' }} />
-            <IconButton icon={copied === 'password' ? Check : Copy} label="Copier le mot de passe" onClick={() => void copyCredential('password', credentials.password)} /></div>
-        </div>
+        <AccessLinkBox
+          access={{ url: credentials.url, expiresAt: credentials.expiresAt }}
+          emailDelivery={credentials.emailDelivery}
+          smsDelivery={credentials.smsDelivery}
+          recipientLabel="Famille"
+        />
         <div className="row gap-8 wrap">
-          <Link to={credentials.loginUrl} className="btn btn-secondary btn-sm">Page de connexion</Link>
-          <Button size="sm" variant="ghost" onClick={() => setCredentials(null)}>Masquer les identifiants</Button>
+          <Button size="sm" variant="ghost" onClick={() => setCredentials(null)}>Masquer le lien</Button>
         </div>
       </div>}
     </Card>

@@ -19,7 +19,11 @@ type AccessRequest = {
 type Payload = {
   items: AccessRequest[];
   counts: { open: number; total: number };
-  sender: { from: string; domain: string | null; exists: boolean | null; advice?: string };
+  sender: {
+    from: string; domain: string | null; exists: boolean | null; resendDev?: boolean;
+    verified?: boolean | null; providerStatus?: string | null; providerChecked?: boolean; providerError?: string | null;
+    advice?: string;
+  };
   mail: { configured: boolean; provider: string | null; from: string; fromValid?: boolean; fallbackFrom?: string | null; fallbackUsed?: number };
   advice: string;
 };
@@ -27,7 +31,7 @@ type Payload = {
 /**
  * File d'attente des demandes de réinitialisation dont l'e-mail n'est pas
  * parti (domaine d'expédition en attente, fournisseur indisponible…).
- * L'équipe peut copier un lien, poser un mot de passe temporaire ou clore.
+ * L'équipe peut envoyer un lien sécurisé à usage unique ou clore la demande (aucun mot de passe n'est transmis).
  */
 export function AccessRequestsPanel() {
   const __snaLanguage = useLanguageForStaticUI();
@@ -35,7 +39,7 @@ export function AccessRequestsPanel() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [status, setStatus] = useState('ouverte');
-  const [result, setResult] = useState<{ kind: 'lien' | 'motdepasse'; request: AccessRequest; value: string; sent: boolean } | null>(null);
+  const [result, setResult] = useState<{ kind: 'lien'; request: AccessRequest; value: string; sent: boolean } | null>(null);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['platform', 'access-requests', status],
@@ -55,16 +59,6 @@ export function AccessRequestsPanel() {
       refresh();
     },
     onError: (error: ApiError) => toast.error('Lien impossible', error.message),
-  });
-
-  const passwordMutation = useMutation({
-    mutationFn: (item: AccessRequest) => post<{ password: string; sent: boolean }>(`/platform/access-requests/${item.id}/temp-password`, {}),
-    onSuccess: (payload, item) => {
-      setResult({ kind: 'motdepasse', request: item, value: payload.password, sent: payload.sent });
-      toast.success('Mot de passe temporaire', payload.sent ? 'Le compte a été prévenu par e-mail.' : 'Transmettez-le par téléphone ou SMS.');
-      refresh();
-    },
-    onError: (error: ApiError) => toast.error('Opération impossible', error.message),
   });
 
   const resolveMutation = useMutation({
@@ -92,7 +86,7 @@ export function AccessRequestsPanel() {
             <h3>{__snaT("Demandes d’accès")}</h3>
             <p className="card-sub">
               Comptes qui ont clique sur « Mot de passe oublié » alors que l’e-mail n’a pas pu partir.
-              Vous pouvez renvoyer un lien, poser un mot de passe temporaire ou clore la demande.
+              Vous pouvez renvoyer un lien sécurisé ou clore la demande. Aucun mot de passe n’est transmis.
             </p>
           </div>
           <div className="row gap-8">
@@ -108,23 +102,56 @@ export function AccessRequestsPanel() {
             <div className="callout warning">
               <AlertTriangle size={16} />
               <div>
-                <strong>L’expéditeur enregistré n’est pas exploitable</strong>
+                <strong><StaticText source={"L’expéditeur enregistré n’est pas exploitable"} /></strong>
                 <p className="small">
-                  Il doit contenir une adresse complète (« School Net Academy &lt;no-reply@votre-domaine&gt; »).
-                  En attendant, les envois passent par l’adresse de secours {data.mail.fallbackFrom ?? 'onboarding@resend.dev'}.
+                  <StaticText source={"Corrigez l’adresse d’expédition et vérifiez qu’elle est autorisée par le fournisseur sélectionné."} />
                 </p>
               </div>
             </div>
           )}
-          {data && data.sender.exists === false && (
+          {data?.mail.provider === 'resend' && data.sender.resendDev && (
             <div className="callout warning">
               <AlertTriangle size={16} />
               <div>
-                <strong>Le domaine {data.sender.domain} n’est pas encore vérifié</strong>
+                <strong><StaticText source={"Expéditeur Resend réservé aux tests"} /></strong>
                 <p className="small">
-                  Publiez les enregistrements DKIM/MX/SPF dans le tableau de bord Resend (gratuit), ou activez
-                  un SMTP gratuit (Gmail avec mot de passe d’application). Les messages partent désormais
-                  avec l’expéditeur de secours et restent visibles dans le journal ci-dessous.
+                  <StaticText source={"L’adresse de test @resend.dev est limitée à la boîte du propriétaire de la clé et n’est jamais utilisée pour les destinataires. Les envois aux familles nécessitent un domaine Resend vérifié ou un expéditeur de secours autorisé; sinon, ils échouent."} />
+                </p>
+              </div>
+            </div>
+          )}
+          {data?.mail.provider === 'resend' && data.sender.providerError && (
+            <div className="callout warning">
+              <AlertTriangle size={16} />
+              <div>
+                <strong><StaticText source={"État de l’expéditeur Resend impossible à vérifier"} /></strong>
+                <p className="small">
+                  <StaticText source={"Vérifiez la clé API et réessayez. Tant que Resend n’a pas confirmé le domaine, ne considérez pas les messages comme livrables."} />{' '}
+                  <code>{data.sender.providerError}</code>
+                </p>
+              </div>
+            </div>
+          )}
+          {data?.mail.provider === 'resend' && data.sender.exists === false && (
+            <div className="callout warning">
+              <AlertTriangle size={16} />
+              <div>
+                <strong><StaticText source={"Domaine d’expédition absent du DNS"} /> · {data.sender.domain}</strong>
+                <p className="small">
+                  <StaticText source={"Resend refusera l’expédition tant qu’un domaine valide ne sera pas enregistré et vérifié. Publiez les enregistrements DKIM/SPF du domaine ou choisissez un expéditeur déjà confirmé. Les messages en échec restent visibles et peuvent être relancés après correction."} />
+                </p>
+              </div>
+            </div>
+          )}
+          {data?.mail.provider === 'resend' && !data.sender.resendDev && !data.sender.providerError
+            && data.sender.exists !== false
+            && (data.sender.verified === false || (data.sender.providerChecked && !data.sender.providerStatus)) && (
+            <div className="callout warning">
+              <AlertTriangle size={16} />
+              <div>
+                <strong><StaticText source={"Domaine non vérifié dans ce compte Resend"} /></strong>
+                <p className="small">
+                  <StaticText source={"Resend n’acceptera pas les envois depuis ce domaine tant qu’il n’est pas vérifié. Publiez les enregistrements DKIM/SPF indiqués dans Resend ou choisissez un domaine/expéditeur de secours autorisé. Les messages en échec peuvent être relancés après correction."} />
                 </p>
               </div>
             </div>
@@ -174,7 +201,7 @@ export function AccessRequestsPanel() {
                       <td>{item.attempts}</td>
                       <td>
                         <Badge tone={item.status === 'ouverte' ? 'warning' : 'success'}>
-                          {item.status === 'ouverte' ? 'Ouverte' : 'Traitée'}
+                          {__snaT(item.status === 'ouverte' ? 'Ouverte' : 'Traitée')}
                         </Badge>
                       </td>
                       <td>
@@ -189,13 +216,6 @@ export function AccessRequestsPanel() {
                             >
                               Lien
                             </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              icon={KeyRound}
-                              loading={passwordMutation.isPending && passwordMutation.variables?.id === item.id}
-                              onClick={() => passwordMutation.mutate(item)}
-                            >{<StaticText source={"Mot de passe"} />}</Button>
                             <IconButton icon={Mail} label="Clore la demande" onClick={() => resolveMutation.mutate(item)} />
                           </div>
                         ) : (
@@ -235,7 +255,7 @@ export function AccessRequestsPanel() {
             <div className="callout">
               {result.kind === 'lien' ? <Link2 size={16} /> : <KeyRound size={16} />}
               <div>
-                <strong>{result.kind === 'lien' ? 'Valable 24 heures, à usage unique' : 'À changer dès la première connexion'}</strong>
+                <strong>{result.kind === 'lien' ? 'Valable 72 heures, à usage unique' : 'À changer dès la première connexion'}</strong>
                 <p className="small">
                   {result.sent
                     ? 'Le message est parti : le titulaire n’a rien à faire de plus.'

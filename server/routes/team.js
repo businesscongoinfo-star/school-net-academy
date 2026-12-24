@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { all, db, get, now, run, uid } from '../db.js';
 import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody, schoolIdOf } from '../helpers.js';
 import { hashPassword, revokeAllSessions } from '../auth.js';
-import { temporaryPassword } from '../credentials.js';
+import { issueAccessLink, deliverAccessLink } from '../access-links.js';
 import { activeTeamSeatCount, assertTeamSeatAvailable, teamSeatLimit } from '../teamSeats.js';
 import {
   STAFF_ROLES, staffRoleCatalog, staffRoleLabel, staffModulesOf, staffPermissionsOf,
@@ -36,38 +36,22 @@ const AVATAR_COLORS = ['#0f766e', '#1d4ed8', '#b45309', '#7e22ce', '#be123c', '#
 
 const LOGIN_URL = `${publicAppUrl()}/connexion`;
 
-async function sendTeamCredentials(member, { password, mustChange = true }) {
-  const email = String(member?.email ?? '').trim();
-  if (!email || !password) return { emailStatus: 'echec', error: 'Adresse e-mail ou mot de passe manquant.' };
+/** Lien d'accès équipe (72 h, usage unique) par e-mail et SMS; aucun mot de passe. */
+async function deliverTeamAccessLink(member, accessLink) {
   const tenant = get('SELECT name FROM tenants WHERE id = ?', member.tenant_id)?.name ?? 'votre établissement';
-  const firstName = String(member.name ?? '').trim().split(/\s+/)[0] || '';
-  const credentialLabel = mustChange ? 'Mot de passe provisoire' : 'Mot de passe';
-  const result = await sendMail({
-    to: email,
-    kind: 'acces-equipe',
+  const delivery = await deliverAccessLink({
+    accessLink,
+    toEmail: member.email,
+    toPhone: member.phone,
     tenantId: member.tenant_id ?? null,
-    subject: `Bienvenue : vos identifiants — ${tenant}`,
-    sensitive: true,
-    html: renderEmail({
-      title: 'Votre accès à School Net Academy est prêt',
-      preheader: `Identifiants de connexion à ${tenant}.`,
-      intro: `Bonjour ${firstName},`,
-      blocks: [
-        { text: `Votre compte ${member.role === 'teacher' ? 'enseignant' : 'équipe'} pour ${tenant} est prêt.` },
-        { text: `Identifiant : ${email}` },
-        { text: `${credentialLabel} : ${password}` },
-        ...(mustChange ? [{ text: 'Le remplacement du mot de passe est obligatoire à la première connexion, avant l’accès au portail.' }] : []),
-      ],
-      cta: { label: 'Se connecter à School Net Academy', url: LOGIN_URL },
-      footnote: mustChange
-        ? 'Ces identifiants sont confidentiels. Changez le mot de passe provisoire dès votre première connexion.'
-        : 'Ces identifiants sont confidentiels. Ne les partagez pas et changez votre mot de passe si vous pensez qu’il a été exposé.',
-    }),
-  }).catch(() => ({ status: 'echec', error: 'Échec de livraison du message confidentiel.' }));
-  return {
-    emailStatus: ['envoye', 'en_attente', 'echec'].includes(String(result?.status ?? '')) ? result.status : 'echec',
-    error: result?.error ?? null,
-  };
+    name: member.name,
+    schoolName: tenant,
+    roleLabel: member.role === 'teacher' ? 'enseignant' : 'équipe',
+    loginIdentifier: member.email,
+    recipientType: 'staff',
+    kind: 'acces-equipe',
+  });
+  return { emailStatus: delivery.emailDelivery.status, smsStatus: delivery.smsDelivery.status, error: delivery.emailDelivery.error ?? null };
 }
 
 const staffRow = (row) => ({
@@ -310,10 +294,9 @@ const createSchema = z.object({
   staffRole: z.enum(Object.keys(STAFF_ROLES)).or(z.string().min(2)),
   phone: z.string().max(40).nullable().optional(),
   title: z.string().max(90).nullable().optional(),
-  password: z.string().min(8, 'Mot de passe : 8 caractères minimum.').max(120).optional(),
 });
 
-/** Création d'un membre : renvoie une seule fois les identifiants d'accès. */
+/** Création d'un membre : le membre reçoit un lien sécurisé pour choisir son mot de passe. */
 router.post('/', asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (req.user.role !== 'admin') throw forbidden("Seule la direction peut créer des accès.");
@@ -324,10 +307,12 @@ router.post('/', asyncHandler(async (req, res) => {
   const role = assertStaffRole(data.staffRole, tenant);
   const email = data.email.toLowerCase().trim();
   const ts = now();
-  const password = data.password?.trim() || temporaryPassword();
-  const mustChange = !data.password?.trim();
+  // Aucun mot de passe n'est généré ni transmis : le secret inaccessible ci-dessous
+  // est remplacé par le membre via le lien à usage unique.
+  const inaccessiblePassword = crypto.randomBytes(48).toString('hex');
   const accountRole = staffAccountRoleOf(role);
   const id = uid('usr');
+  let accessLink;
   let transactionStarted = false;
   try {
     // Sérialise le contrôle de capacité et l'insertion afin que deux créations
@@ -343,11 +328,12 @@ router.post('/', asyncHandler(async (req, res) => {
                           platform_role, tenant_id, created_at, updated_at,
                           staff_role, status, created_by, must_change_password)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'actif', ?, ?)`,
-      id, email, hashPassword(password), data.name.trim(), accountRole,
+      id, email, hashPassword(inaccessiblePassword), data.name.trim(), accountRole,
       data.phone?.trim() || null, data.title?.trim() || staffRoleLabel(role),
       AVATAR_COLORS[crypto.randomInt(AVATAR_COLORS.length)],
-      schoolId, ts, ts, role, req.user.id, Number(mustChange),
+      schoolId, ts, ts, role, req.user.id, 1,
     );
+    accessLink = issueAccessLink({ userId: id, tenantId: schoolId, createdBy: req.user.id, kind: 'equipe' });
     db.exec('COMMIT');
     transactionStarted = false;
   } catch (error) {
@@ -356,11 +342,10 @@ router.post('/', asyncHandler(async (req, res) => {
   }
 
   const createdMember = get('SELECT * FROM users WHERE id = ?', id);
-  const delivery = await sendTeamCredentials(createdMember, { password, mustChange });
+  const delivery = await deliverTeamAccessLink(createdMember, accessLink);
   res.status(201).json({
     member: staffRow(createdMember),
-    // Affiché une seule fois à la direction; le mot de passe n'est jamais stocké dans l'outbox.
-    credentials: { email, password, name: data.name.trim(), mustChange, loginUrl: LOGIN_URL },
+    accessLink,
     access: { delivery },
   });
 }));
@@ -451,7 +436,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   res.json({ member: staffRow(get('SELECT * FROM users WHERE id = ?', member.id)) });
 }));
 
-/** Nouveau mot de passe provisoire, affiché une seule fois. */
+/** Nouveau lien d'accès : l'ancien mot de passe ne fonctionne plus, le membre en choisit un autre. */
 router.post('/:id/password', asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (req.user.role !== 'admin') throw forbidden("Seule la direction peut régénérer un accès.");
@@ -459,13 +444,17 @@ router.post('/:id/password', asyncHandler(async (req, res) => {
   const member = get(`SELECT * FROM users WHERE id = ? AND tenant_id = ? AND platform_role IS NULL
     AND role IN ('admin','staff','teacher') AND deleted_at IS NULL`, req.params.id, schoolId ?? '');
   if (!member) throw notFound('Membre introuvable dans votre établissement.');
-  const password = temporaryPassword();
-  run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', hashPassword(password), now(), member.id);
+  if ((member.status ?? 'actif') !== 'actif') {
+    throw badRequest("Cet accès est suspendu : réactivez-le avant de transmettre un lien.");
+  }
+  run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?',
+    hashPassword(crypto.randomBytes(48).toString('hex')), now(), member.id);
   revokeAllSessions(member.id);
-  const delivery = await sendTeamCredentials(member, { password, mustChange: true });
+  const accessLink = issueAccessLink({ userId: member.id, tenantId: schoolId, createdBy: req.user.id, kind: 'equipe' });
+  const delivery = await deliverTeamAccessLink(member, accessLink);
   res.json({
     member: staffRow(get('SELECT * FROM users WHERE id = ?', member.id)),
-    credentials: { email: member.email, password, name: member.name, mustChange: true, loginUrl: LOGIN_URL },
+    accessLink,
     access: { delivery },
   });
 }));
@@ -488,17 +477,10 @@ router.post('/:id/access-link', asyncHandler(async (req, res) => {
   if ((member.status ?? 'actif') !== 'actif') {
     throw badRequest("Cet accès est suspendu : réactivez-le avant de transmettre un lien.");
   }
-  const token = crypto.randomBytes(24).toString('hex');
-  const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
-  run(
-    `INSERT INTO access_links (token, user_id, tenant_id, created_by, kind, expires_at, used_at, created_at)
-     VALUES (?, ?, ?, ?, 'acces', ?, NULL, ?)`,
-    token, member.id, schoolId, req.user.id, expiresAt, now(),
-  );
-  const base = publicAppUrl();
+  const accessLink = issueAccessLink({ userId: member.id, tenantId: schoolId, createdBy: req.user.id, kind: 'equipe' });
   res.status(201).json({
-    link: `${base}/invitation?token=${token}`,
-    expiresAt,
+    link: accessLink.url,
+    expiresAt: accessLink.expiresAt,
     member: staffRow(member),
   });
 }));

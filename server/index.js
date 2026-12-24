@@ -3,7 +3,7 @@
  * En serverless (Vercel), c'est `api/index.js` qui importe `server/app.js`.
  */
 import { app, PORT, ready } from './app.js';
-import { flush } from './persist.js';
+import { flush, persistNow } from './persist.js';
 import { persistenceMode } from './persist.js';
 import { mailReady } from './settings.js';
 import { flushMailQueue } from './mailer.js';
@@ -11,6 +11,8 @@ import { runAutomaticAbsenceJob } from './attendanceAutomation.js';
 import { runAutomaticDunningJob } from './financeDunning.js';
 import { runSchoolExpiryAlerts } from './superadmin-alerts.js';
 import { runScheduledEducationNews } from './newsAutomation.js';
+import { runDailyTenantBackups, runWeeklyTenantReports } from './tenantBackups.js';
+import { runGmailInboxWorker } from './gmailInbox.js';
 
 /*
  * Un envoi de notification ou une intégration qui échoue ne doit jamais arrêter
@@ -130,6 +132,52 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   const educationNewsTimer = setInterval(() => { void runEducationNews(); }, 60_000);
   educationNewsTimer.unref?.();
   setTimeout(() => { void runEducationNews(); }, 15_000).unref?.();
+
+  // Sauvegarde quotidienne par établissement et bilan hebdomadaire : une tâche
+  // horaire idempotente (index uniques jour/semaine), reprise après redémarrage.
+  let tenantBackupsJobRunning = false;
+  const runTenantBackups = async () => {
+    if (tenantBackupsJobRunning) return;
+    tenantBackupsJobRunning = true;
+    try {
+      const backups = await runDailyTenantBackups();
+      const reports = runWeeklyTenantReports();
+      if (reports.created || backups.envoyees || backups.echecs || backups.sansTransport) await persistNow();
+      if (backups.envoyees || backups.echecs || backups.sansTransport || reports.created) {
+        console.log(`[sauvegardes] ${backups.envoyees} envoyée(s), ${backups.echecs} échec(s), ${backups.sansTransport} sans transport · ${reports.created} bilan(s)`);
+      }
+    } catch (error) {
+      console.error('[sauvegardes] tâche indisponible :', error?.message ?? error);
+    } finally {
+      tenantBackupsJobRunning = false;
+    }
+  };
+  const tenantBackupsTimer = setInterval(() => { void runTenantBackups(); }, 60 * 60_000);
+  tenantBackupsTimer.unref?.();
+  setTimeout(() => { void runTenantBackups(); }, 30_000).unref?.();
+
+  let gmailInboxJobRunning = false;
+  const runGmailInbox = async () => {
+    if (gmailInboxJobRunning) return;
+    gmailInboxJobRunning = true;
+    try {
+      const result = await runGmailInboxWorker();
+      if (result.saved === false || !result.ok) {
+        console.warn(`[gmail-inbox] synchronisation différée : ${result.reason ?? result.error ?? 'état partagé non confirmé'}`);
+      } else if (result.imported) {
+        console.log(`[gmail-inbox] ${result.imported} message(s) importé(s), ${result.pages ?? 0} page(s)`);
+      }
+    } catch {
+      console.error('[gmail-inbox] synchronisation indisponible; une reprise est prévue.');
+    } finally {
+      gmailInboxJobRunning = false;
+    }
+  };
+  // Synchronisation légère toutes les cinq minutes; le cron Vercel utilise le
+  // même verrou d'instantané et les identifiants Gmail dédupliqués.
+  const gmailInboxTimer = setInterval(() => { void runGmailInbox(); }, 5 * 60_000);
+  gmailInboxTimer.unref?.();
+  setTimeout(() => { void runGmailInbox(); }, 20_000).unref?.();
 });
 
 const shutdown = async () => {

@@ -57,26 +57,26 @@ export function HealthTab() {
           label="Requêtes suivies"
           value={formatNumber(metrics.totals.requests)}
           icon={Activity}
-          foot={`Fenêtre ${metrics.window} · ${metrics.totals.routes} routes`}
+          foot={<StaticText source="Fenêtre {window} · {routes} routes" values={{ window: metrics.window, routes: metrics.totals.routes }} />}
         />
         <StatCard
           label="Latence moyenne"
           value={`${metrics.totals.avgMs} ms`}
           icon={Timer}
           tone="primary"
-          foot={`p95 ${metrics.totals.p95Ms} ms · budget ${budgets.api} ms`}
+          foot={<StaticText source="p95 {p95} ms · budget {budget} ms" values={{ p95: metrics.totals.p95Ms, budget: budgets.api }} />}
         />
         <StatCard
           label="Taux d’erreur serveur"
           value={`${metrics.totals.errorRate} %`}
           icon={metrics.totals.serverErrors ? AlertTriangle : CheckCircle2}
-          foot={`${formatNumber(metrics.totals.serverErrors)} erreur(s) 5xx · ${formatNumber(metrics.totals.clientErrors)} 4xx`}
+          foot={<StaticText source="{serverErrors} erreur(s) 5xx · {clientErrors} 4xx" values={{ serverErrors: formatNumber(metrics.totals.serverErrors), clientErrors: formatNumber(metrics.totals.clientErrors) }} />}
         />
         <StatCard
           label="Requêtes lentes"
           value={formatNumber(metrics.totals.slowRequests)}
           icon={Gauge}
-          foot={`Seuil ${metrics.totals.slowThreshold} ms · max ${metrics.totals.slowestMs} ms`}
+          foot={<StaticText source="Seuil {slow} ms · max {max} ms" values={{ slow: metrics.totals.slowThreshold, max: metrics.totals.slowestMs }} />}
         />
       </div>
 
@@ -153,7 +153,7 @@ export function HealthTab() {
           })}
         </div>
         <div className="row gap-8 tiny muted">
-          <span className="row gap-4"><TrendingDown size={12} /> {p95Ok ? 'Latence dans le budget' : 'Latence au-dessus du budget mobile'}</span>
+          <span className="row gap-4"><TrendingDown size={12} /> <StaticText source={p95Ok ? 'Latence dans le budget' : 'Latence au-dessus du budget mobile'} /></span>
           <span>· {metrics.persistedBuckets} relevés persistés</span>
         </div>
       </Card>

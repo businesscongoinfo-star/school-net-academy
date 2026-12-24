@@ -13,6 +13,7 @@ import {
   COUNTRY_PROFILES, reportProfileFor, reportSettingsOf, saveReportSettings,
 } from '../reportProfiles.js';
 import { brandingOf, cleanImage, clearBrandingCache } from '../branding.js';
+import { listTenantBackups, listTenantReports } from '../tenantBackups.js';
 
 const router = Router();
 
@@ -50,6 +51,19 @@ const shape = (school) => ({
   cardSignerName: school.card_signer_name ?? null,
   cardSignerTitle: school.card_signer_title ?? null,
 });
+
+/** Bilans hebdomadaires et sauvegardes quotidiennes de l'établissement, consultables dans l'application. */
+router.get('/continuity', asyncHandler(async (req, res) => {
+  if (req.user?.role !== 'admin') throw forbidden('Seule la direction consulte les bilans et sauvegardes.');
+  const tenantId = schoolIdOf(req.user);
+  if (!tenantId) throw forbidden('Aucun établissement rattaché à ce compte.');
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    reports: listTenantReports(tenantId),
+    backups: listTenantBackups(tenantId),
+    note: 'Une sauvegarde est envoyée chaque jour par e-mail à la direction, sans copie conservée sur le serveur. Le bilan couvre la semaine précédente.',
+  });
+}));
 
 router.get('/profile', asyncHandler(async (req, res) => {
   res.json({ school: shape(loadSchool(req)) });

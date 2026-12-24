@@ -20,12 +20,24 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/cron/gmail-inbox",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/cron/dunning",
       "schedule": "0 6 * * *"
     },
     {
       "path": "/api/cron/education-news",
       "schedule": "0-9 6,17 * * *"
+    },
+    {
+      "path": "/api/cron/backups",
+      "schedule": "30 1 * * *"
+    },
+    {
+      "path": "/api/cron/weekly-reports",
+      "schedule": "0 7 * * 1"
     }
   ],
   "rewrites": [

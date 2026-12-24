@@ -673,7 +673,7 @@ router.post('/:id/enroll', asyncHandler(async (req, res) => {
   let emailDelivery = null;
   let smsDelivery = null;
   let enrollmentNoticeDelivery = null;
-  if (access?.credentials) {
+  if (access?.accessLink) {
     [emailDelivery, smsDelivery] = await Promise.all([
       emailParentCredentials(access, `${firstName} ${lastName}`),
       smsParentCredentials(access),

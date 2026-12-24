@@ -10,7 +10,10 @@
  * Les valeurs stockées en base (`report_settings`) sont prioritaires sur les
  * valeurs préconfigurées.
  */
-import { get, run, now } from './db.js';
+import { all, get, run, now } from './db.js';
+import { AFRICAN_COUNTRIES, AFRICAN_COUNTRY_BY_CODE } from './africanCountries.js';
+import { recordAudit } from './audit.js';
+import { badRequest } from './helpers.js';
 
 /** Mentions génériques de départ sur une échelle de 20, entièrement ajustables. */
 const MENTIONS_20 = [
@@ -165,6 +168,52 @@ function genericCountryProfile(codeOrName) {
   };
 }
 
+const HEADING_KEYS = ['class', 'section', 'subject', 'coefficient'];
+
+/** Modèle prédéfini d'un code pays, sans réglage de la super-administration. */
+function presetFor(code) {
+  return COUNTRY_PROFILES[code] ?? genericCountryProfile(code);
+}
+
+const parseJson = (raw, fallback) => {
+  if (raw === null || raw === undefined) return fallback;
+  try {
+    return JSON.parse(raw) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+function countryOverrideRow(code) {
+  return code ? get('SELECT * FROM country_report_profiles WHERE country_code = ?', String(code).toUpperCase()) ?? null : null;
+}
+
+/** Superpose le réglage de la super-administration au modèle prédéfini ; NULL garde le prédéfini. */
+function applyCountryOverride(model, row) {
+  if (!row) return model;
+  const next = { ...model };
+  if (row.ministry !== null) next.ministry = row.ministry;
+  if (row.division !== null) next.division = row.division;
+  if (row.period_label !== null) next.periodLabel = row.period_label;
+  if (row.periods !== null) next.periods = Number(row.periods);
+  if (row.scale !== null) next.scale = Number(row.scale);
+  if (row.passing_score !== null) next.passing = Number(row.passing_score);
+  const signatures = parseJson(row.signatures, null);
+  if (Array.isArray(signatures) && signatures.length) next.signatures = signatures;
+  const mentions = parseJson(row.mentions, null);
+  if (Array.isArray(mentions) && mentions.length) next.mentions = mentions;
+  const headings = parseJson(row.headings, null);
+  if (headings && typeof headings === 'object') next.headings = { ...model.headings, ...headings };
+  next.fromPlatform = true;
+  return next;
+}
+
+/** Modèle pays effectif : prédéfini, puis réglage de la super-administration. */
+export function effectiveCountryProfile(codeOrName) {
+  const preset = countryProfile(codeOrName);
+  return applyCountryOverride(preset, countryOverrideRow(preset.code));
+}
+
 /** Retrouve un modèle par code ISO (« CG ») ou par nom (« Congo-Brazzaville »). */
 export function countryProfile(codeOrName) {
   const value = String(codeOrName ?? '').trim();
@@ -210,7 +259,7 @@ export function reportProfileFor(schoolId, { countryCode, country } = {}) {
   }
   const stored = (schoolId && get('SELECT * FROM report_settings WHERE school_id = ?', schoolId)) || null;
   const selectedCountry = stored?.country_code || tenantCode || tenantCountry;
-  const model = countryProfile(selectedCountry);
+  const model = effectiveCountryProfile(selectedCountry);
   const scale = Number(stored?.scale) > 0 ? Number(stored.scale) : Number(model.scale) || 20;
   const scaled = reportProfileAtScale(model, scale, stored?.passing_score);
 
@@ -224,8 +273,8 @@ export function reportProfileFor(schoolId, { countryCode, country } = {}) {
       ? String(model.division || '') : String(stored.division),
     periodLabel: String(stored?.period_label || model.periodLabel),
     howManyPeriods: Number(stored?.periods || model.periods),
-    from: stored ? 'établissement' : (COUNTRY_PROFILES[model.code] ? 'pays' : 'base'),
-    usesGenericBase: !COUNTRY_PROFILES[model.code],
+    from: stored ? 'établissement' : (model.fromPlatform ? 'plateforme' : (COUNTRY_PROFILES[model.code] ? 'pays' : 'base')),
+    usesGenericBase: !COUNTRY_PROFILES[model.code] && !model.fromPlatform,
     editable: Boolean(schoolId),
   };
 }
@@ -266,7 +315,7 @@ export function saveReportSettings(schoolId, payload = {}) {
   const current = reportSettingsOf(schoolId);
   const tenant = get('SELECT country_code AS countryCode, country FROM tenants WHERE id = ?', schoolId);
   const countryCode = String(payload.countryCode ?? current?.country_code ?? tenant?.countryCode ?? '').toUpperCase().slice(0, 2) || null;
-  const model = countryProfile(countryCode || tenant?.country);
+  const model = effectiveCountryProfile(countryCode || tenant?.country);
   const scale = Number(payload.scale ?? current?.scale ?? model.scale);
   const defaultPassing = reportProfileAtScale(model, scale).passing;
   const storedPassing = current?.passing_score === null || current?.passing_score === undefined
@@ -296,4 +345,129 @@ export function saveReportSettings(schoolId, payload = {}) {
     next.ministry, next.division, next.updated_at,
   );
   return reportSettingsOf(schoolId);
+}
+
+/** Vue plate d'un modèle, telle qu'affichée par la super-administration. */
+function profileView(model) {
+  return {
+    ministry: String(model.ministry ?? ''),
+    division: String(model.division ?? ''),
+    periodLabel: String(model.periodLabel ?? ''),
+    periods: Number(model.periods) || 3,
+    scale: Number(model.scale) || 20,
+    passing: Number(model.passing) || 10,
+    signatures: [...(model.signatures ?? [])],
+    mentions: (model.mentions ?? MENTIONS_20).map((entry) => ({ min: Number(entry.min), label: String(entry.label) })),
+    headings: { ...model.headings },
+  };
+}
+
+/** Liste des 54 pays d'Afrique : modèle prédéfini, réglage plateforme et modèle effectif. */
+export function countryReportProfilesList() {
+  const rows = new Map(all('SELECT * FROM country_report_profiles').map((row) => [row.country_code, row]));
+  return AFRICAN_COUNTRIES.map((country) => {
+    const preset = presetFor(country.code);
+    const row = rows.get(country.code) ?? null;
+    const effective = applyCountryOverride(preset, row);
+    return {
+      code: country.code,
+      name: country.name,
+      region: country.region,
+      hasPreset: Boolean(COUNTRY_PROFILES[country.code]),
+      hasOverride: Boolean(row),
+      updatedAt: row?.updated_at ?? null,
+      profile: profileView(effective),
+      preset: profileView(preset),
+    };
+  });
+}
+
+/**
+ * Enregistre le modèle d'un pays. Chaque valeur identique au prédéfini n'est pas stockée :
+ * le pays suit ainsi les évolutions du modèle prédéfini tant qu'il ne l'a pas changé.
+ */
+export function saveCountryReportProfile(codeInput, payload = {}, { req = null, actorId = null } = {}) {
+  const code = String(codeInput ?? '').toUpperCase();
+  const country = AFRICAN_COUNTRY_BY_CODE.get(code);
+  if (!country) throw badRequest('Pays inconnu ou hors Afrique.');
+  const preset = presetFor(code);
+  const before = applyCountryOverride(preset, countryOverrideRow(code));
+  const scale = payload.scale ?? Number(before.scale) ?? 20;
+  if (!(scale > 0 && scale <= 1000)) throw badRequest('Échelle de notes invalide.');
+  if (scale !== Number(before.scale) && (!payload.mentions || payload.passing === undefined)) {
+    throw badRequest('Changer l’échelle exige le seuil de réussite et les mentions dans la nouvelle échelle.');
+  }
+  const passing = payload.passing ?? Number(before.passing);
+  if (!(passing >= 0 && passing <= scale)) throw badRequest('Seuil de réussite hors de l’échelle.');
+  const mentions = payload.mentions
+    ? [...payload.mentions].sort((a, b) => b.min - a.min)
+    : null;
+  if (mentions) {
+    if (mentions.some((entry) => entry.min > scale)) throw badRequest('Une mention dépasse l’échelle.');
+    if (mentions[mentions.length - 1].min !== 0) throw badRequest('La dernière mention doit commencer à 0.');
+  }
+  const headings = payload.headings ? Object.fromEntries(
+    Object.entries(payload.headings).filter(([key]) => HEADING_KEYS.includes(key)),
+  ) : null;
+
+  const requested = {
+    ministry: payload.ministry === undefined ? String(before.ministry ?? '') : payload.ministry ?? '',
+    division: payload.division === undefined ? String(before.division ?? '') : payload.division ?? '',
+    periodLabel: payload.periodLabel === undefined ? before.periodLabel : payload.periodLabel ?? before.periodLabel,
+    periods: payload.periods ?? before.periods,
+    scale,
+    passing,
+    signatures: payload.signatures ?? before.signatures,
+    mentions: mentions ?? before.mentions,
+    headings: { ...before.headings, ...(headings ?? {}) },
+  };
+  // Ne stocke que les écarts avec le modèle prédéfini.
+  const differs = (value, base) => JSON.stringify(value) !== JSON.stringify(base);
+  const stored = {
+    ministry: differs(requested.ministry, String(preset.ministry ?? '')) ? requested.ministry : null,
+    division: differs(requested.division, String(preset.division ?? '')) ? requested.division : null,
+    period_label: differs(requested.periodLabel, preset.periodLabel) ? requested.periodLabel : null,
+    periods: differs(requested.periods, preset.periods) ? requested.periods : null,
+    scale: differs(requested.scale, preset.scale) ? requested.scale : null,
+    passing_score: differs(requested.passing, preset.passing) ? requested.passing : null,
+    signatures: differs(requested.signatures, preset.signatures) ? JSON.stringify(requested.signatures) : null,
+    mentions: differs(requested.mentions, preset.mentions) ? JSON.stringify(requested.mentions) : null,
+    headings: differs(requested.headings, preset.headings) ? JSON.stringify(requested.headings) : null,
+  };
+  const allDefault = Object.values(stored).every((value) => value === null);
+  if (allDefault) {
+    run('DELETE FROM country_report_profiles WHERE country_code = ?', code);
+  } else {
+    run(
+      `INSERT INTO country_report_profiles (country_code, ministry, division, period_label, periods, scale, passing_score,
+         signatures, headings, mentions, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(country_code) DO UPDATE SET
+         ministry = excluded.ministry, division = excluded.division, period_label = excluded.period_label,
+         periods = excluded.periods, scale = excluded.scale, passing_score = excluded.passing_score,
+         signatures = excluded.signatures, headings = excluded.headings, mentions = excluded.mentions,
+         updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      code, stored.ministry, stored.division, stored.period_label, stored.periods, stored.scale, stored.passing_score,
+      stored.signatures, stored.headings, stored.mentions, actorId ?? req?.user?.id ?? null, now(),
+    );
+  }
+  const after = applyCountryOverride(preset, countryOverrideRow(code));
+  recordAudit({
+    req, action: 'bulletin_pays.modifie', entity: 'country_report_profile', entityId: code,
+    before: profileView(before), after: profileView(after),
+  });
+  return { code, name: country.name, hasOverride: !allDefault, profile: profileView(after), preset: profileView(preset) };
+}
+
+/** Retire le réglage d'un pays : le modèle prédéfini reprend effet. */
+export function resetCountryReportProfile(codeInput, { req = null } = {}) {
+  const code = String(codeInput ?? '').toUpperCase();
+  if (!AFRICAN_COUNTRY_BY_CODE.has(code)) throw badRequest('Pays inconnu ou hors Afrique.');
+  const before = applyCountryOverride(presetFor(code), countryOverrideRow(code));
+  run('DELETE FROM country_report_profiles WHERE country_code = ?', code);
+  recordAudit({
+    req, action: 'bulletin_pays.reinitialise', entity: 'country_report_profile', entityId: code,
+    before: profileView(before), after: profileView(presetFor(code)),
+  });
+  return { code, hasOverride: false, profile: profileView(presetFor(code)) };
 }

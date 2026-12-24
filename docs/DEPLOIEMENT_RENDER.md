@@ -44,6 +44,35 @@ l'alternative recommandée quand Vercel bloque.
    démarrage. Les variables `SUPERADMIN_*` ne servent qu'en l'absence
    d'instantané ; elles peuvent être laissées telles quelles.
 
+## Secours e-mail si le quota Google Apps Script est atteint
+
+Le relais Google reste prioritaire. Pour éviter l'arrêt des notifications quand
+Apps Script renvoie `Service invoked too many times for one day: email`, un
+secours Brevo peut être activé explicitement dans **Plateforme → Intégrations →
+E-mail** : sélectionnez le relais maison, choisissez **Brevo — secours**,
+confirmez l'expéditeur dans Brevo → **Expéditeurs**, puis collez la clé API v3.
+L'adresse utilisée par le secours doit correspondre exactement à l'expéditeur
+confirmé; un domaine personnalisé n'est pas obligatoire. Le secours passe par
+l'API HTTPS et n'exige donc pas l'ouverture des ports SMTP.
+
+La bascule ne s'active que pour l'erreur exacte de quota quotidien — pas pour
+une panne réseau ou une autre erreur du relais. Une fois activée, elle couvre
+aussi les codes/liens de sécurité; le corps contenant le code ou le lien n'est
+pas conservé dans la base ni dans la file locale, mais il est transmis à Brevo
+pour livraison lors de la bascule. N'activez cette option que si ce traitement
+est accepté. Lors de l'enregistrement, les
+e-mails ordinaires en échec pour quota peuvent être repris sans attendre la
+fenêtre de 24 h. Le statut de livraison indique le fournisseur qui a accepté le
+message; une acceptation ne garantit pas sa réception.
+
+La clé API saisie dans l'interface est enregistrée côté serveur et masquée dans
+les réglages renvoyés au navigateur. En configuration par variables Render, les
+noms équivalents sont `MAIL_QUOTA_FALLBACK_PROVIDER=brevo`, `BREVO_API_KEY` et
+`MAIL_QUOTA_FALLBACK_FROM` (optionnel, adresse confirmée; sinon `MAIL_FROM` ou
+l'adresse configurée est réutilisée). Sans clé valide, expéditeur confirmé et
+compte Brevo autorisé à envoyer, le secours ne peut pas livrer; aucun test de
+production n'est effectué automatiquement.
+
 ## Tâche planifiée des absences
 
 Le serveur Node démarre le même job automatique toutes les 60 secondes, mais il ne marque rien tant que la direction n’a pas activé la règle dans **Présences**. Le cron Vercel déclenche aussi `/api/cron/attendance` chaque minute (le plan Vercel doit autoriser cette fréquence; sinon, utilisez le planificateur Node/Render) : configurez `CRON_SECRET` (ou `ATTENDANCE_CRON_SECRET`) dans Vercel pour autoriser son en-tête Bearer. Si Render et Vercel doivent agir sur les mêmes dossiers, vérifiez qu’ils partagent le même projet Supabase et le même `SNAPSHOT_ID`, et que la migration `app_locks` / `claim_lock` est appliquée. Le bail partagé sérialise les exécutions et les marqueurs évitent les absences en double. Des instantanés distincts sont des environnements indépendants; ils ne se synchronisent pas.
@@ -76,6 +105,13 @@ indisponible; l’e-mail reste alors dans la file d’attente. Configurez aussi 
 clé IA éditoriale (`OPENAI_API_KEY` ou **Intégrations → IA**) et un fournisseur
 e-mail (`MAIL_PROVIDER`/configuration **Intégrations → E-mail**) pour une
 édition immédiate.
+
+**Tester l’édition** (Plateforme → Newsletter → Veille éducative) rédige une
+édition avec les flux confirmés et l’IA configurée, puis envoie **un seul
+message** à l’adresse saisie. Il ne crée aucune campagne ni publication,
+n’envoie à aucun abonné et ne marque aucune actualité comme utilisée. C’est un
+envoi réel : utilisez une adresse interne, et seulement après validation
+explicite du responsable.
 
 ## Où vivent les données
 
@@ -171,3 +207,27 @@ et l'autorisation explicite du
 navigateur ; certains appareils ou navigateurs peuvent ne pas prendre en charge
 l'enregistrement ou la lecture vocale. Le test automatique utilise un fournisseur
 simulé et ne prouve pas le bon fonctionnement réel du compte OpenAI.
+
+## Témoignages des utilisateurs
+
+Le formulaire public (accueil, section « Témoignages ») enregistre chaque
+témoignage **en attente** : il n’apparaît jamais sur le site avant validation.
+La relecture se fait dans **Plateforme → Newsletter → Témoignages des
+utilisateurs** (rôles responsable et marketing). Chaque témoignage affiche
+des indicateurs automatiques (lien, adresse e-mail, numéro de téléphone,
+majuscules, répétitions) : ils aident la relecture sans rien bloquer.
+
+Seuls les témoignages approuvés sont publics, sans adresse e-mail ni
+statut interne. Un témoignage publié peut être retiré puis republié ; chaque
+décision est inscrite dans le journal d’audit. Le formulaire est limité à
+5 envois par heure et par connexion ; les adresses IP ne sont pas stockées
+en clair. Le texte n’est jamais modifié par l’équipe : on approuve ou on refuse.
+
+## Démonstrations, sauvegardes quotidiennes et bilans
+
+- **Démonstration par établissement** : la page `/demo` crée un établissement isolé, avec des données d’exemple, ouvert 14 jours, sans e-mail réel ni paiement. Trois créations par heure et par connexion. La super-administration voit ces espaces dans l’onglet Établissements et peut les valider. Le jeu global `tnt_demo` n’est pas modifié.
+- **Sauvegarde quotidienne** : chaque jour, la direction de chaque établissement (administrateurs actifs) reçoit une archive complète en pièce jointe. Aucune copie n’est conservée sur le serveur ; le journal (`tenant_backup_deliveries`) ne garde que le statut, le condensat et la taille. **Désactivée par défaut** : définir `BACKUP_EMAIL_ENABLED=1` sur Render, et un fournisseur acceptant les pièces jointes (Resend, Brevo ou SMTP). Le relais Apps Script ne transporte pas de pièce jointe ; sans fournisseur, le statut est « sans transport ».
+- **Bilan hebdomadaire** : un bilan par semaine (élèves, présences, paiements), consultable par la direction dans Paramètres › Données. Aucun e-mail n’est envoyé.
+- **Réintégration** : la super-administration peut réintégrer un établissement supprimé depuis son archive (nom exact et motif obligatoires). Les comptes reviennent sans mot de passe : la direction reçoit ensuite un lien d’accès sécurisé.
+- **Tâches Vercel** : `/api/cron/backups` (chaque jour à 01 h 30 UTC) et `/api/cron/weekly-reports` (chaque lundi à 07 h UTC), protégées par `CRON_SECRET`, comme les autres tâches.
+- **Test** : `npm run check:sandbox-continuity` vérifie le cycle complet sur une base temporaire.

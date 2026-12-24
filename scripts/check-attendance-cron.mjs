@@ -14,6 +14,8 @@ for (const key of [
 ]) delete process.env[key];
 delete process.env.ATTENDANCE_CRON_SECRET;
 delete process.env.CRON_SECRET;
+process.env.SUPERADMIN_EMAIL = 'attendance-owner@example.test';
+process.env.SUPERADMIN_EMAIL_ALIASES = '';
 
 const { app, ready } = await import('../server/app.js');
 await ready;
@@ -95,13 +97,19 @@ try {
   });
   const familyRecipients = all(`SELECT user_id AS userId FROM notifications
     WHERE tenant_id='notify-school' AND kind='presence' ORDER BY user_id`).map((row) => row.userId);
-  assert.deepEqual(familyRecipients, ['notify-parent', 'notify-student-account'],
-    'attendance alerts reach the linked parent and active university account');
+  assert.deepEqual(familyRecipients, ['notify-admin', 'notify-parent', 'notify-student-account'],
+    'attendance alerts reach the direction, linked parent and active university account');
   const attendanceEmails = all(`SELECT to_email AS recipient FROM email_outbox
     WHERE tenant_id='notify-school' AND student_id='notify-student' AND kind='presence'
     ORDER BY to_email`).map((row) => row.recipient);
-  assert.deepEqual(attendanceEmails, ['notify-parent@example.test', 'notify-student-account@example.test'],
-    'pointage emails are queued for the parent and active student account even when school toggles are off');
+  assert.deepEqual(attendanceEmails, [
+    'notify-admin@example.test', 'notify-parent@example.test', 'notify-student-account@example.test',
+  ], 'pointage emails are queued for the direction, parent and active student account');
+  const superAdminAttendanceEmails = all(`SELECT to_email AS recipient, student_id AS studentId, text_body AS body
+    FROM email_outbox WHERE tenant_id='notify-school' AND student_id='notify-student'
+      AND kind='alerte-superadmin' ORDER BY to_email`);
+  assert.equal(superAdminAttendanceEmails.length, 0,
+    'un pointage n’est plus envoyé par e-mail à la super-administration');
   const attendanceSms = all(`SELECT status,to_number AS recipient FROM sms_outbox
     WHERE tenant_id='notify-school' ORDER BY created_at`);
   assert.equal(attendanceSms.length, 1, 'one SMS attempt is recorded for the guardian phone');
@@ -130,6 +138,8 @@ try {
   const outboxCounts = () => ({
     emails: get(`SELECT COUNT(*) AS count FROM email_outbox
       WHERE tenant_id='notify-school' AND student_id='notify-student' AND kind='presence'`)?.count ?? 0,
+    superAdminEmails: get(`SELECT COUNT(*) AS count FROM email_outbox
+      WHERE tenant_id='notify-school' AND student_id='notify-student' AND kind='alerte-superadmin'`)?.count ?? 0,
     sms: get("SELECT COUNT(*) AS count FROM sms_outbox WHERE tenant_id='notify-school'")?.count ?? 0,
   });
   async function waitForOutbox(expected, message) {
@@ -142,7 +152,11 @@ try {
   }
   let expectedOutbox = outboxCounts();
   const expectAttendanceNotice = async (message) => {
-    expectedOutbox = { emails: expectedOutbox.emails + 2, sms: expectedOutbox.sms + 1 };
+    expectedOutbox = {
+      emails: expectedOutbox.emails + 3,
+      superAdminEmails: expectedOutbox.superAdminEmails,
+      sms: expectedOutbox.sms + 1,
+    };
     await waitForOutbox(expectedOutbox, message);
   };
   const routeMark = (status) => attendanceRequest('/api/attendance/mark', 'POST', {
@@ -151,14 +165,14 @@ try {
 
   const createdAttendance = await routeMark('present');
   assert.equal(createdAttendance.item.status, 'present');
-  await expectAttendanceNotice('a new present movement sends email to the parent and student plus one SMS attempt');
+  await expectAttendanceNotice('a new present movement emails the direction, parent and student plus one SMS attempt');
   await routeMark('present');
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.deepEqual(outboxCounts(), expectedOutbox, 're-saving an unchanged status must not send duplicate alerts');
   await routeMark('absent');
-  await expectAttendanceNotice('changing a pointage to absent sends both required channels');
+  await expectAttendanceNotice('changing a pointage to absent emails the direction and family and attempts one SMS');
   await attendanceRequest(`/api/attendance/${createdAttendance.item.id}`, 'PATCH', { status: 'retard' });
-  await expectAttendanceNotice('correcting a pointage to late sends both required channels');
+  await expectAttendanceNotice('correcting a pointage to late emails the direction and family and attempts one SMS');
   await attendanceRequest(`/api/attendance/${createdAttendance.item.id}`, 'PATCH', { status: 'excuse' });
   await expectAttendanceNotice('correcting a pointage to excused sends both required channels');
   await attendanceRequest(`/api/attendance/${createdAttendance.item.id}`, 'DELETE');
@@ -190,7 +204,7 @@ try {
   assert.deepEqual(staffRecipients, ['notify-admin', 'notify-attendance-staff', 'notify-teacher'],
     'attendance summaries reach active authorized staff only');
 
-  console.log('✓ Présences : e-mail/SMS à chaque statut, correction, suppression et changement par QR; doublons évités, cron sécurisé et destinataires actifs.');
+  console.log('✓ Présences : e-mail/SMS famille, e-mail personnel et super-administration par événement; corrections, suppressions, QR et doublons vérifiés; cron sécurisé.');
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }

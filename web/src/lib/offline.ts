@@ -85,8 +85,18 @@ function cacheablePath(path: string) {
   return pathname === '/public/schools'
     || /^\/public\/schools\/[^/]+$/.test(pathname)
     || /^\/public\/admissions\/[^/]+$/.test(pathname)
-    || ['/students', '/classes', '/meta', '/attendance'].includes(pathname);
+    || OFFLINE_READ_PATHS.includes(pathname);
 }
+
+/**
+ * Lectures gardées sur l'appareil pour consulter l'établissement sans réseau.
+ * Les données financières (factures, paiements) restent exclues : elles ne sont
+ * pas conservées sur un appareil partagé.
+ */
+const OFFLINE_READ_PATHS = [
+  '/students', '/classes', '/meta', '/attendance',
+  '/dashboard', '/school/profile', '/modules', '/subjects', '/team',
+];
 
 function cacheKey(path: string, scopeKey: string) {
   const pathname = pathnameOf(path);
