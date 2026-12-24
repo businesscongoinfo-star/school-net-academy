@@ -60,9 +60,17 @@ Règles :
 
 Données : table `country_report_profiles` (NULL = valeur du modèle prédéfini).
 
-## 4. Points à valider
+## 4. Décisions et points restants
 
-- Vérifier chaque nom de ministère et chaque usage national avec l'autorité compétente.
-- Décider si les 39 pays en base générique doivent recevoir un modèle dédié.
-- Décider s'il faut retirer les modèles hors Afrique (FR, BE, CA) du code ou les garder pour les démonstrations.
-- Le Responsable de chaque espace n'a pas accès à la gestion des bulletins : seule la super-administration règle le modèle pays.
+Décisions prises :
+
+- **FR, BE, CA restent dans le code.** Ils n'affectent pas l'espace Afrique, et les retirer
+  dégraderait des établissements hors Afrique qui utiliseraient ces modèles.
+- **Pas de modèle dédié créé pour les 39 pays.** Les noms officiels et les usages n'ont pas été vérifiés
+  auprès des autorités. La super-administration règle chaque pays dans l'onglet « Bulletins par pays »
+  une fois le modèle validé.
+
+Points restants :
+
+- Vérifier chaque nom de ministère et chaque usage national avec l'autorité compétente, pays par pays.
+- Le Responsable d'un espace n'a pas accès à la gestion des bulletins : seule la super-administration règle le modèle pays.
