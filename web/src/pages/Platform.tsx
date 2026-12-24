@@ -3083,6 +3083,8 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
         </Card>
       </div>
 
+      <TestimonialModerationPanel notify={notify} />
+
       <NewsletterAutomationPanel notify={notify} />
 
       <Card className="newsletter-subscribers-card">
@@ -3150,6 +3152,153 @@ type NewsroomData = {
   aiConfigured: boolean; mailConfigured: boolean; activeSubscribers: number;
   coverage: { monitoredCountries: number; totalCountries: number; priorityRegions: string[] };
 };
+
+type TestimonialItem = {
+  id: string; authorName: string; authorRole: string | null; schoolName: string | null; countryCode: string | null;
+  message: string; authorEmail: string | null; status: 'en_attente' | 'approuve' | 'rejete' | 'retire';
+  flags: string[]; submittedAt: string; reviewedAt: string | null; reviewedBy: string | null;
+  reviewNote: string | null; publishedAt: string | null;
+};
+type TestimonialFilter = 'en_attente' | 'approuve' | 'rejete' | 'retire' | 'tous';
+type TestimonialAction = 'approve' | 'reject' | 'withdraw';
+
+/** Relecture des témoignages : rien n’est publié sans validation explicite. */
+function TestimonialModerationPanel({ notify }: { notify: (message: string, kind?: 'error' | 'success') => void }) {
+  const language = useLanguage();
+  const t = (text: string, values?: Readonly<Record<string, string | number>>) => translate(language, text, values);
+  const queryClient = useQueryClient();
+  const [filter, setFilter] = useState<TestimonialFilter>('en_attente');
+  const testimonials = useQuery({
+    queryKey: ['platform', 'testimonials', filter],
+    queryFn: () => get<{ items: TestimonialItem[]; counts: Record<string, number> }>(`/platform/testimonials?status=${filter}`),
+  });
+  const decide = useMutation({
+    mutationFn: ({ id, action, note }: { id: string; action: TestimonialAction; note: string }) =>
+      post<{ testimonial: TestimonialItem }>(`/platform/testimonials/${id}/${action}`, { note: note.trim() || null }),
+    onSuccess: (_result, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ['platform', 'testimonials'] });
+      notify(variables.action === 'approve' ? t('Témoignage publié sur le site.')
+        : variables.action === 'reject' ? t('Témoignage refusé. Il ne sera pas publié.')
+          : t('Témoignage retiré du site.'), 'success');
+    },
+    onError: (error) => notify(error instanceof ApiError ? error.message : t('Action impossible.'), 'error'),
+  });
+  const counts = testimonials.data?.counts ?? {};
+  const flagLabel = (flag: string) => {
+    const labels: Record<string, string> = {
+      lien: t('Lien dans le texte'),
+      'e-mail': t('Adresse e-mail dans le texte'),
+      téléphone: t('Numéro de téléphone dans le texte'),
+      majuscules: t('Texte en majuscules'),
+      répétitions: t('Caractères répétés'),
+    };
+    return labels[flag] ?? flag;
+  };
+  const statusLabel = (status: TestimonialItem['status']) => (
+    status === 'en_attente' ? t('À valider')
+      : status === 'approuve' ? t('Publié')
+        : status === 'rejete' ? t('Refusé')
+          : t('Retiré')
+  );
+  const filters: { id: TestimonialFilter; label: string; count?: number }[] = [
+    { id: 'en_attente', label: t('À valider'), count: counts.en_attente },
+    { id: 'approuve', label: t('Publiés'), count: counts.approuve },
+    { id: 'rejete', label: t('Refusés'), count: counts.rejete },
+    { id: 'retire', label: t('Retirés'), count: counts.retire },
+    { id: 'tous', label: t('Tous') },
+  ];
+
+  return (
+    <Card className="testimonial-moderation-card">
+      <div className="card-head">
+        <div>
+          <strong>{t('Témoignages des utilisateurs')}</strong>
+          <div className="card-sub">{t('Lisez chaque témoignage avant de le publier. Seuls les témoignages approuvés apparaissent sur le site public.')}</div>
+        </div>
+      </div>
+      <div className="card-body stack gap-12">
+        <div className="testimonial-filters" role="tablist">
+          {filters.map((entry) => (
+            <button key={entry.id} type="button" role="tab" aria-selected={filter === entry.id}
+              className={`testimonial-filter${filter === entry.id ? ' active' : ''}`} onClick={() => setFilter(entry.id)}>
+              {entry.label}{entry.count !== undefined && <span className="testimonial-filter-count">{entry.count}</span>}
+            </button>
+          ))}
+        </div>
+        {testimonials.isLoading && <TableSkeleton rows={2} />}
+        {!testimonials.isLoading && !testimonials.data?.items.length && (
+          <p className="small muted">{t('Aucun témoignage dans cette liste.')}</p>
+        )}
+        <div className="testimonial-review-list">
+          {testimonials.data?.items.map((item) => (
+            <TestimonialReviewRow key={item.id} item={item} busy={decide.isPending}
+              flagLabel={flagLabel} statusLabel={statusLabel}
+              onDecide={(action, note) => decide.mutate({ id: item.id, action, note })} />
+          ))}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function TestimonialReviewRow({ item, busy, flagLabel, statusLabel, onDecide }: {
+  item: TestimonialItem; busy: boolean;
+  flagLabel: (flag: string) => string; statusLabel: (status: TestimonialItem['status']) => string;
+  onDecide: (action: TestimonialAction, note: string) => void;
+}) {
+  const language = useLanguage();
+  const t = (text: string, values?: Readonly<Record<string, string | number>>) => translate(language, text, values);
+  const [note, setNote] = useState('');
+  const tone = item.status === 'approuve' ? 'success' : item.status === 'en_attente' ? 'warning' : 'neutral';
+  return (
+    <article className="testimonial-review-row">
+      <header className="testimonial-review-head">
+        <span>
+          <strong>{item.authorName}</strong>
+          <small>
+            {[item.authorRole, item.schoolName, item.countryCode].filter(Boolean).join(' · ') || t('Sans fonction renseignée')}
+            {' · '}{t('Reçu le {date}', { date: new Date(item.submittedAt).toLocaleDateString('fr-FR') })}
+          </small>
+        </span>
+        <Badge tone={tone}>{statusLabel(item.status)}</Badge>
+      </header>
+      <blockquote className="testimonial-review-message">{item.message}</blockquote>
+      {item.flags.length > 0 && (
+        <div className="testimonial-flags" aria-label={t('Indicateurs à vérifier')}>
+          {item.flags.map((flag) => <Badge key={flag} tone="warning"><AlertTriangle size={12} /> {flagLabel(flag)}</Badge>)}
+        </div>
+      )}
+      <p className="small muted">
+        {t('Contact :')} {item.authorEmail ? <a href={`mailto:${item.authorEmail}`}>{item.authorEmail}</a> : t('non renseigné')}
+      </p>
+      {item.reviewNote && <p className="small"><strong>{t('Note interne :')}</strong> {item.reviewNote}</p>}
+      {(item.status === 'en_attente' || item.status === 'retire' || item.status === 'approuve') && (
+        <div className="testimonial-review-actions">
+          <Input value={note} maxLength={300} placeholder={t('Note interne (facultatif)')} aria-label={t('Note interne (facultatif)')}
+            onChange={(event) => setNote(event.target.value)} />
+          {(item.status === 'en_attente' || item.status === 'retire') && (
+            <Button variant="primary" size="sm" icon={Check} loading={busy}
+              onClick={() => onDecide('approve', note)}>
+              {item.status === 'retire' ? t('Republier') : t('Approuver et publier')}
+            </Button>
+          )}
+          {item.status === 'en_attente' && (
+            <Button variant="ghost" size="sm" icon={XCircle} disabled={busy}
+              onClick={() => onDecide('reject', note)}>
+              {t('Refuser')}
+            </Button>
+          )}
+          {item.status === 'approuve' && (
+            <Button variant="ghost" size="sm" icon={Undo2} disabled={busy}
+              onClick={() => { if (window.confirm(t('Retirer ce témoignage du site public ?'))) onDecide('withdraw', note); }}>
+              {t('Retirer du site')}
+            </Button>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
 
 function NewsletterAutomationPanel({ notify }: { notify: (message: string, kind?: 'error' | 'success') => void }) {
   const language = useLanguage();

@@ -207,3 +207,18 @@ et l'autorisation explicite du
 navigateur ; certains appareils ou navigateurs peuvent ne pas prendre en charge
 l'enregistrement ou la lecture vocale. Le test automatique utilise un fournisseur
 simulé et ne prouve pas le bon fonctionnement réel du compte OpenAI.
+
+## Témoignages des utilisateurs
+
+Le formulaire public (accueil, section « Témoignages ») enregistre chaque
+témoignage **en attente** : il n’apparaît jamais sur le site avant validation.
+La relecture se fait dans **Plateforme → Newsletter → Témoignages des
+utilisateurs** (rôles responsable et marketing). Chaque témoignage affiche
+des indicateurs automatiques (lien, adresse e-mail, numéro de téléphone,
+majuscules, répétitions) : ils aident la relecture sans rien bloquer.
+
+Seuls les témoignages approuvés sont publics, sans adresse e-mail ni
+statut interne. Un témoignage publié peut être retiré puis republié ; chaque
+décision est inscrite dans le journal d’audit. Le formulaire est limité à
+5 envois par heure et par connexion ; les adresses IP ne sont pas stockées
+en clair. Le texte n’est jamais modifié par l’équipe : on approuve ou on refuse.

@@ -65,6 +65,7 @@ import resourceShopRoutes, { resourceShopEmailRouter } from './routes/resource-s
 import smsGatewayRoutes from './routes/gateway.js';
 import notificationRoutes from './routes/notifications.js';
 import newsletterRoutes from './routes/newsletter.js';
+import testimonialRoutes from './routes/testimonials.js';
 import aiRoutes from './routes/ai.js';
 import tutorRoutes from './routes/tutor.js';
 import { requireTenantFeature } from './tenant-features.js';
@@ -896,6 +897,8 @@ app.use('/api/school', requireAuth, schoolGate, tenantGate, schoolProfileRoutes)
 app.use('/api/schools', requireAuth, schoolGate, schoolsRoutes);
 app.use('/api/notifications', requireAuth, schoolGate, tenantGate, moduleGate('communication'), notificationRoutes);
 app.use('/api/newsletter', newsletterRoutes);
+// Témoignages : dépôt public, publication seulement après validation de la super-administration.
+app.use('/api/testimonials', testimonialRoutes);
 app.use('/api/verify', verifyRoutes);
 app.use('/api/learning/tutor', requireAuth, schoolGate, tenantGate, moduleGate('cours_en_ligne'), requireTenantFeature('assistant_pedagogique'), tutorRoutes);
 app.use('/api/ai', aiRoutes);

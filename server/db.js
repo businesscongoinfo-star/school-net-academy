@@ -211,6 +211,28 @@ CREATE TABLE IF NOT EXISTS platform_news_deliveries (
 CREATE INDEX IF NOT EXISTS idx_platform_news_deliveries_status
   ON platform_news_deliveries(publication_id, status);
 
+-- Témoignages : saisis publiquement, jamais affichés avant validation par la super-administration.
+CREATE TABLE IF NOT EXISTS platform_testimonials (
+  id TEXT PRIMARY KEY,
+  author_name TEXT NOT NULL,
+  author_role TEXT,
+  school_name TEXT,
+  country_code TEXT,
+  message TEXT NOT NULL,
+  author_email TEXT,
+  consent_publication INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'en_attente',
+  flags TEXT NOT NULL DEFAULT '[]',
+  submitted_at TEXT NOT NULL,
+  ip_hash TEXT,
+  reviewed_at TEXT,
+  reviewed_by TEXT,
+  review_note TEXT,
+  published_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_platform_testimonials_status
+  ON platform_testimonials(status, submitted_at DESC);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,

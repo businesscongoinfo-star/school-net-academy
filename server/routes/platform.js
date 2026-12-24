@@ -34,6 +34,9 @@ import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supab
 import { persistenceStatus, persistNow, restorePublishedSnapshot } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
 import {
+  TESTIMONIAL_STATUSES, TESTIMONIAL_TRANSITIONS, moderationTestimonial, parseFlags,
+} from '../testimonials.js';
+import {
   collectTenantData, decodeTenantArchive, deleteTenantOperationalData, encodeTenantArchive,
 } from '../tenantData.js';
 import { activeTeamSeatCount } from '../teamSeats.js';
@@ -2316,6 +2319,47 @@ router.post('/newsletter-automation/test', requirePlatform('manager', 'marketing
     advice: result.status === 'test_envoye' ? '' : explainMailError(result.error ?? ''),
   });
 }));
+
+/* ------------------------- Témoignages : modération ------------------------- */
+
+router.get('/testimonials', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const status = String(req.query.status ?? 'en_attente');
+  if (status !== 'tous' && !TESTIMONIAL_STATUSES.includes(status)) throw badRequest('Statut inconnu.');
+  const rows = status === 'tous'
+    ? all('SELECT * FROM platform_testimonials ORDER BY submitted_at DESC LIMIT 200')
+    : all('SELECT * FROM platform_testimonials WHERE status = ? ORDER BY submitted_at DESC LIMIT 200', status);
+  const counts = all('SELECT status, COUNT(*) AS c FROM platform_testimonials GROUP BY status');
+  const byStatus = Object.fromEntries(TESTIMONIAL_STATUSES.map((key) => [key, 0]));
+  for (const row of counts) byStatus[row.status] = row.c;
+  res.json({ items: rows.map(moderationTestimonial), counts: byStatus });
+}));
+
+for (const [action, transition] of Object.entries(TESTIMONIAL_TRANSITIONS)) {
+  router.post(`/testimonials/:id/${action}`, requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
+    const data = parseBody(z.object({ note: z.string().trim().max(300).nullable().optional() }), req.body ?? {});
+    const row = get('SELECT * FROM platform_testimonials WHERE id = ?', req.params.id);
+    if (!row) throw notFound('Témoignage introuvable.');
+    if (!transition.from.includes(row.status)) {
+      throw conflict('Ce témoignage ne peut pas être modifié dans son état actuel.');
+    }
+    const ts = now();
+    const published = transition.to === 'approuve';
+    run(
+      `UPDATE platform_testimonials SET status = ?, reviewed_at = ?, reviewed_by = ?, review_note = ?,
+         published_at = CASE WHEN ? = 1 THEN ? ELSE published_at END
+       WHERE id = ?`,
+      transition.to, ts, req.user?.id ?? null, data.note?.trim() || null, published ? 1 : 0, ts, row.id,
+    );
+    recordAudit({
+      req, action: `temoignage.${transition.to === 'approuve' ? 'approuve' : transition.to === 'rejete' ? 'rejete' : 'retire'}`,
+      entity: 'platform_testimonial', entityId: row.id,
+      before: { status: row.status }, after: { status: transition.to, flags: parseFlags(row.flags) },
+    });
+    const updated = get('SELECT * FROM platform_testimonials WHERE id = ?', row.id);
+    res.json({ testimonial: moderationTestimonial(updated) });
+  }));
+}
 
 router.delete('/newsletter-automation/sources/:id', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
   const sources = getNewsSources();

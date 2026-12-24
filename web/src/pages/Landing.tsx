@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { Logo } from '../components/logo';
 import { NewsletterForm } from '../components/newsletter-form';
+import { TestimonialsSection } from '../components/testimonials';
 import { AiChat } from '../components/ai-chat';
 import { COUNTRIES, formatCurrency } from '../lib/countries';
 import { contactHref, DEFAULT_CONTENT, mergeContent, useSiteContent } from '../lib/content';
@@ -903,6 +904,8 @@ export function Landing() {
           </div>
         </section>
       )}
+
+      <TestimonialsSection direction={direction} lang={language} />
 
       <section className="lp-section lp-newsletter-section" dir={direction} id="newsletter" data-lp-reveal>
         <div className="lp-section-inner lp-newsletter-card">
