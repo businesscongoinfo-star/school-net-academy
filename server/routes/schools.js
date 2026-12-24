@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { all, get, run, now, uid } from '../db.js';
 import { asyncHandler, parseBody, badRequest, conflict, forbidden, notFound, schoolIdOf } from '../helpers.js';
 import { toUser } from '../auth.js';
-import { accessState, trialEndsAt, TRIAL_DAYS, notify, planCanAddSchools } from '../platform.js';
+import { accessState, trialEndsAt, TRIAL_DAYS, notify, planCanAddSchools, getPlanCatalog } from '../platform.js';
 import { sendEmailCode, consumeEmailCode } from '../emailAuth.js';
 import { recordAudit } from '../audit.js';
 import { INSTITUTION_TYPE_IDS, normalizeInstitutionType } from '../institution-types.js';
@@ -176,11 +176,14 @@ router.get('/mine', asyncHandler(async (req, res) => {
   const pending = requests.some((item) => item.status === 'en_attente');
   const count = ownedSchoolCount(req.user.id, active?.id ?? null);
   const planEligible = planCanAddSchools(currentTenant?.plan ?? '');
+  // Offres qui incluent l'ajout d'établissements (standards et créées par la super-administration).
+  const eligiblePlans = getPlanCatalog().filter((plan) => plan.canAddSchools).map((plan) => plan.name);
   res.json({
     items,
     active: active?.id ?? null,
     canRequest: req.user.role === 'admin' && planEligible && count < MAX_SCHOOLS && !pending,
     planEligible,
+    eligiblePlans,
     requestLimitReached: count >= MAX_SCHOOLS,
     requestPending: pending,
     limit: MAX_SCHOOLS,

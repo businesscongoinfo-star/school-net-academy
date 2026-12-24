@@ -595,6 +595,16 @@ router.get('/overview', requirePlatform('manager'), asyncHandler(async (req, res
     new Date(nowMs - 30 * 86400000).toISOString(),
   );
   const subscribers = get("SELECT COUNT(*) AS c FROM newsletter_subscribers WHERE status = 'actif'");
+  // MRR : chaque établissement compte le montant réellement payé pour son offre
+  // (dernier abonnement payé, ramené au mois). Une modification de prix ne touche
+  // donc que les nouveaux abonnements. Sans paiement, on retombe sur le prix actuel.
+  const lastPaidByTenant = new Map();
+  for (const row of all(
+    `SELECT tenant_id, plan, COALESCE(amount_fcfa, amount) AS amount, period_start, period_end
+       FROM subscriptions WHERE status = 'paye' ORDER BY created_at DESC`,
+  )) {
+    if (!lastPaidByTenant.has(row.tenant_id)) lastPaidByTenant.set(row.tenant_id, row);
+  }
   const staff = all("SELECT id, name, email, platform_role AS platformRole FROM users WHERE platform_role IS NOT NULL");
   const recentInvoices = all(
     `SELECT s.id, s.reference, s.amount, s.currency, s.plan, s.method, s.status, s.created_at AS createdAt,
@@ -612,6 +622,12 @@ router.get('/overview', requirePlatform('manager'), asyncHandler(async (req, res
       bloques: bloques.length,
       mrr: Math.round(actifs.reduce((sum, tenant) => {
         const plan = planById(tenant.plan);
+        const paid = lastPaidByTenant.get(tenant.id);
+        if (paid && paid.plan === tenant.plan && Number(paid.amount) > 0) {
+          const days = (Date.parse(paid.period_end) - Date.parse(paid.period_start)) / 86400000;
+          const months = plan?.period === 'an' ? 12 : Math.max(1, Math.round(days / 30));
+          return sum + Number(paid.amount) / months;
+        }
         return sum + (plan?.priceFcfa ?? 0) / (plan?.period === 'an' ? 12 : 1);
       }, 0)),
       revenue: revenue?.total ?? 0,

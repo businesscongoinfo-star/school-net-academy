@@ -1845,4 +1845,9 @@ export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
   "Seuil {slow} ms · max {max} ms": ["Threshold {slow} ms · max {max} ms", "Kizingiti {slow} ms · kiwango cha juu {max} ms", "الحد {slow} مل ث · الأقصى {max} مل ث", "Limite {slow} ms · máx. {max} ms"],
   "{count} résolu(s)": ["{count} resolved", "{count} zimetatuliwa", "{count} تمت تسويتها", "{count} resolvido(s)"],
   "Incident en cours": ["Incident in progress", "Tukio linaendelea", "حادث جارٍ", "Incidente em curso"],
+  "La demande d’un établissement supplémentaire n’est pas incluse dans votre offre actuelle.": ["A request for an additional school is not included in your current plan.", "Ombi la taasisi ya ziada halijumuishwa kwenye ofa yako ya sasa.", "طلب مؤسسة إضافية غير مشمول في عرضك الحالي.", "O pedido de um estabelecimento adicional não está incluído no seu plano atual."],
+  "Offres qui la permettent :": ["Plans that allow it:", "Ofa zinazoruhusu hilo:", "العروض التي تتيحه:", "Planos que o permitem:"],
+  "Consultez Abonnement pour changer d’offre.": ["See Subscription to change plan.", "Angalia Usajili ili kubadilisha ofa.", "راجع الاشتراك لتغيير العرض.", "Consulte Subscrição para mudar de plano."],
+  "Consultez Abonnement pour voir les offres disponibles.": ["See Subscription to view the available plans.", "Angalia Usajili ili kuona ofa zinazopatikana.", "راجع الاشتراك لعرض العروض المتاحة.", "Consulte Subscrição para ver os planos disponíveis."],
+  ". Consultez Abonnement pour changer d’offre.": ["See Subscription to change plan.", "Angalia Usajili ili kubadilisha ofa.", "راجع الاشتراك لتغيير العرض.", "Consulte Subscrição para mudar de plano."],
 };
