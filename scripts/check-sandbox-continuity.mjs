@@ -70,6 +70,12 @@ const fakeDeliver = async (message) => {
 };
 const day = new Date('2027-01-11T02:00:00Z');
 const outboxBefore = get('SELECT COUNT(*) AS n FROM email_outbox').n;
+// Sans BACKUP_EMAIL_ENABLED, rien ne part et aucune archive n'est construite.
+delete process.env.BACKUP_EMAIL_ENABLED;
+const off = await backups.runDailyTenantBackups(day, fakeDeliver);
+assert(off.envoyees === 0 && sent.length === 0, 'envoi désactivé par défaut : aucune sauvegarde ne part');
+assert(get("SELECT status FROM tenant_backup_deliveries WHERE tenant_id = ? AND backup_day = '2027-01-11'", demo.tenantId)?.status === 'sans_transport', 'envoi désactivé : le journal le signale');
+process.env.BACKUP_EMAIL_ENABLED = '1';
 const firstBackup = await backups.runDailyTenantBackups(day, fakeDeliver);
 const secondBackup = await backups.runDailyTenantBackups(day, fakeDeliver);
 assert(firstBackup.envoyees >= 1 && secondBackup.envoyees === 0, 'la sauvegarde du jour part une seule fois');

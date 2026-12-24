@@ -80,6 +80,25 @@ function backupEmailHtml(tenant, day, counts) {
   });
 }
 
+/**
+ * Envoi désactivé tant que BACKUP_EMAIL_ENABLED n'est pas à « 1 » ou « true » sur
+ * l'environnement de déploiement. Dans ce cas, aucune archive n'est construite.
+ */
+export function backupEmailEnabled() {
+  return ['1', 'true'].includes(String(process.env.BACKUP_EMAIL_ENABLED ?? '').trim().toLowerCase());
+}
+
+function recordDelivery(tenant, day, status, error) {
+  const timestamp = now();
+  const existing = deliveryFor(tenant.id, day);
+  if (existing) {
+    run('UPDATE tenant_backup_deliveries SET status = ?, error = ?, updated_at = ? WHERE id = ?', status, error, timestamp, existing.id);
+  } else {
+    run(`INSERT INTO tenant_backup_deliveries (id, tenant_id, backup_day, created_at, updated_at, checksum, status, error)
+         VALUES (?, ?, ?, ?, ?, '', ?, ?)`, uid('bkp'), tenant.id, day, timestamp, timestamp, status, error);
+  }
+}
+
 function deliveryFor(tenantId, day) {
   return get('SELECT * FROM tenant_backup_deliveries WHERE tenant_id = ? AND backup_day = ?', tenantId, day);
 }
@@ -93,6 +112,11 @@ export async function backupTenantForDay(tenant, date = new Date(), deliver = de
   const timestamp = now();
   const existing = deliveryFor(tenant.id, day);
   if (existing?.status === 'envoyee') return 'exists';
+
+  if (!backupEmailEnabled()) {
+    recordDelivery(tenant, day, 'sans_transport', 'Envoi des sauvegardes par e-mail désactivé (BACKUP_EMAIL_ENABLED non défini).');
+    return 'desactive';
+  }
 
   if (!tenantFeatureEnabled(tenant.id, 'email')) {
     const error = 'Les e-mails sont désactivés par la super-administration pour cet établissement.';
