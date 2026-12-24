@@ -7063,3 +7063,20 @@ kbd {
 .testimonial-flags { display: flex; flex-wrap: wrap; gap: 6px; }
 .testimonial-review-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .testimonial-review-actions .input { flex: 1 1 220px; min-width: 0; }
+
+/* Espace ministère : mise en page des dossiers, arrêtés, examens et annonces du pays. */
+.ministry-shell {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 16px;
+}
+.ministry-shell .table tbody tr[aria-selected='true'] {
+  background: var(--primary-soft, rgba(15, 118, 110, 0.08));
+}
+.ministry-shell .table tbody tr:hover {
+  background: var(--surface-muted, rgba(0, 0, 0, 0.03));
+}
+.ministry-shell fieldset legend {
+  padding: 0;
+  margin-bottom: 6px;
+}

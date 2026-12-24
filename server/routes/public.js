@@ -25,6 +25,7 @@ import { collectionTarget } from '../paymentNetwork.js';
 import { feeOperatorsFor, familyPaymentQuote } from '../monerailsFees.js';
 import { parseBody, asyncHandler, badRequest, notFound, conflict, makeReference } from '../helpers.js';
 import { accessState } from '../platform.js';
+import { publicCountryPublications, publicMemberCard } from '../ministryCountry.js';
 import { INSTITUTION_TYPE_OPTIONS, normalizeInstitutionType } from '../institution-types.js';
 import { notifyStaff } from '../notify.js';
 import { sendMail, renderEmail } from '../mailer.js';
@@ -106,6 +107,20 @@ function publicCard(tenant, maps) {
 }
 
 /** Liste des établissements visibles (recherche par nom, ville, pays). */
+// Examens nationaux et annonces publiés par l'espace pays (lecture publique, sans données internes).
+router.get('/pays/:code/publications', asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json(publicCountryPublications(req.params.code));
+}));
+
+// Vérification d'une carte de membre de ministère (code seulement, sans e-mail ni téléphone).
+router.get('/cartes-ministere/:code', asyncHandler(async (req, res) => {
+  const card = publicMemberCard(req.params.code);
+  if (!card) throw notFound('Carte introuvable.');
+  res.set('Cache-Control', 'no-store');
+  res.json(card);
+}));
+
 router.get('/schools', asyncHandler(async (req, res) => {
   const search = String(req.query.search ?? '').trim().toLowerCase();
   const kind = String(req.query.kind ?? '').trim();

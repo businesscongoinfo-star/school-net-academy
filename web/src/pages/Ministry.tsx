@@ -1,12 +1,13 @@
 import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
 import { useState, type ReactNode } from 'react';
-import { Building2, Landmark, LayoutDashboard, LogOut, Pencil, Plus, ShieldCheck, Users } from 'lucide-react';
+import { Building2, CreditCard, FileText, GraduationCap, Landmark, LayoutDashboard, LogOut, Megaphone, Pencil, Plus, ShieldCheck, Users } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, get, patch, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Badge, Button, Card, EmptyState, Field, Input, Select, TableSkeleton } from '../components/ui';
 import { useToast } from '../components/toast';
 import { StaticText } from '../components/static-text';
+import { AnnouncementsSection, ArretesSection, DossiersSection, ExamsSection, MemberCardsSection, type Permissions } from './ministry/CountrySections';
 
 /**
  * Espace ministère (/ministere) : établissements du pays ou de l'unité, contrôles,
@@ -42,7 +43,7 @@ type SchoolDetail = {
   controlStatuses: string[];
 };
 
-type Tab = 'dashboard' | 'schools' | 'units' | 'roles' | 'members';
+type Tab = 'dashboard' | 'dossiers' | 'arretes' | 'schools' | 'examens' | 'annonces' | 'cartes' | 'units' | 'roles' | 'members';
 
 const CONTROL_LABELS: Record<string, string> = {
   a_verifier: 'À vérifier',
@@ -66,6 +67,8 @@ export function MinistryPortal() {
   const grantable = me.data?.membership.permissions ?? [];
   const onError = (fallback: string) => (err: unknown) => toastError(err instanceof ApiError ? err.message : __snaT(fallback));
   const refreshAll = () => { void queryClient.invalidateQueries({ queryKey: ['ministry'] }); };
+  const countryPermissions: Permissions = me.data?.membership.permissions ?? [];
+  const countryFeedback = { onError, onChanged: refreshAll, success };
 
   if (me.isError) {
     return (
@@ -105,7 +108,12 @@ export function MinistryPortal() {
       <nav className="row gap-8 wrap" aria-label={__snaT('Sections')}>
         {([
           ['dashboard', 'Tableau de bord', LayoutDashboard],
-          ['schools', 'Établissements', Building2],
+          ['dossiers', 'Dossiers et élèves', GraduationCap],
+          ['arretes', 'Numéros d’arrêté', FileText],
+          ['schools', 'Contrôles', Building2],
+          ['examens', 'Examens nationaux', FileText],
+          ['annonces', 'Annonces du pays', Megaphone],
+          ['cartes', 'Cartes', CreditCard],
           ['units', 'Ministères', Landmark],
           ['roles', 'Rôles', ShieldCheck],
           ['members', 'Membres', Users],
@@ -117,6 +125,11 @@ export function MinistryPortal() {
       </nav>
 
       {tab === 'dashboard' && <DashboardSection />}
+      {tab === 'dossiers' && <DossiersSection permissions={countryPermissions} feedback={countryFeedback} />}
+      {tab === 'arretes' && <ArretesSection permissions={countryPermissions} feedback={countryFeedback} />}
+      {tab === 'examens' && <ExamsSection permissions={countryPermissions} feedback={countryFeedback} />}
+      {tab === 'annonces' && <AnnouncementsSection permissions={countryPermissions} feedback={countryFeedback} />}
+      {tab === 'cartes' && <MemberCardsSection permissions={countryPermissions} feedback={countryFeedback} />}
       {tab === 'schools' && <SchoolsSection selected={selectedSchool} onSelect={setSelectedSchool} onChanged={refreshAll} canControl={canControl} />}
       {tab === 'units' && <UnitsSection canManage={canManage} onError={onError} onChanged={refreshAll} success={success} />}
       {tab === 'roles' && <RolesSection canManage={canManageRoles} grantable={grantable} onError={onError} onChanged={refreshAll} success={success} />}

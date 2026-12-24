@@ -23,12 +23,15 @@ const MINISTRY_ACCESS_KIND = 'ministere';
 
 /** Permissions d'un rôle ministère. « voir » est accordée à tout membre actif. */
 export const MINISTRY_PERMISSIONS = Object.freeze([
-  { key: 'voir', label: 'Consulter le tableau de bord, les établissements et les membres' },
+  { key: 'voir', label: 'Consulter le tableau de bord, les dossiers des établissements, les élèves, les enseignants et les membres' },
   { key: 'controler', label: 'Enregistrer des contrôles d’établissement' },
-  { key: 'gerer_etablissements', label: 'Lier et retirer des établissements' },
+  { key: 'gerer_etablissements', label: 'Enregistrer, modifier et suspendre les établissements ; distribuer les numéros d’arrêté' },
   { key: 'gerer_ministeres', label: 'Créer et archiver des ministères' },
   { key: 'gerer_roles', label: 'Créer et modifier des rôles' },
   { key: 'gerer_membres', label: 'Inviter et modifier des membres' },
+  { key: 'examens_nationaux', label: 'Programmer et publier les examens nationaux' },
+  { key: 'annonces_pays', label: 'Rédiger et publier les annonces du pays' },
+  { key: 'gerer_inscriptions', label: 'Inscrire les élèves et étudiants, gérer leurs dossiers et émettre les cartes des membres' },
 ]);
 const ALL_PERMISSIONS = MINISTRY_PERMISSIONS.map((item) => item.key);
 export const HEAD_ROLE_LABEL = 'Responsable du ministère';

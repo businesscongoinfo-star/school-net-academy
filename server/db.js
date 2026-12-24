@@ -1837,6 +1837,38 @@ CREATE TABLE IF NOT EXISTS ministry_controls (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ministry_controls_school ON ministry_controls(ministry_id, tenant_id, created_at);
+-- Examens nationaux programmés et publiés par l'espace pays.
+CREATE TABLE IF NOT EXISTS national_exams (
+  id TEXT PRIMARY KEY,
+  ministry_id TEXT NOT NULL REFERENCES ministries(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  session_label TEXT NOT NULL,
+  level TEXT,
+  exam_date TEXT NOT NULL,
+  start_time TEXT,
+  duration_minutes INTEGER,
+  centre_ids TEXT NOT NULL DEFAULT '[]',
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'brouillon' CHECK (status IN ('brouillon','publie','annule')),
+  published_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_national_exams_ministry ON national_exams(ministry_id, exam_date);
+-- Annonces publiées par l'espace pays à tous les établissements et au public.
+CREATE TABLE IF NOT EXISTS country_announcements (
+  id TEXT PRIMARY KEY,
+  ministry_id TEXT NOT NULL REFERENCES ministries(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'brouillon' CHECK (status IN ('brouillon','publie','archive')),
+  published_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_country_announcements_ministry ON country_announcements(ministry_id, status);
 -- Modèle de bulletin par pays, réglé par la super-administration. NULL = valeur du modèle prédéfini.
 CREATE TABLE IF NOT EXISTS country_report_profiles (
   country_code TEXT PRIMARY KEY,
@@ -1872,10 +1904,16 @@ export function migrate() {
   // Permissions des rôles ministère (liste JSON) et rôle « Responsable » intégré à chaque espace.
   ensureColumn('ministry_roles', 'permissions', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn('ministry_roles', 'builtin', 'INTEGER NOT NULL DEFAULT 0');
+  // Carte de membre du ministère (code de vérification unique).
+  ensureColumn('users', 'ministry_card_code', 'TEXT');
+  ensureColumn('users', 'ministry_card_issued_at', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_ministry_card ON users(ministry_card_code) WHERE ministry_card_code IS NOT NULL');
   db.exec(`INSERT OR IGNORE INTO ministry_roles (id, ministry_id, unit_id, label, scope, status, permissions, builtin, created_at, updated_at)
     SELECT 'mrl_head_' || id, id, NULL, 'Responsable du ministère', 'Accès complet à l’espace', 'actif',
-      '["voir","controler","gerer_etablissements","gerer_ministeres","gerer_roles","gerer_membres"]', 1, created_at, updated_at
+      '["voir","controler","gerer_etablissements","gerer_ministeres","gerer_roles","gerer_membres","examens_nationaux","annonces_pays","gerer_inscriptions"]', 1, created_at, updated_at
     FROM ministries`);
+  db.exec(`UPDATE ministry_roles SET permissions = '["voir","controler","gerer_etablissements","gerer_ministeres","gerer_roles","gerer_membres","examens_nationaux","annonces_pays","gerer_inscriptions"]'
+    WHERE builtin = 1`);
   ensureColumn('attendance_auto_markers', 'notification_claimed_at', 'TEXT');
   ensureColumn('attendance_auto_markers', 'notification_claimed_by', 'TEXT');
   db.exec(`CREATE INDEX IF NOT EXISTS idx_attendance_auto_delivery
@@ -1942,6 +1980,12 @@ export function migrate() {
   const tenantColumnsBeforePlatformSchema = db.prepare('PRAGMA table_info(tenants)').all().map((column) => column.name);
   db.exec(PLATFORM_SCHEMA);
   ensureColumn('tenants', 'institution_type', "TEXT NOT NULL DEFAULT 'ecole'");
+  // Dossier administratif (la table tenants n'existe qu'après PLATFORM_SCHEMA) : numéro d'arrêté d'ouverture, unique par pays.
+  ensureColumn('tenants', 'arrete_number', 'TEXT');
+  ensureColumn('tenants', 'arrete_date', 'TEXT');
+  ensureColumn('tenants', 'arrete_authority', 'TEXT');
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tenants_arrete_country
+    ON tenants(country_code, lower(arrete_number)) WHERE arrete_number IS NOT NULL`);
   // Services inclus dans l'offre au moment de la souscription (JSON). NULL = suit l'offre actuelle.
   ensureColumn('tenants', 'plan_modules', 'TEXT');
   // Les établissements historiques reçoivent une catégorie descriptive équivalente
