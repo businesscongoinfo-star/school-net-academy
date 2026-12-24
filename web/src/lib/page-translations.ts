@@ -2,6 +2,7 @@ import type { PublicLanguage } from './public-languages';
 import type { UiTranslation } from './ui-translations';
 import { FOCUSED_PAGE_TRANSLATIONS } from './focused-page-translations';
 import { PLATFORM_ADMIN_TRANSLATIONS } from './platform-admin-translations';
+import { LANDING_TRANSLATIONS } from './landing-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
@@ -4382,7 +4383,7 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
 
 export function translatePageUi(language: PublicLanguage, source: string): string | undefined {
   if (language === 'fr') return undefined;
-  const entry = PAGE_TRANSLATIONS[source] ?? FOCUSED_PAGE_TRANSLATIONS[source] ?? PLATFORM_ADMIN_TRANSLATIONS[source];
+  const entry = PAGE_TRANSLATIONS[source] ?? FOCUSED_PAGE_TRANSLATIONS[source] ?? PLATFORM_ADMIN_TRANSLATIONS[source] ?? LANDING_TRANSLATIONS[source];
   if (!entry) return undefined;
   return entry[language === 'en' ? 0 : language === 'sw' ? 1 : language === 'ar' ? 2 : 3];
 }

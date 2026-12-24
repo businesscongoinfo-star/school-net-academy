@@ -121,6 +121,25 @@ const PAYMENT_COUNTRIES: [string, string][] = [
 ];
 const PAYMENT_NETWORKS = ['MTN MoMo', 'Airtel Money', 'Orange Money', 'Wave', 'M-Pesa'];
 
+// Guide PDF et sous-titres de la vidéo, par langue. Les fichiers suivent le même nommage :
+// guide-school-net-academy{-en,-sw,-ar,-pt}.pdf et school-net-academy-presentation-{lang}.vtt.
+const GUIDE_FILES: Record<PublicLanguage, string> = {
+  fr: 'guide-school-net-academy.pdf', en: 'guide-school-net-academy-en.pdf', sw: 'guide-school-net-academy-sw.pdf',
+  ar: 'guide-school-net-academy-ar.pdf', pt: 'guide-school-net-academy-pt.pdf',
+};
+const GUIDE_LABELS: Record<PublicLanguage, string> = { fr: 'PDF · FR', en: 'PDF · EN', sw: 'PDF · SW', ar: 'PDF · AR', pt: 'PDF · PT' };
+const SUBTITLE_LABELS: Record<PublicLanguage, string> = { fr: 'Français', en: 'English', sw: 'Kiswahili', ar: 'العربية', pt: 'Português' };
+const DEFAULT_SUBTITLES_SUFFIX = '-fr.vtt';
+
+const BENEFITS = [
+  { icon: Users, title: 'Une fiche élève pour tout le parcours', text: 'La même fiche sert à l’inscription, aux présences, aux notes, aux paiements et aux cartes.' },
+  { icon: Bell, title: 'Familles informées', text: 'Inscriptions, paiements et absences peuvent déclencher une notification dans l’application et, si activé, un SMS.' },
+  { icon: Receipt, title: 'Finances lisibles', text: 'Frais par classe, échéanciers, paiements partiels, reçus numérotés et caisse journalière.' },
+  { icon: School, title: 'Une seule plateforme école et université', text: 'Classes, facultés, filières et unités d’enseignement dans le même espace, avec des accès adaptés à chaque rôle.' },
+  { icon: ShieldCheck, title: 'Données protégées', text: 'Sauvegardes régulières, journal d’audit horodaté et export de vos données à tout moment.' },
+  { icon: Globe2, title: 'Pensée pour l’Afrique', text: 'Tarifs en FCFA, moyens de paiement mobiles selon votre pays et application installable sur mobile.' },
+];
+
 const FEATURES = [
   {
     icon: ClipboardList,
@@ -205,6 +224,13 @@ export function Landing() {
     retry: 1,
   });
   const content = mergeContent(site.data);
+  // Sous-titres dans la langue affichée. Une URL personnalisée du CMS (sans suffixe -fr.vtt)
+  // n'est affichée que pour le français, pour ne pas étiqueter du texte dans la mauvaise langue.
+  const configuredSubtitles = content.video.subtitlesUrl;
+  const subtitlesUrl = !configuredSubtitles ? null
+    : configuredSubtitles.endsWith(DEFAULT_SUBTITLES_SUFFIX)
+      ? configuredSubtitles.slice(0, -DEFAULT_SUBTITLES_SUFFIX.length) + `-${language}.vtt`
+      : language === 'fr' ? configuredSubtitles : null;
   const universityContactHref = contactHref(content.contact, 'Ouverture de compte universitaire — School Net Academy');
   const publicContactHref = contactHref(content.contact);
   // Offres publiées : le catalogue public inclut les offres créées par la super-administration
@@ -332,7 +358,7 @@ export function Landing() {
             </div>
             <div className="lp-hero-tools">
               {content.video.enabled && <a href="#video-presentation" className="lp-video-inline-link"><PlayCircle size={15} /> {videoCopy.watch}</a>}
-              <a className="lp-guide-link" href="/documents/guide-school-net-academy.pdf" download><Download size={15} /> {t("Télécharger le guide de la plateforme")} <span>PDF · FR</span></a>
+              <a className="lp-guide-link" href={`/documents/${GUIDE_FILES[language]}`} download lang={language} dir={direction}><Download size={15} /> {t("Télécharger le guide de la plateforme")} <span>{GUIDE_LABELS[language]}</span></a>
             </div>
             <p className="lp-hero-link">
               {t("Vous cherchez une école pour votre enfant ?")}{' '}
@@ -370,6 +396,25 @@ export function Landing() {
             <div className="l">{defaultText(stat.label, DEFAULT_CONTENT.stats[index]?.label)}</div>
           </div>
         ))}
+      </section>
+
+      <section className="lp-section" dir={direction} id="avantages" lang={language} data-lp-reveal>
+        <div className="lp-section-inner">
+          <div className="lp-section-head">
+            <div className="lp-eyebrow-sm" lang={language} dir={direction}>{t("Avantages")}</div>
+            <h2 lang={language} dir={direction}>{t("Pourquoi choisir School Net Academy")}</h2>
+            <p lang={language} dir={direction}>{t("Six raisons de gagner du temps et de mieux suivre chaque élève.")}</p>
+          </div>
+          <div className="lp-features" dir={direction}>
+            {BENEFITS.map((benefit) => (
+              <div className="lp-feature" key={benefit.title}>
+                <span className="ic"><benefit.icon size={19} /></span>
+                <h3 lang={language} dir={direction}>{t(benefit.title)}</h3>
+                <p lang={language} dir={direction}>{t(benefit.text)}</p>
+              </div>
+            ))}
+          </div>
+        </div>
       </section>
 
       <section className="lp-section" dir={direction} id="fonctionnalites" lang={language} data-lp-reveal>
@@ -416,7 +461,7 @@ export function Landing() {
                 aria-describedby="lp-video-note"
               >
                 <source src={content.video.url} type={/\.webm(?:[?#]|$)/i.test(content.video.url) ? 'video/webm' : 'video/mp4'} />
-                {content.video.subtitlesUrl && <track kind="captions" src={content.video.subtitlesUrl} srcLang="fr" label="Français" default />}
+                {subtitlesUrl && <track kind="captions" src={subtitlesUrl} srcLang={language} label={SUBTITLE_LABELS[language]} default />}
                 {videoCopy.fallback} <a href={content.video.url} target="_blank" rel="noopener noreferrer">{videoCopy.openVideo}</a>
               </video>
             </div>
