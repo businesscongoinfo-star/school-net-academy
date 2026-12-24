@@ -1,11 +1,22 @@
 import { all, get, now, run, uid } from './db.js';
 import { collectTenantData, encodeTenantArchive } from './tenantData.js';
+import { deliverBackupAttachment, renderEmail } from './mailer.js';
+import { tenantFeatureEnabled } from './tenant-features.js';
+import { DEMO_TENANT_IDS } from './demo.js';
 
 /**
- * Sauvegarde quotidienne par établissement et bilan hebdomadaire consultable dans
- * l'application. Aucun e-mail n'est envoyé. Chaque tâche est idempotente : un
- * index unique (établissement + jour, établissement + semaine) empêche le doublon
- * même si le minuteur et le cron appellent la tâche en même temps.
+ * Sauvegarde quotidienne envoyée par e-mail à la direction de chaque établissement.
+ *
+ * Aucune copie des données n'est conservée sur le serveur : la pièce jointe est
+ * générée, envoyée, puis oubliée. Seul un journal (jour, condensat, taille,
+ * statut, nombre de destinataires) reste dans `tenant_backup_deliveries`.
+ *
+ * - Les démonstrations (non validées) et les établissements de démonstration ne
+ *   reçoivent jamais de sauvegarde : aucun e-mail réel ne leur est envoyé.
+ * - La super-administration ne reçoit pas les sauvegardes des établissements.
+ * - Le contrôle e-mail par établissement est respecté.
+ * - Un verrou atomique (passage de « en_attente » à « en_cours ») empêche deux
+ *   déclenchements simultanés de renvoyer la même sauvegarde.
  */
 
 const DAY_MS = 86400000;
@@ -23,37 +34,154 @@ export function previousWeekStart(date = new Date()) {
   return new Date(thisMonday - 7 * DAY_MS).toISOString().slice(0, 10);
 }
 
-/** Tous les établissements présents, y compris suspendus ou en essai : une suspension ne doit jamais faire perdre de données. */
-function activeTenantIds() {
-  return all('SELECT id FROM tenants ORDER BY id').map((row) => row.id);
-}
-
-/** Sauvegarde du jour pour un établissement. Retourne 'created' ou 'exists'. */
-export function backupTenantForDay(tenantId, date = new Date()) {
-  const day = dayKey(date);
-  if (get('SELECT id FROM tenant_backups WHERE tenant_id = ? AND backup_day = ?', tenantId, day)) return 'exists';
-  const snapshot = collectTenantData(tenantId, { exportedAt: date.toISOString() });
-  const counts = Object.fromEntries(Object.entries(snapshot.tables).map(([name, rows]) => [name, rows.length]));
-  const encoded = encodeTenantArchive(snapshot);
-  const result = run(
-    `INSERT OR IGNORE INTO tenant_backups (id, tenant_id, backup_day, created_at, row_counts_json, payload_gzip, checksum)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    uid('bkp'), tenantId, day, now(), JSON.stringify(counts), encoded.payloadGzip, encoded.checksum,
+/** Établissements éligibles : ni démonstration en attente, ni jeu de démonstration. */
+function eligibleTenants() {
+  const demoIds = [...DEMO_TENANT_IDS];
+  const placeholders = demoIds.map(() => '?').join(', ');
+  return all(
+    `SELECT id, name, email FROM tenants
+      WHERE sandbox_expires_at IS NULL
+        ${demoIds.length ? `AND id NOT IN (${placeholders})` : ''}
+      ORDER BY id`,
+    ...demoIds,
   );
-  return Number(result.changes ?? 0) === 1 ? 'created' : 'exists';
 }
 
-/** Sauvegarde quotidienne de tous les établissements actifs. */
-export function runDailyTenantBackups(date = new Date()) {
-  const summary = { day: dayKey(date), created: 0, existing: 0, failed: 0 };
-  for (const tenantId of activeTenantIds()) {
+/** Direction de l'établissement : administrateurs actifs, sinon l'adresse de l'établissement. */
+export function backupRecipients(tenant) {
+  const admins = all(
+    `SELECT DISTINCT lower(email) AS email FROM users
+      WHERE tenant_id = ? AND role = 'admin' AND platform_role IS NULL
+        AND COALESCE(status, 'actif') = 'actif' AND deleted_at IS NULL`,
+    tenant.id,
+  ).map((row) => row.email).filter((email) => String(email).includes('@'));
+  if (!admins.length && String(tenant.email ?? '').includes('@')) admins.push(String(tenant.email).toLowerCase());
+  return [...new Set(admins)];
+}
+
+function backupFilename(tenant, day) {
+  const slug = String(tenant.name ?? 'etablissement')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'etablissement';
+  return `sauvegarde-${slug}-${day}.json.gz`;
+}
+
+function backupEmailHtml(tenant, day, counts) {
+  return renderEmail({
+    title: 'Sauvegarde quotidienne',
+    preheader: `Sauvegarde du ${day} — ${tenant.name}`,
+    intro: `Voici la sauvegarde complète de ${tenant.name} du ${day}. Le fichier joint contient des données personnelles : conservez-le dans un lieu sûr et ne le transmettez à personne.`,
+    blocks: [{ list: [
+      `${counts.students ?? 0} élève(s)`,
+      `${counts.payments ?? 0} paiement(s)`,
+      `${counts.attendance ?? 0} ligne(s) de présence`,
+    ] }],
+    footnote: 'Ce message est automatique. Les mots de passe ne figurent pas dans la sauvegarde.',
+  });
+}
+
+function deliveryFor(tenantId, day) {
+  return get('SELECT * FROM tenant_backup_deliveries WHERE tenant_id = ? AND backup_day = ?', tenantId, day);
+}
+
+/**
+ * Sauvegarde du jour pour un établissement. Renvoie le statut final :
+ * 'envoyee', 'exists' (déjà envoyée), 'echec', 'sans_transport', 'desactive', 'sans_destinataire'.
+ */
+export async function backupTenantForDay(tenant, date = new Date(), deliver = deliverBackupAttachment) {
+  const day = dayKey(date);
+  const timestamp = now();
+  const existing = deliveryFor(tenant.id, day);
+  if (existing?.status === 'envoyee') return 'exists';
+
+  if (!tenantFeatureEnabled(tenant.id, 'email')) {
+    const error = 'Les e-mails sont désactivés par la super-administration pour cet établissement.';
+    if (existing) run('UPDATE tenant_backup_deliveries SET status = ?, error = ?, updated_at = ? WHERE id = ?', 'echec', error, timestamp, existing.id);
+    else run(`INSERT INTO tenant_backup_deliveries (id, tenant_id, backup_day, created_at, updated_at, checksum, status, error)
+              VALUES (?, ?, ?, ?, ?, '', 'echec', ?)`, uid('bkp'), tenant.id, day, timestamp, timestamp, error);
+    return 'desactive';
+  }
+
+  const recipients = backupRecipients(tenant);
+  if (!recipients.length) {
+    const error = 'Aucune adresse e-mail pour la direction de cet établissement.';
+    if (existing) run('UPDATE tenant_backup_deliveries SET status = ?, error = ?, updated_at = ? WHERE id = ?', 'echec', error, timestamp, existing.id);
+    else run(`INSERT INTO tenant_backup_deliveries (id, tenant_id, backup_day, created_at, updated_at, checksum, status, error)
+              VALUES (?, ?, ?, ?, ?, '', 'echec', ?)`, uid('bkp'), tenant.id, day, timestamp, timestamp, error);
+    return 'sans_destinataire';
+  }
+
+  // Verrou : une seule exécution peut passer la ligne en « en_cours ».
+  const id = existing?.id ?? uid('bkp');
+  if (!existing) {
+    run(`INSERT INTO tenant_backup_deliveries (id, tenant_id, backup_day, created_at, updated_at, checksum, status, recipients)
+         VALUES (?, ?, ?, ?, ?, '', 'en_attente', ?)`, id, tenant.id, day, timestamp, timestamp, recipients.length);
+  }
+  // Un envoi resté « en_cours » plus de 30 minutes (interruption) peut être repris.
+  const staleBefore = new Date(Date.now() - 30 * 60_000).toISOString();
+  const claimed = run(
+    `UPDATE tenant_backup_deliveries SET status = 'en_cours', updated_at = ?, attempts = attempts + 1
+      WHERE id = ? AND (status IN ('en_attente','echec','sans_transport') OR (status = 'en_cours' AND updated_at < ?))`,
+    timestamp, id, staleBefore,
+  );
+  if (Number(claimed.changes ?? 0) !== 1) return 'exists';
+
+  let encoded;
+  let counts;
+  try {
+    const snapshot = collectTenantData(tenant.id, { exportedAt: date.toISOString() });
+    counts = Object.fromEntries(Object.entries(snapshot.tables).map(([name, rows]) => [name, rows.length]));
+    encoded = encodeTenantArchive(snapshot);
+  } catch (error) {
+    run(`UPDATE tenant_backup_deliveries SET status = 'echec', error = ?, updated_at = ? WHERE id = ?`,
+      String(error?.message ?? error).slice(0, 300), now(), id);
+    throw error;
+  }
+
+  const subject = `Sauvegarde ${tenant.name} — ${day}`;
+  const html = backupEmailHtml(tenant, day, {
+    students: counts.students ?? 0,
+    payments: counts.payments ?? 0,
+    attendance: counts.attendance ?? 0,
+  });
+  let delivered = 0;
+  const errors = [];
+  let withoutTransport = false;
+  for (const to of recipients) {
+    const result = await deliver({
+      to, subject, html, filename: backupFilename(tenant, day), contentBase64: encoded.payloadGzip,
+    });
+    if (result.status === 'envoye') delivered += 1;
+    else {
+      if (result.status === 'sans_transport') withoutTransport = true;
+      errors.push(result.error);
+    }
+  }
+  // Le contenu n'est pas conservé : seul le journal reste.
+  const status = delivered === recipients.length ? 'envoyee' : withoutTransport && !delivered ? 'sans_transport' : 'echec';
+  run(`UPDATE tenant_backup_deliveries
+          SET status = ?, delivered = ?, recipients = ?, error = ?, checksum = ?, size_bytes = ?,
+              row_counts_json = ?, updated_at = ?
+        WHERE id = ?`,
+  status, delivered, recipients.length, errors.length ? errors.join(' | ').slice(0, 400) : null,
+  encoded.checksum, encoded.bytes, JSON.stringify(counts), now(), id);
+  return status;
+}
+
+/** Sauvegarde quotidienne de tous les établissements éligibles. */
+export async function runDailyTenantBackups(date = new Date(), deliver = deliverBackupAttachment) {
+  const summary = { day: dayKey(date), envoyees: 0, echecs: 0, sansTransport: 0, dejaEnvoyees: 0, ignorees: 0 };
+  for (const tenant of eligibleTenants()) {
     try {
-      const outcome = backupTenantForDay(tenantId, date);
-      if (outcome === 'created') summary.created += 1;
-      else summary.existing += 1;
+      const outcome = await backupTenantForDay(tenant, date, deliver);
+      if (outcome === 'envoyee') summary.envoyees += 1;
+      else if (outcome === 'exists') summary.dejaEnvoyees += 1;
+      else if (outcome === 'sans_transport') summary.sansTransport += 1;
+      else if (outcome === 'echec') summary.echecs += 1;
+      else summary.ignorees += 1;
     } catch (error) {
-      summary.failed += 1;
-      console.error('[sauvegarde] établissement', tenantId, error?.message ?? error);
+      summary.echecs += 1;
+      console.error('[sauvegarde] établissement', tenant.id, error?.message ?? error);
     }
   }
   return summary;
@@ -85,7 +213,10 @@ export function weeklyMetrics(tenantId, weekStart) {
       `SELECT COALESCE(SUM(p.amount), 0) n FROM payments p JOIN students s ON s.id = p.student_id
        WHERE s.school_id = ? AND p.status = 'paye' AND p.paid_at >= ? AND p.paid_at < ?`, tenantId, start.toISOString(), end.toISOString(),
     ),
-    lastBackupDay: get('SELECT backup_day d FROM tenant_backups WHERE tenant_id = ? ORDER BY backup_day DESC LIMIT 1', tenantId)?.d ?? null,
+    lastBackupDay: get(
+      "SELECT backup_day d FROM tenant_backup_deliveries WHERE tenant_id = ? AND status = 'envoyee' ORDER BY backup_day DESC LIMIT 1",
+      tenantId,
+    )?.d ?? null,
   };
 }
 
@@ -93,18 +224,18 @@ export function weeklyMetrics(tenantId, weekStart) {
 export function runWeeklyTenantReports(date = new Date()) {
   const weekStart = previousWeekStart(date);
   const summary = { weekStart, created: 0, existing: 0 };
-  for (const tenantId of activeTenantIds()) {
-    if (get('SELECT id FROM tenant_reports WHERE tenant_id = ? AND period_start = ?', tenantId, weekStart)) {
+  for (const tenant of eligibleTenants()) {
+    if (get('SELECT id FROM tenant_reports WHERE tenant_id = ? AND period_start = ?', tenant.id, weekStart)) {
       summary.existing += 1;
       continue;
     }
-    const metrics = weeklyMetrics(tenantId, weekStart);
+    const metrics = weeklyMetrics(tenant.id, weekStart);
     const start = new Date(`${weekStart}T00:00:00Z`);
     const periodEnd = new Date(start.getTime() + 6 * DAY_MS).toISOString().slice(0, 10);
     const result = run(
       `INSERT OR IGNORE INTO tenant_reports (id, tenant_id, period_start, period_end, metrics_json, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      uid('rpt'), tenantId, weekStart, periodEnd, JSON.stringify(metrics), now(),
+      uid('rpt'), tenant.id, weekStart, periodEnd, JSON.stringify(metrics), now(),
     );
     if (Number(result.changes ?? 0) === 1) summary.created += 1;
     else summary.existing += 1;
@@ -124,14 +255,19 @@ export function listTenantReports(tenantId, limit = 26) {
   });
 }
 
-/** Sauvegardes disponibles d'un établissement (sans le contenu, pour la liste). */
+/** Journal des sauvegardes envoyées (sans contenu). */
 export function listTenantBackups(tenantId, limit = 60) {
   return all(
-    'SELECT id, backup_day, created_at, row_counts_json, checksum FROM tenant_backups WHERE tenant_id = ? ORDER BY backup_day DESC LIMIT ?',
+    `SELECT id, backup_day, created_at, updated_at, row_counts_json, checksum, size_bytes, recipients, delivered, status, error
+       FROM tenant_backup_deliveries WHERE tenant_id = ? ORDER BY backup_day DESC LIMIT ?`,
     tenantId, limit,
   ).map((row) => {
     let rowCounts = {};
     try { rowCounts = JSON.parse(row.row_counts_json); } catch { /* ignoré */ }
-    return { id: row.id, day: row.backup_day, createdAt: row.created_at, rowCounts, checksum: row.checksum };
+    return {
+      id: row.id, day: row.backup_day, createdAt: row.created_at, updatedAt: row.updated_at,
+      rowCounts, checksum: row.checksum, sizeBytes: row.size_bytes,
+      recipients: row.recipients, delivered: row.delivered, status: row.status, error: row.error ?? null,
+    };
   });
 }

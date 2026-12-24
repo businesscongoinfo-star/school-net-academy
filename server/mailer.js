@@ -653,6 +653,7 @@ async function sendWithResend(config, message) {
       html: message.html,
       text: message.text,
       reply_to: config.replyTo || undefined,
+      attachments: message.attachments?.map((item) => ({ filename: item.filename, content: item.contentBase64 })),
     }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -686,6 +687,7 @@ async function sendWithBrevo(config, message) {
       htmlContent: message.html,
       textContent: message.text || undefined,
       replyTo: config.replyTo ? { email: (config.replyTo.match(/[^\s<>@,;]+@[^\s<>@,;]+/) ?? [config.replyTo])[0] } : undefined,
+      attachment: message.attachments?.map((item) => ({ name: item.filename, content: item.contentBase64 })),
     }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -846,6 +848,11 @@ async function sendWithSmtp(config, message) {
     html: message.html,
     text: message.text,
     replyTo: config.replyTo || undefined,
+    attachments: message.attachments?.map((item) => ({
+      filename: item.filename,
+      content: Buffer.from(item.contentBase64, 'base64'),
+      contentType: item.contentType,
+    })),
   });
   return info.messageId ?? 'smtp';
 }
@@ -1028,6 +1035,40 @@ async function deliver(config, message, { allowRelayFailover = false } = {}) {
   failure.cause = errors.at(-1)?.message ?? null;
   failure.providerErrors = errors;
   throw failure;
+}
+
+/**
+ * Envoie une pièce jointe (sauvegarde) sans rien conserver dans la file d'attente.
+ * Le relais Apps Script n'accepte pas de pièce jointe : il est donc exclu, et un
+ * établissement qui n'a que le relais reçoit le statut « sans_transport » au lieu
+ * d'un faux succès. Rien n'est écrit dans email_outbox.
+ */
+export async function deliverBackupAttachment({ to, subject, html, filename, contentBase64, contentType = 'application/gzip' }) {
+  const config = mailConfig();
+  const providers = mailProviderCandidates(config, { allowRelayFailover: false }).filter((provider) => provider !== 'relay');
+  if (!providers.length) {
+    return {
+      status: 'sans_transport',
+      error: 'Aucun fournisseur capable de joindre un fichier n’est configuré. Le relais Apps Script ne transporte pas de pièce jointe.',
+    };
+  }
+  const message = {
+    to: String(to || '').toLowerCase().trim(),
+    subject,
+    html,
+    text: stripHtml(html),
+    attachments: [{ filename, contentBase64, contentType }],
+  };
+  const errors = [];
+  for (const provider of providers) {
+    try {
+      const sent = await deliverWithProvider(config, message, provider);
+      return { status: 'envoye', provider: sent.provider, id: sent.id };
+    } catch (error) {
+      errors.push(`${provider}: ${String(error?.message ?? error).slice(0, 200)}`);
+    }
+  }
+  return { status: 'echec', error: errors.join(' | ').slice(0, 400) };
 }
 
 /**

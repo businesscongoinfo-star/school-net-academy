@@ -6,6 +6,7 @@ import { Button, Field, Input } from '../components/ui';
 import { Logo } from '../components/logo';
 import { COUNTRIES, countryByCode, DEFAULT_COUNTRY } from '../lib/countries';
 import { StaticText } from '../components/static-text';
+import { useLanguage, translate } from '../lib/language';
 
 /**
  * Espace de démonstration propre à un établissement : données d'exemple, accès
@@ -13,6 +14,7 @@ import { StaticText } from '../components/static-text';
  * demande aucun moyen de paiement.
  */
 export function Demo() {
+  const language = useLanguage();
   const [schoolName, setSchoolName] = useState('');
   const [countryCode, setCountryCode] = useState(DEFAULT_COUNTRY);
   const [adminName, setAdminName] = useState('');
@@ -41,7 +43,7 @@ export function Demo() {
       });
       setCreated({ email: result.email ?? email, expiresAt: result.expiresAt ?? '' });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'La démonstration n’a pas pu être créée. Réessayez.');
+      setError(err instanceof ApiError ? err.message : translate(language, 'La démonstration n’a pas pu être créée. Réessayez.'));
     } finally {
       setPending(false);
     }

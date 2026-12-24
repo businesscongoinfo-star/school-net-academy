@@ -233,15 +233,21 @@ CREATE TABLE IF NOT EXISTS platform_testimonials (
 CREATE INDEX IF NOT EXISTS idx_platform_testimonials_status
   ON platform_testimonials(status, submitted_at DESC);
 
--- Sauvegarde quotidienne par établissement : export complet compressé, sans mot de passe ni secret.
-CREATE TABLE IF NOT EXISTS tenant_backups (
+-- Journal des sauvegardes envoyées par e-mail : aucune copie des données n'est conservée sur le serveur.
+CREATE TABLE IF NOT EXISTS tenant_backup_deliveries (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
   backup_day TEXT NOT NULL,
   created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
   row_counts_json TEXT NOT NULL DEFAULT '{}',
-  payload_gzip TEXT NOT NULL,
   checksum TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  recipients INTEGER NOT NULL DEFAULT 0,
+  delivered INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'en_attente' CHECK (status IN ('en_attente','en_cours','envoyee','echec','sans_transport')),
+  error TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
   UNIQUE(tenant_id, backup_day)
 );
 
@@ -1777,6 +1783,12 @@ function migrateLegacyTeacherLeaveRequests() {
 
 export function migrate() {
   ensureEmailCodeSchema();
+  // Ancien stockage des sauvegardes (copies complètes en base). Supprimé une seule
+  // fois, uniquement s'il existe encore : le schéma est rejoué à chaque démarrage.
+  if (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tenant_backups'").get()) {
+    db.exec('DROP TABLE tenant_backups');
+    console.log('[db] ancienne table tenant_backups supprimée : aucune copie complète ne reste sur le serveur.');
+  }
   db.exec(SCHEMA);
   // Réservation idempotente des notifications d'absence automatique, également
   // ajoutée aux bases où la table des marqueurs existait déjà.

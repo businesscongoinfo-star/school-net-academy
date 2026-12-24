@@ -90,9 +90,9 @@ router.get('/backups', async (req, res) => {
     return res.status(configured ? 401 : 503).json({ error: 'Tâche planifiée indisponible.' });
   }
   try {
-    const summary = runDailyTenantBackups();
-    if (summary.created) await persistNow();
-    return res.json({ ok: summary.failed === 0, ...summary });
+    const summary = await runDailyTenantBackups();
+    if (summary.envoyees || summary.echecs || summary.sansTransport) await persistNow();
+    return res.json({ ok: summary.echecs === 0, ...summary });
   } catch (error) {
     return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
   }

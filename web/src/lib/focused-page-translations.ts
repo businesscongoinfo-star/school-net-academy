@@ -1325,4 +1325,11 @@ export const FOCUSED_PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
   "Mot de passe (8 caractères minimum)": ["Password (8 characters minimum)", "Nenosiri (herufi 8 angalau)", "كلمة المرور (8 أحرف على الأقل)", "Palavra-passe (mínimo 8 caracteres)"],
   "Site web": ["Website", "Tovuti", "الموقع الإلكتروني", "Site"],
   "Créer ma démonstration": ["Create my demonstration", "Unda onyesho langu", "إنشاء العرض التوضيحي الخاص بي", "Criar a minha demonstração"],
+  "Envoyée par e-mail": ["Sent by e-mail", "Imetumwa kwa barua pepe", "أُرسلت بالبريد الإلكتروني", "Enviada por e-mail"],
+  "En attente d’envoi": ["Waiting to be sent", "Inasubiri kutumwa", "في انتظار الإرسال", "A aguardar envio"],
+  "Envoi en cours": ["Sending in progress", "Kutuma kunaendelea", "الإرسال جارٍ", "Envio em curso"],
+  "Échec de l’envoi, nouvelle tentative prévue": ["Sending failed, a new attempt is scheduled", "Kutuma kumeshindikana, jaribio jipya limepangwa", "فشل الإرسال، ستُجرى محاولة جديدة", "Envio falhou, nova tentativa agendada"],
+  "Non envoyée : aucun service d’e-mail avec pièce jointe n’est configuré": ["Not sent: no e-mail service supporting attachments is configured", "Haijatumwa: hakuna huduma ya barua pepe yenye kiambatisho iliyosanidiwa", "لم تُرسل: لم يُعدّ أي خدمة بريد إلكتروني تدعم المرفقات", "Não enviada: não está configurado nenhum serviço de e-mail com anexos"],
+  "Les mots de passe ne figurent pas dans la sauvegarde.": ["Passwords are not included in the backup.", "Nenosiri hazimo kwenye nakala rudufu.", "كلمات المرور غير مدرجة في النسخة الاحتياطية.", "As palavras-passe não estão incluídas na cópia de segurança."],
+  "La démonstration n’a pas pu être créée. Réessayez.": ["The demonstration could not be created. Please try again.", "Onyesho halikuweza kuundwa. Tafadhali jaribu tena.", "تعذر إنشاء العرض التوضيحي. يرجى المحاولة مرة أخرى.", "A demonstração não pôde ser criada. Tente novamente."],
 };

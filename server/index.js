@@ -140,11 +140,11 @@ const server = app.listen(PORT, '0.0.0.0', () => {
     if (tenantBackupsJobRunning) return;
     tenantBackupsJobRunning = true;
     try {
-      const backups = runDailyTenantBackups();
+      const backups = await runDailyTenantBackups();
       const reports = runWeeklyTenantReports();
-      if (backups.created || reports.created) {
-        await persistNow();
-        console.log(`[sauvegardes] ${backups.created} sauvegarde(s) du jour, ${reports.created} bilan(s) hebdomadaire(s)`);
+      if (reports.created || backups.envoyees || backups.echecs || backups.sansTransport) await persistNow();
+      if (backups.envoyees || backups.echecs || backups.sansTransport || reports.created) {
+        console.log(`[sauvegardes] ${backups.envoyees} envoyée(s), ${backups.echecs} échec(s), ${backups.sansTransport} sans transport · ${reports.created} bilan(s)`);
       }
     } catch (error) {
       console.error('[sauvegardes] tâche indisponible :', error?.message ?? error);

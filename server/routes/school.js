@@ -61,7 +61,7 @@ router.get('/continuity', asyncHandler(async (req, res) => {
   res.json({
     reports: listTenantReports(tenantId),
     backups: listTenantBackups(tenantId),
-    note: 'Les sauvegardes sont conservées chaque jour; le bilan couvre la semaine précédente. Aucun e-mail n’est envoyé.',
+    note: 'Une sauvegarde est envoyée chaque jour par e-mail à la direction, sans copie conservée sur le serveur. Le bilan couvre la semaine précédente.',
   });
 }));
 

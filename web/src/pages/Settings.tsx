@@ -710,7 +710,15 @@ type DataStatus = {
 type ContinuityReport = { id: string; periodStart: string; periodEnd: string; createdAt: string;
   metrics: { students?: number; newStudents?: number; attendanceMarks?: number; absences?: number;
     paymentsReceived?: number; amountReceived?: number; lastBackupDay?: string | null } };
-type ContinuityBackup = { id: string; day: string; createdAt: string; rowCounts: Record<string, number> };
+type ContinuityBackup = { id: string; day: string; createdAt: string; rowCounts: Record<string, number>; status: string; delivered: number; recipients: number };
+
+const BACKUP_STATUS_LABEL: Record<string, string> = {
+  envoyee: 'Envoyée par e-mail',
+  en_attente: 'En attente d’envoi',
+  en_cours: 'Envoi en cours',
+  echec: 'Échec de l’envoi, nouvelle tentative prévue',
+  sans_transport: 'Non envoyée : aucun service d’e-mail avec pièce jointe n’est configuré',
+};
 
 /** Bilans hebdomadaires et sauvegardes quotidiennes, consultables sans e-mail. */
 function ContinuityCard() {
@@ -725,7 +733,7 @@ function ContinuityCard() {
       <div className="card-head">
         <div>
           <h3>Bilans et sauvegardes</h3>
-          <p className="card-sub">{continuity.data?.note ?? 'Une sauvegarde est créée chaque jour; un bilan couvre chaque semaine. Ils sont consultables ici.'}</p>
+          <p className="card-sub">{continuity.data?.note ?? 'Une sauvegarde est envoyée chaque jour par e-mail. Un bilan couvre chaque semaine.'}</p>
         </div>
       </div>
       <div className="card-body">
@@ -769,6 +777,7 @@ function ContinuityCard() {
                   <li key={backup.id}>
                     <strong>{formatDate(backup.day)}</strong>
                     <span className="tiny muted"> · <StaticText source="{students} élève(s) · {payments} paiement(s)" values={{ students: backup.rowCounts.students ?? 0, payments: backup.rowCounts.payments ?? 0 }} /></span>
+                    <span className="tiny muted"> · <StaticText source={BACKUP_STATUS_LABEL[backup.status] ?? 'Statut inconnu'} /></span>
                   </li>
                 ))}
               </ul>

@@ -59,18 +59,48 @@ const bucket = 'controle-ip';
 const outcomes = [1, 2, 3, 4].map(() => allowSandboxCreation(bucket));
 assert(outcomes.slice(0, 3).every(Boolean) && !outcomes[3], 'la limite est de 3 démonstrations par heure et par connexion');
 
-console.log('Sauvegarde quotidienne et bilan hebdomadaire');
+console.log('Sauvegarde quotidienne par e-mail et bilan hebdomadaire');
+const zlib = await import('node:zlib');
+// Valide la démonstration (comme la route de validation) : elle devient un établissement normal.
+run("UPDATE tenants SET sandbox_expires_at = NULL, sandbox_validated_at = ? WHERE id = ?", new Date().toISOString(), demo.tenantId);
+const sent = [];
+const fakeDeliver = async (message) => {
+  sent.push(message);
+  return { status: 'envoye', provider: 'controle', id: `ctl-${sent.length}` };
+};
 const day = new Date('2027-01-11T02:00:00Z');
-const firstBackup = backups.runDailyTenantBackups(day);
-const secondBackup = backups.runDailyTenantBackups(day);
-assert(firstBackup.created >= 1 && secondBackup.created === 0, 'la sauvegarde du jour est créée une seule fois');
-assert(get('SELECT COUNT(*) AS n FROM tenant_backups WHERE tenant_id = ? AND backup_day = ?', demo.tenantId, '2027-01-11').n === 1, 'une seule sauvegarde par établissement et par jour');
+const outboxBefore = get('SELECT COUNT(*) AS n FROM email_outbox').n;
+const firstBackup = await backups.runDailyTenantBackups(day, fakeDeliver);
+const secondBackup = await backups.runDailyTenantBackups(day, fakeDeliver);
+assert(firstBackup.envoyees >= 1 && secondBackup.envoyees === 0, 'la sauvegarde du jour part une seule fois');
+const mine = sent.filter((message) => message.to === base.email);
+assert(mine.length === 1, 'la direction de l’établissement reçoit la sauvegarde');
+const attachment = Buffer.from(mine[0].contentBase64, 'base64');
+const restoredJson = JSON.parse(zlib.gunzipSync(attachment).toString('utf8'));
+assert(restoredJson.tenant.id === demo.tenantId && restoredJson.format === 'school-net-tenant-archive', 'la pièce jointe est une archive complète lisible');
+assert(restoredJson.tables.users.every((user) => !('password_hash' in user) && !('mfa_secret' in user)), 'la pièce jointe ne contient aucun mot de passe ni secret MFA');
+assert(mine[0].filename.endsWith('-2027-01-11.json.gz'), 'le nom du fichier porte le jour de la sauvegarde');
+assert(!sent.some((message) => message.to.endsWith('@sandbox.test') && message.to !== base.email), 'aucune autre adresse n’est destinataire');
+assert(get('SELECT COUNT(*) AS n FROM email_outbox').n === outboxBefore, 'la pièce jointe n’est jamais écrite dans la file d’e-mails');
+const journal = get('SELECT status, delivered, recipients, checksum FROM tenant_backup_deliveries WHERE tenant_id = ? AND backup_day = ?', demo.tenantId, '2027-01-11');
+assert(journal?.status === 'envoyee' && journal.delivered === 1 && journal.checksum.length === 64, 'le journal enregistre l’envoi et son condensat');
+const columns = all("PRAGMA table_info(tenant_backup_deliveries)").map((column) => column.name);
+assert(!columns.some((name) => /payload|content|body/.test(name)), 'le journal ne contient aucune colonne de contenu');
+assert(!get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tenant_backups'"), 'l’ancien stockage de copies complètes n’existe plus');
+const sandboxAwait = createSandbox({ ...base, email: 'nouvelle@sandbox.test', schoolName: 'Démo non validée' });
+const sandboxSent = [];
+await backups.runDailyTenantBackups(day, async (message) => { sandboxSent.push(message); return { status: 'envoye' }; });
+assert(!sandboxSent.some((message) => message.to === 'nouvelle@sandbox.test'), 'une démonstration non validée ne reçoit aucune sauvegarde');
+assert(!get('SELECT id FROM tenant_backup_deliveries WHERE tenant_id = ?', sandboxAwait.tenantId), 'une démonstration non validée n’a pas de journal de sauvegarde');
+
+const noTransport = await backups.backupTenantForDay(get('SELECT id, name, email FROM tenants WHERE id = ?', demo.tenantId), new Date('2027-01-12T02:00:00Z'));
+assert(noTransport === 'sans_transport', 'sans fournisseur capable de pièce jointe, le statut est « sans_transport » (aucun faux succès)');
+assert(get('SELECT COUNT(*) AS n FROM email_outbox').n === outboxBefore, 'le relais seul ne crée aucun message en file');
+
 assert(backups.previousWeekStart(new Date('2027-01-17T12:00:00Z')) === '2027-01-04', 'le bilan couvre la semaine précédente (lundi)');
 const firstReport = backups.runWeeklyTenantReports(day);
 const secondReport = backups.runWeeklyTenantReports(day);
 assert(firstReport.created >= 1 && secondReport.created === 0, 'le bilan hebdomadaire n’est créé qu’une fois');
-const backupRow = get('SELECT payload_gzip AS p, checksum AS c FROM tenant_backups WHERE tenant_id = ?', demo.tenantId);
-assert(tenantData.decodeTenantArchive(backupRow.p, backupRow.c).tenant.id === demo.tenantId, 'la sauvegarde se relit avec son contrôle d’intégrité');
 
 console.log('Réintégration après suppression');
 const snapshot = tenantData.collectTenantData(demo.tenantId);

@@ -1030,23 +1030,6 @@ router.get('/tenants/:id/continuity', requirePlatform('owner', 'manager', 'suppo
   });
 }));
 
-/** Téléchargement d'une sauvegarde quotidienne : action sensible, tracée dans le journal. */
-router.get('/tenant-backups/:id/export', requirePlatform('owner'), asyncHandler(async (req, res) => {
-  const backup = get('SELECT tenant_id, backup_day, payload_gzip, checksum FROM tenant_backups WHERE id = ?', req.params.id);
-  if (!backup) throw notFound('Sauvegarde introuvable.');
-  const snapshot = decodeTenantArchive(backup.payload_gzip, backup.checksum);
-  recordAudit({
-    req, action: 'sauvegarde.telechargee', entity: 'tenant', entityId: backup.tenant_id, tenantId: backup.tenant_id, schoolId: backup.tenant_id,
-    after: { jour: backup.backup_day, sauvegarde: req.params.id },
-  });
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="sauvegarde-${backup.tenant_id}-${backup.backup_day}.json"`);
-  res.send(JSON.stringify(snapshot, null, 2));
-}));
-
-/* Démonstrations créées en libre-service : suivi, validation, expiration. */
-
 router.get('/sandboxes', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const rows = all(`SELECT t.id, t.name, t.email, t.created_at, t.trial_ends_at, t.sandbox_expires_at, t.sandbox_validated_at,
