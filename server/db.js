@@ -233,6 +233,29 @@ CREATE TABLE IF NOT EXISTS platform_testimonials (
 CREATE INDEX IF NOT EXISTS idx_platform_testimonials_status
   ON platform_testimonials(status, submitted_at DESC);
 
+-- Sauvegarde quotidienne par établissement : export complet compressé, sans mot de passe ni secret.
+CREATE TABLE IF NOT EXISTS tenant_backups (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  backup_day TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  row_counts_json TEXT NOT NULL DEFAULT '{}',
+  payload_gzip TEXT NOT NULL,
+  checksum TEXT NOT NULL,
+  UNIQUE(tenant_id, backup_day)
+);
+
+-- Bilans périodiques par établissement, calculés à partir des données réelles et consultables dans l'application.
+CREATE TABLE IF NOT EXISTS tenant_reports (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  metrics_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(tenant_id, period_start)
+);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -1841,6 +1864,8 @@ export function migrate() {
   }
   ensureColumn('newsletter_campaigns', 'image_url', 'TEXT');
   ensureColumn('tenants', 'owner_id', 'TEXT');
+  ensureColumn('tenants', 'sandbox_expires_at', 'TEXT');
+  ensureColumn('tenants', 'sandbox_validated_at', 'TEXT');
   // Fin de la période payée (abonnement manuel ou encaissé en ligne)
   ensureColumn('tenants', 'paid_until', 'TEXT');
   // Annuaire public : la fiche de l'établissement, visible par les familles.

@@ -3,7 +3,7 @@
  * En serverless (Vercel), c'est `api/index.js` qui importe `server/app.js`.
  */
 import { app, PORT, ready } from './app.js';
-import { flush } from './persist.js';
+import { flush, persistNow } from './persist.js';
 import { persistenceMode } from './persist.js';
 import { mailReady } from './settings.js';
 import { flushMailQueue } from './mailer.js';
@@ -11,6 +11,7 @@ import { runAutomaticAbsenceJob } from './attendanceAutomation.js';
 import { runAutomaticDunningJob } from './financeDunning.js';
 import { runSchoolExpiryAlerts } from './superadmin-alerts.js';
 import { runScheduledEducationNews } from './newsAutomation.js';
+import { runDailyTenantBackups, runWeeklyTenantReports } from './tenantBackups.js';
 import { runGmailInboxWorker } from './gmailInbox.js';
 
 /*
@@ -131,6 +132,29 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   const educationNewsTimer = setInterval(() => { void runEducationNews(); }, 60_000);
   educationNewsTimer.unref?.();
   setTimeout(() => { void runEducationNews(); }, 15_000).unref?.();
+
+  // Sauvegarde quotidienne par établissement et bilan hebdomadaire : une tâche
+  // horaire idempotente (index uniques jour/semaine), reprise après redémarrage.
+  let tenantBackupsJobRunning = false;
+  const runTenantBackups = async () => {
+    if (tenantBackupsJobRunning) return;
+    tenantBackupsJobRunning = true;
+    try {
+      const backups = runDailyTenantBackups();
+      const reports = runWeeklyTenantReports();
+      if (backups.created || reports.created) {
+        await persistNow();
+        console.log(`[sauvegardes] ${backups.created} sauvegarde(s) du jour, ${reports.created} bilan(s) hebdomadaire(s)`);
+      }
+    } catch (error) {
+      console.error('[sauvegardes] tâche indisponible :', error?.message ?? error);
+    } finally {
+      tenantBackupsJobRunning = false;
+    }
+  };
+  const tenantBackupsTimer = setInterval(() => { void runTenantBackups(); }, 60 * 60_000);
+  tenantBackupsTimer.unref?.();
+  setTimeout(() => { void runTenantBackups(); }, 30_000).unref?.();
 
   let gmailInboxJobRunning = false;
   const runGmailInbox = async () => {

@@ -34,10 +34,14 @@ import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supab
 import { persistenceStatus, persistNow, restorePublishedSnapshot } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
 import {
+  createSandbox, allowSandboxCreation, sandboxStatus, SANDBOX_DAYS,
+} from '../sandbox.js';
+import { listTenantBackups, listTenantReports } from '../tenantBackups.js';
+import {
   TESTIMONIAL_STATUSES, TESTIMONIAL_TRANSITIONS, moderationTestimonial, parseFlags,
 } from '../testimonials.js';
 import {
-  collectTenantData, decodeTenantArchive, deleteTenantOperationalData, encodeTenantArchive,
+  collectTenantData, decodeTenantArchive, deleteTenantOperationalData, encodeTenantArchive, restoreTenantSnapshot,
 } from '../tenantData.js';
 import { activeTeamSeatCount } from '../teamSeats.js';
 import { notifyStaff, notifyTicketCreator } from '../notify.js';
@@ -329,6 +333,41 @@ const signupSchema = z.object({
   // Ancien champ de paiement public : ignoré, aucun paiement d'abonnement n'est lancé ici.
   payNow: z.boolean().optional(),
 });
+
+const sandboxSchema = z.object({
+  schoolName: z.string().trim().min(2, 'Indiquez le nom de l’établissement.').max(120),
+  country: z.string().trim().min(2).max(60),
+  countryCode: z.string().trim().min(2).max(3),
+  currency: z.string().trim().min(3).max(4).default('FCFA'),
+  adminName: z.string().trim().min(2, 'Indiquez votre nom.').max(80),
+  email: z.string().trim().email('Adresse e-mail invalide.').max(160),
+  password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères.').max(200),
+  phone: z.string().trim().max(30).nullable().optional(),
+  // Champ piège : rempli uniquement par des robots, la demande est ignorée.
+  website: z.string().max(200).optional(),
+});
+
+/** Démonstration en libre-service : établissement isolé, données d'exemple, aucun e-mail ni paiement. */
+router.post('/sandbox', asyncHandler(async (req, res) => {
+  const ip = req.ip || req.socket?.remoteAddress || 'inconnue';
+  if (!allowSandboxCreation(`sandbox:${ip}`)) {
+    throw badRequest('Trop de démonstrations créées depuis cette connexion. Réessayez plus tard.');
+  }
+  const data = parseBody(sandboxSchema, req.body);
+  if (data.website) {
+    res.status(201).json({ ok: true });
+    return;
+  }
+  const created = createSandbox({
+    schoolName: data.schoolName, country: data.country, countryCode: data.countryCode, currency: data.currency,
+    adminName: data.adminName, email: data.email, password: data.password, phone: data.phone ?? null,
+  });
+  recordAudit({
+    action: 'demo.creee', entity: 'tenant', entityId: created.tenantId,
+    tenantId: created.tenantId, schoolId: created.tenantId, after: { expiresAt: created.expiresAt, joursDemo: SANDBOX_DAYS },
+  });
+  res.status(201).json({ ok: true, email: data.email.toLowerCase().trim(), expiresAt: created.expiresAt });
+}));
 
 router.post('/signup', asyncHandler(async (req, res) => {
   const data = parseBody(signupSchema, req.body);
@@ -978,6 +1017,104 @@ const tenantDeleteSchema = z.object({
  * l'archive. Le contenu est re-comparé sous transaction : si l'école a changé
  * depuis l'export, il faut préparer et consulter une nouvelle archive.
  */
+/* Sauvegardes quotidiennes et bilans hebdomadaires de chaque établissement (lecture seule, tracée). */
+
+router.get('/tenants/:id/continuity', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT id, name FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant) throw notFound('Établissement introuvable.');
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    tenant: { id: tenant.id, name: tenant.name },
+    reports: listTenantReports(tenant.id),
+    backups: listTenantBackups(tenant.id),
+  });
+}));
+
+/** Téléchargement d'une sauvegarde quotidienne : action sensible, tracée dans le journal. */
+router.get('/tenant-backups/:id/export', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const backup = get('SELECT tenant_id, backup_day, payload_gzip, checksum FROM tenant_backups WHERE id = ?', req.params.id);
+  if (!backup) throw notFound('Sauvegarde introuvable.');
+  const snapshot = decodeTenantArchive(backup.payload_gzip, backup.checksum);
+  recordAudit({
+    req, action: 'sauvegarde.telechargee', entity: 'tenant', entityId: backup.tenant_id, tenantId: backup.tenant_id, schoolId: backup.tenant_id,
+    after: { jour: backup.backup_day, sauvegarde: req.params.id },
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="sauvegarde-${backup.tenant_id}-${backup.backup_day}.json"`);
+  res.send(JSON.stringify(snapshot, null, 2));
+}));
+
+/* Démonstrations créées en libre-service : suivi, validation, expiration. */
+
+router.get('/sandboxes', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const rows = all(`SELECT t.id, t.name, t.email, t.created_at, t.trial_ends_at, t.sandbox_expires_at, t.sandbox_validated_at,
+      (SELECT COUNT(*) FROM students s WHERE s.school_id = t.id) AS students,
+      (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.role = 'admin') AS admins
+    FROM tenants t
+    WHERE t.sandbox_expires_at IS NOT NULL OR t.sandbox_validated_at IS NOT NULL
+    ORDER BY t.created_at DESC LIMIT 200`);
+  res.json({
+    items: rows.map((row) => ({
+      id: row.id, name: row.name, ownerEmail: row.email, createdAt: row.created_at,
+      expiresAt: row.sandbox_expires_at ?? null, validatedAt: row.sandbox_validated_at ?? null,
+      status: sandboxStatus(row), students: row.students, admins: row.admins,
+    })),
+  });
+}));
+
+router.post('/sandboxes/:id/validate', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const row = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+  if (!row) throw notFound('Établissement introuvable.');
+  if (!row.sandbox_expires_at) throw conflict('Cet espace n’est pas une démonstration en attente de validation.');
+  const ts = now();
+  run(`UPDATE tenants SET sandbox_expires_at = NULL, sandbox_validated_at = ?, trial_ends_at = ?, notes = ?, updated_at = ?
+    WHERE id = ?`,
+  ts, trialEndsAt(TRIAL_DAYS), 'Démonstration validée par la super-administration : essai normal, abonnement à activer.', ts, row.id);
+  recordAudit({
+    req, action: 'demo.validee', entity: 'tenant', entityId: row.id, tenantId: row.id, schoolId: row.id,
+    before: { expiresAt: row.sandbox_expires_at }, after: { status: 'validee', essaiJours: TRIAL_DAYS },
+  });
+  res.json({ ok: true, validatedAt: ts });
+}));
+
+/** Réintégration d'un établissement supprimé, à partir de son archive. Les comptes reçoivent un lien d'accès. */
+router.post('/tenant-archives/:id/restore', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({
+    confirmation: z.string().trim().min(1).max(200),
+    reason: z.string().trim().min(5, 'Indiquez un motif de 5 caractères minimum.').max(300),
+  }), req.body ?? {});
+  const archive = get('SELECT * FROM tenant_archives WHERE id = ?', req.params.id);
+  if (!archive) throw notFound('Archive introuvable.');
+  if (archive.status !== 'deleted') throw conflict('Seule l’archive d’un établissement supprimé peut être réintégrée.');
+  if (data.confirmation !== String(archive.tenant_name ?? '').trim()) {
+    throw badRequest('Le nom de confirmation ne correspond pas exactement à cet établissement. Aucune donnée n’a été modifiée.');
+  }
+  let snapshot;
+  try {
+    snapshot = decodeTenantArchive(archive.payload_gzip, archive.checksum);
+  } catch {
+    throw conflict('L’archive ne passe pas le contrôle d’intégrité. Aucune donnée n’a été réintégrée.');
+  }
+  const result = restoreTenantSnapshot(snapshot);
+  const totals = Object.values(result.inserted).reduce((sum, value) => sum + value, 0);
+  recordAudit({
+    req, action: 'ecole.reintegree', entity: 'tenant', entityId: result.tenantId, tenantId: result.tenantId, schoolId: result.tenantId,
+    after: { motif: data.reason, lignesReintegrees: totals, lignesDejaPresentes: Object.values(result.ignored).reduce((s, v) => s + v, 0),
+      tablesInconnues: result.unknownTables.length },
+  });
+  const persisted = await persistNow();
+  if (persistenceStatus().mode === 'supabase' && persisted?.saved !== true) {
+    throw new HttpError(503, 'La réintégration n’a pas été confirmée sur le stockage partagé. Actualisez avant toute nouvelle action.');
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    ok: true, tenantId: result.tenantId, rowsRestored: totals, inserted: result.inserted, ignored: result.ignored,
+    accountsNote: 'Les comptes sont réintégrés sans mot de passe. Envoyez un lien d’accès sécurisé à la direction depuis la fiche de l’établissement.',
+  });
+}));
+
 router.delete('/tenants/:id', requirePlatform('owner'), asyncHandler(async (req, res) => {
   const data = parseBody(tenantDeleteSchema, req.body ?? {});
   if (persistenceStatus().mode === 'supabase' && persistenceStatus().dirty) {

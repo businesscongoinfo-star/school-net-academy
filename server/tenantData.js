@@ -610,3 +610,65 @@ export function deleteTenantOperationalData(tenantId) {
     retainedUsers: users.toRetain.length,
   };
 }
+
+/** Mot de passe inutilisable : scryptSync ne le vérifie jamais (pas de séparateur « : »). */
+export const RESTORED_PASSWORD_PLACEHOLDER = '!restaure';
+
+/**
+ * Réintègre un établissement à partir de son archive. Les mots de passe ne sont
+ * jamais présents dans une archive : les comptes reviennent avec un mot de passe
+ * inutilisable et doivent recevoir un lien d'accès sécurisé. Les lignes déjà
+ * présentes (autre établissement, compte existant) sont conservées telles quelles.
+ * Tout est annulé si l'intégrité référentielle n'est pas confirmée.
+ */
+export function restoreTenantSnapshot(snapshot) {
+  const tenantId = snapshot?.tenant?.id;
+  if (snapshot?.format !== 'school-net-tenant-archive' || !tenantId || !snapshot.tables?.tenants) {
+    throw Object.assign(new Error('Archive illisible : ce fichier ne correspond pas à un établissement.'), { status: 400 });
+  }
+  if (get('SELECT id FROM tenants WHERE id = ?', tenantId)) {
+    throw Object.assign(new Error('Cet établissement existe déjà. Aucune donnée n’a été modifiée.'), { status: 409 });
+  }
+  const catalog = tableCatalog();
+  const inserted = {};
+  const ignored = {};
+  const unknownTables = [];
+  const tableNames = Object.keys(snapshot.tables).sort((a, b) => (a === 'tenants' ? -1 : b === 'tenants' ? 1 : 0));
+
+  db.exec('PRAGMA foreign_keys = OFF');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const name of tableNames) {
+      const meta = catalog.get(name);
+      if (!meta) { unknownTables.push(name); continue; }
+      for (const source of snapshot.tables[name] ?? []) {
+        const row = { ...source };
+        if (name === 'users') {
+          row.password_hash = RESTORED_PASSWORD_PLACEHOLDER;
+          if (meta.columns.has('must_change_password')) row.must_change_password = 1;
+          delete row.platform_role;
+        }
+        const columns = Object.keys(row).filter((column) => meta.columns.has(column));
+        if (!columns.length) continue;
+        const result = run(
+          `INSERT OR IGNORE INTO ${QUOTE(name)} (${columns.map(QUOTE).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+          ...columns.map((column) => row[column] ?? null),
+        );
+        const changes = Number(result.changes ?? 0);
+        inserted[name] = (inserted[name] ?? 0) + changes;
+        if (!changes) ignored[name] = (ignored[name] ?? 0) + 1;
+      }
+    }
+    const violations = all('PRAGMA foreign_key_check');
+    if (violations.length) {
+      throw Object.assign(new Error(`Intégrité référentielle non confirmée (${violations.length} lien(s) manquant(s)). Aucune donnée n’a été réintégrée.`), { status: 409 });
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    db.exec('PRAGMA foreign_keys = ON');
+    throw error;
+  }
+  db.exec('PRAGMA foreign_keys = ON');
+  return { tenantId, inserted, ignored, unknownTables };
+}

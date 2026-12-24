@@ -1757,6 +1757,7 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
         )}
       </Card>
 
+      {['owner', 'manager', 'support'].includes(role) && <SandboxesPanel role={role} />}
       {role === 'owner' && <TenantArchivesPanel />}
 
       <ConvertModal tenant={target} onClose={() => setTarget(null)} onDone={() => { onChanged(); setTarget(null); }} />
@@ -1933,6 +1934,12 @@ function TenantsTab({ role, canManage, onChanged }: { role: string; canManage: b
   );
 }
 
+type SandboxSummary = {
+  id: string; name: string; ownerEmail: string | null; createdAt: string;
+  expiresAt: string | null; validatedAt: string | null;
+  status: 'active' | 'expiree' | 'validee'; students: number; admins: number;
+};
+
 type TenantArchiveSummary = {
   id: string;
   tenantId: string;
@@ -1958,6 +1965,8 @@ function downloadTenantArchive(archiveId: string) {
 function TenantArchivesPanel() {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string) => translate(__snaLanguage, text);
+  const queryClient = useQueryClient();
+  const [restoring, setRestoring] = useState<TenantArchiveSummary | null>(null);
   const archives = useQuery({
     queryKey: ['platform', 'tenant-archives'],
     queryFn: () => get<{ total: number; items: TenantArchiveSummary[] }>('/platform/tenant-archives'),
@@ -2006,17 +2015,150 @@ function TenantArchivesPanel() {
                   </div>
                   {summary && <div className="tiny muted tenant-archive-counts">{summary}</div>}
                 </div>
-                <Button
-                  variant="secondary"
-                  icon={Download}
-                  onClick={() => downloadTenantArchive(archive.id)}
-                >{__snaT('Télécharger JSON')}</Button>
+                <div className="row gap-8 wrap">
+                  <Button
+                    variant="secondary"
+                    icon={Download}
+                    onClick={() => downloadTenantArchive(archive.id)}
+                  >{__snaT('Télécharger JSON')}</Button>
+                  {archive.status === 'deleted' && (
+                    <Button variant="soft" icon={Undo2} onClick={() => setRestoring(archive)}>
+                      {__snaT('Réintégrer')}
+                    </Button>
+                  )}
+                </div>
               </article>
             );
           })}
         </div>
       )}
+      {restoring && (
+        <RestoreTenantDialog
+          archive={restoring}
+          onClose={() => setRestoring(null)}
+          onRestored={() => {
+            setRestoring(null);
+            void queryClient.invalidateQueries({ queryKey: ['platform', 'tenant-archives'] });
+            void queryClient.invalidateQueries({ queryKey: ['platform', 'tenants'] });
+          }}
+        />
+      )}
     </Card>
+  );
+}
+
+/** Démonstrations créées par les établissements : suivi, validation et expiration. */
+function SandboxesPanel({ role }: { role: string }) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const queryClient = useQueryClient();
+  const canValidate = role === 'owner' || role === 'manager';
+  const sandboxes = useQuery({
+    queryKey: ['platform', 'sandboxes'],
+    queryFn: () => get<{ items: SandboxSummary[] }>('/platform/sandboxes'),
+  });
+  const validate = useMutation({
+    mutationFn: (id: string) => post(`/platform/sandboxes/${encodeURIComponent(id)}/validate`, {}),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['platform', 'sandboxes'] });
+    },
+  });
+  const items = sandboxes.data?.items ?? [];
+  const statusLabel: Record<SandboxSummary['status'], string> = {
+    active: __snaT('Démonstration active'),
+    expiree: __snaT('Démonstration expirée'),
+    validee: __snaT('Validée'),
+  };
+  return (
+    <Card className="sandboxes-card">
+      <div className="card-head">
+        <div>
+          <h3>{__snaT('Démonstrations des établissements')}</h3>
+          <p className="card-sub">{__snaT('Espaces isolés créés depuis la page Démonstration. Ils expirent après 14 jours et n’envoient ni e-mail réel ni demande de paiement.')}</p>
+        </div>
+        <Badge tone="neutral">{items.length}</Badge>
+      </div>
+      {sandboxes.isLoading ? (
+        <div className="card-body"><TableSkeleton rows={2} cols={4} /></div>
+      ) : sandboxes.isError ? (
+        <div className="card-body"><div className="callout warning">{__snaT('Impossible de charger les démonstrations. Actualisez la page.')}</div></div>
+      ) : !items.length ? (
+        <div className="card-body"><EmptyState title={__snaT('Aucune démonstration')} description={__snaT('Les démonstrations créées par les établissements apparaîtront ici.')} icon={Info} /></div>
+      ) : (
+        <div className="tenant-archive-list">
+          {items.map((sandbox) => (
+            <article className="tenant-archive-row" key={sandbox.id}>
+              <div className="tenant-archive-main">
+                <div className="row gap-8 wrap">
+                  <strong>{sandbox.name}</strong>
+                  <Badge tone={sandbox.status === 'expiree' ? 'danger' : sandbox.status === 'validee' ? 'success' : 'warning'} dot>
+                    {statusLabel[sandbox.status]}
+                  </Badge>
+                </div>
+                <div className="tiny muted mt-4">
+                  {sandbox.ownerEmail} · {__snaT('Créée le {date}', { date: formatDateTime(sandbox.createdAt) })}
+                  {sandbox.expiresAt ? ` · ${__snaT('Expire le {date}', { date: formatDateTime(sandbox.expiresAt) })}` : ''}
+                  {` · ${__snaT('{count} élève(s)', { count: sandbox.students })}`}
+                </div>
+              </div>
+              {canValidate && sandbox.status !== 'validee' && (
+                <Button variant="soft" icon={ShieldCheck} loading={validate.isPending} onClick={() => validate.mutate(sandbox.id)}>
+                  {__snaT('Valider')}
+                </Button>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** Réintégration d'un établissement supprimé : nom exact et motif, aucune donnée modifiée en cas d'échec. */
+function RestoreTenantDialog({
+  archive, onClose, onRestored,
+}: { archive: TenantArchiveSummary; onClose: () => void; onRestored: () => void }) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const [confirmation, setConfirmation] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const { success } = useToast();
+  const restore = useMutation({
+    mutationFn: () => post<{ ok: boolean; rowsRestored: number; accountsNote: string }>(
+      `/platform/tenant-archives/${encodeURIComponent(archive.id)}/restore`,
+      { confirmation, reason },
+    ),
+    onSuccess: (result) => {
+      setError(null);
+      onRestored();
+      success(__snaT('Établissement réintégré : {rows} lignes restaurées.', { rows: result.rowsRestored }));
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : __snaT('Réintégration impossible.')),
+  });
+  const ready = confirmation.trim() === archive.tenantName.trim() && reason.trim().length >= 5;
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="restore-tenant-title">
+      <div className="modal">
+        <h3 id="restore-tenant-title">{__snaT('Réintégrer')} {archive.tenantName}</h3>
+        <p className="tiny muted">
+          {__snaT('Les données sont restaurées depuis l’archive. Les mots de passe ne sont pas dans l’archive : la direction devra recevoir un lien d’accès sécurisé.')}
+        </p>
+        <Field label={__snaT('Tapez le nom exact de l’établissement')} htmlFor="restore-confirm">
+          <Input id="restore-confirm" value={confirmation} onChange={(e) => setConfirmation(e.target.value)} />
+        </Field>
+        <Field label={__snaT('Motif (5 caractères minimum)')} htmlFor="restore-reason">
+          <Input id="restore-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+        {error && <div className="callout warning">{error}</div>}
+        <div className="row gap-8 end">
+          <Button variant="ghost" onClick={onClose}>{__snaT('Annuler')}</Button>
+          <Button variant="primary" icon={Undo2} disabled={!ready} loading={restore.isPending} onClick={() => restore.mutate()}>
+            {__snaT('Réintégrer')}
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }
 

@@ -222,3 +222,12 @@ statut interne. Un témoignage publié peut être retiré puis republié ; chaqu
 décision est inscrite dans le journal d’audit. Le formulaire est limité à
 5 envois par heure et par connexion ; les adresses IP ne sont pas stockées
 en clair. Le texte n’est jamais modifié par l’équipe : on approuve ou on refuse.
+
+## Démonstrations, sauvegardes quotidiennes et bilans
+
+- **Démonstration par établissement** : la page `/demo` crée un établissement isolé, avec des données d’exemple, ouvert 14 jours, sans e-mail réel ni paiement. Trois créations par heure et par connexion. La super-administration voit ces espaces dans l’onglet Établissements et peut les valider. Le jeu global `tnt_demo` n’est pas modifié.
+- **Sauvegarde quotidienne** : chaque établissement reçoit une copie complète par jour (table `tenant_backups`). Le serveur la crée toutes les heures ; la tâche est idempotente.
+- **Bilan hebdomadaire** : un bilan par semaine (élèves, présences, paiements), consultable par la direction dans Paramètres › Données. Aucun e-mail n’est envoyé.
+- **Réintégration** : la super-administration peut réintégrer un établissement supprimé depuis son archive (nom exact et motif obligatoires). Les comptes reviennent sans mot de passe : la direction reçoit ensuite un lien d’accès sécurisé.
+- **Tâches Vercel** : `/api/cron/backups` (chaque jour à 01 h 30 UTC) et `/api/cron/weekly-reports` (chaque lundi à 07 h UTC), protégées par `CRON_SECRET`, comme les autres tâches.
+- **Test** : `npm run check:sandbox-continuity` vérifie le cycle complet sur une base temporaire.

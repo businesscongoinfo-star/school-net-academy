@@ -48,6 +48,7 @@ const TeamAttendance = lazy(() => import('./pages/TeamAttendance').then((module)
 const Cards = lazy(() => import('./pages/Cards').then((module) => ({ default: module.Cards })));
 const NotFound = lazy(() => import('./pages/NotFound').then((module) => ({ default: module.NotFound })));
 const Signup = lazy(() => import('./pages/Signup').then((module) => ({ default: module.Signup })));
+const Demo = lazy(() => import('./pages/Demo').then((module) => ({ default: module.Demo })));
 const PaymentReturn = lazy(() => import('./pages/PaymentReturn').then((module) => ({ default: module.PaymentReturn })));
 const Billing = lazy(() => import('./pages/Billing').then((module) => ({ default: module.Billing })));
 const Platform = lazy(() => import('./pages/Platform').then((module) => ({ default: module.Platform })));
@@ -141,6 +142,7 @@ const TITLES: Record<string, string> = {
   '/app/parametres': 'Paramètres',
   '/app/abonnement': 'Abonnement',
   '/inscription': 'Créer mon établissement',
+  '/demo': 'Démonstration',
   '/rejoindre': 'Rejoindre mon établissement',
   '/ecoles': 'Écoles & universités',
   '/mot-de-passe-oublie': 'Mot de passe oublié',
@@ -271,6 +273,7 @@ export function App() {
       <Route path="/" element={<Landing />} />
       <Route path="/connexion" element={<Login />} />
       <Route path="/inscription" element={page(<Signup />)} />
+      <Route path="/demo" element={page(<Demo />)} />
       <Route path="/rejoindre" element={page(<JoinSchool />)} />
       <Route path="/paiement/succes" element={page(<PaymentReturn />)} />
       <Route path="/paiement/annule" element={page(<PaymentReturn cancelled />)} />

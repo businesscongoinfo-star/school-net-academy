@@ -6,6 +6,8 @@ import { flushMailQueue } from '../mailer.js';
 import { mailReady } from '../settings.js';
 import { runScheduledEducationNews } from '../newsAutomation.js';
 import { syncGmailInbox } from '../gmailInbox.js';
+import { runDailyTenantBackups, runWeeklyTenantReports } from '../tenantBackups.js';
+import { persistNow } from '../persist.js';
 
 const router = Router();
 
@@ -76,6 +78,36 @@ router.get('/education-news', async (req, res) => {
       ...(Number.isFinite(result.failed) ? { failed: result.failed } : {}),
       ...(result.error ? { error: String(result.error).slice(0, 240) } : {}),
     });
+  } catch (error) {
+    return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
+  }
+});
+
+/** Sauvegarde quotidienne par établissement (idempotente par jour). */
+router.get('/backups', async (req, res) => {
+  if (!isAuthorized(req)) {
+    const configured = Boolean(String(process.env.ATTENDANCE_CRON_SECRET || process.env.CRON_SECRET || '').trim());
+    return res.status(configured ? 401 : 503).json({ error: 'Tâche planifiée indisponible.' });
+  }
+  try {
+    const summary = runDailyTenantBackups();
+    if (summary.created) await persistNow();
+    return res.json({ ok: summary.failed === 0, ...summary });
+  } catch (error) {
+    return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
+  }
+});
+
+/** Bilan hebdomadaire de la semaine précédente (idempotent par semaine). */
+router.get('/weekly-reports', async (req, res) => {
+  if (!isAuthorized(req)) {
+    const configured = Boolean(String(process.env.ATTENDANCE_CRON_SECRET || process.env.CRON_SECRET || '').trim());
+    return res.status(configured ? 401 : 503).json({ error: 'Tâche planifiée indisponible.' });
+  }
+  try {
+    const summary = runWeeklyTenantReports();
+    if (summary.created) await persistNow();
+    return res.json({ ok: true, ...summary });
   } catch (error) {
     return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
   }
