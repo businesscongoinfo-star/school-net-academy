@@ -1536,7 +1536,19 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 }
 .idc-sign-stamp { display: flex; flex-direction: column; align-items: flex-start; }
 .idc-sign-stamp .idc-stamp { opacity: 0.95; }
-.idc-back .idc-foot { color: #8fb3ab; }
+.idc-back .idc-foot { color: #cfe6e0; }
+/* Verso lisible : libellés clairs sur fond sombre ; signature et cachet sur support blanc,
+   car ils sont scannés en encre foncée et disparaissaient sur le vert. */
+.idc-back .idc-rules li,
+.idc-back .idc-verify-text span { color: #d7ece6; }
+.idc-back .idc-sign span { color: #d7ece6; font-size: 1.3cqw; }
+.idc-back .idc-sign > div { border-top-color: rgba(255, 255, 255, 0.5); }
+.idc-back .idc-sign-issuer b { color: #ffffff; font-size: 1.4cqw; }
+.idc-back .idc-signature,
+.idc-back .idc-stamp {
+  background: #ffffff; border-radius: 0.8cqw; padding: 0.35cqw 0.7cqw;
+  max-height: 5.6cqw; max-width: 100%; width: auto; filter: none; object-fit: contain;
+}
 
 .idc-sm { max-width: 320px; }
 
@@ -6553,7 +6565,10 @@ kbd {
 .teacher-badge-copy { display: grid; align-content: center; min-width: 0; gap: 1.8cqw; }
 .teacher-badge-copy strong { display: -webkit-box; overflow: hidden; color: #13293b; font-size: 5cqw; line-height: 1.14; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .teacher-badge-copy > span { overflow: hidden; color: #617384; font-size: 3.4cqw; text-overflow: ellipsis; white-space: nowrap; }
-.teacher-badge-qr { display: block; box-sizing: border-box; width: 22cqw; height: 22cqw; padding: 1.2cqw; border: 1px solid #dbe7e7; border-radius: 2.6cqw; background: #fff; box-shadow: 0 4px 11px rgba(20, 55, 68, .08); image-rendering: pixelated; }
+/* QR toujours carré et net : il ne s'étire plus sur la hauteur de la rangée et reste
+   dans la carte (il débordait à droite sur la capture de la carte enseignant). */
+.teacher-badge-qr { align-self: center; justify-self: end; min-width: 0; max-width: 22cqw; max-height: 22cqw; aspect-ratio: 1 / 1; height: auto; overflow: hidden; }
+.teacher-badge-qr { display: block; box-sizing: border-box; width: 22cqw; padding: 1.2cqw; border: 1px solid #dbe7e7; border-radius: 2.6cqw; background: #fff; box-shadow: 0 4px 11px rgba(20, 55, 68, .08); image-rendering: pixelated; }
 .teacher-badge-qr.placeholder { display: grid; place-items: center; color: #82939a; font-size: 2.5cqw; line-height: 1.2; text-align: center; }
 .teacher-badge-footer { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 2cqw; min-width: 0; padding-top: 1.6cqw; border-top: 1px solid rgba(21, 116, 109, .16); color: #687b87; font-family: var(--font-mono, ui-monospace, monospace); font-size: 2.6cqw; letter-spacing: .045em; }
 .teacher-badge-footer > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

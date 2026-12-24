@@ -191,7 +191,40 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
         </div>
         {detail.isLoading && <TableSkeleton rows={3} cols={2} />}
         <div className="stack gap-10">
-          {features.map((feature) => (
+          {[features.find((feature) => feature.code === 'email'), features.find((feature) => feature.code === 'sms')]
+            .filter((feature): feature is NonNullable<typeof feature> => Boolean(feature))
+            .map((feature) => (
+            <div
+              key={feature.code}
+              className="row gap-12 wrap"
+              style={{
+                alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', borderRadius: 12,
+                border: '1px solid var(--line)', background: feature.enabled ? 'var(--surface)' : 'var(--surface-2)',
+              }}
+            >
+              <div className="grow" style={{ minWidth: 240 }}>
+                <div className="row gap-8 wrap" style={{ alignItems: 'center' }}>
+                  <strong>{feature.label}</strong>
+                  {feature.enabled
+                    ? <Badge tone="success" dot>Autorisé</Badge>
+                    : <Badge tone="danger" dot>Coupé</Badge>}
+                  {feature.source === 'plateforme' && <Badge tone="warning">Contrôle super-administrateur</Badge>}
+                </div>
+                <p className="small muted" style={{ marginTop: 4 }}>{feature.description}</p>
+              </div>
+              <Button
+                size="sm"
+                variant={feature.enabled ? 'ghost' : 'secondary'}
+                icon={feature.enabled ? X : Check}
+                disabled={!canWrite || save.isPending || !activeId}
+                onClick={() => save.mutate({ feature: feature.code, enabled: !feature.enabled })}
+              >
+                {feature.enabled ? 'Couper' : 'Autoriser'}
+              </Button>
+            </div>
+          ))}
+          <div className="tiny muted" style={{ marginTop: 6 }}><StaticText source={"Paiements et assistance"} /></div>
+          {features.filter((feature) => feature.code !== 'email' && feature.code !== 'sms').map((feature) => (
             <div
               key={feature.code}
               className="row gap-12 wrap"

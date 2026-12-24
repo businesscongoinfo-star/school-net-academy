@@ -30,6 +30,7 @@ const Admissions = lazy(() => import('./pages/Admissions').then((module) => ({ d
 const Payments = lazy(() => import('./pages/Payments').then((module) => ({ default: module.Payments })));
 const Finance = lazy(() => import('./pages/finance/Finance').then((module) => ({ default: module.Finance })));
 const Courses = lazy(() => import('./pages/Courses').then((module) => ({ default: module.Courses })));
+const MinistryPortal = lazy(() => import('./pages/Ministry').then((module) => ({ default: module.MinistryPortal })));
 const Learning = lazy(() => import('./pages/Learning').then((module) => ({ default: module.Learning })));
 const TutorPage = lazy(() => import('./pages/TutorPage').then((module) => ({ default: module.TutorPage })));
 const Announcements = lazy(() => import('./pages/Announcements').then((module) => ({ default: module.Announcements })));
@@ -226,6 +227,16 @@ function PlatformGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/** Espace ministère : réservé aux comptes rattachés à un ministère (le serveur contrôle le périmètre). */
+function MinistryGate({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) return <Splash />;
+  if (!user) return <Navigate to="/connexion" replace />;
+  if (user.mustChangePassword) return <Navigate to="/changer-mot-de-passe" replace />;
+  if (!user.ministryId) return <Navigate to="/app" replace />;
+  return <>{children}</>;
+}
+
 function RoleGate({ roles, module, service, permission, children }: { roles: string[]; module?: string; service?: string; permission?: string; children: ReactNode }) {
   const { user } = useAuth();
   const tenantId = user?.tenantId ?? user?.tenant?.id ?? null;
@@ -293,6 +304,7 @@ export function App() {
       <Route path="/verifier/enseignant/:code" element={page(<VerifyTeacherCard />)} />
       <Route path="/verifier/:code" element={page(<VerifyCard />)} />
       {/* La super administration a sa propre coquille : pas de double menu. */}
+      <Route path="/ministere" element={<MinistryGate>{page(<MinistryPortal />)}</MinistryGate>} />
       <Route
         path="/plateforme"
         element={<PlatformGate>{page(<Platform />)}</PlatformGate>}

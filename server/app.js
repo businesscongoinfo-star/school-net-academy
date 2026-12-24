@@ -65,6 +65,7 @@ import resourceShopRoutes, { resourceShopEmailRouter } from './routes/resource-s
 import smsGatewayRoutes from './routes/gateway.js';
 import notificationRoutes from './routes/notifications.js';
 import newsletterRoutes from './routes/newsletter.js';
+import ministryRoutes from './routes/ministry.js';
 import testimonialRoutes from './routes/testimonials.js';
 import aiRoutes from './routes/ai.js';
 import tutorRoutes from './routes/tutor.js';
@@ -891,6 +892,8 @@ app.use('/api/platform', (req, res, next) => {
 }, platformRoutes);
 // Annuaire public : lecture libre (familles), demandes d'inscription.
 app.use('/api/public', publicDirectoryRoutes);
+// Espace ministère : périmètre pays ou ministère, lu en base (pas de gate d'établissement).
+app.use('/api/ministry', requireAuth, ministryRoutes);
 // Fiche de l'établissement côté direction (annuaire public, coordonnées)
 app.use('/api/school', requireAuth, schoolGate, tenantGate, schoolProfileRoutes);
 // Plusieurs établissements sur un même compte : gérer, ajouter, changer d'établissement.

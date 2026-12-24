@@ -1781,8 +1781,67 @@ function migrateLegacyTeacherLeaveRequests() {
   }
 }
 
+/* Espaces ministères : un espace par pays, des ministères (unités) et des rôles
+   rattachés, des établissements liés à une unité, et des contrôles tracés.
+   Les comptes ministère restent des comptes `staff` sans établissement ; leur
+   périmètre vient de `users.ministry_id` / `ministry_unit_id`, jamais du client. */
+const MINISTRY_SCHEMA = `
+CREATE TABLE IF NOT EXISTS ministries (
+  id TEXT PRIMARY KEY,
+  country_code TEXT NOT NULL,
+  country_name TEXT NOT NULL,
+  name TEXT NOT NULL,
+  contact_email TEXT,
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif','suspendu')),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ministries_country ON ministries(country_code);
+CREATE TABLE IF NOT EXISTS ministry_units (
+  id TEXT PRIMARY KEY,
+  ministry_id TEXT NOT NULL REFERENCES ministries(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif','archive')),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ministry_units_name ON ministry_units(ministry_id, lower(name));
+CREATE TABLE IF NOT EXISTS ministry_roles (
+  id TEXT PRIMARY KEY,
+  ministry_id TEXT NOT NULL REFERENCES ministries(id) ON DELETE CASCADE,
+  unit_id TEXT,
+  label TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif','archive')),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ministry_roles_ministry ON ministry_roles(ministry_id, unit_id);
+CREATE TABLE IF NOT EXISTS ministry_unit_schools (
+  unit_id TEXT NOT NULL REFERENCES ministry_units(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL,
+  linked_by TEXT,
+  linked_at TEXT NOT NULL,
+  PRIMARY KEY (unit_id, tenant_id)
+);
+CREATE TABLE IF NOT EXISTS ministry_controls (
+  id TEXT PRIMARY KEY,
+  ministry_id TEXT NOT NULL REFERENCES ministries(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('a_verifier','conforme','anomalie')),
+  note TEXT,
+  author_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ministry_controls_school ON ministry_controls(ministry_id, tenant_id, created_at);
+`;
+
 export function migrate() {
   ensureEmailCodeSchema();
+  db.exec(MINISTRY_SCHEMA);
   // Ancien stockage des sauvegardes (copies complètes en base). Supprimé une seule
   // fois, uniquement s'il existe encore : le schéma est rejoué à chaque démarrage.
   if (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tenant_backups'").get()) {
@@ -1792,6 +1851,9 @@ export function migrate() {
   db.exec(SCHEMA);
   // Réservation idempotente des notifications d'absence automatique, également
   // ajoutée aux bases où la table des marqueurs existait déjà.
+  ensureColumn('users', 'ministry_id', 'TEXT');
+  ensureColumn('users', 'ministry_unit_id', 'TEXT');
+  ensureColumn('users', 'ministry_role_id', 'TEXT');
   ensureColumn('attendance_auto_markers', 'notification_claimed_at', 'TEXT');
   ensureColumn('attendance_auto_markers', 'notification_claimed_by', 'TEXT');
   db.exec(`CREATE INDEX IF NOT EXISTS idx_attendance_auto_delivery

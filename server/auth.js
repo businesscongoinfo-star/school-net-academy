@@ -42,7 +42,8 @@ function verifyToken(token) {
 function selectUser(userId) {
   return get(
     `SELECT id, email, name, role, phone, title, avatar_color, profile_photo, platform_role, tenant_id,
-            home_tenant_id, staff_role, status, must_change_password, deleted_at
+            home_tenant_id, staff_role, status, must_change_password, deleted_at,
+            ministry_id, ministry_unit_id, ministry_role_id
        FROM users WHERE id = ?`,
     userId,
   );
@@ -77,6 +78,10 @@ export function toUser(row) {
     avatarColor: row.avatar_color,
     profilePhoto: row.profile_photo ?? null,
     platformRole: row.platform_role ?? null,
+    // Espace ministère : pays, unité et rôle lus en base (jamais envoyés par le client).
+    ministryId: row.ministry_id ?? null,
+    ministryUnitId: row.ministry_unit_id ?? null,
+    ministryRoleId: row.ministry_role_id ?? null,
     tenantId: schoolId,
     schoolId,
     // Établissement d'origine : permet de revenir à son école après avoir
@@ -247,7 +252,8 @@ export function userFromRequest(req) {
   const row = get(
     `SELECT u.id, u.email, u.name, u.role, u.phone, u.title, u.avatar_color, u.profile_photo,
             u.platform_role, u.tenant_id, u.home_tenant_id, u.staff_role, u.status,
-            u.must_change_password, u.deleted_at, s.expires_at
+            u.must_change_password, u.deleted_at, u.ministry_id, u.ministry_unit_id,
+            u.ministry_role_id, s.expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = ?`,
     token,

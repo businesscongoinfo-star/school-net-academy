@@ -370,6 +370,8 @@ const MODULE_PREFIXES = {
 const ALWAYS_ALLOWED = new Set([
   'auth', 'dashboard', 'activity', 'meta', 'school', 'notifications', 'search', 'ai', 'modules',
   'support', 'public', 'health', 'diagnostics', 'subjects', 'menu', 'integrations',
+  // Espace ministère : son garde (requireMinistry) contrôle chaque route.
+  'ministry',
 ]);
 
 /** Module exigé pour un chemin d'API, ou null si la ressource est libre. */

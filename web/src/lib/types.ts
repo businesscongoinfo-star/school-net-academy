@@ -36,6 +36,10 @@ export interface User {
   avatarColor?: string | null;
   profilePhoto?: string | null;
   platformRole?: PlatformRole | null;
+  /** Espace ministère : renseigné pour un compte ministère (périmètre lu côté serveur). */
+  ministryId?: string | null;
+  ministryUnitId?: string | null;
+  ministryRoleId?: string | null;
   tenantId?: string | null;
   tenant?: TenantSummary | null;
   access?: AccessState | null;

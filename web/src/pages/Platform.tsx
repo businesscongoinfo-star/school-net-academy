@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Activity, History, Layers,
+  Activity, History, Landmark, Layers,
   Building2, CalendarClock, CreditCard, Crown, DollarSign, Headphones, Mail, Megaphone,
   MessageSquare, Pencil, Plus, RefreshCw, Send, ShieldCheck, Target, Trash2, TrendingUp,
   UserPlus, Users, Wallet, Wifi, XCircle, Copy, Check, MailCheck, AlertTriangle, LogIn,
@@ -26,6 +26,7 @@ import { PageViewsTab } from './platform/PageViewsTab';
 import { PublicSitePreviewTab } from './platform/PublicSitePreviewTab';
 import { SupportTab } from './platform/SupportTab';
 import { AuditTab } from './platform/AuditTab';
+import { MinistriesTab } from './platform/MinistriesTab';
 import { ContentTab } from './platform/ContentTab';
 import { PaymentsTab } from './platform/PaymentsTab';
 import { FinancialArchives } from './platform/FinancialArchives';
@@ -48,7 +49,7 @@ import RELAY_SCRIPT from '../../../apps-script/SchoolNetMailRelay.gs?raw';
 
 
 type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'views' | 'preview' | 'support' | 'audit'
-  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments';
+  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments' | 'ministries';
 
 const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'overview', label: "Vue d'ensemble", icon: TrendingUp },
@@ -60,6 +61,7 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'support', label: 'Support', icon: Headphones },
   { id: 'audit', label: 'Journal d’audit', icon: History },
   { id: 'staff', label: 'Équipe plateforme', icon: Users },
+  { id: 'ministries', label: 'Ministères par pays', icon: Landmark },
   { id: 'subscriptions', label: 'Abonnements', icon: Wallet },
   { id: 'newsletter', label: 'Newsletter', icon: Megaphone },
   { id: 'sms', label: 'SMS & WhatsApp', icon: MessageSquare },
@@ -69,9 +71,9 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
 ];
 
 const ROLE_CAPS: Record<PlatformRole, TabId[]> = {
-  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
-  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
-  support: ['overview', 'tenants', 'health', 'support', 'staff', 'sms'],
+  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'ministries', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
+  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'ministries', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
+  support: ['overview', 'tenants', 'health', 'support', 'staff', 'ministries', 'sms'],
   finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms', 'payments'],
   marketing: ['overview', 'newsletter', 'content'],
   closer: ['overview', 'tenants'],
@@ -240,6 +242,10 @@ const TAB_META: Record<TabId, {
   staff: {
     label: 'Équipe plateforme', title: 'Équipe plateforme', group: 'systeme', icon: Users,
     subtitle: 'Agents, rôles et périmètres d’accès à la super administration.',
+  },
+  ministries: {
+    label: 'Ministères par pays', title: 'Ministères par pays', group: 'systeme', icon: Landmark,
+    subtitle: 'Espaces des ministères par pays : ministères, rôles, établissements liés et membres. La plateforme garde la main sur tout.',
   },
   integrations: {
     label: 'Intégrations', title: 'Intégrations & clés', group: 'systeme', icon: Wifi,
@@ -540,6 +546,7 @@ export function Platform() {
         {activeTab === 'overview' && !['owner', 'manager'].includes(role) && <RoleWorkspace role={role} onNavigate={go} />}
         {activeTab === 'tenants' && <TenantsTab role={role} canManage={['manager', 'finance', 'owner'].includes(role)} onChanged={invalidate} />}
         {activeTab === 'modules' && <ModulesTab canWrite={['manager', 'owner'].includes(role)} />}
+        {activeTab === 'ministries' && <MinistriesTab canWrite={['manager', 'owner'].includes(role)} />}
         {activeTab === 'health' && <HealthTab />}
         {activeTab === 'views' && role === 'owner' && <PageViewsTab />}
         {activeTab === 'preview' && role === 'owner' && <PublicSitePreviewTab />}
@@ -2516,6 +2523,59 @@ function CustomRolesPanel({ roles, onChanged }: { roles: PlatformCustomRole[]; o
   );
 }
 
+/* Modification des informations d'un agent : nom, e-mail et téléphone. Le rôle se change dans la liste. */
+function StaffEditDialog({ member, saving, onClose, onSave }: {
+  member: PlatformStaff | null; saving: boolean; onClose: () => void;
+  onSave: (body: { name: string; email: string; phone: string | null }) => void;
+}) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const [name, setName] = useState(member?.name ?? '');
+  const [email, setEmail] = useState(member?.email ?? '');
+  const [phone, setPhone] = useState(member?.phone ?? '');
+  useEffect(() => {
+    setName(member?.name ?? '');
+    setEmail(member?.email ?? '');
+    setPhone(member?.phone ?? '');
+  }, [member?.id]);
+  const valid = name.trim().length >= 2 && /\S+@\S+\.\S+/.test(email.trim());
+  return (
+    <Modal
+      open={Boolean(member)}
+      onClose={onClose}
+      title={__snaT('Modifier les informations')}
+      description={__snaT('Nom, adresse e-mail et téléphone de cet agent. Son rôle se modifie dans la liste.')}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>{__snaT('Annuler')}</Button>
+          <Button
+            variant="primary"
+            icon={Save}
+            loading={saving}
+            disabled={!valid}
+            onClick={() => onSave({ name: name.trim(), email: email.trim(), phone: phone.trim() || null })}
+          >
+            {<StaticText source={"Enregistrer"} />}
+          </Button>
+        </>
+      }
+    >
+      <div className="form-grid">
+        <Field label={__snaT('Nom complet')}>
+          <Input value={name} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        <Field label={__snaT('Adresse e-mail')}>
+          <Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+        </Field>
+        <Field label={__snaT('Téléphone')}>
+          <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+242 06 000 00 00" />
+        </Field>
+      </div>
+      <p className="tiny muted">{__snaT('Le changement d’adresse e-mail prend effet à la prochaine connexion.')}</p>
+    </Modal>
+  );
+}
+
 function StaffTab({ canWrite, isOwner, onChanged }: { canWrite: boolean; isOwner: boolean; onChanged: () => void }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
@@ -2567,6 +2627,13 @@ function StaffTab({ canWrite, isOwner, onChanged }: { canWrite: boolean; isOwner
           : __snaT('Il peut se reconnecter dès maintenant.'));
       onChanged();
     },
+    onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Modification impossible.'))),
+  });
+
+  const [editing, setEditing] = useState<PlatformStaff | null>(null);
+  const updateInfo = useMutation({
+    mutationFn: ({ id, ...body }: { id: string; name: string; email: string; phone: string | null }) => patch(`/platform/staff/${id}`, body),
+    onSuccess: () => { success(__snaT('Informations mises à jour.')); setEditing(null); onChanged(); },
     onError: (err) => toastError((err instanceof ApiError ? err.message : __snaT('Modification impossible.'))),
   });
 
@@ -2717,6 +2784,12 @@ function StaffTab({ canWrite, isOwner, onChanged }: { canWrite: boolean; isOwner
                     <td>{formatDate(member.createdAt)}</td>
                     <td>
                       <div className="row gap-6" style={{ justifyContent: 'flex-end' }}>
+                        <IconButton
+                          icon={Pencil}
+                          label={__snaT('Modifier les informations')}
+                          disabled={!canWrite || member.platformRole === 'owner'}
+                          onClick={() => setEditing(member)}
+                        />
                         <Button
                           size="sm"
                           variant="ghost"
@@ -2747,6 +2820,13 @@ function StaffTab({ canWrite, isOwner, onChanged }: { canWrite: boolean; isOwner
           </div>
         )}
       </Card>
+
+      <StaffEditDialog
+        member={editing}
+        saving={updateInfo.isPending}
+        onClose={() => setEditing(null)}
+        onSave={(body) => { if (editing) updateInfo.mutate({ id: editing.id, ...body }); }}
+      />
 
       <Modal
         open={open}

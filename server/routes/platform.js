@@ -44,6 +44,10 @@ import {
   collectTenantData, decodeTenantArchive, deleteTenantOperationalData, encodeTenantArchive, restoreTenantSnapshot,
 } from '../tenantData.js';
 import { activeTeamSeatCount } from '../teamSeats.js';
+import {
+  createMinistry, createRole, createUnit, inviteMember, linkSchool, ministryOverview, ministrySummaryList,
+  platformScope, unlinkSchool, updateMember, updateMinistry, updateRole, updateUnit,
+} from '../ministries.js';
 import { notifyStaff, notifyTicketCreator } from '../notify.js';
 import { metricsSnapshot, healthProbe } from '../metrics.js';
 import { pageViewTotals } from '../page-views.js';
@@ -2297,6 +2301,7 @@ router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, 
   if (!member) throw notFound('Membre introuvable.');
   const data = parseBody(z.object({
     name: z.string().min(2).max(80).optional(),
+    email: z.string().trim().email('Adresse e-mail invalide.').max(160).optional(),
     platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer', 'technique']).optional(),
     customRoleId: z.string().trim().max(40).nullable().optional(),
     phone: z.string().max(40).nullable().optional(),
@@ -2307,9 +2312,18 @@ router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, 
   if (member.platform_role === 'owner' && (data.platformRole || data.customRoleId !== undefined)) {
     throw badRequest('Le rôle du propriétaire ne peut pas être modifié.');
   }
+  // Les informations du propriétaire (nom, courriel, téléphone) ne se modifient pas depuis l'équipe.
+  if (member.platform_role === 'owner' && (data.name || data.email || data.phone !== undefined)) {
+    throw badRequest('Les informations du propriétaire ne peuvent pas être modifiées ici.');
+  }
   const fields = [];
   const params = [];
   if (data.name) { fields.push('name = ?'); params.push(data.name); }
+  if (data.email) {
+    const address = data.email.toLowerCase().trim();
+    if (get('SELECT id FROM users WHERE lower(email) = ? AND id <> ?', address, req.params.id)) throw badRequest('Cette adresse est déjà utilisée.');
+    fields.push('email = ?'); params.push(address);
+  }
   if (data.customRoleId !== undefined) {
     if (data.customRoleId === null) {
       fields.push('platform_custom_role_id = ?', 'title = ?');
@@ -2340,6 +2354,13 @@ router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, 
   fields.push('updated_at = ?');
   params.push(now(), req.params.id);
   run(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, ...params);
+  if (data.name || data.email || data.phone !== undefined || data.customRoleId !== undefined || data.platformRole) {
+    recordAudit({
+      req, action: 'equipe.membre_modifie', entity: 'platform_staff', entityId: req.params.id,
+      before: { nom: member.name, courriel: member.email, telephone: member.phone ?? null },
+      after: { nom: data.name ?? member.name, courriel: data.email ?? member.email, telephone: data.phone !== undefined ? data.phone : (member.phone ?? null) },
+    });
+  }
   // Une suspension ou un remplacement de mot de passe coupe immédiatement les sessions ouvertes.
   if (data.password) revokeAllSessions(req.params.id);
   if (data.status === 'suspendu') {
@@ -2360,6 +2381,112 @@ router.delete('/staff/:id', requirePlatform('manager'), asyncHandler(async (req,
   if (member.platform_role === 'owner') throw badRequest('Le propriétaire ne peut pas être supprimé.');
   run('DELETE FROM users WHERE id = ?', req.params.id);
   res.json({ ok: true });
+}));
+
+/* ------------------------- Espaces ministères (pays) ----------------------- */
+
+const ministryNameSchema = z.string().trim().min(2, 'Nom trop court.').max(80, 'Nom trop long.');
+const ministryIdSchema = z.string().min(3).max(60);
+
+router.get('/ministries', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ items: ministrySummaryList(), countries: AFRICAN_COUNTRIES });
+}));
+
+router.post('/ministries', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({
+    countryCode: z.string().trim().length(2, 'Pays requis.'),
+    name: ministryNameSchema,
+    contactEmail: z.string().trim().email('Adresse e-mail invalide.').max(160).nullable().optional(),
+  }), req.body);
+  res.status(201).json({ ministry: createMinistry({ ...data, actorId: req.user.id, req }) });
+}));
+
+router.get('/ministries/:id', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(ministryOverview(req.params.id));
+}));
+
+router.patch('/ministries/:id', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  platformScope(req.params.id);
+  const data = parseBody(z.object({
+    name: ministryNameSchema.optional(),
+    contactEmail: z.string().trim().email('Adresse e-mail invalide.').max(160).nullable().optional(),
+    status: z.enum(['actif', 'suspendu']).optional(),
+  }), req.body);
+  res.json({ ministry: updateMinistry(req.params.id, data, { req }) });
+}));
+
+router.post('/ministries/:id/units', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({ name: ministryNameSchema }), req.body);
+  res.status(201).json({ unit: createUnit(platformScope(req.params.id), data, { req }) });
+}));
+
+router.patch('/ministries/:id/units/:unitId', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({
+    name: ministryNameSchema.optional(),
+    status: z.enum(['actif', 'archive']).optional(),
+  }), req.body);
+  res.json({ unit: updateUnit(platformScope(req.params.id), req.params.unitId, data, { req }) });
+}));
+
+router.post('/ministries/:id/units/:unitId/schools', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({ tenantId: z.string().min(3).max(60) }), req.body);
+  res.status(201).json(linkSchool(platformScope(req.params.id), req.params.unitId, data.tenantId, { req }));
+}));
+
+router.delete('/ministries/:id/units/:unitId/schools/:tenantId', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(unlinkSchool(platformScope(req.params.id), req.params.unitId, req.params.tenantId, { req }));
+}));
+
+router.post('/ministries/:id/roles', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({
+    label: ministryNameSchema,
+    scope: z.string().trim().max(200).optional(),
+    unitId: ministryIdSchema.nullable().optional(),
+  }), req.body);
+  res.status(201).json({ role: createRole(platformScope(req.params.id), { label: data.label, scopeText: data.scope, unitId: data.unitId ?? null }, { req }) });
+}));
+
+router.patch('/ministries/:id/roles/:roleId', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({
+    label: ministryNameSchema.optional(),
+    status: z.enum(['actif', 'archive']).optional(),
+  }), req.body);
+  res.json({ role: updateRole(platformScope(req.params.id), req.params.roleId, data, { req }) });
+}));
+
+router.post('/ministries/:id/members', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({
+    name: ministryNameSchema,
+    email: z.string().trim().email('Adresse e-mail invalide.').max(160),
+    phone: z.string().trim().max(40).nullable().optional(),
+    unitId: ministryIdSchema.nullable().optional(),
+    roleId: ministryIdSchema.nullable().optional(),
+  }), req.body);
+  res.status(201).json(await inviteMember(platformScope(req.params.id), { ...data, phone: data.phone || null }, { req }));
+}));
+
+router.patch('/ministries/:id/members/:userId', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(z.object({
+    name: ministryNameSchema.optional(),
+    email: z.string().trim().email('Adresse e-mail invalide.').max(160).optional(),
+    phone: z.string().trim().max(40).nullable().optional(),
+    unitId: ministryIdSchema.nullable().optional(),
+    roleId: ministryIdSchema.nullable().optional(),
+    status: z.enum(['actif', 'suspendu']).optional(),
+  }), req.body);
+  res.json({ member: updateMember(platformScope(req.params.id), req.params.userId, data, { req }) });
 }));
 
 /* ---------------------------- Veille éducative --------------------------- */

@@ -31,8 +31,9 @@ const DEMO_ACCOUNTS = [
 const TEST_PASSWORD = 'demo1234';
 
 /** Espace d'arrivée : la super administration pour un agent plateforme, sinon l'école. */
-function homeFor(user?: { role?: string; platformRole?: string | null; tenant?: unknown } | null) {
+function homeFor(user?: { role?: string; platformRole?: string | null; tenant?: unknown; ministryId?: string | null } | null) {
   if (user?.role === 'student') return '/espace-etudiant';
+  if (user?.ministryId) return '/ministere';
   if (user?.platformRole && !user.tenant) return '/plateforme';
   return '/app';
 }
