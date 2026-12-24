@@ -44,6 +44,7 @@ import {
   collectTenantData, decodeTenantArchive, deleteTenantOperationalData, encodeTenantArchive, restoreTenantSnapshot,
 } from '../tenantData.js';
 import { activeTeamSeatCount } from '../teamSeats.js';
+import { countryReportProfilesList, saveCountryReportProfile, resetCountryReportProfile } from '../reportProfiles.js';
 import {
   createMinistry, createRole, createUnit, inviteMember, linkSchool, ministryOverview, ministrySummaryList,
   platformScope, unlinkSchool, updateMember, updateMinistry, updateRole, updateUnit, MINISTRY_PERMISSIONS,
@@ -2401,6 +2402,38 @@ router.post('/ministries', requirePlatform('manager'), asyncHandler(async (req, 
     contactEmail: z.string().trim().email('Adresse e-mail invalide.').max(160).nullable().optional(),
   }), req.body);
   res.status(201).json({ ministry: createMinistry({ ...data, actorId: req.user.id, req }) });
+}));
+
+// Modèles de bulletin par pays africain : réglés par la super-administration.
+const reportProfileSchema = z.object({
+  ministry: z.string().trim().max(220).nullable().optional(),
+  division: z.string().trim().max(160).nullable().optional(),
+  periodLabel: z.string().trim().min(1).max(24).optional(),
+  periods: z.number().int().min(1).max(12).optional(),
+  scale: z.number().positive().max(1000).optional(),
+  passing: z.number().min(0).optional(),
+  signatures: z.array(z.string().trim().min(1).max(60)).min(1).max(5).optional(),
+  mentions: z.array(z.object({
+    min: z.number().min(0),
+    label: z.string().trim().min(1).max(40),
+  })).min(1).max(10).optional(),
+  headings: z.record(z.enum(['class', 'section', 'subject', 'coefficient']), z.string().trim().min(1).max(40)).optional(),
+});
+
+router.get('/report-profiles', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ items: countryReportProfilesList() });
+}));
+
+router.put('/report-profiles/:code', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const data = parseBody(reportProfileSchema, req.body);
+  res.json(saveCountryReportProfile(req.params.code, data, { req }));
+}));
+
+router.delete('/report-profiles/:code', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(resetCountryReportProfile(req.params.code, { req }));
 }));
 
 router.get('/ministries-permissions', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (_req, res) => {

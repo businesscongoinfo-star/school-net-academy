@@ -361,7 +361,7 @@ type ReportProfilePayload = {
   profile: {
     code: string; country: string; ministry: string; division: string;
     scale: number; passing: number; periodLabel: string; periods: number;
-    from: 'pays' | 'établissement' | 'base'; usesGenericBase: boolean;
+    from: 'pays' | 'plateforme' | 'établissement' | 'base'; usesGenericBase: boolean;
   };
   settings: { country_code: string | null; scale: number; passing_score: number | null; period_label: string | null; periods: number; ministry: string | null; division: string | null } | null;
   countries: { code: string; country: string; ministry: string; scale: number; passing: number; periodLabel: string; periods: number }[];
@@ -501,7 +501,8 @@ function ReportModelCard() {
             onClick={() => save.mutate()}>{<StaticText source={"Enregistrer le modèle"} />}</Button>
           <span className="small muted">Seuil configuré : <strong>{form.passingScore}</strong> / {form.scale} · {' '}
             {data?.profile.usesGenericBase ? 'base générale à personnaliser et vérifier'
-              : data?.profile.from === 'établissement' ? 'réglage de l’établissement' : 'profil prédéfini indicatif'}
+              : data?.profile.from === 'établissement' ? 'réglage de l’établissement'
+                : data?.profile.from === 'plateforme' ? 'modèle réglé par la super-administration' : 'profil prédéfini indicatif'}
           </span>
         </div>
       </div>

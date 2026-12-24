@@ -1837,6 +1837,21 @@ CREATE TABLE IF NOT EXISTS ministry_controls (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ministry_controls_school ON ministry_controls(ministry_id, tenant_id, created_at);
+-- Modèle de bulletin par pays, réglé par la super-administration. NULL = valeur du modèle prédéfini.
+CREATE TABLE IF NOT EXISTS country_report_profiles (
+  country_code TEXT PRIMARY KEY,
+  ministry TEXT,
+  division TEXT,
+  period_label TEXT,
+  periods INTEGER,
+  scale REAL,
+  passing_score REAL,
+  signatures TEXT,
+  headings TEXT,
+  mentions TEXT,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
 `;
 
 export function migrate() {

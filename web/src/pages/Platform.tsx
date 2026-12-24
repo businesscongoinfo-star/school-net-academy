@@ -27,6 +27,7 @@ import { PublicSitePreviewTab } from './platform/PublicSitePreviewTab';
 import { SupportTab } from './platform/SupportTab';
 import { AuditTab } from './platform/AuditTab';
 import { MinistriesTab } from './platform/MinistriesTab';
+import { ReportProfilesTab } from './platform/ReportProfilesTab';
 import { ContentTab } from './platform/ContentTab';
 import { PaymentsTab } from './platform/PaymentsTab';
 import { FinancialArchives } from './platform/FinancialArchives';
@@ -49,7 +50,7 @@ import RELAY_SCRIPT from '../../../apps-script/SchoolNetMailRelay.gs?raw';
 
 
 type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'views' | 'preview' | 'support' | 'audit'
-  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments' | 'ministries';
+  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments' | 'ministries' | 'bulletins';
 
 const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'overview', label: "Vue d'ensemble", icon: TrendingUp },
@@ -62,6 +63,7 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'audit', label: 'Journal d’audit', icon: History },
   { id: 'staff', label: 'Équipe plateforme', icon: Users },
   { id: 'ministries', label: 'Ministères par pays', icon: Landmark },
+  { id: 'bulletins', label: 'Bulletins par pays', icon: Landmark },
   { id: 'subscriptions', label: 'Abonnements', icon: Wallet },
   { id: 'newsletter', label: 'Newsletter', icon: Megaphone },
   { id: 'sms', label: 'SMS & WhatsApp', icon: MessageSquare },
@@ -71,9 +73,9 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
 ];
 
 const ROLE_CAPS: Record<PlatformRole, TabId[]> = {
-  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'ministries', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
-  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'ministries', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
-  support: ['overview', 'tenants', 'health', 'support', 'staff', 'ministries', 'sms'],
+  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
+  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
+  support: ['overview', 'tenants', 'health', 'support', 'staff', 'ministries', 'bulletins', 'sms'],
   finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms', 'payments'],
   marketing: ['overview', 'newsletter', 'content'],
   closer: ['overview', 'tenants'],
@@ -246,6 +248,10 @@ const TAB_META: Record<TabId, {
   ministries: {
     label: 'Ministères par pays', title: 'Ministères par pays', group: 'systeme', icon: Landmark,
     subtitle: 'Espaces des ministères par pays : ministères, rôles, établissements liés et membres. La plateforme garde la main sur tout.',
+  },
+  bulletins: {
+    label: 'Bulletins par pays', title: 'Bulletins par pays', group: 'systeme', icon: Landmark,
+    subtitle: 'Modèle de bulletin de chaque pays africain : ministère, périodes, échelle, seuil, mentions et signatures. Un établissement garde son propre réglage.',
   },
   integrations: {
     label: 'Intégrations', title: 'Intégrations & clés', group: 'systeme', icon: Wifi,
@@ -547,6 +553,7 @@ export function Platform() {
         {activeTab === 'tenants' && <TenantsTab role={role} canManage={['manager', 'finance', 'owner'].includes(role)} onChanged={invalidate} />}
         {activeTab === 'modules' && <ModulesTab canWrite={['manager', 'owner'].includes(role)} />}
         {activeTab === 'ministries' && <MinistriesTab canWrite={['manager', 'owner'].includes(role)} />}
+        {activeTab === 'bulletins' && <ReportProfilesTab canWrite={['manager', 'owner'].includes(role)} />}
         {activeTab === 'health' && <HealthTab />}
         {activeTab === 'views' && role === 'owner' && <PageViewsTab />}
         {activeTab === 'preview' && role === 'owner' && <PublicSitePreviewTab />}
