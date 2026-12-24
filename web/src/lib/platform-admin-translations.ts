@@ -2158,4 +2158,9 @@ export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
   "Modifier le prix": ["Edit price", "Hariri bei", "تعديل السعر", "Editar preço"],
   "Modifier le prix de « {name} »": ["Edit price of « {name} »", "Hariri bei ya « {name} »", "تعديل سعر « {name} »", "Editar preço de « {name} »"],
   "Prix de « {name} » enregistré.": ["Price of « {name} » saved.", "Bei ya « {name} » imehifadhiwa.", "تم حفظ سعر « {name} ».", "Preço de « {name} » guardado."],
+
+  // Raccourci vers les avis à valider (vue d’ensemble)
+  "Examiner les avis": ["Review reviews", "Kagua maoni", "مراجعة الآراء", "Analisar os avaliações"],
+  "Un avis validé apparaît automatiquement sur le site public. Les autres restent privés.": ["A validated review appears automatically on the public site. Others stay private.", "Maoni yaliyothibitishwa yanaonekana kiotomatiki kwenye tovuti ya umma. Mengine yanabaki ya faragha.", "يظهر الرأي المعتمد تلقائيًا على الموقع العام. تبقى الآراء الأخرى خاصة.", "Um avaliação validada aparece automaticamente no site público. As restantes permanecem privadas."],
+  "{count} avis à valider": ["{count} reviews to validate", "Maoni {count} ya kuthibitisha", "{count} رأي للاعتماد", "{count} avaliações a validar"],
 };
