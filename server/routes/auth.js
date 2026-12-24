@@ -15,7 +15,7 @@ import {
 } from '../totp.js';
 import { recordAudit } from '../audit.js';
 import { parseBody, asyncHandler, HttpError, badRequest, forbidden } from '../helpers.js';
-import { tenantPublic, accessState, tenantOf } from '../platform.js';
+import { tenantPublic, accessStateFor, tenantOf } from '../platform.js';
 import {
   supabaseAuthEnabled, requestPasswordRecovery, userFromAccessToken, setPasswordWithAccessToken,
   syncAuthUser, updateAuthPassword, logEvent,
@@ -156,7 +156,7 @@ async function completeLogin(user, req, res, { method = 'mot de passe', recovery
       mustChangePassword: Number(user.must_change_password) === 1,
       tenant,
     },
-    access: accessState(tenant ? tenantOf(user) : null),
+    access: accessStateFor(user, tenant ? tenantOf(user) : null),
     expiresAt,
     recoveryLeft,
   });
@@ -354,7 +354,7 @@ router.get('/me', requireAuth, (req, res) => {
   const tenant = user.tenantId ? tenantOf(user) : null;
   res.json({
     user: { ...user, tenant: tenantPublic(tenant) },
-    access: accessState(tenant),
+    access: accessStateFor(user, tenant),
   });
 });
 

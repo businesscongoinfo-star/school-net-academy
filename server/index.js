@@ -10,6 +10,7 @@ import { flushMailQueue } from './mailer.js';
 import { runAutomaticAbsenceJob } from './attendanceAutomation.js';
 import { runAutomaticDunningJob } from './financeDunning.js';
 import { runSchoolExpiryAlerts } from './superadmin-alerts.js';
+import { runSubscriptionReminders } from './subscriptionReminders.js';
 import { runScheduledEducationNews } from './newsAutomation.js';
 import { runDailyTenantBackups, runWeeklyTenantReports } from './tenantBackups.js';
 import { runGmailInboxWorker } from './gmailInbox.js';
@@ -108,6 +109,24 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   const schoolExpiryTimer = setInterval(() => { void runSchoolExpiries(); }, 60 * 60_000);
   schoolExpiryTimer.unref?.();
   setTimeout(() => { void runSchoolExpiries(); }, 10_000).unref?.();
+
+  // Rappels à 15, 10 et 5 jours de l'échéance (un message par seuil et par cycle).
+  let subscriptionReminderRunning = false;
+  const runSubscriptionReminderJob = async () => {
+    if (subscriptionReminderRunning) return;
+    subscriptionReminderRunning = true;
+    try {
+      const result = await runSubscriptionReminders();
+      if (result.sent) console.log(`[abonnement] ${result.sent} rappel(s) d’échéance envoyé(s)`);
+    } catch (error) {
+      console.error('[abonnement] rappels d’échéance :', error?.message ?? error);
+    } finally {
+      subscriptionReminderRunning = false;
+    }
+  };
+  const subscriptionReminderTimer = setInterval(() => { void runSubscriptionReminderJob(); }, 60 * 60_000);
+  subscriptionReminderTimer.unref?.();
+  setTimeout(() => { void runSubscriptionReminderJob(); }, 20_000).unref?.();
 
   let educationNewsJobRunning = false;
   const runEducationNews = async () => {

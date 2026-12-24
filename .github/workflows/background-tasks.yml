@@ -22,6 +22,7 @@ on:
     - cron: '5 6,17 * * *'    # actualités (créneaux du matin et du soir)
     - cron: '6 6 * * *'       # relances de paiement
     - cron: '35 1 * * *'      # sauvegardes quotidiennes
+    - cron: '20 7 * * *'      # rappels d'échéance d'abonnement (15, 10, 5 jours)
     - cron: '10 7 * * 1'      # bilans hebdomadaires (lundi)
   workflow_dispatch:
     inputs:
@@ -35,6 +36,7 @@ on:
           - education-news
           - dunning
           - backups
+          - subscription-reminders
           - weekly-reports
 
 permissions:
@@ -77,6 +79,10 @@ jobs:
       - name: Sauvegardes quotidiennes
         if: always() && ((env.SCHEDULE == '35 1 * * *') || (env.TASK == 'backups'))
         run: bash .github/scripts/call-cron.sh backups
+
+      - name: Rappels d'échéance d'abonnement
+        if: always() && ((env.SCHEDULE == '20 7 * * *') || (env.TASK == 'subscription-reminders'))
+        run: bash .github/scripts/call-cron.sh subscription-reminders
 
       - name: Bilans hebdomadaires
         if: always() && ((env.SCHEDULE == '10 7 * * 1') || (env.TASK == 'weekly-reports'))

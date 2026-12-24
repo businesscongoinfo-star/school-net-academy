@@ -8,6 +8,7 @@ import { runScheduledEducationNews } from '../newsAutomation.js';
 import { syncGmailInbox } from '../gmailInbox.js';
 import { runDailyTenantBackups, runWeeklyTenantReports } from '../tenantBackups.js';
 import { persistNow } from '../persist.js';
+import { runSubscriptionReminders } from '../subscriptionReminders.js';
 
 const router = Router();
 
@@ -52,6 +53,21 @@ router.get('/dunning', async (req, res) => {
     const result = await runAutomaticDunningJob();
     const ok = !result.error && result.saved !== false;
     return res.status(ok ? 200 : 503).json({ ...result, ok });
+  } catch (error) {
+    return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
+  }
+});
+
+/** Rappels d'échéance d'abonnement (15, 10 et 5 jours). Idempotent par seuil et par cycle. */
+router.get('/subscription-reminders', async (req, res) => {
+  if (!isAuthorized(req)) {
+    const configured = Boolean(String(process.env.ATTENDANCE_CRON_SECRET || process.env.CRON_SECRET || '').trim());
+    return res.status(configured ? 401 : 503).json({ error: 'Tâche planifiée indisponible.' });
+  }
+  try {
+    const result = await runSubscriptionReminders();
+    if (result.sent) await persistNow();
+    return res.json({ ok: result.failed === 0, ...result });
   } catch (error) {
     return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
   }

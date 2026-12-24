@@ -20,6 +20,7 @@ import { NotificationsBell } from './notifications-bell';
 import { MobileTabBar } from './mobile-tabs';
 import { InstallAppBanner, InstallAppButton } from './install-app';
 import { OfflineStatus } from './offline-status';
+import { SubscriptionNotice } from './subscription-notice';
 import { AiChat } from './ai-chat';
 import { useToast } from './toast';
 import { CommandPalette } from './command-palette';
@@ -454,6 +455,7 @@ export function AppShell() {
         {language !== 'fr' && <div className="app-language-notice" role="status" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>{PUBLIC_COPY[language].notice}</div>}
         <InstallAppBanner />
         <OfflineStatus />
+        <SubscriptionNotice user={user} />
         <main className="page" id="contenu-principal" tabIndex={-1} dir={language === 'ar' ? 'rtl' : 'ltr'}>
           <Outlet />
         </main>

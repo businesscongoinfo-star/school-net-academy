@@ -75,7 +75,7 @@ import publicDirectoryRoutes from './routes/public.js';
 import schoolProfileRoutes from './routes/school.js';
 import schoolsRoutes from './routes/schools.js';
 import verifyRoutes from './routes/verify.js';
-import { tenantOf, accessState, ensureSuperAdmins, pruneDemoStaff } from './platform.js';
+import { tenantOf, accessStateFor, ensureSuperAdmins, pruneDemoStaff } from './platform.js';
 import { businessMovementMiddleware, captureBusinessMovementContext } from './business-alerts.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -281,7 +281,7 @@ function staffGate(req, res, next) {
 
 function tenantGate(req, res, next) {
   if (!req.user?.tenantId) return next();
-  const access = accessState(tenantOf(req.user));
+  const access = accessStateFor(req.user, tenantOf(req.user));
   if (access.blocked) {
     /*
      * Message adapté au motif : essai terminé, abonnement arrivé à échéance ou
