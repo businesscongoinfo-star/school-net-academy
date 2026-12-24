@@ -1,0 +1,83 @@
+# Tâches automatiques de l'application, déclenchées depuis GitHub.
+#
+# Sur Render (plan gratuit), le service s'endort après 15 minutes sans trafic et
+# les minuteries internes (e-mails, relances, sauvegardes, actualités, Gmail)
+# s'arrêtent avec lui. Ce workflow appelle les routes protégées /api/cron/*
+# aux mêmes horaires que vercel.json. Chaque tâche est idempotente (verrou
+# partagé et marqueurs par jour, semaine ou créneau) : un appel en double ne
+# crée rien de faux.
+#
+# Le pointage des absences a son propre workflow : attendance-cron.yml.
+#
+# Secrets/variables (les mêmes que pour le pointage) :
+#   - secret  ATTENDANCE_CRON_SECRET : même valeur que dans Render.
+#   - variable APP_BASE_URL (facultatif) : URL publique, par défaut https://www.schoolnetacademy.com.
+#
+# Lancement manuel : onglet Actions → « Tâches automatiques » → Run workflow → choisir la tâche.
+name: Tâches automatiques
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'     # e-mails en file d'attente + import Gmail
+    - cron: '5 6,17 * * *'    # actualités (créneaux du matin et du soir)
+    - cron: '6 6 * * *'       # relances de paiement
+    - cron: '35 1 * * *'      # sauvegardes quotidiennes
+    - cron: '10 7 * * 1'      # bilans hebdomadaires (lundi)
+  workflow_dispatch:
+    inputs:
+      task:
+        description: 'Tâche à lancer'
+        required: true
+        type: choice
+        options:
+          - mail
+          - gmail-inbox
+          - education-news
+          - dunning
+          - backups
+          - weekly-reports
+
+permissions:
+  contents: read
+
+concurrency:
+  group: background-tasks
+  cancel-in-progress: false
+
+jobs:
+  tasks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CRON_SECRET: ${{ secrets.ATTENDANCE_CRON_SECRET }}
+      BASE_URL: ${{ vars.APP_BASE_URL || 'https://www.schoolnetacademy.com' }}
+      SCHEDULE: ${{ github.event.schedule }}
+      TASK: ${{ github.event.inputs.task }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: E-mails en file d'attente
+        if: always() && ((env.SCHEDULE == '*/5 * * * *') || (env.TASK == 'mail'))
+        run: bash .github/scripts/call-cron.sh mail
+
+      - name: Import Gmail entrant
+        if: always() && ((env.SCHEDULE == '*/5 * * * *') || (env.TASK == 'gmail-inbox'))
+        run: bash .github/scripts/call-cron.sh gmail-inbox
+
+      - name: Actualités
+        if: always() && ((env.SCHEDULE == '5 6,17 * * *') || (env.TASK == 'education-news'))
+        run: bash .github/scripts/call-cron.sh education-news
+
+      - name: Relances de paiement
+        if: always() && ((env.SCHEDULE == '6 6 * * *') || (env.TASK == 'dunning'))
+        run: bash .github/scripts/call-cron.sh dunning
+
+      - name: Sauvegardes quotidiennes
+        if: always() && ((env.SCHEDULE == '35 1 * * *') || (env.TASK == 'backups'))
+        run: bash .github/scripts/call-cron.sh backups
+
+      - name: Bilans hebdomadaires
+        if: always() && ((env.SCHEDULE == '10 7 * * 1') || (env.TASK == 'weekly-reports'))
+        run: bash .github/scripts/call-cron.sh weekly-reports
