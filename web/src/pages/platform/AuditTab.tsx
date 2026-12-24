@@ -135,7 +135,7 @@ export function AuditTab() {
                           className="btn btn-ghost btn-sm"
                           onClick={() => setExpanded(expanded === entry.id ? null : entry.id)}
                         >
-                          {expanded === entry.id ? 'Réduire' : 'Détail'}
+                          {__snaT(expanded === entry.id ? 'Réduire' : 'Détail')}
                         </button>
                       </td>
                     </tr>

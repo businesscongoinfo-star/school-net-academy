@@ -201,7 +201,7 @@ export function AccessRequestsPanel() {
                       <td>{item.attempts}</td>
                       <td>
                         <Badge tone={item.status === 'ouverte' ? 'warning' : 'success'}>
-                          {item.status === 'ouverte' ? 'Ouverte' : 'Traitée'}
+                          {__snaT(item.status === 'ouverte' ? 'Ouverte' : 'Traitée')}
                         </Badge>
                       </td>
                       <td>
@@ -255,7 +255,7 @@ export function AccessRequestsPanel() {
             <div className="callout">
               {result.kind === 'lien' ? <Link2 size={16} /> : <KeyRound size={16} />}
               <div>
-                <strong>{result.kind === 'lien' ? 'Valable 24 heures, à usage unique' : 'À changer dès la première connexion'}</strong>
+                <strong>{result.kind === 'lien' ? 'Valable 72 heures, à usage unique' : 'À changer dès la première connexion'}</strong>
                 <p className="small">
                   {result.sent
                     ? 'Le message est parti : le titulaire n’a rien à faire de plus.'

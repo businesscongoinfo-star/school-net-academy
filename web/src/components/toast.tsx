@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { CheckCircle2, Info, AlertTriangle, X } from 'lucide-react';
+import { translate, useLanguage } from '../lib/language';
 
 type Variant = 'success' | 'error' | 'info';
 type Toast = { id: number; title: string; description?: string; variant: Variant };
@@ -15,6 +16,7 @@ interface ToastApi {
 const ToastContext = createContext<ToastApi | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
+  const language = useLanguage();
   const [toasts, setToasts] = useState<Toast[]>([]);
   const counter = useRef(0);
 
@@ -45,8 +47,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div key={toast.id} className={`toast ${toast.variant}`}>
               <span className="t-icon"><Icon size={16} /></span>
               <div className="grow">
-                <strong>{toast.title}</strong>
-                {toast.description && <p>{toast.description}</p>}
+                <strong>{translate(language, toast.title)}</strong>
+                {toast.description && <p>{translate(language, toast.description)}</p>}
               </div>
               <button className="close" onClick={() => dismiss(toast.id)} aria-label="Fermer la notification" data-sna-i18n-aria-label={"Fermer la notification"}>
                 <X size={14} />

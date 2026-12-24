@@ -2756,7 +2756,7 @@ router.get('/access-requests', requirePlatform('owner', 'manager', 'support'), a
   });
 }));
 
-/** Génère un lien de réinitialisation (24 h) et tente de l'envoyer par e-mail. */
+/** Génère un lien de réinitialisation à usage unique (72 h) et tente de l'envoyer par e-mail. */
 router.post('/access-requests/:id/link', requirePlatform('owner', 'manager', 'support'), asyncHandler(async (req, res) => {
   const request = get('SELECT * FROM access_requests WHERE id = ?', req.params.id);
   if (!request) throw notFound("Demande d'accès introuvable.");
@@ -2766,7 +2766,7 @@ router.post('/access-requests/:id/link', requirePlatform('owner', 'manager', 'su
 
   const token = crypto.randomBytes(32).toString('base64url');
   const tokenDigest = digestPasswordResetToken(token);
-  const expires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const expires = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
   const createdAt = now();
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -2789,7 +2789,7 @@ router.post('/access-requests/:id/link', requirePlatform('owner', 'manager', 'su
     tenantId: user.tenant_id ?? null,
     sensitive: true,
     kind: 'reinitialisation',
-    ...resetEmail({ name: user.name, link: url, minutes: 24 * 60 }),
+    ...resetEmail({ name: user.name, link: url, minutes: 72 * 60 }),
   }).catch((error) => ({ status: 'echec', error: String(error?.message ?? error) }));
 
   // La demande est close dans les deux cas : l'équipe a le lien en main et le

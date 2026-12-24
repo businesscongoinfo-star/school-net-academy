@@ -342,9 +342,9 @@ export function Platform() {
 
   const probe = monitor.data?.probe;
   const probeTone = probe?.status === 'ok' ? 'success' : probe?.status === 'attention' ? 'warning' : 'danger';
-  const probeLabel = probe?.status === 'ok' ? 'Services opérationnels'
+  const probeLabel = __snaT(probe?.status === 'ok' ? 'Services opérationnels'
     : probe?.status === 'attention' ? 'Services à surveiller'
-      : probe ? 'Incident en cours' : 'État inconnu';
+      : probe ? 'Incident en cours' : 'État inconnu');
 
   const meta = TAB_META[activeTab];
   const groupLabel = NAV_GROUPS.find((group) => group.id === meta.group)?.label ?? '';

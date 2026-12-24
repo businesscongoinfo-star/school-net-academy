@@ -24,7 +24,7 @@ import { StaticText } from '../../components/static-text';
  */
 export function ModulesTab({ canWrite }: { canWrite: boolean }) {
   const __snaLanguage = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
   const queryClient = useQueryClient();
   const [tenantId, setTenantId] = useState('');
@@ -78,7 +78,7 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
           label="Services pilotables"
           value={formatNumber(catalog.data?.total ?? 0)}
           icon={Layers}
-          foot={catalog.data?.enforce ? 'Plan appliqué par défaut' : 'Disponibles par défaut'}
+          foot={__snaT(catalog.data?.enforce ? 'Plan appliqué par défaut' : 'Disponibles par défaut')}
         />
         <StatCard label="Services actifs" value={stats ? `${stats.actifs}/${stats.total}` : '—'} icon={Check} tone="primary" foot="Établissement sélectionné" />
         <StatCard label="Hors plan" value={formatNumber(stats?.horsPlan ?? 0)} icon={Sparkles} foot="Gestes commerciaux" />
@@ -177,7 +177,7 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
 
         <p className="tiny muted">
           Un service coupé est masqué dans les menus et ses API protégées répondent 403. Les achats déjà confirmés et leurs documents restent accessibles. Le contrôle de la plateforme prime sur les préférences locales ; « Réinitialiser les contrôles » retire seulement les décisions plateforme et rétablit le choix de l’école ou la valeur par défaut.
-          {catalog.data ? ` Mode ${catalog.data.enforce ? 'strict (plan appliqué par défaut)' : 'souple (services ouverts par défaut)'}.` : ''}
+          {catalog.data ? ' ' + __snaT('Mode {mode}.', { mode: catalog.data.enforce ? __snaT('strict (plan appliqué par défaut)') : __snaT('souple (services ouverts par défaut)') }) : ''}
         </p>
       </Card>
 
