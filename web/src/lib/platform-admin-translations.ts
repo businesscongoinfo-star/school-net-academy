@@ -2149,4 +2149,13 @@ export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
   "{value1} champ(s) modifié(s).": ["{value1} field(s) changed.", "Sehemu {value1} zimebadilishwa.", "تم تغيير {value1} حقل.", "{value1} campo(s) alterado(s)."],
   "{value1} jamais contrôlé(s) · {value2} anomalie(s)": ["{value1} never checked · {value2} anomaly(ies)", "{value1} hajawahi kukaguliwa · {value2} hitilafu", "{value1} لم يُتحقق منه قط · {value2} خلل", "{value1} nunca controlado(s) · {value2} anomalia(s)"],
   "Équivalent FCFA": ["FCFA equivalent", "Sawa na FCFA", "المعادل بالفرنك CFA", "Equivalente em FCFA"],
+
+  // Tarifs : prix des offres standard, par finance et gestionnaire
+  "Actuel : {value1} FCFA": ["Current: {value1} FCFA", "Sasa: {value1} FCFA", "الحالي: {value1} فرنك CFA", "Atual: {value1} FCFA"],
+  "Enregistrer le prix": ["Save price", "Hifadhi bei", "حفظ السعر", "Guardar preço"],
+  "Le prix des offres standard se modifie avec « Modifier le prix ». Les offres créées ici sont vendues à l’inscription, à l’activation manuelle et au paiement, jusqu’à leur archivage.": ["Standard offer prices are changed with “Edit price”. Offers created here are sold at sign-up, manual activation and payment, until they are archived.", "Bei za ofa za kawaida hubadilishwa kwa “Hariri bei”. Ofa zilizoundwa hapa zinauzwa wakati wa usajili, uwashaji wa mkono na malipo, hadi zihifadhiwe.", "تُعدَّل أسعار العروض القياسية بزر « تعديل السعر ». تُباع العروض المنشأة هنا عند التسجيل والتفعيل اليدوي والدفع، حتى تُؤرشف.", "O preço das ofertas padrão altera-se com « Editar preço ». As ofertas criadas aqui são vendidas no registo, na ativação manual e no pagamento, até serem arquivadas."],
+  "Le prix s’applique aux nouvelles souscriptions. Les abonnements existants gardent leur montant.": ["The price applies to new subscriptions. Existing subscriptions keep their amount.", "Bei inatumika kwa usajili mpya. Usajili uliopo unabaki na kiasi chake.", "يُطبَّق السعر على الاشتراكات الجديدة. تحتفظ الاشتراكات القائمة بمبلغها.", "O preço aplica-se às novas assinaturas. As assinaturas existentes mantêm o seu montante."],
+  "Modifier le prix": ["Edit price", "Hariri bei", "تعديل السعر", "Editar preço"],
+  "Modifier le prix de « {name} »": ["Edit price of « {name} »", "Hariri bei ya « {name} »", "تعديل سعر « {name} »", "Editar preço de « {name} »"],
+  "Prix de « {name} » enregistré.": ["Price of « {name} » saved.", "Bei ya « {name} » imehifadhiwa.", "تم حفظ سعر « {name} ».", "Preço de « {name} » guardado."],
 };

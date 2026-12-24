@@ -560,7 +560,7 @@ export function Platform() {
         {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
         {activeTab === 'audit' && <AuditTab />}
         {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} isOwner={role === 'owner'} onChanged={invalidate} />}
-        {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} canArchive={role === 'owner'} canManagePlans={role === 'owner'} canEdit={role === 'owner'} />}
+        {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} canArchive={role === 'owner'} canManagePlans={['owner', 'manager', 'finance'].includes(role)} canEditCustomPlans={role === 'owner'} canEdit={role === 'owner'} />}
         {activeTab === 'newsletter' && (
           <NewsletterTab
             notify={(message, kind) => (kind === 'error' ? toastError(message) : success(message))}
@@ -3055,7 +3055,7 @@ function StaffTab({ canWrite, isOwner, onChanged }: { canWrite: boolean; isOwner
 
 /* ------------------------------- Abonnements ------------------------------ */
 
-function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false, canEdit = false }: { onChanged: () => void; canArchive: boolean; canManagePlans?: boolean; canEdit?: boolean }) {
+function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false, canEditCustomPlans = false, canEdit = false }: { onChanged: () => void; canArchive: boolean; canManagePlans?: boolean; canEditCustomPlans?: boolean; canEdit?: boolean }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const methodLabel = (id: string) => {
@@ -3131,7 +3131,7 @@ function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false, canEd
         )}
       </Card>
 
-      <PlansPanel canWrite={canManagePlans} />
+      <PlansPanel canWrite={canManagePlans} isOwner={canEditCustomPlans} />
 
       {canArchive && <FinancialArchives />}
 

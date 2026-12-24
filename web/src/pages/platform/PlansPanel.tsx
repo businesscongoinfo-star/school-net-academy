@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Archive, Pencil, Plus, Undo2 } from 'lucide-react';
+import { Archive, Pencil, Plus, Undo2, Wallet } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, get, patch, post } from '../../lib/api';
 import { Badge, Button, Card, EmptyState, Field, Input, Select, TableSkeleton, Textarea } from '../../components/ui';
@@ -65,7 +65,11 @@ function formFromPlan(plan: AdminPlan): PlanForm {
   };
 }
 
-export function PlansPanel({ canWrite }: { canWrite: boolean }) {
+/**
+ * canWrite : créer une offre et modifier le prix des offres standard (propriétaire, gestionnaire, finance).
+ * isOwner : modifier, archiver ou restaurer une offre créée (propriétaire seul).
+ */
+export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; isOwner?: boolean }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
@@ -75,6 +79,7 @@ export function PlansPanel({ canWrite }: { canWrite: boolean }) {
     queryFn: () => get<PlansResponse>('/platform/plans'),
   });
   const [editing, setEditing] = useState<AdminPlan | 'new' | null>(null);
+  const [pricing, setPricing] = useState<AdminPlan | null>(null);
   const plans = data?.items ?? [];
   const moduleLabel = (code: string) => data?.moduleOptions.find((option) => option.code === code)?.label ?? code;
 
@@ -107,7 +112,7 @@ export function PlansPanel({ canWrite }: { canWrite: boolean }) {
         </div>
       </div>
       <p className="small muted card-body" style={{ paddingBottom: 0 }}>
-        {<StaticText source={"Les prix des offres standard se modifient dans les contenus publics. Les offres créées ici sont vendues à l’inscription, à l’activation manuelle et au paiement, jusqu’à leur archivage."} />}
+        {<StaticText source={"Le prix des offres standard se modifie avec « Modifier le prix ». Les offres créées ici sont vendues à l’inscription, à l’activation manuelle et au paiement, jusqu’à leur archivage."} />}
       </p>
       {isLoading ? (
         <div className="card-body"><TableSkeleton rows={3} cols={6} /></div>
@@ -156,28 +161,49 @@ export function PlansPanel({ canWrite }: { canWrite: boolean }) {
                     </Badge>
                   </td>
                   <td className="right">
-                    {canWrite && plan.editable && (
+                    {(canWrite && plan.source === 'standard') || (isOwner && plan.editable) ? (
                       <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
-                        <Button size="sm" variant="ghost" icon={Pencil} onClick={() => setEditing(plan)}>
-                          {<StaticText source={"Modifier"} />}
-                        </Button>
-                        {plan.status === 'actif' ? (
-                          <Button size="sm" variant="ghost" icon={Archive} onClick={() => toggle.mutate({ plan, archive: true })}>
-                            {<StaticText source={"Archiver"} />}
-                          </Button>
-                        ) : (
-                          <Button size="sm" variant="ghost" icon={Undo2} onClick={() => toggle.mutate({ plan, archive: false })}>
-                            {<StaticText source={"Restaurer"} />}
+                        {canWrite && plan.source === 'standard' && (
+                          <Button size="sm" variant="ghost" icon={Wallet} onClick={() => setPricing(plan)}>
+                            {<StaticText source={"Modifier le prix"} />}
                           </Button>
                         )}
+                        {isOwner && plan.editable && (
+                          <>
+                            <Button size="sm" variant="ghost" icon={Pencil} onClick={() => setEditing(plan)}>
+                              {<StaticText source={"Modifier"} />}
+                            </Button>
+                            {plan.status === 'actif' ? (
+                              <Button size="sm" variant="ghost" icon={Archive} onClick={() => toggle.mutate({ plan, archive: true })}>
+                                {<StaticText source={"Archiver"} />}
+                              </Button>
+                            ) : (
+                              <Button size="sm" variant="ghost" icon={Undo2} onClick={() => toggle.mutate({ plan, archive: false })}>
+                                {<StaticText source={"Restaurer"} />}
+                              </Button>
+                            )}
+                          </>
+                        )}
                       </div>
-                    )}
+                    ) : null}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      )}
+
+      {pricing && (
+        <StandardPriceModal
+          plan={pricing}
+          onClose={() => setPricing(null)}
+          onSaved={() => {
+            setPricing(null);
+            success(__snaT('Prix de « {name} » enregistré.', { name: pricing.name }));
+            refresh();
+          }}
+        />
       )}
 
       {editing && (
@@ -193,6 +219,68 @@ export function PlansPanel({ canWrite }: { canWrite: boolean }) {
         />
       )}
     </Card>
+  );
+}
+
+/** Prix d'une offre standard. Les abonnements déjà souscrits gardent leur montant. */
+function StandardPriceModal({ plan, onClose, onSaved }: {
+  plan: AdminPlan; onClose: () => void; onSaved: () => void;
+}) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const [price, setPrice] = useState(String(plan.priceFcfa));
+  const [reason, setReason] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const save = useMutation({
+    mutationFn: () => patch(`/platform/plans/standard/${encodeURIComponent(plan.id)}/price`, {
+      priceFcfa: Number(price),
+      reason: reason.trim(),
+    }),
+    onSuccess: () => onSaved(),
+    onError: (err) => setFormError(err instanceof ApiError ? err.message : __snaT('Enregistrement impossible.')),
+  });
+
+  const submit = () => {
+    setFormError(null);
+    const amount = Number(price);
+    if (price.trim() === '' || !Number.isInteger(amount) || amount < 1000) {
+      setFormError(__snaT('Minimum 1 000 FCFA.'));
+      return;
+    }
+    if (amount === plan.priceFcfa) {
+      setFormError(__snaT('Aucune modification à enregistrer.'));
+      return;
+    }
+    if (reason.trim().length < 5) {
+      setFormError(__snaT('Indiquez le motif de la modification (5 caractères minimum).'));
+      return;
+    }
+    save.mutate();
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={__snaT('Modifier le prix de « {name} »', { name: plan.name })}
+      description={__snaT('Le prix s’applique aux nouvelles souscriptions. Les abonnements existants gardent leur montant.')}
+      footer={(
+        <Button variant="primary" icon={Pencil} disabled={save.isPending} onClick={submit}>
+          <StaticText source={"Enregistrer le prix"} />
+        </Button>
+      )}
+    >
+      <div className="stack gap-12">
+        {formError && <div className="callout danger small">{formError}</div>}
+        <Field label={__snaT('Prix (FCFA)')} required hint={__snaT('Actuel : {value1} FCFA', { value1: plan.priceFcfa.toLocaleString('fr-FR') })}>
+          <Input type="number" min={1000} step={500} value={price} onChange={(event) => setPrice(event.target.value)} />
+        </Field>
+        <Field label={__snaT('Motif de la modification')} required hint={__snaT('Obligatoire, inscrit au journal d’audit.')}>
+          <Textarea rows={2} maxLength={300} value={reason} onChange={(event) => setReason(event.target.value)} />
+        </Field>
+      </div>
+    </Modal>
   );
 }
 

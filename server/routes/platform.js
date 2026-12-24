@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { readContent } from '../content.js';
+import { readContent, writeSection, DEFAULT_CONTENT } from '../content.js';
 import { CUSTOM_ROLE_BASES, customRoleById, listCustomRoles, newCustomRoleId } from '../platform-roles.js';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -81,6 +81,9 @@ import {
 } from '../superadmin-alerts.js';
 
 const router = Router();
+
+/** Rôles qui peuvent fixer les tarifs : prix des offres standard et création d'offres. */
+const PRICING_ROLES = Object.freeze(['owner', 'manager', 'finance']);
 
 async function persistPasswordRecoveryState() {
   const result = await persistNow();
@@ -248,7 +251,7 @@ router.get('/plans', requirePlatform('manager', 'finance', 'closer', 'owner'), a
   });
 }));
 
-router.post('/plans', requirePlatform('owner'), asyncHandler(async (req, res) => {
+router.post('/plans', requirePlatform(...PRICING_ROLES), asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const data = parseBody(planFields, req.body);
   assertPlanNameFree(data.name);
@@ -271,7 +274,7 @@ router.post('/plans', requirePlatform('owner'), asyncHandler(async (req, res) =>
 router.patch('/plans/:id', requirePlatform('owner'), asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (STANDARD_PLAN_IDS.includes(req.params.id)) {
-    throw badRequest('Les offres standard se modifient depuis les contenus publics (tarifs).');
+    throw badRequest('Les offres standard ne se modifient que par leur prix : utilisez « Modifier le prix ».');
   }
   const current = customPlanById(req.params.id);
   if (!current) throw notFound('Offre introuvable.');
@@ -290,6 +293,39 @@ router.patch('/plans/:id', requirePlatform('owner'), asyncHandler(async (req, re
   recordAudit({
     req, action: 'offre.modifiee', entity: 'subscription_plan', entityId: current.id,
     before: planAuditSummary(current), after: planAuditSummary(plan),
+  });
+  await persistNow();
+  res.json({ plan: planAdminView(plan) });
+}));
+
+const standardPriceSchema = z.object({
+  priceFcfa: z.number({ invalid_type_error: 'Prix requis.' }).int('Le prix doit être un nombre entier de FCFA.')
+    .min(1000, 'Prix minimum : 1 000 FCFA.').max(100_000_000, 'Prix trop élevé.'),
+  reason: z.string().trim().min(5, 'Indiquez le motif de la modification (5 caractères minimum).').max(300),
+});
+
+/** Prix d'une offre standard (essentiel, pro, universite). Le prix est stocké dans le contenu « pricing » ;
+ * les abonnements déjà souscrits gardent leur montant. Le reste du contenu public n'est pas modifiable ici. */
+router.patch('/plans/standard/:id/price', requirePlatform(...PRICING_ROLES), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const planId = String(req.params.id);
+  if (!STANDARD_PLAN_IDS.includes(planId)) throw notFound('Offre standard introuvable.');
+  const data = parseBody(standardPriceSchema, req.body);
+  const before = getPlanCatalog({ includeArchived: true }).find((plan) => plan.id === planId);
+  const { content } = readContent();
+  const pricing = content.pricing && typeof content.pricing === 'object' ? content.pricing : {};
+  const configured = Array.isArray(pricing.plans) ? pricing.plans : [];
+  // Une offre absente du contenu enregistré reprend sa version par défaut : le schéma tarifs exige nom, accroche et avantages.
+  const plans = STANDARD_PLAN_IDS.map((id) => {
+    const existing = configured.find((plan) => plan?.id === id)
+      ?? DEFAULT_CONTENT.pricing.plans.find((plan) => plan.id === id);
+    return id === planId ? { ...existing, id, price: data.priceFcfa } : existing;
+  });
+  writeSection('pricing', { ...pricing, plans }, req.user.id);
+  const plan = getPlanCatalog({ includeArchived: true }).find((item) => item.id === planId);
+  recordAudit({
+    req, action: 'tarif.modifie', entity: 'subscription_plan', entityId: planId,
+    before: { prix: before?.priceFcfa ?? null }, after: { prix: plan.priceFcfa, motif: data.reason },
   });
   await persistNow();
   res.json({ plan: planAdminView(plan) });
