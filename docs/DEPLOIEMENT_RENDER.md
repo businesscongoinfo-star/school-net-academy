@@ -75,6 +75,8 @@ production n'est effectué automatiquement.
 
 ## Tâche planifiée des absences
 
+**Pointage automatique sur Render (plan gratuit).** Le service gratuit s’endort après 15 minutes sans trafic, et la minuterie interne ne tourne plus pendant ce temps : les absences ne seraient pas pointées après l’heure de cours. Le workflow GitHub `.github/workflows/attendance-cron.yml` appelle donc `/api/cron/attendance` toutes les 5 minutes (il réveille aussi le service). Configurez le même secret dans les deux endroits : `ATTENDANCE_CRON_SECRET` dans Render (variables du service) et dans GitHub (Settings > Secrets and variables > Actions). Un passage en plan payant supprime la mise en veille mais ce workflow reste utile comme second déclencheur.
+
 Le serveur Node démarre le même job automatique toutes les 60 secondes, mais il ne marque rien tant que la direction n’a pas activé la règle dans **Présences**. Le cron Vercel déclenche aussi `/api/cron/attendance` chaque minute (le plan Vercel doit autoriser cette fréquence; sinon, utilisez le planificateur Node/Render) : configurez `CRON_SECRET` (ou `ATTENDANCE_CRON_SECRET`) dans Vercel pour autoriser son en-tête Bearer. Si Render et Vercel doivent agir sur les mêmes dossiers, vérifiez qu’ils partagent le même projet Supabase et le même `SNAPSHOT_ID`, et que la migration `app_locks` / `claim_lock` est appliquée. Le bail partagé sérialise les exécutions et les marqueurs évitent les absences en double. Des instantanés distincts sont des environnements indépendants; ils ne se synchronisent pas.
 
 ## Newsletter d’actualités éducatives

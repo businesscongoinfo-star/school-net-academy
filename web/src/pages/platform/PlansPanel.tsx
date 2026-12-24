@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Archive, Pencil, Plus, Undo2, Wallet } from 'lucide-react';
+import { Archive, Pencil, Plus, Type, Undo2, Wallet } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, get, patch, post } from '../../lib/api';
 import { Badge, Button, Card, EmptyState, Field, Input, Select, TableSkeleton, Textarea } from '../../components/ui';
@@ -80,6 +80,7 @@ export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; i
   });
   const [editing, setEditing] = useState<AdminPlan | 'new' | null>(null);
   const [pricing, setPricing] = useState<AdminPlan | null>(null);
+  const [details, setDetails] = useState<AdminPlan | null>(null);
   const plans = data?.items ?? [];
   const moduleLabel = (code: string) => data?.moduleOptions.find((option) => option.code === code)?.label ?? code;
 
@@ -161,11 +162,16 @@ export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; i
                     </Badge>
                   </td>
                   <td className="right">
-                    {(canWrite && plan.source === 'standard') || (isOwner && plan.editable) ? (
+                    {(canWrite && plan.source === 'standard') || (isOwner && (plan.editable || plan.source === 'standard')) ? (
                       <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
                         {canWrite && plan.source === 'standard' && (
                           <Button size="sm" variant="ghost" icon={Wallet} onClick={() => setPricing(plan)}>
                             {<StaticText source={"Modifier le prix"} />}
+                          </Button>
+                        )}
+                        {isOwner && plan.source === 'standard' && (
+                          <Button size="sm" variant="ghost" icon={Type} onClick={() => setDetails(plan)}>
+                            {__snaT('Nom et détails')}
                           </Button>
                         )}
                         {isOwner && plan.editable && (
@@ -206,6 +212,18 @@ export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; i
         />
       )}
 
+      {details && (
+        <StandardDetailsModal
+          plan={details}
+          onClose={() => setDetails(null)}
+          onSaved={() => {
+            setDetails(null);
+            success(__snaT('Offre « {name} » enregistrée.', { name: details.name }));
+            refresh();
+          }}
+        />
+      )}
+
       {editing && (
         <PlanModal
           plan={editing === 'new' ? null : editing}
@@ -219,6 +237,73 @@ export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; i
         />
       )}
     </Card>
+  );
+}
+
+/** Nom, accroche et avantages d'une offre standard (super administrateur). Le prix reste dans « Modifier le prix ». */
+function StandardDetailsModal({ plan, onClose, onSaved }: {
+  plan: AdminPlan; onClose: () => void; onSaved: () => void;
+}) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const [name, setName] = useState(plan.name);
+  const [tagline, setTagline] = useState(plan.tagline);
+  const [features, setFeatures] = useState(plan.features.join('\n'));
+  const [reason, setReason] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const featureList = features.split('\n').map((line) => line.trim()).filter(Boolean);
+
+  const save = useMutation({
+    mutationFn: () => patch(`/platform/plans/standard/${encodeURIComponent(plan.id)}`, {
+      name: name.trim(),
+      tagline: tagline.trim(),
+      features: featureList,
+      reason: reason.trim(),
+    }),
+    onSuccess: () => onSaved(),
+    onError: (err) => setFormError(err instanceof ApiError ? err.message : __snaT('Enregistrement impossible.')),
+  });
+
+  const submit = () => {
+    setFormError(null);
+    if (name.trim().length < 2) { setFormError(__snaT('Nom de l’offre requis.')); return; }
+    if (featureList.length === 0) { setFormError(__snaT('Ajoutez au moins un avantage.')); return; }
+    if (featureList.length > 10) { setFormError(__snaT('Dix avantages au maximum.')); return; }
+    const unchanged = name.trim() === plan.name && tagline.trim() === plan.tagline
+      && featureList.join('\n') === plan.features.join('\n');
+    if (unchanged) { setFormError(__snaT('Aucune modification à enregistrer.')); return; }
+    if (reason.trim().length < 5) { setFormError(__snaT('Indiquez le motif de la modification (5 caractères minimum).')); return; }
+    save.mutate();
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={__snaT('Nom et détails de « {name} »', { name: plan.name })}
+      description={__snaT('Visible sur la page tarifs et dans les souscriptions à venir. Les abonnements existants gardent leur offre et leur montant.')}
+      footer={(
+        <Button variant="primary" icon={Pencil} disabled={save.isPending} onClick={submit}>
+          <StaticText source={"Enregistrer"} />
+        </Button>
+      )}
+    >
+      <div className="stack gap-12">
+        {formError && <div className="callout danger small">{formError}</div>}
+        <Field label={__snaT('Nom de l’offre')} required>
+          <Input maxLength={60} value={name} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        <Field label={__snaT('Accroche')} hint={__snaT('Courte phrase affichée sous le nom (80 caractères).')}>
+          <Input maxLength={80} value={tagline} onChange={(event) => setTagline(event.target.value)} />
+        </Field>
+        <Field label={__snaT('Avantages')} required hint={__snaT('Un avantage par ligne (10 maximum).')}>
+          <Textarea rows={6} value={features} onChange={(event) => setFeatures(event.target.value)} />
+        </Field>
+        <Field label={__snaT('Motif de la modification')} required hint={__snaT('Obligatoire, inscrit au journal d’audit.')}>
+          <Textarea rows={2} maxLength={300} value={reason} onChange={(event) => setReason(event.target.value)} />
+        </Field>
+      </div>
+    </Modal>
   );
 }
 
