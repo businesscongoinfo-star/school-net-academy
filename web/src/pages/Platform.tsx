@@ -594,7 +594,7 @@ export function Platform() {
         {activeTab === 'support' && <SupportTab canWrite={['manager', 'owner', 'support', 'finance'].includes(role)} />}
         {activeTab === 'audit' && <AuditTab />}
         {activeTab === 'staff' && <StaffTab canWrite={['manager', 'owner'].includes(role)} isOwner={role === 'owner'} onChanged={invalidate} />}
-        {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} canArchive={role === 'owner'} canManagePlans={['owner', 'manager', 'finance'].includes(role)} canEditCustomPlans={role === 'owner'} canEdit={role === 'owner'} />}
+        {activeTab === 'subscriptions' && <SubscriptionsTab onChanged={invalidate} canArchive={role === 'owner'} canManagePlans={['owner', 'manager', 'finance'].includes(role)} canEditCustomPlans={role === 'owner'} canEdit={role === 'owner'} canRunAutomation={['owner', 'manager'].includes(role)} />}
         {activeTab === 'newsletter' && (
           <NewsletterTab
             notify={(message, kind) => (kind === 'error' ? toastError(message) : success(message))}
@@ -3089,7 +3089,7 @@ function StaffTab({ canWrite, isOwner, onChanged }: { canWrite: boolean; isOwner
 
 /* ------------------------------- Abonnements ------------------------------ */
 
-function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false, canEditCustomPlans = false, canEdit = false }: { onChanged: () => void; canArchive: boolean; canManagePlans?: boolean; canEditCustomPlans?: boolean; canEdit?: boolean }) {
+function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false, canEditCustomPlans = false, canEdit = false, canRunAutomation = false }: { onChanged: () => void; canArchive: boolean; canManagePlans?: boolean; canEditCustomPlans?: boolean; canEdit?: boolean; canRunAutomation?: boolean }) {
   const __snaLanguage = useLanguage();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
   const methodLabel = (id: string) => {
@@ -3106,8 +3106,44 @@ function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false, canEd
   const [editing, setEditing] = useState<{ tenantId: string; currency: string; subscription: EditableSubscription } | null>(null);
   const items = data?.items ?? [];
 
+  const runReminders = useMutation({
+    mutationFn: () => post<{ ok: boolean; checked: number; sent: number; failed: number }>('/platform/subscription-reminders/run'),
+    onSuccess: (result) => {
+      if (result.failed) toastError(__snaT('{count} rappel(s) n’ont pas pu être envoyés. Ils seront repris au prochain lancement.', { count: result.failed }));
+      else success(__snaT('{count} rappel(s) envoyé(s) à la direction.', { count: result.sent }));
+      onChanged();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Lancement impossible.')),
+  });
+
+  const runDunning = useMutation({
+    mutationFn: () => post<{ ok: boolean; attempted: number; sent: number; failed: number; reason?: string }>('/platform/dunning/run'),
+    onSuccess: (result) => {
+      if (!result.ok) toastError(__snaT('Relances reportées : verrou partagé ou restauration indisponible.'));
+      else success(__snaT('{count} relance(s) envoyée(s) aux familles.', { count: result.sent }));
+      onChanged();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Lancement impossible.')),
+  });
+
   return (
     <div className="stack gap-16">
+      {canRunAutomation && (
+        <Card className="automatic-runs-card">
+          <div className="card-head">
+            <div>
+              <h3>{<StaticText source={"Tâches automatiques"} />}</h3>
+              <p className="card-sub">{<StaticText source={"Lancez maintenant les tâches du jour. Sans effet si elles ont déjà été faites : rien n’est envoyé deux fois."} />}</p>
+            </div>
+          </div>
+          <div className="card-body row gap-8">
+            <Button variant="secondary" icon={Send} loading={runReminders.isPending} disabled={runReminders.isPending || runDunning.isPending} onClick={() => runReminders.mutate()}>{<StaticText source={"Lancer les rappels d’échéance"} />}</Button>
+            <Button variant="secondary" icon={RefreshCw} loading={runDunning.isPending} disabled={runDunning.isPending || runReminders.isPending} onClick={() => {
+              if (window.confirm(__snaT("Lancer maintenant les relances de paiement des familles pour tous les établissements qui les ont activées ?"))) runDunning.mutate();
+            }}>{<StaticText source={"Lancer les relances familles"} />}</Button>
+          </div>
+        </Card>
+      )}
       <div className="grid grid-4">
         <StatCard label={__snaT("Paiements enregistrés")} value={formatNumber(data?.stats.count ?? 0)} icon={CreditCard} />
         <StatCard label={__snaT("Encaissé (équivalent FCFA)")} value={formatCurrency(data?.stats.total ?? 0, 'XAF')} icon={Wallet} tone="primary" />
@@ -3251,6 +3287,18 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
       notify(summary(result));
     },
     onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Envoi impossible.')), 'error'),
+  });
+
+  const deleteCampaign = useMutation({
+    mutationFn: (id: string) => del<{ ok: boolean }>(`/platform/newsletter/${id}`),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['platform'] }); notify(__snaT('Campagne supprimée de l’historique.')); },
+    onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Suppression impossible.')), 'error'),
+  });
+
+  const deleteSubscriber = useMutation({
+    mutationFn: (id: string) => del<{ ok: boolean }>(`/platform/newsletter/subscribers/${id}`),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['platform'] }); notify(__snaT('Abonné supprimé.')); },
+    onError: (err) => notify((err instanceof ApiError ? err.message : __snaT('Suppression impossible.')), 'error'),
   });
 
   const relaunch = useMutation({
@@ -3505,6 +3553,9 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                         if (window.confirm(__snaT("Envoyer « {value1} » à l’audience actuelle ?", { value1: campaign.subject }))) send.mutate(campaign.id);
                       }}>{<StaticText source={"Envoyer"} />}</Button>
                     )}
+                    <Button size="sm" variant="ghost" icon={Trash2} loading={deleteCampaign.isPending} disabled={deleteCampaign.isPending || send.isPending || relaunch.isPending} onClick={() => {
+                      if (window.confirm(__snaT("Supprimer « {value1} » de l’historique ? Les e-mails déjà envoyés ne sont pas rappelés.", { value1: campaign.subject }))) deleteCampaign.mutate(campaign.id);
+                    }}>{<StaticText source={"Supprimer"} />}</Button>
                   </div>
                 </article>
               ))}
@@ -3541,7 +3592,7 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
           <div className="table-wrap newsletter-subscriber-table">
             <table className="table">
               <thead>
-                <tr><th>{<StaticText source={"E-mail"} />}</th><th>{__snaT("Nom")}</th><th>{__snaT("Pays")}</th><th>{<StaticText source={"Source"} />}</th><th>{__snaT("Statut")}</th><th>{<StaticText source={"Inscrit le"} />}</th></tr>
+                <tr><th>{<StaticText source={"E-mail"} />}</th><th>{__snaT("Nom")}</th><th>{__snaT("Pays")}</th><th>{<StaticText source={"Source"} />}</th><th>{__snaT("Statut")}</th><th>{<StaticText source={"Inscrit le"} />}</th><th>{<StaticText source={"Actions"} />}</th></tr>
               </thead>
               <tbody>
                 {subscribers.map((subscriber) => (
@@ -3554,6 +3605,11 @@ function NewsletterTab({ notify }: { notify: (message: string, kind?: 'error' | 
                       <Badge tone={subscriber.status === 'actif' ? 'success' : 'neutral'}>{subscriber.status}</Badge>
                     </td>
                     <td className="small">{formatDate(subscriber.createdAt)}</td>
+                    <td>
+                      <Button size="sm" variant="ghost" icon={Trash2} loading={deleteSubscriber.isPending} disabled={deleteSubscriber.isPending} onClick={() => {
+                        if (window.confirm(__snaT("Supprimer définitivement {value1} de la liste ? Cette personne pourra se réinscrire depuis le site.", { value1: subscriber.email }))) deleteSubscriber.mutate(subscriber.id);
+                      }}>{<StaticText source={"Supprimer"} />}</Button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

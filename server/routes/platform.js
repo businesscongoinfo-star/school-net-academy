@@ -33,6 +33,8 @@ import { pendingWithdrawals, publicWithdrawal, decideWithdrawal } from '../walle
 import { syncAuthUser, deleteAuthUser, supabaseStatus, logEvent } from '../supabase.js';
 import { persistenceStatus, persistNow, restorePublishedSnapshot } from '../persist.js';
 import { recordAudit, listAudit } from '../audit.js';
+import { runSubscriptionReminders } from '../subscriptionReminders.js';
+import { runAutomaticDunningJob } from '../financeDunning.js';
 import {
   createSandbox, allowSandboxCreation, sandboxStatus, SANDBOX_DAYS,
 } from '../sandbox.js';
@@ -2855,6 +2857,54 @@ router.get('/newsletter', requirePlatform('manager', 'marketing'), asyncHandler(
     stats: { total: stats?.total ?? 0, actifs: stats?.actifs ?? 0, desinscrits: stats?.desinscrits ?? 0 },
     countries,
   });
+}));
+
+/* Suppression d'un abonné : définitive. La personne peut se réinscrire depuis le site. */
+router.delete('/newsletter/subscribers/:id', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
+  const subscriber = get('SELECT id, email, status FROM newsletter_subscribers WHERE id = ?', req.params.id);
+  if (!subscriber) throw notFound('Abonné introuvable.');
+  run('DELETE FROM newsletter_subscribers WHERE id = ?', subscriber.id);
+  recordAudit({
+    req, action: 'newsletter.abonne.supprime', entity: 'newsletter_subscriber', entityId: subscriber.id,
+    before: { status: subscriber.status, domaine: String(subscriber.email ?? '').split('@')[1] ?? null },
+  });
+  res.json({ ok: true });
+}));
+
+/* Suppression d'une campagne (brouillon ou envoyée). Les e-mails déjà envoyés ne sont pas rappelés. */
+router.delete('/newsletter/:id', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
+  const campaign = get('SELECT id, subject, status, recipients, created_by FROM newsletter_campaigns WHERE id = ?', req.params.id);
+  if (!campaign) throw notFound('Campagne introuvable.');
+  run('UPDATE platform_news_publications SET campaign_id = NULL WHERE campaign_id = ?', campaign.id);
+  run('DELETE FROM newsletter_campaigns WHERE id = ?', campaign.id);
+  recordAudit({
+    req, action: 'newsletter.campagne.supprimee', entity: 'newsletter_campaign', entityId: campaign.id,
+    before: { subject: campaign.subject, status: campaign.status, recipients: campaign.recipients, automatique: campaign.created_by === 'system:ministerial-news' },
+  });
+  res.json({ ok: true });
+}));
+
+/* Lancement immédiat des rappels d'échéance (15, 10, 5 jours). Idempotent : un seul envoi par seuil et par cycle. */
+router.post('/subscription-reminders/run', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  const result = await runSubscriptionReminders();
+  if (result.sent) await persistNow();
+  recordAudit({
+    req, action: 'abonnement.rappels.lances', entity: 'subscription_reminders',
+    after: { verifies: result.checked, envoyes: result.sent, echecs: result.failed },
+  });
+  res.json({ ok: result.failed === 0, ...result });
+}));
+
+/* Lancement immédiat des relances de paiement des familles, pour tous les établissements
+ * qui ont activé les relances. Même verrou que la tâche automatique : pas de doublon. */
+router.post('/dunning/run', requirePlatform('manager'), asyncHandler(async (req, res) => {
+  const result = await runAutomaticDunningJob();
+  const ok = !result.error && result.saved !== false;
+  recordAudit({
+    req, action: 'relances.familles.lancees', entity: 'dunning',
+    after: { tentatives: result.attempted ?? 0, envoyees: result.sent ?? 0, enAttente: result.queued ?? 0, echecs: result.failed ?? 0 },
+  });
+  res.status(ok ? 200 : 503).json({ ...result, ok });
 }));
 
 router.post('/newsletter', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
