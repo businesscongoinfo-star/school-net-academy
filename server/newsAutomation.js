@@ -73,12 +73,12 @@ export function scheduledNewsSlot(at = new Date(), timeZone = 'Africa/Brazzavill
     timeZone,
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).formatToParts(at).reduce((result, part) => ({ ...result, [part.type]: part.value }), {});
-  const minute = Number(parts.minute);
   const hour = Number(parts.hour);
-  // Fenêtre de reprise de 10 minutes après le créneau; l'identifiant unique
-  // par date/édition empêche tout double traitement.
-  if (minute > 9) return null;
-  const slotName = hour === 7 ? 'morning' : hour === 18 ? 'evening' : null;
+  // Créneaux du matin (7 h–11 h) et du soir (18 h–21 h), heure de Brazzaville.
+  // Le planificateur GitHub démarre parfois en retard, et l'instance Render peut
+  // être en veille : l'édition du créneau reste donc due pendant toute la plage.
+  // L'identifiant unique par date et créneau empêche tout double traitement.
+  const slotName = hour >= 7 && hour <= 11 ? 'morning' : hour >= 18 && hour <= 21 ? 'evening' : null;
   if (!slotName) return null;
   return { date: `${parts.year}-${parts.month}-${parts.day}`, slotName, timeZone };
 }
