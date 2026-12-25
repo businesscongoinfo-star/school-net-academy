@@ -20,7 +20,7 @@ const LESSON_MAX_TOKENS = 900;
 // Temps accordé à l'élève pour répondre ou poser ses questions avant la suite du cours.
 const LESSON_ANSWER_WINDOW_MS = 3 * 60 * 1000;
 const ADVANCE_TOLERANCE_MS = 2_000;
-const LESSON_START_INSTRUCTION = 'Le cours commence maintenant. Accueille l’élève en une ou deux phrases, annonce le sujet et l’objectif, rappelle une notion déjà connue, puis pose une question d’accroche. Termine par la ligne d’étape.';
+const LESSON_START_INSTRUCTION = 'Le cours commence maintenant. Accueille l’élève en une ou deux phrases, annonce le sujet et l’objectif, rappelle une notion déjà connue, invite l’élève à poser ses questions à tout moment (il peut aussi s’arrêter pour relire), puis pose une question d’accroche. Termine par la ligne d’étape.';
 const LESSON_ADVANCE_INSTRUCTION = 'Le temps de réponse accordé à l’élève est écoulé sans nouvelle question. Poursuis le cours sans attendre : passe à la partie suivante avec une explication courte et un exemple, puis pose une question de vérification. Si l’élève semble bloqué, reprends le point précédent plus simplement. Termine par la ligne d’étape.';
 
 /**
@@ -38,6 +38,7 @@ DÉROULEMENT DU COURS, dans cet ordre :
 
 RÈGLES :
 - Passe à l'étape suivante seulement quand l'élève a répondu ou demandé la suite.
+- Invite régulièrement l'élève à poser ses questions (par exemple « Avez-vous une question avant de continuer ? ») et réponds à chacune avant de reprendre le fil du cours. Rappelle qu'il peut mettre le cours en pause pour relire.
 - Pour un devoir noté, un exercice ou un QCM, guide l'élève par des indices et ne donne pas la réponse finale.
 - Adapte le vocabulaire au niveau de l'élève déduit de la conversation.
 - Ne demande jamais de nom, coordonnées, école ou autres données personnelles.
@@ -60,6 +61,13 @@ export function lessonAwaitUntil(stage, from = Date.now()) {
 }
 
 /** Sépare le texte affiché de la ligne d'étape ; une réponse sans ligne garde l'étape précédente. */
+/** Écrit l'étape et le délai ; un cours mis en pause garde son délai vide, même si une réponse était en cours. */
+function setLessonStage(conversationId, stage, timestamp = now()) {
+  run(`UPDATE learning_tutor_conversations SET lesson_stage = ?, updated_at = ?,
+      await_until = CASE WHEN lesson_paused = 1 THEN NULL ELSE ? END WHERE id = ?`,
+  stage, timestamp, lessonAwaitUntil(stage), conversationId);
+}
+
 export function splitLessonStage(reply, previousStage) {
   const match = /\s*\[\[ETAPE:\s*(introduction|developpement|conclusion|terminee)\s*\]\]\s*$/i.exec(reply);
   if (!match) return { text: reply.trim(), stage: LESSON_STAGES.includes(previousStage) ? previousStage : 'introduction' };
@@ -135,7 +143,7 @@ function inImmediateTransaction(work) {
 
 function conversationForUser(id, userId, tenantId) {
   const conversation = get(`SELECT c.id, c.tenant_id, c.user_id, c.title, c.status, c.created_at, c.updated_at, c.ended_at,
-      c.mode, c.subject, c.topic, c.lesson_stage, c.await_until,
+      c.mode, c.subject, c.topic, c.lesson_stage, c.await_until, c.lesson_paused,
       (SELECT COUNT(*) FROM learning_tutor_messages m WHERE m.conversation_id = c.id) AS message_count
     FROM learning_tutor_conversations c WHERE c.id = ? AND c.user_id = ? AND c.tenant_id = ?`, id, userId, tenantId);
   if (!conversation) throw notFound('Conversation introuvable.');
@@ -156,6 +164,7 @@ function conversationDto(row) {
     topic: row.topic ?? null,
     stage: row.mode === 'lesson' ? (row.lesson_stage ?? 'introduction') : null,
     awaitUntil: row.mode === 'lesson' && row.status === 'active' ? (row.await_until ?? null) : null,
+    paused: row.mode === 'lesson' && row.status === 'active' && Number(row.lesson_paused) === 1,
   };
 }
 
@@ -241,7 +250,7 @@ router.get('/status', (req, res) => res.json({ configured: Boolean(aiConfig().ap
 router.get('/conversations', asyncHandler(async (req, res) => {
   const tenantId = tenantIdOf(req.user);
   const rows = all(`SELECT c.id, c.title, c.status, c.created_at, c.updated_at, c.ended_at,
-      c.mode, c.subject, c.topic, c.lesson_stage, c.await_until,
+      c.mode, c.subject, c.topic, c.lesson_stage, c.await_until, c.lesson_paused,
       (SELECT COUNT(*) FROM learning_tutor_messages m WHERE m.conversation_id = c.id) AS message_count
     FROM learning_tutor_conversations c
     WHERE c.user_id = ? AND c.tenant_id = ?
@@ -338,8 +347,7 @@ function storeTeacherTurn(conversation, text, stage) {
   inImmediateTransaction(() => {
     run(`INSERT INTO learning_tutor_messages (id, conversation_id, role, content, created_at)
       VALUES (?, ?, 'assistant', ?, ?)`, uid('tmsg'), conversation.id, text.slice(0, 8000), timestamp);
-    run(`UPDATE learning_tutor_conversations SET lesson_stage = ?, await_until = ?, updated_at = ? WHERE id = ?`,
-      stage, lessonAwaitUntil(stage), timestamp, conversation.id);
+    setLessonStage(conversation.id, stage, timestamp);
   });
 }
 
@@ -376,6 +384,31 @@ router.post('/conversations/:id/start', asyncHandler(async (req, res) => {
   } finally {
     releaseTutorSlot(slot);
   }
+}));
+
+// L'élève met le cours en pause pour lire ou relire : le délai est suspendu jusqu'à la reprise.
+router.post('/conversations/:id/pause', asyncHandler(async (req, res) => {
+  if (!paidAccess(req.user)) return res.status(403).json({ error: 'Un abonnement établissement actif est nécessaire.', code: 'AI_SUBSCRIPTION_REQUIRED' });
+  const tenantId = tenantIdOf(req.user);
+  const conversation = conversationForUser(req.params.id, req.user.id, tenantId);
+  if (conversation.mode !== 'lesson' || conversation.status !== 'active' || conversation.lesson_stage === 'terminee') {
+    return res.status(409).json({ error: 'Aucun cours en cours à mettre en pause.' });
+  }
+  run('UPDATE learning_tutor_conversations SET lesson_paused = 1, await_until = NULL, updated_at = ? WHERE id = ?', now(), conversation.id);
+  res.json({ conversation: conversationDto(conversationForUser(conversation.id, req.user.id, tenantId)), messages: messagesOf(conversation.id) });
+}));
+
+// Reprise du cours : le délai de réponse de trois minutes recommence.
+router.post('/conversations/:id/continue', asyncHandler(async (req, res) => {
+  if (!paidAccess(req.user)) return res.status(403).json({ error: 'Un abonnement établissement actif est nécessaire.', code: 'AI_SUBSCRIPTION_REQUIRED' });
+  const tenantId = tenantIdOf(req.user);
+  const conversation = conversationForUser(req.params.id, req.user.id, tenantId);
+  if (conversation.mode !== 'lesson' || conversation.status !== 'active') return res.status(409).json({ error: 'Aucun cours en cours.' });
+  if (Number(conversation.lesson_paused) !== 1) return res.status(409).json({ error: 'Le cours n’est pas en pause.' });
+  const stage = LESSON_STAGES.includes(conversation.lesson_stage) ? conversation.lesson_stage : 'introduction';
+  run('UPDATE learning_tutor_conversations SET lesson_paused = 0, await_until = ?, updated_at = ? WHERE id = ?',
+    lessonAwaitUntil(stage), now(), conversation.id);
+  res.json({ conversation: conversationDto(conversationForUser(conversation.id, req.user.id, tenantId)), messages: messagesOf(conversation.id) });
 }));
 
 // Fin du délai de réponse : le professeur poursuit seul. Le délai est repris atomiquement (une seule suite par délai).
@@ -519,7 +552,7 @@ router.post('/question', asyncHandler(async (req, res) => {
       : { text: reply.trim(), stage: null };
     if (!replyText) return res.status(503).json({ error: 'L’assistant pédagogique est temporairement indisponible.' });
     const storedMessages = storeTurn(conversation, userContent, replyText.slice(0, 8000));
-    if (stage) run('UPDATE learning_tutor_conversations SET lesson_stage = ?, await_until = ? WHERE id = ?', stage, lessonAwaitUntil(stage), conversation.id);
+    if (stage) setLessonStage(conversation.id, stage);
     const refreshed = conversationForUser(conversation.id, req.user.id, tenantId);
     res.json({
       reply: replyText.slice(0, 8000),

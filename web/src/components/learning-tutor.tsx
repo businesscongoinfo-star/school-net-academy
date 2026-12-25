@@ -57,6 +57,7 @@ type Conversation = {
   id: string; title: string; status: 'active' | 'ended'; createdAt: string; updatedAt: string; endedAt?: string | null; messageCount: number;
   mode?: 'chat' | 'lesson'; subject?: string | null; topic?: string | null; stage?: 'introduction' | 'developpement' | 'conclusion' | 'terminee' | null;
   awaitUntil?: string | null;
+  paused?: boolean;
 };
 type ConversationList = { items: Conversation[]; activeId: string | null };
 type ThreadData = { conversation: Conversation; messages: TutorMessage[] };
@@ -82,6 +83,7 @@ type LessonCopy = {
   newLesson: string; lessonTitle: string; subject: string; topic: string; topicHint: string; start: string; cancel: string;
   stageLabel: string; stages: Record<'introduction' | 'developpement' | 'conclusion' | 'terminee', string>;
   lessonHint: string; openLesson: string; advancing: string; waiting: (remaining: string) => string;
+  pause: string; resume: string; pausedNote: string;
 };
 const lessonCopy: Record<string, LessonCopy> = {
   fr: {
@@ -90,6 +92,7 @@ const lessonCopy: Record<string, LessonCopy> = {
     lessonHint: 'Le professeur ouvre le cours dès le démarrage. Si rien ne s’affiche, appuyez sur « Ouvrir le cours ».',
     openLesson: 'Ouvrir le cours', advancing: 'Le professeur poursuit le cours…',
     waiting: (remaining) => `Le professeur attend votre réponse ou vos questions : la suite du cours commence dans ${remaining}.`,
+    pause: 'Mettre le cours en pause', resume: 'Reprendre le cours', pausedNote: 'Cours en pause : prenez le temps de lire et de relire. Le professeur attend votre reprise ; vos questions restent possibles.',
   },
   en: {
     newLesson: 'New lesson', lessonTitle: 'Choose a lesson', subject: 'Subject', topic: 'Topic (optional)', topicHint: 'E.g. the present perfect',
@@ -97,6 +100,7 @@ const lessonCopy: Record<string, LessonCopy> = {
     lessonHint: 'The teacher opens the lesson as soon as you start. If nothing appears, press “Open the lesson”.',
     openLesson: 'Open the lesson', advancing: 'The teacher is continuing the lesson…',
     waiting: (remaining) => `The teacher is waiting for your answer or questions: the lesson continues in ${remaining}.`,
+    pause: 'Pause the lesson', resume: 'Resume the lesson', pausedNote: 'Lesson paused: take your time to read and reread. The teacher is waiting for you to resume; you can still ask questions.',
   },
   sw: {
     newLesson: 'Somo jipya', lessonTitle: 'Chagua somo', subject: 'Somo', topic: 'Mada (si lazima)', topicHint: 'Mfano: nomino za kazi',
@@ -104,6 +108,7 @@ const lessonCopy: Record<string, LessonCopy> = {
     lessonHint: 'Mwalimu anafungua somo mara tu unapoanza. Ikiwa hakuna kinachoonekana, bonyeza « Fungua somo ».',
     openLesson: 'Fungua somo', advancing: 'Mwalimu anaendelea na somo…',
     waiting: (remaining) => `Mwalimu anasubiri jibu lako au maswali yako: somo litaendelea baada ya ${remaining}.`,
+    pause: 'Simamisha somo', resume: 'Endelea na somo', pausedNote: 'Somo limesimamishwa: chukua muda wako kusoma na kurudia. Mwalimu anasubiri uendelee; bado unaweza kuuliza maswali.',
   },
   ar: {
     newLesson: 'درس جديد', lessonTitle: 'اختر درسًا', subject: 'المادة', topic: 'الموضوع (اختياري)', topicHint: 'مثال: الماضي المركب',
@@ -111,6 +116,7 @@ const lessonCopy: Record<string, LessonCopy> = {
     lessonHint: 'يفتح الأستاذ الدرس عند بدايتك. إن لم يظهر شيء، اضغط « افتح الدرس ».',
     openLesson: 'افتح الدرس', advancing: 'يواصل الأستاذ الدرس…',
     waiting: (remaining) => `ينتظر الأستاذ إجابتك أو أسئلتك: يستمر الدرس بعد ${remaining}.`,
+    pause: 'إيقاف الدرس مؤقتًا', resume: 'متابعة الدرس', pausedNote: 'الدرس متوقف مؤقتًا: خذ وقتك للقراءة والمراجعة. ينتظر الأستاذ متابعتك، ويمكنك طرح أسئلتك في أي وقت.',
   },
   pt: {
     newLesson: 'Nova aula', lessonTitle: 'Escolher uma aula', subject: 'Disciplina', topic: 'Tema (opcional)', topicHint: 'Ex.: o pretérito perfeito',
@@ -118,6 +124,7 @@ const lessonCopy: Record<string, LessonCopy> = {
     lessonHint: 'O professor abre a aula assim que começa. Se nada aparecer, prima « Abrir a aula ».',
     openLesson: 'Abrir a aula', advancing: 'O professor está a continuar a aula…',
     waiting: (remaining) => `O professor aguarda a sua resposta ou as suas perguntas: a aula continua em ${remaining}.`,
+    pause: 'Pausar a aula', resume: 'Retomar a aula', pausedNote: 'Aula em pausa: tome o seu tempo para ler e reler. O professor aguarda a sua retomada; pode continuar a fazer perguntas.',
   },
 };
 
@@ -615,6 +622,20 @@ export function LearningTutor() {
     }
   }
 
+  // L'élève met le cours en pause pour relire : le délai est suspendu côté serveur, jusqu'à la reprise.
+  async function toggleLessonPause(id: string, pause: boolean) {
+    setActionPending(true);
+    setError('');
+    try {
+      const result = await post<ThreadData>(`/learning/tutor/conversations/${id}/${pause ? 'pause' : 'continue'}`, {});
+      queryClient.setQueryData<ThreadData>(threadKey(id), result);
+      await queryClient.invalidateQueries({ queryKey: conversationListKey });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.retry);
+      await queryClient.invalidateQueries({ queryKey: threadKey(id) });
+    } finally { setActionPending(false); }
+  }
+
   const awaitUntil = activeLesson?.awaitUntil ?? null;
   useEffect(() => {
     if (!awaitUntil || !conversationId) return undefined;
@@ -824,8 +845,14 @@ export function LearningTutor() {
             onClick={() => { if (conversationId) void openLesson(conversationId); }}>{lc.openLesson}</Button>
         </div>
       )}
-      {activeLesson && !ended && lessonRemaining !== null && messages.length > 0 && (
-        <p className="learning-tutor-lesson-hint">{lessonAdvancing ? lc.advancing : lc.waiting(formatRemaining(lessonRemaining))}</p>
+      {activeLesson && !ended && messages.length > 0 && (activeLesson.paused || lessonRemaining !== null) && (
+        <div className="learning-tutor-lesson-hint">
+          <p>{activeLesson.paused ? lc.pausedNote : lessonAdvancing ? lc.advancing : lc.waiting(formatRemaining(lessonRemaining ?? 0))}</p>
+          <Button variant="secondary" icon={activeLesson.paused ? GraduationCap : Clock3} size="sm" type="button" disabled={isBusy || !conversationId}
+            onClick={() => { if (conversationId) void toggleLessonPause(conversationId, !activeLesson.paused); }}>
+            {activeLesson.paused ? lc.resume : lc.pause}
+          </Button>
+        </div>
       )}
 
       <div className="learning-tutor-layout">

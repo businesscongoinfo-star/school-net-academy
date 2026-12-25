@@ -112,6 +112,21 @@ try {
   assert.equal(advanced.data.messages.length, 4, 'accueil, question, réponse, suite du cours');
   assert.equal(advanced.data.messages.at(-1).role, 'assistant');
   assert.equal((await request(`${base}/conversations/${lessonId}/advance`, 'POST', {}, teacherLogin.cookie)).status, 409, 'une seule suite par délai');
+  // Pause à la demande de l'élève : le délai est suspendu, la suite est refusée, la reprise relance les trois minutes.
+  const paused = await request(`${base}/conversations/${lessonId}/pause`, 'POST', {}, teacherLogin.cookie);
+  assert.equal(paused.status, 200, paused.text);
+  assert.equal(paused.data.conversation.paused, true); assert.equal(paused.data.conversation.awaitUntil, null, 'pas de délai pendant la pause');
+  assert.equal((await request(`${base}/conversations/${lessonId}/pause`, 'POST', {}, teacherLogin.cookie)).status, 200, 'pause idempotente');
+  assert.equal((await request(`${base}/conversations/${lessonId}/advance`, 'POST', { language: 'fr' }, teacherLogin.cookie)).status, 409, 'pas de suite pendant la pause');
+  const askedWhilePaused = await request(base + '/question', 'POST', { question: 'Peux-tu relire la dernière partie ?', language: 'fr', consent: true, conversationId: lessonId }, teacherLogin.cookie);
+  assert.equal(askedWhilePaused.status, 200, askedWhilePaused.text);
+  assert.equal(askedWhilePaused.data.conversation.paused, true, 'une question ne reprend pas le cours seule');
+  assert.equal(askedWhilePaused.data.conversation.awaitUntil, null, 'la question n’ouvre pas de délai pendant la pause');
+  const continued = await request(`${base}/conversations/${lessonId}/continue`, 'POST', {}, teacherLogin.cookie);
+  assert.equal(continued.status, 200, continued.text);
+  assert.equal(continued.data.conversation.paused, false);
+  assert(Date.parse(continued.data.conversation.awaitUntil) - Date.now() > 170_000, 'trois minutes à la reprise');
+  assert.equal((await request(`${base}/conversations/${lessonId}/continue`, 'POST', {}, teacherLogin.cookie)).status, 409, 'cours non suspendu');
   const lessonCalls = (await readFile(calls, 'utf8')).trim().split('\n').map(JSON.parse);
   assert(lessonCalls.some((call) => call.messages?.at(-1)?.content?.includes('Le cours commence maintenant')), 'le professeur ouvre le cours');
   assert(lessonCalls.some((call) => call.messages?.at(-1)?.content?.includes('temps de réponse')), 'le professeur poursuit seul');
