@@ -121,6 +121,21 @@ try {
   const managerCookie = await login('gestion@schoolnet.academy');
   await call('/staff-cards/usr-staff-card-check', { cookie: managerCookie, expected: 403 });
 
+  // 5 bis. Agent de la plateforme : carte à la création, lisible par le propriétaire seul
+  const agentCreated = await call('/platform/staff', { method: 'POST', cookie: ownerCookie, expected: 201, body: {
+    name: 'Agent Plateforme Test', email: 'agent.plateforme.check@example.test', platformRole: 'support',
+  } });
+  const agentId = agentCreated.json?.member?.id;
+  assert.ok(agentId, 'la création d’un agent plateforme renvoie son identifiant');
+  const agentCard = await call(`/staff-cards/${agentId}`, { cookie: ownerCookie, expected: 200 });
+  assert.equal(agentCard.json.card.kind, 'plateforme', 'un agent plateforme a une carte de type plateforme');
+  assert.match(agentCard.json.card.cardCode ?? '', CODE_PATTERN, 'la carte de l’agent plateforme est émise à la création');
+  assert.ok(agentCard.json.card.subject, 'la carte affiche la fonction de l’agent');
+  await call(`/staff-cards/${agentId}`, { cookie: managerCookie, expected: 403 });
+  const agentVerified = await call(`/verify/teacher/${agentCard.json.card.cardCode}`, { expected: 200 });
+  assert.equal(agentVerified.json.verified, true);
+  assert.ok(agentVerified.json.school?.name, 'la vérification affiche l’organisation émettrice');
+
   // 6. Vérification publique
   const verified = await call(`/verify/teacher/${reissued.json.card.cardCode}`, { expected: 200 });
   assert.equal(verified.json.verified, true);

@@ -6,6 +6,8 @@ import { LANDING_TRANSLATIONS } from './landing-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  // Carte d'un agent de la plateforme (super-administration)
+  "Carte de l’agent": ["Agent card", "Kadi ya wakala", "بطاقة الوكيل", "Cartão do agente"],
   // Carte du personnel : recto, verso, NFC et gestion par la direction
   "Présentez-la à l’entrée et pour tout contrôle du personnel.": ["Present it at entry and for any staff check.", "Ikaonyeshe kwenye lango la kuingia na kwa ukaguzi wowote wa wafanyakazi.", "اعرضها عند المدخل وعند أي تفتيش للموظفين.", "Apresente-a na entrada e em qualquer controle do pessoal."],
   "En cas de perte, prévenez la direction sans délai.": ["If lost, notify the management without delay.", "Ukipoteza, toa taarifa kwa uongozi mara moja.", "في حال الفقدان، أبلغ الإدارة فورًا.", "Em caso de perda, avise a direção sem demora."],

@@ -188,7 +188,7 @@ router.get('/teacher/:code', asyncHandler(async (req, res) => {
     FROM teachers t WHERE t.card_code=? LIMIT 1`, code);
   if (!row) {
     // Carte du personnel (direction, agents, équipe plateforme) : même page de vérification.
-    const staff = get(`SELECT u.id, u.name, u.role, u.staff_role AS staffRole, u.platform_role AS platformRole,
+    const staff = get(`SELECT u.id, u.name, u.role, u.title, u.staff_role AS staffRole, u.platform_role AS platformRole,
         u.status, u.tenant_id AS tenantId, u.ministry_id AS ministryId, u.card_code AS cardCode,
         u.card_issued_at AS issuedAt,
         (SELECT name FROM tenants t WHERE t.id = u.tenant_id) AS schoolName

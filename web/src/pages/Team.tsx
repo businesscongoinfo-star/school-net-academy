@@ -11,27 +11,11 @@ import {
   Avatar, Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, StatCard, TableSkeleton, Textarea,
 } from '../components/ui';
 import { Modal } from '../components/overlays';
-import { StaffBadgeCard } from '../components/staff-badge-card';
-import type { StaffCard } from '../lib/types';
+import { StaffCardDialog } from '../components/staff-badge-card';
 import { useToast } from '../components/toast';
 import { useAuth } from '../lib/auth';
 import { StaticText } from '../components/static-text';
 
-
-/** Carte d'un membre du personnel : chargée à l'ouverture, modifiable par la direction. */
-function StaffCardDialog({ memberId, canManage }: { memberId: string; canManage: boolean }) {
-  const queryClient = useQueryClient();
-  const { data, isLoading, isError, error } = useQuery({
-    queryKey: ['staff-card', memberId],
-    queryFn: () => get<{ card: StaffCard }>(`/staff-cards/${memberId}`).then((result) => result.card),
-  });
-  if (isLoading) return <p className="muted">Chargement de la carte…</p>;
-  if (isError || !data) return <p className="muted">{error instanceof Error ? error.message : 'Carte indisponible.'}</p>;
-  return <StaffBadgeCard
-    card={data}
-    onUpdate={canManage ? (card) => queryClient.setQueryData(['staff-card', memberId], card) : undefined}
-  />;
-}
 
 /**
  * Équipe de l'établissement.

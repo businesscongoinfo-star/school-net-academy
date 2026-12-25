@@ -17,6 +17,7 @@ import {
   TableSkeleton, Textarea,
 } from '../components/ui';
 import { ConfirmDialog, Drawer, Modal } from '../components/overlays';
+import { StaffCardDialog } from '../components/staff-badge-card';
 import { Logo } from '../components/logo';
 import { NotificationsBell } from '../components/notifications-bell';
 import { useToast } from '../components/toast';
@@ -2832,6 +2833,7 @@ function StaffTab({ canWrite, isOwner, onChanged }: { canWrite: boolean; isOwner
   const [staffSearch, setStaffSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [cardMember, setCardMember] = useState<PlatformStaff | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ['platform', 'staff'],
@@ -3028,6 +3030,9 @@ function StaffTab({ canWrite, isOwner, onChanged }: { canWrite: boolean; isOwner
                     <td>{formatDate(member.createdAt)}</td>
                     <td>
                       <div className="row gap-6" style={{ justifyContent: 'flex-end' }}>
+                        {isOwner && (
+                          <IconButton icon={CreditCard} label={__snaT('Carte de l’agent')} onClick={() => setCardMember(member)} />
+                        )}
                         <IconButton
                           icon={Pencil}
                           label={__snaT('Modifier les informations')}
@@ -3064,6 +3069,16 @@ function StaffTab({ canWrite, isOwner, onChanged }: { canWrite: boolean; isOwner
           </div>
         )}
       </Card>
+
+      <Modal
+        open={Boolean(cardMember)}
+        onClose={() => setCardMember(null)}
+        title={__snaT('Carte de l’agent')}
+        description={cardMember ? `${cardMember.name} — ${cardMember.roleLabel ?? __snaT('Équipe plateforme')}` : undefined}
+        footer={<Button variant="ghost" onClick={() => setCardMember(null)}>{__snaT('Fermer')}</Button>}
+      >
+        {cardMember && <StaffCardDialog memberId={cardMember.id} canManage={isOwner} />}
+      </Modal>
 
       <StaffEditDialog
         member={editing}
