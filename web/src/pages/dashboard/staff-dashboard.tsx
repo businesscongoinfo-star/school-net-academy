@@ -16,6 +16,7 @@ import { MessagesCard } from '../../components/school-comms';
 import {
   institutionDashboardMode, institutionNavigationLabel, institutionRouteVisible,
 } from '../../lib/institution-types';
+import { greeting } from '../../lib/greeting';
 
 /**
  * Tableau de bord du personnel (censeur, surveillant, secrétaire, comptable,
@@ -50,13 +51,6 @@ const MODULES: ModuleCard[] = [
   { module: 'announcements', to: '/app/annonces', label: 'Annonces', hint: 'Communication', icon: Megaphone },
   { module: 'university', to: '/app/facultes', label: 'Université', hint: 'Facultés et filières', icon: Building2 },
 ];
-
-function greeting() {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Bonjour';
-  if (hour < 18) return 'Bon après-midi';
-  return 'Bonsoir';
-}
 
 export function StaffDashboard() {
   const language = useLanguage();

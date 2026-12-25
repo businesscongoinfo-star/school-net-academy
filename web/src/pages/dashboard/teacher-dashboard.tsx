@@ -19,6 +19,7 @@ import { MessagesCard } from '../../components/school-comms';
 import {
   institutionDashboardMode, institutionNavigationLabel, institutionRouteVisible,
 } from '../../lib/institution-types';
+import { greeting } from '../../lib/greeting';
 
 /**
  * Tableau de bord de l'enseignant.
@@ -59,13 +60,6 @@ const SHORTCUT_MODULE: Record<string, string> = {
   '/app/messages': 'announcements',
   '/app/rapports': 'analytics',
 };
-function greeting() {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Bonjour';
-  if (hour < 18) return 'Bon après-midi';
-  return 'Bonsoir';
-}
-
 export function TeacherDashboard() {
   const language = useLanguage();
   const t = (value: string, values?: Readonly<Record<string, string | number>>) => translate(language, value, values);

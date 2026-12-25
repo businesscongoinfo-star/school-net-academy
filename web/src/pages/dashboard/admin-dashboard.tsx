@@ -22,13 +22,7 @@ import { LevelBars, MethodDonut, RevenueChart } from '../../components/charts';
 import { tones } from '../../components/tone';
 import { MessagesCard, PublicationsCard } from '../../components/school-comms';
 import { institutionDashboardMode, institutionTypeLabel } from '../../lib/institution-types';
-
-function greeting() {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Bonjour';
-  if (hour < 18) return 'Bon après-midi';
-  return 'Bonsoir';
-}
+import { greeting } from '../../lib/greeting';
 
 const ACTIVITY_ICON: Record<string, { icon: typeof Wallet; className: string; color: string }> = {
   payment: { icon: Wallet, className: 'amber', color: tones.warning },

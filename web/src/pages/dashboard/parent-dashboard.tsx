@@ -18,6 +18,7 @@ import { MessagesCard, PublicationsCard } from '../../components/school-comms';
 import {
   institutionDashboardMode, institutionNavigationLabel, institutionRouteVisible,
 } from '../../lib/institution-types';
+import { greeting } from '../../lib/greeting';
 
 /**
  * Tableau de bord du parent.
@@ -39,13 +40,6 @@ const SHORTCUTS = [
   { to: '/app/tuteur', label: 'Assistant pédagogique', hint: 'Aide aux devoirs et révisions', icon: Bot },
   { to: '/app/rapports', label: 'Rapports', hint: 'Analyses et tendances', icon: BarChart3 },
 ];
-
-function greeting() {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Bonjour';
-  if (hour < 18) return 'Bon après-midi';
-  return 'Bonsoir';
-}
 
 export function ParentDashboard() {
   const language = useLanguage();
