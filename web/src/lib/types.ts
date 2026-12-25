@@ -127,6 +127,11 @@ export interface ClassRoom {
 export interface Teacher {
   id: string;
   employeeNumber?: string | null;
+  /** Signature, cachet et signataire de l'établissement (direction uniquement). */
+  signature?: string | null;
+  stamp?: string | null;
+  signerName?: string | null;
+  signerTitle?: string | null;
   firstName: string;
   lastName: string;
   fullName?: string;
