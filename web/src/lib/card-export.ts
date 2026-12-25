@@ -1,3 +1,4 @@
+import { downloadCanvasPng, stackCanvases } from './card-image';
 /**
  * Export des cartes scolaires : image PNG et fichier PDF, dessinés localement.
  *
@@ -476,6 +477,11 @@ function safeName(value: string) {
     .replace(/[^a-zA-Z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .toLowerCase();
+}
+
+/** Recto et verso réunis dans une seule image PNG. */
+export function downloadStackedCardPng(canvases: HTMLCanvasElement[], card: SchoolCard) {
+  downloadCanvasPng(stackCanvases(canvases), `carte-${safeName(`${card.firstName}-${card.lastName}`)}-recto-verso.png`);
 }
 
 export function downloadCardPng(canvas: HTMLCanvasElement, card: SchoolCard, side: CardSide) {

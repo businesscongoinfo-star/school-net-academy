@@ -17,7 +17,7 @@ import {
 import { Modal } from '../components/overlays';
 import { CardPreview } from '../components/card-preview';
 import { CardPrintSheet } from '../components/card-print-sheet';
-import { downloadCardPng, downloadCardsPdf, renderCard } from '../lib/card-export';
+import { downloadCardPng, downloadCardsPdf, downloadStackedCardPng, renderCard, type CardSide } from '../lib/card-export';
 import { useDebounced } from '../lib/use-debounced';
 import { usePermissions } from '../lib/permissions';
 import { useAuth } from '../lib/auth';
@@ -214,13 +214,22 @@ export function Cards() {
     }
   }
 
-  async function exportPng() {
+  /** PNG : recto et verso réunis (par défaut), ou une seule face. */
+  async function exportPng(choice: CardSide | 'both' = 'both') {
     if (!selectedLive) return;
     setExporting('png');
     try {
-      const canvas = await renderCard(selectedLive, 'front', qrRef.current, { personal: !can('personal'), badge: !can('badge') });
-      downloadCardPng(canvas, selectedLive, 'front');
-      toast.success('Image téléchargée', 'Recto de la carte en 300 dpi (PNG).');
+      const mask = { personal: !can('personal'), badge: !can('badge') };
+      const sides: CardSide[] = choice === 'both' ? ['front', 'back'] : [choice];
+      const canvases: HTMLCanvasElement[] = [];
+      for (const side of sides) canvases.push(await renderCard(selectedLive, side, qrRef.current, mask));
+      if (choice === 'both') {
+        downloadStackedCardPng(canvases, selectedLive);
+        toast.success('Image téléchargée', 'Recto et verso de la carte réunis dans un PNG 300 dpi.');
+      } else {
+        downloadCardPng(canvases[0], selectedLive, choice);
+        toast.success('Image téléchargée', `${choice === 'front' ? 'Recto' : 'Verso'} de la carte en 300 dpi (PNG).`);
+      }
     } catch (error) {
       toast.error('Export image impossible', (error as Error).message);
     } finally {
@@ -455,10 +464,14 @@ export function Cards() {
                   </div>
                   <Button
                     variant="ghost" icon={ImageDown}
-                    loading={exporting === 'png'} onClick={exportPng}
+                    loading={exporting === 'png'} onClick={() => exportPng('both')}
                   >
-                    Télécharger l'image (PNG)
+                    Image recto et verso (PNG)
                   </Button>
+                  <div className="grid grid-2" style={{ gap: 8 }}>
+                    <Button variant="ghost" size="sm" icon={ImageDown} loading={exporting === 'png'} onClick={() => exportPng('front')}>PNG recto</Button>
+                    <Button variant="ghost" size="sm" icon={ImageDown} loading={exporting === 'png'} onClick={() => exportPng('back')}>PNG verso</Button>
+                  </div>
                   <Button variant="secondary" icon={RefreshCw}
                     onClick={() => issue.mutate(selectedLive.studentId)}
                     disabled={issue.isPending}>
@@ -490,7 +503,7 @@ export function Cards() {
         footer={selectedLive ? (
           <>
             <Button variant="secondary" onClick={() => setSelected(null)}>{__snaT("Fermer")}</Button>
-            <Button variant="secondary" icon={ImageDown} loading={exporting === 'png'} onClick={exportPng}>PNG</Button>
+            <Button variant="secondary" icon={ImageDown} loading={exporting === 'png'} onClick={() => exportPng('both')}>PNG recto et verso</Button>
             <Button variant="secondary" icon={FileDown} loading={exporting === 'pdf'} onClick={exportPdf}>PDF</Button>
             <Button variant="secondary" icon={Printer} onClick={() => printCards([selectedLive], 'card')}>{__snaT("Imprimer")}</Button>
             <Button variant="primary" icon={UserCheck} onClick={() => sign.mutate(selectedLive.studentId)}
