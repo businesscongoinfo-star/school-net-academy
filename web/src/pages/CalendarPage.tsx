@@ -91,7 +91,7 @@ export function CalendarPage() {
     <div className="learning-page">
       <PageHeader title="Calendrier" subtitle="Année scolaire ou académique, trimestres et jours fériés de l’établissement." />
 
-      <Card>
+      <Card className="card-pad">
         <div className="calendar-summary">
           <span className="calendar-summary-icon"><CalendarDays size={22} aria-hidden="true" /></span>
           <div>
@@ -103,15 +103,17 @@ export function CalendarPage() {
         </div>
       </Card>
 
-      <Card>
+      <Card className="card-pad">
         <h3 className="calendar-title">Prochains jours fériés</h3>
         {upcoming.length === 0 ? <p className="calendar-muted">Aucun jour férié enregistré pour les 12 prochains mois.</p> : (
           <ul className="calendar-holidays">
             {upcoming.slice(0, 20).map((holiday) => (
-              <li key={holiday.id}>
-                <span className="calendar-holiday-date">{fullDate(holiday.date)}</span>
-                <span className="calendar-holiday-label">{holiday.label}</span>
-                <small className="calendar-muted">{SOURCE_LABEL[holiday.source]}</small>
+              <li key={holiday.id} className="calendar-holiday">
+                <div className="calendar-holiday-main">
+                  <span className="calendar-holiday-date">{fullDate(holiday.date)}</span>
+                  <span className="calendar-holiday-label">{holiday.label}</span>
+                  <small className="calendar-muted">{SOURCE_LABEL[holiday.source]}</small>
+                </div>
                 {data.canEdit && holiday.editable && (
                   <button className="calendar-icon-button" type="button" aria-label={`Supprimer ${holiday.label}`} disabled={busy}
                     onClick={() => void run(() => del(`/calendar/holidays/${encodeURIComponent(holiday.id)}`), 'Jour férié supprimé.')}>
@@ -125,7 +127,7 @@ export function CalendarPage() {
       </Card>
 
       {data.canEdit && form && (
-        <Card>
+        <Card className="card-pad">
           <form className="calendar-form" onSubmit={saveSettings}>
             <h3 className="calendar-title">Réglages de l’année</h3>
             <label>Type d’année
@@ -160,7 +162,7 @@ export function CalendarPage() {
       )}
 
       {data.canEdit && (
-        <Card>
+        <Card className="card-pad">
           <form className="calendar-form" onSubmit={addHoliday}>
             <h3 className="calendar-title">Ajouter un jour férié</h3>
             <label>Date<input type="date" value={holidayDate} onChange={(event) => setHolidayDate(event.target.value)} required /></label>

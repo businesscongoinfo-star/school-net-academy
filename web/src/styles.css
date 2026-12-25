@@ -1467,7 +1467,7 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   align-items: center; justify-content: center; gap: 0.9cqw;
 }
 .idc-qr {
-  width: 100%; background: #fff; padding: 0.9cqw; border-radius: 1.6cqw;
+  width: 100%; background: #fff; padding: 0; border-radius: 1.6cqw;
   border: 1px solid #e3eeea; line-height: 0;
 }
 .idc-qr svg { width: 100%; height: auto; display: block; }
@@ -1515,8 +1515,9 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.13);
 }
+/* QR de vérification : au moins 16 mm imprimé, avec zone blanche (marge de 4 modules). */
 .idc-verify-qr {
-  width: 9.5cqw; flex: none; background: #fff; padding: 0.6cqw; border-radius: 1.2cqw; line-height: 0;
+  width: 19cqw; flex: none; background: #fff; padding: 0; border-radius: 1.2cqw; line-height: 0;
 }
 .idc-verify-qr svg { width: 100%; height: auto; display: block; }
 .idc-verify-text { min-width: 0; display: flex; flex-direction: column; gap: 0.35cqw; }
@@ -7240,22 +7241,29 @@ kbd {
 /* Calendrier scolaire : année, trimestres, jours fériés et réglages. */
 .calendar-summary { display: flex; gap: 14px; align-items: flex-start; }
 .calendar-summary-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 12px; background: var(--surface-2, #eef6f4); color: var(--primary, #0f766e); }
+.calendar-summary > div { min-width: 0; }
 .calendar-summary p { margin: 4px 0 0; }
-.calendar-title { margin: 0 0 10px; font-size: 16px; }
+.calendar-title { margin: 0 0 12px; font-size: 16px; }
 .calendar-muted { color: var(--ink-500, #6b7280); font-size: 14px; }
-.calendar-holidays { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.calendar-holidays li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto auto; gap: 8px 12px; align-items: center; border-bottom: 1px solid var(--line, #e5e7eb); padding-bottom: 8px; }
-.calendar-holiday-date { font-weight: 600; text-transform: capitalize; }
+.calendar-holidays { list-style: none; margin: 0; padding: 0; }
+.calendar-holiday { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line, #e5e7eb); }
+.calendar-holiday:first-child { border-top: 0; padding-top: 0; }
+.calendar-holiday-main { display: grid; gap: 2px; min-width: 0; }
+.calendar-holiday-date { font-weight: 600; text-transform: capitalize; overflow-wrap: anywhere; }
 .calendar-holiday-label { overflow-wrap: anywhere; }
-.calendar-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 9px; border: 1px solid var(--line-strong, #d6dedb); background: var(--surface, #fff); color: #b42318; cursor: pointer; }
+.calendar-holiday small { font-size: 13px; }
+.calendar-icon-button { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line-strong, #d6dedb); background: var(--surface, #fff); color: #b42318; cursor: pointer; }
 .calendar-icon-button:disabled { opacity: 0.5; cursor: not-allowed; }
 .calendar-form { display: grid; gap: 10px; margin-bottom: 18px; }
-.calendar-form label { display: grid; gap: 4px; font-size: 14px; }
-.calendar-form textarea { font-family: inherit; }
+.calendar-form label { display: grid; gap: 4px; font-size: 14px; min-width: 0; }
+.calendar-form input, .calendar-form select, .calendar-form textarea { max-width: 100%; box-sizing: border-box; font-family: inherit; }
 .calendar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .calendar-notice { color: #0f766e; font-size: 14px; }
 .calendar-error { color: #b42318; font-size: 14px; }
-@media (max-width: 640px) {
-  .calendar-holidays li { grid-template-columns: minmax(0, 1fr) auto; }
-  .calendar-holidays li small { grid-column: 1 / -1; }
-}
+
+/* Historique des retards et absences affiché après chaque passage. */
+.scan-history { margin-top: 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid #cfe3dc; background: #f3faf7; font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+.scan-history.warn { border-color: #f1c98a; background: #fff8ec; }
+.scan-history strong { display: block; margin-bottom: 4px; }
+.scan-history p { margin: 0; }
+.scan-history-list { margin: 6px 0 0; padding-left: 18px; }

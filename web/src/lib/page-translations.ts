@@ -6,6 +6,13 @@ import { LANDING_TRANSLATIONS } from './landing-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  // Retards et absences affichés après un passage à la carte
+  "Retards et absences de l’année": ["Late arrivals and absences this year", "Kuchelewa na utoro wa mwaka huu", "التأخرات والغيابات خلال السنة", "Atrasos e faltas do ano"],
+  "Assiduité de l’année : aucun retard ni absence": ["Attendance this year: no lateness or absence", "Mahudhurio ya mwaka: hakuna kuchelewa wala utoro", "الحضور هذه السنة: لا تأخر ولا غياب", "Assiduidade do ano: nenhum atraso nem falta"],
+  "Année {year} : {lates} retard(s) · {absences} absence(s)": ["Year {year}: {lates} late arrival(s) · {absences} absence(s)", "Mwaka {year}: kuchelewa {lates} · utoro {absences}", "السنة {year}: {lates} تأخر · {absences} غياب", "Ano {year}: {lates} atraso(s) · {absences} falta(s)"],
+  "dernier retard le {date}": ["last late arrival on {date}", "kuchelewa kwa mwisho tarehe {date}", "آخر تأخر في {date}", "último atraso em {date}"],
+  "retard": ["late", "kuchelewa", "تأخر", "atraso"],
+  "absence": ["absent", "utoro", "غياب", "falta"],
   // Calendrier de l’établissement : année, trimestres et jours fériés
   "Calendrier": ["Calendar", "Kalenda", "التقويم", "Calendário"],
   "Année scolaire ou académique, trimestres et jours fériés de l’établissement.": ["School or academic year, terms and public holidays of the institution.", "Mwaka wa shule au wa kitaaluma, mihula na sikukuu za taasisi.", "السنة الدراسية أو الأكاديمية والفصول والعطل الرسمية للمؤسسة.", "Ano letivo ou académico, trimestres e feriados da instituição."],

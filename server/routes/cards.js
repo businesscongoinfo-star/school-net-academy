@@ -12,6 +12,7 @@ import { studentFeeAccess, publicStudentFeeAccess } from '../studentAccess.js';
 import { schoolLocalDate, schoolLocalTime } from '../attendanceAutomation.js';
 import { cardTypeForStudent } from '../cardTypes.js';
 import { cardDatesFor, cardDateStatus, defaultCardDates } from '../cardValidity.js';
+import { currentAcademicYear } from '../promotions.js';
 
 const router = Router();
 
@@ -151,6 +152,30 @@ function toCard(row, fallbackSchoolId = null, todayOverride = null) {
     // même sans compte). Le pointage reste possible depuis cette page.
     scanPath: row.cardCode ? `/verifier/${encodeURIComponent(row.cardCode)}` : null,
     signPath: row.cardCode ? `/app/presences?scan=${encodeURIComponent(row.cardCode)}` : null,
+  };
+}
+
+/**
+ * Retards et absences de l'année scolaire en cours, affichés à chaque passage
+ * (même quand l'accès est bloqué) pour que l'agent voie l'historique de l'élève.
+ */
+export function attendanceSummaryFor(studentId, today) {
+  const year = currentAcademicYear(new Date(`${today}T00:00:00Z`));
+  const from = `${year.slice(0, 4)}-09-01`;
+  const totals = get(`SELECT
+      SUM(CASE WHEN status = 'retard' THEN 1 ELSE 0 END) AS lates,
+      SUM(CASE WHEN status = 'absent' THEN 1 ELSE 0 END) AS absences,
+      MAX(CASE WHEN status = 'retard' THEN date END) AS lastLate
+    FROM attendance WHERE student_id = ? AND date >= ? AND date <= ?`, studentId, from, today);
+  const recent = all(`SELECT date, status FROM attendance
+    WHERE student_id = ? AND status IN ('retard', 'absent') AND date >= ? AND date <= ?
+    ORDER BY date DESC, created_at DESC LIMIT 3`, studentId, from, today);
+  return {
+    schoolYear: year,
+    lates: totals?.lates ?? 0,
+    absences: totals?.absences ?? 0,
+    lastLate: totals?.lastLate ?? null,
+    recent,
   };
 }
 
@@ -507,12 +532,13 @@ router.post('/scan', asyncHandler(async (req, res) => {
     revealAmounts: canRevealFeeAmounts(req.user),
     revealOverrideReason: canRevealFeeAmounts(req.user),
   });
+  const today = schoolLocalDate(schoolId);
   if (data.preview) {
-    res.json({ card: toCard(row), attendance: null, alreadyMarked: false, access: publicAccess });
+    res.json({ card: toCard(row), attendance: null, alreadyMarked: false, access: publicAccess, attendanceSummary: attendanceSummaryFor(row.studentId, today) });
     return;
   }
   if (!access.allowed) {
-    res.json({ card: toCard(row), attendance: null, alreadyMarked: false, access: publicAccess });
+    res.json({ card: toCard(row), attendance: null, alreadyMarked: false, access: publicAccess, attendanceSummary: attendanceSummaryFor(row.studentId, today) });
     return;
   }
   if (!row.cardCode) issueCard(row.studentId);
@@ -529,6 +555,7 @@ router.post('/scan', asyncHandler(async (req, res) => {
     alreadyMarked: result.alreadyMarked,
     previousStatus: result.previousStatus,
     access: publicAccess,
+    attendanceSummary: attendanceSummaryFor(found.id, today),
   });
 }));
 

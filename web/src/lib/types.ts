@@ -740,6 +740,13 @@ export interface CardScanResult {
   alreadyMarked: boolean;
   previousStatus?: string | null;
   access: StudentFeeAccess;
+  attendanceSummary?: {
+    schoolYear: string;
+    lates: number;
+    absences: number;
+    lastLate: string | null;
+    recent: { date: string; status: 'retard' | 'absent' }[];
+  };
 }
 
 /* ------------------------------ Plateforme ------------------------------- */
