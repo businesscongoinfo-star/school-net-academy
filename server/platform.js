@@ -197,6 +197,20 @@ export function accessState(tenant) {
   return { status: 'actif', blocked: false, daysLeft: null };
 }
 
+/**
+ * Accès d'un utilisateur à son établissement. À l'échéance d'un abonnement
+ * (statut « expire »), l'équipe et la direction sont bloquées ; les familles
+ * (rôle parent) gardent leur espace de suivi, comme demandé par la plateforme.
+ * Les essais terminés et les suspensions restent bloqués pour tous.
+ */
+export function accessStateFor(user, tenant) {
+  const state = accessState(tenant);
+  if (state.status === 'expire' && user?.role === 'parent') {
+    return { ...state, blocked: false, familyAccess: true };
+  }
+  return state;
+}
+
 export function tenantPublic(tenant) {
   if (!tenant) return null;
   const access = accessState(tenant);
