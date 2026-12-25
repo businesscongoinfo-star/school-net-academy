@@ -1528,17 +1528,22 @@ export function Results() {
 
             <div className="bulletin-sign">
               {report.data.profile.signatures.map((role, index) => (
-                <div className={`bulletin-signature${index === 0 && report.data.school.signature ? ' has-image' : ''}`} key={role}>
-                  {index === 0 && report.data.school.signature && (
-                    <img className="bulletin-signature-image" src={report.data.school.signature} alt="Signature de la direction" />
-                  )}
-                  <span className="bulletin-sign-role">{role}</span>
-                  {index === 0 && report.data.school.signerName && (
-                    <strong className="bulletin-sign-name">{report.data.school.signerName}</strong>
-                  )}
-                  {index === 0 && report.data.school.signerTitle && (
-                    <span className="bulletin-sign-title">{report.data.school.signerTitle}</span>
-                  )}
+                <div className="bulletin-signature" key={role}>
+                  {/* La signature est posée dans sa propre zone, au-dessus de la ligne ; le nom suit la ligne. */}
+                  <div className="bulletin-signature-space">
+                    {index === 0 && report.data.school.signature && (
+                      <img className="bulletin-signature-image" src={report.data.school.signature} alt="Signature de la direction" />
+                    )}
+                  </div>
+                  <div className="bulletin-signature-line">
+                    <span className="bulletin-sign-role">{role}</span>
+                    {index === 0 && report.data.school.signerName && (
+                      <strong className="bulletin-sign-name">{report.data.school.signerName}</strong>
+                    )}
+                    {index === 0 && report.data.school.signerTitle && (
+                      <span className="bulletin-sign-title">{report.data.school.signerTitle}</span>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
