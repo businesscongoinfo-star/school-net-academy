@@ -1713,6 +1713,8 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   body.printing-document > .drawer-overlay { display: none !important; }
   body.printing-document > .overlay { padding: 0 !important; background: #fff !important; }
   body.printing-document > .overlay .modal { box-shadow: none !important; }
+  /* Pas d'apparition en fondu pendant l'impression : sinon le document sort voilé. */
+  body.printing-document, body.printing-document * { animation: none !important; transition: none !important; }
 }
 
 /* ==========================================================================
@@ -5497,7 +5499,9 @@ kbd {
 
 @media print {
   @page { size: A4; margin: 12mm; }
-  body * { visibility: hidden !important; }
+  /* Ne masquer la page que pour un reçu : sans cette condition, toute impression
+     (bulletin, liste…) sortait vide. Un document isolé (`printing-document`) reste visible. */
+  body:has(.receipt-document):not(.printing-document) * { visibility: hidden !important; }
   .receipt-document, .receipt-document * { visibility: visible !important; }
   .receipt-document {
     position: absolute !important; inset: 0 auto auto 0 !important; width: 100% !important;
