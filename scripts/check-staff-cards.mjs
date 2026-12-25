@@ -77,6 +77,7 @@ try {
   const adminCookie = await login('direction@schoolnet.academy');
   const mine = await call('/staff-cards/me', { cookie: adminCookie, expected: 200 });
   assert.equal(mine.json.card.kind, 'etablissement');
+  assert.ok('email' in mine.json.card && 'phone' in mine.json.card, 'la carte expose l’e-mail et le téléphone du titulaire');
   assert.equal(mine.json.card.cardCode, get("SELECT card_code AS c FROM users WHERE email = 'direction@schoolnet.academy'").c);
 
   const agent = await call('/staff-cards/usr-staff-card-check', { cookie: adminCookie, expected: 200 });
@@ -109,6 +110,28 @@ try {
     console.log(`  (création de membre non testée : ${created2.response.status} ${JSON.stringify(created2.json)?.slice(0, 160)})`);
   }
   await call('/staff-cards/usr-staff-card-check-2/nfc', { method: 'PATCH', cookie: adminCookie, expected: 409, body: { nfcTag: 'NFC-STAFF-0001' } });
+
+  // 3 bis. Photo de carte : photo choisie, formats refusés, retour à la photo du profil
+  const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+  const photoSet = await call('/staff-cards/usr-staff-card-check/photo', { method: 'PUT', cookie: adminCookie, expected: 200, body: { photo: pixel } });
+  assert.equal(photoSet.json.card.photo, pixel, 'la photo choisie remplace celle du profil');
+  assert.equal(photoSet.json.card.photoSource, 'carte');
+  assert.equal(photoSet.json.card.cardPhotoManual, true);
+  await call('/staff-cards/usr-staff-card-check/photo', { method: 'PUT', cookie: adminCookie, expected: 400, body: { photo: 'data:text/html;base64,PGgxPg==' } });
+  const photoReset = await call('/staff-cards/usr-staff-card-check/photo', { method: 'PUT', cookie: adminCookie, expected: 200, body: { photo: null } });
+  assert.equal(photoReset.json.card.cardPhotoManual, false, 'retirer la photo de carte revient à la photo du profil');
+
+  // 3 ter. Pointage du personnel par badge : arrivée, doublon sans erreur, départ
+  const scanBody = (action) => ({ code: reissued.json.card.cardCode, action, source: 'nfc' });
+  const arrival = await call('/attendance/team/scan', { method: 'POST', cookie: adminCookie, expected: 200, body: scanBody('arrivee') });
+  assert.equal(arrival.json.alreadyMarked, false);
+  assert.equal(arrival.json.record.userId, 'usr-staff-card-check', 'le pointage est rattaché au membre du personnel');
+  assert.equal(arrival.json.record.firstName, 'Agent');
+  const repeat = await call('/attendance/team/scan', { method: 'POST', cookie: adminCookie, expected: 200, body: scanBody('arrivee') });
+  assert.equal(repeat.json.alreadyMarked, true, 'un second scan le même jour ne crée pas de doublon');
+  const departure = await call('/attendance/team/scan', { method: 'POST', cookie: adminCookie, expected: 200, body: scanBody('depart') });
+  assert.equal(departure.json.record.action, 'depart');
+  await call('/attendance/team/scan', { method: 'POST', cookie: adminCookie, expected: 404, body: { code: 'STF-99-FFFFFFFFFF', action: 'arrivee', source: 'manuel' } });
 
   // 4. Enseignant : pas de carte du personnel ; accès refusé au personnel d'autrui
   const teacherCookie = await login('prof.mbemba@schoolnet.academy');

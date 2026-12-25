@@ -6588,6 +6588,7 @@ kbd {
 .teacher-badge-copy { display: grid; align-content: center; min-width: 0; gap: 1.8cqw; }
 .teacher-badge-copy strong { display: -webkit-box; overflow: hidden; color: #13293b; font-size: 5cqw; line-height: 1.14; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .teacher-badge-copy > span { overflow: hidden; color: #617384; font-size: 3.4cqw; text-overflow: ellipsis; white-space: nowrap; }
+.teacher-badge-copy > .staff-badge-contact { font-size: 2.9cqw; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
 /* QR toujours carré et net : il ne s'étire plus sur la hauteur de la rangée et reste
    dans la carte (il débordait à droite sur la capture de la carte enseignant). */
 .teacher-badge-qr { align-self: center; justify-self: end; min-width: 0; max-width: 22cqw; max-height: 22cqw; aspect-ratio: 1 / 1; height: auto; overflow: hidden; }

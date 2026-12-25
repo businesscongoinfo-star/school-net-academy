@@ -1,3 +1,4 @@
+import { staffByCardCode } from '../staffCards.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { all, get, run, now, uid, db } from '../db.js';
@@ -182,6 +183,53 @@ function signTeacherAttendance({ req, teacher, action, source }) {
   return { record: teacherAttendanceRow(id, schoolId), alreadyMarked: false };
 }
 
+function staffAttendanceRow(id, schoolId) {
+  const row = get(`SELECT a.id, a.user_id AS userId, a.date, a.action, a.source,
+      a.actor_id AS actorId, a.created_at AS createdAt, u.name AS fullName
+    FROM staff_attendance a JOIN users u ON u.id=a.user_id
+    WHERE a.id=? AND a.school_id=?`, id, schoolId);
+  if (!row) return null;
+  const parts = String(row.fullName ?? '').trim().split(/\s+/);
+  return { ...row, teacherId: null, firstName: parts[0] ?? '', lastName: parts.slice(1).join(' '), employeeNumber: null };
+}
+
+function signStaffAttendance({ req, staff, action, source }) {
+  const schoolId = schoolIdOf(req.user);
+  const date = schoolLocalDate(schoolId);
+  const approvedLeave = get(`SELECT kind FROM personnel_leave_requests
+    WHERE school_id=? AND user_id=? AND status='approuve' AND start_date<=? AND end_date>=? LIMIT 1`,
+  schoolId, staff.id, date, date);
+  if (approvedLeave) {
+    throw conflict(approvedLeave.kind === 'conge'
+      ? 'Le congé est approuvé pour cette date ; le pointage est désactivé.'
+      : 'L’absence est approuvée pour cette date ; le pointage est désactivé.');
+  }
+  const existing = get(`SELECT id FROM staff_attendance WHERE school_id=? AND user_id=? AND date=? AND action=?`,
+    schoolId, staff.id, date, action);
+  if (existing) return { record: staffAttendanceRow(existing.id, schoolId), alreadyMarked: true };
+  if (action === 'depart' && !get(`SELECT id FROM staff_attendance
+      WHERE school_id=? AND user_id=? AND date=? AND action='arrivee'`, schoolId, staff.id, date)) {
+    throw badRequest("Enregistrez d'abord l'arrivée avant le départ.");
+  }
+  const id = uid('satt');
+  try {
+    run(`INSERT INTO staff_attendance (id,school_id,user_id,date,action,source,actor_id,created_at)
+      VALUES (?,?,?,?,?,?,?,?)`,
+    id, schoolId, staff.id, date, action, source, req.user.id, now());
+  } catch (error) {
+    // Scan simultané : l'index unique garde un seul pointage par jour et par action.
+    const raced = get(`SELECT id FROM staff_attendance WHERE school_id=? AND user_id=? AND date=? AND action=?`,
+      schoolId, staff.id, date, action);
+    if (raced) return { record: staffAttendanceRow(raced.id, schoolId), alreadyMarked: true };
+    throw error;
+  }
+  recordAudit({
+    req, action: `personnel.presence.${action}`, entity: 'staff_attendance', entityId: id,
+    after: { userId: staff.id, date, action, source },
+  });
+  return { record: staffAttendanceRow(id, schoolId), alreadyMarked: false };
+}
+
 function withLocalTime(record, schoolId) {
   return record ? { ...record, localTime: schoolLocalTime(schoolId, record.createdAt) } : null;
 }
@@ -285,7 +333,14 @@ router.post('/team/scan', asyncHandler(async (req, res) => {
         AND (upper(t.card_code)=upper(?) OR upper(t.card_nfc_tag)=upper(?)
           OR upper(t.employee_number)=upper(?) OR t.id=?) LIMIT 1`,
   ...school.params, code, code, code, code);
-  if (!teacher) throw notFound(`Aucune carte enseignant ne correspond à « ${code.slice(0, 40)} ».`);
+  if (!teacher) {
+    // Pas de fiche enseignant : carte ou badge du personnel de l'établissement.
+    const staff = staffByCardCode(schoolIdOf(req.user), code);
+    if (!staff) throw notFound(`Aucune carte ne correspond à « ${code.slice(0, 40)} ».`);
+    if (staff.status !== 'actif') throw conflict(`${staff.name} est suspendu(e) ; le pointage est désactivé.`);
+    const staffResult = signStaffAttendance({ req, staff, action: data.action, source: data.source ?? 'manuel' });
+    return res.json({ ...staffResult, record: withLocalTime(staffResult.record, schoolIdOf(req.user)) });
+  }
   if (teacher.status !== 'actif') throw conflict(`${teacher.firstName} ${teacher.lastName} est enregistré(e) en congé.`);
   const result = signTeacherAttendance({ req, teacher, action: data.action, source: data.source ?? 'manuel' });
   res.json({ ...result, record: withLocalTime(result.record, schoolIdOf(req.user)) });

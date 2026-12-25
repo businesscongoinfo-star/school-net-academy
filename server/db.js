@@ -2037,6 +2037,21 @@ export function migrate() {
   ensureColumn('users', 'card_code', 'TEXT');
   ensureColumn('users', 'card_nfc_tag', 'TEXT');
   ensureColumn('users', 'card_issued_at', 'TEXT');
+  // Photo de carte choisie à la main ; à défaut, la photo du profil est utilisée.
+  ensureColumn('users', 'card_photo', 'TEXT');
+  // Pointage du personnel (administration et agents), sans fiche enseignant.
+  // Pas de clé étrangère vers users : la table des comptes peut être reconstruite lors des réparations.
+  db.exec(`CREATE TABLE IF NOT EXISTS staff_attendance (
+    id TEXT PRIMARY KEY,
+    school_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('arrivee','depart')),
+    source TEXT NOT NULL DEFAULT 'manuel',
+    actor_id TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_attendance_day ON staff_attendance(school_id, user_id, date, action)');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_card_code ON users(card_code) WHERE card_code IS NOT NULL');
   // Reprise des cartes du personnel : backfillStaffCards() au démarrage, après le semis ;
   // les nouveaux comptes reçoivent leur carte à la création ou à la première consultation.

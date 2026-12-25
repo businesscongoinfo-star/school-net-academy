@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import type { ChangeEvent, RefObject } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { QRCodeCanvas } from 'qrcode.react';
 import { CreditCard, Download, FileDown, ImageDown, Nfc, Printer, RefreshCw, Save } from 'lucide-react';
-import { ApiError, get, patch, post } from '../lib/api';
+import { ApiError, get, patch, post, put } from '../lib/api';
 import { nfcAvailable, writeNfcUrl } from '../lib/nfc';
 import type { StaffCard } from '../lib/types';
 import { downloadCanvasPng, downloadCanvasesPdf, stackCanvases, writePrintWindow } from '../lib/card-image';
@@ -11,6 +11,25 @@ import { Button, Card, Field, Input } from './ui';
 import { useToast } from './toast';
 
 type Face = 'front' | 'back';
+
+/** Photo de carte : redimensionnée dans le navigateur (480 px, JPEG) pour rester légère. */
+function readCardPhoto(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      const scale = Math.min(1, 480 / Math.max(image.width, image.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', 0.85));
+    };
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Cette image ne peut pas être lue.')); };
+    image.src = url;
+  });
+}
 
 function message(error: unknown) {
   return error instanceof ApiError ? error.message : error instanceof Error ? error.message : 'Une erreur est survenue.';
@@ -81,10 +100,13 @@ function StaffFace({ card, face, verificationUrl, qrRef }: {
       </div>
       <div className="teacher-badge-kicker">CARTE DU PERSONNEL</div>
       <div className="teacher-badge-main">
-        <div className="teacher-badge-photo placeholder">{(card.firstName[0] ?? '') + (card.lastName[0] ?? '')}</div>
+        {card.photo
+          ? <img className="teacher-badge-photo" src={card.photo} alt="" />
+          : <div className="teacher-badge-photo placeholder">{(card.firstName[0] ?? '') + (card.lastName[0] ?? '')}</div>}
         <div className="teacher-badge-copy"><strong>{card.firstName} {card.lastName}</strong>
           <span>{card.subject}</span>
-          <span>{card.kind === 'plateforme' ? 'School Net Academy' : 'Établissement'}</span>
+          {card.phone && <span className="staff-badge-contact">{card.phone}</span>}
+          {card.email && <span className="staff-badge-contact">{card.email}</span>}
         </div>
         {qr}
       </div>
@@ -114,6 +136,8 @@ export function StaffBadgeCard({ card, onUpdate }: { card: StaffCard; onUpdate?:
   const [nfcTag, setNfcTag] = useState(card.cardNfcTag ?? '');
   const [savingTag, setSavingTag] = useState(false);
   const [writingNfc, setWritingNfc] = useState(false);
+  const [savingPhoto, setSavingPhoto] = useState(false);
+  const photoInput = useRef<HTMLInputElement | null>(null);
 
   const fileBase = `carte-personnel-${card.cardCode ?? card.id}`;
   const hasCard = Boolean(card.cardCode);
@@ -133,6 +157,30 @@ export function StaffBadgeCard({ card, onUpdate }: { card: StaffCard; onUpdate?:
       toast.error('Carte non émise', message(error));
     } finally {
       setIssuing(false);
+    }
+  }
+
+  async function savePhoto(photo: string | null) {
+    setSavingPhoto(true);
+    try {
+      const result = await put<{ card: StaffCard }>(`/staff-cards/${card.id}/photo`, { photo });
+      onUpdate?.(result.card);
+      toast.success(photo ? 'Photo de carte enregistrée' : 'Photo du profil utilisée', photo ? 'La carte affiche cette photo.' : 'La carte affiche de nouveau la photo du profil.');
+    } catch (error) {
+      toast.error('Photo non enregistrée', message(error));
+    } finally {
+      setSavingPhoto(false);
+    }
+  }
+
+  async function onPhotoChosen(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      await savePhoto(await readCardPhoto(file));
+    } catch (error) {
+      toast.error('Photo illisible', message(error));
     }
   }
 
@@ -275,6 +323,16 @@ export function StaffBadgeCard({ card, onUpdate }: { card: StaffCard; onUpdate?:
       </Field>
       <Button variant="secondary" icon={Save} loading={savingTag} onClick={saveNfcTag}>Enregistrer le badge</Button>
     </div>}
+    {onUpdate && <div className="row gap-8 wrap mt-12">
+      <input ref={photoInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={onPhotoChosen} />
+      <Button variant="secondary" icon={ImageDown} loading={savingPhoto} onClick={() => photoInput.current?.click()}>Choisir la photo de la carte</Button>
+      {card.cardPhotoManual && <Button variant="ghost" loading={savingPhoto} onClick={() => savePhoto(null)}>Utiliser la photo du profil</Button>}
+    </div>}
+    {onUpdate && <p className="small muted mt-4">
+      {card.photoSource === 'carte' ? 'Photo : choisie pour la carte.'
+        : card.photoSource === 'profil' ? 'Photo : celle du profil, reprise automatiquement.'
+          : 'Aucune photo : les initiales sont affichées. Ajoutez une photo de profil ou choisissez-en une pour la carte.'}
+    </p>}
     <div className="teacher-badge-actions-desktop row gap-8 wrap mt-12">{actions(false)}</div>
     <details className="teacher-badge-more-actions teacher-badge-actions-mobile">
       <summary>Impression, export et NFC</summary>
