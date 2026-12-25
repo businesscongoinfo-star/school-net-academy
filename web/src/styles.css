@@ -7272,12 +7272,21 @@ kbd {
 .teacher-badge-preview { display: grid; gap: 10px; justify-items: start; }
 .teacher-badge-preview .teacher-badge { max-width: 100%; }
 .teacher-badge-export { position: fixed; left: -10000px; top: 0; width: 520px; pointer-events: none; }
-.teacher-badge-back .teacher-badge-rules { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.1cqw; color: #3d5163; font-size: 3.2cqw; line-height: 1.3; }
+.teacher-badge-back { gap: 4px; padding: 11px 14px 9px 17px; }
+.teacher-badge-back .teacher-badge-rules { list-style: none; margin: 0; padding: 0; display: grid; gap: .6cqw; color: #3d5163; font-size: 2.8cqw; line-height: 1.25; }
 .teacher-badge-back .teacher-badge-rules li { position: relative; padding-left: 3.6cqw; }
 .teacher-badge-back .teacher-badge-rules li::before { content: ''; position: absolute; left: 0; top: .55em; width: 1.6cqw; height: 1.6cqw; border-radius: 50%; background: #15746d; }
-.teacher-badge-verify { position: relative; z-index: 1; margin-top: auto; display: flex; align-items: center; gap: 3cqw; min-width: 0; }
-.teacher-badge-verify .teacher-badge-qr { width: 20cqw; max-width: 20cqw; max-height: none; height: auto; padding: 0; border: 0; border-radius: 1.2cqw; }
+.teacher-badge-verify { position: relative; z-index: 1; margin-top: 1cqw; display: flex; align-items: center; gap: 3cqw; min-width: 0; }
+.teacher-badge-verify .teacher-badge-qr { width: 16cqw; max-width: 16cqw; max-height: none; height: auto; padding: 0; border: 0; border-radius: 1cqw; }
 .teacher-badge-verify-text { display: grid; gap: .8cqw; min-width: 0; }
 .teacher-badge-verify-text em { color: #15746d; font-size: 3cqw; font-style: normal; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
 .teacher-badge-verify-text span { color: #617384; font-size: 3cqw; line-height: 1.3; }
 .teacher-badge-verify-text b { color: #718092; font-family: monospace; font-size: 2.6cqw; font-weight: 600; overflow-wrap: anywhere; }
+
+/* Signature du verso enseignant : signature au-dessus de la ligne, nom et titre dessous. */
+.teacher-sign { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 3cqw; align-items: end; margin-top: auto; }
+.teacher-sign-col { display: flex; flex-direction: column; align-items: flex-start; gap: .4cqw; min-width: 0; overflow: hidden; }
+.teacher-sign-line { display: block; width: 100%; border-top: 1px dashed #9fb4bc; }
+.teacher-sign-col > span:not(.teacher-sign-line) { color: #617384; font-size: 2.6cqw; line-height: 1.2; }
+.teacher-sign-col b { display: block; max-width: 100%; overflow: hidden; color: #13293b; font-size: 2.8cqw; line-height: 1.15; text-overflow: ellipsis; white-space: nowrap; }
+.teacher-sign-img { display: block; max-width: 100%; max-height: 3.6cqw; object-fit: contain; margin-bottom: .2cqw; }

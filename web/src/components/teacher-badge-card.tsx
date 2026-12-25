@@ -9,7 +9,7 @@ import { downloadCanvasPng, downloadCanvasesPdf, stackCanvases, writePrintWindow
 import { Button, Card } from './ui';
 import { useToast } from './toast';
 
-type BadgeTeacher = Pick<Teacher, 'id' | 'firstName' | 'lastName' | 'subject' | 'employeeNumber' | 'photo' | 'cardCode' | 'cardNfcTag' | 'cardIssuedAt' | 'schoolName'>;
+type BadgeTeacher = Pick<Teacher, 'id' | 'firstName' | 'lastName' | 'subject' | 'employeeNumber' | 'photo' | 'cardCode' | 'cardNfcTag' | 'cardIssuedAt' | 'schoolName' | 'signature' | 'stamp' | 'signerName' | 'signerTitle'>;
 type Face = 'front' | 'back';
 
 function message(error: unknown) {
@@ -48,6 +48,25 @@ function TeacherFace({ teacher, face, verificationUrl, qrRef }: {
             <em>Vérification</em>
             <span>Scannez pour contrôler l’authenticité de cette carte.</span>
             <b>{teacher.cardCode ? `ID · ${teacher.cardCode}` : 'Code non émis'}</b>
+          </div>
+        </div>
+        {/* Même mise en forme que le verso élève : signature au-dessus de la ligne, nom et titre dessous. */}
+        <div className="teacher-sign">
+          <div className="teacher-sign-col">
+            <span className="teacher-sign-line" />
+            <span>Signature du titulaire</span>
+          </div>
+          <div className="teacher-sign-col">
+            {teacher.signature && <img className="teacher-sign-img" src={teacher.signature} alt="" />}
+            <span className="teacher-sign-line" />
+            {teacher.signerName && <b title={teacher.signerName}>{teacher.signerName}</b>}
+            <span>{teacher.signerTitle || 'Le Chef d’établissement'}</span>
+          </div>
+          <div className="teacher-sign-col">
+            {teacher.stamp
+              ? <img className="teacher-sign-img" src={teacher.stamp} alt="" />
+              : <span className="teacher-sign-line" />}
+            <span>Cachet de l’établissement</span>
           </div>
         </div>
       </div>

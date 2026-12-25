@@ -12,6 +12,7 @@ import { recordAudit } from '../audit.js';
 import { toMinor, fromMinor } from '../money.js';
 import { userCanAccessStaffModule, userHasStaffPermission } from '../roles.js';
 import { cleanPhoto } from './students.js';
+import { brandingOf } from '../branding.js';
 import { notifyTeacher, notifyTeacherCredentials } from '../notify.js';
 import { deferUserSuspensionAlert } from '../superadmin-alerts.js';
 
@@ -147,7 +148,12 @@ function newTeacherCardCode() {
 }
 
 /** Ligne SQL → objet public, avec masquage des données sensibles. */
-function teacherPublic(row, { isAdmin, canViewHR = isAdmin, canViewClasses = false, canViewCourses = false, currency }) {
+function brandingFields(schoolId) {
+  const brand = brandingOf(schoolId);
+  return { signature: brand.signature ?? null, stamp: brand.stamp ?? null, signerName: brand.signerName ?? null, signerTitle: brand.signerTitle ?? null };
+}
+
+function teacherPublic(row, { isAdmin, canViewHR = isAdmin, canViewClasses = false, canViewCourses = false, currency, withBranding = false }) {
   if (!row) return null;
   const currencyCode = row.school_currency || currency || 'XAF';
   const salaryMinor = Number(row.salary_minor) || 0;
@@ -185,6 +191,8 @@ function teacherPublic(row, { isAdmin, canViewHR = isAdmin, canViewClasses = fal
     cardNfcTag: isAdmin ? row.card_nfc_tag ?? null : null,
     cardIssuedAt: isAdmin ? row.card_issued_at ?? null : null,
     schoolName: row.school_name ?? 'School Net Academy',
+    // Signature, cachet et signataire de l'établissement : même source que les cartes élèves.
+    ...(withBranding ? brandingFields(row.school_id) : {}),
     // Rémunération et coordonnées bancaires : direction uniquement.
     salaryMinor: isAdmin ? salaryMinor : null,
     salary: isAdmin ? fromMinor(salaryMinor, currencyCode) : null,
@@ -299,7 +307,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
   ) : [];
 
   res.json({
-    teacher: teacherPublic(row, { ...permissions, currency }),
+    teacher: teacherPublic(row, { ...permissions, currency, withBranding: permissions.isAdmin }),
     classes,
     courses,
     canManage: permissions.canManage,
