@@ -159,7 +159,7 @@ export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; i
       )}
       <div className="card-head">
         <h3>{<StaticText source={"Offres d’abonnement"} />}</h3>
-        <div className="row gap-8">
+        <div className="row wrap gap-8 plan-head-actions">
           <Badge tone="neutral">{plans.length}</Badge>
           {isOwner && plans.length > 0 && (
             <Button size="sm" variant="secondary" icon={allHidden ? Eye : EyeOff} loading={publishAll.isPending} disabled={publishAll.isPending}
@@ -238,7 +238,7 @@ export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; i
                   </td>
                   <td className="right">
                     {(canWrite && plan.source === 'standard') || (isOwner && (plan.editable || plan.source === 'standard')) ? (
-                      <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
+                      <div className="row wrap gap-8 plan-actions" style={{ justifyContent: 'flex-end' }}>
                         {isOwner && (
                           <Button size="sm" variant="ghost" icon={plan.publishedOnSite ? EyeOff : Eye}
                             disabled={publishOne.isPending}

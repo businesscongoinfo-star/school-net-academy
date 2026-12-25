@@ -7176,3 +7176,23 @@ kbd {
 .learning-tutor-lesson-form label { display: grid; gap: 4px; font-size: 0.9rem; }
 .learning-tutor-lesson-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .learning-tutor-lesson-hint { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: #f6f8fb; color: #3c4656; font-size: 0.92rem; }
+
+/* ----- Abonnements (super-administration) : téléphone, tablette, ordinateur ----
+   Les boutons passent à la ligne au lieu de dépasser de leur carte ; le tableau
+   des offres garde des actions lisibles et défile horizontalement si besoin. */
+.plat-main .automatic-runs-actions { align-items: stretch; }
+.plat-main .automatic-runs-actions > .btn { flex: 1 1 220px; min-width: 0; max-width: 100%; white-space: normal; }
+.plat-main .plan-actions { max-width: 100%; }
+.plat-main .plan-actions > .btn { max-width: 100%; white-space: normal; height: auto; min-height: 38px; padding: 7px 10px; line-height: 1.25; text-align: center; }
+@media (max-width: 820px) {
+  .plat-main .automatic-runs-actions { flex-direction: column; }
+  .plat-main .automatic-runs-actions > .btn { flex: 1 1 100%; width: 100%; justify-content: center; }
+  .plat-main .plan-actions { justify-content: flex-start !important; }
+  .plat-main .card-head > div:first-child { min-width: 0; }
+}
+@media (max-width: 480px) {
+  .plat-main .automatic-runs-actions > .btn { min-height: 44px; }
+  .plat-main .plan-actions > .btn { min-height: 40px; width: 100%; justify-content: center; }
+}
+.plat-main .plan-head-actions { justify-content: flex-end; min-width: 0; max-width: 100%; }
+.plat-main .plan-head-actions > .btn { max-width: 100%; white-space: normal; }
