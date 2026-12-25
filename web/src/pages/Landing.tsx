@@ -28,6 +28,8 @@ type PublicCatalogPlan = {
   features: string[];
   priceFcfa?: number;
   period?: 'mois' | 'an';
+  seats?: number;
+  trialDays?: number;
 };
 
 
@@ -201,6 +203,71 @@ const MODULES = [
   { name: 'Rapports & analyses', text: 'Indicateurs de pilotage, performance par classe et score de risque de décrochage par élève.' },
   { name: 'Import & sauvegarde', text: 'Import CSV de vos élèves, export Excel et sauvegarde complète de vos données à tout moment.' },
 ];
+
+/**
+ * Tableau comparatif des offres publiées : places, essai, prix (si affiché) et chaque avantage.
+ * Un avantage est coché quand l'offre le comprend ; les offres « manuelles » n'entrent pas au catalogue public.
+ */
+function PlanComparisonTable({ plans, showPrices, t }: {
+  plans: PublicCatalogPlan[];
+  showPrices: boolean;
+  t: (text: string, values?: Readonly<Record<string, string | number>>) => string;
+}) {
+  if (plans.length < 2) return null;
+  const features = Array.from(new Set(plans.flatMap((plan) => plan.features ?? [])));
+  return (
+    <div className="lp-compare-wrap">
+      <table className="lp-compare">
+        <caption className="sr-only">{t('Comparatif des offres')}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{t('Ce qui est inclus')}</th>
+            {plans.map((plan, index) => (
+              <th scope="col" key={plan.id ?? `${plan.name}-${index}`} className={plan.popular ? 'popular' : undefined}>
+                {plan.name}
+                {plan.popular && <span className="lp-compare-flag">{t('Le plus choisi')}</span>}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">{t('Places')}</th>
+            {plans.map((plan, index) => <td key={plan.id ?? index}>{typeof plan.seats === 'number' ? plan.seats : '—'}</td>)}
+          </tr>
+          <tr>
+            <th scope="row">{t('Essai gratuit')}</th>
+            {plans.map((plan, index) => <td key={plan.id ?? index}>{plan.trialDays ? `${plan.trialDays} ${t('jours')}` : '—'}</td>)}
+          </tr>
+          {showPrices && (
+            <tr>
+              <th scope="row">{t('Tarif')}</th>
+              {plans.map((plan, index) => (
+                <td key={plan.id ?? index}>
+                  {typeof plan.priceFcfa === 'number'
+                    ? `${formatCurrency(plan.priceFcfa, 'XAF')} ${plan.period === 'an' ? t('par an') : t('par mois')}`
+                    : '—'}
+                </td>
+              ))}
+            </tr>
+          )}
+          {features.map((feature) => (
+            <tr key={feature}>
+              <th scope="row">{t(feature)}</th>
+              {plans.map((plan, index) => (
+                <td key={plan.id ?? index}>
+                  {(plan.features ?? []).includes(feature)
+                    ? <Check size={15} aria-label={t('Inclus')} />
+                    : <span aria-label={t('Non inclus')}>—</span>}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 export function Landing() {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -886,6 +953,11 @@ export function Landing() {
               </div>
             ))}
           </div>
+          <PlanComparisonTable
+            plans={publicPlans}
+            showPrices={content.pricing.showPublicPrices === true}
+            t={t}
+          />
           <div className="lp-university-contact" dir={direction}>
             <GraduationCap size={22} aria-hidden="true" />
             <div className="grow">
