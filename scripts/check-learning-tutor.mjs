@@ -133,6 +133,21 @@ try {
   const ending = await request(`${base}/conversations/${lessonId}/end`, 'POST', {}, teacherLogin.cookie);
   assert.equal(ending.status, 200); assert.equal(ending.data.conversation.awaitUntil ?? null, null, 'pas de délai pour un cours terminé');
   assert.equal((await request(`${base}/conversations/${lessonId}/advance`, 'POST', {}, teacherLogin.cookie)).status, 409);
+  // Reprise d'un cours terminé : refusée tant qu'il n'est pas terminé, puis le professeur rappelle où l'on en était.
+  const notFinished = await request(`${base}/conversations/${lessonId}/relaunch`, 'POST', { language: 'fr' }, teacherLogin.cookie);
+  assert.equal(notFinished.status, 409, 'un cours en cours ne se reprend pas ainsi');
+  const finishedDb = new DatabaseSync(join(dir, 'db.sqlite'));
+  finishedDb.prepare("UPDATE learning_tutor_conversations SET lesson_stage = 'terminee' WHERE id = ?").run(lessonId);
+  finishedDb.close();
+  const relaunch = await request(`${base}/conversations/${lessonId}/relaunch`, 'POST', { language: 'fr' }, teacherLogin.cookie);
+  assert.equal(relaunch.status, 200, relaunch.text);
+  assert.equal(relaunch.data.conversation.status, 'active'); assert.equal(relaunch.data.conversation.stage, 'developpement');
+  assert.equal(relaunch.data.conversation.paused, false);
+  assert(Date.parse(relaunch.data.conversation.awaitUntil) - Date.now() > 170_000, 'trois minutes à la reprise du cours');
+  assert.equal(relaunch.data.messages.at(-1).role, 'assistant');
+  assert.equal((await request(`${base}/conversations/${lessonId}/relaunch`, 'POST', { language: 'fr' }, teacherLogin.cookie)).status, 409, 'le cours ne se reprend qu’une fois terminé');
+  const relaunchCalls = (await readFile(calls, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert(relaunchCalls.some((call) => call.messages?.at(-1)?.content?.includes('reprend un cours déjà terminé')), 'le professeur rappelle où en était le cours');
   const chatOnly = await request(base + '/conversations', 'POST', {}, teacherLogin.cookie);
   assert.equal((await request(`${base}/conversations/${chatOnly.data.conversation.id}/start`, 'POST', { language: 'fr' }, teacherLogin.cookie)).status, 400);
   assert.equal((await request(`${base}/conversations/${lessonId}`, 'DELETE', undefined, teacherLogin.cookie)).status, 200);

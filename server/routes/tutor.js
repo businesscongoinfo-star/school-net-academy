@@ -20,6 +20,7 @@ const LESSON_MAX_TOKENS = 900;
 // Temps accordé à l'élève pour répondre ou poser ses questions avant la suite du cours.
 const LESSON_ANSWER_WINDOW_MS = 3 * 60 * 1000;
 const ADVANCE_TOLERANCE_MS = 2_000;
+const LESSON_RELAUNCH_INSTRUCTION = 'L’élève reprend un cours déjà terminé. Accueille-le brièvement, rappelle en une phrase ce qui a été vu, propose de revoir ou d’approfondir un point, invite-le à poser ses questions et pose une question de vérification. Termine par la ligne d’étape.';
 const LESSON_START_INSTRUCTION = 'Le cours commence maintenant. Accueille l’élève en une ou deux phrases, annonce le sujet et l’objectif, rappelle une notion déjà connue, invite l’élève à poser ses questions à tout moment (il peut aussi s’arrêter pour relire), puis pose une question d’accroche. Termine par la ligne d’étape.';
 const LESSON_ADVANCE_INSTRUCTION = 'Le temps de réponse accordé à l’élève est écoulé sans nouvelle question. Poursuis le cours sans attendre : passe à la partie suivante avec une explication courte et un exemple, puis pose une question de vérification. Si l’élève semble bloqué, reprends le point précédent plus simplement. Termine par la ligne d’étape.';
 
@@ -379,6 +380,41 @@ router.post('/conversations/:id/start', asyncHandler(async (req, res) => {
     if (!reply?.text) return res.status(503).json({ error: 'L’assistant pédagogique est temporairement indisponible.' });
     storeTeacherTurn(conversation, reply.text, reply.stage);
     respond();
+  } catch {
+    res.status(503).json({ error: 'L’assistant pédagogique est temporairement indisponible.' });
+  } finally {
+    releaseTutorSlot(slot);
+  }
+}));
+
+// Reprise d'un cours terminé : le professeur rappelle où l'on en était et le cours repart à l'étape « leçon ».
+router.post('/conversations/:id/relaunch', asyncHandler(async (req, res) => {
+  if (!paidAccess(req.user)) return res.status(403).json({ error: 'Un abonnement établissement actif est nécessaire.', code: 'AI_SUBSCRIPTION_REQUIRED' });
+  const body = parseBody(z.object({ language: z.enum(['fr', 'en', 'sw', 'ar', 'pt']).optional() }).strict(), req.body ?? {});
+  const tenantId = tenantIdOf(req.user);
+  const conversation = conversationForUser(req.params.id, req.user.id, tenantId);
+  if (conversation.mode !== 'lesson') return res.status(400).json({ error: 'Cette conversation n’est pas un cours.' });
+  if (conversation.lesson_stage !== 'terminee') return res.status(409).json({ error: 'Ce cours n’est pas encore terminé. Continuez-le depuis la conversation.' });
+  const config = aiConfig();
+  if (!config.apiKey) return res.status(503).json({ error: 'L’assistant pédagogique n’est pas configuré.' });
+  const slot = claimTutorSlot(req.user.id);
+  if (!slot) return res.status(429).json({ error: 'Veuillez patienter avant de reprendre un autre cours.' });
+  try {
+    // La réplique est préparée avant toute écriture : en cas d'échec, le cours reste terminé.
+    const relaunched = { ...conversation, status: 'active', lesson_stage: 'developpement', lesson_paused: 0 };
+    const reply = await teacherReply(relaunched, LESSON_RELAUNCH_INSTRUCTION, body.language ?? 'fr', config);
+    if (!reply?.text) return res.status(503).json({ error: 'L’assistant pédagogique est temporairement indisponible.' });
+    const stage = reply.stage === 'terminee' ? 'developpement' : reply.stage;
+    const timestamp = now();
+    run(`UPDATE learning_tutor_conversations SET status = 'ended', ended_at = ?, updated_at = ?
+      WHERE user_id = ? AND tenant_id = ? AND status = 'active' AND id <> ?`, timestamp, timestamp, req.user.id, tenantId, conversation.id);
+    run(`UPDATE learning_tutor_conversations SET status = 'active', ended_at = NULL, lesson_paused = 0, updated_at = ? WHERE id = ?`,
+      timestamp, conversation.id);
+    storeTeacherTurn(conversation, reply.text, stage);
+    res.json({
+      conversation: conversationDto(conversationForUser(conversation.id, req.user.id, tenantId)),
+      messages: messagesOf(conversation.id),
+    });
   } catch {
     res.status(503).json({ error: 'L’assistant pédagogique est temporairement indisponible.' });
   } finally {
