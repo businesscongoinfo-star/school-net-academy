@@ -69,6 +69,7 @@ import ministryRoutes from './routes/ministry.js';
 import testimonialRoutes from './routes/testimonials.js';
 import aiRoutes from './routes/ai.js';
 import tutorRoutes from './routes/tutor.js';
+import dictionaryRoutes from './routes/dictionary.js';
 import { requireTenantFeature } from './tenant-features.js';
 import { publicRouter as contentRoutes, adminRouter as contentAdminRoutes } from './routes/content.js';
 import publicDirectoryRoutes from './routes/public.js';
@@ -906,6 +907,8 @@ app.use('/api/newsletter', newsletterRoutes);
 app.use('/api/testimonials', testimonialRoutes);
 app.use('/api/verify', verifyRoutes);
 app.use('/api/learning/tutor', requireAuth, schoolGate, tenantGate, moduleGate('cours_en_ligne'), requireTenantFeature('assistant_pedagogique'), tutorRoutes);
+// Dictionnaire : ouvert seulement si la super-administration l'autorise pour l'établissement.
+app.use('/api/dictionary', requireAuth, schoolGate, tenantGate, dictionaryRoutes);
 app.use('/api/ai', aiRoutes);
 // Contenu du site public : lecture libre, écriture réservée à l'équipe plateforme.
 app.use('/api/platform/content', contentAdminRoutes);

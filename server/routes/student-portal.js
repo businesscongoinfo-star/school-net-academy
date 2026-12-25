@@ -74,6 +74,8 @@ router.get('/me', requireAuth, asyncHandler(async (req, res) => {
     tutorAvailable: isModuleEnabled(tenantOf(req.user), 'cours_en_ligne')
       && tenantFeatureEnabled(req.user.schoolId ?? req.user.tenantId, 'assistant_pedagogique')
       && snapshot.financialAccess.allowed,
+    dictionaryAvailable: tenantFeatureEnabled(req.user.schoolId ?? req.user.tenantId, 'dictionnaire')
+      && snapshot.financialAccess.allowed,
   });
 }));
 

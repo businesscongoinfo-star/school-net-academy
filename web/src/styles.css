@@ -7155,3 +7155,24 @@ kbd {
 @media (max-width: 640px) {
   .ministry-shell .ministry-kpi strong { font-size: 20px; }
 }
+
+/* Dictionnaire et cours guidés du tuteur */
+.dictionary-shell { display: grid; gap: 12px; padding: 18px; }
+.dictionary-shell h2 { margin: 0; }
+.dictionary-intro, .dictionary-closed { margin: 0; color: var(--muted, #5b6472); }
+.dictionary-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.dictionary-form label { display: grid; gap: 4px; font-size: 0.9rem; }
+.dictionary-form input, .dictionary-form select, .learning-tutor-lesson-form input { min-height: 38px; padding: 6px 10px; border: 1px solid #cfd6df; border-radius: 8px; font: inherit; }
+.dictionary-error { margin: 0; color: #b42318; }
+.dictionary-entry { display: grid; gap: 8px; padding: 14px; border-radius: 10px; background: #f6f8fb; }
+.dictionary-entry header { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; font-size: 1.1rem; }
+.dictionary-entry em, .dictionary-entry span { color: #5b6472; font-size: 0.92rem; }
+.dictionary-entry ol { margin: 0; padding-inline-start: 20px; display: grid; gap: 8px; }
+.dictionary-entry p { margin: 0; }
+.dictionary-example { color: #3c4656; font-style: italic; }
+.learning-tutor-stage { padding: 4px 10px; border-radius: 999px; background: #eef4ff; color: #1e40af; font-size: 0.85rem; }
+.learning-tutor-lesson-form { display: grid; gap: 10px; margin: 0 0 12px; padding: 14px; border: 1px solid #dbe3ee; border-radius: 12px; background: #fff; }
+.learning-tutor-lesson-form h3 { margin: 0; font-size: 1rem; }
+.learning-tutor-lesson-form label { display: grid; gap: 4px; font-size: 0.9rem; }
+.learning-tutor-lesson-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.learning-tutor-lesson-hint { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: #f6f8fb; color: #3c4656; font-size: 0.92rem; }

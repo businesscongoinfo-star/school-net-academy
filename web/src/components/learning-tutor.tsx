@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertCircle, ArrowUp, Bot, Check, Clock3, ImagePlus, Mic, Plus, ShieldCheck, Square, Trash2, Volume2, VolumeX,
+  AlertCircle, ArrowUp, Bot, Check, Clock3, GraduationCap, ImagePlus, Mic, Plus, ShieldCheck, Square, Trash2, Volume2, VolumeX,
 } from 'lucide-react';
 import { ApiError, del, get, post } from '../lib/api';
 import { useLanguage } from '../lib/language';
@@ -48,7 +48,10 @@ const copy = {
 
 type Attachment = { kind: 'image'; data: string };
 type TutorMessage = { id: string; role: 'user' | 'assistant'; content: string; createdAt: string };
-type Conversation = { id: string; title: string; status: 'active' | 'ended'; createdAt: string; updatedAt: string; endedAt?: string | null; messageCount: number };
+type Conversation = {
+  id: string; title: string; status: 'active' | 'ended'; createdAt: string; updatedAt: string; endedAt?: string | null; messageCount: number;
+  mode?: 'chat' | 'lesson'; subject?: string | null; topic?: string | null; stage?: 'introduction' | 'developpement' | 'conclusion' | 'terminee' | null;
+};
 type ConversationList = { items: Conversation[]; activeId: string | null };
 type ThreadData = { conversation: Conversation; messages: TutorMessage[] };
 type SpeechAlternativeLike = { transcript?: string };
@@ -68,6 +71,44 @@ const SPEECH_LANG: Record<string, string> = { fr: 'fr-FR', en: 'en-US', sw: 'sw-
 const conversationListKey = ['learning', 'tutor-conversations'];
 const threadKey = (id: string | null) => ['learning', 'tutor-conversation', id];
 const historyLimit = 30;
+const SUBJECTS = ['Français', 'Mathématiques', 'Histoire', 'Géographie', 'Sciences', 'Anglais'];
+type LessonCopy = {
+  newLesson: string; lessonTitle: string; subject: string; topic: string; topicHint: string; start: string; cancel: string;
+  stageLabel: string; stages: Record<'introduction' | 'developpement' | 'conclusion' | 'terminee', string>;
+  starter: (subject: string, topic: string) => string; lessonHint: string;
+};
+const lessonCopy: Record<string, LessonCopy> = {
+  fr: {
+    newLesson: 'Nouveau cours', lessonTitle: 'Choisir un cours', subject: 'Matière', topic: 'Sujet (facultatif)', topicHint: 'Ex. : le passé composé',
+    start: 'Commencer le cours', cancel: 'Annuler', stageLabel: 'Étape', stages: { introduction: 'Introduction', developpement: 'Leçon', conclusion: 'Conclusion', terminee: 'Terminé' },
+    starter: (subject, topic) => `Bonjour, je voudrais commencer le cours de ${subject}${topic ? ` sur « ${topic} »` : ''}.`,
+    lessonHint: 'Envoyez votre premier message : le professeur accueillera l’élève et commencera par l’introduction. Vous pourrez reprendre le cours plus tard.',
+  },
+  en: {
+    newLesson: 'New lesson', lessonTitle: 'Choose a lesson', subject: 'Subject', topic: 'Topic (optional)', topicHint: 'E.g. the present perfect',
+    start: 'Start the lesson', cancel: 'Cancel', stageLabel: 'Step', stages: { introduction: 'Introduction', developpement: 'Lesson', conclusion: 'Conclusion', terminee: 'Finished' },
+    starter: (subject, topic) => `Hello, I would like to start the ${subject} lesson${topic ? ` on “${topic}”` : ''}.`,
+    lessonHint: 'Send your first message: the teacher will welcome you and start with the introduction. You can resume the lesson later.',
+  },
+  sw: {
+    newLesson: 'Somo jipya', lessonTitle: 'Chagua somo', subject: 'Somo', topic: 'Mada (si lazima)', topicHint: 'Mfano: nomino za kazi',
+    start: 'Anza somo', cancel: 'Ghairi', stageLabel: 'Hatua', stages: { introduction: 'Utangulizi', developpement: 'Somo', conclusion: 'Hitimisho', terminee: 'Limekwisha' },
+    starter: (subject, topic) => `Habari, nataka kuanza somo la ${subject}${topic ? ` kuhusu “${topic}”` : ''}.`,
+    lessonHint: 'Tuma ujumbe wa kwanza: mwalimu atakukaribisha na kuanza na utangulizi. Unaweza kuendelea na somo baadaye.',
+  },
+  ar: {
+    newLesson: 'درس جديد', lessonTitle: 'اختر درسًا', subject: 'المادة', topic: 'الموضوع (اختياري)', topicHint: 'مثال: الماضي المركب',
+    start: 'ابدأ الدرس', cancel: 'إلغاء', stageLabel: 'المرحلة', stages: { introduction: 'مقدمة', developpement: 'الدرس', conclusion: 'خلاصة', terminee: 'انتهى' },
+    starter: (subject, topic) => `مرحبًا، أود أن أبدأ درس ${subject}${topic ? ` حول «${topic}»` : ''}.`,
+    lessonHint: 'أرسل رسالتك الأولى: سيرحب بك الأستاذ ويبدأ بالمقدمة. يمكنك استئناف الدرس لاحقًا.',
+  },
+  pt: {
+    newLesson: 'Nova aula', lessonTitle: 'Escolher uma aula', subject: 'Disciplina', topic: 'Tema (opcional)', topicHint: 'Ex.: o pretérito perfeito',
+    start: 'Começar a aula', cancel: 'Cancelar', stageLabel: 'Etapa', stages: { introduction: 'Introdução', developpement: 'Lição', conclusion: 'Conclusão', terminee: 'Concluída' },
+    starter: (subject, topic) => `Olá, gostaria de começar a aula de ${subject}${topic ? ` sobre « ${topic} »` : ''}.`,
+    lessonHint: 'Envie a sua primeira mensagem: o professor vai recebê-lo e começar pela introdução. Poderá retomar a aula mais tarde.',
+  },
+};
 
 function dataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -279,6 +320,9 @@ export function LearningTutor() {
   const [speechError, setSpeechError] = useState('');
   const [speakingKey, setSpeakingKey] = useState<string | null>(null);
   const [actionPending, setActionPending] = useState(false);
+  const [lessonOpen, setLessonOpen] = useState(false);
+  const [lessonSubject, setLessonSubject] = useState('');
+  const [lessonTopic, setLessonTopic] = useState('');
   const speechPlaybackId = useRef(0);
   const speechRecognition = useRef<SpeechRecognitionLike | null>(null);
   const dictationActive = useRef(false);
@@ -528,6 +572,33 @@ export function LearningTutor() {
     }
   }
 
+  const lc = lessonCopy[language] ?? lessonCopy.fr;
+  const activeLesson = thread.data?.conversation.mode === 'lesson' ? thread.data.conversation : null;
+
+  async function startLesson(event: React.FormEvent) {
+    event.preventDefault();
+    const subject = lessonSubject.trim();
+    if (isBusy || subject.length < 2) return;
+    const topic = lessonTopic.trim();
+    setActionPending(true);
+    setError('');
+    stopSpeaking();
+    stopVoice();
+    try {
+      const result = await post<{ conversation: Conversation }>('/learning/tutor/conversations', { mode: 'lesson', subject, topic });
+      setSelectedId(result.conversation.id);
+      setQuestion(lc.starter(subject, topic));
+      setAttachment(null);
+      setVoiceMessage('');
+      setLessonOpen(false);
+      setLessonSubject('');
+      setLessonTopic('');
+      await queryClient.invalidateQueries({ queryKey: conversationListKey });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.retry);
+    } finally { setActionPending(false); }
+  }
+
   async function startNewConversation() {
     if (isBusy) return;
     setActionPending(true);
@@ -658,11 +729,33 @@ export function LearningTutor() {
         </div>
         <div className="learning-tutor-header-actions">
           <span className="learning-tutor-live"><span /> {t.modelLabel}</span>
+          {activeLesson?.stage && <span className="learning-tutor-stage">{lc.stageLabel} : {lc.stages[activeLesson.stage]}</span>}
+          <Button variant="secondary" icon={GraduationCap} size="sm" disabled={isBusy || conversations.isLoading} onClick={() => setLessonOpen((open) => !open)}>
+            {lc.newLesson}
+          </Button>
           <Button variant="primary" icon={Plus} size="sm" disabled={isBusy || conversations.isLoading} onClick={() => void startNewConversation()}>
             {t.newChat}
           </Button>
         </div>
       </header>
+
+      {lessonOpen && (
+        <form className="learning-tutor-lesson-form" onSubmit={(event) => void startLesson(event)}>
+          <h3>{lc.lessonTitle}</h3>
+          <label>{lc.subject}
+            <input list="learning-tutor-subjects" value={lessonSubject} maxLength={60} required minLength={2} onChange={(event) => setLessonSubject(event.target.value)} />
+          </label>
+          <datalist id="learning-tutor-subjects">{SUBJECTS.map((subject) => <option key={subject} value={subject} />)}</datalist>
+          <label>{lc.topic}
+            <input value={lessonTopic} maxLength={120} placeholder={lc.topicHint} onChange={(event) => setLessonTopic(event.target.value)} />
+          </label>
+          <div className="learning-tutor-lesson-actions">
+            <Button variant="primary" icon={GraduationCap} size="sm" type="submit" disabled={isBusy || lessonSubject.trim().length < 2}>{lc.start}</Button>
+            <Button variant="ghost" size="sm" type="button" onClick={() => setLessonOpen(false)}>{lc.cancel}</Button>
+          </div>
+        </form>
+      )}
+      {activeLesson && messages.length === 0 && <p className="learning-tutor-lesson-hint">{lc.lessonHint}</p>}
 
       <div className="learning-tutor-layout">
         <aside className="learning-tutor-sidebar" aria-label={t.conversations}>
