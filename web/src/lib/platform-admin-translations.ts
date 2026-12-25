@@ -5,6 +5,13 @@ const same = (value: string): UiTranslation => [value, value, value, value];
 
 export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
 
+  // Avis publics dans l’espace super-administration
+  "Avis publics": ["Public reviews", "Maoni ya umma", "تقييمات الموقع العام", "Avaliações públicas"],
+  "Tout examiner": ["Review all", "Kagua yote", "مراجعة الكل", "Ver todas"],
+  "Aucun avis en attente.": ["No review waiting.", "Hakuna maoni yanayosubiri.", "لا توجد تقييمات بانتظار المراجعة.", "Nenhuma avaliação pendente."],
+  "Publiés": ["Published", "Zilizochapishwa", "منشورة", "Publicadas"],
+  "Non publiés": ["Not published", "Hazijachapishwa", "غير منشورة", "Não publicadas"],
+
   // Offres d’abonnement créées par la super-administration
   "Afficher les prix sur le site public": ["Show prices on the public site", "Onyesha bei kwenye tovuti ya umma", "عرض الأسعار على الموقع العام", "Mostrar os preços no site público"],
   "Activé : les montants Essentiel et Pro s’affichent sur la page publique.": ["Enabled: Essentiel and Pro amounts are shown on the public page.", "Imewashwa: kiasi cha Essentiel na Pro kinaonyeshwa kwenye ukurasa wa umma.", "مفعّل: تُعرض مبالغ Essentiel وPro على الصفحة العامة.", "Ativado: os montantes Essentiel e Pro são mostrados na página pública."],
