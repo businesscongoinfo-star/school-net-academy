@@ -208,12 +208,20 @@ try {
   assert.equal(blockedCard.json.access.status, 'impaye');
   assert.deepEqual(blockedCard.json.access.categories, ['examen', 'scolarite']);
   assert.deepEqual(blockedCard.json.access.fees.map((fee) => fee.balanceMinor), [10000, 15000]);
+  // Un retard déjà enregistré doit rester visible au passage, même si l'accès est bloqué.
+  run(`INSERT INTO attendance(id,student_id,date,session,status,note,created_at,updated_at)
+    VALUES(?,?,?,'matin','retard','flux de contrôle',?,?)`,
+  'att-late-flow', studentId, financeToday, financeNow, financeNow);
   const blockedScan = await call('/cards/scan', {
     method: 'POST', cookie: adminCookie, expected: 200,
     body: { code: issuedCard.json.card.cardCode, status: 'present', source: 'qr' },
   });
   assert.equal(blockedScan.json.access.allowed, false);
   assert.equal(blockedScan.json.attendance, null);
+  assert.ok(blockedScan.json.attendanceSummary, 'le passage bloqué renvoie aussi l’historique de présence');
+  assert.ok(blockedScan.json.attendanceSummary.lates >= 1, 'le retard enregistré apparaît au passage');
+  assert.equal(typeof blockedScan.json.attendanceSummary.absences, 'number');
+  assert.match(blockedScan.json.attendanceSummary.schoolYear, /^\d{4}-\d{4}$/);
   await call(`/cards/${studentId}/sign`, { method: 'POST', cookie: adminCookie, expected: 409, body: { source: 'manuel' } });
   const blockedPortal = await call('/student-portal/me', { cookie: studentCookie, expected: 200 });
   assert.equal(blockedPortal.json.financialAccess.status, 'impaye');

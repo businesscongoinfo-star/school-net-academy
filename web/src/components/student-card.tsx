@@ -78,7 +78,7 @@ export function StudentIdCard({
           <div className="idc-verify">
             <div className="idc-verify-qr">
               <QRCodeSVG value={verifyUrl} size={size === 'sm' ? 46 : 58} level="M"
-                bgColor="#ffffff" fgColor="#0a1f1b" marginSize={0} />
+                bgColor="#ffffff" fgColor="#0a1f1b" marginSize={4} />
             </div>
             <div className="idc-verify-text">
               <em>{<StaticText source={"Vérification"} />}</em>
@@ -164,7 +164,7 @@ export function StudentIdCard({
               level="M"
               bgColor="#ffffff"
               fgColor="#0a1f1b"
-              marginSize={0}
+              marginSize={4}
             />
           </div>
           <span className="idc-code-text">{code}</span>

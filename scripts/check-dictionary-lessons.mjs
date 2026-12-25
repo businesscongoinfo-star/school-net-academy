@@ -99,7 +99,7 @@ await step('mot valide : entrée normalisée renvoyée', async () => {
   const r = await call('les-parent', 'GET', '/api/dictionary/lookup?word=Maison&from=fr&to=en');
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.cached, false);
-  assert.equal(r.body.entry.translation, 'house');
+  assert.equal(r.body.entry.translation, '', 'aucune traduction produite par l’IA : le vocabulaire de la plateforme la fournit');
   assert.equal(r.body.entry.meanings.length, 1);
 });
 await step('deuxième recherche : servie depuis le cache, sans appel OpenAI', async () => {

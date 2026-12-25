@@ -6,6 +6,36 @@ import { LANDING_TRANSLATIONS } from './landing-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  // Retards et absences affichés après un passage à la carte
+  "Retards et absences de l’année": ["Late arrivals and absences this year", "Kuchelewa na utoro wa mwaka huu", "التأخرات والغيابات خلال السنة", "Atrasos e faltas do ano"],
+  "Assiduité de l’année : aucun retard ni absence": ["Attendance this year: no lateness or absence", "Mahudhurio ya mwaka: hakuna kuchelewa wala utoro", "الحضور هذه السنة: لا تأخر ولا غياب", "Assiduidade do ano: nenhum atraso nem falta"],
+  "Année {year} : {lates} retard(s) · {absences} absence(s)": ["Year {year}: {lates} late arrival(s) · {absences} absence(s)", "Mwaka {year}: kuchelewa {lates} · utoro {absences}", "السنة {year}: {lates} تأخر · {absences} غياب", "Ano {year}: {lates} atraso(s) · {absences} falta(s)"],
+  "dernier retard le {date}": ["last late arrival on {date}", "kuchelewa kwa mwisho tarehe {date}", "آخر تأخر في {date}", "último atraso em {date}"],
+  "retard": ["late", "kuchelewa", "تأخر", "atraso"],
+  "absence": ["absent", "utoro", "غياب", "falta"],
+  // Calendrier de l’établissement : année, trimestres et jours fériés
+  "Calendrier": ["Calendar", "Kalenda", "التقويم", "Calendário"],
+  "Année scolaire ou académique, trimestres et jours fériés de l’établissement.": ["School or academic year, terms and public holidays of the institution.", "Mwaka wa shule au wa kitaaluma, mihula na sikukuu za taasisi.", "السنة الدراسية أو الأكاديمية والفصول والعطل الرسمية للمؤسسة.", "Ano letivo ou académico, trimestres e feriados da instituição."],
+  "Prochains jours fériés": ["Upcoming public holidays", "Sikukuu zijazo", "أيام العطل الرسمية القادمة", "Próximos feriados"],
+  "Aucun jour férié enregistré pour les 12 prochains mois.": ["No public holiday recorded for the next 12 months.", "Hakuna sikukuu iliyorekodiwa kwa miezi 12 ijayo.", "لا توجد عطلة رسمية مسجلة للأشهر الاثني عشر القادمة.", "Nenhum feriado registado para os próximos 12 meses."],
+  "Réglages de l’année": ["Year settings", "Mipangilio ya mwaka", "إعدادات السنة", "Definições do ano"],
+  "Type d’année": ["Year type", "Aina ya mwaka", "نوع السنة", "Tipo de ano"],
+  "Année scolaire (2026-2027)": ["School year (2026-2027)", "Mwaka wa shule (2026-2027)", "السنة الدراسية (2026-2027)", "Ano letivo (2026-2027)"],
+  "Année académique (2026/2027)": ["Academic year (2026/2027)", "Mwaka wa kitaaluma (2026/2027)", "السنة الأكاديمية (2026/2027)", "Ano académico (2026/2027)"],
+  "Mois de rentrée": ["Start month", "Mwezi wa kuanza", "شهر بداية الدراسة", "Mês de início"],
+  "Jour de rentrée": ["Start day", "Siku ya kuanza", "يوم بداية الدراسة", "Dia de início"],
+  "Découpage": ["Division", "Mgawanyo", "التقسيم", "Divisão"],
+  "2 semestres": ["2 semesters", "Mihula 2", "فصلان دراسيان", "2 semestres"],
+  "3 trimestres": ["3 terms", "Mihula 3", "ثلاثة فصول", "3 trimestres"],
+  "4 périodes": ["4 periods", "Vipindi 4", "4 فترات", "4 períodos"],
+  "Utiliser le calendrier du pays": ["Use the country calendar", "Tumia kalenda ya nchi", "استخدام تقويم البلد", "Usar o calendário do país"],
+  "Ajouter un jour férié": ["Add a public holiday", "Ongeza sikukuu", "إضافة عطلة رسمية", "Adicionar feriado"],
+  "Importer un fichier": ["Import a file", "Ingiza faili", "استيراد ملف", "Importar um ficheiro"],
+  "Une ligne par jour, au format AAAA-MM-JJ;libellé. Maximum 400 lignes.": ["One line per day, in the format YYYY-MM-DD;label. Maximum 400 lines.", "Mstari mmoja kwa siku, katika muundo wa AAAA-MM-JJ;jina. Upeo wa mistari 400.", "سطر واحد لكل يوم، بالصيغة AAAA-MM-JJ;الوصف. بحد أقصى 400 سطر.", "Uma linha por dia, no formato AAAA-MM-DD;descrição. Máximo de 400 linhas."],
+  "Contenu du fichier": ["File content", "Yaliyomo ya faili", "محتوى الملف", "Conteúdo do ficheiro"],
+  "Calendrier public du pays": ["Public calendar of the country", "Kalenda ya umma ya nchi", "التقويم العام للبلد", "Calendário público do país"],
+  "Récupère les jours fériés publics de l’année. Si la source ne répond pas, utilisez la saisie ou le fichier.": ["Fetches the year’s public holidays. If the source does not respond, use manual entry or a file.", "Inachukua sikukuu za umma za mwaka. Ikiwa chanzo hakijibu, tumia uingizaji wa mkono au faili.", "يجلب العطل الرسمية للسنة. إذا لم يستجب المصدر، فاستخدم الإدخال اليدوي أو ملفًا.", "Obtém os feriados públicos do ano. Se a fonte não responder, use a introdução manual ou um ficheiro."],
+  "Récupérer": ["Fetch", "Pata", "جلب", "Obter"],
   // Retrait d'un compte d'équipe en conservant les références historiques
   'Accès retiré': ['Access removed', 'Ufikiaji umeondolewa', 'تم سحب صلاحية الوصول', 'Acesso removido'],
   'Les droits sont révoqués et l’historique reste conservé.': [

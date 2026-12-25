@@ -26,7 +26,6 @@ const SYSTEM_PROMPT = `Tu es un dictionnaire scolaire fiable. Pour le mot donné
 - "partOfSpeech" : la nature du mot dans la langue du mot (nom, verbe, adjectif…) ;
 - "pronunciation" : une transcription simple et lisible ;
 - "meanings" : de 1 à 4 objets {"definition": courte définition adaptée à un élève, "example": une phrase d'exemple} ;
-- "translation" : le mot traduit dans la langue de traduction demandée ;
 - "synonyms" : jusqu'à 5 synonymes dans la langue du mot.
 Si ce n'est pas un mot existant, renvoie "meanings" vide. N'ajoute aucun texte hors du JSON.`;
 
@@ -55,7 +54,8 @@ export function normalizeDictionaryEntry(raw, fallbackWord) {
     partOfSpeech: clean(raw.partOfSpeech, 40),
     pronunciation: clean(raw.pronunciation, 60),
     meanings,
-    translation: clean(raw.translation, 120),
+    // Les traductions viennent du vocabulaire déjà présent dans la plateforme, jamais de l'IA.
+    translation: '',
     synonyms: (Array.isArray(raw.synonyms) ? raw.synonyms : []).map((item) => clean(item, 40)).filter(Boolean).slice(0, 5),
   };
 }

@@ -24,6 +24,7 @@ on:
     - cron: '35 1 * * *'      # sauvegardes quotidiennes
     - cron: '20 7 * * *'      # rappels d'échéance d'abonnement (15, 10, 5 jours)
     - cron: '10 7 * * 1'      # bilans hebdomadaires (lundi)
+    - cron: '40 5 * * *'      # calendrier : jours fériés demain, changements de trimestre
   workflow_dispatch:
     inputs:
       task:
@@ -38,6 +39,7 @@ on:
           - backups
           - subscription-reminders
           - weekly-reports
+          - calendar
 
 permissions:
   contents: read
@@ -75,6 +77,10 @@ jobs:
       - name: Relances de paiement
         if: always() && ((env.SCHEDULE == '6 6 * * *') || (env.TASK == 'dunning'))
         run: bash .github/scripts/call-cron.sh dunning
+
+      - name: Calendrier scolaire (jours fériés, trimestres)
+        if: always() && ((env.SCHEDULE == '40 5 * * *') || (env.TASK == 'calendar'))
+        run: bash .github/scripts/call-cron.sh calendar
 
       - name: Sauvegardes quotidiennes
         if: always() && ((env.SCHEDULE == '35 1 * * *') || (env.TASK == 'backups'))

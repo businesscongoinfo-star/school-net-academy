@@ -241,6 +241,10 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
         </div>
       )}
 
+      {last?.attendanceSummary && (
+        <AttendanceHistoryNotice summary={last.attendanceSummary} t={__snaT} />
+      )}
+
       {last && (!last.access.allowed || last.access.status === 'derogation') && (
         <FinancialAccessNotice
           access={last.access}
@@ -254,6 +258,34 @@ export function ScanPanel({ onScanned, defaultStatus = 'present' }: {
       )}
     </div>
   );
+}
+
+function AttendanceHistoryNotice({ summary, t }: { summary: NonNullable<CardScanResult['attendanceSummary']>; t: (text: string, values?: Readonly<Record<string, string | number>>) => string }) {
+  const late = summary.lates > 0;
+  const absent = summary.absences > 0;
+  return (
+    <div className={`scan-history${late || absent ? ' warn' : ''}`} role="status">
+      <strong>{late || absent ? t('Retards et absences de l’année') : t('Assiduité de l’année : aucun retard ni absence')}</strong>
+      <p>
+        {t('Année {year} : {lates} retard(s) · {absences} absence(s)', { year: summary.schoolYear, lates: summary.lates, absences: summary.absences })}
+        {summary.lastLate ? ` · ${t('dernier retard le {date}', { date: formatShortDate(summary.lastLate) })}` : ''}
+      </p>
+      {summary.recent.length > 0 && (
+        <ul className="scan-history-list">
+          {summary.recent.map((item) => (
+            <li key={`${item.date}-${item.status}`}>
+              {`${formatShortDate(item.date)} : ${item.status === 'retard' ? t('retard') : t('absence')}`}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function formatShortDate(iso: string) {
+  const [y, m, d] = iso.split('-');
+  return y && m && d ? `${d}/${m}/${y}` : iso;
 }
 
 function FinancialAccessNotice({ access, canOverride, pending, onGrant, onRevoke }: {
