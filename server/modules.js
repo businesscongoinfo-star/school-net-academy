@@ -2,6 +2,7 @@ import { all, get, run, now, uid } from './db.js';
 import { HttpError } from './helpers.js';
 import { enabledTenantFeatureCodes } from './tenant-features.js';
 import { customPlanModules } from './plans.js';
+import { activeAddonModules, offerServiceExtras } from './serviceAddons.js';
 
 /**
  * Activation des modules par établissement (feature flags).
@@ -127,8 +128,13 @@ export function subscribedModulesOf(tenant) {
 
 /** Le module est-il inclus dans l'offre de cet établissement ? */
 export function tenantPlanIncludes(tenant, code) {
+  if (moduleByCode(code) === null) return false;
+  // Complément acheté par l'établissement, non expiré : inclus quel que soit le plan.
+  if (activeAddonModules(tenant?.id).includes(code)) return true;
+  // Service ajouté à l'offre : inclus pour tous ses abonnés, y compris ceux dont l'instantané est figé.
+  if (offerServiceExtras(tenant?.plan).includes(code)) return true;
   const snapshot = subscribedModulesOf(tenant);
-  if (snapshot) return moduleByCode(code) !== null && snapshot.includes(code);
+  if (snapshot) return snapshot.includes(code);
   return planIncludes(tenant?.plan, code);
 }
 
@@ -176,6 +182,8 @@ function defaultModuleEnabled(tenant, code) {
 export function modulesForTenant(tenant) {
   const schoolOverrides = overridesOf(tenant?.id);
   const platformOverrides = platformOverridesOf(tenant?.id);
+  const addons = activeAddonModules(tenant?.id);
+  const extras = offerServiceExtras(tenant?.plan);
   return MODULES.map((module) => {
     const inPlan = tenantPlanIncludes(tenant, module.code);
     const override = schoolOverrides.has(module.code) ? schoolOverrides.get(module.code) : null;
@@ -183,7 +191,9 @@ export function modulesForTenant(tenant) {
     const enabled = platformOverride ?? override ?? defaultModuleEnabled(tenant, module.code);
     const source = platformOverride !== null ? 'plateforme'
       : override !== null ? 'ecole'
-        : process.env.MODULES_ENFORCE === '1' ? 'plan' : 'defaut';
+        : addons.includes(module.code) ? 'complement'
+          : extras.includes(module.code) ? 'offre'
+            : process.env.MODULES_ENFORCE === '1' ? 'plan' : 'defaut';
     return {
       ...module,
       inPlan,

@@ -14,6 +14,7 @@ import type {
   ModuleCatalog, PlatformModule, TenantModulesResponse, TenantSummary,
 } from '../../lib/types';
 import { StaticText } from '../../components/static-text';
+import { ServiceAddonsPanel } from './ServiceAddonsPanel';
 
 
 /**
@@ -22,7 +23,7 @@ import { StaticText } from '../../components/static-text';
  * La décision plateforme prime sur les préférences de l'école et le plan.
  * Chaque changement est journalisé côté serveur dans le journal d'audit.
  */
-export function ModulesTab({ canWrite }: { canWrite: boolean }) {
+export function ModulesTab({ canWrite, role = '' }: { canWrite: boolean; role?: string }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
   const { success, error: toastError } = useToast();
@@ -151,6 +152,8 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
                   {module.source === 'plateforme' && <Badge tone="warning">Contrôle super-administrateur</Badge>}
                   {module.source === 'ecole' && <Badge tone="info">Préférence de l’école</Badge>}
                   {module.source === 'plan' && <Badge tone="neutral">Selon le plan</Badge>}
+                  {module.source === 'offre' && <Badge tone="info">Service de l’offre</Badge>}
+                  {module.source === 'complement' && <Badge tone="info">Complément acheté</Badge>}
                   {module.source === 'defaut' && <Badge tone="neutral">Valeur par défaut</Badge>}
                   {!module.inPlan && (module.platformOverride === true || module.override === true) && <Badge tone="violet">Hors plan</Badge>}
                 </div>
@@ -256,6 +259,8 @@ export function ModulesTab({ canWrite }: { canWrite: boolean }) {
           ))}
         </div>
       </Card>
+
+      <ServiceAddonsPanel role={role} tenantId={activeId} />
 
       <Card className="card-pad stack gap-10">
         <div className="row gap-8" style={{ alignItems: 'center' }}>

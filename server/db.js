@@ -992,6 +992,37 @@ CREATE TABLE IF NOT EXISTS tenant_feature_controls (
   PRIMARY KEY (tenant_id, feature)
 );
 
+-- Services ajoutés à une offre (standard ou personnalisée) : ils s'appliquent à tous
+-- ses abonnés, sans changer le prix de l'offre.
+CREATE TABLE IF NOT EXISTS plan_service_extras (
+  plan_id TEXT NOT NULL,
+  module TEXT NOT NULL,
+  added_by TEXT,
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (plan_id, module)
+);
+
+-- Compléments achetés par un établissement : service hors de son offre, avec montant,
+-- motif et date de fin éventuelle. Passée cette date, le service n'est plus inclus.
+CREATE TABLE IF NOT EXISTS tenant_service_addons (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  module TEXT NOT NULL,
+  amount INTEGER NOT NULL CHECK (amount >= 0),
+  currency TEXT NOT NULL,
+  method TEXT NOT NULL DEFAULT 'manuel',
+  period_start TEXT NOT NULL,
+  period_end TEXT,
+  status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif', 'retire')),
+  reason TEXT NOT NULL,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  removed_at TEXT,
+  removed_by TEXT,
+  removal_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tenant_service_addons_tenant ON tenant_service_addons(tenant_id, status);
+
 -- Offres créées par la super-administration (les offres standard restent dans
 -- server/platform.js). Une offre archivée n'est plus vendue, mais reste lisible
 -- pour les établissements qui y sont déjà abonnés.
