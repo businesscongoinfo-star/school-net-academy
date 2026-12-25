@@ -3179,7 +3179,7 @@ function SubscriptionsTab({ onChanged, canArchive, canManagePlans = false, canEd
               <p className="card-sub">{<StaticText source={"Lancez maintenant les tâches du jour. Sans effet si elles ont déjà été faites : rien n’est envoyé deux fois."} />}</p>
             </div>
           </div>
-          <div className="card-body row gap-8">
+          <div className="card-body row wrap gap-8 automatic-runs-actions">
             <Button variant="secondary" icon={Send} loading={runReminders.isPending} disabled={runReminders.isPending || runDunning.isPending} onClick={() => runReminders.mutate()}>{<StaticText source={"Lancer les rappels d’échéance"} />}</Button>
             <Button variant="secondary" icon={RefreshCw} loading={runDunning.isPending} disabled={runDunning.isPending || runReminders.isPending} onClick={() => {
               if (window.confirm(__snaT("Lancer maintenant les relances de paiement des familles pour tous les établissements qui les ont activées ?"))) runDunning.mutate();

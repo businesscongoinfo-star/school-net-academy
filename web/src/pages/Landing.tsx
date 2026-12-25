@@ -937,7 +937,7 @@ export function Landing() {
                 {plan.popular && <span className="lp-price-flag"><Star size={12} /> {t("Le plus choisi")}</span>}
                 <strong className="lp-price-name">{defaultText(plan.name, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.name)}</strong>
                 <span className="lp-price-tag">{defaultText(plan.tagline, DEFAULT_CONTENT.pricing.plans.find((item) => item.id === plan.id)?.tagline)}</span>
-                {content.pricing.showPublicPrices === true && typeof plan.priceFcfa === 'number' && (
+                {typeof plan.priceFcfa === 'number' && (
                   <span className="lp-price-amount">{formatCurrency(plan.priceFcfa, 'XAF')}<span>{plan.period === 'an' ? t("par an") : t("par mois")}</span></span>
                 )}
                 <ul>
@@ -955,7 +955,7 @@ export function Landing() {
           </div>
           <PlanComparisonTable
             plans={publicPlans}
-            showPrices={content.pricing.showPublicPrices === true}
+            showPrices={publicPlans.some((plan) => typeof plan.priceFcfa === 'number')}
             t={t}
           />
           <div className="lp-university-contact" dir={direction}>

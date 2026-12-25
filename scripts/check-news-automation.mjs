@@ -101,10 +101,15 @@ try {
   assert.deepEqual(scheduledNewsSlot(new Date('2026-10-01T06:00:00.000Z')), {
     date: '2026-10-01', slotName: 'morning', timeZone: 'Africa/Brazzaville',
   });
+  // Rattrapage : un démarrage tardif du planificateur reste dans le créneau.
   assert.equal(scheduledNewsSlot(new Date('2026-10-01T06:09:59.000Z')).slotName, 'morning');
-  assert.equal(scheduledNewsSlot(new Date('2026-10-01T06:10:00.000Z')), null);
+  assert.equal(scheduledNewsSlot(new Date('2026-10-01T06:10:00.000Z')).slotName, 'morning');
+  assert.equal(scheduledNewsSlot(new Date('2026-10-01T09:00:00.000Z')).slotName, 'morning');
+  assert.equal(scheduledNewsSlot(new Date('2026-10-01T11:30:00.000Z')), null, 'après 11 h 59 (heure de Brazzaville), pas de créneau du matin');
   assert.equal(scheduledNewsSlot(new Date('2026-10-01T17:00:00.000Z')).slotName, 'evening');
+  assert.equal(scheduledNewsSlot(new Date('2026-10-01T19:45:00.000Z')).slotName, 'evening');
   assert.equal(scheduledNewsSlot(new Date('2026-10-01T16:59:00.000Z')), null);
+  assert.equal(scheduledNewsSlot(new Date('2026-10-01T21:30:00.000Z')), null, 'après 21 h 59 (heure de Brazzaville), pas de créneau du soir');
 
   const campaignDate = '2026-10-01T06:01:00.000Z';
   const makeItem = (host, dateKey, index, published = '2026-10-01T05:00:00Z') => `
