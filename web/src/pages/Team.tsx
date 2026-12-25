@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   UserPlus, ShieldCheck, KeyRound, UserX, UserCheck, Copy, Check, Users, Search,
-  Mail, Crown, Info, RefreshCw, MessageCircle, Link2, Trash2,
+  Mail, Crown, Info, RefreshCw, MessageCircle, Link2, Trash2, CreditCard,
 } from 'lucide-react';
 import { del, get, patch, post, ApiError } from '../lib/api';
 import { relativeTime } from '../lib/format';
@@ -11,10 +11,27 @@ import {
   Avatar, Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, StatCard, TableSkeleton, Textarea,
 } from '../components/ui';
 import { Modal } from '../components/overlays';
+import { StaffBadgeCard } from '../components/staff-badge-card';
+import type { StaffCard } from '../lib/types';
 import { useToast } from '../components/toast';
 import { useAuth } from '../lib/auth';
 import { StaticText } from '../components/static-text';
 
+
+/** Carte d'un membre du personnel : chargée à l'ouverture, modifiable par la direction. */
+function StaffCardDialog({ memberId, canManage }: { memberId: string; canManage: boolean }) {
+  const queryClient = useQueryClient();
+  const { data, isLoading, isError, error } = useQuery({
+    queryKey: ['staff-card', memberId],
+    queryFn: () => get<{ card: StaffCard }>(`/staff-cards/${memberId}`).then((result) => result.card),
+  });
+  if (isLoading) return <p className="muted">Chargement de la carte…</p>;
+  if (isError || !data) return <p className="muted">{error instanceof Error ? error.message : 'Carte indisponible.'}</p>;
+  return <StaffBadgeCard
+    card={data}
+    onUpdate={canManage ? (card) => queryClient.setQueryData(['staff-card', memberId], card) : undefined}
+  />;
+}
 
 /**
  * Équipe de l'établissement.
@@ -107,6 +124,7 @@ export function Team() {
   const [copied, setCopied] = useState(false);
   const [accessLink, setAccessLink] = useState<AccessLinkPayload | null>(null);
   const [toDelete, setToDelete] = useState<Member | null>(null);
+  const [cardMember, setCardMember] = useState<Member | null>(null);
   const [joinRoles, setJoinRoles] = useState<Record<string, string>>({});
   const [joinSubjects, setJoinSubjects] = useState<Record<string, string>>({});
   const [rejectingJoinRequest, setRejectingJoinRequest] = useState<TeamJoinRequest | null>(null);
@@ -569,6 +587,11 @@ export function Team() {
                       <td>
                         {isAdmin && (
                           <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
+                            {(member.role === 'admin' || member.role === 'staff') && (
+                              <Button size="sm" variant="ghost" icon={CreditCard} onClick={() => setCardMember(member)}>
+                                <StaticText source="Carte" />
+                              </Button>
+                            )}
                             <Button
                               size="sm"
                               variant="ghost"
@@ -719,6 +742,16 @@ export function Team() {
             s'affichent de toute façon à l'écran, une seule fois.
           </p>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(cardMember)}
+        onClose={() => setCardMember(null)}
+        title={<StaticText source="Carte du personnel" />}
+        description={cardMember ? `${cardMember.name} — ${cardMember.staffRoleLabel}` : undefined}
+        footer={<Button variant="ghost" onClick={() => setCardMember(null)}><StaticText source="Fermer" /></Button>}
+      >
+        {cardMember && <StaffCardDialog memberId={cardMember.id} canManage={isAdmin} />}
       </Modal>
 
       <Modal

@@ -13,6 +13,7 @@ import { tenantFeatureEnabled } from './tenant-features.js';
 import { readContent } from './content.js';
 import { publicAppUrl } from './env.js';
 import { listCustomPlans, STANDARD_ADDITION_PLAN_IDS } from './plans.js';
+import { issueStaffCardIfMissing } from './staffCards.js';
 
 /* ------------------------------- Offres ---------------------------------- */
 
@@ -1335,6 +1336,7 @@ export function ensureSuperAdmin(emailOverride, idOverride) {
     id, email, hashPassword(password), name, process.env.SUPERADMIN_PHONE || null,
     name, ts, ts,
   );
+  issueStaffCardIfMissing(id);
   return { id, created: true, passwordReset: false, email };
 }
 

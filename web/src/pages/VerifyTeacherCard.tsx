@@ -10,6 +10,7 @@ import { formatDate, formatDateTime } from '../lib/format';
 interface VerifyTeacherResponse {
   verified: boolean;
   reason: string;
+  kind?: 'staff' | string;
   message?: string;
   card?: {
     code: string;
@@ -109,7 +110,7 @@ export function VerifyTeacherCard() {
               </div>
               <div className="verify-ident-text">
                 <h1>{card.name}</h1>
-                <p>Personnel enseignant · {card.subject}</p>
+                <p>{state.data?.kind === 'staff' ? 'Personnel de l’établissement' : 'Personnel enseignant'} · {card.subject}</p>
                 {card.code && <span className="verify-code">{card.code}</span>}
               </div>
             </div>

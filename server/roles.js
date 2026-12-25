@@ -372,6 +372,8 @@ const ALWAYS_ALLOWED = new Set([
   'support', 'public', 'health', 'diagnostics', 'subjects', 'menu', 'integrations',
   // Espace ministère : son garde (requireMinistry) contrôle chaque route.
   'ministry',
+  // Carte du personnel : chaque route vérifie elle-même le compte (sa carte, ou direction/super-administration).
+  'staff-cards',
 ]);
 
 /** Module exigé pour un chemin d'API, ou null si la ressource est libre. */

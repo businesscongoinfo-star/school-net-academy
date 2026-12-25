@@ -2033,6 +2033,13 @@ export function migrate() {
   // Établissement d'origine du compte : il reste connu même quand la direction
   // ouvre un autre de ses établissements (`tenant_id` suit alors le point de vue).
   ensureColumn('users', 'home_tenant_id', 'TEXT');
+  // Carte du personnel (administration et agents, hors ministère) : NFC, impression et vérification.
+  ensureColumn('users', 'card_code', 'TEXT');
+  ensureColumn('users', 'card_nfc_tag', 'TEXT');
+  ensureColumn('users', 'card_issued_at', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_card_code ON users(card_code) WHERE card_code IS NOT NULL');
+  // Reprise des cartes du personnel : backfillStaffCards() au démarrage, après le semis ;
+  // les nouveaux comptes reçoivent leur carte à la création ou à la première consultation.
   // Colonnes ajoutées pour le volet universitaire (bases créées avant cette version)
   ensureColumn('students', 'student_type', "TEXT NOT NULL DEFAULT 'eleve'");
   ensureColumn('students', 'program_id', 'TEXT');
@@ -2053,6 +2060,8 @@ export function migrate() {
   ensureColumn('users', 'platform_role', 'TEXT');
   ensureColumn('users', 'platform_custom_role_id', 'TEXT');
   ensureColumn('users', 'tenant_id', 'TEXT');
+  // Index NFC : créé après la colonne tenant_id (bases neuves comprises).
+  db.exec('CREATE INDEX IF NOT EXISTS idx_users_card_nfc ON users(card_nfc_tag) WHERE card_nfc_tag IS NOT NULL');
   try {
     db.exec('CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id, role);');
     db.exec('CREATE INDEX IF NOT EXISTS idx_users_staff ON users(tenant_id, staff_role);');

@@ -6,6 +6,18 @@ import { LANDING_TRANSLATIONS } from './landing-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  // Carte du personnel : recto, verso, NFC et gestion par la direction
+  "Présentez-la à l’entrée et pour tout contrôle du personnel.": ["Present it at entry and for any staff check.", "Ikaonyeshe kwenye lango la kuingia na kwa ukaguzi wowote wa wafanyakazi.", "اعرضها عند المدخل وعند أي تفتيش للموظفين.", "Apresente-a na entrada e em qualquer controle do pessoal."],
+  "En cas de perte, prévenez la direction sans délai.": ["If lost, notify the management without delay.", "Ukipoteza, toa taarifa kwa uongozi mara moja.", "في حال الفقدان، أبلغ الإدارة فورًا.", "Em caso de perda, avise a direção sem demora."],
+  "CARTE DU PERSONNEL": ["STAFF CARD", "KADI YA WAFANYAKAZI", "بطاقة الموظفين", "CARTÃO DO PESSOAL"],
+  "Identifiant du badge NFC": ["NFC badge ID", "Kitambulisho cha beji ya NFC", "معرّف بطاقة NFC", "Identificador do crachá NFC"],
+  "Numéro ou code du badge remis à ce membre (facultatif)": ["Number or code of the badge given to this member (optional)", "Namba au msimbo wa beji aliyopewa mwanachama huyu (si lazima)", "رقم أو رمز البطاقة المسلّمة لهذا العضو (اختياري)", "Número ou código do crachá entregue a este membro (opcional)"],
+  "Ex. 04A2B3C4": ["E.g. 04A2B3C4", "Mfano: 04A2B3C4", "مثال: 04A2B3C4", "Ex.: 04A2B3C4"],
+  "Enregistrer le badge": ["Save badge", "Hifadhi beji", "حفظ البطاقة", "Guardar crachá"],
+  "Badge NFC ·": ["NFC badge ·", "Beji ya NFC ·", "بطاقة NFC ·", "Crachá NFC ·"],
+  "Chargement de la carte…": ["Loading card…", "Kadi inapakiwa…", "جارٍ تحميل البطاقة…", "A carregar o cartão…"],
+  "Carte du personnel": ["Staff card", "Kadi ya wafanyakazi", "بطاقة الموظفين", "Cartão do pessoal"],
+  "Personnel de l’établissement": ["School staff", "Wafanyakazi wa shule", "موظفو المؤسسة", "Pessoal do estabelecimento"],
   // Cartes élève et personnel : recto, verso, image, PDF et impression
   "CONDITIONS D’USAGE": ["TERMS OF USE", "MASHARTI YA MATUMIZI", "شروط الاستخدام", "CONDIÇÕES DE USO"],
   "Carte strictement personnelle et non transférable.": ["This card is strictly personal and non-transferable.", "Kadi hii ni ya mtu binafsi pekee na haihamishiki.", "هذه البطاقة شخصية تمامًا وغير قابلة للتحويل.", "Este cartão é estritamente pessoal e intransferível."],
