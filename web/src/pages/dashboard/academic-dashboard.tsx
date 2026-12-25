@@ -18,6 +18,7 @@ import {
 } from '../../components/ui';
 import { MethodDonut, RevenueChart } from '../../components/charts';
 import { MessagesCard, PublicationsCard } from '../../components/school-comms';
+import { greeting } from '../../lib/greeting';
 
 export type AcademicDashboardMode = Extract<InstitutionDashboardMode, 'university' | 'institute' | 'training'>;
 
@@ -105,13 +106,6 @@ const PROFILES: Record<AcademicDashboardMode, {
 };
 
 const SETUP_DISMISSED_PREFIX = 'sna.academic-setup.dismissed.';
-
-function greeting() {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Bonjour';
-  if (hour < 18) return 'Bon après-midi';
-  return 'Bonsoir';
-}
 
 function stepsFor(mode: AcademicDashboardMode, data?: DashboardData): SetupStep[] {
   const learners = data?.university.students ?? data?.kpis.universityStudents ?? 0;

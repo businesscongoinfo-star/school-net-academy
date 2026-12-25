@@ -5,6 +5,7 @@ import { parseBody, asyncHandler, notFound, forbidden, badRequest, schoolIdOf } 
 import { recordAudit } from '../audit.js';
 import { notify } from '../platform.js';
 import { notifyStaff, notifyTicketCreator } from '../notify.js';
+import { ticketReference } from '../support-reference.js';
 
 /**
  * Support vu depuis l'établissement : la direction, les parents (et
@@ -22,18 +23,6 @@ const router = Router();
 
 const CATEGORIES = ['technique', 'acces', 'facturation', 'formation', 'donnees', 'autre'];
 const PRIORITIES = ['basse', 'normale', 'haute', 'urgente'];
-
-function ticketReference() {
-  const year = new Date().getFullYear();
-  const row = get('SELECT COUNT(*) AS c FROM support_tickets');
-  let n = (row?.c ?? 0) + 1;
-  let reference = `TCK-${year}-${String(n).padStart(4, '0')}`;
-  while (get('SELECT 1 AS x FROM support_tickets WHERE reference = ?', reference)) {
-    n += 1;
-    reference = `TCK-${year}-${String(n).padStart(4, '0')}`;
-  }
-  return reference;
-}
 
 const ticketOut = (row) => ({
   id: row.id,

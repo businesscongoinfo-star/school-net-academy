@@ -87,6 +87,7 @@ import {
 import {
   deferSuperAdminAlert, deferUserSuspensionAlert, deferSchoolStatusAlert, deferConfirmedFeePayment,
 } from '../superadmin-alerts.js';
+import { ticketReference } from '../support-reference.js';
 
 const router = Router();
 
@@ -4388,18 +4389,6 @@ const TICKET_STATUS_LABEL = {
 };
 const TICKET_PRIORITIES = ['basse', 'normale', 'haute', 'urgente'];
 const TICKET_CATEGORIES = ['technique', 'acces', 'facturation', 'formation', 'donnees', 'autre'];
-
-function ticketReference() {
-  const year = new Date().getFullYear();
-  const row = get('SELECT COUNT(*) AS c FROM support_tickets');
-  let n = (row?.c ?? 0) + 1;
-  let reference = `TCK-${year}-${String(n).padStart(4, '0')}`;
-  while (get('SELECT 1 AS x FROM support_tickets WHERE reference = ?', reference)) {
-    n += 1;
-    reference = `TCK-${year}-${String(n).padStart(4, '0')}`;
-  }
-  return reference;
-}
 
 export function ticketPublic(row, messages = null) {
   if (!row) return null;
