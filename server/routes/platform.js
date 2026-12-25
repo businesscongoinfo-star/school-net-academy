@@ -78,6 +78,7 @@ import {
 import { publicAppUrl } from '../env.js';
 import { issueAccessLink, deliverAccessLink } from '../access-links.js';
 import { tenantFeatureEnabled } from '../tenant-features.js';
+import { issueStaffCardIfMissing } from '../staffCards.js';
 import { AFRICAN_COUNTRIES } from '../africanCountries.js';
 import {
   NEWS_SETTINGS_KEY, NEWS_SOURCES_KEY, getNewsSources, officialFeedInput, publicEducationNews, resolveOfficialFeed,
@@ -588,6 +589,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
     'Direction', tenantId, ts, ts,
   );
   run('UPDATE tenants SET owner_id = ? WHERE id = ?', userId, tenantId);
+  issueStaffCardIfMissing(userId);
 
   if (data.newsletter) {
     const existing = get('SELECT id FROM newsletter_subscribers WHERE email = ?', email);
@@ -755,6 +757,7 @@ router.post('/tenants', requirePlatform('manager', 'closer'), asyncHandler(async
   );
   const accessLink = issueAccessLink({ userId, tenantId, createdBy: req.user.id, kind: 'direction' });
   run('UPDATE tenants SET owner_id = ? WHERE id = ?', userId, tenantId);
+  issueStaffCardIfMissing(userId);
 
   notify({
     userId, tenantId, kind: 'bienvenue',
@@ -2538,6 +2541,7 @@ router.post('/staff', requirePlatform('manager'), asyncHandler(async (req, res) 
     staffRole.label, '#0f766e', staffRole.platformRole, staffRole.customRoleId, ts, ts,
     data.password ? 0 : 1,
   );
+  issueStaffCardIfMissing(id);
   const member = {
     id, name: data.name.trim(), email, platformRole: staffRole.platformRole,
     customRoleId: staffRole.customRoleId, roleLabel: staffRole.label, phone: data.phone ?? null,

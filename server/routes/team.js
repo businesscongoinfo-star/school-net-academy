@@ -15,6 +15,7 @@ import { mailDeliverySummary, renderEmail, sendMail } from '../mailer.js';
 import { recordAudit } from '../audit.js';
 import { deferUserSuspensionAlert } from '../superadmin-alerts.js';
 import { schoolJoinRequestsFor } from '../schoolJoin.js';
+import { issueStaffCardIfMissing } from '../staffCards.js';
 
 /**
  * Équipe de l'établissement.
@@ -341,6 +342,7 @@ router.post('/', asyncHandler(async (req, res) => {
     throw error;
   }
 
+  issueStaffCardIfMissing(id);
   const createdMember = get('SELECT * FROM users WHERE id = ?', id);
   const delivery = await deliverTeamAccessLink(createdMember, accessLink);
   res.status(201).json({

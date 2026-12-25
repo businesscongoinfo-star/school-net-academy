@@ -7,6 +7,7 @@ import { readReceiptVerificationToken } from '../receiptVerification.js';
 import { schoolLocalDate } from '../attendanceAutomation.js';
 import { cardTypeForStudent } from '../cardTypes.js';
 import { cardDatesFor, cardDateStatus } from '../cardValidity.js';
+import { isStaffCardAccount, staffCardRoleLabel } from '../staffCards.js';
 
 /**
  * Vérification publique d'une carte scolaire.
@@ -138,6 +139,37 @@ router.get('/receipt/:token', asyncHandler(async (req, res) => {
   });
 }));
 
+/** Réponse de vérification pour une carte du personnel (même forme que la carte enseignant). */
+function staffVerification(staff) {
+  const active = staff.status === 'actif';
+  const brand = brandingOf(staff.tenantId ?? null);
+  const parts = String(staff.name ?? '').trim().split(/\s+/);
+  return {
+    verified: active,
+    reason: active ? 'valid' : 'inactive',
+    kind: 'staff',
+    card: {
+      code: staff.cardCode,
+      name: staff.name,
+      firstName: parts[0] ?? '',
+      lastNameInitial: parts.length > 1 ? `${parts[parts.length - 1][0]}.` : '',
+      employeeNumber: null,
+      subject: staffCardRoleLabel(staff),
+      photo: null,
+      status: active ? 'actif' : 'suspendu',
+      issuedAt: toIsoDay(staff.issuedAt),
+    },
+    school: {
+      name: staff.tenantId ? (staff.schoolName ?? brand.schoolName) : brand.platformName ?? brand.schoolName,
+      short: brand.schoolShort,
+      city: brand.city ?? 'Brazzaville',
+      logo: brand.logo,
+    },
+    checkedAt: new Date().toISOString(),
+    notice: 'Vérification d’authenticité uniquement — aucune coordonnée privée n’est communiquée.',
+  };
+}
+
 /** Vérification publique d'un QR de carte professionnelle enseignant. */
 router.get('/teacher/:code', asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -155,6 +187,13 @@ router.get('/teacher/:code', asyncHandler(async (req, res) => {
       t.card_issued_at AS issuedAt,t.photo_thumb AS photoThumb,t.school_id AS schoolId
     FROM teachers t WHERE t.card_code=? LIMIT 1`, code);
   if (!row) {
+    // Carte du personnel (direction, agents, équipe plateforme) : même page de vérification.
+    const staff = get(`SELECT u.id, u.name, u.role, u.staff_role AS staffRole, u.platform_role AS platformRole,
+        u.status, u.tenant_id AS tenantId, u.ministry_id AS ministryId, u.card_code AS cardCode,
+        u.card_issued_at AS issuedAt,
+        (SELECT name FROM tenants t WHERE t.id = u.tenant_id) AS schoolName
+      FROM users u WHERE u.card_code = ? AND u.deleted_at IS NULL LIMIT 1`, code);
+    if (isStaffCardAccount(staff)) return res.json(staffVerification(staff));
     return res.status(404).json({
       verified: false, reason: 'unknown',
       message: 'Cette carte professionnelle n’est pas reconnue par un établissement.',

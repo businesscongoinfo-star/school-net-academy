@@ -1212,3 +1212,23 @@ export interface AuditResponse {
   total: number;
   actions: string[];
 }
+
+/** Carte du personnel (administration de l'établissement ou équipe plateforme). */
+export interface StaffCard {
+  id: string;
+  firstName: string;
+  lastName: string;
+  subject: string;
+  employeeNumber: string | null;
+  photo: string | null;
+  cardCode: string | null;
+  cardNfcTag: string | null;
+  cardIssuedAt: string | null;
+  schoolName: string;
+  signature: string | null;
+  stamp: string | null;
+  signerName: string | null;
+  signerTitle: string | null;
+  status: string;
+  kind: 'etablissement' | 'plateforme';
+}
