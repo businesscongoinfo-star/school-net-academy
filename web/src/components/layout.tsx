@@ -108,6 +108,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
       { to: '/app/apprendre', label: 'Apprendre à la maison', icon: BookOpen, roles: ['parent'], service: 'cours_en_ligne' },
       { to: '/app/tuteur', label: 'Assistant pédagogique', icon: BookOpen, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'courses', service: 'assistant_pedagogique' },
       { to: '/app/dictionnaire', label: 'Dictionnaire', icon: BookOpen, roles: ['admin', 'teacher', 'parent', 'staff'], service: 'dictionnaire' },
+      { to: '/app/calendrier', label: 'Calendrier', icon: CalendarDays, roles: ['admin', 'teacher', 'parent', 'staff'] },
       { to: '/app/annonces', label: 'Annonces', icon: Megaphone, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'announcements', service: 'communication' }
     ],
   },

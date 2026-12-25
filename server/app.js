@@ -71,6 +71,7 @@ import { installManifest } from './pwaManifest.js';
 import aiRoutes from './routes/ai.js';
 import tutorRoutes from './routes/tutor.js';
 import dictionaryRoutes from './routes/dictionary.js';
+import { calendarRouter, calendarCountryRouter } from './routes/calendar.js';
 import { requireTenantFeature } from './tenant-features.js';
 import { publicRouter as contentRoutes, adminRouter as contentAdminRoutes } from './routes/content.js';
 import publicDirectoryRoutes from './routes/public.js';
@@ -910,6 +911,9 @@ app.use('/api/verify', verifyRoutes);
 app.use('/api/learning/tutor', requireAuth, schoolGate, tenantGate, moduleGate('cours_en_ligne'), requireTenantFeature('assistant_pedagogique'), tutorRoutes);
 // Dictionnaire : ouvert seulement si la super-administration l'autorise pour l'établissement.
 app.use('/api/dictionary', requireAuth, schoolGate, tenantGate, dictionaryRoutes);
+// Calendrier : pays (super-administration) puis établissement (lecture pour l'équipe et les familles).
+app.use('/api/calendar/countries', requireAuth, calendarCountryRouter);
+app.use('/api/calendar', requireAuth, schoolGate, tenantGate, calendarRouter);
 app.use('/api/ai', aiRoutes);
 // Contenu du site public : lecture libre, écriture réservée à l'équipe plateforme.
 app.use('/api/platform/content', contentAdminRoutes);

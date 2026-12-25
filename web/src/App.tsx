@@ -34,6 +34,7 @@ const MinistryPortal = lazy(() => import('./pages/Ministry').then((module) => ({
 const Learning = lazy(() => import('./pages/Learning').then((module) => ({ default: module.Learning })));
 const TutorPage = lazy(() => import('./pages/TutorPage').then((module) => ({ default: module.TutorPage })));
 const DictionaryPage = lazy(() => import('./pages/Dictionary').then((module) => ({ default: module.DictionaryPage })));
+const CalendarPage = lazy(() => import('./pages/CalendarPage').then((module) => ({ default: module.CalendarPage })));
 const Announcements = lazy(() => import('./pages/Announcements').then((module) => ({ default: module.Announcements })));
 const Support = lazy(() => import('./pages/Support').then((module) => ({ default: module.Support })));
 const Messages = lazy(() => import('./pages/Messages').then((module) => ({ default: module.Messages })));
@@ -359,6 +360,7 @@ export function App() {
         <Route path="apprendre" element={page(<RoleGate roles={['parent']} service="cours_en_ligne"><Learning /></RoleGate>)} />
         <Route path="tuteur" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="courses" service="assistant_pedagogique"><TutorPage /></RoleGate>)} />
         <Route path="dictionnaire" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']}><DictionaryPage /></RoleGate>)} />
+        <Route path="calendrier" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']}><CalendarPage /></RoleGate>)} />
         <Route path="annonces" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="announcements" service="communication"><Announcements /></RoleGate>)} />
         <Route path="messages" element={page(<RoleGate roles={['admin', 'teacher', 'parent', 'staff']} module="announcements" service="communication"><Messages /></RoleGate>)} />
         <Route path="residences" element={page(<RoleGate roles={['admin', 'teacher', 'staff']} module="residences" service="residences"><Residences /></RoleGate>)} />

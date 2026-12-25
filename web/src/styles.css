@@ -7236,3 +7236,26 @@ kbd {
 .dictionary-example { color: var(--ink-600, #4b5563); font-style: italic; }
 .dictionary-example span { font-style: normal; font-weight: 600; }
 .dictionary-translation small { color: var(--ink-500, #6b7280); margin-inline-start: 6px; }
+
+/* Calendrier scolaire : année, trimestres, jours fériés et réglages. */
+.calendar-summary { display: flex; gap: 14px; align-items: flex-start; }
+.calendar-summary-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 12px; background: var(--surface-2, #eef6f4); color: var(--primary, #0f766e); }
+.calendar-summary p { margin: 4px 0 0; }
+.calendar-title { margin: 0 0 10px; font-size: 16px; }
+.calendar-muted { color: var(--ink-500, #6b7280); font-size: 14px; }
+.calendar-holidays { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.calendar-holidays li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto auto; gap: 8px 12px; align-items: center; border-bottom: 1px solid var(--line, #e5e7eb); padding-bottom: 8px; }
+.calendar-holiday-date { font-weight: 600; text-transform: capitalize; }
+.calendar-holiday-label { overflow-wrap: anywhere; }
+.calendar-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 9px; border: 1px solid var(--line-strong, #d6dedb); background: var(--surface, #fff); color: #b42318; cursor: pointer; }
+.calendar-icon-button:disabled { opacity: 0.5; cursor: not-allowed; }
+.calendar-form { display: grid; gap: 10px; margin-bottom: 18px; }
+.calendar-form label { display: grid; gap: 4px; font-size: 14px; }
+.calendar-form textarea { font-family: inherit; }
+.calendar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.calendar-notice { color: #0f766e; font-size: 14px; }
+.calendar-error { color: #b42318; font-size: 14px; }
+@media (max-width: 640px) {
+  .calendar-holidays li { grid-template-columns: minmax(0, 1fr) auto; }
+  .calendar-holidays li small { grid-column: 1 / -1; }
+}

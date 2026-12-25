@@ -1386,6 +1386,35 @@ CREATE TABLE IF NOT EXISTS report_settings (
   updated_at TEXT NOT NULL
 );
 
+-- Calendrier scolaire ou académique : réglage par établissement, ou par pays à défaut.
+CREATE TABLE IF NOT EXISTS school_calendars (
+  school_id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('scolaire','academique')),
+  start_month INTEGER NOT NULL,
+  start_day INTEGER NOT NULL,
+  periods INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS country_calendars (
+  country_code TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('scolaire','academique')),
+  start_month INTEGER NOT NULL,
+  start_day INTEGER NOT NULL,
+  periods INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+);
+-- Jours fériés : portée « school:<id> » (saisie ou CSV de l'établissement) ou « country:<CODE> » (pays).
+CREATE TABLE IF NOT EXISTS public_holidays (
+  id TEXT PRIMARY KEY,
+  scope_key TEXT NOT NULL,
+  date TEXT NOT NULL,
+  label TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('manual','csv','api')),
+  created_at TEXT NOT NULL,
+  UNIQUE (scope_key, date)
+);
+CREATE INDEX IF NOT EXISTS idx_public_holidays_scope ON public_holidays(scope_key, date);
+
 -- Demandes d'établissements : modèle officiel du pays (photo ou scan), validé par la super-administration.
 CREATE TABLE IF NOT EXISTS report_model_requests (
   id TEXT PRIMARY KEY,
