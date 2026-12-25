@@ -22,6 +22,7 @@ export const NEWS_DEFAULT_SETTINGS = Object.freeze({
 const MAX_FEED_BYTES = 1_500_000;
 const NEWS_WINDOW_HOURS = 36;
 const MAX_OFFICIAL_FEED_SOURCES = 108;
+const MAX_REDIRECTS = 3;
 const MAX_FEED_CONCURRENCY = 24;
 const FINAL_PUBLICATION_STATUSES = new Set([
   'published', 'published_partial', 'skipped_no_sources', 'skipped_no_news',
@@ -239,23 +240,42 @@ export function parseOfficialFeed(payload, source, fetchedAt = new Date()) {
   return entries;
 }
 
-async function fetchOfficialFeed(source, fetcher, at) {
-  const feedUrl = validateOfficialFeedUrl(source.feedUrl);
-  if (!feedUrl) throw new Error('Flux HTTPS non valide.');
-  const options = {
-    headers: {
-      accept: 'application/atom+xml, application/rss+xml, application/feed+json, application/json, application/xml, text/xml;q=0.9',
-      'accept-encoding': 'identity',
-    },
-    redirect: 'error', signal: AbortSignal.timeout(9_000),
-  };
-  const response = fetcher ? await fetcher(feedUrl, options) : await secureHttpsGet(feedUrl, options);
-  if (!response.ok) throw new Error(`Flux inaccessible (${response.status}).`);
-  const declaredSize = Number(response.headers?.get?.('content-length') ?? 0);
-  if (declaredSize > MAX_FEED_BYTES) throw new Error('Flux trop volumineux.');
-  const body = await response.text();
-  if (Buffer.byteLength(body, 'utf8') > MAX_FEED_BYTES) throw new Error('Flux trop volumineux.');
-  const trimmed = String(body).replace(/^\uFEFF/, '').trim();
+const FEED_REQUEST_OPTIONS = Object.freeze({
+  headers: {
+    accept: 'application/atom+xml, application/rss+xml, application/feed+json, application/json, application/xml, text/xml;q=0.9',
+    'accept-encoding': 'identity',
+  },
+  signal: undefined,
+});
+
+/**
+ * Suit les redirections du même site uniquement (http→https, www, slash final…).
+ * Chaque saut est revalidé (HTTPS, hôte public) : une redirection vers un autre site est refusée.
+ */
+async function fetchWithRedirects(url, fetcher, options) {
+  let current = url;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    const response = fetcher
+      ? await fetcher(current, { ...options, redirect: 'manual' })
+      : await secureHttpsGet(current, options);
+    const status = Number(response.status ?? 0);
+    if (status >= 300 && status < 400) {
+      const location = response.headers?.get?.('location');
+      if (!location) throw new Error(`Redirection sans adresse (${status}).`);
+      const next = validateOfficialFeedUrl(new URL(location, current).toString());
+      if (!next || hostKey(next) !== hostKey(current)) throw new Error('Redirection vers un autre site refusée.');
+      current = next;
+      continue;
+    }
+    return { response, url: current };
+  }
+  throw new Error('Trop de redirections.');
+}
+
+const hostKey = (value) => new URL(value).hostname.replace(/^www\./, '');
+
+/** Corps de réponse : un flux RSS/Atom ou une API JSON reconnue, sinon erreur explicite. */
+function feedItemsFromBody(trimmed, source, at) {
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     let json;
     try { json = JSON.parse(trimmed); } catch { throw new Error('Réponse API JSON invalide.'); }
@@ -264,7 +284,70 @@ async function fetchOfficialFeed(source, fetcher, at) {
   } else if (!/<(?:[\w.-]+:)?(?:rss|feed|RDF)\b/i.test(trimmed) && !/<(?:[\w.-]+:)?(?:item|entry)\b/i.test(trimmed)) {
     throw new Error('Réponse non reconnue comme un flux RSS/Atom.');
   }
-  return parseOfficialFeed(trimmed, { ...source, feedUrl }, at);
+  return parseOfficialFeed(trimmed, source, at);
+}
+
+async function fetchOfficialFeed(source, fetcher, at) {
+  const feedUrl = validateOfficialFeedUrl(source.feedUrl);
+  if (!feedUrl) throw new Error('Flux HTTPS non valide.');
+  const options = { ...FEED_REQUEST_OPTIONS, signal: AbortSignal.timeout(9_000) };
+  const { response } = await fetchWithRedirects(feedUrl, fetcher, options);
+  if (!response.ok) throw new Error(`Flux inaccessible (${response.status}).`);
+  const declaredSize = Number(response.headers?.get?.('content-length') ?? 0);
+  if (declaredSize > MAX_FEED_BYTES) throw new Error('Flux trop volumineux.');
+  const body = await response.text();
+  if (Buffer.byteLength(body, 'utf8') > MAX_FEED_BYTES) throw new Error('Flux trop volumineux.');
+  const trimmed = String(body).replace(/^\uFEFF/, '').trim();
+  return feedItemsFromBody(trimmed, { ...source, feedUrl }, at);
+}
+
+const FEED_LINK_TYPE_RE = /^(application\/(rss|atom)\+xml|application\/feed\+json|application\/json)$/i;
+const COMMON_FEED_PATHS = Object.freeze(['/rss.xml', '/feed', '/feed.xml', '/rss']);
+const MAX_DISCOVERY_ATTEMPTS = 4;
+
+/** Ajoute l'adresse d'un site ministériel : une page d'accueil est acceptée, son flux officiel est recherché. */
+/** Adresse saisie : http:// est essayé en https:// (le reste est vérifié par validateOfficialFeedUrl). */
+export function officialFeedInput(value) {
+  return String(value ?? '').trim().replace(/^http:\/\//i, 'https://');
+}
+
+export async function resolveOfficialFeed(input, fetcher = null, at = new Date(), meta = {}) {
+  const verifyMeta = { id: 'verify', countryCode: meta.countryCode ?? null, countryName: meta.countryName ?? null, region: meta.region ?? null, ministryName: meta.ministryName ?? null };
+  const start = validateOfficialFeedUrl(input);
+  if (!start) throw new Error('Utilisez uniquement l’adresse HTTPS d’un site ou d’un flux officiel.');
+  const { response, url } = await fetchWithRedirects(start, fetcher, { ...FEED_REQUEST_OPTIONS, signal: AbortSignal.timeout(9_000) });
+  if (!response.ok) throw new Error(`Adresse inaccessible (${response.status}).`);
+  const body = await response.text();
+  if (Buffer.byteLength(body, 'utf8') > MAX_FEED_BYTES) throw new Error('Page trop volumineuse.');
+  const trimmed = String(body).replace(/^\uFEFF/, '').trim();
+
+  // Cas 1 : l'adresse est déjà un flux.
+  if (trimmed.startsWith('{') || trimmed.startsWith('[') || /<(?:[\w.-]+:)?(?:rss|feed|RDF)\b/i.test(trimmed)) {
+    const items = feedItemsFromBody(trimmed, { ...verifyMeta, feedUrl: url }, at);
+    return { feedUrl: url, websiteUrl: null, discovered: false, count: items.length, sample: items.slice(0, 3).map(({ title, sourceUrl, publishedAt }) => ({ title, sourceUrl, publishedAt })) };
+  }
+
+  // Cas 2 : page d'accueil. On cherche les liens de flux déclarés, puis les chemins courants.
+  const declared = [];
+  for (const [tag] of trimmed.matchAll(/<link\b[^>]*>/gi)) {
+    const type = /type\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1] ?? '';
+    const rel = /rel\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1] ?? '';
+    const href = /href\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
+    if (href && /alternate/i.test(rel) && FEED_LINK_TYPE_RE.test(type.trim())) declared.push(href.replace(/&amp;/g, '&'));
+  }
+  const candidates = [...declared, ...COMMON_FEED_PATHS]
+    .map((href) => { try { return validateOfficialFeedUrl(new URL(href, url).toString()); } catch { return null; } })
+    .filter(Boolean)
+    .filter((href, index, all) => all.indexOf(href) === index)
+    .filter((href) => hostKey(href) === hostKey(url))
+    .slice(0, MAX_DISCOVERY_ATTEMPTS);
+  for (const candidate of candidates) {
+    try {
+      const items = await fetchOfficialFeed({ ...verifyMeta, feedUrl: candidate }, fetcher, at);
+      return { feedUrl: candidate, websiteUrl: url, discovered: true, count: items.length, sample: items.slice(0, 3).map(({ title, sourceUrl, publishedAt }) => ({ title, sourceUrl, publishedAt })) };
+    } catch { /* candidat suivant */ }
+  }
+  throw new Error('Aucun flux RSS/Atom ou API trouvé sur ce site. Collez directement l’adresse du flux officiel.');
 }
 
 async function allSettledLimited(items, limit, mapper) {
@@ -328,6 +411,24 @@ async function generateEditorialCopy(stories, slotName, fetcher = fetch) {
     throw new Error('Le contenu généré est trop court pour être publié.');
   }
   return copy;
+}
+
+/** Édition sans IA : titres, résumés et liens des actualités vérifiées, avec un texte fixe. */
+export function templatedNewsCopy(stories, slotName) {
+  const moment = slotName === 'morning' ? 'du matin' : 'du soir';
+  const count = stories.length;
+  const clip = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const subject = clip(`Actualités éducatives officielles ${moment}`, 110);
+  const title = clip(`${count} annonce${count > 1 ? 's' : ''} officielle${count > 1 ? 's' : ''} de l’éducation`, 140);
+  const excerpt = clip('Sélection d’annonces publiées par les ministères de l’éducation, vérifiées à la source officielle.', 280);
+  const lines = stories.slice(0, 8).map((item) => `• ${clip(item.countryName, 60)} · ${clip(item.ministryName, 140)} — ${clip(item.title, 200)}\n  ${clip(item.summary, 220)}`);
+  const body = [
+    `Édition ${moment} de School Net Academy : voici les dernières annonces officielles relevées sur les sites des ministères de l’éducation.`,
+    ...lines,
+    'Chaque information renvoie à sa source officielle ci-dessous. Vérifiez les détails auprès du ministère concerné avant toute décision.',
+    'School Net Academy aide les écoles et universités à gérer élèves, équipe, présences, résultats et communication dans un espace numérique.',
+  ].join('\n\n').slice(0, 5000);
+  return { subject, title, excerpt, body };
 }
 
 function sourceLinksFor(items) {
@@ -442,7 +543,14 @@ export async function runScheduledEducationNews({
       new Date(cutoff).toISOString(), fetchedAt.toISOString(), ...NEWS_PUBLICATION_REGIONS);
       if (!stories.length) return finish('skipped_no_news', 'Aucune actualité officielle récente et non publiée dans la fenêtre de 36 heures.', { fetched: fetchedCount });
 
-      const copy = await generator(stories, slot.slotName, fetcher ?? fetch);
+      let copy;
+      try {
+        copy = await generator(stories, slot.slotName, fetcher ?? fetch);
+      } catch (aiError) {
+        // IA absente, clé retirée, quota dépassé : l'édition part quand même, rédigée à partir des sources vérifiées.
+        console.warn(`[news] rédaction IA indisponible, modèle sans IA utilisé : ${String(aiError?.message ?? aiError).slice(0, 160)}`);
+        copy = templatedNewsCopy(stories, slot.slotName);
+      }
       const sourceLinks = sourceLinksFor(stories);
       const campaignId = uid('nwc');
       const body = newsletterBody(copy, sourceLinks);

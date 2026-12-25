@@ -3870,13 +3870,15 @@ function NewsletterAutomationPanel({ notify }: { notify: (message: string, kind?
   });
   const addSource = useMutation({
     mutationFn: async () => {
-      return post<{ source: NewsroomSource; verifiedItems: number }>('/platform/newsletter-automation/sources', {
+      return post<{ source: NewsroomSource; verifiedItems: number; discovered?: boolean }>('/platform/newsletter-automation/sources', {
         countryCode, ministryName, feedUrl, officialConfirmed,
       });
     },
     onSuccess: (result) => {
       void refresh();
-      notify(t('Flux officiel ajouté · {count} actualité(s) détectée(s).', { count: result.verifiedItems }), 'success');
+      notify(result.discovered
+        ? t('Flux officiel trouvé sur le site · {count} actualité(s) détectée(s).', { count: result.verifiedItems })
+        : t('Flux officiel ajouté · {count} actualité(s) détectée(s).', { count: result.verifiedItems }), 'success');
       setMinistryName(''); setFeedUrl(''); setOfficialConfirmed(false);
     },
     onError: (error) => notify(error instanceof ApiError ? error.message : t('Flux impossible à vérifier.'), 'error'),
@@ -3954,7 +3956,7 @@ function NewsletterAutomationPanel({ notify }: { notify: (message: string, kind?
 
         <form className="newsletter-feed-form" onSubmit={(event) => { event.preventDefault(); addSource.mutate(); }}>
           <div className="newsletter-feed-form-heading">
-            <div><strong>{t('Ajouter un flux officiel')}</strong><span>{t('Le formulaire vérifie le RSS/API avant de l’enregistrer.')}</span></div>
+            <div><strong>{t('Ajouter un flux officiel')}</strong><span>{t('Collez le site du ministère : son flux officiel est recherché puis vérifié avant l’enregistrement. Un lien http est essayé en https.')}</span></div>
           </div>
           <div className="newsletter-feed-fields">
             <Field label={t('Pays')} htmlFor="news-feed-country">
@@ -3965,7 +3967,7 @@ function NewsletterAutomationPanel({ notify }: { notify: (message: string, kind?
             <Field label={t('Ministère')} htmlFor="news-feed-ministry">
               <Input id="news-feed-ministry" value={ministryName} maxLength={140} required onChange={(event) => setMinistryName(event.target.value)} placeholder={t('Ministère de l’Éducation et de la Formation professionnelle')} />
             </Field>
-            <Field label={t('URL du flux RSS/API officiel')} htmlFor="news-feed-url">
+            <Field label={t('URL du site ou du flux RSS/API officiel')} htmlFor="news-feed-url">
               <Input id="news-feed-url" type="url" value={feedUrl} maxLength={700} required onChange={(event) => setFeedUrl(event.target.value)} placeholder="https://…" />
             </Field>
           </div>

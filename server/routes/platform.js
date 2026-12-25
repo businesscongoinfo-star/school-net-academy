@@ -76,7 +76,7 @@ import { issueAccessLink, deliverAccessLink } from '../access-links.js';
 import { tenantFeatureEnabled } from '../tenant-features.js';
 import { AFRICAN_COUNTRIES } from '../africanCountries.js';
 import {
-  NEWS_SETTINGS_KEY, NEWS_SOURCES_KEY, getNewsSources, previewOfficialFeed, publicEducationNews,
+  NEWS_SETTINGS_KEY, NEWS_SOURCES_KEY, getNewsSources, officialFeedInput, publicEducationNews, resolveOfficialFeed,
   readNewsSettings, runNewsletterTestEdition, validateOfficialFeedUrl,
 } from '../newsAutomation.js';
 import {
@@ -2815,28 +2815,33 @@ router.post('/newsletter-automation/sources', requirePlatform('manager', 'market
   const data = parseBody(z.object({
     countryCode: z.string().trim().toUpperCase().length(2),
     ministryName: z.string().trim().min(3).max(140),
-    feedUrl: z.string().url().max(700),
+    feedUrl: z.string().trim().url().max(700),
     officialConfirmed: z.literal(true),
   }), req.body);
   const country = AFRICAN_COUNTRIES.find((item) => item.code === data.countryCode);
   if (!country) throw badRequest('Pays africain introuvable.');
-  const feedUrl = validateOfficialFeedUrl(data.feedUrl);
-  if (!feedUrl) throw badRequest('Utilisez uniquement l’URL HTTPS d’un flux RSS/API officiel, sans redirection locale.');
+  // Un lien http:// est essayé en https:// ; un site ou un flux sans HTTPS reste refusé.
+  const input = officialFeedInput(data.feedUrl);
   const sources = getNewsSources();
   if (sources.length >= 108) throw badRequest('La limite de 108 flux officiels est atteinte (jusqu’à deux ministères par pays).');
+  let resolved;
+  try {
+    resolved = await resolveOfficialFeed(input, null, new Date(), {
+      countryCode: country.code, countryName: country.name, region: country.region, ministryName: data.ministryName,
+    });
+  } catch (error) {
+    throw badRequest(error?.message || 'Site ou flux officiel impossible à vérifier.');
+  }
+  const feedUrl = resolved.feedUrl;
   if (sources.some((item) => item.feedUrl === feedUrl)) throw conflict('Ce flux est déjà enregistré.');
-  const verified = await previewOfficialFeed({
-    id: 'verify', countryCode: country.code, countryName: country.name, region: country.region,
-    ministryName: data.ministryName, feedUrl,
-  });
   const source = {
     id: uid('nfs'), countryCode: country.code, countryName: country.name, region: country.region,
-    ministryName: data.ministryName, feedUrl, active: true, officialConfirmedAt: now(), addedBy: req.user.id,
+    ministryName: data.ministryName, feedUrl, websiteUrl: resolved.websiteUrl, active: true, officialConfirmedAt: now(), addedBy: req.user.id,
   };
   setSetting(NEWS_SOURCES_KEY, [...sources, source]);
   recordAudit({ req, action: 'newsletter_automation.source_added', entity: 'official_news_feed', entityId: source.id,
-    after: { countryCode: source.countryCode, region: source.region, ministryName: source.ministryName, host: new URL(feedUrl).hostname, verifiedItems: verified.count } });
-  res.status(201).json({ source, verifiedItems: verified.count, sample: verified.sample });
+    after: { countryCode: source.countryCode, region: source.region, ministryName: source.ministryName, host: new URL(feedUrl).hostname, verifiedItems: resolved.count, discovered: resolved.discovered } });
+  res.status(201).json({ source, verifiedItems: resolved.count, sample: resolved.sample, discovered: resolved.discovered });
 }));
 
 router.post('/newsletter-automation/test', requirePlatform('manager', 'marketing'), asyncHandler(async (req, res) => {
