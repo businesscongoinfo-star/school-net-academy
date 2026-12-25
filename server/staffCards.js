@@ -34,7 +34,9 @@ export function staffCardPayload(row) {
     email: row.email ?? null,
     phone: row.phone ?? null,
     employeeNumber: null,
-    photo: null,
+    photo: row.cardPhoto ?? row.profilePhoto ?? null,
+    photoSource: row.cardPhoto ? 'carte' : (row.profilePhoto ? 'profil' : null),
+    cardPhotoManual: Boolean(row.cardPhoto),
     cardCode: row.cardCode ?? null,
     cardNfcTag: row.nfcTag ?? null,
     cardIssuedAt: row.issuedAt ?? null,
@@ -68,6 +70,15 @@ export function backfillStaffCards() {
   for (const row of all("SELECT id FROM users WHERE card_code IS NULL AND role IN ('admin','staff') AND ministry_id IS NULL")) {
     issueStaffCardIfMissing(row.id);
   }
+}
+
+/** Compte du personnel d'un établissement retrouvé par code carte ou badge NFC (pointage). */
+export function staffByCardCode(schoolId, code) {
+  if (!schoolId || !code) return null;
+  return get(`SELECT id, name, role, status, tenant_id AS tenantId FROM users
+    WHERE tenant_id = ? AND deleted_at IS NULL AND role IN ('admin','staff') AND ministry_id IS NULL
+      AND (upper(card_code) = upper(?) OR upper(card_nfc_tag) = upper(?))
+    LIMIT 1`, schoolId, code, code);
 }
 
 /** Code lisible et unique, même format que celui de la base. */

@@ -4,10 +4,12 @@ import { get, run, now } from '../db.js';
 import { asyncHandler, conflict, forbidden, notFound, parseBody, schoolIdOf } from '../helpers.js';
 import { recordAudit } from '../audit.js';
 import { isStaffCardAccount, issueStaffCardIfMissing, newStaffCardCode, staffCardPayload } from '../staffCards.js';
+import { assertImageDataUrl } from '../reportProfiles.js';
 
 const router = Router();
 
-const SELECT = `SELECT u.id, u.name, u.email, u.phone, u.role, u.title, u.staff_role AS staffRole, u.platform_role AS platformRole,
+const SELECT = `SELECT u.id, u.name, u.email, u.phone, u.role, u.title, u.staff_role AS staffRole,
+    u.card_photo AS cardPhoto, u.profile_photo AS profilePhoto, u.platform_role AS platformRole,
     u.tenant_id AS tenantId, u.ministry_id AS ministryId, u.status,
     u.card_code AS cardCode, u.card_nfc_tag AS nfcTag, u.card_issued_at AS issuedAt,
     (SELECT name FROM tenants t WHERE t.id = u.tenant_id) AS schoolName
@@ -62,6 +64,20 @@ router.post('/:userId/issue', asyncHandler(async (req, res) => {
   recordAudit({
     req, action: target.cardCode ? 'personnel.carte.renouvelee' : 'personnel.carte.emise', entity: 'staff_card', entityId: target.id,
     before: { cardCode: target.cardCode ?? null }, after: { cardCode: code },
+  });
+  res.json({ card: staffCardPayload(loadStaffCard(target.id)) });
+}));
+
+/** Photo de carte choisie à la main ; `photo: null` revient à la photo du profil. */
+router.put('/:userId/photo', asyncHandler(async (req, res) => {
+  const data = parseBody(z.object({ photo: z.string().max(400000).nullable() }).strict(), req.body);
+  const target = loadStaffCard(req.params.userId);
+  assertCanManage(req.user, target);
+  const photo = data.photo ? assertImageDataUrl(data.photo, 400000, 'Photo de la carte') : null;
+  run('UPDATE users SET card_photo = ?, updated_at = ? WHERE id = ?', photo, now(), target.id);
+  recordAudit({
+    req, action: photo ? 'personnel.carte.photo' : 'personnel.carte.photo_retiree', entity: 'staff_card', entityId: target.id,
+    before: { photoManuelle: Boolean(target.cardPhoto) }, after: { photoManuelle: Boolean(photo) },
   });
   res.json({ card: staffCardPayload(loadStaffCard(target.id)) });
 }));

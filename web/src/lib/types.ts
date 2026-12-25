@@ -1220,6 +1220,9 @@ export interface StaffCard {
   lastName: string;
   email: string | null;
   phone: string | null;
+  /** Photo affichée : choisie pour la carte, sinon celle du profil. */
+  photoSource: 'carte' | 'profil' | null;
+  cardPhotoManual: boolean;
   subject: string;
   employeeNumber: string | null;
   photo: string | null;

@@ -6,6 +6,9 @@ import { LANDING_TRANSLATIONS } from './landing-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  // Photo de carte du personnel : choix manuel ou photo du profil
+  "Choisir la photo de la carte": ["Choose the card photo", "Chagua picha ya kadi", "اختيار صورة البطاقة", "Escolher a foto do cartão"],
+  "Utiliser la photo du profil": ["Use the profile photo", "Tumia picha ya wasifu", "استخدام صورة الملف الشخصي", "Usar a foto do perfil"],
   // Carte d'un agent de la plateforme (super-administration)
   "Carte de l’agent": ["Agent card", "Kadi ya wakala", "بطاقة الوكيل", "Cartão do agente"],
   // Carte du personnel : recto, verso, NFC et gestion par la direction
