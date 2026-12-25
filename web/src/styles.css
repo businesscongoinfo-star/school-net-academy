@@ -7210,3 +7210,29 @@ kbd {
 .learning-tutor-export-message.is-assistant { background: #f0fdfa; }
 .learning-tutor-export-message strong { display: block; font-size: 12px; color: #374151; margin-bottom: 4px; }
 .learning-tutor-export-message div { white-space: pre-wrap; word-break: break-word; }
+
+/* Dictionnaire : saisie avec micro, boutons d'écoute, présentation sobre et professionnelle. */
+.dictionary-shell { padding: 22px; display: grid; gap: 14px; }
+.dictionary-shell h2 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+.dictionary-word-field .dictionary-word-input { display: flex; align-items: center; gap: 6px; }
+.dictionary-word-field .dictionary-word-input input { flex: 1; min-width: 0; }
+.dictionary-icon-button {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--line-strong, #d6dedb);
+  background: var(--surface, #fff); color: var(--primary, #0f766e); cursor: pointer; padding: 0; margin-inline-start: 6px;
+}
+.dictionary-icon-button:hover { background: var(--surface-2, #f3f7f6); }
+.dictionary-icon-button:disabled { opacity: 0.5; cursor: not-allowed; }
+.dictionary-icon-button.is-active { background: var(--primary, #0f766e); color: #fff; border-color: var(--primary, #0f766e); }
+.dictionary-notice { margin: 0; font-size: 14px; color: var(--ink-700, #374151); }
+.dictionary-note { margin: 0; font-size: 14px; color: var(--ink-500, #6b7280); font-style: italic; }
+.dictionary-entry { border: 1px solid var(--line, #e5e7eb); border-radius: 14px; padding: 16px 18px; background: var(--surface, #fff); display: grid; gap: 10px; }
+.dictionary-entry > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 18px; }
+.dictionary-entry > header em { color: var(--ink-500, #6b7280); font-size: 14px; }
+.dictionary-entry > header span { color: var(--ink-500, #6b7280); font-size: 14px; }
+.dictionary-section-title { margin: 6px 0 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-500, #6b7280); }
+.dictionary-entry ol { margin: 0; padding-inline-start: 20px; display: grid; gap: 8px; }
+.dictionary-entry ol p { margin: 0; }
+.dictionary-example { color: var(--ink-600, #4b5563); font-style: italic; }
+.dictionary-example span { font-style: normal; font-weight: 600; }
+.dictionary-translation small { color: var(--ink-500, #6b7280); margin-inline-start: 6px; }
