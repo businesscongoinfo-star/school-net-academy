@@ -1373,6 +1373,16 @@ CREATE TABLE IF NOT EXISTS report_model_requests (
 CREATE INDEX IF NOT EXISTS idx_report_model_requests_status ON report_model_requests(status, requested_at);
 CREATE INDEX IF NOT EXISTS idx_report_model_requests_school ON report_model_requests(school_id, requested_at);
 
+-- Dictionnaire : résultats mis en cache (mot et paire de langues), sans donnée personnelle.
+CREATE TABLE IF NOT EXISTS dictionary_entries (
+  lookup_key TEXT PRIMARY KEY,
+  word TEXT NOT NULL,
+  from_lang TEXT NOT NULL,
+  to_lang TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_ref ON invoices(school_id, reference);
 CREATE INDEX IF NOT EXISTS idx_invoices_student ON invoices(student_id, status);
 CREATE INDEX IF NOT EXISTS idx_invoices_school ON invoices(school_id, created_at);
@@ -2163,6 +2173,11 @@ export function migrate() {
   // ── Module financier : plans de frais, factures, caisse, mobile money ─────
   db.exec(FINANCE_SCHEMA);
   ensureColumn('report_settings', 'passing_score', 'REAL');
+  // Cours guidés du tuteur : mode, matière, sujet et étape (introduction, développement, conclusion, terminée).
+  ensureColumn('learning_tutor_conversations', 'mode', "TEXT NOT NULL DEFAULT 'chat'");
+  ensureColumn('learning_tutor_conversations', 'subject', 'TEXT');
+  ensureColumn('learning_tutor_conversations', 'topic', 'TEXT');
+  ensureColumn('learning_tutor_conversations', 'lesson_stage', 'TEXT');
   // Modèle de bulletin par pays : emblème, blocs affichés, modèle officiel reçu et validation.
   ensureColumn('country_report_profiles', 'emblem', 'TEXT');
   ensureColumn('country_report_profiles', 'blocks', 'TEXT');

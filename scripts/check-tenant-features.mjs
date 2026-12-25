@@ -32,10 +32,13 @@ try {
   run(`INSERT INTO users(id,email,password_hash,name,role,created_at,updated_at,tenant_id,platform_role)
     VALUES(?,?,?,?,?,?,?,?,?)`, 'owner', 'owner@sna.test', hashPassword('x'.repeat(10)), 'Owner', 'admin', now, now, null, 'owner');
 
-  // 1. Par défaut, tous les contrôles restent actifs (comportement historique).
+  // 1. Par défaut, les contrôles restent actifs, sauf les fonctions déclarées fermées par défaut
+  //    (dictionnaire : ouvert uniquement par la super-administration).
   for (const feature of features.TENANT_FEATURES) {
-    assert.equal(features.tenantFeatureEnabled('school-a', feature.code), true, `${feature.code} actif par défaut`);
+    const expected = feature.defaultEnabled !== false;
+    assert.equal(features.tenantFeatureEnabled('school-a', feature.code), expected, `${feature.code} actif par défaut : ${expected}`);
   }
+  assert.equal(features.tenantFeatureEnabled('school-a', 'dictionnaire'), false, 'dictionnaire fermé par défaut');
 
   // 2. Le superadmin coupe les SMS de l'école A, et seulement celle-là.
   features.setTenantFeatureOverride('school-a', 'sms', false, 'owner');

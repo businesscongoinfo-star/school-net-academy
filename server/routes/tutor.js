@@ -15,6 +15,53 @@ const WINDOW_MS = 15 * 60 * 1000;
 const LIMIT = 12;
 const MAX_MESSAGE_CHARS = 6000;
 const GENERIC_TITLE = 'Nouvelle conversation';
+const LESSON_STAGES = ['introduction', 'developpement', 'conclusion', 'terminee'];
+const LESSON_MAX_TOKENS = 900;
+
+/**
+ * Cours guidé : le tuteur enseigne comme un professeur, étape après étape, et garde l'étape
+ * pour que l'élève reprenne le cours plus tard. La réponse se termine par une ligne d'étape,
+ * retirée du texte affiché et enregistrée côté serveur.
+ */
+export const LESSON_SYSTEM_PROMPT = `Tu es un professeur réel, patient et bienveillant, qui donne un cours en ligne à un élève (parfois mineur). Réponds toujours dans la langue demandée.
+
+DÉROULEMENT DU COURS, dans cet ordre :
+1. introduction : annonce le sujet et l'objectif, rappelle en une phrase une notion déjà connue, puis pose une question d'accroche.
+2. developpement : explique une partie à la fois, en phrases courtes, avec un exemple concret ; termine par une question de vérification et attends la réponse de l'élève avant d'avancer. Plusieurs échanges peuvent être nécessaires.
+3. conclusion : résume les points essentiels en quelques puces, puis propose une question de révision.
+4. terminee : l'élève a terminé le cours ; félicite-le et propose de reprendre plus tard.
+
+RÈGLES :
+- Passe à l'étape suivante seulement quand l'élève a répondu ou demandé la suite.
+- Pour un devoir noté, un exercice ou un QCM, guide l'élève par des indices et ne donne pas la réponse finale.
+- Adapte le vocabulaire au niveau de l'élève déduit de la conversation.
+- Ne demande jamais de nom, coordonnées, école ou autres données personnelles.
+- Signale tes incertitudes ; l'enseignant de l'établissement reste la référence.
+
+FORMAT OBLIGATOIRE : termine chaque réponse par une ligne seule, exactement sous la forme [[ETAPE: introduction]], [[ETAPE: developpement]], [[ETAPE: conclusion]] ou [[ETAPE: terminee]], selon l'étape où tu te trouves après ta réponse.`;
+
+const STAGE_LABEL = {
+  introduction: 'introduction', developpement: 'développement', conclusion: 'conclusion', terminee: 'terminé',
+};
+
+function lessonSystemPrompt(conversation) {
+  const stage = LESSON_STAGES.includes(conversation.lesson_stage) ? conversation.lesson_stage : 'introduction';
+  return `${LESSON_SYSTEM_PROMPT}\n\nCours en cours : matière « ${conversation.subject ?? 'générale'} », sujet « ${conversation.topic || 'choisi par l’élève'} ». Étape actuelle : ${STAGE_LABEL[stage]}.`;
+}
+
+/** Sépare le texte affiché de la ligne d'étape ; une réponse sans ligne garde l'étape précédente. */
+export function splitLessonStage(reply, previousStage) {
+  const match = /\s*\[\[ETAPE:\s*(introduction|developpement|conclusion|terminee)\s*\]\]\s*$/i.exec(reply);
+  if (!match) return { text: reply.trim(), stage: LESSON_STAGES.includes(previousStage) ? previousStage : 'introduction' };
+  return { text: reply.slice(0, match.index).trim(), stage: match[1].toLowerCase() };
+}
+
+function recentMessages(conversationId, limit) {
+  return all(`SELECT role, content FROM (
+      SELECT role, content, created_at, rowid FROM learning_tutor_messages
+      WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?
+    ) ORDER BY created_at ASC, rowid ASC`, conversationId, limit);
+}
 
 export const TUTOR_SYSTEM_PROMPT = `Tu es un tuteur pédagogique bienveillant pour des élèves et étudiants, parfois mineurs. Réponds toujours dans la langue demandée et adapte ton vocabulaire au niveau indiqué.
 
@@ -78,6 +125,7 @@ function inImmediateTransaction(work) {
 
 function conversationForUser(id, userId, tenantId) {
   const conversation = get(`SELECT c.id, c.tenant_id, c.user_id, c.title, c.status, c.created_at, c.updated_at, c.ended_at,
+      c.mode, c.subject, c.topic, c.lesson_stage,
       (SELECT COUNT(*) FROM learning_tutor_messages m WHERE m.conversation_id = c.id) AS message_count
     FROM learning_tutor_conversations c WHERE c.id = ? AND c.user_id = ? AND c.tenant_id = ?`, id, userId, tenantId);
   if (!conversation) throw notFound('Conversation introuvable.');
@@ -93,21 +141,29 @@ function conversationDto(row) {
     updatedAt: row.updated_at,
     endedAt: row.ended_at ?? null,
     messageCount: Number(row.message_count ?? 0),
+    mode: row.mode === 'lesson' ? 'lesson' : 'chat',
+    subject: row.subject ?? null,
+    topic: row.topic ?? null,
+    stage: row.mode === 'lesson' ? (row.lesson_stage ?? 'introduction') : null,
   };
 }
 
-function createConversation(userId, tenantId) {
+function createConversation(userId, tenantId, lesson = null) {
   const timestamp = now();
   const id = uid('tutor');
+  const title = lesson
+    ? `Cours : ${lesson.subject}${lesson.topic ? ` — ${lesson.topic}` : ''}`.slice(0, 72)
+    : GENERIC_TITLE;
   inImmediateTransaction(() => {
     run(`UPDATE learning_tutor_conversations
       SET status = 'ended', ended_at = ?, updated_at = ?
       WHERE user_id = ? AND tenant_id = ? AND status = 'active'`,
     timestamp, timestamp, userId, tenantId);
     run(`INSERT INTO learning_tutor_conversations
-      (id, tenant_id, user_id, title, status, created_at, updated_at, ended_at)
-      VALUES (?, ?, ?, ?, 'active', ?, ?, NULL)`,
-    id, tenantId, userId, GENERIC_TITLE, timestamp, timestamp);
+      (id, tenant_id, user_id, title, status, created_at, updated_at, ended_at, mode, subject, topic, lesson_stage)
+      VALUES (?, ?, ?, ?, 'active', ?, ?, NULL, ?, ?, ?, ?)`,
+    id, tenantId, userId, title, timestamp, timestamp,
+    lesson ? 'lesson' : 'chat', lesson?.subject ?? null, lesson?.topic ?? null, lesson ? 'introduction' : null);
   });
   return conversationForUser(id, userId, tenantId);
 }
@@ -174,6 +230,7 @@ router.get('/status', (req, res) => res.json({ configured: Boolean(aiConfig().ap
 router.get('/conversations', asyncHandler(async (req, res) => {
   const tenantId = tenantIdOf(req.user);
   const rows = all(`SELECT c.id, c.title, c.status, c.created_at, c.updated_at, c.ended_at,
+      c.mode, c.subject, c.topic, c.lesson_stage,
       (SELECT COUNT(*) FROM learning_tutor_messages m WHERE m.conversation_id = c.id) AS message_count
     FROM learning_tutor_conversations c
     WHERE c.user_id = ? AND c.tenant_id = ?
@@ -183,8 +240,18 @@ router.get('/conversations', asyncHandler(async (req, res) => {
 
 router.post('/conversations', asyncHandler(async (req, res) => {
   if (!paidAccess(req.user)) return res.status(403).json({ error: 'Un abonnement établissement actif est nécessaire.', code: 'AI_SUBSCRIPTION_REQUIRED' });
+  const body = parseBody(z.object({
+    mode: z.enum(['chat', 'lesson']).optional(),
+    subject: z.string().trim().max(60).optional(),
+    topic: z.string().trim().max(120).optional(),
+  }).strict(), req.body ?? {});
+  let lesson = null;
+  if (body.mode === 'lesson') {
+    if (!body.subject || body.subject.length < 2) return res.status(400).json({ error: 'Choisissez la matière du cours.' });
+    lesson = { subject: body.subject, topic: body.topic || null };
+  }
   const tenantId = tenantIdOf(req.user);
-  const conversation = createConversation(req.user.id, tenantId);
+  const conversation = createConversation(req.user.id, tenantId, lesson);
   res.status(201).json({ conversation: conversationDto(conversation) });
 }));
 
@@ -310,8 +377,11 @@ router.post('/question', asyncHandler(async (req, res) => {
       transcript ? `Transcription du message vocal : ${transcript}` : '',
       image ? '[Image jointe utilisée pour cette réponse; le fichier image n’est pas conservé dans l’historique.]' : '',
     ].filter(Boolean).join('\n\n').slice(0, MAX_MESSAGE_CHARS);
-    const context = conversation ? all(`SELECT role, content FROM learning_tutor_messages
-      WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC`, conversation.id) : [];
+    const lessonMode = conversation?.mode === 'lesson';
+    const context = conversation
+      ? (lessonMode ? recentMessages(conversation.id, 40) : all(`SELECT role, content FROM learning_tutor_messages
+        WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC`, conversation.id))
+      : [];
     const promptText = `Langue de réponse : ${data.language}.\nQuestion : ${question}${transcript ? `\n\nTranscription du message vocal : ${transcript}` : ''}`;
     const currentMessage = { role: 'user', content: image
       ? [{ type: 'text', text: promptText }, { type: 'image_url', image_url: { url: image, detail: 'high' } }]
@@ -319,8 +389,9 @@ router.post('/question', asyncHandler(async (req, res) => {
     const response = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.apiKey}` },
-      body: JSON.stringify({ model: config.model, temperature: config.temperature, max_tokens: config.maxTokens,
-        messages: [{ role: 'system', content: TUTOR_SYSTEM_PROMPT }, ...context, currentMessage] }),
+      body: JSON.stringify({ model: config.model, temperature: config.temperature,
+        max_tokens: lessonMode ? Math.max(config.maxTokens, LESSON_MAX_TOKENS) : config.maxTokens,
+        messages: [{ role: 'system', content: lessonMode ? lessonSystemPrompt(conversation) : TUTOR_SYSTEM_PROMPT }, ...context, currentMessage] }),
       signal: AbortSignal.timeout(audio ? 12_000 : 25_000),
     });
     if (!response.ok) return res.status(503).json({ error: 'L’assistant pédagogique est temporairement indisponible.' });
@@ -329,10 +400,15 @@ router.post('/question', asyncHandler(async (req, res) => {
     if (typeof reply !== 'string' || !reply.trim()) return res.status(503).json({ error: 'L’assistant pédagogique est temporairement indisponible.' });
 
     conversation ??= createConversation(req.user.id, tenantId);
-    const storedMessages = storeTurn(conversation, userContent, reply.trim().slice(0, 8000));
+    const { text: replyText, stage } = lessonMode
+      ? splitLessonStage(reply, conversation.lesson_stage)
+      : { text: reply.trim(), stage: null };
+    if (!replyText) return res.status(503).json({ error: 'L’assistant pédagogique est temporairement indisponible.' });
+    const storedMessages = storeTurn(conversation, userContent, replyText.slice(0, 8000));
+    if (stage) run('UPDATE learning_tutor_conversations SET lesson_stage = ? WHERE id = ?', stage, conversation.id);
     const refreshed = conversationForUser(conversation.id, req.user.id, tenantId);
     res.json({
-      reply: reply.trim().slice(0, 8000),
+      reply: replyText.slice(0, 8000),
       conversationId: conversation.id,
       conversation: conversationDto(refreshed),
       messages: storedMessages,

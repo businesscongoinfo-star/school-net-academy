@@ -23,6 +23,12 @@ export const TENANT_FEATURES = [
     description: 'Accès au tuteur pédagogique dans les espaces des familles, élèves et équipes.',
   },
   {
+    code: 'dictionnaire',
+    label: 'Dictionnaire',
+    description: 'Recherche de mots dans les espaces des familles, des élèves et des équipes. Fermé tant que la super-administration ne l’autorise pas pour l’établissement.',
+    defaultEnabled: false,
+  },
+  {
     code: 'paiements_famille_en_ligne',
     label: 'Paiement en ligne des frais scolaires',
     description: 'Collecte en ligne des factures scolaires et des frais de dossier payés par les familles.',
@@ -52,7 +58,8 @@ export function tenantFeatureEnabled(tenantOrId, code) {
   const tenantId = tenantIdOf(tenantOrId);
   if (!tenantId) return true;
   const row = get('SELECT enabled FROM tenant_feature_controls WHERE tenant_id = ? AND feature = ?', tenantId, String(code));
-  return !row || Number(row.enabled) === 1;
+  if (!row) return FEATURE_BY_CODE.get(String(code)).defaultEnabled !== false;
+  return Number(row.enabled) === 1;
 }
 
 export function tenantFeatureControlsForTenant(tenant) {
@@ -64,7 +71,7 @@ export function tenantFeatureControlsForTenant(tenant) {
     const platformOverride = row ? Number(row.enabled) === 1 : null;
     return {
       ...feature,
-      enabled: platformOverride ?? true,
+      enabled: platformOverride ?? feature.defaultEnabled !== false,
       platformOverride,
       source: platformOverride === null ? 'defaut' : 'plateforme',
       updatedBy: row?.updated_by ?? null,

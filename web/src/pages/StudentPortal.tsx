@@ -8,6 +8,7 @@ import { StaticText } from '../components/static-text';
 import { ResourceShop } from './ResourceShop';
 import { StudentHistoryReport } from '../components/student-history-report';
 import { LearningTutor } from '../components/learning-tutor';
+import { Dictionary } from '../components/dictionary';
 import type { StudentFeeAccess, StudentHistoryResponse } from '../lib/types';
 
 
@@ -24,6 +25,7 @@ type Snapshot = {
   documents: { id: string; title: string; kind: string; fileName: string; mime: string; size: number; createdAt: string; source?: 'admission' | 'portail_etudiant'; url?: string }[];
   announcements: { id: string; title: string; body: string; category?: 'annonce' | 'communique'; publishedAt: string | null }[];
   tutorAvailable: boolean;
+  dictionaryAvailable?: boolean;
 };
 type StudentThread = { id: string; subject: string; status: 'ouvert' | 'ferme'; lastMessagePreview: string | null; lastMessageAt: string | null; messageCount: number };
 type StudentMessage = { id: string | null; body: string; authorName: string | null; authorRole: string; mine: boolean; createdAt: string };
@@ -159,6 +161,7 @@ export function StudentPortal() {
   const tabs = [
     ['accueil', 'Accueil'], ['cours', 'Mes cours'], ['dossier', 'Mon dossier'], ['documents', 'Documents'],
     ...(data?.tutorAvailable ? [['tuteur', 'Tuteur pédagogique']] : []),
+    ...(data?.dictionaryAvailable ? [['dictionnaire', 'Dictionnaire']] : []),
     ...(!isSchoolChild ? [['boutique', 'Boutique']] : []), ['messages', 'Messages'], ['annonces', 'Annonces'],
   ];
   return <main style={shell} dir={language === 'ar' ? 'rtl' : 'ltr'}>
@@ -237,6 +240,7 @@ export function StudentPortal() {
         </article>)}
       </section>}
       {section === 'tuteur' && data.tutorAvailable && <LearningTutor />}
+      {section === 'dictionnaire' && data.dictionaryAvailable && <Dictionary />}
       {section === 'dossier' && <section style={{ marginTop: 16 }}>
         <h1>{t('Mon dossier scolaire')}</h1>
         <p className="muted">{isSchoolChild
