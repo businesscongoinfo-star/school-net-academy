@@ -6,6 +6,17 @@ import { LANDING_TRANSLATIONS } from './landing-translations';
 
 /** Traductions statiques des pages de gestion, des dossiers et de l’annuaire. */
 export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
+  // Cartes élève et personnel : recto, verso, image, PDF et impression
+  "CONDITIONS D’USAGE": ["TERMS OF USE", "MASHARTI YA MATUMIZI", "شروط الاستخدام", "CONDIÇÕES DE USO"],
+  "Carte strictement personnelle et non transférable.": ["This card is strictly personal and non-transferable.", "Kadi hii ni ya mtu binafsi pekee na haihamishiki.", "هذه البطاقة شخصية تمامًا وغير قابلة للتحويل.", "Este cartão é estritamente pessoal e intransferível."],
+  "Elle est exigée à l’entrée et pour tout pointage.": ["It is required at entry and for any attendance check.", "Inahitajika kwenye lango la kuingia na kwa kila uhakiki wa mahudhurio.", "تُطلب عند المدخل ولأي تسجيل حضور.", "É exigido à entrada e em qualquer registo de presença."],
+  "En cas de perte, prévenez l’administration sans délai.": ["If lost, notify the administration without delay.", "Ukipoteza, toa taarifa kwa utawala mara moja.", "في حال الفقدان، أبلغ الإدارة فورًا.", "Em caso de perda, avise a administração sem demora."],
+  "Imprimer recto et verso": ["Print front and back", "Chapisha mbele na nyuma", "طباعة الوجه والظهر", "Imprimir frente e verso"],
+  "Image recto et verso (PNG)": ["Front and back image (PNG)", "Picha ya mbele na nyuma (PNG)", "صورة الوجه والظهر (PNG)", "Imagem frente e verso (PNG)"],
+  "PNG recto": ["PNG front", "PNG mbele", "PNG الوجه", "PNG frente"],
+  "PNG verso": ["PNG back", "PNG nyuma", "PNG الظهر", "PNG verso"],
+  "PDF recto et verso": ["Front and back PDF", "PDF ya mbele na nyuma", "PDF الوجه والظهر", "PDF frente e verso"],
+  "PNG recto et verso": ["PNG front and back", "PNG mbele na nyuma", "PNG الوجه والظهر", "PNG frente e verso"],
   // Retards et absences affichés après un passage à la carte
   "Retards et absences de l’année": ["Late arrivals and absences this year", "Kuchelewa na utoro wa mwaka huu", "التأخرات والغيابات خلال السنة", "Atrasos e faltas do ano"],
   "Assiduité de l’année : aucun retard ni absence": ["Attendance this year: no lateness or absence", "Mahudhurio ya mwaka: hakuna kuchelewa wala utoro", "الحضور هذه السنة: لا تأخر ولا غياب", "Assiduidade do ano: nenhum atraso nem falta"],
