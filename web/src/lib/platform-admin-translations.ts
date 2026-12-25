@@ -4,6 +4,9 @@ import type { UiTranslation } from './ui-translations';
 const same = (value: string): UiTranslation => [value, value, value, value];
 
 export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
+  "URL du site ou du flux RSS/API officiel": ["Ministry website or official RSS/API feed", "Tovuti ya wizara au mlisho rasmi wa RSS/API", "موقع الوزارة أو خلاصة RSS/API الرسمية", "Site do ministério ou feed RSS/API oficial"],
+  "Collez le site du ministère : son flux officiel est recherché puis vérifié avant l’enregistrement. Un lien http est essayé en https.": ["Paste the ministry website: its official feed is searched for, then checked before saving. An http link is tried as https.", "Bandika tovuti ya wizara: mlisho wake rasmi unatafutwa kisha unakaguliwa kabla ya kuhifadhi. Kiungo cha http kinajaribiwa kama https.", "ألصق موقع الوزارة: يُبحث عن خلاصتها الرسمية ثم تُتحقق قبل الحفظ. يُجرَّب الرابط http بوصفه https.", "Cole o site do ministério: o feed oficial é procurado e verificado antes de guardar. Um link http é testado como https."],
+  "Flux officiel trouvé sur le site · {count} actualité(s) détectée(s).": ["Official feed found on the website · {count} news item(s) detected.", "Mlisho rasmi umepatikana kwenye tovuti · habari {count} zimegunduliwa.", "تم العثور على الخلاصة الرسمية في الموقع · {count} خبر مكتشف.", "Feed oficial encontrado no site · {count} notícia(s) detetada(s)."],
 
   // Avis publics dans l’espace super-administration
   "Avis publics": ["Public reviews", "Maoni ya umma", "تقييمات الموقع العام", "Avaliações públicas"],
