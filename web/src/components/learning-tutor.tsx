@@ -47,10 +47,16 @@ const copy = {
 } as const;
 
 type Attachment = { kind: 'image'; data: string };
+/** Affiche un délai restant au format m:ss. */
+const formatRemaining = (ms: number) => {
+  const seconds = Math.ceil(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+};
 type TutorMessage = { id: string; role: 'user' | 'assistant'; content: string; createdAt: string };
 type Conversation = {
   id: string; title: string; status: 'active' | 'ended'; createdAt: string; updatedAt: string; endedAt?: string | null; messageCount: number;
   mode?: 'chat' | 'lesson'; subject?: string | null; topic?: string | null; stage?: 'introduction' | 'developpement' | 'conclusion' | 'terminee' | null;
+  awaitUntil?: string | null;
 };
 type ConversationList = { items: Conversation[]; activeId: string | null };
 type ThreadData = { conversation: Conversation; messages: TutorMessage[] };
@@ -75,38 +81,43 @@ const SUBJECTS = ['Français', 'Mathématiques', 'Histoire', 'Géographie', 'Sci
 type LessonCopy = {
   newLesson: string; lessonTitle: string; subject: string; topic: string; topicHint: string; start: string; cancel: string;
   stageLabel: string; stages: Record<'introduction' | 'developpement' | 'conclusion' | 'terminee', string>;
-  starter: (subject: string, topic: string) => string; lessonHint: string;
+  lessonHint: string; openLesson: string; advancing: string; waiting: (remaining: string) => string;
 };
 const lessonCopy: Record<string, LessonCopy> = {
   fr: {
     newLesson: 'Nouveau cours', lessonTitle: 'Choisir un cours', subject: 'Matière', topic: 'Sujet (facultatif)', topicHint: 'Ex. : le passé composé',
     start: 'Commencer le cours', cancel: 'Annuler', stageLabel: 'Étape', stages: { introduction: 'Introduction', developpement: 'Leçon', conclusion: 'Conclusion', terminee: 'Terminé' },
-    starter: (subject, topic) => `Bonjour, je voudrais commencer le cours de ${subject}${topic ? ` sur « ${topic} »` : ''}.`,
-    lessonHint: 'Envoyez votre premier message : le professeur accueillera l’élève et commencera par l’introduction. Vous pourrez reprendre le cours plus tard.',
+    lessonHint: 'Le professeur ouvre le cours dès le démarrage. Si rien ne s’affiche, appuyez sur « Ouvrir le cours ».',
+    openLesson: 'Ouvrir le cours', advancing: 'Le professeur poursuit le cours…',
+    waiting: (remaining) => `Le professeur attend votre réponse ou vos questions : la suite du cours commence dans ${remaining}.`,
   },
   en: {
     newLesson: 'New lesson', lessonTitle: 'Choose a lesson', subject: 'Subject', topic: 'Topic (optional)', topicHint: 'E.g. the present perfect',
     start: 'Start the lesson', cancel: 'Cancel', stageLabel: 'Step', stages: { introduction: 'Introduction', developpement: 'Lesson', conclusion: 'Conclusion', terminee: 'Finished' },
-    starter: (subject, topic) => `Hello, I would like to start the ${subject} lesson${topic ? ` on “${topic}”` : ''}.`,
-    lessonHint: 'Send your first message: the teacher will welcome you and start with the introduction. You can resume the lesson later.',
+    lessonHint: 'The teacher opens the lesson as soon as you start. If nothing appears, press “Open the lesson”.',
+    openLesson: 'Open the lesson', advancing: 'The teacher is continuing the lesson…',
+    waiting: (remaining) => `The teacher is waiting for your answer or questions: the lesson continues in ${remaining}.`,
   },
   sw: {
     newLesson: 'Somo jipya', lessonTitle: 'Chagua somo', subject: 'Somo', topic: 'Mada (si lazima)', topicHint: 'Mfano: nomino za kazi',
     start: 'Anza somo', cancel: 'Ghairi', stageLabel: 'Hatua', stages: { introduction: 'Utangulizi', developpement: 'Somo', conclusion: 'Hitimisho', terminee: 'Limekwisha' },
-    starter: (subject, topic) => `Habari, nataka kuanza somo la ${subject}${topic ? ` kuhusu “${topic}”` : ''}.`,
-    lessonHint: 'Tuma ujumbe wa kwanza: mwalimu atakukaribisha na kuanza na utangulizi. Unaweza kuendelea na somo baadaye.',
+    lessonHint: 'Mwalimu anafungua somo mara tu unapoanza. Ikiwa hakuna kinachoonekana, bonyeza « Fungua somo ».',
+    openLesson: 'Fungua somo', advancing: 'Mwalimu anaendelea na somo…',
+    waiting: (remaining) => `Mwalimu anasubiri jibu lako au maswali yako: somo litaendelea baada ya ${remaining}.`,
   },
   ar: {
     newLesson: 'درس جديد', lessonTitle: 'اختر درسًا', subject: 'المادة', topic: 'الموضوع (اختياري)', topicHint: 'مثال: الماضي المركب',
     start: 'ابدأ الدرس', cancel: 'إلغاء', stageLabel: 'المرحلة', stages: { introduction: 'مقدمة', developpement: 'الدرس', conclusion: 'خلاصة', terminee: 'انتهى' },
-    starter: (subject, topic) => `مرحبًا، أود أن أبدأ درس ${subject}${topic ? ` حول «${topic}»` : ''}.`,
-    lessonHint: 'أرسل رسالتك الأولى: سيرحب بك الأستاذ ويبدأ بالمقدمة. يمكنك استئناف الدرس لاحقًا.',
+    lessonHint: 'يفتح الأستاذ الدرس عند بدايتك. إن لم يظهر شيء، اضغط « افتح الدرس ».',
+    openLesson: 'افتح الدرس', advancing: 'يواصل الأستاذ الدرس…',
+    waiting: (remaining) => `ينتظر الأستاذ إجابتك أو أسئلتك: يستمر الدرس بعد ${remaining}.`,
   },
   pt: {
     newLesson: 'Nova aula', lessonTitle: 'Escolher uma aula', subject: 'Disciplina', topic: 'Tema (opcional)', topicHint: 'Ex.: o pretérito perfeito',
     start: 'Começar a aula', cancel: 'Cancelar', stageLabel: 'Etapa', stages: { introduction: 'Introdução', developpement: 'Lição', conclusion: 'Conclusão', terminee: 'Concluída' },
-    starter: (subject, topic) => `Olá, gostaria de começar a aula de ${subject}${topic ? ` sobre « ${topic} »` : ''}.`,
-    lessonHint: 'Envie a sua primeira mensagem: o professor vai recebê-lo e começar pela introdução. Poderá retomar a aula mais tarde.',
+    lessonHint: 'O professor abre a aula assim que começa. Se nada aparecer, prima « Abrir a aula ».',
+    openLesson: 'Abrir a aula', advancing: 'O professor está a continuar a aula…',
+    waiting: (remaining) => `O professor aguarda a sua resposta ou as suas perguntas: a aula continua em ${remaining}.`,
   },
 };
 
@@ -323,6 +334,10 @@ export function LearningTutor() {
   const [lessonOpen, setLessonOpen] = useState(false);
   const [lessonSubject, setLessonSubject] = useState('');
   const [lessonTopic, setLessonTopic] = useState('');
+  const [lessonClock, setLessonClock] = useState(() => Date.now());
+  const [lessonAdvancing, setLessonAdvancing] = useState(false);
+  const lessonAdvancingRef = useRef(false);
+  const busyRef = useRef(false);
   const speechPlaybackId = useRef(0);
   const speechRecognition = useRef<SpeechRecognitionLike | null>(null);
   const dictationActive = useRef(false);
@@ -345,6 +360,7 @@ export function LearningTutor() {
   const messages = thread.data?.messages ?? [];
   const ended = selectedConversation?.status === 'ended';
   const isBusy = pending || preparing || recording || dictating || actionPending || thread.isFetching;
+  busyRef.current = pending || actionPending;
 
   function stopSpeaking() {
     speechPlaybackId.current += 1;
@@ -575,6 +591,51 @@ export function LearningTutor() {
   const lc = lessonCopy[language] ?? lessonCopy.fr;
   const activeLesson = thread.data?.conversation.mode === 'lesson' ? thread.data.conversation : null;
 
+  // Le professeur ouvre le cours : il écrit lui-même le premier message.
+  async function openLesson(id: string) {
+    setActionPending(true);
+    setError('');
+    try {
+      const result = await post<ThreadData>(`/learning/tutor/conversations/${id}/start`, { language });
+      queryClient.setQueryData<ThreadData>(threadKey(id), result);
+      await queryClient.invalidateQueries({ queryKey: conversationListKey });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.retry);
+    } finally { setActionPending(false); }
+  }
+
+  // Fin du temps de réponse de l'élève : le professeur poursuit seul (une seule suite par délai).
+  async function advanceLesson(id: string) {
+    try {
+      const result = await post<ThreadData>(`/learning/tutor/conversations/${id}/advance`, { language });
+      queryClient.setQueryData<ThreadData>(threadKey(id), result);
+      await queryClient.invalidateQueries({ queryKey: conversationListKey });
+    } catch {
+      await queryClient.invalidateQueries({ queryKey: threadKey(id) });
+    }
+  }
+
+  const awaitUntil = activeLesson?.awaitUntil ?? null;
+  useEffect(() => {
+    if (!awaitUntil || !conversationId) return undefined;
+    const due = Date.parse(awaitUntil);
+    const tick = () => {
+      setLessonClock(Date.now());
+      if (Date.now() < due || lessonAdvancingRef.current || busyRef.current) return;
+      lessonAdvancingRef.current = true;
+      setLessonAdvancing(true);
+      void advanceLesson(conversationId).finally(() => {
+        lessonAdvancingRef.current = false;
+        setLessonAdvancing(false);
+      });
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awaitUntil, conversationId, language]);
+  const lessonRemaining = awaitUntil ? Math.max(0, Date.parse(awaitUntil) - lessonClock) : null;
+
   async function startLesson(event: React.FormEvent) {
     event.preventDefault();
     const subject = lessonSubject.trim();
@@ -587,13 +648,14 @@ export function LearningTutor() {
     try {
       const result = await post<{ conversation: Conversation }>('/learning/tutor/conversations', { mode: 'lesson', subject, topic });
       setSelectedId(result.conversation.id);
-      setQuestion(lc.starter(subject, topic));
+      setQuestion('');
       setAttachment(null);
       setVoiceMessage('');
       setLessonOpen(false);
       setLessonSubject('');
       setLessonTopic('');
       await queryClient.invalidateQueries({ queryKey: conversationListKey });
+      await openLesson(result.conversation.id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t.retry);
     } finally { setActionPending(false); }
@@ -755,7 +817,16 @@ export function LearningTutor() {
           </div>
         </form>
       )}
-      {activeLesson && messages.length === 0 && <p className="learning-tutor-lesson-hint">{lc.lessonHint}</p>}
+      {activeLesson && messages.length === 0 && (
+        <div className="learning-tutor-lesson-hint">
+          <p>{lc.lessonHint}</p>
+          <Button variant="secondary" icon={GraduationCap} size="sm" type="button" disabled={isBusy || !conversationId}
+            onClick={() => { if (conversationId) void openLesson(conversationId); }}>{lc.openLesson}</Button>
+        </div>
+      )}
+      {activeLesson && !ended && lessonRemaining !== null && messages.length > 0 && (
+        <p className="learning-tutor-lesson-hint">{lessonAdvancing ? lc.advancing : lc.waiting(formatRemaining(lessonRemaining))}</p>
+      )}
 
       <div className="learning-tutor-layout">
         <aside className="learning-tutor-sidebar" aria-label={t.conversations}>

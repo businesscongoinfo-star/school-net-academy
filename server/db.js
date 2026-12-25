@@ -2209,6 +2209,8 @@ export function migrate() {
   ensureColumn('learning_tutor_conversations', 'subject', 'TEXT');
   ensureColumn('learning_tutor_conversations', 'topic', 'TEXT');
   ensureColumn('learning_tutor_conversations', 'lesson_stage', 'TEXT');
+  // Fin du temps de réponse accordé à l'élève (cours guidé) : au-delà, le professeur poursuit seul.
+  ensureColumn('learning_tutor_conversations', 'await_until', 'TEXT');
   // Modèle de bulletin par pays : emblème, blocs affichés, modèle officiel reçu et validation.
   ensureColumn('country_report_profiles', 'emblem', 'TEXT');
   ensureColumn('country_report_profiles', 'blocks', 'TEXT');

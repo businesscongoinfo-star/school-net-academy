@@ -61,6 +61,7 @@ import {
   MODULES, MODULE_CODES, modulesForTenant, setPlatformModuleOverride, moduleByCode, tenantPlanIncludes,
 } from '../modules.js';
 import { customPlanById, uniquePlanId, STANDARD_PLAN_IDS, listCustomPlans } from '../plans.js';
+import { publicationMap, publicationOf, setPlanPublication, PUBLICATION_STATES } from '../planPublication.js';
 import {
   addonById, addonView, activeAddonModules, offerServiceExtras, tenantServiceAddons, todayIso,
 } from '../serviceAddons.js';
@@ -179,8 +180,10 @@ router.get('/catalog', (_req, res) => {
   // Par défaut, le site public ne publie ni prix ni devise. L'interrupteur
   // « Afficher les prix sur le site public » (Contenu > Tarifs) l'autorise.
   const showPrices = readContent().content?.pricing?.showPublicPrices === true;
+  // Offres retirées manuellement du site public : elles ne sont pas listées.
+  const publications = publicationMap();
   res.json({
-    plans: getPlanCatalog().filter((plan) => !plan.manualOnly).map((plan) => ({
+    plans: getPlanCatalog().filter((plan) => !plan.manualOnly && publicationOf(plan.id, publications) !== 'desactivee').map((plan) => ({
       id: plan.id, name: plan.name, tagline: plan.tagline, seats: plan.seats,
       popular: Boolean(plan.popular), trialDays: plan.trialDays ?? TRIAL_DAYS, features: plan.features,
       source: plan.custom ? 'personnalise' : 'standard',
@@ -216,9 +219,11 @@ const planFields = z.object({
     .refine((codes) => codes.every((code) => MODULE_CODES.includes(code)), 'Module inconnu.'),
 });
 
-function planAdminView(plan) {
+function planAdminView(plan, publications = publicationMap()) {
   return {
     id: plan.id,
+    publication: publicationOf(plan.id, publications),
+    publishedOnSite: publicationOf(plan.id, publications) !== 'desactivee',
     name: plan.name,
     tagline: plan.tagline ?? '',
     priceFcfa: plan.priceFcfa,
@@ -254,8 +259,9 @@ function planAuditSummary(plan) {
 
 router.get('/plans', requirePlatform('manager', 'finance', 'closer', 'owner'), asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
+  const publications = publicationMap();
   res.json({
-    items: getPlanCatalog({ includeArchived: true }).map(planAdminView),
+    items: getPlanCatalog({ includeArchived: true }).map((plan) => planAdminView(plan, publications)),
     moduleOptions: MODULES.map((module) => ({ code: module.code, label: module.label })),
   });
 }));
@@ -428,6 +434,36 @@ router.delete('/plans/:id', requirePlatform('owner'), asyncHandler(async (req, r
 
 router.post('/plans/:id/archive', requirePlatform('owner'), setCustomPlanStatus('archive', 'offre.archivee'));
 router.post('/plans/:id/restore', requirePlatform('owner'), setCustomPlanStatus('actif', 'offre.reactivee'));
+
+// Publication sur le site public (super-administration) : retirer ou remettre une offre, ou toutes à la fois.
+const publicationSchema = z.object({ publication: z.enum(PUBLICATION_STATES) }).strict();
+router.put('/plans/publication', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const { publication } = parseBody(publicationSchema, req.body ?? {});
+  const ids = getPlanCatalog({ includeArchived: true }).map((plan) => plan.id);
+  setPlanPublication(ids, publication, req.user.id);
+  recordAudit({
+    req, action: 'offres.publication_site', entity: 'site_public', entityId: 'offres',
+    after: { publication, offres: ids.length },
+  });
+  await persistNow();
+  res.json({ ok: true, publication, count: ids.length });
+}));
+
+router.put('/plans/:id/publication', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const { publication } = parseBody(publicationSchema, req.body ?? {});
+  const plan = getPlanCatalog({ includeArchived: true }).find((item) => item.id === String(req.params.id));
+  if (!plan) throw notFound('Offre introuvable.');
+  const before = publicationOf(plan.id);
+  setPlanPublication([plan.id], publication, req.user.id);
+  recordAudit({
+    req, action: 'offre.publication_site', entity: 'subscription_plan', entityId: plan.id,
+    before: { publication: before }, after: { publication },
+  });
+  await persistNow();
+  res.json({ plan: planAdminView(plan) });
+}));
 
 /* --------------------------- Création d'établissement --------------------- */
 

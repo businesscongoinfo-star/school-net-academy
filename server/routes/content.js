@@ -6,6 +6,7 @@ import { parseBody, asyncHandler, forbidden, badRequest } from '../helpers.js';
 import { requireAuth } from '../auth.js';
 import { readContent, writeSection, resetSection, DEFAULT_CONTENT, safeContactEmail } from '../content.js';
 import { recordAudit } from '../audit.js';
+import { publicationMap, isPlanPublished } from '../planPublication.js';
 
 /**
  * Contenu du site public.
@@ -24,7 +25,9 @@ function publicSiteContent(content) {
   // restent dans l'espace privé de l'établissement (facturation). Le super
   // administrateur peut activer l'affichage public depuis l'éditeur Tarifs.
   const showPrices = content.pricing?.showPublicPrices === true;
-  const plans = (content.pricing?.plans ?? []).map((plan) => {
+  // Les offres retirées du site public par la super-administration n'apparaissent pas non plus ici.
+  const publications = publicationMap();
+  const plans = (content.pricing?.plans ?? []).filter((plan) => !plan.id || isPlanPublished(plan.id, publications)).map((plan) => {
     const { price, priceFcfa, localPrice, localCurrency, ...publicPlan } = plan;
     return showPrices ? { ...publicPlan, price: Number(price) || 0 } : { ...publicPlan };
   });
