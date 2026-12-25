@@ -2,7 +2,7 @@
  * Les réponses /api ne sont jamais mises en cache; seules les écritures
  * explicitement autorisées sont rejouées avec une clé d'idempotence stable.
  */
-const VERSION = 'sna-v2';
+const VERSION = 'sna-v3';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/favicon.svg', '/icon-maskable.svg'];
 const DB_NAME = 'school-net-academy-offline';
 const DB_VERSION = 2;
@@ -219,6 +219,16 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname === '/manifest.webmanifest') {
+    // Réseau d'abord : un logo changé par la plateforme doit atteindre l'installation.
+    event.respondWith(networkFirst(request));
+    return;
+  }
+  if (url.pathname.startsWith('/api/content/')) {
+    // Contenu public du site et logos : visibles hors connexion. Les routes privées ne sont jamais ici.
+    event.respondWith(publicContent(request));
+    return;
+  }
   if (url.pathname.startsWith('/api/')) return; // Les données API passent par le cache IndexedDB applicatif.
   if (url.pathname.startsWith('/videos/')) return; // Laisser le navigateur gérer les requêtes Range sans mettre les vidéos en cache PWA.
 
@@ -245,3 +255,26 @@ self.addEventListener('fetch', (event) => {
     }).catch(() => hit)),
   );
 });
+
+async function networkFirst(request) {
+  try {
+    const response = await fetch(request);
+    if (response.ok) {
+      const copy = response.clone();
+      caches.open(VERSION).then((cache) => cache.put(request, copy)).catch(() => undefined);
+    }
+    return response;
+  } catch {
+    const hit = await caches.match(request);
+    return hit || Response.error();
+  }
+}
+
+async function publicContent(request) {
+  // Les images du site sont immuables : elles sont servies depuis le cache sans attendre le réseau.
+  if (new URL(request.url).pathname.startsWith('/api/content/assets/')) {
+    const hit = await caches.match(request);
+    if (hit) return hit;
+  }
+  return networkFirst(request);
+}

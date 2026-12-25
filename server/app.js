@@ -67,6 +67,7 @@ import notificationRoutes from './routes/notifications.js';
 import newsletterRoutes from './routes/newsletter.js';
 import ministryRoutes from './routes/ministry.js';
 import testimonialRoutes from './routes/testimonials.js';
+import { installManifest } from './pwaManifest.js';
 import aiRoutes from './routes/ai.js';
 import tutorRoutes from './routes/tutor.js';
 import dictionaryRoutes from './routes/dictionary.js';
@@ -928,6 +929,12 @@ app.use('/api', (req, res) => {
 });
 
 /* --------------------------- Frontend -------------------------- */
+
+// Manifeste d'installation : icône = logo validé de la plateforme (voir server/pwaManifest.js).
+app.get('/manifest.webmanifest', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.type('application/manifest+json').send(JSON.stringify(installManifest()));
+});
 
 if (fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR, {

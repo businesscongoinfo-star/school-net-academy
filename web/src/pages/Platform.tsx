@@ -49,6 +49,8 @@ import { StaticText } from '../components/static-text';
 import RELAY_SCRIPT from '../../../apps-script/SchoolNetMailRelay.gs?raw';
 
 
+type ReviewPreview = { id: string; authorName: string; schoolName: string | null; message: string; submittedAt: string; flags: string[] };
+
 type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'views' | 'preview' | 'support' | 'audit'
   | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments' | 'ministries' | 'bulletins';
 
@@ -323,11 +325,15 @@ export function Platform() {
   // Avis en attente de validation : même périmètre que l'onglet Newsletter (propriétaire, gestionnaire, marketing).
   const pendingTestimonials = useQuery({
     queryKey: ['platform', 'testimonials', 'pending'],
-    queryFn: () => get<{ counts: Record<string, number> }>('/platform/testimonials?status=en_attente'),
+    queryFn: () => get<{ items: ReviewPreview[]; counts: Record<string, number> }>('/platform/testimonials?status=en_attente'),
     enabled: allowed.includes('newsletter'),
     staleTime: 60_000,
   });
   const pendingReviews = pendingTestimonials.data?.counts.en_attente ?? 0;
+  const reviewCounts = pendingTestimonials.data?.counts ?? {};
+  const publishedReviews = reviewCounts.approuve ?? 0;
+  const unpublishedReviews = (reviewCounts.rejete ?? 0) + (reviewCounts.retire ?? 0);
+  const pendingList = pendingTestimonials.data?.items.slice(0, 3) ?? [];
 
   const monitor = useQuery({
     queryKey: ['platform', 'monitor'],
@@ -573,6 +579,32 @@ export function Platform() {
             </Button>
           </div>
         )}
+        {activeTab === 'overview' && allowed.includes('newsletter') && (
+          <Card className="card-pad testimonials-overview">
+            <div className="card-head">
+              <h3>{__snaT('Avis publics')}</h3>
+              <Button size="sm" variant="ghost" onClick={goTestimonials}>{__snaT('Tout examiner')}</Button>
+            </div>
+            <div className="grid grid-3">
+              <StatCard label={__snaT('En attente')} value={formatNumber(pendingReviews)} />
+              <StatCard label={__snaT('Publiés')} value={formatNumber(publishedReviews)} />
+              <StatCard label={__snaT('Non publiés')} value={formatNumber(unpublishedReviews)} />
+            </div>
+            {pendingList.length === 0 ? (
+              <p className="small muted">{__snaT('Aucun avis en attente.')}</p>
+            ) : (
+              <ul className="testimonials-latest">
+                {pendingList.map((review) => (
+                  <li key={review.id}>
+                    <div><strong>{review.authorName}</strong>{review.schoolName ? ` · ${review.schoolName}` : ''} <span className="tiny muted">{formatDate(review.submittedAt)}</span></div>
+                    <p className="small">{review.message.length > 160 ? `${review.message.slice(0, 160)}…` : review.message}</p>
+                    {review.flags.length > 0 && <div className="tiny muted">{review.flags.join(' · ')}</div>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        )}
         {activeTab === 'overview' && (role === 'owner' || role === 'manager') && (
           <OverviewTab
             data={overview.data}
@@ -581,6 +613,8 @@ export function Platform() {
             onChanged={invalidate}
             onNavigate={go}
             openTickets={allowed.includes('support') ? (ticketsBadge.data?.stats.ouverts ?? 0) : 0}
+            reviewsPending={pendingReviews}
+            onOpenReviews={allowed.includes('newsletter') ? goTestimonials : undefined}
           />
         )}
         {activeTab === 'overview' && !['owner', 'manager'].includes(role) && <RoleWorkspace role={role} onNavigate={go} />}
@@ -621,8 +655,10 @@ export function Platform() {
 /* ------------------------------ Vue d'ensemble ---------------------------- */
 
 function OverviewTab({
-  data, loading, canConvert, onChanged, onNavigate, openTickets = 0,
+  data, loading, canConvert, onChanged, onNavigate, openTickets = 0, reviewsPending = 0, onOpenReviews,
 }: {
+  reviewsPending?: number;
+  onOpenReviews?: () => void;
   data?: PlatformOverview;
   loading: boolean;
   canConvert: boolean;
@@ -743,6 +779,13 @@ function OverviewTab({
             <ArrowRight size={13} className="plat-quick-arrow" />
           </button>
         ))}
+        {onOpenReviews && (
+          <button type="button" className="plat-quick-btn" onClick={onOpenReviews}>
+            <span className="plat-quick-icon"><MessageSquare size={15} /></span>
+            <span>{__snaT('Avis publics')}{reviewsPending > 0 ? ` (${reviewsPending})` : ''}</span>
+            <ArrowRight size={13} className="plat-quick-arrow" />
+          </button>
+        )}
       </div>
 
       <div className="grid grid-3">

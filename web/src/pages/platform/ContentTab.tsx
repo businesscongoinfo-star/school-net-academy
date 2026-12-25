@@ -91,16 +91,16 @@ export function ContentTab({ canWrite, canManageBrand, canManageContacts, canMan
     );
   }
 
-  async function uploadImage(file: File, kind: 'logo' | 'illustration') {
+  async function uploadImage(file: File, kind: 'logo' | 'illustration', square = false) {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error(__snaT('Choisissez une image JPG, PNG ou WebP.'));
-    const data = await prepareBrandingImage(file, kind === 'logo' ? { maxSize: 400, maxBytes: 80000 } : { maxSize: 1200, maxBytes: 160000 });
+    const data = await prepareBrandingImage(file, kind === 'logo' ? { maxSize: 400, maxBytes: 80000, square } : { maxSize: 1200, maxBytes: 160000 });
     return (await post<{ url: string }>('/platform/content/assets', { data })).url;
   }
   async function pickPlatformLogo(file?: File) {
     if (!file) return;
     setUploading(true);
     try {
-      const url = await uploadImage(file, 'logo');
+      const url = await uploadImage(file, 'logo', true);
       setDraft((current) => ({ ...current, branding: { logoUrl: url } }));
     } catch (error) { toastError(error instanceof Error ? error.message : __snaT('Logo impossible à importer.')); }
     finally { setUploading(false); }

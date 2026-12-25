@@ -77,7 +77,7 @@ export async function preparePhoto(file: File): Promise<{ photo: string; photoTh
  */
 export async function prepareBrandingImage(
   file: File,
-  { maxSize = 520, maxBytes = 280_000 } = {},
+  { maxSize = 520, maxBytes = 280_000, square = false } = {},
 ): Promise<string> {
   if (!file.type.startsWith('image/')) {
     throw new Error('Choisissez un fichier image (PNG, JPG, WebP ou SVG).');
@@ -97,11 +97,15 @@ export async function prepareBrandingImage(
     const targetHeight = Math.max(1, Math.round(height * scale));
 
     const canvas = document.createElement('canvas');
-    canvas.width = targetWidth;
-    canvas.height = targetHeight;
+    // Logo carré (icône d'installation) : l'image est centrée sur un fond carré.
+    const side = Math.max(targetWidth, targetHeight);
+    canvas.width = square ? side : targetWidth;
+    canvas.height = square ? side : targetHeight;
+    const offsetX = Math.round((canvas.width - targetWidth) / 2);
+    const offsetY = Math.round((canvas.height - targetHeight) / 2);
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Ce navigateur ne permet pas de préparer l’image.');
-    context.drawImage(source as CanvasImageSource, 0, 0, targetWidth, targetHeight);
+    context.drawImage(source as CanvasImageSource, offsetX, offsetY, targetWidth, targetHeight);
 
     const png = canvas.toDataURL('image/png');
     if (png.length <= maxBytes) { best = png; break; }
@@ -109,7 +113,7 @@ export async function prepareBrandingImage(
     // PNG trop lourd : fond blanc + JPEG (suffisant pour un logo opaque).
     context.globalCompositeOperation = 'destination-over';
     context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, targetWidth, targetHeight);
+    context.fillRect(0, 0, canvas.width, canvas.height);
     const jpeg = canvas.toDataURL('image/jpeg', 0.9);
     if (jpeg.length <= maxBytes) { best = jpeg; break; }
 
