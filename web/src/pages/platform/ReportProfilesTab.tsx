@@ -1,8 +1,9 @@
 import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../../lib/language';
-import { useMemo, useState } from 'react';
-import { Landmark, Pencil, RotateCcw, Save, Search } from 'lucide-react';
+import { useMemo, useState, type ChangeEvent } from 'react';
+import { Check, Eye, Landmark, Pencil, RotateCcw, Save, Search, X } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, del, get, put } from '../../lib/api';
+import { ApiError, del, get, post, put } from '../../lib/api';
+import { compressImage } from '../../lib/image';
 import { Badge, Button, Card, EmptyState, Field, Input, Select, TableSkeleton, Textarea } from '../../components/ui';
 import { useToast } from '../../components/toast';
 import { StaticText } from '../../components/static-text';
@@ -18,7 +19,12 @@ type Profile = {
 };
 type CountryItem = {
   code: string; name: string; region: string; hasPreset: boolean; hasOverride: boolean; updatedAt: string | null;
+  validated: boolean; hasReference: boolean; referenceName: string | null; emblem: string | null; blocks: { photo: boolean; qr: boolean };
   profile: Profile; preset: Profile;
+};
+type ModelRequest = {
+  id: string; schoolName: string | null; countryCode: string; referenceName: string | null; note: string | null;
+  status: 'pending' | 'approved' | 'rejected'; requestedAt: string; reviewedAt: string | null; reviewNote: string | null;
 };
 
 const HEADING_FIELDS: { key: 'class' | 'section' | 'subject' | 'coefficient'; label: string }[] = [
@@ -62,6 +68,8 @@ export function ReportProfilesTab({ canWrite }: { canWrite: boolean }) {
 
   return (
     <div className="stack gap-16">
+      <ModelRequestsCard canWrite={canWrite} onChanged={refresh} />
+
       <Card className="card-pad">
         <div className="stack gap-8">
           <h3 style={{ margin: 0 }}><StaticText source={"Bulletins par pays africain"} /></h3>
@@ -98,6 +106,12 @@ export function ReportProfilesTab({ canWrite }: { canWrite: boolean }) {
                         : item.hasPreset
                           ? <Badge tone="neutral">{__snaT('Modèle prédéfini')}</Badge>
                           : <Badge tone="warning">{__snaT('Base générique')}</Badge>}
+                      <div className="row gap-6 wrap" style={{ marginTop: 4 }}>
+                        {item.validated
+                          ? <Badge tone="success">{__snaT('Validé')}</Badge>
+                          : <Badge tone="warning">{__snaT('En attente de validation')}</Badge>}
+                        {item.hasReference && <Badge tone="neutral">{__snaT('Modèle officiel reçu')}</Badge>}
+                      </div>
                     </td>
                     <td className="right">
                       <Button size="sm" variant="ghost" icon={Pencil} onClick={() => setSelected(item.code)}>
@@ -130,12 +144,120 @@ export function ReportProfilesTab({ canWrite }: { canWrite: boolean }) {
   );
 }
 
+/** Demandes des établissements : photo ou scan du bulletin officiel, à valider avant usage. */
+function ModelRequestsCard({ canWrite, onChanged }: { canWrite: boolean; onChanged: () => void }) {
+  const __snaLanguage = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(__snaLanguage, text);
+  const { success, error: toastError } = useToast();
+  const queryClient = useQueryClient();
+  const requests = useQuery({
+    queryKey: ['platform', 'report-model-requests'],
+    queryFn: () => get<{ items: ModelRequest[] }>('/platform/report-model-requests'),
+  });
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [rejectId, setRejectId] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
+  const preview = useQuery({
+    queryKey: ['platform', 'report-model-request', previewId],
+    queryFn: () => get<{ reference: string; referenceName: string | null }>(`/platform/report-model-requests/${previewId}`),
+    enabled: Boolean(previewId),
+  });
+  const decide = useMutation({
+    mutationFn: ({ id, decision, note }: { id: string; decision: 'approve' | 'reject'; note?: string }) =>
+      post(`/platform/report-model-requests/${id}/${decision}`, { note }),
+    onSuccess: (_result, variables) => {
+      success(variables.decision === 'approve' ? __snaT('Modèle validé pour le pays.') : __snaT('Demande refusée.'));
+      setRejectId(null);
+      setReason('');
+      void queryClient.invalidateQueries({ queryKey: ['platform', 'report-model-requests'] });
+      onChanged();
+    },
+    onError: (err: unknown) => toastError(err instanceof ApiError ? err.message : __snaT('Enregistrement impossible.')),
+  });
+
+  const items = requests.data?.items ?? [];
+  const STATUS: Record<ModelRequest['status'], { label: string; tone: 'warning' | 'success' | 'danger' }> = {
+    pending: { label: 'En attente', tone: 'warning' },
+    approved: { label: 'Validé', tone: 'success' },
+    rejected: { label: 'Refusé', tone: 'danger' },
+  };
+
+  return (
+    <Card className="card-pad">
+      <div className="stack gap-10">
+        <h3 style={{ margin: 0 }}><StaticText source={"Demandes de modèle officiel"} /></h3>
+        <p className="small muted" style={{ margin: 0 }}>
+          <StaticText source={"Un établissement envoie la photo ou le scan de son bulletin officiel. Validez-le pour que le pays l’utilise ; sinon, refusez avec un motif."} />
+        </p>
+        {requests.isLoading && <div className="skeleton" style={{ height: 60 }} />}
+        {!requests.isLoading && items.length === 0 && (
+          <EmptyState icon={Landmark} title={__snaT('Aucune demande')} description={__snaT('Les demandes des établissements apparaîtront ici.')} />
+        )}
+        {items.map((request) => (
+          <div key={request.id} className="stack gap-8" style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+            <div className="row gap-10 wrap" style={{ justifyContent: 'space-between' }}>
+              <div>
+                <strong>{request.schoolName ?? __snaT('Établissement')}</strong>
+                <div className="tiny muted">
+                  {request.countryCode} · {new Date(request.requestedAt).toLocaleDateString()}
+                  {request.referenceName ? ` · ${request.referenceName}` : ''}
+                </div>
+                {request.note && <div className="small">{request.note}</div>}
+                {request.status === 'rejected' && request.reviewNote && <div className="small muted">{__snaT('Motif')} : {request.reviewNote}</div>}
+              </div>
+              <Badge tone={STATUS[request.status].tone}>{__snaT(STATUS[request.status].label)}</Badge>
+            </div>
+            {request.status === 'pending' && (
+              <div className="row gap-8 wrap">
+                <Button size="sm" variant="ghost" icon={Eye} onClick={() => setPreviewId(previewId === request.id ? null : request.id)}>
+                  {previewId === request.id ? __snaT('Masquer') : __snaT('Voir le bulletin')}
+                </Button>
+                {canWrite && (
+                  <>
+                    <Button size="sm" variant="primary" icon={Check} loading={decide.isPending && decide.variables?.id === request.id && decide.variables?.decision === 'approve'}
+                      onClick={() => decide.mutate({ id: request.id, decision: 'approve' })}>{__snaT('Valider le modèle')}</Button>
+                    <Button size="sm" variant="ghost" icon={X} onClick={() => setRejectId(rejectId === request.id ? null : request.id)}>{__snaT('Refuser')}</Button>
+                  </>
+                )}
+              </div>
+            )}
+            {previewId === request.id && preview.data && (
+              <img src={preview.data.reference} alt={__snaT('Bulletin officiel envoyé')} style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid var(--border)' }} />
+            )}
+            {rejectId === request.id && (
+              <div className="stack gap-8">
+                <Field label={__snaT('Motif du refus (5 caractères minimum)')}>
+                  <Textarea rows={2} value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} />
+                </Field>
+                <div className="row gap-8">
+                  <Button size="sm" variant="primary" disabled={reason.trim().length < 5} loading={decide.isPending && decide.variables?.decision === 'reject'}
+                    onClick={() => decide.mutate({ id: request.id, decision: 'reject', note: reason.trim() })}>{__snaT('Confirmer le refus')}</Button>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 function CountryEditor({ item, canWrite, onSaved, onReset, onError }: {
   item: CountryItem; canWrite: boolean; onSaved: () => void; onReset: () => void; onError: (err: unknown) => void;
 }) {
   const __snaLanguage = useLanguageForStaticUI();
   const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(__snaLanguage, text, values);
+  const [emblem, setEmblem] = useState<string | null | undefined>(undefined);
+  const [showReference, setShowReference] = useState(false);
+  const reference = useQuery({
+    queryKey: ['platform', 'report-reference', item.code],
+    queryFn: () => get<{ reference: string; referenceName: string | null }>(`/platform/report-profiles/${item.code}/reference`),
+    enabled: showReference && item.hasReference,
+  });
   const [form, setForm] = useState(() => ({
+    validated: item.validated,
+    photoBlock: item.blocks.photo,
+    qrBlock: item.blocks.qr,
     ministry: item.profile.ministry,
     division: item.profile.division,
     periodLabel: item.profile.periodLabel,
@@ -150,6 +272,9 @@ function CountryEditor({ item, canWrite, onSaved, onReset, onError }: {
     mutationFn: () => {
       const mentions = textToMentions(form.mentions);
       return put(`/platform/report-profiles/${item.code}`, {
+        ...(emblem !== undefined ? { emblem } : {}),
+        blocks: { photo: form.photoBlock, qr: form.qrBlock },
+        validated: form.validated,
         ministry: form.ministry.trim(),
         division: form.division.trim(),
         periodLabel: form.periodLabel.trim(),
@@ -171,6 +296,17 @@ function CountryEditor({ item, canWrite, onSaved, onReset, onError }: {
   });
   const set = (patch: Partial<typeof form>) => setForm((previous) => ({ ...previous, ...patch }));
   const presetHint = (value: string | number) => `${__snaT('Prédéfini')} : ${value}`;
+  const pickEmblem = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      setEmblem(await compressImage(file, { maxSize: 240, quality: 0.85 }));
+    } catch (err) {
+      onError(err);
+    }
+  };
+  const currentEmblem = emblem !== undefined ? emblem : item.emblem;
 
   return (
     <Card className="card-pad">
@@ -180,6 +316,35 @@ function CountryEditor({ item, canWrite, onSaved, onReset, onError }: {
           <div className="tiny muted">
             {item.hasOverride && item.updatedAt ? `${__snaT('Réglé le')} ${new Date(item.updatedAt).toLocaleDateString()}` : __snaT('Aucun réglage plateforme : modèle prédéfini.')}
           </div>
+        </div>
+
+        <div className="stack gap-10" style={{ borderBottom: '1px solid var(--border)', paddingBottom: 12 }}>
+          <strong>{__snaT('Validation et blocs du bulletin')}</strong>
+          <label className="row gap-8"><input type="checkbox" checked={form.validated} disabled={!canWrite} onChange={(event) => set({ validated: event.target.checked })} />
+            <span>{__snaT('Modèle validé : les établissements du pays l’utilisent')}</span></label>
+          <label className="row gap-8"><input type="checkbox" checked={form.photoBlock} disabled={!canWrite} onChange={(event) => set({ photoBlock: event.target.checked })} />
+            <span>{__snaT('Afficher la photo de l’élève')}</span></label>
+          <label className="row gap-8"><input type="checkbox" checked={form.qrBlock} disabled={!canWrite} onChange={(event) => set({ qrBlock: event.target.checked })} />
+            <span>{__snaT('Afficher le QR de vérification et le code-barres')}</span></label>
+          <Field label={__snaT('Emblème du pays (image)')} hint={item.emblem ? __snaT('Emblème personnalisé') : __snaT('Aucun : le code pays est affiché')}>
+            <div className="row gap-10 wrap">
+              {currentEmblem && <img src={currentEmblem} alt="" style={{ width: 48, height: 48, objectFit: 'contain', borderRadius: 6, border: '1px solid var(--border)' }} />}
+              {canWrite && <input type="file" accept="image/png,image/jpeg,image/webp" onChange={pickEmblem} aria-label={__snaT('Choisir un emblème')} />}
+              {canWrite && currentEmblem && (
+                <Button size="sm" variant="ghost" icon={X} onClick={() => setEmblem(null)}>{__snaT('Retirer l’emblème')}</Button>
+              )}
+            </div>
+          </Field>
+          {item.hasReference && (
+            <div className="stack gap-8">
+              <Button size="sm" variant="ghost" icon={Eye} onClick={() => setShowReference((value) => !value)}>
+                {showReference ? __snaT('Masquer le modèle officiel') : __snaT('Voir le modèle officiel reçu')}
+              </Button>
+              {showReference && reference.data && (
+                <img src={reference.data.reference} alt={__snaT('Modèle officiel reçu')} style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid var(--border)' }} />
+              )}
+            </div>
+          )}
         </div>
 
         <Field label={__snaT('Ministère (en-tête du bulletin)')} hint={presetHint(item.preset.ministry || '—')}>

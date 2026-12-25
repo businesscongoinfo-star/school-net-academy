@@ -1355,6 +1355,24 @@ CREATE TABLE IF NOT EXISTS report_settings (
   updated_at TEXT NOT NULL
 );
 
+-- Demandes d'établissements : modèle officiel du pays (photo ou scan), validé par la super-administration.
+CREATE TABLE IF NOT EXISTS report_model_requests (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  country_code TEXT NOT NULL,
+  reference TEXT NOT NULL,
+  reference_name TEXT,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  requested_by TEXT,
+  requested_at TEXT NOT NULL,
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  review_note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_report_model_requests_status ON report_model_requests(status, requested_at);
+CREATE INDEX IF NOT EXISTS idx_report_model_requests_school ON report_model_requests(school_id, requested_at);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_ref ON invoices(school_id, reference);
 CREATE INDEX IF NOT EXISTS idx_invoices_student ON invoices(student_id, status);
 CREATE INDEX IF NOT EXISTS idx_invoices_school ON invoices(school_id, created_at);
@@ -2145,6 +2163,12 @@ export function migrate() {
   // ── Module financier : plans de frais, factures, caisse, mobile money ─────
   db.exec(FINANCE_SCHEMA);
   ensureColumn('report_settings', 'passing_score', 'REAL');
+  // Modèle de bulletin par pays : emblème, blocs affichés, modèle officiel reçu et validation.
+  ensureColumn('country_report_profiles', 'emblem', 'TEXT');
+  ensureColumn('country_report_profiles', 'blocks', 'TEXT');
+  ensureColumn('country_report_profiles', 'reference', 'TEXT');
+  ensureColumn('country_report_profiles', 'reference_name', 'TEXT');
+  ensureColumn('country_report_profiles', 'validated_at', 'TEXT');
   // Relances : séparation du clic manuel et de la cadence automatique e-mail,
   // avec identifiants des files pour afficher l'état réel et relancer un échec.
   ensureColumn('finance_settings', 'automatic_dunning_enabled', 'INTEGER NOT NULL DEFAULT 0');

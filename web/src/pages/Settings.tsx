@@ -1,5 +1,5 @@
 import { useLanguage as useLanguageForStaticUI, translate as translateStaticUI } from '../lib/language';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ChangeEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -362,8 +362,10 @@ type ReportProfilePayload = {
     code: string; country: string; ministry: string; division: string;
     scale: number; passing: number; periodLabel: string; periods: number;
     from: 'pays' | 'plateforme' | 'établissement' | 'base'; usesGenericBase: boolean;
+    validation?: 'valide' | 'en_attente';
   };
   settings: { country_code: string | null; scale: number; passing_score: number | null; period_label: string | null; periods: number; ministry: string | null; division: string | null } | null;
+  modelRequests?: ModelRequestItem[];
   countries: { code: string; country: string; ministry: string; scale: number; passing: number; periodLabel: string; periods: number }[];
 };
 
@@ -505,8 +507,110 @@ function ReportModelCard() {
                 : data?.profile.from === 'plateforme' ? 'modèle réglé par la super-administration' : 'profil prédéfini indicatif'}
           </span>
         </div>
+        <OfficialModelSection
+          requests={data?.modelRequests ?? []}
+          validation={data?.profile.validation}
+          countryLabel={selectedCountryLabel}
+        />
       </div>
     </Card>
+  );
+}
+
+type ModelRequestItem = {
+  id: string; status: 'pending' | 'approved' | 'rejected'; referenceName: string | null;
+  requestedAt: string; reviewNote: string | null;
+};
+
+const MODEL_REQUEST_LABEL: Record<ModelRequestItem['status'], string> = {
+  pending: 'En attente', approved: 'Validé', rejected: 'Refusé',
+};
+
+/**
+ * La direction envoie la photo ou le scan du bulletin officiel de son pays. La super-administration
+ * le valide ; tant qu'il ne l'est pas, le bulletin reste sur le modèle générique, signalé comme tel.
+ */
+function OfficialModelSection({ requests, validation, countryLabel }: {
+  requests: ModelRequestItem[]; validation: 'valide' | 'en_attente' | undefined; countryLabel: string;
+}) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [picture, setPicture] = useState<{ dataUrl: string; name: string } | null>(null);
+  const [note, setNote] = useState('');
+  const [preparing, setPreparing] = useState(false);
+  const pending = requests.some((request) => request.status === 'pending');
+
+  const send = useMutation({
+    mutationFn: () => post('/school/report-profile/model-requests', {
+      reference: picture?.dataUrl, referenceName: picture?.name || null, note: note.trim() || null,
+    }),
+    onSuccess: () => {
+      toast.success('Demande envoyée', 'La super-administration va vérifier votre bulletin officiel.');
+      setPicture(null);
+      setNote('');
+      queryClient.invalidateQueries({ queryKey: ['school', 'report-profile'] });
+    },
+    onError: (error: ApiError) => toast.error('Envoi impossible', error.message),
+  });
+
+  const pick = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setPreparing(true);
+    try {
+      // Le bulletin doit rester lisible : 1600 px, JPEG, sous la limite côté serveur.
+      const dataUrl = await compressImage(file, { maxSize: 1600, quality: 0.8 });
+      setPicture({ dataUrl, name: file.name });
+    } catch (error) {
+      toast.error('Image refusée', error instanceof Error ? error.message : 'Cette image ne peut pas être utilisée.');
+    } finally {
+      setPreparing(false);
+    }
+  };
+
+  return (
+    <div className="stack gap-10" style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+      <div>
+        <strong>{<StaticText source={"Modèle officiel du pays"} />}</strong>
+        <p className="small muted" style={{ margin: '4px 0 0' }}>
+          <StaticText source={"Envoyez une photo ou un scan lisible de votre bulletin officiel. La super-administration le valide ; d’ici là, votre bulletin utilise le modèle générique, signalé comme tel."} />
+          {' '}<span>{countryLabel}</span>
+        </p>
+      </div>
+      {validation === 'valide'
+        ? <Badge tone="success">{<StaticText source={"Modèle du pays validé"} />}</Badge>
+        : <Badge tone="warning">{<StaticText source={"Modèle en attente de validation"} />}</Badge>}
+
+      {pending ? (
+        <p className="small muted" style={{ margin: 0 }}>Une demande est déjà en attente de validation.</p>
+      ) : (
+        <div className="stack gap-8">
+          <input type="file" accept="image/png,image/jpeg,image/webp" onChange={pick} disabled={preparing || send.isPending}
+            aria-label="Choisir le bulletin officiel" />
+          {picture && <img src={picture.dataUrl} alt="Aperçu du bulletin officiel" style={{ maxWidth: 260, borderRadius: 8, border: '1px solid var(--border)' }} />}
+          <Field label={<StaticText source={"Précision facultative"} />}>
+            <Textarea rows={2} value={note} maxLength={500} onChange={(event) => setNote(event.target.value)}
+              placeholder="Ex. : bulletin officiel de l’année 2026-2027, deuxième cycle" />
+          </Field>
+          <div className="row gap-10 wrap">
+            <Button variant="primary" icon={Save} loading={send.isPending} disabled={!picture || preparing}
+              onClick={() => send.mutate()}>{<StaticText source={"Envoyer le bulletin officiel"} />}</Button>
+          </div>
+        </div>
+      )}
+
+      {requests.length > 0 && (
+        <div className="stack gap-4">
+          {requests.slice(0, 5).map((request) => (
+            <div key={request.id} className="small muted">
+              {formatDate(request.requestedAt)} · {request.referenceName ?? 'Bulletin officiel'} · {MODEL_REQUEST_LABEL[request.status]}
+              {request.status === 'rejected' && request.reviewNote ? ` · ${request.reviewNote}` : ''}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

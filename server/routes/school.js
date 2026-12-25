@@ -10,7 +10,8 @@ import { z } from 'zod';
 import { get, run, now } from '../db.js';
 import { asyncHandler, parseBody, forbidden, schoolIdOf, badRequest } from '../helpers.js';
 import {
-  COUNTRY_PROFILES, reportProfileFor, reportSettingsOf, saveReportSettings,
+  COUNTRY_PROFILES, createReportModelRequest, listReportModelRequests, reportProfileFor, reportSettingsOf,
+  REFERENCE_MAX_CHARS, saveReportSettings,
 } from '../reportProfiles.js';
 import { brandingOf, cleanImage, clearBrandingCache } from '../branding.js';
 import { listTenantBackups, listTenantReports } from '../tenantBackups.js';
@@ -179,11 +180,30 @@ router.get('/report-profile', asyncHandler(async (req, res) => {
   res.json({
     profile: reportProfileFor(school.id, { countryCode: school.country_code, country: school.country }),
     settings: reportSettingsOf(school.id),
+    modelRequests: listReportModelRequests({ schoolId: school.id }),
     countries: Object.values(COUNTRY_PROFILES).map((entry) => ({
       code: entry.code, country: entry.country, ministry: entry.ministry,
       scale: entry.scale, passing: entry.passing, periodLabel: entry.periodLabel, periods: entry.periods,
     })),
   });
+}));
+
+/**
+ * La direction envoie la photo ou le scan de son bulletin officiel. La super-administration
+ * le valide ; en attendant, le bulletin reste sur le modèle générique, signalé comme tel.
+ */
+router.post('/report-profile/model-requests', asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') throw forbidden('Seule la direction peut envoyer le modèle officiel.');
+  const school = loadSchool(req);
+  const data = parseBody(z.object({
+    reference: z.string().min(1).max(REFERENCE_MAX_CHARS + 100),
+    referenceName: z.string().trim().max(120).nullable().optional(),
+    note: z.string().trim().max(500).nullable().optional(),
+  }), req.body);
+  const request = createReportModelRequest(school.id, {
+    reference: data.reference, referenceName: data.referenceName ?? null, note: data.note ?? null,
+  }, { req, userId: req.user.id });
+  res.status(201).json({ ok: true, request, modelRequests: listReportModelRequests({ schoolId: school.id }) });
 }));
 
 /**

@@ -10,10 +10,11 @@
  * Les valeurs stockées en base (`report_settings`) sont prioritaires sur les
  * valeurs préconfigurées.
  */
+import crypto from 'node:crypto';
 import { all, get, run, now } from './db.js';
 import { AFRICAN_COUNTRIES, AFRICAN_COUNTRY_BY_CODE } from './africanCountries.js';
 import { recordAudit } from './audit.js';
-import { badRequest } from './helpers.js';
+import { badRequest, conflict, notFound } from './helpers.js';
 
 /** Mentions génériques de départ sur une échelle de 20, entièrement ajustables. */
 const MENTIONS_20 = [
@@ -170,6 +171,20 @@ function genericCountryProfile(codeOrName) {
 
 const HEADING_KEYS = ['class', 'section', 'subject', 'coefficient'];
 
+/** Blocs optionnels du bulletin ; par défaut tous affichés. */
+const DEFAULT_BLOCKS = { photo: true, qr: true };
+/** Images acceptées (PNG, JPEG, WebP) encodées en data URL. */
+const IMAGE_DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+export const REFERENCE_MAX_CHARS = 2_000_000;
+export const EMBLEM_MAX_CHARS = 400_000;
+
+export function assertImageDataUrl(value, maxChars, label) {
+  if (typeof value !== 'string' || value.length > maxChars || !IMAGE_DATA_URL.test(value)) {
+    throw badRequest(`${label} : image PNG, JPEG ou WebP, de taille raisonnable.`);
+  }
+  return value;
+}
+
 /** Modèle prédéfini d'un code pays, sans réglage de la super-administration. */
 function presetFor(code) {
   return COUNTRY_PROFILES[code] ?? genericCountryProfile(code);
@@ -190,8 +205,14 @@ function countryOverrideRow(code) {
 
 /** Superpose le réglage de la super-administration au modèle prédéfini ; NULL garde le prédéfini. */
 function applyCountryOverride(model, row) {
-  if (!row) return model;
-  const next = { ...model };
+  // Un modèle prédéfini est validé d'office ; un pays sans prédéfini attend la validation.
+  const next = {
+    ...model,
+    blocks: { ...DEFAULT_BLOCKS, ...(model.blocks ?? {}) },
+    emblem: model.emblem ?? null,
+    validated: Boolean(COUNTRY_PROFILES[model.code]),
+  };
+  if (!row) return next;
   if (row.ministry !== null) next.ministry = row.ministry;
   if (row.division !== null) next.division = row.division;
   if (row.period_label !== null) next.periodLabel = row.period_label;
@@ -204,6 +225,10 @@ function applyCountryOverride(model, row) {
   if (Array.isArray(mentions) && mentions.length) next.mentions = mentions;
   const headings = parseJson(row.headings, null);
   if (headings && typeof headings === 'object') next.headings = { ...model.headings, ...headings };
+  const blocks = parseJson(row.blocks, null);
+  if (blocks && typeof blocks === 'object') next.blocks = { ...DEFAULT_BLOCKS, ...blocks };
+  if (row.emblem) next.emblem = row.emblem;
+  if (row.validated_at) next.validated = true;
   next.fromPlatform = true;
   return next;
 }
@@ -275,6 +300,10 @@ export function reportProfileFor(schoolId, { countryCode, country } = {}) {
     howManyPeriods: Number(stored?.periods || model.periods),
     from: stored ? 'établissement' : (model.fromPlatform ? 'plateforme' : (COUNTRY_PROFILES[model.code] ? 'pays' : 'base')),
     usesGenericBase: !COUNTRY_PROFILES[model.code] && !model.fromPlatform,
+    validated: Boolean(model.validated),
+    validation: model.validated ? 'valide' : 'en_attente',
+    emblem: model.emblem ?? null,
+    blocks: { ...DEFAULT_BLOCKS, ...(model.blocks ?? {}) },
     editable: Boolean(schoolId),
   };
 }
@@ -376,6 +405,11 @@ export function countryReportProfilesList() {
       hasPreset: Boolean(COUNTRY_PROFILES[country.code]),
       hasOverride: Boolean(row),
       updatedAt: row?.updated_at ?? null,
+      validated: Boolean(effective.validated),
+      hasReference: Boolean(row?.reference),
+      referenceName: row?.reference_name ?? null,
+      emblem: effective.emblem ?? null,
+      blocks: { ...DEFAULT_BLOCKS, ...(effective.blocks ?? {}) },
       profile: profileView(effective),
       preset: profileView(preset),
     };
@@ -391,7 +425,8 @@ export function saveCountryReportProfile(codeInput, payload = {}, { req = null, 
   const country = AFRICAN_COUNTRY_BY_CODE.get(code);
   if (!country) throw badRequest('Pays inconnu ou hors Afrique.');
   const preset = presetFor(code);
-  const before = applyCountryOverride(preset, countryOverrideRow(code));
+  const row = countryOverrideRow(code);
+  const before = applyCountryOverride(preset, row);
   const scale = payload.scale ?? Number(before.scale) ?? 20;
   if (!(scale > 0 && scale <= 1000)) throw badRequest('Échelle de notes invalide.');
   if (scale !== Number(before.scale) && (!payload.mentions || payload.passing === undefined)) {
@@ -421,6 +456,12 @@ export function saveCountryReportProfile(codeInput, payload = {}, { req = null, 
     mentions: mentions ?? before.mentions,
     headings: { ...before.headings, ...(headings ?? {}) },
   };
+  const blocks = payload.blocks ? { ...before.blocks, ...payload.blocks } : before.blocks;
+  const emblem = payload.emblem === undefined ? (row?.emblem ?? null) : payload.emblem;
+  if (emblem !== null) assertImageDataUrl(emblem, EMBLEM_MAX_CHARS, 'Emblème');
+  const validatedAt = payload.validated === undefined
+    ? (row?.validated_at ?? null)
+    : (payload.validated ? (row?.validated_at ?? now()) : null);
   // Ne stocke que les écarts avec le modèle prédéfini.
   const differs = (value, base) => JSON.stringify(value) !== JSON.stringify(base);
   const stored = {
@@ -433,22 +474,28 @@ export function saveCountryReportProfile(codeInput, payload = {}, { req = null, 
     signatures: differs(requested.signatures, preset.signatures) ? JSON.stringify(requested.signatures) : null,
     mentions: differs(requested.mentions, preset.mentions) ? JSON.stringify(requested.mentions) : null,
     headings: differs(requested.headings, preset.headings) ? JSON.stringify(requested.headings) : null,
+    blocks: differs(blocks, DEFAULT_BLOCKS) ? JSON.stringify(blocks) : null,
+    emblem,
+    validated_at: validatedAt,
   };
-  const allDefault = Object.values(stored).every((value) => value === null);
+  // Le modèle officiel reçu (`reference`) n'est jamais effacé par ce réglage.
+  const allDefault = Object.values(stored).every((value) => value === null) && !row?.reference;
   if (allDefault) {
     run('DELETE FROM country_report_profiles WHERE country_code = ?', code);
   } else {
     run(
       `INSERT INTO country_report_profiles (country_code, ministry, division, period_label, periods, scale, passing_score,
-         signatures, headings, mentions, updated_by, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         signatures, headings, mentions, blocks, emblem, validated_at, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(country_code) DO UPDATE SET
          ministry = excluded.ministry, division = excluded.division, period_label = excluded.period_label,
          periods = excluded.periods, scale = excluded.scale, passing_score = excluded.passing_score,
          signatures = excluded.signatures, headings = excluded.headings, mentions = excluded.mentions,
+         blocks = excluded.blocks, emblem = excluded.emblem, validated_at = excluded.validated_at,
          updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
       code, stored.ministry, stored.division, stored.period_label, stored.periods, stored.scale, stored.passing_score,
-      stored.signatures, stored.headings, stored.mentions, actorId ?? req?.user?.id ?? null, now(),
+      stored.signatures, stored.headings, stored.mentions, stored.blocks, stored.emblem, stored.validated_at,
+      actorId ?? req?.user?.id ?? null, now(),
     );
   }
   const after = applyCountryOverride(preset, countryOverrideRow(code));
@@ -464,10 +511,120 @@ export function resetCountryReportProfile(codeInput, { req = null } = {}) {
   const code = String(codeInput ?? '').toUpperCase();
   if (!AFRICAN_COUNTRY_BY_CODE.has(code)) throw badRequest('Pays inconnu ou hors Afrique.');
   const before = applyCountryOverride(presetFor(code), countryOverrideRow(code));
-  run('DELETE FROM country_report_profiles WHERE country_code = ?', code);
+  // Réinitialise les réglages seulement : modèle officiel et validation sont conservés.
+  run(`UPDATE country_report_profiles SET ministry = NULL, division = NULL, period_label = NULL, periods = NULL,
+         scale = NULL, passing_score = NULL, signatures = NULL, headings = NULL, mentions = NULL, blocks = NULL,
+         emblem = NULL, updated_at = ? WHERE country_code = ?`, now(), code);
+  run('DELETE FROM country_report_profiles WHERE country_code = ? AND reference IS NULL AND validated_at IS NULL', code);
   recordAudit({
     req, action: 'bulletin_pays.reinitialise', entity: 'country_report_profile', entityId: code,
     before: profileView(before), after: profileView(presetFor(code)),
   });
   return { code, hasOverride: false, profile: profileView(presetFor(code)) };
+}
+
+/* ----------------------- Modèle officiel reçu des établissements ----------------------- */
+
+/** Image du modèle officiel du pays : réservée à la super-administration. */
+export function countryReference(codeInput) {
+  const code = String(codeInput ?? '').toUpperCase();
+  const row = countryOverrideRow(code);
+  if (!row?.reference) throw notFound('Aucun modèle officiel reçu pour ce pays.');
+  return { code, referenceName: row.reference_name ?? null, reference: row.reference };
+}
+
+function requestView(row, { withReference = false } = {}) {
+  return {
+    id: row.id,
+    schoolId: row.school_id,
+    schoolName: row.school_name ?? null,
+    countryCode: row.country_code,
+    referenceName: row.reference_name ?? null,
+    note: row.note ?? null,
+    status: row.status,
+    requestedAt: row.requested_at,
+    reviewedAt: row.reviewed_at ?? null,
+    reviewNote: row.review_note ?? null,
+    ...(withReference ? { reference: row.reference } : {}),
+  };
+}
+
+/** Un établissement envoie la photo ou le scan de son bulletin officiel ; une seule demande en attente à la fois. */
+export function createReportModelRequest(schoolId, { reference, referenceName = null, note = null } = {}, { req = null, userId = null } = {}) {
+  const school = get('SELECT id, country_code, country FROM tenants WHERE id = ?', schoolId);
+  const profile = reportProfileFor(schoolId, { countryCode: school?.country_code, country: school?.country });
+  const code = String(profile.code || '').toUpperCase();
+  if (!AFRICAN_COUNTRY_BY_CODE.has(code)) {
+    throw badRequest('Choisissez d’abord le pays du bulletin dans Paramètres → Bulletin.');
+  }
+  assertImageDataUrl(reference, REFERENCE_MAX_CHARS, 'Modèle officiel');
+  const pending = get("SELECT id FROM report_model_requests WHERE school_id = ? AND status = 'pending'", schoolId);
+  if (pending) throw conflict('Une demande est déjà en attente de validation par la super-administration.');
+  const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+  run(
+    `INSERT INTO report_model_requests (id, school_id, country_code, reference, reference_name, note, status, requested_by, requested_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+    id, schoolId, code, reference, referenceName || null, note || null, userId, now(),
+  );
+  recordAudit({
+    req, action: 'bulletin_pays.demande_creee', entity: 'report_model_request', entityId: id,
+    schoolId, after: { countryCode: code },
+  });
+  return reportModelRequestById(id, { withReference: false });
+}
+
+/** Liste des demandes ; le modèle image n'est joint que par `reportModelRequestById`. */
+export function listReportModelRequests({ schoolId = null, status = null } = {}) {
+  const where = [];
+  const args = [];
+  if (schoolId) { where.push('r.school_id = ?'); args.push(schoolId); }
+  if (status) { where.push('r.status = ?'); args.push(status); }
+  const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  return all(
+    `SELECT r.*, t.name AS school_name FROM report_model_requests r
+     LEFT JOIN tenants t ON t.id = r.school_id ${clause}
+     ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END, r.requested_at DESC LIMIT 200`,
+    ...args,
+  ).map((row) => requestView(row));
+}
+
+export function reportModelRequestById(id, { withReference = true } = {}) {
+  const row = get(
+    'SELECT r.*, t.name AS school_name FROM report_model_requests r LEFT JOIN tenants t ON t.id = r.school_id WHERE r.id = ?',
+    id,
+  );
+  if (!row) throw notFound('Demande introuvable.');
+  return requestView(row, { withReference });
+}
+
+/** Valider : le modèle officiel devient celui du pays et le pays passe « validé ». Refuser : motif obligatoire. */
+export function reviewReportModelRequest(id, { decision, note = null } = {}, { req = null, actorId = null } = {}) {
+  if (decision !== 'approve' && decision !== 'reject') throw badRequest('Décision inconnue.');
+  const row = get('SELECT * FROM report_model_requests WHERE id = ?', id);
+  if (!row) throw notFound('Demande introuvable.');
+  if (row.status !== 'pending') throw conflict('Cette demande a déjà été traitée.');
+  const actor = actorId ?? req?.user?.id ?? null;
+  const at = now();
+  const status = decision === 'approve' ? 'approved' : 'rejected';
+  if (decision === 'approve') {
+    run(
+      `INSERT INTO country_report_profiles (country_code, reference, reference_name, validated_at, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(country_code) DO UPDATE SET
+         reference = excluded.reference, reference_name = excluded.reference_name,
+         validated_at = COALESCE(country_report_profiles.validated_at, excluded.validated_at),
+         updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      row.country_code, row.reference, row.reference_name, at, actor, at,
+    );
+  }
+  run(
+    'UPDATE report_model_requests SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ?',
+    status, actor, at, note || null, id,
+  );
+  recordAudit({
+    req, action: decision === 'approve' ? 'bulletin_pays.modele_valide' : 'bulletin_pays.demande_refusee',
+    entity: 'report_model_request', entityId: id, schoolId: row.school_id,
+    after: { countryCode: row.country_code, status },
+  });
+  return reportModelRequestById(id, { withReference: false });
 }

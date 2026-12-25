@@ -112,6 +112,9 @@ type ReportProfile = {
   signatures: string[];
   mentions: { min: number; label: string }[];
   usesGenericBase: boolean;
+  validation?: 'valide' | 'en_attente';
+  emblem?: string | null;
+  blocks?: { photo?: boolean; qr?: boolean };
 };
 
 type Report = {
@@ -1395,7 +1398,9 @@ export function Results() {
             )}
 
             <div className="bulletin-official">
-              <div className="bulletin-emblem" aria-hidden="true">{report.data.profile.code}</div>
+              {report.data.profile.emblem
+                ? <img className="bulletin-emblem" src={report.data.profile.emblem} alt="" />
+                : <div className="bulletin-emblem" aria-hidden="true">{report.data.profile.code}</div>}
               <div className="bulletin-official-text">
                 <div className="bulletin-country">{report.data.profile.country}</div>
                 <div className="bulletin-ministry">{report.data.profile.ministry || report.data.school.ministry}</div>
@@ -1403,7 +1408,12 @@ export function Results() {
               </div>
               <div className="bulletin-emblem ghost" aria-hidden="true" />
             </div>
-            {report.data.profile.usesGenericBase && (
+            {report.data.profile.validation === 'en_attente' && (
+              <div className="bulletin-profile-note">
+                <StaticText source={"Modèle en attente de validation par la super-administration : ce bulletin utilise le modèle générique."} />
+              </div>
+            )}
+            {report.data.profile.usesGenericBase && report.data.profile.validation !== 'en_attente' && (
               <div className="bulletin-profile-note">
                 Modèle de base personnalisable : la conformité aux consignes locales n’est pas vérifiée. Confirmez-les auprès de l’autorité compétente.
               </div>
@@ -1429,11 +1439,13 @@ export function Results() {
             </div>
 
             <div className="bulletin-identity">
-              <div className="bulletin-photo" aria-hidden={report.data.student.photo ? undefined : true}>
-                {report.data.student.photo
-                  ? <img src={report.data.student.photo} alt={`Photo de ${report.data.student.name}`} />
-                  : <span>{report.data.student.name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span>}
-              </div>
+              {report.data.profile.blocks?.photo !== false && (
+                <div className="bulletin-photo" aria-hidden={report.data.student.photo ? undefined : true}>
+                  {report.data.student.photo
+                    ? <img src={report.data.student.photo} alt={`Photo de ${report.data.student.name}`} />
+                    : <span>{report.data.student.name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span>}
+                </div>
+              )}
               <div className="bulletin-info">
                 <div><span>{report.data.profile.headings.student}</span> <strong>{report.data.student.name}</strong></div>
                 <div><span>{report.data.profile.headings.matricule}</span> <strong>{report.data.student.matricule}</strong></div>
@@ -1443,7 +1455,9 @@ export function Results() {
                   <div><span>Né(e) le</span> <strong>{formatDate(report.data.student.birthDate)}</strong></div>
                 )}
               </div>
-              <VerifyMark url={verifyUrl} code={report.data.student.cardCode ?? report.data.student.matricule ?? ''} />
+              {report.data.profile.blocks?.qr !== false && (
+                <VerifyMark url={verifyUrl} code={report.data.student.cardCode ?? report.data.student.matricule ?? ''} />
+              )}
             </div>
 
             <table className="bulletin-table">
@@ -1514,17 +1528,22 @@ export function Results() {
 
             <div className="bulletin-sign">
               {report.data.profile.signatures.map((role, index) => (
-                <div className={`bulletin-signature${index === 0 && report.data.school.signature ? ' has-image' : ''}`} key={role}>
-                  {index === 0 && report.data.school.signature && (
-                    <img className="bulletin-signature-image" src={report.data.school.signature} alt="Signature de la direction" />
-                  )}
-                  <span className="bulletin-sign-role">{role}</span>
-                  {index === 0 && report.data.school.signerName && (
-                    <strong className="bulletin-sign-name">{report.data.school.signerName}</strong>
-                  )}
-                  {index === 0 && report.data.school.signerTitle && (
-                    <span className="bulletin-sign-title">{report.data.school.signerTitle}</span>
-                  )}
+                <div className="bulletin-signature" key={role}>
+                  {/* La signature est posée dans sa propre zone, au-dessus de la ligne ; le nom suit la ligne. */}
+                  <div className="bulletin-signature-space">
+                    {index === 0 && report.data.school.signature && (
+                      <img className="bulletin-signature-image" src={report.data.school.signature} alt="Signature de la direction" />
+                    )}
+                  </div>
+                  <div className="bulletin-signature-line">
+                    <span className="bulletin-sign-role">{role}</span>
+                    {index === 0 && report.data.school.signerName && (
+                      <strong className="bulletin-sign-name">{report.data.school.signerName}</strong>
+                    )}
+                    {index === 0 && report.data.school.signerTitle && (
+                      <span className="bulletin-sign-title">{report.data.school.signerTitle}</span>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

@@ -846,6 +846,7 @@ router.get('/report/:studentId', asyncHandler(async (req, res) => {
       documentTitle: profile.documentTitle,
       headings: profile.headings, signatures: profile.signatures, mentions: profile.mentions,
       usesGenericBase: profile.usesGenericBase,
+      validation: profile.validation, emblem: profile.emblem, blocks: profile.blocks,
     },
     kinds: EVALUATION_KINDS,
     generatedAt: now(),
