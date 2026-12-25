@@ -77,6 +77,7 @@ try {
   const adminCookie = await login('direction@schoolnet.academy');
   const mine = await call('/staff-cards/me', { cookie: adminCookie, expected: 200 });
   assert.equal(mine.json.card.kind, 'etablissement');
+  assert.ok('email' in mine.json.card && 'phone' in mine.json.card, 'la carte expose l’e-mail et le téléphone du titulaire');
   assert.equal(mine.json.card.cardCode, get("SELECT card_code AS c FROM users WHERE email = 'direction@schoolnet.academy'").c);
 
   const agent = await call('/staff-cards/usr-staff-card-check', { cookie: adminCookie, expected: 200 });

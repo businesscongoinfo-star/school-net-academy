@@ -7,7 +7,7 @@ import { isStaffCardAccount, issueStaffCardIfMissing, newStaffCardCode, staffCar
 
 const router = Router();
 
-const SELECT = `SELECT u.id, u.name, u.role, u.title, u.staff_role AS staffRole, u.platform_role AS platformRole,
+const SELECT = `SELECT u.id, u.name, u.email, u.phone, u.role, u.title, u.staff_role AS staffRole, u.platform_role AS platformRole,
     u.tenant_id AS tenantId, u.ministry_id AS ministryId, u.status,
     u.card_code AS cardCode, u.card_nfc_tag AS nfcTag, u.card_issued_at AS issuedAt,
     (SELECT name FROM tenants t WHERE t.id = u.tenant_id) AS schoolName

@@ -84,7 +84,8 @@ function StaffFace({ card, face, verificationUrl, qrRef }: {
         <div className="teacher-badge-photo placeholder">{(card.firstName[0] ?? '') + (card.lastName[0] ?? '')}</div>
         <div className="teacher-badge-copy"><strong>{card.firstName} {card.lastName}</strong>
           <span>{card.subject}</span>
-          <span>{card.kind === 'plateforme' ? 'School Net Academy' : 'Établissement'}</span>
+          {card.phone && <span className="staff-badge-contact">{card.phone}</span>}
+          {card.email && <span className="staff-badge-contact">{card.email}</span>}
         </div>
         {qr}
       </div>

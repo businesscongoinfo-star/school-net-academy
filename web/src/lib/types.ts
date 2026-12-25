@@ -1218,6 +1218,8 @@ export interface StaffCard {
   id: string;
   firstName: string;
   lastName: string;
+  email: string | null;
+  phone: string | null;
   subject: string;
   employeeNumber: string | null;
   photo: string | null;

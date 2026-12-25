@@ -31,6 +31,8 @@ export function staffCardPayload(row) {
     firstName: parts[0] || '—',
     lastName: parts.slice(1).join(' '),
     subject: staffCardRoleLabel(row),
+    email: row.email ?? null,
+    phone: row.phone ?? null,
     employeeNumber: null,
     photo: null,
     cardCode: row.cardCode ?? null,
