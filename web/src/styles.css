@@ -1195,6 +1195,8 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   display: grid; grid-template-columns: 78px minmax(0, 1fr) auto;
   gap: 14px; align-items: start; margin-bottom: 14px;
 }
+/* Sans photo (bloc désactivé par la super-administration), l'identité prend toute la largeur. */
+.bulletin-identity:not(:has(.bulletin-photo)) { grid-template-columns: minmax(0, 1fr) auto; }
 .bulletin-photo {
   width: 78px; height: 96px; border: 1px solid #d7e2df; border-radius: 6px;
   background: #f2f7f6; display: grid; place-items: center; overflow: hidden;
