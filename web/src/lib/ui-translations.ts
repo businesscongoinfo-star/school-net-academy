@@ -672,6 +672,11 @@ export const UI_TRANSLATIONS: Record<string, UiTranslation> = {
   "Valider le modèle": ["Validate the template", "Thibitisha kiolezo", "اعتماد النموذج", "Validar o modelo"],
   "Voir le bulletin": ["View the report card", "Tazama kadi ya ripoti", "عرض الكشف", "Ver o boletim"],
   "Voir le modèle officiel reçu": ["View the official template received", "Tazama kiolezo rasmi kilichopokelewa", "عرض النموذج الرسمي المستلم", "Ver o modelo oficial recebido"],
+  "Ce qui est inclus": ["What is included", "Kilichojumuishwa", "ما هو مشمول", "O que está incluído"],
+  "Comparatif des offres": ["Plan comparison", "Ulinganisho wa mipango", "مقارنة العروض", "Comparação das ofertas"],
+  "Inclus": ["Included", "Imejumuishwa", "مشمول", "Incluído"],
+  "Non inclus": ["Not included", "Haijajumuishwa", "غير مشمول", "Não incluído"],
+  "Places": ["Seats", "Nafasi", "المقاعد", "Lugares"],
 };
 
 export function translateUi(language: PublicLanguage, source: string): string | undefined {
