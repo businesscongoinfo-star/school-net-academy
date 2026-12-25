@@ -5,6 +5,12 @@ const same = (value: string): UiTranslation => [value, value, value, value];
 
 export const PLATFORM_ADMIN_TRANSLATIONS: Record<string, UiTranslation> = {
   // Publication des offres sur le site public (super-administration).
+  "Prix affiché": ["Price shown", "Bei imeonyeshwa", "عرض السعر", "Preço exibido"],
+  "Prix masqué": ["Price hidden", "Bei imefichwa", "السعر مخفي", "Preço oculto"],
+  "Afficher le prix sur le site": ["Show the price on the site", "Onyesha bei kwenye tovuti", "إظهار السعر على الموقع", "Mostrar o preço no site"],
+  "Masquer le prix du site": ["Hide the price from the site", "Ficha bei kwenye tovuti", "إخفاء السعر من الموقع", "Ocultar o preço do site"],
+  "Prix de « {name} » affiché sur le site public.": ["Price of “{name}” shown on the public site.", "Bei ya « {name} » imeonyeshwa kwenye tovuti ya umma.", "تم عرض سعر « {name} » على الموقع العام.", "Preço de « {name} » exibido no site público."],
+  "Prix de « {name} » masqué sur le site public.": ["Price of “{name}” hidden from the public site.", "Bei ya « {name} » imefichwa kwenye tovuti ya umma.", "تم إخفاء سعر « {name} » من الموقع العام.", "Preço de « {name} » oculto no site público."],
   "Sur le site public": ["On the public site", "Kwenye tovuti ya umma", "على الموقع العام", "No site público"],
   "Masquée du site public": ["Hidden from the public site", "Imefichwa kwenye tovuti ya umma", "مخفية من الموقع العام", "Oculta do site público"],
   "Publier sur le site": ["Show on the public site", "Onyesha kwenye tovuti ya umma", "إظهارها على الموقع العام", "Publicar no site"],

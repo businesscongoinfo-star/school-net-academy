@@ -61,7 +61,10 @@ import {
   MODULES, MODULE_CODES, modulesForTenant, setPlatformModuleOverride, moduleByCode, tenantPlanIncludes,
 } from '../modules.js';
 import { customPlanById, uniquePlanId, STANDARD_PLAN_IDS, listCustomPlans } from '../plans.js';
-import { publicationMap, publicationOf, setPlanPublication, PUBLICATION_STATES } from '../planPublication.js';
+import {
+  publicationMap, publicationOf, setPlanPublication, PUBLICATION_STATES,
+  priceDisplayMap, priceDisplayOf, priceVisibleOn, setPlanPriceDisplay, PRICE_STATES,
+} from '../planPublication.js';
 import {
   addonById, addonView, activeAddonModules, offerServiceExtras, tenantServiceAddons, todayIso,
 } from '../serviceAddons.js';
@@ -181,13 +184,15 @@ router.get('/catalog', (_req, res) => {
   // « Afficher les prix sur le site public » (Contenu > Tarifs) l'autorise.
   const showPrices = readContent().content?.pricing?.showPublicPrices === true;
   // Offres retirées manuellement du site public : elles ne sont pas listées.
+  // Le prix n'est publié que pour les offres dont le réglage (ou l'interrupteur global) l'autorise.
   const publications = publicationMap();
+  const prices = priceDisplayMap();
   res.json({
     plans: getPlanCatalog().filter((plan) => !plan.manualOnly && publicationOf(plan.id, publications) !== 'desactivee').map((plan) => ({
       id: plan.id, name: plan.name, tagline: plan.tagline, seats: plan.seats,
       popular: Boolean(plan.popular), trialDays: plan.trialDays ?? TRIAL_DAYS, features: plan.features,
       source: plan.custom ? 'personnalise' : 'standard',
-      ...(showPrices ? { priceFcfa: plan.priceFcfa, period: plan.period, currency: 'XAF' } : {}),
+      ...(priceVisibleOn(plan.id, showPrices, prices) ? { priceFcfa: plan.priceFcfa, period: plan.period, currency: 'XAF' } : {}),
     })),
     trialDays: TRIAL_DAYS,
   });
@@ -219,11 +224,22 @@ const planFields = z.object({
     .refine((codes) => codes.every((code) => MODULE_CODES.includes(code)), 'Module inconnu.'),
 });
 
-function planAdminView(plan, publications = publicationMap()) {
+// Réglages du site public lus une seule fois par réponse : publication, prix par offre et interrupteur global.
+function siteContext() {
+  return {
+    publications: publicationMap(),
+    prices: priceDisplayMap(),
+    showPrices: readContent().content?.pricing?.showPublicPrices === true,
+  };
+}
+
+function planAdminView(plan, ctx = siteContext()) {
   return {
     id: plan.id,
-    publication: publicationOf(plan.id, publications),
-    publishedOnSite: publicationOf(plan.id, publications) !== 'desactivee',
+    publication: publicationOf(plan.id, ctx.publications),
+    publishedOnSite: publicationOf(plan.id, ctx.publications) !== 'desactivee',
+    priceDisplay: priceDisplayOf(plan.id, ctx.prices),
+    priceOnSite: priceVisibleOn(plan.id, ctx.showPrices, ctx.prices),
     name: plan.name,
     tagline: plan.tagline ?? '',
     priceFcfa: plan.priceFcfa,
@@ -259,9 +275,9 @@ function planAuditSummary(plan) {
 
 router.get('/plans', requirePlatform('manager', 'finance', 'closer', 'owner'), asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const publications = publicationMap();
+  const ctx = siteContext();
   res.json({
-    items: getPlanCatalog({ includeArchived: true }).map((plan) => planAdminView(plan, publications)),
+    items: getPlanCatalog({ includeArchived: true }).map((plan) => planAdminView(plan, ctx)),
     moduleOptions: MODULES.map((module) => ({ code: module.code, label: module.label })),
   });
 }));
@@ -448,6 +464,23 @@ router.put('/plans/publication', requirePlatform('owner'), asyncHandler(async (r
   });
   await persistNow();
   res.json({ ok: true, publication, count: ids.length });
+}));
+
+// Affichage du prix sur le site public, offre par offre (« global » : suit l'interrupteur de l'éditeur Tarifs).
+const priceDisplaySchema = z.object({ prix: z.enum([...PRICE_STATES, 'global']) }).strict();
+router.put('/plans/:id/prix-public', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const { prix } = parseBody(priceDisplaySchema, req.body ?? {});
+  const plan = getPlanCatalog({ includeArchived: true }).find((item) => item.id === String(req.params.id));
+  if (!plan) throw notFound('Offre introuvable.');
+  const before = priceDisplayOf(plan.id);
+  setPlanPriceDisplay([plan.id], prix, req.user.id);
+  recordAudit({
+    req, action: 'offre.prix_public', entity: 'subscription_plan', entityId: plan.id,
+    before: { prix: before }, after: { prix },
+  });
+  await persistNow();
+  res.json({ plan: planAdminView(plan) });
 }));
 
 router.put('/plans/:id/publication', requirePlatform('owner'), asyncHandler(async (req, res) => {

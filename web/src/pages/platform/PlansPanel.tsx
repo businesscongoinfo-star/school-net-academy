@@ -27,6 +27,8 @@ export type AdminPlan = {
   manualOnly: boolean;
   publication: 'auto' | 'desactivee';
   publishedOnSite: boolean;
+  priceDisplay: 'affiche' | 'masque' | 'global';
+  priceOnSite: boolean;
 };
 
 type PlansResponse = {
@@ -112,6 +114,19 @@ export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; i
       success(publication === 'auto'
         ? __snaT('« {name} » est de nouveau affichée sur le site public.', { name: plan.name })
         : __snaT('« {name} » est retirée du site public.', { name: plan.name }));
+      refresh();
+    },
+    onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Action impossible.')),
+  });
+
+  // Affichage du prix sur le site public, offre par offre.
+  const showPrice = useMutation({
+    mutationFn: ({ plan, prix }: { plan: AdminPlan; prix: 'affiche' | 'masque' }) =>
+      put(`/platform/plans/${encodeURIComponent(plan.id)}/prix-public`, { prix }),
+    onSuccess: (_result, { plan, prix }) => {
+      success(prix === 'affiche'
+        ? __snaT('Prix de « {name} » affiché sur le site public.', { name: plan.name })
+        : __snaT('Prix de « {name} » masqué sur le site public.', { name: plan.name }));
       refresh();
     },
     onError: (err) => toastError(err instanceof ApiError ? err.message : __snaT('Action impossible.')),
@@ -215,6 +230,11 @@ export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; i
                         {plan.publishedOnSite ? __snaT('Sur le site public') : __snaT('Masquée du site public')}
                       </Badge>
                     </div>
+                    <div className="tiny" style={{ marginTop: 4 }}>
+                      <Badge tone={plan.priceOnSite ? 'info' : 'neutral'}>
+                        {plan.priceOnSite ? __snaT('Prix affiché') : __snaT('Prix masqué')}
+                      </Badge>
+                    </div>
                   </td>
                   <td className="right">
                     {(canWrite && plan.source === 'standard') || (isOwner && (plan.editable || plan.source === 'standard')) ? (
@@ -224,6 +244,13 @@ export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; i
                             disabled={publishOne.isPending}
                             onClick={() => publishOne.mutate({ plan, publication: plan.publishedOnSite ? 'desactivee' : 'auto' })}>
                             {plan.publishedOnSite ? __snaT('Masquer du site public') : __snaT('Publier sur le site')}
+                          </Button>
+                        )}
+                        {isOwner && (
+                          <Button size="sm" variant="ghost" icon={plan.priceOnSite ? EyeOff : Eye}
+                            disabled={showPrice.isPending}
+                            onClick={() => showPrice.mutate({ plan, prix: plan.priceOnSite ? 'masque' : 'affiche' })}>
+                            {plan.priceOnSite ? __snaT('Masquer le prix du site') : __snaT('Afficher le prix sur le site')}
                           </Button>
                         )}
                         {canWrite && plan.source === 'standard' && (

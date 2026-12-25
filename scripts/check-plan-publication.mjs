@@ -17,7 +17,8 @@ const { app, ready } = await import('../server/app.js');
 await ready;
 const { run, get } = await import('../server/db.js');
 const { createSession, sessionCookie } = await import('../server/auth.js');
-const { publicationMap } = await import('../server/planPublication.js');
+const { publicationMap, priceDisplayMap } = await import('../server/planPublication.js');
+const { readContent, writeSection } = await import('../server/content.js');
 
 const stamp = new Date().toISOString();
 function addPlatformUser(id, platformRole) {
@@ -99,11 +100,52 @@ try {
   assert.ok(!(standardContent.body.content.pricing.plans ?? []).some((plan) => plan.id === 'essentiel'));
   assert.equal((await call('pub-owner', 'PUT', '/api/platform/plans/essentiel/publication', { publication: 'auto' })).status, 200);
 
-  // 7. Traçabilité : chaque changement est journalisé.
+  // 7. Prix par offre : publié seulement si l’offre le demande, ou si l’interrupteur global est activé.
+  const priced = (list, id) => list.find((plan) => plan.id === id);
+  let catalogue = await call(null, 'GET', '/api/platform/catalog');
+  assert.equal(priced(catalogue.body.plans, 'essentiel').priceFcfa, undefined, 'prix masqué par défaut');
+  assert.equal((await call('pub-finance', 'PUT', '/api/platform/plans/offre-publication/prix-public', { prix: 'affiche' })).status, 403);
+  assert.equal((await call('pub-owner', 'PUT', '/api/platform/plans/offre-publication/prix-public', { prix: 'peut-etre' })).status, 400);
+  assert.equal((await call('pub-owner', 'PUT', '/api/platform/plans/offre-inconnue/prix-public', { prix: 'affiche' })).status, 404);
+  const shown = await call('pub-owner', 'PUT', '/api/platform/plans/offre-publication/prix-public', { prix: 'affiche' });
+  assert.equal(shown.status, 200, JSON.stringify(shown.body));
+  assert.equal(shown.body.plan.priceOnSite, true); assert.equal(shown.body.plan.priceDisplay, 'affiche');
+  catalogue = await call(null, 'GET', '/api/platform/catalog');
+  assert.equal(priced(catalogue.body.plans, 'offre-publication').priceFcfa, 30000, 'prix affiché pour l’offre choisie');
+  assert.equal(priced(catalogue.body.plans, 'essentiel').priceFcfa, undefined, 'les autres prix restent masqués');
+
+  // Interrupteur global activé : toutes les offres affichent leur prix, sauf celles masquées individuellement.
+  const pricing = readContent().content.pricing;
+  writeSection('pricing', { ...pricing, showPublicPrices: true }, 'pub-owner');
+  catalogue = await call(null, 'GET', '/api/platform/catalog');
+  assert.equal(priced(catalogue.body.plans, 'essentiel').priceFcfa > 0, true, 'interrupteur global : prix standard visible');
+  const hiddenPrice = await call('pub-owner', 'PUT', '/api/platform/plans/offre-publication/prix-public', { prix: 'masque' });
+  assert.equal(hiddenPrice.status, 200); assert.equal(hiddenPrice.body.plan.priceOnSite, false);
+  catalogue = await call(null, 'GET', '/api/platform/catalog');
+  assert.equal(priced(catalogue.body.plans, 'offre-publication').priceFcfa, undefined, 'réglage par offre prioritaire sur le global');
+  const contentPrices = await call(null, 'GET', '/api/content');
+  const essentielPublic = (contentPrices.body.content.pricing.plans ?? []).find((plan) => plan.id === 'essentiel');
+  assert.ok(essentielPublic && Number(essentielPublic.price) > 0, 'contenu public : prix de l’offre standard');
+  assert.equal(priceDisplayMap()['offre-publication'], 'masque');
+  assert.equal((await call('pub-owner', 'PUT', '/api/platform/plans/offre-publication/prix-public', { prix: 'global' })).status, 200);
+  assert.equal(priceDisplayMap()['offre-publication'], undefined, 'retour à « global » retire le réglage');
+  catalogue = await call(null, 'GET', '/api/platform/catalog');
+  assert.equal(priced(catalogue.body.plans, 'offre-publication').priceFcfa, 30000, 'suit de nouveau l’interrupteur global');
+  writeSection('pricing', { ...pricing, showPublicPrices: false }, 'pub-owner');
+  catalogue = await call(null, 'GET', '/api/platform/catalog');
+  assert.equal(priced(catalogue.body.plans, 'essentiel').priceFcfa, undefined, 'interrupteur global éteint : prix masqués');
+  assert.equal(priced(catalogue.body.plans, 'offre-publication').priceFcfa, undefined, 'offre suivant le global : masquée');
+  assert.equal((await call('pub-owner', 'PUT', '/api/platform/plans/offre-publication/prix-public', { prix: 'affiche' })).status, 200);
+
+  assert.deepEqual(priceDisplayMap(), { 'offre-publication': 'affiche' }, 'seul le réglage explicite subsiste');
+
+  // 8. Traçabilité : chaque changement est journalisé.
   const audits = get("SELECT COUNT(*) AS c FROM audit_log WHERE action IN ('offre.publication_site', 'offres.publication_site')");
   assert.equal(audits.c, 6, 'chaque changement de publication est au journal');
+  const priceAudits = get("SELECT COUNT(*) AS c FROM audit_log WHERE action = 'offre.prix_public'");
+  assert.equal(priceAudits.c, 4, 'chaque changement de prix réussi est au journal');
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }
 
-console.log('✓ Offres publiques : publication par offre et globale réservées au propriétaire, catalogue et contenu publics filtrés, vente et historique inchangés.');
+console.log('✓ Offres publiques : publication et prix par offre réservés au propriétaire, catalogue et contenu publics filtrés, vente et historique inchangés.');
