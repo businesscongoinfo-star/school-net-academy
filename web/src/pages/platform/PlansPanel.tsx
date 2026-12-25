@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Archive, Pencil, Plus, Type, Undo2, Wallet } from 'lucide-react';
+import { Archive, Pencil, Plus, Trash2, Type, Undo2, Wallet } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, get, patch, post } from '../../lib/api';
+import { ApiError, del, get, patch, post } from '../../lib/api';
 import { Badge, Button, Card, EmptyState, Field, Input, Select, TableSkeleton, Textarea } from '../../components/ui';
 import { Modal } from '../../components/overlays';
 import { useToast } from '../../components/toast';
@@ -81,6 +81,7 @@ export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; i
   const [editing, setEditing] = useState<AdminPlan | 'new' | null>(null);
   const [pricing, setPricing] = useState<AdminPlan | null>(null);
   const [details, setDetails] = useState<AdminPlan | null>(null);
+  const [deleting, setDeleting] = useState<AdminPlan | null>(null);
   const plans = data?.items ?? [];
   const moduleLabel = (code: string) => data?.moduleOptions.find((option) => option.code === code)?.label ?? code;
 
@@ -101,6 +102,18 @@ export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; i
 
   return (
     <Card>
+      {deleting && (
+        <DeletePlanModal
+          plan={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            const name = deleting.name;
+            setDeleting(null);
+            success(__snaT('Offre « {name} » supprimée.', { name }));
+            refresh();
+          }}
+        />
+      )}
       <div className="card-head">
         <h3>{<StaticText source={"Offres d’abonnement"} />}</h3>
         <div className="row gap-8">
@@ -188,6 +201,9 @@ export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; i
                                 {<StaticText source={"Restaurer"} />}
                               </Button>
                             )}
+                            <Button size="sm" variant="ghost" icon={Trash2} onClick={() => setDeleting(plan)}>
+                              {<StaticText source={"Supprimer"} />}
+                            </Button>
                           </>
                         )}
                       </div>
@@ -241,6 +257,49 @@ export function PlansPanel({ canWrite, isOwner = false }: { canWrite: boolean; i
 }
 
 /** Nom, accroche et avantages d'une offre standard (super administrateur). Le prix reste dans « Modifier le prix ». */
+/** Suppression définitive d'une offre créée. Le serveur refuse si l'offre est encore utilisée. */
+function DeletePlanModal({ plan, onClose, onDeleted }: {
+  plan: AdminPlan; onClose: () => void; onDeleted: () => void;
+}) {
+  const __snaLanguage = useLanguage();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translate(__snaLanguage, text, values);
+  const [reason, setReason] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const remove = useMutation({
+    mutationFn: () => del(`/platform/plans/${encodeURIComponent(plan.id)}`, { reason: reason.trim() }),
+    onSuccess: () => onDeleted(),
+    onError: (err) => setFormError(err instanceof ApiError ? err.message : __snaT('Suppression impossible.')),
+  });
+
+  const submit = () => {
+    setFormError(null);
+    if (reason.trim().length < 5) { setFormError(__snaT('Indiquez le motif de la suppression (5 caractères minimum).')); return; }
+    remove.mutate();
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={__snaT('Supprimer « {name} » ?', { name: plan.name })}
+      description={__snaT('Suppression définitive. Refusée si un établissement ou un abonnement utilise encore cette offre ; archivez-la dans ce cas.')}
+      footer={(
+        <Button variant="danger" icon={Trash2} loading={remove.isPending} disabled={remove.isPending} onClick={submit}>
+          <StaticText source={"Supprimer définitivement"} />
+        </Button>
+      )}
+    >
+      <div className="stack gap-12">
+        {formError && <div className="callout danger small">{formError}</div>}
+        <Field label={__snaT('Motif de la suppression')} required hint={__snaT('Obligatoire, inscrit au journal d’audit.')}>
+          <Textarea rows={2} maxLength={300} value={reason} onChange={(event) => setReason(event.target.value)} />
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
 function StandardDetailsModal({ plan, onClose, onSaved }: {
   plan: AdminPlan; onClose: () => void; onSaved: () => void;
 }) {
