@@ -392,6 +392,33 @@ function setCustomPlanStatus(status, action) {
   });
 }
 
+/* Suppression définitive d'une offre personnalisée (propriétaire, motif obligatoire).
+ * Refusée si un établissement ou un abonnement utilise encore l'offre : l'historique
+ * des abonnements reste lisible. Dans ce cas, l'archivage retire l'offre de la vente. */
+router.delete('/plans/:id', requirePlatform('owner'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const { reason } = parseBody(z.object({
+    reason: z.string().min(5, 'Motif obligatoire (5 caractères minimum).').max(300),
+  }), req.body ?? {});
+  if (STANDARD_PLAN_IDS.includes(req.params.id)) {
+    throw badRequest('Les offres standard ne peuvent pas être supprimées.');
+  }
+  const current = customPlanById(req.params.id);
+  if (!current) throw notFound('Offre introuvable.');
+  const tenants = get('SELECT COUNT(*) AS c FROM tenants WHERE plan = ?', current.id)?.c ?? 0;
+  const subscriptions = get('SELECT COUNT(*) AS c FROM subscriptions WHERE plan = ?', current.id)?.c ?? 0;
+  if (tenants || subscriptions) {
+    throw conflict(`Cette offre est utilisée par ${tenants} établissement(s) et ${subscriptions} abonnement(s) : elle ne peut pas être supprimée. Archivez-la pour la retirer de la vente ; l'historique est conservé.`);
+  }
+  run('DELETE FROM subscription_plans WHERE id = ?', current.id);
+  recordAudit({
+    req, action: 'offre.supprimee', entity: 'subscription_plan', entityId: current.id,
+    before: planAuditSummary(current), after: { motif: reason.trim() },
+  });
+  await persistNow();
+  res.json({ ok: true });
+}));
+
 router.post('/plans/:id/archive', requirePlatform('owner'), setCustomPlanStatus('archive', 'offre.archivee'));
 router.post('/plans/:id/restore', requirePlatform('owner'), setCustomPlanStatus('actif', 'offre.reactivee'));
 
