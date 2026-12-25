@@ -16,7 +16,8 @@ export function isStaffCardAccount(row) {
 }
 
 export function staffCardRoleLabel(row) {
-  if (row.platformRole) return 'Équipe plateforme';
+  if (row.platformRole === 'owner') return 'Super-administration';
+  if (row.platformRole) return row.title || 'Équipe plateforme';
   if (row.staffRole) return staffRoleLabel(row.staffRole) ?? 'Personnel';
   return row.role === 'admin' ? 'Direction' : 'Personnel';
 }

@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
 import type { RefObject } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { QRCodeCanvas } from 'qrcode.react';
 import { CreditCard, Download, FileDown, ImageDown, Nfc, Printer, RefreshCw, Save } from 'lucide-react';
-import { ApiError, patch, post } from '../lib/api';
+import { ApiError, get, patch, post } from '../lib/api';
 import { nfcAvailable, writeNfcUrl } from '../lib/nfc';
 import type { StaffCard } from '../lib/types';
 import { downloadCanvasPng, downloadCanvasesPdf, stackCanvases, writePrintWindow } from '../lib/card-image';
@@ -282,4 +283,19 @@ export function StaffBadgeCard({ card, onUpdate }: { card: StaffCard; onUpdate?:
     {card.cardIssuedAt && <p className="small muted mt-8 teacher-badge-metadata">Émise le {new Date(card.cardIssuedAt).toLocaleDateString('fr-FR')}</p>}
     {card.cardNfcTag && <p className="small muted mt-4 teacher-badge-metadata">Badge NFC · {card.cardNfcTag}</p>}
   </Card>;
+}
+
+/** Carte d'un membre du personnel (établissement ou plateforme) : chargée à l'ouverture, modifiable si `canManage`. */
+export function StaffCardDialog({ memberId, canManage }: { memberId: string; canManage: boolean }) {
+  const queryClient = useQueryClient();
+  const { data, isLoading, isError, error } = useQuery({
+    queryKey: ['staff-card', memberId],
+    queryFn: () => get<{ card: StaffCard }>(`/staff-cards/${memberId}`).then((result) => result.card),
+  });
+  if (isLoading) return <p className="muted">Chargement de la carte…</p>;
+  if (isError || !data) return <p className="muted">{error instanceof Error ? error.message : 'Carte indisponible.'}</p>;
+  return <StaffBadgeCard
+    card={data}
+    onUpdate={canManage ? (card) => queryClient.setQueryData(['staff-card', memberId], card) : undefined}
+  />;
 }
