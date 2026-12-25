@@ -1060,7 +1060,7 @@ export interface PlatformModule {
   /** Décision prioritaire de la super-administration, null si non imposée. */
   platformOverride: boolean | null;
   enabled: boolean;
-  source: 'plan' | 'defaut' | 'ecole' | 'plateforme';
+  source: 'plan' | 'defaut' | 'ecole' | 'plateforme' | 'offre' | 'complement';
   schoolsOptIn?: number;
 }
 

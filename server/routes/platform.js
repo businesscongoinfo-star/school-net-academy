@@ -58,9 +58,12 @@ import { notifyStaff, notifyTicketCreator } from '../notify.js';
 import { metricsSnapshot, healthProbe } from '../metrics.js';
 import { pageViewTotals } from '../page-views.js';
 import {
-  MODULES, MODULE_CODES, modulesForTenant, setPlatformModuleOverride, moduleByCode,
+  MODULES, MODULE_CODES, modulesForTenant, setPlatformModuleOverride, moduleByCode, tenantPlanIncludes,
 } from '../modules.js';
-import { customPlanById, uniquePlanId, STANDARD_PLAN_IDS } from '../plans.js';
+import { customPlanById, uniquePlanId, STANDARD_PLAN_IDS, listCustomPlans } from '../plans.js';
+import {
+  addonById, addonView, activeAddonModules, offerServiceExtras, tenantServiceAddons, todayIso,
+} from '../serviceAddons.js';
 import {
   TENANT_FEATURES, tenantFeatureControlsForTenant, tenantFeatureByCode,
   setTenantFeatureOverride, resetTenantFeatureOverrides,
@@ -4120,6 +4123,114 @@ router.post('/sms/retry-failed', requirePlatform('owner', 'manager', 'support', 
 /* ===================== MODULE 11 — MODULES PAR ÉCOLE ====================== */
 
 /** Catalogue des modules + matrice plan → modules (lecture seule). */
+/* ---------- Services hors offre : ajout à une offre, complément par établissement ---------- */
+
+// Ajouter un service à une offre change ce que reçoivent tous ses abonnés : propriétaire et gestionnaire seulement.
+const SERVICE_OFFER_ROLES = Object.freeze(['owner', 'manager']);
+
+/** Services inclus de base dans une offre ; null si l'offre est inconnue. */
+function offerBaseModules(planId) {
+  if (STANDARD_PLAN_IDS.includes(planId)) return MODULES.filter((module) => module.plans.includes(planId)).map((module) => module.code);
+  const custom = customPlanById(planId);
+  return custom ? (custom.modules ?? []) : null;
+}
+
+router.get('/service-offers', requirePlatform('manager', 'finance', 'closer', 'owner'), asyncHandler(async (_req, res) => {
+  const standard = STANDARD_PLAN_IDS.map((id) => ({ id, name: planById(id)?.name ?? id, standard: true }));
+  const custom = listCustomPlans({ includeArchived: false }).map((plan) => ({ id: plan.id, name: plan.name, standard: false }));
+  res.json({
+    offers: [...standard, ...custom].map((offer) => {
+      const baseModules = offerBaseModules(offer.id) ?? [];
+      const extraModules = offerServiceExtras(offer.id);
+      return { ...offer, baseModules, extraModules, modules: [...new Set([...baseModules, ...extraModules])] };
+    }),
+    modules: MODULES.map((module) => ({ code: module.code, label: module.label })),
+  });
+}));
+
+router.put('/service-offers/:planId', requirePlatform(...SERVICE_OFFER_ROLES), asyncHandler(async (req, res) => {
+  const planId = req.params.planId;
+  const base = offerBaseModules(planId);
+  if (base === null) throw notFound('Offre introuvable.');
+  const data = parseBody(z.object({
+    modules: z.array(z.string().max(40)).max(40),
+    reason: z.string().trim().min(5, 'Indiquez le motif de la modification (5 caractères minimum).').max(300),
+  }), req.body);
+  const unknown = data.modules.filter((code) => !MODULE_CODES.includes(code));
+  if (unknown.length) throw badRequest(`Service inconnu : ${unknown.join(', ')}.`);
+  // Seuls les services hors offre de base sont ajoutés ici ; les services de base restent inchangés.
+  const wanted = [...new Set(data.modules)].filter((code) => !base.includes(code));
+  const before = offerServiceExtras(planId);
+  const toAdd = wanted.filter((code) => !before.includes(code));
+  const toRemove = before.filter((code) => !wanted.includes(code));
+  if (toAdd.length || toRemove.length) {
+    const ts = now();
+    for (const code of toRemove) run('DELETE FROM plan_service_extras WHERE plan_id = ? AND module = ?', planId, code);
+    for (const code of toAdd) {
+      run('INSERT INTO plan_service_extras (plan_id, module, added_by, added_at) VALUES (?, ?, ?, ?)', planId, code, req.user.id, ts);
+    }
+    recordAudit({
+      req, action: 'offre.services_modifies', entity: 'subscription_plan', entityId: planId,
+      before: { services: before }, after: { services: wanted, motif: data.reason },
+    });
+    await persistNow();
+  }
+  res.json({ planId, extraModules: offerServiceExtras(planId) });
+}));
+
+router.get('/tenants/:id/service-addons', requirePlatform(...PRICING_ROLES), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT id FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant) throw notFound('Établissement introuvable.');
+  res.json({ addons: tenantServiceAddons(tenant.id).map((row) => addonView(row)) });
+}));
+
+// Achat d'un complément : enregistré par la super-administration ; aucun prélèvement automatique.
+router.post('/tenants/:id/service-addons', requirePlatform(...PRICING_ROLES), asyncHandler(async (req, res) => {
+  const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
+  if (!tenant) throw notFound('Établissement introuvable.');
+  const data = parseBody(z.object({
+    module: z.string().min(2, 'Service requis.').max(40),
+    amount: z.number().int('Montant entier attendu.').min(0, 'Montant négatif refusé.').max(100_000_000),
+    method: z.string().trim().min(2).max(40).optional(),
+    periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date de fin invalide.').nullable().optional(),
+    reason: z.string().trim().min(5, 'Indiquez le motif (5 caractères minimum).').max(300),
+  }), req.body);
+  if (!MODULE_CODES.includes(data.module)) throw badRequest('Service inconnu.');
+  const today = todayIso();
+  if (data.periodEnd && data.periodEnd < today) throw badRequest('La date de fin doit être postérieure à aujourd’hui.');
+  if (tenantPlanIncludes(tenant, data.module)) throw conflict('Ce service est déjà inclus dans l’offre de l’établissement.');
+  if (activeAddonModules(tenant.id, today).includes(data.module)) throw conflict('Ce complément est déjà actif pour cet établissement.');
+  const id = uid('svc');
+  run(`INSERT INTO tenant_service_addons (id, tenant_id, module, amount, currency, method, period_start, period_end,
+      status, reason, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?, ?)`,
+  id, tenant.id, data.module, data.amount, tenant.currency || 'FCFA', data.method?.trim() || 'manuel',
+  today, data.periodEnd ?? null, data.reason, req.user.id, now());
+  recordAudit({
+    req, action: 'service.complement_ajoute', entity: 'tenant_service_addon', entityId: id, tenantId: tenant.id,
+    after: { service: data.module, montant: data.amount, fin: data.periodEnd ?? null, motif: data.reason },
+  });
+  await persistNow();
+  res.status(201).json({ addon: addonView(addonById(id)) });
+}));
+
+router.post('/tenants/:id/service-addons/:addonId/remove', requirePlatform(...PRICING_ROLES), asyncHandler(async (req, res) => {
+  const row = get('SELECT * FROM tenant_service_addons WHERE id = ? AND tenant_id = ?', req.params.addonId, req.params.id);
+  if (!row) throw notFound('Complément introuvable.');
+  if (row.status !== 'actif') throw conflict('Ce complément est déjà retiré.');
+  const { reason } = parseBody(z.object({
+    reason: z.string().trim().min(5, 'Indiquez le motif (5 caractères minimum).').max(300),
+  }), req.body);
+  run(`UPDATE tenant_service_addons SET status = 'retire', removed_at = ?, removed_by = ?, removal_reason = ? WHERE id = ?`,
+    now(), req.user.id, reason, row.id);
+  recordAudit({
+    req, action: 'service.complement_retire', entity: 'tenant_service_addon', entityId: row.id, tenantId: row.tenant_id,
+    before: { service: row.module, montant: Number(row.amount) }, after: { motif: reason },
+  });
+  await persistNow();
+  res.json({ addon: addonView(addonById(row.id)) });
+}));
+
 router.get('/modules', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), (req, res) => {
   const usage = all(`SELECT module, COUNT(*) AS actifs FROM (
     SELECT tm.tenant_id,tm.module FROM tenant_modules tm

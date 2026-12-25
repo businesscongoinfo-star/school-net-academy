@@ -619,7 +619,7 @@ export function Platform() {
         )}
         {activeTab === 'overview' && !['owner', 'manager'].includes(role) && <RoleWorkspace role={role} onNavigate={go} />}
         {activeTab === 'tenants' && <TenantsTab role={role} canManage={['manager', 'finance', 'owner'].includes(role)} onChanged={invalidate} />}
-        {activeTab === 'modules' && <ModulesTab canWrite={['manager', 'owner'].includes(role)} />}
+        {activeTab === 'modules' && <ModulesTab canWrite={['manager', 'owner'].includes(role)} role={role} />}
         {activeTab === 'ministries' && <MinistriesTab canWrite={['manager', 'owner'].includes(role)} />}
         {activeTab === 'bulletins' && <ReportProfilesTab canWrite={['manager', 'owner'].includes(role)} />}
         {activeTab === 'health' && <HealthTab />}
