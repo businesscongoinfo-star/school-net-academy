@@ -22,6 +22,7 @@ type Session = {
   publishedAt: string | null;
   publishAt: string | null;
   publishApplied: boolean;
+  endAt: string | null;
   hasResults: boolean;
   candidateCount?: number;
 };
@@ -160,6 +161,41 @@ function PublicationSchedule({ session, busy, onSchedule, onCancel }: {
   );
 }
 
+/** Fin de consultation : à l'échéance, l'examen se désactive seul ; la désactivation manuelle reste possible. */
+function EndSchedule({ session, busy, onSet, onClear }: {
+  session: Session; busy: boolean; onSet: (iso: string) => void; onClear: () => void;
+}) {
+  const language = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(language, text);
+  const [value, setValue] = useState('');
+  const minimum = Date.now() + 2 * 60_000;
+  const chosen = value ? fromBrazzavilleInput(value) : null;
+  const valid = chosen !== null && Number.isFinite(chosen) && chosen >= minimum && chosen <= Date.now() + 366 * 86_400_000
+    && (!session.publishAt || session.publishApplied || chosen > Date.parse(session.publishAt));
+  const ended = Boolean(session.endAt) && Date.parse(session.endAt as string) <= Date.now();
+
+  return (
+    <div className="ne-schedule">
+      <p className="ne-label">{__snaT('Fin de consultation')}</p>
+      {session.endAt && (
+        <p className="muted">
+          {ended
+            ? `${__snaT('Fin atteinte le')} ${formatBrazzaville(session.endAt)} : l’examen est désactivé.`
+            : `${__snaT('Consultable jusqu’au')} ${formatBrazzaville(session.endAt)} (${__snaT('heure de Brazzaville')}).`}
+        </p>
+      )}
+      <div className="ne-schedule-form">
+        <Field label={__snaT('Date et heure de fin (heure de Brazzaville)')} htmlFor="ne-end-at">
+          <Input id="ne-end-at" type="datetime-local" value={value} min={toBrazzavilleInput(minimum)} onChange={(event) => setValue(event.target.value)} />
+        </Field>
+        <Button variant="primary" size="sm" disabled={!valid || busy} onClick={() => chosen !== null && onSet(new Date(chosen).toISOString())}>{__snaT('Programmer la fin')}</Button>
+        {session.endAt && <Button size="sm" variant="secondary" disabled={busy} onClick={onClear}>{__snaT('Retirer la date de fin')}</Button>}
+        {session.publishAt && !session.publishApplied && <p className="small muted">{__snaT('La fin doit être après la publication programmée.')}</p>}
+      </div>
+    </div>
+  );
+}
+
 export function NationalExamsPanel({ canWrite, canGrade = canWrite, canManagePartners = false }: { canWrite: boolean; canGrade?: boolean; canManagePartners?: boolean }) {
   const language = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(language, text);
@@ -285,6 +321,13 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite, canManagePar
     setNotice(publishAt
       ? __snaT('Publication programmée. Les résultats deviendront visibles à l’heure prévue.')
       : __snaT('Programmation annulée.'));
+  });
+
+    const endOf = (id: string, endAt: string | null) => act.mutate(async () => {
+    await patch(`/national-exams/sessions/${id}/end`, { endAt });
+    setNotice(endAt
+      ? __snaT('Fin de consultation programmée. L’examen se désactivera automatiquement à cette heure.')
+      : __snaT('Date de fin retirée.'));
   });
 
   const toggleStudent = (studentId: string) => {
@@ -477,6 +520,15 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite, canManagePar
                 busy={act.isPending}
                 onSchedule={(iso) => scheduleOf(session.id, iso)}
                 onCancel={() => scheduleOf(session.id, null)}
+              />
+            )}
+
+            {canWrite && (
+              <EndSchedule
+                session={session}
+                busy={act.isPending}
+                onSet={(iso) => endOf(session.id, iso)}
+                onClear={() => endOf(session.id, null)}
               />
             )}
 

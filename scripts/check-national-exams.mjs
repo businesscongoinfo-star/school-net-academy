@@ -474,6 +474,54 @@ try {
     assert.equal(cleared.json.sessions.find((item) => item.id === sessionId).publishAt, null, 'mettre en attente annule la programmation');
   });
 
+  await checkAsync('the end of consultation is validated, deactivates the exam at its time, and blocks reactivation until changed', async () => {
+    const reset = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'fermee' });
+    assert.equal(reset.status, 200);
+    const past = await call('PATCH', `/api/national-exams/sessions/${sessionId}/end`, 'manager', { endAt: new Date(Date.now() - 3600e3).toISOString() });
+    assert.equal(past.status, 400);
+    const bad = await call('PATCH', `/api/national-exams/sessions/${sessionId}/end`, 'manager', { endAt: 'bientôt' });
+    assert.equal(bad.status, 400);
+    const denied = await call('PATCH', `/api/national-exams/sessions/${sessionId}/end`, 'support', { endAt: new Date(Date.now() + 5 * 3600e3).toISOString() });
+    assert.equal(denied.status, 403);
+    const endAt = new Date(Date.now() + 2 * 3600e3).toISOString();
+    const set = await call('PATCH', `/api/national-exams/sessions/${sessionId}/end`, 'manager', { endAt });
+    assert.equal(set.status, 200, JSON.stringify(set.json));
+    assert.equal(set.json.session.endAt, endAt);
+    const schedPast = await call('PATCH', `/api/national-exams/sessions/${sessionId}/schedule`, 'manager', { publishAt: new Date(Date.now() + 3 * 3600e3).toISOString() });
+    assert.equal(schedPast.status, 400, 'la publication programmée doit précéder la fin');
+    const on = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'active' });
+    assert.equal(on.status, 200);
+    const published = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'publiee' });
+    assert.equal(published.status, 200, JSON.stringify(published.json));
+    const open = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(open.status, 200, JSON.stringify(open.json));
+    const listedOpen = await call('GET', '/api/public/national-exams/sessions?country=CG');
+    assert.equal(listedOpen.json.sessions[0].consultable, true);
+    assert.equal(listedOpen.json.sessions[0].endAt, endAt);
+    // À l'échéance (horloge de la fonction avancée), l'examen se désactive seul.
+    applyScheduledPublications(new Date(Date.now() + 3 * 3600e3).toISOString());
+    const closed = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(closed.status, 404);
+    const adminRow = (await call('GET', '/api/national-exams/sessions', 'manager')).json.sessions.find((item) => item.id === sessionId);
+    assert.equal(adminRow.availability, 'desactivee');
+    assert.equal(adminRow.endAt, endAt);
+    // Réactivation refusée tant que la fin n'est pas modifiée (l'échéance est ramenée dans le passé réel).
+    run('UPDATE national_exam_sessions SET end_at = ? WHERE id = ?', new Date(Date.now() - 60_000).toISOString(), sessionId);
+    const reopenPast = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'active' });
+    assert.equal(reopenPast.status, 400);
+    // Fin effacée : l'examen peut être réactivé.
+    const cleared = await call('PATCH', `/api/national-exams/sessions/${sessionId}/end`, 'manager', { endAt: null });
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.json.session.endAt, null);
+    const reopen2 = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'active' });
+    assert.equal(reopen2.status, 200, JSON.stringify(reopen2.json));
+    const back = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(back.status, 200);
+    // Retour à un état neutre pour les contrôles suivants.
+    const off = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'attente' });
+    assert.equal(off.status, 200);
+  });
+
   await checkAsync('the national matricule follows the country format, stays unique, and finds the student publicly', async () => {
     const reopen = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'active' });
     assert.equal(reopen.status, 200);

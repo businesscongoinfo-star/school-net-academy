@@ -5,9 +5,8 @@
  * Le super-administrateur le relit, l'applique au formulaire, puis l'enregistre. Le profil
  * n'est jamais marqué « validé » par l'IA.
  */
-import { REFERENCE_MAX_CHARS } from './reportProfiles.js';
+import { HEADING_KEYS, REFERENCE_MAX_CHARS } from './reportProfiles.js';
 
-const HEADING_KEYS = ['class', 'section', 'subject', 'coefficient'];
 const SYSTEM_PROMPT = [
   'Tu analyses la photo d’un bulletin scolaire officiel d’un pays africain.',
   'Tu réponds uniquement par un objet JSON, sans texte autour.',
@@ -17,7 +16,7 @@ const SYSTEM_PROMPT = [
   '- scale (échelle maximale des notes, ex. 20 ou 10), passing (note de réussite dans cette échelle),',
   '- signatures (tableau de 1 à 5 titres de signature, ex. « Le Chef d’établissement »),',
   '- mentions (tableau de {min, label} : seuil minimal et libellé d’appréciation, dans l’échelle),',
-  '- headings (objet avec les clés class, section, subject, coefficient et leur libellé exact),',
+  `- headings (objet avec les clés ${HEADING_KEYS.join(', ')} et leur libellé exact),`,
   '- notes (texte court : ce que tu as lu, et ce qui reste incertain).',
   'N’invente aucune valeur absente de l’image ; mets-la dans notes.',
 ].join('\n');

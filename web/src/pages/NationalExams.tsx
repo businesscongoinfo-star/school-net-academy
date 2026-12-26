@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ApiError, get, post } from '../lib/api';
@@ -15,6 +15,7 @@ type Session = {
   published: boolean;
   consultable: boolean;
   publishAt: string | null;
+  endAt: string | null;
 };
 type MatriculeRule = { countryCode: string | null; digits: number | null; strict: boolean };
 type SessionsResponse = { serverNow: string; matriculeRule: MatriculeRule; sessions: Session[] };
@@ -32,6 +33,44 @@ type Result = Student & {
   decision: 'admis' | 'ajourne';
   mention: string;
 };
+/** Compte à rebours jusqu'à une échéance, calé sur l'heure du serveur. */
+const brazzaville = (iso: string) => new Date(Date.parse(iso)).toLocaleString('fr-FR', {
+  timeZone: 'Africa/Brazzaville', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+});
+const pad = (value: number) => String(value).padStart(2, '0');
+
+function Countdown({ label, target, offsetMs, elapsedText, onElapsed }: {
+  label: string; target: string; offsetMs: number; elapsedText: string; onElapsed: () => void;
+}) {
+  const language = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(language, text);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const remaining = Date.parse(target) - (now + offsetMs);
+  const elapsed = remaining <= 0;
+  useEffect(() => {
+    if (elapsed) onElapsed();
+  }, [elapsed]);
+  const total = Math.max(0, Math.floor(remaining / 1000));
+  const days = Math.floor(total / 86_400);
+  const dayLabel = days > 0 ? translateStaticUI(language, '{count} j', { count: days }) : '';
+  const clock = `${pad(Math.floor((total % 86_400) / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
+  return (
+    <div className="ne-countdown" role="timer" aria-label={label}>
+      <span>{label}</span>
+      {elapsed ? (
+        <strong>{elapsedText}</strong>
+      ) : (
+        <strong className="ne-countdown-value">{dayLabel ? `${dayLabel} ` : ''}{clock}</strong>
+      )}
+      <span className="small muted">{brazzaville(target)} ({__snaT('heure de Brazzaville')})</span>
+    </div>
+  );
+}
+
 type LookupResponse = { student: Student; published: boolean; reason: 'saisie' | 'publication' | null; result: Result | null };
 
 /**
@@ -50,7 +89,14 @@ export function NationalExams() {
   const sessions = useQuery({
     queryKey: ['public-national-exams', 'sessions', country],
     queryFn: () => get<SessionsResponse>(`/public/national-exams/sessions?country=${country}`),
+    // Tant qu'une échéance est programmée, on relit l'état : la publication se fait à la lecture.
+    refetchInterval: (query) => (query.state.data?.sessions.some((item) => item.publishAt || item.endAt) ? 15_000 : false),
   });
+  // Écart entre l'horloge du serveur et celle du navigateur, mesuré à chaque réponse.
+  const clockOffset = useMemo(
+    () => (sessions.data ? Date.parse(sessions.data.serverNow) - sessions.dataUpdatedAt : 0),
+    [sessions.data, sessions.dataUpdatedAt],
+  );
   const lookup = useMutation({
     mutationFn: () => post<LookupResponse>('/public/national-exams/lookup', { sessionId, candidateCode: code.trim(), matricule: matricule.trim() }),
   });
@@ -59,6 +105,7 @@ export function NationalExams() {
   const rule = sessions.data?.matriculeRule ?? null;
   const current = found.find((item) => item.id === sessionId) ?? null;
   const canSubmit = Boolean(current && code.trim() && matricule.trim());
+  const refreshSessions = () => { void sessions.refetch(); };
 
   // Présélection automatique : l'examen dont les résultats sont publiés, sinon le plus récent du pays.
   useEffect(() => {
@@ -68,6 +115,7 @@ export function NationalExams() {
   }, [found, sessionId]);
   const availabilityText = (item: Session) => {
     if (item.consultable) return __snaT('résultats disponibles');
+    if (item.availability === 'active' && item.endAt) return `${__snaT('consultable jusqu’au')} ${new Date(item.endAt).toLocaleString('fr-FR', { timeZone: 'Africa/Brazzaville', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
     if (item.availability === 'active' && item.publishAt) return `${__snaT('publication prévue le')} ${new Date(item.publishAt).toLocaleString('fr-FR', { timeZone: 'Africa/Brazzaville', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
     if (item.availability === 'active') return __snaT('résultats bientôt publiés');
     return __snaT('en attente');
@@ -115,6 +163,29 @@ export function NationalExams() {
           </>
         )}
       </div>
+
+      {current && current.publishAt && !current.published && (
+        <div className="ne-schedule" style={{ marginTop: 16 }}>
+          <Countdown
+            label={__snaT('Publication automatique dans')}
+            target={current.publishAt}
+            offsetMs={clockOffset}
+            elapsedText={__snaT('L’heure de publication est passée : les résultats apparaîtront dès leur saisie.')}
+            onElapsed={refreshSessions}
+          />
+        </div>
+      )}
+      {current && current.consultable && current.endAt && (
+        <div className="ne-schedule" style={{ marginTop: 16 }}>
+          <Countdown
+            label={__snaT('Fermeture de la consultation dans')}
+            target={current.endAt}
+            offsetMs={clockOffset}
+            elapsedText={__snaT('La consultation est fermée.')}
+            onElapsed={refreshSessions}
+          />
+        </div>
+      )}
 
       {!found.length && sessions.isSuccess && (
         <p className="muted" role="status" style={{ marginTop: 16 }}>
