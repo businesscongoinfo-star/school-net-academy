@@ -903,6 +903,23 @@ CREATE TABLE IF NOT EXISTS books (
   updated_at TEXT NOT NULL
 );
 
+-- Couvertures et supports (livres de la bibliothèque, cours en ligne). Fichiers en base64, contrôlés à l'envoi.
+CREATE TABLE IF NOT EXISTS school_media (
+  id TEXT PRIMARY KEY,
+  school_id TEXT NOT NULL,
+  owner_kind TEXT NOT NULL CHECK (owner_kind IN ('book','course')),
+  owner_id TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('cover','support')),
+  title TEXT,
+  file_name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  file_size INTEGER NOT NULL,
+  file_data TEXT NOT NULL,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_school_media_owner ON school_media(school_id, owner_kind, owner_id, role);
+
 CREATE TABLE IF NOT EXISTS loans (
   id TEXT PRIMARY KEY,
   book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
@@ -2486,6 +2503,7 @@ export const SCHOOL_TABLES = [
   'admissions', 'payments', 'courses',
   'announcements', 'grades', 'faculties', 'programs', 'course_units',
   'schedules', 'books', 'loans', 'attendance', 'attendance_auto_markers',
+  'school_media',
   'teacher_attendance', 'personnel_leave_requests', 'school_calendar_events', 'student_access_overrides',
   'canteen_menus', 'canteen_subscriptions', 'canteen_servings',
   'payroll_profiles', 'payroll_runs', 'payroll_items',

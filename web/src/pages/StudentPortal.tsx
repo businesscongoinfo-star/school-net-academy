@@ -5,6 +5,8 @@ import { get, post } from '../lib/api';
 import { translate, useLanguage } from '../lib/language';
 import type { PublicLanguage } from '../lib/public-languages';
 import { StaticText } from '../components/static-text';
+import { SupportLinks } from '../components/media-fields';
+import type { MediaSupportFile } from '../lib/types';
 import { ResourceShop } from './ResourceShop';
 import { StudentHistoryReport } from '../components/student-history-report';
 import { NationalResultsPanel, type NationalResultsPayload } from '../components/national-results-panel';
@@ -21,7 +23,7 @@ type Snapshot = {
   today: string;
   financialAccess: StudentFeeAccess;
   todaySchedule: { id: string; title: string; day: string; startTime: string; endTime: string; kind: string; room: string | null; className: string | null; programName: string | null }[];
-  courses: { id: string; title: string; subject: string; description: string | null }[];
+  courses: { id: string; title: string; subject: string; description: string | null; coverUrl?: string | null; supports?: MediaSupportFile[] }[];
   lessons: { id: string; courseId: string; title: string; kind: string; durationMinutes: number; summary: string | null; resourceUrl: string | null; liveAt: string | null; meetingUrl: string | null }[];
   documents: { id: string; title: string; kind: string; fileName: string; mime: string; size: number; createdAt: string; source?: 'admission' | 'portail_etudiant'; url?: string }[];
   announcements: { id: string; title: string; body: string; category?: 'annonce' | 'communique'; publishedAt: string | null }[];
@@ -244,7 +246,9 @@ export function StudentPortal() {
       {section === 'cours' && <section style={panel}><h1>{t('Mes cours et ressources')}</h1>
         {!data.courses.length && <p>{t('Aucun cours publié pour votre niveau pour le moment.')}</p>}
         {data.courses.map((course) => <article key={course.id} style={{ borderTop: '1px solid #e4eae8', padding: '16px 0' }}>
+          {course.coverUrl && <img src={course.coverUrl} alt="" loading="lazy" style={{ display: 'block', width: '100%', maxWidth: 360, aspectRatio: '16 / 9', objectFit: 'cover', borderRadius: 12, marginBottom: 12 }} />}
           <h2>{course.title}</h2><p><strong>{t(course.subject)}</strong></p>{course.description && <p>{course.description}</p>}
+          <SupportLinks supports={course.supports} heading="Supports du cours" />
           {data.lessons.filter((lesson) => lesson.courseId === course.id).map((lesson) => {
             const liveDate = formatLiveAt(lesson.liveAt, language);
             return <div key={lesson.id} style={{ marginTop: 10 }}>

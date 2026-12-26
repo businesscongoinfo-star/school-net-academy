@@ -6,6 +6,7 @@ import {
 } from '../helpers.js';
 import { notifyStudent } from '../notify.js';
 import { userHasStaffPermission } from '../roles.js';
+import { attachMedia, mediaOf, mediaRow, parseMediaUpload, removeMedia, saveMedia, sendMedia } from '../schoolMedia.js';
 
 const router = Router();
 
@@ -52,6 +53,8 @@ router.get('/books', asyncHandler(async (req, res) => {
   const categories = all(`SELECT DISTINCT b.category FROM books b WHERE b.category IS NOT NULL AND ${schoolScope(req.user, 'b').sql} ORDER BY b.category`, ...schoolScope(req.user, 'b').params)
     .map((row) => row.category);
 
+  attachMedia(items, { ownerKind: 'book', schoolId: schoolIdOf(req.user), basePath: '/api/library/books' });
+
   res.json({
     items,
     categories,
@@ -77,6 +80,37 @@ router.post('/books', asyncHandler(async (req, res) => {
     data.copiesTotal, data.copiesTotal, data.shelf ?? null, schoolIdOf(req.user), ts, ts,
   );
   res.status(201).json({ book: get('SELECT * FROM books WHERE id = ?', id) });
+}));
+
+function bookInSchool(req) {
+  const school = schoolScope(req.user, 'b');
+  const book = get(`SELECT b.id FROM books b WHERE b.id = ? AND ${school.sql}`, req.params.id, ...school.params);
+  if (!book) throw notFound('Ouvrage introuvable.');
+  return book;
+}
+
+// Couverture et supports d'un ouvrage (fichiers joints à la fiche).
+router.post('/books/:id/media', asyncHandler(async (req, res) => {
+  requireLibraryManager(req.user);
+  const book = bookInSchool(req);
+  const upload = parseMediaUpload(req.body);
+  saveMedia({ ownerKind: 'book', ownerId: book.id, schoolId: schoolIdOf(req.user), userId: req.user.id, upload });
+  res.status(201).json(mediaOf({ ownerKind: 'book', ownerId: book.id, schoolId: schoolIdOf(req.user), basePath: '/api/library/books' }));
+}));
+
+router.delete('/books/:id/media/:mediaId', asyncHandler(async (req, res) => {
+  requireLibraryManager(req.user);
+  const book = bookInSchool(req);
+  removeMedia({ ownerKind: 'book', ownerId: book.id, schoolId: schoolIdOf(req.user), mediaId: req.params.mediaId });
+  res.json(mediaOf({ ownerKind: 'book', ownerId: book.id, schoolId: schoolIdOf(req.user), basePath: '/api/library/books' }));
+}));
+
+router.get('/books/:id/media/:mediaId', asyncHandler(async (req, res) => {
+  if (req.user.role === 'parent') throw forbidden();
+  const book = bookInSchool(req);
+  const row = mediaRow({ ownerKind: 'book', ownerId: book.id, schoolId: schoolIdOf(req.user), mediaId: req.params.mediaId });
+  if (!row) throw notFound('Fichier introuvable.');
+  sendMedia(res, row);
 }));
 
 router.patch('/books/:id', asyncHandler(async (req, res) => {
@@ -118,6 +152,7 @@ router.delete('/books/:id', asyncHandler(async (req, res) => {
   const active = get("SELECT COUNT(*) AS c FROM loans WHERE book_id = ? AND status <> 'rendu'", req.params.id).c;
   if (active > 0) throw conflict(`${active} emprunt(s) en cours sur cet ouvrage.`);
   run('DELETE FROM books WHERE id = ?', req.params.id);
+  run("DELETE FROM school_media WHERE school_id = ? AND owner_kind = 'book' AND owner_id = ?", schoolIdOf(req.user), req.params.id);
   res.json({ ok: true });
 }));
 

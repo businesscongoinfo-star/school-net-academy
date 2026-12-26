@@ -314,6 +314,7 @@ export const COURSE_TRANSLATIONS: Record<string, CourseTranslation> = {
   'Examen': ['Exam', 'Mtihani', 'امتحان', 'Exame'],
   'Soutenance': ['Defense', 'Utetezi wa kazi', 'مناقشة', 'Defesa'],
   'Mes résultats': ['My results', 'Matokeo yangu', 'نتائجي', 'Meus resultados'],
+  'Le cours est enregistré, mais un fichier n’a pas pu être ajouté.': ['The course is saved, but a file could not be added.', 'Kozi limehifadhiwa, lakini faili moja haikuweza kuongezwa.', 'تم حفظ الدورة، لكن تعذّر إضافة أحد الملفات.', 'O curso foi guardado, mas não foi possível adicionar um ficheiro.'],
   'Résultats d’examens disponibles': ['Exam results available', 'Matokeo ya mitihani yanapatikana', 'نتائج امتحانات متاحة', 'Resultados de exames disponíveis'],
   'La consultation de vos résultats est fermée ou pas encore ouverte.': ['Viewing your results is closed or not yet open.', 'Kuonyesha matokeo yako kumefungwa au hakujafunguliwa bado.', 'الاطلاع على نتائجك مغلق أو لم يفتح بعد.', 'A consulta dos seus resultados está fechada ou ainda não está aberta.'],
 };

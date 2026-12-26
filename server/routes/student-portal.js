@@ -14,6 +14,7 @@ import { tenantFeatureEnabled } from '../tenant-features.js';
 import { schoolLocalDate } from '../attendanceAutomation.js';
 import { STUDENT_PROFILE_TENANT_SQL } from '../institution-types.js';
 import { consultableNationalResultsOf, consultableResultPdfOf } from './national-exams.js';
+import { mediaRow, sendMedia } from '../schoolMedia.js';
 
 const router = Router();
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
@@ -178,6 +179,18 @@ function nationalResultsGate(req) {
   if (!snapshot?.financialAccess?.allowed) throw forbidden('Accès suspendu : frais impayés. Contactez votre établissement.');
   return student;
 }
+
+// Couverture et supports d'un cours publié du niveau de l'élève (même règle que le portail).
+router.get('/courses/:courseId/media/:mediaId', requireAuth, asyncHandler(async (req, res) => {
+  const student = nationalResultsGate(req);
+  const course = db.prepare(`SELECT id FROM courses
+      WHERE id=? AND school_id=? AND status='publie' AND trim(?) <> '' AND lower(trim(level))=lower(trim(?))`)
+    .get(req.params.courseId, student.school_id, student.level ?? '', student.level ?? '');
+  if (!course) throw notFound('Fichier introuvable.');
+  const row = mediaRow({ ownerKind: 'course', ownerId: course.id, schoolId: student.school_id, mediaId: req.params.mediaId });
+  if (!row) throw notFound('Fichier introuvable.');
+  sendMedia(res, row);
+}));
 
 router.get('/national-results', requireAuth, asyncHandler(async (req, res) => {
   const student = nationalResultsGate(req);

@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { del, get, patch, post, qs, ApiError } from '../lib/api';
 import { useDebounced } from '../lib/use-debounced';
+import { MediaFields, SupportLinks, persistMedia, useMediaDraft } from '../components/media-fields';
 import { useAuth } from '../lib/auth';
 import { hasStaffPermission } from '../lib/staff-permissions';
 import type { Course, CourseLesson, Meta } from '../lib/types';
@@ -117,6 +118,7 @@ export function Courses() {
   const [formError, setFormError] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<Course | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const courseMedia = useMediaDraft(editing);
   const [lessonForm, setLessonForm] = useState<LessonForm>(emptyLesson);
   const [lessonError, setLessonError] = useState<string | null>(null);
   const [editingLesson, setEditingLesson] = useState<CourseLesson | null>(null);
@@ -236,6 +238,7 @@ export function Courses() {
       : meta.data?.subjects.includes('Mathématiques') ? 'Mathématiques' : meta.data?.subjects[0] ?? '';
     setForm({ ...emptyForm, subject: defaultSubject, level: '' });
     setFormError(null);
+    courseMedia.reset();
     setFormOpen(true);
   }
 
@@ -253,13 +256,26 @@ export function Courses() {
       color: course.color ?? PALETTE[0],
     });
     setFormError(null);
+    courseMedia.reset();
     setFormOpen(true);
   }
 
   const saveMutation = useMutation({
-    mutationFn: (payload: FormState) => (
-      editing ? patch(`/courses/${editing.id}`, payload) : post('/courses', payload)
-    ),
+    mutationFn: async (payload: FormState) => {
+      const result = editing
+        ? await patch<{ course: { id: string } }>(`/courses/${editing.id}`, payload)
+        : await post<{ course: { id: string } }>('/courses', payload);
+      try {
+        await persistMedia(`/courses/${editing?.id ?? result.course.id}`, editing, courseMedia.draft);
+      } catch (error) {
+        // Le cours est déjà enregistré : la fiche passe en modification pour reprendre les fichiers.
+        setEditing({ ...(editing ?? {}), id: result.course.id } as Course);
+        courseMedia.reset();
+        queryClient.invalidateQueries({ queryKey: ['courses'] });
+        throw new Error(`${__snaT('Le cours est enregistré, mais un fichier n’a pas pu être ajouté.')} ${(error as ApiError).message ?? ''}`.trim());
+      }
+      return result;
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['courses'] });
       queryClient.invalidateQueries({ queryKey: ['meta'] });
@@ -385,7 +401,10 @@ export function Courses() {
           const published = course.status === 'publie';
           return (
             <article className="course-card" key={course.id}>
-              <div className="course-cover" style={{ background: `linear-gradient(135deg, ${color}, ${color}dd)` }}>
+              <div className={course.coverUrl ? 'course-cover has-image' : 'course-cover'}
+                style={course.coverUrl
+                  ? { backgroundImage: `linear-gradient(160deg, rgba(10,31,27,0.35), rgba(10,31,27,0.78)), url("${course.coverUrl}")` }
+                  : { background: `linear-gradient(135deg, ${color}, ${color}dd)` }}>
                 <div>
                   <div className="subject">{__snaT(course.subject)}</div>
                   <div className="strong" style={{ fontSize: 12.5, opacity: 0.9, marginTop: 2 }}>{__snaT(course.level)}</div>
@@ -491,6 +510,7 @@ export function Courses() {
           <Field label={__snaT("Description")} htmlFor="cDescription" className="span-2">
             <Textarea id="cDescription" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder={__snaT('Objectifs, chapitres couverts, ressources…')} />
           </Field>
+          <MediaFields media={courseMedia} idPrefix="c" kind="course" />
           <Field label={__snaT('Couleur de couverture')} className="span-2">
             <div className="chip-row">
               {PALETTE.map((color) => (
@@ -539,6 +559,7 @@ export function Courses() {
         )}
         {detailCourse && (
           <>
+            <SupportLinks supports={detailCourse.supports} heading="Supports du cours" />
             <div className="row gap-8 wrap mb-12">
               <Badge tone={detailCourse.status === 'publie' ? 'success' : detailCourse.status === 'archive' ? 'neutral' : 'warning'}>
                 {__snaT(labelOf(COURSE_STATUS, detailCourse.status))}

@@ -368,6 +368,8 @@ app.use('/api/student-portal/students', requireAuth, (req, res, next) => {
 // Les ressources pédagogiques acceptent des fichiers PDF et Office base64 de
 // 2 Mo maximum; la limite supérieure ne s'applique qu'à ces routes.
 app.use('/api/resource-shop/resources', express.json({ limit: '3mb' }));
+// Couvertures (1,5 Mo) et supports (5 Mo) des ouvrages et cours : base64, limite bornée.
+app.use(['/api/library/books', '/api/courses'], express.json({ limit: '8mb' }));
 // Modèle officiel du bulletin (photo ou scan, 1,5 Mo maximum) envoyé par la direction.
 app.use('/api/school/report-profile/model-requests', requireAuth, express.json({ limit: '3mb' }));
 // Taille bornée, réservée au tuteur authentifié pour les images et l'audio.

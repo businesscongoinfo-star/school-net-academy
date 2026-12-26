@@ -1,5 +1,6 @@
 import { STUDENT_PROFILE_TENANT_SQL } from './institution-types.js';
 import { studentFeeAccess, publicStudentFeeAccess } from './studentAccess.js';
+import { attachMedia } from './schoolMedia.js';
 
 /** Lectures personnelles et ressources du portail étudiant universitaire. */
 export function createStudentPortalTables(db) {
@@ -70,6 +71,7 @@ export function studentPortalSnapshot(db, userId, { today: schoolDate = new Date
   const courses = financialAccess.allowed ? db.prepare(`SELECT id,title,subject,level,description FROM courses
     WHERE school_id=? AND status='publie' AND trim(?) <> '' AND lower(trim(level))=lower(trim(?))
     ORDER BY title`).all(student.school_id, student.level ?? '', student.level ?? '') : [];
+  attachMedia(courses, { ownerKind: 'course', schoolId: student.school_id, basePath: '/api/student-portal/courses', handle: db });
   const lessons = financialAccess.allowed ? db.prepare(`SELECT l.id,l.course_id AS courseId,l.title,l.kind,l.duration_minutes AS durationMinutes,
       l.summary,l.resource_url AS resourceUrl,l.live_at AS liveAt,l.meeting_url AS meetingUrl
     FROM course_lessons l JOIN courses c ON c.id=l.course_id AND c.school_id=l.school_id

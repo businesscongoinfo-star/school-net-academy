@@ -258,6 +258,9 @@ export interface Course {
   outlineMinutes?: number;
   effectiveLessons?: number;
   effectiveHours?: number;
+  coverId?: string | null;
+  coverUrl?: string | null;
+  supports?: MediaSupportFile[];
 }
 
 export interface Announcement {
@@ -613,6 +616,15 @@ export interface Schedule {
   kind: 'Cours' | 'TD' | 'TP' | 'Examen' | 'Soutenance';
 }
 
+export interface MediaSupportFile {
+  id: string;
+  title: string | null;
+  fileName: string;
+  mime: string;
+  size: number;
+  url: string;
+}
+
 export interface Book {
   id: string;
   title: string;
@@ -623,6 +635,9 @@ export interface Book {
   copiesAvailable: number;
   shelf?: string | null;
   activeLoans: number;
+  coverId?: string | null;
+  coverUrl?: string | null;
+  supports?: MediaSupportFile[];
 }
 
 export interface Loan {
