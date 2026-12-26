@@ -277,39 +277,159 @@ router.get('/schools/:schoolId/levels', requirePlatform('owner', 'manager'), asy
   res.json({ school: { id: school.id, name: school.name, countryCode: school.countryCode }, session: session ? sessionPayload(session) : null, levels });
 }));
 
+/** Niveau requis par un examen national (BEPC, Bac, CEPE) : sert de sélection automatique. */
+function examLevelFor(examName = '') {
+  const name = String(examName).toLowerCase();
+  if (/bac|baccalau/.test(name)) return 'Terminale';
+  if (/bepc/.test(name)) return '3ème';
+  if (/cepe|\bcep\b/.test(name)) return 'CM2';
+  return null;
+}
+
+const STUDENT_LEVEL_SQL = "COALESCE(NULLIF(TRIM(cl.level), ''), 'Sans niveau')";
+
+/** Élève éligible à un examen : actif, rattaché à un établissement du même pays. */
+function studentForExam(session, { studentId = null, matricule = null }) {
+  const where = studentId ? 's.id = ?' : 's.matricule = ?';
+  const key = studentId ?? matricule;
+  return get(`SELECT s.id, s.matricule, s.status, s.first_name AS firstName, s.last_name AS lastName,
+      s.school_id AS schoolId, t.name AS schoolName, t.country_code AS countryCode
+    FROM students s JOIN tenants t ON t.id = s.school_id
+    WHERE ${where}`, key);
+}
+
+/** Inscrit un élève et attribue son code candidat. Renvoie une raison de refus au lieu de lever une erreur. */
+function enrollStudent(session, student, user, req) {
+  if (!student) return { refused: 'Élève introuvable.' };
+  if (student.status !== 'actif') return { refused: 'Élève non actif.' };
+  if (student.countryCode !== session.country_code) return { refused: 'Établissement d’un autre pays que l’examen.' };
+  if (get('SELECT id FROM national_exam_candidates WHERE session_id = ? AND student_id = ?', session.id, student.id)) {
+    return { refused: 'Déjà inscrit à cette session.' };
+  }
+  const id = uid('nec');
+  const code = newCandidateCode(session.country_code, session.exam_year);
+  run(`INSERT INTO national_exam_candidates (id, session_id, school_id, student_id, candidate_code, registered_by, registered_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`, id, session.id, student.schoolId, student.id, code, user.id, now());
+  recordAudit({ req, schoolId: student.schoolId, action: 'examen_national.candidat_inscrit', entity: 'national_exam_candidate', entityId: id, after: { sessionId: session.id, studentId: student.id } });
+  return {
+    created: { studentId: student.id, candidateId: id, candidateCode: code, studentName: `${student.firstName} ${student.lastName}`, schoolName: student.schoolName, matricule: student.matricule },
+  };
+}
+
 const bulkRegisterSchema = z.object({
-  schoolId: z.string().trim().min(1).max(80),
-  studentIds: z.array(z.string().trim().min(1).max(80)).min(1, 'Sélectionnez au moins un élève.').max(500),
+  studentIds: z.array(z.string().trim().min(1).max(80)).min(1, 'Sélectionnez au moins un élève.').max(1000),
 });
 
-// Inscription groupée depuis la liste des niveaux d'un établissement (super-administration seulement).
+// Inscription groupée : élèves choisis par niveau, par établissement ou par recherche (super-administration).
 router.post('/sessions/:id/candidates/bulk', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const session = sessionOrThrow(req.params.id);
   const data = parseBody(bulkRegisterSchema, req.body ?? {});
-  if (!get('SELECT id FROM tenants WHERE id = ?', data.schoolId)) throw notFound('Établissement introuvable.');
   if (session.status !== 'inscriptions') throw conflict('Les inscriptions de cette session sont fermées.');
   const created = [];
   const skipped = [];
   for (const studentId of [...new Set(data.studentIds)]) {
-    const student = get('SELECT id, first_name AS firstName, last_name AS lastName FROM students WHERE id = ? AND school_id = ?', studentId, data.schoolId);
-    if (!student) { skipped.push({ studentId, reason: 'Élève absent de cet établissement.' }); continue; }
-    if (get('SELECT id FROM national_exam_candidates WHERE session_id = ? AND student_id = ?', session.id, student.id)) {
-      skipped.push({ studentId, reason: 'Déjà inscrit à cette session.' });
-      continue;
-    }
-    const id = uid('nec');
-    const code = newCandidateCode(session.country_code, session.exam_year);
-    run(`INSERT INTO national_exam_candidates (id, session_id, school_id, student_id, candidate_code, registered_by, registered_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`, id, session.id, data.schoolId, student.id, code, req.user.id, now());
-    created.push({ studentId: student.id, candidateId: id, candidateCode: code, studentName: `${student.firstName} ${student.lastName}` });
-  }
-  if (created.length) {
-    recordAudit({
-      req, schoolId: data.schoolId, action: 'examen_national.candidats_inscrits', entity: 'national_exam_session', entityId: session.id,
-      after: { count: created.length, sessionId: session.id },
-    });
+    const outcome = enrollStudent(session, studentForExam(session, { studentId }), req.user, req);
+    if (outcome.created) created.push(outcome.created);
+    else skipped.push({ studentId, reason: outcome.refused });
   }
   res.status(201).json({ created, skipped });
+}));
+
+const importSchema = z.object({
+  matricules: z.array(z.string().trim().min(1).max(40)).min(1, 'Ajoutez au moins un matricule.').max(1000),
+});
+
+// Import d'une liste de matricules (collée ou fichier CSV/TXT) : inscrit les élèves reconnus, signale les autres.
+router.post('/sessions/:id/candidates/import', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const session = sessionOrThrow(req.params.id);
+  const data = parseBody(importSchema, req.body ?? {});
+  if (session.status !== 'inscriptions') throw conflict('Les inscriptions de cette session sont fermées.');
+  const created = [];
+  const skipped = [];
+  for (const matricule of [...new Set(data.matricules)]) {
+    const outcome = enrollStudent(session, studentForExam(session, { matricule }), req.user, req);
+    if (outcome.created) created.push(outcome.created);
+    else skipped.push({ matricule, reason: outcome.refused });
+  }
+  res.status(201).json({ created, skipped });
+}));
+
+// Élèves du pays de l'examen, par niveau et par établissement. Le niveau suggéré suit l'examen (BEPC, Bac, CEPE).
+router.get('/sessions/:id/pool', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const session = sessionOrThrow(req.params.id);
+  const level = req.query.level ? String(req.query.level).trim().slice(0, 40) : '';
+  const counts = all(`SELECT ${STUDENT_LEVEL_SQL} AS level, t.id AS schoolId, t.name AS schoolName, COUNT(*) AS count
+    FROM students s
+    JOIN tenants t ON t.id = s.school_id AND t.country_code = ?
+    LEFT JOIN classes cl ON cl.id = s.class_id AND cl.school_id = s.school_id
+    WHERE s.status = 'actif'
+    GROUP BY level, t.id ORDER BY t.name COLLATE NOCASE`, session.country_code);
+  const levelTotals = new Map();
+  for (const row of counts) levelTotals.set(row.level, (levelTotals.get(row.level) ?? 0) + row.count);
+  const levels = [...levelTotals.entries()]
+    .sort(([a], [b]) => levelRank(a) - levelRank(b) || a.localeCompare(b, 'fr'))
+    .map(([name, count]) => ({ level: name, count }));
+  const schools = [...new Map(counts.map((row) => [row.schoolId, { id: row.schoolId, name: row.schoolName }])).values()];
+  let students = [];
+  if (level) {
+    students = all(`SELECT s.id, s.matricule, s.first_name AS firstName, s.last_name AS lastName, cl.name AS className,
+        t.id AS schoolId, t.name AS schoolName, c.candidate_code AS candidateCode
+      FROM students s
+      JOIN tenants t ON t.id = s.school_id AND t.country_code = ?
+      LEFT JOIN classes cl ON cl.id = s.class_id AND cl.school_id = s.school_id
+      LEFT JOIN national_exam_candidates c ON c.student_id = s.id AND c.session_id = ?
+      WHERE s.status = 'actif' AND ${STUDENT_LEVEL_SQL} = ?
+      ORDER BY t.name COLLATE NOCASE, s.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE
+      LIMIT 1000`, session.country_code, session.id, level).map((row) => ({
+      id: row.id,
+      matricule: row.matricule,
+      name: `${row.firstName} ${row.lastName}`,
+      className: row.className,
+      schoolId: row.schoolId,
+      schoolName: row.schoolName,
+      candidateCode: row.candidateCode ?? null,
+    }));
+  }
+  res.json({
+    session: sessionPayload(session),
+    suggestedLevel: examLevelFor(session.exam_name),
+    levels,
+    schools,
+    level: level || null,
+    students,
+  });
+}));
+
+// Recherche d'un élève par matricule : données, établissement, niveau et statut dans la session.
+router.get('/students/lookup', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const matricule = String(req.query.matricule ?? '').trim();
+  if (matricule.length < 2) throw badRequest('Saisissez un matricule.');
+  const row = get(`SELECT s.id, s.matricule, s.status, s.first_name AS firstName, s.last_name AS lastName,
+      s.school_id AS schoolId, t.name AS schoolName, t.country_code AS countryCode,
+      cl.name AS className, ${STUDENT_LEVEL_SQL} AS level
+    FROM students s
+    JOIN tenants t ON t.id = s.school_id
+    LEFT JOIN classes cl ON cl.id = s.class_id AND cl.school_id = s.school_id
+    WHERE s.matricule = ?`, matricule);
+  if (!row) throw notFound('Aucun élève ne porte ce matricule.');
+  let candidateCode = null;
+  let countryMatches = null;
+  if (req.query.sessionId) {
+    const session = sessionOrThrow(String(req.query.sessionId));
+    countryMatches = session.country_code === row.countryCode;
+    const candidate = get('SELECT candidate_code AS candidateCode FROM national_exam_candidates WHERE session_id = ? AND student_id = ?', session.id, row.id);
+    candidateCode = candidate?.candidateCode ?? null;
+  }
+  res.json({
+    student: {
+      id: row.id, matricule: row.matricule, name: `${row.firstName} ${row.lastName}`, status: row.status,
+      schoolId: row.schoolId, schoolName: row.schoolName, countryCode: row.countryCode, className: row.className, level: row.level,
+    },
+    candidateCode,
+    countryMatches,
+  });
 }));
 
 router.get('/sessions/:id/candidates', asyncHandler(async (req, res) => {
