@@ -7478,3 +7478,46 @@ kbd {
   .nx-steps { gap: 6px; }
   .nx-step { font-size: 0.8rem; }
 }
+
+/* ===== Téléphones et tablettes : examens nationaux (établissement) et assistant pédagogique ===== */
+.ne-group-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; }
+.ne-group-head h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ne-sessions tbody tr { cursor: pointer; }
+.ne-sessions tbody tr.is-selected td { background: var(--primary-softer, #eef8f5); }
+@media (max-width: 720px) {
+  .ne-group-head .btn { width: 100%; min-height: 46px; justify-content: center; }
+  .ne-group-head h3 { font-size: 17px; line-height: 1.35; }
+  .ne-sessions tbody tr.is-selected { box-shadow: inset 3px 0 0 var(--primary, #0f766e); }
+  .ne-table tr { border-radius: 12px; border: 1px solid var(--line, #e5e7eb); margin-bottom: 10px; background: var(--surface, #fff); }
+  .ne-table td { font-size: 14px; line-height: 1.5; }
+  .ne-table td::before { font-size: 12px; letter-spacing: .01em; }
+  .ne-table td.ne-actions .btn { min-height: 44px; }
+}
+
+@media (max-width: 760px) {
+  .learning-tutor-header-actions { flex-wrap: wrap; width: 100%; }
+  .learning-tutor-header-actions > .btn { flex: 1 1 calc(50% - 8px); min-height: 44px; justify-content: center; font-size: 13px; padding: 10px 12px; }
+  .learning-tutor-live { font-size: 12px; }
+  .learning-tutor-welcome > p { font-size: 14px; line-height: 1.6; }
+  .learning-tutor-welcome h3 { font-size: 22px; }
+  .learning-tutor-suggestions button { min-height: 60px; padding: 12px 14px; }
+  .learning-tutor-suggestions strong { font-size: 14px; }
+  .learning-tutor-suggestions button span { font-size: 12px; -webkit-line-clamp: 3; }
+  .learning-tutor-rich-text, .learning-tutor-message-body > p { font-size: 15px; line-height: 1.6; }
+  .learning-tutor-message-meta, .learning-tutor-message-meta strong { font-size: 12px; }
+  .learning-tutor-message-meta time { font-size: 11px; }
+  .learning-tutor-textarea { font-size: 16px; }
+  .learning-tutor-privacy { font-size: 12px; }
+  .learning-tutor-consent { font-size: 13px; line-height: 1.55; }
+  .learning-tutor-consent input { width: 20px; height: 20px; }
+  .learning-tutor-sidebar-head, .learning-tutor-history-copy strong, .learning-tutor-history-copy small, .learning-tutor-muted { font-size: 12px; }
+  .learning-tutor-speak-button { min-height: 44px; }
+  .learning-tutor-file-button, .learning-tutor-voice-button, .learning-tutor-icon-action { width: 44px; height: 44px; }
+  .learning-tutor-composer { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 480px) {
+  .learning-tutor-header-actions > .btn { flex: 1 1 100%; }
+  .learning-tutor-suggestions button { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .learning-tutor-chatbar .btn { font-size: 12px; min-height: 40px; }
+  .learning-tutor-messages { max-height: 60vh; }
+}

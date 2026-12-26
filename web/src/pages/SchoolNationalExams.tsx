@@ -124,8 +124,8 @@ function SchoolExamResults() {
           : null;
         return (
           <div key={group.key} className="stack-16" style={{ marginTop: 18 }}>
-            <div className="row gap-8" style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
-              <h3 style={{ margin: 0 }}>{group.examName} {group.examYear} · {group.level ?? __snaT('Sans niveau')}</h3>
+            <div className="ne-group-head">
+              <h3>{group.examName} {group.examYear} · {group.level ?? __snaT('Sans niveau')}</h3>
               {archiveUrl && <a className="btn btn-secondary" href={archiveUrl} download>{__snaT('Télécharger les relevés du niveau')}</a>}
             </div>
             <p className="muted small" style={{ margin: 0 }}>
@@ -231,7 +231,7 @@ export function SchoolNationalExams() {
       )}
 
       <div className="table-wrap">
-        <table className="table">
+        <table className="table ne-table ne-sessions">
           <thead>
             <tr>
               <th>{__snaT('Pays')}</th>
@@ -244,11 +244,11 @@ export function SchoolNationalExams() {
           <tbody>
             {(sessions.data?.sessions ?? []).map((item) => (
               <tr key={item.id} className={item.id === selected ? 'is-selected' : undefined} onClick={() => setSelected(item.id)}>
-                <td>{item.countryName}</td>
-                <td>{item.examName}</td>
-                <td>{item.examYear}</td>
-                <td>{item.status === 'inscriptions' ? __snaT('Inscriptions ouvertes') : item.status === 'fermee' ? __snaT('Inscriptions fermées') : __snaT('Résultats publiés')}</td>
-                <td>{item.candidateCount ?? 0}</td>
+                <td data-label={__snaT('Pays')}>{item.countryName}</td>
+                <td data-label={__snaT('Examen')}>{item.examName}</td>
+                <td data-label={__snaT('Année')}>{item.examYear}</td>
+                <td data-label={__snaT('Statut')}>{item.status === 'inscriptions' ? __snaT('Inscriptions ouvertes') : item.status === 'fermee' ? __snaT('Inscriptions fermées') : __snaT('Résultats publiés')}</td>
+                <td data-label={__snaT('Mes candidats')}>{item.candidateCount ?? 0}</td>
               </tr>
             ))}
           </tbody>
@@ -270,7 +270,7 @@ export function SchoolNationalExams() {
           )}
 
           <div className="table-wrap">
-            <table className="table">
+            <table className="table ne-table">
               <thead>
                 <tr>
                   <th>{__snaT('Code candidat')}</th>
@@ -283,19 +283,19 @@ export function SchoolNationalExams() {
               <tbody>
                 {rows.map((row) => (
                   <tr key={row.id}>
-                    <td><code>{row.candidateCode}</code></td>
-                    <td>
+                    <td data-label={__snaT('Code candidat')}><code>{row.candidateCode}</code></td>
+                    <td data-label={__snaT('Élève')}>
                       {row.studentName}
                       <div className="muted small">{row.matricule}</div>
                       <NationalMatriculeInput studentId={row.studentId} value={row.nationalMatricule} onSaved={() => candidates.refetch()} />
                     </td>
-                    <td>{row.className ?? '—'}</td>
-                    <td>
+                    <td data-label={__snaT('Classe')}>{row.className ?? '—'}</td>
+                    <td data-label={__snaT('Résultat')}>
                       {row.average !== null
                         ? `${row.average.toFixed(2)} / 20 · ${row.mention ?? ''} · ${row.decision === 'admis' ? __snaT('Admis') : __snaT('Ajourné')}`
                         : __snaT('Non publié')}
                     </td>
-                    <td>
+                    <td data-label={__snaT('Actions')} className="ne-actions">
                       {open && <Button size="sm" variant="danger" onClick={() => withdraw(row.id)}>{__snaT('Retirer')}</Button>}
                     </td>
                   </tr>
