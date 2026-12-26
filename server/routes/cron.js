@@ -10,6 +10,7 @@ import { runDailyTenantBackups, runWeeklyTenantReports } from '../tenantBackups.
 import { persistNow } from '../persist.js';
 import { runSubscriptionReminders } from '../subscriptionReminders.js';
 import { runCalendarNotices } from '../calendar.js';
+import { runYearEndPromotionJob } from '../yearEndPromotion.js';
 
 const router = Router();
 
@@ -33,6 +34,20 @@ router.get('/calendar', async (req, res) => {
     return res.json({ ok: true, ...result });
   } catch (error) {
     return res.status(503).json({ error: String(error?.message ?? error).slice(0, 240) });
+  }
+});
+
+/** Fin d'année : clôture automatique des établissements en mode automatique, avec garde-fous. Idempotent. */
+router.get('/year-end-promotion', async (req, res) => {
+  if (!isAuthorized(req)) {
+    const configured = Boolean(String(process.env.ATTENDANCE_CRON_SECRET || process.env.CRON_SECRET || '').trim());
+    return res.status(configured ? 401 : 503).json({ error: 'Tâche planifiée indisponible.' });
+  }
+  try {
+    const report = await runYearEndPromotionJob();
+    res.json({ ok: true, ...report });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: String(error?.message ?? error).slice(0, 200) });
   }
 });
 
