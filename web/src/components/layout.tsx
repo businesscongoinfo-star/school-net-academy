@@ -96,6 +96,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
       { to: '/app/paiements-avances?onglet=paie', label: 'Paie du personnel', icon: UsersRound, roles: ['admin', 'staff'], module: 'finance', service: 'paiements', permission: 'finance.manage' },
       { to: '/app/paiements-avances?onglet=encaissements', label: 'Encaissements & retraits', icon: Banknote, roles: ['admin', 'staff'], module: 'finance', service: 'paiements', permission: 'finance.manage' },
       { to: '/app/resultats', label: 'Résultats', icon: Award, roles: ['admin', 'teacher', 'parent', 'staff'], module: 'grades', service: 'notes' },
+      { to: '/app/examens-nationaux', label: 'Examens nationaux', icon: ClipboardList, roles: ['admin'] },
       { to: '/app/abonnement', label: 'Abonnement', icon: BadgeDollarSign, roles: ['admin'] },
       { to: '/app/assistance', label: 'Assistance', icon: LifeBuoy, roles: ['admin', 'parent', 'teacher', 'staff'] },
     ],

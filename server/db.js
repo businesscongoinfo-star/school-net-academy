@@ -688,6 +688,20 @@ CREATE TABLE IF NOT EXISTS national_exam_result_pdfs (
 );
 CREATE INDEX IF NOT EXISTS idx_national_result_pdfs_student ON national_exam_result_pdfs(student_id, school_id);
 
+CREATE TABLE IF NOT EXISTS national_exam_passages (
+  candidate_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  school_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  decision TEXT NOT NULL,
+  status TEXT NOT NULL,
+  source_class_id TEXT,
+  target_class_id TEXT,
+  reason TEXT,
+  applied_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_national_exam_passages_session ON national_exam_passages(session_id, school_id);
+
 CREATE TABLE IF NOT EXISTS admissions (
   id TEXT PRIMARY KEY,
   reference TEXT NOT NULL UNIQUE,
