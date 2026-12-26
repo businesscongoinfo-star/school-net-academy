@@ -7291,3 +7291,8 @@ kbd {
 .teacher-sign-col > span:not(.teacher-sign-line) { color: #617384; font-size: 2.6cqw; line-height: 1.2; }
 .teacher-sign-col b { display: block; max-width: 100%; overflow: hidden; color: #13293b; font-size: 2.8cqw; line-height: 1.15; text-overflow: ellipsis; white-space: nowrap; }
 .teacher-sign-img { display: block; max-width: 100%; max-height: 3.6cqw; object-fit: contain; margin-bottom: .2cqw; }
+
+/* Examens nationaux : formulaires en grille et sections empilées */
+.grid-form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: end; margin: 14px 0; }
+.grid-form > .btn { justify-self: start; }
+.stack-16 { display: grid; gap: 16px; margin-top: 16px; }

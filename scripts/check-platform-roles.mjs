@@ -20,7 +20,7 @@ try {
 
   // 1. Rôles intégrés : le commercial et le technique existent avec leurs libellés.
   assert.deepEqual(Object.keys(platform.PLATFORM_ROLES),
-    ['owner', 'manager', 'support', 'finance', 'marketing', 'closer', 'technique']);
+    ['owner', 'manager', 'support', 'finance', 'marketing', 'closer', 'technique', 'conformite', 'relation_client', 'centre_correction']);
   assert.equal(platform.PLATFORM_ROLES.closer.label, 'Chargé commercial');
   assert.equal(platform.PLATFORM_ROLES.technique.label, 'Chargé technique');
   assert.ok(!roles.CUSTOM_ROLE_BASES.includes('owner'), 'le propriétaire ne doit pas être créable comme rôle personnalisé');

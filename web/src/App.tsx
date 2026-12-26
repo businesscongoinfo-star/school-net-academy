@@ -69,6 +69,8 @@ const Team = lazy(() => import('./pages/Team').then((module) => ({ default: modu
 const Parents = lazy(() => import('./pages/Parents').then((module) => ({ default: module.Parents })));
 const Schools = lazy(() => import('./pages/Schools').then((module) => ({ default: module.Schools })));
 const Canteen = lazy(() => import('./pages/Canteen').then((module) => ({ default: module.Canteen })));
+const SchoolNationalExams = lazy(() => import('./pages/SchoolNationalExams').then((module) => ({ default: module.SchoolNationalExams })));
+const NationalExams = lazy(() => import('./pages/NationalExams').then((module) => ({ default: module.NationalExams })));
 const Directory = lazy(() => import('./pages/Directory').then((module) => ({ default: module.Directory })));
 const SchoolProfile = lazy(() => import('./pages/Directory').then((module) => ({ default: module.SchoolProfile })));
 const AdmissionTracking = lazy(() => import('./pages/Directory').then((module) => ({ default: module.AdmissionTracking })));
@@ -307,6 +309,7 @@ export function App() {
       <Route path="/conditions" element={page(<Terms />)} />
       <Route path="/confidentialite" element={page(<Privacy />)} />
       <Route path="/ecoles" element={page(<Directory />)} />
+      <Route path="/examens" element={page(<NationalExams />)} />
       <Route path="/ecoles/:id" element={page(<SchoolProfile />)} />
       <Route path="/dossier/:token" element={page(<AdmissionTracking />)} />
       <Route path="/verifier/recu/:token" element={page(<VerifyReceipt />)} />
@@ -350,6 +353,7 @@ export function App() {
         <Route path="equipe" element={page(<RoleGate roles={['admin']}><Team /></RoleGate>)} />
         <Route path="parents" element={page(<RoleGate roles={['admin']}><Parents /></RoleGate>)} />
         <Route path="etablissements" element={page(<RoleGate roles={['admin']}><Schools /></RoleGate>)} />
+        <Route path="examens-nationaux" element={page(<RoleGate roles={['admin']}><SchoolNationalExams /></RoleGate>)} />
         <Route path="cantine" element={page(<RoleGate roles={['admin', 'staff']} module="canteen" service="cantine"><Canteen /></RoleGate>)} />
         <Route path="inscriptions" element={page(<RoleGate roles={['admin', 'staff']} module="admissions"><Admissions /></RoleGate>)} />
         <Route path="paiements" element={page(<RoleGate roles={['admin', 'parent', 'staff']} module="payments" service="paiements"><Payments /></RoleGate>)} />

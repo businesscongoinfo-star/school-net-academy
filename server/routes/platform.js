@@ -875,7 +875,7 @@ router.get('/overview', requirePlatform('manager'), asyncHandler(async (req, res
 
 /** Indicateurs adaptés au métier : aucune donnée financière ou liste d'équipe
  * n'est transmise aux rôles qui n'en ont pas besoin. */
-router.get('/workspace', requirePlatform('manager', 'support', 'finance', 'marketing', 'closer', 'technique'), asyncHandler(async (req, res) => {
+router.get('/workspace', requirePlatform('manager', 'support', 'finance', 'marketing', 'closer', 'technique', 'conformite', 'relation_client', 'centre_correction'), asyncHandler(async (req, res) => {
   const role = req.user.platformRole ?? req.user.platform_role;
   const count = (sql) => Number(get(sql)?.c ?? 0);
   let metrics = {};
@@ -914,7 +914,7 @@ router.get('/workspace', requirePlatform('manager', 'support', 'finance', 'marke
 
 /* ------------------------------ Établissements --------------------------- */
 
-router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer', 'technique'), asyncHandler(async (req, res) => {
+router.get('/tenants', requirePlatform('manager', 'support', 'finance', 'closer', 'technique', 'conformite', 'relation_client'), asyncHandler(async (req, res) => {
   const { search = '', status = '' } = req.query;
   const filters = ['1 = 1'];
   const params = [];
@@ -1686,7 +1686,7 @@ router.post('/tenants/reminders/bulk', requirePlatform('owner'), asyncHandler(as
 }));
 
 /** Relance commerciale individuelle : e-mail et SMS financés par la plateforme. */
-router.post('/tenants/:id/remind', requirePlatform('owner', 'manager', 'closer', 'support'), asyncHandler(async (req, res) => {
+router.post('/tenants/:id/remind', requirePlatform('owner', 'manager', 'closer', 'support', 'relation_client'), asyncHandler(async (req, res) => {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
   const owner = tenant.owner_id
@@ -1757,7 +1757,7 @@ router.get('/tenants/:id/logo', requirePlatform('owner', 'manager', 'support', '
 }));
 
 /** Fiche complète d'un établissement : contacts, activité, abonnements. */
-router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finance', 'closer'), asyncHandler(async (req, res) => {
+router.get('/tenants/:id', requirePlatform('owner', 'manager', 'support', 'finance', 'closer', 'conformite', 'relation_client'), asyncHandler(async (req, res) => {
   const tenant = get('SELECT * FROM tenants WHERE id = ?', req.params.id);
   if (!tenant) throw notFound('Établissement introuvable.');
   const owner = tenant.owner_id ? get('SELECT id, name, email, phone, role, title, last_login_at FROM users WHERE id = ?', tenant.owner_id) : null;
@@ -2410,7 +2410,7 @@ router.post('/withdrawals/:id/decide', requirePlatform('manager', 'finance', 'ow
 const staffSchema = z.object({
   name: z.string().min(2, 'Nom requis.').max(80),
   email: z.string().email('Adresse e-mail invalide.').max(160),
-  platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer', 'technique']).optional(),
+  platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer', 'technique', 'conformite', 'relation_client', 'centre_correction']).optional(),
   customRoleId: z.string().trim().max(40).nullable().optional(),
   phone: z.string().max(40).nullable().optional(),
   // Choix explicite d'un mot de passe par un responsable (jamais transmis par e-mail ou SMS).
@@ -2585,7 +2585,7 @@ router.patch('/staff/:id', requirePlatform('manager'), asyncHandler(async (req, 
   const data = parseBody(z.object({
     name: z.string().min(2).max(80).optional(),
     email: z.string().trim().email('Adresse e-mail invalide.').max(160).optional(),
-    platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer', 'technique']).optional(),
+    platformRole: z.enum(['manager', 'support', 'finance', 'marketing', 'closer', 'technique', 'conformite', 'relation_client', 'centre_correction']).optional(),
     customRoleId: z.string().trim().max(40).nullable().optional(),
     phone: z.string().max(40).nullable().optional(),
     password: z.string().min(8).max(120).optional(),
@@ -4501,7 +4501,7 @@ const TICKET_SELECT = `SELECT t.*, ten.name AS tenant_name, u.name AS assignee_n
   LEFT JOIN users u ON u.id = t.assignee_id
   LEFT JOIN users req_u ON req_u.id = t.created_by`;
 
-router.get('/tickets', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
+router.get('/tickets', requirePlatform('manager', 'support', 'finance', 'technique', 'owner', 'relation_client'), asyncHandler(async (req, res) => {
   const { status = '', priority = '', tenantId = '', search = '' } = req.query;
   const filters = ['1 = 1'];
   const params = [];
@@ -4524,7 +4524,7 @@ router.get('/tickets', requirePlatform('manager', 'support', 'finance', 'techniq
   res.json({ items: items.map((row) => ticketPublic(row)), stats });
 }));
 
-router.post('/tickets', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
+router.post('/tickets', requirePlatform('manager', 'support', 'finance', 'technique', 'owner', 'relation_client'), asyncHandler(async (req, res) => {
   const data = parseBody(z.object({
     tenantId: z.string().min(1).optional().nullable(),
     subject: z.string().min(4, 'Objet requis.').max(160),
@@ -4564,7 +4564,7 @@ router.post('/tickets', requirePlatform('manager', 'support', 'finance', 'techni
   res.status(201).json({ ticket: ticketPublic(get(`${TICKET_SELECT} WHERE t.id = ?`, id)) });
 }));
 
-router.get('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
+router.get('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'technique', 'owner', 'relation_client'), asyncHandler(async (req, res) => {
   const ticket = get(`${TICKET_SELECT} WHERE t.id = ?`, req.params.id);
   if (!ticket) throw notFound('Ticket introuvable.');
   const messages = all(
@@ -4576,7 +4576,7 @@ router.get('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'tec
   res.json({ ticket: ticketPublic(ticket, messages) });
 }));
 
-router.post('/tickets/:id/messages', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
+router.post('/tickets/:id/messages', requirePlatform('manager', 'support', 'finance', 'technique', 'owner', 'relation_client'), asyncHandler(async (req, res) => {
   const ticket = get('SELECT * FROM support_tickets WHERE id = ?', req.params.id);
   if (!ticket) throw notFound('Ticket introuvable.');
   const data = parseBody(z.object({ body: z.string().min(1, 'Message requis.').max(4000) }), req.body);
@@ -4630,7 +4630,7 @@ router.post('/tickets/:id/messages', requirePlatform('manager', 'support', 'fina
   res.status(201).json({ ticket: ticketPublic(get(`${TICKET_SELECT} WHERE t.id = ?`, ticket.id), messages) });
 }));
 
-router.patch('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'technique', 'owner'), asyncHandler(async (req, res) => {
+router.patch('/tickets/:id', requirePlatform('manager', 'support', 'finance', 'technique', 'owner', 'relation_client'), asyncHandler(async (req, res) => {
   const ticket = get('SELECT * FROM support_tickets WHERE id = ?', req.params.id);
   if (!ticket) throw notFound('Ticket introuvable.');
   const data = parseBody(z.object({
@@ -4684,7 +4684,7 @@ router.patch('/tickets/:id', requirePlatform('manager', 'support', 'finance', 't
 
 /* ===================== MODULE 11 — JOURNAL D'AUDIT ======================= */
 
-router.get('/audit', requirePlatform('manager', 'support', 'technique', 'owner'), asyncHandler(async (req, res) => {
+router.get('/audit', requirePlatform('manager', 'support', 'technique', 'owner', 'conformite'), asyncHandler(async (req, res) => {
   const { search = '', action = '', entity = '', from = '', to = '', tenantId = '' } = req.query;
   const filters = ['1 = 1'];
   const params = [];
