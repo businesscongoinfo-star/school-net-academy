@@ -7407,3 +7407,73 @@ kbd {
 /* Page publique des examens : texte de la marque lisible sur fond clair. */
 .public-page .brand-text strong { color: var(--ink-900, #0f172a); }
 .public-page .brand-text span { color: var(--ink-400, #64748b); }
+
+/* ---------- Résultats d'examens nationaux : page publique et espace élève ---------- */
+.nx-page { max-width: 760px; margin: 0 auto; padding: 0 16px 56px; }
+.nx-hero {
+  margin: 0 -16px; padding: 22px 20px 34px; text-align: center; color: #fff;
+  background: radial-gradient(120% 140% at 50% 0%, #17938a 0%, #0f766e 45%, #115e59 100%);
+  border-radius: 0 0 28px 28px; box-shadow: 0 18px 40px rgba(15, 118, 110, 0.18);
+}
+.nx-hero h1 { color: #fff; margin: 10px 0 8px; font-size: clamp(1.6rem, 5.5vw, 2.4rem); line-height: 1.15; }
+.nx-hero-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.nx-brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; }
+.nx-brand .brand-text strong { color: #fff; }
+.nx-brand .brand-text span { color: #bfe7df; }
+.nx-nav { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.92rem; }
+.nx-nav a { color: #e6f6f2; text-decoration: none; }
+.nx-nav a[aria-current="page"] { color: #fff; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+.nx-eyebrow { font-size: 0.74rem; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 700; color: #0f766e; margin: 0 0 6px; }
+.nx-eyebrow-light { color: #bfe7df; margin-top: 18px; }
+.nx-lead { color: #dcf2ec; max-width: 520px; margin: 0 auto; }
+.nx-steps { list-style: none; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin: 20px 0 0; padding: 0; }
+.nx-step { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); color: #fff; font-size: 0.86rem; }
+.nx-step-num { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #fff; color: #0f766e; font-weight: 800; font-size: 0.8rem; }
+.nx-step.is-done .nx-step-num { background: #a7f3d0; }
+.nx-card {
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 18px; padding: 20px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06); margin-top: 18px;
+}
+.nx-form { margin-top: -18px; position: relative; }
+.nx-card-center { text-align: center; }
+.nx-timer { display: grid; justify-items: center; }
+.nx-alert { margin-top: 18px; }
+.nx-outcome { display: grid; justify-items: center; gap: 6px; }
+.nx-outcome h2 { margin: 0; }
+.nx-outcome-note { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; }
+.nx-average { font-size: clamp(3rem, 13vw, 4.6rem); font-weight: 800; line-height: 1; color: #0f172a; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin: 6px 0; }
+.nx-average span { font-size: 0.34em; font-weight: 600; color: #64748b; margin-left: 4px; }
+.nx-mention { margin: 0; font-weight: 600; color: #334155; }
+.nx-decision { display: inline-block; padding: 6px 16px; border-radius: 999px; font-weight: 800; letter-spacing: 0.04em; font-size: 0.9rem; color: #fff; }
+.nx-decision.is-admis { background: #15803d; }
+.nx-decision.is-ajourne { background: #b91c1c; }
+.nx-services { margin-top: 36px; }
+.nx-services h2 { text-align: center; font-size: 1.25rem; margin-bottom: 14px; }
+.nx-services-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.nx-service { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px; color: #0f766e; }
+.nx-service h3 { color: #0f172a; font-size: 1rem; margin: 8px 0 4px; }
+.nx-service p { margin: 0; }
+.nx-help { text-align: center; margin-top: 16px; }
+
+/* Espace élève : résultats d'examens */
+.nx-student { display: grid; gap: 16px; }
+.nx-student-head { text-align: center; }
+.nx-student-head h1 { margin: 4px 0 6px; }
+.nx-student .exam-countdown { margin: 0; }
+.nx-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.nx-result-card { display: grid; justify-items: center; text-align: center; gap: 6px; margin-top: 0; }
+.nx-download { margin-top: 10px; text-decoration: none; }
+
+/* Compte à rebours centré (page publique et espace élève) */
+.exam-countdown { display: grid; justify-items: center; gap: 4px; text-align: center; }
+.exam-countdown-label { font-size: 0.8rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #0f766e; }
+.exam-countdown-value { font-size: clamp(2.2rem, 9vw, 3.2rem); font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; color: #0f172a; line-height: 1.1; }
+.exam-countdown-elapsed { font-size: 1.05rem; color: #334155; max-width: 42ch; }
+.exam-countdown-date { font-size: 0.86rem; color: #64748b; }
+
+@media (max-width: 520px) {
+  .nx-hero { padding: 18px 16px 28px; border-radius: 0 0 22px 22px; }
+  .nx-card { padding: 16px; border-radius: 16px; }
+  .nx-steps { gap: 6px; }
+  .nx-step { font-size: 0.8rem; }
+}

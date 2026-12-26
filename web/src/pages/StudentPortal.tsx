@@ -7,6 +7,7 @@ import type { PublicLanguage } from '../lib/public-languages';
 import { StaticText } from '../components/static-text';
 import { ResourceShop } from './ResourceShop';
 import { StudentHistoryReport } from '../components/student-history-report';
+import { NationalResultsPanel, type NationalResultsPayload } from '../components/national-results-panel';
 import { LearningTutor } from '../components/learning-tutor';
 import { Dictionary } from '../components/dictionary';
 import type { StudentFeeAccess, StudentHistoryResponse } from '../lib/types';
@@ -75,6 +76,23 @@ export function StudentPortal() {
       .catch((err: Error) => { if (live) setError(err.message); });
     return () => { live = false; };
   }, [user?.id, user?.role]);
+
+  // Résultats d'examens nationaux : affichés seulement s'ils sont consultables (fermeture automatique).
+  const [nationalResults, setNationalResults] = useState<NationalResultsPayload | null>(null);
+  const [nationalOffset, setNationalOffset] = useState(0);
+  const loadNationalResults = () => {
+    get<NationalResultsPayload>('/student-portal/national-results').then((result) => {
+      setNationalOffset(Date.parse(result.serverNow) - Date.now());
+      setNationalResults(result);
+    }).catch(() => setNationalResults(null));
+  };
+  useEffect(() => {
+    if (user?.role !== 'student') return undefined;
+    loadNationalResults();
+    const id = window.setInterval(loadNationalResults, 60_000);
+    return () => window.clearInterval(id);
+  }, [user?.id, user?.role]);
+  const nationalCount = nationalResults?.items.length ?? 0;
 
   useEffect(() => {
     if (user?.role !== 'student' || section !== 'dossier') return;
@@ -160,6 +178,7 @@ export function StudentPortal() {
   const isSchoolChild = data?.student.studentType === 'eleve';
   const tabs = [
     ['accueil', 'Accueil'], ['cours', 'Mes cours'], ['dossier', 'Mon dossier'], ['documents', 'Documents'],
+    ...(nationalCount ? [['resultats', 'Résultats d’examens']] : []),
     ...(data?.tutorAvailable ? [['tuteur', 'Tuteur pédagogique']] : []),
     ...(data?.dictionaryAvailable ? [['dictionnaire', 'Dictionnaire']] : []),
     ...(!isSchoolChild ? [['boutique', 'Boutique']] : []), ['messages', 'Messages'], ['annonces', 'Annonces'],
@@ -208,6 +227,7 @@ export function StudentPortal() {
         <div className="grid grid-3" style={{ marginTop: 16 }}>
           <button type="button" onClick={() => setPage('cours')} style={panel}><strong>{data.courses.length}</strong><div>{t('Cours publiés pour votre niveau')}</div></button>
           <button type="button" onClick={() => setPage('documents')} style={panel}><strong>{data.documents.length}</strong><div>{t('Documents personnels')}</div></button>
+          {nationalCount > 0 && <button type="button" onClick={() => setPage('resultats')} style={panel}><strong>{nationalCount}</strong><div>{t('Résultats d’examens disponibles')}</div></button>}
           <button type="button" onClick={() => setPage('annonces')} style={panel}><strong>{data.announcements.length}</strong><div>{t('Annonces récentes')}</div></button>
         </div>
         <section style={panel}><h2>{t('Emploi du temps · {day}', { day: t(data.today) })}</h2>
@@ -257,6 +277,9 @@ export function StudentPortal() {
           }}
         />
       </section>}
+      {section === 'resultats' && (nationalResults && nationalCount > 0
+        ? <NationalResultsPanel data={nationalResults} offsetMs={nationalOffset} onRefresh={loadNationalResults} />
+        : <section style={panel}><h1>{t('Mes résultats')}</h1><p>{t('La consultation de vos résultats est fermée ou pas encore ouverte.')}</p></section>)}
       {section === 'documents' && <section style={panel}><h1>{t('Mes documents')}</h1>
         {!data.documents.length && <p>{t('Aucun document personnel ajouté par votre établissement.')}</p>}
         <div className="stack gap-10">{data.documents.map((document) => <article key={document.id} className="row gap-10" style={{ justifyContent: 'space-between', borderTop: '1px solid #e4eae8', paddingTop: 12 }}>

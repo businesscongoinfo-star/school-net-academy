@@ -17,7 +17,7 @@ process.env.STUDENT_PORTAL_ENABLED = '0';
 process.env.DB_FILE = path.join(temp, 'school-net.db');
 
 const { migrate, run, get, all, closeDatabase } = await import('../server/db.js');
-const { nationalExamRouter, publicNationalExamRouter, applyScheduledPublications } = await import('../server/routes/national-exams.js');
+const { nationalExamRouter, publicNationalExamRouter, applyScheduledPublications, consultableNationalResultsOf, consultableResultPdfOf } = await import('../server/routes/national-exams.js');
 const { partnerNationalExamRouter } = await import('../server/routes/partner-national-exams.js');
 
 let failures = 0;
@@ -518,6 +518,30 @@ try {
     const back = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
     assert.equal(back.status, 200);
     // Retour à un état neutre pour les contrôles suivants.
+    const off = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'attente' });
+    assert.equal(off.status, 200);
+  });
+
+  await checkAsync('each published result keeps a PDF, consultable by its student only while the exam is open', async () => {
+    const on = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'active' });
+    assert.equal(on.status, 200);
+    const pub = await call('PATCH', `/api/national-exams/sessions/${sessionId}/status`, 'manager', { status: 'publiee' });
+    assert.equal(pub.status, 200, JSON.stringify(pub.json));
+    const listed = (await call('GET', '/api/national-exams/sessions', 'manager')).json.sessions.find((item) => item.id === sessionId);
+    assert.ok(listed.resultPdfCount >= 1, 'un relevé PDF par résultat publié');
+    const candidate = get('SELECT c.id, c.student_id AS studentId, c.school_id AS schoolId FROM national_exam_candidates c JOIN national_exam_results r ON r.candidate_id = c.id WHERE c.session_id = ? AND c.candidate_code = ?', sessionId, codeA1);
+    assert.ok(candidate, 'candidat avec résultat');
+    const items = consultableNationalResultsOf(candidate.studentId, candidate.schoolId);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].candidateCode, codeA1);
+    const pdf = consultableResultPdfOf(candidate.id, candidate.studentId, candidate.schoolId);
+    assert.ok(pdf && pdf.data.startsWith('data:application/pdf;base64,JVBER'), 'PDF valide');
+    assert.equal(consultableNationalResultsOf('autre-eleve', candidate.schoolId).length, 0, 'un autre élève ne voit rien');
+    assert.equal(consultableResultPdfOf(candidate.id, 'autre-eleve', candidate.schoolId), null);
+    run('UPDATE national_exam_sessions SET end_at = ? WHERE id = ?', new Date(Date.now() - 60_000).toISOString(), sessionId);
+    assert.equal(consultableNationalResultsOf(candidate.studentId, candidate.schoolId).length, 0, 'fin échue : plus consultable');
+    assert.equal(consultableResultPdfOf(candidate.id, candidate.studentId, candidate.schoolId), null);
+    run('UPDATE national_exam_sessions SET end_at = NULL WHERE id = ?', sessionId);
     const off = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'attente' });
     assert.equal(off.status, 200);
   });
