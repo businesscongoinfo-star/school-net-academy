@@ -16,6 +16,17 @@ export function offerServiceExtras(planId) {
     .map((row) => row.module);
 }
 
+/** Canaux retirés de l'offre (ex. 'sms'). */
+export function offerRemovedChannels(planId) {
+  if (!planId) return [];
+  return all('SELECT channel FROM plan_channel_removals WHERE plan_id = ? ORDER BY channel', planId)
+    .map((row) => row.channel);
+}
+
+export function offerChannelRemoved(planId, channel) {
+  return offerRemovedChannels(planId).includes(channel);
+}
+
 export function activeAddonRows(tenantId, today = todayIso()) {
   if (!tenantId) return [];
   return all(`SELECT * FROM tenant_service_addons

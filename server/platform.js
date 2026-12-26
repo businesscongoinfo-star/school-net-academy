@@ -14,6 +14,7 @@ import { readContent } from './content.js';
 import { publicAppUrl } from './env.js';
 import { listCustomPlans, STANDARD_ADDITION_PLAN_IDS } from './plans.js';
 import { issueStaffCardIfMissing } from './staffCards.js';
+import { offerChannelRemoved } from './serviceAddons.js';
 
 /* ------------------------------- Offres ---------------------------------- */
 
@@ -717,6 +718,20 @@ async function sendSmsWithScope({
       id, tenantId, target || String(to), recordedBody, sensitiveFlag, OUTBOUND_MESSAGING_PAUSED_ERROR, createdAt, ...metadataValues,
     );
     return { id, status: 'simule', provider: 'messaging-paused', error: OUTBOUND_MESSAGING_PAUSED_ERROR, disabled: true };
+  }
+
+  const tenantPlan = scope === 'tenant' && tenantId
+    ? get('SELECT plan FROM tenants WHERE id = ?', tenantId)?.plan
+    : null;
+  if (tenantPlan && offerChannelRemoved(tenantPlan, 'sms')) {
+    const error = 'Les SMS ne sont pas inclus dans l’offre de cet établissement.';
+    run(
+      `INSERT INTO sms_outbox (id, tenant_id, to_number, body, sensitive, status, provider, error, created_at, sent_at,
+                               ${outboxMetadata})
+       VALUES (?, ?, ?, ?, ?, 'simule', 'offer-policy', ?, ?, NULL, ?, ?)`,
+      id, tenantId, target || String(to), recordedBody, sensitiveFlag, error, createdAt, ...metadataValues,
+    );
+    return { id, status: 'simule', provider: 'offer-policy', error, disabled: true };
   }
 
   if (scope === 'tenant' && tenantId && !tenantFeatureEnabled(tenantId, 'sms')) {

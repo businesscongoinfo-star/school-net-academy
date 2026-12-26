@@ -73,6 +73,7 @@ function Shell({ children, offlineScope }: { children: React.ReactNode; offlineS
         <nav className="pub-links">
           <Link to="/">{__snaT("Accueil")}</Link>
           <Link to="/ecoles" className="active">{<StaticText source={"Écoles & universités"} />}</Link>
+          <Link to="/examens">{<StaticText source={"Examens nationaux"} />}</Link>
         </nav>
         <div className="pub-nav-actions">
           <Link to="/connexion" className="btn btn-ghost">{__snaT("Se connecter")}</Link>
@@ -83,6 +84,7 @@ function Shell({ children, offlineScope }: { children: React.ReactNode; offlineS
         {menuOpen && <nav id="pub-mobile-menu" className="lp-mobile-menu" aria-label={__snaT("Navigation mobile")} data-sna-i18n-aria-label={"Navigation mobile"} onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false); }}>
           <Link to="/" onClick={() => setMenuOpen(false)}>{__snaT("Accueil")}</Link>
           <Link to="/ecoles" onClick={() => setMenuOpen(false)}>{<StaticText source={"Écoles & universités"} />}</Link>
+          <Link to="/examens" onClick={() => setMenuOpen(false)}>{<StaticText source={"Examens nationaux"} />}</Link>
           <Link to="/connexion" onClick={() => setMenuOpen(false)}>{__snaT("Se connecter")}</Link>
           <Link to="/rejoindre" onClick={() => setMenuOpen(false)}>{__snaT("Rejoindre un établissement")}</Link>
           <Link className="lp-mobile-cta" to="/inscription" onClick={() => setMenuOpen(false)}>{<StaticText source={"Inscrire mon établissement "} />}<ArrowRight size={16} /></Link>

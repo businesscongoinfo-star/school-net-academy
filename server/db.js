@@ -1038,6 +1038,16 @@ CREATE TABLE IF NOT EXISTS plan_service_extras (
   PRIMARY KEY (plan_id, module)
 );
 
+-- Canaux retirés d'une offre (ex. SMS) : l'offre reste au même prix, sans ce canal pour ses abonnés.
+CREATE TABLE IF NOT EXISTS plan_channel_removals (
+  plan_id TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  removed_by TEXT,
+  removed_at TEXT NOT NULL,
+  PRIMARY KEY (plan_id, channel)
+);
+
 -- Compléments achetés par un établissement : service hors de son offre, avec montant,
 -- motif et date de fin éventuelle. Passée cette date, le service n'est plus inclus.
 CREATE TABLE IF NOT EXISTS tenant_service_addons (
@@ -2025,6 +2035,7 @@ export function migrate() {
   ensureColumn('users', 'ministry_id', 'TEXT');
   ensureColumn('users', 'ministry_unit_id', 'TEXT');
   ensureColumn('users', 'ministry_role_id', 'TEXT');
+  ensureColumn('national_exam_sessions', 'availability', "TEXT NOT NULL DEFAULT 'attente'");
   // Permissions des rôles ministère (liste JSON) et rôle « Responsable » intégré à chaque espace.
   ensureColumn('ministry_roles', 'permissions', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn('ministry_roles', 'builtin', 'INTEGER NOT NULL DEFAULT 0');

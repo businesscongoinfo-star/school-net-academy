@@ -5456,7 +5456,7 @@ function IntegrationsTab() {
   const stored = (key: string) => (data?.settings ?? []).find((entry) => entry.key === key)?.value ?? {};
 
   const [mailForm, setMailForm] = useState({
-    provider: 'resend', from: 'School Net Academy <no-reply@school-net-academy.com>',
+    provider: 'resend', from: 'School Net Academy <no-reply@schoolnetacademy.com>',
     replyTo: '', apiKey: '', smtpHost: '', smtpPort: '587', smtpUser: '', smtpPass: '',
     relayUrl: '', relaySecret: '', brevoApiKey: '',
     quotaFallbackProvider: 'none', quotaFallbackFrom: '',
