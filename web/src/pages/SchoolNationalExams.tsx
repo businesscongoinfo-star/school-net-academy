@@ -1,0 +1,164 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError, del, get, post } from '../lib/api';
+import { Button, Field, Input } from '../components/ui';
+import { translate as translateStaticUI, useLanguage as useLanguageForStaticUI } from '../lib/language';
+
+type Session = {
+  id: string;
+  countryName: string;
+  examName: string;
+  examYear: number;
+  status: 'inscriptions' | 'fermee' | 'publiee';
+  candidateCount?: number;
+};
+
+type Candidate = {
+  id: string;
+  candidateCode: string;
+  matricule: string;
+  studentName: string;
+  className: string | null;
+  average: number | null;
+  decision: 'admis' | 'ajourne' | null;
+  mention: string | null;
+};
+
+/**
+ * Inscription des élèves de l'établissement aux examens nationaux. Le code
+ * candidat est attribué à l'inscription ; les résultats n'apparaissent qu'après
+ * publication par la plateforme.
+ */
+export function SchoolNationalExams() {
+  const language = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(language, text);
+  const queryClient = useQueryClient();
+  const [selected, setSelected] = useState('');
+  const [matricule, setMatricule] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const sessions = useQuery({
+    queryKey: ['school-national-exams', 'sessions'],
+    queryFn: () => get<{ sessions: Session[] }>('/national-exams/sessions'),
+  });
+  const candidates = useQuery({
+    queryKey: ['school-national-exams', 'candidates', selected],
+    queryFn: () => get<{ session: Session; candidates: Candidate[] }>(`/national-exams/sessions/${selected}/candidates`),
+    enabled: Boolean(selected),
+  });
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['school-national-exams'] });
+  const act = useMutation({
+    mutationFn: async (work: () => Promise<unknown>) => {
+      setError('');
+      setNotice('');
+      await work();
+    },
+    onSuccess: () => refresh(),
+    onError: (failure) => setError(failure instanceof ApiError ? failure.message : __snaT('Action impossible. Réessayez.')),
+  });
+
+  const session = sessions.data?.sessions.find((item) => item.id === selected) ?? null;
+  const rows = candidates.data?.candidates ?? [];
+  const open = session?.status === 'inscriptions';
+
+  const register = () => act.mutate(async () => {
+    const result = await post<{ candidate: { candidateCode: string; studentName: string } }>(
+      `/national-exams/sessions/${selected}/candidates`, { matricule: matricule.trim() },
+    );
+    setMatricule('');
+    setNotice(`${result.candidate.studentName} — ${__snaT('code candidat')} ${result.candidate.candidateCode}`);
+  });
+
+  const withdraw = (candidateId: string) => act.mutate(async () => {
+    await del(`/national-exams/sessions/${selected}/candidates/${candidateId}`);
+  });
+
+  return (
+    <section className="card" aria-labelledby="school-exams-title">
+      <h2 id="school-exams-title">{__snaT('Examens nationaux')}</h2>
+      <p className="muted">{__snaT('Inscrivez vos élèves candidats par leur matricule. Chaque inscription reçoit un code candidat. Les résultats sont visibles ici après leur publication.')}</p>
+
+      {error && <div className="alert alert-error" role="alert">{error}</div>}
+      {notice && <div className="alert alert-success" role="status">{notice}</div>}
+
+      {!sessions.data?.sessions.length && !sessions.isLoading && (
+        <p className="muted">{__snaT('Aucune session d’examen national n’est ouverte pour le moment.')}</p>
+      )}
+
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>{__snaT('Pays')}</th>
+              <th>{__snaT('Examen')}</th>
+              <th>{__snaT('Année')}</th>
+              <th>{__snaT('Statut')}</th>
+              <th>{__snaT('Mes candidats')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(sessions.data?.sessions ?? []).map((item) => (
+              <tr key={item.id} className={item.id === selected ? 'is-selected' : undefined} onClick={() => setSelected(item.id)}>
+                <td>{item.countryName}</td>
+                <td>{item.examName}</td>
+                <td>{item.examYear}</td>
+                <td>{item.status === 'inscriptions' ? __snaT('Inscriptions ouvertes') : item.status === 'fermee' ? __snaT('Inscriptions fermées') : __snaT('Résultats publiés')}</td>
+                <td>{item.candidateCount ?? 0}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {session && (
+        <div className="stack-16">
+          <h3>{session.examName} {session.examYear} · {session.countryName}</h3>
+          {open ? (
+            <div className="grid-form">
+              <Field label={__snaT('Matricule de l’élève')} htmlFor="sne-matricule">
+                <Input id="sne-matricule" value={matricule} onChange={(event) => setMatricule(event.target.value)} />
+              </Field>
+              <Button variant="primary" loading={act.isPending} disabled={!matricule.trim()} onClick={register}>{__snaT('Inscrire le candidat')}</Button>
+            </div>
+          ) : (
+            <p className="muted">{__snaT('Les inscriptions sont closes pour cette session.')}</p>
+          )}
+
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>{__snaT('Code candidat')}</th>
+                  <th>{__snaT('Élève')}</th>
+                  <th>{__snaT('Classe')}</th>
+                  <th>{__snaT('Résultat')}</th>
+                  <th>{__snaT('Actions')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.id}>
+                    <td><code>{row.candidateCode}</code></td>
+                    <td>{row.studentName}<div className="muted small">{row.matricule}</div></td>
+                    <td>{row.className ?? '—'}</td>
+                    <td>
+                      {row.average !== null
+                        ? `${row.average.toFixed(2)} / 20 · ${row.mention ?? ''} · ${row.decision === 'admis' ? __snaT('Admis') : __snaT('Ajourné')}`
+                        : __snaT('Non publié')}
+                    </td>
+                    <td>
+                      {open && <Button size="sm" variant="danger" onClick={() => withdraw(row.id)}>{__snaT('Retirer')}</Button>}
+                    </td>
+                  </tr>
+                ))}
+                {!rows.length && <tr><td colSpan={5} className="muted">{__snaT('Aucun candidat inscrit pour le moment.')}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

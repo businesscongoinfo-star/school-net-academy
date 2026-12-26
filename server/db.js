@@ -609,6 +609,42 @@ CREATE TABLE IF NOT EXISTS promotion_closures (
   UNIQUE (school_id, academic_year)
 );
 
+-- Examens nationaux (baccalauréat, BEPC, CEP…) : sessions par pays, candidats
+-- rattachés à leur fiche élève, résultats publiés seulement par la plateforme.
+CREATE TABLE IF NOT EXISTS national_exam_sessions (
+  id TEXT PRIMARY KEY,
+  country_code TEXT NOT NULL,
+  country_name TEXT NOT NULL,
+  exam_name TEXT NOT NULL,
+  exam_year INTEGER NOT NULL,
+  passing_average REAL NOT NULL DEFAULT 10 CHECK (passing_average >= 0 AND passing_average <= 20),
+  status TEXT NOT NULL DEFAULT 'inscriptions' CHECK (status IN ('inscriptions','fermee','publiee')),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  published_at TEXT,
+  UNIQUE (country_code, exam_name, exam_year)
+);
+
+CREATE TABLE IF NOT EXISTS national_exam_candidates (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  school_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  candidate_code TEXT NOT NULL UNIQUE,
+  registered_by TEXT,
+  registered_at TEXT NOT NULL,
+  UNIQUE (session_id, student_id)
+);
+
+CREATE TABLE IF NOT EXISTS national_exam_results (
+  candidate_id TEXT PRIMARY KEY,
+  average REAL NOT NULL CHECK (average >= 0 AND average <= 20),
+  decision TEXT NOT NULL CHECK (decision IN ('admis','ajourne')),
+  entered_by TEXT,
+  entered_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS admissions (
   id TEXT PRIMARY KEY,
   reference TEXT NOT NULL UNIQUE,

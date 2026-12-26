@@ -2,6 +2,7 @@
  * Application Express (API + interface compilée).
  * Exportée sans `listen()` pour pouvoir tourner en serverless (Vercel) ou en serveur Node.
  */
+import { publicNationalExamRouter, nationalExamRouter } from './routes/national-exams.js';
 import './env.js';
 import { publicAppUrl } from './env.js';
 import express from 'express';
@@ -899,6 +900,7 @@ app.use('/api/platform', (req, res, next) => {
   next();
 }, platformRoutes);
 // Annuaire public : lecture libre (familles), demandes d'inscription.
+app.use('/api/public/national-exams', publicNationalExamRouter);
 app.use('/api/public', publicDirectoryRoutes);
 // Espace ministère : périmètre pays ou ministère, lu en base (pas de gate d'établissement).
 app.use('/api/ministry', requireAuth, ministryRoutes);
@@ -906,6 +908,7 @@ app.use('/api/ministry', requireAuth, ministryRoutes);
 app.use('/api/school', requireAuth, schoolGate, tenantGate, schoolProfileRoutes);
 // Plusieurs établissements sur un même compte : gérer, ajouter, changer d'établissement.
 app.use('/api/schools', requireAuth, schoolGate, schoolsRoutes);
+app.use('/api/national-exams', requireAuth, nationalExamRouter);
 app.use('/api/notifications', requireAuth, schoolGate, tenantGate, moduleGate('communication'), notificationRoutes);
 app.use('/api/newsletter', newsletterRoutes);
 // Témoignages : dépôt public, publication seulement après validation de la super-administration.

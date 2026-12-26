@@ -1,6 +1,6 @@
 export type Role = 'admin' | 'teacher' | 'parent' | 'staff' | 'student';
 
-export type PlatformRole = 'owner' | 'manager' | 'support' | 'finance' | 'marketing' | 'closer' | 'technique';
+export type PlatformRole = 'owner' | 'manager' | 'support' | 'finance' | 'marketing' | 'closer' | 'technique' | 'conformite' | 'relation_client' | 'centre_correction';
 
 export interface TenantSummary {
   id: string;

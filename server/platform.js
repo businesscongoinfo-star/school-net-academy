@@ -251,6 +251,9 @@ export const PLATFORM_ROLES = {
   marketing: { label: 'Marketing', scope: 'Newsletter, campagnes, abonnés, contenus' },
   closer: { label: 'Chargé commercial', scope: 'Prospects, essais en cours, conversions, demandes d’inscription' },
   technique: { label: 'Chargé technique', scope: 'Santé des services, journal d’audit, tickets techniques, SMS en échec' },
+  conformite: { label: 'Conformité', scope: 'Contrôle des établissements et des examens nationaux, journal d’audit (lecture seule)' },
+  relation_client: { label: 'Relation client', scope: 'Suivi des établissements, tickets d’assistance et rappels aux écoles' },
+  centre_correction: { label: 'Centre de correction', scope: 'Saisie des moyennes des candidats aux examens nationaux' },
 };
 
 export const isPlatformStaff = (user) => Boolean(user?.platform_role);

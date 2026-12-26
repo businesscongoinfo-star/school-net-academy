@@ -6,7 +6,7 @@ import {
   MessageSquare, Pencil, Plus, RefreshCw, Send, ShieldCheck, Target, Trash2, TrendingUp,
   UserPlus, Users, Wallet, Wifi, XCircle, Copy, Check, MailCheck, AlertTriangle, LogIn,
   Sparkles, KeyRound, Save, ChevronDown, ArrowRight, Ban, Gauge, CircleDollarSign, Globe2, Eye, Monitor,
-  Search, X, Menu, ChevronRight, CalendarDays, Download, LogOut, Settings2, ExternalLink,
+  Search, X, Menu, ChevronRight, ClipboardCheck, CalendarDays, Download, LogOut, Settings2, ExternalLink,
   Power, CalendarPlus, CircleSlash, Undo2, Info, Wrench,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -29,6 +29,7 @@ import { SupportTab } from './platform/SupportTab';
 import { AuditTab } from './platform/AuditTab';
 import { MinistriesTab } from './platform/MinistriesTab';
 import { ReportProfilesTab } from './platform/ReportProfilesTab';
+import { NationalExamsPanel } from './platform/NationalExamsPanel';
 import { ContentTab } from './platform/ContentTab';
 import { PaymentsTab } from './platform/PaymentsTab';
 import { FinancialArchives } from './platform/FinancialArchives';
@@ -53,7 +54,7 @@ import RELAY_SCRIPT from '../../../apps-script/SchoolNetMailRelay.gs?raw';
 type ReviewPreview = { id: string; authorName: string; schoolName: string | null; message: string; submittedAt: string; flags: string[] };
 
 type TabId = 'overview' | 'tenants' | 'modules' | 'health' | 'views' | 'preview' | 'support' | 'audit'
-  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments' | 'ministries' | 'bulletins';
+  | 'staff' | 'subscriptions' | 'newsletter' | 'sms' | 'integrations' | 'content' | 'payments' | 'ministries' | 'bulletins' | 'examens';
 
 const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'overview', label: "Vue d'ensemble", icon: TrendingUp },
@@ -67,6 +68,7 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: 'staff', label: 'Équipe plateforme', icon: Users },
   { id: 'ministries', label: 'Ministères par pays', icon: Landmark },
   { id: 'bulletins', label: 'Bulletins par pays', icon: Landmark },
+  { id: 'examens', label: 'Examens nationaux', icon: Landmark },
   { id: 'subscriptions', label: 'Abonnements', icon: Wallet },
   { id: 'newsletter', label: 'Newsletter', icon: Megaphone },
   { id: 'sms', label: 'SMS & WhatsApp', icon: MessageSquare },
@@ -76,13 +78,16 @@ const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
 ];
 
 const ROLE_CAPS: Record<PlatformRole, TabId[]> = {
-  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
-  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
+  owner: ['overview', 'tenants', 'modules', 'health', 'views', 'preview', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'examens', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
+  manager: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'staff', 'ministries', 'bulletins', 'examens', 'subscriptions', 'newsletter', 'sms', 'integrations', 'content', 'payments'],
   support: ['overview', 'tenants', 'health', 'support', 'staff', 'ministries', 'bulletins', 'sms'],
   finance: ['overview', 'tenants', 'support', 'subscriptions', 'sms', 'payments'],
   marketing: ['overview', 'newsletter', 'content'],
   closer: ['overview', 'tenants'],
   technique: ['overview', 'tenants', 'modules', 'health', 'support', 'audit', 'sms', 'integrations'],
+  conformite: ['overview', 'tenants', 'audit', 'examens'],
+  relation_client: ['overview', 'tenants', 'support'],
+  centre_correction: ['overview', 'examens'],
 };
 
 export const PLATFORM_ROLE_LABEL: Record<PlatformRole, string> = {
@@ -93,6 +98,9 @@ export const PLATFORM_ROLE_LABEL: Record<PlatformRole, string> = {
   marketing: 'Marketeur',
   closer: 'Chargé commercial',
   technique: 'Chargé technique',
+  conformite: 'Conformité',
+  relation_client: 'Relation client',
+  centre_correction: 'Centre de correction',
 };
 
 const ROLE_MISSION: Record<PlatformRole, string> = {
@@ -103,11 +111,15 @@ const ROLE_MISSION: Record<PlatformRole, string> = {
   marketing: "Conçoit et envoie les campagnes newsletter, anime la base d'abonnés.",
   closer: "Convertit les essais en abonnements payants et relance les comptes bloqués.",
   technique: "Surveille la santé des services, traite les tickets techniques et les SMS en échec.",
+  conformite: "Contrôle les établissements et les examens nationaux, en lecture seule, et consulte le journal d'audit.",
+  relation_client: "Suit les établissements, traite les demandes d'assistance et relance les écoles.",
+  centre_correction: "Saisit les moyennes des candidats aux examens nationaux.",
 };
 
 const ROLE_ICON: Record<PlatformRole, typeof Crown> = {
   owner: Crown, manager: ShieldCheck, support: Headphones, finance: DollarSign,
   marketing: Megaphone, closer: Target, technique: Wrench,
+  conformite: ShieldCheck, relation_client: Headphones, centre_correction: ClipboardCheck,
 };
 
 const TENANT_STATUS: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
@@ -255,6 +267,10 @@ const TAB_META: Record<TabId, {
   bulletins: {
     label: 'Bulletins par pays', title: 'Bulletins par pays', group: 'systeme', icon: Landmark,
     subtitle: 'Modèle de bulletin de chaque pays africain : ministère, périodes, échelle, seuil, mentions et signatures. Un établissement garde son propre réglage.',
+  },
+  examens: {
+    label: 'Examens nationaux', title: 'Examens nationaux', group: 'pilotage', icon: Landmark,
+    subtitle: 'Sessions par pays, inscriptions des candidats par matricule, moyennes et publication des résultats.',
   },
   integrations: {
     label: 'Intégrations', title: 'Intégrations & clés', group: 'systeme', icon: Wifi,
@@ -623,6 +639,7 @@ export function Platform() {
         {activeTab === 'modules' && <ModulesTab canWrite={['manager', 'owner'].includes(role)} role={role} />}
         {activeTab === 'ministries' && <MinistriesTab canWrite={['manager', 'owner'].includes(role)} />}
         {activeTab === 'bulletins' && <ReportProfilesTab canWrite={['manager', 'owner'].includes(role)} />}
+        {activeTab === 'examens' && <NationalExamsPanel canWrite={['manager', 'owner'].includes(role)} canGrade={['manager', 'owner', 'centre_correction'].includes(role)} />}
         {activeTab === 'health' && <HealthTab />}
         {activeTab === 'views' && role === 'owner' && <PageViewsTab />}
         {activeTab === 'preview' && role === 'owner' && <PublicSitePreviewTab />}
