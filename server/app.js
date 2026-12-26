@@ -3,6 +3,7 @@
  * Exportée sans `listen()` pour pouvoir tourner en serverless (Vercel) ou en serveur Node.
  */
 import { publicNationalExamRouter, nationalExamRouter } from './routes/national-exams.js';
+import { partnerNationalExamRouter } from './routes/partner-national-exams.js';
 import './env.js';
 import { publicAppUrl } from './env.js';
 import express from 'express';
@@ -901,6 +902,8 @@ app.use('/api/platform', (req, res, next) => {
 }, platformRoutes);
 // Annuaire public : lecture libre (familles), demandes d'inscription.
 app.use('/api/public/national-exams', publicNationalExamRouter);
+// API partenaires (clé d'accès, accord écrit, journal des appels).
+app.use('/api/partner/national-exams', partnerNationalExamRouter);
 app.use('/api/public', publicDirectoryRoutes);
 // Espace ministère : périmètre pays ou ministère, lu en base (pas de gate d'établissement).
 app.use('/api/ministry', requireAuth, ministryRoutes);

@@ -637,6 +637,37 @@ CREATE TABLE IF NOT EXISTS national_exam_candidates (
   UNIQUE (session_id, student_id)
 );
 
+-- Clés d'accès des partenaires (API résultats). Seul un hachage est stocké ; la clé n'est montrée qu'à la création.
+-- Aucune clé n'est créée sans référence et date d'un accord écrit sur les données partagées.
+CREATE TABLE IF NOT EXISTS partner_api_keys (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  organisation TEXT NOT NULL,
+  key_prefix TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  scopes TEXT NOT NULL,
+  agreement_ref TEXT NOT NULL,
+  agreement_date TEXT NOT NULL,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at TEXT,
+  revoked_reason TEXT
+);
+
+-- Journal des appels partenaires : méthode, chemin, statut et durée. Aucun corps de requête,
+-- aucun matricule ni code candidat n'est conservé.
+CREATE TABLE IF NOT EXISTS partner_api_calls (
+  id TEXT PRIMARY KEY,
+  key_id TEXT NOT NULL,
+  method TEXT NOT NULL,
+  path TEXT NOT NULL,
+  status INTEGER NOT NULL,
+  duration_ms INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_partner_api_calls_key ON partner_api_calls(key_id, created_at);
+
 CREATE TABLE IF NOT EXISTS national_exam_results (
   candidate_id TEXT PRIMARY KEY,
   average REAL NOT NULL CHECK (average >= 0 AND average <= 20),

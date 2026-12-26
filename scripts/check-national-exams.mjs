@@ -18,6 +18,7 @@ process.env.DB_FILE = path.join(temp, 'school-net.db');
 
 const { migrate, run, get, all, closeDatabase } = await import('../server/db.js');
 const { nationalExamRouter, publicNationalExamRouter } = await import('../server/routes/national-exams.js');
+const { partnerNationalExamRouter } = await import('../server/routes/partner-national-exams.js');
 
 let failures = 0;
 const checkAsync = async (label, fn) => {
@@ -27,6 +28,7 @@ const checkAsync = async (label, fn) => {
 
 const users = {
   manager: { id: 'pf-manager', role: 'admin', platformRole: 'manager', schoolId: null },
+  owner: { id: 'pf-owner', role: 'admin', platformRole: 'owner', schoolId: null },
   support: { id: 'pf-support', role: 'admin', platformRole: 'support', schoolId: null },
   adminA: { id: 'admin-a', role: 'admin', schoolId: 'exam-a', tenantId: 'exam-a' },
   adminB: { id: 'admin-b', role: 'admin', schoolId: 'exam-b', tenantId: 'exam-b' },
@@ -69,6 +71,7 @@ try {
   });
   app.use('/api/national-exams', nationalExamRouter);
   app.use('/api/public/national-exams', publicNationalExamRouter);
+  app.use('/api/partner/national-exams', partnerNationalExamRouter);
   app.use((error, req, res, next) => res.status(error.status ?? 500).json({ error: error.message }));
   server = await new Promise((resolve) => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -81,6 +84,8 @@ try {
   };
 
   let sessionId;
+  let partnerKey = null;
+  let partnerKeyId = null;
   await checkAsync('only platform owner or manager opens a session', async () => {
     const denied = await call('POST', '/api/national-exams/sessions', 'adminA', { countryCode: 'CG', examName: 'Baccalauréat', examYear: 2027 });
     assert.equal(denied.status, 403);
@@ -238,6 +243,70 @@ try {
     assert.equal(sessions.json.sessions.length, 1);
     const unknown = await call('GET', '/api/public/national-exams/sessions?country=ZZ');
     assert.equal(unknown.status, 400);
+  });
+
+  await checkAsync('partner keys need a written agreement, are stored hashed, and are only created by the owner', async () => {
+    const byManager = await call('POST', '/api/national-exams/partner-keys', 'manager', { name: 'Partenaire test', organisation: 'Opérateur test', agreementRef: 'ACC-001', agreementDate: '2026-12-01' });
+    assert.equal(byManager.status, 403);
+    const noAgreement = await call('POST', '/api/national-exams/partner-keys', 'owner', { name: 'Partenaire test', organisation: 'Opérateur test', agreementRef: '', agreementDate: '2026-12-01' });
+    assert.equal(noAgreement.status, 400);
+    const badDate = await call('POST', '/api/national-exams/partner-keys', 'owner', { name: 'Partenaire test', organisation: 'Opérateur test', agreementRef: 'ACC-001', agreementDate: '01/12/2026' });
+    assert.equal(badDate.status, 400);
+    const made = await call('POST', '/api/national-exams/partner-keys', 'owner', { name: 'Partenaire test', organisation: 'Opérateur test', agreementRef: 'ACC-001', agreementDate: '2026-12-01' });
+    assert.equal(made.status, 201, JSON.stringify(made.json));
+    assert.match(made.json.key, /^snapk_/);
+    partnerKey = made.json.key;
+    partnerKeyId = made.json.record.id;
+    assert.equal(made.json.record.agreementRef, 'ACC-001');
+    const stored = get('SELECT key_hash FROM partner_api_keys WHERE id = ?', partnerKeyId);
+    const { createHash } = await import('node:crypto');
+    assert.equal(stored.key_hash, createHash('sha256').update(partnerKey).digest('hex'));
+    assert.notEqual(stored.key_hash, partnerKey);
+    const listed = await call('GET', '/api/national-exams/partner-keys', 'owner');
+    assert.equal(listed.status, 200);
+    assert.ok(!JSON.stringify(listed.json).includes(partnerKey), 'the full key is never listed again');
+  });
+
+  await checkAsync('partner API answers only with a valid key and the published result', async () => {
+    const callKey = async (method, url, key, body) => {
+      const res = await fetch(base + url, {
+        method, headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      return { status: res.status, json: await res.json().catch(() => ({})) };
+    };
+    const anonymous = await callKey('GET', '/api/partner/national-exams/sessions?country=CG', null);
+    assert.equal(anonymous.status, 401);
+    const wrong = await callKey('GET', '/api/partner/national-exams/sessions?country=CG', 'snapk_inconnue');
+    assert.equal(wrong.status, 401);
+    const sessionsOk = await callKey('GET', '/api/partner/national-exams/sessions?country=CG', partnerKey);
+    assert.equal(sessionsOk.status, 200, JSON.stringify(sessionsOk.json));
+    assert.ok(sessionsOk.json.sessions.some((item) => item.examName === 'Baccalauréat'));
+    const result = await callKey('POST', '/api/partner/national-exams/results', partnerKey, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(result.status, 200, JSON.stringify(result.json));
+    assert.equal(result.json.result.average, 13.5);
+    const hidden = await callKey('POST', '/api/partner/national-exams/results', partnerKey, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-002' });
+    assert.equal(hidden.status, 404);
+  });
+
+  await checkAsync('partner calls are logged without personal data, and a revoked key is refused', async () => {
+    const calls = await call('GET', `/api/national-exams/partner-keys/${partnerKeyId}/calls`, 'owner');
+    assert.equal(calls.status, 200);
+    const paths = calls.json.calls.map((row) => `${row.method} ${row.path} ${row.status}`);
+    assert.ok(paths.includes('POST /api/partner/national-exams/results 200'), paths.join(' | '));
+    assert.ok(paths.includes('GET /api/partner/national-exams/sessions 401') === false, 'unauthenticated calls carry no key and are not logged');
+    const dump = JSON.stringify(calls.json);
+    assert.ok(!dump.includes('BAC-A-001') && !dump.includes(codeA1), 'the journal keeps no matricule or candidate code');
+    const deniedRevoke = await call('POST', `/api/national-exams/partner-keys/${partnerKeyId}/revoke`, 'manager', { reason: 'Test de révocation' });
+    assert.equal(deniedRevoke.status, 403);
+    const shortReason = await call('POST', `/api/national-exams/partner-keys/${partnerKeyId}/revoke`, 'owner', { reason: 'abc' });
+    assert.equal(shortReason.status, 400);
+    const revoked = await call('POST', `/api/national-exams/partner-keys/${partnerKeyId}/revoke`, 'owner', { reason: 'Fin du test d’intégration' });
+    assert.equal(revoked.status, 200);
+    const again = await call('POST', `/api/national-exams/partner-keys/${partnerKeyId}/revoke`, 'owner', { reason: 'Fin du test d’intégration' });
+    assert.equal(again.status, 409);
+    const after = await fetch(base + '/api/partner/national-exams/sessions?country=CG', { headers: { authorization: `Bearer ${partnerKey}` } });
+    assert.equal(after.status, 401);
   });
 
   await checkAsync('a published session is read-only and the school sees its own results', async () => {

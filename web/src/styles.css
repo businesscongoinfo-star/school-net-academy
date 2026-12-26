@@ -7373,3 +7373,18 @@ kbd {
   .ne-textarea { min-height: 150px; }
   .ne-toolbar .ne-file, .ne-toolbar .btn { width: 100%; justify-content: center; }
 }
+
+/* Clés partenaires : la clé affichée une seule fois revient à la ligne sur téléphone. */
+.ne-partner .ne-key-once { display: grid; gap: 10px; }
+.ne-partner .ne-key-value {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  white-space: normal;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.06);
+  font-size: 0.85rem;
+}
+.ne-partner .ne-toolbar { flex-wrap: wrap; }
