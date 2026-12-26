@@ -14,7 +14,10 @@ type Session = {
   availability: 'active' | 'attente' | 'desactivee';
   published: boolean;
   consultable: boolean;
+  publishAt: string | null;
 };
+type MatriculeRule = { countryCode: string | null; digits: number | null; strict: boolean };
+type SessionsResponse = { serverNow: string; matriculeRule: MatriculeRule; sessions: Session[] };
 type Student = {
   candidateCode: string;
   candidateName: string;
@@ -38,7 +41,7 @@ type LookupResponse = { student: Student; published: boolean; reason: 'saisie' |
  */
 export function NationalExams() {
   const language = useLanguageForStaticUI();
-  const __snaT = (text: string) => translateStaticUI(language, text);
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(language, text, values);
   const [country, setCountry] = useState('CG');
   const [sessionId, setSessionId] = useState('');
   const [code, setCode] = useState('');
@@ -46,13 +49,14 @@ export function NationalExams() {
 
   const sessions = useQuery({
     queryKey: ['public-national-exams', 'sessions', country],
-    queryFn: () => get<{ sessions: Session[] }>(`/public/national-exams/sessions?country=${country}`),
+    queryFn: () => get<SessionsResponse>(`/public/national-exams/sessions?country=${country}`),
   });
   const lookup = useMutation({
     mutationFn: () => post<LookupResponse>('/public/national-exams/lookup', { sessionId, candidateCode: code.trim(), matricule: matricule.trim() }),
   });
 
   const found = sessions.data?.sessions ?? [];
+  const rule = sessions.data?.matriculeRule ?? null;
   const current = found.find((item) => item.id === sessionId) ?? null;
   const canSubmit = Boolean(current && code.trim() && matricule.trim());
 
@@ -64,6 +68,7 @@ export function NationalExams() {
   }, [found, sessionId]);
   const availabilityText = (item: Session) => {
     if (item.consultable) return __snaT('résultats disponibles');
+    if (item.availability === 'active' && item.publishAt) return `${__snaT('publication prévue le')} ${new Date(item.publishAt).toLocaleString('fr-FR', { timeZone: 'Africa/Brazzaville', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
     if (item.availability === 'active') return __snaT('résultats bientôt publiés');
     return __snaT('en attente');
   };
@@ -99,7 +104,11 @@ export function NationalExams() {
             <Field label={__snaT('Code candidat')} htmlFor="ene-code">
               <Input id="ene-code" value={code} autoComplete="off" onChange={(event) => { setCode(event.target.value); lookup.reset(); }} />
             </Field>
-            <Field label={__snaT('Matricule de l’élève')} htmlFor="ene-matricule">
+            <Field
+              label={rule?.strict ? __snaT('Matricule national de l’élève') : __snaT('Matricule de l’élève')}
+              htmlFor="ene-matricule"
+              hint={rule?.strict && rule.digits ? __snaT('{count} chiffres, tels qu’ils figurent sur les documents officiels.', { count: rule.digits }) : __snaT('Matricule de l’élève ou matricule national.')}
+            >
               <Input id="ene-matricule" value={matricule} autoComplete="off" onChange={(event) => { setMatricule(event.target.value); lookup.reset(); }} />
             </Field>
             <Button variant="primary" loading={lookup.isPending} disabled={!canSubmit} onClick={() => lookup.mutate()}>{__snaT('Rechercher mon résultat')}</Button>
