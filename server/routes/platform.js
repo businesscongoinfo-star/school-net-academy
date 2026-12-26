@@ -47,7 +47,7 @@ import {
 } from '../tenantData.js';
 import { activeTeamSeatCount } from '../teamSeats.js';
 import {
-  assertImageDataUrl, countryReference, countryReportProfilesList, EMBLEM_MAX_CHARS, listReportModelRequests,
+  assertImageDataUrl, countryReference, countryReportProfilesList, EMBLEM_MAX_CHARS, listReportModelRequests, REFERENCE_MAX_CHARS,
   reportModelRequestById, resetCountryReportProfile, reviewReportModelRequest, saveCountryReportProfile,
 } from '../reportProfiles.js';
 import {
@@ -79,7 +79,8 @@ import { publicAppUrl } from '../env.js';
 import { issueAccessLink, deliverAccessLink } from '../access-links.js';
 import { tenantFeatureEnabled } from '../tenant-features.js';
 import { issueStaffCardIfMissing } from '../staffCards.js';
-import { AFRICAN_COUNTRIES } from '../africanCountries.js';
+import { AFRICAN_COUNTRIES, AFRICAN_COUNTRY_BY_CODE } from '../africanCountries.js';
+import { analyzeBulletinImage } from '../bulletinAi.js';
 import {
   NEWS_SETTINGS_KEY, NEWS_SOURCES_KEY, getNewsSources, officialFeedInput, publicEducationNews, resolveOfficialFeed,
   readNewsSettings, runNewsletterTestEdition, validateOfficialFeedUrl,
@@ -2725,6 +2726,28 @@ router.delete('/report-profiles/:code', requirePlatform('manager'), asyncHandler
 router.get('/report-profiles/:code/reference', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json(countryReference(req.params.code));
+}));
+
+/**
+ * Analyse IA d'un modèle de bulletin : photo importée, ou modèle reçu du pays à défaut.
+ * Renvoie un brouillon « en attente de validation » ; rien n'est enregistré ici.
+ */
+router.post('/report-profiles/:code/ai-analysis', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const code = String(req.params.code ?? '').toUpperCase();
+  const country = AFRICAN_COUNTRY_BY_CODE.get(code);
+  if (!country) throw badRequest('Pays inconnu ou hors Afrique.');
+  const config = aiConfig();
+  if (!config.apiKey) return res.status(503).json({ error: 'L’assistant IA n’est pas configuré. Enregistrez la clé dans Paramètres → Assistant IA.' });
+  const uploaded = req.body?.image ? assertImageDataUrl(req.body.image, REFERENCE_MAX_CHARS, 'Photo du bulletin') : null;
+  const dataUrl = uploaded ?? countryReference(code).reference;
+  try {
+    const result = await analyzeBulletinImage({ dataUrl, countryName: country.name, apiKey: config.apiKey, model: config.model });
+    recordAudit({ req, action: 'bulletin.analyse_ia', entity: 'report_profile', entityId: code, after: { source: uploaded ? 'photo_importee' : 'modele_recu' } });
+    res.json(result);
+  } catch (error) {
+    res.status(error.status ?? 502).json({ error: error.message || 'Analyse IA impossible.' });
+  }
 }));
 
 const REQUEST_STATUSES = ['pending', 'approved', 'rejected'];

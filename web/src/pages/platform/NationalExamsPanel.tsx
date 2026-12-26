@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, del, get, patch, post, put } from '../../lib/api';
 import { Button, Field, Input, Select } from '../../components/ui';
@@ -20,7 +20,28 @@ type Session = {
   status: SessionStatus;
   availability: Availability;
   publishedAt: string | null;
+  publishAt: string | null;
+  publishApplied: boolean;
+  hasResults: boolean;
   candidateCount?: number;
+};
+
+type SessionsResponse = { serverNow: string; sessions: Session[] };
+
+// Écart entre l'horloge du serveur et celle du navigateur (ms), pour un compte à rebours juste.
+let clockOffsetMs = 0;
+
+// Heure de Brazzaville : UTC+1 toute l'année.
+const BRAZZAVILLE_OFFSET_MS = 3600_000;
+const toBrazzavilleInput = (ms: number) => new Date(ms + BRAZZAVILLE_OFFSET_MS).toISOString().slice(0, 16);
+const fromBrazzavilleInput = (value: string) => Date.parse(`${value}:00Z`) - BRAZZAVILLE_OFFSET_MS;
+const formatBrazzaville = (iso: string) => new Date(Date.parse(iso)).toLocaleString('fr-FR', {
+  timeZone: 'Africa/Brazzaville', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+});
+const formatCountdown = (ms: number) => {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${Math.floor(total / 3600)}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
 };
 
 type Candidate = {
@@ -88,6 +109,57 @@ function parseMatricules(text: string): string[] {
  * ou par matricule), saisie des moyennes (centre de correction) et publication.
  * Chaque rôle n'accède qu'aux actions qui lui sont confiées.
  */
+/** Publication programmée : compte à rebours jusqu'à l'heure prévue, puis publication automatique. */
+function PublicationSchedule({ session, busy, onSchedule, onCancel }: {
+  session: Session; busy: boolean; onSchedule: (iso: string) => void; onCancel: () => void;
+}) {
+  const language = useLanguageForStaticUI();
+  const __snaT = (text: string) => translateStaticUI(language, text);
+  const [value, setValue] = useState('');
+  const [tick, setTick] = useState(() => Date.now());
+  const pending = Boolean(session.publishAt) && !session.publishApplied && session.status !== 'publiee';
+
+  useEffect(() => {
+    if (!pending) return undefined;
+    const id = window.setInterval(() => setTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [pending]);
+
+  const remaining = session.publishAt ? Date.parse(session.publishAt) - (tick + clockOffsetMs) : 0;
+  const minimum = Date.now() + 2 * 60_000;
+  const chosen = value ? fromBrazzavilleInput(value) : null;
+  const valid = chosen !== null && Number.isFinite(chosen) && chosen >= minimum && chosen <= Date.now() + 366 * 86_400_000;
+
+  return (
+    <div className="ne-schedule">
+      <p className="ne-label">{__snaT('Publication programmée')}</p>
+      {session.status === 'publiee' && (
+        <p className="muted">{session.publishApplied && session.publishAt
+          ? `${__snaT('Publiée automatiquement le')} ${formatBrazzaville(session.publishAt)}.`
+          : __snaT('Les résultats sont publiés.')}</p>
+      )}
+      {pending && session.publishAt && (
+        <div className="ne-countdown" role="timer">
+          <span>{__snaT('Publication automatique dans')}</span>
+          <strong className="ne-countdown-value">{remaining > 0 ? formatCountdown(remaining) : '0:00:00'}</strong>
+          <span className="small muted">{__snaT('le')} {formatBrazzaville(session.publishAt)} ({__snaT('heure de Brazzaville')})</span>
+          {!session.hasResults && <span className="small alert-warn">{__snaT('Aucune note saisie : la publication n’aura lieu qu’après la saisie des résultats.')}</span>}
+          <Button size="sm" variant="danger" disabled={busy} onClick={onCancel}>{__snaT('Annuler la programmation')}</Button>
+        </div>
+      )}
+      {!pending && session.status !== 'publiee' && (
+        <div className="ne-schedule-form">
+          <Field label={__snaT('Date et heure (heure de Brazzaville)')} htmlFor="ne-schedule-at">
+            <Input id="ne-schedule-at" type="datetime-local" value={value} min={toBrazzavilleInput(minimum)} onChange={(event) => setValue(event.target.value)} />
+          </Field>
+          <Button variant="primary" size="sm" disabled={!valid || busy} onClick={() => chosen !== null && onSchedule(new Date(chosen).toISOString())}>{__snaT('Programmer la publication')}</Button>
+          {!session.hasResults && <p className="small muted">{__snaT('Aucune note saisie : la publication aura lieu dès la saisie des résultats.')}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function NationalExamsPanel({ canWrite, canGrade = canWrite, canManagePartners = false }: { canWrite: boolean; canGrade?: boolean; canManagePartners?: boolean }) {
   const language = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(language, text);
@@ -109,7 +181,13 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite, canManagePar
 
   const sessions = useQuery({
     queryKey: ['national-exams', 'sessions'],
-    queryFn: () => get<{ sessions: Session[] }>('/national-exams/sessions'),
+    queryFn: async () => {
+      const data = await get<SessionsResponse>('/national-exams/sessions');
+      clockOffsetMs = Date.parse(data.serverNow) - Date.now();
+      return data;
+    },
+    // Rafraîchit l'état : une publication programmée apparaît sans recharger la page.
+    refetchInterval: 15_000,
   });
   const candidates = useQuery({
     queryKey: ['national-exams', 'candidates', selected],
@@ -200,6 +278,13 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite, canManagePar
   const setAvailability = (id: string, availability: Availability) => act.mutate(async () => {
     await patch(`/national-exams/sessions/${id}/availability`, { availability });
     setNotice(__snaT('Disponibilité mise à jour sur la page publique.'));
+  });
+
+  const scheduleOf = (id: string, publishAt: string | null) => act.mutate(async () => {
+    await patch(`/national-exams/sessions/${id}/schedule`, { publishAt });
+    setNotice(publishAt
+      ? __snaT('Publication programmée. Les résultats deviendront visibles à l’heure prévue.')
+      : __snaT('Programmation annulée.'));
   });
 
   const toggleStudent = (studentId: string) => {
@@ -327,11 +412,9 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite, canManagePar
           <table className="table ne-table">
             <thead>
               <tr>
-                <th>{__snaT('Pays')}</th>
                 <th>{__snaT('Examen')}</th>
-                <th>{__snaT('Année')}</th>
                 <th>{__snaT('Disponibilité')}</th>
-                <th>{__snaT('Statut')}</th>
+                <th>{__snaT('Publication')}</th>
                 <th>{__snaT('Candidats')}</th>
                 <th>{__snaT('Actions')}</th>
               </tr>
@@ -339,26 +422,35 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite, canManagePar
             <tbody>
               {(sessions.data?.sessions ?? []).map((item) => (
                 <tr key={item.id} className={item.id === selected ? 'is-selected' : undefined} onClick={() => { setSelected(item.id); setScores({}); setChecked({}); setFilter(''); }}>
-                  <td data-label={__snaT('Pays')}>{item.countryName}</td>
-                  <td data-label={__snaT('Examen')}>{item.examName}</td>
-                  <td data-label={__snaT('Année')}>{item.examYear}</td>
+                  <td data-label={__snaT('Examen')}>
+                    <div className="ne-exam-name">{item.examName} {item.examYear}</div>
+                    <div className="small muted">{item.countryName} · {statusLabel[item.status]}</div>
+                  </td>
                   <td data-label={__snaT('Disponibilité')}>
                     <span className={`badge badge-${item.availability === 'active' ? 'success' : item.availability === 'attente' ? 'warning' : 'neutral'}`}>{availabilityLabel[item.availability] ?? item.availability}</span>
                   </td>
-                  <td data-label={__snaT('Statut')}>{statusLabel[item.status]}</td>
-                  <td data-label={__snaT('Candidats')}>{item.candidateCount ?? 0}</td>
+                  <td data-label={__snaT('Publication')}>
+                    {item.status === 'publiee' ? (
+                      <span className="badge badge-success">{__snaT('Publiée')}</span>
+                    ) : item.publishAt && !item.publishApplied ? (
+                      <span className="badge badge-warning">{__snaT('Programmée')}</span>
+                    ) : (
+                      <span className="muted small">{__snaT('Non programmée')}</span>
+                    )}
+                    {item.publishAt && (
+                      <div className="small muted">{item.publishApplied ? __snaT('Publiée automatiquement le') : __snaT('Programmée le')} {formatBrazzaville(item.publishAt)}</div>
+                    )}
+                  </td>
+                  <td data-label={__snaT('Candidats')} className="ne-count">{item.candidateCount ?? 0}</td>
                   <td data-label={__snaT('Actions')} className="ne-actions" onClick={(event) => event.stopPropagation()}>
                     {canWrite && item.status === 'inscriptions' && (
-                      <>
-                        <Button size="sm" onClick={() => setStatus(item.id, 'fermee')}>{__snaT('Fermer les inscriptions')}</Button>
-                        <Button size="sm" variant="primary" onClick={() => setStatus(item.id, 'publiee')}>{__snaT('Publier les résultats')}</Button>
-                      </>
+                      <Button size="sm" onClick={() => setStatus(item.id, 'fermee')}>{__snaT('Fermer les inscriptions')}</Button>
                     )}
                     {canWrite && item.status === 'fermee' && (
-                      <>
-                        <Button size="sm" onClick={() => setStatus(item.id, 'inscriptions')}>{__snaT('Rouvrir les inscriptions')}</Button>
-                        <Button size="sm" variant="primary" onClick={() => setStatus(item.id, 'publiee')}>{__snaT('Publier les résultats')}</Button>
-                      </>
+                      <Button size="sm" onClick={() => setStatus(item.id, 'inscriptions')}>{__snaT('Rouvrir les inscriptions')}</Button>
+                    )}
+                    {canWrite && item.status !== 'publiee' && (
+                      <Button size="sm" variant="primary" onClick={() => setStatus(item.id, 'publiee')}>{__snaT('Publier les résultats')}</Button>
                     )}
                     {canWrite && item.status === 'publiee' && (
                       <Button size="sm" variant="danger" onClick={() => setStatus(item.id, 'fermee')}>{__snaT('Retirer la publication')}</Button>
@@ -367,7 +459,7 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite, canManagePar
                 </tr>
               ))}
               {!sessions.data?.sessions.length && !sessions.isLoading && (
-                <tr><td colSpan={7} className="muted">{__snaT('Aucune session pour le moment.')}</td></tr>
+                <tr><td colSpan={5} className="muted">{__snaT('Aucune session pour le moment.')}</td></tr>
               )}
             </tbody>
           </table>
@@ -378,6 +470,15 @@ export function NationalExamsPanel({ canWrite, canGrade = canWrite, canManagePar
         <>
           <div className="ne-block">
             <h3>{session.examName} {session.examYear} · {session.countryName}</h3>
+
+            {canWrite && (
+              <PublicationSchedule
+                session={session}
+                busy={act.isPending}
+                onSchedule={(iso) => scheduleOf(session.id, iso)}
+                onCancel={() => scheduleOf(session.id, null)}
+              />
+            )}
 
             {canWrite && (
               <div className="ne-availability">

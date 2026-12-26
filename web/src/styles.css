@@ -7388,3 +7388,18 @@ kbd {
   font-size: 0.85rem;
 }
 .ne-partner .ne-toolbar { flex-wrap: wrap; }
+
+/* Examens nationaux : tableau des sessions et publication programmée. */
+.ne-table .ne-exam-name { font-weight: 600; color: var(--ink, #0f172a); }
+.ne-table td.ne-count { font-variant-numeric: tabular-nums; text-align: right; }
+.ne-table td.ne-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ne-schedule { display: grid; gap: 10px; margin: 6px 0 14px; padding: 12px 14px; border: 1px solid rgba(15, 23, 42, 0.08); border-radius: 12px; background: rgba(15, 118, 110, 0.04); }
+.ne-countdown { display: grid; gap: 6px; justify-items: start; }
+.ne-countdown-value { font-size: 1.6rem; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+.ne-schedule-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.ne-schedule-form .field { min-width: 240px; }
+.alert-warn { color: #92400e; }
+@media (max-width: 640px) {
+  .ne-schedule-form .field { width: 100%; min-width: 0; }
+  .ne-countdown-value { font-size: 1.3rem; }
+}
