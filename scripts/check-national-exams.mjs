@@ -474,6 +474,33 @@ try {
     assert.equal(cleared.json.sessions.find((item) => item.id === sessionId).publishAt, null, 'mettre en attente annule la programmation');
   });
 
+  await checkAsync('the national matricule follows the country format, stays unique, and finds the student publicly', async () => {
+    const reopen = await call('PATCH', `/api/national-exams/sessions/${sessionId}/availability`, 'manager', { availability: 'active' });
+    assert.equal(reopen.status, 200);
+    const wrongFormat = await call('PUT', '/api/national-exams/students/exam-s1/national-matricule', 'adminA', { nationalMatricule: '12345' });
+    assert.equal(wrongFormat.status, 400, JSON.stringify(wrongFormat.json));
+    const otherSchool = await call('PUT', '/api/national-exams/students/exam-s1/national-matricule', 'adminB', { nationalMatricule: '12345678901234' });
+    assert.equal(otherSchool.status, 403);
+    const teacher = await call('PUT', '/api/national-exams/students/exam-s1/national-matricule', 'teacherA', { nationalMatricule: '12345678901234' });
+    assert.equal(teacher.status, 403);
+    const saved = await call('PUT', '/api/national-exams/students/exam-s1/national-matricule', 'adminA', { nationalMatricule: '12345678901234' });
+    assert.equal(saved.status, 200, JSON.stringify(saved.json));
+    const duplicate = await call('PUT', '/api/national-exams/students/exam-s2/national-matricule', 'adminA', { nationalMatricule: '12345678901234' });
+    assert.equal(duplicate.status, 409);
+    const byNational = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: '12345678901234' });
+    assert.equal(byNational.status, 200, JSON.stringify(byNational.json));
+    assert.equal(typeof byNational.json.student.candidateName, 'string');
+    const byPlatform = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: 'BAC-A-001' });
+    assert.equal(byPlatform.status, 200);
+    const listed = await call('GET', '/api/public/national-exams/sessions?country=CG');
+    assert.equal(listed.json.matriculeRule.label, 'Matricule national');
+    assert.equal(listed.json.matriculeRule.strict, true);
+    const cleared = await call('PUT', '/api/national-exams/students/exam-s1/national-matricule', 'adminA', { nationalMatricule: null });
+    assert.equal(cleared.status, 200);
+    const none = await call('POST', '/api/public/national-exams/lookup', null, { sessionId, candidateCode: codeA1, matricule: '12345678901234' });
+    assert.equal(none.status, 404);
+  });
+
   const isolated = all('SELECT school_id AS schoolId FROM national_exam_candidates').every((row) => ['exam-a', 'exam-b'].includes(row.schoolId));
   if (!isolated) { failures += 1; console.error('  ✘ isolement des candidats'); } else console.log('  ✔ candidates carry a school boundary');
 } finally {

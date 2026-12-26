@@ -2070,6 +2070,9 @@ export function migrate() {
   // Publication programmée : heure (ISO UTC) à laquelle les résultats deviennent visibles automatiquement.
   ensureColumn('national_exam_sessions', 'publish_at', 'TEXT');
   ensureColumn('national_exam_sessions', 'publish_applied', 'INTEGER NOT NULL DEFAULT 0');
+  // Matricule national de l'élève (format propre à chaque pays), distinct du matricule de la plateforme.
+  ensureColumn('students', 'national_matricule', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_students_national_matricule ON students(national_matricule) WHERE national_matricule IS NOT NULL');
   // Permissions des rôles ministère (liste JSON) et rôle « Responsable » intégré à chaque espace.
   ensureColumn('ministry_roles', 'permissions', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn('ministry_roles', 'builtin', 'INTEGER NOT NULL DEFAULT 0');

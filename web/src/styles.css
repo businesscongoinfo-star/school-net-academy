@@ -7403,3 +7403,7 @@ kbd {
   .ne-schedule-form .field { width: 100%; min-width: 0; }
   .ne-countdown-value { font-size: 1.3rem; }
 }
+
+/* Page publique des examens : texte de la marque lisible sur fond clair. */
+.public-page .brand-text strong { color: var(--ink-900, #0f172a); }
+.public-page .brand-text span { color: var(--ink-400, #64748b); }

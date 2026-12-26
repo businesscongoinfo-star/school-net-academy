@@ -19,6 +19,7 @@ import { recordAudit } from '../audit.js';
 import { asyncHandler, badRequest, conflict, forbidden, notFound, parseBody } from '../helpers.js';
 import { requirePlatform } from '../platform.js';
 import { createPartnerKey, partnerKeyView, recentPartnerCalls, PARTNER_SCOPES } from '../partnerApi.js';
+import { matriculeRuleFor, nationalMatriculeError } from '../countryMatricule.js';
 
 const UNAVAILABLE = 'Résultats indisponibles pour le moment.';
 const PUBLISHED = 'publiee';
@@ -131,7 +132,7 @@ publicRouter.get('/sessions', asyncHandler(async (req, res) => {
   applyScheduledPublications();
   const rows = all(`SELECT * FROM national_exam_sessions WHERE country_code = ? AND availability <> ?
     ORDER BY exam_year DESC, exam_name COLLATE NOCASE`, country, HIDDEN);
-  res.json({ serverNow: now(), sessions: rows.map(publicSessionPayload) });
+  res.json({ serverNow: now(), matriculeRule: matriculeRuleFor(country), sessions: rows.map(publicSessionPayload) });
 }));
 
 /**
@@ -150,8 +151,8 @@ export function candidateLookupOf({ sessionId, candidateCode, matricule }) {
     LEFT JOIN classes cl ON cl.id = s.class_id
     LEFT JOIN tenants t ON t.id = c.school_id
     LEFT JOIN national_exam_results r ON r.candidate_id = c.id
-    WHERE c.session_id = ? AND c.candidate_code = ? AND s.matricule = ?`,
-  sessionId, candidateCode.trim().toUpperCase(), matricule.trim());
+    WHERE c.session_id = ? AND c.candidate_code = ? AND (s.matricule = ? OR s.national_matricule = ?)`,
+  sessionId, candidateCode.trim().toUpperCase(), matricule.trim(), matricule.trim());
   if (!row || row.availability === HIDDEN) return null;
   const student = {
     candidateCode: row.candidateCode,
@@ -339,6 +340,31 @@ router.post('/sessions/:id/candidates', asyncHandler(async (req, res) => {
        VALUES (?, ?, ?, ?, ?, ?, ?)`, id, session.id, schoolId, student.id, code, req.user.id, now());
   recordAudit({ req, schoolId, action: 'examen_national.candidat_inscrit', entity: 'national_exam_candidate', entityId: id, after: { sessionId: session.id, studentId: student.id } });
   res.status(201).json({ candidate: { id, candidateCode: code, studentName: `${student.firstName} ${student.lastName}` } });
+}));
+
+/* ----------------- Matricule national de l'élève ----------------- */
+
+// Saisie par la direction de l'établissement de l'élève (ou par l'administration de la plateforme).
+router.put('/students/:studentId/national-matricule', asyncHandler(async (req, res) => {
+  const student = get('SELECT id, school_id AS schoolId, national_matricule AS nationalMatricule FROM students WHERE id = ?', req.params.studentId);
+  if (!student) throw notFound('Élève introuvable.');
+  const platform = isPlatform(req.user) && ['owner', 'manager'].includes(platformRoleOf(req.user));
+  if (!platform && !(req.user.role === 'admin' && schoolOf(req.user) === student.schoolId)) {
+    throw forbidden('Seule la direction de l’établissement de l’élève peut saisir son matricule national.');
+  }
+  const { nationalMatricule } = parseBody(z.object({ nationalMatricule: z.string().trim().max(40).nullable() }), req.body ?? {});
+  const value = nationalMatricule || null;
+  if (value) {
+    const tenant = get('SELECT country_code AS countryCode FROM tenants WHERE id = ?', student.schoolId);
+    const error = nationalMatriculeError(tenant?.countryCode, value);
+    if (error) throw badRequest(error);
+    const taken = get('SELECT id FROM students WHERE national_matricule = ? AND id <> ?', value, student.id);
+    if (taken) throw conflict('Ce matricule national est déjà attribué à un autre élève.');
+  }
+  run('UPDATE students SET national_matricule = ? WHERE id = ?', value, student.id);
+  recordAudit({ req, action: 'examen_national.matricule_national', entity: 'student', entityId: student.id,
+    before: { nationalMatricule: student.nationalMatricule ?? null }, after: { nationalMatricule: value } });
+  res.json({ nationalMatricule: value });
 }));
 
 /* ----------------- Clés partenaires (accord écrit obligatoire) ----------------- */
@@ -594,6 +620,7 @@ router.get('/sessions/:id/candidates', asyncHandler(async (req, res) => {
   const schoolId = platform ? (req.query.schoolId ? String(req.query.schoolId) : null) : schoolOf(req.user);
   if (!platform && (req.user.role !== 'admin' || !schoolId)) throw forbidden('Réservé à la direction de l’établissement.');
   const rows = all(`SELECT c.id, c.candidate_code AS candidateCode, c.school_id AS schoolId, s.matricule,
+      s.id AS studentId, s.national_matricule AS nationalMatricule,
       s.first_name AS firstName, s.last_name AS lastName, cl.name AS className, t.name AS schoolName,
       r.average AS average, r.decision AS decision
     FROM national_exam_candidates c
@@ -614,6 +641,8 @@ router.get('/sessions/:id/candidates', asyncHandler(async (req, res) => {
       schoolId: row.schoolId,
       schoolName: row.schoolName,
       matricule: row.matricule,
+      studentId: row.studentId,
+      nationalMatricule: row.nationalMatricule ?? null,
       studentName: `${row.firstName} ${row.lastName}`,
       className: row.className,
       average: platform || published ? row.average : null,

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, del, get, post } from '../lib/api';
+import { ApiError, del, get, post, put } from '../lib/api';
 import { Button, Field, Input } from '../components/ui';
 import { translate as translateStaticUI, useLanguage as useLanguageForStaticUI } from '../lib/language';
 
@@ -17,6 +17,8 @@ type Candidate = {
   id: string;
   candidateCode: string;
   matricule: string;
+  studentId: string;
+  nationalMatricule: string | null;
   studentName: string;
   className: string | null;
   average: number | null;
@@ -29,6 +31,29 @@ type Candidate = {
  * candidat est attribué à l'inscription ; les résultats n'apparaissent qu'après
  * publication par la plateforme.
  */
+/** Matricule national de l'élève : saisi par l'établissement, au format du pays. */
+function NationalMatriculeInput({ studentId, value, onSaved }: { studentId: string; value: string | null; onSaved: () => void }) {
+  const language = useLanguageForStaticUI();
+  const __snaT = (text: string, values?: Readonly<Record<string, string | number>>) => translateStaticUI(language, text, values);
+  const [draft, setDraft] = useState(value ?? '');
+  const [error, setError] = useState('');
+  const save = useMutation({
+    mutationFn: () => put(`/national-exams/students/${studentId}/national-matricule`, { nationalMatricule: draft.trim() || null }),
+    onSuccess: () => { setError(''); onSaved(); },
+    onError: (failure) => setError(failure instanceof ApiError ? failure.message : __snaT('Enregistrement impossible.')),
+  });
+  return (
+    <div className="stack gap-4" style={{ marginTop: 6 }}>
+      <label className="small muted" htmlFor={`nat-${studentId}`}>{__snaT('Matricule national')}</label>
+      <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
+        <Input id={`nat-${studentId}`} value={draft} autoComplete="off" onChange={(event) => setDraft(event.target.value)} style={{ maxWidth: 220 }} />
+        <Button size="sm" loading={save.isPending} disabled={draft.trim() === (value ?? '')} onClick={() => save.mutate()}>{__snaT('Enregistrer')}</Button>
+      </div>
+      {error && <span className="small" role="alert" style={{ color: 'var(--danger, #b91c1c)' }}>{error}</span>}
+    </div>
+  );
+}
+
 export function SchoolNationalExams() {
   const language = useLanguageForStaticUI();
   const __snaT = (text: string) => translateStaticUI(language, text);
@@ -141,7 +166,11 @@ export function SchoolNationalExams() {
                 {rows.map((row) => (
                   <tr key={row.id}>
                     <td><code>{row.candidateCode}</code></td>
-                    <td>{row.studentName}<div className="muted small">{row.matricule}</div></td>
+                    <td>
+                      {row.studentName}
+                      <div className="muted small">{row.matricule}</div>
+                      <NationalMatriculeInput studentId={row.studentId} value={row.nationalMatricule} onSaved={() => candidates.refetch()} />
+                    </td>
                     <td>{row.className ?? '—'}</td>
                     <td>
                       {row.average !== null

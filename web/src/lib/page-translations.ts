@@ -17,6 +17,13 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
   "Retirer le SMS de cette offre": ["Remove SMS from this offer", "Ondoa SMS kwenye ofa hii", "إزالة الرسائل القصيرة من هذا العرض", "Retirar o SMS desta oferta"],
   // Résultats publics : recherche ouverte dès qu'un examen est publié
   "Rechercher mon résultat": ["Search my result", "Tafuta matokeo yangu", "البحث عن نتيجتي", "Pesquisar meu resultado"],
+  "Matricule national": ["National registration number", "Namba ya usajili wa kitaifa", "رقم التسجيل الوطني", "Matrícula nacional"],
+  "Enregistrer": ["Save", "Hifadhi", "حفظ", "Guardar"],
+  "Enregistrement impossible.": ["Could not save.", "Imeshindwa kuhifadhi.", "تعذّر الحفظ.", "Não foi possível guardar."],
+  "publication prévue le": ["publication planned for", "uchapishaji umepangwa tarehe", "النشر المقرر في", "publicação prevista para"],
+  "Matricule national de l’élève": ["Student’s national registration number", "Namba ya usajili wa kitaifa ya mwanafunzi", "رقم التسجيل الوطني للتلميذ", "Número de matrícula nacional do aluno"],
+  "{count} chiffres, tels qu’ils figurent sur les documents officiels.": ["{count} digits, as shown on official documents.", "Tarakimu {count}, kama zinavyoonekana kwenye hati rasmi.", "{count} أرقام، كما تظهر في الوثائق الرسمية.", "{count} algarismos, tal como constam nos documentos oficiais."],
+  "Matricule de l’élève ou matricule national.": ["Student registration number or national registration number.", "Namba ya mwanafunzi au namba ya usajili wa kitaifa.", "رقم تسجيل التلميذ أو رقم التسجيل الوطني.", "Matrícula do aluno ou matrícula nacional."],
   "Analyse IA du modèle": ["AI analysis of the model", "Uchambuzi wa AI wa kielelezo", "تحليل النموذج بالذكاء الاصطناعي", "Análise IA do modelo"],
   "Importez la photo d’un bulletin, ou utilisez le modèle reçu. L’IA propose des réglages ; rien n’est enregistré tant que vous ne validez pas.": ["Import a report card photo, or use the model received. The AI suggests settings; nothing is saved until you validate.", "Ingiza picha ya cheti, au tumia kielelezo kilichopokelewa. AI inapendekeza mipangilio; hakuna kinachohifadhiwa hadi uthibitishe.", "ارفع صورة كشف النقاط، أو استخدم النموذج المستلم. يقترح الذكاء الاصطناعي إعدادات؛ لا يُحفظ شيء قبل التحقق.", "Importe a foto de um boletim, ou use o modelo recebido. A IA sugere definições; nada é guardado até validar."],
   "Photo du bulletin": ["Report card photo", "Picha ya cheti", "صورة كشف النقاط", "Foto do boletim"],
