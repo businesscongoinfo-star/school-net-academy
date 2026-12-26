@@ -1,0 +1,26 @@
+# Garde le service Render éveillé : le plan gratuit se met en veille après 15 minutes
+# sans trafic, et la première connexion attend alors le redémarrage. Ce ping léger
+# (GET /api/health, public, sans secret) limite ces attentes.
+name: Maintien en éveil du site
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Interroger /api/health
+        env:
+          SITE_URL: https://school-net-academy.onrender.com
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 120 "$SITE_URL/api/health" || echo 000)
+          echo "HTTP $code"
+          # Un réveil lent ou une maintenance ne doit pas faire échouer la tâche planifiée.
+          test "$code" = "200" || echo "::warning::Le site n'a pas répondu (HTTP $code)."

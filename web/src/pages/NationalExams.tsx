@@ -15,6 +15,7 @@ type Session = {
   published: boolean;
   consultable: boolean;
   publishAt: string | null;
+  endAt: string | null;
 };
 type MatriculeRule = { countryCode: string | null; digits: number | null; strict: boolean };
 type SessionsResponse = { serverNow: string; matriculeRule: MatriculeRule; sessions: Session[] };
@@ -68,6 +69,7 @@ export function NationalExams() {
   }, [found, sessionId]);
   const availabilityText = (item: Session) => {
     if (item.consultable) return __snaT('résultats disponibles');
+    if (item.availability === 'active' && item.endAt) return `${__snaT('consultable jusqu’au')} ${new Date(item.endAt).toLocaleString('fr-FR', { timeZone: 'Africa/Brazzaville', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
     if (item.availability === 'active' && item.publishAt) return `${__snaT('publication prévue le')} ${new Date(item.publishAt).toLocaleString('fr-FR', { timeZone: 'Africa/Brazzaville', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
     if (item.availability === 'active') return __snaT('résultats bientôt publiés');
     return __snaT('en attente');

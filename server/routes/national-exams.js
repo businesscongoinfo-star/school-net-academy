@@ -70,6 +70,7 @@ const sessionPayload = (row) => ({
   publishedAt: row.published_at,
   publishAt: row.publish_at ?? null,
   publishApplied: Boolean(row.publish_applied),
+  endAt: row.end_at ?? null,
 });
 
 const MAX_SCHEDULE_DAYS = 366;
@@ -85,6 +86,17 @@ export function applyScheduledPublications(at = new Date().toISOString()) {
     WHERE publish_at IS NOT NULL AND publish_applied = 0 AND publish_at <= ? AND status <> ?
       AND EXISTS (SELECT 1 FROM national_exam_results r JOIN national_exam_candidates c ON c.id = r.candidate_id WHERE c.session_id = national_exam_sessions.id)`,
   PUBLISHED, AVAILABLE, at, at, at, PUBLISHED);
+  applyScheduledEnds(at);
+}
+
+/**
+ * Fin de consultation : à l'échéance, un examen « active » passe « desactivee ».
+ * Même principe que la publication : appliqué à chaque lecture, sans tâche de fond.
+ * Un examen désactivé ou en attente n'est pas touché ; sa réactivation exige une nouvelle fin.
+ */
+export function applyScheduledEnds(at = new Date().toISOString()) {
+  run('UPDATE national_exam_sessions SET availability = ?, updated_at = ? WHERE end_at IS NOT NULL AND end_at <= ? AND availability = ?',
+    HIDDEN, at, at, AVAILABLE);
 }
 
 /** Annule une programmation qui n'a pas encore été appliquée. */
@@ -102,6 +114,7 @@ const publicSessionPayload = (row) => ({
   published: row.status === PUBLISHED,
   consultable: row.status === PUBLISHED && (row.availability ?? 'attente') === AVAILABLE,
   publishAt: row.publish_at && !row.publish_applied ? row.publish_at : null,
+  endAt: row.availability === AVAILABLE && row.end_at ? row.end_at : null,
 });
 
 /* --------------------------- Accès public --------------------------- */
@@ -280,6 +293,7 @@ router.patch('/sessions/:id/status', requirePlatform('owner', 'manager'), asyncH
   const availability = status === PUBLISHED ? AVAILABLE : (session.availability ?? 'attente');
   run('UPDATE national_exam_sessions SET status = ?, published_at = ?, availability = ?, updated_at = ? WHERE id = ?',
     status, status === PUBLISHED ? at : null, availability, at, session.id);
+  applyScheduledEnds(at);
   recordAudit({ req, action: 'examen_national.statut', entity: 'national_exam_session', entityId: session.id,
     before: { status: session.status, availability: session.availability ?? 'attente' }, after: { status, availability } });
   res.json({ session: sessionPayload(sessionOrThrow(session.id)) });
@@ -303,8 +317,31 @@ router.patch('/sessions/:id/schedule', requirePlatform('owner', 'manager'), asyn
   const nowMs = Date.now();
   if (when.getTime() <= nowMs + 60_000) throw badRequest('La publication doit être programmée au moins une minute à l’avance.');
   if (when.getTime() > nowMs + MAX_SCHEDULE_DAYS * 86_400_000) throw badRequest('La publication ne peut pas être programmée au-delà d’un an.');
+  if (session.end_at && when.getTime() >= Date.parse(session.end_at)) throw badRequest('La publication doit avoir lieu avant la fin de consultation.');
   run('UPDATE national_exam_sessions SET publish_at = ?, publish_applied = 0, updated_at = ? WHERE id = ?', when.toISOString(), now(), session.id);
   recordAudit({ req, action: 'examen_national.programmation', entity: 'national_exam_session', entityId: session.id, before: { publishAt: session.publish_at ?? null }, after: { publishAt: when.toISOString() } });
+  res.json({ session: sessionPayload(sessionOrThrow(session.id)) });
+}));
+
+const endSchema = z.object({ endAt: z.string().nullable() });
+
+/** Fin de consultation programmée : à l'échéance, l'examen se désactive seul. */
+router.patch('/sessions/:id/end', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
+  const session = sessionOrThrow(req.params.id);
+  const { endAt } = parseBody(endSchema, req.body ?? {});
+  if (endAt === null) {
+    run('UPDATE national_exam_sessions SET end_at = NULL, updated_at = ? WHERE id = ?', now(), session.id);
+    recordAudit({ req, action: 'examen_national.fin_programmee', entity: 'national_exam_session', entityId: session.id, before: { endAt: session.end_at ?? null }, after: { endAt: null } });
+    return res.json({ session: sessionPayload(sessionOrThrow(session.id)) });
+  }
+  const when = new Date(endAt);
+  if (Number.isNaN(when.getTime())) throw badRequest('Date de fin invalide.');
+  const nowMs = Date.now();
+  if (when.getTime() <= nowMs + 60_000) throw badRequest('La fin de consultation doit être au moins une minute après maintenant.');
+  if (when.getTime() > nowMs + MAX_SCHEDULE_DAYS * 86_400_000) throw badRequest('La fin de consultation ne peut pas dépasser un an.');
+  if (session.publish_at && !session.publish_applied && when.getTime() <= Date.parse(session.publish_at)) throw badRequest('La fin doit être après la publication programmée.');
+  run('UPDATE national_exam_sessions SET end_at = ?, updated_at = ? WHERE id = ?', when.toISOString(), now(), session.id);
+  recordAudit({ req, action: 'examen_national.fin_programmee', entity: 'national_exam_session', entityId: session.id, before: { endAt: session.end_at ?? null }, after: { endAt: when.toISOString() } });
   res.json({ session: sessionPayload(sessionOrThrow(session.id)) });
 }));
 
@@ -314,6 +351,9 @@ const availabilitySchema = z.object({ availability: z.enum(AVAILABILITY, { error
 router.patch('/sessions/:id/availability', requirePlatform('owner', 'manager'), asyncHandler(async (req, res) => {
   const session = sessionOrThrow(req.params.id);
   const { availability } = parseBody(availabilitySchema, req.body ?? {});
+  if (availability === AVAILABLE && session.end_at && Date.parse(session.end_at) <= Date.now()) {
+    throw badRequest('La fin de consultation est passée : modifiez-la avant d’activer l’examen.');
+  }
   if (availability !== AVAILABLE) cancelPendingSchedule(session.id);
   run('UPDATE national_exam_sessions SET availability = ?, updated_at = ? WHERE id = ?', availability, now(), session.id);
   recordAudit({ req, action: 'examen_national.disponibilite', entity: 'national_exam_session', entityId: session.id, before: { availability: session.availability ?? 'attente' }, after: { availability } });

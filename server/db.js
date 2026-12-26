@@ -2070,6 +2070,7 @@ export function migrate() {
   // Publication programmée : heure (ISO UTC) à laquelle les résultats deviennent visibles automatiquement.
   ensureColumn('national_exam_sessions', 'publish_at', 'TEXT');
   ensureColumn('national_exam_sessions', 'publish_applied', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('national_exam_sessions', 'end_at', 'TEXT');
   // Matricule national de l'élève (format propre à chaque pays), distinct du matricule de la plateforme.
   ensureColumn('students', 'national_matricule', 'TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_students_national_matricule ON students(national_matricule) WHERE national_matricule IS NOT NULL');
