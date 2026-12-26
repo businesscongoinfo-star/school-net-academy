@@ -17,6 +17,9 @@ export const PAGE_TRANSLATIONS: Record<string, UiTranslation> = {
   "Retirer le SMS de cette offre": ["Remove SMS from this offer", "Ondoa SMS kwenye ofa hii", "إزالة الرسائل القصيرة من هذا العرض", "Retirar o SMS desta oferta"],
   // Résultats publics : recherche ouverte dès qu'un examen est publié
   "Rechercher mon résultat": ["Search my result", "Tafuta matokeo yangu", "البحث عن نتيجتي", "Pesquisar meu resultado"],
+  "L’heure de publication est passée : les résultats apparaîtront dès leur saisie.": ["The publication time has passed: results will appear as soon as they are entered.", "Muda wa kuchapisha umepita: matokeo yataonekana mara yanapoingizwa.", "لقد حان وقت النشر: ستظهر النتائج فور إدخالها.", "A hora da publicação passou: os resultados aparecerão assim que forem lançados."],
+  "Fermeture de la consultation dans": ["Viewing closes in", "Kuonyesha kunafungwa baada ya", "يُغلق الاطلاع بعد", "A consulta fecha em"],
+  "La consultation est fermée.": ["Viewing is now closed.", "Kuonyesha kumefungwa.", "تم إغلاق الاطلاع.", "A consulta está fechada."],
   "Fin de consultation": ["Viewing end", "Mwisho wa kuonyesha", "نهاية الاطلاع", "Fim da consulta"],
   "Fin atteinte le": ["End reached on", "Mwisho umefikiwa tarehe", "تم بلوغ نهاية الاطلاع في", "Fim atingido em"],
   "Consultable jusqu’au": ["Viewable until", "Inaweza kuonekana hadi", "قابل للاطلاع حتى", "Consultável até"],

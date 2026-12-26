@@ -47,7 +47,7 @@ import {
 } from '../tenantData.js';
 import { activeTeamSeatCount } from '../teamSeats.js';
 import {
-  assertImageDataUrl, countryReference, countryReportProfilesList, EMBLEM_MAX_CHARS, listReportModelRequests, REFERENCE_MAX_CHARS,
+  assertImageDataUrl, countryReference, countryReportProfilesList, EMBLEM_MAX_CHARS, HEADING_KEYS, listReportModelRequests, REFERENCE_MAX_CHARS,
   reportModelRequestById, resetCountryReportProfile, reviewReportModelRequest, saveCountryReportProfile,
 } from '../reportProfiles.js';
 import {
@@ -2703,7 +2703,8 @@ const reportProfileSchema = z.object({
     min: z.number().min(0),
     label: z.string().trim().min(1).max(40),
   })).min(1).max(10).optional(),
-  headings: z.record(z.enum(['class', 'section', 'subject', 'coefficient']), z.string().trim().min(1).max(40)).optional(),
+  // Les clés inconnues sont ignorées au moment de l'enregistrement (voir saveCountryReportProfile).
+  headings: z.record(z.string().max(40), z.string().trim().min(1).max(40)).optional(),
 });
 
 router.get('/report-profiles', requirePlatform('manager', 'support', 'owner'), asyncHandler(async (_req, res) => {

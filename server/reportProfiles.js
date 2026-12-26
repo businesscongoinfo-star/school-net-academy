@@ -169,7 +169,8 @@ function genericCountryProfile(codeOrName) {
   };
 }
 
-const HEADING_KEYS = ['class', 'section', 'subject', 'coefficient'];
+/** Libellés de colonnes du bulletin : une seule liste, celle du profil par défaut. */
+export const HEADING_KEYS = Object.keys(DEFAULT_PROFILE.headings);
 
 /** Blocs optionnels du bulletin ; par défaut tous affichés. */
 const DEFAULT_BLOCKS = { photo: true, qr: true };

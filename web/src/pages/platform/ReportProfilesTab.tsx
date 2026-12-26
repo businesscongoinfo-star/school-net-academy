@@ -33,11 +33,17 @@ type ModelRequest = {
   status: 'pending' | 'approved' | 'rejected'; requestedAt: string; reviewedAt: string | null; reviewNote: string | null;
 };
 
-const HEADING_FIELDS: { key: 'class' | 'section' | 'subject' | 'coefficient'; label: string }[] = [
+const HEADING_FIELDS: { key: string; label: string }[] = [
+  { key: 'student', label: 'Libellé « Élève »' },
   { key: 'class', label: 'Libellé « Classe »' },
   { key: 'section', label: 'Libellé « Section / Série »' },
   { key: 'subject', label: 'Libellé « Matières »' },
+  { key: 'matricule', label: 'Libellé « Matricule »' },
   { key: 'coefficient', label: 'Libellé « Coefficient »' },
+  { key: 'credits', label: 'Libellé « Crédits »' },
+  { key: 'rank', label: 'Libellé « Rang »' },
+  { key: 'classAverage', label: 'Libellé « Moyenne de classe »' },
+  { key: 'appreciation', label: 'Libellé « Appréciation »' },
 ];
 
 const REGION_LABELS: Record<string, string> = {
